@@ -10,11 +10,11 @@ import llinliner2
 main: procedure = .int
   arg argv = .string[]
   input = ''; output = ''; enabled = 1; entries = 1000000; bytes = 67108864; work = 10000000
-  growth = 4096; locals = 4096; depth = 1; i = 1
+  growth = 4096; locals = 4096; depth = 32; sites = 32; i = 1
   do while i <= argv[0]
     option = argv[i]
     if option = '--off' then enabled = 0
-    else if wordpos(option,'--entries --bytes --work --growth --locals --depth') > 0 then do
+    else if wordpos(option,'--entries --bytes --work --growth --locals --depth --sites') > 0 then do
       if i = argv[0] then do; say 'LL_INLINER2_OPTIONS: missing ' || option || ' value'; return 2; end
       i = i + 1; text = argv[i]
       if datatype(text,'W') = 0 then do; say 'LL_INLINER2_OPTIONS: expected positive integer'; return 2; end
@@ -27,6 +27,7 @@ main: procedure = .int
         when '--growth' then growth = value
         when '--locals' then locals = value
         when '--depth' then depth = value
+        when '--sites' then sites = value
       end
     end
     else if left(option,1) = '-' then do; say 'LL_INLINER2_OPTIONS: unknown ' || option; return 2; end
@@ -36,7 +37,7 @@ main: procedure = .int
     i = i + 1
   end
   if input = '' | output = '' then do
-    say 'Usage: llinliner2 INPUT OUTPUT [--off] [--entries N] [--bytes N] [--work N] [--growth N] [--locals N] [--depth N]'
+    say 'Usage: llinliner2 INPUT OUTPUT [--off] [--entries N] [--bytes N] [--work N] [--growth N] [--locals N] [--depth N] [--sites N]'
     return 2
   end
   do
@@ -46,13 +47,14 @@ main: procedure = .int
     parsed = frontend.parse(source,logical,'inliner2:' || logical,.lllimits..policy(),entries,bytes,work)
     if parsed.status() <> 0 then do; say parsed.error(); return 1; end
     module = parsed.result()
-    request = llinliner2..rewrite(reference module,enabled,entries,bytes,work,growth,locals,depth)
+    request = llinliner2..rewrite(reference module,enabled,entries,bytes,work,growth,locals,depth,sites)
     if request.status() <> 'ok' then do; say 'LL_INLINER2: ' || request.status() || ': ' || request.message(); return 1; end
     candidate = request.result()
     rendered = llrxasoutput..render(reference candidate,bytes,work)
     if rendered.error() <> '' then do; say rendered.error(); return 1; end
     message = llfileoutput..publish(rendered.output(),output)
     if message <> '' then do; say message; return 1; end
+    do i = 1 to request.warnings(); call lineout 'stderr',request.warning(i); end
     do i = 1 to request.sites(); call lineout 'stderr',request.site(i); end
     call lineout 'stderr','IN2|ok|expanded=' || request.changed() || '|work=' || request.usedwork() || '|bytes=' || request.usedbytes()
   on signal as problem

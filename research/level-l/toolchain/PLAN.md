@@ -530,8 +530,8 @@ throughout rather than successive per-opcode admission slices:
 
 | Block | Coherent scope and criteria served | State |
 |---|---|---|
-| **1 — direct-call engine** | Initial scalar checkpoint IN2-STEP01–03, then IN2-STEP04 completes normal direct/counted/fixed/fused calls, omission/defaults/varargs, repeated aliases and rebinding, finite/dynamic windows, nested children and multiple returns. Serves INL-AC02/03/06/07/09; five-duty cases remain block 2. | in progress — scalar checkpoint qualified; wider families remain |
-| **2 — exit duties and exact imports** | IN2-STEP05 implements all five duties and M1–M3 together, including normal/internal/resuming/outward exits, exact module/private-global ownership, initializer readiness/poison/cycles and retained children. Serves INL-AC02–04/06/07/09. | todo — after block 1 |
+| **1 — direct-call engine** | Initial scalar checkpoint IN2-STEP01–03, then IN2-STEP04 completes normal direct/counted/fixed/fused calls, omission/defaults/varargs, repeated aliases and rebinding, finite/dynamic windows, nested children and multiple returns. Serves INL-AC02/03/06/07/09; five-duty cases remain block 2. | done locally — scalar and seven-case registered gate, eligible 21-case bank, affected shared facts and independent source review; Block 2 duties and full acceptance remain open |
+| **2 — exit duties and exact imports** | IN2-STEP05 implements all five duties and M1–M3 together, including normal/internal/resuming/outward exits, exact module/private-global ownership, initializer readiness/poison/cycles and retained children. Serves INL-AC02–04/06/07/09. | todo — after block 1; fused-child reference/capture-flow precision remains open |
 | **3 — adapters, cleanup and research acceptance** | IN2-STEP06 connects assembler-local and exact-selected linker consumers plus independent handwritten/DSL use, completes bounded shared cleanup and qualifies the whole standalone outcome against INL-AC01–09. | todo — after block 2 |
 
 Before substantial implementation of a mechanism, review a minimal legal input
@@ -543,7 +543,128 @@ despite caller active-slot rebinding, finite/scattered or original dynamic
 windows, and a retained child forwarding an unknown tail through private a0.
 The shared target addressed-binding descriptors, including both LINKARG forms,
 must drive normalization; an explicit operand list or a constant count is not
-a structural admission condition. Block 2 similarly checks a
+a structural admission condition. Normalize compound recipes only where their
+borrowed binding crosses the clone boundary; preserve ordinary fused body
+instructions intact, including their catchable failure continuation. A fresh
+finite child window must preserve the captured argument count and ordered
+pointers for every valid source call. A negative count or a count extending
+beyond the authored argument block is an invalid program, not a supported
+`FAILURE` result to reproduce with an inline guard. Do not emit a hot-path
+count check or synthetic `Unable to allocate stack frame` signal for it. The
+removed frame-allocation failure is already an accepted difference; real
+initializer, provider, target and callee signals still follow their contracts.
+Shared Level L CFG edges must retain typed CALL-cause provenance through local
+handler, resume and policy-gap copies, including a known cause whose signal
+name remains wildcard. An aggregate unknown-inventory producer stays distinct.
+The inliner may exclude only the eliminated call's frame-allocation cause,
+invalid source-window cause and frame-layout cause from its outward-call test.
+Frame-layout failure covers malformed source shape or capacity pressure; the
+former is outside the valid-program contract and the latter is the accepted
+removed-frame resource difference. It must continue to
+consider initializer, provider, target, callee, ambient and inherited-policy
+routes. Signal names or empty handler boundary IDs cannot establish that
+exclusion.
+`LINKARG` selectors designate argument slots only. A negative selector is an
+invalid source program, even when the VM's deliberately unchecked fast path
+happens to read an adjacent local or global. Do not preserve that incidental
+address result or use it as a native correctness oracle. Keep valid dynamic
+selectors in the affine argument-tail mapping without inventing a finite
+argument count. A statically known negative selector belongs in RXAS
+correctness diagnostics; adding a runtime check and terminal signal has a
+separate performance/ISA decision gate.
+For a retained exact child with an unknown counted tail, shared Level L flow
+must keep count-independent resource facts separate from finite argument
+enumeration. It may preserve an owned cell's reference absence only when the
+post-preparation capture snapshot proves the cell cannot alias any possible
+actual, including an untouched unmaterialized tail slot, and the selected
+child's reachable return and exceptional paths cannot put a reference there.
+Result cells also require proof that each applicable return transfer and any
+destination cleanup cannot create a reference; possible callback, inherited
+handler, physical observer and unknown ownership routes remain unknown. This
+projection never asserts a count, scalar value, dirty availability or argument
+presence. A result/actual alias with a child reference write is a required
+negative control; an ordinary private `a0` outside an untouched `a1+` tail is
+the positive control. Treat a failed proof as a Level L fact gap or a real exit
+duty according to its exact cause, not as an inliner opcode exception.
+For a retained real child, a fully validated fused preparation that only
+rebinds pointers or changes argument-status flags does not make the child's
+numeric setting a write in the enclosing caller. Shared Level L transfer must
+preserve the preparation's ordered effects and all concrete context writes,
+while dropping only its synthetic unknown numeric-context bit when the exact
+ordinary child owns restoration. Unknown/host/callback/ABI routes remain
+conservative. The maintained `fused-child` SWAPCALL→numeric-child witness has
+the independent native oracle `7\n23\n`. Its numeric-only foundation proof is
+qualified: the enclosing relay has no numeric restoration fields while removing
+the child's real frame still requires digits restoration. This proof leaves
+callback and reference/resource flows unchanged.
+
+The same witness remains open for Block 2 reference/capture-flow precision.
+Its nonempty fused prefix makes the older `callframedeferred` fact false, so
+the retained invocation barrier leaves owned reference presence unknown at the
+relay's return. The existing reference exclusion also scans the entire following
+window instead of using this witness's exact captured count zero. The concrete
+child creates no descriptor; this is an unproved shared resource fact rather
+than an established nonempty outer cleanup duty. Resolve it at the generic
+capture/reference-flow owner alongside retained-child exit work, preserving
+post-preparation aliases and exceptional/non-must routes. Do not add an inliner
+or opcode exception, or treat the numeric proof as reference absence. The
+representable witness and wider acceptance remain open; post-prefix binding
+aliases and effectful/unknown prefixes remain required negatives.
+
+The Level L CFG remains a sound supergraph of opcode and signal possibilities.
+Its edges must distinguish an operation's own callback-produced skip from
+intrinsic, ambient and inherited signal routes. Flow may remove only that
+typed own-callback continuation when its existing state proof excludes every
+matching callback; it must retain the other signal routes. A defined
+NULL/LOAD/COPY/ITOS/SAY sequence is the positive dirty-read control; an
+unknown COPY source and an ignored intrinsic arithmetic error are negatives.
+No opcode-specific inliner warning rule or blanket callback suppression is
+admitted.
+Later shared summary/placement precision should consume exact
+`flow.edgefeasible()` for callback edges when an exact flow owner is already
+available; some consumers still use the CFG supergraph and can treat a proved
+dead own-callback edge as unknown ABI. Keep this as a separate Level L fact
+repair with a focused witness; it is not an inliner-specific permission rule
+or a demonstrated Block 1 admission blocker.
+Inlining replaces a call site; the original procedure remains defined and
+callable, with its body and metadata retained. Inliner2 performs no procedure
+pruning or P-operand reachability scan. This preserves the published
+`METALOADEDPROCS` inventory, including private procedure records, independently
+of the opcode catalogue's current module-publication precision. Any later
+dead-procedure elimination is an independent cleanup under INL-AC07, requiring
+its own reachability/consumer proof and inventory controls. Do not add a
+mnemonic-specific inliner gate or treat an invalid module selector as the
+contract.
+Typed `.inlinedprivate` metadata declares a borrowed register binding; its
+register operand is not an executable value read. Shared transfer/flow must
+still retain its typed relocation and owner checks, while dirty-entry witness
+analysis excludes borrowed suffix bases and continues to diagnose genuine
+reads of owned dirty locals. The inliner must not special-case this declaration
+to evade a shared normalization failure.
+`METADECODEINST` reads the static VM opcode-description table, not the
+rewritten executable image. Its catalogue must not mark it as a code/frame
+observer; retain its real destination effects and invalid-index contract.
+Actual executable/module/physical observation opcodes keep their own masks.
+Bare `BPOFF` only clears the pending BREAKPOINT bit and does not inspect the
+current physical frame or rewritten code. Its catalogue observation mask must
+not block relocation; preserve its pending-signal effect and any separately
+reachable handler observation. Do not generalize that rule to other breakpoint
+forms without their own exact contract review.
+Bare `BPON` likewise only sets the pending bit; it does not install a new
+handler or observe physical code. Its existing policy-write/DEBUG metadata is
+wrong and can hide an earlier real BREAKPOINT handler from CFG/placement.
+Correct it to a pending-only effect and retain the actual prior handler path.
+`BPON procedure()` remains a distinct handler-installing form requiring its
+own policy and target checks.
+Run shared dirty-entry normalization to a fixed point on the authored module
+before cloning and attribute its warnings to authored source registers. After
+each expansion, run the same bounded analysis on the disposable candidate;
+if it requires a new clear, fail the candidate atomically with a precise
+newly-exposed-read diagnostic and publish neither generated warnings nor
+partially repaired code. A changed register layout does not turn a generated
+register ID into a new source-register defect. This post-clone check may report
+a newly exposed authored read; its origin must remain available for diagnosis.
+Block 2 similarly checks a
 crossed logical exit with a retained child and exact imported owner. These are
 early representability reviews, not new per-fixture acceptance milestones.
 
@@ -563,15 +684,15 @@ exit duty. It is a first useful proof, not the full generic-profile verdict.
 
 Mechanically capture/map the published argument/result ABI, assign fresh locals
 and labels, clone ordinary typed instructions, lower return to result assignment
-and continuation, relocate typed source/inline diagnostics, and remove dead
-private helper code and unneeded records. The final caller contains the loop and
+and continuation, and relocate typed source/inline diagnostics while retaining
+the original procedure, body and metadata. The final caller contains the loop and
 result calculation, without CALL, LINK, SWAP, scope/frame or call-setup overhead.
 The service must not wait for an optional optimizer to hide construction defects.
 
 | Inliner2 criterion | Observable completion condition | State |
 |---|---|---|
 | **IN2-AC01 — direct scalar loop** | Standalone RXAS read/rewrite/write expands one integer-argument/result loop and executes independently expected zero, one and several iterations in one VM. | done — focused normal one-VM integration |
-| **IN2-AC02 — emitted shape and metadata** | Complete RXAS shows the loop in the caller and no call scaffolding; locals/labels, source and typed diagnostic frames refer to the clone; dead private helper/unneeded records are removed. | done — complete emitted RXAS reviewed and structurally checked |
+| **IN2-AC02 — emitted shape and metadata** | Complete RXAS shows the loop in the caller and no call scaffolding; locals/labels, source and typed diagnostic frames refer to the clone; the original helper remains defined and callable with its metadata. | done locally — scalar construction and ordered procedure-retention assertion passed |
 | **IN2-AC03 — bounded refusal and delivery** | Nonmatching calls remain with exact reasons; malformed/resource/I/O failure publishes no partial result and preserves last-good output. Source/RXAS review, small normal integration panel, docs and local commit complete. | done — exact retained reasons, atomic failures, independent review and local checkpoint commit |
 
 | Step | State and dependency |
@@ -579,7 +700,7 @@ The service must not wait for an optional optimizer to hide construction defects
 | **IN2-STEP01 — fixture and reuse review** | done: independent private CALL1/RET loop input, zero/one/four-iteration result/actual oracle and complete structural RXAS witness are frozen; reviewed reuse and planned standalone entry/policy/atomicity are recorded in the architecture. Phase-1/2 qualified contracts remain prerequisites; no inliner2 implementation or execution acceptance is claimed. |
 | **IN2-STEP02 — new service** | done: typed clone/remap, CLI entry and return lowering emit the scalar loop without call scaffolding. The checkpoint gates incomplete normal control, nonempty reference duties and canonical-global-view cases using shared facts. Wider normal-family construction remains private/inactive until STEP04. |
 | **IN2-STEP03 — QA and commit** | done: focused reader/writer→assemble/link/VM and structural panel, retained-call/policy and malformed/resource/I/O atomicity checks, independent source/RXAS review and local commit. This does not complete block 1 or the wider outcome. |
-| **IN2-STEP04 — complete direct-call engine** | todo: after STEP03, complete block 1's normal call families as one coherent increment. Use shared call/selector descriptors, canonical global-base views, fresh layout, ordered binding recipes, bottom-up invalidation and exact causal refusals. Review early alias/window/unknown-tail witnesses and coherent source/RXAS; run the affected block-1 panel, document limits and commit. A genuinely unbounded scattered selection requires an exact representation explanation; a missing implementation does not. No second broad gate. |
+| **IN2-STEP04 — complete direct-call engine** | done locally: normal direct/counted/fixed/fused call construction, aliases/rebinding, finite and unknown windows, bottom-up invalidation, multiple returns and exact causal refusals use shared call/selector facts. Owned-prefix/borrowed-suffix remap and compound binding normalization passed affected foundation checks; scalar and seven-case registered gates, the eligible 21-case bank and independent source/RXAS review passed. The retained fused-child reference/capture gap is explicitly in STEP05; no inliner exception or full-outcome acceptance is implied. |
 | **IN2-STEP05 — duties and exact imports** | todo: after STEP04, complete block 2's five duties/M1–M3 and exact imported/module lifecycle together. Review the crossed-exit witness early, run affected state/ownership/import controls and commit; preserve the scalar/normal-call results for unchanged inputs. |
 | **IN2-STEP06 — adapters, cleanup and final research QA** | todo: after STEP05, complete block 3's consumers and bounded optional cleanup, independently review source/emitted code, then freeze and run the one final whole-outcome gate below against INL-AC01–09. Update enduring guides/limits, remove scratch and commit reviewed delivery; no implied release/publication/platform claim. |
 
@@ -606,8 +727,9 @@ points and initial consumer assumptions. Native `--inline-service` options still
 exist; their old service/stage/proof protocol is not adopted by this new path.
 
 **Initial scalar checkpoint QA (IN2-STEP03, done locally).** Use the frozen independent
-loop oracle, execute original and expanded inputs, inspect complete RXAS and
-assert absent scaffolding/dead helper plus truthful metadata. Check retained
+loop oracle, execute original and expanded inputs against the independent
+oracle, inspect complete RXAS and assert absent caller scaffolding, preserved
+procedure inventory and truthful metadata. Check retained
 nonmatching call, disabled mode, exact rejection explanation and atomic malformed/
 resource/output failure. Correct expansion is tested with optional cleanup and
 assembler optimization disabled. Reuse prepared tools; this source-only phase
@@ -615,10 +737,39 @@ does not itself require a native sanitizer rebuild or broad compiler matrix.
 
 **Focused block QA.** Budget preparation, review, compilation and retesting
 together before each block; normally reuse one normal configuration/VM and
-unchanged prepared tools. Block 1 adds a compact interaction panel for capture
-order/count/presence, aliases/rebinding, windows, retained nested children and
-multiple returns, with emitted-shape checks and disabled/policy/exhaustion
-negatives. Block 2 covers normal/internal/resuming/outward cleanup, real-child
+unchanged prepared tools. The current Block 1 development gate is the existing
+scalar check plus these fixed seven interaction cases:
+
+| Case | Distinct risk covered |
+|---|---|
+| `alias` | Fixed actual capture, repeated aliases, independent rebinding and repeated entry. |
+| `counted` | Counted ingress and separately owned mutable callee `a0`. |
+| `fused-swap` | Ordered status writes and pointer swap before argument capture. |
+| `returns` | Multiple return sites and integer-field assignment preserving other result components. |
+| `scattered-child` | Finite scattered/repeated actuals reconstructed for a retained real child. |
+| `root-tail` | Unknown affine argument tail, private count/result backing and original tail preservation. |
+| `retained-context` | A real numeric exit duty keeps its call with a causal reason. |
+
+The scalar check covers direct-loop shape/source metadata, disabled policy and
+malformed/resource/I/O publication atomicity. This fixed panel selects distinct
+failure mechanisms rather than adding a fixture for every combination. Run each
+original and rewritten RXAS against its maintained independent oracle; use both
+zero and several launch arguments for `root-tail`. Retain emitted-shape checks,
+exact retained reasons and ordered original procedure inventory on every rewrite.
+The full eligible Block 1 bank contains 21 cases, including the other fourteen
+interaction fixtures as wider coverage. Its existing local checks on unchanged
+product source are reusable at the frozen qualification point; do not repeat
+the bank after each development fix. Replay only affected cases after later
+changes. The separate `fused-child` witness belongs
+to the open Block 2 reference/capture-flow work above and is outside the current
+seven-case development gate and eligible 21-case bank.
+
+Focused shared Level L normalization, CFG, remap and numeric-context tests check
+their owning API contracts when changed; they remain separate from this
+end-to-end panel. Later full-solution acceptance under IN2-STEP06 and
+INL-AC01–09 remains open.
+
+Block 2 covers normal/internal/resuming/outward cleanup, real-child
 boundaries, reference validity/once-only ownership, signal/numeric restoration,
 exact globals and initializer untaken/READY/FAILED/cycle behavior. Block 3 checks
 the affected adapter and cleanup mechanisms with cleanup off/on and unchanged
@@ -642,7 +793,7 @@ checkpoint criteria, not a redefinition of this whole outcome.
 | **INL-AC04 — module and observation integrity** | Private/public globals retain module ownership without exposure/proof metadata; entry/readiness/poison/cycle, five duties/M1–M3, logical source/TRACE/diagnostics and actual physical observations meet the approved contract and SHRUGs. |
 | **INL-AC05 — bounded useful cleanup** | Expansion is correct with cleanup off. Generic flag/presence/constants/branch/dead-write rules, alias-aware copy/transport removal and constrained allocation remove redundant caller setup/reverse swaps while retaining required body/child swaps and copies. Reanalyse already-optimized changed callers. |
 | **INL-AC06 — deterministic policy/resources** | Separate availability, legality and profitability; explicit recursion/depth/code/register/metadata/work limits, force-legal/disabled controls and causal diagnostics terminate predictably with ordinary calls on refusal and no partial publication. |
-| **INL-AC07 — metadata and lifecycle** | Relocate executable/observation references together; preserve source/module/provider/task/runtime graphs and initializers; prune only under reachability/consumer rules. Repeated/interleaved/invalid/resource/cancellation/I/O requests preserve owners and last-good output. |
+| **INL-AC07 — metadata and lifecycle** | Relocate executable/observation references together; preserve source/module/provider/task/runtime graphs, initializers and original procedure callability. Inlining itself retains procedure bodies/metadata; later independent dead-procedure elimination needs reachability/consumer proof. Repeated/interleaved/invalid/resource/cancellation/I/O requests preserve owners and last-good output. |
 | **INL-AC08 — reviewed research delivery** | Independent source/emitted-code review and a compact whole-outcome integration panel cover expanded/retained cases, generated/handwritten consumers, both placements and cleanup off/on. Current guides/limits; no implied production-speed, broader platform, release or publication claim. |
 | **INL-AC09 — shared target foundation** | Reusable checked transfer/CFG/remap, component/flag identity/liveness/lifetime, clear/warning and direct/transitive facts serve independent clients with explicit unknown/stale/resource outcomes; database completeness is independently checked. |
 
@@ -707,8 +858,14 @@ and shared Level L analyses. This is future assembler integration, not another
 inliner proof engine or a new prerequisite added to phase 2.
 
 - Validate instruction/operand forms, register and call-window bounds,
+  including statically known negative `LINKARG` argument indices,
   labels/control entries, executable metadata and exact owners. Check normal,
   handler/resume and nonlocal paths through the shared graph.
+- Check aliased metadata operands against the published read-before-write
+  contract: current `METADECODEINST rX,rX` clears the destination before the
+  VM reads its opcode index. Repair the native handler and add a focused
+  alias regression under the owning VM/RXAS correctness work; do not teach
+  Level L to rely on the accidental zeroed index.
 - Diagnose proved reads of unwritten owned register components, individual
   flags and addressed subvalues/lifetimes. Distinguish dirty state from a
   defined value whose contents are unknown. A scalar write or SETATTRS does

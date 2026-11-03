@@ -1,0 +1,12 @@
+* A changed numeric view remains an explicitly unimplemented exit duty in block 1.
+.globals=0
+main() .locals=2 .entry=program-default
+null r0
+load r0,7
+call1 r1,context(),r0
+itos r1
+say r1
+ret 0
+context() .locals=0
+setnumdgts 7
+ret a1

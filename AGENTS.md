@@ -144,6 +144,20 @@ unnecessary machinery is conspicuous; retain useful structural assertions.
   dialects/modes only where the changed mechanism needs a control; distinguish
   compiler and assembler optimisation. Classify disagreement in the new compiler,
   native compiler, runtime or oracle; never copy a native defect for parity.
+- Before preserving an unusual VM behavior in an inliner/optimizer proof,
+  emitted guard or test oracle, identify the valid RXAS input and intended
+  observable contract, including an unwritten contract clarified by its owner.
+  Ask whether a handwritten RXAS author could reasonably rely on the behavior
+  and assess likely use and hot-path cost. Native output alone is evidence, not
+  the contract: unchecked invalid input, recycler contents, internal allocation
+  timing and implementation shortcuts do not become obligations by accident.
+  If a legal case demands disproportionate machinery, review the opcode/VM
+  contract and a simpler owner repair before coding special handling. Record
+  a durable causal decision in the owning plan/docs, then continue other normal
+  cases; rarity or cost alone never waives a legal semantic duty. Ambiguity is not
+  a reason for an indefinite fail-closed rule or a new per-opcode permission list.
+  Select regression cases by distinct contract risk and failure mechanism;
+  do not grow an opcode-combination matrix without a new causal obligation.
 - Separate metadata from instructions and caller work from helpers/libraries.
   Inspect calls, copies, frames/registers, branches, allocations and context
   setup. Line counts alone establish neither speed nor total cost.

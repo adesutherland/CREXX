@@ -57,7 +57,18 @@ if(BUILD_TESTING AND TARGET rxbvm)
   set_tests_properties(levell_inliner2_scalar PROPERTIES
     PASS_REGULAR_EXPRESSION "INLINER2_SCALAR[|]failures=0"
     TIMEOUT 240 LABELS "level-l;research;inliner2")
-  crexx_register_test_prep_targets(TESTS levell_inliner2_scalar
+  add_test(NAME levell_inliner2_block1
+    COMMAND ${Python3_EXECUTABLE}
+      "${CMAKE_CURRENT_SOURCE_DIR}/tests/run-inliner2-block1.py"
+      $<TARGET_FILE:rxbvm> "${CMAKE_CURRENT_BINARY_DIR}/llinliner2-linked.rxbin"
+      $<TARGET_FILE:rxas> $<TARGET_FILE:rxlink>
+      "${CMAKE_CURRENT_SOURCE_DIR}/tests" --core)
+  set_tests_properties(levell_inliner2_block1 PROPERTIES
+    PASS_REGULAR_EXPRESSION "INLINER2_BLOCK1[|]failures=0"
+    TIMEOUT 1200 LABELS "level-l;research;inliner2")
+  set_tests_properties(levell_inliner2_scalar levell_inliner2_block1 PROPERTIES
+    RESOURCE_LOCK levell_inliner2_vm)
+  crexx_register_test_prep_targets(TESTS levell_inliner2_scalar levell_inliner2_block1
     TARGETS llinliner2 rxas rxlink rxbvm)
   crexx_finalize_directory_qa_tiers()
 endif()

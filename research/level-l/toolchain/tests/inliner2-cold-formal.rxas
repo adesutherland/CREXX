@@ -1,0 +1,19 @@
+* Cold-only formal UNLINK still needs its distinct view and entry anchor.
+.globals=0
+main() .locals=2 .entry=program-default
+null r0
+load r0,5
+call1 r1,cold_formal(),r0
+itos r1
+say r1
+ret 0
+
+cold_formal() .locals=1
+.inlineregion 1,0
+cold_formal.begin:
+null r0
+icopy r0,a1
+ret r0
+cold_formal.end:
+.inlinerange cold_formal.begin,cold_formal.end,1
+.inlineexit 1,cold_formal.begin,cold_formal.end,0,"unlink",a1

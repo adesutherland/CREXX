@@ -9,23 +9,23 @@ case:
 .srcstep 3 3 0 "inliner2-loop.rxas" 10 0 20 "call1 r2,sumodd(),r1"
 .inlineframe 1 0 "inliner2-loop.rxas" "sumodd" 3
 in2.begin:
-.srcstep 16 16 0 "inliner2-loop.rxas" 39 0 7 "null r1"
+.srcstep 24 24 0 "inliner2-loop.rxas" 39 0 7 "null r1"
 null r0
-.srcstep 17 17 0 "inliner2-loop.rxas" 41 0 9 "load r1,1"
+.srcstep 25 25 0 "inliner2-loop.rxas" 41 0 9 "load r1,1"
 load r0,1
-.srcstep 18 18 0 "inliner2-loop.rxas" 43 0 11 "icopy r2,a1"
+.srcstep 26 26 0 "inliner2-loop.rxas" 43 0 11 "icopy r2,a1"
 icopy r1,r3
 in2.loop:
-.srcstep 19 19 0 "inliner2-loop.rxas" 46 0 20 "ble sumodd.done,r2,0"
+.srcstep 27 27 0 "inliner2-loop.rxas" 46 0 20 "ble sumodd.done,r2,0"
 ble in2.done,r1,0
-.srcstep 20 20 0 "inliner2-loop.rxas" 48 0 12 "iadd r1,r1,2"
+.srcstep 28 28 0 "inliner2-loop.rxas" 48 0 12 "iadd r1,r1,2"
 iadd r0,r0,2
-.srcstep 21 21 0 "inliner2-loop.rxas" 50 0 6 "dec r2"
+.srcstep 29 29 0 "inliner2-loop.rxas" 50 0 6 "dec r2"
 dec r1
-.srcstep 22 22 0 "inliner2-loop.rxas" 52 0 14 "br sumodd.loop"
+.srcstep 30 30 0 "inliner2-loop.rxas" 52 0 14 "br sumodd.loop"
 br in2.loop
 in2.done:
-.srcstep 23 23 0 "inliner2-loop.rxas" 55 0 6 "ret r1"
+.srcstep 31 31 0 "inliner2-loop.rxas" 55 0 6 "ret r1"
 copy r4,r0
 in2.end:
 .srcstep 4 4 0 "inliner2-loop.rxas" 12 0 7 "itos r2"
@@ -54,3 +54,23 @@ done:
 .srcstep 15 15 0 "inliner2-loop.rxas" 35 0 5 "ret 0"
 ret 0
 .inlinemap in2.begin,in2.end,1
+
+sumodd() .locals=3
+.srcstep 16 16 0 "inliner2-loop.rxas" 39 0 7 "null r1"
+null r1
+.srcstep 17 17 0 "inliner2-loop.rxas" 41 0 9 "load r1,1"
+load r1,1
+.srcstep 18 18 0 "inliner2-loop.rxas" 43 0 11 "icopy r2,a1"
+icopy r2,a1
+sumodd.loop:
+.srcstep 19 19 0 "inliner2-loop.rxas" 46 0 20 "ble sumodd.done,r2,0"
+ble sumodd.done,r2,0
+.srcstep 20 20 0 "inliner2-loop.rxas" 48 0 12 "iadd r1,r1,2"
+iadd r1,r1,2
+.srcstep 21 21 0 "inliner2-loop.rxas" 50 0 6 "dec r2"
+dec r2
+.srcstep 22 22 0 "inliner2-loop.rxas" 52 0 14 "br sumodd.loop"
+br sumodd.loop
+sumodd.done:
+.srcstep 23 23 0 "inliner2-loop.rxas" 55 0 6 "ret r1"
+ret r1

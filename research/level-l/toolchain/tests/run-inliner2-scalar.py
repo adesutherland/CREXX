@@ -34,6 +34,10 @@ def opcodes(source):
         yield line.split()[0].lower()
 
 
+def procedures(source):
+    return re.findall(r"(?m)^(\S+)\(\)\s+\.locals=", source)
+
+
 def assembled_output(vm, assembler, linker, source, stem):
     checked([assembler, "-n", "-o", stem, source])
     linked = stem.with_name(stem.name + "-linked")
@@ -50,6 +54,7 @@ def main():
 
     with TemporaryDirectory(prefix="inliner2-scalar-") as scratch:
         work = Path(scratch)
+        assert assembled_output(args.vm, args.assembler, args.linker, args.source, work / "original") == oracle
         expanded = work / "expanded.rxas"
         result = checked([args.vm, args.cli_image, "-a", args.source, expanded])
         assert expanded.is_file(), "inliner did not publish RXAS"
@@ -57,7 +62,7 @@ def main():
         operations = list(opcodes(text))
         assert all(not re.fullmatch(r"(?:d?call\d*|call|link|unlink|swap|swapn|inlenter\d*)", op) for op in operations), operations
         assert {"ble", "iadd", "dec", "copy"}.issubset(operations), operations
-        assert len(re.findall(r"^\w+\(\) \.locals=", text, re.MULTILINE)) == 1, "dead private helper survived"
+        assert procedures(text) == procedures(args.source.read_text()), "original procedure inventory changed"
         assert len(re.findall(r"^\.inlineframe ", text, re.MULTILINE)) == 1
         assert len(re.findall(r"^\.inlinemap ", text, re.MULTILINE)) == 1
         assert "IN2|ok|expanded=1|" in result.stderr, result.stderr
@@ -73,18 +78,14 @@ def main():
         other_oracle = other_source.with_suffix(".stdout").read_text()
         other_output = work / "other.rxas"
         result = checked([args.vm, args.cli_image, "-a", other_source, other_output])
-        assert "call2" in opcodes(other_output.read_text())
-        assert (
-            "category=unimplemented|reason=inliner2.checkpoint.call.ingress.pending"
-            in result.stderr
-        ), result.stderr
+        assert "call2" not in opcodes(other_output.read_text())
+        assert "IN2|ok|expanded=1|" in result.stderr, result.stderr
         assert assembled_output(args.vm, args.assembler, args.linker, other_output, work / "other") == other_oracle
 
         for stem, reason in (
             ("inliner2-retained-fallthrough", "category=fact|reason=inliner2.callee.normal.control.incomplete"),
             ("inliner2-retained-reference-exit", "category=fact|reason=target.context.restore.effects.unproved"),
             ("inliner2-retained-reference-duty", "category=unimplemented|reason=inliner2.checkpoint.reference.duty.pending"),
-            ("inliner2-global-link", "category=unimplemented|reason=inliner2.checkpoint.canonical.global.view.pending"),
         ):
             source = args.source.with_name(stem + ".rxas")
             expected = source.with_suffix(".stdout").read_text()

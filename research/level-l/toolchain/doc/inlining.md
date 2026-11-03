@@ -26,6 +26,12 @@ selection/failure behavior, not a guessed target. Linker-local child expansions
 already performed by the assembler need not be repeated; remaining dependencies
 are processed bottom up with affected facts rebuilt after each body change.
 
+Replacing a call does not delete its target procedure. Preserve every original
+procedure's definition, callable body and metadata, including private procedures
+visible through `METALOADEDPROCS`. Inliner2 performs no procedure pruning or
+P-operand reachability scan. A later independent dead-procedure elimination
+needs its own reachability and consumer proof under INL-AC07.
+
 Separate body availability, semantic representability and profitability. Report
 the causal category, layer and exact module/procedure/source site:
 
@@ -58,6 +64,23 @@ focused regressions together. Existing behavior is not automatically an immutabl
 optimization constraint, and an inliner workaround is not the remedy. New
 ISA/API, language/platform decisions or material semantics beyond the approved
 architecture still require Adrian's decision before dependent product edits.
+
+For each unusual edge case before adding a guard or proof, record one short
+contract check: valid handwritten RXAS input; intended observable result and
+source of that contract; whether a writer could rely on it; likely occurrence;
+and the cost of preserving it on ordinary calls. Separate an invalid program,
+an accepted infrastructure/timing difference, a genuine semantic duty, a
+shared-analysis gap and a VM/catalogue defect. Keep durable decisions in the
+existing owning plan/docs. Select tests by distinct contract risk rather than
+opcode combinations; use a legal positive and a causal negative for a genuine
+duty when they distinguish the mechanism. If the proof expands into
+disproportionate or inliner-specific machinery, stop that path, review a simpler
+opcode/VM or shared-analysis repair
+and keep unrelated normal shapes moving. Rarity or cost alone never waives a
+legal semantic duty.
+This is a design review rule, not a runtime guard or an approval request for
+every site. The native result of an unchecked invalid input is never the oracle
+for an optimization.
 
 There is no fake-call fallback: publish the direct clone or retain ordinary CALL.
 INLENTER, LINKARGV and QGLOBBIND retire with reserved opcode numbers; INLENTER2
@@ -160,8 +183,8 @@ IN2-STEP01 freezes these independent maintained inputs before implementation:
   original caller continuation. No optional coalescing or constant evaluation
   is needed. Register/label/step/frame alpha-renaming is allowed by the oracle.
 
-The witness contains one physical procedure, the original caller setup/output
-and the cloned body/result work. There is no CALL, LINK/UNLINK, SWAP, synthetic
+The witness retains both physical procedures. The caller contains its original
+setup/output and the cloned body/result work. There is no CALL, LINK/UNLINK, SWAP, synthetic
 scope/frame, argument/count preparation, context save/restore, ENDLIFE, executable
 region or cold-exit action. The helper is private, unexported, initializer-free,
 has no children or global accesses, changes no context/policy and introduces no
@@ -169,8 +192,9 @@ reference obligation. Static `.inlineframe`/`.inlinemap` records describe the
 clone without executing anything. Source anchors refer to exact lines in the
 maintained input using the stable logical filename `inliner2-loop.rxas`; the
 removed call's anchor names frame entry, and caller provenance resumes afterward.
-Dead helper code/header and helper-only runtime records disappear; source anchors
-still used by the clone remain. Check shape structurally, not by exact numbering.
+The original helper definition, body and source metadata remain callable;
+cloned source identities are fresh. Check shape and preserved procedure inventory
+structurally, not by exact numbering.
 
 ### Reviewed reuse for STEP02
 
@@ -183,8 +207,8 @@ and inspect status before consuming results.
 | `llrxasinput..reader().parse(source,logicalModule,artifact,limits,entries,bytes,work)` | Prepared L grammar, checked owned module and explicit identity; `io-service`. |
 | `lltarget..draft`, `source`, `procedure`, `bodydraft.reg/emit/record`, `finish`; module `record/at/body/procedureid` | Private candidate construction and final structural validation; `target-cold-metadata`, `target-draft-budget`. |
 | `lltargettransfer..profile`, `lltargetcfg..graph`, `lltargetflow..analyse`, `lltargetbodyview..view` | Canonical typed effects, control, ABI capture/storage and exact selected body availability; `target-activation-abi`, `target-bodyview`, `target-selection`. |
-| `lltargetsummary..analyse`, `contextrestoration`, `lltargetnormalize..normalize` | Shared exit/context duties and ordinary dirty-read processing, not clone permission; `target-context-restoration`, `foundation-normalize`. |
-| `lltargetremap..mapping.useprofile/bind/affine/label/sourceid/clauseid/frameid/origin/rewrite`, `copyorigin` | Checked register/reference/metadata relocation and owned provenance; `target-module-remap`, `target-cold-metadata`. |
+| `lltargetsummary..analyse`, `contextrestoration`, `lltargetnormalize..normalize/explicit/bindings/placement` | Shared exit/context duties, ordinary dirty-read processing, selected compound borrowed-binding normalization and physical-layout observer checks; unresolved inherited handler context remains unknown. These are not clone permission; `target-context-restoration`, `foundation-normalize`. |
+| `lltargetremap..mapping.useprofile/bind/affine/banks/label/sourceid/clauseid/frameid/origin/rewrite`, `copyorigin` | Checked register/reference/metadata relocation, owned prefix plus borrowed suffix and provenance; packed call windows still need call-layout construction; `target-module-remap`, `target-bank-remap`, `target-cold-metadata`. |
 | `llrxasoutput..render`, `llir..output`, `llfileoutput..publish` | Complete bounded rendering, owned chunks and atomic file replacement; `io-service`, `langtools/tests/services`. |
 
 `llir`/`llirgraph` remain the existing storage/graph owners behind these services.
