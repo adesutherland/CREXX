@@ -1,9 +1,9 @@
 # RXAS inlining architecture
 
-**Status: this design is approved and native VM preparation is locally qualified.
-Shared Level L adoption and inliner2 remain open under the
-[single toolchain plan](../PLAN.md).** Delivery is VM changes and
-QA, then shared Level L changes and QA, then a fresh inliner2. This document owns
+**Status: this design is approved. Native VM preparation, the shared Level L
+foundation and the subsequent native RXAS/core gate are qualified within the
+local and bounded SAN scopes recorded in the [single toolchain plan](../PLAN.md).
+Inliner2 remains unimplemented.** This document owns
 semantics and mapping rules; the plan owns numbered outcomes, tasks and gates.
 Inliner1 is not the implementation baseline for the new service.
 
@@ -45,7 +45,7 @@ INLENTER, LINKARGV and QGLOBBIND retire with reserved opcode numbers; INLENTER2
 was never implemented. The previous guarded INL2 proposal is unrelated to the
 new service named inliner2. No CALLVIEW, interpreted return plan, callbr/retinline,
 logical frame allocation or new hot-dispatch condition is part of this design.
-SIGRET retires under VMIP-01; SIGCALLBR remains supported.
+SIGRET is retired under VMIP-01; SIGCALLBR remains supported.
 
 ## One call, return and signal-exit model
 
@@ -82,6 +82,90 @@ body opcodes retain their database-described effects without inliner value
 interpretation or a per-opcode permission list. A physical parent/register/raw
 caller-address observation needs a concrete equivalent or a named retained-call
 reason. Logical diagnostic labels alone cannot satisfy an operational read.
+
+## Initial inliner2 fixture and reuse contract
+
+IN2-STEP01 freezes these independent maintained inputs before implementation:
+
+- [`inliner2-loop.rxas`](../tests/inliner2-loop.rxas) has one private local
+  `CALL1` site, reached with actuals 0, 1 and 4. `sumodd(n)` starts at 1,
+  copies the integer component of borrowed `a1` into its own counter, then
+  adds 2 and decrements that counter while it is positive. Thus its result is
+  `1 + 2*n` for these nonnegative inputs. It does not assume by-value arguments.
+- [`inliner2-loop.stdout`](../tests/inliner2-loop.stdout) is exactly
+  `1\n0\n3\n1\n9\n4\n`: each result followed by its unchanged caller actual.
+  Zero checks the untaken body, one checks the exit boundary, and four checks
+  the backedge and repeated activation. The explicit accumulator NULL defines
+  the complete value returned by RET; it is authored body work.
+- [`inliner2-loop.expected.rxas`](../tests/inliner2-loop.expected.rxas) is an
+  independently authored complete expansion witness, not captured tool output.
+  Two fresh cells precede the shifted caller cells; unused callee r0/a0 need no
+  backing or count initialization. The copied `ICOPY` reads the mapped actual,
+  the loop stays a loop, and full `COPY` implements RET assignment before the
+  original caller continuation. No optional coalescing or constant evaluation
+  is needed. Register/label/step/frame alpha-renaming is allowed by the oracle.
+
+The witness contains one physical procedure, the original caller setup/output
+and the cloned body/result work. There is no CALL, LINK/UNLINK, SWAP, synthetic
+scope/frame, argument/count preparation, context save/restore, ENDLIFE, executable
+region or cold-exit action. The helper is private, unexported, initializer-free,
+has no children or global accesses, changes no context/policy and introduces no
+reference obligation. Static `.inlineframe`/`.inlinemap` records describe the
+clone without executing anything. Source anchors refer to exact lines in the
+maintained input using the stable logical filename `inliner2-loop.rxas`; the
+removed call's anchor names frame entry, and caller provenance resumes afterward.
+Dead helper code/header and helper-only runtime records disappear; source anchors
+still used by the clone remain. Check shape structurally, not by exact numbering.
+
+### Reviewed reuse for STEP02
+
+The following entry points have been reviewed for their listed responsibility;
+no whole package is an inlining-permission API. Keep their original owners alive
+and inspect status before consuming results.
+
+| Existing API | Responsibility and independent control |
+|---|---|
+| `llrxasinput..reader().parse(source,logicalModule,artifact,limits,entries,bytes,work)` | Prepared L grammar, checked owned module and explicit identity; `io-service`. |
+| `lltarget..draft`, `source`, `procedure`, `bodydraft.reg/emit/record`, `finish`; module `record/at/body/procedureid` | Private candidate construction and final structural validation; `target-cold-metadata`, `target-draft-budget`. |
+| `lltargettransfer..profile`, `lltargetcfg..graph`, `lltargetflow..analyse`, `lltargetbodyview..view` | Canonical typed effects, control, ABI capture/storage and exact selected body availability; `target-activation-abi`, `target-bodyview`, `target-selection`. |
+| `lltargetsummary..analyse`, `contextrestoration`, `lltargetnormalize..normalize` | Shared exit/context duties and ordinary dirty-read processing, not clone permission; `target-context-restoration`, `foundation-normalize`. |
+| `lltargetremap..mapping.useprofile/bind/affine/label/sourceid/clauseid/frameid/origin/rewrite`, `copyorigin` | Checked register/reference/metadata relocation and owned provenance; `target-module-remap`, `target-cold-metadata`. |
+| `llrxasoutput..render`, `llir..output`, `llfileoutput..publish` | Complete bounded rendering, owned chunks and atomic file replacement; `io-service`, `langtools/tests/services`. |
+
+`llir`/`llirgraph` remain the existing storage/graph owners behind these services.
+Constrained assignment is optional later work; the first witness needs no new
+allocator, solver or transaction framework. `correspondence` is a same-activation
+relocation checker, not evidence authorizing CALL removal. No retired inliner1
+policy, recipe, receipt or source/candidate proof handshake is reused. Removal
+of the old Level L CLI/stage does not mean native `--inline-service` hooks were
+removed. Their `rxlink_inline_service` protocol is not selected for this initial
+standalone consumer; later native adoption requires its own adapter review.
+
+### Planned standalone consumer boundary
+
+STEP02 adds one callable B/L `llinliner2..rewrite` entry accepting a checked
+module owner, enabled/disabled policy and explicit allowances, returning an owned
+result plus per-site retained-call reasons. A failed request exposes no candidate
+or staged warnings. The service has no file/stdout dependency. The first research
+CLI is `llinliner2 INPUT OUTPUT [--off]` with explicit positive entry, byte, work,
+code-growth and fresh-local-growth overrides; names of those budget switches are
+an implementation detail to document with the CLI. It uses the same service,
+stable module/artifact identities, reader/writer and `llfileoutput..publish`.
+It does not call native compiler/assembler/linker backends. Ordinary native
+assembly/link/VM execution remains an independent downstream check.
+
+Initial engineering defaults reuse the shared 1,000,000-entry/work and 64 MiB
+byte envelopes. Charge cumulative service work and retained candidate bytes;
+do not reset a full allowance at each site. Separate policy caps are one
+expansion level/site and 4,096 added records/locals, sufficient for this first
+proof while bounding accidental recursive/growth work. Encoding limits still
+apply. These are adjustable research policy, not language/semantic limits.
+Disabled/nonmatching/unavailable/unimplemented-duty/policy-limited sites retain
+their calls with a causal category and exact module/procedure/source site;
+unknown does not mean unsafe. Malformed input, exhausted request allowances,
+failed rewrite/render or failed I/O abort atomically and preserve last-good
+output. Optional cleanup and native assembly optimization stay off for acceptance.
+This planned API/CLI adds no ISA, wire format, language or platform decision.
 
 ## Five exit duties
 
@@ -131,7 +215,8 @@ The selected handler's own block saves remain for authored handler-entry POPs.
 For nested A/B/C/D clones, escape to A restores saves newer than A's recorded
 marker and retires D,C,B; a target in C retires only D. A returning handler keeps
 its suspended region. There is no new signal-stack marker or atomic multi-tag
-restore. Native support is locally qualified; shared L policy facts and generated clone emission remain open.
+restore. Native support and shared L policy facts are locally qualified;
+generated clone emission remains open.
 
 `SIGBRV` is an ordinary required use case, not an unused exotic form.
 The native signal-block/frame emitter uses it when a handler binds an event;
@@ -154,7 +239,7 @@ published per-clone provider switch or provider allocation is required.
 | **N1 — changed fields** | Level L consumes canonical separate numeric read/write masks and point/exit facts. A read alone needs no restoration. Real-child local settings do not become the enclosing clone's write set. |
 | **N2 — normal restore** | Use existing GET/SET. Known enclosing values restore as literals; unknown values are saved once in fresh protected locals. Restore only affected fields, reuse adequate authored restoration and omit equal/unchanged work. Unknown caller settings alone do not reject inlining. Transfer result under callee view first. |
 | **N3 — nonlocal restore** | Internal catches/resuming handlers retain current view. Cold region data restores crossed fields from constants or mapped saved registers before entering an ancestor handler, inside out. No numeric stack, entry allocation or new numeric opcode. |
-| **N4 — surviving real frame** | VM reattaches shared decimal provider to the surviving live numeric context on every return/unwind, including void and handler returns. Rebind even when values match. Native return/unwind repair and component integration are locally qualified; L projection QA remains open. |
+| **N4 — surviving real frame** | VM reattaches shared decimal provider to the surviving live numeric context on every return/unwind, including void and handler returns. Rebind even when values match. Native return/unwind repair, component integration and shared L projection are locally qualified; generated clone restoration remains open. |
 | **N5 — provider identity** | Preserve selected worker providers and authored operations. Defensive legacy loaded-here flags do not imply a frame-owned provider. Only a real published switch would add a new duty. |
 | **N6 — errors/timing** | Ordinary invalid numeric setters retain catchable program errors. Only signal-instruction self-errors use S1. External snapshots during successive restores use the approved timing SHRUG; once outward delivery is selected, N3 still restores before owner handler entry. |
 
@@ -266,8 +351,8 @@ them with independent non-inliner consumers before adoption.
 Current RXAS adapters still reject raw TRACE backslash without lexical proof
 and nonnegative TRACE K pool offsets without relocatable binding; .const aliases
 currently support string/binary, not float/decimal. These are named representation
-gaps to reconcile in phase 2 against its required profile, with wider coverage
-open under TGT. They are not permanent inliner admission rules or evidence that
+gaps outside the selected qualified foundation, with wider coverage open under
+TGT. They are not permanent inliner admission rules or evidence that
 the complete future RXAS profile is implemented.
 
 ## Typed metadata and entry contracts

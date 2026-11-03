@@ -534,7 +534,7 @@ The service must not wait for an optional optimizer to hide construction defects
 
 | Step | State and dependency |
 |---|---|
-| **IN2-STEP01 — fixture and reuse review** | todo: freeze independent CALL1/RET loop oracle, expected RXAS and explicit reused API list. Check phase-1/2 qualified inputs; depends on LLF-STEP03. |
+| **IN2-STEP01 — fixture and reuse review** | done: independent private CALL1/RET loop input, zero/one/four-iteration result/actual oracle and complete structural RXAS witness are frozen; reviewed reuse and planned standalone entry/policy/atomicity are recorded in the architecture. Phase-1/2 qualified contracts remain prerequisites; no inliner2 implementation or execution acceptance is claimed. |
 | **IN2-STEP02 — new service** | todo: implement generic typed clone/remap and return lowering with a new entry path, no legacy policy import; inspect first representative output early. Depends on STEP01. |
 | **IN2-STEP03 — QA and commit** | todo: run focused reader/writer→assemble/link/VM controls and structural assertions; fix shared defects at their owner, freeze, update guide and commit. Depends on STEP02. |
 
@@ -555,8 +555,13 @@ imports are not whole-file reuse approvals. Extract an obvious generic utility
 only with its exact responsibility and tests; do not copy old admission logic
 and rename it. Later generic cleanup can reuse independently reviewed techniques.
 
-**Phase 3 QA gate (todo).** Author independent expected loop results before
-comparison, execute original and expanded inputs, inspect complete RXAS and
+The [STEP01 contract](doc/inlining.md#initial-inliner2-fixture-and-reuse-contract)
+owns the maintained loop fixtures, source/shape oracle, exact reusable entry
+points and initial consumer assumptions. Native `--inline-service` options still
+exist; their old service/stage/proof protocol is not adopted by this new path.
+
+**Phase 3 QA gate (todo).** Use the frozen independent loop oracle,
+execute original and expanded inputs, inspect complete RXAS and
 assert absent scaffolding/dead helper plus truthful metadata. Check retained
 nonmatching call, disabled mode, exact rejection explanation and atomic malformed/
 resource/output failure. Correct expansion is tested with optional cleanup and
