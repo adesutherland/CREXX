@@ -530,7 +530,7 @@ throughout rather than successive per-opcode admission slices:
 
 | Block | Coherent scope and criteria served | State |
 |---|---|---|
-| **1 — direct-call engine** | Initial scalar checkpoint IN2-STEP01–03, then IN2-STEP04 completes normal direct/counted/fixed/fused calls, omission/defaults/varargs, repeated aliases and rebinding, finite/dynamic windows, nested children and multiple returns. Serves INL-AC02/03/06/07/09; five-duty cases remain block 2. | todo — scalar fixture/reuse review done only |
+| **1 — direct-call engine** | Initial scalar checkpoint IN2-STEP01–03, then IN2-STEP04 completes normal direct/counted/fixed/fused calls, omission/defaults/varargs, repeated aliases and rebinding, finite/dynamic windows, nested children and multiple returns. Serves INL-AC02/03/06/07/09; five-duty cases remain block 2. | in progress — scalar checkpoint qualified; wider families remain |
 | **2 — exit duties and exact imports** | IN2-STEP05 implements all five duties and M1–M3 together, including normal/internal/resuming/outward exits, exact module/private-global ownership, initializer readiness/poison/cycles and retained children. Serves INL-AC02–04/06/07/09. | todo — after block 1 |
 | **3 — adapters, cleanup and research acceptance** | IN2-STEP06 connects assembler-local and exact-selected linker consumers plus independent handwritten/DSL use, completes bounded shared cleanup and qualifies the whole standalone outcome against INL-AC01–09. | todo — after block 2 |
 
@@ -538,8 +538,12 @@ Before substantial implementation of a mechanism, review a minimal legal input
 and independently authored expanded RXAS witness showing its hardest required
 identity/capture/exit behavior using existing instructions and approved metadata.
 The frozen scalar witness is the first such check; early normal-call witnesses
-must cover independently rebindable aliases and finite/scattered or original
-dynamic windows, not merely more integer leaves. Block 2 similarly checks a
+must cover independently rebindable aliases, canonical module-global bases
+despite caller active-slot rebinding, finite/scattered or original dynamic
+windows, and a retained child forwarding an unknown tail through private a0.
+The shared target addressed-binding descriptors, including both LINKARG forms,
+must drive normalization; an explicit operand list or a constant count is not
+a structural admission condition. Block 2 similarly checks a
 crossed logical exit with a retained child and exact imported owner. These are
 early representability reviews, not new per-fixture acceptance milestones.
 
@@ -566,16 +570,16 @@ The service must not wait for an optional optimizer to hide construction defects
 
 | Inliner2 criterion | Observable completion condition | State |
 |---|---|---|
-| **IN2-AC01 — direct scalar loop** | Standalone RXAS read/rewrite/write expands one integer-argument/result loop and executes independently expected zero, one and several iterations in one VM. | open |
-| **IN2-AC02 — emitted shape and metadata** | Complete RXAS shows the loop in the caller and no call scaffolding; locals/labels, source and typed diagnostic frames refer to the clone; dead private helper/unneeded records are removed. | open |
-| **IN2-AC03 — bounded refusal and delivery** | Nonmatching calls remain with exact reasons; malformed/resource/I/O failure publishes no partial result and preserves last-good output. Source/RXAS review, small normal integration panel, docs and local commit complete. | open |
+| **IN2-AC01 — direct scalar loop** | Standalone RXAS read/rewrite/write expands one integer-argument/result loop and executes independently expected zero, one and several iterations in one VM. | done — focused normal one-VM integration |
+| **IN2-AC02 — emitted shape and metadata** | Complete RXAS shows the loop in the caller and no call scaffolding; locals/labels, source and typed diagnostic frames refer to the clone; dead private helper/unneeded records are removed. | done — complete emitted RXAS reviewed and structurally checked |
+| **IN2-AC03 — bounded refusal and delivery** | Nonmatching calls remain with exact reasons; malformed/resource/I/O failure publishes no partial result and preserves last-good output. Source/RXAS review, small normal integration panel, docs and local commit complete. | done — exact retained reasons, atomic failures, independent review and local checkpoint commit |
 
 | Step | State and dependency |
 |---|---|
 | **IN2-STEP01 — fixture and reuse review** | done: independent private CALL1/RET loop input, zero/one/four-iteration result/actual oracle and complete structural RXAS witness are frozen; reviewed reuse and planned standalone entry/policy/atomicity are recorded in the architecture. Phase-1/2 qualified contracts remain prerequisites; no inliner2 implementation or execution acceptance is claimed. |
-| **IN2-STEP02 — new service** | todo: early block-1 checkpoint; implement generic typed clone/remap and return lowering with a new entry path, no legacy policy import; inspect first representative output early. Depends on STEP01. |
-| **IN2-STEP03 — QA and commit** | todo: qualify and commit the initial scalar checkpoint with the focused reader/writer→assemble/link/VM and structural panel below; fix shared defects at their owner, freeze and update the guide. Depends on STEP02. This does not complete block 1 or the wider outcome. |
-| **IN2-STEP04 — complete direct-call engine** | todo: after STEP03, complete block 1's normal call families as one coherent increment, using shared call descriptors, fresh layout, bottom-up invalidation and exact causal refusals. Review early representability witnesses and coherent source/RXAS; run the affected block-1 panel, document limits and commit. No second broad gate. |
+| **IN2-STEP02 — new service** | done: typed clone/remap, CLI entry and return lowering emit the scalar loop without call scaffolding. The checkpoint gates incomplete normal control, nonempty reference duties and canonical-global-view cases using shared facts. Wider normal-family construction remains private/inactive until STEP04. |
+| **IN2-STEP03 — QA and commit** | done: focused reader/writer→assemble/link/VM and structural panel, retained-call/policy and malformed/resource/I/O atomicity checks, independent source/RXAS review and local commit. This does not complete block 1 or the wider outcome. |
+| **IN2-STEP04 — complete direct-call engine** | todo: after STEP03, complete block 1's normal call families as one coherent increment. Use shared call/selector descriptors, canonical global-base views, fresh layout, ordered binding recipes, bottom-up invalidation and exact causal refusals. Review early alias/window/unknown-tail witnesses and coherent source/RXAS; run the affected block-1 panel, document limits and commit. A genuinely unbounded scattered selection requires an exact representation explanation; a missing implementation does not. No second broad gate. |
 | **IN2-STEP05 — duties and exact imports** | todo: after STEP04, complete block 2's five duties/M1–M3 and exact imported/module lifecycle together. Review the crossed-exit witness early, run affected state/ownership/import controls and commit; preserve the scalar/normal-call results for unchanged inputs. |
 | **IN2-STEP06 — adapters, cleanup and final research QA** | todo: after STEP05, complete block 3's consumers and bounded optional cleanup, independently review source/emitted code, then freeze and run the one final whole-outcome gate below against INL-AC01–09. Update enduring guides/limits, remove scratch and commit reviewed delivery; no implied release/publication/platform claim. |
 
@@ -601,7 +605,7 @@ owns the maintained loop fixtures, source/shape oracle, exact reusable entry
 points and initial consumer assumptions. Native `--inline-service` options still
 exist; their old service/stage/proof protocol is not adopted by this new path.
 
-**Initial scalar checkpoint QA (IN2-STEP03, todo).** Use the frozen independent
+**Initial scalar checkpoint QA (IN2-STEP03, done locally).** Use the frozen independent
 loop oracle, execute original and expanded inputs, inspect complete RXAS and
 assert absent scaffolding/dead helper plus truthful metadata. Check retained
 nonmatching call, disabled mode, exact rejection explanation and atomic malformed/

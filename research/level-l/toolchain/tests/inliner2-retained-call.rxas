@@ -1,0 +1,13 @@
+* A legal fixed two-actual call stays outside the initial one-actual profile.
+.globals=0
+main() .locals=2 .entry=program-default
+null r0
+load r0,4
+call2 r1,integer(),r0,r0
+itos r1
+say r1
+ret 0
+integer() .locals=1
+null r0
+icopy r0,a1
+ret r0

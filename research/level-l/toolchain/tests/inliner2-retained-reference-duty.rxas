@@ -1,0 +1,17 @@
+* The caller creates an owned reference target. The helper explicitly ends
+* that borrowed target's lifetime and returns its ordinary value unchanged.
+* This reaches the checkpoint's canonical reference-control duty gate without
+* MKREF's unrelated unknown numeric effects inside the selected helper.
+.globals=0
+main() .locals=4 .entry=program-default
+null r0
+load r0,9
+mkref r1,r0
+call1 r2,end_target(),r0
+refvalid r3,r1
+itos r3
+say r3
+ret 0
+end_target() .locals=0
+endlife a1
+ret a1

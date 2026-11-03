@@ -3,7 +3,8 @@
 **Status: this design is approved. Native VM preparation, the shared Level L
 foundation and the subsequent native RXAS/core gate are qualified within the
 local and bounded SAN scopes recorded in the [single toolchain plan](../PLAN.md).
-Inliner2 remains unimplemented.** This document owns
+The inliner2 scalar checkpoint is locally qualified; wider direct calls,
+exit duties and adapters remain open.** This document owns
 semantics and mapping rules; the plan owns numbered outcomes, tasks and gates.
 Inliner1 is not the implementation baseline for the new service.
 
@@ -77,6 +78,11 @@ shared target data, not serialized proof recipes or a new execution mechanism.
   later body operations may modify/link it. a1+ borrow actual pointers, with
   independently mutable callee slot views. Repeated actuals may alias values
   while their slots remain distinct.
+- Callee g slots initially name the selected module's canonical global bases,
+  even when the caller has LINKed or SWAPped an active g slot. Give the clone
+  independent views of those bases; a same-module g number alone is not a
+  valid active-binding mapping. Keep the caller's bindings and restoration
+  separate.
 - Fixed CALL1–CALL4 capture explicit result/actual pointers before initializer
   ingress; ordinary counted calls capture their count/result/window after it.
   Zero-actual CALL clears its result before ingress and resolves the result
@@ -100,6 +106,11 @@ body opcodes retain their database-described effects without inliner value
 interpretation or a per-opcode permission list. A physical parent/register/raw
 caller-address observation needs a concrete equivalent or a named retained-call
 reason. Logical diagnostic labels alone cannot satisfy an operational read.
+Addressed binding sources use the shared target reference-view selector and
+anchor descriptors. A known selector maps to the corresponding formal view;
+a finite scattered selector can dispatch across views; an original contiguous
+dynamic window can remain an affine window. Do not infer absence of an addressed
+source from the catalogue's `implicit` bit alone.
 
 ### Coherent implementation and early representability
 
@@ -198,8 +209,9 @@ stable module/artifact identities, reader/writer and `llfileoutput..publish`.
 It does not call native compiler/assembler/linker backends. Ordinary native
 assembly/link/VM execution remains an independent downstream check.
 
-Initial engineering defaults reuse the shared 1,000,000-entry/work and 64 MiB
-byte envelopes. Charge cumulative service work and retained candidate bytes;
+Initial engineering defaults use 1,000,000 entries, 64 MiB of bytes and
+10,000,000 cumulative work units across the composed shared analyses and
+construction. Charge cumulative service work and retained candidate bytes;
 do not reset a full allowance at each site. Separate initial policy caps are one
 expanded site per request, depth one and 4,096 added records/locals, sufficient
 for this first proof while bounding accidental recursive/growth work. The

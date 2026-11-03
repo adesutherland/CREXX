@@ -182,6 +182,8 @@ endif()
 
 if(CREXX_BUILD_TARGET_IO)
   add_subdirectory(io)
+  add_subdirectory("${CMAKE_SOURCE_DIR}/research/level-l/toolchain"
+    "${CMAKE_BINARY_DIR}/research/level-l/toolchain")
   if(BUILD_TESTING)
     add_subdirectory("${CMAKE_SOURCE_DIR}/research/level-l/toolchain/tests"
       "${CMAKE_BINARY_DIR}/research/level-l/toolchain/tests")
