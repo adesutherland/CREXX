@@ -1,9 +1,13 @@
 # RXAS Instruction Inventory
 
-This inventory is for coverage validation. Every mnemonic from `rxas -i` should appear exactly once with its current primary skeleton section.
+This inventory indexes the documented instructions. Every documented mnemonic
+should appear exactly once with its current primary section. The source-accepted
+inventory comes from `rxas -i` and the canonical opcode table; current reference
+gaps are `pgetf`, `pgeti`, `psetf`, `pseti`, and `signalorigin`.
 
-- Unique mnemonics: 379
-- Opcode/form rows: 585
+- Documented unique mnemonics: 379
+- Documented opcode/form rows: 585
+- Source-accepted inventory: 384 mnemonics and 590 opcode/form rows.
 
 ## Section Counts
 
@@ -17,8 +21,8 @@ This inventory is for coverage validation. Every mnemonic from `rxas -i` should 
 | [Strings And Characters](instructions/06-strings-and-characters.md) | 31 |
 | [Binary Memory](instructions/07-binary-memory.md) | 41 |
 | [Arrays, Attributes, References, And Objects](instructions/08-arrays-attributes-references-and-objects.md) | 37 |
-| [I/O, Sockets, Processes, And Time](instructions/09-io-sockets-processes-and-time.md) | 48 |
-| [Signals, Breakpoints, And Runtime](instructions/10-signals-breakpoints-and-runtime.md) | 19 |
+| [I/O, Sockets, Processes, And Time](instructions/09-io-sockets-processes-and-time.md) | 49 |
+| [Signals, Breakpoints, And Runtime](instructions/10-signals-breakpoints-and-runtime.md) | 18 |
 | [Metadata And Introspection](instructions/11-metadata-and-introspection.md) | 23 |
 | [Large And Fused Instructions](instructions/12-large-instructions.md) | 29 |
 | [Uncategorized Review](instructions/99-uncategorized-review.md) | 0 |
@@ -100,6 +104,7 @@ This inventory is for coverage validation. Every mnemonic from `rxas -i` should 
 | `chancancel` | 1 | [I/O, Sockets, Processes, And Time](instructions/09-io-sockets-processes-and-time.md#chancancel) |
 | `chanclose` | 1 | [I/O, Sockets, Processes, And Time](instructions/09-io-sockets-processes-and-time.md#chanclose) |
 | `chanopen` | 1 | [I/O, Sockets, Processes, And Time](instructions/09-io-sockets-processes-and-time.md#chanopen) |
+| `chanrelease` | 1 | [I/O, Sockets, Processes, And Time](instructions/09-io-sockets-processes-and-time.md#chanrelease) |
 | `chanstart` | 1 | [I/O, Sockets, Processes, And Time](instructions/09-io-sockets-processes-and-time.md#chanstart) |
 | `chanwait` | 1 | [I/O, Sockets, Processes, And Time](instructions/09-io-sockets-processes-and-time.md#chanwait) |
 | `cnop` | 2 | [Program Control And Calls](instructions/01-program-control.md#cnop) |
@@ -338,7 +343,6 @@ This inventory is for coverage validation. Every mnemonic from `rxas -i` should 
 | `signalt` | 2 | [Signals, Breakpoints, And Runtime](instructions/10-signals-breakpoints-and-runtime.md#signalt) |
 | `sigpop` | 1 | [Signals, Breakpoints, And Runtime](instructions/10-signals-breakpoints-and-runtime.md#sigpop) |
 | `sigpush` | 1 | [Signals, Breakpoints, And Runtime](instructions/10-signals-breakpoints-and-runtime.md#sigpush) |
-| `sigret` | 1 | [Signals, Breakpoints, And Runtime](instructions/10-signals-breakpoints-and-runtime.md#sigret) |
 | `sigshalt` | 1 | [Signals, Breakpoints, And Runtime](instructions/10-signals-breakpoints-and-runtime.md#sigshalt) |
 | `slt` | 3 | [Strings And Characters](instructions/06-strings-and-characters.md#slt) |
 | `slte` | 3 | [Strings And Characters](instructions/06-strings-and-characters.md#slte) |

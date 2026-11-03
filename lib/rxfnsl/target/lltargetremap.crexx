@@ -165,6 +165,9 @@ mapping: class
   _started = .int
   _affinefunction = .int
   _affineprefix = .int
+  _bankfunction = .int
+  _bankprefix = .int
+  _banksuffix = .int
   _status = .string
   _message = .string
   _work = .int
@@ -255,6 +258,7 @@ mapping: class
   affine: method = .int
     arg functionid = .int, prefix = .int
     if valid() = 0 | _started then do; call reject('invalid','LL_TARGET_REMAP: affine layout must precede rewrites'); return 0; end
+    if _bankfunction <> 0 then do; call reject('invalid','LL_TARGET_REMAP: bank layout already fixed'); return 0; end
     source = dereference _owner; destination = dereference _target; graph_ref = source.ir(); graph = dereference graph_ref
     if prefix < 0 | functionid < 2 | functionid > graph.functions() then do; call reject('invalid','LL_TARGET_REMAP: invalid affine source/prefix'); return 0; end
     body = source.body(functionid)
@@ -270,8 +274,35 @@ mapping: class
     if _affinefunction <> 0 & (_affinefunction <> functionid | _affineprefix <> prefix) then do; call reject('invalid','LL_TARGET_REMAP: conflicting affine layout'); return 0; end
     _affinefunction = functionid; _affineprefix = prefix
     return 1
+  /** Preserve explicit r/g/a bank identities while inserting both an owned
+   * local prefix and a borrowed local suffix. Argument-relative addressing
+   * remains bank-relative; this is deliberately not a packed-window proof.
+   * @param functionid Exact original physical body.
+   * @param prefix Added local slots preceding its original r bank.
+   * @param suffix Added local slots following its original r bank.
+   * @return One when the structural map is checked, zero on refusal.
+   */
+  banks: method = .int
+    arg functionid = .int, prefix = .int, suffix = .int
+    if valid() = 0 | _started then do; call reject('invalid','LL_TARGET_REMAP: bank layout must precede rewrites'); return 0; end
+    source = dereference _owner; destination = dereference _target; graph_ref = source.ir(); graph = dereference graph_ref
+    if prefix < 0 | suffix < 0 | functionid < 2 | functionid > graph.functions() then do; call reject('invalid','LL_TARGET_REMAP: invalid bank layout'); return 0; end
+    body = source.body(functionid)
+    if prefix > 2147483647 - body.locals() | suffix > 2147483647 - body.locals() - prefix then do; call reject('limit','LL_RESOURCE_LIMIT: target.remap bank extent'); return 0; end
+    if destination.locals() <> body.locals() + prefix + suffix | destination.globals() <> source.globals() | _samemodule = 0 then do; call reject('invalid','LL_TARGET_REMAP: bank layout extent/module mismatch'); return 0; end
+    if _affinefunction <> 0 | _bankfunction <> 0 then do; call reject('invalid','LL_TARGET_REMAP: layout already fixed'); return 0; end
+    do i = 1 to _old[0]
+      if reserve(0,1) = 0 then return 0
+      old = _old[i]; replacement = _new[i]
+      if old.kind() <> 'R' | old.procedureid() <> functionid then iterate
+      expected = old.index(); if old.bank() = 'r' then expected = expected + prefix
+      if replacement.bank() <> old.bank() | replacement.index() <> expected then do; call reject('invalid','LL_TARGET_REMAP: explicit map conflicts with bank layout'); return 0; end
+    end
+    _bankfunction = functionid; _bankprefix = prefix; _banksuffix = suffix
+    return 1
   bind: method = .int
     arg old = .lltarget..operand, replacement = .lltarget..operand
+    expected = .int
     if valid() = 0 then return 0
     if old.kind() <> replacement.kind() | wordpos(old.kind(),'R L P') = 0 then do; call reject('invalid','LL_TARGET_REMAP: typed binding mismatch'); return 0; end
     source = dereference _owner; destination = dereference _target
@@ -280,6 +311,10 @@ mapping: class
       if _affinefunction = old.procedureid() then do
         expected = old.index(); if old.bank() = 'r' then expected = expected + _affineprefix
         if replacement.bank() <> old.bank() | replacement.index() <> expected then do; call reject('invalid','LL_TARGET_REMAP: explicit map conflicts with affine layout'); return 0; end
+      end
+      if _bankfunction = old.procedureid() then do
+        expected = old.index(); if old.bank() = 'r' then expected = expected + _bankprefix
+        if replacement.bank() <> old.bank() | replacement.index() <> expected then do; call reject('invalid','LL_TARGET_REMAP: explicit map conflicts with bank layout'); return 0; end
       end
       graph_ref = source.ir(); graph = dereference graph_ref; store_ref = graph.storage(); store = dereference store_ref
       if old.slotid() < 1 | old.slotid() > store.count(5) | old.procedureid() < 2 | old.procedureid() > graph.functions() then do; call reject('invalid','LL_TARGET_OWNER: invalid source slot'); return 0; end
@@ -391,6 +426,7 @@ mapping: class
     return 1
   mapped: method = .lltarget..operand
     arg value = .lltarget..operand
+    index = .int
     do i = 1 to _old[0]
       if reserve(0,1) = 0 then return .lltarget..operand()
       old = _old[i]
@@ -400,8 +436,13 @@ mapping: class
     end
     if value.kind() = 'R' & value.owner() = _revision & value.procedureid() = _affinefunction then do
       index = value.index(); if value.bank() = 'r' then index = index + _affineprefix
-      destination = dereference _target
-      return destination.reg(value.bank(),index)
+      affine_destination = dereference _target
+      return affine_destination.reg(value.bank(),index)
+    end
+    if value.kind() = 'R' & value.owner() = _revision & value.procedureid() = _bankfunction then do
+      index = value.index(); if value.bank() = 'r' then index = index + _bankprefix
+      bank_destination = dereference _target
+      return bank_destination.reg(value.bank(),index)
     end
     call reject('keep','remap.reference.missing')
     return .lltarget..operand()
@@ -506,6 +547,27 @@ mapping: class
           if old.kind() = 'R' & (old.bank() <> replacement.bank() | old.index() <> replacement.index()) then layout = 0
         end
         if _affinefunction = item.procedureid() then layout = 1
+        if _bankfunction = item.procedureid() then do
+          /* Only explicit argument-relative selectors are invariant under
+           * the inserted r-bank hole. Windows and packed/local selectors
+           * need their own construction/normalization at the client owner. */
+          layout = 0; argumentrefs = 0
+          if _relocation.provided() then do
+            profile_ref = _relocation.profile()
+            profile = dereference profile_ref; instruction = profile.instruction(opid)
+            complete = instruction.complete('references')
+            do i = 1 to instruction.references()
+              if reserve(0,1) = 0 then do; complete = 0; leave; end
+              ref = instruction.ref(i)
+              if ref.kind() = 'address' then do
+                if ref.addresskind() = 'argument' then argumentrefs = argumentrefs + 1
+                else complete = 0
+              end
+              else if ref.kind() <> 'explicit' & ref.kind() <> 'metadata' then complete = 0
+            end
+            layout = complete & argumentrefs > 0
+          end
+        end
         if layout = 0 then call reject('keep','remap.implicit.window.unproved')
       end
     end
@@ -993,7 +1055,7 @@ correspondence: class
         do j = 1 to sourcecfg.outedges(a.id())
           if spend() = 0 then return
           ae = sourcecfg.outedge(a.id(),j); be = candidatecfg.outedge(b.id(),j)
-          if ae.role() <> be.role() | ae.phase() <> be.phase() | ae.signalname() <> be.signalname() | ae.complete() <> be.complete() | ae.exposure() <> be.exposure() | ae.asynchronous() <> be.asynchronous() | ae.boundarykind() <> be.boundarykind() | ae.regioncomplete() <> be.regioncomplete() | ae.regionexits() <> be.regionexits() | ae.coldactions() <> be.coldactions() then do; ignored = fail('unknown','correspondence.edge.changed'); return; end
+          if ae.role() <> be.role() | ae.phase() <> be.phase() | ae.signalname() <> be.signalname() | ae.complete() <> be.complete() | ae.exposure() <> be.exposure() | ae.asynchronous() <> be.asynchronous() | ae.callbackorigin() <> be.callbackorigin() | ae.callcauseordinal() <> be.callcauseordinal() | ae.boundarykind() <> be.boundarykind() | ae.regioncomplete() <> be.regioncomplete() | ae.regionexits() <> be.regionexits() | ae.coldactions() <> be.coldactions() then do; ignored = fail('unknown','correspondence.edge.changed'); return; end
           targetinstall = 0
           if ae.policyinstallation() > 0 then do
             if ae.policyinstallation() > _operations[0] then do; ignored = fail('invalid','correspondence.edge.policy.missing'); return; end

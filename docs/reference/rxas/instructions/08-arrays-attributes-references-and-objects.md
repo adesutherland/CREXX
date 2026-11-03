@@ -413,13 +413,17 @@ Rebind a local register to argument storage in the current frame.
 Argument storage follows the frame's global and local register regions; the VM
 adds those region sizes internally. `rLocal` becomes a live alias and can later
 be restored with `unlink`. The first form uses an integer literal; the dynamic
-form uses an integer register plus a literal.
+form uses an integer register plus a literal. The resulting index must be
+nonnegative and name an available argument-region slot (`a0` or a supplied
+`a1` and above). Negative values do not designate locals or globals, even if
+the unchecked address calculation happens to reach one.
 
 ### Signals
 
-The VM performs no runtime argument-bound check in this opcode. The compiler or
-hand-written caller must ensure the computed slot exists; an invalid slot is
-undefined behavior rather than `OUT_OF_RANGE`.
+The VM performs no runtime argument-bound check in this opcode for performance.
+The compiler or hand-written caller must ensure the computed argument index is
+valid; a negative or out-of-range index is an invalid program with undefined
+behavior rather than a guaranteed `OUT_OF_RANGE` signal.
 
 ### Example
 

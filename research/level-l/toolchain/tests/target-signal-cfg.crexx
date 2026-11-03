@@ -375,7 +375,7 @@ callcauses: procedure = .int
   cfg = .lltargetcfg..graph(reference target,reference profile); catalog = .llrxascatalog..catalog()
   failures = failures + check(cfg.status() = 'ok','typed local CALL cause graph builds')
   if cfg.status() <> 'ok' then do; say cfg.message(); return failures; end
-  item = target.at(innercall); absent = 0; framehook = 0; sync = 0; named = 0; aggregate = 0; callbacks = 0
+  item = target.at(innercall); absent = 0; framehook = 0; sync = 0; named = 0; provider = 0; callbacks = 0; rootcallback = 0
   resources = catalog.callbackmask('output'); bit = catalog.callbackmask('capacity'); assembler ior resources,resources,bit
   do i = 1 to catalog.callcauses(item.opcode())
     cause = profile.callcause(innercall,i)
@@ -388,9 +388,13 @@ callcauses: procedure = .int
   end
   do i = 1 to cfg.outedges(innercall)
     edge = cfg.outedge(innercall,i)
-    if allocation > 0 & pos('.call-cause.' || allocation || '.sync.',edge.boundaryid()) > 0 & edge.signalname() = 'FAILURE' then allocationedge = allocationedge + 1
-    if pos('.call-cause.',edge.boundaryid()) > 0 & edge.signalname() = 'FAILURE' then named = named + 1
-    if edge.signalname() = '*' & edge.phase() = 'partial' & pos('.call-cause.',edge.boundaryid()) = 0 then aggregate = 1
+    if allocation > 0 & edge.callcauseordinal() = allocation & edge.signalname() = 'FAILURE' then allocationedge = allocationedge + 1
+    if edge.callcauseordinal() > 0 then do
+      edgecause = cfg.callcause(edge.id())
+      if edge.signalname() = 'FAILURE' then named = named + 1
+      if edgecause.kind() = 'provider' & edge.signalname() = '*' & edge.phase() = 'unknown' then provider = 1
+    end
+    if edge.callbackorigin() & edge.callcauseordinal() = 0 & edge.signalname() = '*' then rootcallback = 1
   end
   row = profile.instruction(innercall)
   do i = 1 to row.actions()
@@ -398,7 +402,7 @@ callcauses: procedure = .int
     if action.kind() = 'callback' & action.detail() = 'catalog.callback.call-frame' then callbacks = callbacks + 1
   end
   failures = failures + check(absent = 3 & framehook = 0 & sync = 0,'local target/kind/initializer are exact and value-only synchronization adds no callback cause: absent=' || absent || '/frame=' || framehook || '/sync=' || sync)
-  failures = failures + check(named >= 2 & aggregate & profile.callcausescomplete(innercall) = 0,'named layout/allocation FAILURE rows supplement the retained aggregate wildcard')
+  failures = failures + check(named >= 2 & provider & rootcallback & profile.callcausescomplete(innercall) = 0,'named layout/allocation causes remain distinct from attributed provider and unattributed callback wildcards')
   failures = failures + check(allocation > 0 & allocationedge > 0,'retained real child preserves its exact allocation FAILURE producer independently of captured resources')
   failures = failures + check(callbacks = 0 & profile.callbackpolicyunknown(innercall) = 0 & cfg.localcomplete(target.procedureid('middle')),'exact local provider closure proves structural destinations without inventing a recycler frame hook')
   flow = .lltargetflow..analysis(reference target,reference profile,reference cfg)
@@ -416,6 +420,82 @@ callcauses: procedure = .int
   /* A context-value sync is not an observing/reentrant callback under the
    * enforced decimal registration ABI; numeric state remains a context effect. */
   failures = failures + check(catalog.contextsynccontract() = 'value-only-nonreentrant.v1','canonical catalogue exposes only the enforced decimal sync contract')
+  return failures
+
+/** Every signal projection preserves the exact native cause, independently
+ * of same-named allocator/layout/window rows and unrelated callback paths. */
+callcauseroutes: procedure = .int
+  arg mode = .int
+  failures = 0; i = .int; ignored = .int; installed = .int; staticcauses = 0; initializer = 0; provider = 0; callbacks = 0; ambient = 0; gaps = 0
+  fields = .object[]; seen = .int[]; selected = .lltargettransfer..callcausefact
+  draft = .lltarget..draft('call.cause.routes.' || mode,'fixture:call.cause.routes',0)
+  at = draft.synthetic('typed cause survives local handler and resume projection')
+  body = draft.procedure('main',2,at)
+  ignored = one(body,'null',body.reg('r',0),at)
+  fields[1] = body.reg('r',0) as .object; fields[2] = .lltarget..operand.integer(1) as .object
+  ignored = body.emit('load',fields,at); call objectarraydrop fields
+  if mode = 1 then installed = one(body,'sigignore',.lltarget..operand.string('FAILURE' as .binary),at)
+  else do
+    if mode = 2 then fields[1] = .lltarget..operand.procedure('observer') as .object
+    else fields[1] = .lltarget..operand.symbol('caught') as .object
+    fields[2] = .lltarget..operand.string('FAILURE' as .binary) as .object
+    if mode = 2 then installed = body.emit('sigcall',fields,at)
+    else installed = body.emit('sigbr',fields,at)
+  end
+  if mode = 4 then do
+    call objectarraydrop fields; fields[1] = body.reg('r',1) as .object; fields[2] = body.reg('r',1) as .object; fields[3] = body.reg('r',1) as .object
+    ignored = body.emit('dcall',fields,at)
+  end
+  call objectarraydrop fields; fields[1] = body.reg('r',1) as .object
+  if mode = 3 then fields[2] = .lltarget..operand.procedure('@2::5') as .object
+  else fields[2] = .lltarget..operand.procedure('leaf') as .object
+  fields[3] = body.reg('r',0) as .object; called = body.emit('call',fields,at)
+  following = one(body,'ret',.lltarget..operand.integer(0),at)
+  caught = label(body,'caught',at); ignored = one(body,'ret',.lltarget..operand.integer(1),at)
+  body = draft.procedure('leaf',0,at); ignored = one(body,'ret',.lltarget..operand.integer(7),at)
+  body = draft.procedure('observer',0,at); ignored = one(body,'ret',.lltarget..operand.integer(0),at)
+  target = draft.finish(); failures = failures + check(target.valid(),'typed CALL route source validates ' || mode)
+  if target.valid() = 0 then do; say target.error(); return failures; end
+  profile = .lltargettransfer..profile.closedmain(reference target,target.procedureid('main'),'closed-main-default-halt.v1')
+  cfg = .lltargetcfg..graph(reference target,reference profile)
+  failures = failures + check(cfg.status() = 'ok','typed CALL route graph builds ' || mode)
+  if cfg.status() <> 'ok' then do; say cfg.message(); return failures; end
+  do i = 1 to cfg.outedges(called)
+    edge = cfg.outedge(called,i); ordinal = edge.callcauseordinal()
+    if ordinal = 0 then do
+      unattributed = cfg.callcause(edge.id())
+      failures = failures + check(unattributed.valid() = 0,'unattributed CALL edge supplies no invented cause ' || mode)
+      if edge.callbackorigin() then callbacks = callbacks + 1
+      if edge.asynchronous() then ambient = ambient + 1
+      if pos('.reachable-callback.',edge.boundaryid()) > 0 then gaps = gaps + 1
+      iterate
+    end
+    cause = cfg.callcause(edge.id())
+    failures = failures + check(cause.valid() & cause.operation() = called & cause.ordinal() = ordinal & edge.callbackorigin() = 0 & edge.asynchronous() = 0,'CALL edge resolves its exact checked source/ordinal ' || mode)
+    if cause.kind() = 'provider' & edge.signalname() = '*' & cause.status() = 'unknown' & edge.phase() = 'unknown' then provider = provider + 1
+    if cause.kind() = 'initializer' & edge.signalname() = '*' & cause.names() = 'FAILURE' & cause.status() = 'unknown' then initializer = initializer + 1
+    route = edge.policyinstallation() = installed & edge.signalname() = 'FAILURE'
+    if mode = 1 then route = route & edge.role() = 'skip' & edge.targetop() = following
+    else if mode = 2 then route = route & edge.role() = 'resumed' & edge.targetop() = following
+    else route = route & edge.role() = 'handler' & edge.targetop() = caught
+    if wordpos(cause.kind(),'window frame-layout frame-allocation') > 0 & route then do
+      if ordinal > seen[0] then seen[ordinal] = 0
+      if seen[ordinal] = 0 then do; staticcauses = staticcauses + 1; seen[ordinal] = 1; end
+      failures = failures + check(edge.phase() = cause.phase() & cause.condition() <> '','handler/resume preserves native phase and condition ' || mode)
+      if cause.kind() = 'frame-allocation' then selected = cause
+    end
+  end
+  failures = failures + check(staticcauses = 3 & selected.valid(),'same-name WINDOW, FRAME_LAYOUT and FRAME_ALLOCATION remain three typed local routes ' || mode)
+  failures = failures + check(provider > 0 & callbacks > 0 & ambient > 0,'provider wildcard remains separate from unattributed operation callback and ambient routes ' || mode)
+  if mode = 3 then failures = failures + check(initializer > 0,'propagated initializer fallback FAILURE is not a complete signal-name proof')
+  if mode = 4 then failures = failures + check(gaps > 0,'earlier callback policy gaps remain unattributed to the later CALL cause')
+  replacement = .lltarget..draft('call.cause.replacement.' || mode,'fixture:call.cause.replacement',0)
+  replacementat = replacement.synthetic('replace proof owner with another initialized checked module')
+  replacementbody = replacement.procedure('main',0,replacementat)
+  ignored = one(replacementbody,'ret',.lltarget..operand.integer(0),replacementat)
+  target = replacement.finish()
+  failures = failures + check(target.valid(),'stale-owner control replaces its source with an initialized module ' || mode)
+  failures = failures + check(selected.valid() = 0 & cfg.status() = 'invalid','replacing the exact source expires projected CALL-cause facts ' || mode)
   return failures
 
 /** Provider structural policy is independent of a later caller host effect.
@@ -567,6 +647,7 @@ policyreachability: procedure = .int
   do i = 1 to cfg.edges()
     row = cfg.edge(i)
     if row.boundarykind() <> 'callback-policy' | pos('.reachable-callback.',row.boundaryid()) = 0 then iterate
+    failures = failures + check(row.callbackorigin() = 0,'earlier callback policy gaps never acquire the later operation own-callback origin ' || mode)
     if row.sourceop() = root then rootgap = 1
     if row.sourceop() = early & row.phase() = 'before' & row.asynchronous() = 0 then earlygap = 1
     if row.sourceop() = later & row.phase() = 'before' & row.asynchronous() = 0 then lategap = 1
@@ -742,6 +823,7 @@ main: procedure = .int
   failures = failures + postwritediamond(0) + postwritediamond(1)
   failures = failures + checkpointreplays()
   failures = failures + callcauses()
+  do variant = 0 to 4; failures = failures + callcauseroutes(variant); end
   do variant = 0 to 5; failures = failures + callbackcontrol(variant); end
   do variant = 0 to 7; failures = failures + policyreachability(variant); end
   do variant = 0 to 6; failures = failures + localproviderpolicy(variant); end

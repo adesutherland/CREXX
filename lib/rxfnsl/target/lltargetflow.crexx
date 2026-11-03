@@ -1252,7 +1252,7 @@ siteentryquery: class
       if e > 0 then do
         if spend(e + 1) = 0 then return 0
         edge = cfg.outedge(item.id(),e); edgeid = edge.id()
-        if cfg.edgefeasible(edgeid) = 0 then iterate
+        if owner.edgefeasible(edgeid) = 0 then iterate
         if allpaths = 0 then do
           if edge.targetop() = 0 then iterate
           if _cone.contains(edge.targetop()) = 0 then iterate
@@ -2708,6 +2708,8 @@ analysis: class
     end
     if callentry & exceptional = 0 & callbackpending = 0 & deferredabi = 0 then
       current = isolatedcallstate(instruction,callincoming,current)
+    if callentry & callbackpending = 0 & deferredabi = 0 then
+      current = callreferences(instruction,callincoming,current)
     return current
   capacitywrites: method = .void
     arg instruction = .lltargettransfer..instruction, incoming = .state, expose current = .state, exceptional = .int
@@ -2789,6 +2791,32 @@ analysis: class
       if value.known() & literal.kind() = 'I' & literal.index() = 0 then return 0
     end
     return 1
+  /** Only typed own-callback producers can disappear from point flow. The
+   * native CFG remains a conservative supergraph. A nonempty complete action
+   * inventory must independently disprove every callback from immutable entry
+   * captures; delegated providers and hidden ABI/departure remain possible. */
+  currentedgepossible: method = .int
+    arg edge = .lltargetcfg..edge
+    cfg = dereference _cfg
+    if cfg.edgefeasible(edge.id()) = 0 then return 0
+    if edge.callbackorigin() = 0 | _premise <> 'canonical' then return 1
+    operation = edge.sourceop()
+    if operation < 1 | operation > _beforepresent[0] then return 1
+    if _beforepresent[operation] = 0 then return 1
+    profile = dereference _transfers; instruction = profile.instruction(operation); item = instruction.record()
+    catalog = .llrxascatalog..catalog()
+    if item.kind() <> 'instruction' then return 1
+    if catalog.callinvokes(item.opcode()) then return 1
+    before = _before[operation] as .state; found = 0
+    do i = 1 to instruction.actions()
+      if spend(1) = 0 then return 1
+      action = instruction.action(i)
+      if action.kind() <> 'callback' then iterate
+      found = 1
+      if wordpos(action.detail(),'catalog.callback.abi catalog.callback.departure') > 0 then return 1
+      if callbackpossible(instruction,action,.cell(),before) then return 1
+    end
+    return found = 0
   callbackbarrier: method = .void
     arg expose current = .state, functionid = .int, observe = .int, preservebindings = 0
     if spend(current.count() + current.registers() + _storefunction[0] + 1) = 0 then return
@@ -2905,6 +2933,166 @@ analysis: class
       end
       call result.setlifetime(storage,incoming.lifetime(storage),incoming.generation(storage))
       call result.setcapacity(storage,incoming.capacityclean(storage))
+    end
+    return result
+  /** A resource-only call projection needs every feasible delivery route
+   * closed. Default IGNORE skips synchronously or resumes the committed async
+   * successor without a handler. Inherited/resuming handlers remain possible
+   * parent writers; an ordinary local normal/table edge is not a handler. */
+  referencecalledges: method = .int
+    arg operation = .int
+    cfg = dereference _cfg
+    do i = 1 to cfg.outedges(operation)
+      if spend(i + 1) = 0 then return 0
+      edge = cfg.outedge(operation,i)
+      if currentedgepossible(edge) = 0 then iterate
+      if edge.complete() = 0 | edge.regioncomplete() = 0 then return 0
+      if edge.targetblock() > 0 then do
+        if wordpos(edge.role(),'normal table') > 0 then do
+          if edge.phase() <> 'none' | edge.asynchronous() then return 0
+          if edge.exposure() <> '' & edge.exposure() <> 'local' then return 0
+        end
+        else if edge.role() = 'skip' then do
+          if edge.exposure() = 'program-default-ignore' then do
+            if edge.asynchronous() then return 0
+          end
+          else if edge.exposure() = 'program-default-ignore-async' then do
+            if edge.asynchronous() = 0 | edge.phase() <> 'after' then return 0
+          end
+          else return 0
+        end
+        else return 0
+      end
+    end
+    return 1
+  /** Existing child point facts prove this closure, never a provisional own
+   * result or a synthetic finite argument count. Resource COPY hooks, raw
+   * parents, descriptor/attribute indirection and recursive cones stay unknown.
+   * Ordinary numeric setters affect only the child's real frame. */
+  referencecallbody: method = .int
+    arg functionid = .int, stack = ''
+    i = .int; j = .int; overlap = .int; mask = .int; bit = .int; returns = 0; child = .int; storage = .int
+    instruction = .lltargettransfer..instruction; action = .lltargettransfer..action; view = .lltargettransfer..refview
+    before = .state; resource = .lltargetflow..abiresource
+    if functionid < 2 | words(stack) >= 32 | wordpos(functionid as .string,stack) > 0 then return 0
+    target = dereference _owner; profile = dereference _transfers; cfg = dereference _cfg; catalog = .llrxascatalog..catalog()
+    body = target.body(functionid); stack = strip(stack || ' ' || functionid)
+    if spend(body.records() * 4 + 1) = 0 then return 0
+    do i = 1 to body.records()
+      item = body.record(i)
+      if item.kind() <> 'instruction' then iterate
+      if _beforepresent[item.id()] = 0 then do
+        index = dereference _index
+        if index.reachable(cfg.projectedblock(item.id())) then return 0
+        iterate
+      end
+      code = item.opcode(); instruction = profile.instruction(item.id()); before = _before[item.id()] as .state
+      if catalog.framecontrolstate(code) <> 'known' | catalog.observations(code) <> 0 then return 0
+      mask = catalog.framecontrolmask(code)
+      do j = 1 to 4
+        bit = catalog.framecontrolmasknamed(word('unknown policy handlers scope',j)); assembler iand overlap,mask,bit
+        if overlap then return 0
+      end
+      bit = catalog.framecontrolmasknamed('ancestor-references'); assembler iand overlap,mask,bit
+      if overlap & catalog.returnkind(code) <> 2 then return 0
+      do j = 1 to 5
+        if instruction.complete(word('references effects components bindings order',j)) = 0 then return 0
+      end
+      do j = 1 to instruction.references()
+        if spend(1) = 0 then return 0
+        view = instruction.ref(j)
+        if view.kind() = 'address' then do
+          if wordpos(view.addresskind(),'localindex argument') = 0 then return 0
+        end
+      end
+      do j = 1 to instruction.actions()
+        if spend(1) = 0 then return 0
+        action = instruction.action(j)
+        if action.kind() = 'unknown' then return 0
+        if action.kind() = 'callback' then do
+          if wordpos(action.detail(),'catalog.callback.abi catalog.callback.departure') = 0 then do
+            if callbackpossible(instruction,action,.cell(),before) then return 0
+          end
+        end
+      end
+      if referencecalledges(item.id()) = 0 then return 0
+      if catalog.callinvokes(code) then do
+        if profile.callframedeferred(item.id()) = 0 then return 0
+        child = profile.calllocaltarget(item.id())
+        if referencecallbody(child,stack) = 0 then return 0
+      end
+      if catalog.returnkind(code) = 0 then iterate
+      returns = returns + 1
+      if catalog.returnkind(code) = 2 then do
+        storage = refstorage(instruction,operandref(instruction,catalog.returnsource(code)),before)
+        resource = abiresourcepoint(before,storage)
+        /* Stage1 owns COPY's source-hook and cleanup-only destination rule. */
+        if resource.referenceabsent() = 0 then return 0
+        if abicondition('return-register',resource,resource,'copy',1,0,1) <> '' then return 0
+      end
+    end
+    return returns > 0
+  /** Exclude an owned base from every possible captured actual, using the
+   * post-preparation snapshot. An unknown extent denotes the entire following
+   * physical range, not a fabricated prefix/count. Every authored slot in that
+   * range is materialized; untouched tail entries are borrowed and cannot name
+   * this invocation's independently owned backing. */
+  referencecallunexposed: method = .int
+    arg instruction = .lltargettransfer..instruction, incoming = .state, storage = .int
+    i = .int; reg = .int; active = .int; packed = .int; base = .int
+    target = dereference _owner; catalog = .llrxascatalog..catalog(); item = instruction.record()
+    ordinals = translate(catalog.callactuals(item.opcode()),' ',',')
+    if catalog.callcount(item.opcode()) = 0 then do
+      do i = 1 to words(ordinals)
+        if spend(instruction.references() + 1) = 0 then return 0
+        active = refstorage(instruction,operandref(instruction,word(ordinals,i) as .int),incoming)
+        if active = 0 | active = storage then return 0
+      end
+      return 1
+    end
+    value = item.operand(catalog.callwindow(item.opcode())); body = target.body(instruction.function())
+    base = value.index()
+    if value.bank() = 'g' then base = base + body.locals()
+    else if value.bank() = 'a' then base = base + body.locals() + target.globals()
+    else if value.bank() <> 'r' then return 0
+    do reg = 1 to _regfunction[0]
+      if spend(1) = 0 then return 0
+      if _regfunction[reg] <> instruction.function() | wordpos(_regbank[reg],'r g a') = 0 then iterate
+      packed = _regindex[reg]
+      if _regbank[reg] = 'g' then packed = packed + body.locals()
+      else if _regbank[reg] = 'a' then packed = packed + body.locals() + target.globals()
+      if packed <= base then iterate
+      active = incoming.mapping(reg)
+      if active = 0 | active = storage then return 0
+    end
+    return 1
+  /** Recover only independently proved reference absence across a real child.
+   * Scalar values, availability/dirty origins, lifetimes and capacity retain
+   * their conservative CALL state. Both failure/IGNORE and successful return
+   * are covered: an inaccessible result can keep its incoming reference only
+   * when every reached return either preserves it or copies a clean source. */
+  callreferences: method = .lltargetflow..state
+    arg instruction = .lltargettransfer..instruction, incoming = .state, after = .state
+    i = .int; d = .int; child = .int; referenceid = 0; storage = .int
+    result = after; profile = dereference _transfers; target = dereference _owner; catalog = .llrxascatalog..catalog()
+    if _premise <> 'canonical' | target.globals() <> 0 then return result
+    if profile.callframedeferred(instruction.opid()) = 0 | incoming.ready() = 0 then return result
+    if referencecalledges(instruction.opid()) = 0 then return result
+    child = profile.calllocaltarget(instruction.opid())
+    if referencecallbody(child) = 0 then return result
+    do d = 1 to _resourcedomains[0]
+      domain = profile.domain(_resourcedomains[d])
+      if domain.nativebit() = catalog.componentmask('reference') then referenceid = _resourcedomains[d]
+    end
+    if referenceid = 0 then return result
+    do storage = 1 to _storefunction[0]
+      if spend(1) = 0 then return result
+      if _storefunction[storage] <> instruction.function() | ownedbase(storage) = 0 then iterate
+      value = cellat(incoming,storage,referenceid)
+      if value.presence() <> 'absent' then iterate
+      if referencecallunexposed(instruction,incoming,storage) = 0 then iterate
+      if spend(result.putwork(storage,referenceid)) = 0 then return result
+      call result.put(storage,referenceid,.cell('absent',0,0,'defined','absent'))
     end
     return result
   /** Unknown aggregate signal names/phase do not imply missing resource
@@ -3864,7 +4052,7 @@ analysis: class
       do e = 1 to cfg.outedges(item.id())
         if spend(e + 1) = 0 then return 0
         edge = cfg.outedge(item.id(),e)
-        if cfg.edgefeasible(edge.id()) = 0 | edge.targetblock() = 0 then iterate
+        if currentedgepossible(edge) = 0 | edge.targetblock() = 0 then iterate
         if wordpos(edge.exposure(),'event-binding event-binding-async') = 0 then iterate
         _entrycomplete[root.function()] = 0; _entrydemandcomplete[root.function()] = 0
         _entryreason[root.function()] = 'target.flow.delivery.copy.hook.unproved'; return 0
@@ -3988,7 +4176,9 @@ analysis: class
     do origin = 1 to value.origincount()
       base = value.origin(origin)
       if base < 1 | base > _storefunction[0] then return fail('invalid','target.flow.entry.storage')
-      if _storebank[base] <> 'r' then iterate
+      /* A borrowed private suffix uses R spelling without owning that base,
+       * exactly like a1+/globals. It is never an owned-entry clear target. */
+      if _storebank[base] <> 'r' | ownedbase(base) = 0 then iterate
       if _storefunction[base] <> f then do
         site = returnsite(base,domainid)
         if site = 0 then do; _entrycomplete[f] = 0; _entrydemandcomplete[f] = 0; _entryreason[f] = 'target.flow.return.origin.site.unproved'; if strict then return 0; iterate; end
@@ -4385,7 +4575,8 @@ analysis: class
           e = _edgehead[b]
           do while e > 0
             if spend(1) = 0 then return
-            if _edgepresent[e] then do
+            edge = cfg.edge(e)
+            if _edgepresent[e] & currentedgepossible(edge) then do
                 current = _edge[e] as .state
                 size = joined.count() + current.count() + _regfunction[0] + 1
                 /* Indexed storage/domain rows make merge, copy and equality
@@ -4399,7 +4590,43 @@ analysis: class
             end
             e = _edgenext[e]
           end
-          if joined.ready() = 0 then iterate
+          if joined.ready() = 0 then do
+            /* A captured no-hook proof can retract a previously possible
+             * edge as callee/loop facts improve. Retract its unreachable
+             * block state too; stale RET facts cannot support a caller. */
+            if _incomingpresent[b] then do
+              _incomingpresent[b] = 0; changed = 1; projected = index.firstop(b)
+              do while projected > 0
+                if spend(1) = 0 then return
+                op = cfg.sourceop(projected)
+                if op > 0 then do
+                  record = target.at(op)
+                  if _beforepresent[op] & record.kind() = 'instruction' then do
+                    if catalog.returnkind(record.opcode()) > 0 then do
+                      caller = callheads[f]
+                      do while caller > 0
+                        if spend(1) = 0 then return
+                        callerblock = callblocks[caller]; pendingblocks[callerblock] = 1; pendingreturns[callerblock] = 1
+                        caller = callnext[caller]
+                      end
+                    end
+                  end
+                  _beforepresent[op] = 0; _afterpresent[op] = 0; _capturepresent[op] = 0
+                end
+                projected = index.nextop(projected)
+              end
+              e = _outhead[b]
+              do while e > 0
+                if spend(1) = 0 then return
+                if _edgepresent[e] then do
+                  _edgepresent[e] = 0; edge = cfg.edge(e); targetblock = edge.targetblock()
+                  if targetblock > 0 then pendingblocks[targetblock] = 1
+                end
+                e = _outnext[e]
+              end
+            end
+            iterate
+          end
           if _incomingpresent[b] & revisit = 0 then do
             previous = _incoming[b] as .state
             if spend(joined.count() + previous.count() + joined.registers() + 1) = 0 then return
@@ -4447,8 +4674,15 @@ analysis: class
           e = _outhead[b]
           do while e > 0
             _abicurrent = normalcursor.fork()
-            if cfg.edgefeasible(e) = 0 then do; e = _outnext[e]; iterate; end
-            edge = cfg.edge(e); next = current.copy(); op = edge.sourceop()
+            edge = cfg.edge(e)
+            if currentedgepossible(edge) = 0 then do
+              if _edgepresent[e] then do
+                _edgepresent[e] = 0; changed = 1; targetblock = edge.targetblock()
+                if targetblock > 0 then pendingblocks[targetblock] = 1
+              end
+              e = _outnext[e]; iterate
+            end
+            next = current.copy(); op = edge.sourceop()
             if op > 0 & edge.phase() <> 'none' & edge.role() <> 'normal' & edge.role() <> 'table' & right(edge.exposure(),6) <> '-async' then do
               if _beforepresent[op] then do
                   before = _before[op] as .state; instruction = profile.instruction(op)
@@ -4503,7 +4737,7 @@ analysis: class
           call abipublish(op,0)
           do j = 1 to cfg.outedges(op)
             edge = cfg.outedge(op,j)
-            if cfg.edgefeasible(edge.id()) = 0 then iterate
+            if currentedgepossible(edge) = 0 then iterate
             /* Frozen reached delivery may observe escaped old aliases during
              * raw COPY, before the final shell write kills their origins. */
             if edge.targetblock() > 0 & wordpos(edge.exposure(),'event-binding event-binding-async') > 0 then do
@@ -4552,6 +4786,16 @@ analysis: class
     return _message
   reason: method = .string
     return message()
+  /** Checked point feasibility refines only the CFG's typed own-callback
+   * producers. Missing captures or invalid owners never prove an edge absent.
+   * Intrinsic, ambient and earlier-callback policy-gap rows retain their CFG
+   * feasibility even when this operation has no possible callback. */
+  edgefeasible: method = .int
+    arg edgeid = .int
+    call run()
+    if valid() = 0 then return 1
+    cfg = dereference _cfg; edge = cfg.edge(edgeid)
+    return currentedgepossible(edge)
   /** Current invocation's private resource/escape footprint. This proves no
    * retained native payload, capacity, callback or dirty scalar absent. */
   valid: method = .int
@@ -4995,7 +5239,7 @@ analysis: class
     cfg = dereference _cfg
     if edgeid < 1 | edgeid > cfg.edges() then return .callbackfact(reference self,'unknown','target.flow.delivery.edge.unavailable',0,0,edgeid)
     edge = cfg.edge(edgeid)
-    if cfg.edgefeasible(edgeid) = 0 | wordpos(edge.exposure(),'event-binding event-binding-async') = 0 then return .callbackfact(reference self,'proved','',edge.sourceop(),0,edgeid,0,edge.function())
+    if currentedgepossible(edge) = 0 | wordpos(edge.exposure(),'event-binding event-binding-async') = 0 then return .callbackfact(reference self,'proved','',edge.sourceop(),0,edgeid,0,edge.function())
     return .callbackfact(reference self,'unknown','target.flow.delivery.copy.hook.unproved',edge.sourceop(),0,edgeid,1,edge.function())
   policiesat: method = .int
     arg operation = .int
@@ -5303,7 +5547,7 @@ analysis: class
         complete = 1; call objectarraydrop paths
         do j = 1 to cfg.outedges(op)
           edge = cfg.outedge(op,j)
-          if cfg.edgefeasible(edge.id()) = 0 then do; paths[j] = .accessrow() as .object; iterate; end
+          if currentedgepossible(edge) = 0 then do; paths[j] = .accessrow() as .object; iterate; end
           /* Bound-event delivery overwrites the then-active saved slot and
            * can COPY native payloads into its event tree. This is a future
            * continuation effect, never an install-time value observation. */

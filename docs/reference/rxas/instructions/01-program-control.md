@@ -1197,16 +1197,23 @@ Return from the current procedure, optionally supplying a typed result.
 
 ### Operands And Semantics
 
-The register form full-copies nonlocal/linked storage but may move an ordinary
-callee-local value into the caller's return register before destroying the
-frame. Literal forms write only their respective payload. A void return leaves
-the caller's result as prepared by `call`. Returning from `main()` terminates
-the interpreter; an integer result supplies its process result code.
+The register form assigns the captured return destination with logically
+COPY-equivalent behavior for local, borrowed, and linked sources. It preserves
+storage identities and descriptor targets, performs required native COPY
+effects, then ends callee-owned lifetimes. Returning a descriptor does not
+extend a callee-local target's lifetime. The separate `move` instruction retains
+its storage-relocation semantics.
+
+Integer and float literal forms write only their respective scalar component;
+the string form uses the ordinary string setter. A void return leaves the
+caller's result as prepared by `call`. Returning from `main()` terminates the
+interpreter; an integer result supplies its process result code.
 
 ### Signals
 
-Return itself does not signal. It also participates in signal-handler action
-returns when the current frame is an interrupt frame.
+Return has no intrinsic signal; required native COPY hooks retain their ordinary
+effects. It also participates in signal-handler action returns when the current
+frame is an interrupt frame.
 
 ### Example
 

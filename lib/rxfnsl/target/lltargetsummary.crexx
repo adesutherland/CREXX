@@ -1643,13 +1643,19 @@ analysis: class
       if item.kind() = 'procedure' | flow.reached(item.id()) = 0 then iterate
       instruction = profile.instruction(item.id())
       if instruction.complete('numeric') = 0 then return restorationfailure(sourceop,providerfunction,'target.context.restore.effects.unproved')
-      allfields = 0
+      allfields = 0; numericisolated = profile.callnumericisolated(item.id())
       do j = 1 to instruction.actions()
         if sitespend(1) = 0 then return restorationfailure(sourceop,providerfunction,_sitefailure,'limit')
         action = instruction.action(j)
         if action.kind() = 'callback' & abiaction(action) = 0 then do
-          if callbackmay(item.id(),j,1) then allfields = 1
-          if _sitefailure <> '' then return restorationfailure(sourceop,providerfunction,_sitefailure,'limit')
+          /* Only this complete invocation-only envelope belongs to the real
+           * child. Callback actions and flow/resource effects remain intact;
+           * unrelated callbacks, delivery edges and concrete writes below
+           * retain their own numeric restoration obligations. */
+          if numericisolated = 0 then do
+            if callbackmay(item.id(),j,1) then allfields = 1
+            if _sitefailure <> '' then return restorationfailure(sourceop,providerfunction,_sitefailure,'limit')
+          end
         end
         if action.kind() <> 'context' then iterate
         d = action.domain()

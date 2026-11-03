@@ -362,12 +362,14 @@ unsigned int rxop_activation_effects(int opcode) {
         case OP_GETNUMSTD_REG:
             result |= RXOP_ACTIVATION_NUMERIC; break;
         case OP_METALINKPREG_REG_REG:
-        case OP_METALOADCALLERADDR_REG:
             result |= RXOP_ACTIVATION_FRAME; break;
+        case OP_METALOADCALLERADDR_REG:
+            /* The returned physical continuation offset changes when the
+             * caller's instruction stream is rewritten, without local growth. */
+            result |= RXOP_ACTIVATION_FRAME | RXOP_ACTIVATION_CODE; break;
         case OP_METALOADMODULE_REG_REG:
             result |= RXOP_ACTIVATION_MODULE; break;
         case OP_METALOADINST_REG_REG_REG:
-        case OP_METADECODEINST_REG_REG:
         case OP_METALOADIOPERAND_REG_REG_REG:
         case OP_METALOADFOPERAND_REG_REG_REG:
         case OP_METALOADSOPERAND_REG_REG_REG:
@@ -375,8 +377,6 @@ unsigned int rxop_activation_effects(int opcode) {
         case OP_METALOADDATA_REG_REG_REG:
             result |= RXOP_ACTIVATION_CODE; break;
         case OP_BPON_FUNC:
-        case OP_BPON:
-        case OP_BPOFF:
             result |= RXOP_ACTIVATION_DEBUG; break;
         default: break;
     }
@@ -468,6 +468,8 @@ unsigned int rxop_component_reads(int opcode, size_t operand_index) {
         operand_index == 1) return RXOP_COMPONENT_OBJECT_TYPE;
     if (opcode == OP_ISINITIALIZED_REG_REG && operand_index == 1)
         return RXOP_COMPONENT_ATTRIBUTES;
+    if (opcode == OP_REFVALID_REG_REG && operand_index == 1)
+        return RXOP_COMPONENT_REFERENCE;
     if (opcode >= OP_ICHKRNG_REG_INT_INT &&
         opcode <= OP_ICHKRNG_INT_REG_REG)
         return RXOP_COMPONENT_INTEGER;
@@ -817,7 +819,7 @@ unsigned int rxop_component_writes(int opcode, size_t operand_index) {
         opcode == OP_GETNUMDGTS_REG || opcode == OP_GETNUMFUZ_REG ||
         opcode == OP_GETNUMFRM_REG || opcode == OP_GETNUMCAS_REG ||
         opcode == OP_GETNUMSTD_REG || opcode == OP_ISTYPE_REG_REG_STRING ||
-        opcode == OP_ISINITIALIZED_REG_REG)
+        opcode == OP_ISINITIALIZED_REG_REG || opcode == OP_REFVALID_REG_REG)
         return RXOP_COMPONENT_INTEGER;
     if (opcode == OP_FCOPY_REG_REG || opcode == OP_LOAD_REG_FLOAT)
         return RXOP_COMPONENT_FLOAT;
@@ -911,7 +913,8 @@ unsigned int rxop_component_clears(int opcode, size_t operand_index) {
         return RXOP_COMPONENT_ALL;
     if (operand_index == 0) {
         if (opcode == OP_NULL_REG || opcode == OP_TYPEOF_REG_REG ||
-            opcode == OP_ISTYPE_REG_REG_STRING || opcode == OP_ISINITIALIZED_REG_REG)
+            opcode == OP_ISTYPE_REG_REG_STRING || opcode == OP_ISINITIALIZED_REG_REG ||
+            opcode == OP_REFVALID_REG_REG)
             return RXOP_COMPONENT_ALL;
         if (opcode == OP_SETOBJUNINIT_REG_STRING)
             return RXOP_COMPONENT_ALL & ~RXOP_COMPONENT_OBJECT_TYPE;

@@ -7,6 +7,7 @@ import lltargettransfer
 import lltargetcfg
 import lltargetflow
 import lltargetsummary
+import lltargetnormalize
 import llrxascatalog
 
 check: procedure = .int
@@ -134,10 +135,244 @@ run: procedure = .int
   end
   return failures
 
+/** The nested call remains real when the relay is cloned. Its child's own
+ * numeric setting is restored by that real frame, not by the relay clone. */
+retainedchild: procedure = .int
+  arg dynamic = .int
+  failures = 0; ignored = .int; fields = .object[]; d = .int; referenceid = 0; localnormal = 0; asyncignore = 0
+  draft = .lltarget..draft('context.retained.' || dynamic,'fixture:context.retained',0)
+  at = draft.synthetic('retained child and enclosing frame have separate numeric duties')
+  root = draft.procedure('main',4,at,'',1)
+  ignored = one(root,'null',root.reg('r',0),at)
+  ignored = two(root,'load',root.reg('r',0),.lltarget..operand.integer(7),at)
+  ignored = one(root,'null',root.reg('r',1),at)
+  ignored = two(root,'load',root.reg('r',1),.lltarget..operand.integer(11),at)
+  fields[1] = root.reg('r',2) as .object; fields[2] = .lltarget..operand.procedure('relay') as .object
+  fields[3] = root.reg('r',0) as .object
+  fields[4] = root.reg('r',1) as .object; fields[5] = root.reg('r',0) as .object
+  called = root.emit('call3',fields,at)
+  ignored = one(root,'itos',root.reg('r',2),at)
+  ignored = one(root,'say',root.reg('r',2),at)
+  ignored = two(root,'icopy',root.reg('r',3),root.reg('r',0),at)
+  ignored = one(root,'itos',root.reg('r',3),at)
+  ignored = one(root,'say',root.reg('r',3),at)
+  ignored = two(root,'icopy',root.reg('r',3),root.reg('r',1),at)
+  ignored = one(root,'itos',root.reg('r',3),at)
+  ignored = one(root,'say',root.reg('r',3),at)
+  ignored = one(root,'ret',.lltarget..operand.integer(0),at)
+  relay = draft.procedure('relay',1 + dynamic,at)
+  call objectarraydrop fields
+  if dynamic then do
+    ignored = one(relay,'null',relay.reg('r',1),at)
+    fields[1] = relay.reg('r',0) as .object; fields[2] = relay.reg('r',1) as .object
+  end
+  else do
+    fields[1] = relay.reg('r',0) as .object; fields[2] = .lltarget..operand.procedure('child') as .object
+  end
+  fields[3] = relay.reg('a',0) as .object
+  callname = 'call'; if dynamic then callname = 'dcall'
+  nested = relay.emit(callname,fields,at)
+  relayret = one(relay,'ret',relay.reg('r',0),at)
+  child = draft.procedure('child',1,at)
+  changed = one(child,'setnumdgts',.lltarget..operand.integer(7),at)
+  call objectarraydrop fields
+  fields[1] = child.reg('a',1) as .object; fields[2] = child.reg('a',1) as .object
+  fields[3] = .lltarget..operand.integer(1) as .object
+  ignored = child.emit('iadd',fields,at)
+  ignored = one(child,'null',child.reg('r',0),at)
+  fields[1] = child.reg('r',0) as .object; fields[2] = child.reg('a',1) as .object
+  fields[3] = child.reg('a',2) as .object
+  ignored = child.emit('iadd',fields,at)
+  fields[1] = child.reg('r',0) as .object; fields[2] = child.reg('r',0) as .object
+  fields[3] = child.reg('a',3) as .object
+  ignored = child.emit('iadd',fields,at)
+  ended = one(child,'ret',child.reg('r',0),at)
+  source = draft.finish()
+  failures = failures + check(source.valid(),'nested real-child fixture validates ' || dynamic)
+  if source.valid() = 0 then do; say source.error(); return failures; end
+  profile = .lltargettransfer..profile(reference source)
+  cfg = .lltargetcfg..graph(reference source,reference profile)
+  flow = .lltargetflow..analysis(reference source,reference profile,reference cfg)
+  failures = failures + check(profile.status() = 'ok' & cfg.status() = 'ok' & flow.status() = 'ok','canonical nested real-child evidence builds ' || dynamic)
+  if profile.status() <> 'ok' | cfg.status() <> 'ok' | flow.status() <> 'ok' then do
+    say profile.message(); say cfg.message(); say flow.message(); return failures
+  end
+  summaries = .lltargetsummary..analysis(reference flow)
+  plan = summaries.contextrestoration(called)
+  nestedinstruction = profile.instruction(nested)
+  if dynamic then do
+    failures = failures + check(profile.callframedeferred(nested) = 0 & nestedinstruction.complete('numeric') = 0,'unknown invocation retains its unknown current-frame numeric footprint')
+    failures = failures + check(plan.status() = 'unknown' & plan.reason() = 'target.context.restore.effects.unproved' & enumerable(plan) = 0,'unknown child cannot publish an empty relay restoration duty')
+  end
+  else do
+    failures = failures + check(profile.callframedeferred(nested) & nestedinstruction.complete('numeric'),'exact retained child delegates its propagated numeric uncertainty')
+    do d = 1 to cfg.outedges(nested)
+      edge = cfg.outedge(nested,d)
+      if cfg.edgefeasible(edge.id()) = 0 | edge.targetblock() = 0 then iterate
+      if wordpos(edge.role(),'normal table') > 0 & edge.exposure() = 'local' then localnormal = localnormal + 1
+      if edge.exposure() = 'program-default-ignore-async' & edge.asynchronous() & edge.phase() = 'after' then asyncignore = asyncignore + 1
+    end
+    failures = failures + check(localnormal > 0 & asyncignore > 0,'the positive covers ordinary local and committed default async-IGNORE successors')
+    failures = failures + check(plan.allowed(),'retained numeric child does not block the enclosing relay: ' || plan.reason())
+    if plan.allowed() then failures = failures + check(plan.fields() = 0 & plan.saves() = 0 & plan.exits() = 0,'relay itself has no numeric save or restoration duty')
+    childplan = summaries.contextrestoration(nested)
+    failures = failures + check(childplan.allowed(),'child direct numeric write retains a restoration plan: ' || childplan.reason())
+    if childplan.allowed() then failures = failures + check(childplan.fields() = 1 & childplan.setter(1) = 'setnumdgts' & childplan.exits() = 1 & childplan.exit(1) = ended,'removing the child frame still requires its own digits restoration')
+    instruction = profile.instruction(changed)
+    failures = failures + check(instruction.complete('numeric'),'direct child setter remains represented independently of retained-call isolation')
+    childresource = flow.resourceat(ended,'r',0,0,'base')
+    relayresource = flow.resourceat(relayret,'r',0,0,'base')
+    failures = failures + check(childresource.referenceabsent(),'the child NULL/IADD result has no retained reference at RET')
+    failures = failures + check(relayresource.referenceabsent(),'count-independent returned resources remain reference-free across failure/IGNORE')
+    countresource = flow.resourceat(relayret,'a',0,0,'base')
+    failures = failures + check(countresource.referenceabsent(),'the unknown borrowed tail cannot change the private count backing')
+    normalized = lltargetnormalize..normalize(reference source,reference flow)
+    failures = failures + check(normalized.status() = 'keep' & normalized.complete(source.procedureid('relay')) = 0 & normalized.unknownreason(source.procedureid('relay')) = 'target.flow.call.intrinsic.footprint.unproved','reference-only projection leaves the unknown scalar/dirty call footprint unresolved')
+    if childresource.referenceabsent() = 0 | relayresource.referenceabsent() = 0 then do
+      catalog = .llrxascatalog..catalog()
+      do d = 1 to profile.domains()
+        domain = profile.domain(d)
+        if domain.kind() = 'component' & domain.nativebit() = catalog.componentmask('reference') then referenceid = d
+      end
+      childvalue = flow.componentat(ended,'r',0,referenceid)
+      relayvalue = flow.componentat(relayret,'r',0,referenceid)
+      say 'RETAINED_REFERENCE|flow=' || flow.status() || '|reason=' || flow.message() || '|entry=' || profile.executionreason()
+      say 'RETAINED_REFERENCE|procedure=child|cfg=' || cfg.normalizationcomplete(source.procedureid('child')) || '|reason=' || cfg.normalizationreason(source.procedureid('child')) || '|default-overflow=' || profile.programdefaultresponse(source.procedureid('child'),'OVERFLOW_UNDERFLOW') || '|presence=' || childvalue.presence() || '|absent=' || childresource.referenceabsent()
+      say 'RETAINED_REFERENCE|procedure=relay|count=' || flow.captureargumentcount(nested) || '|deferred=' || profile.callframedeferred(nested) || '|presence=' || relayvalue.presence() || '|absent=' || relayresource.referenceabsent()
+    end
+  end
+  return failures
+
+/** A pointer/status prefix changes no numeric state. The retained child's
+ * invocation remains a callback for resources, but owns its numeric context.
+ * The native valid zero-count SWAPCALL oracle returns 7 with caller digits23. */
+fusedchild: procedure = .int
+  arg mode = .int
+  failures = 0; ignored = .int; i = .int; swapordinal = 0; flagordinal = 0; captureordinal = 0; callbacks = 0; fields = .object[]
+  action = .lltargettransfer..action
+  draft = .lltarget..draft('context.fused.' || mode,'fixture:context.fused',0)
+  at = draft.synthetic('numeric-only real-child isolation preserves all other fused effects')
+  root = draft.procedure('main',2,at,'',1)
+  ignored = one(root,'setnumdgts',.lltarget..operand.integer(23),at)
+  ignored = one(root,'null',root.reg('r',0),at); ignored = one(root,'null',root.reg('r',1),at)
+  ignored = two(root,'load',root.reg('r',1),.lltarget..operand.integer(1),at)
+  fields[1] = root.reg('r',0) as .object; fields[2] = .lltarget..operand.procedure('relay') as .object; fields[3] = root.reg('r',1) as .object
+  called = root.emit('call1',fields,at); ignored = one(root,'ret',.lltarget..operand.integer(0),at)
+  relay = draft.procedure('relay',4,at)
+  do i = 0 to 3; ignored = one(relay,'null',relay.reg('r',i),at); end
+  ignored = two(relay,'load',relay.reg('r',0),.lltarget..operand.integer(0),at)
+  ignored = two(relay,'load',relay.reg('r',1),.lltarget..operand.integer(11),at)
+  ignored = two(relay,'load',relay.reg('r',2),.lltarget..operand.integer(22),at)
+  call objectarraydrop fields; fields[1] = relay.reg('r',3) as .object
+  if mode = 2 then fields[2] = relay.reg('r',1) as .object
+  else fields[2] = .lltarget..operand.procedure('child') as .object
+  fields[3] = relay.reg('r',0) as .object
+  if mode <> 2 then do
+    fields[4] = relay.reg('r',1) as .object
+    if mode = 1 then do; fields[5] = .lltarget..operand.integer(256) as .object; fields[6] = relay.reg('r',2) as .object; end
+    else fields[5] = relay.reg('r',2) as .object
+  end
+  callname = 'swapcall'
+  if mode = 1 then callname = 'settpswapcall'
+  else if mode = 2 then callname = 'dcall'
+  nested = relay.emit(callname,fields,at)
+  if mode = 3 then ignored = two(relay,'copy',relay.reg('r',2),relay.reg('a',1),at)
+  ignored = one(relay,'ret',relay.reg('r',3),at)
+  child = draft.procedure('child',0,at)
+  changed = one(child,'setnumdgts',.lltarget..operand.integer(7),at)
+  ended = one(child,'ret',.lltarget..operand.integer(7),at)
+  source = draft.finish(); failures = failures + check(source.valid(),'numeric-only fused fixture validates ' || mode)
+  if source.valid() = 0 then do; say source.error(); return failures; end
+  profile = .lltargettransfer..profile(reference source); cfg = .lltargetcfg..graph(reference source,reference profile)
+  flow = .lltargetflow..analysis(reference source,reference profile,reference cfg)
+  failures = failures + check(flow.status() = 'ok','numeric-only fused flow builds ' || mode || ': ' || flow.message())
+  if flow.status() <> 'ok' then return failures
+  summaries = .lltargetsummary..analysis(reference flow); plan = summaries.contextrestoration(called)
+  instruction = profile.instruction(nested)
+  failures = failures + check(profile.callframedeferred(nested) = 0,'numeric isolation grants no stronger resource or post-prefix capture fact ' || mode)
+  do i = 1 to instruction.actions()
+    action = instruction.action(i)
+    if action.kind() = 'flagwrite' then flagordinal = i
+    if action.kind() = 'swap' then swapordinal = i
+    if action.kind() = 'callcapture' then captureordinal = i
+    if action.kind() = 'callback' then callbacks = callbacks + 1
+  end
+  failures = failures + check(callbacks > 0,'retained invocation callback actions remain in canonical flow ' || mode)
+  if mode = 2 then do
+    failures = failures + check(profile.callnumericisolated(nested) = 0 & instruction.complete('numeric') = 0 & plan.status() = 'unknown','dynamic invocation cannot borrow exact-child numeric isolation')
+    return failures
+  end
+  failures = failures + check(profile.callnumericisolated(nested) & instruction.complete('numeric') & swapordinal > 0 & captureordinal > swapordinal,'checked SWAP remains before capture while only numeric propagation is deprojected ' || mode)
+  if mode = 1 then failures = failures + check(flagordinal > 0 & flagordinal < swapordinal,'genuine fused status write stays ordered before its pointer swap')
+  if mode = 3 then do
+    failures = failures + check(plan.allowed(),'unrelated callback retains a represented numeric plan: ' || plan.reason())
+    if plan.allowed() then failures = failures + check(plan.fields() > 0,'numeric isolation never suppresses another operation callback in the relay')
+  end
+  else do
+    failures = failures + check(plan.allowed(),'fused retained child has a proved outer numeric plan ' || mode || ': ' || plan.reason())
+    if plan.allowed() then failures = failures + check(plan.fields() = 0 & plan.saves() = 0 & plan.exits() = 0,'pointer/status preparation adds no enclosing numeric restoration ' || mode)
+  end
+  childplan = summaries.contextrestoration(nested)
+  failures = failures + check(childplan.allowed(),'fused invocation still exposes its child own numeric duty ' || mode || ': ' || childplan.reason())
+  if childplan.allowed() then failures = failures + check(childplan.fields() = 1 & childplan.setter(1) = 'setnumdgts' & childplan.exit(1) = ended,'child digits write is not erased by numeric isolation ' || mode)
+  return failures
+
+/** Result aliases, COPY source resources and physical/handler routes are not
+ * discharged by incoming absence or by a numerically scalar returned field. */
+referenceguards: procedure = .int
+  arg mode = .int
+  failures = 0; ignored = .int; fields = .object[]
+  draft = .lltarget..draft('reference.guard.' || mode,'fixture:reference.guard',0)
+  at = draft.synthetic('count-independent resources retain real alias and observer uncertainty')
+  root = draft.procedure('main',4,at,'',1)
+  ignored = one(root,'null',root.reg('r',0),at)
+  ignored = two(root,'load',root.reg('r',1),.lltarget..operand.integer(1),at)
+  ignored = one(root,'null',root.reg('r',2),at)
+  ignored = two(root,'load',root.reg('r',2),.lltarget..operand.integer(3),at)
+  ignored = one(root,'null',root.reg('r',3),at)
+  if mode = 0 | mode = 4 | mode = 5 then ignored = two(root,'link',root.reg('r',2),root.reg('r',0),at)
+  if mode = 2 then ignored = two(root,'mkref',root.reg('r',2),root.reg('r',3),at)
+  if mode = 3 then ignored = two(root,'sigcall',.lltarget..operand.procedure('handler'),.lltarget..operand.string('OTHER' as .binary),at)
+  fields[1] = root.reg('r',0) as .object; fields[2] = .lltarget..operand.procedure('child') as .object
+  fields[3] = root.reg('r',1) as .object; called = root.emit('call',fields,at)
+  ended = one(root,'ret',.lltarget..operand.integer(0),at)
+  child = draft.procedure('child',2,at)
+  ignored = one(child,'null',child.reg('r',0),at)
+  ignored = two(child,'load',child.reg('r',0),.lltarget..operand.integer(9),at)
+  if mode = 1 then do
+    ignored = two(child,'load',child.reg('r',1),.lltarget..operand.integer(0),at)
+    ignored = two(child,'metalinkpreg',child.reg('r',0),child.reg('r',1),at)
+  end
+  if mode = 4 | mode = 5 then do
+    ignored = two(child,'mkref',child.reg('a',1),child.reg('r',0),at)
+    if mode = 4 then do; call objectarraydrop fields; ignored = child.emit('ret',fields,at); end
+    else ignored = one(child,'ret',.lltarget..operand.integer(0),at)
+  end
+  else if mode = 2 then ignored = one(child,'ret',child.reg('a',1),at)
+  else ignored = one(child,'ret',child.reg('r',0),at)
+  if mode = 3 then do
+    handler = draft.procedure('handler',0,at)
+    ignored = one(handler,'ret',.lltarget..operand.integer(0),at)
+  end
+  source = draft.finish()
+  failures = failures + check(source.valid(),'resource guard fixture validates ' || mode)
+  if source.valid() = 0 then do; say source.error(); return failures; end
+  profile = .lltargettransfer..profile(reference source)
+  cfg = .lltargetcfg..graph(reference source,reference profile)
+  flow = .lltargetflow..analysis(reference source,reference profile,reference cfg)
+  failures = failures + check(flow.status() = 'ok','resource guard facts build ' || mode || ': ' || flow.message())
+  if flow.status() <> 'ok' then return failures
+  resource = flow.resourceat(ended,'r',0,0,'base')
+  failures = failures + check(resource.referenceabsent() = 0,'alias/COPY/physical/inherited routes cannot invent result reference absence ' || mode)
+  return failures
+
 main: procedure = .int
-  failures = 0
+  failures = 0; mode = .int
   empty = .lltargetsummary..restorationfact()
   failures = failures + check(empty.valid() = 0 & empty.status() = 'invalid' & enumerable(empty) = 0,'unbound plan supplies no restoration authority')
   do mode = 0 to 9; failures = failures + run(mode); end
+  failures = failures + retainedchild(0) + retainedchild(1)
+  do mode = 0 to 3; failures = failures + fusedchild(mode); end
+  do mode = 0 to 5; failures = failures + referenceguards(mode); end
   say 'TARGET_CONTEXT_RESTORATION|failures=' || failures
   return failures
