@@ -574,7 +574,7 @@ graph: class
    * left its innermost owner. Synchronous failure never commits a new entry. */
   signalpaths: method = .void
     arg item = .lltarget..record, phase = .string, names = .string, asynchronous = 0, callback = 0, policyunknown = 0, causeid = ''
-    exposure = .string; localexposure = .string
+    exposure = .string; localexposure = .string; boundaryid = .string
     target = dereference _owner; catalog = .llrxascatalog..catalog()
     id = item.id(); f = item.procedureid(); cause = causeid
     if callback then cause = '.callback'
@@ -589,6 +589,27 @@ graph: class
       /* Boundary annotations have no successor ordinal. Keep synchronous and
        * asynchronous alternatives distinct even when role/name/phase match. */
       call stage(id,0,'terminal',phase,'closed-main-default-halt',boundaryid,names,1,'',exposure,asynchronous)
+    end
+    else if profile.programdefaultresponse(f,'ERROR') <> 'unknown' & policyunknown = 0 then do
+      /* The VM owns the complete mixed entry table. Split wildcard producers
+       * by response instead of turning IGNORE into a foreign handler or HALT.
+       * Authored policy correlation below still filters inherited names. */
+      defaultnames = catalog.programdefaultsignals()
+      ignorednames = ''; haltnames = ''; silentnames = ''
+      do defaultordinal = 1 to words(defaultnames)
+        if reserve(0,1) = 0 then return
+        defaultname = word(defaultnames,defaultordinal)
+        if names <> '*' & wordpos(defaultname,translate(names,' ','|')) = 0 then iterate
+        response = profile.programdefaultresponse(f,defaultname)
+        if response = 'IGNORE' then ignorednames = ignorednames || ' ' || defaultname
+        else if response = 'HALT' then haltnames = haltnames || ' ' || defaultname
+        else if response = 'SILENT_HALT' then silentnames = silentnames || ' ' || defaultname
+      end
+      if ignorednames <> '' then call resumepaths(id,'skip',phase,translate(strip(ignorednames),'|',' '),'program-default-ignore',asynchronous)
+      exposure = 'inherited'; boundaryid = id || cause || '.default.sync.' || phase
+      if asynchronous then do; exposure = 'inherited-async'; boundaryid = id || cause || '.default.async.' || phase; end
+      if haltnames <> '' then call stage(id,0,'terminal',phase,'program-default-halt',boundaryid,translate(strip(haltnames),'|',' '),1,'',exposure,asynchronous)
+      if silentnames <> '' then call stage(id,0,'terminal',phase,'program-default-silent-halt',boundaryid,translate(strip(silentnames),'|',' '),1,'',exposure,asynchronous)
     end
     else do
       call resumepaths(id,'resumed',phase,names,'inherited',asynchronous)
@@ -881,7 +902,7 @@ graph: class
     i = .int
     if state.reason() <> '' then return 1
     if _roles[row] = 'normal' | _roles[row] = 'table' | _bounds[row] = 'instruction-self-error' then return 1
-    if _edgeinstall[row] = 0 & wordpos(_exposures[row],'inherited inherited-async') = 0 then return 1
+    if _edgeinstall[row] = 0 & wordpos(_exposures[row],'inherited inherited-async program-default-ignore program-default-ignore-async') = 0 then return 1
     names = translate(_signals[row],' ','|')
     if _signals[row] = '*' then do
       /* Unauthored names retain their inherited parameter. */

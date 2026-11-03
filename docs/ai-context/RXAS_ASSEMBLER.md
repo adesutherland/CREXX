@@ -949,6 +949,21 @@ payloads may still be dirty, so entry alone cannot suppress their real COPY
 hooks. Current contents, attributes and capacity are not invented empty. Actual COPY hooks,
 native/host calls and root external copyback retain their published effects.
 
+Canonical profiles project a typed `.entry=program-default` through
+`profile.programdefaultresponse(functionid, signalname)`. The root's initial
+table comes from the VM catalogue, including IGNORE and SILENT_HALT. Private
+children inherit it only through the existing checked acyclic exact local-call
+closure, with policy/pending changes, unknown callback policy, foreign/dynamic
+calls, exposed children and other incoming entries left unproved. This query
+describes entry policy; authored changes and reachable callback policy gaps
+remain point-local CFG alternatives. It does not assert all-HALT or clean values.
+CFG `program-default-ignore` and `program-default-ignore-async` exposures name
+pure IGNORE continuations, with no returning foreign handler and no associated
+value havoc. Synchronous IGNORE skips the faulting operation; asynchronous
+IGNORE resumes its committed normal successor. Inherited and handler-call
+exposures retain their conservative state invalidation. `target-flow` covers
+the scalar loop, mixed signal outcomes and unmarked/authored-policy negatives.
+
 Factories retain owned values rather than handles into their own temporary
 result fields. Public operations bind self-interior handles on the stable
 receiver. Prepared copies of the same frozen revision rebind private indexes,

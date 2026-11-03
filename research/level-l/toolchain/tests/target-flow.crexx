@@ -615,6 +615,102 @@ fullresetcount: procedure = .int
   failures = failures + check(possible = 0,'dirty-entry reset cannot finalize a payload from a retired prior activation')
   return failures
 
+/* A scalar-only child starts without owned reference descriptors. Unrelated
+ * dirty payload/capacity facts and loop joins must not invent descriptors. */
+ownedreferenceabsence: procedure = .int
+  arg mode = 0
+  failures = 0; ignored = .int; i = .int; j = .int; n = .int; referenceid = .int
+  points = .int[]; fields = .object[]; edge = .lltargetcfg..edge; resource = .lltargetflow..abiresource
+  draft = .lltarget..draft('owned.reference.absence','fixture:owned.reference.absence',0)
+  at = draft.synthetic('owned reference absence survives scalar loop transfers')
+  marked = 1
+  if mode = 1 then marked = 0
+  body = draft.procedure('main',2,at,'',marked)
+  if mode = 2 then ignored = two(body,'sigcall',.lltarget..operand.procedure('handler'),.lltarget..operand.string('OVERFLOW_UNDERFLOW' as .binary),at)
+  ignored = two(body,'load',body.reg('r',0),.lltarget..operand.integer(4),at)
+  fields[1] = body.reg('r',1) as .object; fields[2] = .lltarget..operand.procedure('leaf') as .object
+  fields[3] = body.reg('r',0) as .object; ignored = body.emit('call1',fields,at)
+  ignored = one(body,'ret',.lltarget..operand.integer(0),at)
+  body = draft.procedure('leaf',3,at)
+  points[1] = one(body,'null',body.reg('r',1),at)
+  points[2] = two(body,'load',body.reg('r',1),.lltarget..operand.integer(1),at)
+  points[3] = two(body,'icopy',body.reg('r',2),body.reg('a',1),at)
+  ignored = label(body,'again',at)
+  fields[1] = .lltarget..operand.symbol('done') as .object; fields[2] = body.reg('r',2) as .object
+  fields[3] = .lltarget..operand.integer(0) as .object; points[4] = body.emit('ble',fields,at)
+  fields[1] = body.reg('r',1) as .object; fields[2] = body.reg('r',1) as .object
+  fields[3] = .lltarget..operand.integer(2) as .object; points[5] = body.emit('iadd',fields,at)
+  points[6] = one(body,'dec',body.reg('r',2),at)
+  points[7] = one(body,'br',.lltarget..operand.symbol('again'),at)
+  ignored = label(body,'done',at)
+  points[8] = one(body,'ret',body.reg('r',1),at)
+  if mode = 2 then do
+    body = draft.procedure('handler',0,at)
+    ignored = one(body,'ret',.lltarget..operand.integer(0),at)
+  end
+  if mode = 3 then do
+    body = draft.procedure('otherentry',0,at,'outside.entry')
+    ignored = two(body,'sigcall',.lltarget..operand.procedure('leaf'),.lltarget..operand.string('OVERFLOW_UNDERFLOW' as .binary),at)
+    ignored = one(body,'ret',.lltarget..operand.integer(0),at)
+  end
+  target = draft.finish()
+  failures = failures + check(target.valid(),'owned reference scalar loop source validates')
+  if target.valid() = 0 then return failures
+  profile = .lltargettransfer..profile(reference target)
+  cfg = .lltargetcfg..graph(reference target,reference profile)
+  flow = .lltargetflow..analysis(reference target,reference profile,reference cfg)
+  failures = failures + check(flow.status() = 'ok','owned reference scalar loop flow builds')
+  if flow.status() <> 'ok' then do; say flow.reason(); return failures; end
+  catalog = .llrxascatalog..catalog()
+  do i = 1 to profile.domains()
+    domain = profile.domain(i)
+    if domain.kind() = 'component' & domain.nativebit() = catalog.componentmask('reference') then referenceid = i
+  end
+  if mode > 0 then do
+    do n = 1 to 2
+      resource = flow.resourceat(points[8],'r',n,0,'base')
+      failures = failures + check(resource.referenceabsent() = 0,'unknown inherited policy cannot certify owned reference absence ' || mode || ' r' || n)
+    end
+    failures = failures + check(profile.programdefaultresponse(target.procedureid('leaf'),'OVERFLOW_UNDERFLOW') = 'unknown','unknown invocation context cannot borrow program defaults ' || mode)
+    return failures
+  end
+  failures = failures + check(profile.programdefaultresponse(target.procedureid('leaf'),'OVERFLOW_UNDERFLOW') = 'IGNORE' & profile.defaulthalt(target.procedureid('leaf')) = 0,'typed entry projects the mixed VM defaults without an all-HALT premise: ' || profile.executionreason())
+  ignoreedge = 0; halted = 0
+  do j = 1 to cfg.outedges(points[5])
+    edge = cfg.outedge(points[5],j)
+    if cfg.edgefeasible(edge.id()) = 0 then iterate
+    if edge.exposure() = 'program-default-ignore' & wordpos('OVERFLOW_UNDERFLOW',translate(edge.signalname(),' ','|')) > 0 then do
+      ignoreedge = ignoreedge + 1
+      failures = failures + check(edge.role() = 'skip' & edge.targetblock() > 0 & edge.phase() = 'before','default overflow IGNORE resumes after its before-write signal')
+    end
+    if edge.boundarykind() = 'program-default-halt' & wordpos('ERROR',translate(edge.signalname(),' ','|')) > 0 then halted = halted + 1
+  end
+  failures = failures + check(ignoreedge = 1 & halted > 0,'default IGNORE and asynchronous HALT alternatives remain separate')
+  do i = 1 to points[0]
+    item = target.at(points[i])
+    do n = 1 to 2
+      resource = flow.resourceat(points[i],'r',n,0,'base')
+      before = flow.entrycomponentat(points[i],'r',n,referenceid)
+      after = flow.entrycomponentat(points[i],'r',n,referenceid,1)
+      preserved = resource.referenceabsent() & before.presence() = 'absent'
+      /* RET's before-state owns the exit duty. Departure ends this physical
+       * activation; no subsequent callee-local state is an observable promise. */
+      if catalog.returnkind(item.opcode()) = 0 then preserved = preserved & after.presence() = 'absent'
+      failures = failures + check(preserved,'owned reference absence at scalar ' || item.mnemonic() || ' r' || n)
+      if preserved = 0 then do
+        say 'REFERENCE_POINT|' || item.mnemonic() || '|r' || n || '|base=' || resource.storage() || '|before=' || before.presence() || '|after=' || after.presence()
+        do j = 1 to cfg.outedges(points[i])
+          edge = cfg.outedge(points[i],j)
+          if cfg.edgefeasible(edge.id()) = 0 then iterate
+          value = flow.componenton(edge.id(),'r',n,referenceid)
+          onedge = flow.resourceat(points[i],'r',n,edge.id(),'base')
+          say 'REFERENCE_EDGE|' || edge.id() || '|' || edge.role() || '|' || edge.phase() || '|' || edge.exposure() || '|target=' || edge.targetblock() || '|reference=' || value.presence() || '|absent=' || onedge.referenceabsent()
+        end
+      end
+    end
+  end
+  return failures
+
 main: procedure = .int
   failures = 0; ignored = .int; i = .int; normaledge = .int; beforeedge = .int; partialedge = .int; afteredge = .int
   haswitness = 0
@@ -775,7 +871,7 @@ main: procedure = .int
   if haswitness then failures = failures + check(witness.valid() = 0 & stalewitness(witness,'operation') & stalewitness(witness,'origin'),'stale observation getters and provenance reject a replacement owner')
   failures = failures + callavailability('defined') + callavailability('repeated') + callavailability('dirty') + callavailability('join') + callavailability('constant') + callavailability('unknown-observe')
   failures = failures + callavailability('defined',1) + callavailability('dirty',1) + callavailability('constant',1) + callavailability('unknown',1) + callavailability('unknown-observe',1)
-  failures = failures + callbackfreetransfer(0) + callbackfreetransfer(1)
+  failures = failures + callbackfreetransfer(0) + callbackfreetransfer(1) + ownedreferenceabsence() + ownedreferenceabsence(1) + ownedreferenceabsence(2) + ownedreferenceabsence(3)
   failures = failures + callhookreturn(0) + callhookreturn(1) + callhookreturn(2) + callresultorigins() + aliaslimit() + indexedbudget() + unknownmeet(0) + unknownmeet(1) + summaryrevisit() + summaryworklist(0) + summaryworklist(1) + privatecertificate(0) + privatecertificate(1) + ownedreturn(0) + ownedreturn(1) + ownedreturn(2) + fullresetcount()
   if failures = 0 then say 'TARGET_FLOW|failures=0'
   else say 'TARGET_FLOW|failures=' || failures

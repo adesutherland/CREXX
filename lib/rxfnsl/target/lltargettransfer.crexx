@@ -526,6 +526,7 @@ profile: class
   _executioncalls = .int
   _executionmembers = .int[]
   _executionreason = .string
+  _programdefaultroot = .int
   _initializerfree = .int
   _nativebindings = .bindingbucket[]
   _nativepresent = .int[]
@@ -598,6 +599,16 @@ profile: class
     call prepare(_owner,_premise,_worklimit,_bytelimit)
     if _status = 'building' & _executioncontext <> '' then call checkcontext()
     if _status = 'building' & _executioncalls then call checkcalls()
+    if _status = 'building' & _premise = 'canonical' & _executioncontext = '' then do
+      target = dereference _owner; root = target.procedureid('main')
+      if root > 1 then do
+        body = target.body(root)
+        if body.entrykind() = 1 then do
+          _programdefaultroot = root
+          if _initializerfree then call checkcalls(root)
+        end
+      end
+    end
     return
   /** Only a live host-enrolled token can add a binding before materialization.
    * Strings, procedure names and opaque-looking B objects are insufficient. */
@@ -702,22 +713,27 @@ profile: class
     end
     return
   /** Membership is a call-closure check over canonical descriptors, not a
-   * second instruction/CFG interpreter. A gap leaves every member canonical.
-   * Incoming entries outside this closure are excluded only by the explicit
-   * caller-declared closed invocation contract checked above. */
+   * second instruction/CFG interpreter. A gap leaves every child unknown.
+   * An explicit closed invocation excludes other entries by premise; typed
+   * program-default projection separately checks private/external ingress. */
   checkcalls: method = .void
+    arg rootfunction = 0
     target = dereference _owner; catalog = .llrxascatalog..catalog()
     item = .lltarget..record; called = .lltarget..operand; body = .lltarget..body
     pending = .int[]; seen = .int[]; indegree = .int[]; heads = .int[]; nextedge = .int[]; destinations = .int[]; ready = .int[]
-    i = .int; fn = .int; destination = .int; edge = .int; code = .int
+    i = .int; fn = .int; destination = .int; edge = .int; code = .int; operandordinal = .int
     if reserve(target.procedures() * 64 + 64,target.procedures() + 1) = 0 then return
     do i = 1 to target.procedures()
       body = target.procedure(i); fn = body.functionid()
       seen[fn] = 0; indegree[fn] = 0; heads[fn] = 0; _executionmembers[fn] = 0
     end
-    pending[1] = _executionroot; seen[_executionroot] = 1; position = 1
+    if rootfunction = 0 then rootfunction = _executionroot
+    pending[1] = rootfunction; seen[rootfunction] = 1; position = 1
     do while position <= pending[0]
       fn = pending[position]; position = position + 1; body = target.body(fn)
+      if _programdefaultroot > 0 & fn <> rootfunction & body.expose() <> '' then do
+        _executionreason = 'target.context.call.external.entry.unproved'; return
+      end
       do i = 1 to body.records()
         if reserve(0,1) = 0 then return
         item = body.record(i)
@@ -727,6 +743,9 @@ profile: class
         if (catalog.signalproperties(code) <idiv> 32) % 2 then do; _executionreason = 'target.context.call.pending.unproved'; return; end
         if catalog.classification(code) <> 0 | lltarget..normalsuccessors(code) = -2 then do; _executionreason = 'target.context.call.effects.unproved'; return; end
         if catalog.callinvokes(code) = 0 then do
+          if _programdefaultroot > 0 & noncallcallbackpolicyunknown(code) then do
+            _executionreason = 'target.context.call.callback.policy.unproved'; return
+          end
           if catalog.selectionkind(code) <> 0 then do; _executionreason = 'target.context.call.selection.unproved'; return; end
           if (catalog.semantics(code) <idiv> 2) % 2 then do; _executionreason = 'target.context.call.descriptor.unproved'; return; end
           iterate
@@ -738,6 +757,30 @@ profile: class
         edge = destinations[0] + 1; destinations[edge] = destination; nextedge[edge] = heads[fn]; heads[fn] = edge
         indegree[destination] = indegree[destination] + 1
         if seen[destination] = 0 then do; pending[pending[0] + 1] = destination; seen[destination] = 1; end
+      end
+    end
+    if _programdefaultroot > 0 then do
+      /* A private helper reached from another entry cannot borrow this root's
+       * defaults. Unknown calls/selection outside the checked cone may enter
+       * private code as well; the typed root still retains its own contract. */
+      do i = 1 to target.records()
+        if reserve(0,1) = 0 then return
+        item = target.record(i)
+        if item.kind() <> 'instruction' then iterate
+        if seen[item.procedureid()] then iterate
+        code = item.opcode()
+        if catalog.selectionkind(code) <> 0 | (catalog.callinvokes(code) & catalog.callkind(code) <> 1) then do
+          _executionreason = 'target.context.call.external.entry.unproved'; return
+        end
+        do operandordinal = 1 to item.operands()
+          if reserve(0,1) = 0 then return
+          called = item.operand(operandordinal)
+          if called.kind() <> 'P' then iterate
+          destination = target.procedureid(called.text())
+          if destination > 1 then do
+            if seen[destination] then do; _executionreason = 'target.context.call.external.entry.unproved'; return; end
+          end
+        end
       end
     end
     do i = 1 to pending[0]
@@ -1631,6 +1674,19 @@ profile: class
     if _executioncalls = 0 then return 0
     if functionid < 2 | functionid > _executionmembers[0] then return 0
     return _executionmembers[functionid]
+  /** Typed VM entry defaults are mixed per signal, never an all-HALT claim.
+   * Child membership reuses the exact local closure; policy/external gaps
+   * retain unknown. Point-local authored/callback policy remains CFG-owned. */
+  programdefaultresponse: method = .string
+    arg functionid = .int, signalname = .string
+    call require()
+    if _programdefaultroot = 0 then return 'unknown'
+    if functionid <> _programdefaultroot then do
+      if functionid < 2 | functionid > _executionmembers[0] then return 'unknown'
+      if _executionmembers[functionid] = 0 then return 'unknown'
+    end
+    catalog = .llrxascatalog..catalog()
+    return catalog.programdefaultresponse(signalname)
   executionreason: method = .string
     call require(); return _executionreason
   owner: method = reference .lltarget..module
@@ -1713,14 +1769,33 @@ profile: class
   /** Effective callback inventory retains every non-value-only route. */
   callbackobligations: method = .int
     arg opid = .int
-    overlap = .int
     call require(); target = dereference _owner; item = target.at(opid); catalog = .llrxascatalog..catalog()
     if item.kind() <> 'instruction' then return 0
-    mask = catalog.callbackobligations(item.opcode())
+    return effectivecallbackobligations(item.opcode())
+  effectivecallbackobligations: method = .int
+    arg code = .int
+    overlap = .int; catalog = .llrxascatalog..catalog()
+    mask = catalog.callbackobligations(code)
     if catalog.contextsynccontract() = 'value-only-nonreentrant.v1' then do
       bit = catalog.callbackmask('plugin-sync'); assembler iand overlap,mask,bit; mask = mask - overlap
     end
     return mask
+  /** Preparation and CFG queries use the same non-call policy classification.
+   * This needs only the canonical catalogue, not an already sealed profile. */
+  noncallcallbackpolicyunknown: method = .int
+    arg code = .int
+    overlap = .int; catalog = .llrxascatalog..catalog()
+    if catalog.callbackpreservessignalpolicy(code) then return 0
+    resources = catalog.callbackmask('input'); bit = catalog.callbackmask('output'); assembler ior resources,resources,bit
+    bit = catalog.callbackmask('capacity'); assembler ior resources,resources,bit
+    mask = effectivecallbackobligations(code)
+    /* Physical return's COPY/clear/retire work preserves policy under the
+     * independently bound numeric sync contract, without proving no hooks. */
+    if catalog.returnkind(code) > 0 & catalog.contextsynccontract() = 'value-only-nonreentrant.v1' then do
+      bit = catalog.callbackmask('abi'); assembler iand overlap,mask,bit; mask = mask - overlap
+      bit = catalog.callbackmask('departure'); assembler iand overlap,mask,bit; mask = mask - overlap
+    end
+    assembler iand overlap,mask,resources; return mask <> overlap
   callbackpolicyunknown: method = .int
     arg opid = .int
     overlap = .int; mask = .int
@@ -1729,17 +1804,7 @@ profile: class
     code = item.opcode(); resources = catalog.callbackmask('input'); bit = catalog.callbackmask('output'); assembler ior resources,resources,bit
     bit = catalog.callbackmask('capacity'); assembler ior resources,resources,bit
     if catalog.callbackpreservessignalpolicy(code) then return 0
-    if catalog.callinvokes(code) = 0 | catalog.callcausestate(code) <> 'known' then do
-      mask = callbackobligations(opid)
-      /* Physical return's remaining COPY/clear/retire work is resource
-       * implementation. Its decimal synchronization is independently bound
-       * by v3; this proves policy preservation, never callback absence. */
-      if catalog.returnkind(code) > 0 & catalog.contextsynccontract() = 'value-only-nonreentrant.v1' then do
-        bit = catalog.callbackmask('abi'); assembler iand overlap,mask,bit; mask = mask - overlap
-        bit = catalog.callbackmask('departure'); assembler iand overlap,mask,bit; mask = mask - overlap
-      end
-      assembler iand overlap,mask,resources; return mask <> overlap
-    end
+    if catalog.callinvokes(code) = 0 | catalog.callcausestate(code) <> 'known' then return noncallcallbackpolicyunknown(code)
     do ordinal = 1 to catalog.callcauses(code)
       cause = callcause(opid,ordinal)
       if cause.possible() = 0 then iterate
