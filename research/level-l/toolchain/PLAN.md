@@ -26,7 +26,9 @@ Adrian has reset implementation around three sequential, coherent phases:
    QA and commit them before starting the new inliner.
 3. **Inliner2:** build a fresh service and consumer path, reusing only reviewed
    infrastructure from inliner1. First demonstrate one integer argument, loop
-   calculation and integer return with no call scaffolding; QA and commit it.
+   calculation and integer return with no call scaffolding; QA and commit it
+   as an early checkpoint inside the direct-call block. Complete phase 3 in
+   the three coherent blocks below, with one final whole-outcome gate.
 
 Each phase is a named integration gate for its component, not full initiative
 acceptance, production replacement, publication or release qualification. No
@@ -46,7 +48,13 @@ signals or cross-module integration.
 - **VM surface first.** The canonical database describes published behavior.
   Internal recycling, caching and copy/buffer-move heuristics are implementation
   details. An implementation mismatch is repaired at its owner or explicitly
-  accepted as a bounded difference; it is not simulated by the inliner.
+  accepted as a bounded difference; it is not simulated by the inliner. An
+  existing opcode contract may also be tuned at its native owner when accidental
+  behavior obstructs the approved optimization architecture. First establish a
+  minimal legal counterexample and the intended observable contract, then repair
+  the VM/catalogue/docs and qualify that affected mechanism. Do not build an
+  inliner workaround around the accident. New ISA/API, language/platform decisions
+  or material semantics beyond this approved architecture remain user decisions.
 - **Return is logically COPY-equivalent.** Preserve value assignment, descriptor
   targets, destination behavior and required copy effects, then end callee-owned
   lifetimes. Do not impose universal use of a particular C helper or alter the
@@ -88,7 +96,10 @@ signals or cross-module integration.
   inliner proof/certificate or hidden compiler side channel.
 - **Independent expectations and atomicity.** Existing native output/tests are
   evidence, not automatic correctness oracles. Distinguish unavailable body,
-  semantic/missing fact, policy/resource refusal and normalization error.
+  unimplemented representable duty, genuinely unrepresentable semantics,
+  policy refusal, exhausted request allowance and normalization/implementation
+  error. A site policy refusal keeps its call; a failed/exhausted request aborts
+  atomically. Optional cleanup failure preserves the validated expansion.
   Malformed input or failed transformation publishes no partial output or
   warnings; retain exact owner identities and last-good publication.
 
@@ -513,10 +524,37 @@ inputs; no unnecessary rebuild or new production speed claim. Enduring details:
 
 ### Phase 3 — a fresh inliner2
 
-Start a new service and explicit consumer path after LLF-STEP03. The first
-profile is one exact private local CALL1 with one integer actual and one integer
-result. The callee computes through a loop and returns normally; the selected
-fixture changes no signal/numeric context and has no extra reference/payload
+Start a new service and explicit consumer path after LLF-STEP03. Adrian approved
+three larger implementation blocks, using the same engine and shared facts
+throughout rather than successive per-opcode admission slices:
+
+| Block | Coherent scope and criteria served | State |
+|---|---|---|
+| **1 — direct-call engine** | Initial scalar checkpoint IN2-STEP01–03, then IN2-STEP04 completes normal direct/counted/fixed/fused calls, omission/defaults/varargs, repeated aliases and rebinding, finite/dynamic windows, nested children and multiple returns. Serves INL-AC02/03/06/07/09; five-duty cases remain block 2. | todo — scalar fixture/reuse review done only |
+| **2 — exit duties and exact imports** | IN2-STEP05 implements all five duties and M1–M3 together, including normal/internal/resuming/outward exits, exact module/private-global ownership, initializer readiness/poison/cycles and retained children. Serves INL-AC02–04/06/07/09. | todo — after block 1 |
+| **3 — adapters, cleanup and research acceptance** | IN2-STEP06 connects assembler-local and exact-selected linker consumers plus independent handwritten/DSL use, completes bounded shared cleanup and qualifies the whole standalone outcome against INL-AC01–09. | todo — after block 2 |
+
+Before substantial implementation of a mechanism, review a minimal legal input
+and independently authored expanded RXAS witness showing its hardest required
+identity/capture/exit behavior using existing instructions and approved metadata.
+The frozen scalar witness is the first such check; early normal-call witnesses
+must cover independently rebindable aliases and finite/scattered or original
+dynamic windows, not merely more integer leaves. Block 2 similarly checks a
+crossed logical exit with a retained child and exact imported owner. These are
+early representability reviews, not new per-fixture acceptance milestones.
+
+If the witness needs forbidden fake frames/native fallback, cannot preserve a
+required observation, or exposes an accidental native contract that prevents
+direct representation, stop expanding that mechanism. Produce the minimal
+counterexample, name the owning contract and repair/decision needed, and continue
+independent authorized work. Missing implementation/facts or high engineering
+cost do not establish semantic impossibility. Owner repairs use the governing
+VM-surface rule; reserved decisions go to Adrian before dependent product edits.
+
+The first scalar checkpoint profile is one exact private local CALL1 with one
+integer actual and one integer result. The callee computes through a loop and
+returns normally; the selected fixture changes no signal/numeric context and has
+no extra reference/payload
 exit duty. It is a first useful proof, not the full generic-profile verdict.
 
 Mechanically capture/map the published argument/result ABI, assign fresh locals
@@ -535,8 +573,11 @@ The service must not wait for an optional optimizer to hide construction defects
 | Step | State and dependency |
 |---|---|
 | **IN2-STEP01 — fixture and reuse review** | done: independent private CALL1/RET loop input, zero/one/four-iteration result/actual oracle and complete structural RXAS witness are frozen; reviewed reuse and planned standalone entry/policy/atomicity are recorded in the architecture. Phase-1/2 qualified contracts remain prerequisites; no inliner2 implementation or execution acceptance is claimed. |
-| **IN2-STEP02 — new service** | todo: implement generic typed clone/remap and return lowering with a new entry path, no legacy policy import; inspect first representative output early. Depends on STEP01. |
-| **IN2-STEP03 — QA and commit** | todo: run focused reader/writer→assemble/link/VM controls and structural assertions; fix shared defects at their owner, freeze, update guide and commit. Depends on STEP02. |
+| **IN2-STEP02 — new service** | todo: early block-1 checkpoint; implement generic typed clone/remap and return lowering with a new entry path, no legacy policy import; inspect first representative output early. Depends on STEP01. |
+| **IN2-STEP03 — QA and commit** | todo: qualify and commit the initial scalar checkpoint with the focused reader/writer→assemble/link/VM and structural panel below; fix shared defects at their owner, freeze and update the guide. Depends on STEP02. This does not complete block 1 or the wider outcome. |
+| **IN2-STEP04 — complete direct-call engine** | todo: after STEP03, complete block 1's normal call families as one coherent increment, using shared call descriptors, fresh layout, bottom-up invalidation and exact causal refusals. Review early representability witnesses and coherent source/RXAS; run the affected block-1 panel, document limits and commit. No second broad gate. |
+| **IN2-STEP05 — duties and exact imports** | todo: after STEP04, complete block 2's five duties/M1–M3 and exact imported/module lifecycle together. Review the crossed-exit witness early, run affected state/ownership/import controls and commit; preserve the scalar/normal-call results for unchanged inputs. |
+| **IN2-STEP06 — adapters, cleanup and final research QA** | todo: after STEP05, complete block 3's consumers and bounded optional cleanup, independently review source/emitted code, then freeze and run the one final whole-outcome gate below against INL-AC01–09. Update enduring guides/limits, remove scratch and commit reviewed delivery; no implied release/publication/platform claim. |
 
 **Reuse boundary.** File/package reuse never approves all of its policy.
 
@@ -560,20 +601,34 @@ owns the maintained loop fixtures, source/shape oracle, exact reusable entry
 points and initial consumer assumptions. Native `--inline-service` options still
 exist; their old service/stage/proof protocol is not adopted by this new path.
 
-**Phase 3 QA gate (todo).** Use the frozen independent loop oracle,
-execute original and expanded inputs, inspect complete RXAS and
+**Initial scalar checkpoint QA (IN2-STEP03, todo).** Use the frozen independent
+loop oracle, execute original and expanded inputs, inspect complete RXAS and
 assert absent scaffolding/dead helper plus truthful metadata. Check retained
 nonmatching call, disabled mode, exact rejection explanation and atomic malformed/
 resource/output failure. Correct expansion is tested with optional cleanup and
 assembler optimization disabled. Reuse prepared tools; this source-only phase
 does not itself require a native sanitizer rebuild or broad compiler matrix.
 
+**Focused block QA.** Budget preparation, review, compilation and retesting
+together before each block; normally reuse one normal configuration/VM and
+unchanged prepared tools. Block 1 adds a compact interaction panel for capture
+order/count/presence, aliases/rebinding, windows, retained nested children and
+multiple returns, with emitted-shape checks and disabled/policy/exhaustion
+negatives. Block 2 covers normal/internal/resuming/outward cleanup, real-child
+boundaries, reference validity/once-only ownership, signal/numeric restoration,
+exact globals and initializer untaken/READY/FAILED/cycle behavior. Block 3 checks
+the affected adapter and cleanup mechanisms with cleanup off/on and unchanged
+retained calls. Batch material fixes and rerun only affected checks; no block
+launches a broad compiler/platform/sanitizer campaign by completion alone.
+Actual native changes and SAN findings retain their own repository obligations.
+
 ### Wider standalone outcome retained open
 
 The former inliner1 implementation/capability steps are retired. These stable
 outcome IDs preserve the wider requested capability without treating old code,
 old per-shape guards or partial tests as completion. They are **all open** and
-will be served by reviewed growth of inliner2 after the initial loop proof.
+are served by the three blocks above; IN2-AC01–03 remain the initial scalar
+checkpoint criteria, not a redefinition of this whole outcome.
 
 | ID | Wider acceptance condition |
 |---|---|
@@ -586,6 +641,18 @@ will be served by reviewed growth of inliner2 after the initial loop proof.
 | **INL-AC07 — metadata and lifecycle** | Relocate executable/observation references together; preserve source/module/provider/task/runtime graphs and initializers; prune only under reachability/consumer rules. Repeated/interleaved/invalid/resource/cancellation/I/O requests preserve owners and last-good output. |
 | **INL-AC08 — reviewed research delivery** | Independent source/emitted-code review and a compact whole-outcome integration panel cover expanded/retained cases, generated/handwritten consumers, both placements and cleanup off/on. Current guides/limits; no implied production-speed, broader platform, release or publication claim. |
 | **INL-AC09 — shared target foundation** | Reusable checked transfer/CFG/remap, component/flag identity/liveness/lifetime, clear/warning and direct/transitive facts serve independent clients with explicit unknown/stale/resource outcomes; database completeness is independently checked. |
+
+**Final whole-outcome research gate (IN2-STEP06, todo).** After affected repairs
+pass and inputs are frozen, qualify INL-AC01–09 once with the compact complete
+integration panel: generated and handwritten/DSL consumers; assembler-local and
+exact-selected linker placements; cleanup off/on; expanded and causally retained
+calls across normal families and five duties; module/initializer/provenance
+integrity; deterministic policy and request failure/atomic lifecycle controls.
+Reuse valid block results where relevant inputs are unchanged, adding the
+cross-block interactions rather than repeating broad matrices. An open required
+representable category keeps its criterion and this gate open. Report exact
+coverage/limits in conversation; this gate does not qualify the future TGT
+toolchain, new platforms, production performance, replacement or publication.
 
 Future growth must be coherent by capability and common normalization, not a
 new per-opcode or fixture-by-fixture admission ladder. Assess actual G/C and

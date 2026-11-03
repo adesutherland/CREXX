@@ -25,12 +25,21 @@ selection/failure behavior, not a guessed target. Linker-local child expansions
 already performed by the assembler need not be repeated; remaining dependencies
 are processed bottom up with affected facts rebuilt after each body change.
 
-Separate body availability, semantic representability and profitability. Growth,
-recursion, depth and work limits are policy/resource outcomes, not semantic
-impossibility. A missing canonical descriptor is a normalization error; a
-missing optional value fact reduces optimization. Report retained calls with
-causal reason, layer and exact source/site owner. Malformed or exhausted work
-never publishes a partial candidate or warnings.
+Separate body availability, semantic representability and profitability. Report
+the causal category, layer and exact module/procedure/source site:
+
+| Category | Required result |
+|---|---|
+| Body unavailable or binding not exact | Retain the ordinary call; do not guess the selected executable. |
+| Representable duty not implemented or required shared fact missing | Retain with that specific open implementation/fact obligation; unknown is not proved unsafe or unrepresentable. Missing optional value precision only reduces optimization. |
+| Genuinely unrepresentable required semantics | Retain with a minimal legal counterexample and the precise observation/representation gap. |
+| Disabled/profitability/recursion/depth/site/growth policy cap | Retain the affected call; this is a valid site decision, not a failed request or semantic impossibility. |
+| Exhausted cumulative request entry/byte/work allowance, cancellation, malformed input, rewrite/render/I/O failure | Abort the request atomically, preserve last-good output and expose no partial candidate or staged warnings. |
+| Missing canonical descriptor, inconsistent/stale owner or invalid transformed model | Report the normalization/implementation error at its owner; do not disguise it as an unsupported call shape. |
+
+An optional cleanup refusal/failure keeps the already validated larger expansion.
+Classify test disagreements separately as service/VM/catalogue defects, invalid
+or stale oracles, or preparation/harness failures before changing product code.
 
 The inliner preserves the **published VM surface**. Internal allocation, dirty
 recycler contents, cache state and C helper branches do not define another ABI.
@@ -39,6 +48,15 @@ lifetime cleanup. Buffer transfer/copy elision may implement that contract when
 equivalent. Diagnose runtime mismatches at their owner or explicitly accept a
 bounded difference; do not reproduce them in the expander. Genuine MOVE retains
 its independently published storage-relocation semantics.
+
+Published opcode contracts can be tuned at the native VM/catalogue owner when
+accidental behavior obstructs the approved optimization architecture. First show
+the obstruction with a minimal legal counterexample and define the intended
+observable contract, then update the owning implementation, catalogue, docs and
+focused regressions together. Existing behavior is not automatically an immutable
+optimization constraint, and an inliner workaround is not the remedy. New
+ISA/API, language/platform decisions or material semantics beyond the approved
+architecture still require Adrian's decision before dependent product edits.
 
 There is no fake-call fallback: publish the direct clone or retain ordinary CALL.
 INLENTER, LINKARGV and QGLOBBIND retire with reserved opcode numbers; INLENTER2
@@ -82,6 +100,32 @@ body opcodes retain their database-described effects without inliner value
 interpretation or a per-opcode permission list. A physical parent/register/raw
 caller-address observation needs a concrete equivalent or a named retained-call
 reason. Logical diagnostic labels alone cannot satisfy an operational read.
+
+### Coherent implementation and early representability
+
+The [plan](../PLAN.md#phase-3--a-fresh-inliner2) groups implementation into the
+direct-call engine, five exit duties/exact imports, then adapters/cleanup/final
+research acceptance. The scalar witness below is an early cheap checkpoint
+inside the first block, with its own focused QA and commit; normal call families
+continue in that same block. It is not the full direct-call or research verdict.
+
+Before substantial work on each mechanism, inspect a minimal legal source and
+an independently authored expanded RXAS witness using ordinary instructions and
+approved metadata. For direct calls, establish capture/initializer phases,
+independently rebindable repeated aliases, private a0, retained child windows,
+finite scattered construction and affine preservation of original dynamic
+windows. For the duty/import block, establish a crossed logical exit with a
+retained real child and exact module/global owner. These witnesses test the
+common representation early; they do not create a per-opcode admission ladder.
+
+Stop expanding the affected mechanism if preserving its required observation
+would require a fake frame, forbidden backend, an unapproved interface, or an
+unrepresentable mapping. Produce the minimal counterexample and exact owning
+contract, separating a native accident from a genuine representation limit.
+Repair an accidental VM/catalogue contract at its owner under the rule above;
+bring reserved decisions to Adrian. Missing implementation/facts and engineering
+cost are open obligations, not proofs of impossibility. Continue independent
+authorized work while that mechanism is blocked.
 
 ## Initial inliner2 fixture and reuse contract
 
@@ -156,15 +200,21 @@ assembly/link/VM execution remains an independent downstream check.
 
 Initial engineering defaults reuse the shared 1,000,000-entry/work and 64 MiB
 byte envelopes. Charge cumulative service work and retained candidate bytes;
-do not reset a full allowance at each site. Separate policy caps are one
-expansion level/site and 4,096 added records/locals, sufficient for this first
-proof while bounding accidental recursive/growth work. Encoding limits still
-apply. These are adjustable research policy, not language/semantic limits.
+do not reset a full allowance at each site. Separate initial policy caps are one
+expanded site per request, depth one and 4,096 added records/locals, sufficient
+for this first proof while bounding accidental recursive/growth work. The
+one-site/depth-one caps are temporary scalar-checkpoint controls: block 1 must
+replace them with explicit configurable multiple-site, bottom-up and recursive
+depth/growth policy for the normal call families. Encoding limits still apply.
+These are adjustable research policy, not language/semantic limits or permanent
+admission rules. Reaching a site policy cap retains that call in a successful
+request; exhausting cumulative request allowances aborts the complete request.
 Disabled/nonmatching/unavailable/unimplemented-duty/policy-limited sites retain
 their calls with a causal category and exact module/procedure/source site;
 unknown does not mean unsafe. Malformed input, exhausted request allowances,
 failed rewrite/render or failed I/O abort atomically and preserve last-good
-output. Optional cleanup and native assembly optimization stay off for acceptance.
+output. Optional cleanup and native assembly optimization stay off for the scalar
+checkpoint and basic expansion correctness acceptance.
 This planned API/CLI adds no ISA, wire format, language or platform decision.
 
 ## Five exit duties
@@ -506,10 +556,13 @@ truthful source/logical maps and any concrete operational observation contract,
 without exact asynchronous checkpoints or a special clone-entry scope. Final
 address/source/task/graph relocation and sealing are transactional.
 
-The first inliner2 milestone is only the integer CALL1/loop/result proof with
-no scaffolding. Wider fixed/counted/fused/vararg/nested/alias/global/context/
-signal/reference cases remain open against the plan's stable criteria. Native
-VM mechanisms are first qualified with handwritten fixtures; shared L facts
-with independent clients; generated clone behavior only in phase 3 and later
-reviewed capability growth. No code or full-coverage claim follows from this
-approved architecture document.
+The first scalar checkpoint proves only the integer CALL1/loop/result with no
+scaffolding. Normal call families continue coherently in block 1; block 2 adds
+five duties and exact imports; block 3 completes adapters and cleanup. Each
+block receives focused affected checks, reusing valid prepared inputs and earlier
+results. One final whole-outcome gate at IN2-STEP06 covers INL-AC01–09, generated/
+handwritten consumers, both placements and cleanup off/on. Wider required cases
+remain open until verified; the scalar checkpoint and block commits cannot close
+them. Native VM mechanisms are first qualified with handwritten fixtures and
+shared L facts with independent clients. No code or full-coverage claim follows
+from this approved architecture document.
