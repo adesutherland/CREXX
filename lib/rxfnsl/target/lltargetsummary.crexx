@@ -685,6 +685,7 @@ summary: class
  * widens affected families, never establishes a must effect or constant. */
 analysis: class
   _flow = reference .lltargetflow..analysis
+  _siteonly = .int
   _flowid = .int
   _identity = .int
   _status = .string
@@ -726,18 +727,29 @@ analysis: class
     _flow = flow; _identity = nextidentity(); _status = 'building'
     _worklimit = work; _bytelimit = bytes
     return
+  /** Bind site facts without solving unrelated transitive procedures.
+   * Procedure queries still request the ordinary complete summary solver. */
+  sites: factory
+    arg flow = reference .lltargetflow..analysis, work = 1000000, bytes = 67108864
+    _flow = flow; _identity = nextidentity(); _status = 'building'; _siteonly = 1
+    _worklimit = work; _bytelimit = bytes
+    return
+  modulefacts: method = .void
+    if _siteonly then do; _siteonly = 0; if _status = 'ok' then _status = 'building'; end
+    call run()
+    return
   fail: method = .int
     arg status = .string, message = .string
     _status = status; _message = message
     return 0
   spend: method = .int
     arg amount = .int
-    if amount < 0 | amount > _worklimit - _work then return fail('limit','target.summary.work')
+    if amount < 0 | amount > _worklimit - _work - _sitework - _querywork then return fail('limit','target.summary.work')
     _work = _work + amount
     return 1
   reserve: method = .int
     arg amount = .int
-    if amount < 0 | amount > _bytelimit - _bytes then return fail('limit','target.summary.bytes')
+    if amount < 0 | amount > _bytelimit - _bytes - _sitebytes then return fail('limit','target.summary.bytes')
     _bytes = _bytes + amount
     return 1
   rowadd: method = .int
@@ -1110,6 +1122,7 @@ analysis: class
       flow = dereference _flow
       if flow.status() <> 'ok' then do; ignored = fail(flow.status(),flow.message()); return; end
       _flowid = flow.identity(); source_ref = flow.owner(); source = dereference source_ref
+      if _siteonly then do; _status = 'ok'; return; end
       catalog = .llrxascatalog..catalog()
       profile_ref = flow.transfers(); profile = dereference profile_ref
       cfg_ref = flow.cfg(); cfg = dereference cfg_ref; index_ref = cfg.index(); index = dereference index_ref
@@ -1117,12 +1130,17 @@ analysis: class
       do f = 2 to index.functions()
         _direct[f] = .row() as .object; _returnpossible[f] = 0; _returnunknown[f] = 0
         _callfirst[f] = 0; _callcount[f] = 0; _retfirst[f] = 0; _retcount[f] = 0
+        if flow.includes(f) = 0 then do
+          direct = _direct[f] as .row; ignored = rowunknown(direct,'*'); _direct[f] = direct as .object
+          _returnunknown[f] = 1
+        end
         if cfg.normalcomplete(f) = 0 | cfg.exceptionalcomplete(f) = 0 | cfg.asynchronouscomplete(f) = 0 then _returnunknown[f] = 1
       end
       do i = 1 to source.records()
         if spend(1) = 0 then return
         record = source.record(i); f = record.procedureid()
         if f < 2 | record.kind() = 'procedure' then iterate
+        if flow.includes(f) = 0 then iterate
         instruction = profile.instruction(record.id()); direct = _direct[f] as .row
         if cfg.projectedop(record.id()) = 0 then do; ignored = rowunknown(direct,'control'); _direct[f] = direct as .object; iterate; end
         if flow.reached(record.id()) = 0 then do; _direct[f] = direct as .object; iterate; end
@@ -1238,7 +1256,7 @@ analysis: class
   finitepath: method = .int
     arg functionid = .int, cfg = .lltargetcfg..graph, index = .llirgraph..index
     reachable = .int[]; pending = .int[]; head = 1; b = .int
-    if index.blocks() > (_bytelimit - _bytes) / 16 then do; ignored = fail('limit','target.summary.path.bytes'); return 0; end
+    if index.blocks() > (_bytelimit - _bytes - _sitebytes) / 16 then do; ignored = fail('limit','target.summary.path.bytes'); return 0; end
     do b = 1 to index.blocks(); reachable[b] = 0; end
     entry = index.functionentry(functionid); reachable[entry] = 1; pending[1] = entry
     do while head <= pending[0]
@@ -1287,6 +1305,14 @@ analysis: class
     return _work + _sitework + _querywork
   usedbytes: method = .int
     return _bytes + _sitebytes
+  limitremaining: method = .int
+    arg work = .int, bytes = .int
+    if valid() = 0 | work < 0 | bytes < 0 then return 0
+    used = _work + _sitework + _querywork
+    if work < _worklimit - used then _worklimit = used + work
+    used = _bytes + _sitebytes
+    if bytes < _bytelimit - used then _bytelimit = used + bytes
+    return 1
   calllayout: method = .lltargetsummary..layoutfact
     arg sourceop = .int
     if sitebegin(sourceop) = 0 then return .layoutfact(.siteproof(reference self,'limit',_sitefailure))
@@ -1762,12 +1788,14 @@ analysis: class
     return result
   procedure: method = .lltargetsummary..summary
     arg functionid = .int, mode = 'transitive'
-    call run()
+    call modulefacts()
     if valid() = 0 | functionid < 2 | functionid > _direct[0] | wordpos(mode,'direct transitive') = 0 then assembler signal "ERROR","LL_TARGET_SUMMARY: invalid procedure query"
+    points = dereference _flow
+    if points.includes(functionid) = 0 then assembler signal "ERROR","LL_TARGET_SUMMARY: procedure outside analysis scope"
     return .summary(reference self,functionid,mode)
   effect: method = .lltargetsummary..effectfact
     arg functionid = .int, mode = .string, family = .string, kind = .string, domain = '*', depth = 64
-    call run(); current = .row
+    call modulefacts(); current = .row
     if valid() = 0 then return .effectfact(reference self,1,0,1)
     if mode = 'direct' then current = _direct[functionid] as .row
     else current = _transitive[functionid] as .row
@@ -1792,8 +1820,10 @@ analysis: class
    * query cannot authorize deleting an inline restoration mechanism. */
   outwardeffect: method = .lltargetsummary..effectfact
     arg functionid = .int, mode = .string, family = .string, kind = .string, domain = '*'
-    call run()
+    call modulefacts()
     if valid() = 0 then return .effectfact(reference self,1,0,1)
+    points = dereference _flow
+    if points.includes(functionid) = 0 then return .effectfact(reference self,1,0,1,'target.flow.procedure.outside.scope')
     if (family == 'numeric' & kind == 'write') | (family == 'signals' & kind == 'policy') then do
       if _returnpossible[functionid] = 0 then return .effectfact(reference self,1,0,1)
       return .effectfact(reference self,0,0,0)
@@ -1850,29 +1880,41 @@ analysis: class
     return returns > 0
   calls: method = .int
     arg functionid = .int
+    call modulefacts()
     if valid() = 0 | functionid < 2 | functionid > _callcount[0] then return 0
+    points = dereference _flow
+    if points.includes(functionid) = 0 then assembler signal "ERROR","LL_TARGET_SUMMARY: procedure outside analysis scope"
     return _callcount[functionid]
   calltarget: method = .int
     arg functionid = .int, ordinal = .int
+    call modulefacts()
     if valid() = 0 | functionid < 2 | functionid > _callcount[0] then return 0
+    points = dereference _flow
+    if points.includes(functionid) = 0 then assembler signal "ERROR","LL_TARGET_SUMMARY: procedure outside analysis scope"
     if ordinal < 1 | ordinal > _callcount[functionid] then return 0
     return _calltarget[_callfirst[functionid] + ordinal - 1]
   returns: method = .int
     arg functionid = .int
+    call modulefacts()
     if valid() = 0 | functionid < 2 | functionid > _retcount[0] then return 0
+    points = dereference _flow
+    if points.includes(functionid) = 0 then assembler signal "ERROR","LL_TARGET_SUMMARY: procedure outside analysis scope"
     return _retcount[functionid]
   returnoperation: method = .int
     arg functionid = .int, ordinal = .int
+    call modulefacts()
     if valid() = 0 | functionid < 2 | functionid > _retcount[0] then return 0
+    points = dereference _flow
+    if points.includes(functionid) = 0 then assembler signal "ERROR","LL_TARGET_SUMMARY: procedure outside analysis scope"
     if ordinal < 1 | ordinal > _retcount[functionid] then return 0
     return _retoperation[_retfirst[functionid] + ordinal - 1]
   returnpossible: method = .lltargetsummary..effectfact
     arg functionid = .int
-    call run()
+    call modulefacts()
     return .effectfact(reference self,_returnpossible[functionid],0,_returnunknown[functionid])
   returnvalue: method = .lltargetsummary..returnfact
     arg functionid = .int, domainid = .int
-    call run()
+    call modulefacts()
     literal = .lltarget..operand(); candidate = .lltarget..operand()
     action = .lltargettransfer..action; refview = .lltargettransfer..refview
     flow = dereference _flow; profile_ref = flow.transfers(); profile = dereference profile_ref

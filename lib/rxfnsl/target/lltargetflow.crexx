@@ -1429,10 +1429,11 @@ lifetimefact: class
   _storage = .int
   _lifetime = .string
   _generation = .int
+  _reason = .string
   *: factory
-    arg owner = reference .analysis, storage = .int, lifetime = .string, generation = .int
+    arg owner = reference .analysis, storage = .int, lifetime = .string, generation = .int, reason = ''
     _owner = owner; parent = dereference owner; _analysisid = parent.identity()
-    _storage = storage; _lifetime = lifetime; _generation = generation
+    _storage = storage; _lifetime = lifetime; _generation = generation; _reason = reason
     return
   valid: method = .int
     if <refvalid>(_owner) = 0 then return 0
@@ -1443,6 +1444,7 @@ lifetimefact: class
     return 'proved'
   reason: method = .string
     if valid() = 0 then return 'target.flow.owner.expired.or.replaced'
+    if _reason <> '' then return _reason
     if _lifetime = 'unknown' then return 'target.flow.lifetime.unknown'
     return ''
   storage: method = .int
@@ -2326,6 +2328,8 @@ replaycache: class
  */
 analysis: class
   _owner = reference .lltarget..module
+  _scoperoot = .int
+  _scope = .int[]
   _transfers = reference .lltargettransfer..profile
   _cfg = reference .lltargetcfg..graph
   _index = reference .llirgraph..index
@@ -2450,6 +2454,17 @@ analysis: class
     _owner = owner; _transfers = transfers; _cfg = cfg; _identity = nextidentity()
     _worklimit = work; _bytelimit = bytes; _status = 'building'; _message = ''; _workstage = 1
     return
+  /** Run the same solver over one caller's exact structural dependency cone.
+   * Ancestors preserve observer/handler ingress; their forward dependencies
+   * preserve return and context facts. Omitted procedures remain unknown.
+   * The default factory retains its whole-owner contract. */
+  scoped: factory
+    arg owner = reference .lltarget..module, transfers = reference .lltargettransfer..profile, cfg = reference .lltargetcfg..graph, functionid = .int, work = 1000000, bytes = 67108864
+    _owner = owner; _transfers = transfers; _cfg = cfg; _identity = nextidentity()
+    _scoperoot = functionid
+    _worklimit = work; _bytelimit = bytes; _status = 'building'; _message = ''; _workstage = 1
+    if functionid < 2 then do; _status = 'invalid'; _message = 'target.flow.scope.procedure'; end
+    return
   /** Opt-in current-footprint refinement for a frozen final candidate. It
    * seeds only checked original-owned reference-record absence. Dirty scalar,
    * native payload and capacity/attribute entry states remain unknown. */
@@ -2462,6 +2477,83 @@ analysis: class
     arg status = .string, message = .string
     _status = status; _message = message
     return 0
+  /** Build only structural dependencies. Unknown computed invocation or
+   * selection uses the full owner rather than inventing an absent edge. */
+  preparescope: method = .int
+    target = dereference _owner; profile = dereference _transfers; cfg = dereference _cfg
+    graph = dereference target.ir(); catalog = .llrxascatalog..catalog()
+    from = .int[]; into = .int[]; ancestors = .int[]
+    item = .lltarget..record; value = .lltarget..operand; edge = .lltargetcfg..edge
+    i = .int; j = .int; f = .int; child = .int; n = .int; changed = .int; all = .int; skip = .int
+    if _scoperoot >= graph.functions() + 1 then return fail('invalid','target.flow.scope.procedure')
+    if reserve(graph.functions() * 16 + 128) = 0 | spend(graph.functions()) = 0 then return 0
+    do f = 1 to graph.functions(); _scope[f] = _scoperoot = 0; ancestors[f] = 0; end
+    if _scoperoot = 0 then return 1
+    ancestors[_scoperoot] = 1; all = 0
+    do i = 1 to target.records()
+      if spend(1) = 0 then return 0
+      item = target.record(i); f = item.procedureid()
+      if f < 2 | item.kind() = 'procedure' then iterate
+      skip = 0
+      if item.kind() = 'instruction' then do
+        if catalog.callinvokes(item.opcode()) then do
+          if catalog.callkind(item.opcode()) <> 1 then all = 1
+          else do
+            skip = catalog.calltarget(item.opcode()); child = profile.localdependency(item.id())
+            if child > 1 then do
+              if spend(1) = 0 | reserve(16) = 0 then return 0
+              n = from[0] + 1; from[n] = f; into[n] = child
+            end
+          end
+        end
+        if catalog.selectionkind(item.opcode()) > 0 then all = 1
+      end
+      do j = 1 to item.operands()
+        if spend(target.procedures() + 1) = 0 then return 0
+        if j = skip then iterate
+        value = item.operand(j); if value.kind() <> 'P' then iterate
+        child = target.procedureid(value.text()); if child < 2 then iterate
+        if reserve(16) = 0 then return 0
+        n = from[0] + 1; from[n] = f; into[n] = child
+      end
+    end
+    index = dereference cfg.index()
+    do i = 1 to cfg.edges()
+      if spend(1) = 0 then return 0
+      edge = cfg.edge(i); if edge.targetblock() = 0 then iterate
+      child = index.blockfunction(edge.targetblock()); f = edge.function()
+      if child < 2 | f < 2 | child = f then iterate
+      if reserve(16) = 0 then return 0
+      n = from[0] + 1; from[n] = f; into[n] = child
+    end
+    if all then do
+      do f = 2 to _scope[0]; _scope[f] = 1; end
+      return 1
+    end
+    changed = 1
+    do while changed
+      changed = 0
+      do i = 1 to from[0]
+        if spend(1) = 0 then return 0
+        if ancestors[into[i]] & ancestors[from[i]] = 0 then do; ancestors[from[i]] = 1; changed = 1; end
+      end
+    end
+    do f = 2 to _scope[0]; _scope[f] = ancestors[f]; end
+    changed = 1
+    do while changed
+      changed = 0
+      do i = 1 to from[0]
+        if spend(1) = 0 then return 0
+        if _scope[from[i]] & _scope[into[i]] = 0 then do; _scope[into[i]] = 1; changed = 1; end
+      end
+    end
+    return 1
+  /** Membership is distinct from reachability, completeness and clean state. */
+  includes: method = .int
+    arg functionid = .int
+    call run()
+    if valid() = 0 | functionid < 2 | functionid > _scope[0] then return 0
+    return _scope[functionid]
   /** One bounded cause, built only on exhaustion. Keep scaled debits as an
    * exact count/width pair so diagnostic construction cannot overflow. */
   workfailure: method = .int
@@ -4039,6 +4131,7 @@ analysis: class
     if operation < 1 | operation > _beforepresent[0] | wordpos(bank,'r g a') = 0 | number < 0 | wordpos(anchor,'active base entry') = 0 then return .ownedtreefact(reference self,'invalid','target.ownedtree.point.invalid')
     source = dereference _owner; item = source.at(operation); current = .state()
     if item.valid() = 0 | item.procedureid() < 2 then return .ownedtreefact(reference self,'invalid','target.ownedtree.source.invalid')
+    if _scope[item.procedureid()] = 0 then return .ownedtreefact(reference self,'unknown','target.flow.procedure.outside.scope')
     if edgeid = 0 then do
       if _beforepresent[operation] then current = checkpoint(_before[operation])
     end
@@ -4073,6 +4166,8 @@ analysis: class
     return .ownedtreefact(reference self,'proved','',storage,1,1)
   ownedtreeproof: method = .string
     arg functionid = .int
+    if functionid < 2 | functionid > _scope[0] then return 'target.flow.procedure.outside.scope'
+    if _scope[functionid] = 0 then return 'target.flow.procedure.outside.scope'
     if functionid <= _ownedtreeready[0] then do; if _ownedtreeready[functionid] then return _ownedtreereasons[functionid]; end
     source = dereference _owner; body = source.body(functionid); reason = ''; operation = 0
     growth = max(0,functionid - _ownedtreeready[0])
@@ -4161,6 +4256,8 @@ analysis: class
     call run()
     if valid() = 0 then return .invocationfact.unproved(reference self,message())
     if operation < 1 | operation > _beforepresent[0] then return .invocationfact.unproved(reference self,'target.abi.invocation.source.unavailable')
+    source = dereference _owner; item = source.at(operation)
+    if _scope[item.procedureid()] = 0 then return .invocationfact.unproved(reference self,'target.flow.procedure.outside.scope')
     if operation > 0 & operation <= _invocationpresent[0] then do; if _invocationpresent[operation] then return _invocations[operation]; end
     growth = max(0,operation - _invocationpresent[0])
     if spend(growth + 1) = 0 | reserve(growth * 24 + 128) = 0 then return .invocationfact.unproved(reference self,message())
@@ -4171,6 +4268,8 @@ analysis: class
    * typed actions cannot mutate borrowed resources or reenter their owner. */
   abiinputstable: method = .int
     arg functionid = .int
+    if functionid < 2 | functionid > _scope[0] then return 0
+    if _scope[functionid] = 0 then return 0
     if functionid <= _abiinputready[0] then do; if _abiinputready[functionid] then return _abiinputstable[functionid]; end
     source = dereference _owner; profile = dereference _transfers; cfg = dereference _cfg; catalog = .llrxascatalog..catalog()
     body = source.body(functionid); item = .lltarget..record; instruction = .lltargettransfer..instruction
@@ -4448,6 +4547,8 @@ analysis: class
     call run()
     if valid() = 0 then return .abicallbackfact(reference self,'unknown',message(),rows)
     if sourceop < 1 | sourceop > _beforepresent[0] then return .abicallbackfact(reference self,'unknown','target.abi.source.unavailable',rows)
+    source = dereference _owner; item = source.at(sourceop)
+    if _scope[item.procedureid()] = 0 then return .abicallbackfact(reference self,'unknown','target.flow.procedure.outside.scope',rows)
     cfg = dereference _cfg
     if edgeId < 0 | edgeId > cfg.edges() then return .abicallbackfact(reference self,'unknown','target.abi.edge.unavailable',rows)
     if edgeId > 0 then do
@@ -5435,6 +5536,7 @@ analysis: class
       _catalog = profile.catalog(); _premise = profile.premise(); _domains = profile.domains()
       _abicurrent = .abicursor(0)
       _index = cfg.index(); index = dereference _index; graph_ref = cfg.ir(); graph = dereference graph_ref
+      if preparescope() = 0 then return
       store = dereference graph.storage(); contract = dereference store.contract(); _schema = contract.identity()
       if graph.operations() > _bytelimit / 88 | index.blocks() > _bytelimit / 40 then do; ignored = fail('limit','target.flow.index.bytes'); return; end
       if reserve(graph.operations() * 88 + index.blocks() * 40 + index.functions() * 8) = 0 then return
@@ -5454,7 +5556,7 @@ analysis: class
         _workblock = b; _workop = 0; _workedge = 0
         _edgehead[b] = 0; _outhead[b] = 0; _incomingpresent[b] = 0
         _blocklastsource[b] = 0
-        pendingblocks[b] = 1; pendingreturns[b] = 0
+        pendingblocks[b] = _scope[index.blockfunction(b)]; pendingreturns[b] = 0
         projected = index.firstop(b)
         do while projected > 0
           op = cfg.sourceop(projected)
@@ -5484,6 +5586,7 @@ analysis: class
           _workop = record.id()
           if spend(1) = 0 then return
           if record.procedureid() < 2 | record.kind() = 'procedure' then iterate
+          if _scope[record.procedureid()] = 0 then iterate
           instruction = profile.instruction(record.id())
           if spend(instruction.references()) = 0 then return
           do j = 1 to instruction.references()
@@ -5496,6 +5599,10 @@ analysis: class
         _workblock = 0; _workop = 0; _workedge = 0
         _entrycomplete[f] = 1; _entrydemandcomplete[f] = 1; _entryreason[f] = ''; _entrydepends[f] = ''
         callheads[f] = 0
+        if _scope[f] = 0 then do
+          _entrycomplete[f] = 0; _entrydemandcomplete[f] = 0; _entryreason[f] = 'target.flow.procedure.outside.scope'
+          iterate
+        end
         ignored = registerslot(f,'context',0)
         if _status <> 'building' then return
         if _premise = 'canonical' then do; if windowfunctions[f] then do
@@ -5522,6 +5629,7 @@ analysis: class
         _workblock = 0; _workop = record.id(); _workedge = 0
         if spend(1) = 0 then return
         if record.procedureid() < 2 | record.kind() = 'procedure' then iterate
+        if _scope[record.procedureid()] = 0 then iterate
         op = record.id(); _instructions[_instructions[0] + 1] = op
         instruction = profile.instruction(op); hascall = 0
         do j = 1 to instruction.actions()
@@ -5870,6 +5978,7 @@ analysis: class
     call run()
     if valid() = 0 then return 1
     cfg = dereference _cfg; edge = cfg.edge(edgeid)
+    if _scope[edge.function()] = 0 then return 1
     return currentedgepossible(edge)
   /** Current invocation's private resource/escape footprint. This proves no
    * retained native payload, capacity, callback or dirty scalar absent. */
@@ -5955,11 +6064,21 @@ analysis: class
   usedbytes: method = .int
     if _projected then return _bytes + _projection.usedbytes()
     return _bytes
+  /** Cap retained lazy queries by the enclosing request's current allowance.
+   * A limit can only tighten, never restart an earlier round's budget. */
+  limitremaining: method = .int
+    arg work = .int, bytes = .int
+    if valid() = 0 | work < 0 | bytes < 0 then return 0
+    if work < _worklimit - _work then _worklimit = _work + work
+    if bytes < _bytelimit - _bytes then _bytelimit = _bytes + bytes
+    return 1
   complete: method = .int
     arg functionid = .int, family = .string
     i = .int; j = .int; record = .lltarget..record
     call run()
     if valid() = 0 then return 0
+    if functionid < 2 | functionid > _scope[0] then return 0
+    if _scope[functionid] = 0 then return 0
     profile = dereference _transfers; cfg = dereference _cfg; target = dereference _owner
     if family = 'entry-normalization' then do
       return entryready(functionid)
@@ -5977,6 +6096,8 @@ analysis: class
   unknownreason: method = .string
     arg functionid = .int, family = .string
     if valid() = 0 then return message()
+    if functionid < 2 | functionid > _scope[0] then return 'target.flow.procedure.outside.scope'
+    if _scope[functionid] = 0 then return 'target.flow.procedure.outside.scope'
     if complete(functionid,family) then return ''
     if family = 'entry-normalization' then do
       cfg = dereference _cfg; reason = cfg.normalizationreason(functionid)
@@ -5990,7 +6111,22 @@ analysis: class
     arg operation = .int
     call run()
     if valid() = 0 | operation < 1 | operation > _beforepresent[0] then return 0
+    source = dereference _owner; item = source.at(operation)
+    if item.procedureid() > 1 then do
+      if _scope[item.procedureid()] = 0 then assembler signal "ERROR","LL_TARGET_FLOW: procedure outside analysis scope"
+    end
     return _beforepresent[operation]
+  /** Scoped clients can distinguish an omitted body from an unreachable
+   * point without interpreting a missing checkpoint as negative evidence. */
+  reachability: method = .string
+    arg operation = .int
+    call run()
+    if valid() = 0 | operation < 1 | operation > _beforepresent[0] then return 'unknown'
+    source = dereference _owner; item = source.at(operation)
+    if item.procedureid() < 2 then return 'unknown'
+    if _scope[item.procedureid()] = 0 then return 'unknown'
+    if _beforepresent[operation] then return 'reached'
+    return 'unreachable'
   pointstate: method = .lltargetflow..state
     arg operation = .int, after = 0
     result = .state
@@ -6087,6 +6223,8 @@ analysis: class
     arg sourceop = .int, actionOrdinal = .int, edgeId = 0
     call run()
     if valid() = 0 then return 1
+    source = dereference _owner; item = source.at(sourceop)
+    if _scope[item.procedureid()] = 0 then return 1
     profile = dereference _transfers; instruction = profile.instruction(sourceop)
     if actionOrdinal < 1 | actionOrdinal > instruction.actions() then do; assembler signal "ERROR","LL_TARGET_FLOW: callback action ordinal"; return 1; end
     action = instruction.action(actionOrdinal)
@@ -6116,6 +6254,8 @@ analysis: class
     if valid() = 0 then return .callbackfact(reference self,status(),message(),sourceop,actionOrdinal,edgeId)
     if spend(1) = 0 | reserve(224) = 0 then return .callbackfact(reference self,'limit',message(),sourceop,actionOrdinal,edgeId)
     if sourceop < 1 | sourceop > _beforepresent[0] then return .callbackfact(reference self,'invalid','target.callback.source.invalid',sourceop,actionOrdinal,edgeId)
+    source = dereference _owner; item = source.at(sourceop)
+    if _scope[item.procedureid()] = 0 then return .callbackfact(reference self,'unknown','target.flow.procedure.outside.scope',sourceop,actionOrdinal,edgeId)
     profile = dereference _transfers; instruction = profile.instruction(sourceop); cfg = dereference _cfg
     if actionOrdinal < 1 | actionOrdinal > instruction.actions() then return .callbackfact(reference self,'invalid','target.callback.action.invalid',sourceop,actionOrdinal,edgeId)
     if edgeId < 0 | edgeId > cfg.edges() then return .callbackfact(reference self,'invalid','target.callback.edge.invalid',sourceop,actionOrdinal,edgeId)
@@ -6164,6 +6304,7 @@ analysis: class
     if valid() = 0 then return .targetfact(reference self,'unknown',message())
     profile = dereference _transfers; target = dereference _owner; catalog = .llrxascatalog..catalog()
     item = target.at(sourceop)
+    if _scope[item.procedureid()] = 0 then return .targetfact(reference self,'unknown','target.flow.procedure.outside.scope')
     if item.kind() <> 'instruction' then return .targetfact(reference self,'unknown','target.site.not.call')
     if catalog.callinvokes(item.opcode()) = 0 then return .targetfact(reference self,'unknown','target.site.not.call')
     value = item.operand(catalog.calltarget(item.opcode()))
@@ -6258,6 +6399,7 @@ analysis: class
     end
     else if operation > 0 & operation <= _beforepresent[0] then do; if _beforepresent[operation] then current = checkpoint(_before[operation]); end
     target = dereference _owner; record = target.at(operation)
+    if _scope[record.procedureid()] = 0 then return .storagefact.unproved(reference self,'target.flow.procedure.outside.scope')
     reg = findregister(record.procedureid(),bank,number)
     if reg = 0 then return .storagefact(reference self,0,0,0,0)
     return .storagefact(reference self,current.mapping(reg),current.base(reg),_bases[reg],current.slot(reg))
@@ -6282,6 +6424,7 @@ analysis: class
     end
     else if operation > 0 & operation <= _beforepresent[0] then do; if _beforepresent[operation] then current = checkpoint(_before[operation]); end
     target = dereference _owner; record = target.at(operation)
+    if _scope[record.procedureid()] = 0 then return .valuefact.unproved(reference self,domain,'target.flow.procedure.outside.scope')
     reg = findregister(record.procedureid(),bank,number); storage = current.mapping(reg)
     if domain < 1 | domain > _domains then return .valuefact(reference self,.cell(),0,domain)
     return .valuefact(reference self,cellat(current,storage,domain),storage,domain)
@@ -6295,6 +6438,7 @@ analysis: class
     end
     else if operation > 0 & operation <= _beforepresent[0] then do; if _beforepresent[operation] then current = checkpoint(_before[operation]); end
     target = dereference _owner; record = target.at(operation)
+    if _scope[record.procedureid()] = 0 then return .valuefact.unproved(reference self,domain,'target.flow.procedure.outside.scope')
     reg = findregister(record.procedureid(),bank,number); storage = 0
     if reg > 0 then storage = _bases[reg]
     if domain < 1 | domain > _domains then return .valuefact(reference self,.cell(),0,domain)
@@ -6343,11 +6487,13 @@ analysis: class
   lifetimeat: method = .lltargetflow..lifetimefact
     arg operation = .int, bank = .string, number = .int, after = 0
     current = pointstate(operation,after); target = dereference _owner; record = target.at(operation)
+    if _scope[record.procedureid()] = 0 then return .lifetimefact(reference self,0,'unknown',0,'target.flow.procedure.outside.scope')
     reg = findregister(record.procedureid(),bank,number); storage = current.mapping(reg)
     return .lifetimefact(reference self,storage,current.lifetime(storage),current.generation(storage))
   lifetimeon: method = .lltargetflow..lifetimefact
     arg edgeid = .int, bank = .string, number = .int
     current = edgestate(edgeid); cfg = dereference _cfg; edge = cfg.edge(edgeid)
+    if _scope[edge.function()] = 0 then return .lifetimefact(reference self,0,'unknown',0,'target.flow.procedure.outside.scope')
     reg = findregister(edge.function(),bank,number); storage = current.mapping(reg)
     return .lifetimefact(reference self,storage,current.lifetime(storage),current.generation(storage))
   flagat: method = .lltargetflow..valuefact
@@ -6374,6 +6520,7 @@ analysis: class
     call run()
     if valid() = 0 then return .entrycoveragefact(reference self,functionid,status(),message(),rows,0)
     if functionid < 2 | functionid > _entrydemandcomplete[0] then return .entrycoveragefact(reference self,functionid,'invalid','target.flow.entry.coverage.function.invalid',rows,0)
+    if _scope[functionid] = 0 then return .entrycoveragefact(reference self,functionid,'unknown','target.flow.procedure.outside.scope',rows,0)
     if spend(_instructions[0] * 5 + _witnesses[0] + 1) = 0 then return .entrycoveragefact(reference self,functionid,'limit',message(),rows,0)
     dependencytext = _entrydepends[functionid]; dependencycount = words(dependencytext)
     if scaledwork(dependencycount,length(dependencytext) + 1) = 0 then return .entrycoveragefact(reference self,functionid,'limit',message(),rows,0)

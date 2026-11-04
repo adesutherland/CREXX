@@ -933,8 +933,8 @@ to parse arbitrary C handler bodies formally.
 ### Level L target-analysis consumer map
 
 The research Level L target owner is `lib/rxfnsl/target/`. The foundation
-contains independent target services; the replacement inliner2 will consume
-these services rather than define them. Abandoned `llinline`, `lltargetfacts`,
+contains independent target services consumed by inliner2 and other tools.
+Abandoned `llinline`, `lltargetfacts`,
 `llcleanup`, `lltargetrecipe` and the receipt-driven CLI are removed. There is
 no fake-scope executor, recycled-value history or clone-permission certificate
 in the shared baseline.
@@ -959,6 +959,18 @@ roots and finalizing payload obligations have retired. Non-finalizing native
 payloads may still be dirty, so entry alone cannot suppress their real COPY
 hooks. Current contents, attributes and capacity are not invented empty. Actual COPY hooks,
 native/host calls and root external copyback retain their published effects.
+
+Checked body `records()/record(n)` queries use the target module's prepared
+procedure-record index. `profile.localdependency()` supplies exact static local
+call dependencies without point solving. `analysis.scoped()` runs the same flow
+solver over a checked procedure/dependency scope; the default analysis remains
+whole-owner. Use `includes()` and tri-state `reachability()` for scoped clients:
+omitted facts are unknown, and exact omitted inventories reject queries.
+`lltargetsummary..analysis.sites()` binds site queries without eagerly solving
+transitive procedure summaries; procedure queries upgrade within the same total
+allowance. `target-bodyview` and `target-scoped-analysis` own the index, scope,
+copy/expiry and bounded-upgrade controls. The [target guide](../../langtools/doc/rxas-design.md)
+defines these interfaces and provider-cohort revalidation in detail.
 
 Canonical profiles project a typed `.entry=program-default` through
 `profile.programdefaultresponse(functionid, signalname)`. The root's initial

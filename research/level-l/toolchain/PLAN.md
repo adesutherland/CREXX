@@ -749,12 +749,60 @@ is unknown. They are capabilities to complete, not new admission prerequisites.
 
 | ID | Closure requirement | State |
 |---|---|---|
-| **IN2-EFF01 — indexed bodies** | Shared target-owner procedure-record inventory replaces repeated whole-module body scans, preserving record order and owner/revision checks. | todo |
-| **IN2-EFF02 — scoped fact recomputation** | Review remaining request work, then implement the smallest sound procedure/dependency scope and reuse of unchanged provider facts. Changed bodies, affected callers, selection/authority and context dependencies invalidate their facts; old owner/revision facts cannot be reused by assertion. | todo — focused dependency/invalidation design review required |
+| **IN2-EFF01 — indexed bodies** | Shared target-owner procedure-record inventory replaces repeated whole-module body scans, preserving record order and owner/revision checks. | done — indexed owner/order/copy/limit controls qualified locally |
+| **IN2-EFF02 — scoped fact recomputation** | Review remaining request work, then implement the smallest sound procedure/dependency scope and reuse of unchanged provider facts. Changed bodies, affected callers, selection/authority and context dependencies invalidate their facts; old owner/revision facts cannot be reused by assertion. | done — scoped/eager owner and bounded-summary controls, native cohort reuse/invalidation and focused native address checks qualified locally; root-tail/crossed positive gates remain open |
 | **IN2-EFF03 — cleanup precision** | Shared per-owned-root and binding facts support omission of unnecessary ENDLIFE and redundant known-base UNLINK while preserving borrowed/escaped state and normal/cold exits. | todo |
 | **IN2-EFF04 — cleanup and assignment** | Complete the bounded shared constant/presence/flag, branch/dead-write, copy/permutation cleanup and constrained register assignment required by INL-AC05. | todo |
 
-Recommended sequence: implement EFF01 and the reviewed EFF02 as a coherent
+**EFF01 implementation contract.** The checked target module owns compact
+procedure offsets, counts and a flattened record-ID inventory, built in its
+existing validation passes plus bounded count-initialization and offset passes.
+Include every typed nonheader record in original module order, including labels
+and trailing metadata; module-only records stay outside procedure inventories. Charge the
+additional linear preparation work to the existing validation allowance and
+keep storage linear within the existing target-index byte envelope. Checked
+body count/ordinal queries use direct array access after exact owner/revision
+checks; copied owners retain value-only inventory data while their existing
+borrowed indexes rebind, and replacement invalidates old bodies. Preserve the
+legacy target-less body constructor's scan behavior. One existing bodyview
+control covers mixed typed ordering, empty bodies, copy/replacement and bounded
+preparation/repeated access; no private inliner cache or native helper is added.
+
+**EFF02 implementation contract.** Keep a fresh exact shared transfer profile
+and CFG for each changed module. A shared explicit procedure scope runs the
+existing transfer solver over the demanded caller, its exact static ancestors
+and their forward call/handler dependencies; dynamic or unavailable structural
+dependencies conservatively select the whole owner. No checkpoint, storage ID
+or fact is rebound across module revisions. Default independent clients retain
+whole-owner analysis. Omitted procedure facts are explicitly outside scope,
+never proof of unreachable code, clean storage or absent effects. The shared
+static local-target inventory schedules calls without point solving. Normalize
+all authored bodies initially, then the changed caller and its dependencies;
+retain every original body. Site context/restoration queries bind their exact
+flow without eagerly computing unrelated transitive procedure summaries.
+
+Immutable provider facts may survive only a complete native cohort check:
+source owner/IR/revision/profile, catalogue and execution context, and every
+selected operation/type/procedure/provider/profile/startup tuple must remain
+exact. A changed dependency invalidates its callers transitively, including
+recursive components. The mutable root always receives a fresh profile. The
+native adapter invalidates affected peer profiles before pinning a complete
+new owner set; only then can it reuse a sealed peer profile after comparing its
+complete current selection inventory. Prior capabilities remain usable only
+while their exact tuples match the active set and its equivalent current row;
+retired tuples cannot be resurrected. Byte accounting remains conservative
+while native enrollment still pins previous owners. This changes private
+compile-time enrollment, not public VM/ISA or initializer semantics.
+
+Qualify indexed access and scoped versus whole-owner values, bindings, flags,
+return dependencies, signal handlers/ancestors and dirty normalization with
+independent owner controls. Check out-of-scope, stale/replaced owner, recursive,
+dynamic/resource and repeated-request outcomes, plus provider reuse and exact
+dependency invalidation. Then replay scalar, root-tail, crossed and one exact
+import with unchanged allowances and inspect complete emitted RXAS. Broader
+cleanup and final IN2-STEP06 acceptance remain open.
+
+Approved sequence: implement EFF01 and the reviewed EFF02 as a coherent
 foundation batch, qualify their affected owners, then replay `root-tail` and
 `crossed` together with unchanged allowances and independent outputs. Their
 behavioral contracts and positive gates are defined; an algorithmic resource

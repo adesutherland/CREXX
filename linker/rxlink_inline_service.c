@@ -485,6 +485,7 @@ static int inline_snapshot(inline_module *item, size_t ordinal) {
 typedef struct inline_owner {
     rxvml_value *reference, *ir, *profile;
     rxinteger revision, profile_identity;
+    size_t first_row, row_count, generation, ordinal;
 } inline_owner;
 typedef struct inline_authority_row {
     size_t phase, caller, provider;
@@ -510,6 +511,7 @@ typedef struct inline_authority {
     inline_module *modules;
     inline_authority_row *rows;
     size_t row_count, row_capacity;
+    size_t profile_reuses, fact_reuses, profile_invalidations;
     const inline_load_range *ranges;
     size_t range_count;
     inline_owned_entry entries[64];
@@ -756,6 +758,47 @@ static int inline_owner_matches(inline_authority *request, size_t index,
             ((value *)owner->ir)->reference_payload;
     rxvml_value_free(ir); return ok;
 }
+static int inline_owner_tuple_equal(const inline_owner *left,
+                                     const inline_owner *right) {
+    return left->reference && right->reference && left->ir && right->ir &&
+        left->profile && right->profile && left->revision == right->revision &&
+        left->profile_identity == right->profile_identity &&
+        ((value *)left->reference)->reference_payload == ((value *)right->reference)->reference_payload &&
+        ((value *)left->ir)->reference_payload == ((value *)right->ir)->reference_payload &&
+        ((value *)left->profile)->reference_payload == ((value *)right->profile)->reference_payload;
+}
+static int inline_row_equal(const inline_authority_row *left,
+                             const inline_authority_row *right) {
+    return left->caller == right->caller && left->provider == right->provider &&
+        left->operation == right->operation && left->procedure == right->procedure &&
+        left->typeoperation == right->typeoperation && left->startup == right->startup;
+}
+/* A historical token can follow an unchanged immutable cohort, never a retired
+ * tuple. Monotone image generations prevent a replaced/restored tuple from
+ * reviving its old token. Complete inventories retain deterministic row order. */
+static const inline_authority_row *inline_row_current(inline_authority *request,
+                                                      size_t index) {
+    const inline_authority_row *row, *current;
+    const inline_owner *caller, *provider, *nowcaller, *nowprovider;
+    size_t ordinal;
+    if (index >= request->row_count || request->active_phase >= request->owner_sets) return NULL;
+    row = &request->rows[index];
+    if (row->phase >= request->owner_sets || row->caller >= request->count ||
+        row->provider >= request->count) return NULL;
+    caller = &request->owners[row->phase * request->count + row->caller];
+    provider = &request->owners[row->phase * request->count + row->provider];
+    nowcaller = &request->owners[request->active_phase * request->count + row->caller];
+    nowprovider = &request->owners[request->active_phase * request->count + row->provider];
+    if (!caller->generation || caller->generation != nowcaller->generation ||
+        provider->generation != nowprovider->generation ||
+        !inline_owner_tuple_equal(caller, nowcaller) ||
+        !inline_owner_tuple_equal(provider, nowprovider) || index < caller->first_row) return NULL;
+    ordinal = index - caller->first_row;
+    if (ordinal >= caller->row_count || ordinal >= nowcaller->row_count ||
+        nowcaller->first_row + ordinal >= request->row_count) return NULL;
+    current = &request->rows[nowcaller->first_row + ordinal];
+    return current->phase == request->active_phase && inline_row_equal(row, current) ? current : NULL;
+}
 static int inline_row_matches(inline_authority *request,
         const inline_authority_row *row, rxvml_value *const *arguments) {
     rxinteger operation, procedure, typeoperation, identity = 0;
@@ -780,6 +823,7 @@ static int inline_authority_dispatch(rxvml_context *ctx, void *userdata,
         enum rxvml_inline_operation operation, size_t argc,
         rxvml_value *const *arguments, rxvml_value *result) {
     inline_authority *request = userdata;
+    const inline_authority_row *current = NULL;
     size_t i;
     inline_capability token;
     if (!request || !request->live || request->ctx != ctx ||
@@ -802,13 +846,12 @@ static int inline_authority_dispatch(rxvml_context *ctx, void *userdata,
                 operation == RXVML_INLINE_STARTUP_CHECK) && argc == 7u &&
         inline_token_read(arguments[0], &token) && token.request == request &&
         token.row < request->row_count &&
-        request->rows[token.row].phase == request->active_phase &&
-        inline_row_matches(request, &request->rows[token.row], arguments + 1u)) {
-        const inline_authority_row *row = &request->rows[token.row];
+        (current = inline_row_current(request, token.row)) != NULL &&
+        inline_row_matches(request, current, arguments + 1u)) {
         /* Conditional successful target startup belongs to this exact checked
          * main operation and frozen preloaded provider, never the helper VM's
          * initializer state or a client assertion of READY. */
-        if (operation == RXVML_INLINE_STARTUP_CHECK && !row->startup) return 0;
+        if (operation == RXVML_INLINE_STARTUP_CHECK && !current->startup) return 0;
         if (operation == RXVML_INLINE_CHECK && request->enrolling)
             request->enrollment_check = 1;
         rxvml_set_int(result, 1); return 1;
@@ -850,6 +893,7 @@ static int inline_request_owners(inline_authority *request) {
             rxvml_value_free(result); result = NULL;
         }
         owner = &request->owners[phase * request->count + image];
+        owner->ordinal = i;
         request->failure_image = image; request->failure_record = 0u;
         if (owner->reference) goto done;
         if (i) {
@@ -867,20 +911,16 @@ static int inline_request_owners(inline_authority *request) {
             !inline_profile_read(request, owner->profile, owner->reference,
                 &owner->profile_identity)) goto done;
     }
-    /* Activate only the complete pinned set; partial enrollment has no token. */
-    ++request->owner_sets; request->active_phase = phase; ok = 1;
+    /* Selection inventory and dependency invalidation precede activation. */
+    ++request->owner_sets; ok = 1;
 done:
     if (!ok) inline_reject(request, "enrollment.owner.or.provider.inventory.invalid");
     rxvml_value_free(result); return ok;
 }
-static int inline_request_addproof(inline_authority *request,
-                                   inline_authority_row row) {
-    rxvml_value *arguments[6] = {NULL, NULL, NULL, NULL, NULL, NULL};
+static int inline_request_addrow(inline_authority *request,
+                                 inline_authority_row row) {
     inline_authority_row *grown;
-    inline_owner *caller, *provider;
-    rxinteger accepted = 0;
     size_t index = request->row_count;
-    int ok = 0;
     if (index >= INLINE_MAX_ROWS || row.phase >= request->owner_sets ||
         row.caller >= request->count || row.provider >= request->count) return 0;
     if (index == request->row_capacity) {
@@ -891,6 +931,15 @@ static int inline_request_addproof(inline_authority *request,
         request->rows = grown; request->row_capacity = capacity;
     }
     request->rows[index] = row; ++request->row_count;
+    ++request->owners[row.phase * request->count + row.caller].row_count;
+    return 1;
+}
+static int inline_request_certify(inline_authority *request, size_t index) {
+    rxvml_value *arguments[6] = {NULL, NULL, NULL, NULL, NULL, NULL};
+    inline_authority_row row = request->rows[index];
+    inline_owner *caller, *provider;
+    rxinteger accepted = 0;
+    int ok = 0;
     caller = &request->owners[row.phase * request->count + row.caller];
     provider = &request->owners[row.phase * request->count + row.provider];
     arguments[0] = inline_number(request->ctx, (size_t)row.operation);
@@ -990,14 +1039,15 @@ static int inline_native_program_default(inline_authority *request, size_t image
 }
 /* Enumerate the trusted current model, including calls introduced by expansion.
  * Neither old instruction ordinals nor an external manifest grants authority. */
-static int inline_request_direct(inline_authority *request) {
-    size_t m, phase = request->active_phase;
+static int inline_request_direct(inline_authority *request, size_t phase) {
+    size_t m;
     for (m = 0u; m < request->count; ++m) {
         inline_owner *owner = &request->owners[phase * request->count + m];
         rxinteger records = 0, main = 0;
         rxvml_value *mainname = inline_text(request->ctx, "main");
         rxinteger ordinal;
         int startup = inline_native_program_default(request, m);
+        owner->first_row = request->row_count;
         request->failure_image = m; request->failure_record = 0u;
         if (!mainname || !inline_integer_call(request, "lltarget",
                 "rxsig1|lltarget.module.procedureid|.int|name=.string",
@@ -1066,7 +1116,7 @@ static int inline_request_direct(inline_authority *request) {
             row.caller = m; row.provider = provider;
             row.operation = operation; row.procedure = function;
             row.startup = startup && main > 1 && body == main;
-            ok = inline_request_addproof(request, row);
+            ok = inline_request_addrow(request, row);
 row_done:
             free(selected_name);
             rxvml_value_free(symbol); rxvml_value_free(namevalue);
@@ -1076,6 +1126,126 @@ row_done:
         }
     }
     return !request->work->limited;
+}
+
+static int inline_inventory_equal(inline_authority *request,
+        const inline_owner *left, const inline_owner *right) {
+    size_t i;
+    if (left->row_count != right->row_count) return 0;
+    for (i = 0u; i < left->row_count; ++i) {
+        if (!inline_take(request->work, 1u) || !inline_row_equal(
+                &request->rows[left->first_row + i],
+                &request->rows[right->first_row + i])) return 0;
+    }
+    return 1;
+}
+
+/* No facts execute while this complete current inventory is staged. Root
+ * facts are fresh; a peer survives only with the same exact owner/profile and
+ * every selected outgoing row. Reverse edges from both inventories propagate
+ * invalidation through callers and SCCs in linear work, before profile pinning
+ * is finalized. Selection inputs and helper/catalogue closure are immutable
+ * throughout this sealed native request; a different session starts fresh. */
+static int inline_request_cohort(inline_authority *request, size_t phase) {
+    size_t previous = request->active_phase, count = request->count;
+    size_t current_first, current_last, prior_first = 0u, prior_last = 0u;
+    size_t edges, edge = 0u, head = 0u, queued = 0u, m, i;
+    size_t *first = NULL, *next = NULL, *callers = NULL, *queue = NULL;
+    unsigned char *dirty = NULL;
+    int ok = 0;
+    inline_owner *owners = request->owners + phase * count;
+    inline_owner *prior = previous < request->owner_sets
+        ? request->owners + previous * count : NULL;
+    current_first = owners[0].first_row;
+    current_last = owners[count - 1u].first_row + owners[count - 1u].row_count;
+    if (prior) {
+        prior_first = prior[0].first_row;
+        prior_last = prior[count - 1u].first_row + prior[count - 1u].row_count;
+    }
+    edges = current_last - current_first + prior_last - prior_first;
+    /* Counts/rows are already bounded by INLINE_MAX_ROWS before allocation.
+     * Include initialization, edge building/traversal and the image queues. */
+    if (!inline_take(request->work, count * 3u + edges * 2u)) goto done;
+    first = malloc(count * sizeof(*first)); queue = malloc(count * sizeof(*queue));
+    next = malloc((edges ? edges : 1u) * sizeof(*next));
+    callers = malloc((edges ? edges : 1u) * sizeof(*callers));
+    dirty = calloc(count, sizeof(*dirty));
+    if (!first || !queue || !next || !callers || !dirty) goto done;
+    for (m = 0u; m < count; ++m) {
+        first[m] = SIZE_MAX;
+        dirty[m] = m == request->caller || !prior ||
+            !inline_owner_tuple_equal(&owners[m], &prior[m]) ||
+            !inline_inventory_equal(request, &owners[m], &prior[m]);
+        if (request->work->limited) goto done;
+        if (dirty[m]) queue[queued++] = m;
+    }
+    for (i = prior_first; i < prior_last; ++i) {
+        const inline_authority_row *row = &request->rows[i];
+        callers[edge] = row->caller; next[edge] = first[row->provider];
+        first[row->provider] = edge++;
+    }
+    for (i = current_first; i < current_last; ++i) {
+        const inline_authority_row *row = &request->rows[i];
+        callers[edge] = row->caller; next[edge] = first[row->provider];
+        first[row->provider] = edge++;
+    }
+    while (head < queued) {
+        m = queue[head++];
+        for (edge = first[m]; edge != SIZE_MAX; edge = next[edge]) {
+            i = callers[edge];
+            if (!dirty[i]) { dirty[i] = 1; queue[queued++] = i; }
+        }
+    }
+    for (m = 0u; m < count; ++m) {
+        inline_owner *owner = &owners[m];
+        /* A fresh profile needs its first enrollment, not a second reset.
+         * Existing profiles become fresh before any facts can observe them. */
+        if (m != request->caller && dirty[m] && prior &&
+            owner->profile_identity == prior[m].profile_identity &&
+            ((value *)owner->profile)->reference_payload == ((value *)prior[m].profile)->reference_payload) {
+            rxvml_value *ordinal = inline_number(request->ctx, owner->ordinal);
+            rxvml_value *profile = NULL;
+            rxinteger accepted = 0, identity = 0;
+            int reset = ordinal && inline_integer_call(request, "llinliner2",
+                    "rxsig1|llinliner2.request.invalidateprovider|.int|ordinal=.int",
+                    request->session, 1u, &ordinal, &accepted) && accepted == 1 &&
+                inline_request_ordinal(request,
+                    "rxsig1|llinliner2.request.providerprofile|reference .lltargettransfer..profile|ordinal=.int",
+                    owner->ordinal, &profile) &&
+                inline_profile_read(request, profile, owner->reference, &identity) &&
+                identity != owner->profile_identity;
+            rxvml_value_free(ordinal);
+            if (!reset) { rxvml_value_free(profile); goto done; }
+            rxvml_value_free(owner->profile); owner->profile = profile;
+            owner->profile_identity = identity; ++request->profile_invalidations;
+        }
+        if (!inline_owner_matches(request, phase * count + m, owner->reference)) goto done;
+        owner->generation = prior ? prior[m].generation + (dirty[m] != 0) : 1u;
+    }
+    /* All owner/profile tuples and complete rows are present before any
+     * capability or B fact can observe the replacement cohort. */
+    request->active_phase = phase;
+    for (m = 0u; m < count; ++m) {
+        inline_owner *owner = &owners[m];
+        if (!dirty[m]) {
+            rxvml_value *ordinal = inline_number(request->ctx, owner->ordinal);
+            rxinteger ready = 0;
+            int read = ordinal && inline_integer_call(request, "llinliner2",
+                    "rxsig1|llinliner2.request.providerready|.int|ordinal=.int",
+                    request->session, 1u, &ordinal, &ready);
+            rxvml_value_free(ordinal);
+            if (!read || (ready != 0 && ready != 1)) goto done;
+            ++request->profile_reuses; request->fact_reuses += (size_t)ready;
+            continue;
+        }
+        for (i = 0u; i < owner->row_count; ++i)
+            if (!inline_request_certify(request, owner->first_row + i)) goto done;
+    }
+    ok = 1;
+done:
+    free(dirty); free(queue); free(callers); free(next); free(first);
+    if (!ok) inline_reject(request, "enrollment.provider.cohort.invalid");
+    return ok;
 }
 
 static void inline_request_close(inline_authority *request) {
@@ -1224,6 +1394,27 @@ done:
     for (i = 0u; i < 9u; ++i) rxvml_value_free(arguments[i]);
     return ok;
 }
+static int inline_message(inline_authority *request, const char *text, size_t length) {
+    char *grown;
+    size_t required, capacity;
+    if (request->messages->length >= INLINE_MAX_SOURCE ||
+        length >= INLINE_MAX_SOURCE - request->messages->length ||
+        !inline_take(request->work, length + 1u)) return 0;
+    required = request->messages->length + length + 1u;
+    capacity = request->messages->capacity;
+    if (required > capacity) {
+        if (!capacity) capacity = 256u;
+        while (capacity < required && capacity < INLINE_MAX_SOURCE / 2u) capacity *= 2u;
+        if (capacity < required) capacity = required;
+        grown = realloc(request->messages->text, capacity);
+        if (!grown) return 0;
+        request->messages->text = grown; request->messages->capacity = capacity;
+    }
+    if (length) memcpy(request->messages->text + request->messages->length, text, length);
+    request->messages->length += length;
+    request->messages->text[request->messages->length++] = '\n';
+    return 1;
+}
 static int inline_stage_messages(inline_authority *request, rxvml_value *result,
         const char *count_descriptor, const char *item_descriptor) {
     rxinteger count = 0, ordinal;
@@ -1232,31 +1423,11 @@ static int inline_stage_messages(inline_authority *request, rxvml_value *result,
     for (ordinal = 1; ordinal <= count; ++ordinal) {
         rxvml_value *index = inline_number(request->ctx, (size_t)ordinal), *message = NULL;
         const char *text = NULL;
-        char *grown;
-        size_t length = 0u, required, capacity;
+        size_t length = 0u;
         int ok = index && inline_owned_call(request, "llinliner2", item_descriptor,
                 1, result, 1u, &index, &message) && message &&
             inline_string_value(request, message, &text, &length) &&
-            request->messages->length < INLINE_MAX_SOURCE &&
-            length < INLINE_MAX_SOURCE - request->messages->length &&
-            inline_take(request->work, length + 1u);
-        if (ok) {
-            required = request->messages->length + length + 1u;
-            capacity = request->messages->capacity;
-            if (required > capacity) {
-                if (!capacity) capacity = 256u;
-                while (capacity < required && capacity < INLINE_MAX_SOURCE / 2u) capacity *= 2u;
-                if (capacity < required) capacity = required;
-                grown = realloc(request->messages->text, capacity);
-                if (!grown) ok = 0;
-                else { request->messages->text = grown; request->messages->capacity = capacity; }
-            }
-            if (ok) {
-                if (length) memcpy(request->messages->text + request->messages->length, text, length);
-                request->messages->length += length;
-                request->messages->text[request->messages->length++] = '\n';
-            }
-        }
+            inline_message(request, text, length);
         rxvml_value_free(index); rxvml_value_free(message);
         if (!ok) return 0;
     }
@@ -1398,8 +1569,10 @@ static int inline_invoke(inline_module *modules, size_t count,
             rxvml_value_free(state); state = NULL;
             stage = "pin current exact owner and provider profiles";
             if (!inline_request_owners(authority)) goto done;
-            stage = "certify current exact direct call tuples";
-            if (!inline_request_direct(authority)) goto done;
+            stage = "inventory current exact direct call tuples";
+            if (!inline_request_direct(authority, authority->owner_sets - 1u)) goto done;
+            stage = "validate and activate exact provider cohort";
+            if (!inline_request_cohort(authority, authority->owner_sets - 1u)) goto done;
             stage = "advance shared selected request";
             if (!inline_request_call(authority,
                     "rxsig1|llinliner2.request.advance|.string|", 0u, NULL, &state)) goto done;
@@ -1407,6 +1580,17 @@ static int inline_invoke(inline_module *modules, size_t count,
         rxvml_value_free(state); state = NULL;
         stage = "render shared request result";
         if (!inline_request_render(authority, i)) goto done;
+    }
+    {
+        char summary[192];
+        int length = snprintf(summary, sizeof(summary),
+                "IN2|cohort|profile_reuses=%lu|fact_reuses=%lu|invalidated_profiles=%lu",
+                (unsigned long)authority->profile_reuses,
+                (unsigned long)authority->fact_reuses,
+                (unsigned long)authority->profile_invalidations);
+        stage = "stage bounded provider cohort diagnostic";
+        if (length < 0 || (size_t)length >= sizeof(summary) ||
+            !inline_message(authority, summary, (size_t)length)) goto done;
     }
     status = !work->limited;
 done:

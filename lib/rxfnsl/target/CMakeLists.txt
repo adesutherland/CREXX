@@ -120,7 +120,7 @@ if(BUILD_TESTING)
       target-context-restoration target-site-facets target-normalization-preservation
       target-correspondence target-normalization-site
       target-draft-budget target-execution-context target-signal-cfg
-      target-signal-normalize target-canonical-flow target-scope-flow
+      target-signal-normalize target-canonical-flow target-scope-flow target-scoped-analysis
       target-recipe target-module-remap target-bank-remap target-flow target-summary
       target-cold-metadata target-generic-flow foundation-normalize)
     if((_foundation_case STREQUAL "foundation-normalize" OR _foundation_case STREQUAL "target-generic-flow") AND NOT CREXX_BUILD_TARGET_IO)

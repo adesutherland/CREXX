@@ -21,6 +21,8 @@ CASES = {
     "imported-body": "inliner2-import-root",
     "retained-import": "inliner2-import-root",
     "private-relocation": "inliner2-private-relocation",
+    "provider-cohort-reuse": "inliner2-import-root",
+    "provider-cohort-invalidation": "inliner2-import-root",
 }
 
 
@@ -37,9 +39,10 @@ def main():
     with TemporaryDirectory(prefix="inliner2-import-") as scratch:
         work = Path(scratch)
 
-        def assemble(fixture, program_default=True):
-            staged = work / fixture.name
-            text = fixture.read_text()
+        def assemble(fixture, program_default=True, *, text=None, stem=None):
+            staged = work / ((stem or fixture.stem) + ".rxas")
+            if text is None:
+                text = fixture.read_text()
             if not program_default:
                 # Ordinary ingress supplies no checked post-startup READY
                 # premise. Its exact imported invocation must remain real.
@@ -47,7 +50,7 @@ def main():
                                       r"\1", text)
                 assert count == 1, (fixture.name, "ordinary main control")
             staged.write_text(text)
-            stem = work / fixture.stem
+            stem = work / staged.stem
             result = run([str(args.assembler), "-n", "-o", str(stem), staged.name],
                          cwd=work, capture_output=True, text=True,
                          timeout=120, check=False)
@@ -58,7 +61,34 @@ def main():
         for name in selected:
             source = args.fixtures / (CASES[name] + ".rxas")
             oracle = source.with_suffix(".stdout").read_text()
-            objects = (assemble(source, name != "retained-import"), provider)
+            if name.startswith("provider-cohort-"):
+                # Two reached imports require several changed-root rounds.
+                # A separate unused provider procedure supplies a selected
+                # local-child row. The whole provider flow materializes that
+                # row, while bump stays the existing simple leaf so this
+                # control exercises authority reuse without another call shape.
+                root_text = source.read_text().replace(
+                    "call r0,foreign_bump()", "call r0,foreign_bump()\ncall r0,foreign_bump()", 1)
+                provider_text = (args.fixtures / "inliner2-import-provider.rxas").read_text()
+                provider_text += ("\ncohort_probe() .locals=1\ncall r0,increment()\nret r0\n"
+                                  "\nincrement() .locals=0\nret 1\n")
+                if name == "provider-cohort-invalidation":
+                    # This independently selected outgoing edge makes the
+                    # provider depend on the changing root profile. It is
+                    # intentionally untaken: invalidation owns whole facts,
+                    # while runtime output remains the same independent oracle.
+                    root_text += ('\nbackedge() .locals=0 .expose=in2cohort.backedge\n'
+                                  '  .meta "in2cohort.backedge"="b" ".int" backedge() ""\nret 10\n')
+                    provider_text = provider_text.replace(
+                        ".globals=2", '.globals=2\nforeign_backedge() .expose=in2cohort.backedge\n'
+                        '  .meta "in2cohort.backedge"="b" ".int" foreign_backedge() ""', 1)
+                    provider_text += "\ndependency() .locals=1\ncall r0,foreign_backedge()\nret r0\n"
+                objects = (assemble(source, text=root_text, stem=name + "-root"),
+                           assemble(args.fixtures / "inliner2-import-provider.rxas",
+                                    text=provider_text, stem=name + "-provider"))
+                oracle = "2\n77\n"
+            else:
+                objects = (assemble(source, name != "retained-import"), provider)
             baseline = work / (name + "-baseline")
             transformed = work / (name + "-transformed")
             # The relocation control retains its inert TRACE metadata in both
@@ -80,6 +110,20 @@ def main():
             assert any(CALL.fullmatch(op) for op in opcodes(body(before, "main"))), (name, "baseline lost CALL")
             main_body = body(after, "main")
             bindings = PRIVATE.findall(main_body)
+            if name.startswith("provider-cohort-"):
+                assert any(CALL.fullmatch(op) for op in opcodes(body(before, "cohort_probe"))), (
+                    name, "provider lacks its selected local-child authority row")
+                summaries = re.findall(
+                    r"(?m)^IN2\|cohort\|profile_reuses=(\d+)\|fact_reuses=(\d+)\|invalidated_profiles=(\d+)$",
+                    selection.stderr)
+                assert len(summaries) == 1, (name, "missing bounded cohort diagnostic", selection.stderr)
+                profiles, facts, invalidations = map(int, summaries[0])
+                if name == "provider-cohort-reuse":
+                    assert profiles >= facts > 0, (name, "materialized provider facts were not reused", summaries, selection.stderr)
+                else:
+                    assert invalidations > 0 and facts == 0, (name, "changing-root dependency did not invalidate the provider cohort", summaries, selection.stderr)
+                assert bindings and all(selector == "@1" and global_index == "0"
+                                        for _, selector, global_index in bindings), (name, bindings)
             if name == "retained-import":
                 assert any(CALL.fullmatch(op) for op in opcodes(main_body)), (name, "unproved initializer ingress was removed")
                 assert not bindings, (name, "retained call introduced private bindings", bindings)

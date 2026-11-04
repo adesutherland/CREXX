@@ -51,6 +51,92 @@ callsite: procedure = .int
   end
   return 0
 
+/** Freeze mixed typed records, multiple bodies and module-only declarations. The
+ * expected IDs come from construction, independently of either inventory. */
+indexedmodel: procedure = .lltarget..module
+  arg expose expected = .int[], expose expired = .lltarget..body
+  draft = .lltarget..draft('indexed.inventory','fixture:indexed.inventory',0)
+  at = draft.synthetic('typed body inventory order'); fields = .object[]; ignored = .int
+  fields[1] = .lltarget..operand.symbol('constant') as .object
+  fields[2] = .lltarget..operand.symbol('string') as .object
+  fields[3] = .lltarget..operand.string('module only' as .binary) as .object
+  ignored = draft.record('.const',fields,at)
+  root = draft.procedure('main',0,at)
+  call objectarraydrop fields; fields[1] = .lltarget..operand.symbol('begin') as .object
+  expected[1] = root.record('label',fields,at)
+  fields[1] = .lltarget..operand.integer(3) as .object
+  expected[2] = root.record('.srcline',fields,at)
+  fields[1] = .lltarget..operand.string('inventory.rxas' as .binary) as .object
+  expected[3] = root.record('.srcfile',fields,at)
+  fields[1] = .lltarget..operand.integer(0) as .object
+  expected[4] = root.emit('ret',fields,at)
+  fields[1] = .lltarget..operand.string('trailing metadata' as .binary) as .object
+  expected[5] = root.record('.meta',fields,at)
+  fields[1] = .lltarget..operand.symbol('otherconstant') as .object
+  fields[2] = .lltarget..operand.symbol('string') as .object
+  fields[3] = .lltarget..operand.string('also module only' as .binary) as .object
+  ignored = draft.record('.const',fields,at)
+  leaf = draft.procedure('leaf',0,at)
+  call objectarraydrop fields; fields[1] = .lltarget..operand.integer(7) as .object
+  ignored = leaf.emit('ret',fields,at)
+  empty = draft.procedure('empty',0,at)
+  original = draft.finish(); ignored = original.valid()
+  expired = original.body(original.procedureid('main'))
+  copied = original; ignored = copied.valid()
+  return copied
+
+bodyqueryfails: procedure = .int
+  arg view = .lltarget..body, ordinal = -1
+  ignored = .int
+  do
+    if ordinal < 0 then ignored = view.records()
+    else do; item = view.record(ordinal); ignored = item.id(); end
+    return 0
+    on signal
+      return 1
+  end
+  return 0
+
+indexedbodies: procedure = .int
+  failures = 0; expected = .int[]; expired = .lltarget..body; ignored = .int; i = .int
+  item = .lltarget..record
+  source = indexedmodel(expected,expired)
+  failures = failures + check(source.valid(),'mixed-record inventory model validates: ' || source.error())
+  if source.valid() = 0 then return failures
+  body = source.body(source.procedureid('main')); empty = source.body(source.procedureid('empty'))
+  leaf = source.body(source.procedureid('leaf'))
+  failures = failures + check(body.records() = 5 & empty.records() = 0 & leaf.records() = 1,'body counts exclude headers, other bodies and module-only records')
+  failures = failures + check(bodyqueryfails(expired) & bodyqueryfails(expired,1),'returned prepared copy cannot revive its expired original body')
+  preparedwork = source.validationwork()
+  do pass = 1 to 3
+    do i = expected[0] to 1 by -1
+      item = body.record(i)
+      failures = failures + check(item.id() = expected[i],'indexed random access preserves typed record order ' || i)
+    end
+  end
+  failures = failures + check(source.validationwork() = preparedwork,'repeated indexed access reuses prepared inventory without another validation debit')
+  failures = failures + check(bodyqueryfails(body,0) & bodyqueryfails(body,6) & bodyqueryfails(empty,1),'indexed ordinals retain lower, upper and empty-body errors')
+  headerid = 0
+  do i = 1 to source.records()
+    item = source.record(i)
+    if item.kind() = 'procedure' & item.procedureid() = body.functionid() then headerid = item.id()
+  end
+  graph_ref = source.ir(); graph = dereference graph_ref
+  legacy = .lltarget..body(graph_ref,body.functionid(),headerid); row = legacy.record(5)
+  failures = failures + check(legacy.records() = 5 & row.id() = expected[5],'target-less body constructor retains its existing inventory behavior')
+  copied = source; ignored = copied.valid(); foreigngraph_ref = copied.ir()
+  failures = failures + check(copied.identity() = source.identity() & (foreigngraph_ref <refsame> graph_ref) = 0,'owned module copy supplies equal graph identity through a distinct graph reference')
+  wrongowner = .lltarget..body(foreigngraph_ref,body.functionid(),headerid,reference source)
+  failures = failures + check(bodyqueryfails(wrongowner) & bodyqueryfails(wrongowner,1),'equal graph identities cannot substitute a foreign checked inventory owner')
+  exact = .lltarget..module(graph,preparedwork); limited = .lltarget..module(graph,preparedwork - 1)
+  failures = failures + check(exact.valid() & limited.valid() = 0 & left(limited.error(),17) = 'LL_RESOURCE_LIMIT','inventory preparation respects the exact complete validation allowance')
+  copybody = copied.body(copied.procedureid('main'))
+  source = model('replacement')
+  failures = failures + check(bodyqueryfails(body) & bodyqueryfails(body,1),'replacement expires count and ordinal queries on the old exact owner')
+  row = copybody.record(5)
+  failures = failures + check(copybody.records() = 5 & row.id() = expected[5] & row.kind() = '.meta','copied inventory survives original replacement with trailing metadata intact')
+  return failures
+
 run: procedure = .int
   failures = 0; ignored = .int
   caller = model('caller'); other = model('other'); startup = model('startup',1)
@@ -138,7 +224,7 @@ invocationpremises: procedure = .int
   return failures
 
 main: procedure = .int
-  failures = run(); mode = .int
+  failures = run() + indexedbodies(); mode = .int
   do mode = 0 to 3; failures = failures + invocationpremises(mode); end
   say 'TARGET_BODYVIEW|failures=' || failures
   return failures

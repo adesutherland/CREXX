@@ -1352,6 +1352,7 @@ cfgcheck: class
 body: class
   _owner = reference .llir..module
   _target = reference .lltarget..module
+  _checked = .int
   _identity = .int
   _function = .int
   _header = .int
@@ -1359,7 +1360,7 @@ body: class
     arg owner = reference .llir..module, functionid = .int, header = .int, ?target = reference .lltarget..module
     _owner = owner; graph = dereference owner; _identity = graph.identity()
     _function = functionid; _header = header
-    if ?target then _target = target
+    if ?target then do; _target = target; _checked = 1; end
     return
   require: method = .void
     if <refvalid>(_owner) = 0 then do; call bad('LL_TARGET_OWNER: body expired'); return; end
@@ -1414,7 +1415,14 @@ body: class
     if (_owner <refsame> graph_ref) = 0 then do; call bad('LL_TARGET_OWNER: replaced target body'); return 0; end
     return checked.labelblock(_function,name)
   records: method = .int
-    call require(); graph = dereference _owner; count = 0
+    call require()
+    if _checked then do
+      checked_ref = inventoryowner(); checked = dereference checked_ref
+      return checked.bodyrecords(_function)
+    end
+    /* Preserve the public target-less constructor; checked module bodies
+     * always use the shared inventory above. */
+    graph = dereference _owner; count = 0
     do i = 1 to graph.operations()
       op = graph.operation(i)
       if isrecord(op.name()) = 0 then iterate
@@ -1424,7 +1432,12 @@ body: class
     return count
   record: method = .lltarget..record
     arg ordinal = .int
-    call require(); graph = dereference _owner; count = 0
+    call require()
+    if _checked then do
+      checked_ref = inventoryowner(); checked = dereference checked_ref
+      return checked.bodyrecord(_function,ordinal)
+    end
+    graph = dereference _owner; count = 0
     do i = 1 to graph.operations()
       op = graph.operation(i)
       if isrecord(op.name()) = 0 then iterate
@@ -1435,6 +1448,13 @@ body: class
     end
     call bad('LL_TARGET_RECORD: body ordinal outside records')
     return .record(_owner,0)
+  inventoryowner: method = reference .lltarget..module
+    if <refvalid>(_target) = 0 then do
+      call bad('LL_TARGET_OWNER: body inventory expired'); return _target
+    end
+    checked = dereference _target; graph_ref = checked.ir()
+    if (_owner <refsame> graph_ref) = 0 then call bad('LL_TARGET_OWNER: replaced body inventory')
+    return _target
 
 /** Static diagnostic labels are validated separately from executable binding
  * and proof authority. Addresses count ordinary instruction cells only. */
@@ -2038,6 +2058,10 @@ module: class
   _cold = .coldindex
   _records = .int[]
   _headers = .int[]
+  /* Value-only CSR inventory: owner copies need no borrowed-array rebind. */
+  _bodyoffsets = .int[]
+  _bodycounts = .int[]
+  _bodyrecords = .int[]
   _error = .string
   _name = .string
   _artifact = .string
@@ -2061,6 +2085,9 @@ module: class
       end
       assembler setattrs _records,0
       assembler setattrs _headers,0
+      assembler setattrs _bodyoffsets,0
+      assembler setattrs _bodycounts,0
+      assembler setattrs _bodyrecords,0
       _error = ''
     end
     _prepared = 1; _revision = _graph.identity()
@@ -2081,6 +2108,11 @@ module: class
       _error = 'LL_TARGET_SCHEMA: incompatible target contract'; return
     end
     if _graph.functions() < 1 then do; _error = 'LL_TARGET_SCHEMA: missing catalogue'; return; end
+    /* Initialize the complete count extent, including empty bodies, before
+     * any increment reads it. No sparse/default payload is an index fact. */
+    if _graph.functions() > work then do; _error = 'LL_RESOURCE_LIMIT: target.body inventory work'; return; end
+    work = work - _graph.functions()
+    do fn = 1 to _graph.functions(); _bodycounts[fn] = 0; end
     catalogue = _graph.function(1)
     if catalogue.name() <> '$target.catalogue' then do; _error = 'LL_TARGET_SCHEMA: catalogue identity'; return; end
     descriptor = 0
@@ -2154,11 +2186,19 @@ module: class
       else if store.get(2,op.blockid(),1) <> max(1,fn) then do
         _error = 'LL_TARGET_OWNER: record/function mismatch'; return
       end
+      else if fn > 1 then _bodycounts[fn] = _bodycounts[fn] + 1
     end
     if descriptor <> 1 then _error = 'LL_TARGET_SCHEMA: expected one module descriptor'
     if _error <> '' then return
     if _headers[0] <> _graph.functions() - 1 | slotfn[0] <> store.count(5) then do
       _error = 'LL_TARGET_OWNER: orphan procedure or register'; return
+    end
+    index = 0
+    do fn = 2 to _graph.functions()
+      work = work - 1
+      if work < 0 then do; _error = 'LL_RESOURCE_LIMIT: target.body inventory work'; return; end
+      _bodyoffsets[fn] = index; index = index + _bodycounts[fn]
+      _bodycounts[fn] = 0
     end
     do i = 1 to store.count(5)
       if slotfn[i] = 0 then do; _error = 'LL_TARGET_REGISTER: orphan slot'; return; end
@@ -2167,9 +2207,16 @@ module: class
       end
     end
     do i = 1 to _records[0]
+      work = work - 1
+      if work < 0 then do; _error = 'LL_RESOURCE_LIMIT: target.body inventory work'; return; end
       item = .record(reference _graph,_records[i])
       signature = ''
       if item.procedureid() > 1 & headerfn[item.procedureid()] = 0 then do; _error = 'LL_TARGET_OWNER: missing procedure'; return; end
+      fn = item.procedureid()
+      if fn > 1 & item.kind() <> 'procedure' then do
+        _bodycounts[fn] = _bodycounts[fn] + 1
+        _bodyrecords[_bodyoffsets[fn] + _bodycounts[fn]] = item.id()
+      end
       if item.kind() = '.globalexpose' then do
         global = item.operand(1)
         if global.index() < 0 | global.index() >= _globals then do; _error = 'LL_TARGET_REGISTER: exposed global outside module'; return; end
@@ -2439,6 +2486,25 @@ module: class
     call prepare()
     if _error <> '' then return 0
     return _records[0]
+  /** Checked procedure inventories preserve module record order, excluding
+   * only procedure headers. Preparation owns all scanning and its work debit. */
+  bodyrecords: method = .int
+    arg functionid = .int
+    call prepare()
+    if _error <> '' | functionid < 2 | functionid > _graph.functions() then do
+      call bad('LL_TARGET_OWNER: invalid body inventory'); return 0
+    end
+    return _bodycounts[functionid]
+  bodyrecord: method = .lltarget..record
+    arg functionid = .int, ordinal = .int
+    call prepare()
+    if _error <> '' | functionid < 2 | functionid > _graph.functions() then do
+      call bad('LL_TARGET_OWNER: invalid body inventory'); return .record(reference _graph,0)
+    end
+    if ordinal < 1 | ordinal > _bodycounts[functionid] then do
+      call bad('LL_TARGET_RECORD: body ordinal outside records'); return .record(reference _graph,0)
+    end
+    return .record(reference _graph,_bodyrecords[_bodyoffsets[functionid] + ordinal])
   record: method = .lltarget..record
     arg ordinal = .int
     call prepare()

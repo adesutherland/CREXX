@@ -1804,6 +1804,25 @@ profile: class
   calllocaltarget: method = .int
     arg opid = .int
     call require(); return localcalltarget(opid)
+  /** Exact static same-owner dependency, independent of reachability and
+   * point values. A selected foreign body is a boundary, not a local name.
+   * This inventory schedules shared analyses; it grants no clone permission. */
+  localdependency: method = .int
+    arg opid = .int
+    call require()
+    target = dereference _owner; item = target.at(opid); catalog = .llrxascatalog..catalog()
+    if item.kind() <> 'instruction' then return 0
+    if catalog.callinvokes(item.opcode()) = 0 | catalog.callkind(item.opcode()) <> 1 then return 0
+    selected = invocationtarget(opid)
+    if selected.procedure() > 0 then do
+      if selected.valid() = 0 then return 0
+      provider = selected.provider()
+      if (provider <refsame> _owner) = 0 then return 0
+      return selected.procedure()
+    end
+    value = item.operand(catalog.calltarget(item.opcode()))
+    if value.kind() <> 'P' then return 0
+    return target.procedureid(value.text())
   /** Structural startup fact over the original checked module. Preparation
    * is sufficient; following a peer's complete effects here would recurse
    * while mutually selected profiles are being materialized. This does not

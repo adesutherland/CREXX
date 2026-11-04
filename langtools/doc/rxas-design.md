@@ -303,6 +303,35 @@ names APIs, maintained controls and uncertainty boundaries. The
 owns qualification; completion of this foundation does not qualify inliner2
 or the future Level L assembler/linker.
 
+`lltargettransfer.profile.localdependency(operation)` exposes exact static
+same-owner direct-call dependencies without requiring point evaluation. Native
+selection takes precedence over a coincident local name; foreign bodies and
+unproved targets supply no local dependency. This schedules analyses and grants
+no permission to remove a call.
+
+`lltargetflow.analysis.scoped(owner,profile,cfg,functionid,work,bytes)` runs the
+same solver over an explicit procedure scope. It includes the demanded caller,
+its static caller/handler ancestors and their forward dependencies, including
+cross-procedure CFG edges. Computed invocation/selection inventory conservatively
+uses the whole owner. The ordinary factory remains whole-owner. `includes(f)`
+distinguishes scope membership from completeness and reachability;
+`reachability(op)` is `unknown` for omitted procedures. Boolean `reached(op)`
+rejects an omitted procedure rather than certifying it unreachable. Omitted
+component/storage/entry and ownership queries remain unknown with
+`target.flow.procedure.outside.scope`; liveness retains missing descriptions as
+unknown. Every result still names its exact module/profile/CFG identities.
+There is no transfer of facts across rewritten module revisions.
+
+`lltargetsummary.analysis.sites(flow,work,bytes)` binds site layout, footprint
+and context-restoration queries without eagerly constructing unrelated direct/
+transitive procedure summaries. Procedure and inventory queries request the
+ordinary summary solver before exposing their rows. Default analysis behavior
+is unchanged. Scoped dirty normalization covers only included procedures;
+placement obtains a full flow with the same exact enrolled premises when a
+missing program-main cone is needed to check retained-callable observer ingress.
+Retained analyses use `limitremaining(work,bytes)` to tighten lazy-query budgets
+to their enclosing request's current allowance; this never renews spent work.
+
 Use component/edge liveness from this layer when constructing assignment rows
 and constraints. Include cold saved-base observations, owned reference roots,
 borrowed private suffixes and whole packed windows. The allocation kernel above

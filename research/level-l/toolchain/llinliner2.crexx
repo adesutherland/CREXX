@@ -61,8 +61,8 @@ result: class
     if _status <> 'ok' then assembler signal "ERROR","LL_INLINER2: no published candidate"
     return _module
 
-/** Original selected provider owners stay borrowed and immutable. Each round
- * gets a fresh unmaterialized profile, enrolled by the host before any facts.
+/** Original selected provider owners stay borrowed and immutable. The host
+ * invalidates changed dependency cohorts before enrolling the next round.
  * No provider is copied into the caller arena to manufacture body authority. */
 providerfacts: class
   _owner = reference .lltarget..module
@@ -72,6 +72,7 @@ providerfacts: class
   _cfg = .lltargetcfg..graph
   _flow = .lltargetflow..analysis
   _ready = .int
+  _prepared = .int
   _work = .int
   _bytes = .int
   *: factory
@@ -81,7 +82,11 @@ providerfacts: class
   reset: method = .void
     arg work = .int, bytes = .int
     _profile = .lltargettransfer..profile(_owner,work,bytes)
-    _ready = 0; _work = 0; _bytes = 0
+    _ready = 0; _prepared = 1; _work = 0; _bytes = 0
+    return
+  ensureprofile: method = .void
+    arg work = .int, bytes = .int
+    if _prepared = 0 then call reset(work,bytes)
     return
   valid: method = .int
     if <refvalid>(_owner) = 0 then return 0
@@ -91,6 +96,8 @@ providerfacts: class
     return _owner
   image: method = .int
     return _image
+  ready: method = .int
+    return _ready
   profile: method = reference .lltargettransfer..profile
     return reference _profile
   cfg: method = reference .lltargetcfg..graph
@@ -100,7 +107,7 @@ providerfacts: class
   materialize: method = .int
     arg work = .int, bytes = .int
     if valid() = 0 then return 0
-    if _ready then return 1
+    if _ready then return _flow.limitremaining(work,bytes)
     if _profile.status() <> 'ok' then return 0
     _cfg = .lltargetcfg..graph(_owner,reference _profile,work,bytes)
     if _cfg.status() <> 'ok' then return 0
@@ -126,6 +133,7 @@ providerfacts: class
   takebytes: method = .int
     total = _profile.usedbytes()
     if _ready then total = total + _cfg.usedbytes() + _flow.usedbytes()
+    total = max(total,_bytes)
     delta = total - _bytes; _bytes = total
     return delta
 
@@ -200,6 +208,9 @@ request: class
   _flowwork = .int
   _flowbytes = .int
   _factround = .int
+  _graphready = .int
+  _flowready = .int
+  _dirtyfunction = .int
   _summarywork = .int
   _summarybytes = .int
   _callee = .int
@@ -314,15 +325,28 @@ request: class
   providerimage: method = .int
     arg ordinal = .int
     return _peers[ordinal].image()
+  providerready: method = .int
+    arg ordinal = .int
+    if ordinal < 1 | ordinal > _peers[0] then return 0
+    return _peers[ordinal].ready()
   prepareprofiles: method = .string
     if _status <> 'ok' then return finish()
     _profile = .lltargettransfer..profile(reference _current,_worklimit - _work,_bytelimit - _bytes)
+    _graphready = 0; _flowready = 0
     do i = 1 to _peers[0]
       if _peers[i].valid() = 0 then do; ignored = fail('invalid','inliner2.provider.owner.expired.or.replaced'); return finish(); end
-      call _peers[i].reset(_worklimit - _work,_bytelimit - _bytes)
+      call _peers[i].ensureprofile(_worklimit - _work,_bytelimit - _bytes)
     end
     _phase = 'enroll'
     return _phase
+  /** Private host enrollment hook. The host computes the complete dirty
+   * dependency closure before pinning the next owner/profile cohort. */
+  invalidateprovider: method = .int
+    arg ordinal = .int
+    if _phase <> 'enroll' | ordinal < 1 | ordinal > _peers[0] then return 0
+    if _peers[ordinal].valid() = 0 then return 0
+    call _peers[ordinal].reset(_worklimit - _work,_bytelimit - _bytes)
+    return 1
   settlepeers: method = .int
     do i = 1 to _peers[0]
       if charge(_peers[i].takework(),_peers[i].takebytes()) = 0 then return 0
@@ -335,6 +359,7 @@ request: class
       if _peers[i].materialize(_worklimit - _work,_bytelimit - _bytes) = 0 then do
         ignored = fail(_peers[i].status(),_peers[i].message()); return peers
       end
+      if settlepeers() = 0 then return peers
       if peers.add(_peers[i].flow()) = 0 then do; ignored = fail('invalid','inliner2.provider.flow.registry'); return peers; end
     end
     return peers
@@ -389,22 +414,33 @@ request: class
     if charge(1,length(text) + 16) then _sites[_sites[0] + 1] = text
     return
   facts: method = .int
+    arg functionid = 0
+    if _flowready then do
+      if functionid = 0 then return 1
+      if _flow.includes(functionid) then return 1
+      if settlefacts() = 0 then return 0
+    end
     _factround = _factround + 1
-    if _profile.status() <> 'ok' then return fail(_profile.status(),_profile.message())
-    if charge(_profile.usedwork(),_profile.usedbytes()) = 0 then return 0
-    _cfg = .lltargetcfg..graph(reference _current,reference _profile,_worklimit - _work,_bytelimit - _bytes)
-    if _cfg.status() <> 'ok' then return fail(_cfg.status(),_cfg.message())
-    if charge(_cfg.usedwork(),_cfg.usedbytes()) = 0 then return 0
-    _flow = .lltargetflow..analysis(reference _current,reference _profile,reference _cfg,_worklimit - _work,_bytelimit - _bytes)
+    if _graphready = 0 then do
+      if _profile.status() <> 'ok' then return fail(_profile.status(),_profile.message())
+      if charge(_profile.usedwork(),_profile.usedbytes()) = 0 then return 0
+      _cfg = .lltargetcfg..graph(reference _current,reference _profile,_worklimit - _work,_bytelimit - _bytes)
+      if _cfg.status() <> 'ok' then return fail(_cfg.status(),_cfg.message())
+      if charge(_cfg.usedwork(),_cfg.usedbytes()) = 0 then return 0
+      _graphready = 1
+    end
+    if functionid = 0 then _flow = .lltargetflow..analysis(reference _current,reference _profile,reference _cfg,_worklimit - _work,_bytelimit - _bytes)
+    else _flow = .lltargetflow..analysis.scoped(reference _current,reference _profile,reference _cfg,functionid,_worklimit - _work,_bytelimit - _bytes)
     if _flow.status() <> 'ok' then return fail(_flow.status(),_flow.message())
     if charge(_flow.usedwork(),_flow.usedbytes()) = 0 then return 0
     _flowwork = _flow.usedwork(); _flowbytes = _flow.usedbytes()
-    _summary = .lltargetsummary..analysis(reference _flow,_worklimit - _work,_bytelimit - _bytes)
+    _summary = .lltargetsummary..analysis.sites(reference _flow,_worklimit - _work,_bytelimit - _bytes)
     if _summary.status() <> 'ok' then return fail(_summary.status(),_summary.message())
     if charge(_summary.usedwork(),_summary.usedbytes()) = 0 then return 0
     _summarywork = _summary.usedwork(); _summarybytes = _summary.usedbytes()
-    if charge(_flow.usedwork() - _flowwork,_flow.usedbytes() - _flowbytes) = 0 then return 0
+    if charge(_flow.usedwork() - _flowwork,max(0,_flow.usedbytes() - _flowbytes)) = 0 then return 0
     _flowwork = _flow.usedwork(); _flowbytes = _flow.usedbytes()
+    _flowready = 1
     return 1
   /** Settle only new queries before construction or the end of this round.
    * An unchanged candidate refusal can then continue with these exact facts. */
@@ -412,7 +448,7 @@ request: class
     if _status <> 'ok' then return 0
     if _flow.status() <> 'ok' then return fail(_flow.status(),_flow.message())
     if _summary.status() <> 'ok' then return fail(_summary.status(),_summary.message())
-    if charge(_flow.usedwork() - _flowwork + _summary.usedwork() - _summarywork,_flow.usedbytes() - _flowbytes + _summary.usedbytes() - _summarybytes) = 0 then return 0
+    if charge(_flow.usedwork() - _flowwork + _summary.usedwork() - _summarywork,max(0,_flow.usedbytes() - _flowbytes) + _summary.usedbytes() - _summarybytes) = 0 then return 0
     _flowwork = _flow.usedwork(); _flowbytes = _flow.usedbytes()
     _summarywork = _summary.usedwork(); _summarybytes = _summary.usedbytes()
     return settlepeers()
@@ -423,7 +459,7 @@ request: class
     normalized = lltargetnormalize..normalize(reference _current,reference _flow,allowancework,allowancebytes)
     state = normalized.status()
     if charge(normalized.reservedwork(),normalized.reservedbytes()) = 0 then return 0
-    if charge(_flow.usedwork() - _flowwork,_flow.usedbytes() - _flowbytes) = 0 then return 0
+    if charge(_flow.usedwork() - _flowwork,max(0,_flow.usedbytes() - _flowbytes)) = 0 then return 0
     _flowwork = _flow.usedwork(); _flowbytes = _flow.usedbytes()
     if wordpos(state,'changed keep unknown') = 0 then return fail(state,normalized.message())
     if state = 'changed' then do
@@ -448,6 +484,8 @@ request: class
     arg item = .lltarget..record
     i = .int; j = .int; k = .int; n = .int; returns = .int
     ignored = .int; index = .int; number = .int; width = .int; cut = .int; packed = .int; maximumarg = .int; impliedarg = .int; changedglobal = .int; spelling = .string
+    if _flow.limitremaining(_worklimit - _work,_bytelimit - _bytes) = 0 then return fail('invalid','inliner2.flow.query.owner')
+    if _summary.limitremaining(_worklimit - _work,_bytelimit - _bytes) = 0 then return fail('invalid','inliner2.summary.query.owner')
     cleanupentries = .int; windowlocals = .int; windowpadding = .int
     value = .lltarget..operand; parentid = .lltarget..operand; row = .lltarget..record; declaration = .lltarget..record; resource = .lltargetflow..abiresource
     catalog = .llrxascatalog..catalog(); code = item.opcode(); _planning = item.id()
@@ -865,7 +903,7 @@ request: class
     if _fresh + _globalbank[0] > _locals - _localsused then do; call reason(item,'policy','inliner2.local.growth'); return 0; end
     /* Placement charges only queries made after its own entry. Settle the
      * earlier site queries before advancing to its returned flow baseline. */
-    if charge(_flow.usedwork() - _flowwork + _summary.usedwork() - _summarywork,_flow.usedbytes() - _flowbytes + _summary.usedbytes() - _summarybytes) = 0 then return 0
+    if charge(_flow.usedwork() - _flowwork + _summary.usedwork() - _summarywork,max(0,_flow.usedbytes() - _flowbytes) + _summary.usedbytes() - _summarybytes) = 0 then return 0
     _flowwork = _flow.usedwork(); _flowbytes = _flow.usedbytes()
     _summarywork = _summary.usedwork(); _summarybytes = _summary.usedbytes()
     affected = .int[]; affected[1] = item.procedureid()
@@ -2087,7 +2125,9 @@ request: class
       call reason(item,'policy','inliner2.code.growth')
       return 1
     end
+    callerbody = _current.body(callerid); callername = callerbody.name()
     _current = candidate; _changed = _changed + 1
+    _dirtyfunction = _current.procedureid(callername)
     _growthused = _growthused + max(0,actualgrowth); _localsused = _localsused + _fresh + _globalbank[0]
     return 1
   /** Yield before all fact materialization. A selected host enrolls this
@@ -2155,14 +2195,8 @@ request: class
       if lastcall[f] > 0 then nextcall[lastcall[f]] = c
       else firstcall[f] = c
       lastcall[f] = c
-      target = _flow.targetat(item.id())
-      if _flow.status() <> 'ok' then do; ignored = fail(_flow.status(),_flow.message()); return ordered; end
-      state = target.status()
-      if wordpos(state,'invalid limit') > 0 then do; ignored = fail(state,target.reason()); return ordered; end
-      if state <> 'proved' then iterate
-      provider = target.provider()
-      if (provider <refsame> here) = 0 then iterate
-      child = target.procedure()
+      child = _profile.localdependency(item.id())
+      if child = 0 then iterate
       if child < 2 | child > count then do; ignored = fail('invalid','inliner2.schedule.target.identity'); return ordered; end
       targets[c] = child
     end
@@ -2239,7 +2273,7 @@ request: class
     if _phase <> 'enroll' then do; ignored = fail('invalid','inliner2.request.advance.without.enrollment'); return finish(); end
     _chosen = 0; assembler setattrs _sites,0
     if _enabled then do
-      if facts() = 0 then return finish()
+      if facts(_dirtyfunction) = 0 then return finish()
       normalizedstate = entrynormalization()
       if normalizedstate = 0 then return finish()
       if normalizedstate = 2 then return prepareprofiles()
@@ -2249,7 +2283,9 @@ request: class
       if _status <> 'ok' then return finish()
       do i = 1 to ordered[0]
         if charge(1) = 0 then leave
-        item = _current.at(ordered[i]); ignored = choose(item)
+        item = _current.at(ordered[i])
+        if facts(item.procedureid()) = 0 then return finish()
+        ignored = choose(item)
         if _status <> 'ok' then return finish()
         if _chosen = 0 then iterate
         if settlefacts() = 0 then return finish()

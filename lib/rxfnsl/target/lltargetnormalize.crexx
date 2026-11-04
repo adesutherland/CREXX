@@ -149,6 +149,10 @@ change: class
       do i = 1 to source.procedures()
         if spend(1) = 0 then return
         body = source.procedure(i); fn = body.functionid()
+        if proof.includes(fn) = 0 then do
+          _complete[fn] = 0; _unknownreason[fn] = 'target.flow.procedure.outside.scope'
+          iterate
+        end
         _complete[fn] = body.ownedlocals() = 0 | proof.complete(fn,'entry-normalization')
         if _complete[fn] = 0 then _unknownreason[fn] = proof.unknownreason(fn,'entry-normalization')
         else _unknownreason[fn] = ''
@@ -911,6 +915,18 @@ placement: procedure = .lltargetnormalize..change
       reusedprofile = dereference profile_ref; reusedcfg = dereference cfg_ref
       profile = reusedprofile; cfg = reusedcfg
       if profile.matches(owner) = 0 | cfg.matches(owner,profile_ref) = 0 then return .change.resolved('invalid','normalization.placement.premises.foreign.or.stale',source)
+      ingressroot = source.procedureid('main')
+      if ingressroot > 1 then do
+        if flow.includes(ingressroot) = 0 then do
+          /* A retained callable outside main's static cone still needs the
+           * complete existing ingress check. Reuse exact enrolled premises;
+           * omitted point facts never mean absent observers or call edges. */
+          flow = .lltargetflow..analysis(owner,profile_ref,cfg_ref,work,bytes)
+          if flow.status() <> 'ok' then return .change.resolved(flow.status(),flow.message(),source)
+          work = work - flow.usedwork(); bytes = bytes - flow.usedbytes()
+          flowref = reference flow
+        end
+      end
     end
     else do
       profile = .lltargettransfer..profile(owner,work,bytes)
