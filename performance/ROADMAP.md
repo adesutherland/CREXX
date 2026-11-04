@@ -369,6 +369,19 @@ are recorded here or appeared in the completed programme ledger:
   finalisation, hoisting, and late-inlining consumers. Start from a current
   profile and reuse the graph/proof service; do not broaden an unsupported
   inline shape as a shortcut.
+- `RXAS-COMPONENT-PACK-01` (under `PERF-COMPILER-01`; deferred): consider
+  sharing a physical register between overlapping live ranges whose published
+  component sets are disjoint. Canonical read/write/kill facts must prove every
+  write preserves the other live components, including individual flags,
+  conversion/cursor dependencies and shared string/binary storage. Whole-value
+  operations, argument windows, references, identities and ownership retain
+  their constraints. This belongs to the generic Level L assignment owner,
+  outside the current four inliner simplification stages. Future optimization
+  levels should select both analysis allowance and enabled transformations;
+  a readable emitted-RXAS mode can retain separate logical registers while an
+  aggressive mode permits packing. Independent handwritten targets and semantic
+  controls precede selection and measurement; recording this candidate does not
+  select an implementation, default level or new VM/ISA contract.
 - `LIR-SCHEMA-READ-01` (under `PERF-COMPILER-01`): the sealed index/cache
   repairs are implemented and locally qualified as described above. The existing
   generic plan closes the diagnosed bounded startup pass; a new optimization

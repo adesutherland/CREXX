@@ -2443,6 +2443,7 @@ analysis: class
   _abiacyclicstate = .int[]
   _ownedtreeready = .int[]
   _ownedtreereasons = .string[]
+  _ownedtreeinventories = .lltargettransfer..ownershipfact[]
   _abicurrent = .abicursor
   _abifreezing = .int
   /* These immutable objects have exactly one retained owner. Normal/edge
@@ -4258,17 +4259,42 @@ analysis: class
     if valid() = 0 then return .ownedtreefact(reference self,'invalid','target.ownedtree.owner.stale',storage)
     if reason <> '' then return .ownedtreefact(reference self,'unknown',reason,storage)
     return .ownedtreefact(reference self,'proved','',storage,1,1)
+  /** All original-owned roots share this monotone absence fact. A consumer
+   * whose roots are already known owned needs no repeated point/edge queries.
+   * Point-specific clients retain ownedtreeat's exact storage checks. */
+  ownedtreeabsence: method = .lltargetflow..ownedtreefact
+    arg functionid = .int
+    reason = .string
+    call run()
+    if _status = 'limit' then return .ownedtreefact(reference self,'limit',message())
+    if valid() = 0 then return .ownedtreefact(reference self,'invalid','target.ownedtree.owner.stale')
+    if functionid < 2 | functionid > _scope[0] then return .ownedtreefact(reference self,'invalid','target.ownedtree.procedure.invalid')
+    if _scope[functionid] = 0 then return .ownedtreefact(reference self,'unknown','target.flow.procedure.outside.scope')
+    reason = ownedtreeproof(functionid)
+    if _status = 'limit' then return .ownedtreefact(reference self,'limit',message())
+    if valid() = 0 then return .ownedtreefact(reference self,'invalid','target.ownedtree.owner.stale')
+    if reason <> '' then return .ownedtreefact(reference self,'unknown',reason)
+    return .ownedtreefact(reference self,'proved','',0,1,1)
   ownedtreeproof: method = .string
     arg functionid = .int
+    i = .int; operation = .int; growth = .int; ignored = .int
+    inventory = .lltargettransfer..ownershipfact
     if functionid < 2 | functionid > _scope[0] then return 'target.flow.procedure.outside.scope'
     if _scope[functionid] = 0 then return 'target.flow.procedure.outside.scope'
     if functionid <= _ownedtreeready[0] then do; if _ownedtreeready[functionid] then return _ownedtreereasons[functionid]; end
-    source = dereference _owner; body = source.body(functionid); reason = ''; operation = 0
+    source = dereference _owner; profile = dereference _transfers
+    body = source.body(functionid); reason = ''; operation = 0
     growth = max(0,functionid - _ownedtreeready[0])
-    if spend(growth + body.records() + 1) = 0 | reserve(growth * 24 + 64) = 0 then return message()
-    if _premise <> 'canonical' then reason = 'target.ownedtree.canonical.premise.required'
-    if reason = '' then do i = 1 to body.records()
-      item = body.record(i); operation = item.id()
+    if spend(growth + 1) = 0 | reserve(growth * 40 + 64) = 0 then return message()
+    inventory = profile.ownedtreeeffects(functionid,_worklimit - _work,_bytelimit - _bytes)
+    if spend(inventory.usedwork()) = 0 | reserve(inventory.usedbytes()) = 0 then return message()
+    if inventory.status() = 'limit' | inventory.status() = 'invalid' then do
+      ignored = fail(inventory.status(),inventory.reason()); return message()
+    end
+    if inventory.valid() = 0 then do; ignored = fail('invalid','target.ownership.owner.stale'); return message(); end
+    do i = 1 to inventory.operations()
+      if spend(1) = 0 then return message()
+      operation = inventory.operation(i)
       if operation > _beforepresent[0] then do; reason = 'target.ownedtree.reach.unproved'; leave; end
       if _beforepresent[operation] = 0 then iterate
       reason = ownedtreeinstruction(operation)
@@ -4276,6 +4302,7 @@ analysis: class
     end
     if reason <> '' then reason = reason || '|procedure=' || body.name() || '|operation=' || operation
     if reserve(length(reason)) = 0 then return message()
+    _ownedtreeinventories[functionid] = inventory
     _ownedtreeready[functionid] = 1; _ownedtreereasons[functionid] = reason
     return reason
   ownedtreeinstruction: method = .string

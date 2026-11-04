@@ -1054,6 +1054,11 @@ prototype has been qualified by this roadmap update.
   [`VM-FINALIZER-SCAN-01`](../performance/ROADMAP.md#candidate-detail-and-deferred-ideas).
   It needs a conservative ownership/change proof and current cost evidence;
   it is independent of the signal and Level L inliner work now under review.
+- Component-aware register packing is recorded as
+  [`RXAS-COMPONENT-PACK-01`](../performance/ROADMAP.md#candidate-detail-and-deferred-ideas).
+  Future optimization levels can trade analysis allowance and emitted-RXAS
+  readability against more aggressive component sharing; this is deferred
+  beyond the current inliner simplification stages.
 - JIT/MIR/LLVM-style backend work remains research. It does not displace the
   interpreter/bytecode product sequence.
 

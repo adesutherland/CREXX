@@ -340,6 +340,17 @@ borrowed whole-value ingress, retained-child exposure and possible handlers or
 callbacks remain separate obligations. This fact does not declare ordinary
 dirty components empty and does not delete authored lifetime operations.
 
+`profile.ownedtreeeffects(functionid,work,bytes)` returns an immutable,
+profile-bound `ownershipfact` before CFG or point solving. Its direct identity
+and ingress facets are independent of bindings; residual operation IDs identify
+the remaining callback, child, transport or handler questions for the existing
+flow owner. Partial, exhausted and stale inventories expose no absence facts.
+`flow.ownedtreeabsence(functionid)` refines only those residuals and proves
+absence throughout the procedure's original owned trees. Consumers with known
+owned clone roots can ask once rather than repeat point/exit queries for every
+root. `ownedtreeat` retains point-specific storage and ownership checks. Neither
+query treats unrelated numeric work or pointer aliases as reference creation.
+
 `lltargetsummary.analysis.sites(flow,work,bytes)` binds site layout, footprint
 and context-restoration queries without eagerly constructing unrelated direct/
 transitive procedure summaries. Procedure and inventory queries request the

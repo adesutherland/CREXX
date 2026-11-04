@@ -650,7 +650,7 @@ ownedreferenceabsence: procedure = .int
   arg mode = 0
   failures = 0; ignored = .int; i = .int; j = .int; n = .int; referenceid = .int
   points = .int[]; fields = .object[]; edge = .lltargetcfg..edge; resource = .lltargetflow..abiresource
-  tree = .lltargetflow..ownedtreefact
+  tree = .lltargetflow..ownedtreefact; inventory = .lltargettransfer..ownershipfact
   draft = .lltarget..draft('owned.reference.absence','fixture:owned.reference.absence',0)
   at = draft.synthetic('owned reference absence survives scalar loop transfers')
   marked = 1
@@ -703,10 +703,23 @@ ownedreferenceabsence: procedure = .int
   failures = failures + check(target.valid(),'owned reference scalar loop source validates')
   if target.valid() = 0 then return failures
   profile = .lltargettransfer..profile(reference target)
+  inventory = profile.ownedtreeeffects(target.procedureid('leaf'))
+  failures = failures + check(inventory.valid(),'structural ownership inventory needs no point/CFG owner ' || mode)
+  if mode = 0 | mode = 4 then do
+    failures = failures + check(inventory.directidentityfree() & inventory.directingressfree(),'scalar/alias direct facets exclude identity and descriptor ingress ' || mode)
+    failures = failures + check(inventory.operations() = 1 & inventory.operation(1) = points[8],'only the real register-return COPY hook needs detailed ownership facts ' || mode)
+    if mode = 4 then failures = failures + check(inventory.bindings() > 0,'pointer effects remain visible independently of reference demand')
+  end
+  if mode = 5 then failures = failures + check(inventory.directingressfree() = 0 & inventory.absent() = 0,'borrowed whole COPY retains its independent descriptor-ingress residual')
+  bounded = profile.ownedtreeeffects(target.procedureid('leaf'),1)
+  failures = failures + check(bounded.status() = 'limit' & bounded.operations() = 0 & bounded.absent() = 0,'limited structural inventory publishes neither a residual list nor absence')
+  boundedbytes = profile.ownedtreeeffects(target.procedureid('leaf'),1000000,1)
+  failures = failures + check(boundedbytes.status() = 'limit' & boundedbytes.operations() = 0 & boundedbytes.directidentityfree() = 0,'structural byte exhaustion cannot publish a direct absence facet')
   cfg = .lltargetcfg..graph(reference target,reference profile)
   flow = .lltargetflow..analysis(reference target,reference profile,reference cfg)
   failures = failures + check(flow.status() = 'ok','owned reference scalar loop flow builds')
   if flow.status() <> 'ok' then do; say flow.reason(); return failures; end
+  whole = flow.ownedtreeabsence(target.procedureid('leaf'))
   catalog = .llrxascatalog..catalog()
   do i = 1 to profile.domains()
     domain = profile.domain(i)
@@ -733,6 +746,7 @@ ownedreferenceabsence: procedure = .int
   do n = 0 to 2
     tree = flow.ownedtreeat(points[8],'r',n)
     failures = failures + check(tree.valid() & tree.status() = 'proved' & tree.identityabsent() & tree.descriptorabsent() & tree.absent(),'scalar loop owned tree needs no cleanup r' || n || ': ' || tree.reason())
+    failures = failures + check(whole.valid() & whole.absent() = tree.absent(),'whole-procedure absence agrees without per-root exit facts')
   end
   tree = flow.ownedtreeat(points[8],'a',0)
   failures = failures + check(tree.valid() & tree.absent(),'unused private count tree needs no cleanup: ' || tree.reason())
@@ -828,7 +842,10 @@ ownedtreeexposure: procedure = .int
   target = draft.finish()
   failures = failures + check(target.valid(),'owned-tree exposure source validates ' || mode)
   if target.valid() = 0 then return failures
-  profile = .lltargettransfer..profile(reference target); cfg = .lltargetcfg..graph(reference target,reference profile)
+  profile = .lltargettransfer..profile(reference target)
+  inventory = profile.ownedtreeeffects(target.procedureid('main'))
+  failures = failures + check(inventory.valid() & inventory.absent() = 0 & inventory.operations() > 0,'identity/child exposure stays an explicit structural residual ' || mode)
+  cfg = .lltargetcfg..graph(reference target,reference profile)
   flow = .lltargetflow..analysis(reference target,reference profile,reference cfg)
   failures = failures + check(flow.status() = 'ok','owned-tree exposure analysis builds ' || mode || ': ' || flow.message())
   if flow.status() <> 'ok' then return failures
@@ -845,6 +862,7 @@ ownedtreeexposure: procedure = .int
   ignored = one(replacedbody,'ret',.lltarget..operand.integer(0),replacementat)
   target = replacement.finish()
   failures = failures + check(tree.valid() = 0 & tree.status() = 'invalid' & tree.absent() = 0,'replacing the exact target invalidates owned-tree absence facts')
+  failures = failures + check(inventory.valid() = 0 & inventory.status() = 'invalid' & inventory.directidentityfree() = 0 & inventory.operations() = 0,'owner replacement invalidates structural facets and residual inventory')
   return failures
 
 /* The reduced descriptor hash deliberately collides at integer literals zero
@@ -1256,6 +1274,8 @@ main: procedure = .int
   failures = failures + check(limited.status() = 'limit' & limited.entryobservations() = 0,'tiny fuel produces no partial observations')
   limitedtree = limited.ownedtreeat(changed,'r',0)
   failures = failures + check(limitedtree.status() = 'limit' & limitedtree.absent() = 0,'exhausted analysis publishes no owned-tree omission proof')
+  limitedwhole = limited.ownedtreeabsence(target.procedureid('main'))
+  failures = failures + check(limitedwhole.status() = 'limit' & limitedwhole.absent() = 0,'whole-procedure omission cannot bypass an exhausted flow owner')
   prior = flow.componentat(changed,'r',0,integer)
   flow = lltargetflow..analyse(reference target,reference profile,reference cfg)
   status = flow.status()

@@ -459,7 +459,10 @@ entryandpreservation: procedure = .int
   ended = one(wrapper,'ret',.lltarget..operand.integer(0),at)
   source = draft.finish(); failures = failures + check(source.valid(),'entry/preservation source validates ' || mode)
   if source.valid() = 0 then return failures
-  profile = .lltargettransfer..profile(reference source); cfg = .lltargetcfg..graph(reference source,reference profile)
+  profile = .lltargettransfer..profile(reference source)
+  inventory = profile.ownedtreeeffects(source.procedureid('wrapper'))
+  if mode = 0 then failures = failures + check(inventory.valid() & inventory.absent() & inventory.directidentityfree() & inventory.directingressfree(),'numeric GET/SET work requires no reference point/CFG facts')
+  cfg = .lltargetcfg..graph(reference source,reference profile)
   flow = .lltargetflow..analysis(reference source,reference profile,reference cfg)
   failures = failures + check(flow.status() = 'ok','entry/preservation flow builds ' || mode || ': ' || flow.reason())
   if flow.status() <> 'ok' then return failures

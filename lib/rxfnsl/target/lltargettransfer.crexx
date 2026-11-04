@@ -1,6 +1,6 @@
 /* cREXX License (MIT). Checked operational target transfers, never proofs. */
 options levelb
-namespace lltargettransfer expose profile profiledraft instruction refview action domain bindingprogram selectionbinding callcausefact
+namespace lltargettransfer expose profile profiledraft instruction refview action domain bindingprogram selectionbinding callcausefact ownershipfact
 import rxfnsb
 import llir
 import lltarget
@@ -240,6 +240,179 @@ action: class
   unknownreason: method = .string
     if _certainty = 'unknown' | _kind = 'unknown' then return _detail
     return ''
+
+/** Immutable structural ownership demand over one exact canonical procedure.
+ * Direct identity/descriptor effects, pointer bindings and numeric writes stay
+ * independent. Residual operations require the existing point/handler facts;
+ * they are not evidence that a reference duty actually exists. All authored
+ * records are inspected, so this inventory needs no reachability/value solver.
+ * @param owner Exact frozen transfer profile.
+ * @param functionid Procedure whose original-owned trees are queried.
+ * @param work Bounded inventory traversal allowance.
+ * @param bytes Bounded retained inventory allowance.
+ */
+ownershipfact: class
+  _owner = reference .lltargettransfer..profile
+  _identity = .int
+  _function = .int
+  _status = .string
+  _reason = .string
+  _operations = .int[]
+  _identityfree = .int
+  _ingressfree = .int
+  _bindings = .int
+  _work = .int
+  _bytes = .int
+  _worklimit = .int
+  _bytelimit = .int
+  _prepared = .int
+  *: factory
+    arg owner = reference .lltargettransfer..profile, functionid = .int, work = 1000000, bytes = 67108864
+    _owner = owner; _function = functionid
+    _status = 'building'; _worklimit = work; _bytelimit = bytes
+    _identityfree = 1; _ingressfree = 1
+    if <refvalid>(owner) = 0 then do; _status = 'invalid'; _reason = 'target.ownership.owner.stale'; return; end
+    profile = dereference owner; _identity = profile.identity()
+    if profile.valid() = 0 then do; _status = 'invalid'; _reason = 'target.ownership.owner.stale'; return; end
+    return
+  /** Fact construction runs on its persistent receiver, never a factory's
+   * nonexistent source-level self. Public queries prepare this owner once. */
+  build: method = .void
+    if _prepared | _status <> 'building' then return
+    _prepared = 1
+    if <refvalid>(_owner) = 0 then do; _status = 'invalid'; _reason = 'target.ownership.owner.stale'; return; end
+    profile = dereference _owner
+    if profile.valid() = 0 | profile.identity() <> _identity then do; _status = 'invalid'; _reason = 'target.ownership.owner.stale'; return; end
+    source_ref = profile.owner(); source = dereference source_ref
+    if _function < 2 | _function > source.procedures() + 1 then do; _status = 'invalid'; _reason = 'target.ownership.procedure.invalid'; return; end
+    body = source.body(_function); item = .lltarget..record; why = .string; i = .int
+    if charge(1,256) = 0 then return
+    do i = 1 to body.records()
+      if charge(1) = 0 then return
+      item = body.record(i); why = residualreason(item)
+      if _status <> 'building' then return
+      if why = '' then iterate
+      if charge(1,16 + length(why)) = 0 then return
+      _operations[_operations[0] + 1] = item.id()
+      if _reason = '' then _reason = why || '|procedure=' || body.name() || '|operation=' || item.id()
+    end
+    if charge(1,length(_reason)) = 0 then return
+    _status = 'proved'; if _operations[0] > 0 then _status = 'unknown'
+    return
+  charge: method = .int
+    arg work = .int, bytes = 0
+    if work < 0 | bytes < 0 | work > _worklimit - _work | bytes > _bytelimit - _bytes then do
+      _status = 'limit'; _reason = 'target.ownership.work.or.bytes'; return 0
+    end
+    _work = _work + work; _bytes = _bytes + bytes
+    return 1
+  residualreason: method = .string
+    arg item = .lltarget..record
+    profile = dereference _owner; catalog = .llrxascatalog..catalog()
+    instruction = profile.instruction(item.id()); action = .lltargettransfer..action
+    domain = .lltargettransfer..domain; view = .lltargettransfer..refview
+    i = .int; bit = .int; mask = .int; overlap = .int; resources = .int; cleared = .int
+    reason = ''; kind = .string; returnkind = .int
+    if profile.premise() <> 'canonical' then do
+      _identityfree = 0; _ingressfree = 0
+      return 'target.ownedtree.canonical.premise.required'
+    end
+    if item.kind() <> 'instruction' then do
+      if instruction.actions() > 0 then return 'target.ownedtree.metadata.observation.unproved'
+      return ''
+    end
+    returnkind = catalog.returnkind(item.opcode())
+    if catalog.callinvokes(item.opcode()) then reason = 'target.ownedtree.child.exposure.unproved'
+    if catalog.framecontrolstate(item.opcode()) <> 'known' then do
+      _identityfree = 0; if reason = '' then reason = 'target.ownedtree.control.unproved'
+    end
+    if catalog.observations(item.opcode()) <> 0 & reason = '' then reason = 'target.ownedtree.control.unproved'
+    mask = catalog.framecontrolmask(item.opcode())
+    do i = 1 to 5
+      bit = catalog.framecontrolmasknamed(word('references unknown policy handlers scope',i)); assembler iand overlap,mask,bit
+      if overlap = 0 then iterate
+      if i <= 2 then _identityfree = 0
+      if reason = '' then reason = 'target.ownedtree.identity.effect.unproved'
+    end
+    do i = 1 to 5
+      if charge(1) = 0 then return ''
+      if instruction.complete(word('references effects components bindings order',i)) then iterate
+      _identityfree = 0; _ingressfree = 0
+      if reason = '' then reason = 'target.ownedtree.transfer.unproved'
+    end
+    if returnkind > 0 & catalog.contextsynccontract() <> 'value-only-nonreentrant.v1' & reason = '' then reason = 'target.ownedtree.return.numeric.callback.unproved'
+    if returnkind = 2 & reason = '' then reason = 'target.ownedtree.return.copy.hook.unproved'
+    resources = catalog.componentmask('reference'); bit = catalog.componentmask('attribute-count'); assembler ior resources,resources,bit
+    do i = 1 to instruction.actions()
+      if charge(1) = 0 then return ''
+      action = instruction.action(i); kind = action.kind()
+      if wordpos(kind,'link unlink swap') > 0 then _bindings = _bindings + 1
+      if kind = 'unknown' | (kind = 'external' & action.intrinsicfootprint() = 0) then do
+        _identityfree = 0; _ingressfree = 0
+      end
+      if wordpos(kind,'unknown call resize lifetime select') > 0 & reason = '' then reason = 'target.ownedtree.indirect.effect.unproved'
+      if kind = 'external' & action.intrinsicfootprint() = 0 & reason = '' then reason = 'target.ownedtree.external.effect.unproved'
+      if kind = 'callback' then do
+        if returnkind > 0 & wordpos(action.detail(),'catalog.callback.abi catalog.callback.departure') > 0 then iterate
+        if reason = '' then reason = 'target.ownedtree.callback.unproved'
+      end
+      if wordpos(kind,'write transport derive') = 0 then iterate
+      if action.domain() < 1 then do
+        _ingressfree = 0; if reason = '' then reason = 'target.ownedtree.write.domain.unproved'
+        iterate
+      end
+      domain = profile.domain(action.domain())
+      if domain.kind() <> 'component' then iterate
+      bit = domain.nativebit(); assembler iand overlap,resources,bit
+      if overlap = 0 then iterate
+      view = profile.ref(action.subject()); cleared = catalog.clearcomponents(item.opcode(),view.operandordinal())
+      assembler iand overlap,cleared,bit
+      if kind = 'write' & overlap = bit then iterate
+      _ingressfree = 0
+      if reason = '' then reason = 'target.ownedtree.descriptor.ingress.unproved'
+    end
+    /* Default HALT/IGNORE cannot enter a handler or import a descriptor.
+     * Every other policy route remains a point/CFG demand, not a veto. */
+    if profile.defaulthalt(_function) = 0 & profile.programdefaultresponse(_function,'ERROR') = 'unknown' & reason = '' then reason = 'target.ownedtree.delivery.unproved'
+    return reason
+  valid: method = .int
+    call build()
+    if wordpos(_status,'proved unknown') = 0 | <refvalid>(_owner) = 0 then return 0
+    profile = dereference _owner
+    return profile.valid() & profile.identity() = _identity
+  status: method = .string
+    call build()
+    if _status = 'limit' | _status = 'invalid' then return _status
+    if valid() = 0 then return 'invalid'
+    return _status
+  reason: method = .string
+    call build()
+    if _status = 'limit' | _status = 'invalid' then return _reason
+    if valid() = 0 then return 'target.ownership.owner.stale'
+    return _reason
+  /** Direct facets exclude indirect callback/child/handler contributions. */
+  directidentityfree: method = .int
+    return valid() & _identityfree
+  directingressfree: method = .int
+    return valid() & _ingressfree
+  bindings: method = .int
+    if valid() = 0 then return 0
+    return _bindings
+  absent: method = .int
+    return status() = 'proved'
+  operations: method = .int
+    if valid() = 0 then return 0
+    return _operations[0]
+  operation: method = .int
+    arg ordinal = .int
+    if valid() = 0 | ordinal < 1 | ordinal > _operations[0] then do; call bad('LL_TARGET_OWNERSHIP: residual ordinal'); return 0; end
+    return _operations[ordinal]
+  usedwork: method = .int
+    call build()
+    return _work
+  usedbytes: method = .int
+    call build()
+    return _bytes
 
 /** One canonical CALL cause at an exact frozen operation. These are checked
  * ingress observations, not permission to remove a callback or activation.
@@ -1843,6 +2016,12 @@ profile: class
     call require(); item = .lltarget..record(_graph,opid)
     if item.valid() = 0 then call bad('LL_TARGET_TRANSFER: not a source operation')
     return .lltargettransfer..instruction(reference self,opid)
+  /** Select only ownership-relevant residual operations, without point facts.
+   * The immutable result owns its bounded construction accounting; consumers
+   * charge that work/storage once to their cumulative request allowance. */
+  ownedtreeeffects: method = .lltargettransfer..ownershipfact
+    arg functionid = .int, work = 1000000, bytes = 67108864
+    return .lltargettransfer..ownershipfact(reference self,functionid,work,bytes)
   /** A same-module bytecode procedure is already entered in its module.
    * This does not select foreign providers or certify decimal/plugin hooks. */
   calllocaltarget: method = .int

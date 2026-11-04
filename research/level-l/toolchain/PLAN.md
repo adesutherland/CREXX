@@ -855,9 +855,33 @@ independent witness before reviewing any new or changed emitted-code golden.
 | Step | Contract, affected checks and current status |
 |---|---|
 | **IN2-SIM01 — shared semantic precision** | **done — independent source/RXAS review and focused native/shared owners, scalar and original/handwritten/generated root-tail checks qualified locally.** Separate active pointer binding from owned reference identity creation, descriptor ingress and exposure using canonical effects. Ordinary LINK/LINKARG/UNLINK/SWAP and scalar reads do not themselves create an owned reference-tree duty; retain unknown for genuine identity creation, borrowed descriptor ingress, retained-child exposure, inactive-tree uncertainty and possible callbacks/handlers. Seed only checked program-default root numeric entry fields from the VM-owned inventory; ordinary callable helpers retain unknown entry. Shared restoration recognizes adequate normal/cold numeric preservation rather than saving an already-restored wrapper again. Qualify direct shared-flow absence positives and MKREF/borrowed-COPY/handler/child negatives, entry-default/unknown/callback controls and numeric saved/literal/partial-restoration controls. With optional cleanup off, `root-tail` must emit no generated ENDLIFE or accompanying UNLINK and avoid a duplicate wrapper save/restore; the direct root fact control proves literal 18 while a copied inner GET/register restore may remain until SIM04 specialization. Preserve authored cleanup and meaningful cold duties. |
-| **IN2-SIM02 — weakest sufficient facts** | **todo; after SIM01 commit.** Select canonical independent effect/ownership/binding/context facts before demanding point/value/path snapshots. Do not solve unrelated domains or signal routes to prove no creation/ingress/exposure. Preserve explicit unknown, work/byte limits and exact owner/revision invalidation; review causal work and affected shared fact/resource controls plus complete witness output. |
+| **IN2-SIM02 — weakest sufficient facts** | **done — independent semantic/resource review and selected shared owners, scalar and unchanged complete handwritten/generated comparison qualified locally.** Select canonical independent effect/ownership/binding/context facts before demanding point/value/path snapshots. Do not solve unrelated domains or signal routes to prove no creation/ingress/exposure. Preserve explicit unknown, work/byte limits and exact owner/revision invalidation; review causal work and affected shared fact/resource controls plus complete witness output. |
 | **IN2-SIM03 — direct construction and affine composition** | **todo; after SIM02 commit.** Remove branches to immediately following labels and preserve affine argument-tail mapping through nested construction instead of repeatedly lowering selector dispatch. Preserve private zero-selector semantics, captures, aliases and real child windows. Qualify direct construction/selector negatives and compare complete `root-tail`/affected window witnesses before commit. |
 | **IN2-SIM04 — bounded cleanup and assignment** | **todo; after SIM03 commit.** Complete shared dead-branch/write, copy/count/result, dead-binding and constrained-allocation cleanup under IN2-EFF03/04 and INL-AC05. Remove unobserved valid numeric setter/restorer pairs only with the existing effect contract and approved timing differences. Check cleanup off/on, required reference/context/alias negatives and handwritten useful targets, then commit before adapters and the existing whole-outcome gate. |
+
+**SIM02 implementation contract.** The canonical transfer owner exposes one
+immutable, owner/revision-bound structural ownership inventory before point
+analysis. Fold existing typed actions over all authored records, independently
+of scalar values and reachability. Pointer-only bindings and numeric fields do
+not become reference effects. Retain a bounded exact-operation residual list for
+reference identity effects, descriptor transports, native COPY hooks, retained
+children, observations and unclosed handler/delivery routes; an unknown facet
+never proves absence. The existing flow owner refines only those residuals with
+its existing reached-state, callback, binding and signal facts. A whole-procedure
+owned-tree query lets consumers avoid repeating per-root and outward-edge
+queries when both identity and descriptor absence are already established.
+Keep the point-specific API and its storage/edge checks for clients that request
+them. Failed/limited inventories publish no usable residual list or omission
+fact; exact owner replacement invalidates prior inventories. Charge inventory
+construction and retained data once to its consuming flow/request allowance.
+This removes irrelevant ownership demands, not mandatory dirty normalization or
+other call/context point analysis. It adds no evaluator, opcode permission list,
+runtime metadata or domain-selective solver. Lazy ABI publication and further CPU
+investigation remain after SIM04. Extend the existing handwritten target-flow
+controls for independent facets/residuals, bounded failure and owner replacement;
+reuse the selected owner/scalar/root-tail checks and compare complete output
+against the maintained handwritten targets. The SIM01 generated shape remains
+the current shape boundary; crossed's positive 10M-work gate stays open.
 
 SIM01 consumers use their exact shared flow's edge feasibility when deciding
 outward or owned-cleanup duties. The CFG retains the complete possibility
