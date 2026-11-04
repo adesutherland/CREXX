@@ -742,9 +742,27 @@ representative comparison before enabling costly bridges by automatic
 production policy. No ISA change is justified by the current build-cost or
 hot-path evidence.
 Procedure-body `records()/record(n)` currently rescan the module, and each
-bottom-up expansion rebuilds whole-module facts. If cost remains high after the
-arena replay, put indexed procedure-record lookup and selective invalidation at
-their shared owners; do not add private inliner caches or reuse stale facts.
+bottom-up expansion rebuilds whole-module facts. The following four shared
+improvements are required before whole-outcome closure; a bounded optional
+rewrite may still preserve the correct larger code when its individual proof
+is unknown. They are capabilities to complete, not new admission prerequisites.
+
+| ID | Closure requirement | State |
+|---|---|---|
+| **IN2-EFF01 — indexed bodies** | Shared target-owner procedure-record inventory replaces repeated whole-module body scans, preserving record order and owner/revision checks. | todo |
+| **IN2-EFF02 — scoped fact recomputation** | Review remaining request work, then implement the smallest sound procedure/dependency scope and reuse of unchanged provider facts. Changed bodies, affected callers, selection/authority and context dependencies invalidate their facts; old owner/revision facts cannot be reused by assertion. | todo — focused dependency/invalidation design review required |
+| **IN2-EFF03 — cleanup precision** | Shared per-owned-root and binding facts support omission of unnecessary ENDLIFE and redundant known-base UNLINK while preserving borrowed/escaped state and normal/cold exits. | todo |
+| **IN2-EFF04 — cleanup and assignment** | Complete the bounded shared constant/presence/flag, branch/dead-write, copy/permutation cleanup and constrained register assignment required by INL-AC05. | todo |
+
+Recommended sequence: implement EFF01 and the reviewed EFF02 as a coherent
+foundation batch, qualify their affected owners, then replay `root-tail` and
+`crossed` together with unchanged allowances and independent outputs. Their
+behavioral contracts and positive gates are defined; an algorithmic resource
+repair is not yet proved. Both must publish correct expansion with optional
+cleanup disabled before EFF03/04 are used to improve its shape. Complete EFF03/04
+together, check cleanup off/on, then finish adapters and the existing final
+whole-outcome gate. Do not add private inliner indexes/caches or reuse stale
+facts, and do not repeatedly rerun the whole panel after each small edit.
 Include causal unmatched-source-save, actual physical-observer and unproved
 initializer/poison negatives within those families or existing owner controls.
 Run original and rewritten inputs against maintained independent oracles and
