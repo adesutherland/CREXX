@@ -238,14 +238,14 @@ The bounded inliner2 proof-of-concept defaults use 1,000,000 entries, 128 MiB of
 construction. Charge cumulative service work and retained candidate bytes;
 do not reset a full allowance at each site. Explicit smaller byte allowances,
 including CLI `--bytes`, remain binding and exhaust atomically. This research
-policy default changes no proof or ownership premise. Generic Level L cell-ID
-pooling remains deferred performance work; it is not a prerequisite for this
-bounded proof of concept. Separate initial policy caps are one
-expanded site per request, depth one and 4,096 added records/locals, sufficient
-for this first proof while bounding accidental recursive/growth work. The
-one-site/depth-one caps are temporary scalar-checkpoint controls: block 1 must
-replace them with explicit configurable multiple-site, bottom-up and recursive
-depth/growth policy for the normal call families. Encoding limits still apply.
+policy default changes no proof or ownership premise. The approved shared Level
+L repair uses analysis-owned immutable canonical cells and sealed checkpoint
+IDs, preserving the same public proof facts and cumulative resource limits.
+Arena IDs do not denote semantic runtime value equality. Current policy defaults
+allow 32 expanded sites, logical depth 32 and 4,096 added records and locals per
+request. Exact local dependencies are visited callee first; every expansion
+requires fresh facts before another site is considered. Explicit recursion and
+growth controls still apply, together with encoding limits.
 These are adjustable research policy, not language/semantic limits or permanent
 admission rules. Reaching a site policy cap retains that call in a successful
 request; exhausting cumulative request allowances aborts the complete request.
@@ -255,7 +255,7 @@ unknown does not mean unsafe. Malformed input, exhausted request allowances,
 failed rewrite/render or failed I/O abort atomically and preserve last-good
 output. Optional cleanup and native assembly optimization stay off for the scalar
 checkpoint and basic expansion correctness acceptance.
-This planned API/CLI adds no ISA, wire format, language or platform decision.
+This service API/CLI adds no ISA, wire format, language or platform decision.
 
 ## Five exit duties
 

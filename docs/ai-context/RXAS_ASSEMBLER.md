@@ -993,6 +993,50 @@ cumulative allowances and failed requests do not publish partial results.
 A numeric delta with an asynchronous, terminal or callback edge is not itself
 an inlining refusal: its separate mapping/control duties still need evidence.
 
+Flow states use one analysis-owned immutable cell arena. Its local descriptor
+IDs identify the complete abstract tuple, including literal owner fields,
+conversion dependencies, aliases and origins; states retain explicit sparse
+membership. Descriptor IDs are distinct
+from semantic value IDs, which may be zero for different phi values. Hashes only
+select candidates for exact tuple comparison. Before/after, incoming, edge and
+call-capture maps, together with exceptional replay caches, own sealed checkpoint
+IDs. Unchanged states share that checkpoint; the first actual mutation explicitly
+copies all mutable mapping, lifetime, capacity and sparse-index arrays. Ordinary
+Level B object/array assignment remains a deep copy. Sparse joins visit each
+coordinate once and skip descriptor work for equal arena IDs. Work charges
+hashing, collision comparisons, unions and copies; retained byte charges count
+each arena descriptor and live checkpoint once, permanent index/empty-slot
+storage, and simultaneous construction/resize scratch. Replacing a map or
+retiring a replay cache releases its checkpoint ownership. Complete terminal
+and unwind sinks remain lazy checked transitions from frozen source states;
+single-sink queries do not retain replay checkpoint slots. Ordered descriptor
+ID pairs share bounded memoized joins. A bounded header and payload endpoints
+select hash candidates; exact comparison still checks the complete tuple.
+Sparse joins obtain implicit unknown/entry defaults from the same arena's
+checked template-ID cache, without adding explicit state membership. A join
+computes its final tuple before
+one constructor, and state detachment copies arrays directly through borrowed
+inputs rather than temporary array-return values. An exhausted origin union
+keeps its explicit limit through alias and conversion reconstruction; it
+cannot regain complete provenance from the normalized empty origins array.
+Sealing consumes a private working state by transferring its owned scalar
+arrays into a fresh checkpoint slot with ordinary MOVE, then installs the
+caller's immutable handle. Working-state interior references do not escape
+this boundary, and surviving copies own separate arrays. Already sealed states
+only acquire another checkpoint reference.
+The operational executor carries descriptor IDs through capture vectors,
+deferred postwrites, ordinary transport, definite/possible writes and resumed
+callback havoc. Input-independent action/domain definitions and literal returns
+have analysis-local template IDs. Dynamic source values, aliases, origins and
+conversion dependencies remain inputs to shared arena operations. Public fact
+queries materialize descriptors; formal return instantiation does so only when
+its borrowed origin or alias relation needs a new caller-specific result.
+Cached action rows contain IDs without weak arena links, so copied analyses
+resolve them through their own arena and query allowance. Existing cached ABI
+fact objects retain their producing analysis; a structural flow copy does not
+re-own those facts. ABI queries after retiring that producer require a fresh
+analysis.
+
 `SIGBRV` installation records a slot without reading its old value. On a
 successful delivery edge, the shared flow resolves that slot in its physical
 owner after cold cleanup and defines an initialized `rxfnsb.runtime_signal`

@@ -442,6 +442,13 @@ but the VM dispatches their pending events after activating the parent or ending
 the root invocation. Canonical return continuations must not invent a same-frame
 post-RET skip or handler entry; repair that shared contract rather than adding
 an opcode-specific reachability exception.
+The Astra checkpoint identified an unclosed return boundary: emitted inline
+COPY currently dispatches a native copy-hook signal before logical exit cleanup,
+while physical RET_REG dispatches after parent activation and child retirement.
+Use one native hook witness with distinct caller/callee handlers to establish
+the observable case; then settle the VM return/COPY delivery contract or retain
+affected calls. This is separate from arena cost and incidental finalizer timing,
+and remains open under INL-AC02/04 until independently qualified.
 HTTP server validation uses the existing canonical `CHANNEL_ERROR` condition;
 ordinary failing-service controls use `FAILURE` and retain their required 500
 response. Invalid arbitrary VM names remain terminal programming errors, not
@@ -531,7 +538,7 @@ throughout rather than successive per-opcode admission slices:
 | Block | Coherent scope and criteria served | State |
 |---|---|---|
 | **1 — direct-call engine** | Initial scalar checkpoint IN2-STEP01–03, then IN2-STEP04 completes normal direct/counted/fixed/fused calls, omission/defaults/varargs, repeated aliases and rebinding, finite/dynamic windows, nested children and multiple returns. Serves INL-AC02/03/06/07/09; five-duty cases remain block 2. | prior baseline qualified locally; `root-tail` positive compatibility remains open on bounded shared-flow work, and its callee-first structural oracle needs emitted-code review after a complete rewrite |
-| **2 — exit duties and exact imports** | IN2-STEP05 implements all five duties and M1–M3 together, including normal/internal/resuming/outward exits, exact module/private-global ownership, initializer readiness/poison/cycles and retained children. Serves INL-AC02–04/06/07/09. | in progress — six compact local cases and the three exact-import/retained/private-relocation cases pass; `crossed` positive exit remains open after a bounded rewrite timeout |
+| **2 — exit duties and exact imports** | IN2-STEP05 implements all five duties and M1–M3 together, including normal/internal/resuming/outward exits, exact module/private-global ownership, initializer readiness/poison/cycles and retained children. Serves INL-AC02–04/06/07/09. | in progress — compact local duty and exact-import baseline qualified locally; shared arena owner controls pass, but `crossed` positive exit remains open on cumulative work |
 | **3 — adapters, cleanup and research acceptance** | IN2-STEP06 connects assembler-local and exact-selected linker consumers plus independent handwritten/DSL use, completes bounded shared cleanup and qualifies the whole standalone outcome against INL-AC01–09. | todo — after block 2; selected linker final-image publication still needs last-good staging on write/close/map failure |
 
 **Block 2 implementation contract (IN2-STEP05).** Build one private compile-time
@@ -670,20 +677,50 @@ share immutable checkpoints only when their complete transfer inputs match.
 The bounded inliner2 proof-of-concept request defaults to 128 MiB of bytes,
 1,000,000 entries and 10,000,000 cumulative work units. Explicit smaller byte
 allowances remain binding; exhaustion still aborts atomically. This policy
-default relaxes no shared proof or ownership premise. Generic Level L cell-ID
-pooling is deferred performance work, not a prerequisite for this bounded
-proof of concept.
+default relaxes no shared proof or ownership premise. The approved shared Level
+L representation repair is implemented and locally qualified through its shared
+owner controls. The `root-tail` and `crossed` positive gates remain open.
+`lltargetflow.analysis` owns an immutable canonical
+cell arena and a narrow sealed-checkpoint ID layer for before/after/incoming/
+edge/capture states. Mutable working states are made only for changed transfer
+or join results. A sparse join visits each coordinate once; identical cell IDs
+skip descriptor comparison. Arena IDs identify complete abstract descriptors,
+never semantic value identity. Preserve explicit sparse membership, every cell
+field, binding/base/slot identity, generations, inactive-capacity facts,
+foreign-owner expiry and lazy complete terminal sinks. Charge actual hashing,
+collision comparisons, unions and copies as cumulative work; count unique live
+payload/checkpoint/index bytes and simultaneous scratch or resize peaks.
+The connected generic evaluator uses descriptor IDs for implicit/default reads,
+capture and postwrite IDs, transport and definite/possible writes, foreign
+resume, alias/origin/conversion operations and repeated result projection.
+It pre-interns only input-independent action/domain templates. Dynamic transport,
+numeric dependencies, alias guards and returned origins still derive from the
+current state; whole cells materialize mainly at public fact boundaries. Exact
+full-tuple equality and bounded collision handling apply to new descriptors.
+Sealing consumes a uniquely owned mutable state with MOVE; surviving snapshots
+own separate arrays. Cached action rows resolve IDs through the querying
+analysis. The origin-union limit survives alias and conversion reconstruction.
+This is shared Level L transfer work, with no opcode-by-opcode or inliner
+admission rule. Arena cells and permanent checkpoint slots remain charged until
+their analysis retires. Request-round byte charges remain conservative while
+native enrollment, peer or body facts may still own replaced analyses; releasing
+charges requires proof that those owners retired. Do not raise allowances or
+weaken facts to pass fixtures. Use the
+affected shared-flow owner controls and scalar, `root-tail`, `crossed` and one
+exact-import replay; inspect full emitted code before revising a stale
+structural assertion. A separate persistent-tree or universal state-interning
+framework is outside this repair.
 Complete terminal/unwind sinks now resolve from checked source checkpoints on
 demand; local, incomplete and synthetic edges remain eager. The shared owner
 control covers values, flags, ABI rows, bindings and lifetimes in repeated
 query orders. Canonical action/ABI plan IDs avoid duplicate retained objects,
 and exact equal joins skip redundant merges. `root-tail` still exhausts its
 cumulative work allowance after two valid callee-first expansions while
-reanalysing the changed module; the proof is finite and its positive argument-
-tail/output gate remains open. `crossed` still reaches the bounded rewrite
-timeout before publication. Both need a material generic state-copy/resource
-repair or an explicit scope decision. A resource refusal is causal and atomic;
-it does not establish the positive compatibility oracle. Do not raise the
+reanalysing the changed module; its positive argument-tail/output gate remains
+open. `crossed` exhausts cumulative work after one expansion. Neither publishes
+a candidate. The arena repair does not close these request-wide resource gates;
+further shared analysis/index work needs its own causal review. A resource
+refusal does not establish the positive compatibility oracle. Do not raise the
 allowance or change an inliner admission rule merely to satisfy these fixtures.
 
 Freeze four risk-based end-to-end families: normal policy/numeric restoration;
@@ -694,6 +731,17 @@ behavior. The selected reference controls are the compact returned-identity,
 authored-ENDLIFE and crossed-exit cases; the full VM reference-opcode suite is
 available as an explicit diagnostic case and belongs to IN2-STEP06 or VM owner
 QA. The native selected-import case exercises the actual linker boundary.
+The scalar caller's emitted loop has no executable call/frame setup, but this
+structural result is not a runtime speed verdict. Retained-child windows and
+private-global relocation can add executable transport and enlarge caller
+retirement scans; keep force-legal research expansion, and require a
+representative comparison before enabling costly bridges by automatic
+production policy. No ISA change is justified by the current build-cost or
+hot-path evidence.
+Procedure-body `records()/record(n)` currently rescan the module, and each
+bottom-up expansion rebuilds whole-module facts. If cost remains high after the
+arena replay, put indexed procedure-record lookup and selective invalidation at
+their shared owners; do not add private inliner caches or reuse stale facts.
 Include causal unmatched-source-save, actual physical-observer and unproved
 initializer/poison negatives within those families or existing owner controls.
 Run original and rewritten inputs against maintained independent oracles and

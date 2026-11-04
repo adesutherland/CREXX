@@ -17,6 +17,18 @@ nextidentity: procedure = .int expose serial
   serial = serial + 1
   return serial
 
+/* Reduced polynomial steps cannot overflow a signed machine integer. Hashes
+ * select candidates only; descriptor equality always checks the full tuple. */
+hashnumber: procedure = .int
+  arg hash = .int, number = .int
+  return (hash * 131 + (number % 2147483647 + 2147483647) % 2147483647) % 2147483647
+sameoperand: procedure = .int
+  arg left = .lltarget..operand, right = .lltarget..operand
+  if left.kind() <> right.kind() | left.bank() <> right.bank() | left.index() <> right.index() then return 0
+  if left.owner() <> right.owner() | left.procedureid() <> right.procedureid() | left.slotid() <> right.slotid() | left.length() <> right.length() then return 0
+  do i = 0 to left.length() - 1; if left.byte(i) <> right.byte(i) then return 0; end
+  return 1
+
 /** A sparse set for one executable continuation. */
 accessrow: class
   _reads = .int[]
@@ -69,13 +81,13 @@ actionpoint: class
   _first = .int[]
   _counts = .int[]
   _domainids = .int[]
-  _values = .object[]
+  _values = .int[]
   *: factory
     arg domains = .int
     _domains = domains
     return
   add: method = .void
-    arg refid = .int, active = .int, base = .int, entry = .int, slot = .int, domains = .int[], values = .object[]
+    arg refid = .int, active = .int, base = .int, entry = .int, slot = .int, domains = .int[], values = .int[]
     n = _refs[0] + 1
     _refs[n] = refid; _active[n] = active; _base[n] = base; _entry[n] = entry; _slot[n] = slot
     _first[n] = _values[0] + 1; _counts[n] = domains[0]
@@ -104,14 +116,14 @@ actionpoint: class
     arg refid = .int
     n = lookup(refid); if n = 0 then return 0
     return _slot[n]
-  component: method = .lltargetflow..cell
+  componentid: method = .int
     arg refid = .int, domainid = .int
     n = lookup(refid)
-    if n = 0 | domainid < 1 | domainid > _domains then return .cell()
+    if n = 0 | domainid < 1 | domainid > _domains then return 0
     do i = _first[n] to _first[n] + _counts[n] - 1
-      if _domainids[i] = domainid then return _values[i] as .cell
+      if _domainids[i] = domainid then return _values[i]
     end
-    return .cell()
+    return 0
 
 actionpath: class
   _reason = .string
@@ -119,7 +131,7 @@ actionpath: class
   _present = .int[]
   _captureids = .int[]
   _capturedomains = .int[]
-  _captures = .object[]
+  _captures = .int[]
   _callbackbindings = .actionpoint[]
   _callbackpresent = .int[]
   *: factory
@@ -157,16 +169,16 @@ actionpath: class
     arg ordinal = .int
     return _callbackbindings[ordinal]
   capture: method = .void
-    arg id = .int, domainid = .int, value = .cell
+    arg id = .int, domainid = .int, value = .int
     n = _captureids[0] + 1
-    _captureids[n] = id; _capturedomains[n] = domainid; _captures[n] = value as .object
+    _captureids[n] = id; _capturedomains[n] = domainid; _captures[n] = value
     return
-  captured: method = .cell
+  capturedid: method = .int
     arg id = .int, domainid = .int
     do i = 1 to _captureids[0]
-      if _captureids[i] = id & _capturedomains[i] = domainid then return _captures[i] as .cell
+      if _captureids[i] = id & _capturedomains[i] = domainid then return _captures[i]
     end
-    return .cell()
+    return 0
 
 /** Bounded ordered availability effects through possibly aliased borrows.
  * This is not a value expression: only caller storage identity resolves a
@@ -206,8 +218,13 @@ aliasproof: class
     return _limited
   bytes: method = .int
     return 64 + <blen>(_records)
-  key: method = .string
-    return _root || ':' || _basekind || ':' || _basesource || ':' || _limited || ':' || bin2x(_records)
+  same: method = .int
+    arg other = .aliasproof
+    if _root <> other.root() | _basekind <> other.basekind() | _basesource <> other.basesource() | _limited <> other.limited() | rows() <> other.rows() then return 0
+    do i = 1 to rows()
+      if writer(i) <> other.writer(i) | kind(i) <> other.kind(i) | source(i) <> other.source(i) | definite(i) <> other.definite(i) then return 0
+    end
+    return 1
   extended: method = .aliasproof
     arg writingstorage = .int, kind = .int, source = .int, definite = .int
     if _limited then return self
@@ -255,10 +272,13 @@ conversion: class
     return _values[ordinal]
   bytes: method = .int
     return 32 + _storage[0] * 24
-  key: method = .string
-    result = _kind as .string
-    do i = 1 to _storage[0]; result = result || ':' || _storage[i] || '.' || _domain[i] || '.' || _values[i]; end
-    return result
+  same: method = .int
+    arg other = .conversion
+    if _kind <> other.kind() | _storage[0] <> other.dependencies() then return 0
+    do i = 1 to _storage[0]
+      if _storage[i] <> other.storage(i) | _domain[i] <> other.domain(i) | _values[i] <> other.value(i) then return 0
+    end
+    return 1
 
 /** Owner-checked answer about a conversion at a point or edge. A valid
  * relation can become stale after a source-component or context-field write. */
@@ -318,7 +338,7 @@ cell: class
   _originlimited = .int
   _conversion = .conversion
   *: factory
-    arg kind = 'unknown', value = 0, entry = 0, availability = 'unknown', presence = 'unknown', ?literal = .lltarget..operand, entryknown = 1, ?alias = .aliasproof, ?origins = .int[], ?conversion = .conversion
+    arg kind = 'unknown', value = 0, entry = 0, availability = 'unknown', presence = 'unknown', ?literal = .lltarget..operand, entryknown = 1, ?alias = .aliasproof, ?origins = .int[], ?conversion = .conversion, limited = 0
     _conversion = .lltargetflow..conversion()
     if ?conversion then _conversion = conversion
     _kind = kind; _value = value; _entry = entry
@@ -342,6 +362,10 @@ cell: class
       end
     end
     else if entry > 0 then _origins[1] = entry
+    if limited then do
+      _originlimited = 1; _entryknown = 0; _entry = -1; _availability = 'unknown'; _kind = 'unknown'
+      _literal = .lltarget..operand(); assembler setattrs _origins,0
+    end
     return
   kind: method = .string
     return _kind
@@ -357,6 +381,12 @@ cell: class
     return _presence
   literal: method = .lltarget..operand
     return _literal
+  literalkind: method = .string
+    return _literal.kind()
+  literalindex: method = .int
+    return _literal.index()
+  literallength: method = .int
+    return _literal.length()
   known: method = .int
     return _literal.kind() <> ''
   bytes: method = .int
@@ -367,10 +397,21 @@ cell: class
     return _hasalias
   alias: method = .aliasproof
     return _alias
+  aliasbytes: method = .int
+    if _hasalias = 0 then return 0
+    return _alias.bytes()
+  aliaswork: method = .int
+    if _hasalias = 0 then return 0
+    return 8 + _alias.rows() * 4
   withalias: method = .cell
     arg proof = .aliasproof
-    if proof.limited() then return .cell('unknown',0,0,'unknown','unknown',.lltarget..operand(),0,proof)
-    return .cell(_kind,_value,_entry,_availability,_presence,_literal,_entryknown,proof,_origins,_conversion)
+    if proof.limited() then do
+      emptyorigins = .int[]; emptyconversion = .lltargetflow..conversion()
+      return .cell('unknown',0,0,'unknown','unknown',.lltarget..operand(),0,proof,emptyorigins,emptyconversion,_originlimited)
+    end
+    if _hasalias then do; if _alias.same(proof) then return self; end
+    else if proof.root() = 0 then return self
+    return .cell(_kind,_value,_entry,_availability,_presence,_literal,_entryknown,proof,_origins,_conversion,_originlimited)
   origincount: method = .int
     return _origins[0]
   origin: method = .int
@@ -382,27 +423,108 @@ cell: class
     return _originlimited
   withorigins: method = .cell
     arg origins = .int[]
+    i = .int; equal = origins[0] = _origins[0]
+    if _originlimited then return self
+    if equal then do i = 1 to origins[0]
+      if origins[i] <> _origins[i] then do; equal = 0; leave; end
+    end
+    if equal then return self
     proof = .aliasproof(0,0,0)
     if _hasalias then proof = _alias
-    return .cell(_kind,_value,_entry,_availability,_presence,_literal,_entryknown,proof,origins,_conversion)
+    return .cell(_kind,_value,_entry,_availability,_presence,_literal,_entryknown,proof,origins,_conversion,_originlimited)
   conversion: method = .lltargetflow..conversion
     return _conversion
   withconversion: method = .cell
     arg relation = .conversion
-    result = .cell(_kind,_value,_entry,_availability,_presence,_literal,_entryknown,.aliasproof(0,0,0),_origins,relation)
-    if _hasalias then result = result.withalias(_alias)
-    return result
-  key: method = .string
-    result = _kind || '|' || _value || '|' || _entry || '|' || _availability || '|' || _presence || '|' || _literal.kind() || '|' || _literal.index() || '|' || bin2x(_literal.bytes()) || '|' || _entryknown
-    if _hasalias then result = result || '|' || _alias.key()
-    result = result || '|conversion:' || _conversion.key()
-    result = result || '|origins:' || _originlimited
-    do i = 1 to _origins[0]; result = result || ':' || _origins[i]; end
-    return result
-  merged: method = .lltargetflow..cell
+    if _conversion.same(relation) then do
+      if _hasalias = 0 then return self
+      if _alias.limited() = 0 then return self
+    end
+    proof = .aliasproof(0,0,0)
+    if _hasalias then do
+      proof = _alias
+      if proof.limited() then do
+        emptyorigins = .int[]; emptyconversion = .lltargetflow..conversion()
+        return .cell('unknown',0,0,'unknown','unknown',.lltarget..operand(),0,proof,emptyorigins,emptyconversion,_originlimited)
+      end
+    end
+    return .cell(_kind,_value,_entry,_availability,_presence,_literal,_entryknown,proof,_origins,relation,_originlimited)
+  /** Exact descriptor identity is independent of semantic value identity.
+   * In particular, different phi descriptors can all have value() = 0. */
+  same: method = .int
     arg other = .cell
-    incoming = .lltarget..operand
-    if key() == other.key() then return self
+    i = .int
+    if _kind <> other.kind() | _value <> other.value() | _entry <> other.entry() then return 0
+    if _availability <> other.availability() | _presence <> other.presence() | _entryknown <> other.entryknown() then return 0
+    if _hasalias <> other.hasalias() | _originlimited <> other.originlimited() | _origins[0] <> other.origincount() then return 0
+    literal = other.literal()
+    if _literal.kind() <> literal.kind() | _literal.bank() <> literal.bank() | _literal.index() <> literal.index() then return 0
+    if _literal.owner() <> literal.owner() | _literal.procedureid() <> literal.procedureid() | _literal.slotid() <> literal.slotid() then return 0
+    if _literal.length() <> literal.length() then return 0
+    do i = 0 to _literal.length() - 1; if _literal.byte(i) <> literal.byte(i) then return 0; end
+    do i = 1 to _origins[0]; if _origins[i] <> other.origin(i) then return 0; end
+    relation = other.conversion()
+    if _conversion.kind() <> relation.kind() | _conversion.dependencies() <> relation.dependencies() then return 0
+    do i = 1 to _conversion.dependencies()
+      if _conversion.storage(i) <> relation.storage(i) | _conversion.domain(i) <> relation.domain(i) | _conversion.value(i) <> relation.value(i) then return 0
+    end
+    if _hasalias then do
+      proof = other.alias()
+      if _alias.root() <> proof.root() | _alias.basekind() <> proof.basekind() | _alias.basesource() <> proof.basesource() | _alias.limited() <> proof.limited() | _alias.rows() <> proof.rows() then return 0
+      do i = 1 to _alias.rows()
+        if _alias.writer(i) <> proof.writer(i) | _alias.kind(i) <> proof.kind(i) | _alias.source(i) <> proof.source(i) | _alias.definite(i) <> proof.definite(i) then return 0
+      end
+    end
+    return 1
+  comparework: method = .int
+    result = 32 + _literal.length() + _origins[0] + _conversion.dependencies() * 3
+    if _hasalias then result = result + _alias.rows() * 4
+    return result
+  /** Hash only a bounded header and payload endpoints. Equal descriptors
+   * necessarily hash alike; collisions still compare every byte and row.
+   * Large immutable payloads are traversed only for an actual comparison,
+   * copy or union, never for every repeated canonicalization request. */
+  hashwork: method = .int
+    result = 24
+    if _literal.length() > 0 then result = result + 2
+    if _origins[0] > 0 then result = result + 2
+    if _conversion.dependencies() > 0 then result = result + 6
+    if _hasalias then do
+      result = result + 5
+      if _alias.rows() > 0 then result = result + 8
+    end
+    return result
+  fingerprint: method = .int
+    i = .int; ordinal = .int
+    hash = hashnumber(0,length(_kind)); hash = hashnumber(hash,_value); hash = hashnumber(hash,_entry)
+    hash = hashnumber(hash,length(_availability)); hash = hashnumber(hash,length(_presence)); hash = hashnumber(hash,_entryknown)
+    hash = hashnumber(hash,length(_literal.kind())); hash = hashnumber(hash,length(_literal.bank())); hash = hashnumber(hash,_literal.index())
+    hash = hashnumber(hash,_literal.owner()); hash = hashnumber(hash,_literal.procedureid()); hash = hashnumber(hash,_literal.slotid())
+    hash = hashnumber(hash,_literal.length())
+    if _literal.length() > 0 then do
+      hash = hashnumber(hash,_literal.byte(0)); hash = hashnumber(hash,_literal.byte(_literal.length() - 1))
+    end
+    hash = hashnumber(hash,_originlimited); hash = hashnumber(hash,_origins[0])
+    if _origins[0] > 0 then do
+      hash = hashnumber(hash,_origins[1]); hash = hashnumber(hash,_origins[_origins[0]])
+    end
+    hash = hashnumber(hash,_conversion.kind()); hash = hashnumber(hash,_conversion.dependencies())
+    if _conversion.dependencies() > 0 then do i = 1 to 2
+      ordinal = 1; if i = 2 then ordinal = _conversion.dependencies()
+      hash = hashnumber(hash,_conversion.storage(ordinal)); hash = hashnumber(hash,_conversion.domain(ordinal)); hash = hashnumber(hash,_conversion.value(ordinal))
+    end
+    hash = hashnumber(hash,_hasalias)
+    if _hasalias then do
+      hash = hashnumber(hash,_alias.root()); hash = hashnumber(hash,_alias.basekind()); hash = hashnumber(hash,_alias.basesource()); hash = hashnumber(hash,_alias.limited()); hash = hashnumber(hash,_alias.rows())
+      if _alias.rows() > 0 then do i = 1 to 2
+        ordinal = 1; if i = 2 then ordinal = _alias.rows()
+        hash = hashnumber(hash,_alias.writer(ordinal)); hash = hashnumber(hash,_alias.kind(ordinal)); hash = hashnumber(hash,_alias.source(ordinal)); hash = hashnumber(hash,_alias.definite(ordinal))
+      end
+    end
+    return hash
+  merged: method = .lltargetflow..cell
+    arg other = .cell, different = 0
+    if different = 0 then do; if same(other) then return self; end
     entryknown = _entryknown & other.entryknown()
     entry = _entry
     if entry <> other.entry() then do
@@ -424,36 +546,281 @@ cell: class
       origins[origins[0] + 1] = selected
       if origins[0] > 64 then leave
     end
-    result = .cell('phi',0,entry,availability,presence,.lltarget..operand(),entryknown)
+    /* Compute the final tuple before allocating it. Repeated with* factories
+     * used to deep-copy the same literal, origins and relation several times. */
+    kind = 'phi'; literal = .lltarget..operand(); relation = .lltargetflow..conversion(); proof = .aliasproof(0,0,0)
     if known() & other.known() then do
       incoming = other.literal()
-      if _literal.kind() = incoming.kind() & _literal.index() = incoming.index() & bin2x(_literal.bytes()) == bin2x(incoming.bytes()) then result = .cell('constant',0,entry,availability,presence,_literal,entryknown)
+      if sameoperand(_literal,incoming) then do; kind = 'constant'; literal = _literal; end
     end
-    result = result.withorigins(origins)
     otherconversion = other.conversion()
-    if _conversion.key() == otherconversion.key() then result = result.withconversion(_conversion)
-    if _originlimited | other.originlimited() then do
-      origins[65] = 0
-      return result.withorigins(origins)
-    end
-    if result.originlimited() then return result
+    if _conversion.same(otherconversion) then relation = _conversion
+    limited = _originlimited | other.originlimited() | origins[0] > 64
+    if limited then return .cell(kind,0,entry,availability,presence,literal,entryknown,proof,origins,relation,1)
     if _hasalias & other.hasalias() then do
       otherproof = other.alias()
-      if _alias.key() == otherproof.key() then return result.withalias(_alias)
+      if _alias.same(otherproof) then proof = _alias
     end
-    else if _hasalias & other.availability() = 'defined' then return result.withalias(_alias)
-    else if other.hasalias() & _availability = 'defined' then return result.withalias(other.alias())
+    else if _hasalias & other.availability() = 'defined' then proof = _alias
+    else if other.hasalias() & _availability = 'defined' then proof = other.alias()
+    if proof.limited() then return .cell('unknown',0,0,'unknown','unknown',.lltarget..operand(),0,proof)
+    return .cell(kind,0,entry,availability,presence,literal,entryknown,proof,origins,relation)
+
+/** One analysis owns these immutable descriptors. Integer IDs are local to
+ * this arena and never stand in for cell.value() or a transfer reference ID.
+ * Slots remain owned until analysis retirement and are counted once. */
+cellarena: class
+  _budget = reference .lltargetflow..analysis
+  _cells = .cell[]
+  _hashes = .int[]
+  _next = .int[]
+  _heads = .int[]
+  _joinleft = .int[]
+  _joinright = .int[]
+  _joinresult = .int[]
+  _joinhash = .int[]
+  _joinnext = .int[]
+  _joinheads = .int[]
+  _unknowncell = .int
+  _entrycells = .int[]
+  *: factory
+    return
+  bind: method = .void
+    arg owner = reference .lltargetflow..analysis
+    if _budget <refsame> owner then return
+    _budget = owner
+    return
+  copyspace: method = .int
+    arg bytes = .int, work = .int
+    owner = dereference _budget
+    return owner.scratch(bytes,2) & owner.spend(work)
+  /** Defaults are exact immutable templates, independent of explicit sparse
+   * membership. Entry value IDs are the checked storage/domain coordinate;
+   * caching their descriptor IDs does not turn them into arena identities. */
+  defaultid: method = .int
+    arg unknown = .int, storage = .int, entryvalue = .int
+    owner = dereference _budget; id = .int; value = .cell
+    if owner.spend(2) = 0 then return 0
+    if unknown then do
+      if _unknowncell > 0 then return _unknowncell
+      value = .cell(); id = intern(value)
+      if id > 0 then _unknowncell = id
+      return id
+    end
+    if entryvalue < 1 then do
+      value = .cell('entry',entryvalue,storage,'entry','unknown')
+      return intern(value)
+    end
+    if entryvalue > _entrycells[0] then do
+      growth = entryvalue - _entrycells[0]
+      if owner.spend(growth + 1) = 0 | owner.scratch(entryvalue,8) = 0 then return 0
+      if owner.reserve(growth * 8) = 0 then return 0
+      _entrycells[entryvalue] = 0
+    end
+    id = _entrycells[entryvalue]
+    if id > 0 then do
+      /* An exact copied arena keeps this tuple. Check storage too rather
+       * than trusting a caller-supplied value ID from another coordinate. */
+      if _cells[id].entry() = storage & _cells[id].value() = entryvalue then return id
+    end
+    value = .cell('entry',entryvalue,storage,'entry','unknown'); id = intern(value)
+    if id > 0 then _entrycells[entryvalue] = id
+    return id
+  intern: method = .int
+    arg expose value = .cell
+    bucket = .int
+    owner = dereference _budget
+    if owner.spend(value.hashwork()) = 0 | owner.scratch(value.bytes(),2) = 0 then return 0
+    hash = value.fingerprint(); capacity = _heads[0]; i = 0
+    if capacity > 0 then i = _heads[hash % capacity + 1]
+    do while i > 0
+      if owner.spend(1) = 0 then return 0
+      if _hashes[i] = hash then do
+        if owner.spend(value.comparework() + _cells[i].comparework()) = 0 then return 0
+        if _cells[i].same(value) then return i
+      end
+      i = _next[i]
+    end
+    if _cells[0] >= capacity then do
+      if capacity > (9223372036854775807 - 1) <idiv> 2 then return owner.fail('limit','target.flow.cell.index')
+      capacity = max(31,capacity * 2 + 1)
+      if owner.scaledwork(capacity,2) = 0 | owner.scaledwork(_cells[0],2) = 0 | owner.scratch(capacity,16) = 0 then return 0
+      if owner.reserve((capacity - _heads[0]) * 8) = 0 then return 0
+      heads = .int[]; heads[capacity] = 0
+      do i = 1 to _cells[0]
+        bucket = _hashes[i] % capacity + 1; _next[i] = heads[bucket]; heads[bucket] = i
+      end
+      _heads = heads
+    end
+    if owner.spend(value.comparework() + 4) = 0 | owner.reserve(32 + value.bytes()) = 0 then return 0
+    i = _cells[0] + 1; _cells[i] = value; _hashes[i] = hash
+    bucket = hash % capacity + 1; _next[i] = _heads[bucket]; _heads[bucket] = i
+    return i
+  semantic: method = .int
+    arg id = .int
+    return _cells[id].value()
+  kind: method = .string
+    arg id = .int
+    return _cells[id].kind()
+  entry: method = .int
+    arg id = .int
+    return _cells[id].entry()
+  entryknown: method = .int
+    arg id = .int
+    return _cells[id].entryknown()
+  availability: method = .string
+    arg id = .int
+    return _cells[id].availability()
+  presence: method = .string
+    arg id = .int
+    return _cells[id].presence()
+  known: method = .int
+    arg id = .int
+    return _cells[id].known()
+  hasalias: method = .int
+    arg id = .int
+    return _cells[id].hasalias()
+  originlimited: method = .int
+    arg id = .int
+    return _cells[id].originlimited()
+  origincount: method = .int
+    arg id = .int
+    return _cells[id].origincount()
+  cellbytes: method = .int
+    arg id = .int
+    return _cells[id].bytes()
+  literal: method = .lltarget..operand
+    arg id = .int
+    owner = dereference _budget; width = _cells[id].literallength()
+    if owner.scaledwork(8 + width,2) = 0 | owner.scratch(64 + width,2) = 0 then return .lltarget..operand()
+    return _cells[id].literal()
+  derived: method = .int
+    arg sourceid = .int, definition = .int, ?relation = .conversion
+    owner = dereference _budget
+    if owner.scratch(_cells[sourceid].bytes(),6) = 0 | owner.scaledwork(_cells[sourceid].comparework(),3) = 0 then return 0
+    source_ref = reference _cells[sourceid]; source = dereference source_ref
+    origins = source.origins(); conversion = .lltargetflow..conversion()
+    if ?relation then conversion = relation
+    value = .cell('derived',definition,source.entry(),source.availability(),'unknown',.lltarget..operand(),source.entryknown(),.aliasproof(0,0,0),origins,conversion,source.originlimited())
+    return intern(value)
+  uncertain: method = .int
+    arg id = .int
+    owner = dereference _budget
+    if owner.scratch(_cells[id].bytes(),6) = 0 | owner.scaledwork(_cells[id].comparework(),3) = 0 then return 0
+    source_ref = reference _cells[id]; source = dereference source_ref
+    origins = .int[]; conversion = .lltargetflow..conversion()
+    if source.originlimited() = 0 & source.entry() > 0 then origins[1] = source.entry()
+    value = .cell(source.kind(),source.value(),source.entry(),source.availability(),source.presence(),source.literal(),0,.aliasproof(0,0,0),origins,conversion,source.originlimited())
+    return intern(value)
+  offset: method = .int
+    arg id = .int, offset = .int
+    if offset = 0 then return id
+    if _cells[id].literalkind() <> 'I' then return defaultid(1,0,0)
+    number = _cells[id].literalindex()
+    if offset > 0 then do; if number > 9223372036854775807 - offset then return defaultid(1,0,0); end
+    if offset < 0 then do; if number < -9223372036854775808 - offset then return defaultid(1,0,0); end
+    value = .cell('constant',0,0,'defined','present',.lltarget..operand.integer(number + offset))
+    return intern(value)
+  at: method = .cell
+    arg id = .int
+    if id < 1 | id > _cells[0] then return .cell()
+    owner = dereference _budget
+    /* Assignment and logical return each traverse one descriptor payload.
+     * The arena retains only the canonical object; these two copies are
+     * simultaneous bounded scratch, never another retained cell charge. */
+    if owner.scaledwork(_cells[id].comparework(),2) = 0 | owner.scratch(_cells[id].bytes(),2) = 0 then return .cell()
+    result = _cells[id]
+    return result
+  joined: method = .int
+    arg left = .int, right = .int
+    i = .int; bucket = .int
+    if left = right then return left
+    owner = dereference _budget
+    if owner.spend(6) = 0 then return 0
+    hash = hashnumber(left % 2147483647,right); capacity = _joinheads[0]; i = 0
+    if capacity > 0 then i = _joinheads[hash % capacity + 1]
+    do while i > 0
+      if owner.spend(3) = 0 then return 0
+      if _joinleft[i] = left & _joinright[i] = right then return _joinresult[i]
+      i = _joinnext[i]
+    end
+    /* Exact ordered ID pairs have immutable results. This bounded arena
+     * index avoids repeating descriptor construction at parallel CFG edges.
+     * It is not state interning: sparse membership and bindings stay separate. */
+    width = max(_cells[left].bytes(),_cells[right].bytes())
+    traversals = max(_cells[left].comparework(),_cells[right].comparework())
+    /* One final constructor replaces the old with* construction chain.
+     * Five payload traversals cover argument, selected payload, constructor
+     * storage and logical results; byte scratch also covers scalar locals. */
+    if owner.scratch(width,12) = 0 | owner.scaledwork(traversals,5) = 0 then return 0
+    if owner.spend(_cells[left].origincount() + _cells[right].origincount() + 1) = 0 then return 0
+    result = intern(_cells[left].merged(_cells[right],1))
+    if result = 0 then return 0
+    if _joinleft[0] >= capacity then do
+      if capacity > (9223372036854775807 - 1) <idiv> 2 then return owner.fail('limit','target.flow.join.index')
+      capacity = max(31,capacity * 2 + 1)
+      if owner.scaledwork(capacity,2) = 0 | owner.scaledwork(_joinleft[0],2) = 0 | owner.scratch(capacity,16) = 0 then return 0
+      if owner.reserve((capacity - _joinheads[0]) * 8) = 0 then return 0
+      heads = .int[]; heads[capacity] = 0
+      do i = 1 to _joinleft[0]
+        bucket = _joinhash[i] % capacity + 1; _joinnext[i] = heads[bucket]; heads[bucket] = i
+      end
+      _joinheads = heads
+    end
+    if owner.spend(6) = 0 | owner.reserve(40) = 0 then return 0
+    i = _joinleft[0] + 1; _joinleft[i] = left; _joinright[i] = right; _joinresult[i] = result; _joinhash[i] = hash
+    bucket = hash % capacity + 1; _joinnext[i] = _joinheads[bucket]; _joinheads[bucket] = i
+    return result
+  /** One immutable availability effect through a possibly aliased writer.
+   * Every tag, guard source and existing record is derived from these exact
+   * canonical descriptors; root/writer/definite are the remaining inputs. */
+  aliaswritten: method = .int
+    arg oldid = .int, incomingid = .int, root = .int, writer = .int, definite = .int
+    basetag = .int; basesource = .int; tag = .int; origin = .int
+    owner = dereference _budget
+    result = joined(oldid,incomingid)
+    if result = 0 then return 0
+    proof = .aliasproof(0,0,0)
+    if _cells[oldid].hasalias() then do
+      if owner.scratch(_cells[oldid].aliasbytes(),2) = 0 | owner.spend(_cells[oldid].aliaswork()) = 0 then return 0
+      proof = _cells[oldid].alias()
+    end
+    if _cells[oldid].hasalias() = 0 | proof.root() <> root then do
+      basetag = 0; basesource = 0
+      if _cells[oldid].availability() = 'defined' then basetag = 1
+      else if _cells[oldid].entry() > 0 & _cells[oldid].entryknown() & wordpos(_cells[oldid].availability(),'entry mixed') > 0 then do
+        basetag = 2; basesource = _cells[oldid].entry()
+      end
+      proof = .aliasproof(root,basetag,basesource)
+    end
+    tag = 0; origin = 0
+    if _cells[incomingid].availability() = 'defined' then tag = 1
+    else if _cells[incomingid].entry() > 0 & _cells[incomingid].entryknown() & wordpos(_cells[incomingid].availability(),'entry mixed') > 0 then do
+      tag = 2; origin = _cells[incomingid].entry()
+    end
+    if owner.spend(proof.rows() + 1) = 0 | owner.scratch(proof.bytes(),3) = 0 then return 0
+    proof = proof.extended(writer,tag,origin,definite)
+    width = max(_cells[result].bytes(),proof.bytes())
+    traversals = max(_cells[result].comparework(),16 + proof.rows() * 4)
+    if owner.scratch(width,12) = 0 | owner.scaledwork(traversals,3) = 0 then return 0
+    result = intern(_cells[result].withalias(proof))
+    if result = 0 then return 0
     return result
 
-/** Physical procedure state; slot rebinding never merges independently owned bases. */
+/** Physical procedure state; slot rebinding never merges independently owned bases.
+ * Sealed handles borrow an immutable analysis checkpoint. First mutation
+ * explicitly detaches every mutable array; B COPY itself is a deep copy. */
 state: class
+  _arena = reference .cellarena
+  _source = reference .lltargetflow..state
+  _checkpoint = .int
   _ready = .int
   _map = .int[]
   _base = .int[]
   _slots = .int[]
   _storage = .int[]
   _domain = .int[]
-  _cells = .object[]
+  _cells = .int[]
   _lookup = .int[]
   _domains = .int
   _unknown = .int
@@ -461,7 +828,8 @@ state: class
   _generation = .int[]
   _capacityclean = .int[]
   *: factory
-    arg ?bases = .int[], domains = 0
+    arg ?bases = .int[], domains = 0, ?arena = reference .cellarena
+    if ?arena then _arena = arena
     _domains = domains
     if ?bases then do
       _ready = 1
@@ -471,146 +839,231 @@ state: class
       end
     end
     return
+  sealed: factory
+    arg source = reference .lltargetflow..state, arena = reference .cellarena, id = .int
+    _source = source; _arena = arena; _checkpoint = id
+    return
+  checkpointid: method = .int
+    return _checkpoint
+  sealedby: method = .int
+    arg source = reference .lltargetflow..state
+    return _checkpoint > 0 & (_source <refsame> source)
+  usearena: method = .void
+    arg arena = reference .cellarena
+    _arena = arena
+    return
+  arenaref: method = reference .cellarena
+    return _arena
+  detached: method = .state
+    result = self
+    call result.materialize()
+    return result
+  materialize: method = .void
+    if _checkpoint = 0 then return
+    source = dereference _source; arena = dereference _arena
+    if arena.copyspace(source.bytes(),source.copywork()) = 0 then return
+    call source.copyinto(reference self)
+    _checkpoint = 0; empty = reference .lltargetflow..state; _source = empty
+    return
+  copyinto: method = .void
+    arg destination = reference .lltargetflow..state
+    target = dereference destination
+    call target.loadarrays(_ready,_unknown,_domains,_map,_base,_slots,_storage,_domain,_cells,_lookup,_lifetime,_generation,_capacityclean)
+    return
+  loadarrays: method = .void
+    arg readyvalue = .int, unknownvalue = .int, domaincount = .int, expose maps = .int[], expose bases = .int[], expose slots = .int[], expose storages = .int[], expose domainids = .int[], expose cells = .int[], expose lookups = .int[], expose lifetimes = .string[], expose generations = .int[], expose capacities = .int[]
+    _ready = readyvalue; _unknown = unknownvalue; _domains = domaincount
+    _map = maps; _base = bases; _slots = slots; _storage = storages; _domain = domainids; _cells = cells; _lookup = lookups
+    _lifetime = lifetimes; _generation = generations; _capacityclean = capacities
+    return
+  copywork: method = .int
+    if _checkpoint > 0 then return 1
+    return 16 + _map[0] * 3 + _storage[0] * 3 + _lookup[0] + _lifetime[0] + _generation[0] + _capacityclean[0]
   ready: method = .int
+    if _checkpoint > 0 then do; source = dereference _source; return source.ready(); end
     return _ready
   count: method = .int
+    if _checkpoint > 0 then do; source = dereference _source; return source.count(); end
     return _cells[0]
   registers: method = .int
+    if _checkpoint > 0 then do; source = dereference _source; return source.registers(); end
     return _map[0]
   domains: method = .int
+    if _checkpoint > 0 then do; source = dereference _source; return source.domains(); end
     return _domains
   isunknown: method = .int
+    if _checkpoint > 0 then do; source = dereference _source; return source.isunknown(); end
     return _unknown
   initialize: method = .void
-    arg ready = .int, unknown = .int, domains = 0
-    _ready = ready; _unknown = unknown; _domains = domains
+    arg readyvalue = .int, unknownvalue = .int, domaincount = 0
+    if ready() = readyvalue & isunknown() = unknownvalue & domains() = domaincount then return
+    call materialize()
+    _ready = readyvalue; _unknown = unknownvalue; _domains = domaincount
     return
   copy: method = .lltargetflow..state
-    i = .int; value = .cell
-    result = .state()
-    call result.initialize(_ready,_unknown,_domains)
-    do i = 1 to _map[0]
-      call result.bind(i,_map[i]); call result.bindbase(i,_base[i]); call result.bindsidentity(i,_slots[i])
-      call result.setlifetime(i,_lifetime[i],_generation[i])
-    end
-    do i = 1 to _capacityclean[0]; call result.setcapacity(i,_capacityclean[i]); end
-    do i = 1 to _cells[0]
-      value = _cells[i] as .cell
-      call result.append(_storage[i],_domain[i],value)
-    end
-    return result
+    /* A sealed handle has no array payload. A working value uses ordinary
+     * deep COPY, including every mapping, lifetime and sparse index array. */
+    return self
   cellstorage: method = .int
     arg ordinal = .int
+    if _checkpoint > 0 then do; source = dereference _source; return source.cellstorage(ordinal); end
     return _storage[ordinal]
   celldomain: method = .int
     arg ordinal = .int
+    if _checkpoint > 0 then do; source = dereference _source; return source.celldomain(ordinal); end
     return _domain[ordinal]
   cellat: method = .lltargetflow..cell
     arg ordinal = .int
-    return _cells[ordinal] as .cell
+    if _checkpoint > 0 then do; source = dereference _source; return source.cellat(ordinal); end
+    arena = dereference _arena; return arena.at(_cells[ordinal])
   bytes: method = .int
-    i = .int; value = .cell
-    result = 80 + _map[0] * 56 + _cells[0] * 64 + _lookup[0] * 8 + _capacityclean[0] * 8
-    do i = 1 to _cells[0]; value = _cells[i] as .cell; result = result + value.bytes(); end
-    return result
+    if _checkpoint > 0 then do; source = dereference _source; return source.bytes(); end
+    return 128 + _map[0] * 24 + _lifetime[0] * 24 + _generation[0] * 8 + _cells[0] * 24 + _lookup[0] * 8 + _capacityclean[0] * 8
   indexbytes: method = .int
+    if _checkpoint > 0 then do; source = dereference _source; return source.indexbytes(); end
     return _lookup[0] * 8
   mapping: method = .int
     arg reg = .int
+    if _checkpoint > 0 then do; source = dereference _source; return source.mapping(reg); end
     if reg < 1 | reg > _map[0] then return 0
     return _map[reg]
   base: method = .int
     arg reg = .int
+    if _checkpoint > 0 then do; source = dereference _source; return source.base(reg); end
     if reg < 1 | reg > _base[0] then return 0
     return _base[reg]
   bindbase: method = .void
     arg reg = .int, storage = .int
+    if base(reg) = storage then return
+    call materialize()
     _base[reg] = storage
     return
   slot: method = .int
     arg reg = .int
+    if _checkpoint > 0 then do; source = dereference _source; return source.slot(reg); end
     if reg < 1 | reg > _slots[0] then return 0
     return _slots[reg]
   bind: method = .void
     arg reg = .int, storage = .int
+    if mapping(reg) = storage then return
+    call materialize()
     _map[reg] = storage
     return
   bindsidentity: method = .void
     arg reg = .int, identity = .int
+    if slot(reg) = identity then return
+    call materialize()
     _slots[reg] = identity
     return
   setlifetime: method = .void
-    arg storage = .int, lifetime = .string, generation = .int
-    if storage > 0 then do; _lifetime[storage] = lifetime; _generation[storage] = generation; end
+    arg storage = .int, lifetimevalue = .string, generationvalue = .int
+    if storage < 1 then return
+    if lifetime(storage) = lifetimevalue & generation(storage) = generationvalue then return
+    call materialize()
+    if storage > 0 then do; _lifetime[storage] = lifetimevalue; _generation[storage] = generationvalue; end
     return
   lifetime: method = .string
     arg storage = .int
+    if _checkpoint > 0 then do; source = dereference _source; return source.lifetime(storage); end
     if storage < 1 | storage > _lifetime[0] then return 'unknown'
     return _lifetime[storage]
   generation: method = .int
     arg storage = .int
+    if _checkpoint > 0 then do; source = dereference _source; return source.generation(storage); end
     if storage < 1 | storage > _generation[0] then return 0
     return _generation[storage]
   capacityextent: method = .int
+    if _checkpoint > 0 then do; source = dereference _source; return source.capacityextent(); end
     return _capacityclean[0]
   capacityclean: method = .int
     arg storage = .int
+    if _checkpoint > 0 then do; source = dereference _source; return source.capacityclean(storage); end
     if storage < 1 | storage > _capacityclean[0] then return 0
     return _capacityclean[storage]
   setcapacity: method = .void
     arg storage = .int, clean = .int
+    if storage < 1 then return
+    if clean = 0 & storage > capacityextent() then return
+    if storage <= capacityextent() then do; if capacityclean(storage) = (clean <> 0) then return; end
+    call materialize()
     if storage > 0 then _capacityclean[storage] = clean <> 0
     return
   forgetcapacity: method = .void
+    if capacityextent() = 0 then return
+    call materialize()
     assembler setattrs _capacityclean,0
     return
   clobberbindings: method = .void
+    call materialize()
     do i = 1 to _map[0]; _map[i] = 0; _base[i] = 0; _slots[i] = 0; end
     return
   exchange: method = .void
     arg first = .int, second = .int
+    if mapping(first) = mapping(second) & slot(first) = slot(second) then return
+    call materialize()
     value = _map[first]; _map[first] = _map[second]; _map[second] = value
     value = _slots[first]; _slots[first] = _slots[second]; _slots[second] = value
     return
   at: method = .lltargetflow..cell
     arg storage = .int, domain = .int, entryvalue = .int
+    if _checkpoint > 0 then do; source = dereference _source; return source.at(storage,domain,entryvalue); end
     if storage = 0 then return .cell()
+    arena = dereference _arena
     if _domains > 0 & domain >= 1 & domain <= _domains then do
       key = (storage - 1) * _domains + domain
       if key <= _lookup[0] then do
         ordinal = _lookup[key]
-        if ordinal > 0 then return _cells[ordinal] as .cell
+        if ordinal > 0 then return arena.at(_cells[ordinal])
       end
       if _unknown then return .cell()
       return .cell('entry',entryvalue,storage,'entry','unknown')
     end
     do i = 1 to _cells[0]
-      if _storage[i] = storage & _domain[i] = domain then return _cells[i] as .cell
+      if _storage[i] = storage & _domain[i] = domain then return arena.at(_cells[i])
     end
     if _unknown then return .cell()
     return .cell('entry',entryvalue,storage,'entry','unknown')
   put: method = .void
     arg storage = .int, domain = .int, value = .cell
-    i = .int
     if storage = 0 then do; call clobber(); return; end
-    if _domains > 0 & domain >= 1 & domain <= _domains then do
-      key = (storage - 1) * _domains + domain
-      if key <= _lookup[0] then do
-        i = _lookup[key]
-        if i > 0 then do; _cells[i] = value as .object; return; end
+    arena = dereference _arena; id = arena.intern(value)
+    if id > 0 then call putid(storage,domain,id)
+    return
+  putid: method = .void
+    arg storage = .int, domain = .int, id = .int
+    if idat(storage,domain) = id then return
+    call materialize()
+    ordinal = idat(storage,domain)
+    if ordinal > 0 then do
+      if _domains > 0 & domain >= 1 & domain <= _domains then ordinal = _lookup[(storage - 1) * _domains + domain]
+      else do i = 1 to _cells[0]
+        if _storage[i] = storage & _domain[i] = domain then do; ordinal = i; leave; end
       end
-      call append(storage,domain,value)
+      _cells[ordinal] = id
       return
     end
-    do i = 1 to _cells[0]
-      if _storage[i] = storage & _domain[i] = domain then do; _cells[i] = value as .object; return; end
-    end
-    call append(storage,domain,value)
+    ordinal = _cells[0] + 1; _storage[ordinal] = storage; _domain[ordinal] = domain; _cells[ordinal] = id
+    if _domains > 0 & storage > 0 & domain >= 1 & domain <= _domains then _lookup[(storage - 1) * _domains + domain] = ordinal
     return
+  idat: method = .int
+    arg storage = .int, domain = .int
+    if _checkpoint > 0 then do; source = dereference _source; return source.idat(storage,domain); end
+    if _domains > 0 & storage > 0 & domain >= 1 & domain <= _domains then do
+      key = (storage - 1) * _domains + domain
+      if key > _lookup[0] then return 0
+      ordinal = _lookup[key]
+      if ordinal = 0 then return 0
+      return _cells[ordinal]
+    end
+    do i = 1 to _cells[0]
+      if _storage[i] = storage & _domain[i] = domain then return _cells[i]
+    end
+    return 0
   /** Explicit membership is stronger than an unknown default at that key.
    * Exact join equality must also preserve the retained sparse coordinates. */
   hascell: method = .int
     arg storage = .int, domain = .int
+    if _checkpoint > 0 then do; source = dereference _source; return source.hascell(storage,domain); end
     if _domains > 0 & storage > 0 & domain >= 1 & domain <= _domains then do
       key = (storage - 1) * _domains + domain
       if key > _lookup[0] then return 0
@@ -622,6 +1075,7 @@ state: class
     return 0
   putwork: method = .int
     arg storage = .int, domain = .int
+    if _checkpoint > 0 then do; source = dereference _source; return source.putwork(storage,domain); end
     if storage = 0 then return _cells[0] + _lookup[0] + _lifetime[0] + 1
     if _domains > 0 & domain >= 1 & domain <= _domains then do
       key = (storage - 1) * _domains + domain
@@ -630,12 +1084,12 @@ state: class
     return _cells[0] + 2
   append: method = .void
     arg storage = .int, domain = .int, value = .cell
-    i = _cells[0] + 1; _storage[i] = storage; _domain[i] = domain; _cells[i] = value as .object
-    if _domains > 0 & storage > 0 & domain >= 1 & domain <= _domains then _lookup[(storage - 1) * _domains + domain] = i
+    call put(storage,domain,value)
     return
   clobber: method = .void
+    call materialize()
     _unknown = 1
-    call objectarraydrop _cells
+    assembler setattrs _cells,0
     assembler setattrs _storage,0
     assembler setattrs _domain,0
     assembler setattrs _lookup,0
@@ -644,55 +1098,70 @@ state: class
     return
   merge: method = .lltargetflow..state
     arg other = .state, domains = .int
-    value = .cell; incoming = .cell
+    value = .cell; incoming = .cell; id = .int; otherid = .int
     i = .int; storage = .int; domain = .int
-    if _ready = 0 then return other.copy()
+    if ready() = 0 then return other.copy()
     if other.ready() = 0 then return copy()
-    result = copy()
-    if _map[0] <> other.registers() then do; call result.clobber(); call result.clobberbindings(); return result; end
-    do i = 1 to _map[0]
-      if _map[i] <> other.mapping(i) then call result.bind(i,0)
-      if _base[i] <> other.base(i) then call result.bindbase(i,0)
-      if _slots[i] <> other.slot(i) then call result.bindsidentity(i,0)
-      if _lifetime[i] <> other.lifetime(i) | _generation[i] <> other.generation(i) then call result.setlifetime(i,'unknown',0)
+    result = detached()
+    if registers() <> other.registers() then do; call result.clobber(); call result.clobberbindings(); return result; end
+    do i = 1 to registers()
+      if mapping(i) <> other.mapping(i) then call result.bind(i,0)
+      if base(i) <> other.base(i) then call result.bindbase(i,0)
+      if slot(i) <> other.slot(i) then call result.bindsidentity(i,0)
+      if lifetime(i) <> other.lifetime(i) | generation(i) <> other.generation(i) then call result.setlifetime(i,'unknown',0)
     end
-    /* Unknown defaults do not erase explicit postwrite cells. Each absent
-     * side is read through at(), so only facts present on both paths survive. */
-    call result.initialize(_ready,_unknown | other.isunknown(),_domains)
-    do i = 1 to _capacityclean[0]
-      call result.setcapacity(i,_capacityclean[i] & other.capacityclean(i))
-    end
-    /* Entry defaults participate in a join even if only the other path has
-     * an explicit definition. No path silently donates that definition. */
-    do i = 1 to _cells[0]
-      value = _cells[i] as .cell
-      incoming = other.at(_storage[i],_domain[i],(_storage[i] - 1) * domains + _domain[i])
-      call result.put(_storage[i],_domain[i],value.merged(incoming))
+    call result.initialize(ready(),isunknown() | other.isunknown(),domains)
+    do i = 1 to capacityextent(); call result.setcapacity(i,capacityclean(i) & other.capacityclean(i)); end
+    arena = dereference _arena; otherarena = other.arenaref(); sharedarena = _arena <refsame> otherarena
+    /* Each coordinate is merged exactly once. The second traversal adds only
+     * right-only explicit keys; an absent side still contributes its default. */
+    do i = 1 to count()
+      storage = cellstorage(i); domain = celldomain(i); id = idat(storage,domain); otherid = other.idat(storage,domain)
+      if sharedarena & id = otherid then iterate
+      if sharedarena = 0 & otherid > 0 then otherid = arena.intern(other.at(storage,domain,0))
+      if otherid = 0 then otherid = arena.defaultid(other.isunknown(),storage,(storage - 1) * domains + domain)
+      if otherid = 0 then return result
+      id = arena.joined(id,otherid)
+      if id = 0 then return result
+      call result.putid(storage,domain,id)
     end
     do i = 1 to other.count()
       storage = other.cellstorage(i); domain = other.celldomain(i)
-      value = at(storage,domain,(storage - 1) * domains + domain)
-      incoming = other.cellat(i)
-      call result.put(storage,domain,value.merged(incoming))
+      if hascell(storage,domain) then iterate
+      id = arena.defaultid(isunknown(),storage,(storage - 1) * domains + domain); otherid = other.idat(storage,domain)
+      if sharedarena = 0 then otherid = arena.intern(other.at(storage,domain,0))
+      if id = 0 then return result
+      id = arena.joined(id,otherid)
+      if id = 0 then return result
+      call result.putid(storage,domain,id)
     end
     return result
   same: method = .int
     arg other = .state, exact = 0
-    value = .cell; incoming = .cell
     i = .int
-    if _ready <> other.ready() | _unknown <> other.isunknown() | _map[0] <> other.registers() | _cells[0] <> other.count() then return 0
-    if exact then do; if _domains <> other.domains() then return 0; end
-    do i = 1 to _map[0]
-      if _map[i] <> other.mapping(i) | _base[i] <> other.base(i) | _slots[i] <> other.slot(i) then return 0
-      if _lifetime[i] <> other.lifetime(i) | _generation[i] <> other.generation(i) then return 0
+    if _checkpoint > 0 & _checkpoint = other.checkpointid() then do
+      if other.sealedby(_source) then return 1
     end
-    do i = 1 to max(_capacityclean[0],other.capacityextent())
+    if ready() <> other.ready() | isunknown() <> other.isunknown() | registers() <> other.registers() | count() <> other.count() then return 0
+    if exact then do; if domains() <> other.domains() then return 0; end
+    do i = 1 to registers()
+      if mapping(i) <> other.mapping(i) | base(i) <> other.base(i) | slot(i) <> other.slot(i) then return 0
+      if lifetime(i) <> other.lifetime(i) | generation(i) <> other.generation(i) then return 0
+    end
+    do i = 1 to max(capacityextent(),other.capacityextent())
       if capacityclean(i) <> other.capacityclean(i) then return 0
     end
-    do i = 1 to _cells[0]
-      if exact then do; if other.hascell(_storage[i],_domain[i]) = 0 then return 0; end
-      value = _cells[i] as .cell; incoming = other.at(_storage[i],_domain[i],0)
-      if value.key() <> incoming.key() then return 0
+    do i = 1 to count()
+      storage = cellstorage(i); domain = celldomain(i)
+      if other.hascell(storage,domain) = 0 then return 0
+      otherarena = other.arenaref()
+      if _arena <refsame> otherarena then do
+        if idat(storage,domain) <> other.idat(storage,domain) then return 0
+      end
+      else do
+        value = cellat(i); incoming = other.at(storage,domain,0)
+        if value.same(incoming) = 0 then return 0
+      end
     end
     return 1
 
@@ -1303,7 +1772,7 @@ siteentryquery: class
           if owner.applies(action,exceptional,phase) = 0 then iterate
           return fail('unknown','target.flow.site.observation.checkpoint.unproved')
         end
-        point = path.point(i); storage = owner.pointstorage(point,action.subject()); projected = point.component(action.subject(),action.domain())
+        point = path.point(i); storage = owner.pointstorage(point,action.subject()); projected = owner.pointcomponent(point,action.subject(),action.domain())
         if depth > 0 then do
           projected = owner.projectobservation(projected,action.domain(),frames,functions,arguments,depth)
           if projected.availability() = 'unknown' | projected.entryknown() = 0 then return fail('unknown','target.flow.site.call.observation.unproved')
@@ -1800,14 +2269,20 @@ abicursor: class
 /** Analysis-private checkpoints for one immutable block/source replay.
  * Edges fork the cursor before adding their own ambient and departure rows. */
 replaycache: class
+  _transient = .int
   _sources = .int[]
   _exceptional = .int[]
   _phases = .string[]
-  _states = .state[]
+  _states = .int[]
   _cursors = .abicursor[]
   _bytes = .int
   *: factory
     return
+  transient: factory
+    _transient = 1
+    return
+  istransient: method = .int
+    return _transient
   rows: method = .int
     return _sources[0]
   lookup: method = .int
@@ -1817,26 +2292,26 @@ replaycache: class
     end
     return 0
   put: method = .void
-    arg sourceop = .int, exceptional = .int, phase = .string, value = .state, cursor = .abicursor
+    arg sourceop = .int, exceptional = .int, phase = .string, stateid = .int, cursor = .abicursor
     n = _sources[0] + 1
     _sources[n] = sourceop; _exceptional[n] = exceptional; _phases[n] = phase
-    _states[n] = value.copy(); _cursors[n] = cursor.fork()
-    _bytes = _bytes + 128 + length(phase) + value.bytes() + cursor.bytes()
+    _states[n] = stateid; _cursors[n] = cursor.fork()
+    _bytes = _bytes + 128 + length(phase) + cursor.bytes()
     return
-  at: method = .state
+  at: method = .int
     arg ordinal = .int
-    return _states[ordinal].copy()
+    return _states[ordinal]
   cursor: method = .abicursor
     arg ordinal = .int
     return _cursors[ordinal].fork()
   copywork: method = .int
     arg ordinal = .int
-    value = _states[ordinal]; cursor = _cursors[ordinal]; rows = cursor.rows()
-    return value.count() + value.registers() + rows[0] + 1
+    cursor = _cursors[ordinal]; rows = cursor.rows()
+    return rows[0] + 1
   copybytes: method = .int
     arg ordinal = .int
-    value = _states[ordinal]; cursor = _cursors[ordinal]
-    return value.bytes() + cursor.bytes()
+    cursor = _cursors[ordinal]
+    return cursor.bytes()
   bytes: method = .int
     return _bytes
 
@@ -1893,12 +2368,23 @@ analysis: class
   _storefunction = .int[]
   _storebank = .string[]
   _storeindex = .int[]
-  _capture = .object[]
+  _capture = .int[]
   _capturepresent = .int[]
-  _before = .object[]
-  _after = .object[]
-  _edge = .object[]
-  _incoming = .object[]
+  _before = .int[]
+  _after = .int[]
+  _edge = .int[]
+  _incoming = .int[]
+  _arena = .cellarena
+  _foreignid = .int
+  _absentid = .int
+  _templateheads = .int[]
+  _templatedefinitions = .int[]
+  _templatedomains = .int[]
+  _templatemodes = .string[]
+  _templatevalues = .int[]
+  _templatenext = .int[]
+  _checkpoints = .state[]
+  _checkpointrefs = .int[]
   _beforepresent = .int[]
   _afterpresent = .int[]
   _edgepresent = .int[]
@@ -2012,25 +2498,78 @@ analysis: class
     if count < 0 | width < 1 then return fail('invalid','target.flow.work.dimensions')
     if count > (_worklimit - _work) / width then return workfailure(count,width)
     return spend(count * width)
+  /** A map owns one reference to a sealed state. IDs are monotone, so an
+   * expired internal handle can never accidentally select a reused slot. */
+  checkpoint: method = .state
+    arg id = .int
+    if id < 1 | id > _checkpointrefs[0] then return .state()
+    if _checkpointrefs[id] = 0 then return .state()
+    call _arena.bind(reference self)
+    call _checkpoints[id].usearena(reference _arena)
+    return .state.sealed(reference _checkpoints[id],reference _arena,id)
+  retaincheckpoint: method = .int
+    arg expose value = .state
+    id = value.checkpointid()
+    if id > 0 & id <= _checkpointrefs[0] then do
+      if _checkpointrefs[id] > 0 then do
+        if value.sealedby(reference _checkpoints[id]) then do
+          if spend(1) = 0 then return 0
+          _checkpointrefs[id] = _checkpointrefs[id] + 1
+          return id
+        end
+      end
+    end
+    /* This is a consuming private boundary. Mutable inputs own their scalar
+     * arrays, and no interior reference is published before sealing. Scoped
+     * copyinto links have retired; surviving call/preparation copies already
+     * own separate arrays. A foreign sealed handle must detach successfully. */
+    if value.checkpointid() > 0 then do
+      value = value.detached()
+      if _status <> 'building' & _status <> 'ok' then return 0
+      if value.checkpointid() > 0 then return fail('invalid','target.flow.checkpoint.detach.failed')
+    end
+    payloadbytes = value.bytes()
+    if spend(2) = 0 | reserve(payloadbytes + 24) = 0 then return 0
+    /* Relocation retains the same payload allocation. Only the replacement
+     * handle's factory/return temporaries add simultaneous scratch here. */
+    if scratch(128,2) = 0 then do; _bytes = _bytes - payloadbytes - 24; return 0; end
+    id = _checkpoints[0] + 1
+    assembler move _checkpoints[id],value
+    _checkpointrefs[id] = 1
+    value = checkpoint(id)
+    return id
+  releasecheckpoint: method = .void
+    arg id = .int
+    if id < 1 | id > _checkpointrefs[0] then return
+    if _checkpointrefs[id] = 0 then return
+    _checkpointrefs[id] = _checkpointrefs[id] - 1
+    if _checkpointrefs[id] = 0 then do
+      /* The monotone slot retains its empty state shell after its arrays
+       * are dropped. It remains charged along with the permanent indexes. */
+      _bytes = _bytes - (_checkpoints[id].bytes() - 128)
+      _checkpoints[id] = .state()
+    end
+    return
   save: method = .int
-    arg expose rows = .object[], expose present = .int[], id = .int, value = .state
-    old = .state
+    arg expose rows = .int[], expose present = .int[], id = .int, expose value = .state
     if id < 1 then return fail('invalid','target.flow.state.identity')
-    if spend(value.count() + value.registers() + 1) = 0 then return 0
-    if present[id] then do; old = rows[id] as .state; _bytes = _bytes - old.bytes(); end
-    if reserve(value.bytes()) = 0 then return 0
-    rows[id] = value.copy() as .object
-    present[id] = 1
+    retained = retaincheckpoint(value)
+    if retained = 0 then return 0
+    if present[id] then call releasecheckpoint(rows[id])
+    rows[id] = retained; present[id] = 1
     return 1
-  /** Release one retained snapshot before invalidating its presence. A later
-   * replay replaces that row; it does not retain every earlier generation. */
   discard: method = .void
-    arg expose rows = .object[], expose present = .int[], id = .int
+    arg expose rows = .int[], expose present = .int[], id = .int
     if id < 1 | id > present[0] then return
     if present[id] = 0 then return
-    old = rows[id] as .state; empty = .object
-    _bytes = _bytes - old.bytes()
-    rows[id] = empty; present[id] = 0
+    call releasecheckpoint(rows[id])
+    rows[id] = 0; present[id] = 0
+    return
+  clearreplays: method = .void
+    arg expose replays = .replaycache
+    do i = 1 to replays.rows(); call releasecheckpoint(replays.at(i)); end
+    _bytes = _bytes - replays.bytes()
+    replays = .replaycache()
     return
   registerslot: method = .int
     arg functionid = .int, bank = .string, number = .int
@@ -2060,21 +2599,15 @@ analysis: class
       if _regfunction[i] = functionid & _regbank[i] = bank & _regindex[i] = number then return i
     end
     return 0
-  capturedcell: method = .cell
-    arg ids = .int[], cells = .object[], id = .int
+  capturedid: method = .int
+    arg ids = .int[], cells = .int[], id = .int
     do i = 1 to ids[0]
-      if ids[i] = id then return cells[i] as .cell
+      if ids[i] = id then return cells[i]
     end
-    return .cell()
-  offsetcell: method = .cell
-    arg value = .cell, offset = .int
-    if offset = 0 then return value
-    literal = value.literal()
-    if literal.kind() <> 'I' then return .cell()
-    number = literal.index()
-    if offset > 0 then do; if number > 9223372036854775807 - offset then return .cell(); end
-    if offset < 0 then do; if number < -9223372036854775808 - offset then return .cell(); end
-    return .cell('constant',0,0,'defined','present',.lltarget..operand.integer(number + offset))
+    return unknownid()
+  capturedcell: method = .cell
+    arg ids = .int[], cells = .int[], id = .int
+    return _arena.at(capturedid(ids,cells,id))
   integercell: method = .cell
     arg current = .state, storage = .int
     profile = dereference _transfers; catalog = .llrxascatalog..catalog()
@@ -2084,7 +2617,7 @@ analysis: class
     end
     return .cell()
   addressindex: method = .lltarget..operand
-    arg instruction = .lltargettransfer..instruction, view = .lltargettransfer..refview, current = .state, ids = .int[], cells = .object[]
+    arg instruction = .lltargettransfer..instruction, view = .lltargettransfer..refview, current = .state, ids = .int[], cells = .int[]
     value = .cell; literal = .lltarget..operand()
     if view.selectorkind() = 'literal' then literal = view.selectorvalue()
     else if view.selectorkind() = 'captured' then do
@@ -2102,7 +2635,7 @@ analysis: class
     if number < 0 then return .lltarget..operand()
     return .lltarget..operand.integer(number)
   addressoperand: method = .lltarget..operand
-    arg instruction = .lltargettransfer..instruction, view = .lltargettransfer..refview, current = .state, ids = .int[], cells = .object[]
+    arg instruction = .lltargettransfer..instruction, view = .lltargettransfer..refview, current = .state, ids = .int[], cells = .int[]
     literal = addressindex(instruction,view,current,ids,cells)
     if literal.kind() <> 'I' then return .lltarget..operand()
     number = literal.index()
@@ -2112,8 +2645,8 @@ analysis: class
      * symbolic until the shared storage owner supplies their identity. */
     return .lltarget..operand()
   refreg: method = .int
-    arg instruction = .lltargettransfer..instruction, referenceid = .int, ?current = .state, ?ids = .int[], ?cells = .object[]
-    refview = .lltargettransfer..refview; emptyids = .int[]; emptycells = .object[]
+    arg instruction = .lltargettransfer..instruction, referenceid = .int, ?current = .state, ?ids = .int[], ?cells = .int[]
+    refview = .lltargettransfer..refview; emptyids = .int[]; emptycells = .int[]
     value = .lltarget..operand
     do i = 1 to instruction.references()
       refview = instruction.ref(i)
@@ -2130,9 +2663,9 @@ analysis: class
     end
     return 0
   refstorage: method = .int
-    arg instruction = .lltargettransfer..instruction, referenceid = .int, current = .state, ?ids = .int[], ?cells = .object[]
+    arg instruction = .lltargettransfer..instruction, referenceid = .int, current = .state, ?ids = .int[], ?cells = .int[]
     refview = .lltargettransfer..refview; literal = .lltarget..operand
-    emptyids = .int[]; emptycells = .object[]
+    emptyids = .int[]; emptycells = .int[]
     do i = 1 to instruction.references()
       refview = instruction.ref(i)
       if refview.id() <> referenceid then iterate
@@ -2159,6 +2692,61 @@ analysis: class
     if _storebank[storage] <> 'r' then return 0
     source = dereference _owner; body = source.body(_storefunction[storage])
     return _storeindex[storage] >= 0 & _storeindex[storage] < body.ownedlocals()
+  readid: method = .int
+    arg current = .state, storage = .int, domain = .int
+    if spend(1) = 0 then return 0
+    if storage = 0 then return _arena.defaultid(1,0,0)
+    id = current.idat(storage,domain)
+    if id > 0 then return id
+    return _arena.defaultid(current.isunknown(),storage,entryvalue(storage,domain))
+  unknownid: method = .int
+    return _arena.defaultid(1,0,0)
+  absentid: method = .int
+    if _absentid > 0 then return _absentid
+    value = .cell('absent',0,0,'defined','absent'); _absentid = _arena.intern(value)
+    return _absentid
+  foreignid: method = .int
+    if _foreignid > 0 then return _foreignid
+    value = .cell('foreign',0,0,'unknown','unknown',.lltarget..operand(),0); _foreignid = _arena.intern(value)
+    return _foreignid
+  templateid: method = .int
+    arg action = .lltargettransfer..action, domain = .int, mode = .string
+    definition = (_storefunction[0] + action.id()) * _domains + domain
+    if mode = 'capture' then definition = 0
+    if mode = 'literal' | mode = 'capture' then return definitionid(action.id(),domain,mode,definition,action.literal())
+    return definitionid(action.id(),domain,mode,definition)
+  definitionid: method = .int
+    arg key = .int, domain = .int, mode = .string, definition = .int, ?literal = .lltarget..operand
+    i = .int; value = .cell
+    if key < 1 | domain < 0 | domain > _domains then return fail('invalid','target.flow.template.coordinate')
+    if wordpos(mode,'literal capture return') > 0 & ?literal = 0 then return fail('invalid','target.flow.template.literal')
+    if spend(1) = 0 then return 0
+    if key > _templateheads[0] then do
+      growth = key - _templateheads[0]
+      if scaledwork(growth,1) = 0 | scratch(key,8) = 0 | reserve(growth * 8) = 0 then return 0
+      _templateheads[key] = 0
+    end
+    i = _templateheads[key]
+    do while i > 0
+      if spend(3) = 0 then return 0
+      if _templatedomains[i] = domain & _templatemodes[i] = mode & _templatedefinitions[i] = definition then return _templatevalues[i]
+      i = _templatenext[i]
+    end
+    if mode = 'literal' | mode = 'capture' | mode = 'return' then value = .cell('constant',definition,0,'defined','present',literal)
+    else if mode = 'clear' then value = .cell('absent',definition,0,'defined','absent')
+    else value = .cell('write',definition,0,'defined','unknown')
+    id = _arena.intern(value)
+    if id = 0 | reserve(48 + length(mode)) = 0 then return 0
+    i = _templatevalues[0] + 1; _templatedefinitions[i] = definition; _templatedomains[i] = domain; _templatemodes[i] = mode; _templatevalues[i] = id
+    _templatenext[i] = _templateheads[key]; _templateheads[key] = i
+    return id
+  cellvalue: method = .cell
+    arg id = .int
+    call _arena.bind(reference self)
+    return _arena.at(id)
+  pointcomponent: method = .cell
+    arg point = .actionpoint, refid = .int, domainid = .int
+    return cellvalue(point.componentid(refid,domainid))
   cellat: method = .lltargetflow..cell
     arg current = .state, storage = .int, domain = .int
     return current.at(storage,domain,entryvalue(storage,domain))
@@ -2190,42 +2778,45 @@ analysis: class
     return 1
   writecell: method = .int
     arg expose current = .state, storage = .int, domain = .int, value = .cell, definite = .int
-    old = .cell; possible = .cell; proof = .aliasproof
-    tag = .int; origin = .int; basetag = .int; basesource = .int
-    /* Indexed scalar lookups do not scan every retained state cell. Charge
-     * the actual alias walk, bounded provenance merges and lookup growth. */
+    id = _arena.intern(value)
+    if id = 0 then return 0
+    return writeid(current,storage,domain,id,definite)
+  writeid: method = .int
+    arg expose current = .state, storage = .int, domain = .int, incomingid = .int, definite = .int
+    oldid = .int; resultid = .int; i = .int
     if spend(3) = 0 then return 0
-    /* Preserve availability under a possible alias without claiming that
-     * distinct symbolic cells receive the same value. The call point later
-     * resolves each ordered guard using captured physical storage identities. */
-    if storage > 0 & ownedbase(storage) = 0 then do
+    if storage = 0 then do
+      if spend(current.putwork(storage,domain)) = 0 then return 0
+      call current.clobber()
+      return 1
+    end
+    arena_ref = reference _arena; arena = dereference arena_ref
+    if incomingid = 0 then return 0
+    /* Availability through an aliased borrow uses one generic descriptor
+     * operation. Its ordered guard extension derives only from these IDs
+     * and the exact writer/root/definite inputs. */
+    if ownedbase(storage) = 0 then do
       if spend(_storefunction[0]) = 0 then return 0
       do i = 1 to _storefunction[0]
-      if i = storage | ownedbase(i) then iterate
-      old = cellat(current,i,domain); possible = old.merged(value)
-      if spend(old.origincount() + value.origincount() + current.putwork(i,domain) + 4) = 0 then return 0
-      if old.hasalias() then proof = old.alias()
-      else proof = .aliasproof(0,0,0)
-      if old.hasalias() = 0 | proof.root() <> i then do
-        basetag = 0; basesource = 0
-        if old.availability() = 'defined' then basetag = 1
-        else if old.entry() > 0 & old.entryknown() & wordpos(old.availability(),'entry mixed') > 0 then do; basetag = 2; basesource = old.entry(); end
-        proof = .aliasproof(i,basetag,basesource)
-      end
-      tag = 0; origin = 0
-      if value.availability() = 'defined' then tag = 1
-      else if value.entry() > 0 & value.entryknown() & wordpos(value.availability(),'entry mixed') > 0 then do; tag = 2; origin = value.entry(); end
-      if spend(proof.rows() + 1) = 0 | scratch(proof.bytes(),3) = 0 then return 0
-      proof = proof.extended(storage,tag,origin,definite)
-      call current.put(i,domain,possible.withalias(proof))
+        if i = storage | ownedbase(i) then iterate
+        oldid = current.idat(i,domain)
+        if oldid = 0 then oldid = arena.defaultid(current.isunknown(),i,entryvalue(i,domain))
+        if oldid = 0 then return 0
+        resultid = arena.aliaswritten(oldid,incomingid,i,storage,definite)
+        if resultid = 0 | spend(current.putwork(i,domain)) = 0 then return 0
+        call current.putid(i,domain,resultid)
       end
     end
+    resultid = incomingid
     if definite = 0 then do
-      old = cellat(current,storage,domain); value = old.merged(value)
-      if spend(old.origincount() + value.origincount() + 3) = 0 then return 0
+      oldid = current.idat(storage,domain)
+      if oldid = 0 then oldid = arena.defaultid(current.isunknown(),storage,entryvalue(storage,domain))
+      if oldid = 0 then return 0
+      resultid = arena.joined(oldid,incomingid)
+      if resultid = 0 then return 0
     end
     if spend(current.putwork(storage,domain)) = 0 then return 0
-    call current.put(storage,domain,value)
+    call current.putid(storage,domain,resultid)
     return 1
   /** Resolve only formal entry storages; an absent or uncertain mapping is
    * not evidence that two pointers are distinct. */
@@ -2291,9 +2882,9 @@ analysis: class
     assembler iand affected,mask,bit
     return affected <> 0
   publishaction: method = .int
-    arg instruction = .lltargettransfer..instruction, ordinal = .int, current = .state, ids = .int[], captures = .object[], bindingsonly = 0
+    arg instruction = .lltargettransfer..instruction, ordinal = .int, current = .state, ids = .int[], captures = .int[], bindingsonly = 0
     view = .lltargettransfer..refview; d = .int
-    profile = dereference _transfers; values = .object[]; domains = .int[]; needed = .int[]; point = .actionpoint(_domains)
+    profile = dereference _transfers; values = .int[]; domains = .int[]; needed = .int[]; point = .actionpoint(_domains)
     action = instruction.action(ordinal)
     if action.subject() > 0 then needed[1] = action.subject()
     if action.sourcekind() = 'reference' & action.sourceid() > 0 then do
@@ -2329,7 +2920,7 @@ analysis: class
       if selected then domains[domains[0] + 1] = d
     end
     if scaledwork(needed[0],instruction.references() + _regfunction[0] + domains[0] + 1) = 0 then return 0
-    width = 80 + domains[0] * 160
+    width = 80 + domains[0] * 16
     if needed[0] > (_bytelimit - _bytes) / width then return fail('limit','target.flow.action.bytes')
     if reserve(64 + needed[0] * width) = 0 then return 0
     do i = 1 to needed[0]
@@ -2341,14 +2932,14 @@ analysis: class
       if reg > 0 then do
         active = current.mapping(reg); base = current.base(reg); entry = _bases[reg]; slot = current.slot(reg)
       end
-      do d = 1 to domains[0]; values[d] = cellat(current,storage,domains[d]) as .object; end
+      do d = 1 to domains[0]; values[d] = readid(current,storage,domains[d]); end
       call point.add(view.id(),active,base,entry,slot,domains,values)
     end
     call _actionbuild.put(ordinal,point)
     if action.kind() = 'callback' then do
       /* Bindings for point-local deltas belong to the same immutable executor
        * checkpoint, including slots absent from the callback operand list. */
-      bindings = .actionpoint(0); emptydomains = .int[]; emptyvalues = .object[]
+      bindings = .actionpoint(0); emptydomains = .int[]; emptyvalues = .int[]
       if spend(_regfunction[0] + 1) = 0 | reserve(64 + max(0,ordinal - _actionbuild.callbackextent()) * 32) = 0 then return 0
       do i = 1 to _regfunction[0]
         if _regfunction[i] <> instruction.function() | _regbank[i] = 'context' then iterate
@@ -2412,7 +3003,7 @@ analysis: class
     end
     headgrowth = max(0,sourceop - _actionheads[0])
     if spend(headgrowth + 1) = 0 | reserve(headgrowth * 8 + 96 + length(phase)) = 0 then return empty
-    before = _before[sourceop] as .state
+    before = checkpoint(_before[sourceop])
     _actionbuild = .actionpath(); _actionbuilding = 1
     do
       discarded = transfer(instruction,before,exceptional,0,phase)
@@ -2439,47 +3030,49 @@ analysis: class
   replaytransfer: method = .state
     arg instruction = .lltargettransfer..instruction, incoming = .state, exceptional = .int, observe = .int, phase = .string, expose replays = .replaycache
     result = .state; cursor = .abicursor
+    if replays.istransient() then return transfer(instruction,incoming,exceptional,observe,phase)
     if spend(replays.rows() + 1) = 0 then return incoming
     row = replays.lookup(instruction.opid(),exceptional,phase)
     if row > 0 then do
       _workreplayhits = _workreplayhits + 1
       if spend(replays.copywork(row)) = 0 | scratch(replays.copybytes(row),2) = 0 then return incoming
       _abicurrent = replays.cursor(row)
-      return replays.at(row)
+      return checkpoint(replays.at(row))
     end
     _workreplaymisses = _workreplaymisses + 1
     result = transfer(instruction,incoming,exceptional,observe,phase)
     if _status <> 'building' & _status <> 'ok' then return result
     cursor = _abicurrent; rows = cursor.rows()
-    if spend(result.count() + result.registers() + rows[0] + 1) = 0 then return result
-    if reserve(128 + length(phase) + result.bytes() + cursor.bytes()) = 0 then return result
-    call replays.put(instruction.opid(),exceptional,phase,result,cursor)
+    if spend(rows[0] + 1) = 0 then return result
+    retained = retaincheckpoint(result)
+    if retained = 0 then return result
+    if reserve(128 + length(phase) + cursor.bytes()) = 0 then do; call releasecheckpoint(retained); return result; end
+    call replays.put(instruction.opid(),exceptional,phase,retained,cursor)
     return result
   /** A CALL's provider route is separate from its typed resource-only frame
    * event. Returning resource hooks preserve the suspended pointer tables. */
-  derivedcell: method = .lltargetflow..cell
-    arg instruction = .lltargettransfer..instruction, action = .lltargettransfer..action, current = .state, capturedids = .int[], capturedvalues = .object[], result = .cell
-    if action.sourcedomain() = 0 | action.derivation() = 0 then return .cell()
-    profile = dereference _transfers; source = .cell(); storage = 0
+  derivedid: method = .int
+    arg instruction = .lltargettransfer..instruction, action = .lltargettransfer..action, current = .state, capturedids = .int[], capturedvalues = .int[], fallback = .int
+    definition = _arena.semantic(fallback)
+    if action.sourcedomain() = 0 | action.derivation() = 0 then return unknownid()
+    profile = dereference _transfers; storage = 0; sourceid = unknownid()
     if action.sourcekind() = 'captured' then do
-      source = capturedcell(capturedids,capturedvalues,action.sourceid())
+      sourceid = capturedid(capturedids,capturedvalues,action.sourceid())
       captured = profile.action(action.sourceid())
       storage = refstorage(instruction,captured.sourceid(),current,capturedids,capturedvalues)
     end
     else if action.sourcekind() = 'reference' then do
       storage = refstorage(instruction,action.sourceid(),current,capturedids,capturedvalues)
-      source = cellat(current,storage,action.sourcedomain())
+      sourceid = readid(current,storage,action.sourcedomain())
     end
-    if storage = 0 then return result
-    origins = source.origins()
-    result = .cell('derived',result.value(),source.entry(),source.availability(),'unknown',.lltarget..operand(),source.entryknown())
-    result = result.withorigins(origins)
-    if source.value() = 0 then return result
+    if storage = 0 then return fallback
+    if sourceid = 0 then return 0
+    if _arena.semantic(sourceid) = 0 then return _arena.derived(sourceid,definition)
     storages = .int[]; domains = .int[]; values = .int[]
-    storages[1] = storage; domains[1] = action.sourcedomain(); values[1] = source.value()
+    storages[1] = storage; domains[1] = action.sourcedomain(); values[1] = _arena.semantic(sourceid)
     if action.contextmask() > 0 then do
       representedmask = 0
-      if spend(_domains + 1) = 0 then return result
+      if spend(_domains + 1) = 0 then return 0
       reg = findregister(instruction.function(),'context',0); contextstorage = 0
       if reg > 0 then contextstorage = _bases[reg]
       do d = 1 to _domains
@@ -2489,15 +3082,16 @@ analysis: class
         assembler iand overlap,requiredmask,describedmask
         if overlap = 0 then iterate
         assembler ior representedmask,representedmask,overlap
-        context = cellat(current,contextstorage,d)
-        if context.value() = 0 then return result
-        n = storages[0] + 1; storages[n] = contextstorage; domains[n] = d; values[n] = context.value()
+        contextid = readid(current,contextstorage,d)
+        if contextid = 0 then return 0
+        if _arena.semantic(contextid) = 0 then return _arena.derived(sourceid,definition)
+        n = storages[0] + 1; storages[n] = contextstorage; domains[n] = d; values[n] = _arena.semantic(contextid)
       end
-      if representedmask <> action.contextmask() then return result
+      if representedmask <> action.contextmask() then return _arena.derived(sourceid,definition)
     end
-    if spend(storages[0] * 3 + 1) = 0 | scratch(64 + storages[0] * 24,1) = 0 then return result
+    if spend(storages[0] * 3 + 1) = 0 | scratch(64 + storages[0] * 24,3) = 0 then return 0
     relation = .conversion(action.derivation(),storages,domains,values)
-    return result.withconversion(relation)
+    return _arena.derived(sourceid,definition,relation)
   conversionquery: method = .lltargetflow..conversionfact
     arg current = .state, value = .cell
     relation = value.conversion(); reason = ''; complete = relation.kind() > 0 & relation.dependencies() > 0
@@ -2513,14 +3107,14 @@ analysis: class
     arg instruction = .lltargettransfer..instruction, incoming = .state, exceptional = 0, observe = 0, phase = 'unknown'
     s = .int; d = .int; ordinal = .int; selectedordinal = .int; found = .int; prepared = .state; unrepresented = .int; observationready = .int
     _workop = instruction.opid()
-    if scratch(incoming.bytes(),4) = 0 | spend(incoming.count() + incoming.registers() + 1) = 0 then return incoming
+    if scratch(incoming.bytes(),4) = 0 | spend(incoming.copywork()) = 0 then return incoming
     _worktransfers = _worktransfers + 1
     current = incoming.copy(); action = .lltargettransfer..action; domain = .lltargettransfer..domain
-    value = .cell; prior = .cell; literal = .lltarget..operand; catalog = .llrxascatalog..catalog
-    postvalues = .object[]; postdomains = .int[]; postvalue = .cell
+    value = .cell; prior = .cell; valueid = .int; literal = .lltarget..operand; catalog = .llrxascatalog..catalog
+    postvalues = .int[]; postdomains = .int[]; postvalue = .int
     normalcallback = 0; poststorage = 0; postmask = 0; postcaptured = 0; postbytes = 64
     postordinal = .int; postreg = .int; postoverlap = .int; postbit = .int; framebindings = .int; callbackobserve = .int
-    capturedids = .int[]; capturedvalues = .object[]; callincoming = incoming.copy(); callprepared = 0; callbackpending = 0; deferredabi = 0; delegatedread = 0
+    capturedids = .int[]; capturedvalues = .int[]; callincoming = incoming.copy(); callprepared = 0; callbackpending = 0; deferredabi = 0; delegatedread = 0
     _abicurrent = .abicursor(instruction.opid())
     abiitem = instruction.record(); abicatalog = .llrxascatalog..catalog(); abineeded = abiexpected(instruction)
     if exceptional = 0 then call discard(_capture,_capturepresent,instruction.opid())
@@ -2585,18 +3179,19 @@ analysis: class
             if domain.kind() <> 'component' then iterate
             postbit = domain.nativebit(); assembler iand postoverlap,postmask,postbit
             if postoverlap = 0 then iterate
-            postvalue = cellat(current,poststorage,d)
-            if postvalue.bytes() + 16 > _bytelimit - postbytes then do; ignored = fail('limit','target.flow.postwrite.snapshot.bytes'); return current; end
-            postbytes = postbytes + postvalue.bytes() + 16
+            postvalue = readid(current,poststorage,d)
+            if postvalue = 0 then return current
+            if 16 > _bytelimit - postbytes then do; ignored = fail('limit','target.flow.postwrite.snapshot.bytes'); return current; end
+            postbytes = postbytes + 16
             if scratch(postbytes,1) = 0 then return current
             postdomains[postdomains[0] + 1] = d
-            postvalues[postdomains[0]] = postvalue as .object
+            postvalues[postdomains[0]] = postvalue
           end
           postcaptured = 1
         end
-        value = .cell()
-        if action.sourcekind() = 'captured' then value = capturedcell(capturedids,capturedvalues,action.sourceid())
-        if callbackpossible(instruction,action,value,incoming) then do
+        valueid = unknownid()
+        if action.sourcekind() = 'captured' then valueid = capturedid(capturedids,capturedvalues,action.sourceid())
+        if callbackpossibleid(instruction,action,valueid,incoming) then do
           callbackpending = 1
           /* Fixed CALL pointers precede frame preparation. A returning
            * resource hook can change their pointees before the provider,
@@ -2619,17 +3214,19 @@ analysis: class
         iterate
       end
       if kind = 'capture' then do
-        value = .cell()
+        valueid = unknownid()
         if applicable = 1 & action.certainty() = 'must' then do
-          if action.sourcekind() = 'reference' then value = cellat(current,sourceStorage,action.domain())
-          else if action.sourcekind() = 'literal' then value = .cell('constant',0,0,'defined','present',action.literal())
-          else if action.sourcekind() = 'captured' then value = capturedcell(capturedids,capturedvalues,action.sourceid())
-          value = offsetcell(value,action.offset())
+          if action.sourcekind() = 'reference' then valueid = readid(current,sourceStorage,action.domain())
+          else if action.sourcekind() = 'literal' then valueid = templateid(action,action.domain(),'capture')
+          else if action.sourcekind() = 'captured' then valueid = capturedid(capturedids,capturedvalues,action.sourceid())
+          if valueid = 0 then return current
+          valueid = _arena.offset(valueid,action.offset())
         end
-        capturedids[capturedids[0] + 1] = action.id(); capturedvalues[capturedids[0]] = value as .object
+        if valueid = 0 then return current
+        capturedids[capturedids[0] + 1] = action.id(); capturedvalues[capturedids[0]] = valueid
         if _actionbuilding & callbackpending = 0 & applicable = 1 & action.certainty() = 'must' then do
-          if reserve(48 + value.bytes()) = 0 then return current
-          call _actionbuild.capture(action.id(),action.domain(),value)
+          if reserve(48) = 0 then return current
+          call _actionbuild.capture(action.id(),action.domain(),valueid)
         end
         iterate
       end
@@ -2637,17 +3234,18 @@ analysis: class
         /* The scalar write's value identity is internal provenance, not its
          * integer payload. Copies retain it; writes/alias meets invalidate it.
          * Resolution still requires the native selected-owner authority. */
-        value = cellat(current,storage,action.domain())
-        if exceptional = 0 & value.value() > 0 then do
+        valueid = readid(current,storage,action.domain())
+        if valueid = 0 then return current
+        if exceptional = 0 & _arena.semantic(valueid) > 0 then do
           found = 0
           do selectedordinal = 1 to _selectedvalues[0]
             if spend(1) = 0 then return current
-            if _selectedvalues[selectedordinal] = value.value() then do; found = 1; leave; end
+            if _selectedvalues[selectedordinal] = _arena.semantic(valueid) then do; found = 1; leave; end
           end
           if found = 0 then do
             if reserve(16) = 0 then return current
             selectedordinal = _selectedvalues[0] + 1
-            _selectedvalues[selectedordinal] = value.value(); _selectedoperations[selectedordinal] = instruction.opid()
+            _selectedvalues[selectedordinal] = _arena.semantic(valueid); _selectedoperations[selectedordinal] = instruction.opid()
           end
         end
         iterate
@@ -2668,7 +3266,7 @@ analysis: class
           domain = profile.domain(d)
           if domain.kind() <> 'flag' then iterate
           if action.domain() > 0 & action.domain() <> d then iterate
-          if writecell(current,storage,d,.cell(),0) = 0 then return current
+          if writeid(current,storage,d,unknownid(),0) = 0 then return current
         end
         iterate
       end
@@ -2764,11 +3362,11 @@ analysis: class
           reg = findregister(instruction.function(),'context',0)
           if reg > 0 then target = _bases[reg]
         end
-        prior = cellat(current,target,d)
         if kind = 'observe' & observe then do
           observationready = applicable = 1
           if observationready = 0 then observationready = observationstable(instruction,ordinal)
           if observationready then do
+            prior = _arena.at(readid(current,target,d))
             if witness(instruction,action,subject,target,d,prior) = 0 then return current
           end
           else do
@@ -2779,32 +3377,26 @@ analysis: class
           end
         end
         if kind = 'read' | kind = 'observe' then iterate
-        value = .cell('write',(_storefunction[0] + action.id()) * _domains + d,0,'defined','unknown')
-        if kind = 'derive' then do
-          value = derivedcell(instruction,action,current,capturedids,capturedvalues,value)
-          if _status <> 'building' & _status <> 'ok' then return current
+        if action.certainty() = 'unknown' then valueid = unknownid()
+        else if kind = 'clear' then valueid = templateid(action,d,'clear')
+        else if kind = 'derive' then do
+          valueid = templateid(action,d,'write')
+          if valueid = 0 then return current
+          valueid = derivedid(instruction,action,current,capturedids,capturedvalues,valueid)
         end
         else if action.sourcekind() = 'reference' then do
-          value = cellat(current,sourceStorage,d)
-          if kind <> 'transport' then do
-            provenance = value.origins()
-            value = .cell('derived',(_storefunction[0] + action.id()) * _domains + d,value.entry(),value.availability(),'unknown',.lltarget..operand(),value.entryknown())
-            value = value.withorigins(provenance)
-          end
+          valueid = readid(current,sourceStorage,d)
+          if valueid = 0 then return current
+          if kind <> 'transport' then valueid = _arena.derived(valueid,(_storefunction[0] + action.id()) * _domains + d)
         end
-        else if action.sourcekind() = 'literal' then do
-          literal = action.literal()
-          value = .cell('constant',(_storefunction[0] + action.id()) * _domains + d,0,'defined','present',literal)
-        end
-        else if action.sourcekind() = 'captured' then value = capturedcell(capturedids,capturedvalues,action.sourceid())
-        else if kind = 'transport' then value = .cell()
-        if kind = 'clear' then value = .cell('absent',(_storefunction[0] + action.id()) * _domains + d,0,'defined','absent')
-        if action.certainty() = 'unknown' then value = .cell()
-        /* A CALL's normal value return and its failure/skip alternative have
-         * distinct availability. Failure can preserve the exact owned entry
-         * base; lack of a return constant does not erase that may-dirty proof. */
-        if action.certainty() = 'may' & instruction.complete('values') = 0 & callentry = 0 then value = .cell(value.kind(),value.value(),value.entry(),value.availability(),value.presence(),value.literal(),0)
-        if writecell(current,target,d,value,action.certainty() = 'must' & applicable = 1) = 0 then return current
+        else if action.sourcekind() = 'literal' then valueid = templateid(action,d,'literal')
+        else if action.sourcekind() = 'captured' then valueid = capturedid(capturedids,capturedvalues,action.sourceid())
+        else if kind = 'transport' then valueid = unknownid()
+        else valueid = templateid(action,d,'write')
+        if valueid = 0 then return current
+        if action.certainty() = 'may' & instruction.complete('values') = 0 & callentry = 0 then valueid = _arena.uncertain(valueid)
+        if valueid = 0 then return current
+        if writeid(current,target,d,valueid,action.certainty() = 'must' & applicable = 1) = 0 then return current
       end
     end
     if instruction.complete('effects') = 0 | instruction.complete('components') = 0 | instruction.complete('references') = 0 then call current.clobber()
@@ -2831,20 +3423,20 @@ analysis: class
     if callbackpending then do
       if poststorage > 0 & postcaptured then do
         do postordinal = 1 to postdomains[0]
-          d = postdomains[postordinal]; postvalue = postvalues[postordinal] as .cell
-          if writecell(current,poststorage,d,postvalue,1) = 0 then return current
+          d = postdomains[postordinal]; postvalue = postvalues[postordinal]
+          if writeid(current,poststorage,d,postvalue,1) = 0 then return current
         end
         do d = 1 to _domains
           if spend(1) = 0 then return current
           domain = profile.domain(d)
           if domain.kind() = 'component' & domain.nativebit() = catalog.componentmask('native-payload') then do
-            if writecell(current,poststorage,d,.cell('absent',0,0,'defined','absent'),1) = 0 then return current
+            if writeid(current,poststorage,d,absentid(),1) = 0 then return current
           end
           /* The finalizer ran during the setter and may have reinstalled a
            * reference or attributes after their direct clear. Only the
            * native payload's postwrite absence is guaranteed. */
           if domain.kind() = 'component' & (domain.nativebit() = catalog.componentmask('reference') | domain.nativebit() = catalog.componentmask('attribute-count')) then do
-            if writecell(current,poststorage,d,.cell(),1) = 0 then return current
+            if writeid(current,poststorage,d,unknownid(),1) = 0 then return current
           end
         end
       end
@@ -2860,6 +3452,9 @@ analysis: class
     value = .lltarget..operand; source = .lltarget..operand
     i = .int; reg = .int; storage = .int; other = .int; mask = .int; overlap = .int; bit = .int; resources = .int; clean = .int
     if item.kind() <> 'instruction' then return
+    /* This projection can only invalidate or transport existing clean
+     * capacity. Two empty inputs cannot establish a clean-capacity row. */
+    if incoming.capacityextent() = 0 & current.capacityextent() = 0 then return
     if catalog.callinvokes(item.opcode()) then do; call current.forgetcapacity(); return; end
     resources = catalog.componentmask('reference'); bit = catalog.componentmask('native-payload'); assembler ior resources,resources,bit
     bit = catalog.componentmask('attribute-count'); assembler ior resources,resources,bit
@@ -2894,6 +3489,14 @@ analysis: class
    * extents/capacity and absent captures always retain the possible hook. */
   callbackpossible: method = .int
     arg instruction = .lltargettransfer..instruction, action = .lltargettransfer..action, captured = .cell, ?original = .state
+    if action.subject() < 1 | action.domain() < 1 | action.sourcekind() <> 'captured' then return 1
+    id = _arena.intern(captured)
+    if id = 0 then return 1
+    if ?original then return callbackpossibleid(instruction,action,id,original)
+    return callbackpossibleid(instruction,action,id)
+  callbackpossibleid: method = .int
+    arg instruction = .lltargettransfer..instruction, action = .lltargettransfer..action, captured = .int, ?original = .state
+    if captured = 0 then return 1
     i = .int; mask = .int; output = .int
     storage = .int
     endpoint = .lltarget..operand
@@ -2916,9 +3519,10 @@ analysis: class
          * path, but a before-capture still equals the frozen input when no
          * preceding action can have changed its storage. This inference is
          * independent of the instruction opcode and of signal destination. */
-        if value.kind() = 'unknown' & ?original & original.ready() & untouched & prior.phase() = 'before' then do
+        if _arena.kind(value) = 'unknown' & ?original & original.ready() & untouched & prior.phase() = 'before' then do
           storage = refstorage(instruction,action.subject(),original)
-          if storage > 0 then value = cellat(original,storage,action.domain())
+          if storage > 0 then value = readid(original,storage,action.domain())
+          if value = 0 then return 1
         end
       end
       if wordpos(prior.kind(),'capture read observe') = 0 then untouched = 0
@@ -2926,12 +3530,12 @@ analysis: class
     if matched = 0 | domain.kind() <> 'component' then return 1
     if action.detail() = 'catalog.callback.payload' then do
       if domain.nativebit() <> catalog.componentmask('reference') & domain.nativebit() <> catalog.componentmask('native-payload') then return 1
-      return value.presence() <> 'absent'
+      return _arena.presence(value) <> 'absent'
     end
     if action.detail() = 'catalog.callback.active-tree' & domain.nativebit() = catalog.componentmask('attribute-count') then do
-      if value.presence() = 'absent' then return 0
-      literal = value.literal()
-      if value.known() & literal.kind() = 'I' & literal.index() = 0 then return 0
+      if _arena.presence(value) = 'absent' then return 0
+      literal = _arena.literal(value)
+      if _arena.known(value) & literal.kind() = 'I' & literal.index() = 0 then return 0
     end
     return 1
   /** Only typed own-callback producers can disappear from point flow. The
@@ -2950,7 +3554,7 @@ analysis: class
     catalog = .llrxascatalog..catalog()
     if item.kind() <> 'instruction' then return 1
     if catalog.callinvokes(item.opcode()) then return 1
-    before = _before[operation] as .state; found = 0
+    before = checkpoint(_before[operation]); found = 0
     do i = 1 to instruction.actions()
       if spend(1) = 0 then return 1
       action = instruction.action(i)
@@ -3072,7 +3676,7 @@ analysis: class
       do d = 1 to _domains
         domain = profile.domain(d)
         if wordpos(domain.kind(),'component flag') = 0 then iterate
-        call result.put(storage,d,cellat(incoming,storage,d))
+        call result.putid(storage,d,readid(incoming,storage,d))
       end
       call result.setlifetime(storage,incoming.lifetime(storage),incoming.generation(storage))
       call result.setcapacity(storage,incoming.capacityclean(storage))
@@ -3129,7 +3733,7 @@ analysis: class
         if index.reachable(cfg.projectedblock(item.id())) then return 0
         iterate
       end
-      code = item.opcode(); instruction = profile.instruction(item.id()); before = _before[item.id()] as .state
+      code = item.opcode(); instruction = profile.instruction(item.id()); before = checkpoint(_before[item.id()])
       if catalog.framecontrolstate(code) <> 'known' | catalog.observations(code) <> 0 then return 0
       mask = catalog.framecontrolmask(code)
       do j = 1 to 4
@@ -3251,7 +3855,7 @@ analysis: class
     return 1
   resourceentry: method = .lltargetflow..state
     arg functionid = .int
-    current = .state(_bases,_domains); profile = dereference _transfers; catalog = .llrxascatalog..catalog()
+    current = .state(_bases,_domains,reference _arena); profile = dereference _transfers; catalog = .llrxascatalog..catalog()
     if _premise <> 'canonical' then return current
     do i = 1 to _storefunction[0]
       if _storefunction[i] <> functionid | ownedbase(i) = 0 then iterate
@@ -3287,10 +3891,10 @@ analysis: class
     return .abiresource(reference self,storage,current.generation(storage),live,referenceabsent,nativeabsent,activeempty,capacityempty)
   abicallstate: method = .lltargetflow..state
     arg operation = .int
-    if operation > 0 & operation <= _capturepresent[0] then do; if _capturepresent[operation] then return _capture[operation] as .state; end
+    if operation > 0 & operation <= _capturepresent[0] then do; if _capturepresent[operation] then return checkpoint(_capture[operation]); end
     profile = dereference _transfers; instruction = profile.instruction(operation); item = instruction.record(); catalog = .llrxascatalog..catalog()
     if catalog.callcapture(item.opcode()) = 1 & catalog.callcount(item.opcode()) = 0 & catalog.callprefix(item.opcode()) = '' then do
-      if operation > 0 & operation <= _beforepresent[0] then do; if _beforepresent[operation] then return _before[operation] as .state; end
+      if operation > 0 & operation <= _beforepresent[0] then do; if _beforepresent[operation] then return checkpoint(_before[operation]); end
     end
     return .state()
   abicallreason: method = .string
@@ -3392,7 +3996,7 @@ analysis: class
     current = .state()
     if edgeid = 0 then do
       if _beforepresent[operation] = 0 then return empty
-      current = _before[operation] as .state
+      current = checkpoint(_before[operation])
     end
     else do
       cfg = dereference _cfg
@@ -3436,7 +4040,7 @@ analysis: class
     source = dereference _owner; item = source.at(operation); current = .state()
     if item.valid() = 0 | item.procedureid() < 2 then return .ownedtreefact(reference self,'invalid','target.ownedtree.source.invalid')
     if edgeid = 0 then do
-      if _beforepresent[operation] then current = _before[operation] as .state
+      if _beforepresent[operation] then current = checkpoint(_before[operation])
     end
     else do
       cfg = dereference _cfg
@@ -3509,7 +4113,7 @@ analysis: class
       view = instruction.ref(j)
       if view.kind() = 'address' | view.kind() = 'window' then return 'target.ownedtree.indirect.tree.unproved'
     end
-    before = _before[operation] as .state
+    before = checkpoint(_before[operation])
     if catalog.returnkind(item.opcode()) > 0 & catalog.contextsynccontract() <> 'value-only-nonreentrant.v1' then return 'target.ownedtree.return.numeric.callback.unproved'
     if catalog.returnkind(item.opcode()) = 2 then do
       storage = refstorage(instruction,operandref(instruction,catalog.returnsource(item.opcode())),before)
@@ -4165,6 +4769,7 @@ analysis: class
     arg instruction = .lltargettransfer..instruction, incoming = .state, incomingresult = .state, observe = 0, prepared = 0, observationsdone = 0
     j = .int; d = .int; item = .lltarget..record; domain = .lltargettransfer..domain
     returninstruction = .lltargettransfer..instruction
+    valueid = .int; combinedid = .int; value = .cell
     result = incomingresult.copy(); catalog = .llrxascatalog..catalog(); target = dereference _owner
     record = instruction.record()
     if record.kind() <> 'instruction' then return result
@@ -4219,7 +4824,7 @@ analysis: class
         domain = profile.domain(d)
         if domain.kind() = 'component' | domain.kind() = 'flag' then do
           if spend(result.putwork(storage,d)) = 0 then return result
-          call result.put(storage,d,.cell())
+          call result.putid(storage,d,unknownid())
         end
       end
     end
@@ -4243,13 +4848,13 @@ analysis: class
     do d = 1 to _domains
       domain = profile.domain(d)
       if domain.kind() <> 'component' & domain.kind() <> 'flag' then iterate
-      value = .cell; combined = .cell; first = 1
+      first = 1
       do j = 1 to returns[0]
         if spend(_storefunction[0] + callee.records() + instruction.references() + _domains + 1) = 0 then return result
         if _premise <> 'canonical' then do
           if returnready[j] = 0 then do
-            if first then do; combined = .cell(); first = 0; end
-            else combined = combined.merged(.cell())
+            if first then do; combinedid = unknownid(); first = 0; end
+            else combinedid = _arena.joined(combinedid,unknownid())
             iterate
           end
         end
@@ -4258,32 +4863,45 @@ analysis: class
          * the provider's poststate, including writes through a result/global
          * alias; scalar setters preserve its other components too. The
          * pre-call value and prefix-clear fact are not post-provider facts. */
-        value = cellat(result,storage,d)
-        if returninvalidated(item,domain) then value = .cell()
+        valueid = readid(result,storage,d)
+        if returninvalidated(item,domain) then valueid = unknownid()
         if kind = 2 then do
           returninstruction = profile.instruction(item.id()); returnref = operandref(returninstruction,1)
-          before = _before[item.id()] as .state; returnedstorage = refstorage(returninstruction,returnref,before)
-          value = cellat(before,returnedstorage,d)
-          if value.hasalias() then do
+          before = checkpoint(_before[item.id()]); returnedstorage = refstorage(returninstruction,returnref,before)
+          valueid = readid(before,returnedstorage,d)
+          if valueid = 0 then return result
+          if _arena.hasalias(valueid) then do
+            value = _arena.at(valueid)
             aliasinfo = value.alias()
-            if conditional then value = .cell()
-            else value = instantiatealias(value,functionid,actuals,incoming,d)
-            if observe & value.availability() = 'unknown' then do
+            if conditional then valueid = unknownid()
+            else do
+              value = instantiatealias(value,functionid,actuals,incoming,d)
+              valueid = _arena.intern(value)
+              if valueid = 0 then return result
+            end
+            if observe & _arena.availability(valueid) = 'unknown' then do
               if aliasinfo.limited() then _entryreason[instruction.function()] = 'target.flow.alias.provenance.limit'
               else _entryreason[instruction.function()] = 'target.flow.alias.availability.unproved'
             end
           end
-          else if value.origincount() > 0 then value = instantiateorigins(value,functionid,actuals,incoming,d,conditional)
-          if observe & actuals = '?' & value.availability() = 'unknown' then _entryreason[instruction.function()] = 'target.flow.call.return.actuals.unproved'
+          else if _arena.origincount(valueid) > 0 then do
+            value = _arena.at(valueid)
+            value = instantiateorigins(value,functionid,actuals,incoming,d,conditional)
+            valueid = _arena.intern(value)
+            if valueid = 0 then return result
+          end
+          if observe & actuals = '?' & _arena.availability(valueid) = 'unknown' then _entryreason[instruction.function()] = 'target.flow.call.return.actuals.unproved'
         end
         else if kind > 2 & domain.kind() = 'component' then do
           type = word('I F S',kind - 2)
-          if domain.nativebit() = catalog.componentmask(type) then value = .cell('constant',returns[j] * max(1,_domains) + d,0,'defined','present',item.operand(1))
+          if domain.nativebit() = catalog.componentmask(type) then valueid = definitionid(returns[j],d,'return',returns[j] * max(1,_domains) + d,item.operand(1))
         end
-        if first then do; combined = value; first = 0; end
-        else combined = combined.merged(value)
+        if valueid = 0 then return result
+        if first then do; combinedid = valueid; first = 0; end
+        else combinedid = _arena.joined(combinedid,valueid)
       end
-      call result.put(storage,d,combined)
+      if combinedid = 0 then return result
+      call result.putid(storage,d,combinedid)
     end
     return result
   /** Instantiate typed observations of borrowed arguments at the caller.
@@ -4346,7 +4964,7 @@ analysis: class
       item = target.record(j)
       if item.procedureid() <> calleeid then iterate
       if item.kind() = 'procedure' | _beforepresent[item.id()] = 0 then iterate
-      described = profile.instruction(item.id()); before = _before[item.id()] as .state
+      described = profile.instruction(item.id()); before = checkpoint(_before[item.id()])
       /* A callee's precommit event COPY can observe a caller alias even
        * though its final delivered shell has no prior entry origin. */
       do e = 1 to cfg.outedges(item.id())
@@ -4370,7 +4988,7 @@ analysis: class
           _entrycomplete[root.function()] = 0; _entrydemandcomplete[root.function()] = 0; _entryreason[root.function()] = 'target.flow.call.observation.depth.or.dynamic'; return 0
         end
         prepared = 0
-        if _capturepresent[item.id()] then do; before = _capture[item.id()] as .state; prepared = 1; end
+        if _capturepresent[item.id()] then do; before = checkpoint(_capture[item.id()]); prepared = 1; end
         functionid = callobservationtarget(described,before,prepared)
         if functionid = 0 then do; _entrycomplete[root.function()] = 0; _entrydemandcomplete[root.function()] = 0; _entryreason[root.function()] = 'target.flow.call.intrinsic.premise.unproved'; return 0; end
         do index = 1 to depth
@@ -4525,7 +5143,7 @@ analysis: class
       item = body.record(i)
       if item.kind() <> 'instruction' then iterate
       if catalog.returnkind(item.opcode()) <> 2 | _beforepresent[item.id()] = 0 then iterate
-      instruction = profile.instruction(item.id()); before = _before[item.id()] as .state
+      instruction = profile.instruction(item.id()); before = checkpoint(_before[item.id()])
       if spend(instruction.references() + _regfunction[0] + 1) = 0 then return 0
       source = refstorage(instruction,operandref(instruction,catalog.returnsource(item.opcode())),before)
       value = cellat(before,source,domainid)
@@ -4579,7 +5197,7 @@ analysis: class
     if edge.regioncomplete() = 0 then do
       source = dereference _owner
       if edge.sourceop() > 0 then do; if source.regionat(edge.sourceop()) = 0 then return incoming; end
-      if spend(incoming.count() + incoming.registers() + 1) = 0 | scratch(incoming.bytes(),1) = 0 then return incoming
+      if spend(incoming.copywork()) = 0 | scratch(incoming.bytes(),1) = 0 then return incoming
       unknown = incoming.copy(); call unknown.clobber(); call unknown.clobberbindings(); return unknown
     end
     if edge.coldactions() = 0 then return incoming
@@ -4692,7 +5310,8 @@ analysis: class
     return result
   foreignresume: method = .state
     arg incoming = .state, functionid = .int
-    result = incoming.copy(); profile = dereference _transfers; value = .cell
+    result = incoming.copy(); profile = dereference _transfers; foreign = foreignid()
+    if foreign = 0 then return result
     if scaledwork(_storefunction[0],max(1,_domains) * 3) = 0 then return result
     do storage = 1 to _storefunction[0]
       /* Shared globals and escaped aliases can be stored under another
@@ -4704,11 +5323,14 @@ analysis: class
       do d = 1 to _domains
         domain = profile.domain(d)
         if domain.kind() <> 'component' & domain.kind() <> 'flag' then iterate
-        value = cellat(incoming,storage,d)
+        id = readid(incoming,storage,d)
+        if id = 0 then return result
         /* A callback can transport a dirty component from another reachable
          * value. Returning normally does not establish that its writes are
          * defined, even when this destination was defined before entry. */
-        call result.put(storage,d,value.merged(.cell('foreign',0,0,'unknown','unknown',.lltarget..operand(),0)))
+        id = _arena.joined(id,foreign)
+        if id = 0 then return result
+        call result.putid(storage,d,id)
       end
     end
     return result
@@ -4723,7 +5345,7 @@ analysis: class
      * and charge a normal-state copy that this path would discard. */
     if op > 0 & edge.phase() <> 'none' & edge.role() <> 'normal' & edge.role() <> 'table' & right(edge.exposure(),6) <> '-async' then do
       if _beforepresent[op] then do
-        before = _before[op] as .state; profile = dereference _transfers
+        before = checkpoint(_before[op]); profile = dereference _transfers
         instruction = profile.instruction(op)
         next = replaytransfer(instruction,before,1,0,edge.phase(),replays)
         replayed = 1
@@ -4732,9 +5354,7 @@ analysis: class
     if replayed = 0 then do
       /* Charge the complete normal copy before constructing it. Separate
        * dimensions avoid an overflowing count + registers + 1 sum. */
-      if spend(normal.count()) = 0 then return .state()
-      if spend(normal.registers()) = 0 then return .state()
-      if spend(1) = 0 then return .state()
+      if spend(normal.copywork()) = 0 then return .state()
       next = normal.copy()
     end
     next = coldtransfer(next,edge)
@@ -4766,26 +5386,30 @@ analysis: class
     if valid() = 0 then return current
     cfg = dereference _cfg
     if edgeid < 1 | edgeid > cfg.edges() then return current
-    if _edgepresent[edgeid] then return _edge[edgeid] as .state
+    if _edgepresent[edgeid] then return checkpoint(_edge[edgeid])
     if _lazysink[edgeid] = 0 then return current
     edge = cfg.edge(edgeid); op = edge.sourceop()
     if _beforepresent[op] = 0 | _afterpresent[op] = 0 then return current
     if currentedgepossible(edge) = 0 | _status <> 'ok' then return current
-    current = _after[op] as .state
+    current = checkpoint(_after[op])
     if scratch(current.bytes(),4) = 0 then return .state()
-    savedcursor = _abicurrent.fork(); replays = .replaycache()
+    savedcursor = _abicurrent.fork(); replays = .replaycache.transient()
     do
       next = transitioned(current,edge,replays)
     on signal as problem
       ignored = fail('invalid','target.flow.sink.' || problem.name() || ': ' || problem.message())
     end
     _abicurrent = savedcursor
-    _bytes = _bytes - replays.bytes()
+    next = next.detached()
+    call clearreplays(replays)
     if _status <> 'ok' then return .state()
     if scratch(next.bytes(),2) = 0 then return .state()
     return next
   run: method = .void
-    if _status <> 'building' then return
+    if _status <> 'building' then do
+      if _status = 'ok' then call _arena.bind(reference self)
+      return
+    end
     instruction = .lltargettransfer..instruction; refview = .lltargettransfer..refview
     action = .lltargettransfer..action
     edge = .lltargetcfg..edge; before = .state; current = .state; previous = .state; joined = .state
@@ -4794,7 +5418,7 @@ analysis: class
     value = .lltarget..operand; selected = .lltarget..operand; catalog = .llrxascatalog..catalog
     windowfunctions = .int[]
     pendingblocks = .int[]; pendingreturns = .int[]; callheads = .int[]; callnext = .int[]; callblocks = .int[]
-    emptyselectorids = .int[]; emptyselectorcells = .object[]; blank = .state()
+    emptyselectorids = .int[]; emptyselectorcells = .int[]; blank = .state()
     abipathkeys = .string[]; abipathedges = .int[]
     abipathkey = .string; abiphase = .string; abipathbytes = .int; abiunwind = .int; abishared = .int; pathindex = .int
     i = .int; j = .int; n = .int; f = .int; op = .int; b = .int; e = .int
@@ -4806,6 +5430,7 @@ analysis: class
       owner_ref = _owner; transfers_ref = _transfers; cfg_ref = _cfg
       target = dereference owner_ref; profile = dereference transfers_ref; cfg = dereference cfg_ref
       if target.valid() = 0 | profile.matches(_owner) = 0 | cfg.matches(_owner,_transfers) = 0 then do; ignored = fail('invalid','target.flow.owner.mismatch'); return; end
+      _arena = .cellarena(); call _arena.bind(reference self)
       _revision = target.identity(); _profileid = profile.identity(); _cfgid = cfg.identity()
       _catalog = profile.catalog(); _premise = profile.premise(); _domains = profile.domains()
       _abicurrent = .abicursor(0)
@@ -4985,20 +5610,20 @@ analysis: class
             if spend(1) = 0 then return
             edge = cfg.edge(e)
             if _edgepresent[e] & currentedgepossible(edge) then do
-                current = _edge[e] as .state
+                current = checkpoint(_edge[e])
                 _workjoinleft = joined.count(); _workjoinright = current.count()
                 size = joined.count() + current.count() + _regfunction[0] + 1
-                /* Indexed storage/domain rows make merge, copy and equality
-                 * linear in the number of retained cells. */
+                /* Equality and a changed sparse union visit scalar IDs.
+                 * Detachment and descriptor unions charge their own work. */
                 if joined.ready() then do
                   /* A structural equality includes explicit sparse keys,
                    * bindings, generations, capacity and complete cell facts.
                    * Such a meet cannot add or change any retained row. */
                   if scaledwork(size,2) = 0 then return
                   if joined.same(current,1) then do; e = _edgenext[e]; iterate; end
-                  if scaledwork(size,8) = 0 then return
+                  if scaledwork(size,3) = 0 then return
                 end
-                else if spend(current.count() + current.registers() + 1) = 0 then return
+                else if spend(current.copywork()) = 0 then return
                 joinedbytes = joined.bytes(); currentbytes = current.bytes()
                 if scratch(joinedbytes + currentbytes,3) = 0 then do
                   _message = _message || '|site=join|block=' || b || '|joined.bytes=' || joinedbytes || '|joined.cells=' || joined.count() || '|joined.index=' || joined.indexbytes() || '|current.bytes=' || currentbytes || '|current.cells=' || current.count() || '|current.index=' || current.indexbytes()
@@ -5050,7 +5675,7 @@ analysis: class
             iterate
           end
           if _incomingpresent[b] & revisit = 0 then do
-            previous = _incoming[b] as .state
+            previous = checkpoint(_incoming[b])
             if spend(joined.count() + previous.count() + joined.registers() + 1) = 0 then return
             if joined.same(previous) then iterate
           end
@@ -5070,7 +5695,7 @@ analysis: class
                   if catalog.returnkind(record.opcode()) > 0 then do
                     returnchanged = 1
                     if _beforepresent[op] then do
-                      previous = _before[op] as .state
+                      previous = checkpoint(_before[op])
                       if spend(before.count() + previous.count() + before.registers() + 1) = 0 then return
                       returnchanged = before.same(previous) = 0
                     end
@@ -5113,7 +5738,7 @@ analysis: class
             next = transitioned(current,edge,replays)
             if _status <> 'building' then return
             previous = .state()
-            if _edgepresent[e] then previous = _edge[e] as .state
+            if _edgepresent[e] then previous = checkpoint(_edge[e])
             if next.same(previous) = 0 then do
               changed = 1; if save(_edge,_edgepresent,e,next) = 0 then return
               targetblock = edge.targetblock()
@@ -5121,7 +5746,7 @@ analysis: class
             end
             e = _outnext[e]
           end
-          _bytes = _bytes - replays.bytes(); replays = .replaycache()
+          call clearreplays(replays)
         end
       end
       /* Materialize authoritative ABI paths and observations with the SAME
@@ -5132,7 +5757,7 @@ analysis: class
         op = _instructions[i]
         _workstage = 6; _workop = op; _workedge = 0; _workblock = cfg.projectedblock(op)
         if _beforepresent[op] then do
-          before = _before[op] as .state; instruction = profile.instruction(op)
+          before = checkpoint(_before[op]); instruction = profile.instruction(op)
           replay = _witnessops[op] | abiexpected(instruction)
           normal = cfg.outedges(op) = 0
           do j = 1 to cfg.outedges(op)
@@ -5141,7 +5766,7 @@ analysis: class
           end
           if replay then normalstate = transfer(instruction,before,0,normal)
           else do
-            normalstate = _after[op] as .state
+            normalstate = checkpoint(_after[op])
             _abicurrent = .abicursor(op)
           end
           normalcursor = _abicurrent.fork()
@@ -5205,7 +5830,8 @@ analysis: class
           if spend(abipathkeys[0] + 1) = 0 then return
           assembler setattrs abipathkeys,0
           assembler setattrs abipathedges,0
-          _bytes = _bytes - replays.bytes() - abipathbytes; replays = .replaycache()
+          call clearreplays(replays)
+          _bytes = _bytes - abipathbytes
           if _status <> 'building' then return
         end
       end
@@ -5303,9 +5929,9 @@ analysis: class
     target = dereference _owner; item = target.at(operation)
     current = .state()
     if after then do
-      if operation > 0 & operation <= _afterpresent[0] then do; if _afterpresent[operation] then current = _after[operation] as .state; end
+      if operation > 0 & operation <= _afterpresent[0] then do; if _afterpresent[operation] then current = checkpoint(_after[operation]); end
     end
-    else if operation > 0 & operation <= _beforepresent[0] then do; if _beforepresent[operation] then current = _before[operation] as .state; end
+    else if operation > 0 & operation <= _beforepresent[0] then do; if _beforepresent[operation] then current = checkpoint(_before[operation]); end
     return bindingsexact(current,item.procedureid())
   exacton: method = .int
     arg edgeid = .int, restored = 0
@@ -5371,9 +5997,9 @@ analysis: class
     call run()
     if valid() = 0 then return .state()
     if after then do
-      if operation > 0 & operation <= _afterpresent[0] then do; if _afterpresent[operation] then do; result = _after[operation] as .state; return result.copy(); end; end
+      if operation > 0 & operation <= _afterpresent[0] then do; if _afterpresent[operation] then do; result = checkpoint(_after[operation]); return result.copy(); end; end
     end
-    else if operation > 0 & operation <= _beforepresent[0] then do; if _beforepresent[operation] then do; result = _before[operation] as .state; return result.copy(); end; end
+    else if operation > 0 & operation <= _beforepresent[0] then do; if _beforepresent[operation] then do; result = checkpoint(_before[operation]); return result.copy(); end; end
     return .state()
   edgestate: method = .lltargetflow..state
     arg edgeid = .int
@@ -5386,7 +6012,7 @@ analysis: class
     if valid() = 0 then return .storagefact(reference self,0,0,0,0)
     if operation < 1 | operation > _capturepresent[0] then return .storagefact(reference self,0,0,0,0)
     if _capturepresent[operation] = 0 then return .storagefact(reference self,0,0,0,0)
-    target = dereference _owner; item = target.at(operation); current = _capture[operation] as .state
+    target = dereference _owner; item = target.at(operation); current = checkpoint(_capture[operation])
     reg = findregister(item.procedureid(),bank,number)
     if reg = 0 then return .storagefact(reference self,0,0,0,0)
     return .storagefact(reference self,current.mapping(reg),current.base(reg),_bases[reg],current.slot(reg))
@@ -5396,7 +6022,7 @@ analysis: class
     if valid() = 0 | domain < 1 | domain > _domains then return .valuefact(reference self,.cell(),0,domain)
     if operation < 1 | operation > _capturepresent[0] then return .valuefact(reference self,.cell(),0,domain)
     if _capturepresent[operation] = 0 then return .valuefact(reference self,.cell(),0,domain)
-    target = dereference _owner; item = target.at(operation); current = _capture[operation] as .state
+    target = dereference _owner; item = target.at(operation); current = checkpoint(_capture[operation])
     reg = findregister(item.procedureid(),bank,number)
     if reg = 0 then return .valuefact(reference self,.cell(),0,domain)
     storage = current.mapping(reg)
@@ -5436,7 +6062,7 @@ analysis: class
     storage = point.active(refId)
     if view.anchor() = 'base' then storage = point.base(refId)
     else if view.anchor() = 'entry' then storage = point.entry(refId)
-    return .valuefact(reference self,point.component(refId,domainId),storage,domainId)
+    return .valuefact(reference self,pointcomponent(point,refId,domainId),storage,domainId)
   actioncapture: method = .lltargetflow..valuefact
     arg sourceop = .int, captureActionId = .int, domainId = .int, edgeId = 0
     call run()
@@ -5454,7 +6080,7 @@ analysis: class
       assembler signal "ERROR","LL_TARGET_FLOW: capture action has another source/kind"; return .valuefact(reference self,.cell(),0,domainId)
     end
     path = actionplan(sourceop,edgeId)
-    return .valuefact(reference self,path.captured(captureActionId,domainId),0,domainId)
+    return .valuefact(reference self,cellvalue(path.capturedid(captureActionId,domainId)),0,domainId)
   /** Zero certifies only this typed hook's captured no-callback condition.
    * Missing phase, capture, tree/capacity evidence is always possible. */
   callbackpossibleat: method = .int
@@ -5477,9 +6103,9 @@ analysis: class
     end
     else if applies(action,0) = 0 then return 0
     value = .cell(); before = .state()
-    if action.sourcekind() = 'captured' then value = path.captured(action.sourceid(),action.domain())
+    if action.sourcekind() = 'captured' then value = cellvalue(path.capturedid(action.sourceid(),action.domain()))
     if sourceop <= _beforepresent[0] then do
-      if _beforepresent[sourceop] then before = _before[sourceop] as .state
+      if _beforepresent[sourceop] then before = checkpoint(_before[sourceop])
     end
     return callbackpossible(instruction,action,value,before)
   /** Read one real before-action callback checkpoint. ABI aggregates need an
@@ -5553,8 +6179,8 @@ analysis: class
     end
     instruction = profile.instruction(sourceop)
     current = .state()
-    if sourceop > 0 & sourceop <= _capturepresent[0] then do; if _capturepresent[sourceop] then current = _capture[sourceop] as .state; end
-    if current.ready() = 0 & sourceop > 0 & sourceop <= _beforepresent[0] then do; if _beforepresent[sourceop] then current = _before[sourceop] as .state; end
+    if sourceop > 0 & sourceop <= _capturepresent[0] then do; if _capturepresent[sourceop] then current = checkpoint(_capture[sourceop]); end
+    if current.ready() = 0 & sourceop > 0 & sourceop <= _beforepresent[0] then do; if _beforepresent[sourceop] then current = checkpoint(_before[sourceop]); end
     if current.ready() = 0 then return .targetfact(reference self,'unknown','target.call.unreached')
     storage = refstorage(instruction,operandref(instruction,catalog.calltarget(item.opcode())),current)
     component = integercell(current,storage)
@@ -5574,8 +6200,8 @@ analysis: class
     if catalog.callinvokes(item.opcode()) = 0 then return -1
     if sourceop <= _argumentpresent[0] then do; if _argumentpresent[sourceop] then return _argumentcounts[sourceop]; end
     current = .state(); prepared = 0
-    if sourceop <= _capturepresent[0] then do; if _capturepresent[sourceop] then do; current = _capture[sourceop] as .state; prepared = 1; end; end
-    if current.ready() = 0 & sourceop <= _beforepresent[0] then do; if _beforepresent[sourceop] then current = _before[sourceop] as .state; end
+    if sourceop <= _capturepresent[0] then do; if _capturepresent[sourceop] then do; current = checkpoint(_capture[sourceop]); prepared = 1; end; end
+    if current.ready() = 0 & sourceop <= _beforepresent[0] then do; if _beforepresent[sourceop] then current = checkpoint(_before[sourceop]); end
     if current.ready() = 0 then return -1
     fixed = catalog.callcount(item.opcode()) = 0
     count = -1; ordinals = ''; actuals = ''
@@ -5593,7 +6219,7 @@ analysis: class
     growth = max(0,sourceop - _argumentpresent[0])
     if growth > (_bytelimit - _bytes) / 48 then do; ignored = fail('limit','target.flow.argument.index.bytes'); return -1; end
     if spend(growth + 1) = 0 | reserve(growth * 48 + 64) = 0 then return -1
-    point = .actionpoint(0); empty = .object[]; emptydomains = .int[]
+    point = .actionpoint(0); empty = .int[]; emptydomains = .int[]
     if count > 0 then do
       if scaledwork(count,length(actuals) + length(ordinals) + instruction.references() + _regfunction[0] + 1) = 0 then return -1
       if count > (_bytelimit - _bytes) / 48 then do; ignored = fail('limit','target.flow.argument.bytes'); return -1; end
@@ -5628,9 +6254,9 @@ analysis: class
     call run()
     if valid() = 0 then return .storagefact(reference self,0,0,0,0)
     if after then do
-      if operation > 0 & operation <= _afterpresent[0] then do; if _afterpresent[operation] then current = _after[operation] as .state; end
+      if operation > 0 & operation <= _afterpresent[0] then do; if _afterpresent[operation] then current = checkpoint(_after[operation]); end
     end
-    else if operation > 0 & operation <= _beforepresent[0] then do; if _beforepresent[operation] then current = _before[operation] as .state; end
+    else if operation > 0 & operation <= _beforepresent[0] then do; if _beforepresent[operation] then current = checkpoint(_before[operation]); end
     target = dereference _owner; record = target.at(operation)
     reg = findregister(record.procedureid(),bank,number)
     if reg = 0 then return .storagefact(reference self,0,0,0,0)
@@ -5652,9 +6278,9 @@ analysis: class
     call run()
     if valid() = 0 then return .valuefact(reference self,.cell(),0,domain)
     if after then do
-      if operation > 0 & operation <= _afterpresent[0] then do; if _afterpresent[operation] then current = _after[operation] as .state; end
+      if operation > 0 & operation <= _afterpresent[0] then do; if _afterpresent[operation] then current = checkpoint(_after[operation]); end
     end
-    else if operation > 0 & operation <= _beforepresent[0] then do; if _beforepresent[operation] then current = _before[operation] as .state; end
+    else if operation > 0 & operation <= _beforepresent[0] then do; if _beforepresent[operation] then current = checkpoint(_before[operation]); end
     target = dereference _owner; record = target.at(operation)
     reg = findregister(record.procedureid(),bank,number); storage = current.mapping(reg)
     if domain < 1 | domain > _domains then return .valuefact(reference self,.cell(),0,domain)
@@ -5665,9 +6291,9 @@ analysis: class
     call run()
     if valid() = 0 then return .valuefact(reference self,.cell(),0,domain)
     if after then do
-      if operation > 0 & operation <= _afterpresent[0] then do; if _afterpresent[operation] then current = _after[operation] as .state; end
+      if operation > 0 & operation <= _afterpresent[0] then do; if _afterpresent[operation] then current = checkpoint(_after[operation]); end
     end
-    else if operation > 0 & operation <= _beforepresent[0] then do; if _beforepresent[operation] then current = _before[operation] as .state; end
+    else if operation > 0 & operation <= _beforepresent[0] then do; if _beforepresent[operation] then current = checkpoint(_before[operation]); end
     target = dereference _owner; record = target.at(operation)
     reg = findregister(record.procedureid(),bank,number); storage = 0
     if reg > 0 then storage = _bases[reg]
@@ -5779,13 +6405,13 @@ analysis: class
     call run()
     if valid() = 0 | operation < 1 | operation > _capturepresent[0] then return .state()
     if _capturepresent[operation] = 0 then return .state()
-    return _capture[operation] as .state
+    result = checkpoint(_capture[operation]); return result.detached()
   sitebefore: method = .lltargetflow..state
     arg operation = .int
     call run()
     if valid() = 0 | operation < 1 | operation > _beforepresent[0] then return .state()
     if _beforepresent[operation] = 0 then return .state()
-    return _before[operation] as .state
+    result = checkpoint(_before[operation]); return result.detached()
   /** Site coverage is deliberately separate from entrycoverage(function).
    * Frozen global completeness and callback/ABI facts are never upgraded. */
   entrycoverageat: method = .lltargetflow..entrycoveragefact
@@ -5996,7 +6622,7 @@ analysis: class
       hascall = 0
       do j = 1 to instruction.actions(); action = instruction.action(j); if action.kind() = 'call' then hascall = 1; end
       if hascall & supportedcall = 0 then iterate
-      if _beforepresent[op] then before = _before[op] as .state
+      if _beforepresent[op] then before = checkpoint(_before[op])
       else iterate
       if cfg.outedges(op) = 0 then do
         row = projectpath(instruction,before,0)
@@ -6019,7 +6645,7 @@ analysis: class
           if abi.possible() then call _projection.pincontinuation(projected)
           departing = before
           if _afterpresent[op] then do
-            if edge.phase() = 'after' | edge.role() = 'normal' then departing = _after[op] as .state
+            if edge.phase() = 'after' | edge.role() = 'normal' then departing = checkpoint(_after[op])
           end
           continuation = .accessrow()
           call coldedgeaccess(continuation,departing,edge)

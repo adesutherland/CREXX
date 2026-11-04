@@ -139,6 +139,16 @@ points: procedure = .int
   prior = output; summaries = .lltargetsummary..analysis(reference flow)
   ignoredstatus = summaries.status()
   failures = failures + check(prior.valid() = 0,'replacing the summary owner expires its site views')
+  /* Cached action IDs resolve through a copied analysis's own persistent
+   * arena after the original owner is replaced. Query work belongs there. */
+  copied = flow; priorcapture = capture; copiedwork = copied.usedwork()
+  owner_ref = flow.owner(); transfer_ref = flow.transfers(); cfg_ref = flow.cfg()
+  flow = .lltargetflow..analysis(owner_ref,transfer_ref,cfg_ref)
+  copiedcapture = copied.actioncapture(captured,row.action(1).id(),integer); copiedliteral = copiedcapture.literal()
+  copiedpoint = copied.actioncomponent(captured,2,action.subject(),integer); pointliteral = copiedpoint.literal()
+  failures = failures + check(priorcapture.valid() = 0 & copiedcapture.valid() & copiedcapture.known() & copiedliteral.index() = 7,'copied capture survives original owner replacement without reviving the old view')
+  failures = failures + check(copiedpoint.valid() & copiedpoint.known() & pointliteral.index() = 7,'copied before-action component resolves its own arena')
+  failures = failures + check(copied.usedwork() > copiedwork & flow.usedwork() = 0,'copied action queries debit only the copied analysis')
   return failures
 
 /** Root freshness and host-hook absence remain separate, unavailable premises;
@@ -248,6 +258,7 @@ retained: procedure = .int
 layoutrefusal: procedure = .int
   arg fixed = 0
   failures = 0; ignored = .int; i = .int
+  called = .int
   draft = .lltarget..draft('site.layout.refusal','fixture:site.layout.refusal',0)
   at = draft.synthetic('count refusal precedes downstream binding absence')
   root = draft.procedure('main',2,at)

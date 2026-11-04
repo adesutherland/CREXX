@@ -826,6 +826,66 @@ ownedtreeexposure: procedure = .int
   failures = failures + check(tree.valid() = 0 & tree.status() = 'invalid' & tree.absent() = 0,'replacing the exact target invalidates owned-tree absence facts')
   return failures
 
+/* The reduced descriptor hash deliberately collides at integer literals zero
+ * and 2^31-1. Literal capture/transport gives both cells semantic value ID zero;
+ * complete descriptor equality must still preserve their different values. */
+descriptorcollision: procedure = .int
+  failures = 0; ignored = .int; i = .int; subject = .int; captureid = .int
+  draft = .lltarget..draft('flow.descriptor.collision','fixture:flow.descriptor.collision',0)
+  at = draft.synthetic('exact descriptor collision and semantic value identity')
+  body = draft.procedure('main',2,at)
+  first = two(body,'load',body.reg('r',0),.lltarget..operand.integer(0),at)
+  second = two(body,'load',body.reg('r',1),.lltarget..operand.integer(2147483647),at)
+  returned = one(body,'ret',.lltarget..operand.integer(0),at)
+  target = draft.finish(); premise = .lltargettransfer..profiledraft(reference target,'fixture.descriptor.collision.v1')
+  integer = premise.domain('component','fixture.integer')
+  do i = 1 to 2
+    operation = first; number = 0
+    if i = 2 then do; operation = second; number = 2147483647; end
+    ignored = premise.operation(operation); subject = premise.ref(operation,1)
+    captureid = premise.event(operation,'capture',0,integer,'literal',0,.lltarget..operand.integer(number))
+    ignored = premise.event(operation,'transport',subject,integer,'captured',captureid)
+  end
+  ignored = premise.operation(returned); ignored = premise.event(returned,'return',0,integer,'literal',0,.lltarget..operand.integer(0))
+  profile = premise.finish(); cfg = .lltargetcfg..graph(reference target,reference profile)
+  flow = .lltargetflow..analysis(reference target,reference profile,reference cfg)
+  failures = failures + check(flow.status() = 'ok','descriptor collision control completes: ' || flow.message())
+  if flow.status() <> 'ok' then return failures
+  leftvalue = flow.componentat(returned,'r',0,integer); leftliteral = leftvalue.literal()
+  rightvalue = flow.componentat(returned,'r',1,integer); rightliteral = rightvalue.literal()
+  failures = failures + check(leftvalue.known() & rightvalue.known() & leftliteral.index() = 0 & rightliteral.index() = 2147483647,'hash collisions retain two exact different literal descriptors')
+  failures = failures + check(leftvalue.valueid() = 0 & rightvalue.valueid() = 0,'arena identity never replaces semantic value identity')
+  prior = flow.componentat(second,'r',0,integer); literal = prior.literal()
+  failures = failures + check(prior.known() & literal.index() = 0,'collision insertion leaves the frozen predecessor unchanged')
+  return failures
+
+/* Origin overflow cannot regain precision while rebuilding conversion data. */
+originlimitconversion: procedure = .int
+  failures = 0; ignored = .int; i = .int; subject = .int; source = .int
+  draft = .lltarget..draft('flow.origin.limit.conversion','fixture:flow.origin.limit.conversion',0)
+  at = draft.synthetic('bounded origin union survives conversion reconstruction')
+  body = draft.procedure('main',1,at); copies = .int[]
+  do i = 1 to 65; copies[i] = two(body,'copy',body.reg('r',0),body.reg('a',i),at); end
+  converted = one(body,'itos',body.reg('r',0),at)
+  returned = one(body,'ret',.lltarget..operand.integer(0),at)
+  target = draft.finish(); premise = .lltargettransfer..profiledraft(reference target,'fixture.origin.limit.conversion.v1')
+  integer = premise.domain('component','fixture.integer'); string = premise.domain('component','fixture.string')
+  do i = 1 to copies[0]
+    ignored = premise.operation(copies[i]); subject = premise.ref(copies[i],1); source = premise.ref(copies[i],2)
+    ignored = premise.event(copies[i],'transport',subject,integer,'reference',source,.lltarget..operand(),'may')
+  end
+  ignored = premise.operation(converted); subject = premise.ref(converted,1)
+  ignored = premise.event(converted,'derive',subject,string,'reference',subject,.lltarget..operand(),'must','normal','none','fixture.integer.to.string',0,'unknown',0,integer,2)
+  ignored = premise.operation(returned); ignored = premise.event(returned,'return',0,integer,'literal',0,.lltarget..operand.integer(0))
+  profile = premise.finish(); cfg = .lltargetcfg..graph(reference target,reference profile)
+  flow = .lltargetflow..analysis(reference target,reference profile,reference cfg)
+  failures = failures + check(flow.status() = 'ok','bounded origin/conversion control completes: ' || flow.message())
+  if flow.status() <> 'ok' then return failures
+  before = flow.componentat(converted,'r',0,integer); after = flow.componentat(returned,'r',0,string)
+  failures = failures + check(before.originscomplete() = 0 & before.reason() = 'target.flow.entry.origins.limit','overflow remains an explicit bounded-origin result')
+  failures = failures + check(after.originscomplete() = 0 & after.reason() = 'target.flow.entry.origins.limit' & after.known() = 0,'conversion reconstruction cannot erase an origin limit or regain a value proof')
+  return failures
+
 /** Exact duplicate predecessor states require no second meet/copy. A control
  * with the same shape mixes two distinct captured values; a common final
  * assignment gives both independently expected result 99. */
@@ -1183,7 +1243,7 @@ main: procedure = .int
   failures = failures + callavailability('defined') + callavailability('repeated') + callavailability('dirty') + callavailability('join') + callavailability('constant') + callavailability('unknown-observe')
   failures = failures + callavailability('defined',1) + callavailability('dirty',1) + callavailability('constant',1) + callavailability('unknown',1) + callavailability('unknown-observe',1)
   failures = failures + callbackfreetransfer(0) + callbackfreetransfer(1) + ownedreferenceabsence() + ownedreferenceabsence(1) + ownedreferenceabsence(2) + ownedreferenceabsence(3)
-  failures = failures + ownedtreeexposure(0) + ownedtreeexposure(1) + ownedtreeexposure(2)
+  failures = failures + ownedtreeexposure(0) + ownedtreeexposure(1) + ownedtreeexposure(2) + descriptorcollision() + originlimitconversion()
   failures = failures + callhookreturn(0) + callhookreturn(1) + callhookreturn(2) + callresultorigins() + aliaslimit() + indexedbudget() + unknownmeet(0) + unknownmeet(1) + summaryrevisit() + summaryworklist(0) + summaryworklist(1) + privatecertificate(0) + privatecertificate(1) + ownedreturn(0) + ownedreturn(1) + ownedreturn(2) + fullresetcount() + idempotentjoins() + sinkbudget()
   if failures = 0 then say 'TARGET_FLOW|failures=0'
   else say 'TARGET_FLOW|failures=' || failures
