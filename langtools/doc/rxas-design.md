@@ -174,6 +174,8 @@ Zero virtual cells, zero register budget and an empty record vector are valid
 when the other inputs permit them; work and byte budgets must be positive.
 `error()` reports construction or later admission failure, and `remaining()`
 reports remaining work.
+`usedbytes()` reports retained request storage for enclosing request accounting;
+work and byte limits remain owned by this assignment request.
 
 Supply every declared row exactly once with
 `row(ordinal,refs,reads,writes,kills,observations,origin=0)`. Pass all five
@@ -188,16 +190,19 @@ The rows must include executable, implicit-window, metadata, TRACE and hidden
 cleanup references relevant to allocation. Reads and observations require the
 incoming allocation-domain state. A definite kill describes a checked
 definition in that domain; it does not assert that a scalar VM instruction
-clears the whole register value. Candidate admission additionally requires the
-consumer to prove successful scalar initialization, equivalent zero entry and
+clears the whole register value. Scalar candidate admission additionally requires
+the consumer to prove successful initialization, equivalent zero entry and
 absence of hidden status, payload, identity, lifetime or release obligations.
+A binding candidate instead requires a complete incoming active-view definition
+and complete retirement/observer coverage for slot, active, base and entry
+identities.
 Missing references or an unproved premise cannot authorize reuse or deletion.
 
 Declare constraints before `finish()`:
 
 | Method | Contract |
 |---|---|
-| `candidate(virtual,kind='integer')` | Mark a proved plain scalar candidate; only `integer` and `boolean` kinds are accepted. |
+| `candidate(virtual,kind='integer')` | Mark a proved `integer`/`boolean` scalar or `binding` candidate under its corresponding arrival and retirement premises. |
 | `pin(virtual)` | Preserve distinct storage while allowing relocation. |
 | `fixed(virtual)` | Preserve distinct storage and its authored physical index. The typed API does not fix cell zero implicitly. |
 | `retain(virtual,required=1)` | Retain an otherwise unused cell by default. Setting zero permits omission only when references and other constraints do not require it. |
@@ -225,6 +230,12 @@ before the later occupant's first source record. The consumer emits those
 resets with their origins and applies the validated mapping to its records;
 allocation does not insert instructions itself. Identity and dense placement
 need no resets.
+Binding-to-binding reuse needs no whole-value reset: the later complete
+active-view definition installs its view before any read. Mixed scalar/binding
+reuse is rejected by both allocation and independent validation. A read or
+observation before the complete view definition prevents binding reuse, as does
+overlapping live storage. A scalar reset must never clear an active borrowed
+binding.
 
 `validate(reference mapping,locals,reference resets)` independently rebuilds
 intervals and checks the proposed map against the declared rows, constraints
@@ -322,6 +333,14 @@ component/storage/entry and ownership queries remain unknown with
 unknown. Every result still names its exact module/profile/CFG identities.
 There is no transfer of facts across rewritten module revisions.
 
+`analysis.scopedroots(owner,profile,cfg,functionids,work,bytes)` seeds that same
+closure with a nonempty `.int[]` of valid procedure IDs. Empty/invalid roots
+return invalid rather than implying whole-owner proof. Cleanup selects all
+affected procedures plus the named `main` ingress required by placement;
+dependency bodies supply facts but are transformed only when selected. Dynamic
+inventory queries skip unselected bodies. Canonical profile/CFG, metadata maps
+and liveness indexes retain their full-owner structural contract.
+
 `profile.entrynumeric(functionid,contextbit)` supplies a VM-owned integer
 literal only for the checked program-default root's entry. Ordinary callable
 helpers have defined but unknown inherited context, not the root defaults.
@@ -332,6 +351,21 @@ edge's existing cold actions. A normal register return additionally retains its
 real source-COPY-hook obligation. `summary.contextrestoration()` omits a field
 only when every reached normal return and required outward continuation
 preserves it; partial or unknown restoration still needs ordinary GET/SET work.
+
+`flow.coldactionused(actionOperation)` queries one exact current-owner
+`.inlineexit` record: 1 means a feasible handler route may consume it, 0 proves
+no consumer, and -1 retains unknown, stale, omitted-scope or limited analysis.
+Only 0 licenses omission; 1 does not promise signal delivery in any given run.
+The query uses the row's source-PC phase and the existing feasible CFG routes.
+Only a selected branch handler's surviving physical frame consumes its crossed
+region rows. An inherited ancestor handler retires the current frame; terminal
+departure uses physical cleanup, while internal, resuming and IGNORE routes
+retain the activation. These routes do not consume the current frame's row.
+Unknown callback policy, owner or destination keeps the result unknown. Work
+and temporary storage use the ordinary flow allowances and preserve limit
+status. This fact does not omit normal numeric restoration. It applies only
+after construction in that exact owner: cloning changes the physical owner, so
+a caller must rebuild its profile, CFG and flow before querying its rows.
 
 Owned-tree absence distinguishes pointer aliases from reference state. A
 LINK/LINKARG/UNLINK/SWAP changes bindings without itself creating a target
@@ -368,6 +402,55 @@ the existing checked CFG are required; branch-block dominance alone is not a
 proof. This bounded query grants no initialization, argument-count, presence or
 owned-tree absence fact and adds no range solver.
 
+`flow.defaultignore(edgeid)` checks a continuation from its exact current CFG.
+It requires a complete default-IGNORE skip with a complete region transition,
+no cold actions and no local handler installer. Synchronous before/partial/after
+delivery is handler-free, as is certified asynchronous after delivery. This
+does not prove the source operation committed or left a value unchanged:
+cleanup stability still checks that instruction's full effects and every other
+feasible ingress. The narrower `committedignore(edge)` remains async-after only
+for predicates that need the selected normal successor. Unknown, scoped-out,
+stale or limited analysis admits no continuation.
+
+The native `RxOpFlagContract` is the single public status projection.
+`flagrule(opcode)` distinguishes `band-replace`, `or`, `masked-read`, `any-set`,
+`none` and `unknown`; `flagtarget`, `flagsource`, `flagliteral` and
+`flagmaskoperand` use one-based operand ordinals, with zero absent.
+`flagmaskfixed` supplies the fixed public mask. An optional literal operand
+mask intersects that mask, so signed or high literal bits cannot escape the
+native uint32/readable contract. `flagmask(name)` exports the native `private`,
+`compiler-abi`, `language`, `library`, `user`, `readable`, `public-writable` and
+`public-test` bands, plus the ABI `value` and `not-symbol` bits. Level L adds no
+private flag numbering or interpretation of component presence as ABI presence.
+
+Literal SETTP changes only requested public bands; a zero public request clears
+the compiler ABI/library/user bands and preserves VM-private/language state.
+SETORTP defines only its requested set bits. The shared transfer owner emits
+must-zero/one facts only for affected bits. Every ordered fused `flags:a:b`
+recipe step uses that same projection, including LOADSETTP2's preceding scalar
+setter. LOADSETTP2 has a complete no-Rexx-callback inventory: its reference and
+native payload release remains ordinary cleanup before the integer write, then
+the public flag update runs, including aliased targets. Conforming finalization
+cannot reenter Rexx or deliver a catchable signal; no later unknown callback
+erases that ordered result. Literal integer/float/string LOADSETTP forms describe
+their final public band update separately from payload writes. The string setter's prior status
+uncertainty remains; the final band description is not its whole-instruction
+may-write mask. Other canonical writer effects remain conservative.
+GETTP/GETANDTP capture the selected source flags before any
+integer destination write, including a same-register destination. One generic
+`catalog.flags.masked` capture relation carries its demanded mask in the action
+offset and the resulting integer through ordinary transport. Access projection
+records those flag reads, with no invented source integer read.
+
+`flow.maskedflagsat(operation,bank,index,mask,after=0)` returns an ordinary
+value fact with a known nonnegative integer only when every demanded flag bit
+is known. An unresolved GET still defines an unknown integer destination.
+`flow.anyflagsat(...)` returns 1 when any selected bit is known set, 0 only
+when all selected bits are known clear, and -1 otherwise. A zero mask is known
+zero only after normal owner/input validation. Missing domains, stale/scoped
+owners and exhausted allowances never imply clear bits. Both queries reuse
+the existing state, flag domains and resource accounting; they add no solver.
+
 `lltargetsummary.analysis.sites(flow,work,bytes)` binds site layout, footprint
 and context-restoration queries without eagerly constructing unrelated direct/
 transitive procedure summaries. Procedure and inventory queries request the
@@ -385,8 +468,18 @@ current slots. This includes globals first materialized in another procedure
 and explicitly imported or rebound foreign-owned storage. An absent owned
 coordinate from another procedure is not an additional live physical frame.
 Unresolved parent/reference accesses remain unknown; return-origin provenance
-is resolved through the callee's own checkpoints. The projection never treats
-owner inequality alone as alias isolation or changes unknown-write clobber.
+is resolved through the callee's own checkpoints. Owner inequality alone never
+proves alias isolation. A complete canonical component/flag write through an
+unknown value binding may-joins only its declared domain across all possible
+supported value storages, excluding ambient context. Resumed havoc and typed
+unknown writes share one support closure: current, borrowed/global, explicitly
+present and current active/base/entry targets; absent unsupported owned entries
+of other procedures remain absent. The writer supplies its actual instruction
+or edge function, with conservative fallback when unavailable. It preserves unrelated
+domains, lifetime/generation and pointer identities. Resource-domain writes
+invalidate retained-capacity evidence; integer/status writes preserve it.
+Genuine unknown effects, callbacks, resize and lifetime operations retain their
+existing broader effects.
 
 Use component/edge liveness from this layer when constructing assignment rows
 and constraints. Include cold saved-base observations, owned reference roots,
@@ -395,6 +488,115 @@ still checks the supplied rows; it does not invent a semantic no-alias or
 initialization proof. Fresh affine placement preserves a dynamic window without
 requiring its runtime length to be constant. Distinct placement is valid when
 optional lifetime sharing is unproved.
+
+`lltargetcleanup..cleanup(reference owner,affected,work=1000000,bytes=67108864,
+entries=1000000)` runs optional bounded cleanup after construction on a validated
+exact target module. `affected` is a `.string[]` of procedure names. It rebuilds
+the affected canonical profile/CFG/flow premises after dependent rewrite batches;
+callee facts from before cloning never authorize caller omission. The owned
+result exposes `status()` (`changed`, `keep`, `unknown`, `invalid` or `limit`),
+`message()`, `result()`, `usedwork()` and `usedbytes()`. On optional refusal or
+failure, `result()` is the original validated module; no partial edit escapes.
+The enclosing request debits returned work and bytes even on refusal. Scalar
+storage remains distinct; only checked binding pairs with complete arrival and
+retirement coverage share without a whole-value reset.
+Inliner2 request/results retain this optional outcome through `cleanupstatus()`,
+`cleanupmessage()`, `cleanupwork()` and `cleanupbytes()`. Counters are part of the
+existing request total; reading snapshots asks no proof. Disabled cleanup has
+empty status/message and zero counters; requested but uninvoked cleanup reports
+`not-run`. The standalone CLI prints one `IN2|cleanup` outcome only with
+`--cleanup`, including the cleanup phase/render round on refusal. Optional
+refusal still publishes the validated expansion and preserves its normal
+request status.
+Component/count forwarding preserves whole-COPY boundaries until whole-result
+coalescing. Before that terminal batch, the frozen owner supplies binding
+arrival/retirement eligibility. Mark every coalesced source and actual,
+intermediate and final destination. Late COPY forwarding remains available for
+disjoint receivers/producers/source chains; renamed scalar values receive no
+point queries. The exact owner remains unchanged until the final validated
+render. Canonical liveness/dead cleanup and checked assignment consume effective
+staged operands and retained rows without a third scalar solve. Binding/slot
+identity checks remain invariant because coalescing never rebinds pointers.
+Catalogue accesses use original operand ordinals, with typed TRACE references
+handled as metadata observations.
+
+## Focused proof observer (design only)
+
+IN2-DIAG01 in the [toolchain plan](../../research/level-l/toolchain/PLAN.md)
+proposes an opt-in observer of the existing shared analyses. Select a proof,
+procedure or source operation, optionally narrowing to a domain and storage.
+The useful question is why that proof needed a fact and why a particular fact
+change caused more work. Start with a text view and a disabled observer whose
+guard avoids constructing diagnostic payloads. Permanent code and public
+interfaces remain unimplemented pending design review.
+
+Use the exact owner/revision, proof/query name, operation or edge, domain and
+storage generation as logical coordinates. Record the actual input checkpoint
+and dependency versions separately: equal query coordinates alone do not imply
+equal inputs during solving. Owner replacement starts a new identity space.
+Register spelling is display information: slot, active/base/entry storage and
+generation are distinct identities. Cell-arena handles and semantic value IDs
+are distinct too; unknown literals with different semantic IDs are not
+automatically equal.
+Show the analysis implementation call site alongside the target source span.
+The event vocabulary covers request/enter, dependency, result/exit, cache hit or
+miss, run start/end, block/operation visit, changed fact, enqueue cause and
+convergence. Each enqueue points to its changed dependency and first differing
+fact; caller requeues distinguish a whole-state comparison from the particular
+result requested by the caller.
+Initial scheduling, changed-edge work, forced return revisits and owner
+invalidation have distinct causes. An active cycle can have a valid recursion
+guard; show that guard and its outcome before classifying a fault.
+
+Keep a bounded ring around a selected request or repeated dependency, plus
+small counters. Bound retained bytes, cumulative output bytes and each displayed
+payload as well as depth/events; enforce these bounds before materializing a
+large literal or vector for display. Present a shallow explanation with visible
+truncation counts and expandable subproof handles. Expansion inspects already recorded or existing cached
+facts; it invokes no additional proof or satisfiability query.
+Metered getters that materialize descriptors or debit the analysis are not safe
+observer reads; use owner-supplied already available snapshots instead of
+suppressing their legitimate charges. Repeated visits,
+an active request, changed complete inputs, cache reuse and a fresh owner are
+separate observations. Compare facts using their owning equality, including
+availability, presence, literals, origins, conversions and alias information;
+display interned descriptor IDs separately. Fresh IDs or a loop iteration alone
+establish no algorithmic error. Diagnostic truncation must be explicit, with
+the observed causal prefix retained. The observer preserves evaluation order,
+scheduling, cache contents and ordinary work/byte limits. Trace output is
+temporary diagnostic material, not an executable proof certificate or an
+archive in Git.
+
+The primary engineering model is Clang's
+[flow-sensitive Logger](https://clang.llvm.org/doxygen/classclang_1_1dataflow_1_1Logger.html):
+analysis boundaries, block revisits, element visits, state recording and
+convergence belong to an observer with disabled and textual implementations.
+Its [HTML logger](https://clang.llvm.org/doxygen/HTMLLogger_8cpp_source.html)
+demonstrates linking source, CFG position, iteration and state; a graphical
+backend is optional. Keep L observation limited to facts already computed.
+
+[MLIR's data-flow implementation](https://mlir.llvm.org/doxygen/DataFlowFramework_8cpp_source.html)
+provides the matching dependency/update/worklist event model. Souffle's
+[provenance interface](https://souffle-lang.github.io/provenance) provides
+minimal-height explanations, bounded depth and separately expandable subproofs;
+its [profiler](https://souffle-lang.github.io/profiler) separates rule/iteration,
+copy and tuple counts. These inform focused presentation and optional counters.
+Pacak and Erdweg's
+[Interactive Debugging of Datalog Programs](https://www.pl.informatik.uni-mainz.de/files/2024/06/datalog-debugging.pdf)
+(OOPSLA 2023, DOI 10.1145/3622824) supplies the step-into/step-over interaction
+model. L retains its existing evaluation algorithm; only those inspection
+interfaces are relevant here.
+
+Qualification first enables a selected observer through the normal CLI and
+callable API without source edits. Use the maintained integer-loop example at
+ordinary defaults with cleanup; compare observer off/on results, resource limits
+and decisions, and generated program. Inspect its selected causal chain, detect
+an intentional unchanged-dependency cycle, and keep a legitimate changing loop
+or guarded cycle free of false fault reports. Small event, retained/output-byte
+and payload-display bounds must visibly truncate while preserving the causal
+prefix and subproof handles. Existing owner/stale/alias controls cover affected
+contracts. Neither repeated events nor instrumentation itself constitutes
+evidence of a solver defect.
 
 ## Maintained checks and current boundary
 

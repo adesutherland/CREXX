@@ -1162,6 +1162,28 @@ unsigned int rxop_observed_components(int opcode, size_t operand_index);
 uint32_t rxop_observed_flags(int opcode, size_t operand_index);
 int rxop_observation_is_known(int opcode, size_t operand_index);
 unsigned int rxop_observed_flags_mask_operand(int opcode);
+/* Exact public status operation. All operand selectors are one-based, with
+ * zero absent. An optional literal mask intersects the fixed readable mask.
+ * Ordered fused flag writes remain in rxop_binding_recipe/call prefix. */
+typedef enum RxOpFlagRule {
+    RXOP_FLAG_UNKNOWN = -1,
+    RXOP_FLAG_NONE = 0,
+    RXOP_FLAG_BAND_REPLACE,
+    RXOP_FLAG_OR,
+    RXOP_FLAG_MASKED_READ,
+    RXOP_FLAG_ANY_SET
+} RxOpFlagRule;
+typedef struct RxOpFlagContract {
+    RxOpFlagRule rule;
+    unsigned int target_operand;
+    unsigned int source_operand;
+    unsigned int literal_operand;
+    unsigned int mask_operand;
+    uint32_t mask;
+} RxOpFlagContract;
+RxOpFlagContract rxop_flag_contract(int opcode);
+const char *rxop_flag_rule_name(RxOpFlagRule rule);
+uint32_t rxop_flag_mask_named(const char *name);
 unsigned int rxop_component_may_writes(int opcode, size_t operand_index);
 uint32_t rxop_flag_may_reads(int opcode, size_t operand_index);
 uint32_t rxop_flag_may_writes(int opcode, size_t operand_index);

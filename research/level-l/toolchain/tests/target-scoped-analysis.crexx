@@ -99,6 +99,7 @@ resumesupport: procedure = .int
 
 main: procedure = .int
   failures = resumesupport(); integer = 0; i = .int; j = .int; ignored = .int
+  roots = .int[]
   draft = .lltarget..draft('scope.dependencies','fixture:scope.dependencies',0)
   at = draft.synthetic('caller ancestor, leaf and handler closure with unrelated dirty observer')
   body = draft.procedure('main',1,at,'',1)
@@ -134,6 +135,21 @@ main: procedure = .int
   failures = failures + check(profile.localdependency(rootcall) = source.procedureid('worker') & profile.localdependency(childcall) = source.procedureid('leaf'),'static dependency inventory names exact local bodies without point evaluation')
   failures = failures + check(scoped.includes(source.procedureid('main')) & scoped.includes(source.procedureid('worker')) & scoped.includes(source.procedureid('leaf')) & scoped.includes(source.procedureid('handler')),'scope closes caller ancestors, returns and procedure handlers')
   failures = failures + check(scoped.includes(source.procedureid('unrelated')) = 0 & eager.includes(source.procedureid('unrelated')),'unrelated retained body is omitted only by explicit scope')
+  /* The disconnected observer becomes demanded only when explicitly selected.
+   * Reuse the same owner and its existing caller/handler dependency oracle. */
+  assembler setattrs roots,0
+  roots[1] = source.procedureid('worker'); roots[2] = source.procedureid('unrelated')
+  selectedscope = .lltargetflow..analysis.scopedroots(reference source,reference profile,reference cfg,roots,10000000)
+  failures = failures + check(selectedscope.status() = 'ok','selected-root union builds with the same solver')
+  if selectedscope.status() = 'ok' then do
+    failures = failures + check(selectedscope.includes(source.procedureid('unrelated')) & selectedscope.includes(source.procedureid('worker')) & selectedscope.includes(source.procedureid('main')) & selectedscope.includes(source.procedureid('leaf')) & selectedscope.includes(source.procedureid('handler')),'disconnected roots retain both demands and existing ancestor-forward closure')
+  end
+  assembler setattrs roots,0
+  emptyscope = .lltargetflow..analysis.scopedroots(reference source,reference profile,reference cfg,roots,10000000)
+  failures = failures + check(emptyscope.status() = 'invalid' & emptyscope.message() = 'target.flow.scope.empty','empty roots cannot silently request whole-owner proof')
+  roots[1] = 0
+  invalidscope = .lltargetflow..analysis.scopedroots(reference source,reference profile,reference cfg,roots,10000000)
+  failures = failures + check(invalidscope.status() = 'invalid' & invalidscope.message() = 'target.flow.scope.procedure','invalid selected root cannot index an implicit owner')
   do i = 1 to profile.domains()
     domain = profile.domain(i)
     if domain.kind() = 'component' & domain.nativebit() = 1 then integer = i

@@ -223,14 +223,23 @@ static void check_target_contract(const OpInfo *op) {
               "classified operand lacks a typed relocation contract", op);
         check(!(definition & ~rxop_component_may_writes(op->opcode, i)),
               "normal definition is outside conservative may-write coverage", op);
-        if (rxop_effect_writes_operand(&effects, i))
+        if (rxop_effect_writes_operand(&effects, i)) {
+            RxOpFlagContract flag = rxop_flag_contract(op->opcode);
+            uint32_t expected_flags = RXFLAG_READABLE_MASK;
+            if (flag.target_operand == i + 1u) {
+                if (flag.rule == RXOP_FLAG_MASKED_READ) expected_flags = UINT32_C(0);
+                if (flag.rule == RXOP_FLAG_BAND_REPLACE || flag.rule == RXOP_FLAG_OR)
+                    expected_flags = rxop_value_writer(op->opcode, i) == RXOP_VALUE_WRITER_SETTER
+                            ? RXFLAG_READABLE_MASK : RXFLAG_PUBLIC_WRITABLE_MASK;
+            }
             check(rxop_component_may_writes(op->opcode, i) ==
                       (rxop_component_write_is_known(op->opcode, i) &&
                        rxop_component_writes(op->opcode, i) == RXOP_COMPONENT_NONE &&
                        rxop_component_clears(op->opcode, i) == RXOP_COMPONENT_NONE
                           ? RXOP_COMPONENT_NONE : RXOP_COMPONENT_ALL) &&
-                      rxop_flag_may_writes(op->opcode, i) == RXFLAG_READABLE_MASK,
+                      rxop_flag_may_writes(op->opcode, i) == expected_flags,
                   "explicit write lacks conservative component/flag coverage", op);
+        }
         if (rxop_format_operand_type(op->format, i) == OP_REG)
             check(relocation == RXOP_RELOC_REGISTER,
                   "explicit register relocation loses its typed selector", op);
@@ -1284,6 +1293,75 @@ static void check_call_cause_contracts(void) {
           "invalid call cause query remains unknown", NULL);
 }
 
+static void check_flag_contracts(void) {
+    static const struct {
+        int opcode;
+        RxOpFlagRule rule;
+        unsigned int target, source, literal, mask_operand;
+        uint32_t mask, may_flags;
+    } expected[] = {
+        { OP_SETTP_REG_INT, RXOP_FLAG_BAND_REPLACE, 1u, 0u, 2u, 0u, RXFLAG_PUBLIC_WRITABLE_MASK, RXFLAG_PUBLIC_WRITABLE_MASK },
+        { OP_SETORTP_REG_INT, RXOP_FLAG_OR, 1u, 0u, 2u, 0u, RXFLAG_PUBLIC_WRITABLE_MASK, RXFLAG_PUBLIC_WRITABLE_MASK },
+        { OP_LOADSETTP_REG_INT_INT, RXOP_FLAG_BAND_REPLACE, 1u, 0u, 3u, 0u, RXFLAG_PUBLIC_WRITABLE_MASK, RXFLAG_PUBLIC_WRITABLE_MASK },
+        { OP_LOADSETTP_REG_FLOAT_INT, RXOP_FLAG_BAND_REPLACE, 1u, 0u, 3u, 0u, RXFLAG_PUBLIC_WRITABLE_MASK, RXFLAG_PUBLIC_WRITABLE_MASK },
+        { OP_LOADSETTP_REG_STRING_INT, RXOP_FLAG_BAND_REPLACE, 1u, 0u, 3u, 0u, RXFLAG_PUBLIC_WRITABLE_MASK, RXFLAG_READABLE_MASK },
+        { OP_GETTP_REG_REG, RXOP_FLAG_MASKED_READ, 1u, 2u, 0u, 0u, RXFLAG_READABLE_MASK, 0u },
+        { OP_GETANDTP_REG_REG_INT, RXOP_FLAG_MASKED_READ, 1u, 2u, 0u, 3u, RXFLAG_READABLE_MASK, 0u },
+        { OP_BRTPT_ID_REG, RXOP_FLAG_ANY_SET, 0u, 2u, 0u, 0u, RXFLAG_PUBLIC_TEST_MASK, 0u },
+        { OP_BRTPANDT_ID_REG_INT, RXOP_FLAG_ANY_SET, 0u, 2u, 0u, 3u, RXFLAG_READABLE_MASK, 0u }
+    };
+    size_t i;
+    RxOpFlagContract flag;
+    for (i = 0u; i < sizeof(expected) / sizeof(expected[0]); ++i) {
+        flag = rxop_flag_contract(expected[i].opcode);
+        check(flag.rule == expected[i].rule && flag.target_operand == expected[i].target &&
+                  flag.source_operand == expected[i].source && flag.literal_operand == expected[i].literal &&
+                  flag.mask_operand == expected[i].mask_operand && flag.mask == expected[i].mask,
+              "public flag family has exact typed operands, rule and readable mask", &op_table[expected[i].opcode]);
+        if (expected[i].target)
+            check(rxop_flag_may_writes(expected[i].opcode, expected[i].target - 1u) == expected[i].may_flags,
+                  "final public band update retains distinct prior setter flag duties", &op_table[expected[i].opcode]);
+    }
+    check(rxop_flag_contract(-1).rule == RXOP_FLAG_UNKNOWN &&
+              rxop_flag_contract(OP_MAX_INSTRUCTIONS).rule == RXOP_FLAG_UNKNOWN &&
+              rxop_flag_contract(OP_LOAD_REG_INT).rule == RXOP_FLAG_NONE,
+          "unavailable flag rules remain unknown and ordinary instructions have no flag rule", NULL);
+    check(!strcmp(rxop_flag_rule_name(RXOP_FLAG_BAND_REPLACE), "band-replace") &&
+              !strcmp(rxop_flag_rule_name(RXOP_FLAG_MASKED_READ), "masked-read") &&
+              !strcmp(rxop_flag_rule_name(RXOP_FLAG_UNKNOWN), "unknown"),
+          "flag rule names preserve typed unknown and projection identities", NULL);
+    check(rxop_flag_mask_named("private") == RXFLAG_VM_PRIVATE_MASK &&
+              rxop_flag_mask_named("compiler-abi") == RXFLAG_COMPILER_ABI_MASK &&
+              rxop_flag_mask_named("language") == RXFLAG_LANGUAGE_MASK &&
+              rxop_flag_mask_named("library") == RXFLAG_LIBRARY_MASK &&
+              rxop_flag_mask_named("user") == RXFLAG_USER_MASK &&
+              rxop_flag_mask_named("readable") == RXFLAG_READABLE_MASK &&
+              rxop_flag_mask_named("public-writable") == RXFLAG_PUBLIC_WRITABLE_MASK &&
+              rxop_flag_mask_named("public-test") == RXFLAG_PUBLIC_TEST_MASK &&
+              rxop_flag_mask_named("value") == REGTP_VAL &&
+              rxop_flag_mask_named("not-symbol") == REGTP_NOTSYM &&
+              rxop_flag_mask_named("unknown") == 0u &&
+              !(rxop_flag_mask_named("readable") & RXFLAG_RESERVED_SIGN_MASK),
+          "named public bands and ABI flags come from the native status owner", NULL);
+    check(rxop_flag_may_writes(OP_SETTP_REG_INT, 0u) == RXFLAG_PUBLIC_WRITABLE_MASK &&
+              rxop_flag_may_writes(OP_SETORTP_REG_INT, 0u) == RXFLAG_PUBLIC_WRITABLE_MASK &&
+              !rxop_flag_may_writes(OP_GETTP_REG_REG, 0u) &&
+              !rxop_flag_may_writes(OP_GETANDTP_REG_REG_INT, 0u),
+          "public flag writes exclude private state and integer status getters preserve every flag", NULL);
+    check(!strcmp(rxop_binding_recipe(OP_SETTPSWAPSETTPSWAP_REG_INT_REG_REG_REG),
+                  "flags:1:2;swap:1:3;flags:4:2;swap:4:5"),
+          "multiple fused band writes retain their complete ordered recipe", NULL);
+    check(!strcmp(rxop_binding_recipe(OP_LOADSETTP2_REG_INT_REG_INT), "setint:1:2;flags:3:4") &&
+              rxop_component_writes(OP_LOADSETTP_REG_INT_INT, 0u) == RXOP_COMPONENT_INTEGER &&
+              rxop_component_writes(OP_LOADSETTP_REG_FLOAT_INT, 0u) == RXOP_COMPONENT_FLOAT &&
+              rxop_component_writes(OP_LOADSETTP_REG_STRING_INT, 0u) == RXOP_COMPONENT_STRING,
+          "fused load/status forms retain typed payload fields and prior setter ordering", NULL);
+    check(rxop_effects(OP_LOADSETTP2_REG_INT_REG_INT).callback_inventory_complete &&
+              rxop_callback_obligations(OP_LOADSETTP2_REG_INT_REG_INT) == RXOP_CALLBACK_NONE &&
+              rxop_execution_signal_contract(OP_LOADSETTP2_REG_INT_REG_INT).state == RXOP_SIGNAL_STATE_NONE,
+          "LOADSETTP2 has no Rexx callback after its cleanup-only setter and public flag update", NULL);
+}
+
 int main(void) {
     int i;
     int source_count;
@@ -1315,6 +1393,7 @@ int main(void) {
     check_root_abi_contracts();
     check_observation_masks();
     check_checked_integer_family();
+    check_flag_contracts();
     {
         static const int branches[][2] = {
             { OP_BEQ_ID_REG_REG, OP_BEQ_ID_REG_INT },

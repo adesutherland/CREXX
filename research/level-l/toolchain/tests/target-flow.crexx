@@ -6,6 +6,7 @@ import lltargettransfer
 import lltargetcfg
 import lltargetflow
 import lltargetnormalize
+import lltargetcleanup
 import llrxascatalog
 
 check: procedure = .int
@@ -1119,6 +1120,254 @@ sinkbudget: procedure = .int
   end
   return failures
 
+/* An unresolved integer destination may change foreign value I, not root
+ * DIGITS, native/descriptor components, binding identities or lifetimes.
+ * Independent before/after oracle: a1 starts at 7 then becomes uncertain;
+ * DIGITS stays 18 and NULL-initialized r0 remains the same live resource. */
+unknownvaluewrite: procedure = .int
+  failures = 0; ignored = .int; i = .int; integer = 0; digits = 0
+  domain = .lltargettransfer..domain; literal = .lltarget..operand
+  draft = .lltarget..draft('unknown.value.write','fixture:unknown.value.write',0)
+  at = draft.synthetic('independent domain-only may-write oracle')
+  body = draft.procedure('main',3,at,'',1)
+  ignored = one(body,'null',body.reg('r',0),at)
+  ignored = two(body,'load',body.reg('r',0),.lltarget..operand.integer(7),at)
+  ignored = one(body,'null',body.reg('r',1),at)
+  ignored = two(body,'load',body.reg('r',1),.lltarget..operand.integer(42),at)
+  ignored = two(body,'icopy',body.reg('a',1),body.reg('r',0),at)
+  fields = .object[]
+  fields[1] = body.reg('r',2) as .object; fields[2] = body.reg('a',0) as .object
+  fields[3] = .lltarget..operand.integer(0) as .object; ignored = body.emit('linkarg',fields,at)
+  changed = two(body,'icopy',body.reg('r',2),body.reg('r',1),at)
+  saved = one(body,'getnumdgts',body.reg('r',1),at)
+  ignored = one(body,'ret',.lltarget..operand.integer(0),at)
+  body = draft.procedure('unused',3,at)
+  foreignpoint = one(body,'null',body.reg('r',0),at)
+  ignored = one(body,'null',body.reg('r',1),at)
+  ignored = one(body,'null',body.reg('r',2),at)
+  ignored = one(body,'ret',.lltarget..operand.integer(0),at)
+  target = draft.finish()
+  failures = failures + check(target.valid(),'unknown-target write source validates')
+  if target.valid() = 0 then return failures
+  profile = .lltargettransfer..profile(reference target)
+  cfg = .lltargetcfg..graph(reference target,reference profile)
+  flow = .lltargetflow..analysis(reference target,reference profile,reference cfg)
+  failures = failures + check(flow.status() = 'ok','unknown-target write owner solves')
+  if flow.status() <> 'ok' then return failures
+  do i = 1 to profile.domains()
+    domain = profile.domain(i)
+    if domain.kind() = 'component' & domain.nativebit() = 1 then integer = i
+    if domain.kind() = 'context' & domain.nativebit() = 1 then digits = i
+  end
+  failures = failures + check(integer > 0 & digits > 0,'typed integer and DIGITS domains exist')
+  if integer = 0 | digits = 0 then return failures
+  unresolved = flow.storageat(changed,'r',2)
+  failures = failures + check(unresolved.valid() & unresolved.active() = 0,'the causal integer writer has an unresolved active value target')
+  beforevalue = flow.componentat(changed,'a',1,integer)
+  aftervalue = flow.componentat(saved,'a',1,integer)
+  literal = beforevalue.literal()
+  failures = failures + check(beforevalue.known() & literal.kind() = 'I' & literal.index() = 7 & aftervalue.known() = 0 & aftervalue.availability() = 'defined','unknown destination still may-overwrites a represented foreign integer')
+  beforecontext = flow.componentat(changed,'context',0,digits)
+  aftercontext = flow.componentat(saved,'context',0,digits)
+  literal = beforecontext.literal()
+  failures = failures + check(beforecontext.known() & literal.kind() = 'I' & literal.index() = 18,'independent root numeric entry is established before unknown write')
+  literal = aftercontext.literal()
+  failures = failures + check(aftercontext.known() & literal.kind() = 'I' & literal.index() = 18,'a value integer write preserves unrelated numeric context')
+  result = flow.componentat(saved,'r',1,integer,1); literal = result.literal()
+  failures = failures + check(result.known() & literal.kind() = 'I' & literal.index() = 18,'GET keeps the preserved context value')
+  before = flow.resourceat(changed,'r',0); after = flow.resourceat(saved,'r',0)
+  failures = failures + check(before.valid() & after.valid() & before.live() & before.same(after) & after.referenceabsent() & after.nativeabsent() & after.activeempty(),'integer may-write preserves unrelated resources and lifetime generation')
+  beforebinding = flow.storageat(changed,'r',0); afterbinding = flow.storageat(saved,'r',0)
+  failures = failures + check(beforebinding.active() > 0 & beforebinding.active() = afterbinding.active() & beforebinding.base() = afterbinding.base() & beforebinding.entry() = afterbinding.entry() & beforebinding.slotidentity() = afterbinding.slotidentity(),'integer may-write preserves active/base/entry/slot identities')
+  /* Owner checkpoint control: pass detached states opaquely through the
+   * existing analysis receiver. No private state methods or exports. */
+  functionid = target.procedureid('main')
+  foreignone = flow.storageat(foreignpoint,'r',1); foreigntwo = flow.storageat(foreignpoint,'r',2)
+  point = flow.sitebefore(saved); supported = flow.valuesupport(point,functionid)
+  failures = failures + check(foreignone.base() > 0 & foreigntwo.base() > 0 & supported[foreignone.base()] = 0 & supported[foreigntwo.base()] = 0,'unknown write does not materialize unused helper entry coordinates')
+  point = flow.sitebefore(changed)
+  sourcebinding = flow.storageat(changed,'r',1)
+  descriptorid = flow.readid(point,sourcebinding.active(),integer)
+  failures = failures + check(descriptorid > 0,'import control uses an arena descriptor from the detached point')
+  if descriptorid = 0 then return failures
+  ignored = flow.writeid(point,foreignone.base(),integer,descriptorid,1,functionid)
+  ignored = flow.writeid(point,0,integer,descriptorid,1,functionid)
+  supported = flow.valuesupport(point,functionid)
+  failures = failures + check(supported[foreignone.base()] & supported[foreigntwo.base()] = 0,'explicit foreign incoming support survives a typed unknown write without importing an untouched neighbour')
+  resumed = flow.foreignresume(point,functionid); supported = flow.valuesupport(resumed,functionid)
+  failures = failures + check(supported[foreignone.base()] & supported[foreigntwo.base()] = 0,'resumed havoc reuses the same exact imported support closure')
+  point = flow.sitebefore(saved); supported = flow.valuesupport(point,functionid)
+  failures = failures + check(supported[foreignone.base()] = 0,'detached imported support never mutates the solved source owner')
+  return failures
+
+/* Independent cleanup targets precede generated comparison. Count transport
+ * retains the whole NULL-defined result (including non-I fields/flags).
+ * The HOST SAY case retains its exact input under current unknown facts.
+ * The pure connected-chain hand target (alpha-renaming allowed) is NULL C;
+ * ICOPY C,a0; NULL A; LOAD A,42; ITOS C; SCOPY g0,C; COPY C,A;
+ * ITOS C; SCOPY g1,C; RET 0. The old global string observes argc and
+ * the new global string observes 42, in that order. */
+cleanupcontract: procedure = .int
+  arg mode = .int
+  failures = 0; ignored = .int; i = .int; instructions = ''; copies = 0; nulls = 0
+  olddestination = -1; oldobserver = -1; copydestination = -1; copysource = -1
+  newdestination = -1; observerid = 0; copyid = 0; globals = 0; expected = 'changed'
+  newobserver = -1; newobserverid = 0
+  item = .lltarget..record; value = .lltarget..operand; affected = .string[]
+  if mode = 3 then globals = 2
+  draft = .lltarget..draft('cleanup.control','fixture:cleanup.control',globals)
+  at = draft.synthetic('handwritten component and whole-result lifetimes')
+  body = draft.procedure('main',3,at,'',1)
+  if mode = 2 | mode = 3 then do
+    ignored = one(body,'null',body.reg('r',1),at)
+    if mode = 2 then ignored = two(body,'load',body.reg('r',1),.lltarget..operand.integer(7),at)
+    else ignored = two(body,'icopy',body.reg('r',1),body.reg('a',0),at)
+  end
+  ignored = one(body,'null',body.reg('r',0),at)
+  if mode = 3 then ignored = two(body,'load',body.reg('r',0),.lltarget..operand.integer(42),at)
+  else ignored = two(body,'icopy',body.reg('r',0),body.reg('a',0),at)
+  if mode = 0 then do
+    ignored = one(body,'null',body.reg('r',1),at)
+    ignored = two(body,'icopy',body.reg('r',1),body.reg('r',0),at)
+    ignored = one(body,'getnumdgts',body.reg('r',2),at)
+    ignored = one(body,'setnumdgts',body.reg('r',2),at)
+  end
+  else do
+    if mode = 2 | mode = 3 then do
+      ignored = one(body,'itos',body.reg('r',1),at)
+      if mode = 2 then ignored = one(body,'say',body.reg('r',1),at)
+      else ignored = two(body,'scopy',body.reg('g',0),body.reg('r',1),at)
+    end
+    ignored = two(body,'copy',body.reg('r',1),body.reg('r',0),at)
+    if mode = 2 | mode = 3 then do
+      /* This dead write blocks first-batch forwarding, then disappears in
+       * the pure case, exposing connected old-destination liveness. */
+      ignored = two(body,'icopy',body.reg('r',0),body.reg('a',0),at)
+      ignored = two(body,'copy',body.reg('r',2),body.reg('r',1),at)
+    end
+  end
+  if mode = 3 then do
+    ignored = one(body,'itos',body.reg('r',2),at)
+    ignored = two(body,'scopy',body.reg('g',1),body.reg('r',2),at)
+    ignored = one(body,'ret',.lltarget..operand.integer(0),at)
+  end
+  else if mode = 2 then ignored = one(body,'ret',body.reg('r',2),at)
+  else ignored = one(body,'ret',body.reg('r',1),at)
+  source = draft.finish(); affected[1] = 'main'
+  failures = failures + check(source.valid(),'cleanup handwritten input validates ' || mode)
+  if source.valid() = 0 then return failures
+  if mode = 2 then expected = 'keep'
+  cleaned = lltargetcleanup..cleanup(reference source,affected,10000000)
+  failures = failures + check(cleaned.status() = expected,'cleanup independent target publishes ' || mode || ': ' || cleaned.message())
+  if cleaned.status() <> expected then return failures
+  target = cleaned.result()
+  do i = 1 to target.records()
+    item = target.record(i)
+    if item.kind() <> 'instruction' then iterate
+    instructions = instructions || item.mnemonic() || ' '
+    if item.mnemonic() = 'copy' then do
+      copies = copies + 1; value = item.operand(1); copydestination = value.index(); copyid = item.id()
+      value = item.operand(2); copysource = value.index()
+    end
+    if mode = 3 & item.mnemonic() = 'load' then do
+      value = item.operand(2)
+      if value.kind() = 'I' & value.index() = 42 then do; value = item.operand(1); newdestination = value.index(); end
+    end
+    if mode = 3 & item.mnemonic() = 'icopy' then do
+      value = item.operand(2)
+      if value.bank() = 'a' & value.index() = 0 then do; value = item.operand(1); olddestination = value.index(); end
+    end
+    if mode = 3 & item.mnemonic() = 'scopy' then do
+      value = item.operand(1)
+      failures = failures + check(value.bank() = 'g' & (value.index() = 0 | value.index() = 1),'old and new values reach the independent global string sinks')
+      if value.index() = 0 then do; value = item.operand(2); oldobserver = value.index(); observerid = item.id(); end
+      else do; value = item.operand(2); newobserver = value.index(); newobserverid = item.id(); end
+    end
+    if item.mnemonic() = 'null' then nulls = nulls + 1
+    if item.mnemonic() = 'setnumdgts' then do
+      value = item.operand(1)
+      failures = failures + check(value.kind() = 'I' & value.index() = 18,'known GET specializes only its integer consumer')
+    end
+  end
+  if mode = 0 then failures = failures + check(instructions = 'null icopy setnumdgts ret ' & nulls = 1 & target.procedure(1).locals() = 1,'hand target keeps one complete initialized result and direct a0 transport')
+  if mode = 1 then failures = failures + check(instructions = 'null icopy ret ' & nulls = 1 & copies = 0 & target.procedure(1).locals() = 1,'hand target coalesces a complete clean result lifetime')
+  if mode = 2 then failures = failures + check(target.identity() = source.identity() & copies = 2,'unknown HOST/failure resource facts preserve the complete SAY7 observer input')
+  if mode = 3 then failures = failures + check(copies = 1 & instructions = 'null icopy null load itos scopy copy itos scopy ret ' & olddestination = oldobserver & oldobserver = copydestination & newdestination = copysource & newobserver = copydestination & observerid < copyid & copyid < newobserverid,'pure hand target observes old and assigned connected values around its required COPY')
+  limited = lltargetcleanup..cleanup(reference source,affected,1)
+  preserved = limited.result()
+  failures = failures + check(limited.status() = 'limit' & preserved.identity() = source.identity(),'optional limited cleanup retains exact validated input')
+  return failures
+
+/* Complete hand target for the pure owned permutation is:
+ * NULL r0; LOAD r0,22; IADD r0,r0,1; RET r0 (one local).
+ * A real intervening base restoration retains both SWAP instructions. */
+cleanupprotocol: procedure = .int
+  arg mode = .int
+  failures = 0; ignored = .int; i = .int; swaps = 0; branches = 0; instructions = ''
+  copydestination = -1; copysource = -1; flagreceiver = -1
+  fields = .object[]; affected = .string[]; item = .lltarget..record; value = .lltarget..operand
+  draft = .lltarget..draft('cleanup.protocol','fixture:cleanup.protocol',0)
+  at = draft.synthetic('independent permutation and status branch targets')
+  body = draft.procedure('main',2,at,'',1)
+  if mode < 2 then do
+    ignored = one(body,'null',body.reg('r',0),at)
+    ignored = two(body,'load',body.reg('r',0),.lltarget..operand.integer(11),at)
+    ignored = one(body,'null',body.reg('r',1),at)
+    ignored = two(body,'load',body.reg('r',1),.lltarget..operand.integer(22),at)
+    ignored = two(body,'swap',body.reg('r',0),body.reg('r',1),at)
+    if mode = 1 then ignored = one(body,'unlink',body.reg('r',0),at)
+    fields[1] = body.reg('r',0) as .object; fields[2] = body.reg('r',0) as .object
+    fields[3] = .lltarget..operand.integer(1) as .object; ignored = body.emit('iadd',fields,at)
+    ignored = two(body,'swap',body.reg('r',0),body.reg('r',1),at)
+    ignored = one(body,'ret',body.reg('r',1),at)
+  end
+  else do
+    if mode = 2 then do
+      ignored = one(body,'null',body.reg('r',0),at)
+      ignored = two(body,'settp',body.reg('r',0),.lltarget..operand.integer(256),at)
+    end
+    else do
+      ignored = one(body,'null',body.reg('r',0),at)
+      ignored = two(body,'settp',body.reg('r',0),.lltarget..operand.integer(256),at)
+      ignored = one(body,'null',body.reg('r',1),at)
+      ignored = two(body,'icopy',body.reg('r',1),body.reg('r',0),at)
+    end
+    fields[1] = .lltarget..operand.symbol('yes') as .object; fields[2] = body.reg('r',0) as .object
+    if mode = 3 then fields[2] = body.reg('r',1) as .object
+    fields[3] = .lltarget..operand.integer(256) as .object; ignored = body.emit('brtpandt',fields,at)
+    ignored = one(body,'ret',.lltarget..operand.integer(0),at)
+    ignored = label(body,'yes',at)
+    ignored = one(body,'ret',.lltarget..operand.integer(1),at)
+  end
+  source = draft.finish(); affected[1] = 'main'
+  failures = failures + check(source.valid(),'protocol handwritten input validates ' || mode)
+  if source.valid() = 0 then return failures
+  cleaned = lltargetcleanup..cleanup(reference source,affected,10000000)
+  failures = failures + check(wordpos(cleaned.status(),'changed keep') > 0,'protocol cleanup retains a validated owner ' || mode || ': ' || cleaned.message())
+  if wordpos(cleaned.status(),'changed keep') = 0 then return failures
+  target = cleaned.result()
+  do i = 1 to target.records()
+    item = target.record(i); if item.kind() <> 'instruction' then iterate
+    instructions = instructions || item.mnemonic() || ' '
+    if item.mnemonic() = 'swap' then swaps = swaps + 1
+    if item.mnemonic() = 'brtpandt' then do
+      branches = branches + 1; value = item.operand(2); flagreceiver = value.index()
+    end
+    if mode = 3 & item.mnemonic() = 'icopy' then do
+      value = item.operand(1); copydestination = value.index()
+      value = item.operand(2); copysource = value.index()
+    end
+    if mode = 0 & item.mnemonic() = 'iadd' then do
+      value = item.operand(1)
+      failures = failures + check(value.bank() = 'r' & value.index() = 0,'whole permutation remaps the value writer to the hand carrier')
+    end
+  end
+  if mode = 0 then failures = failures + check(instructions = 'null load iadd ret ' & target.procedure(1).locals() = 1,'pure setup and reverse swaps reach the complete one-cell hand target')
+  if mode = 1 then failures = failures + check(swaps = 2,'a base restoration keeps the whole connected permutation')
+  if mode = 2 then failures = failures + check(instructions = 'ret ' & target.procedure(1).locals() = 0,'known individual status flag reaches hand RET1 without dead setup or dispatch')
+  if mode = 3 then failures = failures + check(branches = 1 & flagreceiver = copydestination & flagreceiver <> copysource,'ICOPY cannot transfer its source status flags to the branch receiver')
+  return failures
+
 main: procedure = .int
   failures = 0; ignored = .int; i = .int; normaledge = .int; beforeedge = .int; partialedge = .int; afteredge = .int
   haswitness = 0
@@ -1286,6 +1535,9 @@ main: procedure = .int
   failures = failures + callbackfreetransfer(0) + callbackfreetransfer(1) + ownedreferenceabsence() + ownedreferenceabsence(1) + ownedreferenceabsence(2) + ownedreferenceabsence(3) + ownedreferenceabsence(4) + ownedreferenceabsence(5)
   failures = failures + ownedtreeexposure(0) + ownedtreeexposure(1) + ownedtreeexposure(2) + descriptorcollision() + originlimitconversion()
   failures = failures + callhookreturn(0) + callhookreturn(1) + callhookreturn(2) + callresultorigins() + aliaslimit() + indexedbudget() + unknownmeet(0) + unknownmeet(1) + summaryrevisit() + summaryworklist(0) + summaryworklist(1) + privatecertificate(0) + privatecertificate(1) + ownedreturn(0) + ownedreturn(1) + ownedreturn(2) + fullresetcount() + idempotentjoins() + sinkbudget()
+  failures = failures + unknownvaluewrite()
+  failures = failures + cleanupcontract(0) + cleanupcontract(1) + cleanupcontract(2) + cleanupcontract(3)
+  failures = failures + cleanupprotocol(0) + cleanupprotocol(1) + cleanupprotocol(2) + cleanupprotocol(3)
   if failures = 0 then say 'TARGET_FLOW|failures=0'
   else say 'TARGET_FLOW|failures=' || failures
   return failures

@@ -256,6 +256,7 @@ disjoint: procedure = .llrxas..assignment
 typedchecks: procedure = .int
   failures = 0; i = .int
   mapping = .int[]; shortmap = .int[]; resets = .object[]; reset = .llrxas..typedreset
+  binding = .llrxas..assignmentresult
   records = ids('11 12'); target = .llrxas..assignment(15,reference records,15)
   do i = 0 to 14; call target.retain(i,0); end
   call putrow(target,1,'0 8','','0 8','0 8')
@@ -308,6 +309,59 @@ typedchecks: procedure = .int
     shortmap = ids('0 0'); call objectarraydrop resets
     failures = failures + check(pos('interfering scalar',target.validate(reference shortmap,1,reference resets)) > 0,'forced overlap is rejected by source reconstruction')
   end
+
+  /* Independent binding oracle: [1,2] and [3,4] each arrive with a complete
+   * active-view definition, so both use physical 0 without a whole-value NULL. */
+  records = ids('10 20 30 40'); target = .llrxas..assignment(2,reference records,2)
+  call target.candidate(0,'binding'); call target.candidate(1,'binding')
+  call putrow(target,1,'0','','0','0','',101)
+  call putrow(target,2,'0','0')
+  call putrow(target,3,'1','','1','1','',303)
+  call putrow(target,4,'1','1')
+  binding = target.finish(); shortmap = ids('0 0'); call objectarraydrop resets
+  failures = failures + check(binding.valid(),'typed disjoint binding reuse')
+  if binding.valid() then failures = failures + check(binding.locals() = 1 & binding.assigned(0) = 0 & binding.assigned(1) = 0 & binding.resets() = 0,'full-view binding arrivals share the handwritten one-cell map without resets')
+  failures = failures + check(target.validate(reference shortmap,1,reference resets) = '','independent checker accepts the handwritten binding map with no NULL reset')
+  resets[1] = .llrxas..typedreset(1,0,30,303) as .object
+  failures = failures + check(pos('unexpected reset',target.validate(reference shortmap,1,reference resets)) > 0,'binding reuse rejects an unnecessary scalar NULL reset')
+
+  /* Joint observation keeps both active views live; the handwritten shared
+   * map is invalid even though both arrivals separately define their views. */
+  records = ids('1 2 3'); target = .llrxas..assignment(2,reference records,2)
+  call target.candidate(0,'binding'); call target.candidate(1,'binding')
+  call putrow(target,1,'0','','0','0')
+  call putrow(target,2,'1','','1','1')
+  call putrow(target,3,'0 1','0 1','','','0 1')
+  binding = target.finish(); call objectarraydrop resets
+  failures = failures + check(binding.valid(),'overlapping binding views remain assignable')
+  if binding.valid() then failures = failures + check(binding.locals() = 2 & binding.assigned(0) <> binding.assigned(1) & binding.resets() = 0,'overlapping binding views require distinct physical cells')
+  failures = failures + check(pos('interfering',target.validate(reference shortmap,1,reference resets)) > 0,'checker rejects the handwritten shared map for overlapping bindings')
+
+  /* A later definition cannot repair an incoming-view read at the lifetime's
+   * first row. Disjoint intervals alone do not license binding reuse. */
+  records = ids('10 20 30 40'); target = .llrxas..assignment(2,reference records,2)
+  call target.candidate(0,'binding'); call target.candidate(1,'binding')
+  call putrow(target,1,'0','','0','0')
+  call putrow(target,2,'0','0')
+  call putrow(target,3,'1','1')
+  call putrow(target,4,'1','','1','1')
+  binding = target.finish()
+  failures = failures + check(binding.valid(),'incoming binding read remains assignable distinctly')
+  if binding.valid() then failures = failures + check(binding.locals() = 2 & binding.assigned(0) <> binding.assigned(1) & binding.resets() = 0,'read before full-view arrival prevents binding reuse')
+  failures = failures + check(pos('distinct storage',target.validate(reference shortmap,1,reference resets)) > 0,'checker rejects sharing when binding arrival reads the old view')
+
+  /* Scalar and binding lifetimes have different arrival/retirement duties.
+   * Their disjoint intervals still require the handwritten distinct map. */
+  records = ids('10 20 30 40'); target = .llrxas..assignment(2,reference records,2)
+  call target.candidate(0); call target.candidate(1,'binding')
+  call putrow(target,1,'0','','0','0')
+  call putrow(target,2,'0','0')
+  call putrow(target,3,'1','','1','1')
+  call putrow(target,4,'1','1')
+  binding = target.finish()
+  failures = failures + check(binding.valid(),'mixed scalar and binding lifetimes remain assignable distinctly')
+  if binding.valid() then failures = failures + check(binding.locals() = 2 & binding.assigned(0) <> binding.assigned(1) & binding.resets() = 0,'mixed scalar and binding candidates never share a physical cell')
+  failures = failures + check(pos('incompatible scalar/binding',target.validate(reference shortmap,1,reference resets)) > 0,'checker independently rejects forced scalar/binding sharing')
 
   records = ids('4'); target = .llrxas..assignment(8,reference records,8)
   do i = 0 to 7; call target.retain(i,0); end

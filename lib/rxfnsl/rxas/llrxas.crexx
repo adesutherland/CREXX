@@ -373,6 +373,9 @@ assignment: class
     return _error
   remaining: method = .int
     return _work
+  /** Logical retained capacity, including rejected bounded requests. */
+  usedbytes: method = .int
+    return _usedbytes
   room: method = .int
     arg index = .int
     if _error <> '' then return 0
@@ -392,8 +395,9 @@ assignment: class
   candidate: method = .void
     arg virtual = .int, kind = 'integer'
     if cell(virtual) = 0 then return
-    if kind <> 'integer' & kind <> 'boolean' then do; _error = 'LL_RXAS_ASSIGNMENT: plain scalar candidate required'; return; end
+    if wordpos(kind,'integer boolean binding') = 0 then do; _error = 'LL_RXAS_ASSIGNMENT: scalar or binding candidate required'; return; end
     _candidates[virtual + 1] = 1
+    if kind = 'binding' then _candidates[virtual + 1] = 2
     return
   pin: method = .void
     arg virtual = .int
@@ -527,6 +531,7 @@ assignment: class
         leftok = eligible(v,life); rightok = eligible(w - 1,life)
         if _error <> '' then return _error
         if leftok = 0 | rightok = 0 then return 'LL_RXAS_ASSIGNMENT: distinct storage cells aliased'
+        if _candidates[v + 1] <> _candidates[w] then return 'LL_RXAS_ASSIGNMENT: incompatible scalar/binding lifetimes aliased'
         if life.first(v) <= life.last(w - 1) & life.first(w - 1) <= life.last(v) then return 'LL_RXAS_ASSIGNMENT: interfering scalar cells aliased'
         w = chain[w]
       end
@@ -540,7 +545,7 @@ assignment: class
       leftok = eligible(v,life)
       if _error <> '' then return _error
       if leftok = 0 then iterate
-      if occupied[assigned + 1] > 0 then do
+      if occupied[assigned + 1] > 0 & _candidates[v + 1] = 1 then do
         expected = expected + 1
         if expected > resets[0] then return 'LL_RXAS_ASSIGNMENT: missing reset before scalar arrival'
         if (resets[expected] is .typedreset) = 0 then return 'LL_RXAS_ASSIGNMENT: untyped reset'
@@ -636,6 +641,7 @@ assignment: class
           found = fixedat[physical + 1] = 0; w = members[physical + 1]
           do while w > 0 & found
             if charge(1) = 0 then leave
+            if _candidates[v + 1] <> _candidates[w] then found = 0
             if life.first(w - 1) <= life.last(v) & life.first(v) <= life.last(w - 1) then found = 0
             w = chain[w]
           end
@@ -673,7 +679,7 @@ assignment: class
       if _error <> '' then return .assignmentresult(mapping,0,resets,_error)
       if allowed = 0 then iterate
       physical = mapping[v + 1]
-      if occupied[physical + 1] > 0 then do
+      if occupied[physical + 1] > 0 & _candidates[v + 1] = 1 then do
         if reserve(1,96) = 0 then return .assignmentresult(mapping,0,resets,_error)
         i = life.first(v); item = _rows[i] as .assignmentrow
         resets[resets[0] + 1] = .typedreset(v,physical,_ids[i],item.origin()) as .object

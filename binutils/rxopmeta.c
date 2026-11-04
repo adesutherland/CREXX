@@ -830,7 +830,7 @@ unsigned int rxop_component_writes(int opcode, size_t operand_index) {
         opcode == OP_NULL_REG)
         return RXOP_COMPONENT_ALL;
     if (opcode == OP_SETOBJUNINIT_REG_STRING) return RXOP_COMPONENT_ALL;
-    if (opcode == OP_ICOPY_REG_REG || opcode == OP_LOAD_REG_INT ||
+    if (opcode == OP_ICOPY_REG_REG || opcode == OP_LOAD_REG_INT || opcode == OP_LOADSETTP_REG_INT_INT ||
         opcode == OP_STRLEN_REG_REG || opcode == OP_STRPOS_REG_REG_REG ||
         opcode == OP_GETTP_REG_REG || opcode == OP_GETANDTP_REG_REG_INT ||
         opcode == OP_GETNUMDGTS_REG || opcode == OP_GETNUMFUZ_REG ||
@@ -838,9 +838,9 @@ unsigned int rxop_component_writes(int opcode, size_t operand_index) {
         opcode == OP_GETNUMSTD_REG || opcode == OP_ISTYPE_REG_REG_STRING ||
         opcode == OP_ISINITIALIZED_REG_REG || opcode == OP_REFVALID_REG_REG)
         return RXOP_COMPONENT_INTEGER;
-    if (opcode == OP_FCOPY_REG_REG || opcode == OP_LOAD_REG_FLOAT)
+    if (opcode == OP_FCOPY_REG_REG || opcode == OP_LOAD_REG_FLOAT || opcode == OP_LOADSETTP_REG_FLOAT_INT)
         return RXOP_COMPONENT_FLOAT;
-    if (opcode == OP_SCOPY_REG_REG || opcode == OP_LOAD_REG_STRING ||
+    if (opcode == OP_SCOPY_REG_REG || opcode == OP_LOAD_REG_STRING || opcode == OP_LOADSETTP_REG_STRING_INT ||
         opcode == OP_TYPEOF_REG_REG)
         return RXOP_COMPONENT_STRING;
     if (opcode >= OP_CONCAT_REG_REG_REG &&
@@ -2025,6 +2025,7 @@ const char *rxop_binding_recipe(int opcode) {
         case OP_UNLINKATTR1_REG_REG:
         case OP_UNLINKATTR1_INT_REG: return "unlinkattribute1:1:2";
         case OP_SETTPSWAP_REG_INT_REG: return "flags:1:2;swap:1:3";
+        case OP_LOADSETTP2_REG_INT_REG_INT: return "setint:1:2;flags:3:4";
         case OP_LOADSETTPSWAP_REG_INT_REG_INT_REG:
             return "setint:1:2;flags:3:4;swap:3:5";
         case OP_SWAPSETTP_REG_REG_REG_INT: return "swap:1:2;flags:3:4";
@@ -2319,6 +2320,69 @@ unsigned int rxop_observed_flags_mask_operand(int opcode) {
             ? 3u : 0u;
 }
 
+RxOpFlagContract rxop_flag_contract(int opcode) {
+    RxOpFlagContract result = { RXOP_FLAG_UNKNOWN, 0u, 0u, 0u, 0u, UINT32_C(0) };
+    if (opcode < 0 || opcode >= OP_MAX_INSTRUCTIONS ||
+        rxop_effects(opcode).state != RXOP_EFFECT_CLASSIFIED) return result;
+    result.rule = RXOP_FLAG_NONE;
+    switch (opcode) {
+        case OP_SETTP_REG_INT:
+        case OP_SETORTP_REG_INT:
+            result.rule = opcode == OP_SETTP_REG_INT ? RXOP_FLAG_BAND_REPLACE : RXOP_FLAG_OR;
+            result.target_operand = 1u; result.literal_operand = 2u;
+            result.mask = RXFLAG_PUBLIC_WRITABLE_MASK;
+            break;
+        case OP_LOADSETTP_REG_INT_INT:
+        case OP_LOADSETTP_REG_FLOAT_INT:
+        case OP_LOADSETTP_REG_STRING_INT:
+            result.rule = RXOP_FLAG_BAND_REPLACE;
+            result.target_operand = 1u; result.literal_operand = 3u;
+            result.mask = RXFLAG_PUBLIC_WRITABLE_MASK;
+            break;
+        case OP_GETTP_REG_REG:
+        case OP_GETANDTP_REG_REG_INT:
+            result.rule = RXOP_FLAG_MASKED_READ; result.target_operand = 1u;
+            result.source_operand = 2u;
+            result.mask = rxop_observed_flags(opcode, 1u);
+            result.mask_operand = rxop_observed_flags_mask_operand(opcode);
+            break;
+        case OP_BRTPT_ID_REG:
+        case OP_BRTPANDT_ID_REG_INT:
+            result.rule = RXOP_FLAG_ANY_SET; result.source_operand = 2u;
+            result.mask = rxop_observed_flags(opcode, 1u);
+            result.mask_operand = rxop_observed_flags_mask_operand(opcode);
+            break;
+        default: break;
+    }
+    return result;
+}
+
+const char *rxop_flag_rule_name(RxOpFlagRule rule) {
+    switch (rule) {
+        case RXOP_FLAG_NONE: return "none";
+        case RXOP_FLAG_BAND_REPLACE: return "band-replace";
+        case RXOP_FLAG_OR: return "or";
+        case RXOP_FLAG_MASKED_READ: return "masked-read";
+        case RXOP_FLAG_ANY_SET: return "any-set";
+        default: return "unknown";
+    }
+}
+
+uint32_t rxop_flag_mask_named(const char *name) {
+    if (!name) return UINT32_C(0);
+    if (!strcmp(name, "private")) return RXFLAG_VM_PRIVATE_MASK;
+    if (!strcmp(name, "compiler-abi")) return RXFLAG_COMPILER_ABI_MASK;
+    if (!strcmp(name, "language")) return RXFLAG_LANGUAGE_MASK;
+    if (!strcmp(name, "library")) return RXFLAG_LIBRARY_MASK;
+    if (!strcmp(name, "user")) return RXFLAG_USER_MASK;
+    if (!strcmp(name, "readable")) return RXFLAG_READABLE_MASK;
+    if (!strcmp(name, "public-writable")) return RXFLAG_PUBLIC_WRITABLE_MASK;
+    if (!strcmp(name, "public-test")) return RXFLAG_PUBLIC_TEST_MASK;
+    if (!strcmp(name, "value")) return REGTP_VAL;
+    if (!strcmp(name, "not-symbol")) return REGTP_NOTSYM;
+    return UINT32_C(0);
+}
+
 unsigned int rxop_component_may_writes(int opcode, size_t operand_index) {
     RxOpEffects effects = rxop_effects(opcode);
     if (!rxop_effect_writes_operand(&effects, operand_index)) return RXOP_COMPONENT_NONE;
@@ -2344,6 +2408,13 @@ uint32_t rxop_flag_may_reads(int opcode, size_t operand_index) {
 
 uint32_t rxop_flag_may_writes(int opcode, size_t operand_index) {
     RxOpEffects effects = rxop_effects(opcode);
+    RxOpFlagContract flag = rxop_flag_contract(opcode);
+    if (flag.target_operand == operand_index + 1u) {
+        if (flag.rule == RXOP_FLAG_MASKED_READ) return UINT32_C(0);
+        if (flag.rule == RXOP_FLAG_BAND_REPLACE || flag.rule == RXOP_FLAG_OR)
+            return rxop_value_writer(opcode, operand_index) == RXOP_VALUE_WRITER_SETTER
+                    ? RXFLAG_READABLE_MASK : RXFLAG_PUBLIC_WRITABLE_MASK;
+    }
     return rxop_effect_writes_operand(&effects, operand_index)
             ? RXFLAG_READABLE_MASK : UINT32_C(0);
 }

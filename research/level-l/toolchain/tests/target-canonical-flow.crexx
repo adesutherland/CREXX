@@ -351,6 +351,8 @@ integerpredicate: procedure = .int
   arg mode = .string
   failures = 0; fields = .object[]; ignored = .int; integer = 0; i = .int
   catalog = .llrxascatalog..catalog
+  ignoredarithmetic = .int; ignoredarithmetic = 0; ignorededges = .int; ignorededges = 0
+  delivery = .lltargetcfg..edge
   draft = .lltarget..draft('integer.predicate.' || mode,'fixture:integer.predicate',0)
   at = draft.synthetic('independent integer edge and affine selector contract')
   body = draft.procedure('main',2,at,'',1)
@@ -374,6 +376,14 @@ integerpredicate: procedure = .int
   fields[2] = body.reg('a',0) as .object; fields[3] = .lltarget..operand.integer(0) as .object
   branch = 'ble'; if mode = 'zero' then branch = 'bne'
   guarded = body.emit(branch,fields,at)
+  if mode = 'positive' then do
+    /* The destination is irrelevant to the guarded count. Its synchronous
+     * overflow route skips without a handler, but does not commit IADD. */
+    ignored = one(body,'null',body.reg('r',1),at)
+    call objectarraydrop fields; fields[1] = body.reg('r',1) as .object
+    fields[2] = body.reg('a',0) as .object; fields[3] = .lltarget..operand.integer(1) as .object
+    ignoredarithmetic = body.emit('iadd',fields,at)
+  end
   if mode = 'changed' then do
     call objectarraydrop fields; fields[1] = body.reg('a',0) as .object; fields[2] = .lltarget..operand.integer(0) as .object
     ignored = body.emit('load',fields,at)
@@ -424,6 +434,15 @@ integerpredicate: procedure = .int
   flow = .lltargetflow..analysis(reference target,reference profile,reference cfg)
   failures = failures + check(flow.status() = 'ok','integer predicate flow ' || mode || ': ' || flow.message())
   if flow.status() <> 'ok' then return failures
+  if mode = 'positive' then do
+    do i = 1 to cfg.outedges(ignoredarithmetic)
+      delivery = cfg.outedge(ignoredarithmetic,i)
+      if delivery.role() <> 'skip' | delivery.exposure() <> 'program-default-ignore' | delivery.phase() <> 'before' then iterate
+      ignorededges = ignorededges + 1
+      failures = failures + check(flow.defaultignore(delivery.id()) & flow.committedignore(delivery) = 0,'synchronous default IGNORE is handler-free without committing arithmetic')
+    end
+    failures = failures + check(ignorededges > 0,'guarded arithmetic has a real synchronous default-IGNORE continuation')
+  end
   catalog = .llrxascatalog..catalog(); guard = target.at(guarded); relation = 3
   if mode = 'zero' then relation = 5
   failures = failures + check(catalog.integerbranchrelation(guard.opcode()) = relation & catalog.integerbranchleft(guard.opcode()) = 2 & catalog.integerbranchright(guard.opcode()) = 3,'prepared integer relation and operand columns ' || mode)
@@ -450,6 +469,115 @@ integerpredicate: procedure = .int
   end
   return failures
 
+/** Handwritten status oracle, independent of generated output. ABI/library
+ * band replacement, OR and ordered fused writes preserve unrelated bands.
+ * Masked reads capture the old flags even when the integer destination aliases
+ * the source; a true ANY test needs less information than a complete mask. */
+flagprojection: procedure = .int
+  failures = 0; fields = .object[]; points = .int[]; i = .int; integer = 0; ignored = .int; number = .int
+  value = .lltargetflow..valuefact; literal = .lltarget..operand; domain = .lltargettransfer..domain
+  catalog = .llrxascatalog..catalog(); abi = catalog.flagmask('compiler-abi'); present = catalog.flagmask('value')
+  draft = .lltarget..draft('flag.projection','fixture:flag.projection',0)
+  at = draft.synthetic('independent public bands, masked status and ANY-set facts')
+  body = draft.procedure('main',6,at)
+  fields[1] = body.reg('r',0) as .object; fields[2] = .lltarget..operand.integer(0) as .object
+  points[1] = body.emit('settp',fields,at)
+  fields[2] = .lltarget..operand.integer(256) as .object; points[2] = body.emit('setortp',fields,at)
+  fields[1] = body.reg('r',1) as .object; fields[2] = body.reg('r',0) as .object; fields[3] = .lltarget..operand.integer(256) as .object
+  points[3] = body.emit('getandtp',fields,at)
+  fields[1] = body.reg('r',0) as .object; points[4] = body.emit('getandtp',fields,at)
+  call objectarraydrop fields; fields[1] = body.reg('r',2) as .object; fields[2] = body.reg('r',0) as .object
+  points[5] = body.emit('gettp',fields,at)
+  fields[1] = body.reg('r',3) as .object; fields[3] = .lltarget..operand.integer(4294967296) as .object
+  points[6] = body.emit('getandtp',fields,at)
+  fields[3] = .lltarget..operand.integer(-1) as .object; points[7] = body.emit('getandtp',fields,at)
+  call objectarraydrop fields; fields[1] = body.reg('r',0) as .object; fields[2] = .lltarget..operand.integer(1024) as .object
+  ignored = body.emit('settp',fields,at)
+  fields[2] = .lltarget..operand.integer(0) as .object; points[8] = body.emit('settp',fields,at)
+  fields[2] = .lltarget..operand.integer(512) as .object; ignored = body.emit('settp',fields,at)
+  fields[2] = .lltarget..operand.integer(256) as .object; ignored = body.emit('setortp',fields,at)
+  fields[2] = .lltarget..operand.integer(65536) as .object; ignored = body.emit('settp',fields,at)
+  fields[2] = .lltarget..operand.integer(131072) as .object; points[9] = body.emit('settp',fields,at)
+  fields[1] = body.reg('a',1) as .object; fields[2] = .lltarget..operand.integer(256) as .object
+  points[10] = body.emit('setortp',fields,at)
+  fields[1] = body.reg('r',5) as .object; fields[2] = .lltarget..operand.integer(0) as .object; ignored = body.emit('settp',fields,at)
+  fields[2] = .lltarget..operand.integer(1024) as .object; ignored = body.emit('settp',fields,at)
+  fields[1] = .lltarget..operand.symbol('public.next') as .object; fields[2] = body.reg('r',5) as .object
+  points[11] = body.emit('brtpt',fields,at)
+  call objectarraydrop fields; fields[1] = .lltarget..operand.symbol('public.next') as .object; ignored = body.record('label',fields,at)
+  fields[1] = .lltarget..operand.symbol('masked.next') as .object; fields[2] = body.reg('r',5) as .object; fields[3] = .lltarget..operand.integer(1024) as .object
+  points[12] = body.emit('brtpandt',fields,at)
+  call objectarraydrop fields; fields[1] = .lltarget..operand.symbol('masked.next') as .object; ignored = body.record('label',fields,at)
+  ignored = one(body,'ret',.lltarget..operand.integer(0),at)
+  body = draft.procedure('fused',4,at)
+  fields[1] = body.reg('r',0) as .object; fields[2] = .lltarget..operand.integer(256) as .object
+  fields[3] = body.reg('r',1) as .object; fields[4] = body.reg('r',2) as .object; fields[5] = body.reg('r',3) as .object
+  points[13] = body.emit('settpswapsettpswap',fields,at)
+  call objectarraydrop fields; fields[1] = body.reg('r',1) as .object
+  fields[2] = .lltarget..operand.integer(17) as .object; fields[3] = .lltarget..operand.integer(512) as .object
+  points[14] = body.emit('loadsettp',fields,at)
+  call objectarraydrop fields; fields[1] = body.reg('r',1) as .object; fields[2] = .lltarget..operand.integer(1024) as .object
+  ignored = body.emit('settp',fields,at)
+  fields[2] = .lltarget..operand.string('text' as .binary) as .object; fields[3] = .lltarget..operand.integer(256) as .object
+  points[15] = body.emit('loadsettp',fields,at)
+  fields[1] = body.reg('r',2) as .object; fields[2] = .lltarget..operand.integer(23) as .object
+  fields[3] = body.reg('r',2) as .object; fields[4] = .lltarget..operand.integer(512) as .object
+  points[16] = body.emit('loadsettp2',fields,at)
+  ignored = one(body,'ret',.lltarget..operand.integer(0),at)
+  source = draft.finish()
+  failures = failures + check(source.valid(),'handwritten public flag source validates: ' || source.error())
+  if source.valid() = 0 then return failures
+  /* These multi-instruction expectations exclude inherited returning handlers.
+   * Untouched/borrowed status bits remain explicitly unknown below. */
+  profile = .lltargettransfer..profile.closedmain(reference source,source.procedureid('main'),'closed-main-default-halt.v1')
+  cfg = .lltargetcfg..graph(reference source,reference profile)
+  flow = .lltargetflow..analysis(reference source,reference profile,reference cfg,10000000)
+  failures = failures + check(flow.status() = 'ok','public flag flow completes: ' || flow.message())
+  if flow.status() <> 'ok' then return failures
+  do i = 1 to profile.domains()
+    domain = profile.domain(i)
+    if domain.kind() = 'component' & domain.nativebit() = catalog.componentmask('I') then integer = i
+  end
+  failures = failures + check(flow.anyflagsat(points[1],'r',0,abi,1) = 0,'SETTP zero clears every ABI flag')
+  value = flow.maskedflagsat(points[1],'r',0,catalog.flagmask('private'),1)
+  failures = failures + check(value.known() = 0,'SETTP zero cannot invent preserved VM-private flags')
+  do i = 3 to 4
+    number = 0; if i = 3 then number = 1
+    value = flow.componentat(points[i],'r',number,integer,1); literal = value.literal()
+    failures = failures + check(value.known() & literal.index() = 256,'masked GET captures flags before integer writes, including same-register destination ' || i)
+  end
+  value = flow.componentat(points[5],'r',2,integer,1)
+  failures = failures + check(value.known() = 0 & value.availability() = 'defined','unknown readable flags yield a defined unknown GETTP integer')
+  value = flow.componentat(points[6],'r',3,integer,1); literal = value.literal()
+  failures = failures + check(value.known() & literal.index() = 0,'mask bits above native uint32/readable status cannot leak into the result')
+  value = flow.componentat(points[7],'r',3,integer,1)
+  failures = failures + check(value.known() = 0 & value.availability() = 'defined','negative literal mask is restricted to native readable bits')
+  value = flow.maskedflagsat(points[8],'r',0,catalog.flagmask('language'),1); literal = value.literal()
+  failures = failures + check(value.known() & literal.index() = 1024,'SETTP zero preserves the previously defined language band')
+  value = flow.maskedflagsat(points[9],'r',0,catalog.flagmask('public-writable'),1); literal = value.literal()
+  failures = failures + check(value.known() & literal.index() = 132864,'nonzero SETTP replaces its requested band and preserves other public bands')
+  value = flow.maskedflagsat(points[10],'a',1,abi,1)
+  failures = failures + check(flow.anyflagsat(points[10],'a',1,abi,1) = 1 & value.known() = 0,'one known set flag proves ANY without inventing the other selected bit')
+  failures = failures + check(flow.anyflagsat(points[10],'a',2,abi) = -1,'unknown or missing selected flag domains never imply clear')
+  failures = failures + check(flow.anyflagsat(points[11],'r',5,catalog.flagmaskfixed(catalog.find('brtpt','LR'))) = 0,'unmasked ANY branch excludes the protected language band')
+  failures = failures + check(flow.anyflagsat(points[12],'r',5,1024) = 1,'explicit masked ANY branch can observe a language bit')
+  value = flow.maskedflagsat(points[13],'r',1,present,1); literal = value.literal()
+  failures = failures + check(value.known() & literal.index() = 256,'first fused band write follows its subsequent swap')
+  value = flow.maskedflagsat(points[13],'r',3,present,1); literal = value.literal()
+  failures = failures + check(value.known() & literal.index() = 256,'second fused band write is retained in ordered preparation')
+  value = flow.componentat(points[14],'r',1,integer,1); literal = value.literal()
+  failures = failures + check(value.known() & literal.index() = 17 & flow.anyflagsat(points[14],'r',1,512,1) = 1 & flow.anyflagsat(points[14],'r',1,256,1) = 0,'field LOADSETTP defines its payload and replaces the requested ABI band')
+  value = flow.maskedflagsat(points[15],'r',1,abi,1); literal = value.literal()
+  failures = failures + check(value.known() & literal.index() = 256,'string LOADSETTP publishes its final exact ABI bits after setter duties')
+  value = flow.maskedflagsat(points[15],'r',1,catalog.flagmask('language'),1)
+  failures = failures + check(value.known() = 0,'final band projection does not erase prior string-setter status uncertainty')
+  value = flow.componentat(points[16],'r',2,integer,1); literal = value.literal()
+  failures = failures + check(value.known() & literal.index() = 23 & flow.anyflagsat(points[16],'r',2,512,1) = 1,'LOADSETTP2 preserves setter-then-flags order when the targets alias')
+  ignored = flow.limitremaining(1,67108864)
+  value = flow.maskedflagsat(points[9],'r',0,abi,1)
+  failures = failures + check(value.known() = 0 & flow.status() = 'limit' & flow.anyflagsat(points[9],'r',0,abi,1) = -1,'limited status queries publish no value or ANY decision')
+  return failures
+
 main: procedure = .int
   failures = calls(0) + calls(1) + calls(2)
   failures = failures + counted(0) + counted(1) + counted(2) + counted(3)
@@ -458,6 +586,7 @@ main: procedure = .int
   failures = failures + integerpredicate('zero-id') + integerpredicate('different-zero-id') + integerpredicate('rebound')
   failures = failures + integerpredicate('custom')
   failures = failures + integerpredicate('entry-backedge')
+  failures = failures + flagprojection()
   say 'TARGET_CANONICAL_FLOW|held=signal-policy-handler-union'
   say 'TARGET_CANONICAL_FLOW|failures=' || failures
   return failures

@@ -637,6 +637,14 @@ numeric order, clears ignored signals during the scan, and clears the selected
 non-breakpoint signal before handling it. `BREAKPOINT` remains pending until
 `bpoff`, which lets the debugger/trace path keep stepping.
 
+IGNORE invokes no Rexx handler and adds no handler writes or pointer rebinding
+before continuation. This delivery property does not mean the source instruction
+succeeded: synchronous failures retain the before/partial/after write contract
+in `binutils/include/rxopsignals.h`. A continuation after such a failure can
+skip work or retain partial writes. Only asynchronous after delivery follows an
+already selected normal successor. Static clients must preserve the source
+instruction's own possible effects separately from handler-free delivery.
+
 An asynchronous signal handler must not depend on delivery occurring before
 or after a surrounding call's numeric settings, signal policy, register
 bindings or other program state are set or restored. Delivery can occur

@@ -1106,6 +1106,7 @@ profile: class
   event: method = .int
     arg opid = .int, kind = .string, subject = .int, domainid = .int, sourcekind = 'none', sourceid = 0, ?literal = .lltarget..operand, certainty = 'must', path = 'normal', phase = 'none', detail = '', offset = 0, observation = 'unknown', intrinsicfootprint = 0, sourcedomain = 0, derivation = 0, contextmask = 0
     ref = .lltargettransfer..refview; referenced = .lltarget..record; described = .lltargettransfer..domain
+    catalog = .llrxascatalog..catalog
     if operation(opid) = 0 then return 0
     if wordpos(kind,'read observe transport write clear derive flagwrite link unlink swap context policy call callcapture capture resize status select external callback return lifetime edge raise unknown') = 0 | wordpos(sourcekind,'none reference captured literal unknown') = 0 | wordpos(certainty,'must may unknown') = 0 | wordpos(path,'normal failure all') = 0 | wordpos(phase,'none before partial after unknown') = 0 then do
       call reject('invalid','LL_TARGET_TRANSFER: event tags'); return 0
@@ -1157,6 +1158,16 @@ profile: class
     end
     else if sourceid <> 0 then do; call reject('invalid','LL_TARGET_TRANSFER: unexpected source reference'); return 0; end
     if ?literal = 0 then literal = .lltarget..operand()
+    if detail = 'catalog.flags.masked' then do
+      catalog = .llrxascatalog..catalog()
+      if kind <> 'capture' | sourcekind <> 'reference' | domainid = 0 | certainty <> 'must' | offset < 0 | offset > catalog.flagmask('readable') then do
+        call reject('invalid','LL_TARGET_TRANSFER: masked flag capture'); return 0
+      end
+      described = _domains[domainid]
+      if described.kind() <> 'component' | described.nativebit() <> catalog.componentmask('I') then do
+        call reject('invalid','LL_TARGET_TRANSFER: masked flag integer destination'); return 0
+      end
+    end
     if sourcekind = 'literal' then do
       if literal.kind() = '' | literal.kind() = 'R' then do; call reject('invalid','LL_TARGET_TRANSFER: typed literal expected'); return 0; end
     end
@@ -1284,6 +1295,7 @@ profile: class
     program = .bindingprogram; integerdomain = .int; selectionkind = .int; windowref = .int
     hookcaptures = .int[]; derivationcapture = .int; sourcedomain = .int; derivation = .int; derivationcontext = .int
     contextreads = .int; contextwrites = .int; contextreader = .int
+    flagrule = .string; flagcapture = .int; flagreadmask = .int; flagwriter = .int; selectedmask = .int
     target = dereference _owner; catalog = .llrxascatalog..catalog(); value = .lltarget..operand
     do n = 1 to target.records()
       item = target.record(n); opid = item.id()
@@ -1320,6 +1332,7 @@ profile: class
         iterate
       end
       code = item.opcode(); phase = word('none before after partial unknown',catalog.signalphase(code) + 1)
+      flagrule = catalog.flagrule(code); flagcapture = 0; flagreadmask = 0
       contextreads = catalog.contextreadmask(code); contextwrites = catalog.contextwritemask(code)
       if catalog.callbackobligations(code) <> 0 then do
         /* A callback's complete numeric footprint needs every public field,
@@ -1378,6 +1391,16 @@ profile: class
        * binding. The final barrier consumes these immutable cells, never a
        * later pointee that an earlier action may have replaced. */
       hookcaptures = callbackcaptures(opid,refs,binding)
+      if flagrule = 'masked-read' & binding = 0 then do
+        flagreadmask = catalog.flagmaskfixed(code)
+        if catalog.flagmaskoperand(code) > 0 then do
+          field = item.operand(catalog.flagmaskoperand(code)); selectedmask = field.index()
+          assembler iand flagreadmask,flagreadmask,selectedmask
+        end
+        integerdomain = adddomain('component','component.bit.0',catalog.componentmask('I'))
+        call domainevents(opid,'read',refs[catalog.flagsource(code)],flagreadmask,'flag')
+        flagcapture = event(opid,'capture',0,integerdomain,'reference',refs[catalog.flagsource(code)],.lltarget..operand(),'must','all','before','catalog.flags.masked',flagreadmask)
+      end
       derivationcapture = 0; sourcedomain = 0; derivation = catalog.derivation(code); derivationcontext = 0
       if derivation > 0 & binding = 0 then do
         sourceordinal = catalog.derivationsource(code) + 1
@@ -1454,7 +1477,15 @@ profile: class
             if mask > 0 then call domainevents(opid,'write',refid,mask,'component','may')
           end
           else if catalog.maywritecomponents(code,j) > 0 then ignored = event(opid,'write',refid,0,'none',0,.lltarget..operand(),'may')
-          call domainevents(opid,'flagwrite',refid,catalog.maywriteflags(code,j),'flag','may')
+          flagwriter = catalog.flagtarget(code) = j & wordpos(flagrule,'band-replace or') > 0
+          if flagwriter then do
+            /* A fused payload setter precedes the final public band update.
+             * Its independent private/language/status duties remain unknown. */
+            if catalog.valuewriter(code,j) = 'setter' then call domainevents(opid,'flagwrite',refid,catalog.maywriteflags(code,j),'flag','may')
+            field = item.operand(catalog.flagliteral(code))
+            call literalflagevents(opid,refid,field,flagrule)
+          end
+          else call domainevents(opid,'flagwrite',refid,catalog.maywriteflags(code,j),'flag','may')
           call domainevents(opid,'clear',refid,catalog.clearcomponents(code,j))
           source = catalog.transportsource(code)
           if source > 0 & source <> j then call domainevents(opid,'transport',refid,catalog.transportcomponents(code),'component','must','normal','none','reference',refs[source])
@@ -1484,6 +1515,7 @@ profile: class
         end
         if catalog.failurewrites(code,j) then call maskevents(opid,'write',refid,catalog.failurecomponents(code),'may','failure',phase)
       end
+      if flagcapture > 0 then ignored = event(opid,'transport',refs[catalog.flagtarget(code)],integerdomain,'captured',flagcapture,.lltarget..operand(),'must','normal')
       if derivationcapture > 0 then do
         do j = 1 to item.operands()
           if refs[j] = 0 | catalog.writes(code,j) = 0 then iterate
@@ -1786,6 +1818,38 @@ profile: class
       if mask > 0 then bit = bit * 2
     end
     return
+  /** SETTP replaces only requested public bands. Its zero request preserves
+   * VM-private and language bits; OR defines only the requested set bits.
+   * Ordered compound recipes invoke this same projection at every step. */
+  literalflagevents: method = .void
+    arg opid = .int, subject = .int, literal = .lltarget..operand, rule = .string, path = 'normal', phase = 'none'
+    catalog = .llrxascatalog..catalog(); requested = .int; writable = .int; affected = 0
+    band = .int; selected = .int; i = .int; bit = 1; ordinal = 0; state = .int; domainid = .int
+    if literal.kind() <> 'I' | wordpos(rule,'band-replace or') = 0 then do
+      call unknown(opid,'flags','catalog.flag.literal.rule.unknown'); return
+    end
+    requested = literal.index(); writable = catalog.flagmask('public-writable')
+    assembler iand requested,requested,writable
+    if rule = 'or' then affected = requested
+    else if requested = 0 then do
+      affected = catalog.flagmask('public-test')
+    end
+    else do i = 1 to 4
+      band = catalog.flagmask(word('compiler-abi language library user',i))
+      assembler iand selected,requested,band
+      if selected <> 0 then assembler ior affected,affected,band
+    end
+    do while affected > 0
+      if reserve(0,1) = 0 then return
+      if affected % 2 then do
+        domainid = adddomain('flag','flag.bit.' || ordinal,bit)
+        state = (requested <idiv> bit) % 2
+        ignored = event(opid,'flagwrite',subject,domainid,'literal',0,.lltarget..operand.integer(state),'must',path,phase,'catalog.flags.literal')
+      end
+      affected = affected <idiv> 2; ordinal = ordinal + 1
+      if affected > 0 then bit = bit * 2
+    end
+    return
   checkedprogram: method = .bindingprogram
     arg opid = .int, recipe = .string, allowempty = 0
     item = .lltarget..record(_graph,opid)
@@ -1860,7 +1924,10 @@ profile: class
           ignored = sourceevent(opid,'write',subject,integer,b,refs,0,'setter.integer')
         end
         when kind = 'clear' then ignored = event(opid,'clear',subject,0,'none',0,.lltarget..operand(),'must','all','after','value.reset')
-        when kind = 'flags' then call domainevents(opid,'flagwrite',subject,catalog.maywriteflags(item.opcode(),a),'flag','may','all','after')
+        when kind = 'flags' then do
+          literal = item.operand(b)
+          call literalflagevents(opid,subject,literal,'band-replace','all','after')
+        end
         when kind = 'captureint' | kind = 'captureindex' then do
           if kind = 'captureindex' then do
             value = item.operand(b); offset = value.index()

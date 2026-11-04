@@ -1,0 +1,1441 @@
+/* cREXX License (MIT). Bounded optional cleanup over checked target owners. */
+options levelb
+namespace lltargetcleanup expose cleanup result
+import rxfnsb
+import llir
+import llirgraph
+import llrxas
+import llrxascatalog
+import lltarget
+import lltargettransfer
+import lltargetcfg
+import lltargetflow
+import lltargetremap
+import lltargetnormalize
+
+unique: procedure = .void
+  arg expose items = .int[], value = .int
+  do i = 1 to items[0]; if items[i] = value then return; end
+  items[items[0] + 1] = value
+  return
+
+/** Optional failure owns the original validated input, never a partial edit. */
+result: class
+  _status = .string
+  _reason = .string
+  _module = .lltarget..module
+  _work = .int
+  _bytes = .int
+  *: factory
+    arg status = .string, reason = .string, module = .lltarget..module, work = .int, bytes = .int
+    _status = status; _reason = reason; _module = module; _work = work; _bytes = bytes
+    return
+  status: method = .string
+    return _status
+  message: method = .string
+    return _reason
+  result: method = .lltarget..module
+    return _module
+  usedwork: method = .int
+    return _work
+  usedbytes: method = .int
+    return _bytes
+
+edit: class
+  _fields = .object[]
+  _name = .string
+  *: factory
+    arg fields = .object[], name = .string
+    _fields = fields; _name = name
+    return
+  fields: method = .object[]
+    return _fields
+  name: method = .string
+    return _name
+
+/** Allocation facts concern private cells, never the values behind a link.
+ * Kind zero is pinned, one an isolated scalar cell, two a pointer-view cell. */
+frame: class
+  _locals = .int
+  _owned = .int
+  _allowed = .int
+  _kind = .int[]
+  _seen = .int[]
+  _register = .lltarget..operand[]
+  _domain = .int[]
+  _mapping = .int[]
+  _extent = .int
+  _definitions = .int[]
+  _first = .int[]
+  _last = .int[]
+  _redirect = .int[]
+  _views = .int[]
+  _returnpins = .int[]
+  _families = .int[]
+  _bindingunsafe = .int[]
+  *: factory
+    arg locals = .int, owned = .int
+    _locals = locals; _owned = owned; _extent = locals
+    do i = 0 to locals - 1
+      _kind[i + 1] = 0; _mapping[i + 1] = i; _redirect[i + 1] = i
+      _families[i + 1] = 0; _bindingunsafe[i + 1] = 0
+      if i < owned then _kind[i + 1] = 1
+    end
+    return
+  allow: method = .void
+    arg value = .int
+    _allowed = value
+    return
+  allowed: method = .int
+    return _allowed
+  kind: method = .int
+    arg index = .int
+    if index < 0 | index >= _locals then return 0
+    return _kind[index + 1]
+  pin: method = .void
+    arg index = .int
+    if index >= 0 & index < _locals then _kind[index + 1] = 0
+    return
+  pinreturn: method = .void
+    arg index = .int
+    call pin(index)
+    if index >= 0 & index < _locals then _returnpins[index + 1] = 1
+    return
+  returnpinned: method = .int
+    arg index = .int
+    return _returnpins[index + 1]
+  binding: method = .void
+    arg index = .int
+    if index >= 0 & index < _owned then do; if _kind[index + 1] <> 0 then _kind[index + 1] = 2; end
+    return
+  register: method = .void
+    arg value = .lltarget..operand
+    if value.bank() <> 'r' | value.index() >= _locals then return
+    _seen[value.index() + 1] = 1; _register[value.index() + 1] = value
+    return
+  value: method = .lltarget..operand
+    arg index = .int
+    if _seen[index + 1] then return _register[index + 1]
+    return .lltarget..operand()
+  domain: method = .int
+    arg index = .int
+    return _domain[index + 1]
+  setdomain: method = .void
+    arg index = .int, value = .int
+    _domain[index + 1] = value
+    return
+  assign: method = .void
+    arg index = .int, value = .int
+    _mapping[index + 1] = value
+    return
+  assigned: method = .int
+    arg index = .int
+    return _mapping[index + 1]
+  touch: method = .void
+    arg index = .int, ordinal = .int
+    if _first[index + 1] = 0 then _first[index + 1] = ordinal
+    _last[index + 1] = ordinal; return
+  first: method = .int
+    arg index = .int
+    return _first[index + 1]
+  last: method = .int
+    arg index = .int
+    return _last[index + 1]
+  redirect: method = .int
+    arg index = .int
+    return _redirect[index + 1]
+  redirectto: method = .void
+    arg index = .int, destination = .int
+    _redirect[index + 1] = destination; return
+  familymark: method = .void
+    arg index = .int
+    _families[index + 1] = 1; return
+  family: method = .int
+    arg index = .int
+    return _families[index + 1]
+  unsafeview: method = .void
+    arg index = .int
+    _bindingunsafe[index + 1] = 1; return
+  bindingunsafe: method = .int
+    arg index = .int
+    return _bindingunsafe[index + 1]
+  view: method = .int
+    arg index = .int
+    return _views[index + 1]
+  viewat: method = .void
+    arg index = .int, operation = .int
+    _views[index + 1] = operation; return
+  definition: method = .int
+    arg index = .int
+    return _definitions[index + 1]
+  define: method = .void
+    arg index = .int, operation = .int
+    _definitions[index + 1] = operation; return
+  extent: method = .int
+    return _extent
+  resize: method = .void
+    arg value = .int
+    _extent = value
+    return
+
+request: class
+  _original = .lltarget..module
+  _current = .lltarget..module
+  _affected = .string[]
+  _status = .string
+  _reason = .string
+  _work = .int
+  _bytes = .int
+  _worklimit = .int
+  _bytelimit = .int
+  _profile = .lltargettransfer..profile
+  _cfg = .lltargetcfg..graph
+  _flow = .lltargetflow..analysis
+  _live = .llirgraph..live
+  _access = .llirgraph..access
+  _flowwork = .int
+  _flowbytes = .int
+  _flowready = .int
+  _frames = .frame[]
+  _selected = .int[]
+  _edited = .int[]
+  _edits = .edit[]
+  _drop = .int[]
+  _regions = .int[]
+  _integer = .int
+  _changes = .int
+  _phase = .string
+  _renderround = .int
+  _previous = .int[]
+  _previousview = .int[]
+  _viewops = .int[]
+  _links = .int[]
+  _linkactions = .int[]
+  _labels = .stem
+  _ordinal = .int[]
+  _nextcode = .int[]
+  _entries = .int
+  _permuted = .int
+  _permutedfunctions = .int[]
+  _renderwork = .int
+  _localwork = .int
+  _quietready = .int[]
+  _quietvalue = .int[]
+  *: factory
+    arg owner = reference .lltarget..module, affected = .string[], work = .int, bytes = .int, entries = .int
+    _entries = entries
+    _status = 'ok'; _worklimit = work; _bytelimit = bytes; _affected = affected
+    if <refvalid>(owner) = 0 then do; _status = 'invalid'; _reason = 'cleanup.owner.expired'; return; end
+    source = dereference owner; _original = source; _current = source
+    if source.valid() = 0 then do; _status = 'invalid'; _reason = source.error(); end
+    if work < 1 | bytes < 1 then do; _status = 'limit'; _reason = 'cleanup.allowance.unavailable'; end
+    return
+  charge: method = .int
+    arg work = .int, bytes = 0
+    if _status <> 'ok' then return 0
+    /* Lazy flow work belongs to this same enclosing request. Settle it
+     * before direct scans, then tighten its existing remaining allowance. */
+    if _flowready then do
+      pendingwork = _flow.usedwork(); pendingbytes = _flow.usedbytes()
+      flowwork = pendingwork - _flowwork; flowbytes = max(0,pendingbytes - _flowbytes)
+      if flowwork > _worklimit - _work | flowbytes > _bytelimit - _bytes then do
+        _status = 'limit'; _reason = 'cleanup.flow.accounting'; return 0
+      end
+      _work = _work + flowwork; _bytes = _bytes + flowbytes
+      _flowwork = pendingwork; _flowbytes = pendingbytes
+    end
+    if work < 0 | bytes < 0 | work > _worklimit - _work | bytes > _bytelimit - _bytes then do
+      _status = 'limit'; _reason = 'cleanup.work.or.bytes'; return 0
+    end
+    _work = _work + work; _bytes = _bytes + bytes
+    if _flowready then ignored = _flow.limitremaining(_worklimit - _work,_bytelimit - _bytes)
+    return 1
+  stop: method = .int
+    arg reason = .string, status = 'unknown'
+    if _status = 'ok' then do; _status = status; _reason = reason; end
+    return 0
+  settle: method = .int
+    status = _flow.status()
+    if charge(0) = 0 then return 0
+    if status <> 'ok' then return stop(_flow.message(),status)
+    return 1
+  facts: method = .int
+    i = .int; j = .int; f = .int; mainfunction = .int; roots = .int[]; domain = .lltargettransfer..domain
+    _flowready = 0
+    assembler setattrs roots,0
+    if charge((_affected[0] + 1) * (_current.procedures() * 2 + 1),_affected[0] * 8 + 8) = 0 then return 0
+    do i = 1 to _affected[0]
+      f = _current.procedureid(_affected[i])
+      if f < 2 then return stop('cleanup.affected.procedure.invalid','invalid')
+      call unique roots,f
+    end
+    if roots[0] = 0 then return stop('cleanup.affected.empty','invalid')
+    mainfunction = _current.procedureid('main')
+    if mainfunction > 1 then call unique roots,mainfunction
+    _profile = .lltargettransfer..profile(reference _current,_worklimit - _work,_bytelimit - _bytes)
+    status = _profile.status()
+    if charge(_profile.usedwork(),_profile.usedbytes()) = 0 then return 0
+    if status <> 'ok' then return stop(_profile.message(),_profile.status())
+    _cfg = .lltargetcfg..graph(reference _current,reference _profile,_worklimit - _work,_bytelimit - _bytes)
+    status = _cfg.status()
+    if charge(_cfg.usedwork(),_cfg.usedbytes()) = 0 then return 0
+    if status <> 'ok' then return stop(_cfg.message(),_cfg.status())
+    _flow = .lltargetflow..analysis.scopedroots(reference _current,reference _profile,reference _cfg,roots,_worklimit - _work,_bytelimit - _bytes)
+    _flowwork = 0; _flowbytes = 0; _flowready = 1
+    if settle() = 0 then return 0
+    assembler setattrs _frames,0; assembler setattrs _selected,0; assembler setattrs _permutedfunctions,0
+    assembler setattrs _edited,0; assembler setattrs _edits,0; assembler setattrs _drop,0
+    assembler setattrs _previousview,0; assembler setattrs _viewops,0
+    assembler setattrs _previous,0; assembler setattrs _regions,0
+    assembler setattrs _links,0; assembler setattrs _linkactions,0
+    assembler setattrs _ordinal,0; assembler setattrs _nextcode,0
+    _labels = .stem(); _renderwork = 0; _localwork = 0
+    assembler setattrs _quietready,0; assembler setattrs _quietvalue,0
+    _integer = 0; catalog = .llrxascatalog..catalog()
+    do i = 1 to _profile.domains()
+      domain = _profile.domain(i)
+      if domain.kind() = 'component' & domain.nativebit() = catalog.componentmask('I') then _integer = i
+    end
+    do i = 1 to _current.procedures()
+      body = _current.procedure(i); f = body.functionid()
+      if charge(body.locals() + 1,body.locals() * 128 + 64) = 0 then return 0
+      _localwork = _localwork + body.locals()
+      _frames[f] = .frame(body.locals(),body.ownedlocals())
+      _selected[f] = 0
+      do j = 1 to _affected[0]; if body.name() = _affected[j] then _selected[f] = 1; end
+    end
+    return inventory()
+  fields: method = .object[]
+    arg item = .lltarget..record
+    if _edited[item.id()] then return _edits[item.id()].fields()
+    fields = .object[]
+    call objectarraydrop fields
+    do i = 1 to item.operands(); fields[i] = item.operand(i) as .object; end
+    return fields
+  replace: method = .int
+    arg item = .lltarget..record, fields = .object[], name = ''
+    if name = '' then name = item.mnemonic()
+    if charge(fields[0] + 1,64 + fields[0] * 16) = 0 then return 0
+    _edited[item.id()] = 1; _edits[item.id()] = .edit(fields,name); _changes = _changes + 1
+    return 1
+  inventory: method = .int
+    i = .int; j = .int; k = .int; f = .int; affected = .int[]; departures = .int[]
+    action = .lltargettransfer..action; ref = .lltargettransfer..refview; value = .lltarget..operand
+    binding = .lltargetflow..storagefact; returned = .lltargetflow..storagefact
+    item = .lltarget..record; body = .lltarget..body
+    catalog = .llrxascatalog..catalog(); ordinal = .int; n = .int
+    assembler setattrs affected,0
+    assembler setattrs departures,0
+    do i = 1 to _current.procedures()
+      body = _current.procedure(i); f = body.functionid()
+      if _selected[f] = 0 then iterate
+      ownership = _profile.ownedtreeeffects(f,_worklimit - _work,_bytelimit - _bytes)
+      status = ownership.status()
+      if charge(ownership.usedwork(),ownership.usedbytes()) = 0 then return 0
+      if status = 'limit' | status = 'invalid' then return stop(ownership.reason(),status)
+      if ownership.valid() = 0 | ownership.directidentityfree() = 0 then iterate
+      affected[1] = f
+      if settle() = 0 then return 0
+      beforework = _flow.usedwork(); beforebytes = _flow.usedbytes()
+      placement = lltargetnormalize..placement(reference _current,affected,_worklimit - _work,_bytelimit - _bytes,reference _flow)
+      sharedwork = _flow.usedwork() - beforework; sharedbytes = max(0,_flow.usedbytes() - beforebytes)
+      if charge(max(0,placement.reservedwork() - sharedwork),max(0,placement.reservedbytes() - sharedbytes)) = 0 then return 0
+      if placement.status() = 'limit' | placement.status() = 'invalid' then return stop(placement.message(),placement.status())
+      if placement.status() = 'keep' then call _frames[f].allow(1)
+    end
+    do i = 1 to _current.records()
+      item = _current.record(i); f = item.procedureid()
+      if charge(item.operands() + item.registerrefs() + 1,16) = 0 then return 0
+      _renderwork = _renderwork + item.operands() + item.registerrefs() + 1
+      _ordinal[item.id()] = i
+      if f < 2 then iterate
+      if item.kind() = 'label' then do
+        value = item.operand(1); key = f || ':' || value.text()
+        if charge(length(key) + 1,length(key) + 32) = 0 then return 0
+        call _labels.set(key,item.id() as .string)
+      end
+      do j = 1 to item.registerrefs()
+        value = item.registerref(j); call _frames[f].register(value)
+        if value.bank() = 'r' then call _frames[f].touch(value.index(),i)
+      end
+      if item.kind() <> 'instruction' | _selected[f] = 0 then iterate
+      if catalog.returnsource(item.opcode()) > 0 & _cfg.physicaldeparture(item.id()) then do
+        if charge(1,8) = 0 then return 0
+        departures[departures[0] + 1] = item.id()
+      end
+      instruction = _profile.instruction(item.id())
+      ordinal = catalog.transportsource(item.opcode())
+      if ordinal > 0 then do
+        value = item.operand(1)
+        if value.kind() = 'R' & value.bank() = 'r' then do
+          _previous[item.id()] = _frames[f].definition(value.index())
+          call _frames[f].define(value.index(),item.id())
+        end
+      end
+      if instruction.complete('references') = 0 | instruction.complete('bindings') = 0 | instruction.complete('effects') = 0 | instruction.complete('observations') = 0 then call _frames[f].allow(0)
+      do j = 1 to instruction.references()
+        ref = instruction.ref(j)
+        if ref.kind() = 'window' then call _frames[f].allow(0)
+        if ref.kind() = 'address' & ref.addresskind() <> 'argument' then call _frames[f].allow(0)
+      end
+      do j = 1 to instruction.actions()
+        if charge(1) = 0 then return 0
+        action = instruction.action(j)
+        if wordpos(action.kind(),'unknown call select resize lifetime') > 0 then call _frames[f].allow(0)
+        if action.kind() = 'external' & action.intrinsicfootprint() = 0 then call _frames[f].allow(0)
+        if action.kind() = 'callback' then do
+          /* Physical return bookkeeping does not expose private cells.
+           * Keep the return and its source effects; an actual removed COPY
+           * still needs its independent point resource/hook proof. */
+          if _cfg.physicaldeparture(item.id()) then do
+            if wordpos(action.detail(),'catalog.callback.abi catalog.callback.departure') > 0 then do
+              if catalog.contextsynccontract() <> 'value-only-nonreentrant.v1' then call _frames[f].allow(0)
+              iterate
+            end
+          end
+          if _flow.callbackpossibleat(item.id(),j) & catalog.callbackvaluesurface(item.opcode()) <> 'bytes-snapshot' then call _frames[f].allow(0)
+        end
+        if wordpos(action.kind(),'link unlink swap') = 0 then iterate
+        if action.subject() < 1 then do; call _frames[f].allow(0); iterate; end
+        ref = _profile.ref(action.subject())
+        if ref.kind() = 'address' then do; call _frames[f].allow(0); iterate; end
+        if ref.bank() = 'r' then do
+          call _frames[f].binding(ref.index())
+          if action.kind() = 'link' then do
+            n = _viewops[0] + 1; _viewops[n] = item.id()
+            _previousview[n] = _frames[f].view(ref.index())
+            call _frames[f].viewat(ref.index(),n)
+          end
+        end
+        if action.sourcekind() = 'reference' then do
+          ref = _profile.ref(action.sourceid())
+          if ref.kind() = 'explicit' & ref.bank() = 'r' then call _frames[f].pin(ref.index())
+          if action.kind() = 'link' & ref.kind() = 'explicit' then do
+            n = _links[0] + 1; _links[n] = item.id(); _linkactions[n] = j
+          end
+        end
+      end
+    end
+    /* An unknown returned source keeps its own COPY/hook and binding views.
+     * It cannot veto earlier independent cells merely because later I/O
+     * made its resource facts unknown. All view kinds are now inventoried. */
+    do i = 1 to departures[0]
+      item = _current.at(departures[i]); f = item.procedureid()
+      if _frames[f].allowed() = 0 then iterate
+      value = item.operand(catalog.returnsource(item.opcode()))
+      if value.kind() <> 'R' then iterate
+      if emptyat(item.id(),value) then iterate
+      if value.bank() = 'r' then call _frames[f].pinreturn(value.index())
+      returned = _flow.storageat(item.id(),value.bank(),value.index())
+      body = _current.body(f)
+      do j = 0 to body.locals() - 1
+        if charge(1) = 0 then return 0
+        if _frames[f].kind(j) <> 2 then iterate
+        binding = _flow.storageat(item.id(),'r',j)
+        if returned.active() = 0 | binding.active() = 0 | returned.active() = binding.active() then call _frames[f].pinreturn(j)
+      end
+    end
+    return settle()
+  emptyat: method = .int
+    arg operation = .int, value = .lltarget..operand, anchor = 'active', requirecapacity = 0
+    if value.kind() <> 'R' then return 0
+    resource = _flow.resourceat(operation,value.bank(),value.index(),0,anchor)
+    if settle() = 0 then return 0
+    if resource.valid() = 0 | resource.storage() = 0 | resource.live() = 0 then return 0
+    if resource.referenceabsent() = 0 | resource.nativeabsent() = 0 | resource.activeempty() = 0 then return 0
+    if requirecapacity then return resource.capacityempty()
+    return 1
+  quiet: method = .int
+    arg item = .lltarget..record
+    i = .int
+    if _quietready[item.id()] then return _quietvalue[item.id()]
+    catalog = .llrxascatalog..catalog(); instruction = _profile.instruction(item.id())
+    if charge(instruction.actions() + 1,16) = 0 then return 0
+    _quietready[item.id()] = 1
+    if catalog.signalstate(item.opcode()) <> 0 | catalog.callinvokes(item.opcode()) | catalog.contextwritemask(item.opcode()) <> 0 then return 0
+    if instruction.complete('effects') = 0 | instruction.complete('components') = 0 then return 0
+    do i = 1 to instruction.actions()
+      action = instruction.action(i)
+      if action.kind() = 'unknown' then return 0
+      if action.kind() = 'external' & action.intrinsicfootprint() = 0 then return 0
+      if action.kind() = 'callback' then do; if _flow.callbackpossibleat(item.id(),i) then return 0; end
+      if wordpos(action.kind(),'link unlink swap resize lifetime policy call') > 0 then return 0
+    end
+    value = .lltarget..operand
+    ordinal = catalog.transportsource(item.opcode())
+    if ordinal > 0 then do
+      resources = catalog.componentmask('reference'); bit = catalog.componentmask('native-payload')
+      assembler ior resources,resources,bit
+      bit = catalog.componentmask('attribute-count'); assembler ior resources,resources,bit
+      transported = catalog.transportcomponents(item.opcode()); overlap = .int
+      assembler iand overlap,resources,transported
+      if overlap > 0 then do
+        value = item.operand(ordinal)
+        if value.kind() = 'R' then do; if emptyat(item.id(),value) = 0 then return 0; end
+      end
+    end
+    _quietvalue[item.id()] = 1; return 1
+  /** Bounded backwards reachability over the existing CFG, not a value solver.
+   * A closed owned scalar cannot be reached through an unresolved borrowed
+   * pointer: no identity ingress/address capture/physical observer was admitted. */
+  stable: method = .int
+    arg first = .int, last = .int, value = .lltarget..operand, writes = 1
+    index = dereference _cfg.index(); firstblock = _cfg.projectedblock(first); lastblock = _cfg.projectedblock(last)
+    if index.dominates(firstblock,lastblock) = 0 then return 0
+    before = _flow.storageat(first,value.bank(),value.index()); after = _flow.storageat(last,value.bank(),value.index())
+    if writes <> 2 then do; if before.active() = 0 | before.active() <> after.active() then return 0; end
+    pending = .int[]; seen = .int[]
+    assembler setattrs pending,0; assembler setattrs seen,0
+    pending[1] = lastblock; head = 1
+    catalog = .llrxascatalog..catalog(); edge = .lltargetcfg..edge; operand = .lltarget..operand
+    i = .int; j = .int; p = .int; op = .int; block = .int; f = .int; overlap = .int
+    item = _current.at(last); f = item.procedureid()
+    do while head <= pending[0]
+      block = pending[head]; head = head + 1
+      if seen[block] | block = firstblock then iterate
+      seen[block] = 1
+      if charge(index.predecessors(block) + 1,16) = 0 then return 0
+      if index.predecessors(block) = 0 then return 0
+      do i = 1 to index.predecessors(block)
+        p = index.predecessor(block,i); op = _cfg.sourceop(index.firstop(p))
+        if op = 0 then return 0
+        if index.blockfunction(p) <> f then return 0
+        item = _current.at(op)
+        do j = 1 to _cfg.outedges(op)
+          edge = _cfg.outedge(op,j)
+          if edge.targetblock() <> block | _flow.edgefeasible(edge.id()) = 0 then iterate
+          if edge.role() <> 'normal' & _flow.defaultignore(edge.id()) = 0 then return 0
+        end
+        if op <> first & item.kind() = 'instruction' then do
+          if touches(item,value,writes) then return 0
+        end
+        if charge(1,8) = 0 then return 0
+        pending[pending[0] + 1] = p
+      end
+    end
+    return 1
+  touches: method = .int
+    arg item = .lltarget..record, value = .lltarget..operand, writes = 1
+    catalog = .llrxascatalog..catalog(); values = .object[]; f = item.procedureid()
+    call objectarraydrop values
+    do n = 1 to item.operands(); values[n] = item.operand(n) as .object; end
+    i = .int; binding = .lltargetflow..storagefact
+    instruction = _profile.instruction(item.id())
+    if charge(item.operands() + instruction.actions() + 1) = 0 then return 1
+    source = _flow.storageat(item.id(),value.bank(),value.index())
+    do i = 1 to item.operands()
+      operand = values[i] as .lltarget..operand
+      if operand.kind() <> 'R' | writes = 2 then iterate
+      relevant = catalog.writes(item.opcode(),i)
+      if writes = 0 then relevant = catalog.reads(item.opcode(),i)
+      if relevant = 0 then iterate
+      binding = _flow.storageat(item.id(),operand.bank(),operand.index())
+      if binding.active() = source.active() & source.active() > 0 then return 1
+      if binding.active() = 0 then do
+        if value.bank() <> 'r' then return 1
+        if _frames[f].kind(value.index()) <> 1 then return 1
+      end
+    end
+    instruction = _profile.instruction(item.id())
+    do i = 1 to instruction.actions()
+      action = instruction.action(i)
+      if action.kind() = 'unknown' | (action.kind() = 'external' & action.intrinsicfootprint() = 0) then return 1
+      if action.kind() = 'callback' then do; if _flow.callbackpossibleat(item.id(),i) then return 1; end
+      if wordpos(action.kind(),'link unlink swap') > 0 & action.subject() > 0 then do
+        ref = _profile.ref(action.subject())
+        if ref.bank() = value.bank() & ref.index() = value.index() then return 1
+        if action.kind() = 'swap' & action.sourcekind() = 'reference' then do
+          ref = _profile.ref(action.sourceid())
+          if ref.bank() = value.bank() & ref.index() = value.index() then return 1
+        end
+      end
+    end
+    return 0
+  /** Ordered binding operands may have a sharper demand than the legacy
+   * opcode may-mask. Only actual pre-input-stable value reads qualify. */
+  bindingreadmask: method = .int
+    arg item = .lltarget..record, ordinal = .int
+    i = .int; refid = .int; mask = 0; bit = .int
+    instruction = _profile.instruction(item.id()); catalog = .llrxascatalog..catalog()
+    action = .lltargettransfer..action; ref = .lltargettransfer..refview; source = .lltargettransfer..refview
+    domain = .lltargettransfer..domain
+    do i = 1 to 6
+      if instruction.complete(word('references components flags bindings order observations',i)) = 0 then return -1
+    end
+    do i = 1 to instruction.actions()
+      if charge(1) = 0 then return -1
+      action = instruction.action(i); refid = 0
+      if action.sourcekind() = 'reference' & action.kind() <> 'capture' then do
+        source = _profile.ref(action.sourceid())
+        if source.kind() = 'explicit' & source.operandordinal() = ordinal then return -1
+      end
+      if wordpos(action.kind(),'read observe') > 0 then refid = action.subject()
+      else if action.kind() = 'capture' & action.sourcekind() = 'reference' & action.detail() <> 'catalog.flags.masked' then refid = action.sourceid()
+      if refid = 0 then iterate
+      ref = _profile.ref(refid)
+      if ref.kind() <> 'explicit' | ref.operandordinal() <> ordinal then iterate
+      if ref.anchor() <> 'active' | action.domain() < 1 then return -1
+      if _flow.observationstable(instruction,i) = 0 then return -1
+      domain = _profile.domain(action.domain()); bit = domain.nativebit()
+      if domain.kind() = 'flag' then bit = catalog.componentmask('attributes')
+      else if domain.kind() <> 'component' then return -1
+      if bit = 0 then return -1
+      assembler ior mask,mask,bit
+    end
+    return mask
+  /** Renamed scalar families cannot borrow original point facts. Check both
+   * original and effective operands so redirects cannot hide an old member. */
+  familytouches: method = .int
+    arg item = .lltarget..record
+    f = item.procedureid(); value = .lltarget..operand; i = .int
+    values = fields(item)
+    if charge(item.registerrefs() + values[0] + 1) = 0 then return 1
+    do i = 1 to item.registerrefs()
+      value = item.registerref(i)
+      if value.bank() = 'r' then do; if _frames[f].family(value.index()) then return 1; end
+    end
+    do i = 1 to values[0]
+      value = values[i] as .lltarget..operand
+      if value.kind() = 'R' & value.bank() = 'r' then do; if _frames[f].family(value.index()) then return 1; end
+    end
+    return 0
+  forward: method = .int
+    arg whole = 0
+    i = .int; j = .int; k = .int; sourceordinal = .int; mask = .int; overlap = .int
+    flags = .int; flagordinal = .int; bits = .int; flagliteral = .lltarget..operand; visited = .int[]
+    catalog = .llrxascatalog..catalog(); value = .lltarget..operand; replacement = .lltarget..operand
+    candidate = .lltarget..record; destination = .lltarget..operand; copied = .lltarget..operand
+    if charge(_current.records()) = 0 then return 0
+    do i = 1 to _current.records()
+      item = _current.record(i); f = item.procedureid()
+      if item.kind() <> 'instruction' | f < 2 then iterate
+      if _selected[f] = 0 | _frames[f].allowed() = 0 | _permutedfunctions[f] then iterate
+      if whole then do; if familytouches(item) then iterate; end
+      if charge(item.operands() + 1) = 0 then return 0
+      values = fields(item); changed = 0
+      if charge(values[0]) = 0 then return 0
+      do j = 1 to values[0]
+        value = values[j] as .lltarget..operand
+        if value.kind() <> 'R' | catalog.reads(item.opcode(),j) = 0 | catalog.writes(item.opcode(),j) then iterate
+        if value.bank() <> 'r' then iterate
+        if _frames[f].kind(value.index()) <> 1 then iterate
+        mask = catalog.readcomponents(item.opcode(),j); replacement = value
+        flags = catalog.observedflags(item.opcode(),j); flagordinal = catalog.observedflagmaskoperand(item.opcode())
+        if flagordinal > 0 then do
+          flagliteral = item.operand(flagordinal)
+          if flagliteral.kind() = 'I' then do
+            bits = flagliteral.index()
+            assembler iand flags,flags,bits
+          end
+        end
+        if flags <> 0 then do
+          bits = catalog.componentmask('attributes')
+          assembler ior mask,mask,bits
+        end
+        if catalog.bindingrecipe(item.opcode()) <> '' then do
+          bits = bindingreadmask(item,j)
+          if bits < 0 then iterate
+          mask = bits
+        end
+        if mask = 0 then iterate
+        if mask = catalog.componentmask('I') then do
+          fact = _flow.componentat(item.id(),value.bank(),value.index(),_integer)
+          if fact.known() then do
+            literal = fact.literal()
+            signature = ''
+            if charge(values[0]) = 0 then return 0
+            do k = 1 to values[0]
+              operand = values[k] as .lltarget..operand
+              if k = j then operand = literal
+              signature = signature || operand.kind()
+            end
+            if literal.kind() = 'I' & catalog.find(item.mnemonic(),signature) >= 0 then replacement = literal
+          end
+        end
+        /* The producer inventory is frozen. Read substitutions never become
+         * producer proofs for another substitution in this batch. */
+        assembler setattrs visited,0
+        do while replacement.kind() = 'R'
+          if replacement.bank() <> 'r' then leave
+          k = _frames[f].definition(replacement.index()); found = 0
+          do while k > 0
+            if charge(1,8) = 0 then return 0
+            candidate = _current.at(k); k = _previous[k]
+            if visited[candidate.id()] then iterate
+            if whole then do; if familytouches(candidate) then iterate; end
+            sourceordinal = catalog.transportsource(candidate.opcode())
+            bits = catalog.transportcomponents(candidate.opcode())
+            if whole = 0 & bits = catalog.componentmask('all') then iterate
+            assembler iand overlap,mask,bits
+            if overlap <> mask | quiet(candidate) = 0 then iterate
+            destination = candidate.operand(1); copied = candidate.operand(sourceordinal)
+            if copied.kind() <> 'R' | candidate.id() = item.id() then iterate
+            if copied.bank() = replacement.bank() & copied.index() = replacement.index() then iterate
+            if catalog.writes(candidate.opcode(),sourceordinal) then iterate
+            if stable(candidate.id(),item.id(),replacement) = 0 | stable(candidate.id(),item.id(),copied) = 0 then iterate
+            visited[candidate.id()] = 1; replacement = copied; found = 1; leave
+          end
+          if found = 0 then leave
+        end
+        if replacement.kind() <> value.kind() | replacement.bank() <> value.bank() | replacement.index() <> value.index() then do
+          values[j] = replacement as .object; changed = 1
+        end
+      end
+      if changed then do; if replace(item,values) = 0 then return 0; end
+    end
+    return settle()
+
+  /** Remove only a complete pure permutation group. Flow supplies the
+   * permutation; this pass does not replay SWAP recipes. Owned scalar cells
+   * have no borrowed base/entry identity duty after physical frame retirement. */
+  permutations: method = .int
+    i = .int; j = .int; k = .int; n = .int; f = .int; first = .int
+    pure = .int; swaps = .int; allowed = .int; carrier = .int; changed = .int
+    action = .lltargettransfer..action; ref = .lltargettransfer..refview
+    instruction = .lltargettransfer..instruction
+    touched = .int[]; selected = .int[]; proposals = .edit[]; anchors = .lltargetflow..storagefact[]
+    value = .lltarget..operand; source = .lltarget..operand; item = .lltarget..record
+    if charge(_current.records() * 3 + _localwork,_current.records() * 64 + _localwork * 80) = 0 then return 0
+    do i = 1 to _current.procedures()
+      body = _current.procedure(i); f = body.functionid()
+      if _frames[f].allowed() = 0 then iterate
+      assembler setattrs touched,0; assembler setattrs selected,0
+      assembler setattrs proposals,0; assembler setattrs anchors,0
+      swaps = 0; allowed = 1; first = 0
+      do j = 1 to _current.bodyrecords(f)
+        item = _current.bodyrecord(f,j)
+        if item.kind() <> 'instruction' then iterate
+        if first = 0 then first = item.id()
+        instruction = _profile.instruction(item.id()); pure = instruction.actions() > 0
+        do k = 1 to instruction.actions()
+          if charge(1,8) = 0 then return 0
+          action = instruction.action(k)
+          if action.kind() <> 'swap' then do; pure = 0; iterate; end
+          swaps = swaps + 1
+          ref = _profile.ref(action.subject()); value = ref.operand()
+          ref = _profile.ref(action.sourceid()); source = ref.operand()
+          if value.kind() <> 'R' | source.kind() <> 'R' | value.bank() <> 'r' | source.bank() <> 'r' then do; allowed = 0; iterate; end
+          if value.index() >= body.ownedlocals() | source.index() >= body.ownedlocals() then do; allowed = 0; iterate; end
+          touched[value.index() + 1] = 1; touched[source.index() + 1] = 1
+        end
+        if pure then selected[item.id()] = 1
+        else do k = 1 to instruction.actions()
+          action = instruction.action(k)
+          if action.kind() = 'swap' then allowed = 0
+        end
+      end
+      if swaps = 0 | allowed = 0 then iterate
+      do j = 0 to body.locals() - 1
+        if touched[j + 1] then do
+          if _frames[f].returnpinned(j) then allowed = 0
+          anchors[j + 1] = _flow.storageat(first,'r',j)
+        end
+      end
+      if allowed = 0 then iterate
+      do j = 1 to _current.bodyrecords(f)
+        item = _current.bodyrecord(f,j)
+        if _drop[item.id()] | selected[item.id()] then iterate
+        values = fields(item); changed = 0
+        if item.kind() = 'instruction' then do
+          instruction = _profile.instruction(item.id())
+          if charge(instruction.actions()) = 0 then return 0
+          do k = 1 to instruction.actions()
+            action = instruction.action(k)
+            if wordpos(action.kind(),'link unlink swap') = 0 then iterate
+            ref = _profile.ref(action.subject()); value = ref.operand()
+            if value.bank() = 'r' then do; if touched[value.index() + 1] then allowed = 0; end
+            if action.sourcekind() = 'reference' then do
+              ref = _profile.ref(action.sourceid()); value = ref.operand()
+              if value.bank() = 'r' then do; if touched[value.index() + 1] then allowed = 0; end
+            end
+          end
+        end
+        do k = 1 to item.registerrefs()
+          if charge(body.locals() + 1,16) = 0 then return 0
+          value = item.registerref(k)
+          if value.bank() <> 'r' then iterate
+          if touched[value.index() + 1] = 0 then iterate
+          if item.kind() <> 'instruction' then do; allowed = 0; iterate; end
+          current = _flow.storageat(item.id(),'r',value.index()); carrier = -1
+          original = anchors[value.index() + 1]
+          if current.active() = 0 | original.base() = 0 | original.entry() = 0 | current.base() <> original.base() | current.entry() <> original.entry() | current.slotidentity() = 0 then do; allowed = 0; iterate; end
+          do n = 0 to body.locals() - 1
+            if touched[n + 1] = 0 then iterate
+            original = anchors[n + 1]
+            if current.active() = original.active() & current.slotidentity() = original.slotidentity() then carrier = n
+          end
+          if carrier < 0 then do; allowed = 0; iterate; end
+          if carrier <> value.index() then do
+            /* Plain instruction register order agrees with operand order
+             * only for the matching register's explicit ordinal. */
+            do n = 1 to values[0]
+              source = item.operand(n)
+              if source.kind() = 'R' & source.bank() = 'r' & source.index() = value.index() then values[n] = _frames[f].value(carrier) as .object
+            end
+            changed = 1
+          end
+        end
+        if changed then proposals[item.id()] = .edit(values,item.mnemonic())
+      end
+      if settle() = 0 then return 0
+      if allowed = 0 then iterate
+      do j = 1 to _current.bodyrecords(f)
+        item = _current.bodyrecord(f,j)
+        if selected[item.id()] then do; _drop[item.id()] = 1; _changes = _changes + 1; end
+        else if proposals[item.id()] is .edit then do
+          proposal = proposals[item.id()]
+          if replace(item,proposal.fields()) = 0 then return 0
+        end
+      end
+      _permuted = 1; _permutedfunctions[f] = 1
+    end
+    return 1
+  branches: method = .int
+    i = .int; j = .int; f = .int; relation = .int; possible = .int; overlap = .int
+    mask = .int; ordinal = .int; outcome = .int; bits = .int; values = .object[]
+    left = .lltarget..operand; right = .lltarget..operand; destination = .lltarget..operand
+    catalog = .llrxascatalog..catalog()
+    if charge(_current.records()) = 0 then return 0
+    do i = 1 to _current.records()
+      item = _current.record(i); f = item.procedureid()
+      if item.kind() <> 'instruction' | f < 2 then iterate
+      if _frames[f].allowed() = 0 then iterate
+      if quiet(item) = 0 then iterate
+      if catalog.flagrule(item.opcode()) = 'any-set' then do
+        left = item.operand(catalog.flagsource(item.opcode())); mask = catalog.flagmaskfixed(item.opcode())
+        ordinal = catalog.flagmaskoperand(item.opcode())
+        if ordinal > 0 then do
+          right = item.operand(ordinal)
+          if right.kind() <> 'I' then iterate
+          bits = right.index()
+          assembler iand mask,mask,bits
+        end
+        if left.kind() <> 'R' then iterate
+        outcome = _flow.anyflagsat(item.id(),left.bank(),left.index(),mask)
+        if settle() = 0 then return 0
+        if outcome < 0 then iterate
+        if outcome = 0 then do; _drop[item.id()] = 1; _changes = _changes + 1; end
+        else do
+          do j = 1 to item.operands(); if catalog.branch(item.opcode(),j) then destination = item.operand(j); end
+          call objectarraydrop values; values[1] = destination as .object
+          if replace(item,values,'br') = 0 then return 0
+        end
+        iterate
+      end
+      relation = catalog.integerbranchrelation(item.opcode())
+      if relation = 0 then iterate
+      left = item.operand(catalog.integerbranchleft(item.opcode()))
+      right = item.operand(catalog.integerbranchright(item.opcode()))
+      if left.kind() <> 'R' | right.kind() <> 'I' then iterate
+      possible = _flow.integerpredicateat(item.id(),left.bank(),left.index(),right.index())
+      if settle() = 0 then return 0
+      assembler iand overlap,possible,relation
+      if overlap = 0 then do; _drop[item.id()] = 1; _changes = _changes + 1; end
+      else if overlap = possible then do
+        do j = 1 to item.operands(); if catalog.branch(item.opcode(),j) then destination = item.operand(j); end
+        call objectarraydrop values; values[1] = destination as .object
+        if replace(item,values,'br') = 0 then return 0
+      end
+    end
+    return 1
+  /** Only a point-proved identical active storage can replace a static view.
+   * It changes no pointer scheduling and does not assume pointee immutability. */
+  aliases: method = .int
+    i = .int; j = .int; k = .int; f = .int; changed = .int
+    value = .lltarget..operand; source = .lltarget..operand; ref = .lltargettransfer..refview
+    action = .lltargettransfer..action; catalog = .llrxascatalog..catalog()
+    if charge(_current.records()) = 0 then return 0
+    do i = 1 to _current.records()
+      item = _current.record(i); f = item.procedureid()
+      if f < 2 | item.kind() <> 'instruction' then iterate
+      if _frames[f].allowed() = 0 | _permutedfunctions[f] then iterate
+      values = fields(item); changed = 0
+      do j = 1 to values[0]
+        value = values[j] as .lltarget..operand
+        if value.kind() <> 'R' | value.bank() <> 'r' then iterate
+        if _frames[f].kind(value.index()) <> 2 | catalog.reads(item.opcode(),j) = 0 | catalog.writes(item.opcode(),j) then iterate
+        binding = _flow.storageat(item.id(),value.bank(),value.index())
+        if binding.active() = 0 then iterate
+        do k = 1 to _links[0]
+          if charge(1) = 0 then return 0
+          candidate = _current.at(_links[k]); if candidate.procedureid() <> f then iterate
+          instruction = _profile.instruction(candidate.id()); action = instruction.action(_linkactions[k])
+          ref = _profile.ref(action.sourceid()); source = ref.operand()
+          if source.kind() <> 'R' | source.bank() = 'r' then iterate
+          other = _flow.storageat(item.id(),source.bank(),source.index())
+          if other.active() <> binding.active() then iterate
+          values[j] = source as .object; changed = 1; leave
+        end
+      end
+      if changed then do; if replace(item,values) = 0 then return 0; end
+    end
+    return settle()
+  labeloperation: method = .int
+    arg functionid = .int, name = .string
+    key = functionid || ':' || name
+    if charge(length(key) + 1) = 0 then return 0
+    value = _labels.get(key)
+    if value = '' then return 0
+    return value as .int
+  prune: method = .int
+    i = .int; j = .int; k = .int; f = .int; used = .int; changed = .int
+    item = .lltarget..record; value = .lltarget..operand; label = .lltarget..operand
+    if charge(_current.records() * 3) = 0 then return 0
+    do i = 1 to _current.records()
+      item = _current.record(i); f = item.procedureid()
+      if charge(1) = 0 then return 0
+      if f < 2 | _selected[f] = 0 | item.kind() <> '.inlineexit' then iterate
+      used = _flow.coldactionused(item.id())
+      if settle() = 0 then return 0
+      if used = 0 then do; _drop[item.id()] = 1; _changes = _changes + 1; end
+      else if wordpos(item.action(),'digits fuzz form case standard') > 0 then do
+        value = item.operand(6)
+        if value.kind() <> 'R' then iterate
+        label = item.operand(2); op = labeloperation(f,label.text())
+        if op = 0 then iterate
+        fact = _flow.componentat(op,value.bank(),value.index(),_integer)
+        if fact.known() then do
+          literal = fact.literal()
+          if literal.kind() = 'I' then do; values = fields(item); values[6] = literal as .object; if replace(item,values) = 0 then return 0; end
+        end
+      end
+    end
+    /* Ancestors remain while any descendant retains a real cold action. */
+    do i = 1 to _current.records()
+      item = _current.record(i)
+      if item.kind() = '.inlineexit' then do; if _drop[item.id()] = 0 then _regions[item.regionid()] = 1; end
+    end
+    do i = _current.records() to 1 by -1
+      item = _current.record(i)
+      if item.kind() = '.inlineregion' then do
+        if _regions[item.regionid()] & item.parentregion() > 0 then _regions[item.parentregion()] = 1
+      end
+    end
+    do i = 1 to _current.records()
+      item = _current.record(i); f = item.procedureid()
+      if f < 2 | _selected[f] = 0 then iterate
+      if wordpos(item.kind(),'.inlineregion .inlinerange') > 0 then do
+        if _regions[item.regionid()] = 0 then do; _drop[item.id()] = 1; _changes = _changes + 1; end
+      end
+    end
+    return settle()
+  /** The existing graph solver receives a closed owned-cell projection. No
+   * unresolved borrowed pointee can name these cells: reference ingress,
+   * captures, pointer subjects and physical observers were excluded above.
+   * Metadata and all explicit handler reads remain observations. */
+  liveness: method = .int
+    i = .int; j = .int; f = .int; d = .int; op = .int; binding = .int; ignored = .int
+    value = .lltarget..operand; action = .lltargettransfer..action; ref = .lltargettransfer..refview
+    item = .lltarget..record; values = .object[]
+    reads = .int[]; writes = .int[]; kills = .int[]; observes = .int[]
+    catalog = .llrxascatalog..catalog(); indexref = _cfg.index(); index = dereference indexref
+    if charge(_renderwork + _current.records() * 2 + _localwork,_current.records() * 32) = 0 then return 0
+    do i = 1 to _current.records()
+      item = _current.record(i); f = item.procedureid()
+      if item.kind() <> 'instruction' | f < 2 then iterate
+      if _frames[f].allowed() then ignored = quiet(item)
+    end
+    if settle() = 0 then return 0
+    _access = .llirgraph..access(indexref,'rxas.cleanup.closed-owned.v1',_entries,_bytelimit - _bytes,_worklimit - _work)
+    /* A retained metadata use is an exact obligation, not an instruction
+     * at its lexical position. Pin its cell before constructing the domains. */
+    do i = 1 to _current.records()
+      item = _current.record(i); f = item.procedureid()
+      if f < 2 | item.kind() = 'instruction' | _drop[item.id()] then iterate
+      values = fields(item)
+      do j = 1 to values[0]
+        value = values[j] as .lltarget..operand
+        if value.kind() = 'R' & value.bank() = 'r' then call _frames[f].pin(value.index())
+      end
+      if item.kind() = '.traceevent' then do j = 1 to item.registerrefs()
+        value = item.registerref(j)
+        if value.bank() = 'r' then call _frames[f].pin(value.index())
+      end
+    end
+    do i = 1 to _current.procedures()
+      body = _current.procedure(i); f = body.functionid()
+      if _frames[f].allowed() = 0 then iterate
+      do j = 0 to body.locals() - 1
+        if _frames[f].kind(j) = 0 then iterate
+        d = _access.domain(f,'owned.cell.' || j); call _frames[f].setdomain(j,d)
+      end
+    end
+    do i = 1 to _current.records()
+      item = _current.record(i); f = item.procedureid(); op = _cfg.projectedop(item.id())
+      if op = 0 then iterate
+      if index.opcode(op) <= 16 then iterate
+      assembler setattrs reads,0; assembler setattrs writes,0
+      assembler setattrs kills,0; assembler setattrs observes,0
+      if f >= 2 & _drop[item.id()] = 0 then do
+        values = fields(item)
+        do j = 1 to values[0]
+          value = values[j] as .lltarget..operand
+          if value.kind() <> 'R' | value.bank() <> 'r' then iterate
+          d = _frames[f].domain(value.index()); if d = 0 then iterate
+          if item.kind() <> 'instruction' then do; call unique observes,d; iterate; end
+          binding = bindingdefinition(item,value)
+          if _frames[f].kind(value.index()) = 2 then do
+            if binding then do; call unique writes,d; call unique kills,d; end
+            else call unique reads,d
+          end
+          else do
+            if catalog.reads(item.opcode(),j) then call unique reads,d
+            if catalog.writes(item.opcode(),j) then do
+              call unique writes,d
+              if wholedefinition(item,j) & quiet(item) then call unique kills,d
+            end
+          end
+        end
+      end
+      call _access.put(op,reads,observes,writes,kills)
+    end
+    ignored = _access.seal()
+    if charge(_access.usedwork(),_access.usedbytes()) = 0 then return 0
+    if _access.valid() = 0 then return stop(_access.message(),_access.status())
+    _live = index.accessliveness(reference _access,_worklimit - _work,_bytelimit - _bytes)
+    if charge(_live.usedwork(),_live.usedbytes()) = 0 then return 0
+    if _live.valid() = 0 then return stop(_live.message(),_live.status())
+    return settle()
+  wholedefinition: method = .int
+    arg item = .lltarget..record, ordinal = .int
+    catalog = .llrxascatalog..catalog(); mask = .int; written = .int; cleared = .int
+    if catalog.writecomplete(item.opcode(),ordinal) = 0 then return 0
+    written = catalog.writecomponents(item.opcode(),ordinal); cleared = catalog.clearcomponents(item.opcode(),ordinal)
+    assembler ior mask,written,cleared
+    return mask = catalog.componentmask('all')
+  bindingdefinition: method = .int
+    arg item = .lltarget..record, value = .lltarget..operand
+    if item.kind() <> 'instruction' then return 0
+    instruction = _profile.instruction(item.id())
+    do n = 1 to instruction.actions()
+      action = instruction.action(n)
+      if wordpos(action.kind(),'link unlink') = 0 | action.subject() = 0 then iterate
+      ref = _profile.ref(action.subject())
+      if ref.kind() = 'explicit' & ref.bank() = value.bank() & ref.index() = value.index() then return 1
+    end
+    return 0
+  dead: method = .int
+    i = .int; j = .int; d = .int; f = .int; op = .int; removable = .int; writes = .int
+    value = .lltarget..operand; item = .lltarget..record; catalog = .llrxascatalog..catalog()
+    instruction = .lltargettransfer..instruction; action = .lltargettransfer..action
+    if charge(_current.records() * 2 + _links[0]) = 0 then return 0
+    do i = 1 to _current.records()
+      item = _current.record(i); f = item.procedureid()
+      if item.kind() <> 'instruction' | f < 2 | _drop[item.id()] then iterate
+      if _frames[f].allowed() = 0 then iterate
+      if charge(item.operands() + 1) = 0 then return 0
+      if _flow.reached(item.id()) = 0 then do; _drop[item.id()] = 1; _changes = _changes + 1; iterate; end
+      values = fields(item); removable = quiet(item); writes = 0; op = _cfg.projectedop(item.id())
+      if op = 0 then iterate
+      do j = 1 to values[0]
+        value = values[j] as .lltarget..operand
+        if value.kind() <> 'R' | catalog.writes(item.opcode(),j) = 0 then iterate
+        writes = writes + 1
+        if value.bank() <> 'r' then do; removable = 0; iterate; end
+        if _frames[f].kind(value.index()) <> 1 then do; removable = 0; iterate; end
+        d = _frames[f].domain(value.index())
+        if d = 0 then do; removable = 0; iterate; end
+        if _live.domainafter(op,d) then removable = 0
+      end
+      if removable & writes > 0 then do; _drop[item.id()] = 1; _changes = _changes + 1; end
+    end
+    /* Binding definitions are effects on pointer views. Only unconsumed
+     * metadata-paired retirements and unused static views are optional here. */
+    do i = 1 to _links[0]
+      item = _current.at(_links[i]); f = item.procedureid()
+      if _frames[f].allowed() = 0 then iterate
+      instruction = _profile.instruction(item.id()); action = instruction.action(_linkactions[i]); ref = _profile.ref(action.subject())
+      d = _frames[f].domain(ref.index()); op = _cfg.projectedop(item.id())
+      if d > 0 & op > 0 then do
+        if _live.domainafter(op,d) = 0 then do; _drop[item.id()] = 1; _changes = _changes + 1; end
+      end
+    end
+    do i = 1 to _current.records()
+      row = _current.record(i)
+      if row.kind() <> '.inlineexit' then iterate
+      if _drop[row.id()] = 0 | row.action() <> 'unlink' then iterate
+      f = row.procedureid(); if _frames[f].allowed() = 0 then iterate
+      label = row.operand(3); endpoint = labeloperation(f,label.text()); value = row.operand(6)
+      if value.kind() <> 'R' | value.bank() <> 'r' then iterate
+      d = _frames[f].domain(value.index()); if d = 0 then iterate
+      /* Source records have one graph operation each. The normal reset is
+       * immediately before the phase-end label, ignoring diagnostic records. */
+      do j = i - 1 to 1 by -1
+        item = _current.record(j)
+        if charge(1) = 0 then return 0
+        if item.id() >= endpoint then iterate
+        if item.procedureid() <> f then leave
+        if item.kind() <> 'instruction' then iterate
+        op = _cfg.projectedop(item.id())
+        if bindingdefinition(item,value) & op > 0 then do
+          instruction = _profile.instruction(item.id()); same = 0
+          do k = 1 to instruction.actions(); action = instruction.action(k); if action.kind() = 'unlink' then same = 1; end
+          if same & _live.domainafter(op,d) = 0 then do; _drop[item.id()] = 1; _changes = _changes + 1; end
+        end
+        leave
+      end
+    end
+    return settle()
+  /** Connected COPY chains share one final destination. Each eliminated
+   * source has one complete initialized lifetime; the final destination's old
+   * whole value is dead before that lifetime on the frozen graph, including
+   * explicit handler/cold/error observations. No MOVE or native hook is used. */
+  coalesce: method = .int
+    i = .int; j = .int; k = .int; f = .int; start = .int; first = .int; d = .int; allowed = .int
+    source = .lltarget..operand; destination = .lltarget..operand; value = .lltarget..operand
+    item = .lltarget..record
+    catalog = .llrxascatalog..catalog(); index = dereference _cfg.index()
+    if charge(_current.records() * 2) = 0 then return 0
+    do i = _current.records() to 1 by -1
+      item = _current.record(i); f = item.procedureid()
+      if item.kind() <> 'instruction' | f < 2 then iterate
+      if _frames[f].allowed() = 0 | _drop[item.id()] then iterate
+      ordinal = catalog.transportsource(item.opcode())
+      if ordinal < 1 | catalog.transportcomponents(item.opcode()) <> catalog.componentmask('all') | quiet(item) = 0 then iterate
+      destination = item.operand(1); source = item.operand(ordinal)
+      if destination.kind() <> 'R' | source.kind() <> 'R' | destination.bank() <> 'r' | source.bank() <> 'r' then iterate
+      if _frames[f].kind(source.index()) <> 1 | _frames[f].kind(destination.index()) <> 1 then iterate
+      targetindex = _frames[f].redirect(destination.index())
+      destination = _frames[f].value(targetindex)
+      if source.index() = destination.index() then iterate
+      if _frames[f].last(source.index()) <> i then iterate
+      first = _frames[f].first(source.index()); if first = 0 | first >= i then iterate
+      writer = _current.record(first); start = writer.id()
+      if writer.kind() <> 'instruction' | _drop[writer.id()] | quiet(writer) = 0 then iterate
+      value = writer.operand(1)
+      if value.kind() <> 'R' | value.bank() <> 'r' | value.index() <> source.index() then iterate
+      if wholedefinition(writer,1) = 0 then iterate
+      d = _frames[f].domain(source.index())
+      if _live.domainafter(_cfg.projectedop(item.id()),d) then iterate
+      actualdestination = item.operand(1)
+      d = _frames[f].domain(actualdestination.index())
+      if _live.domainbefore(_cfg.projectedop(start),d) then iterate
+      d = _frames[f].domain(destination.index())
+      if _live.domainbefore(_cfg.projectedop(start),d) then iterate
+      if stable(start,item.id(),destination) = 0 then iterate
+      allowed = 1
+      do j = first to i - 1
+        observed = _current.record(j)
+        if charge(observed.registerrefs() + 1) = 0 then return 0
+        do k = 1 to observed.registerrefs()
+          value = observed.registerref(k)
+          if value.bank() <> 'r' | value.index() <> source.index() then iterate
+          if index.dominates(_cfg.projectedblock(start),_cfg.projectedblock(observed.id())) = 0 then allowed = 0
+        end
+      end
+      if allowed = 0 then iterate
+      call _frames[f].familymark(source.index())
+      call _frames[f].familymark(actualdestination.index())
+      call _frames[f].familymark(targetindex)
+      call _frames[f].redirectto(source.index(),targetindex)
+      _drop[item.id()] = 1; _changes = _changes + 1
+    end
+    /* Redirect only this connected whole-result lifetime, never all producers
+     * opportunistically read from other staged edits. */
+    do i = 1 to _current.records()
+      item = _current.record(i); f = item.procedureid()
+      if f < 2 | _drop[item.id()] then iterate
+      values = fields(item); changed = 0
+      if charge(values[0]) = 0 then return 0
+      do j = 1 to values[0]
+        value = values[j] as .lltarget..operand
+        if value.kind() <> 'R' | value.bank() <> 'r' then iterate
+        mapped = _frames[f].redirect(value.index())
+        if mapped <> value.index() then do; values[j] = _frames[f].value(mapped) as .object; changed = 1; end
+      end
+      if changed then do; if replace(item,values) = 0 then return 0; end
+    end
+    return settle()
+  /** Only explicit view definitions establish a reset-free binding arrival.
+   * Reads of the base after UNLINK cannot borrow another cell's base value. */
+  viewdefined: method = .int
+    arg item = .lltarget..record, value = .lltarget..operand
+    f = item.procedureid(); op = _frames[f].view(value.index())
+    do while op > 0
+      if charge(1) = 0 then return 0
+      candidate = _current.at(_viewops[op])
+      if candidate.id() <> item.id() & _drop[candidate.id()] = 0 then do
+        if viewarrival(candidate,value) & stable(candidate.id(),item.id(),value,2) then return 1
+      end
+      op = _previousview[op]
+    end
+    return 0
+  viewarrival: method = .int
+    arg item = .lltarget..record, value = .lltarget..operand
+    instruction = _profile.instruction(item.id()); definitions = 0
+    do i = 1 to instruction.actions()
+      if charge(1) = 0 then return 0
+      action = instruction.action(i)
+      if action.subject() = 0 then iterate
+      ref = _profile.ref(action.subject())
+      if ref.kind() <> 'explicit' | ref.bank() <> value.bank() | ref.index() <> value.index() then iterate
+      if action.kind() <> 'link' then return 0
+      definitions = definitions + 1
+    end
+    if definitions <> 1 then return 0
+    if emptyat(item.id(),value,'base',1) = 0 then return 0
+    return emptyat(item.id(),value,'entry',1)
+  /** Ordinary operands retain their real catalogue ordinals. TRACE's
+   * embedded typed registers are metadata observations, never op operands. */
+  effectivefields: method = .object[]
+    arg item = .lltarget..record
+    if item.kind() <> '.traceevent' then return fields(item)
+    result = .object[]; call objectarraydrop result
+    do i = 1 to item.registerrefs(); result[i] = item.registerref(i) as .object; end
+    return result
+  /** Binding identities are unchanged by closed scalar coalescing. Qualify
+   * their arrival/retirement now, while all point coordinates are original. */
+  assignmentbindings: method = .int
+    i = .int; j = .int; f = .int
+    item = .lltarget..record; value = .lltarget..operand
+    values = .object[]; instruction = .lltargettransfer..instruction
+    if charge(_current.records()) = 0 then return 0
+    do i = 1 to _current.records()
+      item = _current.record(i); f = item.procedureid()
+      if item.kind() <> 'instruction' | _drop[item.id()] | f < 2 then iterate
+      if _frames[f].allowed() = 0 then iterate
+      values = effectivefields(item); instruction = _profile.instruction(item.id())
+      if charge((instruction.actions() + 2) * (values[0] + 1)) = 0 then return 0
+      do j = 1 to values[0]
+        value = values[j] as .lltarget..operand
+        if value.kind() <> 'R' | value.bank() <> 'r' then iterate
+        if _frames[f].kind(value.index()) <> 2 then iterate
+        if bindingdefinition(item,value) = 0 then do
+          if viewdefined(item,value) = 0 then call _frames[f].unsafeview(value.index())
+        end
+      end
+    end
+    return settle()
+  assignment: method = .int
+    i = .int; j = .int; k = .int; f = .int; n = .int; allowed = .int; physical = .int
+    value = .lltarget..operand; item = .lltarget..record; catalog = .llrxascatalog..catalog()
+    ids = .int[]; refs = .int[]; reads = .int[]
+    writes = .int[]; kills = .int[]; observations = .int[]; seen = .int[]; values = .object[]
+    name = .string; signature = .string; code = .int
+    do i = 1 to _current.procedures()
+      body = _current.procedure(i); f = body.functionid()
+      if _frames[f].allowed() = 0 then iterate
+      if charge(_current.bodyrecords(f) + body.locals(),_current.bodyrecords(f) * 8) = 0 then return 0
+      assembler setattrs ids,0
+      do j = 1 to _current.bodyrecords(f)
+        item = _current.bodyrecord(f,j)
+        if _drop[item.id()] = 0 then ids[ids[0] + 1] = item.id()
+      end
+      assembler setattrs seen,0
+      do j = 1 to body.locals(); seen[j] = 0; end
+      adapterwork = 0
+      do j = 1 to ids[0]
+        item = _current.at(ids[j]); actions = 0
+        if item.kind() = 'instruction' then do; instruction = _profile.instruction(item.id()); actions = instruction.actions(); end
+        values = effectivefields(item)
+        adapterwork = adapterwork + (actions + 2) * (values[0] + 1)
+        if charge((actions + 2) * (values[0] + 1)) = 0 then return 0
+        do k = 1 to values[0]
+          value = values[k] as .lltarget..operand
+          if value.kind() <> 'R' then iterate
+          if value.bank() <> 'r' then iterate
+          seen[value.index() + 1] = 1
+        end
+      end
+      if settle() = 0 then return 0
+      if charge(adapterwork,ids[0] * 64) = 0 then return 0
+      initialwork = _worklimit - _work
+      kernel = .llrxas..assignment(body.locals(),reference ids,body.locals(),initialwork,_bytelimit - _bytes)
+      do j = 0 to body.locals() - 1
+        call kernel.retain(j,0)
+        if seen[j + 1] = 0 then iterate
+        if _frames[f].kind(j) = 0 then call kernel.fixed(j)
+        else if _frames[f].kind(j) = 2 & _frames[f].bindingunsafe(j) = 0 then call kernel.candidate(j,'binding')
+        else call kernel.pin(j)
+      end
+      do j = 1 to ids[0]
+        item = _current.at(ids[j])
+        assembler setattrs refs,0; assembler setattrs reads,0; assembler setattrs writes,0
+        assembler setattrs kills,0; assembler setattrs observations,0
+        values = effectivefields(item); code = item.opcode()
+        if item.kind() = 'instruction' & _edited[item.id()] then do
+          name = _edits[item.id()].name(); signature = ''
+          do k = 1 to values[0]; value = values[k] as .lltarget..operand; signature = signature || value.kind(); end
+          code = catalog.find(name,signature)
+          if code < 0 then return stop('cleanup.assignment.effective.signature')
+        end
+        do k = 1 to values[0]
+          value = values[k] as .lltarget..operand
+          if value.kind() <> 'R' then iterate
+          if value.bank() <> 'r' then iterate
+          n = value.index(); call unique refs,n
+          if item.kind() <> 'instruction' then do; call unique observations,n; call kernel.pin(n); iterate; end
+          if _frames[f].kind(n) = 2 then do
+            if bindingdefinition(item,value) then do; call unique writes,n; call unique kills,n; end
+            else do
+              call unique reads,n
+              if _frames[f].bindingunsafe(n) then call kernel.pin(n)
+            end
+          end
+          else do
+            if catalog.reads(code,k) then call unique reads,n
+            if catalog.writes(code,k) then do; call unique writes,n; call unique kills,n; end
+          end
+        end
+        call kernel.row(j,reference refs,reference reads,reference writes,reference kills,reference observations,item.origin().id())
+      end
+      allocated = kernel.finish('reuse')
+      if charge(initialwork - kernel.remaining(),kernel.usedbytes()) = 0 then return 0
+      if allocated.valid() = 0 then return stop(allocated.error())
+      if allocated.resets() <> 0 then return stop('cleanup.assignment.scalar.reset.unexpected')
+      do j = 0 to body.locals() - 1
+        physical = allocated.assigned(j); call _frames[f].assign(j,physical)
+        if physical <> j then _changes = _changes + 1
+      end
+      call _frames[f].resize(allocated.locals())
+    end
+    return settle()
+  emptymaps: method = .int
+    i = .int; first = .int; last = .int; total = .int; cumulative = .int[]
+    item = .lltarget..record
+    value = .lltarget..operand; total = 0; catalog = .llrxascatalog..catalog()
+    values = .object[]; name = .string; signature = .string; code = .int; j = .int
+    if charge(_current.records() * 3 + _renderwork) = 0 then return 0
+    following = .int[]; f = .int
+    assembler setattrs cumulative,0; assembler setattrs following,0
+    do i = _current.records() to 1 by -1
+      item = _current.record(i); f = item.procedureid()
+      if f < 2 then iterate
+      _nextcode[item.id()] = following[f + 1]
+      if item.kind() = 'instruction' & _drop[item.id()] = 0 then following[f + 1] = item.id()
+    end
+    do i = 1 to _current.records()
+      item = _current.record(i)
+      if item.kind() <> 'instruction' | _drop[item.id()] then iterate
+      values = fields(item); name = item.mnemonic()
+      if _edited[item.id()] then name = _edits[item.id()].name()
+      signature = ''
+      do j = 1 to values[0]; value = values[j] as .lltarget..operand; signature = signature || value.kind(); end
+      code = catalog.find(name,signature)
+      if code < 0 then return stop('cleanup.edited.signature')
+      if lltarget..normalsuccessors(code) <> 1 | lltarget..normalfallthrough(code) then iterate
+      do j = 1 to values[0]
+        if catalog.branch(code,j) = 0 then iterate
+        value = values[j] as .lltarget..operand
+        if value.kind() <> 'L' then iterate
+        first = labeloperation(item.procedureid(),value.text())
+        if first > 0 then do
+          if _nextcode[first] = _nextcode[item.id()] then do; _drop[item.id()] = 1; _changes = _changes + 1; end
+        end
+      end
+    end
+    do i = 1 to _current.records()
+      item = _current.record(i)
+      if charge(1,8) = 0 then return 0
+      if item.kind() = 'instruction' & _drop[item.id()] = 0 then total = total + 1
+      cumulative[item.id()] = total
+    end
+    do i = 1 to _current.records()
+      item = _current.record(i)
+      if item.kind() <> '.inlinemap' then iterate
+      value = item.operand(1); first = labeloperation(item.procedureid(),value.text())
+      value = item.operand(2); last = labeloperation(item.procedureid(),value.text())
+      if first = 0 | last = 0 then return stop('cleanup.inline.map.labels')
+      if cumulative[first] = cumulative[last] then do; _drop[item.id()] = 1; _changes = _changes + 1; end
+    end
+    return 1
+  render: method = .int
+    i = .int; j = .int; f = .int; n = .int; ignored = .int; at = .llir..origin; name = .string
+    value = .lltarget..operand; sources = .object[]; origins = .object[]; bodies = .object[]; replacements = .object[]
+    call objectarraydrop sources; call objectarraydrop origins; call objectarraydrop bodies
+    _renderround = _renderround + 1
+    if charge(_renderwork) = 0 then return 0
+    draft = .lltarget..draft(_current.name(),_current.artifact(),_current.globals(),_entries,_bytelimit - _bytes,_worklimit - _work)
+    graphref = _current.ir(); target = .lltarget..bodydraft
+    do i = 1 to _current.records()
+      item = _current.record(i); f = item.procedureid()
+      if _drop[item.id()] then iterate
+      at = lltargetremap..copyorigin(graphref,item.origin(),reference draft,reference sources,reference origins)
+      if item.kind() = 'procedure' then do
+        body = _current.body(f); target = draft.procedure(body.name(),_frames[f].extent(),at,body.expose(),body.entrykind())
+        bodies[f] = target as .object; iterate
+      end
+      values = fields(item)
+      if f = 0 then do; ignored = draft.record(item.kind(),values,at); iterate; end
+      target = bodies[f] as .lltarget..bodydraft
+      if item.kind() = '.traceevent' then do
+        call objectarraydrop replacements
+        do j = 1 to item.registerrefs()
+          value = item.registerref(j); n = value.index()
+          if value.bank() = 'r' then n = _frames[f].assigned(n)
+          replacements[j] = target.reg(value.bank(),n) as .object
+        end
+        values = lltarget..remapregisters(item,replacements)
+      end
+      else do j = 1 to values[0]
+        value = values[j] as .lltarget..operand
+        if value.kind() <> 'R' then iterate
+        n = value.index(); if value.bank() = 'r' then n = _frames[f].assigned(n)
+        if n < 0 then return stop('cleanup.assignment.referenced.cell.absent')
+        values[j] = target.reg(value.bank(),n) as .object
+      end
+      name = item.mnemonic(); if _edited[item.id()] then name = _edits[item.id()].name()
+      if item.kind() = 'instruction' then ignored = target.emit(name,values,at)
+      else ignored = target.record(item.kind(),values,at)
+    end
+    candidate = draft.finish()
+    if charge(draft.usedwork(),draft.usedbytes()) = 0 then return 0
+    if candidate.valid() = 0 then do
+      failure = candidate.error(); status = 'invalid'
+      if pos('LL_RESOURCE_LIMIT',failure) > 0 then status = 'limit'
+      return stop('cleanup.' || _phase || '.render.' || _renderround || ': ' || failure,status)
+    end
+    _current = candidate; return 1
+  run: method = .lltargetcleanup..result
+    watermark = .int
+    if _status <> 'ok' then return .result(_status,_reason,_original,_work,_bytes)
+    if _affected[0] = 0 then return .result('keep','cleanup.no.change',_original,_work,_bytes)
+    do
+      do 1
+        _phase = 'initial.facts'
+        if facts() = 0 then leave
+        _phase = 'components'; watermark = _changes
+        if prune() = 0 then leave
+        if permutations() = 0 then leave
+        if forward() = 0 then leave
+        if aliases() = 0 then leave
+        if branches() = 0 then leave
+        if liveness() = 0 then leave
+        if dead() = 0 then leave
+        if emptymaps() = 0 then leave
+        if _changes <> watermark then do
+          if render() = 0 then leave
+          if facts() = 0 then leave
+        end
+        _phase = 'results'; watermark = _changes
+        if _permuted then do; if forward() = 0 then leave; if aliases() = 0 then leave; if branches() = 0 then leave; end
+        if liveness() = 0 then leave
+        if dead() = 0 then leave
+        if assignmentbindings() = 0 then leave
+        if coalesce() = 0 then leave
+        if emptymaps() = 0 then leave
+        _phase = 'assignment'
+        /* Keep the exact frozen point owner. Only disjoint late COPY reads
+         * use it; renamed families proceed through structural rows only. */
+        if forward(1) = 0 then leave
+        if liveness() = 0 then leave
+        if dead() = 0 then leave
+        if emptymaps() = 0 then leave
+        if assignment() = 0 then leave
+        if _changes <> watermark then do; if render() = 0 then leave; end
+        if _changes = 0 then return .result('keep','cleanup.no.change',_original,_work,_bytes)
+        return .result('changed','cleanup.checked',_current,_work,_bytes)
+      end
+      return .result(_status,'cleanup.phase=' || _phase || '|render=' || _renderround || ': ' || _reason,_original,_work,_bytes)
+    on signal as problem
+      return .result('unknown','cleanup.failed|phase=' || _phase || '|render=' || _renderround || ': ' || problem.message(),_original,_worklimit,_bytelimit)
+    end
+  return .result('unknown','cleanup.no.result',_original,_worklimit,_bytelimit)
+
+/** Optional, bounded cleanup over exact validated target owners. The caller
+ * names affected procedures and debits returned work/bytes even on refusal.
+ * Failure returns the original owner; callers need no partial rollback. */
+cleanup: procedure = .lltargetcleanup..result
+  arg owner = reference .lltarget..module, affected = .string[], work = 1000000, bytes = 67108864, entries = 1000000
+  request = .request(owner,affected,work,bytes,entries)
+  return request.run()

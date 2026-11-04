@@ -540,7 +540,7 @@ throughout rather than successive per-opcode admission slices:
 
 | Block | Coherent scope and criteria served | State |
 |---|---|---|
-| **1 — direct-call engine** | Initial scalar checkpoint IN2-STEP01–03, then IN2-STEP04 completes normal direct/counted/fixed/fused calls, omission/defaults/varargs, repeated aliases and rebinding, finite/dynamic windows, nested children and multiple returns. Serves INL-AC02/03/06/07/09; five-duty cases remain block 2. | prior baseline and `root-tail` original/handwritten/generated positive compatibility qualified locally; generic cleanup and final integration remain open |
+| **1 — direct-call engine** | Initial scalar checkpoint IN2-STEP01–03, then IN2-STEP04 completes normal direct/counted/fixed/fused calls, omission/defaults/varargs, repeated aliases and rebinding, finite/dynamic windows, nested children and multiple returns. Serves INL-AC02/03/06/07/09; five-duty cases remain block 2. | prior baseline, `root-tail` original/handwritten/generated compatibility and SIM04 bounded shared cleanup qualified locally; final integration remains open |
 | **2 — exit duties and exact imports** | IN2-STEP05 implements all five duties and M1–M3 together, including normal/internal/resuming/outward exits, exact module/private-global ownership, initializer readiness/poison/cycles and retained children. Serves INL-AC02–04/06/07/09. | in progress — compact local duty and exact-import baseline qualified locally; shared arena owner controls pass, but `crossed` positive exit remains open on cumulative work |
 | **3 — adapters, cleanup and research acceptance** | IN2-STEP06 connects assembler-local and exact-selected linker consumers plus independent handwritten/DSL use, completes bounded shared cleanup and qualifies the whole standalone outcome against INL-AC01–09. | todo — after block 2; selected linker final-image publication still needs last-good staging on write/close/map failure |
 
@@ -682,7 +682,8 @@ The bounded inliner2 proof-of-concept request defaults to 128 MiB of bytes,
 allowances remain binding; exhaustion still aborts atomically. This policy
 default relaxes no shared proof or ownership premise. The approved shared Level
 L representation repair is implemented and locally qualified through its shared
-owner controls. The `root-tail` and `crossed` positive gates remain open.
+owner controls. The selected `root-tail` positive gate is qualified under SIM04;
+the `crossed` positive gate remains open.
 `lltargetflow.analysis` owns an immutable canonical
 cell arena and a narrow sealed-checkpoint ID layer for before/after/incoming/
 edge/capture states. Mutable working states are made only for changed transfer
@@ -751,8 +752,8 @@ is unknown. They are capabilities to complete, not new admission prerequisites.
 |---|---|---|
 | **IN2-EFF01 — indexed bodies** | Shared target-owner procedure-record inventory replaces repeated whole-module body scans, preserving record order and owner/revision checks. | done — indexed owner/order/copy/limit controls qualified locally |
 | **IN2-EFF02 — scoped fact recomputation** | Review remaining request work, then implement the smallest sound procedure/dependency scope and reuse of unchanged provider facts. Changed bodies, affected callers, selection/authority and context dependencies invalidate their facts; old owner/revision facts cannot be reused by assertion. | done — scoped/eager owner and bounded-summary controls, native cohort reuse/invalidation and focused native address checks qualified locally; root-tail positive gate qualified locally; crossed positive gate remains open |
-| **IN2-EFF03 — cleanup precision** | Shared per-owned-root and binding facts support omission of unnecessary ENDLIFE and redundant known-base UNLINK while preserving borrowed/escaped state and normal/cold exits. | todo |
-| **IN2-EFF04 — cleanup and assignment** | Complete the bounded shared constant/presence/flag, branch/dead-write, copy/permutation cleanup and constrained register assignment required by INL-AC05. | todo |
+| **IN2-EFF03 — cleanup precision** | Shared per-owned-root and binding facts support omission of unnecessary ENDLIFE and redundant known-base UNLINK while preserving borrowed/escaped state and normal/cold exits. | todo — selected shared precision is qualified under SIM01–04; wider duty/exit integration remains open |
+| **IN2-EFF04 — cleanup and assignment** | Complete the bounded shared constant/presence/flag, branch/dead-write, copy/permutation cleanup and constrained register assignment required by INL-AC05. | todo — SIM04 shared capabilities are qualified locally; the wider INL-AC05 integration gate remains open |
 
 **EFF01 implementation contract.** The checked target module owns compact
 procedure offsets, counts and a flattened record-ID inventory, built in its
@@ -776,7 +777,18 @@ dependencies conservatively select the whole owner. No checkpoint, storage ID
 or fact is rebound across module revisions. Default independent clients retain
 whole-owner analysis. Omitted procedure facts are explicitly outside scope,
 never proof of unreachable code, clean storage or absent effects. The shared
-static local-target inventory schedules calls without point solving. Normalize
+`analysis.scopedroots` factory seeds this same ancestor-then-forward closure
+with an explicit nonempty set of valid procedure IDs. Empty or invalid roots
+are invalid, never a request for whole-owner proof. Cleanup seeds all affected
+procedures plus the existing named `main` ingress required by placement, then
+reuses one flow over that union. Its canonical profile, CFG, metadata maps and
+liveness graph remain whole-owner; dynamic inventory queries run only for
+selected procedures. Unknown computed invocation/selection retains the existing
+whole-owner fallback. Every changed owner rebuilds its selected premises;
+no solver, fact cache, work allowance or omission semantics changes. Extend the
+existing scoped owner with disconnected-root/invalid-input assertions, reusing
+its existing unrelated body, then qualify the default-budget root first.
+The shared static local-target inventory schedules calls without point solving. Normalize
 all authored bodies initially, then the changed caller and its dependencies;
 retain every original body. Site context/restoration queries bind their exact
 flow without eagerly computing unrelated transitive procedure summaries.
@@ -822,14 +834,25 @@ handling remains unchanged. Absent owned coordinates belonging only to another
 procedure's independent entry namespace are not materialized. Preserve explicit
 foreign-owned facts and concrete cross-owner rebindings; ownership inequality
 alone never proves isolation. Ordinary ref resolution is procedure-local;
-unresolved parent/reference/attribute identities retain unknown writes and whole
-clobber. Callee return projections read separate callee checkpoints and map
+unresolved parent/reference/attribute identities retain unknown targets.
+Genuinely unknown effects retain whole clobber; complete canonical component/
+flag writes apply the domain-scoped may-write contract below. Callee return projections read separate callee checkpoints and map
 formal actuals; foreign-private returned origins are provenance resolved there,
 not invented live ancestor addresses in the caller state. This is one bounded
 shared storage-support projection, with alias-write fanout unchanged. Qualify a
 constructed global/borrowed/current/explicit/rebound support control and reuse
 the affected return/alias/handler controls, then replay crossed under unchanged
 allowances. No private inliner rule or new runtime/API semantics follows.
+
+The same support closure also bounds unresolved canonical component/flag
+may-writes. Factor one owner: current-procedure, borrowed/global, explicitly
+present and concrete current active/base/entry targets remain supported;
+unsupported absent owned entries of other procedures remain absent. Writes
+supply their instruction/edge function explicitly; missing ownership falls
+back conservatively. Preserve imported/rebound support, unrelated domains,
+lifetimes and the existing resource-capacity invalidation rule. Refine the
+existing unknown-write owner control with an unused helper and genuine imported
+support; reuse the existing scoped/resumed/alias controls.
 
 **Approved simplification sequence.** The handwritten target principle applies
 to every existing and future inlining/optimization test: state independent
@@ -840,8 +863,9 @@ before cleanup work. Each increment receives independent source review,
 affected owner checks, a complete generated-RXAS comparison against its
 handwritten target and a reviewed local commit before the next increment.
 Reuse unchanged preparation/results; no per-step broad regression or sanitizer
-campaign follows. `root-tail`, `crossed`, IN2-STEP05/06 and INL-AC01–09 remain
-open until their actual gates pass under unchanged allowances.
+campaign follows. The selected `root-tail` cleanup gate is qualified locally
+under unchanged allowances. `crossed`, IN2-STEP05/06 and the wider INL-AC01–09
+gates remain open until their actual checks pass.
 
 The maintained independent executable targets are
 `tests/inliner2-loop.expected.rxas` and
@@ -856,8 +880,8 @@ independent witness before reviewing any new or changed emitted-code golden.
 |---|---|
 | **IN2-SIM01 — shared semantic precision** | **done — independent source/RXAS review and focused native/shared owners, scalar and original/handwritten/generated root-tail checks qualified locally.** Separate active pointer binding from owned reference identity creation, descriptor ingress and exposure using canonical effects. Ordinary LINK/LINKARG/UNLINK/SWAP and scalar reads do not themselves create an owned reference-tree duty; retain unknown for genuine identity creation, borrowed descriptor ingress, retained-child exposure, inactive-tree uncertainty and possible callbacks/handlers. Seed only checked program-default root numeric entry fields from the VM-owned inventory; ordinary callable helpers retain unknown entry. Shared restoration recognizes adequate normal/cold numeric preservation rather than saving an already-restored wrapper again. Qualify direct shared-flow absence positives and MKREF/borrowed-COPY/handler/child negatives, entry-default/unknown/callback controls and numeric saved/literal/partial-restoration controls. With optional cleanup off, `root-tail` must emit no generated ENDLIFE or accompanying UNLINK and avoid a duplicate wrapper save/restore; the direct root fact control proves literal 18 while a copied inner GET/register restore may remain until SIM04 specialization. Preserve authored cleanup and meaningful cold duties. |
 | **IN2-SIM02 — weakest sufficient facts** | **done — independent semantic/resource review and selected shared owners, scalar and unchanged complete handwritten/generated comparison qualified locally.** Select canonical independent effect/ownership/binding/context facts before demanding point/value/path snapshots. Do not solve unrelated domains or signal routes to prove no creation/ingress/exposure. Preserve explicit unknown, work/byte limits and exact owner/revision invalidation; review causal work and affected shared fact/resource controls plus complete witness output. |
-| **IN2-SIM03 — direct construction and affine composition** | **done — selected shared predicate, scalar, original/handwritten/generated root-tail and affine-prefix, selector and window controls qualified locally.** Remove branches to immediately following labels and preserve affine argument-tail mapping through nested construction instead of repeatedly lowering selector dispatch. Preserve private zero-selector semantics, captures, aliases and real child windows. Bounded cleanup/assignment and wider standalone acceptance remain open. |
-| **IN2-SIM04 — bounded cleanup and assignment** | **todo; after SIM03 commit.** Complete shared dead-branch/write, copy/count/result, dead-binding and constrained-allocation cleanup under IN2-EFF03/04 and INL-AC05. Remove unobserved valid numeric setter/restorer pairs only with the existing effect contract and approved timing differences. Check cleanup off/on, required reference/context/alias negatives and handwritten useful targets, then commit before adapters and the existing whole-outcome gate. |
+| **IN2-SIM03 — direct construction and affine composition** | **done — selected shared predicate, scalar, original/handwritten/generated root-tail and affine-prefix, selector and window controls qualified locally.** Remove branches to immediately following labels and preserve affine argument-tail mapping through nested construction instead of repeatedly lowering selector dispatch. Preserve private zero-selector semantics, captures, aliases and real child windows. Selected bounded cleanup/assignment is qualified under SIM04; wider standalone acceptance remains open. |
+| **IN2-SIM04 — bounded cleanup and assignment** | **done — independent source/full emitted-code review, selected native/shared owners, cleanup off/on and original/handwritten/generated root-tail structure/runtime qualified locally under unchanged defaults.** Shared component/presence/flag, branch/dead-write, copy/count/result, permutation, cold/binding and checked-assignment capabilities serve IN2-EFF03/04 and INL-AC05 without closing their wider integration gates. Retain the documented conservative binding-reuse limit and adequate numeric SET 7/18 pair. The reviewed local commit precedes adapters and the existing whole-outcome gate. |
 
 **SIM03 implementation contract.** Export the canonical signed-integer branch
 relation as the possible LT/EQ/GT outcomes and compared operand ordinals; the
@@ -893,7 +917,12 @@ validity projection and CPU profiling are outside this increment.
 
 **SIM04 implementation contract.** One shared target cleanup service consumes
 the checked owner, affected procedures and existing flow/CFG/remap premises;
-the inliner supplies no opcode proof list or second evaluator. Use three fixed
+the inliner supplies no opcode proof list or second evaluator. Append `cleanup=0`
+to the research request/prepare/rewrite factories; standalone `--cleanup`
+opts in. Default-off and `--off` preserve the existing disabled/no-change
+contract. Cleanup runs only after validated expansion, charges its actual work
+and bytes to the unchanged request allowances, and atomically retains that
+expansion on optional refusal/failure. Use three fixed
 batches: component/count transport and proved branch/dead-write specialization;
 whole-result/static-binding transport, dead binding reset and known numeric-save
 specialization; then checked assignment through the existing `llrxas` kernel.
@@ -904,17 +933,95 @@ coalescing additionally excludes every surviving observation of the old
 destination, including synchronous handlers, errors and cold metadata, before
 the original assignment. Unknown obligations keep the larger valid form.
 
-Each batch stages mutually compatible rewrites against one frozen exact owner,
-publishes a validated candidate and rebuilds affected facts before dependent
-rewrites. Two fact rebuilds are the preparation estimate, not a semantic waiver:
-keep a larger form when proofs are incompatible rather than reuse stale facts
-to meet that estimate. Static LINK forwarding avoids instruction scheduling.
+Closed owned-cell eligibility is separate from whole-procedure resource-tree
+absence. Require the exact canonical ownership inventory's valid direct
+identity-free facet, checked placement, complete reference/effect/binding/
+observation facts. This closes private-cell alias isolation independently of
+later bytes-snapshot I/O. The existing CFG, metadata uses and bounded def/use
+walk protect each rewrite's actual observation and stability window; a later
+operation matters if a backedge brings it into that window, not merely because
+it occurs elsewhere in the procedure. No whole-procedure delivery/resource
+absence theorem is required. Unclosed call, selection,
+resize, lifetime, callback, physical observer and packed-window routes retain
+the larger form. Physical return bookkeeping does not expose private cells;
+retain its source effects without demanding later return-source cleanliness
+for earlier independent rewrites. An unknown returned source and its same or
+unresolved binding aliases are pinned locally, including against permutation.
+Existing point `resourceat` and captured callback facts protect actual COPY
+source hooks. Source native/descriptor and active-child absence does not
+require empty retained inactive capacity. Pure writes require complete canonical
+effects and no possible real callback/signal/control effect, not a whole-resource
+absence theorem. Early destination coalescing retains both actual and final old
+whole-value liveness checks, whole initialization, stability and dominance;
+unobserved cleanup may move under the approved finalizer timing contract.
+Payload absence alone never proves target-identity absence. The binding adapter
+currently retains a stronger base/entry capacity check as a conservative limit.
+Scalar dead-value deletion applies only to isolated kind-one cells, never to
+writes through a borrowed active binding. Binding-view liveness controls only
+pointer retirement; binding reuse independently preserves empty original base
+and entry duties. An integer-only borrowed read needs no whole-pointee
+cleanliness proof. A host SAY whose failure/callback facts remain unknown is a
+keep control; a pure ITOS/SCOPY global observation separately exercises the
+connected old-destination liveness guard.
+
+A canonical component/flag write through an unresolved value binding may-joins
+only its declared domain across every represented possible value storage. It
+does not erase unrelated context, lifetime/generation or pointer identities.
+Resource-domain writes separately invalidate retained-capacity evidence;
+integer/status writes preserve it. Genuine unknown effects, callbacks, resize
+and lifetime operations keep their existing broader effects. One independent
+shared graph control checks a possible integer overwrite, preserved root DIGITS
+and preserved resource lifetime/binding facts. No new alias solver or clean
+entry seed is introduced.
+
+Cleanup obtains precise binding-operand demands from the existing complete
+ordered transfer actions, including captured-source reads and flag domains.
+Only reads whose ordered prefix is stable at the instruction input may be
+substituted there; fused mutations retain their larger form. The existing
+observation-stability query owns that proof, not a second recipe evaluator.
+
+Each batch stages mutually compatible rewrites against one frozen exact owner.
+Publish a validated candidate and rebuild facts before dependent point rewrites;
+terminal structural work needs no fresh scalar solve. Keep a larger form when
+proofs are incompatible rather than reuse stale facts. Static LINK forwarding
+avoids instruction scheduling.
+Preserve whole-COPY producer boundaries through component/count forwarding and
+the existing whole-result coalescer. Qualify binding arrival/retirement on the
+frozen owner before coalescing. Mark each complete coalesced family, including
+source and actual, intermediate and ultimate destinations; late read forwarding
+retains independent COPY optimization only where receiver, producer and source
+chain are disjoint from those cells. No point query uses a renamed cell. Keep
+that same exact owner until the final validated render, with no third full-flow
+solve. Canonical liveness/dead cleanup and assignment use effective staged
+operands and omit dropped rows, with original operand ordinals for catalogue
+accesses and separate typed TRACE references. The same old-destination control observes old `g0`, then uses
+the assigned result through read/write ITOS and `g1`, ending in RET 0. Its
+independent ten-operation target keeps the actual old/new observations and one
+necessary COPY, rather than relying on a removable return-source read.
+The shared `flow.defaultignore(edgeid)` distinguishes handler-free delivery
+from instruction commitment. On its exact CFG owner, complete default-IGNORE
+skip edges with complete region data and no cold actions/local installer admit
+synchronous before/partial/after phases or certified asynchronous after delivery.
+This follows the VM's ignored-signal continuation and the native
+`rxopsignals.h` failure-phase inventory. It does not establish success or absence
+of source writes/callbacks. Cleanup stability admits that ingress but still
+checks the full original source instruction. The narrower `committedignore`
+contract used by predicate facts stays unchanged. Extend the existing canonical
+positive and same-frame cold-handler owner assertions; root shape remains the
+causal cleanup oracle, with no new fixture matrix or VM semantics.
 Dead-binding removal uses complete slot/base/entry/active and observer uses,
 not component liveness alone; retain actual reference and cold-exit duties.
 Substitute known root GET values only at compatible integer consumers, retaining
 exact field/flag effects until deadness permits deletion. Immediate SET 7/18 may
 remain as in the handwritten target; setter-pair deletion and a new validity
 schema are not prerequisites.
+
+Omit executable cold-exit actions when exact postconstruction shared flow proves
+no feasible recoverable transfer out of the logical region into its surviving
+containing physical frame. Terminal retirement, in-region or resuming delivery,
+and transfer to an ancestor that retires this whole frame do not consume those
+actions. Preserve actual surviving-frame crossing duties and unknown cases;
+normal-return restoration remains independent.
 
 The checked assignment adapter retains pin/fixed/ordered-window and lifecycle
 constraints. A minimal binding candidate/reset policy extends the existing
@@ -925,9 +1032,39 @@ never NULL through an active borrowed binding. Four locals remains the useful
 root-tail guide; report any essential residual constraint rather than add a new
 allocator or solver. Maintain the complete root/loop handwritten targets and
 causal component/whole-copy, old-result observation, alias/reset, numeric and
-assignment-checker controls; no new combination matrix. Review and qualify
-cleanup off/on with affected owners in one VM, after SIM03 QA/comparison/commit.
+assignment-checker controls; no new combination matrix. Selected cleanup off/on,
+shared owner controls and scalar/alias/compound/affine/selector/window boundaries
+are qualified in one normal VM. The canonical owner's held
+`signal-policy-handler-union` control is excluded and remains unqualified.
 The broader adapters/whole-outcome gate and later CPU work remain open.
+
+Optional cleanup diagnostics are owned result snapshots. Inliner2 request and
+result expose cleanup status, message, work and bytes through additive accessors;
+trailing constructor defaults preserve existing callers. Requested but unrun
+cleanup reports `not-run`; cleanup off retains empty status/message and zero
+counters. The CLI emits one `IN2|cleanup` line only with `--cleanup`, including
+the existing phase/render-round refusal cause. This propagation asks no proof,
+changes no debit, fallback, allowance or generated program. Cleanup uses the
+selected-root union contract above after a refusal identifies the consuming
+rebuild; the normal request default remains unchanged.
+
+The minimal status/flag route remains shared and canonical: project native
+`rxflags` masks and the existing SETTP band-preserve, SETORTP OR and ordered
+fused-step semantics into typed catalogue descriptors. The transfer owner emits
+exact literal individual-flag writes and one masked status-read derivation for
+GETTP/GETANDTP, capturing source flags before destination writes. ANY-set branch
+queries for BRTPT/BRTPANDT return true from one proved set bit and false only
+when every selected bit is proved clear; uncertainty preserves the branch.
+Cleanup consumes these shared facts rather than evaluating status opcodes.
+
+Static permutation cleanup treats a connected canonical SWAP-action group as
+one unit. Existing flow active/base/entry and slot identities select stable
+carriers; remap every represented value operand before omitting setup/reverse
+swaps. Unknown mapping, base/entry/identity observations, retained metadata/cold
+duties or packed windows preserve the group. Compound forms use the existing
+ordered binding normalizer; no second binding replay or domain solver is added.
+These bounded routes complete the promised minimal status/presence/permutation
+coverage; they do not claim parity with the whole native optimizer.
 
 **SIM02 implementation contract.** The canonical transfer owner exposes one
 immutable, owner/revision-bound structural ownership inventory before point
@@ -950,8 +1087,8 @@ runtime metadata or domain-selective solver. Lazy ABI publication and further CP
 investigation remain after SIM04. Extend the existing handwritten target-flow
 controls for independent facets/residuals, bounded failure and owner replacement;
 reuse the selected owner/scalar/root-tail checks and compare complete output
-against the maintained handwritten targets. The SIM01 generated shape remains
-the current shape boundary; crossed's positive 10M-work gate stays open.
+against the maintained handwritten targets. The selected root-tail shape is qualified under SIM04; crossed's positive
+10M-work gate stays open.
 
 SIM01 consumers use their exact shared flow's edge feasibility when deciding
 outward or owned-cleanup duties. The CFG retains the complete possibility
@@ -1006,9 +1143,47 @@ completed four-step result to investigate demanded facts, pruning/subsumption,
 worklist scheduling and reuse. Repair causal unnecessary work in the existing
 shared owners; do not open a parallel plan or add benchmark/result archives.
 This follow-up does not delay the approved functional sequence or turn its
-owner allowances into a performance verdict.
+owner allowances into a performance verdict. The cleanup service currently
+rebuilds exact selected-root dependency flow after a changed batch; inspect
+demand and unchanged-premise reuse before considering another analysis API.
+Transport-definition and body inventories already avoid repeated scans.
 Do not add private inliner indexes/caches or reuse stale facts, and do not
 repeatedly rerun the whole panel after each small edit.
+
+**IN2-DIAG01 — focused proof observer (design only; todo).** Provide a reusable,
+opt-in observer of existing shared L proof and solver execution. Select a proof
+or source operation and show its request, dependencies, result/cache outcome,
+first changed fact and consequent enqueue, with exact owner/revision and
+operation/domain/storage-generation keys. Bound retained and output bytes,
+per-payload display, events and expansion depth; use visible truncation and
+subproof handles rather than an event stream proportional to the work
+allowance. Distinguish changed inputs, owner replacement, legitimate
+fixed-point progress, repeated identical requests and descriptor-ID changes
+using the owning fact equality. A repeated visit alone is no defect. The
+observer reuses actual execution and cached facts; it asks no extra proofs and
+changes no solver, scheduling, resource allowance or product default. Permanent
+code/API design remains subject to review. The
+[owning RXAS guide](../../../langtools/doc/rxas-design.md#focused-proof-observer-design-only)
+records the contract and directly relevant prior work; the temporary focused
+trace is diagnostic preparation, not completion of this tool. SIM04's selected
+qualification is separate from this observer's open closure checks.
+Closure requires these small observable checks (all todo):
+
+- Enable and focus the observer through the normal CLI and callable API without
+  editing source.
+- Observer off/on preserves results, generated program and ordinary work/byte
+  limits and decisions.
+- The maintained `inliner2-loop.rxas` with cleanup and ordinary defaults gives a
+  selected request/change/enqueue witness identifying actual inputs and cache use.
+- An intentional unchanged-dependency cycle is identified, while a legitimate
+  loop with changing facts or an effective recursion guard produces no false
+  fault report.
+- Small event, retained/output-byte and payload-display bounds visibly truncate
+  the explanation and preserve its causal prefix/subproof handles.
+
+Reuse existing owner/stale/alias controls for affected boundaries; no fixture
+matrix.
+
 Include causal unmatched-source-save, actual physical-observer and unproved
 initializer/poison negatives within those families or existing owner controls.
 Run original and rewritten inputs against maintained independent oracles and

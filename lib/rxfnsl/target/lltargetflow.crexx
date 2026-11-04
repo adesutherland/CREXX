@@ -2333,7 +2333,8 @@ replaycache: class
  */
 analysis: class
   _owner = reference .lltarget..module
-  _scoperoot = .int
+  _scoped = .int
+  _scoperoots = .int[]
   _scope = .int[]
   _transfers = reference .lltargettransfer..profile
   _cfg = reference .lltargetcfg..graph
@@ -2467,9 +2468,18 @@ analysis: class
   scoped: factory
     arg owner = reference .lltarget..module, transfers = reference .lltargettransfer..profile, cfg = reference .lltargetcfg..graph, functionid = .int, work = 1000000, bytes = 67108864
     _owner = owner; _transfers = transfers; _cfg = cfg; _identity = nextidentity()
-    _scoperoot = functionid
+    _scoped = 1; _scoperoots[1] = functionid
     _worklimit = work; _bytelimit = bytes; _status = 'building'; _message = ''; _workstage = 1
     if functionid < 2 then do; _status = 'invalid'; _message = 'target.flow.scope.procedure'; end
+    return
+  /** The same structural closure over several demanded procedures. An empty
+   * selection is invalid; it never grants a whole-owner analysis implicitly. */
+  scopedroots: factory
+    arg owner = reference .lltarget..module, transfers = reference .lltargettransfer..profile, cfg = reference .lltargetcfg..graph, functionids = .int[], work = 1000000, bytes = 67108864
+    _owner = owner; _transfers = transfers; _cfg = cfg; _identity = nextidentity()
+    _scoped = 1; _scoperoots = functionids
+    _worklimit = work; _bytelimit = bytes; _status = 'building'; _message = ''; _workstage = 1
+    if functionids[0] = 0 then do; _status = 'invalid'; _message = 'target.flow.scope.empty'; end
     return
   /** Opt-in current-footprint refinement for a frozen final candidate. It
    * seeds only checked original-owned reference-record absence. Dirty scalar,
@@ -2491,11 +2501,18 @@ analysis: class
     from = .int[]; into = .int[]; ancestors = .int[]
     item = .lltarget..record; value = .lltarget..operand; edge = .lltargetcfg..edge
     i = .int; j = .int; f = .int; child = .int; n = .int; changed = .int; all = .int; skip = .int
-    if _scoperoot >= graph.functions() + 1 then return fail('invalid','target.flow.scope.procedure')
     if reserve(graph.functions() * 16 + 128) = 0 | spend(graph.functions()) = 0 then return 0
-    do f = 1 to graph.functions(); _scope[f] = _scoperoot = 0; ancestors[f] = 0; end
-    if _scoperoot = 0 then return 1
-    ancestors[_scoperoot] = 1; all = 0
+    do f = 1 to graph.functions(); _scope[f] = _scoped = 0; ancestors[f] = 0; end
+    if _scoped = 0 then return 1
+    if _scoperoots[0] = 0 then return fail('invalid','target.flow.scope.empty')
+    if scaledwork(_scoperoots[0],1) = 0 | scratch(_scoperoots[0],8) = 0 then return 0
+    if reserve(_scoperoots[0] * 8) = 0 then return 0
+    do i = 1 to _scoperoots[0]
+      f = _scoperoots[i]
+      if f < 2 | f > graph.functions() then return fail('invalid','target.flow.scope.procedure')
+      ancestors[f] = 1
+    end
+    all = 0
     do i = 1 to target.records()
       if spend(1) = 0 then return 0
       item = target.record(i); f = item.procedureid()
@@ -2714,6 +2731,45 @@ analysis: class
       if domain.kind() = 'component' & domain.nativebit() = catalog.componentmask('I') then return cellat(current,storage,i)
     end
     return .cell()
+  /** One masked status projection over the supplied state, usable during
+   * solving and by frozen queries. A missing/unknown bit never means clear.
+   * ANY needs one known set bit; a complete value needs every requested bit. */
+  flagbits: method = .int
+    arg current = .state, storage = .int, mask = .int, any = 0
+    profile = dereference _transfers; catalog = .llrxascatalog..catalog()
+    domain = .lltargettransfer..domain; value = .cell; literal = .lltarget..operand
+    remaining = mask; result = 0; bit = .int; overlap = .int; d = .int
+    if storage < 1 | current.ready() = 0 | mask < 0 | mask > catalog.flagmask('readable') then return -1
+    if spend(1) = 0 then return -1
+    if mask = 0 then return 0
+    do d = 1 to _domains
+      if spend(3) = 0 then return -1
+      domain = profile.domain(d)
+      if domain.kind() <> 'flag' then iterate
+      bit = domain.nativebit(); assembler iand overlap,mask,bit
+      if overlap = 0 then iterate
+      value = cellat(current,storage,d)
+      if value.known() = 0 then iterate
+      literal = value.literal()
+      if literal.kind() <> 'I' then iterate
+      if literal.index() <> 0 & literal.index() <> 1 then iterate
+      remaining = remaining - bit
+      if literal.index() = 1 then do
+        if any then return 1
+        assembler ior result,result,bit
+      end
+    end
+    if remaining <> 0 then return -1
+    if any then return 0
+    return result
+  maskedflagid: method = .int
+    arg current = .state, storage = .int, action = .lltargettransfer..action
+    bits = flagbits(current,storage,action.offset())
+    if _status <> 'building' & _status <> 'ok' then return 0
+    /* No input-independent value identity is promised for unknown flags.
+     * The integer is defined; ordinary transport retains that availability. */
+    if bits < 0 then return _arena.intern(.cell('write',0,0,'defined','unknown'))
+    return _arena.intern(.cell('constant',0,0,'defined','present',.lltarget..operand.integer(bits)))
   addressindex: method = .lltarget..operand
     arg instruction = .lltargettransfer..instruction, view = .lltargettransfer..refview, current = .state, ids = .int[], cells = .int[]
     value = .cell; literal = .lltarget..operand()
@@ -2895,21 +2951,50 @@ analysis: class
     end
     return 1
   writecell: method = .int
-    arg expose current = .state, storage = .int, domain = .int, value = .cell, definite = .int
+    arg expose current = .state, storage = .int, domain = .int, value = .cell, definite = .int, functionid = 0
     id = _arena.intern(value)
     if id = 0 then return 0
-    return writeid(current,storage,domain,id,definite)
+    return writeid(current,storage,domain,id,definite,functionid)
   writeid: method = .int
-    arg expose current = .state, storage = .int, domain = .int, incomingid = .int, definite = .int
+    arg expose current = .state, storage = .int, domain = .int, incomingid = .int, definite = .int, functionid = 0
     oldid = .int; resultid = .int; i = .int
+    descriptor = .lltargettransfer..domain; bit = .int; resources = .int; overlap = .int
     if spend(3) = 0 then return 0
+    arena_ref = reference _arena; arena = dereference arena_ref
+    if incomingid = 0 then return 0
     if storage = 0 then do
+      profile = dereference _transfers
+      if _premise = 'canonical' & domain > 0 & domain <= _domains then do
+        descriptor = profile.domain(domain)
+        if wordpos(descriptor.kind(),'component flag') > 0 then do
+          /* An unresolved VALUE destination is a may-write of this domain,
+           * not a callback or physical retirement of every represented row. */
+          supported = valuesupport(current,functionid)
+          if _status <> 'building' & _status <> 'ok' then return 0
+          do i = 1 to _storefunction[0]
+            if supported[i] = 0 | _storebank[i] = 'context' then iterate
+            oldid = current.idat(i,domain)
+            if oldid = 0 then oldid = arena.defaultid(current.isunknown(),i,entryvalue(i,domain))
+            if oldid = 0 then return 0
+            resultid = arena.joined(oldid,incomingid)
+            if resultid = 0 | spend(current.putwork(i,domain)) = 0 then return 0
+            call current.putid(i,domain,resultid)
+          end
+          if descriptor.kind() = 'component' then do
+            catalog = .llrxascatalog..catalog()
+            resources = catalog.componentmask('reference'); bit = catalog.componentmask('native-payload')
+            assembler ior resources,resources,bit
+            bit = catalog.componentmask('attribute-count'); assembler ior resources,resources,bit
+            bit = descriptor.nativebit(); assembler iand overlap,resources,bit
+            if overlap then call current.forgetcapacity()
+          end
+          return 1
+        end
+      end
       if spend(current.putwork(storage,domain)) = 0 then return 0
       call current.clobber()
       return 1
     end
-    arena_ref = reference _arena; arena = dereference arena_ref
-    if incomingid = 0 then return 0
     /* Availability through an aliased borrow uses one generic descriptor
      * operation. Its ordered guard extension derives only from these IDs
      * and the exact writer/root/definite inputs. */
@@ -3334,7 +3419,8 @@ analysis: class
       if kind = 'capture' then do
         valueid = unknownid()
         if applicable = 1 & action.certainty() = 'must' then do
-          if action.sourcekind() = 'reference' then valueid = readid(current,sourceStorage,action.domain())
+          if action.detail() = 'catalog.flags.masked' then valueid = maskedflagid(current,sourceStorage,action)
+          else if action.sourcekind() = 'reference' then valueid = readid(current,sourceStorage,action.domain())
           else if action.sourcekind() = 'literal' then valueid = templateid(action,action.domain(),'capture')
           else if action.sourcekind() = 'captured' then valueid = capturedid(capturedids,capturedvalues,action.sourceid())
           else if action.sourcekind() = 'none' & action.domain() > 0 then do
@@ -3351,7 +3437,7 @@ analysis: class
             end
           end
           if valueid = 0 then return current
-          valueid = _arena.offset(valueid,action.offset())
+          if action.detail() <> 'catalog.flags.masked' then valueid = _arena.offset(valueid,action.offset())
         end
         if valueid = 0 then return current
         capturedids[capturedids[0] + 1] = action.id(); capturedvalues[capturedids[0]] = valueid
@@ -3397,7 +3483,7 @@ analysis: class
           domain = profile.domain(d)
           if domain.kind() <> 'flag' then iterate
           if action.domain() > 0 & action.domain() <> d then iterate
-          if writeid(current,storage,d,unknownid(),0) = 0 then return current
+          if writeid(current,storage,d,unknownid(),0,instruction.function()) = 0 then return current
         end
         iterate
       end
@@ -3527,7 +3613,7 @@ analysis: class
         if valueid = 0 then return current
         if action.certainty() = 'may' & instruction.complete('values') = 0 & callentry = 0 then valueid = _arena.uncertain(valueid)
         if valueid = 0 then return current
-        if writeid(current,target,d,valueid,action.certainty() = 'must' & applicable = 1) = 0 then return current
+        if writeid(current,target,d,valueid,action.certainty() = 'must' & applicable = 1,instruction.function()) = 0 then return current
       end
     end
     if instruction.complete('effects') = 0 | instruction.complete('components') = 0 | instruction.complete('references') = 0 then call current.clobber()
@@ -3555,19 +3641,19 @@ analysis: class
       if poststorage > 0 & postcaptured then do
         do postordinal = 1 to postdomains[0]
           d = postdomains[postordinal]; postvalue = postvalues[postordinal]
-          if writeid(current,poststorage,d,postvalue,1) = 0 then return current
+          if writeid(current,poststorage,d,postvalue,1,instruction.function()) = 0 then return current
         end
         do d = 1 to _domains
           if spend(1) = 0 then return current
           domain = profile.domain(d)
           if domain.kind() = 'component' & domain.nativebit() = catalog.componentmask('native-payload') then do
-            if writeid(current,poststorage,d,absentid(),1) = 0 then return current
+            if writeid(current,poststorage,d,absentid(),1,instruction.function()) = 0 then return current
           end
           /* The finalizer ran during the setter and may have reinstalled a
            * reference or attributes after their direct clear. Only the
            * native payload's postwrite absence is guaranteed. */
           if domain.kind() = 'component' & (domain.nativebit() = catalog.componentmask('reference') | domain.nativebit() = catalog.componentmask('attribute-count')) then do
-            if writeid(current,poststorage,d,unknownid(),1) = 0 then return current
+            if writeid(current,poststorage,d,unknownid(),1,instruction.function()) = 0 then return current
           end
         end
       end
@@ -5447,7 +5533,7 @@ analysis: class
         if context > 0 then do d = 1 to _domains
           domain = profile.domain(d)
           if domain.kind() = 'context' & domain.nativebit() = bit then do
-            if writecell(result,_bases[context],d,value,1) = 0 then return result
+            if writecell(result,_bases[context],d,value,1,edge.function()) = 0 then return result
           end
         end
       end
@@ -5458,7 +5544,7 @@ analysis: class
           do d = 1 to _domains
             domain = profile.domain(d)
             if domain.kind() = 'component' & domain.nativebit() = catalog.componentmask('reference') then do
-              if writecell(result,storage,d,.cell('absent',0,0,'defined','absent'),1) = 0 then return result
+              if writecell(result,storage,d,.cell('absent',0,0,'defined','absent'),1,edge.function()) = 0 then return result
             end
           end
         end
@@ -5529,27 +5615,22 @@ analysis: class
         overlap = .int; bit = domain.nativebit(); assembler iand overlap,initializedflag,bit
         if overlap > 0 then value = .cell('constant',valueid,0,'defined','present',.lltarget..operand.integer(0))
       end
-      if writecell(result,storage,d,value,1) = 0 then return result
+      if writecell(result,storage,d,value,1,edge.function()) = 0 then return result
     end
     call result.setlifetime(storage,incoming.lifetime(storage),incoming.generation(storage))
     return result
-  /** A state belongs to one procedure entry namespace, not every physical
-   * activation. Keep all current/borrowed/global and explicitly supported
-   * atoms, including concrete cross-owner bindings. Other procedures' absent
-   * owned entries are not reachable state merely because their IDs exist. */
-  foreignresume: method = .state
-    arg incoming = .state, functionid = .int
-    result = incoming.copy(); profile = dereference _transfers; foreign = foreignid()
-    if foreign = 0 then return result
-    supported = .int[]; storage = .int; reg = .int; ordinal = .int; count = 0; unknownframe = 0
-    d = .int; domain = .lltargettransfer..domain
-    maximum = 0; domaincount = 0; lastdomain = 0; growth = .int; footprint = .int; available = .int; ignored = .int
+  /** One current-entry support closure for resumed havoc and typed unknown
+   * value writes. Ownership alone cannot exclude explicit/imported bindings. */
+  valuesupport: method = .int[]
+    arg expose incoming = .state, functionid = .int
+    supported = .int[]; storage = .int; reg = .int; ordinal = .int; unknownframe = 0
+    assembler setattrs supported,0
     if functionid < 2 | functionid > _scope[0] then unknownframe = 1
     else if _scope[functionid] = 0 then unknownframe = 1
-    if scaledwork(_storefunction[0] + _regfunction[0] + incoming.count(),4) = 0 then return result
+    if scaledwork(_storefunction[0] + _regfunction[0] + incoming.count(),4) = 0 then return supported
     /* The transient support vector and its return/assignment temporaries are
      * bounded scratch; no new retained per-state index or cache is created. */
-    if scratch(_storefunction[0],24) = 0 then return result
+    if scratch(_storefunction[0],24) = 0 then return supported
     do storage = 1 to _storefunction[0]
       supported[storage] = unknownframe | _storefunction[storage] = functionid | ownedbase(storage) = 0
     end
@@ -5566,6 +5647,20 @@ analysis: class
       storage = incoming.cellstorage(ordinal)
       if storage > 0 & storage <= _storefunction[0] then supported[storage] = 1
     end
+    return supported
+  /** A state belongs to one procedure entry namespace, not every physical
+   * activation. Keep all current/borrowed/global and explicitly supported
+   * atoms, including concrete cross-owner bindings. Other procedures' absent
+   * owned entries are not reachable state merely because their IDs exist. */
+  foreignresume: method = .state
+    arg incoming = .state, functionid = .int
+    result = incoming.copy(); profile = dereference _transfers; foreign = foreignid()
+    if foreign = 0 then return result
+    supported = .int[]; storage = .int; count = 0
+    d = .int; domain = .lltargettransfer..domain
+    maximum = 0; domaincount = 0; lastdomain = 0; growth = .int; footprint = .int; available = .int; ignored = .int
+    supported = valuesupport(incoming,functionid)
+    if _status <> 'building' & _status <> 'ok' then return result
     do storage = 1 to _storefunction[0]
       if supported[storage] & _storebank[storage] <> 'context' then do; count = count + 1; maximum = storage; end
     end
@@ -6153,12 +6248,109 @@ analysis: class
     cfg = dereference _cfg; edge = cfg.edge(edgeid)
     if _scope[edge.function()] = 0 then return 1
     return currentedgepossible(edge)
+  /** A cold row belongs to the selected surviving physical frame, not every
+   * frame crossed on the way to it. One feasible consumer returns 1, proved
+   * absence 0, and uncertainty -1. Query only this exact constructed owner;
+   * a callee fact cannot authorize omission after cloning into its caller. */
+  coldactionused: method = .int
+    arg actionOperation = .int
+    i = .int; j = .int; operation = .int; functionid = .int; first = -1; last = -1; phaseAddress = .int
+    uncertain = 0; policies = .int; exactpolicy = .int; ordinal = .int
+    item = .lltarget..record; candidate = .lltarget..record; installed = .lltarget..record
+    action = .lltarget..record; destination = .lltarget..record; value = .lltarget..operand
+    edge = .lltargetcfg..edge; policy = .lltargetcfg..policyfact
+    beginname = .string; endname = .string; inherited = .int
+    call run()
+    if valid() = 0 | _premise <> 'canonical' | actionOperation < 1 then return -1
+    if spend(8) = 0 | scratch(2048,1) = 0 then return -1
+    source = dereference _owner; cfg = dereference _cfg
+    item = source.at(actionOperation)
+    if item.valid() = 0 then return -1
+    if item.kind() <> '.inlineexit' then return -1
+    functionid = item.procedureid()
+    if functionid < 2 | functionid > _scope[0] then return -1
+    if _scope[functionid] = 0 then return -1
+    value = item.operand(2); beginname = value.text()
+    value = item.operand(3); endname = value.text()
+    body = source.body(functionid)
+    if scaledwork(body.records(),length(beginname) + length(endname) + 4) = 0 then return -1
+    if scratch(length(beginname) + length(endname) + 2048,1) = 0 then return -1
+    do i = 1 to body.records()
+      candidate = body.record(i)
+      if candidate.kind() <> 'label' then iterate
+      value = candidate.operand(1)
+      if value.text() == beginname then first = source.inlineaddress(candidate.id())
+      if value.text() == endname then last = source.inlineaddress(candidate.id())
+    end
+    if first < 0 | last <= first then return -1
+    do i = 1 to cfg.edges()
+      if spend(4) = 0 then return -1
+      edge = cfg.edge(i)
+      if edge.function() <> functionid then iterate
+      /* Includes the CFG's certified source-less synthetic-end terminal.
+       * None of these roles can consume a row, regardless of source phase. */
+      if wordpos(edge.role(),'normal table terminal resumed skip') > 0 then iterate
+      operation = edge.sourceop()
+      if operation < 1 | operation > _beforepresent[0] then return -1
+      if _beforepresent[operation] = 0 then iterate
+      phaseAddress = source.inlineaddress(operation)
+      if phaseAddress < 0 then return -1
+      if phaseAddress < first | phaseAddress >= last then iterate
+      if currentedgepossible(edge) = 0 then iterate
+      if _status <> 'ok' then return -1
+      inherited = edge.policyinstallation() = 0 & wordpos(edge.exposure(),'inherited inherited-async') > 0 & wordpos(edge.role(),'unwind async') > 0
+      if inherited = 0 then do
+        if edge.role() <> 'handler' | edge.complete() = 0 | edge.regioncomplete() = 0 | edge.targetop() < 1 | edge.policyinstallation() < 1 then do; uncertain = 1; iterate; end
+        installed = source.at(edge.policyinstallation()); destination = source.at(edge.targetop())
+        if installed.valid() = 0 | destination.valid() = 0 then do; uncertain = 1; iterate; end
+        if installed.procedureid() <> functionid | destination.procedureid() <> functionid then do; uncertain = 1; iterate; end
+        /* An internal handler does not cross this row, even if another row
+         * or an inner lexical region is retired on the same departure. */
+        if spend(edge.coldactions()) = 0 | scratch(edge.coldactions() + 128,16) = 0 then return -1
+        ordinal = 0
+        do j = 1 to edge.coldactions()
+          action = edge.coldaction(j)
+          if action.id() = actionOperation then ordinal = j
+        end
+        if ordinal = 0 then iterate
+      end
+      /* A symbolic inherited table is exact ownership: any selected branch
+       * lives in an ancestor. A callback/dynamic policy gap is not that fact. */
+      policies = cfg.policieson(edge.id()); exactpolicy = policies > 0
+      if spend(policies + 1) = 0 then return -1
+      do j = 1 to policies
+        if spend(j + 1) = 0 then return -1
+        policy = cfg.policyon(edge.id(),j)
+        if spend(policy.tags() + policy.saves() + 1) = 0 | scratch(policy.tags() + policy.saves() + 128,32) = 0 then return -1
+        if policy.status() <> 'proved' then exactpolicy = 0
+      end
+      if exactpolicy = 0 then do; uncertain = 1; iterate; end
+      if inherited = 0 then return 1
+    end
+    if _status <> 'ok' | uncertain then return -1
+    return 0
   /** A default IGNORE after dispatch resumes the already selected normal
    * successor without a handler or cold action. This describes delivery
    * only; the source operation's own effects still need their usual proof. */
   committedignore: method = .int
     arg edge = .lltargetcfg..edge
     return edge.role() = 'skip' & edge.exposure() = 'program-default-ignore-async' & edge.asynchronous() & edge.phase() = 'after' & edge.complete() & edge.regioncomplete() & edge.coldactions() = 0
+  /** A certified default IGNORE continuation has no handler/cold effects.
+   * Synchronous before/partial delivery does not commit the source operation;
+   * consumers must still check all of that operation's possible effects. */
+  defaultignore: method = .int
+    arg edgeid = .int
+    call run()
+    if valid() = 0 then return 0
+    cfg = dereference _cfg
+    if edgeid < 1 | edgeid > cfg.edges() then return 0
+    if spend(1) = 0 then return 0
+    edge = cfg.edge(edgeid)
+    if edge.function() < 2 then return 0
+    if _scope[edge.function()] = 0 then return 0
+    if edge.role() <> 'skip' | edge.targetblock() < 1 | edge.complete() = 0 | edge.regioncomplete() = 0 | edge.coldactions() <> 0 | edge.policyinstallation() <> 0 then return 0
+    if edge.exposure() = 'program-default-ignore' then return edge.asynchronous() = 0 & wordpos(edge.phase(),'before partial after') > 0
+    return committedignore(edge)
   /** One normal outcome plus neutral parallel delivery edges. Predecessor
    * rows count edges, including parallel copies, rather than source blocks.
    * Function entry has an additional implicit ingress absent from those rows. */
@@ -6864,6 +7056,57 @@ analysis: class
   flagat: method = .lltargetflow..valuefact
     arg operation = .int, bank = .string, number = .int, domain = .int, after = 0
     return componentat(operation,bank,number,domain,after)
+  /** Frozen exact-owner masked status. The ordinary valuefact carries a
+   * known integer only when every requested flag is known; no presence hint
+   * about scalar payloads supplies a public ABI/status bit. */
+  maskedflagsat: method = .lltargetflow..valuefact
+    arg operation = .int, bank = .string, number = .int, mask = .int, after = 0
+    value = .cell(); storage = 0; integer = 0; current = .state()
+    i = .int; reg = .int; bits = .int; domain = .lltargettransfer..domain
+    call run()
+    if valid() = 0 | _premise <> 'canonical' then return .valuefact(reference self,value,storage,integer)
+    if spend(lookupcost() + _domains + 8) = 0 | scratch(1024,1) = 0 then return .valuefact(reference self,value,storage,integer)
+    source = dereference _owner; item = source.at(operation); profile = dereference _transfers; catalog = .llrxascatalog..catalog()
+    if item.valid() = 0 then return .valuefact(reference self,value,storage,integer)
+    if item.procedureid() < 2 then return .valuefact(reference self,value,storage,integer)
+    if _scope[item.procedureid()] = 0 then return .valuefact.unproved(reference self,0,'target.flow.procedure.outside.scope')
+    if after then do
+      if operation > 0 & operation <= _afterpresent[0] then do; if _afterpresent[operation] then current = checkpoint(_after[operation]); end
+    end
+    else if operation > 0 & operation <= _beforepresent[0] then do; if _beforepresent[operation] then current = checkpoint(_before[operation]); end
+    if current.ready() = 0 then return .valuefact(reference self,value,storage,integer)
+    reg = findregister(item.procedureid(),bank,number)
+    if reg = 0 then return .valuefact(reference self,value,storage,integer)
+    storage = current.mapping(reg)
+    do i = 1 to _domains
+      domain = profile.domain(i)
+      if domain.kind() = 'component' & domain.nativebit() = catalog.componentmask('I') then integer = i
+    end
+    bits = flagbits(current,storage,mask)
+    if bits >= 0 & _status = 'ok' then value = .cell('constant',0,0,'defined','present',.lltarget..operand.integer(bits))
+    return .valuefact(reference self,value,storage,integer)
+  /** ANY-set is asymmetric: one known set bit decides true even when another
+   * selected bit is unknown; false requires every selected bit known clear. */
+  anyflagsat: method = .int
+    arg operation = .int, bank = .string, number = .int, mask = .int, after = 0
+    current = .state(); reg = .int; result = .int
+    call run()
+    if valid() = 0 | _premise <> 'canonical' then return -1
+    if spend(lookupcost() + 8) = 0 | scratch(512,1) = 0 then return -1
+    source = dereference _owner; item = source.at(operation)
+    if item.valid() = 0 then return -1
+    if item.procedureid() < 2 then return -1
+    if _scope[item.procedureid()] = 0 then return -1
+    if after then do
+      if operation > 0 & operation <= _afterpresent[0] then do; if _afterpresent[operation] then current = checkpoint(_after[operation]); end
+    end
+    else if operation > 0 & operation <= _beforepresent[0] then do; if _beforepresent[operation] then current = checkpoint(_before[operation]); end
+    if current.ready() = 0 then return -1
+    reg = findregister(item.procedureid(),bank,number)
+    if reg = 0 then return -1
+    result = flagbits(current,current.mapping(reg),mask,1)
+    if _status <> 'ok' then return -1
+    return result
   flagon: method = .lltargetflow..valuefact
     arg edgeid = .int, bank = .string, number = .int, domain = .int
     return componenton(edgeid,bank,number,domain)
@@ -7009,7 +7252,17 @@ analysis: class
       end
       kind = action.kind()
       if kind = 'capture' then do
-        if action.sourcekind() = 'reference' then call row.add('read',accessdomain(instruction.function(),sourceStorage,action.domain()))
+        if action.detail() = 'catalog.flags.masked' then do
+          if spend(_domains + 1) = 0 then return row
+          do dependency = 1 to _domains
+            domain = profile.domain(dependency)
+            if domain.kind() <> 'flag' then iterate
+            requiredmask = action.offset(); dependencies = domain.nativebit()
+            assembler iand overlap,requiredmask,dependencies
+            if overlap > 0 then call row.add('read',accessdomain(instruction.function(),sourceStorage,dependency))
+          end
+        end
+        else if action.sourcekind() = 'reference' then call row.add('read',accessdomain(instruction.function(),sourceStorage,action.domain()))
         iterate
       end
       if kind = 'callcapture' | kind = 'select' then iterate

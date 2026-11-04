@@ -11,6 +11,7 @@ import lltargetbodyview
 import lltargetsummary
 import lltargetremap
 import lltargetnormalize
+import lltargetcleanup
 import llrxascatalog
 
 /** An owned request result. Reasons are snapshots, never handles into the
@@ -18,6 +19,10 @@ import llrxascatalog
  * @param state ok, invalid or limit.
  * @param diagnostic A request-level failure, empty on successful publication.
  * @param warnings Owned dirty-entry diagnostics, visible only on success.
+ * @param cleanupstatus Optional cleanup outcome, empty when disabled.
+ * @param cleanupmessage Owned cleanup diagnostic, including refusal phase.
+ * @param cleanupwork Cleanup's charged work, included in total work.
+ * @param cleanupbytes Cleanup's charged bytes, included in total bytes.
  */
 result: class
   _status = .string
@@ -28,10 +33,16 @@ result: class
   _changed = .int
   _work = .int
   _bytes = .int
+  _cleanupstatus = .string
+  _cleanupmessage = .string
+  _cleanupwork = .int
+  _cleanupbytes = .int
   *: factory
-    arg state = .string, diagnostic = .string, ?module = .lltarget..module, sites = .string[], changed = 0, work = 0, bytes = 0, ?warnings = .string[]
+    arg state = .string, diagnostic = .string, ?module = .lltarget..module, sites = .string[], changed = 0, work = 0, bytes = 0, ?warnings = .string[], cleanupstatus = '', cleanupmessage = '', cleanupwork = 0, cleanupbytes = 0
     _status = state; _message = diagnostic; _sites = sites
     _changed = changed; _work = work; _bytes = bytes
+    _cleanupstatus = cleanupstatus; _cleanupmessage = cleanupmessage
+    _cleanupwork = cleanupwork; _cleanupbytes = cleanupbytes
     if ?module & state = 'ok' then _module = module
     if ?warnings & state = 'ok' then _warnings = warnings
     return
@@ -57,6 +68,15 @@ result: class
     return _work
   usedbytes: method = .int
     return _bytes
+  /** Cleanup diagnostics do not change the enclosing publication status. */
+  cleanupstatus: method = .string
+    return _cleanupstatus
+  cleanupmessage: method = .string
+    return _cleanupmessage
+  cleanupwork: method = .int
+    return _cleanupwork
+  cleanupbytes: method = .int
+    return _cleanupbytes
   result: method = .lltarget..module
     if _status <> 'ok' then assembler signal "ERROR","LL_INLINER2: no published candidate"
     return _module
@@ -139,8 +159,8 @@ providerfacts: class
 
 /** The request retains the existing target, graph and analysis owners. There
  * is no second instruction evaluator or private IR/transaction implementation.
- * Construction uses fresh cells; optional register cleanup is deliberately
- * absent. Facts are discarded before replacing their exact body owner. */
+ * Construction uses fresh cells; optional shared cleanup runs only after
+ * validated expansion. Facts are discarded before replacing their exact owner. */
 request: class
   _current = .lltarget..module
   _phase = .string
@@ -174,6 +194,13 @@ request: class
   _locals = .int
   _depth = .int
   _enabled = .int
+  _cleanup = .int
+  _cleaned = .int
+  _cleanupstatus = .string
+  _cleanupmessage = .string
+  _cleanupwork = .int
+  _cleanupbytes = .int
+  _affected = .string[]
   _sitelimit = .int
   _growthused = .int
   _localsused = .int
@@ -263,9 +290,11 @@ request: class
   _nextsource = .int
   _nextclause = .int
   *: factory
-    arg owner = reference .lltarget..module, enabled = 1, entries = 1000000, bytes = 134217728, work = 10000000, growth = 4096, locals = 4096, depth = 32, sites = 32
+    arg owner = reference .lltarget..module, enabled = 1, entries = 1000000, bytes = 134217728, work = 10000000, growth = 4096, locals = 4096, depth = 32, sites = 32, cleanup = 0
     _status = 'ok'; _phase = 'new'; _imageid = -1; _enabled = enabled; _entries = entries
     _sitelimit = sites
+    _cleanup = cleanup
+    if cleanup then _cleanupstatus = 'not-run'
     _bytelimit = bytes; _worklimit = work; _growth = growth; _locals = locals; _depth = depth
     if <refvalid>(owner) = 0 then do; _status = 'invalid'; _message = 'inliner2.owner.expired'; return; end
     source = dereference owner
@@ -383,8 +412,17 @@ request: class
     return 0
   finish: method = .string
     empty = .string[]
-    if _status = 'ok' then _publication = .result('ok','',_current,_sites,_changed,_work,_bytes,_warnings)
-    else _publication = .result(_status,_message,,empty,0,_work,_bytes)
+    if _status = 'ok' & _enabled & _cleanup & _changed > 0 & _cleaned = 0 then do
+      _cleaned = 1
+      cleaned = lltargetcleanup..cleanup(reference _current,_affected,_worklimit - _work,_bytelimit - _bytes,_entries)
+      _cleanupstatus = cleaned.status(); _cleanupmessage = cleaned.message()
+      _cleanupwork = cleaned.usedwork(); _cleanupbytes = cleaned.usedbytes()
+      if charge(_cleanupwork,_cleanupbytes) then do
+        if _cleanupstatus = 'changed' then _current = cleaned.result()
+      end
+    end
+    if _status = 'ok' then _publication = .result('ok','',_current,_sites,_changed,_work,_bytes,_warnings,_cleanupstatus,_cleanupmessage,_cleanupwork,_cleanupbytes)
+    else _publication = .result(_status,_message,,empty,0,_work,_bytes,,_cleanupstatus,_cleanupmessage,_cleanupwork,_cleanupbytes)
     _phase = 'done'
     return _phase
   result: method = .llinliner2..result
@@ -393,6 +431,15 @@ request: class
       return .result('invalid','inliner2.request.not.finished',,empty)
     end
     return _publication
+  /** Owned optional cleanup outcome; not-run means no cleanup was invoked. */
+  cleanupstatus: method = .string
+    return _cleanupstatus
+  cleanupmessage: method = .string
+    return _cleanupmessage
+  cleanupwork: method = .int
+    return _cleanupwork
+  cleanupbytes: method = .int
+    return _cleanupbytes
   fail: method = .int
     arg state = .string, message = .string
     if _status = 'ok' then do
@@ -2195,6 +2242,9 @@ request: class
       return 1
     end
     callerbody = _current.body(callerid); callername = callerbody.name()
+    found = 0
+    do i = 1 to _affected[0]; if _affected[i] = callername then found = 1; end
+    if found = 0 then _affected[_affected[0] + 1] = callername
     _current = candidate; _changed = _changed + 1
     _dirtyfunction = _current.procedureid(callername)
     _growthused = _growthused + max(0,actualgrowth); _localsused = _localsused + _fresh + _globalbank[0]
@@ -2409,8 +2459,8 @@ request: class
 /** Prepare the same rewrite engine for exact native selection enrollment.
  * The returned request yields before facts and after every owner change. */
 prepare: procedure = .llinliner2..request
-  arg owner = reference .lltarget..module, enabled = 1, entries = 1000000, bytes = 134217728, work = 10000000, growth = 4096, locals = 4096, depth = 32, sites = 32
-  return .request(owner,enabled,entries,bytes,work,growth,locals,depth,sites)
+  arg owner = reference .lltarget..module, enabled = 1, entries = 1000000, bytes = 134217728, work = 10000000, growth = 4096, locals = 4096, depth = 32, sites = 32, cleanup = 0
+  return .request(owner,enabled,entries,bytes,work,growth,locals,depth,sites,cleanup)
 
 /** Rewrite a checked module using direct B/L target construction.
  * @param owner Exact input module; never mutated.
@@ -2422,9 +2472,10 @@ prepare: procedure = .llinliner2..request
  * @param locals Maximum added local cells.
  * @param depth Maximum logical inlining ancestry.
  * @param sites Maximum expanded callsites in one request.
+ * @param cleanup Optional shared cleanup, disabled by default and by enabled=0.
  * @return Owned atomic result, causal retained-call and warning snapshots.
  */
 rewrite: procedure = .llinliner2..result
-  arg owner = reference .lltarget..module, enabled = 1, entries = 1000000, bytes = 134217728, work = 10000000, growth = 4096, locals = 4096, depth = 32, sites = 32
-  request = .request(owner,enabled,entries,bytes,work,growth,locals,depth,sites)
+  arg owner = reference .lltarget..module, enabled = 1, entries = 1000000, bytes = 134217728, work = 10000000, growth = 4096, locals = 4096, depth = 32, sites = 32, cleanup = 0
+  request = .request(owner,enabled,entries,bytes,work,growth,locals,depth,sites,cleanup)
   return request.run()

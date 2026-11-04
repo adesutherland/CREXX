@@ -45,7 +45,7 @@ CORE_NAMES = (
 )
 
 
-def root_tail_structure(text):
+def root_tail_structure(text, cleanup=False):
     """Review against independently handwritten root-tail.expected.rxas.
 
     Fresh register allocation is allowed before the shared cleanup pass. Plain
@@ -64,6 +64,16 @@ def root_tail_structure(text):
     assert any(int(parent) > 0 for _, parent in frames), frames
     assert "linkarg" in operations, "the original unknown argument tail is still addressed"
     assert "beq" not in operations, "positive affine tails retained private-zero selector dispatch"
+    if cleanup:
+        # Complete root-tail.expected.rxas remains the independent target.
+        # Direct a1 forwarding may improve its separate LINKARG-1 sequence.
+        assert len(operations) <= 28, main_body
+        assert operations.count("icopy") <= 3, main_body
+        assert operations.count("unlink") == 1, main_body
+        assert "copy" not in operations and "getnumdgts" not in operations, main_body
+        locals_ = re.search(r"(?m)^main\(\)\s+\.locals=(\d+)", main_body)
+        assert locals_ and int(locals_.group(1)) <= 5, main_body
+        assert not re.search(r'(?m)^\.inlineexit\b[^\n]*"digits"', text), text
 
 
 @contextmanager
@@ -86,6 +96,7 @@ def main():
     selection = parser.add_mutually_exclusive_group()
     selection.add_argument("--start", choices=PANEL_NAMES, help="Run this case and the remaining panel cases")
     selection.add_argument("--case", choices=PANEL_NAMES, help="Run only this case from the selected panel")
+    parser.add_argument("--cleanup", action="store_true", help="Opt into shared target cleanup for this selected panel")
     args = parser.parse_args()
     panel = PANEL_NAMES if args.full else tuple(name for name in PANEL_NAMES if name in CORE_NAMES)
     if args.start and args.start not in panel:
@@ -111,7 +122,10 @@ def main():
                 arguments = ([], ["first", "middle", "last"]) if name.startswith("root-tail") else (None,)
                 for values in arguments:
                     assert execute(original, values).stdout == oracle, (name, "original", values)
-                result = checked([args.vm, args.cli_image, "-a", source, output])
+                command = [args.vm, args.cli_image, "-a", source, output]
+                if args.cleanup:
+                    command.append("--cleanup")
+                result = checked(command)
             except AssertionError as failure:
                 raise AssertionError(f"{name}: {failure}") from failure
             count = re.search(r"IN2[|]ok[|]expanded=(\d+)[|]", result.stderr)
@@ -183,7 +197,7 @@ def main():
             with case(name, failures):
                 source, output, _, text, operations = rewrite(name, 2 if name == "root-tail" else 1)
                 if name == "root-tail":
-                    root_tail_structure(text)
+                    root_tail_structure(text, args.cleanup)
                     # Independent target, authored before blessing generated
                     # output. Keep it executable and review it on golden edits.
                     witness = source.with_name("inliner2-root-tail.expected.rxas")

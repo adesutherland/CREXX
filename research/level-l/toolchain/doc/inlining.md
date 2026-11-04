@@ -457,8 +457,9 @@ This bounded optional query adds no initialization, argument-count or presence
 claim and no range solver. A positive effective selector permits direct affine
 argument-tail composition only without applicable independent formal overrides;
 private zero and finite/scattered mappings retain their ordinary semantics.
-This construction precision is separate from the still-open bounded cleanup
-and constrained assignment work.
+This construction precision is separate from the shared cleanup below. Its
+selected SIM04 scope is locally qualified; wider constrained-assignment and
+adapter acceptance remains open.
 
 Procedure facts distinguish direct/transitive and internal/caller-visible
 effects; may/must/unknown and normal/resumed/abrupt exits remain separate. Known
@@ -650,6 +651,86 @@ alias/permutation proof; then recomputes liveness/constrained assignment and
 prunes unreachable code/metadata under consumer rules. Preserve necessary body
 swaps, child windows and value snapshots. Optional cleanup failure retains the
 validated uncompressed layout, never an invalid candidate.
+
+The selected shared cleanup scope is locally qualified against independent
+handwritten targets, the default-budget root, affected owner controls and the
+scalar/alias/compound/affine/selector/window panel in one normal VM. The
+canonical owner's held `signal-policy-handler-union` control is unqualified.
+Wider INL-AC05, adapters, `crossed` and whole-outcome acceptance remain open;
+SIM04 does not close the separate CPU or permanent proof-observer work.
+
+The research request, `prepare` and `rewrite` append `cleanup=0`; standalone
+`--cleanup` opts in, and `--off` keeps cleanup disabled. The shared
+`lltargetcleanup.cleanup` consumes an exact validated owner plus affected
+procedure names and the unchanged remaining entry/work/byte allowances. It
+publishes a checked result atomically and reports its costs even on refusal.
+Transport definitions are indexed once per frozen owner; compatible read
+substitutions use original definitions and a finite visited chain. A status
+observation additionally demands the canonical ATTRIBUTES component, so an
+integer-only ICOPY cannot supply the source's independent flags. Permuted bodies
+wait for the next exact-owner rebuild before register-named fact queries.
+Integer and
+individual-status branch decisions come from shared flow queries. Whole result
+coalescing requires an initialized complete source lifetime and no observation
+of the final destination's old whole value, including handlers and cold data.
+Binding eligibility is qualified before that terminal batch. Coalesced source
+and all actual/intermediate/final destination cells are marked; late COPY
+forwarding uses point values only for disjoint receiver/producer/source chains.
+The exact frozen owner is retained while canonical liveness and checked
+assignment consume staged operands/drop rows, then the result is validated once.
+No third scalar solve or renamed-value query is required; pointer identities
+remain unchanged by closed scalar coalescing.
+
+An unresolved target of a complete canonical component/flag write may-joins
+that domain across all represented possible value storages. It preserves
+unrelated context, lifetimes and bindings; resource-domain writes invalidate
+capacity evidence separately. Genuine unknown effects retain broad havoc.
+Binding operand demands come from existing ordered transfer reads and captures,
+with the shared prefix-stability guard; fused mutation never licenses an
+instruction-input substitution of a later captured value.
+
+Closed owned-cell census feeds existing graph liveness; it excludes reference
+creation/ingress, captures, physical observers and unknown effects. Retained
+metadata pins its cells. Canonical no-identity-creation/no-capture facts plus
+checked placement establish private-cell isolation independently of later
+bytes-snapshot I/O. Existing CFG/liveness and the bounded def/use walk protect
+the actual rewrite window, including any backedge through later I/O; unrelated
+later operations need no whole-procedure resource or delivery absence proof.
+Certified handler-free default-IGNORE ingress admits synchronous failure phases
+without asserting source commitment; stability still checks the complete source
+instruction and all other feasible handler routes. Predicate facts retain their
+narrower committed asynchronous-successor requirement.
+Physical returns retain their source effects without imposing later source
+cleanliness on earlier independent cells. An unknown returned source and its
+same or unresolved binding aliases stay pinned, including against permutation.
+Point resource/callback facts protect actual whole-COPY source hooks; inactive
+capacity need not be empty when the source's native, descriptor and active-child
+parts are absent. Pure writes use complete canonical effects and actual
+callback/signal/control obligations rather than demanding resource emptiness.
+Early assignment retains both actual and final old-value liveness checks and
+whole initialization; unobserved cleanup may move under the approved finalizer
+timing contract. The binding adapter still conservatively requires base/entry
+capacity absence. Integer-only reads through a borrowed view need no
+whole-pointee absence proof. Scalar dead-value
+deletion excludes borrowed-view writes. Typed argument-bank isolation follows valid RXAS:
+negative offsets can be legal, while a negative effective argument index is
+invalid and grants no earlier-bank alias contract. A complete write-coverage
+descriptor alone is not a
+whole-cell kill: written/cleared components must cover the complete value.
+Static owned-local SWAP groups use exact active/base/entry/slot carrier facts
+and remap reads and writes together; mixed compounds, borrowed/base/identity,
+metadata and packed-window uncertainties retain the complete group. Assignment
+uses the existing checked kernel, keeping scalar cells distinct and admitting
+only fully defined unobserved binding lifetimes for reset-free sharing.
+
+Cold actions are pruned only after construction against their exact physical
+owner and feasible CFG. Omit executable cold-exit metadata when shared flow
+proves no feasible recoverable outward transfer into the surviving containing
+physical frame. Terminal retirement, in-region or resuming delivery, and an
+ancestor transfer that retires this whole frame do not consume the row. A
+same-frame surviving handler crossing an active logical region can consume its
+actual duties; uncertainty retains them. Normal-return numeric restoration and
+a callee's future duties after cloning into another owner remain independent.
 
 Known-on TRACE can disable optimization/inlining. Dynamic TRACE still requires
 truthful source/logical maps and any concrete operational observation contract,

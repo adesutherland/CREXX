@@ -10,10 +10,11 @@ import llinliner2
 main: procedure = .int
   arg argv = .string[]
   input = ''; output = ''; enabled = 1; entries = 1000000; bytes = 134217728; work = 10000000
-  growth = 4096; locals = 4096; depth = 32; sites = 32; i = 1
+  growth = 4096; locals = 4096; depth = 32; sites = 32; i = 1; cleanup = 0
   do while i <= argv[0]
     option = argv[i]
     if option = '--off' then enabled = 0
+    else if option = '--cleanup' then cleanup = 1
     else if wordpos(option,'--entries --bytes --work --growth --locals --depth --sites') > 0 then do
       if i = argv[0] then do; say 'LL_INLINER2_OPTIONS: missing ' || option || ' value'; return 2; end
       i = i + 1; text = argv[i]
@@ -37,7 +38,7 @@ main: procedure = .int
     i = i + 1
   end
   if input = '' | output = '' then do
-    say 'Usage: llinliner2 INPUT OUTPUT [--off] [--entries N] [--bytes N] [--work N] [--growth N] [--locals N] [--depth N] [--sites N]'
+    say 'Usage: llinliner2 INPUT OUTPUT [--off] [--cleanup] [--entries N] [--bytes N] [--work N] [--growth N] [--locals N] [--depth N] [--sites N]'
     return 2
   end
   do
@@ -47,7 +48,8 @@ main: procedure = .int
     parsed = frontend.parse(source,logical,'inliner2:' || logical,.lllimits..policy(),entries,bytes,work)
     if parsed.status() <> 0 then do; say parsed.error(); return 1; end
     module = parsed.result()
-    request = llinliner2..rewrite(reference module,enabled,entries,bytes,work,growth,locals,depth,sites)
+    request = llinliner2..rewrite(reference module,enabled,entries,bytes,work,growth,locals,depth,sites,cleanup)
+    if cleanup then call lineout 'stderr','IN2|cleanup|status=' || request.cleanupstatus() || '|work=' || request.cleanupwork() || '|bytes=' || request.cleanupbytes() || '|message=' || request.cleanupmessage()
     if request.status() <> 'ok' then do; say 'LL_INLINER2: ' || request.status() || ': ' || request.message(); return 1; end
     candidate = request.result()
     rendered = llrxasoutput..render(reference candidate,bytes,work)

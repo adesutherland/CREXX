@@ -6,6 +6,8 @@ import llrxas
 import lltarget
 import lltargettransfer
 import lltargetremap
+import lltargetcfg
+import lltargetflow
 
 check: procedure = .int
   arg condition = .int, message = .string
@@ -75,8 +77,111 @@ ownerreturns: procedure = .int
   failures = failures + check(old.valid() = 0 & source.regions() = 0,'replacing receiving module expires its external view and uses new revision facts')
   return failures
 
+/** Independently constructed physical-owner controls. No captured generated
+ * output is an oracle: terminal retirement and an ancestor's selected branch
+ * cannot consume this frame's row; a same-frame branch crossing it must.
+ * A real unknown callback policy retains uncertainty even in a closed root. */
+coldconsumer: procedure = .int
+  arg mode = .int
+  failures = 0; fields = .object[]; body = .lltarget..bodydraft
+  profile = .lltargettransfer..profile; edge = .lltargetcfg..edge
+  i = .int; ignored = .int; cold = .int; raised = .int; used = .int; builtwork = .int
+  inheritedrows = 0; localrows = 0; terminals = 0; expected = 0
+  draft = .lltarget..draft('cold.consumer.' || mode,'fixture:cold.consumer',0)
+  at = draft.synthetic('independent surviving physical-frame consumer oracle')
+  body = draft.procedure('main',2,at)
+  if mode = 1 then do
+    fields[1] = .lltarget..operand.symbol('ancestor.caught') as .object
+    fields[2] = .lltarget..operand.string('ERROR' as .binary) as .object
+    ignored = body.emit('sigbr',fields,at)
+    call objectarraydrop fields; fields[1] = body.reg('r',1) as .object
+    fields[2] = .lltarget..operand.procedure('forward') as .object
+    ignored = body.emit('call',fields,at)
+    call objectarraydrop fields; fields[1] = .lltarget..operand.integer(0) as .object
+    ignored = body.emit('ret',fields,at)
+    fields[1] = .lltarget..operand.symbol('ancestor.caught') as .object
+    ignored = body.record('label',fields,at)
+    fields[1] = .lltarget..operand.integer(1) as .object; ignored = body.emit('ret',fields,at)
+    body = draft.procedure('forward',2,at)
+  end
+  if mode = 2 then do
+    fields[1] = .lltarget..operand.symbol('caught') as .object
+    fields[2] = .lltarget..operand.string('ERROR' as .binary) as .object
+    ignored = body.emit('sigbr',fields,at)
+  end
+  call objectarraydrop fields; fields[1] = body.reg('r',0) as .object
+  ignored = body.emit('getnumdgts',fields,at)
+  if mode = 3 then do; fields[1] = body.reg('r',1) as .object; ignored = body.emit('getnumdgts',fields,at); end
+  fields[1] = .lltarget..operand.symbol('begin') as .object; ignored = body.record('label',fields,at)
+  fields[1] = .lltarget..operand.integer(7) as .object; fields[2] = .lltarget..operand.integer(0) as .object
+  ignored = body.record('.inlineregion',fields,at)
+  call objectarraydrop fields; fields[1] = .lltarget..operand.integer(5) as .object
+  ignored = body.emit('setnumdgts',fields,at)
+  fields[1] = .lltarget..operand.symbol('saved') as .object; ignored = body.record('label',fields,at)
+  if mode = 3 then do
+    fields[1] = body.reg('r',1) as .object; fields[2] = body.reg('r',1) as .object; fields[3] = body.reg('r',1) as .object
+    raised = body.emit('dcall',fields,at)
+  end
+  else do
+    fields[1] = .lltarget..operand.string('ERROR' as .binary) as .object
+    raised = body.emit('signal',fields,at)
+  end
+  call objectarraydrop fields; fields[1] = .lltarget..operand.symbol('done') as .object
+  ignored = body.record('label',fields,at)
+  fields[1] = .lltarget..operand.integer(0) as .object; ignored = body.emit('ret',fields,at)
+  fields[1] = .lltarget..operand.symbol('caught') as .object; ignored = body.record('label',fields,at)
+  fields[1] = .lltarget..operand.integer(1) as .object; ignored = body.emit('ret',fields,at)
+  fields[1] = .lltarget..operand.symbol('begin') as .object; fields[2] = .lltarget..operand.symbol('done') as .object
+  fields[3] = .lltarget..operand.integer(7) as .object; ignored = body.record('.inlinerange',fields,at)
+  call objectarraydrop fields; fields[1] = .lltarget..operand.integer(7) as .object
+  fields[2] = .lltarget..operand.symbol('saved') as .object; fields[3] = .lltarget..operand.symbol('done') as .object
+  fields[4] = .lltarget..operand.integer(0) as .object; fields[5] = .lltarget..operand.string('digits' as .binary) as .object
+  fields[6] = body.reg('r',0) as .object; cold = body.record('.inlineexit',fields,at)
+  source = draft.finish()
+  failures = failures + check(source.valid(),'physical-owner consumer source validates ' || mode || ': ' || source.error())
+  if source.valid() = 0 then return failures
+  if mode = 0 | mode = 3 then profile = .lltargettransfer..profile.closedmain(reference source,source.procedureid('main'),'closed-main-default-halt.v1')
+  else profile = .lltargettransfer..profile(reference source)
+  cfg = .lltargetcfg..graph(reference source,reference profile)
+  flow = .lltargetflow..analysis(reference source,reference profile,reference cfg)
+  failures = failures + check(flow.status() = 'ok','physical-owner flow completes ' || mode || ': ' || flow.message())
+  if flow.status() <> 'ok' then return failures
+  builtwork = flow.usedwork(); used = flow.coldactionused(cold)
+  if mode = 2 then expected = 1
+  if mode = 3 then expected = -1
+  failures = failures + check(used = expected & flow.status() = 'ok','cold consumer follows selected surviving frame ' || mode || ': ' || used)
+  do i = 1 to cfg.outedges(raised)
+    edge = cfg.outedge(raised,i)
+    if flow.edgefeasible(edge.id()) = 0 then iterate
+    if edge.role() = 'terminal' then terminals = terminals + 1
+    if edge.role() = 'unwind' & edge.policyinstallation() = 0 & edge.coldactions() > 0 then inheritedrows = inheritedrows + 1
+    if edge.role() = 'handler' & edge.policyinstallation() > 0 & edge.coldactions() > 0 then do
+      localrows = localrows + 1
+      failures = failures + check(flow.defaultignore(edge.id()) = 0,'a real same-frame handler with cold duties is not a handler-free IGNORE continuation')
+    end
+  end
+  if mode = 0 then failures = failures + check(terminals > 0,'closed root has physical terminal cleanup without a cold consumer')
+  if mode = 1 then failures = failures + check(inheritedrows > 0,'inherited lexical row inventory alone does not imply native consumption')
+  if mode = 2 then do
+    failures = failures + check(localrows > 0,'same-frame selected branch crosses the exact active row')
+    limited = .lltargetflow..analysis(reference source,reference profile,reference cfg,builtwork + 1)
+    failures = failures + check(limited.status() = 'ok','cold query limit begins after unchanged ordinary solving')
+    if limited.status() = 'ok' then do
+      used = limited.coldactionused(cold)
+      failures = failures + check(used = -1 & limited.status() = 'limit','cold query exhaustion cannot publish an omission fact')
+    end
+  end
+  failures = failures + check(flow.coldactionused(raised) = -1,'an instruction ID is not a cold-action record')
+  replacement = .lltarget..draft('replacement','fixture:replacement',0); replacementat = replacement.synthetic('owner replacement')
+  replacementbody = replacement.procedure('main',0,replacementat)
+  call objectarraydrop fields; fields[1] = .lltarget..operand.integer(0) as .object
+  ignored = replacementbody.emit('ret',fields,replacementat); source = replacement.finish()
+  failures = failures + check(flow.coldactionused(cold) = -1 & flow.status() = 'invalid','replacement owner invalidates a prior cold-row fact')
+  return failures
+
 main: procedure = .int
-  failures = ownerreturns(); i = .int; fields = .object[]; item = .lltarget..record; value = .lltarget..operand
+  failures = ownerreturns() + coldconsumer(0) + coldconsumer(1) + coldconsumer(2) + coldconsumer(3)
+  i = .int; fields = .object[]; item = .lltarget..record; value = .lltarget..operand
   draft = .lltarget..draft('cold.model','fixture:cold.model',1)
   at = draft.synthetic('independent exact phase and private ownership')
   fields[1] = .lltarget..operand.procedure('worker') as .object; fields[2] = .lltarget..operand.symbol('worker') as .object

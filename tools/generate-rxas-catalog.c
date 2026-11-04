@@ -192,7 +192,9 @@ static const Query queries[] = {
     {"callframecountrole", 116, 0}, {"callbackvaluesurface", 117, 0},
     {"callframecontrolstate", 118, 0}, {"framecontrolstate", 120, 0},
     {"framecontrolmask", 121, 1}, {"integerbranchrelation", 122, 1},
-    {"integerbranchleft", 123, 1}, {"integerbranchright", 124, 1}
+    {"integerbranchleft", 123, 1}, {"integerbranchright", 124, 1},
+    {"flagrule", 125, 0}, {"flagtarget", 126, 1}, {"flagsource", 127, 1},
+    {"flagliteral", 128, 1}, {"flagmaskoperand", 129, 1}, {"flagmaskfixed", 130, 1}
 };
 
 static int compare_lookup(const void *a, const void *b) {
@@ -273,6 +275,7 @@ int main(int argc, char **argv) {
     for (opcode = 0; opcode < OP_MAX_INSTRUCTIONS; ++opcode) {
         const OpInfo *op = &op_table[opcode];
         RxOpEffects effect = rxop_effects(opcode);
+        RxOpFlagContract flag = rxop_flag_contract(opcode);
         RxOpSignalContract signal = rxop_signal_contract(opcode);
         RxOpCallContract call = rxop_call_contract(opcode);
         RxOpCallCauseContract call_causes = rxop_call_cause_contract(opcode);
@@ -414,8 +417,10 @@ int main(int argc, char **argv) {
                     rxop_frame_control_entry_value_name(rxop_call_frame_control_entry(opcode,
                             (RxOpFrameControlEntryField)i)));
         }
-        fprintf(rows, " %s %u %u %u %u\n", rxop_frame_control_state_name(frame_control.state), frame_control.mask,
-                (unsigned int)integer_branch.relation, integer_branch.left_operand, integer_branch.right_operand);
+        fprintf(rows, " %s %u %u %u %u %s %u %u %u %u %u\n", rxop_frame_control_state_name(frame_control.state), frame_control.mask,
+                (unsigned int)integer_branch.relation, integer_branch.left_operand, integer_branch.right_operand,
+                rxop_flag_rule_name(flag.rule), flag.target_operand, flag.source_operand,
+                flag.literal_operand, flag.mask_operand, flag.mask);
         row_size[opcode] = (uint32_t)ftell(rows) - row_start[opcode];
     }
     /* Store each native immutable contract once. The opcode row holds only
@@ -663,11 +668,14 @@ int main(int argc, char **argv) {
             fprintf(out, "    if opcode < 0 | opcode >= count() then return %u\n", RXOP_CALLBACK_UNKNOWN);
         if (!strcmp(query->name, "callcausestate") || !strcmp(query->name, "callframestate") ||
                 !strcmp(query->name, "callbackvaluesurface") ||
-                !strcmp(query->name, "callframecontrolstate") || !strcmp(query->name, "framecontrolstate"))
+                !strcmp(query->name, "callframecontrolstate") || !strcmp(query->name, "framecontrolstate") ||
+                !strcmp(query->name, "flagrule"))
             fputs("    if opcode < 0 | opcode >= count() then return 'unknown'\n", out);
         if (!strcmp(query->name, "framecontrolmask"))
             fprintf(out, "    if opcode < 0 | opcode >= count() then return %u\n", RXOP_FRAME_CONTROL_UNCLASSIFIED);
         if (!strncmp(query->name, "integerbranch", 13))
+            fputs("    if opcode < 0 | opcode >= count() then return 0\n", out);
+        if (query->field >= 126 && query->field <= 130)
             fputs("    if opcode < 0 | opcode >= count() then return 0\n", out);
         if (query->field >= 111 && query->field <= 116)
             fputs("    state = callframestate(opcode)\n"
@@ -676,6 +684,14 @@ int main(int argc, char **argv) {
         else fprintf(out, "    value = field(opcode,%d)\n    if value = '-' then return ''\n"
                           "    return value\n", query->field);
     }
+    fputs("  flagmask: method = .int\n    arg name = .string\n", out);
+    {
+        static const char *names[] = { "private", "compiler-abi", "language", "library", "user",
+            "readable", "public-writable", "public-test", "value", "not-symbol" };
+        for (entry = 0u; entry < sizeof(names) / sizeof(names[0]); ++entry)
+            fprintf(out, "    if name = '%s' then return %u\n", names[entry], rxop_flag_mask_named(names[entry]));
+    }
+    fputs("    return 0\n", out);
     /* Additive direct queries preserve every existing row-column identity. */
     fputs("  policybindingoperand: method = .int\n    arg opcode = .int\n", out);
     for (entry = 0; entry < OP_MAX_INSTRUCTIONS; ++entry) {
