@@ -648,15 +648,27 @@ unsigned int rxop_component_reads(int opcode, size_t operand_index) {
     return RXOP_COMPONENT_ALL;
 }
 
-typedef enum RxOpIntegerRelation {
-    RXOP_INT_RELATION_NONE = 0,
-    RXOP_INT_RELATION_EQ,
-    RXOP_INT_RELATION_NE,
-    RXOP_INT_RELATION_GT,
-    RXOP_INT_RELATION_GE,
-    RXOP_INT_RELATION_LT,
-    RXOP_INT_RELATION_LE
-} RxOpIntegerRelation;
+RxOpIntegerBranch rxop_integer_branch(int opcode) {
+    RxOpIntegerBranch branch = { RXOP_INT_RELATION_NONE, 0u, 0u };
+    switch (opcode) {
+        case OP_BEQ_ID_REG_REG: case OP_BEQ_ID_REG_INT:
+            branch.relation = RXOP_INT_RELATION_EQ; break;
+        case OP_BNE_ID_REG_REG: case OP_BNE_ID_REG_INT:
+            branch.relation = RXOP_INT_RELATION_NE; break;
+        case OP_BGT_ID_REG_REG: case OP_BGT_ID_REG_INT:
+            branch.relation = RXOP_INT_RELATION_GT; break;
+        case OP_BGE_ID_REG_REG: case OP_BGE_ID_REG_INT:
+            branch.relation = RXOP_INT_RELATION_GE; break;
+        case OP_BLT_ID_REG_REG: case OP_BLT_ID_REG_INT:
+            branch.relation = RXOP_INT_RELATION_LT; break;
+        case OP_BLE_ID_REG_REG: case OP_BLE_ID_REG_INT:
+            branch.relation = RXOP_INT_RELATION_LE; break;
+        default: return branch;
+    }
+    branch.left_operand = 2u;
+    branch.right_operand = 3u;
+    return branch;
+}
 
 static RxOpIntegerRelation rxop_integer_relation_complement(
         RxOpIntegerRelation relation) {

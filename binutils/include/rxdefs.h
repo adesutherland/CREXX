@@ -938,6 +938,24 @@ typedef struct RxOpCompareBranchFusion {
     size_t right_source_operand;
 } RxOpCompareBranchFusion;
 
+/* Signed integer comparison outcomes. Relations are subsets of LT/EQ/GT;
+ * their complement within 7 describes the ordinary fallthrough edge. */
+typedef enum RxOpIntegerRelation {
+    RXOP_INT_RELATION_NONE = 0,
+    RXOP_INT_RELATION_LT = 1,
+    RXOP_INT_RELATION_EQ = 2,
+    RXOP_INT_RELATION_LE = 3,
+    RXOP_INT_RELATION_GT = 4,
+    RXOP_INT_RELATION_NE = 5,
+    RXOP_INT_RELATION_GE = 6
+} RxOpIntegerRelation;
+
+typedef struct RxOpIntegerBranch {
+    RxOpIntegerRelation relation;
+    unsigned int left_operand;  /* one-based, zero when unavailable */
+    unsigned int right_operand;
+} RxOpIntegerBranch;
+
 RxOpEffects rxop_effects(int opcode);
 RxOpValueWriter rxop_value_writer(int opcode, size_t operand_index);
 size_t rxop_effect_count(void);
@@ -963,6 +981,7 @@ unsigned int rxop_component_writes(int opcode, size_t operand_index);
 int rxop_component_write_is_known(int opcode, size_t operand_index);
 int rxop_compare_branch_fusion(int compare_opcode, int branch_opcode,
                                RxOpCompareBranchFusion *fusion);
+RxOpIntegerBranch rxop_integer_branch(int opcode);
 /* True when a two-register copy is guaranteed to perform no work, signal, or
  * observable value/effect update if both operands denote the same physical
  * register storage. */

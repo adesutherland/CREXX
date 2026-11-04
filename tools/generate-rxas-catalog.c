@@ -191,7 +191,8 @@ static const Query queries[] = {
     {"callframeclearwhen", 114, 0}, {"callframelocalmode", 115, 0},
     {"callframecountrole", 116, 0}, {"callbackvaluesurface", 117, 0},
     {"callframecontrolstate", 118, 0}, {"framecontrolstate", 120, 0},
-    {"framecontrolmask", 121, 1}
+    {"framecontrolmask", 121, 1}, {"integerbranchrelation", 122, 1},
+    {"integerbranchleft", 123, 1}, {"integerbranchright", 124, 1}
 };
 
 static int compare_lookup(const void *a, const void *b) {
@@ -277,6 +278,7 @@ int main(int argc, char **argv) {
         RxOpCallCauseContract call_causes = rxop_call_cause_contract(opcode);
         RxOpCallFrameContract call_frame = rxop_call_frame_contract(opcode);
         RxOpFrameControlContract frame_control = rxop_frame_control_contract(opcode);
+        RxOpIntegerBranch integer_branch = rxop_integer_branch(opcode);
         const char *frame_unavailable = call_frame.state == RXOP_CALL_FRAME_KNOWN
                 ? NULL : rxop_call_frame_state_name(call_frame.state);
         RxOpSelectionContract selection = rxop_selection_contract(opcode);
@@ -412,7 +414,8 @@ int main(int argc, char **argv) {
                     rxop_frame_control_entry_value_name(rxop_call_frame_control_entry(opcode,
                             (RxOpFrameControlEntryField)i)));
         }
-        fprintf(rows, " %s %u\n", rxop_frame_control_state_name(frame_control.state), frame_control.mask);
+        fprintf(rows, " %s %u %u %u %u\n", rxop_frame_control_state_name(frame_control.state), frame_control.mask,
+                (unsigned int)integer_branch.relation, integer_branch.left_operand, integer_branch.right_operand);
         row_size[opcode] = (uint32_t)ftell(rows) - row_start[opcode];
     }
     /* Store each native immutable contract once. The opcode row holds only
@@ -664,6 +667,8 @@ int main(int argc, char **argv) {
             fputs("    if opcode < 0 | opcode >= count() then return 'unknown'\n", out);
         if (!strcmp(query->name, "framecontrolmask"))
             fprintf(out, "    if opcode < 0 | opcode >= count() then return %u\n", RXOP_FRAME_CONTROL_UNCLASSIFIED);
+        if (!strncmp(query->name, "integerbranch", 13))
+            fputs("    if opcode < 0 | opcode >= count() then return 0\n", out);
         if (query->field >= 111 && query->field <= 116)
             fputs("    state = callframestate(opcode)\n"
                   "    if state <> 'known' then return state\n", out);

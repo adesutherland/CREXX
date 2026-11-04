@@ -6153,6 +6153,198 @@ analysis: class
     cfg = dereference _cfg; edge = cfg.edge(edgeid)
     if _scope[edge.function()] = 0 then return 1
     return currentedgepossible(edge)
+  /** A default IGNORE after dispatch resumes the already selected normal
+   * successor without a handler or cold action. This describes delivery
+   * only; the source operation's own effects still need their usual proof. */
+  committedignore: method = .int
+    arg edge = .lltargetcfg..edge
+    return edge.role() = 'skip' & edge.exposure() = 'program-default-ignore-async' & edge.asynchronous() & edge.phase() = 'after' & edge.complete() & edge.regioncomplete() & edge.coldactions() = 0
+  /** One normal outcome plus neutral parallel delivery edges. Predecessor
+   * rows count edges, including parallel copies, rather than source blocks.
+   * Function entry has an additional implicit ingress absent from those rows. */
+  committedsuccessor: method = .int
+    arg operation = .int, block = .int
+    cfg = dereference _cfg; index = dereference _index; source = dereference _owner
+    item = source.at(operation); previous = cfg.projectedblock(operation)
+    i = .int; normals = 0; edge = .lltargetcfg..edge
+    if block = index.functionentry(item.procedureid()) then return 0
+    if index.predecessors(block) = 0 then return 0
+    if spend(index.predecessors(block) + cfg.outedges(operation) + 1) = 0 then return 0
+    do i = 1 to index.predecessors(block)
+      if index.predecessor(block,i) <> previous then return 0
+    end
+    do i = 1 to cfg.outedges(operation)
+      edge = cfg.outedge(operation,i)
+      if edge.targetblock() <> block then iterate
+      if edge.role() = 'normal' then do
+        normals = normals + 1
+        if edge.phase() <> 'none' | edge.asynchronous() | edge.complete() = 0 | edge.regioncomplete() = 0 | edge.coldactions() <> 0 then return 0
+        if edge.exposure() <> '' & edge.exposure() <> 'local' then return 0
+      end
+      else if currentedgepossible(edge) then do
+        if committedignore(edge) = 0 then return 0
+      end
+    end
+    return normals = 1
+  /** Possible signed-integer outcomes against one demanded literal:
+   * LT=1, EQ=2, GT=4. Seven is explicitly unknown, including stale owners.
+   * This query proves no initialization/presence fact. A selected normal
+   * outcome and only neutral parallel IGNORE routes must dominate the use. */
+  integerpredicateat: method = .int
+    arg operation = .int, bank = .string, number = .int, literal = 0
+    call run()
+    if valid() = 0 then return 7
+    if _premise <> 'canonical' then return 7
+    source = dereference _owner; use = source.at(operation)
+    if use.valid() = 0 | _scope[use.procedureid()] = 0 then return 7
+    profile = dereference _transfers; cfg = dereference _cfg; index = dereference _index
+    catalog = .llrxascatalog..catalog(); integer = 0; possible = 7
+    i = .int; j = .int; normal = .int; relation = .int; constraint = .int; overlap = .int
+    edge = .lltargetcfg..edge
+    if spend(_domains + 1) = 0 then return 7
+    do i = 1 to _domains
+      domain = profile.domain(i)
+      if domain.kind() = 'component' & domain.nativebit() = catalog.componentmask('I') then integer = i
+    end
+    if integer = 0 then return 7
+    value = componentat(operation,bank,number,integer)
+    if value.known() then do
+      known = value.literal()
+      if known.kind() = 'I' then do
+        if known.index() < literal then return 1
+        if known.index() = literal then return 2
+        return 4
+      end
+    end
+    if value.storage() = 0 then return 7
+    useblock = cfg.projectedblock(operation); body = source.body(use.procedureid())
+    do i = 1 to body.records()
+      if spend(1) = 0 then return 7
+      item = body.record(i)
+      if item.kind() <> 'instruction' then iterate
+      relation = catalog.integerbranchrelation(item.opcode())
+      if relation = 0 then iterate
+      compared = item.operand(catalog.integerbranchleft(item.opcode()))
+      other = item.operand(catalog.integerbranchright(item.opcode()))
+      if compared.kind() <> 'R' then iterate
+      if other.kind() = 'R' then do
+        otherfact = componentat(item.id(),other.bank(),other.index(),integer)
+        if otherfact.known() = 0 then iterate
+        other = otherfact.literal()
+      end
+      if other.kind() <> 'I' then iterate
+      if other.index() <> literal then iterate
+      before = componentat(item.id(),compared.bank(),compared.index(),integer)
+      samevalue = value.valueid() > 0 & before.valueid() = value.valueid()
+      samestorage = before.storage() > 0 & before.storage() = value.storage() & compared.bank() = bank & compared.index() = number
+      if samevalue = 0 & samestorage = 0 then iterate
+      /* The checked target model orders branch-label successors before
+       * lexical fallthrough; CFG projection preserves that normal order. */
+      normal = 0
+      do j = 1 to cfg.outedges(item.id())
+        edge = cfg.outedge(item.id(),j)
+        if edge.role() = 'normal' then normal = normal + 1
+      end
+      if normal <> 2 then iterate
+      normal = 0
+      do j = 1 to cfg.outedges(item.id())
+        edge = cfg.outedge(item.id(),j)
+        if edge.role() <> 'normal' then iterate
+        normal = normal + 1
+        if spend(4) = 0 then return 7
+        if edge.complete() = 0 | edge.targetblock() = 0 then iterate
+        if index.dominates(edge.sourceblock(),useblock) = 0 then iterate
+        if committedsuccessor(item.id(),edge.targetblock()) = 0 then iterate
+        if index.dominates(edge.targetblock(),useblock) = 0 then iterate
+        if samevalue = 0 then do
+          if samestorage = 0 then iterate
+          if integerunchanged(edge,operation,value.storage(),bank,number,integer) = 0 then iterate
+        end
+        constraint = relation
+        if normal = 2 then constraint = 7 - relation
+        assembler iand overlap,possible,constraint
+        /* Contradictory constraints do not license rewriting an unproved
+         * unreachable point. Leave reachability to its existing owner. */
+        if overlap = 0 then return 7
+        possible = overlap
+      end
+    end
+    if valid() = 0 then return 7
+    return possible
+  /** Exact-storage fallback for an unknown value identity. Only a checked
+   * single-outcome chain is needed here; joins/loops/handler reentries keep
+   * unknown. In particular two zero value IDs never establish equality. */
+  integerunchanged: method = .int
+    arg first = .lltargetcfg..edge, operation = .int, storage = .int, bank = .string, number = .int, integer = .int
+    cfg = dereference _cfg; index = dereference _index; profile = dereference _transfers
+    source = dereference _owner
+    block = first.targetblock(); previous = first.sourceop(); useblock = cfg.projectedblock(operation)
+    steps = 0; j = .int; next = .int; normals = .int; writes = .int
+    edge = .lltargetcfg..edge
+    do while block > 0
+      if spend(4) = 0 then return 0
+      steps = steps + 1
+      if steps > index.blocks() then return 0
+      if committedsuccessor(previous,block) = 0 then return 0
+      /* CFG currently gives each source record its own terminal point.
+       * Check that premise before stopping at the use: no hidden prefix or
+       * additional operation can be skipped if projection later changes. */
+      projected = index.firstop(block)
+      if projected <> index.lastop(block) then return 0
+      op = cfg.sourceop(projected)
+      if op = 0 then return 0
+      if cfg.projectedop(op) <> projected then return 0
+      if block = useblock then return op = operation
+      item = source.at(op)
+      if item.kind() = 'instruction' then do
+        instruction = profile.instruction(op)
+        if instruction.complete('effects') = 0 | instruction.complete('components') = 0 | instruction.complete('bindings') = 0 then return 0
+        do j = 1 to instruction.actions()
+          if spend(1) = 0 then return 0
+          action = instruction.action(j); kind = action.kind()
+          if wordpos(kind,'unknown call resize lifetime select') > 0 then return 0
+          if kind = 'external' & action.intrinsicfootprint() = 0 then return 0
+          if kind = 'callback' then do
+            if callbackpossibleat(op,j) then return 0
+            iterate
+          end
+          if wordpos(kind,'link unlink swap') > 0 then do
+            if action.subject() = 0 then return 0
+            ref = profile.ref(action.subject())
+            if ref.kind() = 'address' | (ref.bank() = bank & ref.index() = number) then return 0
+            if kind = 'swap' & action.sourcekind() = 'reference' then do
+              ref = profile.ref(action.sourceid())
+              if ref.kind() = 'address' | (ref.bank() = bank & ref.index() = number) then return 0
+            end
+          end
+          if wordpos(kind,'write clear derive transport') = 0 then iterate
+          writes = action.domain() = 0 | action.domain() = integer
+          if action.domain() > 0 then do; domain = profile.domain(action.domain()); if domain.kind() = 'whole' then writes = 1; end
+          if writes = 0 then iterate
+          if action.subject() = 0 then return 0
+          destination = actionstorage(op,j,action.subject())
+          if destination.active() = 0 | destination.active() = storage then return 0
+          if ownedbase(destination.active()) = 0 & ownedbase(storage) = 0 then return 0
+        end
+      end
+      next = 0; normals = 0
+      do j = 1 to cfg.outedges(op)
+        edge = cfg.outedge(op,j)
+        if edgefeasible(edge.id()) = 0 then iterate
+        if edge.role() = 'normal' & edge.complete() then do; normals = normals + 1; next = edge.targetblock(); end
+        else if edge.complete() = 0 then return 0
+      end
+      if normals <> 1 | next = 0 then return 0
+      do j = 1 to cfg.outedges(op)
+        edge = cfg.outedge(op,j)
+        if currentedgepossible(edge) = 0 | edge.role() = 'normal' then iterate
+        if edge.targetblock() > 0 then do
+          if edge.targetblock() <> next | committedignore(edge) = 0 then return 0
+        end
+      end
+      previous = op; block = next
+    end
+    return 0
   /** Current invocation's private resource/escape footprint. This proves no
    * retained native payload, capacity, callback or dirty scalar absent. */
   valid: method = .int

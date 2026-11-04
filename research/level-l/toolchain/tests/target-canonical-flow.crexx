@@ -338,10 +338,126 @@ signalpolicy: procedure = .int
   end
   return failures
 
+/* Independent handwritten before/after predicate targets, not a captured
+ * generated oracle:
+ *   BLE done,a0,0 ; LINKARG r0,a0,0  => positive tail (GT=4).
+ *   BNE done,a0,0 ; LINKARG r0,a0,0  => private zero (EQ=2).
+ *   BLE done,a0,0 ; LOAD a0,0 ; use  => changed value, private zero.
+ *   BLE join,a0,0 ; BR join ; join: use => all outcomes, no edge dominance.
+ * The unknown-pointer prefix deliberately loses scalar IDs before the guard;
+ * the same-storage no-write path still establishes positivity. An independently
+ * initialized second cell with ID zero does not inherit that constraint. */
+integerpredicate: procedure = .int
+  arg mode = .string
+  failures = 0; fields = .object[]; ignored = .int; integer = 0; i = .int
+  catalog = .llrxascatalog..catalog
+  draft = .lltarget..draft('integer.predicate.' || mode,'fixture:integer.predicate',0)
+  at = draft.synthetic('independent integer edge and affine selector contract')
+  body = draft.procedure('main',2,at,'',1)
+  entryuse = 0
+  if mode = 'entry-backedge' then do
+    fields[1] = .lltarget..operand.symbol('entry') as .object
+    ignored = body.record('label',fields,at)
+    call objectarraydrop fields; fields[1] = body.reg('r',0) as .object
+    fields[2] = body.reg('a',0) as .object; fields[3] = .lltarget..operand.integer(0) as .object
+    entryuse = body.emit('linkarg',fields,at)
+  end
+  if mode = 'zero-id' | mode = 'different-zero-id' then do
+    ignored = one(body,'null',body.reg('r',1),at)
+    fields[1] = body.reg('r',0) as .object; fields[2] = body.reg('a',0) as .object; fields[3] = .lltarget..operand.integer(0) as .object
+    ignored = body.emit('linkarg',fields,at)
+    call objectarraydrop fields; fields[1] = body.reg('r',0) as .object; fields[2] = body.reg('a',0) as .object
+    ignored = body.emit('icopy',fields,at)
+  end
+  call objectarraydrop fields; fields[1] = .lltarget..operand.symbol('done') as .object
+  if mode = 'join' then fields[1] = .lltarget..operand.symbol('join') as .object
+  fields[2] = body.reg('a',0) as .object; fields[3] = .lltarget..operand.integer(0) as .object
+  branch = 'ble'; if mode = 'zero' then branch = 'bne'
+  guarded = body.emit(branch,fields,at)
+  if mode = 'changed' then do
+    call objectarraydrop fields; fields[1] = body.reg('a',0) as .object; fields[2] = .lltarget..operand.integer(0) as .object
+    ignored = body.emit('load',fields,at)
+  end
+  if mode = 'rebound' then do
+    call objectarraydrop fields; fields[1] = body.reg('a',0) as .object; fields[2] = body.reg('a',1) as .object
+    ignored = body.emit('link',fields,at)
+  end
+  if mode = 'join' then do
+    ignored = one(body,'br',.lltarget..operand.symbol('join'),at)
+    call objectarraydrop fields; fields[1] = .lltarget..operand.symbol('join') as .object
+    ignored = body.record('label',fields,at)
+  end
+  call objectarraydrop fields; fields[1] = body.reg('r',0) as .object
+  fields[2] = body.reg('a',0) as .object; fields[3] = .lltarget..operand.integer(0) as .object
+  if mode = 'different-zero-id' then fields[2] = body.reg('r',1) as .object
+  observed = body.emit('linkarg',fields,at)
+  if mode = 'entry-backedge' then do
+    call objectarraydrop fields; fields[1] = .lltarget..operand.symbol('entry') as .object
+    fields[2] = body.reg('a',0) as .object; fields[3] = .lltarget..operand.integer(0) as .object
+    ignored = body.emit('bgt',fields,at)
+    /* Initial use can precede every branch. Its implicit function-entry
+     * ingress is not a listed predecessor of the backedge target block. */
+    observed = entryuse
+  end
+  call objectarraydrop fields; fields[1] = .lltarget..operand.symbol('done') as .object
+  ignored = body.record('label',fields,at)
+  ignored = one(body,'ret',.lltarget..operand.integer(0),at)
+  target = draft.finish(); failures = failures + check(target.valid(),'integer predicate source ' || mode)
+  if target.valid() = 0 then do; say target.error(); return failures; end
+  profile = .lltargettransfer..profile(reference target)
+  if mode = 'custom' then do
+    /* A rich operational profile is not authority for catalogue predicates,
+     * even when its read-only events leave the same entry value identity. */
+    catalog = .llrxascatalog..catalog()
+    premise = .lltargettransfer..profiledraft(reference target,'fixture.integer.predicate.custom')
+    integer = premise.domain('component','fixture.integer',catalog.componentmask('I'))
+    checkedbody = target.body(target.procedureid('main'))
+    do i = 1 to checkedbody.records()
+      row = checkedbody.record(i)
+      if row.kind() = 'instruction' then ignored = premise.operation(row.id())
+    end
+    subject = premise.ref(guarded,2); ignored = premise.event(guarded,'read',subject,integer)
+    subject = premise.ref(observed,2); ignored = premise.event(observed,'read',subject,integer)
+    profile = premise.finish()
+  end
+  cfg = .lltargetcfg..graph(reference target,reference profile)
+  flow = .lltargetflow..analysis(reference target,reference profile,reference cfg)
+  failures = failures + check(flow.status() = 'ok','integer predicate flow ' || mode || ': ' || flow.message())
+  if flow.status() <> 'ok' then return failures
+  catalog = .llrxascatalog..catalog(); guard = target.at(guarded); relation = 3
+  if mode = 'zero' then relation = 5
+  failures = failures + check(catalog.integerbranchrelation(guard.opcode()) = relation & catalog.integerbranchleft(guard.opcode()) = 2 & catalog.integerbranchright(guard.opcode()) = 3,'prepared integer relation and operand columns ' || mode)
+  bank = 'a'; number = 0
+  if mode = 'different-zero-id' then do; bank = 'r'; number = 1; end
+  outcomes = flow.integerpredicateat(observed,bank,number,0)
+  expected = 4
+  if mode = 'zero' | mode = 'changed' then expected = 2
+  if mode = 'join' | mode = 'rebound' | mode = 'different-zero-id' | mode = 'custom' | mode = 'entry-backedge' then expected = 7
+  failures = failures + check(outcomes = expected,'independent integer edge outcomes ' || mode || ': ' || outcomes)
+  if mode = 'zero-id' | mode = 'different-zero-id' then do
+    catalog = .llrxascatalog..catalog()
+    do i = 1 to profile.domains()
+      domain = profile.domain(i)
+      if domain.kind() = 'component' & domain.nativebit() = catalog.componentmask('I') then integer = i
+    end
+    value = flow.componentat(guarded,'a',0,integer)
+    failures = failures + check(value.valueid() = 0,'unknown addressed write actually exercises zero-ID fallback ' || mode)
+  end
+  if mode = 'positive' then do
+    ignored = flow.limitremaining(1,67108864)
+    outcomes = flow.integerpredicateat(observed,'a',0,0); state = flow.status()
+    failures = failures + check(outcomes = 7 & state = 'limit','limited predicate query publishes no narrowed outcome')
+  end
+  return failures
+
 main: procedure = .int
   failures = calls(0) + calls(1) + calls(2)
   failures = failures + counted(0) + counted(1) + counted(2) + counted(3)
   failures = failures + borrowed(0) + borrowed(1) + borrowed(2) + borrowed(3) + borrowed(4) + borrowed(0,1)
+  failures = failures + integerpredicate('positive') + integerpredicate('zero') + integerpredicate('changed') + integerpredicate('join')
+  failures = failures + integerpredicate('zero-id') + integerpredicate('different-zero-id') + integerpredicate('rebound')
+  failures = failures + integerpredicate('custom')
+  failures = failures + integerpredicate('entry-backedge')
   say 'TARGET_CANONICAL_FLOW|held=signal-policy-handler-union'
   say 'TARGET_CANONICAL_FLOW|failures=' || failures
   return failures

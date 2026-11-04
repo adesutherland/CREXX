@@ -442,6 +442,24 @@ string is current only while source identity and conversion conditions remain.
 Possible writes do not become definite kills on resumed/error paths. Lexical
 metadata is address state, not conditionally executed state.
 
+The canonical signed-integer branch relation exposes LT/EQ/GT outcome subsets
+and compared operand ordinals. Canonical-profile `flow.integerpredicateat`
+returns possible outcomes against one demanded literal; all three outcomes
+means unknown, not a negative result. It uses exact nonzero value identities
+and a constraining normal outcome that dominates the use. Only complete
+default-IGNORE async-after copies without handlers or cold actions can share
+that outcome; other-source ingress, duplicate normal outcomes and implicit
+function entry cannot prove its constraint. An unknown identity can instead
+use the same exact storage through a checked single-outcome path with no
+intervening write or
+binding/observer uncertainty. Two zero identities never establish equality.
+This bounded optional query adds no initialization, argument-count or presence
+claim and no range solver. A positive effective selector permits direct affine
+argument-tail composition only without applicable independent formal overrides;
+private zero and finite/scattered mappings retain their ordinary semantics.
+This construction precision is separate from the still-open bounded cleanup
+and constrained assignment work.
+
 Procedure facts distinguish direct/transitive and internal/caller-visible
 effects; may/must/unknown and normal/resumed/abrupt exits remain separate. Known
 return/context facts retain entry premises and actual normal-return existence,

@@ -351,6 +351,23 @@ owned clone roots can ask once rather than repeat point/exit queries for every
 root. `ownedtreeat` retains point-specific storage and ownership checks. Neither
 query treats unrelated numeric work or pointer aliases as reference creation.
 
+The canonical catalogue exposes `integerbranchrelation(opcode)` as an LT=1,
+EQ=2, GT=4 outcome subset and `integerbranchleft/right(opcode)` as one-based
+compared operand ordinals; zero means no described integer branch. Shared
+`flow.integerpredicateat(operation,bank,index,literal=0)` returns possible
+outcomes against that literal, with 7 explicitly unknown. It requires the exact
+current canonical owner/profile/CFG and charges the existing flow work allowance;
+stale or exhausted queries publish no narrowed outcome, and exhaustion retains
+the owner's limit status. Exact nonzero value identity or checked same-storage
+stability supports the query; two zero identities never imply equality. A
+constraining successor has one normal outcome and only complete default-IGNORE
+async-after parallel continuations without handlers/cold actions, all from the
+same predecessor source. Other-source ingress, duplicate normal outcomes and
+implicit function-entry ingress retain unknown. Source/successor dominance and
+the existing checked CFG are required; branch-block dominance alone is not a
+proof. This bounded query grants no initialization, argument-count, presence or
+owned-tree absence fact and adds no range solver.
+
 `lltargetsummary.analysis.sites(flow,work,bytes)` binds site layout, footprint
 and context-restoration queries without eagerly constructing unrelated direct/
 transitive procedure summaries. Procedure and inventory queries request the

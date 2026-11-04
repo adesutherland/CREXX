@@ -1299,6 +1299,7 @@ int main(void) {
     RxOpEffects effects;
     RxOpSignalContract signal;
     RxOpCompareBranchFusion fusion;
+    RxOpIntegerBranch integer_branch;
     const OpInfo *op;
 
     failures = 0;
@@ -1314,6 +1315,40 @@ int main(void) {
     check_root_abi_contracts();
     check_observation_masks();
     check_checked_integer_family();
+    {
+        static const int branches[][2] = {
+            { OP_BEQ_ID_REG_REG, OP_BEQ_ID_REG_INT },
+            { OP_BNE_ID_REG_REG, OP_BNE_ID_REG_INT },
+            { OP_BGT_ID_REG_REG, OP_BGT_ID_REG_INT },
+            { OP_BGE_ID_REG_REG, OP_BGE_ID_REG_INT },
+            { OP_BLT_ID_REG_REG, OP_BLT_ID_REG_INT },
+            { OP_BLE_ID_REG_REG, OP_BLE_ID_REG_INT }
+        };
+        static const unsigned int expected[] = { 2u, 5u, 4u, 6u, 1u, 3u };
+        size_t relation, form;
+        for (relation = 0u; relation < sizeof(expected) / sizeof(*expected); ++relation) {
+            for (form = 0u; form < 2u; ++form) {
+                integer_branch = rxop_integer_branch(branches[relation][form]);
+                check((unsigned int)integer_branch.relation == expected[relation] &&
+                          integer_branch.left_operand == 2u && integer_branch.right_operand == 3u,
+                      "canonical integer branch family relation inventory",
+                      &op_table[branches[relation][form]]);
+            }
+        }
+    }
+    integer_branch = rxop_integer_branch(OP_BLE_ID_REG_INT);
+    check(integer_branch.relation == (RXOP_INT_RELATION_LT | RXOP_INT_RELATION_EQ) &&
+              integer_branch.left_operand == 2u && integer_branch.right_operand == 3u &&
+              (7u ^ (unsigned int)integer_branch.relation) == RXOP_INT_RELATION_GT,
+          "integer branch relation describes taken and complementary fallthrough", NULL);
+    integer_branch = rxop_integer_branch(OP_BNE_ID_REG_REG);
+    check(integer_branch.relation == (RXOP_INT_RELATION_LT | RXOP_INT_RELATION_GT) &&
+              integer_branch.left_operand == 2u && integer_branch.right_operand == 3u,
+          "integer inequality relation preserves compared operand order", NULL);
+    integer_branch = rxop_integer_branch(OP_BRT_ID_REG);
+    check(integer_branch.relation == RXOP_INT_RELATION_NONE &&
+              integer_branch.left_operand == 0u && integer_branch.right_operand == 0u,
+          "a Boolean branch does not invent an integer comparison relation", NULL);
     check(rxop_compare_branch_fusion(
                   OP_IEQ_REG_REG_REG, OP_BRT_ID_REG, &fusion) &&
               fusion.fused_opcode == OP_BEQ_ID_REG_REG &&

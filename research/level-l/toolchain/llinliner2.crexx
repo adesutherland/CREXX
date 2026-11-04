@@ -487,6 +487,7 @@ request: class
     if _flow.limitremaining(_worklimit - _work,_bytelimit - _bytes) = 0 then return fail('invalid','inliner2.flow.query.owner')
     if _summary.limitremaining(_worklimit - _work,_bytelimit - _bytes) = 0 then return fail('invalid','inliner2.summary.query.owner')
     cleanupentries = .int; windowlocals = .int; windowpadding = .int
+    program = .lltargettransfer..bindingprogram
     value = .lltarget..operand; parentid = .lltarget..operand; row = .lltarget..record; declaration = .lltarget..record; resource = .lltargetflow..abiresource
     catalog = .llrxascatalog..catalog(); code = item.opcode(); _planning = item.id()
     if _enabled = 0 then do; call reason(item,'policy','inliner2.disabled'); return 0; end
@@ -747,10 +748,29 @@ request: class
       end
     end
     if _selectorcell = 0 then do
-      selectorcases = _count
-      if selectorcases < 0 then selectorcases = max(0,_callerlocals + _current.globals() - _windowbase - 1)
-      if selectorcases > (_growth - _growthused) <idiv> 3 then do; call reason(item,'policy','inliner2.selector.code.growth'); return 0; end
-      if selectorcases > 0 then do; if actualslot(selectorcases) = 0 then return 0; end
+      /* Formal mutations are now completely inventoried. A proved affine
+       * tail needs neither a selector snapshot nor enumerated dispatch. */
+      dispatch = 0
+      do i = 1 to callee.records()
+        row = callee.record(i)
+        if row.kind() <> 'instruction' then iterate
+        program = bodyprofile.bindingprogram(row.id(),'binding',_worklimit - _work,_bytelimit - _bytes)
+        if charge(program.usedwork(),program.usedbytes()) = 0 then return 0
+        if program.status() = 'limit' then return fail('limit',program.reason())
+        if program.status() <> 'ok' | program.steps() <> 1 then iterate
+        if wordpos(program.kind(1),'argument argumentadd') = 0 then iterate
+        value = row.operand(program.operand(1,2))
+        if value.kind() = 'R' then do
+          if affineargument(row,program) = 0 then do; dispatch = 1; leave; end
+        end
+      end
+      if dispatch = 0 then _selectorcell = -1
+      else do
+        selectorcases = _count
+        if selectorcases < 0 then selectorcases = max(0,_callerlocals + _current.globals() - _windowbase - 1)
+        if selectorcases > (_growth - _growthused) <idiv> 3 then do; call reason(item,'policy','inliner2.selector.code.growth'); return 0; end
+        if selectorcases > 0 then do; if actualslot(selectorcases) = 0 then return 0; end
+      end
     end
     if fullrbank then do
       if callee.ownedlocals() > _locals - _localsused - _globalbank[0] then do; call reason(item,'policy','inliner2.window.local.growth'); return 0; end
@@ -1676,6 +1696,27 @@ request: class
   /** Lower the canonical argument-address selector against the current
    * logical entry/view map. A finite prefix is explicit; an unknown surviving
    * original a tail stays an ordinary LINKARG with an adjusted index. */
+  /** Construction asks only whether the effective selector is positive.
+   * Zero still names this activation's private a0. A finite/scattered view
+   * or independent formal mutation keeps the ordinary checked dispatch. */
+  affineargument: method = .int
+    arg item = .lltarget..record, program = .lltargettransfer..bindingprogram
+    if _windowed = 0 | _count >= 0 then return 0
+    do i = 1 to _boundformal[0]; if _boundformal[i] then return 0; end
+    value = item.operand(program.operand(1,2)); offset = 0
+    if value.kind() <> 'R' then return 0
+    if program.kind(1) = 'argumentadd' then do; adjustment = item.operand(program.operand(1,3)); offset = adjustment.index(); end
+    if offset = -9223372036854775808 then return 0
+    base = _windowbase - _callerlocals - _current.globals()
+    /* A counted window with a local/global prefix needs its finite cases.
+     * LINKARG itself addresses only the original argument bank. */
+    if base < 0 then return 0
+    if offset > 0 then do; if base > 9223372036854775807 - offset then return 0; end
+    if offset < 0 then do; if base < -9223372036854775808 - offset then return 0; end
+    bodyflow = dereference _bodyflow
+    outcomes = bodyflow.integerpredicateat(item.id(),value.bank(),value.index(),-offset)
+    if bodyflow.status() <> 'ok' then return fail(bodyflow.status(),bodyflow.message())
+    return outcomes = 4
   argumentselector: method = .int
     arg mapper_ref = reference .lltargetremap..mapping, item = .lltarget..record, target_ref = reference .lltarget..bodydraft, parent = .int, at = .llir..origin, program = .lltargettransfer..bindingprogram
     bodysource = dereference _bodyowner; bodyprofile = dereference _bodyprofile
@@ -1691,6 +1732,14 @@ request: class
     if value.kind() = 'I' then do
       fields[1] = destination as .object; fields[2] = sourcecell('a',value.index() + offset,target_ref) as .object
       ignored = target.emit('link',fields,at)
+      return 1
+    end
+    affine = affineargument(item,program)
+    if _status <> 'ok' then return 0
+    if affine then do
+      fields[1] = destination as .object; fields[2] = mapper.mapped(value) as .object
+      fields[3] = .lltarget..operand.integer(_windowbase - _callerlocals - _current.globals() + offset) as .object
+      ignored = target.emit('linkarg',fields,at)
       return 1
     end
     fields[1] = target.reg('r',_selectorcell) as .object; fields[2] = mapper.mapped(value) as .object
@@ -1725,7 +1774,9 @@ request: class
       ordinal = cases[i]; label = _labelprefix || 'argument.' || item.id() || '.' || ordinal
       call objectarraydrop fields; fields[1] = .lltarget..operand.symbol(label) as .object; ignored = target.record('label',fields,at)
       fields[1] = destination as .object; fields[2] = sourcecell('a',ordinal,target_ref) as .object; ignored = target.emit('link',fields,at)
-      call objectarraydrop fields; fields[1] = .lltarget..operand.symbol(continuation) as .object; ignored = target.emit('br',fields,at)
+      if i < cases[0] then do
+        call objectarraydrop fields; fields[1] = .lltarget..operand.symbol(continuation) as .object; ignored = target.emit('br',fields,at)
+      end
     end
     call objectarraydrop fields; fields[1] = .lltarget..operand.symbol(continuation) as .object; ignored = target.record('label',fields,at)
     return 1
@@ -1822,12 +1873,35 @@ request: class
       end
     end
     return mapper.status() = 'ok'
+  /** Elide an ordinary unconditional branch to an immediately following
+   * label, keeping the labels and every source/inline metadata record. */
+  branchtonext: method = .int
+    arg source = .lltarget..module, item = .lltarget..record
+    if item.kind() <> 'instruction' | item.operands() <> 1 then return 0
+    catalog = .llrxascatalog..catalog(); destination = item.operand(1)
+    if destination.kind() <> 'L' | catalog.branch(item.opcode(),1) = 0 then return 0
+    if catalog.normalsuccessors(item.opcode()) <> 1 | catalog.normalfallthrough(item.opcode()) then return 0
+    if catalog.signalstate(item.opcode()) <> 0 | catalog.observations(item.opcode()) <> 0 then return 0
+    body = source.body(item.procedureid()); following = 0
+    do i = 1 to body.records()
+      if charge(1) = 0 then return 0
+      row = body.record(i)
+      if row.id() = item.id() then do; following = 1; iterate; end
+      if following = 0 then iterate
+      if row.kind() = 'instruction' then return 0
+      if row.kind() = 'label' then do
+        label = row.operand(1)
+        if label.text() = destination.text() then return 1
+      end
+    end
+    return 0
   append: method = .int
     arg mapper_ref = reference .lltargetremap..mapping, opid = .int, target_ref = reference .lltarget..bodydraft, parent = 0, ?sourceat = .llir..origin
     ignored = .int; value = .lltarget..operand
     mapper = dereference mapper_ref; target = dereference target_ref
     source = _current; if parent > 0 then source = dereference _bodyowner
     item = source.at(opid)
+    if branchtonext(source,item) then return 1
     if _mapenabled & wordpos(item.kind(),'.inlinemap .inlinedprivate') > 0 then return 1
     if parent > 0 & item.kind() = '.inlinedprivate' then return 1
     /* Lexical symbol observations follow the executable clone. Callable,

@@ -856,8 +856,78 @@ independent witness before reviewing any new or changed emitted-code golden.
 |---|---|
 | **IN2-SIM01 — shared semantic precision** | **done — independent source/RXAS review and focused native/shared owners, scalar and original/handwritten/generated root-tail checks qualified locally.** Separate active pointer binding from owned reference identity creation, descriptor ingress and exposure using canonical effects. Ordinary LINK/LINKARG/UNLINK/SWAP and scalar reads do not themselves create an owned reference-tree duty; retain unknown for genuine identity creation, borrowed descriptor ingress, retained-child exposure, inactive-tree uncertainty and possible callbacks/handlers. Seed only checked program-default root numeric entry fields from the VM-owned inventory; ordinary callable helpers retain unknown entry. Shared restoration recognizes adequate normal/cold numeric preservation rather than saving an already-restored wrapper again. Qualify direct shared-flow absence positives and MKREF/borrowed-COPY/handler/child negatives, entry-default/unknown/callback controls and numeric saved/literal/partial-restoration controls. With optional cleanup off, `root-tail` must emit no generated ENDLIFE or accompanying UNLINK and avoid a duplicate wrapper save/restore; the direct root fact control proves literal 18 while a copied inner GET/register restore may remain until SIM04 specialization. Preserve authored cleanup and meaningful cold duties. |
 | **IN2-SIM02 — weakest sufficient facts** | **done — independent semantic/resource review and selected shared owners, scalar and unchanged complete handwritten/generated comparison qualified locally.** Select canonical independent effect/ownership/binding/context facts before demanding point/value/path snapshots. Do not solve unrelated domains or signal routes to prove no creation/ingress/exposure. Preserve explicit unknown, work/byte limits and exact owner/revision invalidation; review causal work and affected shared fact/resource controls plus complete witness output. |
-| **IN2-SIM03 — direct construction and affine composition** | **todo; after SIM02 commit.** Remove branches to immediately following labels and preserve affine argument-tail mapping through nested construction instead of repeatedly lowering selector dispatch. Preserve private zero-selector semantics, captures, aliases and real child windows. Qualify direct construction/selector negatives and compare complete `root-tail`/affected window witnesses before commit. |
+| **IN2-SIM03 — direct construction and affine composition** | **done — selected shared predicate, scalar, original/handwritten/generated root-tail and affine-prefix, selector and window controls qualified locally.** Remove branches to immediately following labels and preserve affine argument-tail mapping through nested construction instead of repeatedly lowering selector dispatch. Preserve private zero-selector semantics, captures, aliases and real child windows. Bounded cleanup/assignment and wider standalone acceptance remain open. |
 | **IN2-SIM04 — bounded cleanup and assignment** | **todo; after SIM03 commit.** Complete shared dead-branch/write, copy/count/result, dead-binding and constrained-allocation cleanup under IN2-EFF03/04 and INL-AC05. Remove unobserved valid numeric setter/restorer pairs only with the existing effect contract and approved timing differences. Check cleanup off/on, required reference/context/alias negatives and handwritten useful targets, then commit before adapters and the existing whole-outcome gate. |
+
+**SIM03 implementation contract.** Export the canonical signed-integer branch
+relation as the possible LT/EQ/GT outcomes and compared operand ordinals; the
+prepared L catalogue follows that owner without changing ISA or VM behavior.
+A bounded canonical-profile shared flow query uses exact component identities
+and a constraining normal outcome that dominates the queried use. Its parallel
+routes may only be complete default-IGNORE async-after continuations without
+handlers or cold actions. Every predecessor has that same source, with exactly
+one normal outcome to the successor; duplicate normal outcomes and implicit
+function-entry ingress cannot establish a constraint. Source and successor
+dominance are both checked. A dominating branch block alone is insufficient.
+Unknown identity zero never compares equal to
+another unknown; an exact same-storage fallback additionally proves no
+intervening integer write, binding change or unknown observation. Joins,
+changed selectors, unclosed paths and exhausted allowances remain unknown.
+Use the query during construction to omit private-zero dispatch only when the
+effective selector is proved positive and the mapped original a-tail is affine
+without an applicable independent formal-view override. Local/global window
+prefixes keep their finite dispatch cases. Compose the existing window offset
+directly into LINKARG; retain private a0, finite/scattered dispatch, captures,
+aliases and real child windows on other paths. Omit unconditional construction
+branches whose continuation is already the next executable boundary while
+retaining all labels, source and inline metadata. Independent native relation
+controls and handwritten shared predicate/selector targets precede emitted-code
+review, including private zero, changed selector, joining paths and an initial
+entry use before a later conditional backedge.
+The maintained `inliner2-affine-prefix` source/handwritten target checks an
+unknown counted window beginning at local r2: selector 1 must still select the
+authored r3 value after fresh-local growth, before the surviving a-tail mapping.
+Reuse the affected shared/scalar/window checks and complete root-tail comparison;
+review, qualify and commit SIM03 before any SIM04 product edit. Numeric setter
+validity projection and CPU profiling are outside this increment.
+
+**SIM04 implementation contract.** One shared target cleanup service consumes
+the checked owner, affected procedures and existing flow/CFG/remap premises;
+the inliner supplies no opcode proof list or second evaluator. Use three fixed
+batches: component/count transport and proved branch/dead-write specialization;
+whole-result/static-binding transport, dead binding reset and known numeric-save
+specialization; then checked assignment through the existing `llrxas` kernel.
+Canonical transport definitions and stable storage support forwarding when a
+value ID is unknown; two zero IDs never prove equality. Preserve whole-value
+COPY effects, source initialization and aliases. Early result-destination
+coalescing additionally excludes every surviving observation of the old
+destination, including synchronous handlers, errors and cold metadata, before
+the original assignment. Unknown obligations keep the larger valid form.
+
+Each batch stages mutually compatible rewrites against one frozen exact owner,
+publishes a validated candidate and rebuilds affected facts before dependent
+rewrites. Two fact rebuilds are the preparation estimate, not a semantic waiver:
+keep a larger form when proofs are incompatible rather than reuse stale facts
+to meet that estimate. Static LINK forwarding avoids instruction scheduling.
+Dead-binding removal uses complete slot/base/entry/active and observer uses,
+not component liveness alone; retain actual reference and cold-exit duties.
+Substitute known root GET values only at compatible integer consumers, retaining
+exact field/flag effects until deadness permits deletion. Immediate SET 7/18 may
+remain as in the handwritten target; setter-pair deletion and a new validity
+schema are not prerequisites.
+
+The checked assignment adapter retains pin/fixed/ordered-window and lifecycle
+constraints. A minimal binding candidate/reset policy extends the existing
+kernel, including both retirement and arrival obligations. Binding-to-binding
+reuse can be reset-free after a complete new active-view definition. Mixed
+scalar/binding reuse requires proved base restoration or remains separate;
+never NULL through an active borrowed binding. Four locals remains the useful
+root-tail guide; report any essential residual constraint rather than add a new
+allocator or solver. Maintain the complete root/loop handwritten targets and
+causal component/whole-copy, old-result observation, alias/reset, numeric and
+assignment-checker controls; no new combination matrix. Review and qualify
+cleanup off/on with affected owners in one VM, after SIM03 QA/comparison/commit.
+The broader adapters/whole-outcome gate and later CPU work remain open.
 
 **SIM02 implementation contract.** The canonical transfer owner exposes one
 immutable, owner/revision-bound structural ownership inventory before point

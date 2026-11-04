@@ -29,6 +29,7 @@ SUCCESSES = (
     ("cold-formal", 1),
     ("nested", 2),
     ("argument-selector", 2),
+    ("affine-prefix", 1),
     ("dirty-entry", 1),
     ("scattered-child", 2),
 )
@@ -62,6 +63,7 @@ def root_tail_structure(text):
     frames = re.findall(r"(?m)^\.inlineframe\s+(\d+)\s+(\d+)\b", main_body)
     assert any(int(parent) > 0 for _, parent in frames), frames
     assert "linkarg" in operations, "the original unknown argument tail is still addressed"
+    assert "beq" not in operations, "positive affine tails retained private-zero selector dispatch"
 
 
 @contextmanager
@@ -162,6 +164,13 @@ def main():
                     assert "7" in setters and len(setters) >= 2, setters
                     assert ".inlineregion " in main_body and ".inlinerange " in main_body, main_body
                     assert re.search(r'(?m)^\s*\.inlineexit\b[^\n]*"digits"\s*,', main_body), main_body
+                if name == "affine-prefix":
+                    # Independent affine-prefix.expected.rxas keeps selector
+                    # 1 mapped to original r3 before using the a-bank tail.
+                    assert re.search(r'(?m)^\s*beq\s+[^,\n]+,[^,\n]+,\s*1\s*$', text), text
+                    witness = source.with_name("inliner2-affine-prefix.expected.rxas")
+                    witness_image = assemble(witness, name + "-handwritten")
+                    assert execute(witness_image).stdout == source.with_suffix(".stdout").read_text(), (name, "handwritten")
                 image = assemble(output, name)
                 assert execute(image).stdout == source.with_suffix(".stdout").read_text(), name
 
