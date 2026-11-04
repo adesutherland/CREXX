@@ -665,6 +665,22 @@ ownedreferenceabsence: procedure = .int
   points[1] = one(body,'null',body.reg('r',1),at)
   points[2] = two(body,'load',body.reg('r',1),.lltarget..operand.integer(1),at)
   points[3] = two(body,'icopy',body.reg('r',2),body.reg('a',1),at)
+  if mode = 4 | mode = 5 then do
+    /* These aliases can name borrowed values with arbitrary other payloads.
+     * Only pointer tables change; no descriptor enters an owned base. */
+    ignored = two(body,'link',body.reg('r',0),body.reg('a',1),at)
+    ignored = one(body,'unlink',body.reg('r',0),at)
+    fields[1] = body.reg('r',0) as .object; fields[2] = body.reg('a',0) as .object
+    fields[3] = .lltarget..operand.integer(0) as .object; ignored = body.emit('linkarg',fields,at)
+    ignored = two(body,'swap',body.reg('r',0),body.reg('r',2),at)
+    ignored = two(body,'swap',body.reg('r',0),body.reg('r',2),at)
+    ignored = one(body,'unlink',body.reg('r',0),at)
+    if mode = 5 then do
+      ignored = two(body,'link',body.reg('r',0),body.reg('a',1),at)
+      ignored = two(body,'copy',body.reg('r',1),body.reg('r',0),at)
+      ignored = one(body,'unlink',body.reg('r',0),at)
+    end
+  end
   ignored = label(body,'again',at)
   fields[1] = .lltarget..operand.symbol('done') as .object; fields[2] = body.reg('r',2) as .object
   fields[3] = .lltarget..operand.integer(0) as .object; points[4] = body.emit('ble',fields,at)
@@ -696,7 +712,12 @@ ownedreferenceabsence: procedure = .int
     domain = profile.domain(i)
     if domain.kind() = 'component' & domain.nativebit() = catalog.componentmask('reference') then referenceid = i
   end
-  if mode > 0 then do
+  if mode = 5 then do
+    tree = flow.ownedtreeat(points[8],'r',1)
+    failures = failures + check(tree.valid() & tree.status() = 'unknown' & tree.absent() = 0,'a borrowed active alias cannot donate owned-tree absence to whole COPY: ' || tree.reason())
+    return failures
+  end
+  if mode > 0 & mode < 4 then do
     do n = 1 to 2
       resource = flow.resourceat(points[8],'r',n,0,'base')
       failures = failures + check(resource.referenceabsent() = 0,'unknown inherited policy cannot certify owned reference absence ' || mode || ' r' || n)
@@ -1242,7 +1263,7 @@ main: procedure = .int
   if haswitness then failures = failures + check(witness.valid() = 0 & stalewitness(witness,'operation') & stalewitness(witness,'origin'),'stale observation getters and provenance reject a replacement owner')
   failures = failures + callavailability('defined') + callavailability('repeated') + callavailability('dirty') + callavailability('join') + callavailability('constant') + callavailability('unknown-observe')
   failures = failures + callavailability('defined',1) + callavailability('dirty',1) + callavailability('constant',1) + callavailability('unknown',1) + callavailability('unknown-observe',1)
-  failures = failures + callbackfreetransfer(0) + callbackfreetransfer(1) + ownedreferenceabsence() + ownedreferenceabsence(1) + ownedreferenceabsence(2) + ownedreferenceabsence(3)
+  failures = failures + callbackfreetransfer(0) + callbackfreetransfer(1) + ownedreferenceabsence() + ownedreferenceabsence(1) + ownedreferenceabsence(2) + ownedreferenceabsence(3) + ownedreferenceabsence(4) + ownedreferenceabsence(5)
   failures = failures + ownedtreeexposure(0) + ownedtreeexposure(1) + ownedtreeexposure(2) + descriptorcollision() + originlimitconversion()
   failures = failures + callhookreturn(0) + callhookreturn(1) + callhookreturn(2) + callresultorigins() + aliaslimit() + indexedbudget() + unknownmeet(0) + unknownmeet(1) + summaryrevisit() + summaryworklist(0) + summaryworklist(1) + privatecertificate(0) + privatecertificate(1) + ownedreturn(0) + ownedreturn(1) + ownedreturn(2) + fullresetcount() + idempotentjoins() + sinkbudget()
   if failures = 0 then say 'TARGET_FLOW|failures=0'

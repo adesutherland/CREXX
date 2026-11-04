@@ -1098,7 +1098,7 @@ request: class
       do j = 1 to bodycfg.outedges(row.id())
         edge = bodycfg.outedge(row.id(),j)
         if charge(j + 1) = 0 then return 1
-        if bodycfg.edgefeasible(edge.id()) = 0 | edge.targetblock() > 0 then iterate
+        if bodyflow.edgefeasible(edge.id()) = 0 | edge.targetblock() > 0 then iterate
         if wordpos(edge.role(),'normal table terminal') > 0 then iterate
         absence = bodyflow.ownedtreeat(row.id(),bank,index,edge.id(),'base'); state = absence.status()
         if state = 'limit' | state = 'invalid' then do; ignored = fail(state,absence.reason()); return 1; end
@@ -1125,7 +1125,7 @@ request: class
     do i = 1 to _cfg.outedges(operation)
       if charge(i + 1) = 0 then return 0
       edge = _cfg.outedge(operation,i)
-      if _cfg.edgefeasible(edge.id()) = 0 then iterate
+      if _flow.edgefeasible(edge.id()) = 0 then iterate
       if eliminated & edge.callcauseordinal() > 0 then do
         cause = _cfg.callcause(edge.id())
         if cause.valid() = 0 then return fail('invalid','inliner2.outward.call.cause.unavailable')
@@ -2267,6 +2267,25 @@ request: class
       end
     end
     return ordered
+  /** Only a validated expansion can reach this terminal policy check. No
+   * further point proof is requested when there is no next candidate. */
+  terminal: method = .int
+    if _authoredfinished = 0 | _changed < 1 then return 0
+    i = .int; calls = 0; capped = _changed >= _sitelimit
+    item = .lltarget..record; catalog = .llrxascatalog..catalog()
+    if capped then assembler setattrs _sites,0
+    do i = 1 to _current.records()
+      if charge(1) = 0 then return 0
+      item = _current.record(i)
+      if item.kind() <> 'instruction' then iterate
+      if catalog.callinvokes(item.opcode()) = 0 then iterate
+      calls = calls + 1
+      if capped then call reason(item,'policy','inliner2.site.limit')
+      else return 0
+    end
+    if capped then return 1
+    if calls = 0 then do; assembler setattrs _sites,0; return 1; end
+    return 0
   advance: method = .string
     i = .int; ignored = .int; previous = .int
     item = .lltarget..record; catalog = .llrxascatalog..catalog()
@@ -2294,6 +2313,8 @@ request: class
         /* A construction-time site refusal keeps its causal reason and
          * advances this cursor. Only a changed owner invalidates the order. */
         if _changed = previous then do; _chosen = 0; iterate; end
+        if terminal() then return finish()
+        if _status <> 'ok' then return finish()
         return prepareprofiles()
       end
     end

@@ -322,6 +322,24 @@ component/storage/entry and ownership queries remain unknown with
 unknown. Every result still names its exact module/profile/CFG identities.
 There is no transfer of facts across rewritten module revisions.
 
+`profile.entrynumeric(functionid,contextbit)` supplies a VM-owned integer
+literal only for the checked program-default root's entry. Ordinary callable
+helpers have defined but unknown inherited context, not the root defaults.
+Numeric GET effects capture the context value into the integer component;
+ordinary SET transports that identity back. `flow.contextpreservedat(operation,
+domainid,edgeid=0)` checks the entry value at a normal before-point or after an
+edge's existing cold actions. A normal register return additionally retains its
+real source-COPY-hook obligation. `summary.contextrestoration()` omits a field
+only when every reached normal return and required outward continuation
+preserves it; partial or unknown restoration still needs ordinary GET/SET work.
+
+Owned-tree absence distinguishes pointer aliases from reference state. A
+LINK/LINKARG/UNLINK/SWAP changes bindings without itself creating a target
+identity or importing a descriptor into owned backing. Genuine creation,
+borrowed whole-value ingress, retained-child exposure and possible handlers or
+callbacks remain separate obligations. This fact does not declare ordinary
+dirty components empty and does not delete authored lifetime operations.
+
 `lltargetsummary.analysis.sites(flow,work,bytes)` binds site layout, footprint
 and context-restoration queries without eagerly constructing unrelated direct/
 transitive procedure summaries. Procedure and inventory queries request the
@@ -331,6 +349,16 @@ placement obtains a full flow with the same exact enrolled premises when a
 missing program-main cone is needed to check retained-callable observer ingress.
 Retained analyses use `limitremaining(work,bytes)` to tighten lazy-query budgets
 to their enclosing request's current allowance; this never renews spent work.
+
+Point states describe one procedure's symbolic entry namespace. Resumed-call/
+handler havoc covers current-procedure storage, all borrowed/global storage,
+every explicit incoming coordinate, and concrete active/base/entry targets of
+current slots. This includes globals first materialized in another procedure
+and explicitly imported or rebound foreign-owned storage. An absent owned
+coordinate from another procedure is not an additional live physical frame.
+Unresolved parent/reference accesses remain unknown; return-origin provenance
+is resolved through the callee's own checkpoints. The projection never treats
+owner inequality alone as alias isolation or changes unknown-write clobber.
 
 Use component/edge liveness from this layer when constructing assignment rows
 and constraints. Include cold saved-base observations, owned reference roots,

@@ -934,11 +934,31 @@ static void check_callback_execution_contracts(void) {
             OP_SETNUMFRM_REG, OP_SETNUMFRM_INT, OP_SETNUMCAS_REG, OP_SETNUMCAS_INT,
             OP_SETNUMSTD_REG, OP_SETNUMSTD_INT, OP_NUMSCI_INT_INT_INT, OP_NUMENG_INT_INT_INT
         };
+        static const unsigned int setter_contexts[] = {
+            RXOP_CONTEXT_DIGITS, RXOP_CONTEXT_DIGITS, RXOP_CONTEXT_FUZZ, RXOP_CONTEXT_FUZZ,
+            RXOP_CONTEXT_FORM, RXOP_CONTEXT_FORM, RXOP_CONTEXT_CASE, RXOP_CONTEXT_CASE,
+            RXOP_CONTEXT_STANDARD, RXOP_CONTEXT_STANDARD,
+            RXOP_CONTEXT_ALL_NUMERIC, RXOP_CONTEXT_ALL_NUMERIC
+        };
         size_t index;
         for (index = 0u; index < sizeof(setters) / sizeof(*setters); ++index) {
             int code = setters[index];
+            int register_input = index < 10u && index % 2u == 0u;
             RxOpEffects effects = rxop_effects(code);
             intrinsic = rxop_signal_contract(code);
+            check(rxop_intrinsic_value_footprint_is_known(code) &&
+                      rxop_effect_reads_operand(&effects, 0) == register_input &&
+                      rxop_component_may_reads(code, 0) ==
+                          (register_input ? RXOP_COMPONENT_INTEGER : RXOP_COMPONENT_NONE) &&
+                      rxop_observed_components(code, 0) ==
+                          (register_input ? RXOP_COMPONENT_INTEGER : RXOP_COMPONENT_NONE) &&
+                      rxop_observation_is_known(code, 0) &&
+                      !rxop_effect_writes_operand(&effects, 0) &&
+                      !rxop_effect_kills_operand(&effects, 0) &&
+                      !rxop_component_may_writes(code, 0) &&
+                      (effects.semantics & RXOP_SEM_OPAQUE),
+                  "numeric setter has a complete integer-only input footprint without Rexx value writes",
+                  &op_table[code]);
             check(effects.callback_inventory_complete &&
                       !rxop_context_sync_callbacks(code) &&
                       rxop_callback_obligations(code) == RXOP_CALLBACK_NONE &&
@@ -949,7 +969,9 @@ static void check_callback_execution_contracts(void) {
                       intrinsic.phase == RXOP_SIGNAL_PHASE_BEFORE_WRITES &&
                       intrinsic.static_names && !strcmp(intrinsic.static_names, "INVALID_ARGUMENTS") &&
                       rxop_execution_signal_contract(code).state == intrinsic.state &&
-                      rxop_context_writes(code) == RXOP_CONTEXT_NUMERIC,
+                      rxop_context_writes(code) == RXOP_CONTEXT_NUMERIC &&
+                      rxop_context_read_mask(code) == RXOP_CONTEXT_READ_NONE &&
+                      rxop_context_write_mask(code) == setter_contexts[index],
                   "numeric validation and writes survive without an invented sync callback", &op_table[code]);
         }
         check(!rxop_context_sync_callbacks(OP_GETNUMDGTS_REG) &&

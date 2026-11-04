@@ -608,7 +608,7 @@ cellarena: class
       return id
     end
     if entryvalue < 1 then do
-      value = .cell('entry',entryvalue,storage,'entry','unknown')
+      value = owner.entrycell(storage,entryvalue)
       return intern(value)
     end
     if entryvalue > _entrycells[0] then do
@@ -623,9 +623,16 @@ cellarena: class
        * than trusting a caller-supplied value ID from another coordinate. */
       if _cells[id].entry() = storage & _cells[id].value() = entryvalue then return id
     end
-    value = .cell('entry',entryvalue,storage,'entry','unknown'); id = intern(value)
+    value = owner.entrycell(storage,entryvalue); id = intern(value)
     if id > 0 then _entrycells[entryvalue] = id
     return id
+  /** Object queries use the same implicit descriptor without allocating a
+   * retained arena cell merely to inspect an absent sparse coordinate. */
+  defaultcell: method = .cell
+    arg unknown = .int, storage = .int, entryvalue = .int
+    if unknown then return .cell()
+    owner = dereference _budget
+    return owner.entrycell(storage,entryvalue)
   intern: method = .int
     arg expose value = .cell
     bucket = .int
@@ -1015,14 +1022,12 @@ state: class
         ordinal = _lookup[key]
         if ordinal > 0 then return arena.at(_cells[ordinal])
       end
-      if _unknown then return .cell()
-      return .cell('entry',entryvalue,storage,'entry','unknown')
+      return arena.defaultcell(_unknown,storage,entryvalue)
     end
     do i = 1 to _cells[0]
       if _storage[i] = storage & _domain[i] = domain then return arena.at(_cells[i])
     end
-    if _unknown then return .cell()
-    return .cell('entry',entryvalue,storage,'entry','unknown')
+    return arena.defaultcell(_unknown,storage,entryvalue)
   put: method = .void
     arg storage = .int, domain = .int, value = .cell
     if storage = 0 then do; call clobber(); return; end
@@ -2777,13 +2782,33 @@ analysis: class
   entryvalue: method = .int
     arg storage = .int, domain = .int
     return (storage - 1) * _domains + domain
+  /** The existing arena caches implicit entry descriptors by their checked
+   * storage/domain identity. Numeric context is defined without populating
+   * every state; only exact checked-root entry adds literal information.
+   * defaultid handles clobbered states before reaching this method. */
+  entrycell: method = .cell
+    arg storage = .int, valueid = .int
+    if _premise = 'canonical' & storage > 0 & storage <= _storefunction[0] & _domains > 0 then do
+      if _storebank[storage] = 'context' then do
+        domainid = valueid - (storage - 1) * _domains
+        if domainid > 0 & domainid <= _domains then do
+          profile = dereference _transfers; domain = profile.domain(domainid)
+          if domain.kind() = 'context' then do
+            literal = profile.entrynumeric(_storefunction[storage],domain.nativebit())
+            if literal.kind() = 'I' then return .cell('constant',valueid,storage,'defined','present',literal)
+            return .cell('entry',valueid,storage,'defined','present')
+          end
+        end
+      end
+    end
+    return .cell('entry',valueid,storage,'entry','unknown')
   ownedbase: method = .int
     arg storage = .int
     if storage < 1 | storage > _storefunction[0] then return 0
     if _storebank[storage] = 'a' then return _storeindex[storage] = 0
     if _storebank[storage] <> 'r' then return 0
-    source = dereference _owner; body = source.body(_storefunction[storage])
-    return _storeindex[storage] >= 0 & _storeindex[storage] < body.ownedlocals()
+    source = dereference _owner
+    return _storeindex[storage] >= 0 & _storeindex[storage] < source.ownedlocals(_storefunction[storage])
   readid: method = .int
     arg current = .state, storage = .int, domain = .int
     if spend(1) = 0 then return 0
@@ -3311,6 +3336,19 @@ analysis: class
           if action.sourcekind() = 'reference' then valueid = readid(current,sourceStorage,action.domain())
           else if action.sourcekind() = 'literal' then valueid = templateid(action,action.domain(),'capture')
           else if action.sourcekind() = 'captured' then valueid = capturedid(capturedids,capturedvalues,action.sourceid())
+          else if action.sourcekind() = 'none' & action.domain() > 0 then do
+            capturedomain = profile.domain(action.domain())
+            if capturedomain.kind() = 'context' then do
+              contextreg = findregister(instruction.function(),'context',0)
+              if contextreg > 0 then do
+                contextvalue = cellvalue(readid(current,_bases[contextreg],action.domain()))
+                /* A valid numeric context always supplies a defined value,
+                 * including after callback havoc. Keep its semantic identity
+                 * or literal without manufacturing a dirty scalar origin. */
+                valueid = _arena.intern(.cell('context',contextvalue.value(),0,'defined','present',contextvalue.literal()))
+              end
+            end
+          end
           if valueid = 0 then return current
           valueid = _arena.offset(valueid,action.offset())
         end
@@ -3947,6 +3985,7 @@ analysis: class
     return 1
   resourceentry: method = .lltargetflow..state
     arg functionid = .int
+    d = .int; domain = .lltargettransfer..domain
     current = .state(_bases,_domains,reference _arena); profile = dereference _transfers; catalog = .llrxascatalog..catalog()
     if _premise <> 'canonical' then return current
     do i = 1 to _storefunction[0]
@@ -3962,8 +4001,63 @@ analysis: class
       end
     end
     return current
+  /** Numeric entry is defined even when its value is unknown. The canonical
+   * checked root alone supplies VM-owned literals; ordinary helpers retain a
+   * distinct entry identity that GET/SET can preserve without evaluation. */
+  contextentry: method = .cell
+    arg functionid = .int, domainid = .int
+    if spend(lookupcost() + 4) = 0 | scratch(384,2) = 0 then return .cell()
+    profile = dereference _transfers; reg = findregister(functionid,'context',0)
+    if reg = 0 then return .cell()
+    storage = _bases[reg]
+    return entrycell(storage,entryvalue(storage,domainid))
+  /** Exact preservation at a normal before-point or after an edge's existing
+   * cold cleanup. This asks only numeric value identity/literal equality;
+   * unknown paths and callback havoc cannot manufacture preservation. */
+  contextpreservedat: method = .int
+    arg operation = .int, domainid = .int, edgeid = 0
+    call run()
+    if valid() = 0 | _premise <> 'canonical' | operation < 1 | domainid < 1 | domainid > _domains then return 0
+    if spend(lookupcost() * 2 + 16) = 0 | scratch(384,4) = 0 then return 0
+    profile = dereference _transfers; domain = profile.domain(domainid)
+    if domain.kind() <> 'context' then return 0
+    source = dereference _owner; item = source.at(operation)
+    if item.valid() = 0 | item.procedureid() < 2 then return 0
+    if _scope[item.procedureid()] = 0 then return 0
+    current = .state()
+    if edgeid = 0 then do
+      if operation <= _beforepresent[0] then do; if _beforepresent[operation] then current = checkpoint(_before[operation]); end
+    end
+    else do
+      cfg = dereference _cfg
+      if edgeid < 1 | edgeid > cfg.edges() then return 0
+      edge = cfg.edge(edgeid)
+      if edge.sourceop() <> operation | edge.complete() = 0 | edge.regioncomplete() = 0 then return 0
+      current = edgevalue(edgeid)
+    end
+    if current.ready() = 0 | _status <> 'ok' then return 0
+    if edgeid = 0 then do
+      catalog = .llrxascatalog..catalog()
+      if item.kind() = 'instruction' then do; if catalog.returnkind(item.opcode()) = 2 then do
+        instruction = profile.instruction(operation)
+        returned = refstorage(instruction,operandref(instruction,catalog.returnsource(item.opcode())),current)
+        resource = abiresourcepoint(current,returned)
+        if abicondition('return-register',resource,resource,'copy',1,0,1) <> '' then return 0
+      end; end
+    end
+    reg = findregister(item.procedureid(),'context',0)
+    if reg = 0 then return 0
+    actual = cellat(current,_bases[reg],domainid); expected = contextentry(item.procedureid(),domainid)
+    if actual.known() & expected.known() then return sameoperand(actual.literal(),expected.literal())
+    return actual.value() > 0 & actual.value() = expected.value()
   abiresourcepoint: method = .lltargetflow..abiresource
     arg current = .state, storage = .int
+    /* An absent ABI endpoint has no lifetime or component coordinates.
+     * Preserve its unknown resource tuple without scanning every domain. */
+    if storage = 0 then do
+      ignored = spend(1)
+      return .abiresource(reference self,0,0,0,0,0,0,0)
+    end
     referenceabsent = 0; nativeabsent = 0; activeempty = 0; capacityempty = 0
     i = .int; d = .int; value = .cell; literal = .lltarget..operand
     profile = dereference _transfers; catalog = .llrxascatalog..catalog()
@@ -4111,8 +4205,8 @@ analysis: class
    *
    * The initial sufficient theorem is deliberately structural and monotone:
    * fresh owned trees start unmarked and without descriptor retains; complete
-   * scalar work/owned transports preserve that set. Any identity effect,
-   * borrowed tree ingress, indirect binding, retained child, possible callback
+   * scalar work/owned transports and pointer aliases preserve that set. Any
+   * identity effect, borrowed tree ingress, retained child, possible callback
    * or unclosed delivery keeps unknown for the whole procedure. Later NULL,
    * COPY and setters never erase a previous identity exposure. This does not
    * infer native/capacity/scalar cleanliness or remove an authored ENDLIFE.
@@ -4203,11 +4297,9 @@ analysis: class
     do j = 1 to 5
       if instruction.complete(word('references effects components bindings order',j)) = 0 then return 'target.ownedtree.transfer.unproved'
     end
-    do j = 1 to instruction.references()
-      if spend(1) = 0 then return message()
-      view = instruction.ref(j)
-      if view.kind() = 'address' | view.kind() = 'window' then return 'target.ownedtree.indirect.tree.unproved'
-    end
+    /* An addressed binding names storage; it does not create a reference
+     * target or copy descriptor payloads. The canonical effect domains below
+     * retain those independent obligations, including unknown indirection. */
     before = checkpoint(_before[operation])
     if catalog.returnkind(item.opcode()) > 0 & catalog.contextsynccontract() <> 'value-only-nonreentrant.v1' then return 'target.ownedtree.return.numeric.callback.unproved'
     if catalog.returnkind(item.opcode()) = 2 then do
@@ -4219,7 +4311,7 @@ analysis: class
     do j = 1 to instruction.actions()
       if spend(1) = 0 then return message()
       action = instruction.action(j); kind = action.kind()
-      if wordpos(kind,'unknown call resize link unlink swap lifetime select') > 0 then return 'target.ownedtree.indirect.effect.unproved'
+      if wordpos(kind,'unknown call resize lifetime select') > 0 then return 'target.ownedtree.indirect.effect.unproved'
       if kind = 'external' & action.intrinsicfootprint() = 0 then return 'target.ownedtree.external.effect.unproved'
       if kind = 'callback' then do
         /* The existing physical return contract has cleanup-only retirement
@@ -4313,15 +4405,18 @@ analysis: class
     return result
   abirole: method = .lltargetflow..abiresource
     arg role = .string, item = .lltarget..record, current = .state, hasinvocation = .int, invocation = .invocationfact
+    if spend(1) = 0 then return .abiresource(reference self,0,0,0,0,0,0,0)
     catalog = .llrxascatalog..catalog(); storage = 0
     if role = 'return-active' then do
       operand = item.operand(catalog.returnsource(item.opcode()))
       if operand.kind() = 'R' then do
+        if spend(lookupcost()) = 0 then return .abiresource(reference self,0,0,0,0,0,0,0)
         reg = findregister(item.procedureid(),operand.bank(),operand.index()); storage = current.mapping(reg)
         if hasinvocation then return abiargumentresource(current,storage,item.procedureid(),invocation)
       end
     end
     else if role = 'captured-result' & hasinvocation then do
+      if spend(lookupcost()) = 0 then return .abiresource(reference self,0,0,0,0,0,0,0)
       binding = invocation.result(); result = invocation.resource(binding.active())
       if abiinputstable(item.procedureid()) = 0 then return result.unknown()
       return result
@@ -4378,7 +4473,9 @@ analysis: class
     if state = 'none' then return ''
     if state <> 'known' then return 'target.abi.mode.unproved'
     do rowid = 1 to catalog.abisteps(item.opcode(),mode)
-      if spend(lookupcost() * 2 + 1) = 0 | scratch((rows[0] + 1) * 672 + 512,1) = 0 then return 'target.abi.limit'
+      /* Role resolution charges each actual binding lookup. Most physical
+       * cleanup rows have no endpoint, so no register-table scan occurs. */
+      if spend(1) = 0 | scratch((rows[0] + 1) * 672 + 512,1) = 0 then return 'target.abi.limit'
       if catalog.abirepeat(item.opcode(),mode,rowid) <> 'once' then return 'target.abi.repeat.unproved'
       operation = catalog.abioperation(item.opcode(),mode,rowid); checkpoint = catalog.abicheckpoint(item.opcode(),mode,rowid)
       sourcerole = catalog.abisource(item.opcode(),mode,rowid); destinationrole = catalog.abidestination(item.opcode(),mode,rowid)
@@ -5409,15 +5506,64 @@ analysis: class
     end
     call result.setlifetime(storage,incoming.lifetime(storage),incoming.generation(storage))
     return result
+  /** A state belongs to one procedure entry namespace, not every physical
+   * activation. Keep all current/borrowed/global and explicitly supported
+   * atoms, including concrete cross-owner bindings. Other procedures' absent
+   * owned entries are not reachable state merely because their IDs exist. */
   foreignresume: method = .state
     arg incoming = .state, functionid = .int
     result = incoming.copy(); profile = dereference _transfers; foreign = foreignid()
     if foreign = 0 then return result
-    if scaledwork(_storefunction[0],max(1,_domains) * 3) = 0 then return result
+    supported = .int[]; storage = .int; reg = .int; ordinal = .int; count = 0; unknownframe = 0
+    d = .int; domain = .lltargettransfer..domain
+    maximum = 0; domaincount = 0; lastdomain = 0; growth = .int; footprint = .int; available = .int; ignored = .int
+    if functionid < 2 | functionid > _scope[0] then unknownframe = 1
+    else if _scope[functionid] = 0 then unknownframe = 1
+    if scaledwork(_storefunction[0] + _regfunction[0] + incoming.count(),4) = 0 then return result
+    /* The transient support vector and its return/assignment temporaries are
+     * bounded scratch; no new retained per-state index or cache is created. */
+    if scratch(_storefunction[0],24) = 0 then return result
     do storage = 1 to _storefunction[0]
-      /* Shared globals and escaped aliases can be stored under another
-       * function's first materialization. Unknown public reentry may import
-       * dirty state through them, so owner inequality is not isolation. */
+      supported[storage] = unknownframe | _storefunction[storage] = functionid | ownedbase(storage) = 0
+    end
+    do reg = 1 to _regfunction[0]
+      if _regfunction[reg] <> functionid then iterate
+      storage = incoming.mapping(reg)
+      if storage > 0 & storage <= _storefunction[0] then supported[storage] = 1
+      storage = incoming.base(reg)
+      if storage > 0 & storage <= _storefunction[0] then supported[storage] = 1
+      storage = _bases[reg]
+      if storage > 0 & storage <= _storefunction[0] then supported[storage] = 1
+    end
+    do ordinal = 1 to incoming.count()
+      storage = incoming.cellstorage(ordinal)
+      if storage > 0 & storage <= _storefunction[0] then supported[storage] = 1
+    end
+    do storage = 1 to _storefunction[0]
+      if supported[storage] & _storebank[storage] <> 'context' then do; count = count + 1; maximum = storage; end
+    end
+    if spend(_domains) = 0 then return result
+    do d = 1 to _domains
+      domain = profile.domain(d)
+      if domain.kind() = 'component' | domain.kind() = 'flag' then do; domaincount = domaincount + 1; lastdomain = d; end
+    end
+    if count > 0 & domaincount > 0 then do
+      /* Sparse membership still uses a dense coordinate index. A late
+       * supported atom can cross omitted-owned gaps; debit its actual index
+       * extent and preflight state/resize scratch before the first write.
+       * run() already checked storage/domain coordinate multiplication. */
+      growth = max(0,(maximum - 1) * _domains + lastdomain - result.indexbytes() <idiv> 8)
+      available = (_bytelimit - _bytes) <idiv> 2; footprint = result.bytes()
+      if footprint > available then do; ignored = fail('limit','target.flow.resume.state.bytes'); return result; end
+      if growth > (available - footprint) <idiv> 8 then do; ignored = fail('limit','target.flow.resume.index.bytes'); return result; end
+      footprint = footprint + growth * 8
+      if count > (available - footprint) <idiv> 24 <idiv> domaincount then do; ignored = fail('limit','target.flow.resume.cells.bytes'); return result; end
+      footprint = footprint + count * domaincount * 24
+      if scratch(footprint,2) = 0 | spend(growth) = 0 then return result
+    end
+    if scaledwork(count,max(1,_domains) * 3) = 0 then return result
+    do storage = 1 to _storefunction[0]
+      if supported[storage] = 0 then iterate
       if _storebank[storage] = 'context' then iterate
       call result.setlifetime(storage,'unknown',0)
       call result.setcapacity(storage,0)

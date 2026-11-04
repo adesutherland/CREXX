@@ -449,6 +449,11 @@ unsigned int rxop_component_reads(int opcode, size_t operand_index) {
         return RXOP_COMPONENT_INTEGER;
     if ((opcode == OP_SIGNALT_STRING_STRING_REG || opcode == OP_SIGNALF_STRING_STRING_REG) && operand_index == 2)
         return RXOP_COMPONENT_INTEGER;
+    if (operand_index == 0 &&
+        (opcode == OP_SETNUMDGTS_REG || opcode == OP_SETNUMFUZ_REG ||
+         opcode == OP_SETNUMFRM_REG || opcode == OP_SETNUMCAS_REG ||
+         opcode == OP_SETNUMSTD_REG))
+        return RXOP_COMPONENT_INTEGER;
     /* Public flag operations inspect status bits, never value components.
      * Preserve the distinction from the conservative ALL default below. */
     if (((opcode == OP_SETTP_REG_INT || opcode == OP_SETORTP_REG_INT) && operand_index == 0) ||
@@ -1488,6 +1493,16 @@ int rxop_intrinsic_value_footprint_is_known(int opcode) {
         case OP_GETNUMDGTS_REG: case OP_GETNUMFUZ_REG:
         case OP_GETNUMFRM_REG: case OP_GETNUMCAS_REG:
         case OP_GETNUMSTD_REG: return 1;
+        /* Numeric setters observe only their integer operand, when present,
+         * and write no Rexx value. Preserve context writes, validation signals
+         * and OPAQUE barriers separately. ABI-3 synchronization is total,
+         * nonallocating and non-reentrant; it adds no value access or hook. */
+        case OP_SETNUMDGTS_REG: case OP_SETNUMDGTS_INT:
+        case OP_SETNUMFUZ_REG: case OP_SETNUMFUZ_INT:
+        case OP_SETNUMFRM_REG: case OP_SETNUMFRM_INT:
+        case OP_SETNUMCAS_REG: case OP_SETNUMCAS_INT:
+        case OP_SETNUMSTD_REG: case OP_SETNUMSTD_INT:
+        case OP_NUMSCI_INT_INT_INT: case OP_NUMENG_INT_INT_INT: return 1;
         default: return 0;
     }
 }

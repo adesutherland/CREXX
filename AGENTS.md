@@ -144,6 +144,28 @@ unnecessary machinery is conspicuous; retain useful structural assertions.
   dialects/modes only where the changed mechanism needs a control; distinguish
   compiler and assembler optimisation. Classify disagreement in the new compiler,
   native compiler, runtime or oracle; never copy a native defect for parity.
+- Establish the actual semantic duty before proving its detailed preservation.
+  Apply accepted SHRUGs first, then request the weakest canonical shared fact
+  sufficient for that duty. Exclude irrelevant state families and routes with
+  cheap compositional effect facts before requesting detailed binding, path or
+  symbolic-value analysis. An unrelated unknown must not invalidate that fact;
+  conservative generated machinery is not evidence that an obligation exists.
+  Ordinary pointer aliasing does not itself create a reference descriptor, and
+  an adequately restored setting is not an outstanding context change. Review
+  the owning contract before adding disproportionate proof or hot-path machinery.
+- Every existing and future inlining or optimisation test needs an independently
+  handwritten target solution for review. For emitted-code tests, maintain a
+  small RXAS witness, including required metadata and retained procedures; tests
+  may explicitly share a witness covering the same contract. Retained/negative
+  cases state the expected retained shape and causal failure instead of inventing
+  a successful expansion. Analysis-only controls may use independently constructed
+  target graphs and explicit expected facts. An LLM sanity review must compare
+  generated results with that target initially and after every golden change,
+  explaining material differences by required semantics, accepted SHRUG, an
+  implementation/analysis gap or a defect in the handwritten target. Never create
+  the independent target by blessing captured output. Apply this requirement to
+  existing tests as well as new tests; select execution scope separately through
+  the development lifecycle rather than expanding a combination matrix.
 - Before preserving an unusual VM behavior in an inliner/optimizer proof,
   emitted guard or test oracle, identify the valid RXAS input and intended
   observable contract, including an unwritten contract clarified by its owner.

@@ -82,6 +82,26 @@ This is a design review rule, not a runtime guard or an approval request for
 every site. The native result of an unchecked invalid input is never the oracle
 for an optimization.
 
+Establish the actual duty before solving its preservation. Apply approved
+SHRUGs, then use the weakest canonical shared fact sufficient for the remaining
+obligation. Cheap compositional effect summaries should exclude irrelevant
+reference, context and signal routes before detailed ownership, path or value
+analysis. Ordinary pointer binding is distinct from reference creation/ingress;
+adequately restored numeric state has no outstanding outer restoration duty.
+An unrelated unknown must not poison an independent fact. Conservative emitted
+cleanup is a fallback, not evidence of a real obligation or an acceptable final
+shape for a descriptor-free scalar body.
+
+Every existing and future inlining/optimization test has an independent
+handwritten target solution for initial and changed-golden review. Emitted-code
+tests use maintained RXAS witnesses, including diagnostic metadata and retained
+callable procedures, with shared witnesses explicitly identifying their covered
+contracts. Negative cases describe the correct retained shape and causal reason;
+analysis-only controls use constructed target graphs and expected facts. Review
+each material difference against semantics, an accepted SHRUG, an implementation
+gap or a mistake in the witness; never derive the witness by approving generated
+output. This review obligation does not commission an opcode-combination matrix.
+
 There is no fake-call fallback: publish the direct clone or retain ordinary CALL.
 INLENTER, LINKARGV and QGLOBBIND retire with reserved opcode numbers; INLENTER2
 was never implemented. The previous guarded INL2 proposal is unrelated to the

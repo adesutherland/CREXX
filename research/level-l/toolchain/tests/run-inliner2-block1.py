@@ -44,6 +44,26 @@ CORE_NAMES = (
 )
 
 
+def root_tail_structure(text):
+    """Review against independently handwritten root-tail.expected.rxas.
+
+    Fresh register allocation is allowed before the shared cleanup pass. Plain
+    argument aliases must not manufacture owned reference-lifetime duties.
+    """
+    forward = re.search(r"(?m)^root_tail_forward\(\)", text)
+    assert forward, "original forwarding procedure was removed"
+    main_body = text[:forward.start()]
+    operations = list(opcodes(main_body))
+    assert not any(CALL.fullmatch(op) for op in operations), main_body
+    assert "swap" not in operations, main_body
+    assert "endlife" not in operations, "argument aliases created blanket reference cleanup"
+    assert operations.count("getnumdgts") <= 1, "already-restored child gained an outer numeric save"
+    assert operations.count("setnumdgts") <= 2, "already-restored child gained an outer numeric restore"
+    frames = re.findall(r"(?m)^\.inlineframe\s+(\d+)\s+(\d+)\b", main_body)
+    assert any(int(parent) > 0 for _, parent in frames), frames
+    assert "linkarg" in operations, "the original unknown argument tail is still addressed"
+
+
 @contextmanager
 def case(name, failures):
     try:
@@ -145,15 +165,27 @@ def main():
                 image = assemble(output, name)
                 assert execute(image).stdout == source.with_suffix(".stdout").read_text(), name
 
-        # Retained child transport uses ordinary linked windows/SWAPs;
-        # the unknown original tail is not copied.
+        # Unknown-tail transport preserves the original arguments. The root
+        # case now expands both levels in callee-first order; the other
+        # controls retain their child calls and linked windows.
         for name in CHILDREN:
             if not selected(name):
                 continue
             with case(name, failures):
-                source, output, _, text, operations = rewrite(name, 1)
-                assert any(CALL.fullmatch(op) for op in operations), (name, operations)
-                assert ".inlineframe " in text and ".inlineregion " in text, name
+                source, output, _, text, operations = rewrite(name, 2 if name == "root-tail" else 1)
+                if name == "root-tail":
+                    root_tail_structure(text)
+                    # Independent target, authored before blessing generated
+                    # output. Keep it executable and review it on golden edits.
+                    witness = source.with_name("inliner2-root-tail.expected.rxas")
+                    witness_image = assemble(witness, name + "-handwritten")
+                    for arguments in ([], ["first", "middle", "last"]):
+                        assert execute(witness_image, arguments).stdout == source.with_suffix(".stdout").read_text(), (name, "handwritten", arguments)
+                else:
+                    assert any(CALL.fullmatch(op) for op in operations), (name, operations)
+                assert ".inlineframe " in text, name
+                if name != "root-tail":
+                    assert ".inlineregion " in text, name
                 if name == "valid-count":
                     assert "signal" not in operations, operations
                     assert not {"blt", "bgt", "beq", "bge", "ble"}.intersection(operations), operations
@@ -161,7 +193,8 @@ def main():
                 image = assemble(output, name)
                 oracle = source.with_suffix(".stdout").read_text()
                 if name.startswith("root-tail"):
-                    assert operations.count("swap") == 2, operations
+                    if name != "root-tail":
+                        assert operations.count("swap") == 2, operations
                     for arguments in ([], ["first", "middle", "last"]):
                         assert execute(image, arguments).stdout == oracle, (name, arguments)
                 else:

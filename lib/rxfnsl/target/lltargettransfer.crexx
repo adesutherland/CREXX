@@ -1110,7 +1110,7 @@ profile: class
     resmask = .int; othermask = .int; allmask = .int; numericfield = .int; field = .lltarget..operand
     program = .bindingprogram; integerdomain = .int; selectionkind = .int; windowref = .int
     hookcaptures = .int[]; derivationcapture = .int; sourcedomain = .int; derivation = .int; derivationcontext = .int
-    contextreads = .int; contextwrites = .int
+    contextreads = .int; contextwrites = .int; contextreader = .int
     target = dereference _owner; catalog = .llrxascatalog..catalog(); value = .lltarget..operand
     do n = 1 to target.records()
       item = target.record(n); opid = item.id()
@@ -1182,7 +1182,13 @@ profile: class
         end
       end
       if catalog.classification(code) <> 0 then call unknown(opid,'effects','catalog.effects.unknown')
-      if catalog.opaqueeffects(code) then ignored = event(opid,'external',0,0,'none',0,.lltarget..operand(),'may','all','none','catalog.opaque',0,'unknown',catalog.intrinsicfootprint(code))
+      if catalog.opaqueeffects(code) then do
+        /* A validated non-call binding program is the complete ordered
+         * projection of its compound operation. OPAQUE's legacy scalar row
+         * adds no residual external effect. Calls still retain their separate
+         * provider envelope, and recipe/callback unknowns remain explicit. */
+        if binding = 0 | callsite then ignored = event(opid,'external',0,0,'none',0,.lltarget..operand(),'may','all','none','catalog.opaque',0,'unknown',catalog.intrinsicfootprint(code))
+      end
       if (catalog.semantics(code) <idiv> 8) % 2 then ignored = event(opid,'return',0,0)
       refs = .int[]
       do j = 1 to item.operands()
@@ -1262,6 +1268,9 @@ profile: class
         refid = refs[j]
         if refid = 0 then iterate
         if catalog.writes(code,j) & binding = 0 then do
+          contextreader = contextreadevents(opid,contextreads,refs)
+          if contextreader then call domainevents(opid,'flagwrite',refid,catalog.maywriteflags(code,j),'flag','may')
+          else do
           /* An exact direct-write projection must not erase independent
            * components. The broader may-write inventory remains available
            * for unknown writers and alias/callback reasoning. Status bits
@@ -1297,6 +1306,7 @@ profile: class
             end
             else if mask > 0 then call domainevents(opid,'write',refid,mask)
             else if catalog.writecomplete(code,j) = 0 & catalog.clearcomponents(code,j) <> catalog.componentmask('all') then call unknown(opid,'values','catalog.normal.definition.projection.unknown')
+          end
           end
         end
         if catalog.failurewrites(code,j) then call maskevents(opid,'write',refid,catalog.failurecomponents(code),'may','failure',phase)
@@ -1539,6 +1549,27 @@ profile: class
     remaining = obligations - overlap
     if remaining <> 0 then ignored = event(opid,'callback',0,0,'none',0,.lltarget..operand(),'may','all','unknown','catalog.callback.residual.' || remaining)
     return
+  /** A published numeric GET transports one defined context value into an
+   * integer component. Capture before the write, preserving an unknown entry
+   * value's identity through a later ordinary SET without evaluating it. */
+  contextreadevents: method = .int
+    arg opid = .int, mask = .int, refs = .int[]
+    if mask = 0 then return 0
+    target = dereference _owner; item = target.at(opid); catalog = .llrxascatalog..catalog()
+    if item.operands() <> 1 then return 0
+    do field = 1 to 5
+      getter = word('getnumdgts getnumfuz getnumfrm getnumcas getnumstd',field)
+      if item.opcode() <> catalog.find(getter,'R') then iterate
+      bit = catalog.contextreadmask(item.opcode())
+      if bit = 0 | mask <> bit | catalog.contextwritemask(item.opcode()) <> 0 | refs[1] = 0 then return 0
+      if catalog.valuewriter(item.opcode(),1) <> 'field' | catalog.writecomponents(item.opcode(),1) <> catalog.componentmask('I') | catalog.clearcomponents(item.opcode(),1) <> 0 then return 0
+      contextdomain = adddomain('context','context.bit.' || (field - 1),bit)
+      integer = adddomain('component','component.bit.0',catalog.componentmask('I'))
+      captured = event(opid,'capture',0,contextdomain,'none',0,.lltarget..operand(),'must','normal','none','catalog.context.value')
+      ignored = event(opid,'transport',refs[1],integer,'captured',captured,.lltarget..operand(),'must','normal')
+      return 1
+    end
+    return 0
   /** Project the existing five-field GET/SET lowering map into ordinary
    * context events. Capture the integer source, never a live register link;
    * later writes and callbacks retain their own invalidation obligations.
@@ -1786,6 +1817,19 @@ profile: class
     end
     catalog = .llrxascatalog..catalog()
     return catalog.programdefaultresponse(signalname)
+  /** Only the checked root's own entry has literal numeric defaults. A
+   * callable descendant inherits its reached caller context, not this seed. */
+  entrynumeric: method = .lltarget..operand
+    arg functionid = .int, contextbit = .int
+    call require()
+    if _premise <> 'canonical' then return .lltarget..operand()
+    source = dereference _owner
+    if functionid < 2 | functionid <> source.procedureid('main') then return .lltarget..operand()
+    body = source.body(functionid)
+    if body.entrykind() <> 1 then return .lltarget..operand()
+    catalog = .llrxascatalog..catalog(); value = catalog.programdefaultnumeric(contextbit)
+    if value < 0 then return .lltarget..operand()
+    return .lltarget..operand.integer(value)
   executionreason: method = .string
     call require(); return _executionreason
   owner: method = reference .lltarget..module

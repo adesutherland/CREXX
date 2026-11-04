@@ -259,7 +259,8 @@ retainedchild: procedure = .int
   if source.valid() = 0 then do; say source.error(); return failures; end
   profile = .lltargettransfer..profile(reference source)
   cfg = .lltargetcfg..graph(reference source,reference profile)
-  flow = .lltargetflow..analysis(reference source,reference profile,reference cfg)
+  /* Functional owner control, not a compile-time performance verdict. */
+  flow = .lltargetflow..analysis(reference source,reference profile,reference cfg,2000000)
   failures = failures + check(profile.status() = 'ok' & cfg.status() = 'ok' & flow.status() = 'ok','canonical nested real-child evidence builds ' || dynamic)
   if profile.status() <> 'ok' | cfg.status() <> 'ok' | flow.status() <> 'ok' then do
     say profile.message(); say cfg.message(); say flow.message(); return failures
@@ -433,12 +434,67 @@ referenceguards: procedure = .int
   failures = failures + check(resource.referenceabsent() = 0,'alias/COPY/physical/inherited routes cannot invent result reference absence ' || mode)
   return failures
 
+/** Independent target: an already restored callable wrapper needs no second
+ * numeric layer at a closed marked-root call. A prior host callback makes the
+ * caller value unknown but does not undo the wrapper's own GET/restore.
+ * A partial return or unclosed ordinary ingress retains the unresolved duty. */
+entryandpreservation: procedure = .int
+  arg mode = .int
+  failures = 0; ignored = .int; d = .int; field = .int
+  marked = 1; if mode = 3 then marked = 0
+  draft = .lltarget..draft('context.entry.preservation.' || mode,'fixture:context.entry.preservation',0)
+  at = draft.synthetic('VM-owned entry defaults and independently authored saved restoration')
+  root = draft.procedure('main',1,at,'',marked)
+  ignored = one(root,'null',root.reg('r',0),at)
+  if mode = 2 then ignored = one(root,'say',root.reg('r',0),at)
+  called = two(root,'call',root.reg('r',0),.lltarget..operand.procedure('wrapper'),at)
+  ignored = one(root,'ret',.lltarget..operand.integer(0),at)
+  wrapper = draft.procedure('wrapper',1,at)
+  ignored = one(wrapper,'getnumdgts',wrapper.reg('r',0),at)
+  ignored = one(wrapper,'setnumdgts',.lltarget..operand.integer(7),at)
+  if mode = 1 then ignored = two(wrapper,'brt',.lltarget..operand.symbol('partial'),wrapper.reg('a',0),at)
+  ignored = one(wrapper,'setnumdgts',wrapper.reg('r',0),at)
+  fields = .object[]; fields[1] = .lltarget..operand.symbol('partial') as .object
+  ignored = wrapper.record('label',fields,at)
+  ended = one(wrapper,'ret',.lltarget..operand.integer(0),at)
+  source = draft.finish(); failures = failures + check(source.valid(),'entry/preservation source validates ' || mode)
+  if source.valid() = 0 then return failures
+  profile = .lltargettransfer..profile(reference source); cfg = .lltargetcfg..graph(reference source,reference profile)
+  flow = .lltargetflow..analysis(reference source,reference profile,reference cfg)
+  failures = failures + check(flow.status() = 'ok','entry/preservation flow builds ' || mode || ': ' || flow.reason())
+  if flow.status() <> 'ok' then return failures
+  catalog = .llrxascatalog..catalog(); checked = 0
+  do d = 1 to profile.domains()
+    domain = profile.domain(d)
+    if domain.kind() <> 'context' then iterate
+    expected = catalog.programdefaultnumeric(domain.nativebit())
+    if expected < 0 then iterate
+    checked = checked + 1; value = flow.componentat(called,'context',0,d); literal = value.literal()
+    if mode = 0 | mode = 1 then failures = failures + check(value.known() & literal.kind() = 'I' & literal.index() = expected,'checked root consumes the VM-owned numeric entry field ' || domain.nativebit())
+    else failures = failures + check(value.known() = 0,'callback/ordinary ingress cannot borrow a root numeric literal ' || mode)
+    helperentry = profile.entrynumeric(source.procedureid('wrapper'),domain.nativebit())
+    failures = failures + check(helperentry.kind() = '','ordinary callable wrapper has no root numeric seed')
+  end
+  failures = failures + check(checked = 5,'entry control covers the complete existing five-field VM inventory')
+  summaries = .lltargetsummary..analysis(reference flow); plan = summaries.contextrestoration(called)
+  failures = failures + check(plan.allowed(),'entry/preservation plan is represented ' || mode || ': ' || plan.reason())
+  if plan.allowed() then do
+    if mode = 0 | mode = 2 then failures = failures + check(plan.fields() = 0 & plan.saves() = 0,'adequate saved restoration preserves known or unknown caller settings without another layer ' || mode)
+    else do
+      failures = failures + check(plan.fields() > 0,'partial/unknown continuations retain restoration ' || mode)
+      if mode = 1 then failures = failures + check(plan.mode(1) = 'literal' & plan.literal(1).index() = 18,'partial wrapper restores the known root digits literally')
+      else failures = failures + check(plan.saves() > 0,'unknown entry/callback settings retain an ordinary saved restore ' || mode)
+    end
+  end
+  return failures
+
 main: procedure = .int
   failures = 0; mode = .int
   empty = .lltargetsummary..restorationfact()
   failures = failures + check(empty.valid() = 0 & empty.status() = 'invalid' & enumerable(empty) = 0,'unbound plan supplies no restoration authority')
   do mode = 0 to 9; failures = failures + run(mode); end
   do mode = 0 to 2; failures = failures + canonicalvalue(mode); end
+  do mode = 0 to 3; failures = failures + entryandpreservation(mode); end
   failures = failures + retainedchild(0) + retainedchild(1)
   do mode = 0 to 3; failures = failures + fusedchild(mode); end
   do mode = 0 to 5; failures = failures + referenceguards(mode); end

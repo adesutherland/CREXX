@@ -42,8 +42,63 @@ rejectedsummary: procedure = .int
   end
   return 0
 
+/** Independent public-API target: an inherited resuming handler may replace
+ * current/global/borrowed values while retaining their slot bindings. The
+ * global is first materialized by another procedure. No mutable private
+ * analysis-state API is part of this consumer contract. */
+resumesupport: procedure = .int
+  failures = 0; integer = 0; i = .int; ignored = .int
+  draft = .lltarget..draft('resume.support','fixture:resume.support',1)
+  at = draft.synthetic('shared global, borrowed and explicit or rebound foreign-owned storage')
+  body = draft.procedure('producer',2,at)
+  globalwrite = two(body,'load',body.reg('g',0),.lltarget..operand.integer(17),at)
+  privatewrite = two(body,'load',body.reg('r',0),.lltarget..operand.integer(23),at)
+  ignored = two(body,'icopy',body.reg('r',1),body.reg('a',1),at)
+  ignored = one(body,'ret',.lltarget..operand.integer(0),at)
+  body = draft.procedure('main',2,at)
+  currentwrite = two(body,'load',body.reg('r',0),.lltarget..operand.integer(31),at)
+  ignored = two(body,'load',body.reg('g',0),.lltarget..operand.integer(41),at)
+  ignored = two(body,'icopy',body.reg('r',1),body.reg('a',1),at)
+  ignored = one(body,'null',body.reg('r',1),at)
+  called = two(body,'call',body.reg('r',1),.lltarget..operand.procedure('child'),at)
+  observed = one(body,'ret',.lltarget..operand.integer(0),at)
+  body = draft.procedure('child',0,at)
+  ignored = one(body,'ret',.lltarget..operand.integer(0),at)
+  body = draft.procedure('unopened',1,at)
+  unopenedwrite = two(body,'load',body.reg('r',0),.lltarget..operand.integer(41),at)
+  ignored = one(body,'ret',.lltarget..operand.integer(0),at)
+  source = draft.finish(); profile = .lltargettransfer..profile(reference source,10000000)
+  cfg = .lltargetcfg..graph(reference source,reference profile,10000000)
+  flow = .lltargetflow..analysis(reference source,reference profile,reference cfg,10000000)
+  failures = failures + check(flow.status() = 'ok','resumed support owner builds')
+  if flow.status() <> 'ok' then do; say flow.message(); return failures; end
+  do i = 1 to profile.domains()
+    domain = profile.domain(i)
+    if domain.kind() = 'component' & domain.nativebit() = 1 then integer = i
+  end
+  if integer = 0 then return failures + check(0,'resumed support integer domain exists')
+  globalcell = flow.storageat(globalwrite,'g',0,1)
+  currentglobal = flow.storageat(currentwrite,'g',0,1)
+  currentowned = flow.storageat(currentwrite,'r',0,1)
+  currentborrow = flow.storageat(currentwrite,'a',1,1)
+  failures = failures + check(globalcell.base() = currentglobal.base(),'global first materialized elsewhere has the same canonical backing')
+  resuming = 0
+  do i = 1 to cfg.outedges(called)
+    edge = cfg.outedge(called,i)
+    if edge.targetblock() > 0 & wordpos(edge.exposure(),'inherited inherited-async') > 0 then resuming = resuming + 1
+  end
+  failures = failures + check(resuming > 0,'ordinary CALL retains an inherited resuming route')
+  currentvalue = flow.componentat(observed,'r',0,integer)
+  globalvalue = flow.componentat(observed,'g',0,integer)
+  borrowedvalue = flow.componentat(observed,'a',1,integer)
+  failures = failures + check(currentvalue.known() = 0 & globalvalue.known() = 0 & borrowedvalue.known() = 0,'resuming routes cannot preserve current/global/borrowed literals')
+  afterowned = flow.storageat(observed,'r',0)
+  afterborrow = flow.storageat(observed,'a',1)
+  failures = failures + check(afterowned.base() = currentowned.base() & afterowned.active() = currentowned.active() & afterborrow.base() = currentborrow.base() & afterborrow.active() = currentborrow.active(),'resuming value havoc does not invent a different pointer binding')
+  return failures
+
 main: procedure = .int
-  failures = 0; integer = 0; i = .int; j = .int; ignored = .int
+  failures = resumesupport(); integer = 0; i = .int; j = .int; ignored = .int
   draft = .lltarget..draft('scope.dependencies','fixture:scope.dependencies',0)
   at = draft.synthetic('caller ancestor, leaf and handler closure with unrelated dirty observer')
   body = draft.procedure('main',1,at,'',1)

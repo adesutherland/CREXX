@@ -1640,6 +1640,25 @@ analysis: class
     domains = .int[]; modes = .string[]; getters = .string[]; setters = .string[]
     literals = .lltarget..operand[]; saveordinals = .int[]; exits = .int[]
     return .restorationfact.bound(.siteproof(reference self,state,reason),sourceop,procedureid,domains,modes,getters,setters,literals,saveordinals,0,exits)
+  /** Reuse the exact shared value identity after adequate authored/generated
+   * restoration. Normal returns include source-COPY-hook proof; outward edges
+   * include their existing cold actions. Terminal snapshots need no restore. */
+  numericpreserved: method = .int
+    arg points = reference .lltargetflow..analysis, domainid = .int, exits = .int[], coldexits = .int[]
+    i = .int; flow = dereference points
+    do i = 1 to exits[0]
+      if sitespend(1) = 0 then return 0
+      if flow.reached(exits[i]) = 0 then iterate
+      if flow.contextpreservedat(exits[i],domainid) = 0 then return 0
+    end
+    cfgref = flow.cfg(); cfg = dereference cfgref
+    do i = 1 to coldexits[0]
+      if sitespend(1) = 0 then return 0
+      edge = cfg.edge(coldexits[i])
+      if flow.edgefeasible(edge.id()) = 0 then iterate
+      if flow.contextpreservedat(edge.sourceop(),domainid,edge.id()) = 0 then return 0
+    end
+    return flow.status() = 'ok'
   /** A numeric delta is independent of call-removal permission. Retained
    * child frames isolate their own changes. Explicit unknown numeric effects
    * remain unknown; hooks conservatively include every represented numeric
@@ -1706,7 +1725,7 @@ analysis: class
       do j = 1 to cfg.outedges(item.id())
         if sitespend(j + 1) = 0 then return restorationfailure(sourceop,providerfunction,_sitefailure,'limit')
         edge = cfg.outedge(item.id(),j)
-        if cfg.edgefeasible(edge.id()) = 0 then iterate
+        if flow.edgefeasible(edge.id()) = 0 then iterate
         if deliverymay(edge) then allfields = 1
         if edge.regioncomplete() = 0 & source.regionat(item.id()) <> 0 then return restorationfailure(sourceop,providerfunction,edge.regionreason())
         if edge.targetblock() = 0 & wordpos(edge.role(),'normal table terminal') = 0 then do
@@ -1741,6 +1760,15 @@ analysis: class
         if represented = 0 then return restorationfailure(sourceop,providerfunction,'target.context.restore.domain.unrepresented')
       end
     end
+    retaineddomains = .int[]
+    do i = 1 to domains[0]
+      if numericpreserved(bodyflow,domains[i],exits,coldexits) = 0 then do
+        if _sitefailure <> '' then return restorationfailure(sourceop,providerfunction,_sitefailure,'limit')
+        if flow.status() <> 'ok' then return restorationfailure(sourceop,providerfunction,flow.reason(),flow.status())
+        if addoutput(retaineddomains,domains[i]) = 0 then return restorationfailure(sourceop,providerfunction,_sitefailure,'limit')
+      end
+    end
+    domains = retaineddomains
     if domains[0] = 0 then do
       result = .restorationfact.bound(.siteproof(reference self,'proved'),sourceop,providerfunction,domains,modes,getters,setters,literals,saveordinals,0,noexits,coldexits,view)
     end
