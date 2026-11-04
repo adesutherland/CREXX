@@ -135,6 +135,73 @@ run: procedure = .int
   end
   return failures
 
+/** Canonical numeric writes use the same point/value and restoration owners
+ * as independent profiles. A later source write cannot change a captured
+ * integer, and an unknown borrowed source cannot invent a literal. */
+canonicalvalue: procedure = .int
+  arg mode = .int
+  failures = 0; ignored = .int; d = .int; digits = 0; captureid = 0; contextid = 0
+  expected = .string; saves = .int
+  draft = .lltarget..draft('context.value.' || mode,'fixture:context.value.' || mode,0)
+  at = draft.synthetic('independent canonical literal, captured and unknown context values')
+  root = draft.procedure('main',1,at,'',1)
+  ignored = one(root,'null',root.reg('r',0),at)
+  select mode
+    when 0 then changed = one(root,'setnumdgts',.lltarget..operand.integer(23),at)
+    when 1 then do
+      ignored = two(root,'load',root.reg('r',0),.lltarget..operand.integer(23),at)
+      changed = one(root,'setnumdgts',root.reg('r',0),at)
+    end
+    otherwise changed = one(root,'setnumdgts',root.reg('a',1),at)
+  end
+  ignored = two(root,'load',root.reg('r',0),.lltarget..operand.integer(71),at)
+  fields = .object[]; fields[1] = root.reg('r',0) as .object
+  fields[2] = .lltarget..operand.procedure('leaf') as .object; fields[3] = root.reg('r',0) as .object
+  called = root.emit('call1',fields,at)
+  ignored = one(root,'ret',.lltarget..operand.integer(0),at)
+  leaf = draft.procedure('leaf',0,at)
+  ignored = one(leaf,'setnumdgts',.lltarget..operand.integer(7),at)
+  ignored = one(leaf,'ret',.lltarget..operand.integer(0),at)
+  source = draft.finish()
+  failures = failures + check(source.valid(),'canonical numeric value source validates ' || mode)
+  if source.valid() = 0 then return failures
+  profile = .lltargettransfer..profile(reference source)
+  cfg = .lltargetcfg..graph(reference source,reference profile)
+  flow = .lltargetflow..analysis(reference source,reference profile,reference cfg)
+  failures = failures + check(flow.status() = 'ok','canonical numeric value facts build ' || mode || ': ' || flow.message())
+  if flow.status() <> 'ok' then return failures
+  catalog = .llrxascatalog..catalog(); bit = catalog.contextreadmask(catalog.find('getnumdgts','R'))
+  do d = 1 to profile.domains()
+    domain = profile.domain(d)
+    if domain.kind() = 'context' & domain.nativebit() = bit then digits = d
+  end
+  failures = failures + check(digits > 0,'canonical numeric field has an exact context domain ' || mode)
+  if digits = 0 then return failures
+  instruction = profile.instruction(changed)
+  do d = 1 to instruction.actions()
+    action = instruction.action(d)
+    if action.kind() = 'capture' & action.detail() = 'catalog.context.source' then captureid = action.id()
+    if action.kind() = 'context' & action.domain() = digits then do
+      contextid = action.id()
+      expected = 'literal'; if mode > 0 then expected = 'captured'
+      failures = failures + check(action.sourcekind() = expected & action.path() = 'normal','canonical context assignment preserves its exact source and successful path ' || mode)
+      if mode > 0 then failures = failures + check(captureid > 0 & captureid < contextid & action.sourceid() = captureid,'integer capture precedes the context write ' || mode)
+    end
+  end
+  failures = failures + check(contextid > 0,'canonical setter supplies a context assignment ' || mode)
+  value = flow.componentat(called,'context',0,digits); literal = value.literal()
+  if mode < 2 then failures = failures + check(value.known() & literal.kind() = 'I' & literal.index() = 23,'known context retains 23 after its source register becomes 71 ' || mode)
+  else failures = failures + check(value.known() = 0,'unknown borrowed integer remains an unknown context value')
+  summaries = .lltargetsummary..analysis(reference flow); plan = summaries.contextrestoration(called)
+  failures = failures + check(plan.allowed(),'canonical numeric source has a restoration plan ' || mode || ': ' || plan.reason())
+  if plan.allowed() then do
+    expected = 'literal'; saves = 0; if mode = 2 then do; expected = 'saved'; saves = 1; end
+    failures = failures + check(plan.fields() = 1 & plan.mode(1) = expected & plan.saves() = saves,'canonical known and unknown sources choose literal versus save ' || mode)
+    if mode < 2 then failures = failures + check(plan.literal(1).kind() = 'I' & plan.literal(1).index() = 23,'canonical restore uses the caller value 23 ' || mode)
+    else failures = failures + check(plan.saveordinal(1) = 1,'unknown canonical context reserves one save cell')
+  end
+  return failures
+
 /** The nested call remains real when the relay is cloned. Its child's own
  * numeric setting is restored by that real frame, not by the relay clone. */
 retainedchild: procedure = .int
@@ -371,6 +438,7 @@ main: procedure = .int
   empty = .lltargetsummary..restorationfact()
   failures = failures + check(empty.valid() = 0 & empty.status() = 'invalid' & enumerable(empty) = 0,'unbound plan supplies no restoration authority')
   do mode = 0 to 9; failures = failures + run(mode); end
+  do mode = 0 to 2; failures = failures + canonicalvalue(mode); end
   failures = failures + retainedchild(0) + retainedchild(1)
   do mode = 0 to 3; failures = failures + fusedchild(mode); end
   do mode = 0 to 5; failures = failures + referenceguards(mode); end

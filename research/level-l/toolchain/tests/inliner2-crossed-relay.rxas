@@ -1,0 +1,76 @@
+* Independent crossed-exit oracle. Repeat the same logical lifetime twice.
+* The child cannot return under the installed OTHER branch; its incomplete
+* normal body deliberately keeps a real child without a physical observer.
+.globals=0
+main() .locals=9 .entry=program-default
+setnumdgts 23
+sigignore "ERROR"
+null r0
+null r1
+null r2
+load r2,5
+null r3
+load r3,9
+null r4
+null r5
+null r6
+null r7
+null r8
+crossed.again:
+sigpush "OTHER"
+sigbrv crossed.caught,r5,"OTHER"
+call3 r4,crossed_outer(),r1,r2,r1
+load r8,"UNREACHABLE returned relay"
+say r8
+ret 1
+crossed.caught:
+sigpop "OTHER"
+signal "ERROR","enclosing IGNORE must survive"
+refvalid r6,r1
+itos r6
+say r6
+getnumdgts r6
+itos r6
+say r6
+icopy r6,r2
+itos r6
+say r6
+icopy r6,r3
+itos r6
+say r6
+linkattr1 r6,r5,5
+linkattr1 r8,r6,5
+icopy r0,r8
+unlink r8
+unlink r6
+itos r0
+say r0
+inc r7
+blt crossed.again,r7,2
+ret 0
+
+crossed_outer() .locals=1
+null r0
+setnumdgts 11
+call3 r0,crossed_relay(),a1,a2,a3
+ret r0
+
+crossed_relay() .locals=3
+null r0
+load r0,42
+null r1
+null r2
+beq crossed.normal,a0,0
+setnumdgts 7
+sighalt "ERROR"
+mkref a1,r0
+link a2,r0
+* a1 and a3 still share one actual; rebound a2 names the owned local.
+* The retained counted child requires a scattered linked argument window.
+call r2,crossed_child(),a0
+crossed.normal:
+ret r0
+
+crossed_child() .locals=0
+iadd a2,a2,1
+signal "OTHER",a2

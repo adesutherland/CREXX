@@ -1,6 +1,6 @@
 /* cREXX License (MIT). Direct target-body expansion, independent of source ASTs. */
 options levelb
-namespace llinliner2 expose rewrite result
+namespace llinliner2 expose rewrite prepare request result
 import rxfnsb
 import llir
 import lltarget
@@ -61,12 +61,94 @@ result: class
     if _status <> 'ok' then assembler signal "ERROR","LL_INLINER2: no published candidate"
     return _module
 
+/** Original selected provider owners stay borrowed and immutable. Each round
+ * gets a fresh unmaterialized profile, enrolled by the host before any facts.
+ * No provider is copied into the caller arena to manufacture body authority. */
+providerfacts: class
+  _owner = reference .lltarget..module
+  _image = .int
+  _revision = .int
+  _profile = .lltargettransfer..profile
+  _cfg = .lltargetcfg..graph
+  _flow = .lltargetflow..analysis
+  _ready = .int
+  _work = .int
+  _bytes = .int
+  *: factory
+    arg owner = reference .lltarget..module, imageid = .int
+    _owner = owner; _image = imageid; source = dereference owner; _revision = source.identity()
+    return
+  reset: method = .void
+    arg work = .int, bytes = .int
+    _profile = .lltargettransfer..profile(_owner,work,bytes)
+    _ready = 0; _work = 0; _bytes = 0
+    return
+  valid: method = .int
+    if <refvalid>(_owner) = 0 then return 0
+    owner = dereference _owner
+    return owner.valid() & owner.identity() = _revision
+  owner: method = reference .lltarget..module
+    return _owner
+  image: method = .int
+    return _image
+  profile: method = reference .lltargettransfer..profile
+    return reference _profile
+  cfg: method = reference .lltargetcfg..graph
+    return reference _cfg
+  flow: method = reference .lltargetflow..analysis
+    return reference _flow
+  materialize: method = .int
+    arg work = .int, bytes = .int
+    if valid() = 0 then return 0
+    if _ready then return 1
+    if _profile.status() <> 'ok' then return 0
+    _cfg = .lltargetcfg..graph(_owner,reference _profile,work,bytes)
+    if _cfg.status() <> 'ok' then return 0
+    _flow = .lltargetflow..analysis(_owner,reference _profile,reference _cfg,work,bytes)
+    if _flow.status() <> 'ok' then return 0
+    _ready = 1
+    return 1
+  status: method = .string
+    if valid() = 0 then return 'invalid'
+    if _profile.status() <> 'ok' then return _profile.status()
+    if _cfg.status() <> 'ok' then return _cfg.status()
+    return _flow.status()
+  message: method = .string
+    if valid() = 0 then return 'inliner2.provider.owner.expired.or.replaced'
+    if _profile.status() <> 'ok' then return _profile.message()
+    if _cfg.status() <> 'ok' then return _cfg.message()
+    return _flow.message()
+  takework: method = .int
+    total = _profile.usedwork()
+    if _ready then total = total + _cfg.usedwork() + _flow.usedwork()
+    delta = total - _work; _work = total
+    return delta
+  takebytes: method = .int
+    total = _profile.usedbytes()
+    if _ready then total = total + _cfg.usedbytes() + _flow.usedbytes()
+    delta = total - _bytes; _bytes = total
+    return delta
+
 /** The request retains the existing target, graph and analysis owners. There
  * is no second instruction evaluator or private IR/transaction implementation.
  * Construction uses fresh cells; optional register cleanup is deliberately
  * absent. Facts are discarded before replacing their exact body owner. */
-engine: class
+request: class
   _current = .lltarget..module
+  _phase = .string
+  _begun = .int
+  _imageid = .int
+  _peers = .providerfacts[]
+  _procedureimage = .int[]
+  _procedurename = .string[]
+  _procedureordinal = .int[]
+  _bodyowner = reference .lltarget..module
+  _bodyprofile = reference .lltargettransfer..profile
+  _bodycfg = reference .lltargetcfg..graph
+  _bodyflow = reference .lltargetflow..analysis
+  _bodyimage = .int
+  _foreign = .int
+  _publication = .llinliner2..result
   _profile = .lltargettransfer..profile
   _cfg = .lltargetcfg..graph
   _flow = .lltargetflow..analysis
@@ -97,6 +179,7 @@ engine: class
   _selectorcell = .int
   _globalbank = .string[]
   _globalindex = .int[]
+  _globalselector = .binary[]
   _globalprovider = .int[]
   _boundglobal = .int[]
   _children = .int[]
@@ -116,6 +199,7 @@ engine: class
   _planning = .int
   _flowwork = .int
   _flowbytes = .int
+  _factround = .int
   _summarywork = .int
   _summarybytes = .int
   _callee = .int
@@ -146,6 +230,20 @@ engine: class
   _resetold = .int[]
   _resetnew = .int[]
   _resetcount = .int
+  /* One compile-time exit plan. These rows emit ordinary instructions and
+   * cold metadata; no runtime plan or logical frame is allocated. */
+  _exitnumeric = .lltargetsummary..restorationfact
+  _exitnumericcell = .int[]
+  _exitnumericname = .string[]
+  _exitowned = .int[]
+  _exitprotect = .string[]
+  _exitreturns = .int[]
+  _exitpopfirst = .int[]
+  _exitpoplast = .int[]
+  _exitpoptags = .string[]
+  _exitbindingstart = .string[]
+  _exitregion = .int
+  _exitgrowth = .int
   _mapenabled = .int
   _mapframe = .int
   _mapserial = .int
@@ -154,8 +252,8 @@ engine: class
   _nextsource = .int
   _nextclause = .int
   *: factory
-    arg owner = reference .lltarget..module, enabled = 1, entries = 1000000, bytes = 67108864, work = 10000000, growth = 4096, locals = 4096, depth = 32, sites = 32
-    _status = 'ok'; _enabled = enabled; _entries = entries
+    arg owner = reference .lltarget..module, enabled = 1, entries = 1000000, bytes = 134217728, work = 10000000, growth = 4096, locals = 4096, depth = 32, sites = 32
+    _status = 'ok'; _phase = 'new'; _imageid = -1; _enabled = enabled; _entries = entries
     _sitelimit = sites
     _bytelimit = bytes; _worklimit = work; _growth = growth; _locals = locals; _depth = depth
     if <refvalid>(owner) = 0 then do; _status = 'invalid'; _message = 'inliner2.owner.expired'; return; end
@@ -166,9 +264,116 @@ engine: class
     end
     _current = source
     return
+  /** Selection membership contains only identities. The host must still
+   * enroll each exact owner/profile tuple before advance materializes facts. */
+  image: method = .int
+    arg imageid = .int
+    if _begun | imageid < 0 then return 0
+    _imageid = imageid
+    return 1
+  /** Native PROC ordinals include declarations absent from executable B/L
+   * headers. Keep exact relocation identity supplied by the selected host;
+   * executable procedure order is never an ordinal oracle. */
+  procedure: method = .int
+    arg imageid = .int, name = .string, ordinal = .int
+    i = .int
+    if _begun | imageid < 0 | ordinal < 0 | name = '' then return 0
+    if charge(_procedurename[0] + 1) = 0 then return 0
+    do i = 1 to _procedurename[0]
+      if _procedureimage[i] <> imageid then iterate
+      if _procedurename[i] = name then return _procedureordinal[i] = ordinal
+      if _procedureordinal[i] = ordinal then return 0
+    end
+    if charge(1,48 + length(name)) = 0 then return 0
+    i = _procedurename[0] + 1; _procedureimage[i] = imageid; _procedurename[i] = name; _procedureordinal[i] = ordinal
+    return 1
+  addprovider: method = .int
+    arg owner = reference .lltarget..module, imageid = .int
+    if _begun | imageid < 0 | <refvalid>(owner) = 0 then return 0
+    source = dereference owner
+    if source.valid() = 0 then return 0
+    do i = 1 to _peers[0]
+      peer = _peers[i]; original = peer.owner()
+      if peer.image() = imageid | (original <refsame> owner) then return 0
+    end
+    if charge(1,128) = 0 then return 0
+    _peers[_peers[0] + 1] = .providerfacts(owner,imageid)
+    return 1
+  owner: method = reference .lltarget..module
+    return reference _current
+  profile: method = reference .lltargettransfer..profile
+    return reference _profile
+  providers: method = .int
+    return _peers[0]
+  provider: method = reference .lltarget..module
+    arg ordinal = .int
+    return _peers[ordinal].owner()
+  providerprofile: method = reference .lltargettransfer..profile
+    arg ordinal = .int
+    return _peers[ordinal].profile()
+  providerimage: method = .int
+    arg ordinal = .int
+    return _peers[ordinal].image()
+  prepareprofiles: method = .string
+    if _status <> 'ok' then return finish()
+    _profile = .lltargettransfer..profile(reference _current,_worklimit - _work,_bytelimit - _bytes)
+    do i = 1 to _peers[0]
+      if _peers[i].valid() = 0 then do; ignored = fail('invalid','inliner2.provider.owner.expired.or.replaced'); return finish(); end
+      call _peers[i].reset(_worklimit - _work,_bytelimit - _bytes)
+    end
+    _phase = 'enroll'
+    return _phase
+  settlepeers: method = .int
+    do i = 1 to _peers[0]
+      if charge(_peers[i].takework(),_peers[i].takebytes()) = 0 then return 0
+    end
+    return 1
+  observerproviders: method = .lltargetbodyview..providers
+    ignored = .int
+    peers = .lltargetbodyview..providers()
+    do i = 1 to _peers[0]
+      if _peers[i].materialize(_worklimit - _work,_bytelimit - _bytes) = 0 then do
+        ignored = fail(_peers[i].status(),_peers[i].message()); return peers
+      end
+      if peers.add(_peers[i].flow()) = 0 then do; ignored = fail('invalid','inliner2.provider.flow.registry'); return peers; end
+    end
+    return peers
+  selectbody: method = .int
+    arg target = .lltargetflow..targetfact
+    selected = target.provider(); here = reference _current
+    _foreign = (selected <refsame> here) = 0; _bodyimage = _imageid
+    if _foreign = 0 then do
+      _bodyowner = here; _bodyprofile = reference _profile
+      _bodycfg = reference _cfg; _bodyflow = reference _flow
+      return 1
+    end
+    do i = 1 to _peers[0]
+      peer = _peers[i]; original = peer.owner()
+      if (original <refsame> selected) = 0 then iterate
+      if _peers[i].materialize(_worklimit - _work,_bytelimit - _bytes) = 0 then return fail(_peers[i].status(),_peers[i].message())
+      _bodyowner = original; _bodyprofile = _peers[i].profile(); _bodycfg = _peers[i].cfg(); _bodyflow = _peers[i].flow(); _bodyimage = _peers[i].image()
+      if settlepeers() = 0 then return 0
+      return 1
+    end
+    return 0
+  finish: method = .string
+    empty = .string[]
+    if _status = 'ok' then _publication = .result('ok','',_current,_sites,_changed,_work,_bytes,_warnings)
+    else _publication = .result(_status,_message,,empty,0,_work,_bytes)
+    _phase = 'done'
+    return _phase
+  result: method = .llinliner2..result
+    if _phase <> 'done' then do
+      empty = .string[]
+      return .result('invalid','inliner2.request.not.finished',,empty)
+    end
+    return _publication
   fail: method = .int
     arg state = .string, message = .string
-    if _status = 'ok' then do; _status = state; _message = message; end
+    if _status = 'ok' then do
+      _status = state; _message = message
+      if pos('target.flow.work',message) > 0 then _message = _message || '|request.round=' || _factround || '|request.expanded=' || _changed || '|request.work=' || _work || '|request.limit=' || _worklimit
+    end
     return 0
   charge: method = .int
     arg work = .int, bytes = 0
@@ -184,7 +389,7 @@ engine: class
     if charge(1,length(text) + 16) then _sites[_sites[0] + 1] = text
     return
   facts: method = .int
-    _profile = .lltargettransfer..profile(reference _current,_worklimit - _work,_bytelimit - _bytes)
+    _factround = _factround + 1
     if _profile.status() <> 'ok' then return fail(_profile.status(),_profile.message())
     if charge(_profile.usedwork(),_profile.usedbytes()) = 0 then return 0
     _cfg = .lltargetcfg..graph(reference _current,reference _profile,_worklimit - _work,_bytelimit - _bytes)
@@ -201,6 +406,16 @@ engine: class
     if charge(_flow.usedwork() - _flowwork,_flow.usedbytes() - _flowbytes) = 0 then return 0
     _flowwork = _flow.usedwork(); _flowbytes = _flow.usedbytes()
     return 1
+  /** Settle only new queries before construction or the end of this round.
+   * An unchanged candidate refusal can then continue with these exact facts. */
+  settlefacts: method = .int
+    if _status <> 'ok' then return 0
+    if _flow.status() <> 'ok' then return fail(_flow.status(),_flow.message())
+    if _summary.status() <> 'ok' then return fail(_summary.status(),_summary.message())
+    if charge(_flow.usedwork() - _flowwork + _summary.usedwork() - _summarywork,_flow.usedbytes() - _flowbytes + _summary.usedbytes() - _summarybytes) = 0 then return 0
+    _flowwork = _flow.usedwork(); _flowbytes = _flow.usedbytes()
+    _summarywork = _summary.usedwork(); _summarybytes = _summary.usedbytes()
+    return settlepeers()
   entrynormalization: method = .int
     if _dirtychecked = _current.identity() | _codereason <> '' then return 1
     allowancework = max(1,(_worklimit - _work) <idiv> 4)
@@ -227,12 +442,12 @@ engine: class
     end
     _dirtychecked = _current.identity(); _authoredfinished = 1
     return 1
-  /** Plan normal call/storage construction from canonical semantic families.
-   * Nonempty policy/numeric/reference duties remain causal Block2 work. */
+  /** Plan call/storage construction and normal/cold exit duties from shared
+   * facts. Unproved ownership, save shape or ingress keeps a causal reason. */
   choose: method = .int
-    arg item = .lltarget..record, children = 0
+    arg item = .lltarget..record
     i = .int; j = .int; k = .int; n = .int; returns = .int
-    ignored = .int; index = .int; number = .int; width = .int; cut = .int; packed = .int; maximumarg = .int; impliedarg = .int; changedglobal = .int
+    ignored = .int; index = .int; number = .int; width = .int; cut = .int; packed = .int; maximumarg = .int; impliedarg = .int; changedglobal = .int; spelling = .string
     cleanupentries = .int; windowlocals = .int; windowpadding = .int
     value = .lltarget..operand; parentid = .lltarget..operand; row = .lltarget..record; declaration = .lltarget..record; resource = .lltargetflow..abiresource
     catalog = .llrxascatalog..catalog(); code = item.opcode(); _planning = item.id()
@@ -242,11 +457,15 @@ engine: class
     if catalog.callkind(code) <> 1 | catalog.callcapture(code) <> 1 then do; call reason(item,'availability','inliner2.direct.bytecode.target.required'); return 0; end
     target = _flow.targetat(item.id())
     if target.status() <> 'proved' then do; call reason(item,'availability',target.reason()); return 0; end
-    provider = target.provider(); here = reference _current
-    if (provider <refsame> here) = 0 then do; call reason(item,'availability','inliner2.exact.foreign.ingress.pending'); return 0; end
+    if selectbody(target) = 0 then do; call reason(item,'availability','inliner2.exact.provider.facts.unavailable'); return 0; end
+    if _foreign then do
+      ingress = _profile.invocationtarget(item.id())
+      if ingress.startupready() = 0 then do; call reason(item,'fact','target.invocation.initializer.ingress.unproved'); return 0; end
+    end
+    bodysource = dereference _bodyowner; bodyprofile = dereference _bodyprofile; bodycfg = dereference _bodycfg; bodyflow = dereference _bodyflow
     _callee = target.procedure()
-    if _callee = item.procedureid() then do; call reason(item,'policy','inliner2.recursive.depth'); return 0; end
-    selected = .lltargetbodyview..view(reference _flow,item.id(),reference _flow)
+    if _foreign = 0 & _callee = item.procedureid() then do; call reason(item,'policy','inliner2.recursive.depth'); return 0; end
+    selected = .lltargetbodyview..view(reference _flow,item.id(),_bodyflow)
     if selected.status() <> 'proved' then do; call reason(item,'availability',selected.reason()); return 0; end
     callee = selected.body()
     nesting = 1; ancestor = _current.inlineframeat(item.id())
@@ -258,13 +477,13 @@ engine: class
       if row.kind() <> '.inlineframe' then iterate
       inside = 1; parentid = row.operand(2); ancestor = parentid.index()
       do while ancestor > 0
-        inside = inside + 1; declaration = _current.inlineframe(_current.inlineframeindex(ancestor)); parentid = declaration.operand(2); ancestor = parentid.index()
+        inside = inside + 1; declaration = bodysource.inlineframe(bodysource.inlineframeindex(ancestor)); parentid = declaration.operand(2); ancestor = parentid.index()
       end
       if nesting + inside > _depth then do; call reason(item,'policy','inliner2.depth.limit'); return 0; end
     end
     if nesting > _depth then do; call reason(item,'policy','inliner2.depth.limit'); return 0; end
     if callee.entrykind() <> 0 then do; call reason(item,'availability','inliner2.child.entry.contract.invalid'); return 0; end
-    if _cfg.normalcomplete(_callee) = 0 | callee.normalcfgcomplete() = 0 then do
+    if bodycfg.normalcomplete(_callee) = 0 | callee.normalcfgcomplete() = 0 then do
       call reason(item,'fact','inliner2.callee.normal.control.incomplete'); return 0
     end
     added = callee.records() + 3; lastinstruction = 0; _cloneinstructions = 0
@@ -326,16 +545,17 @@ engine: class
     end
     _result = .lltarget..operand()
     if catalog.callresult(code) > 0 then _result = item.operand(catalog.callresult(code))
-    restoration = _summary.contextrestoration(item.id())
+    restoration = _summary.contextrestoration(item.id(),_bodyflow)
     if restoration.status() = 'limit' then return fail('limit',restoration.reason())
     if restoration.status() <> 'proved' then do; call reason(item,'fact',restoration.reason()); return 0; end
-    if restoration.fields() <> 0 then do; call reason(item,'unimplemented','inliner2.numeric.restoration.pending'); return 0; end
+    _exitnumeric = restoration
     assembler setattrs _localold,0
     assembler setattrs _localnew,0
     _fresh = 0; _returntemp = -1; _countcell = -1; _entrycountcell = -1; _rootresultcell = -1; _selectorcell = -1
     scalarreturn = 0; needcount = 0; _resetcount = 0; fullrbank = 0
     assembler setattrs _globalbank,0
     assembler setattrs _globalindex,0
+    assembler setattrs _globalselector,0
     assembler setattrs _globalprovider,0
     assembler setattrs _boundglobal,0
     assembler setattrs _children,0
@@ -362,9 +582,10 @@ engine: class
       row = callee.record(i)
       if row.kind() <> '.inlinedprivate' then iterate
       selector = row.operand(2)
-      if selector.text() <> 'self' then do; call reason(item,'unimplemented','inliner2.foreign.private.global.ingress.pending'); return 0; end
       oldslot = row.operand(1); providerindex = row.operand(3)
-      if globalview('r',oldslot.index(),providerindex.index()) = 0 then return 0
+      spelling = privateselector(selector.text())
+      if spelling = '' then do; call reason(item,'fact','inliner2.private.provider.selection.unproved'); return 0; end
+      if globalview('r',oldslot.index(),spelling as .binary,providerindex.index()) = 0 then return 0
     end
     do i = 1 to callee.records()
       row = callee.record(i)
@@ -380,11 +601,10 @@ engine: class
         end
       end
       if row.kind() = 'instruction' then do
-        instruction = _profile.instruction(row.id())
+        instruction = bodyprofile.instruction(row.id())
         if instruction.complete('relocation') = 0 then do; call reason(item,'fact',instruction.unknownreason('relocation')); return 0; end
-        if catalog.callinvokes(row.opcode()) & children = 0 then do; call reason(item,'dependency','inliner2.child.expansion.pending'); return 0; end
         if catalog.returnkind(row.opcode()) = 3 | catalog.returnkind(row.opcode()) = 4 then scalarreturn = 1
-        recipe = _profile.bindingprogram(row.id(),'binding',_worklimit - _work,_bytelimit - _bytes)
+        recipe = bodyprofile.bindingprogram(row.id(),'binding',_worklimit - _work,_bytelimit - _bytes)
         if recipe.status() = 'limit' then return fail('limit',recipe.reason())
         if charge(recipe.usedwork(),recipe.usedbytes()) = 0 then return 0
         needsentry = 0
@@ -416,30 +636,30 @@ engine: class
         if catalog.callinvokes(row.opcode()) then do
           if childsafe(item,row) = 0 then return 0
           n = _children[0] + 1; _children[n] = row.id(); _childblock[n] = -1; _childresult[n] = -1; _childcountcell[n] = -1
-          _childcount[n] = _flow.captureargumentcount(row.id()); _childbase[n] = -1; _childwidth[n] = 0
+          _childcount[n] = bodyflow.captureargumentcount(row.id()); _childbase[n] = -1; _childwidth[n] = 0
           if catalog.callcount(row.opcode()) > 0 then do
             needcount = 1
             value = row.operand(catalog.callwindow(row.opcode())); packed = value.index()
             if value.bank() <> 'a' then fullrbank = 1
             if value.bank() = 'g' then packed = packed + callee.locals()
-            else if value.bank() = 'a' then packed = packed + callee.locals() + _current.globals()
+            else if value.bank() = 'a' then packed = packed + callee.locals() + bodysource.globals()
             _childbase[n] = packed
             if _childcount[n] >= 0 then do
-              maximumarg = packed + _childcount[n] - callee.locals() - _current.globals()
+              maximumarg = packed + _childcount[n] - callee.locals() - bodysource.globals()
               if maximumarg > 0 then do; if actualslot(maximumarg) = 0 then return 0; end
             end
-            firstglobal = max(0,packed + 1 - callee.locals()); lastglobal = _current.globals() - 1
+            firstglobal = max(0,packed + 1 - callee.locals()); lastglobal = bodysource.globals() - 1
             if _childcount[n] >= 0 then lastglobal = min(lastglobal,packed + _childcount[n] - callee.locals())
             globalspan = max(0,lastglobal - firstglobal + 1)
             if globalspan > _locals - _localsused then do; call reason(item,'policy','inliner2.window.local.growth'); return 0; end
             if globalspan > _worklimit - _work | globalspan > (_bytelimit - _bytes) / 48 then return fail('limit','inliner2.window.global.mapping.budget')
             do k = firstglobal to lastglobal
-              if globalview('g',k,k) = 0 then return 0
+              if globalview('g',k,privateselector('self') as .binary,k) = 0 then return 0
             end
           end
         end
         else if catalog.implicit(row.opcode()) <> 0 | argumentaddress then do
-          program = _profile.bindingprogram(row.id(),'binding',_worklimit - _work,_bytelimit - _bytes)
+          program = bodyprofile.bindingprogram(row.id(),'binding',_worklimit - _work,_bytelimit - _bytes)
           if program.status() = 'limit' then return fail('limit',program.reason())
           if charge(program.usedwork(),program.usedbytes()) = 0 then return 0
           if program.status() <> 'ok' | program.steps() <> 1 then do; call reason(item,'unimplemented','inliner2.selector.normalization.pending'); return 0; end
@@ -454,17 +674,22 @@ engine: class
         end
         do j = 1 to instruction.actions()
           action = instruction.action(j)
-          if action.kind() = 'policy' then do; call reason(item,'unimplemented','inliner2.policy.restoration.pending'); return 0; end
           if wordpos(action.kind(),'link unlink swap') > 0 then do
             if action.subject() < 1 then do; call reason(item,'fact','inliner2.binding.destination.unproved'); return 0; end
-            ref = _profile.ref(action.subject())
+            ref = bodyprofile.ref(action.subject())
             if action.kind() = 'unlink' & ref.bank() = 'a' & ref.index() > 0 & recipe.status() <> 'ok' then do; call reason(item,'fact',recipe.reason()); return 0; end
             if binding(ref.bank(),ref.index()) = 0 then do; call reason(item,'unimplemented','inliner2.addressed.binding.reset.pending'); return 0; end
             if action.kind() = 'swap' & action.sourcekind() = 'reference' then do
-              ref = _profile.ref(action.sourceid())
+              ref = bodyprofile.ref(action.sourceid())
               if binding(ref.bank(),ref.index()) = 0 then do; call reason(item,'unimplemented','inliner2.addressed.binding.reset.pending'); return 0; end
             end
           end
+        end
+      end
+      if _foreign then do j = 1 to row.operands()
+        value = row.operand(j)
+        if value.kind() = 'P' then do
+          if procedureselector(row,value) = '' then do; call reason(item,'fact','inliner2.private.procedure.selection.unproved'); return 0; end
         end
       end
       do j = 1 to row.registerrefs()
@@ -473,7 +698,7 @@ engine: class
           if value.index() = 0 then needcount = 1
           if value.index() > 0 then do; if actualslot(value.index()) = 0 then return 0; end
         end
-        else if value.bank() = 'g' then do; if globalview('g',value.index(),value.index()) = 0 then return 0; end
+        else if value.bank() = 'g' then do; if globalview('g',value.index(),privateselector('self') as .binary,value.index()) = 0 then return 0; end
         else if value.bank() = 'r' & value.index() < callee.ownedlocals() then do
           found = 0
           do k = 1 to _localold[0]; if _localold[k] = value.index() then found = 1; end
@@ -513,7 +738,7 @@ engine: class
         if _childbase[i] < 0 then iterate
         _childcountcell[i] = _fresh; _fresh = _fresh + 1
         width = _childcount[i] + 1
-        if _childcount[i] < 0 & _count >= 0 then width = callee.locals() + _current.globals() + _count + 1 - _childbase[i]
+        if _childcount[i] < 0 & _count >= 0 then width = callee.locals() + bodysource.globals() + _count + 1 - _childbase[i]
         if width > 0 then do
           if width > _locals - _localsused - _fresh - _globalbank[0] then do; call reason(item,'policy','inliner2.window.local.growth'); return 0; end
           _childblock[i] = _fresh; _childwidth[i] = width; _fresh = _fresh + width
@@ -544,6 +769,7 @@ engine: class
     do i = 1 to _actualindex[0]
       if _actualbank[i] = 'r' & _actualindex[i] < 0 then do; _actualindex[i] = _fresh; _fresh = _fresh + 1; end
     end
+    if planexit(item,callee,needcount) = 0 then return 0
     do i = 1 to _resetold[0]
       do j = 1 to _localold[0]
         if _localold[j] = _resetold[i] then _resetnew[_resetnew[0] + 1] = _localnew[j]
@@ -568,7 +794,7 @@ engine: class
       _bridgecut[i] = 0; _bridgewidth[i] = 0; _bridgeold[i] = -1; _bridgenew[i] = -1
       if _childbase[i] < 0 then iterate
       if _childblock[i] >= 0 then do
-        impliedarg = _childbase[i] + _childwidth[i] - 1 - callee.locals() - _current.globals()
+        impliedarg = _childbase[i] + _childwidth[i] - 1 - callee.locals() - bodysource.globals()
         if impliedarg > 0 then do; if actualslot(impliedarg) = 0 then return 0; end
         cleanupentries = _childwidth[i] - 1
         if charge(cleanupentries * 2,cleanupentries * 16) = 0 then return 0
@@ -577,7 +803,7 @@ engine: class
       end
       cut = max(1,_callerlocals + _current.globals() - _windowbase)
       do j = 1 to _formalview[0]; if _formalview[j] > 0 then cut = max(cut,j + 1); end
-      width = max(0,callee.locals() + _current.globals() + cut - _childbase[i])
+      width = max(0,callee.locals() + bodysource.globals() + cut - _childbase[i])
       _bridgecut[i] = cut; _bridgewidth[i] = width
       if cut > 1 then do; if actualslot(cut - 1) = 0 then return 0; end
       cleanupentries = 0; windowlocals = 0; windowpadding = padding
@@ -627,93 +853,230 @@ engine: class
       end
       added = added + _resetnew[0] * (returns + 1) + 2
     end
-    if _cloneinstructions = 0 & _resetnew[0] > 0 then _cloneinstructions = 1
+    assembler setattrs _exitbindingstart,0
+    if charge(_resetnew[0],_resetnew[0] * 16) = 0 then return 0
+    do i = 1 to _resetnew[0]; _exitbindingstart[i] = ''; end
+    _exitregion = _resetnew[0] > 0 | _exitnumeric.fields() > 0 | _exitowned[0] > 0
+    if _cloneinstructions = 0 & (_exitregion | _exitprotect[0] > 0 | _exitpoptags[0] > 0) then _cloneinstructions = 1
+    added = added + _exitgrowth
     added = added + _preparation.steps()
     if _cloneinstructions = 0 then added = _preparation.steps() - 1
     if added > _growth - _growthused then do; call reason(item,'policy','inliner2.code.growth'); return 0; end
     if _fresh + _globalbank[0] > _locals - _localsused then do; call reason(item,'policy','inliner2.local.growth'); return 0; end
-    /* Reference state belongs to the original invocation, not recycled
-     * values. The shared resource projection supplies this absence proof. */
-    do i = 1 to callee.records()
-      row = callee.record(i)
-      if row.kind() <> 'instruction' then iterate
-      if catalog.returnkind(row.opcode()) = 0 | _flow.reached(row.id()) = 0 then iterate
-      do j = 1 to _localold[0]
-        resource = _flow.resourceat(row.id(),'r',_localold[j],0,'base')
-        if resource.referenceabsent() = 0 then do; call reason(item,'unimplemented','inliner2.owned.reference.cleanup.pending'); return 0; end
-      end
-      if needcount then do
-        resource = _flow.resourceat(row.id(),'a',0,0,'base')
-        if resource.referenceabsent() = 0 then do; call reason(item,'unimplemented','inliner2.owned.count.cleanup.pending'); return 0; end
-      end
-    end
-    if checkpointcold(item,callee) = 0 then return 0
     /* Placement charges only queries made after its own entry. Settle the
      * earlier site queries before advancing to its returned flow baseline. */
     if charge(_flow.usedwork() - _flowwork + _summary.usedwork() - _summarywork,_flow.usedbytes() - _flowbytes + _summary.usedbytes() - _summarybytes) = 0 then return 0
     _flowwork = _flow.usedwork(); _flowbytes = _flow.usedbytes()
     _summarywork = _summary.usedwork(); _summarybytes = _summary.usedbytes()
     affected = .int[]; affected[1] = item.procedureid()
-    checked = lltargetnormalize..placement(reference _current,affected,_worklimit - _work,_bytelimit - _bytes,reference _flow)
+    peers = observerproviders()
+    if _status <> 'ok' then return 0
+    if settlepeers() = 0 then return 0
+    checked = lltargetnormalize..placement(reference _current,affected,_worklimit - _work,_bytelimit - _bytes,reference _flow,peers)
     if charge(checked.reservedwork(),checked.reservedbytes()) = 0 then return 0
     _flowwork = _flow.usedwork(); _flowbytes = _flow.usedbytes()
+    /* Placement owns its lazy peer-query debit. Advance the shared baselines
+     * without charging those same queries again at request settlement. */
+    do i = 1 to _peers[0]
+      ignored = _peers[i].takework(); ignored = _peers[i].takebytes()
+    end
     if checked.status() = 'unknown' then do; call reason(item,'unimplemented',checked.message()); return 0; end
     if checked.status() <> 'keep' then return fail(checked.status(),checked.message())
     _chosen = item.id()
     return 1
-  /** A normal RET fact cannot discharge an earlier outward exit. The
-   * checkpoint admits only described frame control without reference-owner
-   * construction/retirement, and checks the shared committed source-phase
-   * resource state for each feasible outward continuation. */
-  checkpointcold: method = .int
-    arg callsite = .lltarget..record, callee = .lltarget..body
-    i = .int; j = .int; k = .int; affected = .int
-    row = .lltarget..record; edge = .lltargetcfg..edge; resource = .lltargetflow..abiresource
+  /** Plan all normal/cold exit work from original shared facts. Unknown
+   * reference presence only requests ENDLIFE on a known owned base. Policy
+   * saves remain source-owned; no protective save may repair a source POP. */
+  planexit: method = .int
+    arg callsite = .lltarget..record, callee = .lltarget..body, needcount = .int
+    i = .int; j = .int; k = .int; n = .int; a = .int; effect = .int; found = .int; alternatives = .int; policyowned = 0
+    tag = .string; tags = .string[]; row = .lltarget..record; value = .lltarget..operand
+    instruction = .lltargettransfer..instruction; action = .lltargettransfer..action; policy = .lltargetcfg..policyfact
+    bodyflow = dereference _bodyflow; bodyprofile = dereference _bodyprofile; bodycfg = dereference _bodycfg
     catalog = .llrxascatalog..catalog()
-    ownership = catalog.framecontrolmasknamed('references')
-    bit = catalog.framecontrolmasknamed('ancestor-references'); assembler ior ownership,ownership,bit
-    bit = catalog.framecontrolmasknamed('unknown'); assembler ior ownership,ownership,bit
+    assembler setattrs _exitnumericcell,0
+    assembler setattrs _exitnumericname,0
+    assembler setattrs _exitowned,0
+    assembler setattrs _exitprotect,0
+    assembler setattrs _exitreturns,0
+    assembler setattrs _exitpopfirst,0
+    assembler setattrs _exitpoplast,0
+    assembler setattrs _exitpoptags,0
+    if _exitnumeric.saves() > _locals - _localsused - _fresh - _globalbank[0] then do; call reason(callsite,'policy','inliner2.exit.local.growth'); return 0; end
+    if charge(_exitnumeric.fields(),_exitnumeric.fields() * 48) = 0 then return 0
+    do i = 1 to _exitnumeric.fields()
+      _exitnumericcell[i] = -1
+      n = wordpos(_exitnumeric.getter(i),'getnumdgts getnumfuz getnumfrm getnumcas getnumstd')
+      if n = 0 then return fail('invalid','inliner2.exit.numeric.field.unrepresented')
+      _exitnumericname[i] = word('digits fuzz form case standard',n)
+      if _exitnumeric.mode(i) = 'saved' then do; _exitnumericcell[i] = _fresh; _fresh = _fresh + 1; end
+      else if _exitnumeric.mode(i) <> 'literal' then return fail('invalid','inliner2.exit.numeric.mode.unrepresented')
+    end
+    do i = 1 to _localold[0]
+      if exitrootneeded(callee,'r',_localold[i]) then do
+        if charge(1,8) = 0 then return 0
+        _exitowned[_exitowned[0] + 1] = _localnew[i]
+      end
+      if _status <> 'ok' then return 0
+    end
+    if needcount then do
+      if exitrootneeded(callee,'a',0) then do
+        if charge(1,8) = 0 then return 0
+        _exitowned[_exitowned[0] + 1] = _countcell
+      end
+      if _status <> 'ok' then return 0
+    end
     do i = 1 to callee.records()
       row = callee.record(i)
       if charge(1) = 0 then return 0
-      if row.kind() <> 'instruction' | _flow.reached(row.id()) = 0 then iterate
-      if catalog.returnkind(row.opcode()) > 0 | catalog.callinvokes(row.opcode()) then iterate
-      if catalog.framecontrolstate(row.opcode()) <> 'known' then do
-        call reason(callsite,'unimplemented','inliner2.checkpoint.frame.control.unproved'); return 0
-      end
-      mask = catalog.framecontrolmask(row.opcode()); assembler iand affected,mask,ownership
-      if affected <> 0 then do
-        call reason(callsite,'unimplemented','inliner2.checkpoint.reference.duty.pending'); return 0
-      end
-      do j = 1 to _cfg.outedges(row.id())
-        edge = _cfg.outedge(row.id(),j)
-        if charge(j + 1) = 0 then return 0
-        if _cfg.edgefeasible(edge.id()) = 0 | edge.targetblock() > 0 then iterate
-        if edge.complete() & wordpos(edge.role(),'unwind unknown') = 0 then iterate
-        do k = 1 to _localold[0]
-          resource = _flow.resourceat(row.id(),'r',_localold[k],edge.id(),'base')
-          if resource.referenceabsent() = 0 then do
-            call reason(callsite,'unimplemented','inliner2.checkpoint.outward.reference.duty.unproved'); return 0
+      if row.kind() <> 'instruction' | bodyflow.reached(row.id()) = 0 then iterate
+      if bodyprofile.callbackpolicyunknown(row.id()) then policyowned = 1
+      instruction = bodyprofile.instruction(row.id())
+      do j = 1 to instruction.actions()
+        if charge(1) = 0 then return 0
+        action = instruction.action(j)
+        if action.kind() <> 'policy' then iterate
+        policyowned = 1; value = action.literal(); effect = action.policyeffect()
+        if action.sourcekind() <> 'literal' | value.kind() <> 'S' then do; call reason(callsite,'fact','inliner2.exit.policy.tag.unproved'); return 0; end
+        tag = upper(value.text())
+        if wordpos(tag,catalog.programdefaultsignals()) = 0 | effect = 0 | effect = 15 then do; call reason(callsite,'fact','inliner2.exit.policy.effect.unproved'); return 0; end
+        if effect = 13 then do
+          alternatives = bodycfg.policiesat(row.id())
+          if alternatives = 0 then do; call reason(callsite,'fact','inliner2.exit.source.save.unproved'); return 0; end
+          do a = 1 to alternatives
+            if charge(1) = 0 then return 0
+            policy = bodycfg.policyat(row.id(),a)
+            if policy.status() <> 'proved' then do; call reason(callsite,'fact',policy.reason()); return 0; end
+            found = 0
+            do k = 1 to policy.saves()
+              if charge(1) = 0 then return 0
+              if policy.savetag(k) = tag & policy.saveowner(k) = _callee then found = 1
+            end
+            if found = 0 then do; call reason(callsite,'fact','inliner2.exit.source.pop.without.owned.save'); return 0; end
           end
         end
-        if _countcell >= 0 then do
-          resource = _flow.resourceat(row.id(),'a',0,edge.id(),'base')
-          if resource.referenceabsent() = 0 then do
-            call reason(callsite,'unimplemented','inliner2.outward.owned.count.cleanup.pending'); return 0
+        if effect = 12 | effect = 13 | tag = 'KILL' then iterate
+        found = 0
+        do k = 1 to tags[0]
+          if charge(1) = 0 then return 0
+          if tags[k] = tag then found = 1
+        end
+        if found = 0 then do
+          if charge(1,length(tag) + 16) = 0 then return 0
+          tags[tags[0] + 1] = tag
+        end
+      end
+    end
+    do i = 1 to tags[0]
+      if authoredprotect(callee,tags[i]) then iterate
+      if _status <> 'ok' then return 0
+      if charge(1,length(tags[i]) + 16) = 0 then return 0
+      _exitprotect[_exitprotect[0] + 1] = tags[i]
+    end
+    if policyowned then do i = 1 to callee.records()
+      row = callee.record(i)
+      if charge(1) = 0 then return 0
+      if row.kind() <> 'instruction' | bodyflow.reached(row.id()) = 0 then iterate
+      if catalog.returnkind(row.opcode()) = 0 then iterate
+      alternatives = bodycfg.policiesat(row.id())
+      if alternatives = 0 then do; call reason(callsite,'fact','inliner2.exit.return.policy.unproved'); return 0; end
+      n = _exitreturns[0] + 1
+      if charge(1,24) = 0 then return 0
+      _exitreturns[n] = row.id(); _exitpopfirst[n] = _exitpoptags[0] + 1
+      do a = 1 to alternatives
+        if charge(1) = 0 then return 0
+        policy = bodycfg.policyat(row.id(),a)
+        if policy.status() <> 'proved' then do; call reason(callsite,'fact',policy.reason()); return 0; end
+        if a = 1 then do k = policy.saves() to 1 by -1
+          if policy.saveowner(k) <> _callee then do; call reason(callsite,'fact','inliner2.exit.source.save.owner.unproved'); return 0; end
+          tag = policy.savetag(k)
+          if tag = 'KILL' then do; call reason(callsite,'fact','inliner2.exit.source.save.invalid'); return 0; end
+          if charge(1,length(tag) + 16) = 0 then return 0
+          _exitpoptags[_exitpoptags[0] + 1] = tag
+        end
+        else do
+          if policy.saves() <> _exitpoptags[0] - _exitpopfirst[n] + 1 then do; call reason(callsite,'fact','inliner2.exit.source.save.join.unproved'); return 0; end
+          do k = 1 to policy.saves()
+            if charge(1) = 0 then return 0
+            if policy.saveowner(k) <> _callee | policy.savetag(k) <> _exitpoptags[_exitpopfirst[n] + policy.saves() - k] then do; call reason(callsite,'fact','inliner2.exit.source.save.join.unproved'); return 0; end
           end
+        end
+      end
+      _exitpoplast[n] = _exitpoptags[0]
+    end
+    _exitgrowth = _exitnumeric.fields() * 3 + _exitnumeric.saves() + _exitowned[0] * 5 + _exitprotect[0] * 2 + _exitpoptags[0]
+    return _status = 'ok'
+  /** An authored save is adequate only when every correlated input at
+   * every setter retains the original inherited entry for this exact tag. */
+  authoredprotect: method = .int
+    arg callee = .lltarget..body, tag = .string
+    i = .int; j = .int; k = .int; a = .int; found = .int; alternatives = .int; effect = .int
+    row = .lltarget..record; value = .lltarget..operand; instruction = .lltargettransfer..instruction
+    action = .lltargettransfer..action; policy = .lltargetcfg..policyfact
+    bodyflow = dereference _bodyflow; bodyprofile = dereference _bodyprofile; bodycfg = dereference _bodycfg
+    do i = 1 to callee.records()
+      row = callee.record(i)
+      if charge(1) = 0 then return 0
+      if row.kind() <> 'instruction' | bodyflow.reached(row.id()) = 0 then iterate
+      instruction = bodyprofile.instruction(row.id())
+      do j = 1 to instruction.actions()
+        if charge(1) = 0 then return 0
+        action = instruction.action(j); value = action.literal(); effect = action.policyeffect()
+        if action.kind() <> 'policy' | effect = 12 | effect = 13 then iterate
+        if value.kind() <> 'S' then return 0
+        if upper(value.text()) <> tag then iterate
+        alternatives = bodycfg.policiesat(row.id()); if alternatives = 0 then return 0
+        do a = 1 to alternatives
+          if charge(1) = 0 then return 0
+          policy = bodycfg.policyat(row.id(),a); if policy.status() <> 'proved' then return 0
+          found = 0
+          do k = 1 to policy.saves()
+            if charge(1) = 0 then return 0
+            if policy.saveowner(k) = _callee & policy.savetag(k) = tag & policy.savedinstallation(k) = 0 then found = 1
+          end
+          if found = 0 then return 0
         end
       end
     end
     return 1
+  /** Absence may omit work; missing presence facts never veto ENDLIFE on
+   * these statically known owned local/a0 roots, including inactive backing. */
+  exitrootneeded: method = .int
+    arg callee = .lltarget..body, bank = .string, index = .int
+    i = .int; j = .int; ignored = .int; row = .lltarget..record; edge = .lltargetcfg..edge; absence = .lltargetflow..ownedtreefact
+    state = .string
+    bodyflow = dereference _bodyflow; bodyprofile = dereference _bodyprofile; bodycfg = dereference _bodycfg
+    catalog = .llrxascatalog..catalog()
+    do i = 1 to callee.records()
+      row = callee.record(i)
+      if charge(1) = 0 then return 1
+      if row.kind() <> 'instruction' | bodyflow.reached(row.id()) = 0 then iterate
+      if catalog.returnkind(row.opcode()) > 0 then do
+        absence = bodyflow.ownedtreeat(row.id(),bank,index,0,'base'); state = absence.status()
+        if state = 'limit' | state = 'invalid' then do; ignored = fail(state,absence.reason()); return 1; end
+        if absence.valid() = 0 then do; ignored = fail('invalid','inliner2.exit.owned.tree.fact.expired'); return 1; end
+        if state <> 'proved' | absence.absent() = 0 then return 1
+      end
+      do j = 1 to bodycfg.outedges(row.id())
+        edge = bodycfg.outedge(row.id(),j)
+        if charge(j + 1) = 0 then return 1
+        if bodycfg.edgefeasible(edge.id()) = 0 | edge.targetblock() > 0 then iterate
+        if wordpos(edge.role(),'normal table terminal') > 0 then iterate
+        absence = bodyflow.ownedtreeat(row.id(),bank,index,edge.id(),'base'); state = absence.status()
+        if state = 'limit' | state = 'invalid' then do; ignored = fail(state,absence.reason()); return 1; end
+        if absence.valid() = 0 then do; ignored = fail('invalid','inliner2.exit.owned.tree.fact.expired'); return 1; end
+        if state <> 'proved' | absence.absent() = 0 then return 1
+      end
+    end
+    return 0
   /** Real children retain their own frame. A published physical parent
    * observer needs adaptation; ordinary values and child context do not. */
   childsafe: method = .int
     arg callsite = .lltarget..record, childcall = .lltarget..record
-    selected = _flow.targetat(childcall.id())
+    bodyflow = dereference _bodyflow
+    selected = bodyflow.targetat(childcall.id())
     if selected.status() <> 'proved' then do; call reason(callsite,'fact','inliner2.child.target.unproved.' || selected.reason()); return 0; end
-    provider = selected.provider(); owner = reference _current
-    if (provider <refsame> owner) = 0 then do; call reason(callsite,'unimplemented','inliner2.child.foreign.ingress.pending'); return 0; end
-    child = _current.body(selected.procedure())
+    provider = selected.provider(); owner = dereference provider; child = owner.body(selected.procedure())
     if child.entrykind() <> 0 then do; call reason(callsite,'unimplemented','inliner2.child.entry.contract.invalid'); return 0; end
     return 1
   /** Only the eliminated call loses its physical allocation and invalid-
@@ -737,10 +1100,10 @@ engine: class
     return 0
   packedcell: method = .lltarget..operand
     arg position = .int, target_ref = reference .lltarget..bodydraft
-    body = _current.body(_callee); bank = 'r'; index = position
+    owner = dereference _bodyowner; body = owner.body(_callee); bank = 'r'; index = position
     if index >= body.locals() then do
       index = index - body.locals(); bank = 'g'
-      if index >= _current.globals() then do; index = index - _current.globals(); bank = 'a'; end
+      if index >= owner.globals() then do; index = index - owner.globals(); bank = 'a'; end
     end
     return sourcecell(bank,index,target_ref)
   physicalcell: method = .lltarget..operand
@@ -751,17 +1114,64 @@ engine: class
       if index >= target.globals() then do; index = index - target.globals(); bank = 'a'; end
     end
     return target.reg(bank,index)
+  privateselector: method = .string
+    arg selector = .string
+    if _foreign = 0 then return selector
+    if selector = 'self' then return '@' || _bodyimage
+    if left(selector,1) = '@' then return selector
+    return ''
+  procedureordinal: method = .int
+    arg imageid = .int, owner = reference .lltarget..module, functionid = .int
+    source = dereference owner; body = source.body(functionid)
+    if charge(_procedurename[0] + 1) = 0 then return -1
+    do i = 1 to _procedurename[0]
+      if _procedureimage[i] = imageid & _procedurename[i] = body.name() then return _procedureordinal[i]
+    end
+    return -1
+  procedureselector: method = .string
+    arg item = .lltarget..record, value = .lltarget..operand
+    if _foreign = 0 | left(value.text(),1) = '@' then return value.text()
+    source = dereference _bodyowner; bodyflow = dereference _bodyflow; catalog = .llrxascatalog..catalog()
+    selectedowner = _bodyowner; selectedfunction = source.procedureid(value.text()); image = _bodyimage
+    if item.kind() = 'instruction' then do
+      if catalog.callinvokes(item.opcode()) & catalog.calltarget(item.opcode()) > 0 then do
+        targetoperand = item.operand(catalog.calltarget(item.opcode()))
+        if targetoperand.kind() = 'P' & targetoperand.text() = value.text() then do
+          selected = bodyflow.targetat(item.id())
+          if selected.status() <> 'proved' then return ''
+          selectedowner = selected.provider(); selectedfunction = selected.procedure()
+          current = reference _current
+          if selectedowner <refsame> current then image = _imageid
+          else do
+            image = -1
+            do i = 1 to _peers[0]
+              peerowner = _peers[i].owner()
+              if selectedowner <refsame> peerowner then image = _peers[i].image()
+            end
+          end
+        end
+      end
+    end
+    if selectedfunction < 2 | image < 0 then return ''
+    ordinal = procedureordinal(image,selectedowner,selectedfunction)
+    if ordinal < 0 then return ''
+    return '@' || image || '::' || ordinal
+  /** A borrowed source slot retains its exact provider binding. Distinct
+   * carrier slots remain distinct even when they borrow the same global. */
   globalview: method = .int
-    arg bank = .string, index = .int, provider = .int
+    arg bank = .string, index = .int, selector = .binary, provider = .int
     if charge(_globalbank[0] + 1) = 0 then return 0
     do i = 1 to _globalbank[0]
-      if _globalbank[i] = bank & _globalindex[i] = index then return i
+      if _globalbank[i] = bank & _globalindex[i] = index & _globalprovider[i] = provider then do
+        if charge(<blen>(_globalselector[i]) + <blen>(selector) + 1) = 0 then return 0
+        if bincompare(_globalselector[i],selector) = 0 then return i
+      end
     end
     if _globalbank[0] + _fresh >= _locals - _localsused then do
       call reason(_current.at(_planning),'policy','inliner2.local.growth'); return 0
     end
-    if charge(0,48) = 0 then return 0
-    n = _globalbank[0] + 1; _globalbank[n] = bank; _globalindex[n] = index; _globalprovider[n] = provider
+    if charge(0,64 + <blen>(selector)) = 0 then return 0
+    n = _globalbank[0] + 1; _globalbank[n] = bank; _globalindex[n] = index; _globalselector[n] = selector; _globalprovider[n] = provider
     return n
   actualslot: method = .int
     arg ordinal = .int
@@ -838,22 +1248,144 @@ engine: class
     return 1
   resetbindings: method = .void
     arg target_ref = reference .lltarget..bodydraft, at = .llir..origin
-    target = dereference target_ref; fields = .object[]
+    target = dereference target_ref; fields = .object[]; i = .int; j = .int; owned = .int; ignored = .int
     do i = _resetnew[0] to 1 by -1
+      owned = 0
+      do j = 1 to _exitowned[0]
+        if charge(1) = 0 then return
+        if _exitowned[j] = _resetnew[i] then owned = 1
+      end
+      if owned then iterate
+      call objectarraydrop fields
       fields[1] = target.reg('r',_resetnew[i]) as .object
       ignored = target.emit('unlink',fields,at)
+      call objectarraydrop fields; fields[1] = .lltarget..operand.symbol(_labelprefix || 'binding.' || i || '.done') as .object
+      ignored = target.record('label',fields,at)
     end
     return
+  /** An ingress anchor becomes cold-restorable immediately after its LINK,
+   * including asynchronous departures before the remaining captures finish. */
+  bindingphase: method = .int
+    arg target_ref = reference .lltarget..bodydraft, at = .llir..origin, cell = .int
+    target = dereference target_ref; fields = .object[]; i = .int; ignored = .int
+    do i = 1 to _resetnew[0]
+      if charge(1) = 0 then return 0
+      if _resetnew[i] <> cell then iterate
+      if charge(0,length(_labelprefix) + 40) = 0 then return 0
+      _exitbindingstart[i] = _labelprefix || 'binding.' || i || '.live'
+      call objectarraydrop fields; fields[1] = .lltarget..operand.symbol(_exitbindingstart[i]) as .object
+      ignored = target.record('label',fields,at)
+    end
+    return 1
+  /** Capture enclosing context once after call ingress, before copied
+   * setters/installers. Every saved numeric cell is fresh owned storage. */
+  exitentry: method = .int
+    arg target_ref = reference .lltarget..bodydraft, at = .llir..origin
+    target = dereference target_ref; fields = .object[]; i = .int; ignored = .int
+    do i = 1 to _exitnumeric.fields()
+      if _exitnumericcell[i] < 0 then iterate
+      call objectarraydrop fields; fields[1] = target.reg('r',_exitnumericcell[i]) as .object
+      ignored = target.emit(_exitnumeric.getter(i),fields,at)
+      call objectarraydrop fields; fields[1] = .lltarget..operand.symbol(_labelprefix || 'numeric.' || i || '.saved') as .object
+      ignored = target.record('label',fields,at)
+    end
+    do i = 1 to _exitprotect[0]
+      call objectarraydrop fields; fields[1] = .lltarget..operand.string(_exitprotect[i] as .binary) as .object
+      ignored = target.emit('sigpush',fields,at)
+    end
+    return _status = 'ok'
+  /** Each RETURN drains only its own exact source-save shape, after its
+   * result assignment. Different RETURN sites need not share a POP sequence. */
+  exitreturn: method = .int
+    arg operation = .int, target_ref = reference .lltarget..bodydraft, at = .llir..origin
+    target = dereference target_ref; fields = .object[]; i = .int; j = .int; ignored = .int
+    do i = 1 to _exitreturns[0]
+      if _exitreturns[i] <> operation then iterate
+      do j = _exitpopfirst[i] to _exitpoplast[i]
+        call objectarraydrop fields; fields[1] = .lltarget..operand.string(_exitpoptags[j] as .binary) as .object
+        ignored = target.emit('sigpop',fields,at)
+      end
+    end
+    return _status = 'ok'
+  /** Result transfer precedes this common continuation. Cold phases end
+   * after the instruction that discharges each duty, never before it. */
+  exitnormal: method = .int
+    arg target_ref = reference .lltarget..bodydraft, at = .llir..origin
+    target = dereference target_ref; fields = .object[]; i = .int; ignored = .int
+    do i = 1 to _exitnumeric.fields()
+      call objectarraydrop fields
+      if _exitnumericcell[i] < 0 then fields[1] = _exitnumeric.literal(i) as .object
+      else fields[1] = target.reg('r',_exitnumericcell[i]) as .object
+      ignored = target.emit(_exitnumeric.setter(i),fields,at)
+      call objectarraydrop fields; fields[1] = .lltarget..operand.symbol(_labelprefix || 'numeric.' || i || '.done') as .object
+      ignored = target.record('label',fields,at)
+    end
+    do i = _exitprotect[0] to 1 by -1
+      call objectarraydrop fields; fields[1] = .lltarget..operand.string(_exitprotect[i] as .binary) as .object
+      ignored = target.emit('sigpop',fields,at)
+    end
+    do i = 1 to _exitowned[0]
+      call objectarraydrop fields; fields[1] = target.reg('r',_exitowned[i]) as .object
+      ignored = target.emit('unlink',fields,at)
+      call objectarraydrop fields; fields[1] = .lltarget..operand.symbol(_labelprefix || 'owned.' || i || '.base') as .object
+      ignored = target.record('label',fields,at)
+      call objectarraydrop fields; fields[1] = target.reg('r',_exitowned[i]) as .object
+      ignored = target.emit('endlife',fields,at)
+      call objectarraydrop fields; fields[1] = .lltarget..operand.symbol(_labelprefix || 'owned.' || i || '.done') as .object
+      ignored = target.record('label',fields,at)
+    end
+    call resetbindings(target_ref,at)
+    return _status = 'ok'
+  /** Cold actions read owned bases directly. Policy saves are discharged by
+   * the selected handler's existing marker, rather than a new cold POP plan. */
+  exitcold: method = .int
+    arg target_ref = reference .lltarget..bodydraft, at = .llir..origin, region = .int, start = .string, finish = .string, ready = .string
+    target = dereference target_ref; fields = .object[]; i = .int; j = .int; ignored = .int; order = 0
+    last = .string
+    call objectarraydrop fields
+    fields[1] = .lltarget..operand.symbol(start) as .object; fields[2] = .lltarget..operand.symbol(finish) as .object; fields[3] = .lltarget..operand.integer(region) as .object
+    ignored = target.record('.inlinerange',fields,at)
+    do i = 1 to _exitnumeric.fields()
+      order = order + 1; call objectarraydrop fields
+      fields[1] = .lltarget..operand.integer(region) as .object; fields[2] = .lltarget..operand.symbol(ready) as .object
+      if _exitnumericcell[i] >= 0 then fields[2] = .lltarget..operand.symbol(_labelprefix || 'numeric.' || i || '.saved') as .object
+      fields[3] = .lltarget..operand.symbol(_labelprefix || 'numeric.' || i || '.done') as .object
+      fields[4] = .lltarget..operand.integer(order) as .object; fields[5] = .lltarget..operand.string(_exitnumericname[i] as .binary) as .object
+      if _exitnumericcell[i] < 0 then fields[6] = _exitnumeric.literal(i) as .object
+      else fields[6] = target.reg('r',_exitnumericcell[i]) as .object
+      ignored = target.record('.inlineexit',fields,at)
+    end
+    do i = 1 to _exitowned[0]
+      order = order + 1; call objectarraydrop fields
+      fields[1] = .lltarget..operand.integer(region) as .object; fields[2] = .lltarget..operand.symbol(ready) as .object
+      fields[3] = .lltarget..operand.symbol(_labelprefix || 'owned.' || i || '.done') as .object
+      fields[4] = .lltarget..operand.integer(order) as .object; fields[5] = .lltarget..operand.string('endlife' as .binary) as .object; fields[6] = target.reg('r',_exitowned[i]) as .object
+      ignored = target.record('.inlineexit',fields,at)
+    end
+    do i = 1 to _resetnew[0]
+      last = _labelprefix || 'binding.' || i || '.done'
+      do j = 1 to _exitowned[0]
+        if charge(1) = 0 then return 0
+        if _resetnew[i] = _exitowned[j] then last = _labelprefix || 'owned.' || j || '.base'
+      end
+      order = order + 1; call objectarraydrop fields
+      fields[1] = .lltarget..operand.integer(region) as .object; fields[2] = .lltarget..operand.symbol(ready) as .object; fields[3] = .lltarget..operand.symbol(last) as .object
+      if _exitbindingstart[i] <> '' then fields[2] = .lltarget..operand.symbol(_exitbindingstart[i]) as .object
+      fields[4] = .lltarget..operand.integer(order) as .object; fields[5] = .lltarget..operand.string('unlink' as .binary) as .object; fields[6] = target.reg('r',_resetnew[i]) as .object
+      ignored = target.record('.inlineexit',fields,at)
+    end
+    return _status = 'ok'
   /** Only a formal UNLINK differs from ordinary typed cloning: its base is
    * the captured actual, rather than the unused base behind a fresh view. A
    * compound instruction is lowered through its ordered canonical recipe. */
   cloneappend: method = .int
     arg mapper_ref = reference .lltargetremap..mapping, item = .lltarget..record, target_ref = reference .lltarget..bodydraft, parent = .int, sourceat = .llir..origin
+    bodysource = dereference _bodyowner; bodyprofile = dereference _bodyprofile
     i = .int; ordinal = .int; planned = 0; value = .lltarget..operand
     if item.kind() <> 'instruction' then return append(mapper_ref,item.id(),target_ref,parent)
     catalog = .llrxascatalog..catalog()
     if catalog.callinvokes(item.opcode()) then return childemit(mapper_ref,item,target_ref,parent,sourceat)
-    program = _profile.bindingprogram(item.id(),'binding',_worklimit - _work,_bytelimit - _bytes)
+    program = bodyprofile.bindingprogram(item.id(),'binding',_worklimit - _work,_bytelimit - _bytes)
     if charge(program.usedwork(),program.usedbytes()) = 0 then return 0
     if program.status() = 'limit' then return fail('limit',program.reason())
     if program.status() <> 'ok' then return append(mapper_ref,item.id(),target_ref,parent)
@@ -875,7 +1407,7 @@ engine: class
     capture = .lltarget..operand(); field = .lltarget..operand()
     if _bindingcaptures[planned] then capture = target.reg('r',_bindingcaptures[planned] - 1)
     if _bindingfields[planned] then field = target.reg('r',_bindingfields[planned] - 1)
-    frame = _current.inlineframeat(item.id()); if frame = 0 then frame = parent
+    frame = bodysource.inlineframeat(item.id()); if frame = 0 then frame = parent
     else frame = mapper.identity(frame,'frame')
     if mapenter(target_ref,at,frame) = 0 then return 0
     emitted = lltargetnormalize..emitbinding(target,item,program,values,capture,field,resets,at,_worklimit - _work,_bytelimit - _bytes)
@@ -943,7 +1475,7 @@ engine: class
     originalresult = item.operand(catalog.callresult(item.opcode()))
     transportedresult = mapper.mapped(originalresult)
     if originalresult.bank() = 'r' & originalresult.index() >= count.index() then transportedresult = target.reg('r',originalresult.index() + _fresh + _globalbank[0])
-    ignored = childcall(item,target.reg('r',first + _globalbank[0]),transportedresult,target_ref,at)
+    ignored = childcall(item,target.reg('r',first + _globalbank[0]),transportedresult,target_ref,at,0)
     do k = _globalbank[0] - 1 to 0 by -1
       do j = first + k to last + k
         fields[1] = target.reg('r',j) as .object; fields[2] = target.reg('r',j + 1) as .object
@@ -954,33 +1486,43 @@ engine: class
   /** Introduced window transport has its own executable cleanup phase,
    * nested beneath the original logical region at the suspended child. */
   transportcold: method = .int
-    arg target_ref = reference .lltarget..bodydraft, at = .llir..origin, region = .int, start = .string, finish = .string, action = .string, destinations = .object[], sources = .object[]
+    arg target_ref = reference .lltarget..bodydraft, at = .llir..origin, region = .int, start = .string, finish = .string, action = .string, destinations = .object[], sources = .object[], starts = .string[], ends = .string[]
     target = dereference target_ref; fields = .object[]; i = .int; ignored = .int
+    if starts[0] <> destinations[0] | ends[0] <> destinations[0] | sources[0] <> destinations[0] then return fail('invalid','inliner2.transport.phase.shape')
     fields[1] = .lltarget..operand.symbol(start) as .object; fields[2] = .lltarget..operand.symbol(finish) as .object; fields[3] = .lltarget..operand.integer(region) as .object
     ignored = target.record('.inlinerange',fields,at)
     do i = destinations[0] to 1 by -1
       call objectarraydrop fields
-      fields[1] = .lltarget..operand.integer(region) as .object; fields[2] = .lltarget..operand.symbol(start) as .object; fields[3] = .lltarget..operand.symbol(finish) as .object
+      fields[1] = .lltarget..operand.integer(region) as .object; fields[2] = .lltarget..operand.symbol(starts[i]) as .object; fields[3] = .lltarget..operand.symbol(ends[i]) as .object
       fields[4] = .lltarget..operand.integer(destinations[0] - i) as .object; fields[5] = .lltarget..operand.string(action as .binary) as .object
       fields[6] = destinations[i]; fields[7] = sources[i]
       ignored = target.record('.inlineexit',fields,at)
     end
     return 1
+  /** Window lowering preserves the caller's selected P operand. Only a
+   * cloned provider child needs conversion into that provider's exact QPR. */
   childcall: method = .int
-    arg item = .lltarget..record, slot = .lltarget..operand, result = .lltarget..operand, target_ref = reference .lltarget..bodydraft, at = .llir..origin
+    arg item = .lltarget..record, slot = .lltarget..operand, result = .lltarget..operand, target_ref = reference .lltarget..bodydraft, at = .llir..origin, clone = .int
     target = dereference target_ref; catalog = .llrxascatalog..catalog(); fields = .object[]
-    fields[1] = result as .object; fields[2] = item.operand(catalog.calltarget(item.opcode())) as .object; fields[3] = slot as .object
+    called = item.operand(catalog.calltarget(item.opcode()))
+    if clone then do
+      spelling = procedureselector(item,called)
+      if spelling = '' then return fail('invalid','inliner2.child.procedure.selection.changed')
+      called = .lltarget..operand.procedure(spelling)
+    end
+    fields[1] = result as .object; fields[2] = called as .object; fields[3] = slot as .object
     return target.emit('call',fields,at)
   /** The finite block carries pointers, including repeated aliases. The count
    * is a private scalar snapshot of the valid source window. */
   childblock: method = .int
     arg child = .int, item = .lltarget..record, target_ref = reference .lltarget..bodydraft, at = .llir..origin
-    target = dereference target_ref; body = _current.body(_callee); fields = .object[]; ignored = .int; i = .int
+    bodysource = dereference _bodyowner; bodyprofile = dereference _bodyprofile
+    target = dereference target_ref; body = bodysource.body(_callee); fields = .object[]; ignored = .int; i = .int
     block = _childblock[child]; width = _childwidth[child]
     fields[1] = target.reg('r',block) as .object; ignored = target.emit('null',fields,at)
     fields[2] = target.reg('r',_childcountcell[child]) as .object; ignored = target.emit('icopy',fields,at)
     do i = 1 to width - 1
-      position = _childbase[child] + i; ordinal = position - body.locals() - _current.globals()
+      position = _childbase[child] + i; ordinal = position - body.locals() - bodysource.globals()
       skip = _labelprefix || 'window.' || item.id() || '.missing.' || i
       if _count < 0 & ordinal > 0 then do
         call objectarraydrop fields; fields[1] = .lltarget..operand.symbol(skip) as .object; fields[2] = target.reg('r',_entrycountcell) as .object; fields[3] = .lltarget..operand.integer(ordinal) as .object
@@ -992,23 +1534,26 @@ engine: class
         call objectarraydrop fields; fields[1] = .lltarget..operand.symbol(skip) as .object; ignored = target.record('label',fields,at)
       end
     end
-    ignored = childcall(item,target.reg('r',block),target.reg('r',_childresult[child]),target_ref,at)
+    ignored = childcall(item,target.reg('r',block),target.reg('r',_childresult[child]),target_ref,at,1)
     do i = width - 1 to 1 by -1
       call objectarraydrop fields; fields[1] = target.reg('r',block + i) as .object; ignored = target.emit('unlink',fields,at)
     end
     return 1
   /** A finite prefix is transported immediately before the original a tail.
-   * Capture all pointers before changing any destination slot. The one-slot
-   * count case uses a SWAP and a captured result pointer. */
+   * Capture all pointers before changing any destination slot. Each committed
+   * delta has its own cold phase through its reverse instruction; anchors
+   * remain live until all those phases have been discharged. */
   childbridge: method = .int
     arg child = .int, item = .lltarget..record, target_ref = reference .lltarget..bodydraft, at = .llir..origin
-    target = dereference target_ref; body = _current.body(_callee); fields = .object[]; i = .int; ignored = .int
-    destinations = .object[]; sources = .object[]; slot = .lltarget..operand; argumentindex = .int
+    bodysource = dereference _bodyowner; bodyprofile = dereference _bodyprofile
+    target = dereference target_ref; body = bodysource.body(_callee); fields = .object[]; i = .int; ignored = .int
+    destinations = .object[]; sources = .object[]; starts = .string[]; ends = .string[]; slot = .lltarget..operand; argumentindex = .int
     width = _bridgewidth[child]; cut = _bridgecut[child]
     region = _nextregion; _nextregion = _nextregion + 1
-    parent = _current.regionat(item.id()); if parent > 0 then parent = parent + _regionbase
+    parent = bodysource.regionat(item.id()); if parent > 0 then parent = parent + _regionbase
     else parent = _cloneregionparent
     start = _labelprefix || 'transport.' || item.id() || '.begin'; finish = _labelprefix || 'transport.' || item.id() || '.end'
+    if charge(max(1,width) * 2,max(1,width) * (length(_labelprefix) * 2 + 128)) = 0 then return 0
     action = 'link'
     if width < 2 then do
       if width = 0 then do
@@ -1037,32 +1582,40 @@ engine: class
         destinations[i + 1] = physicalcell(first + i,target_ref) as .object
         sources[i + 1] = target.reg('r',_bridgeold[child] + i) as .object
       end
-      do i = 0 to width - 1
-        fields[1] = destinations[i + 1]; fields[2] = target.reg('r',_bridgenew[child] + i) as .object
-        ignored = target.emit('link',fields,at)
-      end
     end
     call objectarraydrop fields; fields[1] = .lltarget..operand.symbol(start) as .object; ignored = target.record('label',fields,at)
     call objectarraydrop fields; fields[1] = .lltarget..operand.integer(region) as .object; fields[2] = .lltarget..operand.integer(parent) as .object
     ignored = target.record('.inlineregion',fields,at)
-    ignored = childcall(item,slot,target.reg('r',_childresult[child]),target_ref,at)
+    if width < 2 then starts[1] = start
+    else do i = 0 to width - 1
+      call objectarraydrop fields; fields[1] = destinations[i + 1]; fields[2] = target.reg('r',_bridgenew[child] + i) as .object
+      ignored = target.emit('link',fields,at)
+      starts[i + 1] = _labelprefix || 'transport.' || item.id() || '.live.' || i
+      call objectarraydrop fields; fields[1] = .lltarget..operand.symbol(starts[i + 1]) as .object
+      ignored = target.record('label',fields,at)
+    end
+    ignored = childcall(item,slot,target.reg('r',_childresult[child]),target_ref,at,1)
     do i = destinations[0] to 1 by -1
       call objectarraydrop fields; fields[1] = destinations[i]; fields[2] = sources[i]
       ignored = target.emit(action,fields,at)
+      ends[i] = _labelprefix || 'transport.' || item.id() || '.done.' || i
+      call objectarraydrop fields; fields[1] = .lltarget..operand.symbol(ends[i]) as .object
+      ignored = target.record('label',fields,at)
     end
     call objectarraydrop fields; fields[1] = .lltarget..operand.symbol(finish) as .object; ignored = target.record('label',fields,at)
-    return transportcold(target_ref,at,region,start,finish,action,destinations,sources)
+    return transportcold(target_ref,at,region,start,finish,action,destinations,sources,starts,ends)
   childemit: method = .int
     arg mapper_ref = reference .lltargetremap..mapping, item = .lltarget..record, target_ref = reference .lltarget..bodydraft, parent = .int, at = .llir..origin
+    bodysource = dereference _bodyowner; bodyprofile = dereference _bodyprofile
     mapper = dereference mapper_ref; target = dereference target_ref; catalog = .llrxascatalog..catalog()
     fields = .object[]; child = 0; i = .int; ignored = .int
     if catalog.callcount(item.opcode()) = 0 then return append(mapper_ref,item.id(),target_ref,parent)
     do i = 1 to _children[0]; if _children[i] = item.id() then child = i; end
     if child = 0 then return fail('invalid','inliner2.child.plan.missing')
-    frame = _current.inlineframeat(item.id()); if frame = 0 then frame = parent
+    frame = bodysource.inlineframeat(item.id()); if frame = 0 then frame = parent
     else frame = mapper.identity(frame,'frame')
     if mapenter(target_ref,at,frame) = 0 then return 0
-    preparation = _profile.bindingprogram(item.id(),'preparation',_worklimit - _work,_bytelimit - _bytes)
+    preparation = bodyprofile.bindingprogram(item.id(),'preparation',_worklimit - _work,_bytelimit - _bytes)
     if preparation.status() <> 'ok' then return fail(preparation.status(),preparation.reason())
     if charge(preparation.usedwork(),preparation.usedbytes()) = 0 then return 0
     if preparecall(item,preparation,target_ref,at,1) = 0 then return 0
@@ -1092,10 +1645,11 @@ engine: class
    * original a tail stays an ordinary LINKARG with an adjusted index. */
   argumentselector: method = .int
     arg mapper_ref = reference .lltargetremap..mapping, item = .lltarget..record, target_ref = reference .lltarget..bodydraft, parent = .int, at = .llir..origin, program = .lltargettransfer..bindingprogram
+    bodysource = dereference _bodyowner; bodyprofile = dereference _bodyprofile
     mapper = dereference mapper_ref; target = dereference target_ref
     fields = .object[]; cases = .int[]; value = .lltarget..operand
     i = .int; j = .int; ordinal = .int; ignored = .int; exists = .int; label = .string
-    frame = _current.inlineframeat(item.id()); if frame = 0 then frame = parent
+    frame = bodysource.inlineframeat(item.id()); if frame = 0 then frame = parent
     else frame = mapper.identity(frame,'frame')
     if mapenter(target_ref,at,frame) = 0 then return 0
     destination = mapper.mapped(item.operand(program.operand(1,1)))
@@ -1164,9 +1718,10 @@ engine: class
   preparemap: method = .int
     arg mapper_ref = reference .lltargetremap..mapping, body = .lltarget..body, target_ref = reference .lltarget..bodydraft, draft_ref = reference .lltarget..draft, prefix = .int, clone = .int, frame = .int, sources_ref = reference .object[], origins_ref = reference .object[]
     i = .int; j = .int; k = .int; number = .int; ordinal = .int; found = .int; ignored = .int
-    value = .lltarget..operand; row = .lltarget..record; oldids = .int[]; oldclauses = .int[]
+    value = .lltarget..operand; row = .lltarget..record; oldids = .int[]; oldclauses = .int[]; spelling = .string
     mapper = dereference mapper_ref; target = dereference target_ref; draft = dereference draft_ref
-    graph_ref = _current.ir(); graph = dereference graph_ref
+    source = _current; if clone then source = dereference _bodyowner
+    graph_ref = source.ir(); graph = dereference graph_ref
     if clone = 0 then do
       suffix = 0; if body.functionid() = _current.at(_chosen).procedureid() then suffix = _globalbank[0]
       if suffix = 0 then ignored = mapper.affine(body.functionid(),prefix)
@@ -1208,7 +1763,11 @@ engine: class
       end
       do j = 1 to row.operands()
         value = row.operand(j)
-        if value.kind() = 'P' then ignored = mapper.procedure(value.text(),value.text())
+        if value.kind() = 'P' then do
+          spelling = value.text(); if clone then spelling = procedureselector(row,value)
+          if spelling = '' then return fail('invalid','inliner2.procedure.selection.changed')
+          ignored = mapper.procedure(value.text(),spelling)
+        end
         if value.kind() = 'L' & (row.kind() = 'label' | row.kind() = 'instruction' | wordpos(row.kind(),'.inlinemap .inlinerange .inlineexit') > 0) then do
           spelling = value.text(); if clone then spelling = _labelprefix || 'body.' || spelling
           ignored = mapper.label(value.text(),spelling)
@@ -1233,9 +1792,17 @@ engine: class
   append: method = .int
     arg mapper_ref = reference .lltargetremap..mapping, opid = .int, target_ref = reference .lltarget..bodydraft, parent = 0, ?sourceat = .llir..origin
     ignored = .int; value = .lltarget..operand
-    mapper = dereference mapper_ref; target = dereference target_ref; item = _current.at(opid)
+    mapper = dereference mapper_ref; target = dereference target_ref
+    source = _current; if parent > 0 then source = dereference _bodyowner
+    item = source.at(opid)
     if _mapenabled & wordpos(item.kind(),'.inlinemap .inlinedprivate') > 0 then return 1
     if parent > 0 & item.kind() = '.inlinedprivate' then return 1
+    /* Lexical symbol observations follow the executable clone. Callable,
+     * initializer and opaque transport declarations belong to the original
+     * module/procedure, even when lexically recorded inside its body. */
+    if parent > 0 & item.kind() = '.meta' then do
+      if item.operands() <> 1 & item.operands() <> 4 then return 1
+    end
     if _mapenabled & parent = 0 & _globalbank[0] > 0 & item.kind() = 'instruction' then do
       catalog = .llrxascatalog..catalog()
       if catalog.callcount(item.opcode()) > 0 then return calleremit(mapper_ref,item,target_ref,sourceat)
@@ -1244,7 +1811,7 @@ engine: class
     if mapped.status() <> 'ok' then return fail(mapped.status(),mapped.message())
     fields = mapped.fields(); at = mapped.origin()
     if mapped.kind() = 'instruction' then do
-      frame = _current.inlineframeat(opid)
+      frame = source.inlineframeat(opid)
       if parent > 0 then do
         if frame = 0 then frame = parent
         else frame = mapper.identity(frame,'frame')
@@ -1307,6 +1874,7 @@ engine: class
       call objectarraydrop fields; fields[1] = target.reg('r',_rootresultcell) as .object
       number = _result.index(); if _result.bank() = 'r' then number = number + prefix
       fields[2] = target.reg(_result.bank(),number) as .object; ignored = target.emit('link',fields,at)
+      if bindingphase(target_ref,at,_rootresultcell) = 0 then return 0
     end
     if _countcell >= 0 then do
       call objectarraydrop fields; fields[1] = target.reg('r',_countcell) as .object
@@ -1332,7 +1900,9 @@ engine: class
       bank = _actualbank[i]; number = _actualindex[i]; if bank = 'r' & _actualprivate[i] = 0 then number = number + prefix
       call objectarraydrop fields; fields[2] = target.reg(bank,number) as .object
       fields[1] = target.reg('r',_formalview[i] - 1) as .object; ignored = target.emit('link',fields,at)
+      if bindingphase(target_ref,at,_formalview[i] - 1) = 0 then return 0
       fields[1] = target.reg('r',_formalentry[i] - 1) as .object; ignored = target.emit('link',fields,at)
+      if bindingphase(target_ref,at,_formalentry[i] - 1) = 0 then return 0
       if _count < 0 then do
         call objectarraydrop fields; fields[1] = .lltarget..operand.symbol(skip) as .object; ignored = target.record('label',fields,at)
       end
@@ -1340,10 +1910,12 @@ engine: class
     return 1
   expand: method = .int
     i = .int; j = .int; number = .int; ignored = .int; prefix = .int; active = .int
+    ready = .string
     row = .lltarget..record; value = .lltarget..operand; at = .llir..origin; headerat = .llir..origin; copiedat = .llir..origin
     body = .lltarget..body; target = .lltarget..bodydraft; mapper = .lltargetremap..mapping
-    sources = .object[]; origins = .object[]; fields = .object[]
-    item = _current.at(_chosen); callerid = item.procedureid(); callee = _current.body(_callee)
+    sources = .object[]; origins = .object[]; bodysources = .object[]; bodyorigins = .object[]; fields = .object[]
+    bodysource = dereference _bodyowner
+    item = _current.at(_chosen); callerid = item.procedureid(); callee = bodysource.body(_callee)
     draft = .lltarget..draft(_current.name(),_current.artifact(),_current.globals(),_entries,_bytelimit - _bytes,_worklimit - _work)
     graph_ref = _current.ir(); graph = dereference graph_ref
     frame = 1; callstep = 0; region = 1
@@ -1351,7 +1923,7 @@ engine: class
     do i = 1 to _current.regions(); region = max(region,_current.regionid(i) + 1); end
     _nextregion = region * 2 + 1
     _regionbase = region; _cloneregionparent = _current.regionat(_chosen)
-    if _resetnew[0] > 0 then _cloneregionparent = region
+    if _exitregion then _cloneregionparent = region
     _labelprefix = 'in2.' || _chosen || '.'; collision = 1; generation = 0
     do while collision
       collision = 0
@@ -1400,7 +1972,7 @@ engine: class
         if body.functionid() = callerid then do j = 1 to _globalbank[0]
           call objectarraydrop fields
           fields[1] = target.reg('r',_callerlocals + _fresh + j - 1) as .object
-          fields[2] = .lltarget..operand.string('self' as .binary) as .object
+          fields[2] = .lltarget..operand.string(_globalselector[j]) as .object
           fields[3] = .lltarget..operand.integer(_globalprovider[j]) as .object
           ignored = target.record('.inlinedprivate',fields,headerat)
         end
@@ -1422,44 +1994,49 @@ engine: class
           iterate
         end
         at = lltargetremap..copyorigin(graph_ref,row.origin(),reference draft,reference sources,reference origins)
-        start = _labelprefix || 'begin'; finish = _labelprefix || 'end'; cleanup = _labelprefix || 'cleanup'
+        start = _labelprefix || 'begin'; finish = _labelprefix || 'end'; cleanup = _labelprefix || 'cleanup'; ready = _labelprefix || 'ready'
         if mapenter(reference target,at,_current.inlineframeat(_chosen)) = 0 then return 0
-        if _resetnew[0] > 0 then do
+        if _exitregion then do
           call objectarraydrop fields; fields[1] = .lltarget..operand.symbol(start) as .object
           ignored = target.record('label',fields,at)
           call objectarraydrop fields; fields[1] = .lltarget..operand.integer(region) as .object; fields[2] = .lltarget..operand.integer(_current.regionat(_chosen)) as .object
           ignored = target.record('.inlineregion',fields,at)
         end
         if ingress(row,reference target,prefix,at) = 0 then return 0
+        if _exitregion then do
+          call objectarraydrop fields; fields[1] = .lltarget..operand.symbol(ready) as .object
+          ignored = target.record('label',fields,at)
+        end
+        if exitentry(reference target,at) = 0 then return 0
         if _cloneinstructions = 0 then iterate
         call objectarraydrop fields
         fields[1] = .lltarget..operand.integer(frame) as .object
         fields[2] = .lltarget..operand.integer(_current.inlineframeat(_chosen)) as .object
-        fields[3] = .lltarget..operand.string(_current.name() as .binary) as .object
+        fields[3] = .lltarget..operand.string(bodysource.name() as .binary) as .object
         fields[4] = .lltarget..operand.string(callee.name() as .binary) as .object
         fields[5] = .lltarget..operand.integer(callstep) as .object
         ignored = target.record('.inlineframe',fields,at)
-        if _resetnew[0] = 0 then do
+        if _exitregion = 0 then do
           call objectarraydrop fields; fields[1] = .lltarget..operand.symbol(start) as .object
           ignored = target.record('label',fields,at)
         end
-        clone = .lltargetremap..mapping(reference _current,reference target,_worklimit - _work,_bytelimit - _bytes)
-        ignored = clone.useprofile(reference _profile)
-        if preparemap(reference clone,callee,reference target,reference draft,prefix,1,frame,reference sources,reference origins) = 0 then return fail(clone.status(),clone.message())
+        clone = .lltargetremap..mapping(_bodyowner,reference target,_worklimit - _work,_bytelimit - _bytes)
+        ignored = clone.useprofile(_bodyprofile)
+        if preparemap(reference clone,callee,reference target,reference draft,prefix,1,frame,reference bodysources,reference bodyorigins) = 0 then return fail(clone.status(),clone.message())
         lastinstruction = 0; catalog = .llrxascatalog..catalog()
         do j = 1 to callee.records(); tail = callee.record(j); if tail.kind() = 'instruction' then lastinstruction = tail.id(); end
         do j = 1 to callee.records()
           copied = callee.record(j)
           returnkind = 0; if copied.kind() = 'instruction' then returnkind = catalog.returnkind(copied.opcode())
           if returnkind = 0 then do
-            copiedorigin = copied.origin(); copiedat = origins[copiedorigin.id()] as .llir..origin
+            copiedorigin = copied.origin(); copiedat = bodyorigins[copiedorigin.id()] as .llir..origin
             if cloneappend(reference clone,copied,reference target,frame,copiedat) = 0 then return 0
             iterate
           end
           mapped = clone.rewrite(copied.id())
           if mapped.status() <> 'ok' then return fail(mapped.status(),mapped.message())
           at = mapped.origin(); values = mapped.fields()
-          selectedframe = _current.inlineframeat(copied.id()); if selectedframe = 0 then selectedframe = frame
+          selectedframe = bodysource.inlineframeat(copied.id()); if selectedframe = 0 then selectedframe = frame
           else selectedframe = clone.identity(selectedframe,'frame')
           if mapenter(reference target,at,selectedframe) = 0 then return 0
           if _result.kind() = 'R' & returnkind > 1 then do
@@ -1482,6 +2059,7 @@ engine: class
               ignored = target.emit(mnemonic,fields,at)
             end
           end
+          if exitreturn(copied.id(),reference target,at) = 0 then return 0
           if copied.id() <> lastinstruction then do
             call objectarraydrop fields; fields[1] = .lltarget..operand.symbol(cleanup) as .object
             ignored = target.emit('br',fields,at)
@@ -1491,20 +2069,10 @@ engine: class
         call objectarraydrop fields; fields[1] = .lltarget..operand.symbol(cleanup) as .object
         ignored = target.record('label',fields,at)
         if mapenter(reference target,at,frame) = 0 then return 0
-        call resetbindings(reference target,at)
+        if exitnormal(reference target,at) = 0 then return 0
         call objectarraydrop fields; fields[1] = .lltarget..operand.symbol(finish) as .object
         ignored = target.record('label',fields,at)
-        if _resetnew[0] > 0 then do
-          call objectarraydrop fields
-          fields[1] = .lltarget..operand.symbol(start) as .object; fields[2] = .lltarget..operand.symbol(finish) as .object; fields[3] = .lltarget..operand.integer(region) as .object
-          ignored = target.record('.inlinerange',fields,at)
-          do j = 1 to _resetnew[0]
-            call objectarraydrop fields
-            fields[1] = .lltarget..operand.integer(region) as .object; fields[2] = .lltarget..operand.symbol(start) as .object; fields[3] = .lltarget..operand.symbol(finish) as .object
-            fields[4] = .lltarget..operand.integer(j) as .object; fields[5] = .lltarget..operand.string('unlink' as .binary) as .object; fields[6] = target.reg('r',_resetnew[j]) as .object
-            ignored = target.record('.inlineexit',fields,at)
-          end
-        end
+        if _exitregion then do; if exitcold(reference target,at,region,start,finish,ready) = 0 then return 0; end
         if charge(clone.usedwork(),clone.usedbytes()) = 0 then return 0
     end
     if active then do
@@ -1522,62 +2090,201 @@ engine: class
     _current = candidate; _changed = _changed + 1
     _growthused = _growthused + max(0,actualgrowth); _localsused = _localsused + _fresh + _globalbank[0]
     return 1
-  run: method = .llinliner2..result
-    i = .int; pass = .int; ignored = .int; previous = .int; sourceop = .int
-    item = .lltarget..record; empty = .string[]; catalog = .llrxascatalog..catalog()
-    if _status <> 'ok' then return .result(_status,_message,,empty)
+  /** Yield before all fact materialization. A selected host enrolls this
+   * round; standalone rewrite simply advances without foreign authority. */
+  prepare: method = .string
+    ignored = .int
+    if _begun then return _phase
+    _begun = 1
+    if _status <> 'ok' then return finish()
     if _enabled then do
       observed = lltargetnormalize..codeview(reference _current,_worklimit - _work,_bytelimit - _bytes)
-      if charge(observed.reservedwork(),observed.reservedbytes()) = 0 then return .result(_status,_message,,empty,0,_work,_bytes)
+      if charge(observed.reservedwork(),observed.reservedbytes()) = 0 then return finish()
       if observed.status() = 'unknown' then _codereason = observed.message()
-      else if observed.status() <> 'keep' then return .result(observed.status(),observed.message(),,empty,0,_work,_bytes)
+      else if observed.status() <> 'keep' then do; ignored = fail(observed.status(),observed.message()); return finish(); end
       if _codereason = '' then do
         normalized = lltargetnormalize..explicit(reference _current,_worklimit - _work,_bytelimit - _bytes)
-        if charge(normalized.reservedwork(),normalized.reservedbytes()) = 0 then return .result(_status,_message,,empty,0,_work,_bytes)
+        if charge(normalized.reservedwork(),normalized.reservedbytes()) = 0 then return finish()
         if normalized.status() = 'changed' then _current = normalized.result()
-        else if wordpos(normalized.status(),'keep unknown') = 0 then return .result(normalized.status(),normalized.message(),,empty,0,_work,_bytes)
+        else if wordpos(normalized.status(),'keep unknown') = 0 then do; ignored = fail(normalized.status(),normalized.message()); return finish(); end
         else if normalized.status() = 'unknown' then _normalizationreason = normalized.message()
       end
     end
-    do forever
-      _chosen = 0; assembler setattrs _sites,0
-      if _enabled then do
-        if facts() = 0 then return .result(_status,_message,,empty,0,_work,_bytes)
-        normalizedstate = entrynormalization()
-        if normalizedstate = 0 then return .result(_status,_message,,empty,0,_work,_bytes)
-        if normalizedstate = 2 then iterate
-      end
-      /* Prefer providers whose own direct children have already expanded.
-       * Only after that scan is empty consider representable retained children. */
-      do pass = 0 to 1
-        if pass = 1 & _chosen > 0 then leave
-        if pass = 1 then assembler setattrs _sites,0
-        do i = 1 to _current.records()
-          item = _current.record(i)
-          if charge(1) = 0 then leave
-          if item.kind() <> 'instruction' then iterate
-          if catalog.callinvokes(item.opcode()) = 0 then iterate
-          if _enabled = 0 then call reason(item,'policy','inliner2.disabled')
-          else if _changed >= _sitelimit then call reason(item,'policy','inliner2.site.limit')
-          else if _chosen = 0 then ignored = choose(item,pass)
-          if _status <> 'ok' then leave
-        end
-        if _enabled = 0 | _changed >= _sitelimit | _status <> 'ok' then leave
-      end
-      if _enabled then do
-        if _flow.status() <> 'ok' then return .result(_flow.status(),_flow.message(),,empty,0,_work,_bytes)
-        if _summary.status() <> 'ok' then return .result(_summary.status(),_summary.message(),,empty,0,_work,_bytes)
-        if charge(_flow.usedwork() - _flowwork + _summary.usedwork() - _summarywork,_flow.usedbytes() - _flowbytes + _summary.usedbytes() - _summarybytes) = 0 then return .result(_status,_message,,empty,0,_work,_bytes)
-      end
-      if _status <> 'ok' then return .result(_status,_message,,empty,0,_work,_bytes)
-      if _chosen = 0 then leave
-      previous = _changed; ignored = expand()
-      if _status <> 'ok' then return .result(_status,_message,,empty,0,_work,_bytes)
-      if _changed = previous then leave
-      /* Exact source/profile/CFG dependencies end here. The next scan creates
-       * fresh facts for the newly published private body owner. */
+    return prepareprofiles()
+  /** Order this owner's callsites by exact local procedure dependencies.
+   * Iterative Tarjan emits callee components first; source order breaks ties
+   * inside a component. Foreign bodies stay immutable boundaries, and unknown
+   * targets add no edge. These are scheduling rows, not clone permission. All
+   * rows die with this round before any changed owner can be considered. */
+  callorder: method = .int[]
+    ordered = .int[]; operations = .int[]; targets = .int[]; nextcall = .int[]; functions = .int[]
+    firstcall = .int[]; lastcall = .int[]; discovered = .int[]; low = .int[]
+    component = .int[]; onstack = .int[]; walknode = .int[]; walknext = .int[]; stack = .int[]
+    componentfirst = .int[]; componentlast = .int[]; membernext = .int[]
+    i = .int; f = .int; c = .int; child = .int; root = .int; depth = .int; ignored = .int
+    serial = 0; components = 0; stacked = 0; member = .int; parent = .int; group = .int
+    state = .string
+    item = .lltarget..record; target = .lltargetflow..targetfact
+    provider = reference .lltarget..module
+    catalog = .llrxascatalog..catalog(); here = reference _current
+    index_ref = _cfg.index(); index = dereference index_ref; count = index.functions()
+    /* Thirteen node vectors and four call vectors, including the returned
+     * order. Preflight before multiplying or growing an indexed array. */
+    if charge(1,1088) = 0 then return ordered
+    if count > (_bytelimit - _bytes) <idiv> 104 then do; ignored = fail('limit','inliner2.schedule.bytes'); return ordered; end
+    if charge(count,count * 104) = 0 then return ordered
+    do f = 1 to count
+      firstcall[f] = 0; lastcall[f] = 0; discovered[f] = 0; low[f] = 0
+      component[f] = 0; onstack[f] = 0; componentfirst[f] = 0; componentlast[f] = 0; membernext[f] = 0
     end
-    return .result('ok','',_current,_sites,_changed,_work,_bytes,_warnings)
+    /* Module record lookup is indexed. A body's record accessor rescans the
+     * IR, so inventory once and link each procedure's calls in source order. */
+    do i = 1 to _current.records()
+      if charge(1) = 0 then return ordered
+      item = _current.record(i); f = item.procedureid()
+      if item.kind() <> 'procedure' & item.kind() <> 'instruction' then iterate
+      if f < 2 | f > count then do; ignored = fail('invalid','inliner2.schedule.procedure.identity'); return ordered; end
+      if item.kind() = 'procedure' then do
+        if discovered[f] then do; ignored = fail('invalid','inliner2.schedule.procedure.duplicate'); return ordered; end
+        discovered[f] = 1; functions[functions[0] + 1] = f
+        iterate
+      end
+      if catalog.callinvokes(item.opcode()) = 0 then iterate
+      if charge(1,32) = 0 then return ordered
+      c = operations[0] + 1; operations[c] = item.id(); targets[c] = 0; nextcall[c] = 0
+      if lastcall[f] > 0 then nextcall[lastcall[f]] = c
+      else firstcall[f] = c
+      lastcall[f] = c
+      target = _flow.targetat(item.id())
+      if _flow.status() <> 'ok' then do; ignored = fail(_flow.status(),_flow.message()); return ordered; end
+      state = target.status()
+      if wordpos(state,'invalid limit') > 0 then do; ignored = fail(state,target.reason()); return ordered; end
+      if state <> 'proved' then iterate
+      provider = target.provider()
+      if (provider <refsame> here) = 0 then iterate
+      child = target.procedure()
+      if child < 2 | child > count then do; ignored = fail('invalid','inliner2.schedule.target.identity'); return ordered; end
+      targets[c] = child
+    end
+    do c = 1 to targets[0]
+      if charge(1) = 0 then return ordered
+      child = targets[c]
+      if child > 0 then do
+        if discovered[child] = 0 then do; ignored = fail('invalid','inliner2.schedule.target.body'); return ordered; end
+      end
+    end
+    do i = 1 to functions[0]
+      if charge(1) = 0 then return ordered
+      discovered[functions[i]] = 0
+    end
+    do root = 1 to functions[0]
+      if charge(1) = 0 then return ordered
+      f = functions[root]
+      if discovered[f] > 0 then iterate
+      serial = serial + 1; discovered[f] = serial; low[f] = serial
+      depth = 1; walknode[depth] = f; walknext[depth] = firstcall[f]
+      stacked = stacked + 1; stack[stacked] = f; onstack[f] = 1
+      do while depth > 0
+        if charge(1) = 0 then return ordered
+        f = walknode[depth]; c = walknext[depth]
+        if c > 0 then do
+          walknext[depth] = nextcall[c]; child = targets[c]
+          if child = 0 then iterate
+          if discovered[child] = 0 then do
+            serial = serial + 1; discovered[child] = serial; low[child] = serial
+            depth = depth + 1; walknode[depth] = child; walknext[depth] = firstcall[child]
+            stacked = stacked + 1; stack[stacked] = child; onstack[child] = 1
+          end
+          else if onstack[child] then low[f] = min(low[f],discovered[child])
+          iterate
+        end
+        if low[f] = discovered[f] then do
+          components = components + 1
+          do forever
+            if charge(1) = 0 then return ordered
+            member = stack[stacked]; stacked = stacked - 1; onstack[member] = 0; component[member] = components
+            if member = f then leave
+          end
+        end
+        depth = depth - 1
+        if depth > 0 then do; parent = walknode[depth]; low[parent] = min(low[parent],low[f]); end
+      end
+    end
+    /* Component IDs already have callee-first order. Link members once in
+     * source order rather than sorting or rescanning every procedure per SCC. */
+    do i = 1 to functions[0]
+      if charge(1) = 0 then return ordered
+      f = functions[i]; group = component[f]
+      if componentlast[group] > 0 then membernext[componentlast[group]] = f
+      else componentfirst[group] = f
+      componentlast[group] = f
+    end
+    do group = 1 to components
+      f = componentfirst[group]
+      do while f > 0
+        if charge(1) = 0 then return ordered
+        c = firstcall[f]
+        do while c > 0
+          if charge(1) = 0 then return ordered
+          ordered[ordered[0] + 1] = operations[c]
+          c = nextcall[c]
+        end
+        f = membernext[f]
+      end
+    end
+    return ordered
+  advance: method = .string
+    i = .int; ignored = .int; previous = .int
+    item = .lltarget..record; catalog = .llrxascatalog..catalog()
+    if _phase <> 'enroll' then do; ignored = fail('invalid','inliner2.request.advance.without.enrollment'); return finish(); end
+    _chosen = 0; assembler setattrs _sites,0
+    if _enabled then do
+      if facts() = 0 then return finish()
+      normalizedstate = entrynormalization()
+      if normalizedstate = 0 then return finish()
+      if normalizedstate = 2 then return prepareprofiles()
+    end
+    if _enabled & _changed < _sitelimit then do
+      ordered = callorder()
+      if _status <> 'ok' then return finish()
+      do i = 1 to ordered[0]
+        if charge(1) = 0 then leave
+        item = _current.at(ordered[i]); ignored = choose(item)
+        if _status <> 'ok' then return finish()
+        if _chosen = 0 then iterate
+        if settlefacts() = 0 then return finish()
+        previous = _changed; ignored = expand()
+        if _status <> 'ok' then return finish()
+        /* A construction-time site refusal keeps its causal reason and
+         * advances this cursor. Only a changed owner invalidates the order. */
+        if _changed = previous then do; _chosen = 0; iterate; end
+        return prepareprofiles()
+      end
+    end
+    else do
+      do i = 1 to _current.records()
+        item = _current.record(i)
+        if charge(1) = 0 then leave
+        if item.kind() <> 'instruction' then iterate
+        if catalog.callinvokes(item.opcode()) = 0 then iterate
+        if _enabled = 0 then call reason(item,'policy','inliner2.disabled')
+        else call reason(item,'policy','inliner2.site.limit')
+        if _status <> 'ok' then leave
+      end
+    end
+    if _status <> 'ok' then return finish()
+    if _enabled then do; if settlefacts() = 0 then return finish(); end
+    return finish()
+  run: method = .llinliner2..result
+    phase = prepare()
+    do while phase = 'enroll'; phase = advance(); end
+    return result()
+
+/** Prepare the same rewrite engine for exact native selection enrollment.
+ * The returned request yields before facts and after every owner change. */
+prepare: procedure = .llinliner2..request
+  arg owner = reference .lltarget..module, enabled = 1, entries = 1000000, bytes = 134217728, work = 10000000, growth = 4096, locals = 4096, depth = 32, sites = 32
+  return .request(owner,enabled,entries,bytes,work,growth,locals,depth,sites)
 
 /** Rewrite a checked module using direct B/L target construction.
  * @param owner Exact input module; never mutated.
@@ -1592,6 +2299,6 @@ engine: class
  * @return Owned atomic result, causal retained-call and warning snapshots.
  */
 rewrite: procedure = .llinliner2..result
-  arg owner = reference .lltarget..module, enabled = 1, entries = 1000000, bytes = 67108864, work = 10000000, growth = 4096, locals = 4096, depth = 32, sites = 32
-  request = .engine(owner,enabled,entries,bytes,work,growth,locals,depth,sites)
+  arg owner = reference .lltarget..module, enabled = 1, entries = 1000000, bytes = 134217728, work = 10000000, growth = 4096, locals = 4096, depth = 32, sites = 32
+  request = .request(owner,enabled,entries,bytes,work,growth,locals,depth,sites)
   return request.run()

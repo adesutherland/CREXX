@@ -1,6 +1,6 @@
 /* cREXX License (MIT). Exact executable provider view; no copied proof owner. */
 options levelb
-namespace lltargetbodyview expose view
+namespace lltargetbodyview expose view providers
 import lltarget
 import lltargettransfer
 import lltargetcfg
@@ -94,3 +94,58 @@ view: class
   body: method = .lltarget..body
     call require(); owner = _target.provider(); provider = dereference owner
     return provider.body(_target.procedure())
+
+/** A borrowed peer-flow registry. Entries carry no selection authority: view()
+ * still checks the caller's native-qualified target, owner and exact profile.
+ * Keeping references, rather than copying analyses, preserves invalidation. */
+peer: class
+  _flow = reference .lltargetflow..analysis
+  *: factory
+    arg points = reference .lltargetflow..analysis
+    _flow = points
+    return
+  points: method = reference .lltargetflow..analysis
+    return _flow
+
+providers: class
+  _peers = .peer[]
+  *: factory
+    return
+  add: method = .int
+    arg points = reference .lltargetflow..analysis
+    if <refvalid>(points) = 0 then return 0
+    flow = dereference points
+    if flow.valid() = 0 then return 0
+    owner = flow.owner()
+    do i = 1 to _peers[0]
+      other = _peers[i].points(); incoming = dereference other; previous = incoming.owner()
+      if owner <refsame> previous then return other <refsame> points
+    end
+    _peers[_peers[0] + 1] = .peer(points)
+    return 1
+  count: method = .int
+    return _peers[0]
+  points: method = reference .lltargetflow..analysis
+    arg ordinal = .int
+    return _peers[ordinal].points()
+  index: method = .int
+    arg owner = reference .lltarget..module
+    do i = 1 to _peers[0]
+      points = _peers[i].points(); flow = dereference points; actual = flow.owner()
+      if actual <refsame> owner then return i
+    end
+    return 0
+  /** A matching view is still derived from the exact enrolled caller tuple. */
+  view: method = .lltargetbodyview..view
+    arg caller = reference .lltargetflow..analysis, operation = .int
+    incoming = dereference caller; selected = incoming.targetat(operation)
+    if selected.status() <> 'proved' then return .lltargetbodyview..view.unavailable(caller,operation,selected.reason(),selected.status())
+    targetowner = selected.provider(); own = incoming.owner()
+    if targetowner <refsame> own then return .lltargetbodyview..view(caller,operation,caller)
+    do i = 1 to _peers[0]
+      points = _peers[i].points()
+      if <refvalid>(points) = 0 then iterate
+      flow = dereference points; owner = flow.owner()
+      if targetowner <refsame> owner then return .lltargetbodyview..view(caller,operation,points)
+    end
+    return .lltargetbodyview..view.unavailable(caller,operation,'target.bodyview.provider.facts.unavailable')

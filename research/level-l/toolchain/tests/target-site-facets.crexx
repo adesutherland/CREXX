@@ -246,6 +246,7 @@ retained: procedure = .int
 /** The count was defined before a typed barrier. Both it and the result
  * binding are then unknown; layout must retain the first causal refusal. */
 layoutrefusal: procedure = .int
+  arg fixed = 0
   failures = 0; ignored = .int; i = .int
   draft = .lltarget..draft('site.layout.refusal','fixture:site.layout.refusal',0)
   at = draft.synthetic('count refusal precedes downstream binding absence')
@@ -254,7 +255,11 @@ layoutrefusal: procedure = .int
   barrier = one(root,'sayx',.lltarget..operand.string('barrier' as .binary),at)
   fields = .object[]; fields[1] = root.reg('r',1) as .object
   fields[2] = .lltarget..operand.procedure('leaf') as .object; fields[3] = root.reg('r',0) as .object
-  called = root.emit('call',fields,at)
+  if fixed then do
+    fields[4] = root.reg('r',0) as .object; fields[5] = root.reg('r',0) as .object
+    called = root.emit('call3',fields,at)
+  end
+  else called = root.emit('call',fields,at)
   empty = .object[]; callerret = root.emit('ret',empty,at)
   leaf = draft.procedure('leaf',0,at); returned = leaf.emit('ret',empty,at)
   source = draft.finish()
@@ -270,6 +275,7 @@ layoutrefusal: procedure = .int
   ignored = premise.event(seeded,'write',subject,integer,'literal',0,.lltarget..operand.integer(1))
   ignored = premise.event(barrier,'callback',0,0,'none',0,.lltarget..operand(),'may','all','unknown','catalog.callback.unconditional')
   subject = premise.ref(called,1); targetref = premise.ref(called,2,'procedure','symbolic'); counter = premise.ref(called,3)
+  if fixed then do; ignored = premise.ref(called,4); ignored = premise.ref(called,5); end
   ignored = premise.event(called,'observe',counter,integer)
   ignored = premise.event(called,'callcapture',0,0,'none',0,.lltarget..operand(),'must','all','after','fixture.call')
   ignored = premise.event(called,'call',0,0,'reference',targetref)
@@ -282,6 +288,14 @@ layoutrefusal: procedure = .int
   failures = failures + check(priorcount.known(),'layout refusal starts from a defined count before its barrier')
   aftercount = flow.capturecomponentat(called,'r',0,integer)
   binding = flow.captureat(called,'r',1)
+  if fixed then do
+    failures = failures + check(aftercount.known() = 0 & flow.captureargumentcount(called) = 3 & binding.active() = 0,'fixed encoded arity survives unknown pointer/count contents')
+    do i = 1 to 3
+      captured = flow.captureargument(called,i)
+      failures = failures + check(captured.status() = 'unknown' & captured.active() = 0 & captured.base() = 0 & captured.slotidentity() = 0,'fixed arity does not invent a captured pointer identity ' || i)
+    end
+    return failures
+  end
   failures = failures + check(aftercount.known() = 0 & flow.captureargumentcount(called) < 0 & binding.active() = 0,'flow independently retains both missing count and result-binding premises')
   summaries = .lltargetsummary..analysis(reference flow); layout = summaries.calllayout(called)
   failures = failures + check(layout.status() = 'unknown','missing count and result binding cannot publish a proved layout')
@@ -610,7 +624,7 @@ nestedunwind: procedure = .int
 
 main: procedure = .int
   mode = .int
-  failures = points() + rootresource() + retained(0) + retained(4) + retained(5) + layoutrefusal() + authority() + objecttype() + callback() + callback(1) + abiqueries() + abiqueries(1) + abiqueries(2) + abicauses()
+  failures = points() + rootresource() + retained(0) + retained(4) + retained(5) + layoutrefusal() + layoutrefusal(1) + authority() + objecttype() + callback() + callback(1) + abiqueries() + abiqueries(1) + abiqueries(2) + abicauses()
   do mode = 0 to 2; failures = failures + nestedunwind(mode); end
   say 'TARGET_SITE_FACETS|failures=' || failures
   return failures

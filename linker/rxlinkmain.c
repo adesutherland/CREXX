@@ -2955,7 +2955,14 @@ static int write_map_file(const module_list *modules,
         }
     }
 
-    fclose(fp);
+    {
+        int failed = ferror(fp);
+        if (fclose(fp) != 0) failed = 1;
+        if (failed) {
+            fprintf(stderr, "ERROR: writing map output %s\n", config->map_path);
+            return 0;
+        }
+    }
     return 1;
 }
 
@@ -2989,7 +2996,15 @@ static int write_provider_requirements_file(
                 requirement->args,
                 requirement->module_name);
     }
-    fclose(fp);
+    {
+        int failed = ferror(fp);
+        if (fclose(fp) != 0) failed = 1;
+        if (failed) {
+            fprintf(stderr, "ERROR: writing provider requirements output %s\n",
+                    config->provider_requirements_path);
+            return 0;
+        }
+    }
     return 1;
 }
 
@@ -3127,7 +3142,10 @@ static int write_linked_image(const link_config *config, rxlink_build_context *c
         fprintf(stderr, "ERROR: writing linked RXBIN 007 image: %s\n",
                 rxbin_last_error() ? rxbin_last_error() : "unknown RXBIN error");
     }
-    fclose(fp);
+    if (fclose(fp) != 0) {
+        fprintf(stderr, "ERROR: finishing output %s\n", config->output_path);
+        ok = 0;
+    }
     free(modules);
     rx_graph_release(&graph);
     detach_linked_pool(outputs);
@@ -3151,13 +3169,15 @@ static void inline_metadata_free(link_module_info *info) {
 
 /* Validate all candidate contracts against a trial view. No live selected
  * module, metadata ownership or publication path changes until it is green. */
-static int apply_inline_service(module_list *modules, const link_config *config) {
+static int apply_inline_service(module_list *modules, const link_config *config,
+        rxlink_inline_messages **messages_out) {
     module_file **selected = NULL, **candidates = NULL;
     const char **selectors = NULL;
     size_t *indices = NULL, count = 0u, i, n;
     unsigned char *staged = NULL;
     module_list trial;
     rxlink_inline_options options;
+    rxlink_inline_messages *messages = NULL;
     int ok = 0;
     if (!config->inline_service || !strcmp(config->inline_policy, "never")) return 1;
     memset(&trial, 0, sizeof(trial)); memset(&options, 0, sizeof(options));
@@ -3174,7 +3194,7 @@ static int apply_inline_service(module_list *modules, const link_config *config)
     options.service = config->inline_service; options.policy = config->inline_policy;
     options.location = config->location; options.runtime = config->inline_runtime.items;
     options.runtime_count = config->inline_runtime.count; options.selectors = selectors;
-    if (rxlink_inline_service(selected, count, &options, &candidates) != 0) goto done;
+    if (rxlink_inline_service(selected, count, &options, &candidates, &messages) != 0) goto done;
     trial.items = calloc(modules->count, sizeof(*trial.items));
     if (!trial.items) goto done;
     trial.count = modules->count;
@@ -3193,12 +3213,13 @@ static int apply_inline_service(module_list *modules, const link_config *config)
         if (info->module != info->original_module) free_module(info->module);
         *info = trial.items[indices[n]]; candidates[n] = NULL;
     }
-    ok = 1;
+    *messages_out = messages; messages = NULL; ok = 1;
 done:
     if (!ok && trial.items && candidates)
         for (n = 0u; n < count; ++n) if (staged[n]) inline_metadata_free(&trial.items[indices[n]]);
     if (candidates) for (n = 0u; n < count; ++n) free_module(candidates[n]);
     free(trial.items); free(candidates); free(selected); free(selectors); free(indices); free(staged);
+    rxlink_inline_messages_free(messages);
     return ok;
 }
 
@@ -3228,6 +3249,7 @@ int main(int argc, char *argv[]) {
     rxlink_build_context build_context;
     rxlink_output_list outputs;
     provider_requirement_list provider_requirements;
+    rxlink_inline_messages *inline_messages = NULL;
     char *control_path = 0;
     int argi;
 
@@ -3326,7 +3348,7 @@ int main(int argc, char *argv[]) {
     if (!select_modules(&modules, &config)) goto fail;
     if (!rxlink_validate_contracts(&modules)) goto fail;
     if (!validate_program_entries(&modules)) goto fail;
-    if (!apply_inline_service(&modules, &config)) goto fail;
+    if (!apply_inline_service(&modules, &config, &inline_messages)) goto fail;
     if (!validate_program_entries(&modules)) goto fail;
     if (!collect_provider_requirements(&modules, &provider_requirements)) goto fail;
     if (!build_linked_modules(&build_context, &modules, &outputs)) goto fail;
@@ -3338,6 +3360,10 @@ int main(int argc, char *argv[]) {
     if (!write_map_file(&modules, &provider_requirements, &config)) goto fail;
     if (!write_provider_requirements_file(&provider_requirements, &config)) goto fail;
 
+    rxlink_inline_messages_emit(inline_messages);
+    rxlink_inline_messages_free(inline_messages);
+    inline_messages = NULL;
+
     provider_requirement_list_free(&provider_requirements);
     output_list_free(&outputs);
     build_context_free(&build_context);
@@ -3346,6 +3372,7 @@ int main(int argc, char *argv[]) {
     return 0;
 
 fail:
+    rxlink_inline_messages_free(inline_messages);
     provider_requirement_list_free(&provider_requirements);
     output_list_free(&outputs);
     build_context_free(&build_context);

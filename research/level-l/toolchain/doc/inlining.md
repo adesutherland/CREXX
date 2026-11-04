@@ -207,7 +207,7 @@ and inspect status before consuming results.
 | `llrxasinput..reader().parse(source,logicalModule,artifact,limits,entries,bytes,work)` | Prepared L grammar, checked owned module and explicit identity; `io-service`. |
 | `lltarget..draft`, `source`, `procedure`, `bodydraft.reg/emit/record`, `finish`; module `record/at/body/procedureid` | Private candidate construction and final structural validation; `target-cold-metadata`, `target-draft-budget`. |
 | `lltargettransfer..profile`, `lltargetcfg..graph`, `lltargetflow..analyse`, `lltargetbodyview..view` | Canonical typed effects, control, ABI capture/storage and exact selected body availability; `target-activation-abi`, `target-bodyview`, `target-selection`. |
-| `lltargetsummary..analyse`, `contextrestoration`, `lltargetnormalize..normalize/explicit/bindings/placement` | Shared exit/context duties, ordinary dirty-read processing, selected compound borrowed-binding normalization and physical-layout observer checks; unresolved inherited handler context remains unknown. These are not clone permission; `target-context-restoration`, `foundation-normalize`. |
+| `lltargetsummary..analyse`, `contextrestoration`, `lltargetnormalize..normalize/explicit/bindings/placement` | Shared exit/context duties, ordinary dirty-read processing, selected compound borrowed-binding normalization and physical-layout observer checks. Checked main and privately entered exact descendants use a bounded source call/ancestor-handler observer inventory without an inherited destination solver; signal CFG/cleanup facts remain separate. Exposed/additional ingress and unclosed observer routes retain layout. These are not clone permission; `target-context-restoration`, `foundation-normalize`. |
 | `lltargetremap..mapping.useprofile/bind/affine/banks/label/sourceid/clauseid/frameid/origin/rewrite`, `copyorigin` | Checked register/reference/metadata relocation, owned prefix plus borrowed suffix and provenance; packed call windows still need call-layout construction; `target-module-remap`, `target-bank-remap`, `target-cold-metadata`. |
 | `llrxasoutput..render`, `llir..output`, `llfileoutput..publish` | Complete bounded rendering, owned chunks and atomic file replacement; `io-service`, `langtools/tests/services`. |
 
@@ -233,10 +233,14 @@ stable module/artifact identities, reader/writer and `llfileoutput..publish`.
 It does not call native compiler/assembler/linker backends. Ordinary native
 assembly/link/VM execution remains an independent downstream check.
 
-Initial engineering defaults use 1,000,000 entries, 64 MiB of bytes and
+The bounded inliner2 proof-of-concept defaults use 1,000,000 entries, 128 MiB of bytes and
 10,000,000 cumulative work units across the composed shared analyses and
 construction. Charge cumulative service work and retained candidate bytes;
-do not reset a full allowance at each site. Separate initial policy caps are one
+do not reset a full allowance at each site. Explicit smaller byte allowances,
+including CLI `--bytes`, remain binding and exhaust atomically. This research
+policy default changes no proof or ownership premise. Generic Level L cell-ID
+pooling remains deferred performance work; it is not a prerequisite for this
+bounded proof of concept. Separate initial policy caps are one
 expanded site per request, depth one and 4,096 added records/locals, sufficient
 for this first proof while bounding accidental recursive/growth work. The
 one-site/depth-one caps are temporary scalar-checkpoint controls: block 1 must
@@ -535,6 +539,19 @@ A retained private CALL/SIGCALL may use typed QPR1 `@M::P()` with exact linked
 image/provider procedure ordinals. Loader validation/sealing is required; a
 standalone unsealed operand cannot manufacture authority. It is not an export
 or a fake call. Preserve old-image identity rebasing on relink.
+
+The selected request uses the same engine as one-source rewriting. `prepare`
+yields unmaterialized caller/provider profiles for native enrollment, then
+`advance` builds facts and performs one normalization or expansion step. Each
+owner change creates new profiles and yields for fresh selection resolution
+against the frozen selected universe. Tokens retain their original owner and
+profile identities; replacing rows cannot make an old token valid again.
+Provider body/control/exit facts retain their original owners, while argument
+capture and enclosing context facts belong to the caller. Provenance caches are
+separate for those arenas. The host supplies exact native PROC relocation
+ordinals; executable B/L procedure order excludes declarations and is never an
+ordinal oracle. These operational selectors do not grant selection or readiness
+authority. Standalone CLI input remains one source without native enrollment.
 
 ### Program-default entry and initializers
 

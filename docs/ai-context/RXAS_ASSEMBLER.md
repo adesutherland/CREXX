@@ -92,6 +92,10 @@ clears its result before target resolution; counted and fixed forms do not.
 Fixed `CALL1` through `CALL4` require a bytecode target. The generated Level L
 catalogue projects these native contracts rather than maintaining another
 instruction admission table.
+Shared flow reports a reached fixed call's encoded arity independently of
+pointer-identity precision. Each captured argument still reports unknown active
+storage/slot bindings when its snapshot cannot prove them. Counted windows keep
+their separate count/presence and preparation requirements.
 
 The same generated catalog projects the VM-owned `rxvmentry.h` default-entry
 inventories through `programdefaultcontract()`, `programdefaultsignals()`,
@@ -865,6 +869,13 @@ existing handlers and do not change VM or RXBIN semantics.
   Unreviewed CONCAT implementations retain an unknown intrinsic callback
   inventory; buffer replacement alone no longer creates a finalizer route.
 - `rxop_signal_contract()` describes intrinsic instruction signals.
+  The canonical context read/write inventory is independent: reviewed numeric
+  getters/setters, SAY/SAYX and MKREF have declared intrinsic context access.
+  SAY/SAYX byte output and MKREF reference identity work access no numeric
+  fields even while their intrinsic signal inventory remains unresolved.
+  Output locale/external dependencies, reference ownership and callback
+  envelopes remain separate; Level L still includes a possible callback's
+  complete numeric footprint. Unreviewed context access stays unknown.
   `rxop_execution_signal_contract()` additionally accounts for hooks that may
   request an interrupt in the active context. Native CFG snapshots retain both
   contracts; operation-caused callback edges use unknown names/checkpoints.
@@ -935,7 +946,7 @@ in the shared baseline.
 | `lltargetcfg..graph` | Normal/table/call/return/signal/resume/unwind/terminal and explicit unknown paths, checked handler/save owners, correlated policy alternatives and feasible edges. Cold edges name crossed lexical regions and phase-active actions. | `target-cfg`, `target-signal-cfg`, `target-generic-flow` |
 | `lltargetflow..analyse` | Separate slot/active/base/entry/storage identities; published subvalues and individual flags; conversion dependencies, aliases, ownership, reference lifetimes and liveness. `policiesat/policyat` and `policieson/policyon` retain whole handler/save-stack alternatives. `conversionat/conversionon` check captured source component/context identities. | `target-flow`, `target-generic-flow`, `target-binding-recipe`, `target-site-facets` |
 | `lltargetsummary..analyse` | Direct/transitive may/must/unknown procedure effects, finite normal-return existence, independent call layout and storage footprints. `outwardeffect` describes an actual retained call after normal return. `contextrestoration` reports changed fields, literal/saved GET/SET choices, ordinary return sites and potential cold edges; it grants no CALL deletion permission. Cold actions contribute edge effects, not reads at metadata declarations. | `target-summary`, `target-context-restoration`, `target-execution-context` |
-| `lltargetnormalize..normalize/explicit/bindings/placement` | Atomic owned-local dirty-read clear/warnings, original-layout explicit-index decoding, and canonical compound borrowed-binding lowering. `bindings` selects multi-step g/a1+ UNLINK recipes by typed effects, preserves ordered scalar capture and field/setter behavior, and leaves unrelated catchable fused instructions intact. Shared `placement` checks reachable ordinary child and feasible signal-handler physical observers, optionally reusing exact flow; unresolved inherited policy stays unknown. Unknown, invalid and exhausted requests retain the exact input. | `foundation-normalize`, `target-normalization-site`, `target-normalization-preservation` |
+| `lltargetnormalize..normalize/explicit/bindings/placement` | Atomic owned-local dirty-read clear/warnings, original-layout explicit-index decoding, and canonical compound borrowed-binding lowering. `bindings` selects multi-step g/a1+ UNLINK recipes by typed effects, preserves ordered scalar capture and field/setter behavior, and leaves unrelated catchable fused instructions intact. Shared `placement` checks reachable ordinary child and feasible signal-handler physical observers, optionally reusing exact flow. Checked main and its private exact descendants use a closed source call/handler inventory, including ancestor-installed handlers, without solving inherited destinations; signal CFG/cleanup uncertainty remains separate. Exposed/additional ingress, initializers and unclosed callback/foreign routes retain unknown. Unknown, invalid and exhausted requests retain the exact input. | `foundation-normalize`, `target-normalization-site`, `target-normalization-preservation` |
 | `lltargetremap` | Checked typed register/reference/source/metadata relocation, exact module/global providers, affine register growth and `mapping.banks(function,prefix,suffix)` for an owned prefix plus borrowed suffix. Bank mapping preserves argument-relative addressed references; packed windows still require a separate call-layout proof. Generic same-activation event correspondence is independent of inlining admission. | `target-module-remap`, `target-bank-remap`, `target-cold-metadata`, `target-correspondence` |
 
 The controls live in `research/level-l/toolchain/tests/`. Constructed rich
@@ -1150,9 +1161,12 @@ their independent phases. No resource or SSA absence query controls this
 worklist, and a view supplies neither resource freshness nor a no-hook theorem.
 Repeated record walks and policy-name byte scans consume the same work budget.
 Signal property `POLICY_WRITE` (8) denotes a structural handler-table transfer;
-`PENDING_WRITE` (32) denotes pending-bit control. `BPOFF` retains its typed
-BREAKPOINT-disable effect but only clears the pending bit, preserving an
-installed handler. Its opaque effect and optimizer barrier remain observable.
+`PENDING_WRITE` (32) denotes pending-bit control. Bare `BPON` and `BPOFF`
+retain their typed BREAKPOINT-enable-existing/disable effects but only set or
+clear the pending bit, preserving an installed handler. Neither observes
+physical code or frames; their opaque effects and optimizer barriers remain
+observable. `BPON procedure()` installs a handler and retains its separate
+structural-policy and DEBUG observation contracts.
 
 Stage 4 adds `assembler/rxas_flow_signal.c`, a second demand-driven epoch
 cache layered on the structural result. Handler policy is modeled as a sparse

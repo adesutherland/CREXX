@@ -141,10 +141,69 @@ main: procedure = .int expose checks failures
   call check(last.status() = 0,'small request succeeds after malformed and over-budget requests')
   call inlinechecks(frontend,nl)
   call entrychecks(frontend,nl)
+  call initializerchecks(frontend,nl)
   call coldchecks(frontend,nl)
   say 'RXAS_IO|checks=' || checks || '|failures=' || failures
   if failures > 0 then return 1
   return 0
+
+/** Initializer registration is existing handwritable metadata. Its ordered
+ * typed rows survive the same reader/writer as ordinary callable metadata. */
+initializerchecks: procedure = .void
+  arg frontend = .llrxasinput..reader, nl = .string
+  mode = .int; registration = .string
+  text = '.globals=0' || nl
+  do mode = 1 to 2
+    name = word('boot_a boot_b',mode)
+    text = text || name || '() .locals=0' || nl
+    text = text || '.meta "fixture.' || name || '"="b" ".void" ' || name || '() ""' || nl
+    text = text || '.meta "fixture.' || name || '"=".initializer" ".void" ' || name || '() ""' || nl || 'ret' || nl
+  end
+  parsed = frontend.parse(text as .binary,'initializers','fixture:initializers')
+  call check(parsed.status() = 0,'canonical initializer registrations parse: ' || parsed.error())
+  if parsed.status() = 0 then do
+    source = parsed.result()
+    call check(initializerrows(source),'ordered private initializer fields retain exact types and values')
+    emitted = llrxasoutput..render(reference source)
+    call check(emitted.error() = '','initializer registrations render')
+    if emitted.error() = '' then do
+      output = emitted.output()
+      call check(output.text() = text,'initializer registrations retain their exact metadata-chain order and spelling')
+      again = frontend.parse(output.text() as .binary,'initializers-roundtrip','fixture:initializers-roundtrip')
+      call check(again.status() = 0,'rendered initializer registrations parse again: ' || again.error())
+      if again.status() = 0 then call check(initializerrows(again.result()),'roundtrip preserves ordered typed initializer registrations')
+    end
+  end
+  do mode = 1 to 4
+    select mode
+      when 1 then registration = '.meta "fixture.boot"=".initializer" ".void"'
+      when 2 then registration = '.meta "fixture.boot"=".initializer" ".int" boot() ""'
+      when 3 then registration = '.meta "fixture.boot"=".initializer" ".void" boot() "arg"'
+      otherwise registration = '.meta "fixture.boot"=".initializer" ".void" "boot" ""'
+    end
+    invalid = frontend.parse(('boot() .locals=0' || nl || registration || nl || 'ret' || nl) as .binary,'initializer-invalid-' || mode,'fixture:initializer-invalid')
+    call check(invalid.status() <> 0 & pos('initializer metadata requires',invalid.error()) > 0,'malformed initializer arity/type/arguments/target refuses ' || mode || ': ' || invalid.error())
+  end
+  return
+
+initializerrows: procedure = .int
+  arg source = .lltarget..module
+  i = .int; count = 0; item = .lltarget..record; value = .lltarget..operand
+  do i = 1 to source.records()
+    item = source.record(i)
+    if item.kind() <> '.meta' | item.operands() < 2 then iterate
+    value = item.operand(2)
+    if value.text() <> '.initializer' then iterate
+    count = count + 1
+    if count > 2 | item.operands() <> 5 then return 0
+    name = word('boot_a boot_b',count)
+    value = item.operand(1); if value.kind() <> 'S' | value.text() <> ('fixture.' || name) then return 0
+    value = item.operand(3); if value.kind() <> 'S' | value.text() <> '.void' then return 0
+    value = item.operand(4); if value.kind() <> 'P' | value.text() <> name then return 0
+    body = source.body(source.procedureid(name)); if body.expose() <> '' then return 0
+    value = item.operand(5); if value.kind() <> 'S' | value.length() <> 0 then return 0
+  end
+  return count = 2
 
 /** A handwritten metadata client: PCs are derived from four LOADs (3 cells
  * each) followed by RET (2). No inliner or native-output oracle participates. */

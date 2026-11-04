@@ -487,7 +487,10 @@ callcauseroutes: procedure = .int
   end
   failures = failures + check(staticcauses = 3 & selected.valid(),'same-name WINDOW, FRAME_LAYOUT and FRAME_ALLOCATION remain three typed local routes ' || mode)
   failures = failures + check(provider > 0 & callbacks > 0 & ambient > 0,'provider wildcard remains separate from unattributed operation callback and ambient routes ' || mode)
-  if mode = 3 then failures = failures + check(initializer > 0,'propagated initializer fallback FAILURE is not a complete signal-name proof')
+  if mode = 3 then do
+    failures = failures + check(initializer > 0,'propagated initializer fallback FAILURE is not a complete signal-name proof')
+    failures = failures + check(profile.callexacttarget(called) = 0 & profile.callbackpolicyunknown(called),'unavailable qualified foreign target cannot borrow the ordinary bytecode child policy contract')
+  end
   if mode = 4 then failures = failures + check(gaps > 0,'earlier callback policy gaps remain unattributed to the later CALL cause')
   replacement = .lltarget..draft('call.cause.replacement.' || mode,'fixture:call.cause.replacement',0)
   replacementat = replacement.synthetic('replace proof owner with another initialized checked module')

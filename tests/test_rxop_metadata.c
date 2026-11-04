@@ -467,9 +467,12 @@ static void check_observation_masks(void) {
     check(rxop_observation_mask(OP_METALINKPREG_REG_REG) == RXOP_ACTIVATION_FRAME &&
               rxop_observation_mask(OP_METALOADMODULE_REG_REG) == RXOP_ACTIVATION_MODULE &&
               rxop_observation_mask(OP_METALOADINST_REG_REG_REG) == RXOP_ACTIVATION_CODE &&
-              rxop_observation_mask(OP_BPON) == RXOP_ACTIVATION_DEBUG &&
+              rxop_observation_mask(OP_BPON_FUNC) == RXOP_ACTIVATION_DEBUG &&
               rxop_observation_mask(OP_RESERVED_088) == RXOP_ACTIVATION_UNKNOWN,
           "named observation bits distinguish frame/module/code/debug/unknown", NULL);
+    check(rxop_observation_mask(OP_BPON) == RXOP_ACTIVATION_NONE &&
+              rxop_observation_mask(OP_BPOFF) == RXOP_ACTIVATION_NONE,
+          "pending breakpoint enable/disable does not observe physical code or frames", NULL);
     check(rxop_observation_mask(OP_SAY_REG) == RXOP_ACTIVATION_NONE &&
               rxop_callback_obligations(OP_SAY_REG) == RXOP_CALLBACK_HOST,
           "empty intrinsic activation observation does not remove SAY's host route", NULL);
@@ -693,6 +696,13 @@ static void check_output_intrinsic_footprints(void) {
                   rxop_host_callbacks(opcode) && rxop_residual_observable(opcode) &&
                   rxop_signal_contract(opcode).state == RXOP_SIGNAL_STATE_UNKNOWN,
               "known intrinsic output footprint retains opaque host, signal and observable residuals",
+              &op_table[opcode]);
+        check(rxop_context_read_mask(opcode) ==
+                      (RXOP_CONTEXT_EXTERNAL | RXOP_CONTEXT_LOCALE) &&
+                  rxop_context_write_mask(opcode) == RXOP_CONTEXT_READ_NONE &&
+                  rxop_callback_obligations(opcode) == RXOP_CALLBACK_HOST &&
+                  rxop_execution_signal_contract(opcode).state == RXOP_SIGNAL_STATE_UNKNOWN,
+              "known intrinsic output context access retains external dependencies and the host envelope",
               &op_table[opcode]);
     }
     for (i = 0; i < sizeof(getters) / sizeof(getters[0]); ++i) {
@@ -1754,7 +1764,8 @@ int main(void) {
                           "policy source operand has the wrong type", op);
             }
         } else if (signal.properties & RXOP_SIGNAL_PROP_PENDING_WRITE) {
-            check(signal.policy_effect == RXOP_POLICY_EFFECT_BREAKPOINT_DISABLE &&
+            check((signal.policy_effect == RXOP_POLICY_EFFECT_BREAKPOINT_ENABLE_EXISTING ||
+                       signal.policy_effect == RXOP_POLICY_EFFECT_BREAKPOINT_DISABLE) &&
                       signal.policy_source == RXOP_SIGNAL_SOURCE_STATIC_NAMES &&
                       signal.policy_source_operand == SIZE_MAX && signal.policy_static_name &&
                       strcmp(signal.policy_static_name, "BREAKPOINT") == 0 &&
@@ -1992,8 +2003,10 @@ int main(void) {
               !rxop_callback_obligations(OP_MKREF_REG_REG) &&
               (rxop_effects(OP_MKREF_REG_REG).semantics & RXOP_SEM_REFERENCE_CREATE) &&
               rxop_effects(OP_MKREF_REG_REG).optimizer_barrier &&
+              rxop_context_read_mask(OP_MKREF_REG_REG) == RXOP_CONTEXT_EXTERNAL &&
+              rxop_context_write_mask(OP_MKREF_REG_REG) == RXOP_CONTEXT_READ_NONE &&
               rxop_signal_contract(OP_MKREF_REG_REG).state == RXOP_SIGNAL_STATE_UNKNOWN,
-          "MKREF creates a reference identity without a COPY hook while retaining unresolved intrinsic control", NULL);
+          "MKREF creates a reference identity without numeric access or a COPY hook while retaining unresolved intrinsic control", NULL);
     check((rxop_callback_inputs(OP_COPY_REG_REG, 1) & RXOP_COMPONENT_NATIVE_PAYLOAD) &&
               (rxop_callback_inputs(OP_BCOPY_REG_REG, 1) & RXOP_COMPONENT_NATIVE_PAYLOAD) &&
               !rxop_callback_inputs(OP_MOVE_REG_REG, 1) &&
@@ -2111,15 +2124,29 @@ int main(void) {
               !strcmp(signal.static_names, "INVALID_SIGNAL_CODE|FAILURE"),
           "signal-stack self-errors are terminal and include allocation failure",
           &op_table[OP_SIGPUSH_STRING]);
-    signal = rxop_signal_contract(OP_BPOFF);
-    check(signal.state == RXOP_SIGNAL_STATE_NONE &&
-              (signal.properties & RXOP_SIGNAL_PROP_PENDING_WRITE) &&
-              !(signal.properties & RXOP_SIGNAL_PROP_POLICY_WRITE) &&
-              signal.policy_effect == RXOP_POLICY_EFFECT_BREAKPOINT_DISABLE &&
-              signal.dependencies == RXOP_SIGNAL_DEP_NONE &&
-              signal.policy_static_name &&
-              strcmp(signal.policy_static_name, "BREAKPOINT") == 0,
-          "pending breakpoint control falsely replaces structural policy", &op_table[OP_BPOFF]);
+    {
+        static const int pending_controls[] = { OP_BPON, OP_BPOFF };
+        static const RxOpSignalPolicyEffect pending_effects[] = {
+            RXOP_POLICY_EFFECT_BREAKPOINT_ENABLE_EXISTING,
+            RXOP_POLICY_EFFECT_BREAKPOINT_DISABLE
+        };
+        size_t pending;
+        for (pending = 0; pending < sizeof(pending_controls) / sizeof(pending_controls[0]); ++pending) {
+            int opcode = pending_controls[pending];
+            signal = rxop_signal_contract(opcode);
+            check(signal.state == RXOP_SIGNAL_STATE_NONE &&
+                      signal.phase == RXOP_SIGNAL_PHASE_NONE &&
+                      signal.properties == RXOP_SIGNAL_PROP_PENDING_WRITE &&
+                      signal.policy_effect == pending_effects[pending] &&
+                      signal.dependencies == RXOP_SIGNAL_DEP_NONE &&
+                      signal.policy_source == RXOP_SIGNAL_SOURCE_STATIC_NAMES &&
+                      signal.policy_source_operand == SIZE_MAX &&
+                      signal.policy_static_name &&
+                      strcmp(signal.policy_static_name, "BREAKPOINT") == 0,
+                  "pending breakpoint control preserves structural policy and its exact enable/disable action",
+                  &op_table[opcode]);
+        }
+    }
     check_propagated_call_metadata(OP_CALL_FUNC, 0);
     check_propagated_call_metadata(OP_CALL_REG_FUNC, 1);
     check_propagated_call_metadata(OP_CALL_REG_FUNC_REG, 1);
@@ -2620,6 +2647,11 @@ int main(void) {
               rxop_context_write_mask(OP_NUMSCI_INT_INT_INT) == RXOP_CONTEXT_ALL_NUMERIC &&
               (rxop_context_read_mask(OP_DADD_REG_REG_REG) & RXOP_CONTEXT_ALL_NUMERIC),
           "context dependencies distinguish getters, setters and decimal reads", NULL);
+    check((rxop_context_read_mask(OP_READLINE_REG) & RXOP_CONTEXT_UNKNOWN) &&
+              (rxop_context_write_mask(OP_READLINE_REG) & RXOP_CONTEXT_UNKNOWN) &&
+              rxop_context_read_mask(OP_RESERVED_088) == RXOP_CONTEXT_UNKNOWN &&
+              rxop_context_write_mask(-1) == RXOP_CONTEXT_UNKNOWN,
+          "unreviewed and unavailable intrinsic context access cannot borrow a known empty numeric row", NULL);
     check(rxop_definition_components(OP_LOAD_REG_INT, 0) == RXOP_COMPONENT_INTEGER &&
               rxop_literal_operand(OP_LOAD_REG_INT) == 2 &&
               rxop_definition_components(OP_COPY_REG_REG, 0) == 0 &&

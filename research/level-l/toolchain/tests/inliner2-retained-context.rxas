@@ -1,11 +1,15 @@
-* A changed numeric view remains an explicitly unimplemented exit duty in block 1.
+* The result is copied under the helper's digits; the caller's view is restored.
 .globals=0
-main() .locals=2 .entry=program-default
+main() .locals=3 .entry=program-default
+setnumdgts 23
 null r0
 load r0,7
 call1 r1,context(),r0
 itos r1
 say r1
+getnumdgts r2
+itos r2
+say r2
 ret 0
 context() .locals=0
 setnumdgts 7

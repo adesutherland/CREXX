@@ -2133,17 +2133,47 @@ RxOpRelocationKind rxop_operand_relocation(int opcode, size_t operand_index) {
     }
 }
 
+/* Complete intrinsic context access, independent of the signal inventory.
+ * Keep each reviewed row's reads and writes together. SAY's byte output and
+ * MKREF's reference identity work access no numeric field; their external
+ * dependencies, unresolved intrinsic signals and separate callback envelopes
+ * remain obligations. An unlisted RXSC_UNKNOWN row still stays unknown. */
+#define RXOP_INTRINSIC_CONTEXT_ROWS(ROW) \
+    ROW(GETNUMDGTS_REG, RXOP_CONTEXT_DIGITS, RXOP_CONTEXT_READ_NONE) \
+    ROW(GETNUMFUZ_REG, RXOP_CONTEXT_FUZZ, RXOP_CONTEXT_READ_NONE) \
+    ROW(GETNUMFRM_REG, RXOP_CONTEXT_FORM, RXOP_CONTEXT_READ_NONE) \
+    ROW(GETNUMCAS_REG, RXOP_CONTEXT_CASE, RXOP_CONTEXT_READ_NONE) \
+    ROW(GETNUMSTD_REG, RXOP_CONTEXT_STANDARD, RXOP_CONTEXT_READ_NONE) \
+    ROW(SETNUMDGTS_REG, RXOP_CONTEXT_READ_NONE, RXOP_CONTEXT_DIGITS) \
+    ROW(SETNUMDGTS_INT, RXOP_CONTEXT_READ_NONE, RXOP_CONTEXT_DIGITS) \
+    ROW(SETNUMFUZ_REG, RXOP_CONTEXT_READ_NONE, RXOP_CONTEXT_FUZZ) \
+    ROW(SETNUMFUZ_INT, RXOP_CONTEXT_READ_NONE, RXOP_CONTEXT_FUZZ) \
+    ROW(SETNUMFRM_REG, RXOP_CONTEXT_READ_NONE, RXOP_CONTEXT_FORM) \
+    ROW(SETNUMFRM_INT, RXOP_CONTEXT_READ_NONE, RXOP_CONTEXT_FORM) \
+    ROW(SETNUMCAS_REG, RXOP_CONTEXT_READ_NONE, RXOP_CONTEXT_CASE) \
+    ROW(SETNUMCAS_INT, RXOP_CONTEXT_READ_NONE, RXOP_CONTEXT_CASE) \
+    ROW(SETNUMSTD_REG, RXOP_CONTEXT_READ_NONE, RXOP_CONTEXT_STANDARD) \
+    ROW(SETNUMSTD_INT, RXOP_CONTEXT_READ_NONE, RXOP_CONTEXT_STANDARD) \
+    ROW(NUMSCI_INT_INT_INT, RXOP_CONTEXT_READ_NONE, RXOP_CONTEXT_ALL_NUMERIC) \
+    ROW(NUMENG_INT_INT_INT, RXOP_CONTEXT_READ_NONE, RXOP_CONTEXT_ALL_NUMERIC) \
+    ROW(SAY_REG, RXOP_CONTEXT_EXTERNAL | RXOP_CONTEXT_LOCALE, RXOP_CONTEXT_READ_NONE) \
+    ROW(SAYX_REG, RXOP_CONTEXT_EXTERNAL | RXOP_CONTEXT_LOCALE, RXOP_CONTEXT_READ_NONE) \
+    ROW(SAYX_STRING, RXOP_CONTEXT_EXTERNAL | RXOP_CONTEXT_LOCALE, RXOP_CONTEXT_READ_NONE) \
+    ROW(SAY_INT, RXOP_CONTEXT_EXTERNAL | RXOP_CONTEXT_LOCALE, RXOP_CONTEXT_READ_NONE) \
+    ROW(SAY_FLOAT, RXOP_CONTEXT_EXTERNAL | RXOP_CONTEXT_LOCALE, RXOP_CONTEXT_READ_NONE) \
+    ROW(SAY_STRING, RXOP_CONTEXT_EXTERNAL | RXOP_CONTEXT_LOCALE, RXOP_CONTEXT_READ_NONE) \
+    ROW(SAY_CHAR, RXOP_CONTEXT_EXTERNAL | RXOP_CONTEXT_LOCALE, RXOP_CONTEXT_READ_NONE) \
+    ROW(MKREF_REG_REG, RXOP_CONTEXT_EXTERNAL, RXOP_CONTEXT_READ_NONE)
+
 unsigned int rxop_context_read_mask(int opcode) {
     RxOpSignalContract signal = rxop_signal_contract(opcode);
     RxOpEffects effects = rxop_effects(opcode);
     unsigned int mask = 0;
     if (effects.state != RXOP_EFFECT_CLASSIFIED) return RXOP_CONTEXT_UNKNOWN;
     switch (opcode) {
-        case OP_GETNUMDGTS_REG: return RXOP_CONTEXT_DIGITS;
-        case OP_GETNUMFUZ_REG: return RXOP_CONTEXT_FUZZ;
-        case OP_GETNUMFRM_REG: return RXOP_CONTEXT_FORM;
-        case OP_GETNUMCAS_REG: return RXOP_CONTEXT_CASE;
-        case OP_GETNUMSTD_REG: return RXOP_CONTEXT_STANDARD;
+#define RXOP_CONTEXT_READ_ROW(NAME, READS, WRITES) case OP_##NAME: return READS;
+        RXOP_INTRINSIC_CONTEXT_ROWS(RXOP_CONTEXT_READ_ROW)
+#undef RXOP_CONTEXT_READ_ROW
         default: break;
     }
     if ((opcode >= OP_DADD_REG_REG_REG && opcode <= OP_DMOD_REG_DECIMAL_REG) ||
@@ -2164,23 +2194,15 @@ unsigned int rxop_context_write_mask(int opcode) {
     if (rxop_effects(opcode).state != RXOP_EFFECT_CLASSIFIED)
         return RXOP_CONTEXT_UNKNOWN;
     switch (opcode) {
-        case OP_SETNUMDGTS_REG:
-        case OP_SETNUMDGTS_INT: return RXOP_CONTEXT_DIGITS;
-        case OP_SETNUMFUZ_REG:
-        case OP_SETNUMFUZ_INT: return RXOP_CONTEXT_FUZZ;
-        case OP_SETNUMFRM_REG:
-        case OP_SETNUMFRM_INT: return RXOP_CONTEXT_FORM;
-        case OP_SETNUMCAS_REG:
-        case OP_SETNUMCAS_INT: return RXOP_CONTEXT_CASE;
-        case OP_SETNUMSTD_REG:
-        case OP_SETNUMSTD_INT: return RXOP_CONTEXT_STANDARD;
-        case OP_NUMSCI_INT_INT_INT:
-        case OP_NUMENG_INT_INT_INT: return RXOP_CONTEXT_ALL_NUMERIC;
+#define RXOP_CONTEXT_WRITE_ROW(NAME, READS, WRITES) case OP_##NAME: return WRITES;
+        RXOP_INTRINSIC_CONTEXT_ROWS(RXOP_CONTEXT_WRITE_ROW)
+#undef RXOP_CONTEXT_WRITE_ROW
         default:
             return rxop_signal_contract(opcode).dependencies & RXOP_SIGNAL_DEP_UNKNOWN
                     ? RXOP_CONTEXT_UNKNOWN : RXOP_CONTEXT_READ_NONE;
     }
 }
+#undef RXOP_INTRINSIC_CONTEXT_ROWS
 
 unsigned int rxop_observation_mask(int opcode) {
     return rxop_activation_effects(opcode) &

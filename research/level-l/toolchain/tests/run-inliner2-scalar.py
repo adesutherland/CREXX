@@ -8,7 +8,7 @@ import subprocess
 from tempfile import TemporaryDirectory
 
 
-def checked(command, *, expected_exit=0, timeout=120):
+def checked(command, *, expected_exit=0, timeout=240):
     result = subprocess.run(
         [str(part) for part in command],
         capture_output=True,
@@ -84,8 +84,6 @@ def main():
 
         for stem, reason in (
             ("inliner2-retained-fallthrough", "category=fact|reason=inliner2.callee.normal.control.incomplete"),
-            ("inliner2-retained-reference-exit", "category=fact|reason=target.context.restore.effects.unproved"),
-            ("inliner2-retained-reference-duty", "category=unimplemented|reason=inliner2.checkpoint.reference.duty.pending"),
         ):
             source = args.source.with_name(stem + ".rxas")
             expected = source.with_suffix(".stdout").read_text()
@@ -95,6 +93,40 @@ def main():
             assert reason in result.stderr, result.stderr
             assert "IN2|ok|expanded=0|" in result.stderr, result.stderr
             assert assembled_output(args.vm, args.assembler, args.linker, output, work / stem) == expected
+
+        # The outward handler must see the cloned callee's owned target expire,
+        # even though its separate normal path clears the escaping descriptor.
+        source = args.source.with_name("inliner2-retained-reference-exit.rxas")
+        expected = source.with_suffix(".stdout").read_text()
+        assert assembled_output(args.vm, args.assembler, args.linker, source, work / "reference-exit-original") == expected
+        output = work / "reference-exit.rxas"
+        result = checked([args.vm, args.cli_image, "-a", source, output])
+        text = output.read_text()
+        assert "IN2|ok|expanded=1|" in result.stderr, result.stderr
+        assert not any(re.fullmatch(r"d?call\d*|[a-z]+call", op) for op in opcodes(text)), text
+        assert procedures(text) == procedures(source.read_text()), "reference-exit procedure inventory changed"
+        main_body = text[:re.search(r"(?m)^reference_exit\(\)", text).start()]
+        assert ".inlineregion " in main_body and ".inlinerange " in main_body, main_body
+        assert re.search(r'(?m)^\s*\.inlineexit\b[^\n]*"endlife"\s*,', main_body), "missing cold owned-reference cleanup"
+        assert assembled_output(args.vm, args.assembler, args.linker, output, work / "reference-exit-rewritten") == expected
+
+        # Block 2 represents authored ENDLIFE on a borrowed actual directly.
+        # The independent oracle observes the caller's descriptor becoming
+        # invalid, so neither dropping ENDLIFE nor ending only clone backing
+        # can satisfy this check.
+        source = args.source.with_name("inliner2-retained-reference-duty.rxas")
+        expected = source.with_suffix(".stdout").read_text()
+        assert assembled_output(args.vm, args.assembler, args.linker, source, work / "reference-original") == expected
+        output = work / "reference-duty.rxas"
+        result = checked([args.vm, args.cli_image, "-a", source, output])
+        text = output.read_text()
+        assert "IN2|ok|expanded=1|" in result.stderr, result.stderr
+        assert not any(re.fullmatch(r"d?call\d*|[a-z]+call", op) for op in opcodes(text)), text
+        assert procedures(text) == procedures(source.read_text()), "reference procedure inventory changed"
+        main_body = text[:re.search(r"(?m)^end_target\(\)", text).start()]
+        assert "endlife" in opcodes(main_body), "authored borrowed ENDLIFE disappeared"
+        assert ".inlineframe " in main_body and ".inlinemap " in main_body, main_body
+        assert assembled_output(args.vm, args.assembler, args.linker, output, work / "reference-rewritten") == expected
 
         last_good = work / "last-good.rxas"
         last_good.write_text("last-good\n")

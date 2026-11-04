@@ -6,6 +6,7 @@ import lltarget
 import lltargettransfer
 import lltargetcfg
 import lltargetflow
+import lltargetbodyview
 import lltargetnormalize
 import llrxasinput
 import llrxasoutput
@@ -277,7 +278,7 @@ scratchforms: procedure = .int
  * that physical slot the captured integer 5. Handler procedure reachability
  * comes from the policy installation, not an ordinary call action. */
 placementforms: procedure = .int
-  failures = 0; nl = '0a'x; affected = .int[]
+  failures = 0; nl = '0a'x; affected = .int[]; mode = .int
   text = '.globals=0' || nl || 'main() .locals=1 .entry=program-default' || nl || 'null r0' || nl || 'load r0,5' || nl || 'call1 r0,mutate(),r0' || nl || 'ret 0' || nl
   text = text || 'mutate() .locals=1' || nl || 'null r0' || nl || 'load r0,73' || nl || 'igetunlink a1,a1' || nl
   text = text || 'sigcall observe(),"OTHER"' || nl || 'signal "OTHER","x"' || nl || 'ret a1' || nl
@@ -301,6 +302,28 @@ placementforms: procedure = .int
   checked = lltargetnormalize..placement(reference safe,affected,10000000,67108864,reference flow)
   failures = failures + check(checked.status() = 'keep' & checked.result().identity() = safe.identity(),'checked layout without physical observers is accepted')
   failures = failures + check(checked.reservedwork() > 0 & checked.reservedwork() < flow.usedwork(),'placement reuses prepared flow rather than charging its existing analysis again')
+  /* Repeated peer iteration must rebind its aliases without clearing the
+   * previous borrowed flow/module. A second owner exposes that lifetime. */
+  peerowner = safe; peerprofile = .lltargettransfer..profile(reference peerowner)
+  peercfg = .lltargetcfg..graph(reference peerowner,reference peerprofile)
+  peerflow = .lltargetflow..analysis(reference peerowner,reference peerprofile,reference peercfg)
+  failures = failures + check(peerflow.status() = 'ok','independent peer placement flow prepares')
+  if peerflow.status() <> 'ok' then return failures
+  peers = .lltargetbodyview..providers()
+  accepted = peers.add(reference peerflow)
+  failures = failures + check(accepted,'placement registry accepts a distinct peer owner')
+  accepted = peers.add(reference flow)
+  failures = failures + check(accepted & peers.count() = 2,'placement registry retains both exact flow owners')
+  safeid = safe.identity(); peerid = peerowner.identity(); flowid = flow.identity(); peerflowid = peerflow.identity()
+  savedwork = flow.usedwork(); peerwork = peerflow.usedwork()
+  do round = 1 to 2
+    checked = lltargetnormalize..placement(reference safe,affected,10000000,67108864,reference flow,peers)
+    failures = failures + check(checked.status() = 'keep','repeated multi-owner placement remains observer-free ' || round)
+    if checked.status() <> 'keep' then do; say checked.message(); return failures; end
+    failures = failures + check(safe.valid() & peerowner.valid() & safe.identity() = safeid & peerowner.identity() = peerid,'peer iteration preserves both borrowed modules ' || round)
+    failures = failures + check(flow.matches(reference safe) & peerflow.matches(reference peerowner) & flow.identity() = flowid & peerflow.identity() = peerflowid,'peer iteration preserves both exact flow owners ' || round)
+    failures = failures + check(flow.usedwork() >= savedwork & peerflow.usedwork() >= peerwork,'both flow counters remain usable after placement ' || round)
+  end
   foreign = safe; checked = lltargetnormalize..placement(reference foreign,affected,10000000,67108864,reference flow)
   failures = failures + check(checked.status() = 'invalid' & checked.result().identity() = foreign.identity(),'placement rejects flow belonging to a distinct module owner')
   /* An unmarked root has genuinely unspecified inherited policy. It cannot
@@ -312,6 +335,35 @@ placementforms: procedure = .int
   if parsed.status() <> 0 then return failures
   inherited = parsed.result(); checked = lltargetnormalize..bindings(reference inherited)
   failures = failures + check(checked.status() = 'unknown' & pos('policy.context.unproved',checked.message()) > 0 & checked.result().identity() = inherited.identity(),'unknown inherited handler context preserves the original layout')
+  /* The same reached handler inventory is safe for ordinary event access,
+   * but a physical-parent read must still veto changing checked main. */
+  do mode = 0 to 2
+    text = '.globals=0' || nl || 'main() .locals=1 .entry=program-default' || nl || 'null r0' || nl
+    text = text || 'sigcall frame_handler(),"OTHER"' || nl || 'call relay()' || nl || 'ret 0' || nl
+    text = text || 'relay() .locals=0'
+    if mode = 2 then text = text || ' .expose=published.relay'
+    text = text || nl || 'signal "OTHER","event"' || nl || 'ret' || nl
+    text = text || 'frame_handler() .locals=2' || nl || 'null r0' || nl || 'null r1' || nl
+    if mode <> 1 then text = text || 'linkattr1 r0,a1,5' || nl || 'unlink r0' || nl
+    else text = text || 'load r1,0' || nl || 'metalinkpreg r0,r1' || nl
+    text = text || 'ret' || nl
+    parsed = reader.parse(text as .binary,'rooted-placement.rxas','fixture:placement.rooted.' || mode)
+    failures = failures + check(parsed.status() = 0,'rooted child/handler observer control parses ' || mode)
+    if parsed.status() <> 0 then return failures
+    bounded = parsed.result(); affected[1] = bounded.procedureid('main')
+    profile = .lltargettransfer..profile(reference bounded)
+    failures = failures + check(profile.executionreason() = 'target.context.call.policy.unproved','authored policy does not become an unchanged inherited-default proof ' || mode)
+    checked = lltargetnormalize..placement(reference bounded,affected)
+    if mode <> 1 then failures = failures + check(checked.status() = 'keep' & checked.result().identity() = bounded.identity(),'ordinary event-field access needs no inherited destination solver')
+    else failures = failures + check(checked.status() = 'unknown' & pos('physical.observation',checked.message()) > 0 & pos('procedure=frame_handler',checked.message()) > 0,'a reached physical parent observer remains a placement veto')
+    affected[1] = bounded.procedureid('relay')
+    checked = lltargetnormalize..placement(reference bounded,affected)
+    select mode
+      when 0 then failures = failures + check(checked.status() = 'keep','private helper inherits the checked root observer inventory')
+      when 1 then failures = failures + check(checked.status() = 'unknown' & checked.result().identity() = bounded.identity(),'ancestor-installed physical handler retains private-helper placement even with an earlier open callback inventory')
+      otherwise failures = failures + check(checked.status() = 'unknown' & pos('ingress.external.entry',checked.message()) > 0,'an exposed helper cannot borrow checked main ingress')
+    end
+  end
   return failures
 
 /** REFVALID snapshots its descriptor before destination cleanup. Complete

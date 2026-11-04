@@ -30,14 +30,14 @@ SUCCESSES = (
     ("nested", 2),
     ("argument-selector", 2),
     ("dirty-entry", 1),
+    ("scattered-child", 2),
 )
-CHILDREN = ("scattered-child", "valid-count", "root-tail", "root-tail-local-result")
+CHILDREN = ("valid-count", "root-tail", "root-tail-local-result")
 RETAINED_REASONS = {
     "dynamic-tail": ("inliner2.call.window.outward.permutation.pending",),
     "outward-window": ("inliner2.call.window.outward.permutation.pending",),
-    "retained-context": ("inliner2.numeric.restoration.pending",),
 }
-PANEL_NAMES = tuple(name for name, _ in SUCCESSES) + CHILDREN + ("defined-copy",) + tuple(RETAINED_REASONS)
+PANEL_NAMES = tuple(name for name, _ in SUCCESSES) + CHILDREN + ("defined-copy",) + tuple(RETAINED_REASONS) + ("retained-context",)
 CORE_NAMES = (
     "alias", "counted", "fused-swap", "returns", "scattered-child",
     "root-tail", "retained-context",
@@ -61,13 +61,17 @@ def main():
     scope = parser.add_mutually_exclusive_group()
     scope.add_argument("--core", action="store_true", help="Run the fixed seven-case Block1 gate (default)")
     scope.add_argument("--full", action="store_true", help="Run the complete 21-case fixture bank")
-    parser.add_argument("--start", choices=PANEL_NAMES, help="Run this case and the remaining panel cases")
+    selection = parser.add_mutually_exclusive_group()
+    selection.add_argument("--start", choices=PANEL_NAMES, help="Run this case and the remaining panel cases")
+    selection.add_argument("--case", choices=PANEL_NAMES, help="Run only this case from the selected panel")
     args = parser.parse_args()
     panel = PANEL_NAMES if args.full else tuple(name for name in PANEL_NAMES if name in CORE_NAMES)
     if args.start and args.start not in panel:
         parser.error("--start case is outside the core panel; use --full for the complete fixture bank")
+    if args.case and args.case not in panel:
+        parser.error("--case is outside the core panel; use --full for the complete fixture bank")
     first = panel.index(args.start) if args.start else 0
-    selected_names = set(panel[first:])
+    selected_names = {args.case} if args.case else set(panel[first:])
     failures = []
 
     def selected(name):
@@ -132,11 +136,17 @@ def main():
                 if name == "nested":
                     frames = re.findall(r"(?m)^\.inlineframe\s+(\d+)\s+(\d+)\b", text)
                     assert any(int(parent) > 0 for _, parent in frames), frames
+                if name == "scattered-child":
+                    main_body = text[:re.search(r"(?m)^scatter_relay\(\)", text).start()]
+                    setters = re.findall(r"(?m)^\s*setnumdgts\s+([^\n]+)$", main_body)
+                    assert "7" in setters and len(setters) >= 2, setters
+                    assert ".inlineregion " in main_body and ".inlinerange " in main_body, main_body
+                    assert re.search(r'(?m)^\s*\.inlineexit\b[^\n]*"digits"\s*,', main_body), main_body
                 image = assemble(output, name)
                 assert execute(image).stdout == source.with_suffix(".stdout").read_text(), name
 
-        # A real numeric child keeps its frame. The transport remains ordinary
-        # linked windows/SWAPs, while the unknown original tail is not copied.
+        # Retained child transport uses ordinary linked windows/SWAPs;
+        # the unknown original tail is not copied.
         for name in CHILDREN:
             if not selected(name):
                 continue
@@ -165,7 +175,7 @@ def main():
                 assert "copy" in operations, operations
                 assert execute(assemble(output, "defined-copy")).stdout == source.with_suffix(".stdout").read_text()
 
-        # These contexts intentionally keep their real calls until Block2.
+        # Unimplemented outward windows keep their real calls causally.
         for name, reasons in RETAINED_REASONS.items():
             if not selected(name):
                 continue
@@ -177,8 +187,25 @@ def main():
                            and any(reason in line for reason in reasons) for line in keep), (name, keep)
                 assert execute(assemble(output, name)).stdout == source.with_suffix(".stdout").read_text(), name
 
+        # Check normal numeric restoration and its cold-exit metadata together.
+        # Observe the caller's digits as well as the returned value, and keep
+        # literal restoration visible rather than relying on a real frame.
+        if selected("retained-context"):
+            with case("retained-context", failures):
+                source, output, _, text, operations = rewrite("retained-context", 1)
+                assert not any(CALL.fullmatch(op) for op in operations), operations
+                main_body = text[:re.search(r"(?m)^context\(\)", text).start()]
+                setters = re.findall(r"(?m)^\s*setnumdgts\s+([^\n]+)$", main_body)
+                assert setters == ["23", "7", "23"], setters
+                assert ".inlineregion " in main_body and ".inlinerange " in main_body, main_body
+                assert re.search(r'(?m)^\s*\.inlineexit\b[^\n]*"digits"\s*,\s*23\s*$', main_body), main_body
+                assert execute(assemble(output, "retained-context")).stdout == source.with_suffix(".stdout").read_text()
+
     suffix = "|start=" + args.start if args.start else ""
-    print(f"INLINER2_BLOCK1|failures={len(failures)}|panel=" + ("full" if args.full else "core") + suffix)
+    if args.case:
+        suffix = "|case=" + args.case
+    print(f"INLINER2_BLOCK1|failures={len(failures)}|panel=" + ("full" if args.full else "core")
+          + f"|cases={len(selected_names)}" + suffix)
     return int(bool(failures))
 
 

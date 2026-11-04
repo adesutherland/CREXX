@@ -35,13 +35,13 @@ static void finalize_payload(void *item) {
     CHECK(marked(item));
     --live_payloads;
 }
-typedef struct hook_state { int calls, outcome; } hook_state;
+typedef struct hook_state { int calls, outcome, startup_member; } hook_state;
 static int hook(rxvml_context *ctx, void *userdata,
         enum rxvml_inline_operation operation, size_t argc,
         rxvml_value *const *arguments, rxvml_value *result) {
     hook_state *state = userdata;
     rxinteger value = 0;
-    size_t base = operation == RXVML_INLINE_CHECK ? 1u : 0u;
+    size_t base = operation == RXVML_INLINE_TOKEN ? 0u : 1u;
     ++state->calls;
     CHECK(argc == base + 5u);
     CHECK(marked(arguments[0]) && marked(arguments[base]));
@@ -50,6 +50,8 @@ static int hook(rxvml_context *ctx, void *userdata,
     CHECK(!rxvml_to_int(ctx, arguments[base + 3u], &value) && value == 23);
     CHECK(!rxvml_to_int(ctx, arguments[base + 4u], &value) && value == 0);
     if (operation == RXVML_INLINE_TOKEN) CHECK(mark(result));
+    else if (operation == RXVML_INLINE_STARTUP_CHECK)
+        rxvml_set_int(result, state->startup_member);
     else rxvml_set_int(result, 37);
     return state->outcome;
 }
@@ -74,7 +76,7 @@ static void invoke(rxvml_context *ctx, rxvml_value *argument,
 int main(int argc, char **argv) {
     rxvml_context *ctx;
     rxvml_value *argument;
-    hook_state state = {0, 1};
+    hook_state state = {0, 1, 1};
     if (argc != 2) return 2;
     ctx = rxvml_create(NULL, 0u);
     CHECK(ctx != NULL);
@@ -84,6 +86,7 @@ int main(int argc, char **argv) {
     CHECK(argument && mark(argument));
     if (argument) {
         invoke(ctx, argument, "rxsig1|inline_hook.checkcap|.int|capability=.object", 0, 0);
+        invoke(ctx, argument, "rxsig1|inline_hook.startupcap|.int|capability=.object", 0, 0);
         CHECK(state.calls == 0);
         CHECK(rxvml_inline_set_callback(ctx, hook, &state) != 0);
         CHECK(rxvml_inline_seal_context(ctx) == 0);
@@ -92,12 +95,21 @@ int main(int argc, char **argv) {
         invoke(ctx, argument, "rxsig1|inline_hook.checkcap|.int|capability=.object", 0, 37);
         invoke(ctx, argument, "rxsig1|inline_hook.checkowner|.int|capability=.object", 0, 37);
         invoke(ctx, argument, "rxsig1|inline_hook.tokenowner|.object|capability=.object", 1, 0);
-        CHECK(state.calls == 3);
+        invoke(ctx, argument, "rxsig1|inline_hook.startupcap|.int|capability=.object", 0, 1);
+        invoke(ctx, argument, "rxsig1|inline_hook.startupowner|.int|capability=.object", 0, 1);
+        CHECK(state.calls == 5);
+        /* Independent routing oracle only: the real adapter owns membership
+         * and revision checks. A rejected property remains integer zero. */
+        state.startup_member = 0;
+        invoke(ctx, argument, "rxsig1|inline_hook.startupcap|.int|capability=.object", 0, 0);
+        state.startup_member = 1;
         state.outcome = -1;
         invoke(ctx, argument, "rxsig1|inline_hook.checkcap|.int|capability=.object", 0, 0);
+        invoke(ctx, argument, "rxsig1|inline_hook.startupowner|.int|capability=.object", 0, 0);
         CHECK(!rxvml_inline_set_callback(ctx, NULL, NULL));
         invoke(ctx, argument, "rxsig1|inline_hook.checkowner|.int|capability=.object", 0, 0);
-        CHECK(state.calls == 4);
+        invoke(ctx, argument, "rxsig1|inline_hook.startupcap|.int|capability=.object", 0, 0);
+        CHECK(state.calls == 8);
         rxvml_value_free(argument);
     }
     rxvml_destroy(ctx);

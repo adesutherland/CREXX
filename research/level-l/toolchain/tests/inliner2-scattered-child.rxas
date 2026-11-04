@@ -1,5 +1,5 @@
 * cREXX License (MIT). Finite scattered child window, including repeated aliases.
-* The child retains its real numeric context; the relay has no context duty.
+* The child's digits change needs normal restoration and cold-exit metadata.
 .globals=0
 main() .locals=4 .entry=program-default
 null r0

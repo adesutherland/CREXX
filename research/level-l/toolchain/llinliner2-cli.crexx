@@ -9,7 +9,7 @@ import llinliner2
 
 main: procedure = .int
   arg argv = .string[]
-  input = ''; output = ''; enabled = 1; entries = 1000000; bytes = 67108864; work = 10000000
+  input = ''; output = ''; enabled = 1; entries = 1000000; bytes = 134217728; work = 10000000
   growth = 4096; locals = 4096; depth = 32; sites = 32; i = 1
   do while i <= argv[0]
     option = argv[i]

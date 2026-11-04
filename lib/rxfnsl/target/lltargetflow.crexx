@@ -1,6 +1,6 @@
 /* cREXX License (MIT). Point and edge facts over the shared target CFG. */
 options levelb
-namespace lltargetflow expose analysis analyse valuefact storagefact lifetimefact entryread entrycoveragefact entrydemand targetfact invocationfact abicallbackfact abirow abiresource callbackfact conversionfact
+namespace lltargetflow expose analysis analyse valuefact storagefact lifetimefact entryread entrycoveragefact entrydemand targetfact invocationfact abicallbackfact abirow abiresource ownedtreefact callbackfact conversionfact
 import rxfnsb
 import llir
 import llirgraph
@@ -477,6 +477,8 @@ state: class
     return _cells[0]
   registers: method = .int
     return _map[0]
+  domains: method = .int
+    return _domains
   isunknown: method = .int
     return _unknown
   initialize: method = .void
@@ -511,6 +513,8 @@ state: class
     result = 80 + _map[0] * 56 + _cells[0] * 64 + _lookup[0] * 8 + _capacityclean[0] * 8
     do i = 1 to _cells[0]; value = _cells[i] as .cell; result = result + value.bytes(); end
     return result
+  indexbytes: method = .int
+    return _lookup[0] * 8
   mapping: method = .int
     arg reg = .int
     if reg < 1 | reg > _map[0] then return 0
@@ -603,6 +607,19 @@ state: class
     end
     call append(storage,domain,value)
     return
+  /** Explicit membership is stronger than an unknown default at that key.
+   * Exact join equality must also preserve the retained sparse coordinates. */
+  hascell: method = .int
+    arg storage = .int, domain = .int
+    if _domains > 0 & storage > 0 & domain >= 1 & domain <= _domains then do
+      key = (storage - 1) * _domains + domain
+      if key > _lookup[0] then return 0
+      return _lookup[key] > 0
+    end
+    do i = 1 to _cells[0]
+      if _storage[i] = storage & _domain[i] = domain then return 1
+    end
+    return 0
   putwork: method = .int
     arg storage = .int, domain = .int
     if storage = 0 then return _cells[0] + _lookup[0] + _lifetime[0] + 1
@@ -660,10 +677,11 @@ state: class
     end
     return result
   same: method = .int
-    arg other = .state
+    arg other = .state, exact = 0
     value = .cell; incoming = .cell
     i = .int
     if _ready <> other.ready() | _unknown <> other.isunknown() | _map[0] <> other.registers() | _cells[0] <> other.count() then return 0
+    if exact then do; if _domains <> other.domains() then return 0; end
     do i = 1 to _map[0]
       if _map[i] <> other.mapping(i) | _base[i] <> other.base(i) | _slots[i] <> other.slot(i) then return 0
       if _lifetime[i] <> other.lifetime(i) | _generation[i] <> other.generation(i) then return 0
@@ -672,6 +690,7 @@ state: class
       if capacityclean(i) <> other.capacityclean(i) then return 0
     end
     do i = 1 to _cells[0]
+      if exact then do; if other.hascell(_storage[i],_domain[i]) = 0 then return 0; end
       value = _cells[i] as .cell; incoming = other.at(_storage[i],_domain[i],0)
       if value.key() <> incoming.key() then return 0
     end
@@ -1494,6 +1513,8 @@ abiresource: class
   live: method = .int
     return _live
   referenceabsent: method = .int
+    /* Descriptor payload only. A different value may still retain an identity
+     * targeting this storage, including an inactive attribute of its tree. */
     return _referenceabsent
   nativeabsent: method = .int
     return _nativeabsent
@@ -1509,6 +1530,45 @@ abiresource: class
     return _storage > 0 & _live & other.live() & (_owner <refsame> owner) & _storage = other.storage() & _generation = other.generation()
   unknown: method = .abiresource
     return .abiresource(_owner,_storage,_generation,0,0,0,0,0)
+
+/** Whole owned-tree retirement omission, distinct from payload cleanliness.
+ * Both target identities and retained descriptor payloads must be absent,
+ * including inactive attribute capacity. Unknown never licenses omission.
+ * The point/edge owner and its frozen analysis qualify every result. */
+ownedtreefact: class
+  _owner = reference .lltargetflow..analysis
+  _identity = .int
+  _status = .string
+  _reason = .string
+  _storage = .int
+  _identityabsent = .int
+  _descriptorabsent = .int
+  *: factory
+    arg owner = reference .analysis, status = .string, reason = .string, storage = 0, identityabsent = 0, descriptorabsent = 0
+    _owner = owner; parent = dereference owner; _identity = parent.identity()
+    _status = status; _reason = reason; _storage = storage
+    _identityabsent = identityabsent; _descriptorabsent = descriptorabsent
+    return
+  valid: method = .int
+    if <refvalid>(_owner) = 0 | _status = 'invalid' then return 0
+    parent = dereference _owner
+    return parent.valid() & parent.identity() = _identity
+  status: method = .string
+    if _status = 'limit' then return 'limit'
+    if valid() = 0 then return 'invalid'
+    return _status
+  reason: method = .string
+    if _status = 'invalid' | _status = 'limit' then return _reason
+    if valid() = 0 then return 'target.ownedtree.owner.stale'
+    return _reason
+  storage: method = .int
+    return _storage
+  identityabsent: method = .int
+    return status() = 'proved' & _identityabsent
+  descriptorabsent: method = .int
+    return status() = 'proved' & _descriptorabsent
+  absent: method = .int
+    return identityabsent() & descriptorabsent()
 
 abirow: class
   _mode = .string
@@ -1808,6 +1868,23 @@ analysis: class
   _bytes = .int
   _bytelimit = .int
   _domains = .int
+  /* Failure-only resource context: phase boundaries avoid accounting work
+   * on every debit. Counters retain no states, source text or run history. */
+  _workstage = .int
+  _workprepared = .int
+  _worksolved = .int
+  _workfrozen = .int
+  _workpass = .int
+  _workblocks = .int
+  _workblock = .int
+  _workop = .int
+  _workedge = .int
+  _worktransfers = .int
+  _workreplayhits = .int
+  _workreplaymisses = .int
+  _workabishared = .int
+  _workjoinleft = .int
+  _workjoinright = .int
   _definitionbound = .int
   _regfunction = .int[]
   _regbank = .string[]
@@ -1825,6 +1902,8 @@ analysis: class
   _beforepresent = .int[]
   _afterpresent = .int[]
   _edgepresent = .int[]
+  _lazysink = .int[]
+  _blocklastsource = .int[]
   _incomingpresent = .int[]
   _edgehead = .int[]
   _edgenext = .int[]
@@ -1840,10 +1919,15 @@ analysis: class
   _entryreason = .string[]
   _entrydepends = .string[]
   _returnsites = .int[]
-  _normalactions = .actionpath[]
+  _normalactions = .int[]
   _normalactionpresent = .int[]
-  _edgeactions = .actionpath[]
+  _edgeactions = .int[]
   _edgeactionpresent = .int[]
+  _actionheads = .int[]
+  _actionnext = .int[]
+  _actionexceptional = .int[]
+  _actionphases = .string[]
+  _actionpaths = .actionpath[]
   _actionbuilding = .int
   _actionbuild = .actionpath
   _selectedvalues = .int[]
@@ -1862,18 +1946,23 @@ analysis: class
   _abiinputstable = .int[]
   _abiinputready = .int[]
   _abiacyclicstate = .int[]
+  _ownedtreeready = .int[]
+  _ownedtreereasons = .string[]
   _abicurrent = .abicursor
   _abifreezing = .int
-  _abinormal = .abicallbackfact[]
+  /* These immutable objects have exactly one retained owner. Normal/edge
+   * maps contain IDs, never by-value copies of their complete row arrays. */
+  _abiplans = .abicallbackfact[]
+  _abinormal = .int[]
   _abinormalpresent = .int[]
-  _abiedgeplans = .abicallbackfact[]
+  _abiedgeplans = .int[]
   _abiedgepresent = .int[]
   _projection = .llirgraph..access
   _projected = .int
   *: factory
     arg owner = reference .lltarget..module, transfers = reference .lltargettransfer..profile, cfg = reference .lltargetcfg..graph, work = 1000000, bytes = 67108864
     _owner = owner; _transfers = transfers; _cfg = cfg; _identity = nextidentity()
-    _worklimit = work; _bytelimit = bytes; _status = 'building'; _message = ''
+    _worklimit = work; _bytelimit = bytes; _status = 'building'; _message = ''; _workstage = 1
     return
   /** Opt-in current-footprint refinement for a frozen final candidate. It
    * seeds only checked original-owned reference-record absence. Dirty scalar,
@@ -1881,15 +1970,31 @@ analysis: class
   relational: factory
     arg owner = reference .lltarget..module, transfers = reference .lltargettransfer..profile, cfg = reference .lltargetcfg..graph, work = 1000000, bytes = 67108864
     _owner = owner; _transfers = transfers; _cfg = cfg; _identity = nextidentity()
-    _worklimit = work; _bytelimit = bytes; _status = 'building'; _message = ''
+    _worklimit = work; _bytelimit = bytes; _status = 'building'; _message = ''; _workstage = 1
     return
   fail: method = .int
     arg status = .string, message = .string
     _status = status; _message = message
     return 0
+  /** One bounded cause, built only on exhaustion. Keep scaled debits as an
+   * exact count/width pair so diagnostic construction cannot overflow. */
+  workfailure: method = .int
+    arg count = .int, width = 1
+    if _status <> 'building' & _status <> 'ok' then return 0
+    prepared = _work; solved = 0; frozen = 0; queried = 0
+    shownblock = _workblock; shownop = _workop; shownedge = _workedge
+    if _workstage >= 3 then do; prepared = _workprepared; solved = _work - prepared; end
+    if _workstage >= 6 then do; solved = _worksolved - prepared; frozen = _work - _worksolved; end
+    if _workstage >= 10 then do
+      frozen = _workfrozen - _worksolved; queried = _work - _workfrozen
+      /* Public queries may nest: no source coordinate is promised here. */
+      shownblock = 0; shownop = 0; shownedge = 0
+    end
+    stage = word('prepare resources solve.join solve.normal solve.edge freeze.normal freeze.edge freeze.abi entry.dependencies query',_workstage)
+    return fail('limit','target.flow.work|stage=' || stage || '|owner=' || _revision || '|flow=' || _identity || '|pass=' || _workpass || '|block=' || shownblock || '|op=' || shownop || '|edge=' || shownedge || '|used=' || _work || '|limit=' || _worklimit || '|debit.count=' || count || '|debit.width=' || width || '|prepare=' || prepared || '|solve=' || solved || '|freeze=' || frozen || '|query=' || queried || '|blocks=' || _workblocks || '|transfers=' || _worktransfers || '|replay.hit=' || _workreplayhits || '|replay.miss=' || _workreplaymisses || '|abi.shared=' || _workabishared || '|abi.plans=' || _abiplans[0] || '|join.left=' || _workjoinleft || '|join.right=' || _workjoinright || '|registers=' || _regfunction[0] || '|stores=' || _storefunction[0] || '|domains=' || _domains || '|bytes=' || _bytes)
   spend: method = .int
     arg amount = .int
-    if amount < 0 | amount > _worklimit - _work then return fail('limit','target.flow.work')
+    if amount < 0 | amount > _worklimit - _work then return workfailure(amount)
     _work = _work + amount
     return 1
   reserve: method = .int
@@ -1900,12 +2005,12 @@ analysis: class
   scratch: method = .int
     arg count = .int, width = .int
     if count < 0 | width < 1 then return fail('invalid','target.flow.scratch.dimensions')
-    if count > (_bytelimit - _bytes) / width then return fail('limit','target.flow.scratch.bytes')
+    if count > (_bytelimit - _bytes) / width then return fail('limit','target.flow.scratch.bytes|count=' || count || '|width=' || width || '|retained=' || _bytes || '|allowance=' || _bytelimit || '|remaining=' || (_bytelimit - _bytes))
     return 1
   scaledwork: method = .int
     arg count = .int, width = .int
     if count < 0 | width < 1 then return fail('invalid','target.flow.work.dimensions')
-    if count > (_worklimit - _work) / width then return fail('limit','target.flow.work')
+    if count > (_worklimit - _work) / width then return workfailure(count,width)
     return spend(count * width)
   save: method = .int
     arg expose rows = .object[], expose present = .int[], id = .int, value = .state
@@ -1917,6 +2022,16 @@ analysis: class
     rows[id] = value.copy() as .object
     present[id] = 1
     return 1
+  /** Release one retained snapshot before invalidating its presence. A later
+   * replay replaces that row; it does not retain every earlier generation. */
+  discard: method = .void
+    arg expose rows = .object[], expose present = .int[], id = .int
+    if id < 1 | id > present[0] then return
+    if present[id] = 0 then return
+    old = rows[id] as .state; empty = .object
+    _bytes = _bytes - old.bytes()
+    rows[id] = empty; present[id] = 0
+    return
   registerslot: method = .int
     arg functionid = .int, bank = .string, number = .int
     storage = .int; i = .int
@@ -2244,10 +2359,13 @@ analysis: class
     end
     return 1
   /** Materialize one bounded sparse action path with the existing executor.
+   * A frozen source, exceptional mode and failure phase completely determine
+   * transfer(...,observe=0): edge identity is not an executor input. Intern
+   * that path once; clients still check each edge's applicability separately.
    * Later queries borrow these rows; none replays an instruction prefix. */
   actionplan: method = .actionpath
     arg sourceop = .int, edgeid = .int
-    ignored = .int; discarded = .state
+    ignored = .int; discarded = .state; cached = .int; headgrowth = .int
     empty = .actionpath()
     call run()
     if valid() = 0 then return empty
@@ -2266,12 +2384,12 @@ analysis: class
       if edge.sourceop() <> sourceop then do
         assembler signal "ERROR","LL_TARGET_FLOW: action edge has another source"; return empty
       end
-      if edgeid <= _edgeactionpresent[0] then do; if _edgeactionpresent[edgeid] then return _edgeactions[edgeid]; end
+      if edgeid <= _edgeactionpresent[0] then do; if _edgeactionpresent[edgeid] then return _actionpaths[_edgeactions[edgeid]]; end
       if edge.phase() <> 'none' & edge.role() <> 'normal' & edge.role() <> 'table' & right(edge.exposure(),6) <> '-async' then do
         exceptional = 1; phase = edge.phase()
       end
     end
-    else if sourceop <= _normalactionpresent[0] then do; if _normalactionpresent[sourceop] then return _normalactions[sourceop]; end
+    else if sourceop <= _normalactionpresent[0] then do; if _normalactionpresent[sourceop] then return _actionpaths[_normalactions[sourceop]]; end
     if item.kind() = 'instruction' then do
       catalog = .llrxascatalog..catalog()
     end
@@ -2280,7 +2398,20 @@ analysis: class
     if edgeid > 0 then growth = max(0,edgeid - _edgeactionpresent[0])
     else growth = max(0,sourceop - _normalactionpresent[0])
     if growth > (_bytelimit - _bytes) / 40 then do; ignored = fail('limit','target.flow.action.index.bytes'); return empty; end
-    if spend(growth + 1) = 0 | reserve(64 + growth * 40) = 0 then return empty
+    if spend(growth + 1) = 0 | reserve(growth * 40) = 0 then return empty
+    cached = 0
+    if sourceop <= _actionheads[0] then cached = _actionheads[sourceop]
+    do while cached > 0
+      if spend(1) = 0 then return empty
+      if _actionexceptional[cached] = exceptional & _actionphases[cached] = phase then do
+        if edgeid > 0 then do; _edgeactions[edgeid] = cached; _edgeactionpresent[edgeid] = 1; end
+        else do; _normalactions[sourceop] = cached; _normalactionpresent[sourceop] = 1; end
+        return _actionpaths[cached]
+      end
+      cached = _actionnext[cached]
+    end
+    headgrowth = max(0,sourceop - _actionheads[0])
+    if spend(headgrowth + 1) = 0 | reserve(headgrowth * 8 + 96 + length(phase)) = 0 then return empty
     before = _before[sourceop] as .state
     _actionbuild = .actionpath(); _actionbuilding = 1
     do
@@ -2292,9 +2423,17 @@ analysis: class
     end
     _actionbuilding = 0
     if _status <> 'ok' then return empty
-    if edgeid > 0 then do; _edgeactions[edgeid] = _actionbuild; _edgeactionpresent[edgeid] = 1; end
-    else do; _normalactions[sourceop] = _actionbuild; _normalactionpresent[sourceop] = 1; end
-    return _actionbuild
+    cached = _actionpaths[0] + 1
+    _actionnext[cached] = 0
+    if sourceop <= _actionheads[0] then _actionnext[cached] = _actionheads[sourceop]
+    _actionexceptional[cached] = exceptional; _actionphases[cached] = phase; _actionpaths[cached] = _actionbuild
+    /* B objects are copied by value. Retire the working copy immediately;
+     * only the canonical table may retain the completed checkpoint rows. */
+    _actionbuild = .actionpath()
+    _actionheads[sourceop] = cached
+    if edgeid > 0 then do; _edgeactions[edgeid] = cached; _edgeactionpresent[edgeid] = 1; end
+    else do; _normalactions[sourceop] = cached; _normalactionpresent[sourceop] = 1; end
+    return _actionpaths[cached]
   /** Replay each native instruction/failure checkpoint once; missing captures
    * retain uncertainty and never establish resource absence. */
   replaytransfer: method = .state
@@ -2303,10 +2442,12 @@ analysis: class
     if spend(replays.rows() + 1) = 0 then return incoming
     row = replays.lookup(instruction.opid(),exceptional,phase)
     if row > 0 then do
+      _workreplayhits = _workreplayhits + 1
       if spend(replays.copywork(row)) = 0 | scratch(replays.copybytes(row),2) = 0 then return incoming
       _abicurrent = replays.cursor(row)
       return replays.at(row)
     end
+    _workreplaymisses = _workreplaymisses + 1
     result = transfer(instruction,incoming,exceptional,observe,phase)
     if _status <> 'building' & _status <> 'ok' then return result
     cursor = _abicurrent; rows = cursor.rows()
@@ -2371,7 +2512,9 @@ analysis: class
   transfer: method = .lltargetflow..state
     arg instruction = .lltargettransfer..instruction, incoming = .state, exceptional = 0, observe = 0, phase = 'unknown'
     s = .int; d = .int; ordinal = .int; selectedordinal = .int; found = .int; prepared = .state; unrepresented = .int; observationready = .int
+    _workop = instruction.opid()
     if scratch(incoming.bytes(),4) = 0 | spend(incoming.count() + incoming.registers() + 1) = 0 then return incoming
+    _worktransfers = _worktransfers + 1
     current = incoming.copy(); action = .lltargettransfer..action; domain = .lltargettransfer..domain
     value = .cell; prior = .cell; literal = .lltarget..operand; catalog = .llrxascatalog..catalog
     postvalues = .object[]; postdomains = .int[]; postvalue = .cell
@@ -2380,7 +2523,7 @@ analysis: class
     capturedids = .int[]; capturedvalues = .object[]; callincoming = incoming.copy(); callprepared = 0; callbackpending = 0; deferredabi = 0; delegatedread = 0
     _abicurrent = .abicursor(instruction.opid())
     abiitem = instruction.record(); abicatalog = .llrxascatalog..catalog(); abineeded = abiexpected(instruction)
-    if exceptional = 0 then _capturepresent[instruction.opid()] = 0
+    if exceptional = 0 then call discard(_capture,_capturepresent,instruction.opid())
     profile = dereference _transfers; catalog = .llrxascatalog..catalog()
     if _premise = 'canonical' then do
       record = instruction.record(); cfg = dereference _cfg
@@ -3253,10 +3396,11 @@ analysis: class
     end
     else do
       cfg = dereference _cfg
-      if edgeid < 1 | edgeid > cfg.edges() | edgeid > _edgepresent[0] then return empty
+      if edgeid < 1 | edgeid > cfg.edges() then return empty
       edge = cfg.edge(edgeid)
-      if edge.sourceop() <> operation | edge.complete() = 0 | _edgepresent[edgeid] = 0 then return empty
-      current = _edge[edgeid] as .state
+      if edge.sourceop() <> operation | edge.complete() = 0 then return empty
+      current = edgevalue(edgeid)
+      if _status <> 'ok' then return empty
     end
     if spend(lookupcost() + 1) = 0 then return empty
     reg = findregister(item.procedureid(),bank,number)
@@ -3265,6 +3409,149 @@ analysis: class
     if anchor = 'base' then storage = current.base(reg)
     else if anchor = 'entry' then storage = _bases[reg]
     return abiresourcepoint(current,storage)
+  /** Prove retirement unnecessary for one original-owned root and its entire
+   * inactive tree. EDGEID=0 is the before-point; otherwise use that operation's
+   * committed edge. Anchors have resourceat's active/base/entry meanings.
+   *
+   * The initial sufficient theorem is deliberately structural and monotone:
+   * fresh owned trees start unmarked and without descriptor retains; complete
+   * scalar work/owned transports preserve that set. Any identity effect,
+   * borrowed tree ingress, indirect binding, retained child, possible callback
+   * or unclosed delivery keeps unknown for the whole procedure. Later NULL,
+   * COPY and setters never erase a previous identity exposure. This does not
+   * infer native/capacity/scalar cleanliness or remove an authored ENDLIFE.
+   * @param operation Exact source operation in this frozen analysis.
+   * @param bank Register bank r/g/a.
+   * @param number Register index.
+   * @param edgeid Zero or an exact feasible committed source edge.
+   * @param anchor Active/base/entry storage identity, default base.
+   * @return Proved both absences, causal unknown, invalid or bounded limit.
+   */
+  ownedtreeat: method = .lltargetflow..ownedtreefact
+    arg operation = .int, bank = .string, number = .int, edgeid = 0, anchor = 'base'
+    call run()
+    if _status = 'limit' then return .ownedtreefact(reference self,'limit',message())
+    if valid() = 0 then return .ownedtreefact(reference self,'invalid','target.ownedtree.owner.stale')
+    if operation < 1 | operation > _beforepresent[0] | wordpos(bank,'r g a') = 0 | number < 0 | wordpos(anchor,'active base entry') = 0 then return .ownedtreefact(reference self,'invalid','target.ownedtree.point.invalid')
+    source = dereference _owner; item = source.at(operation); current = .state()
+    if item.valid() = 0 | item.procedureid() < 2 then return .ownedtreefact(reference self,'invalid','target.ownedtree.source.invalid')
+    if edgeid = 0 then do
+      if _beforepresent[operation] then current = _before[operation] as .state
+    end
+    else do
+      cfg = dereference _cfg
+      if edgeid < 1 | edgeid > cfg.edges() then return .ownedtreefact(reference self,'invalid','target.ownedtree.edge.invalid')
+      edge = cfg.edge(edgeid)
+      if edge.sourceop() <> operation then return .ownedtreefact(reference self,'invalid','target.ownedtree.edge.source.mismatch')
+      current = edgevalue(edgeid)
+      if _status = 'limit' then return .ownedtreefact(reference self,'limit',message())
+      if _status <> 'ok' then return .ownedtreefact(reference self,'invalid',message())
+    end
+    if current.ready() = 0 then return .ownedtreefact(reference self,'unknown','target.ownedtree.point.unreached')
+    if spend(lookupcost() + 1) = 0 then return .ownedtreefact(reference self,'limit',message())
+    reg = findregister(item.procedureid(),bank,number); storage = 0
+    if reg > 0 then do
+      storage = current.mapping(reg)
+      if anchor = 'base' then storage = current.base(reg)
+      else if anchor = 'entry' then storage = _bases[reg]
+      if ownedbase(storage) = 0 then return .ownedtreefact(reference self,'unknown','target.ownedtree.root.not.owned',storage)
+    end
+    else do
+      /* An unmentioned root has no sparse storage row. The structural proof
+       * below excludes every indirect route that could name it. */
+      body = source.body(item.procedureid())
+      if (bank <> 'r' | number >= body.ownedlocals()) & (bank <> 'a' | number <> 0) then return .ownedtreefact(reference self,'unknown','target.ownedtree.root.not.owned')
+    end
+    reason = ownedtreeproof(item.procedureid())
+    if _status = 'limit' then return .ownedtreefact(reference self,'limit',message(),storage)
+    if valid() = 0 then return .ownedtreefact(reference self,'invalid','target.ownedtree.owner.stale',storage)
+    if reason <> '' then return .ownedtreefact(reference self,'unknown',reason,storage)
+    return .ownedtreefact(reference self,'proved','',storage,1,1)
+  ownedtreeproof: method = .string
+    arg functionid = .int
+    if functionid <= _ownedtreeready[0] then do; if _ownedtreeready[functionid] then return _ownedtreereasons[functionid]; end
+    source = dereference _owner; body = source.body(functionid); reason = ''; operation = 0
+    growth = max(0,functionid - _ownedtreeready[0])
+    if spend(growth + body.records() + 1) = 0 | reserve(growth * 24 + 64) = 0 then return message()
+    if _premise <> 'canonical' then reason = 'target.ownedtree.canonical.premise.required'
+    if reason = '' then do i = 1 to body.records()
+      item = body.record(i); operation = item.id()
+      if operation > _beforepresent[0] then do; reason = 'target.ownedtree.reach.unproved'; leave; end
+      if _beforepresent[operation] = 0 then iterate
+      reason = ownedtreeinstruction(operation)
+      if reason <> '' then leave
+    end
+    if reason <> '' then reason = reason || '|procedure=' || body.name() || '|operation=' || operation
+    if reserve(length(reason)) = 0 then return message()
+    _ownedtreeready[functionid] = 1; _ownedtreereasons[functionid] = reason
+    return reason
+  ownedtreeinstruction: method = .string
+    arg operation = .int
+    j = .int; k = .int; view = .lltargettransfer..refview
+    profile = dereference _transfers; cfg = dereference _cfg; source = dereference _owner
+    instruction = profile.instruction(operation); item = instruction.record(); catalog = .llrxascatalog..catalog()
+    if item.kind() <> 'instruction' then do
+      if instruction.actions() > 0 then return 'target.ownedtree.metadata.observation.unproved'
+      return ''
+    end
+    if catalog.callinvokes(item.opcode()) then return 'target.ownedtree.child.exposure.unproved'
+    if catalog.framecontrolstate(item.opcode()) <> 'known' | catalog.observations(item.opcode()) <> 0 then return 'target.ownedtree.control.unproved'
+    mask = catalog.framecontrolmask(item.opcode()); overlap = .int; bit = .int
+    do j = 1 to 5
+      bit = catalog.framecontrolmasknamed(word('references unknown policy handlers scope',j)); assembler iand overlap,mask,bit
+      if overlap then return 'target.ownedtree.identity.effect.unproved'
+    end
+    do j = 1 to 5
+      if instruction.complete(word('references effects components bindings order',j)) = 0 then return 'target.ownedtree.transfer.unproved'
+    end
+    do j = 1 to instruction.references()
+      if spend(1) = 0 then return message()
+      view = instruction.ref(j)
+      if view.kind() = 'address' | view.kind() = 'window' then return 'target.ownedtree.indirect.tree.unproved'
+    end
+    before = _before[operation] as .state
+    if catalog.returnkind(item.opcode()) > 0 & catalog.contextsynccontract() <> 'value-only-nonreentrant.v1' then return 'target.ownedtree.return.numeric.callback.unproved'
+    if catalog.returnkind(item.opcode()) = 2 then do
+      storage = refstorage(instruction,operandref(instruction,catalog.returnsource(item.opcode())),before)
+      resource = abiresourcepoint(before,storage)
+      if abicondition('return-register',resource,resource,'copy',1,0,1) <> '' then return 'target.ownedtree.return.copy.hook.unproved'
+    end
+    resources = catalog.componentmask('reference'); bit = catalog.componentmask('attribute-count'); assembler ior resources,resources,bit
+    do j = 1 to instruction.actions()
+      if spend(1) = 0 then return message()
+      action = instruction.action(j); kind = action.kind()
+      if wordpos(kind,'unknown call resize link unlink swap lifetime select') > 0 then return 'target.ownedtree.indirect.effect.unproved'
+      if kind = 'external' & action.intrinsicfootprint() = 0 then return 'target.ownedtree.external.effect.unproved'
+      if kind = 'callback' then do
+        /* The existing physical return contract has cleanup-only retirement
+         * and result-destination release. A register source still needs its
+         * independent no-COPY-hook checkpoint above. */
+        if catalog.returnkind(item.opcode()) > 0 & wordpos(action.detail(),'catalog.callback.abi catalog.callback.departure') > 0 then iterate
+        if callbackpossibleat(operation,j) then return 'target.ownedtree.callback.unproved'
+        do k = 1 to cfg.outedges(operation)
+          if spend(k + 1) = 0 then return message()
+          edge = cfg.outedge(operation,k)
+          if currentedgepossible(edge) = 0 then iterate
+          if callbackpossibleat(operation,j,edge.id()) then return 'target.ownedtree.callback.edge.unproved'
+        end
+      end
+      if wordpos(kind,'write transport derive') = 0 then iterate
+      if action.domain() < 1 then return 'target.ownedtree.write.domain.unproved'
+      domain = profile.domain(action.domain())
+      if domain.kind() <> 'component' then iterate
+      bit = domain.nativebit(); assembler iand overlap,resources,bit
+      if overlap = 0 then iterate
+      view = profile.ref(action.subject()); cleared = catalog.clearcomponents(item.opcode(),view.operandordinal())
+      assembler iand overlap,cleared,bit
+      if kind = 'write' & overlap = bit then iterate
+      transported = catalog.transportcomponents(item.opcode()); assembler iand overlap,transported,bit
+      if overlap <> bit | catalog.transportsource(item.opcode()) < 1 then return 'target.ownedtree.descriptor.writer.unproved'
+      sourceid = operandref(instruction,catalog.transportsource(item.opcode()))
+      sourcestorage = refstorage(instruction,sourceid,before)
+      if ownedbase(sourcestorage) = 0 then return 'target.ownedtree.descriptor.ingress.unproved'
+    end
+    if referencecalledges(operation) = 0 then return 'target.ownedtree.delivery.unproved'
+    return ''
   invocationat: method = .lltargetflow..invocationfact
     arg operation = .int
     call run()
@@ -3434,21 +3721,34 @@ analysis: class
     if reason <> '' & rows[0] = 0 then call _abicurrent.reject(reason)
     return
   abipublish: method = .void
-    arg sourceop = .int, edgeid = .int
-    growth = .int
+    arg sourceop = .int, edgeid = .int, sharededge = 0
+    growth = .int; planid = .int; ignored = .int
     if _abifreezing = 0 then return
-    rows = _abicurrent.rows()
-    if spend(rows[0] + 1) = 0 | reserve(224 + rows[0] * 672) = 0 then return
-    fact = .abicallbackfact.sealed(reference self,_abicurrent.intrinsicreason(),_abicurrent.ambientreason(),rows)
+    if sharededge > 0 then do
+      if sharededge > _abiedgepresent[0] then do; ignored = fail('invalid','target.abi.shared.path.unavailable'); return; end
+      if _abiedgepresent[sharededge] = 0 then do; ignored = fail('invalid','target.abi.shared.path.unavailable'); return; end
+      cfg = dereference _cfg; sourceedge = cfg.edge(sharededge)
+      if sourceedge.sourceop() <> sourceop then do; ignored = fail('invalid','target.abi.shared.path.foreign.source'); return; end
+      if spend(1) = 0 then return
+      _workabishared = _workabishared + 1
+      planid = _abiedgeplans[sharededge]
+    end
+    else do
+      rows = _abicurrent.rows()
+      if spend(rows[0] + 1) = 0 | reserve(224 + rows[0] * 672) = 0 then return
+      if spend(1) = 0 | reserve(8) = 0 then return
+      planid = _abiplans[0] + 1
+      _abiplans[planid] = .abicallbackfact.sealed(reference self,_abicurrent.intrinsicreason(),_abicurrent.ambientreason(),rows)
+    end
     if edgeid > 0 then do
       growth = max(0,edgeid - _abiedgepresent[0])
       if spend(growth + 1) = 0 | reserve(growth * 24) = 0 then return
-      _abiedgeplans[edgeid] = fact; _abiedgepresent[edgeid] = 1
+      _abiedgeplans[edgeid] = planid; _abiedgepresent[edgeid] = 1
     end
     else if sourceop > 0 then do
       growth = max(0,sourceop - _abinormalpresent[0])
       if spend(growth + 1) = 0 | reserve(growth * 24) = 0 then return
-      _abinormal[sourceop] = fact; _abinormalpresent[sourceop] = 1
+      _abinormal[sourceop] = planid; _abinormalpresent[sourceop] = 1
     end
     return
   abikey: method = .int
@@ -3554,12 +3854,12 @@ analysis: class
     if edgeId > 0 then do
       if edgeId > _abiedgepresent[0] then return .abicallbackfact(reference self,'unknown','target.abi.edge.checkpoint.unproved',rows)
       if _abiedgepresent[edgeId] = 0 then return .abicallbackfact(reference self,'unknown','target.abi.edge.checkpoint.unproved',rows)
-      sealed = _abiedgeplans[edgeId]
+      sealed = _abiplans[_abiedgeplans[edgeId]]
     end
     else do
       if sourceop > _abinormalpresent[0] then return .abicallbackfact(reference self,'unknown','target.abi.normal.checkpoint.unproved',rows)
       if _abinormalpresent[sourceop] = 0 then return .abicallbackfact(reference self,'unknown','target.abi.normal.checkpoint.unproved',rows)
-      sealed = _abinormal[sourceop]
+      sealed = _abiplans[_abinormal[sourceop]]
     end
     if ?invocation = 0 then return sealed
     contextid = invocation.identity(); id = abikey(sourceop,edgeId,contextid)
@@ -4412,6 +4712,78 @@ analysis: class
       end
     end
     return result
+  /** One edge transition for eager propagation and frozen sink queries.
+   * Replay prefixes share the ordinary executor; cold cleanup and physical
+   * retirement remain ordered after the selected instruction checkpoint. */
+  transitioned: method = .state
+    arg normal = .state, edge = .lltargetcfg..edge, expose replays = .replaycache
+    next = .state(); op = edge.sourceop(); before = .state; replayed = 0
+    /* An exact exceptional prefix replaces the normal checkpoint entirely.
+     * Its executor/cache already charges its copy; do not first construct
+     * and charge a normal-state copy that this path would discard. */
+    if op > 0 & edge.phase() <> 'none' & edge.role() <> 'normal' & edge.role() <> 'table' & right(edge.exposure(),6) <> '-async' then do
+      if _beforepresent[op] then do
+        before = _before[op] as .state; profile = dereference _transfers
+        instruction = profile.instruction(op)
+        next = replaytransfer(instruction,before,1,0,edge.phase(),replays)
+        replayed = 1
+      end
+    end
+    if replayed = 0 then do
+      /* Charge the complete normal copy before constructing it. Separate
+       * dimensions avoid an overflowing count + registers + 1 sum. */
+      if spend(normal.count()) = 0 then return .state()
+      if spend(normal.registers()) = 0 then return .state()
+      if spend(1) = 0 then return .state()
+      next = normal.copy()
+    end
+    next = coldtransfer(next,edge)
+    if _status <> 'building' & _status <> 'ok' then return .state()
+    if edge.targetblock() > 0 then do
+      if wordpos(edge.exposure(),'event-binding event-binding-async') > 0 then next = deliverytransfer(next,edge)
+      else if wordpos(edge.exposure(),'inherited inherited-async handler-call handler-call-async') > 0 then next = foreignresume(next,edge.function())
+    end
+    if _status <> 'building' & _status <> 'ok' then return .state()
+    if edge.role() = 'async' | edge.role() = 'unknown' | edge.complete() = 0 then call next.clobber()
+    if edge.targetblock() = 0 & edge.complete() then do
+      if edge.role() = 'terminal' | edge.role() = 'unwind' then do
+        if spend(_storefunction[0]) = 0 then return .state()
+        do s = 1 to _storefunction[0]
+          if _storefunction[s] = edge.function() & ownedbase(s) & _storebank[s] <> 'context' then call next.setlifetime(s,'ended',_storefunction[0] + edge.id() * 2 + 1)
+        end
+      end
+    end
+    return next
+  /** Exact frozen edge state. Complete source-owned sinks never participate
+   * in joins, so keep their checkpoint identity rather than a full snapshot
+   * per departure. Every query reconstructs one bounded transient state;
+   * absence of a retained snapshot is never evidence of an unreachable edge.
+   * Incomplete, local-target and synthetic edges retain their eager states. */
+  edgevalue: method = .state
+    arg edgeid = .int
+    current = .state(); next = .state(); ignored = .int
+    call run()
+    if valid() = 0 then return current
+    cfg = dereference _cfg
+    if edgeid < 1 | edgeid > cfg.edges() then return current
+    if _edgepresent[edgeid] then return _edge[edgeid] as .state
+    if _lazysink[edgeid] = 0 then return current
+    edge = cfg.edge(edgeid); op = edge.sourceop()
+    if _beforepresent[op] = 0 | _afterpresent[op] = 0 then return current
+    if currentedgepossible(edge) = 0 | _status <> 'ok' then return current
+    current = _after[op] as .state
+    if scratch(current.bytes(),4) = 0 then return .state()
+    savedcursor = _abicurrent.fork(); replays = .replaycache()
+    do
+      next = transitioned(current,edge,replays)
+    on signal as problem
+      ignored = fail('invalid','target.flow.sink.' || problem.name() || ': ' || problem.message())
+    end
+    _abicurrent = savedcursor
+    _bytes = _bytes - replays.bytes()
+    if _status <> 'ok' then return .state()
+    if scratch(next.bytes(),2) = 0 then return .state()
+    return next
   run: method = .void
     if _status <> 'building' then return
     instruction = .lltargettransfer..instruction; refview = .lltargettransfer..refview
@@ -4423,8 +4795,10 @@ analysis: class
     windowfunctions = .int[]
     pendingblocks = .int[]; pendingreturns = .int[]; callheads = .int[]; callnext = .int[]; callblocks = .int[]
     emptyselectorids = .int[]; emptyselectorcells = .object[]; blank = .state()
+    abipathkeys = .string[]; abipathedges = .int[]
+    abipathkey = .string; abiphase = .string; abipathbytes = .int; abiunwind = .int; abishared = .int; pathindex = .int
     i = .int; j = .int; n = .int; f = .int; op = .int; b = .int; e = .int
-    projected = .int; position = .int; targetblock = .int; changed = .int; normal = .int; exceptional = .int; ignored = .int; s = .int
+    projected = .int; position = .int; targetblock = .int; changed = .int; normal = .int; exceptional = .int; ignored = .int
     hascall = .int; child = .int; caller = .int; revisit = .int; returnchanged = .int; callerblock = .int; identityroom = .int
     do
       if _worklimit < 1 | _bytelimit < 1 then do; ignored = fail('limit','target.flow.budgets'); return; end
@@ -4439,6 +4813,12 @@ analysis: class
       store = dereference graph.storage(); contract = dereference store.contract(); _schema = contract.identity()
       if graph.operations() > _bytelimit / 88 | index.blocks() > _bytelimit / 40 then do; ignored = fail('limit','target.flow.index.bytes'); return; end
       if reserve(graph.operations() * 88 + index.blocks() * 40 + index.functions() * 8) = 0 then return
+      /* Canonical ABI table and the empty reusable action-path builder. */
+      if reserve(128) = 0 then return
+      _actionbuild = .actionpath()
+      if index.blocks() > _bytelimit / 8 | cfg.edges() > _bytelimit / 8 then do; ignored = fail('limit','target.flow.index.bytes'); return; end
+      if reserve(index.blocks() * 8) = 0 then return
+      if reserve(cfg.edges() * 8) = 0 then return
       sourcegraph_ref = target.ir(); sourcegraph = dereference sourcegraph_ref
       _definitionbound = sourcegraph.operations()
       if scaledwork(sourcegraph.operations() + index.blocks() + index.functions(),1) = 0 then return
@@ -4446,22 +4826,38 @@ analysis: class
       /* Typed primitive vectors require their full indexed extent before a
        * first read; zero is the explicit empty adjacency-list sentinel. */
       do b = 1 to index.blocks()
+        _workblock = b; _workop = 0; _workedge = 0
         _edgehead[b] = 0; _outhead[b] = 0; _incomingpresent[b] = 0
+        _blocklastsource[b] = 0
         pendingblocks[b] = 1; pendingreturns[b] = 0
+        projected = index.firstop(b)
+        do while projected > 0
+          op = cfg.sourceop(projected)
+          _workop = op
+          if spend(1) = 0 then return
+          if op > 0 then do
+            record = target.at(op)
+            if record.procedureid() > 1 & record.kind() <> 'procedure' then _blocklastsource[b] = op
+          end
+          projected = index.nextop(projected)
+        end
       end
       do e = 1 to cfg.edges()
         _edgenext[e] = 0; _outnext[e] = 0; _edgepresent[e] = 0
+        _lazysink[e] = 0
       end
       do op = 1 to sourcegraph.operations()
         _beforepresent[op] = 0; _afterpresent[op] = 0; _capturepresent[op] = 0; _witnessops[op] = 0; _callbackops[op] = 0
         callnext[op] = 0; callblocks[op] = 0
       end
+      _workblock = 0; _workop = 0; _workedge = 0
       if _premise = 'canonical' then do
         if scaledwork(index.functions(),1) = 0 | scratch(index.functions(),8) = 0 then return
         do f = 1 to index.functions(); windowfunctions[f] = 0; end
         do i = 1 to target.records()
-          if spend(1) = 0 then return
           record = target.record(i)
+          _workop = record.id()
+          if spend(1) = 0 then return
           if record.procedureid() < 2 | record.kind() = 'procedure' then iterate
           instruction = profile.instruction(record.id())
           if spend(instruction.references()) = 0 then return
@@ -4472,6 +4868,7 @@ analysis: class
         end
       end
       do f = 2 to index.functions()
+        _workblock = 0; _workop = 0; _workedge = 0
         _entrycomplete[f] = 1; _entrydemandcomplete[f] = 1; _entryreason[f] = ''; _entrydepends[f] = ''
         callheads[f] = 0
         ignored = registerslot(f,'context',0)
@@ -4496,8 +4893,9 @@ analysis: class
         end; end
       end
       do i = 1 to target.records()
-        if spend(1) = 0 then return
         record = target.record(i)
+        _workblock = 0; _workop = record.id(); _workedge = 0
+        if spend(1) = 0 then return
         if record.procedureid() < 2 | record.kind() = 'procedure' then iterate
         op = record.id(); _instructions[_instructions[0] + 1] = op
         instruction = profile.instruction(op); hascall = 0
@@ -4547,6 +4945,7 @@ analysis: class
           end
         end
       end
+      _workstage = 2; _workblock = 0; _workop = 0; _workedge = 0
       if prepareresources() = 0 then return
       if _domains > 0 then do
         identityroom = 9223372036854775807 <idiv> _domains - 1
@@ -4557,35 +4956,54 @@ analysis: class
         if cfg.edges() > identityroom then do; ignored = fail('limit','target.flow.value.identity'); return; end
       end
       do e = 1 to cfg.edges()
+        _workedge = e
         if spend(1) = 0 | reserve(32) = 0 then return
         edge = cfg.edge(e); b = edge.sourceblock(); targetblock = edge.targetblock()
+        if targetblock = 0 & edge.complete() & edge.regioncomplete() & edge.sourceop() > 0 then do
+          if wordpos(edge.role(),'terminal unwind') > 0 & edge.sourceop() = _blocklastsource[b] then _lazysink[e] = 1
+        end
         _outnext[e] = _outhead[b]; _outhead[b] = e
         if targetblock > 0 then do; _edgenext[e] = _edgehead[targetblock]; _edgehead[targetblock] = e; end
       end
+      _workprepared = _work; _workstage = 3; _workedge = 0
       changed = 1
       do while changed & _status = 'building'
+        _workpass = _workpass + 1
         changed = 0
         do position = 1 to index.rposize()
-          if spend(1) = 0 then return
           b = index.rpo(position)
+          _workstage = 3; _workblock = b; _workop = 0; _workedge = 0
+          if spend(1) = 0 then return
           if pendingblocks[b] = 0 then iterate
+          _workblocks = _workblocks + 1; _workjoinleft = 0; _workjoinright = 0
           pendingblocks[b] = 0; revisit = pendingreturns[b]; pendingreturns[b] = 0
           f = index.blockfunction(b); joined = .state()
           if b = index.functionentry(f) then joined = resourceentry(f)
           e = _edgehead[b]
           do while e > 0
+            _workedge = e
             if spend(1) = 0 then return
             edge = cfg.edge(e)
             if _edgepresent[e] & currentedgepossible(edge) then do
                 current = _edge[e] as .state
+                _workjoinleft = joined.count(); _workjoinright = current.count()
                 size = joined.count() + current.count() + _regfunction[0] + 1
                 /* Indexed storage/domain rows make merge, copy and equality
                  * linear in the number of retained cells. */
                 if joined.ready() then do
+                  /* A structural equality includes explicit sparse keys,
+                   * bindings, generations, capacity and complete cell facts.
+                   * Such a meet cannot add or change any retained row. */
+                  if scaledwork(size,2) = 0 then return
+                  if joined.same(current,1) then do; e = _edgenext[e]; iterate; end
                   if scaledwork(size,8) = 0 then return
                 end
                 else if spend(current.count() + current.registers() + 1) = 0 then return
-                if scratch(joined.bytes() + current.bytes(),3) = 0 then return
+                joinedbytes = joined.bytes(); currentbytes = current.bytes()
+                if scratch(joinedbytes + currentbytes,3) = 0 then do
+                  _message = _message || '|site=join|block=' || b || '|joined.bytes=' || joinedbytes || '|joined.cells=' || joined.count() || '|joined.index=' || joined.indexbytes() || '|current.bytes=' || currentbytes || '|current.cells=' || current.count() || '|current.index=' || current.indexbytes()
+                  return
+                end
                 joined = joined.merge(current,_domains)
             end
             e = _edgenext[e]
@@ -4595,7 +5013,8 @@ analysis: class
              * edge as callee/loop facts improve. Retract its unreachable
              * block state too; stale RET facts cannot support a caller. */
             if _incomingpresent[b] then do
-              _incomingpresent[b] = 0; changed = 1; projected = index.firstop(b)
+              call discard(_incoming,_incomingpresent,b)
+              changed = 1; projected = index.firstop(b)
               do while projected > 0
                 if spend(1) = 0 then return
                 op = cfg.sourceop(projected)
@@ -4611,7 +5030,9 @@ analysis: class
                       end
                     end
                   end
-                  _beforepresent[op] = 0; _afterpresent[op] = 0; _capturepresent[op] = 0
+                  call discard(_before,_beforepresent,op)
+                  call discard(_after,_afterpresent,op)
+                  call discard(_capture,_capturepresent,op)
                 end
                 projected = index.nextop(projected)
               end
@@ -4619,7 +5040,8 @@ analysis: class
               do while e > 0
                 if spend(1) = 0 then return
                 if _edgepresent[e] then do
-                  _edgepresent[e] = 0; edge = cfg.edge(e); targetblock = edge.targetblock()
+                  call discard(_edge,_edgepresent,e)
+                  edge = cfg.edge(e); targetblock = edge.targetblock()
                   if targetblock > 0 then pendingblocks[targetblock] = 1
                 end
                 e = _outnext[e]
@@ -4633,10 +5055,12 @@ analysis: class
             if joined.same(previous) then iterate
           end
           if save(_incoming,_incomingpresent,b,joined) = 0 then return
+          _workstage = 4; _workedge = 0
           current = joined.copy(); projected = index.firstop(b)
           do while projected > 0
-            if spend(1) = 0 then return
             op = cfg.sourceop(projected)
+            _workop = op
+            if spend(1) = 0 then return
             if op > 0 then do
               record = target.at(op)
               if record.procedureid() > 1 & record.kind() <> 'procedure' then do
@@ -4673,35 +5097,21 @@ analysis: class
           replays = .replaycache()
           e = _outhead[b]
           do while e > 0
+            _workstage = 5; _workedge = e
             _abicurrent = normalcursor.fork()
             edge = cfg.edge(e)
+            _workop = edge.sourceop()
+            if _lazysink[e] then do; e = _outnext[e]; iterate; end
             if currentedgepossible(edge) = 0 then do
               if _edgepresent[e] then do
-                _edgepresent[e] = 0; changed = 1; targetblock = edge.targetblock()
+                call discard(_edge,_edgepresent,e)
+                changed = 1; targetblock = edge.targetblock()
                 if targetblock > 0 then pendingblocks[targetblock] = 1
               end
               e = _outnext[e]; iterate
             end
-            next = current.copy(); op = edge.sourceop()
-            if op > 0 & edge.phase() <> 'none' & edge.role() <> 'normal' & edge.role() <> 'table' & right(edge.exposure(),6) <> '-async' then do
-              if _beforepresent[op] then do
-                  before = _before[op] as .state; instruction = profile.instruction(op)
-                  next = replaytransfer(instruction,before,1,0,edge.phase(),replays)
-              end
-            end
-            next = coldtransfer(next,edge)
+            next = transitioned(current,edge,replays)
             if _status <> 'building' then return
-            if edge.targetblock() > 0 then do
-              if wordpos(edge.exposure(),'event-binding event-binding-async') > 0 then next = deliverytransfer(next,edge)
-              else if wordpos(edge.exposure(),'inherited inherited-async handler-call handler-call-async') > 0 then next = foreignresume(next,edge.function())
-            end
-            if _status <> 'building' then return
-            if edge.role() = 'async' | edge.role() = 'unknown' | edge.complete() = 0 then call next.clobber()
-            if edge.targetblock() = 0 & edge.complete() then do
-              if edge.role() = 'terminal' | edge.role() = 'unwind' then do s = 1 to _storefunction[0]
-                if _storefunction[s] = edge.function() & ownedbase(s) & _storebank[s] <> 'context' then call next.setlifetime(s,'ended',_storefunction[0] + edge.id() * 2 + 1)
-              end
-            end
             previous = .state()
             if _edgepresent[e] then previous = _edge[e] as .state
             if next.same(previous) = 0 then do
@@ -4716,9 +5126,11 @@ analysis: class
       end
       /* Materialize authoritative ABI paths and observations with the SAME
        * executor on the frozen solution, never from transient stage caches. */
+      _worksolved = _work; _workstage = 6
       _abifreezing = 1
       do i = 1 to _instructions[0]
         op = _instructions[i]
+        _workstage = 6; _workop = op; _workedge = 0; _workblock = cfg.projectedblock(op)
         if _beforepresent[op] then do
           before = _before[op] as .state; instruction = profile.instruction(op)
           replay = _witnessops[op] | abiexpected(instruction)
@@ -4734,9 +5146,14 @@ analysis: class
           end
           normalcursor = _abicurrent.fork()
           replays = .replaycache()
+          _workstage = 8
           call abipublish(op,0)
+          assembler setattrs abipathkeys,0
+          assembler setattrs abipathedges,0
+          abipathbytes = 0
           do j = 1 to cfg.outedges(op)
             edge = cfg.outedge(op,j)
+            _workstage = 7; _workedge = edge.id()
             if currentedgepossible(edge) = 0 then iterate
             /* Frozen reached delivery may observe escaped old aliases during
              * raw COPY, before the final shell write kills their origins. */
@@ -4745,23 +5162,54 @@ analysis: class
               if _entryreason[instruction.function()] = '' then _entryreason[instruction.function()] = 'target.flow.delivery.copy.hook.unproved'
             end
             exceptional = edge.phase() <> 'none' & edge.role() <> 'normal' & edge.role() <> 'table' & right(edge.exposure(),6) <> '-async'
+            abiunwind = 0
+            if edge.targetblock() = 0 & (edge.role() = 'unwind' | edge.role() = 'terminal') then do
+              record = instruction.record(); catalog = .llrxascatalog..catalog()
+              if record.kind() = 'instruction' then do
+                if catalog.returnkind(record.opcode()) = 0 then abiunwind = 1
+              end
+            end
+            /* Within this frozen source, these are all executor inputs:
+             * normal versus exact exceptional phase, physical unwind, and
+             * asynchronous ambient ownership. Edge IDs remain separate;
+             * matching paths may borrow one immutable sealed ABI fact. */
+            abiphase = 'normal'; if exceptional then abiphase = edge.phase()
+            abipathkey = exceptional || ':' || abiphase || ':' || abiunwind || ':' || edge.asynchronous()
+            if spend(length(abipathkey) + 1) = 0 then return
+            abishared = 0
+            do pathindex = 1 to abipathkeys[0]
+              if spend(length(abipathkey) + length(abipathkeys[pathindex]) + 1) = 0 then return
+              if abipathkeys[pathindex] == abipathkey then do; abishared = abipathedges[pathindex]; leave; end
+            end
+            if abishared > 0 then do
+              _workstage = 8
+              call abipublish(op,edge.id(),abishared)
+              if _status <> 'building' then return
+              iterate
+            end
+            if reserve(64 + length(abipathkey)) = 0 then return
+            abipathbytes = abipathbytes + 64 + length(abipathkey)
             if exceptional then next = replaytransfer(instruction,before,1,1,edge.phase(),replays)
             else do; next = normalstate.copy(); _abicurrent = normalcursor.fork(); end
             if _status <> 'building' then return
-            if edge.targetblock() = 0 & (edge.role() = 'unwind' | edge.role() = 'terminal') then do
-              record = instruction.record(); catalog = .llrxascatalog..catalog()
-              if record.kind() = 'instruction' & catalog.returnkind(record.opcode()) = 0 then do
-                if edge.asynchronous() then call _abicurrent.ambient()
-                call abiexecute(instruction,next,'frame-unwind')
-              end
+            _workstage = 8
+            if abiunwind then do
+              if edge.asynchronous() then call _abicurrent.ambient()
+              call abiexecute(instruction,next,'frame-unwind')
             end
             call abipublish(op,edge.id())
             if _status <> 'building' then return
+            pathindex = abipathkeys[0] + 1
+            abipathkeys[pathindex] = abipathkey; abipathedges[pathindex] = edge.id()
           end
-          _bytes = _bytes - replays.bytes(); replays = .replaycache()
+          if spend(abipathkeys[0] + 1) = 0 then return
+          assembler setattrs abipathkeys,0
+          assembler setattrs abipathedges,0
+          _bytes = _bytes - replays.bytes() - abipathbytes; replays = .replaycache()
           if _status <> 'building' then return
         end
       end
+      _workstage = 9; _workblock = 0; _workop = 0; _workedge = 0
       _abifreezing = 0
       do f = 2 to index.functions()
         if _entrydepends[f] = '' then iterate
@@ -4771,6 +5219,7 @@ analysis: class
         if entrydependencies(f,'') = 0 then _entrycomplete[f] = 0
         if _status <> 'building' then return
       end
+      _workfrozen = _work; _workstage = 10
       _status = 'ok'
       on signal as problem
         if _status = 'building' then ignored = fail('invalid','target.flow.' || problem.name() || ': ' || problem.message() || ' [source=' || problem.file() || ':' || problem.line() || ':' || problem.column() || '; address=' || problem.module() || '.' || problem.address() || ']')
@@ -4863,8 +5312,8 @@ analysis: class
     call run()
     if valid() = 0 then return 0
     cfg = dereference _cfg; edge = cfg.edge(edgeid)
-    current = .state()
-    if edgeid > 0 & edgeid <= _edgepresent[0] then do; if _edgepresent[edgeid] then current = _edge[edgeid] as .state; end
+    current = edgevalue(edgeid)
+    if _status <> 'ok' then return 0
     return bindingsexact(current,edge.function(),restored)
   storagebank: method = .string
     arg storage = .int
@@ -4928,11 +5377,9 @@ analysis: class
     return .state()
   edgestate: method = .lltargetflow..state
     arg edgeid = .int
-    result = .state
-    call run()
-    if valid() = 0 then return .state()
-    if edgeid > 0 & edgeid <= _edgepresent[0] then do; if _edgepresent[edgeid] then do; result = _edge[edgeid] as .state; return result.copy(); end; end
-    return .state()
+    result = edgevalue(edgeid)
+    if _status <> 'ok' then return .state()
+    return result.copy()
   captureat: method = .lltargetflow..storagefact
     arg operation = .int, bank = .string, number = .int
     call run()
@@ -5130,20 +5577,33 @@ analysis: class
     if sourceop <= _capturepresent[0] then do; if _capturepresent[sourceop] then do; current = _capture[sourceop] as .state; prepared = 1; end; end
     if current.ready() = 0 & sourceop <= _beforepresent[0] then do; if _beforepresent[sourceop] then current = _before[sourceop] as .state; end
     if current.ready() = 0 then return -1
-    actuals = callactuals(instruction,current,prepared)
-    count = -1
-    if actuals <> '?' & left(actuals,1) <> '~' then count = words(actuals)
+    fixed = catalog.callcount(item.opcode()) = 0
+    count = -1; ordinals = ''; actuals = ''
+    if fixed then do
+      /* Encoded arity is independent of the captured pointer identities.
+       * Missing mappings remain unknown in each individual storage fact;
+       * they cannot turn a valid fixed vector into an unknown count. */
+      ordinals = translate(catalog.callactuals(item.opcode()),' ',',')
+      count = words(ordinals)
+    end
+    else do
+      actuals = callactuals(instruction,current,prepared)
+      if actuals <> '?' & left(actuals,1) <> '~' then count = words(actuals)
+    end
     growth = max(0,sourceop - _argumentpresent[0])
     if growth > (_bytelimit - _bytes) / 48 then do; ignored = fail('limit','target.flow.argument.index.bytes'); return -1; end
     if spend(growth + 1) = 0 | reserve(growth * 48 + 64) = 0 then return -1
     point = .actionpoint(0); empty = .object[]; emptydomains = .int[]
     if count > 0 then do
-      if scaledwork(count,length(actuals) + 1) = 0 then return -1
+      if scaledwork(count,length(actuals) + length(ordinals) + instruction.references() + _regfunction[0] + 1) = 0 then return -1
       if count > (_bytelimit - _bytes) / 48 then do; ignored = fail('limit','target.flow.argument.bytes'); return -1; end
       if reserve(count * 48) = 0 then return -1
       do i = 1 to count
-        reg = word(actuals,i) as .int
-        call point.add(i,current.mapping(reg),current.base(reg),_bases[reg],current.slot(reg),emptydomains,empty)
+        reg = 0
+        if fixed then reg = refreg(instruction,operandref(instruction,word(ordinals,i) as .int))
+        else reg = word(actuals,i) as .int
+        entry = 0; if reg > 0 then entry = _bases[reg]
+        call point.add(i,current.mapping(reg),current.base(reg),entry,current.slot(reg),emptydomains,empty)
       end
     end
     _argumentpoints[sourceop] = point; _argumentcounts[sourceop] = count; _argumentpresent[sourceop] = 1
@@ -5180,7 +5640,8 @@ analysis: class
     current = .state()
     call run()
     if valid() = 0 then return .storagefact(reference self,0,0,0,0)
-    if edgeid > 0 & edgeid <= _edgepresent[0] then do; if _edgepresent[edgeid] then current = _edge[edgeid] as .state; end
+    current = edgevalue(edgeid)
+    if _status <> 'ok' then return .storagefact(reference self,0,0,0,0)
     cfg = dereference _cfg; edge = cfg.edge(edgeid)
     reg = findregister(edge.function(),bank,number)
     if reg = 0 then return .storagefact(reference self,0,0,0,0)

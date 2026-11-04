@@ -59,6 +59,7 @@ typedef struct rxvml_external_call_state {
     int ext_argc;
     value** ext_args;
     value* ext_ret;
+    value* ext_borrowed_receiver;
 } rxvml_external_call_state;
 
 struct rxvml_inline_procedure {
@@ -605,6 +606,7 @@ static void rxvml_save_external_call_state(
     state->ext_argc = vm->ext_argc;
     state->ext_args = vm->ext_args;
     state->ext_ret = vm->ext_ret;
+    state->ext_borrowed_receiver = vm->ext_borrowed_receiver;
 }
 
 static void rxvml_restore_external_call_state(
@@ -615,11 +617,12 @@ static void rxvml_restore_external_call_state(
     vm->ext_argc = state->ext_argc;
     vm->ext_args = state->ext_args;
     vm->ext_ret = state->ext_ret;
+    vm->ext_borrowed_receiver = state->ext_borrowed_receiver;
 }
 
 /* A descriptor caller keeps diagnostic_name alive until this returns. Only the
  * synchronous failure formatter copies it; the context retains no name pointer. */
-static int rxvml_invoke_external_proc(
+static int rxvml_invoke_external_proc_with_receiver(
     rxvml_context* ctx,
     proc_runtime* proc,
     const char* diagnostic_name,
@@ -627,7 +630,8 @@ static int rxvml_invoke_external_proc(
     rxvml_value** args,
     const char* dummy_argv0,
     rxvml_value** response_out,
-    int* run_status_out) {
+    int* run_status_out,
+    rxvml_value* borrowed_receiver) {
 
     rxvml_external_call_state saved_state;
     void* previous_active_context;
@@ -697,6 +701,7 @@ static int rxvml_invoke_external_proc(
     ctx->vm.ext_argc = (int)argc;
     ctx->vm.ext_args = call_args;
     ctx->vm.ext_ret = call_ret;
+    ctx->vm.ext_borrowed_receiver = (value *)borrowed_receiver;
 
     previous_active_context = ctx->vm.active.rxvml_context;
     ctx->vm.active.rxvml_context = ctx;
@@ -732,6 +737,15 @@ static int rxvml_invoke_external_proc(
     rxvml_memory_free(ctx, call_args);
     rxvml_restore_external_call_state(&ctx->vm, &saved_state);
     return caught_signal == SIGNAL_NONE ? 0 : -1;
+}
+
+/* Public external entries retain copied arguments and receiver copyback.
+ * Only an exact owned-method pin opts into the private borrowed receiver. */
+static int rxvml_invoke_external_proc(rxvml_context* ctx, proc_runtime* proc,
+        const char* diagnostic_name, size_t argc, rxvml_value** args,
+        const char* dummy_argv0, rxvml_value** response_out, int* run_status_out) {
+    return rxvml_invoke_external_proc_with_receiver(ctx, proc, diagnostic_name,
+            argc, args, dummy_argv0, response_out, run_status_out, NULL);
 }
 
 int rxvm_link(rxvm_context* ctx);
@@ -928,9 +942,25 @@ int rxvml_inline_resolve_owned(rxvml_context *ctx,
                 if (!type || !arguments || !definition ||
                     definition->base.type != PROC_CONST || definition->start == SIZE_MAX) goto done;
                 name_capacity = definition->base.size_in_pool - offsetof(proc_constant, name);
-                if (name_capacity > work || !memchr(definition->name, 0, name_capacity) ||
-                    !rxvml_inline_symbol_matches(definition->name, expected.name)) goto done;
+                if (name_capacity > work || !memchr(definition->name, 0, name_capacity)) goto done;
                 work -= name_capacity;
+                if (!rxvml_inline_symbol_matches(definition->name, expected.name)) {
+                    const expose_proc_constant *exposure;
+                    size_t exposure_capacity;
+                    /* Ordinary namespaced B procedures retain a local PROC
+                     * name (prepare) and explicitly expose the META_FUNC key
+                     * (llinliner2.prepare). Only that exact owned declaration
+                     * can bridge the names; no namespace/suffix lookup does. */
+                    if (!definition->exposed) goto done;
+                    exposure = (const expose_proc_constant *)rxvml_inline_constant(selected,
+                            definition->exposed, offsetof(expose_proc_constant, index) + 1u);
+                    if (!exposure || exposure->base.type != EXPOSE_PROC_CONST ||
+                        exposure->imported || exposure->procedure != function->func) goto done;
+                    exposure_capacity = exposure->base.size_in_pool - offsetof(expose_proc_constant, index);
+                    if (exposure_capacity > work || !memchr(exposure->index, 0, exposure_capacity) ||
+                        !rxvml_inline_symbol_matches(exposure->index, expected.name)) goto done;
+                    work -= exposure_capacity;
+                }
                 if (!rx_sig_init_from_parts(&actual, expected.name, type, arguments)) goto done;
                 memset(&options, 0, sizeof(options));
                 if (!rx_sig_matches_contract(&expected, &actual, &options)) goto done;
@@ -996,8 +1026,9 @@ int rxvml_inline_call_owned(rxvml_context *ctx,
         }
     }
     if (result) *result = NULL;
-    rc = rxvml_invoke_external_proc(ctx, pin->procedure, pin->name,
-            total, actuals, "rxlink_inline_owned", result, NULL);
+    rc = rxvml_invoke_external_proc_with_receiver(ctx, pin->procedure, pin->name,
+            total, actuals, "rxlink_inline_owned", result, NULL,
+            pin->method ? receiver : NULL);
 done:
     free(actuals);
     if (rc && result) *result = NULL;
@@ -2303,15 +2334,19 @@ static void rxvml_native_inline_dispatch(enum rxvml_inline_operation operation,
                 "inline authority result allocation failed");
         return;
     }
-    if (operation == RXVML_INLINE_CHECK) rxvml_set_int(staged, 0);
-    if (rxvml_inline_context_matches(ctx) && args && argc >= 0 && (size_t)argc == expected &&
+    if (operation != RXVML_INLINE_TOKEN) rxvml_set_int(staged, 0);
+    /* Selected inliner2 requests additionally pin the provider's lazy profile.
+     * Retain the original arity for independent authority-hook consumers. The
+     * installed owner decides which complete tuples it is willing to prove. */
+    if (rxvml_inline_context_matches(ctx) && args && argc >= 0 &&
+        ((size_t)argc == expected || (size_t)argc == expected + 1u) &&
         ctx->inline_callback && !ctx->inline_callback_active) {
         ctx->inline_callback_active = 1;
         entered = 1;
-        if (ctx->inline_callback(ctx, ctx->inline_userdata, operation, expected,
+        if (ctx->inline_callback(ctx, ctx->inline_userdata, operation, (size_t)argc,
                     (rxvml_value *const *)args, staged) != 1) {
             value_zero((value *)staged);
-            if (operation == RXVML_INLINE_CHECK) rxvml_set_int(staged, 0);
+            if (operation != RXVML_INLINE_TOKEN) rxvml_set_int(staged, 0);
         }
     }
     /* Native result and argument pointers may alias. Publish only after every
@@ -2331,6 +2366,12 @@ static void rxvml_native_inline_check(rxinteger argc,
         rxpa_attribute_value *args, rxpa_attribute_value ret,
         rxpa_attribute_value signal) {
     rxvml_native_inline_dispatch(RXVML_INLINE_CHECK, argc, args, ret, signal);
+}
+
+static void rxvml_native_inline_startup_check(rxinteger argc,
+        rxpa_attribute_value *args, rxpa_attribute_value ret,
+        rxpa_attribute_value signal) {
+    rxvml_native_inline_dispatch(RXVML_INLINE_STARTUP_CHECK, argc, args, ret, signal);
 }
 
 rxvml_context* rxvml_create(const char* location, unsigned flags) {
@@ -2393,6 +2434,9 @@ rxvml_context* rxvml_create(const char* location, unsigned flags) {
     rxvm_addfunc_for_plugin(rxvml_address_plugin_id,
                             rxvml_native_inline_check,
                             "_rxlinkinline.selectioncheck", 0, 0, 0);
+    rxvm_addfunc_for_plugin(rxvml_address_plugin_id,
+                            rxvml_native_inline_startup_check,
+                            "_rxlinkinline.startupcheck", 0, 0, 0);
     if (rxldmodp(&ctx->vm) == -1) {
         rxfremod(&ctx->vm);
         free(ctx);

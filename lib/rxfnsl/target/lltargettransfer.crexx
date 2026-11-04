@@ -465,6 +465,7 @@ selectionbinding: class
   valid: method = .int
     if <refvalid>(_caller) = 0 | <refvalid>(_provider) = 0 | _operation < 1 | _procedure < 2 then return 0
     do
+      if <refvalid>(_providerprofile) then return _rxlinkinline..selectioncheck(_capability,_caller,_operation,_provider,_procedure,_typeoperation,_providerprofile) = 1
       return _rxlinkinline..selectioncheck(_capability,_caller,_operation,_provider,_procedure,_typeoperation) = 1
     on signal
       /* Ordinary standalone VMs need not install the private RXVML routes.
@@ -492,6 +493,25 @@ selectionbinding: class
     return 'native.owner.' || caller.identity() || '.operation.' || _operation || '.type.' || _typeoperation
   providerprofile: method = reference .lltargettransfer..profile
     return _providerprofile
+  /** Conditional post-startup READY for this exact invocation only. The
+   * private host checks immutable target-startup membership and current owner
+   * revisions; checked main's enforced entry supplies successful eager startup.
+   * Neither the analysis VM state nor client-created object data is authority.
+   * @return One only for an enrolled preloaded provider called in checked main.
+   */
+  startupready: method = .int
+    if _typeoperation <> 0 | valid() = 0 then return 0
+    caller = dereference _caller; item = caller.at(_operation)
+    if item.kind() <> 'instruction' then return 0
+    body = caller.body(item.procedureid())
+    if body.name() <> 'main' | body.entrykind() <> 1 then return 0
+    do
+      if <refvalid>(_providerprofile) then return _rxlinkinline..startupcheck(_capability,_caller,_operation,_provider,_procedure,_typeoperation,_providerprofile) = 1
+      return _rxlinkinline..startupcheck(_capability,_caller,_operation,_provider,_procedure,_typeoperation) = 1
+    on signal
+      return 0
+    end
+    return 0
 
 /** Native enrollment is monotone in source/type identity. This yields bounded
  * ordinal lookup without a full-image scan; duplicate/conflicting keys fail. */
@@ -1321,7 +1341,7 @@ profile: class
         call unknown(opid,'calls','catalog.call.callee.unknown')
       end
       if binding then call domainevents(opid,'read',0,contextreads,'context')
-      call domainevents(opid,'context',0,contextwrites,'context','must')
+      call contextwriteevents(opid,contextwrites,refs)
       if contextreads <idiv> 512 % 2 | contextwrites <idiv> 512 % 2 then call unknown(opid,'numeric','catalog.numeric.dependency.unknown')
       if catalog.signalstate(code) = 2 then call unknown(opid,'signals','catalog.signal.contract.unknown')
       else if catalog.signalstate(code) <> 0 then do
@@ -1519,6 +1539,35 @@ profile: class
     remaining = obligations - overlap
     if remaining <> 0 then ignored = event(opid,'callback',0,0,'none',0,.lltarget..operand(),'may','all','unknown','catalog.callback.residual.' || remaining)
     return
+  /** Project the existing five-field GET/SET lowering map into ordinary
+   * context events. Capture the integer source, never a live register link;
+   * later writes and callbacks retain their own invalidation obligations.
+   * Other context writers keep their conservative unknown value projection. */
+  contextwriteevents: method = .void
+    arg opid = .int, mask = .int, refs = .int[]
+    if mask = 0 then return
+    target = dereference _owner; item = target.at(opid); catalog = .llrxascatalog..catalog()
+    if mask > 0 & item.operands() = 1 then do
+      source = item.operand(1)
+      if source.kind() = 'I' | source.kind() = 'R' then do field = 1 to 5
+        if reserve(0,1) = 0 then return
+        setter = word('setnumdgts setnumfuz setnumfrm setnumcas setnumstd',field)
+        if item.opcode() <> catalog.find(setter,source.kind()) then iterate
+        getter = word('getnumdgts getnumfuz getnumfrm getnumcas getnumstd',field)
+        bit = catalog.contextreadmask(catalog.find(getter,'R'))
+        if bit = 0 | mask <> bit | catalog.contextwritemask(item.opcode()) <> bit then leave
+        if source.kind() = 'I' then call domainevents(opid,'context',0,mask,'context','must','normal','none','literal',0,source)
+        else do
+          if refs[1] = 0 then leave
+          integer = adddomain('component','component.bit.0',catalog.componentmask('I'))
+          captured = event(opid,'capture',0,integer,'reference',refs[1],.lltarget..operand(),'must','all','before','catalog.context.source')
+          call domainevents(opid,'context',0,mask,'context','must','normal','none','captured',captured)
+        end
+        return
+      end
+    end
+    call domainevents(opid,'context',0,mask,'context','must')
+    return
   domainevents: method = .void
     arg opid = .int, kind = .string, refid = .int, mask = .int, domainkind = 'component', certainty = 'must', path = 'normal', phase = 'none', sourcekind = 'none', sourceid = 0, ?literal = .lltarget..operand
     bit = 1; ordinal = 0; value = .lltarget..operand()
@@ -1696,6 +1745,12 @@ profile: class
   require: method = .void
     if valid() = 0 then call bad('LL_TARGET_OWNER: transfer expired, incomplete or replaced')
     return
+  /** Nonmaterializing identities used only to qualify native enrollment.
+   * They grant no binding, readiness or analysis authority. */
+  pendingowner: method = reference .lltarget..module
+    return _owner
+  pendingidentity: method = .int
+    return _identity
   identity: method = .int
     return _identity
   revision: method = .int
@@ -1789,10 +1844,11 @@ profile: class
     selected = invocationtarget(opid)
     if selected.valid() = 0 | selected.typeoperation() <> 0 then return 0
     provider = selected.provider()
-    /* A foreign structural no-initializer fact remains separately available
-     * through callinitializerfree. Runtime readiness/lineage still needs its
-     * own checked entry contract before this ingress cause can disappear. */
-    return provider <refsame> _owner
+    if provider <refsame> _owner then return 1
+    /* A foreign structural no-initializer fact remains separately available.
+     * Only exact target-startup membership plus enforced checked main entry
+     * discharges this ingress; helper/initializer/late paths remain unknown. */
+    return selected.startupready()
   callcausepossible: method = .int
     arg opid = .int, ordinal = .int
     call require(); target = dereference _owner; item = target.at(opid); catalog = .llrxascatalog..catalog()
@@ -1856,8 +1912,9 @@ profile: class
       if mask = catalog.callbackmask('invocation') then do
         /* A known ordinary bytecode child owns its private handler writes
          * and source save stack; retirement restores the suspended table.
-         * This is a frame contract, independent of child syntax/recursion. */
-        if localcalltarget(opid) < 2 then return 1
+         * This frame contract includes exact native-selected foreign bodies.
+         * Initializer ingress remains a separate cause with its own proof. */
+        if callexacttarget(opid) = 0 then return 1
         iterate
       end
       assembler iand overlap,mask,resources

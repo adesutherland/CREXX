@@ -979,6 +979,7 @@ static int executor_run_external(rxvm_context *context,
     int saved_argc;
     value **saved_args;
     value *saved_ret;
+    value *saved_borrowed_receiver;
     char *dummy_argv[1];
     int run_status;
 
@@ -989,16 +990,19 @@ static int executor_run_external(rxvm_context *context,
     saved_argc = context->ext_argc;
     saved_args = context->ext_args;
     saved_ret = context->ext_ret;
+    saved_borrowed_receiver = context->ext_borrowed_receiver;
     context->ext_proc = procedure;
     context->ext_argc = argc;
     context->ext_args = arguments;
     context->ext_ret = return_value;
+    context->ext_borrowed_receiver = NULL;
     dummy_argv[0] = (char *)"rxvm_executor";
     run_status = rxvm_run_external_status(context, 0, dummy_argv);
     context->ext_proc = saved_proc;
     context->ext_argc = saved_argc;
     context->ext_args = saved_args;
     context->ext_ret = saved_ret;
+    context->ext_borrowed_receiver = saved_borrowed_receiver;
     return run_status;
 }
 

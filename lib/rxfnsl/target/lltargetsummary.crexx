@@ -549,29 +549,36 @@ restorationfact: class
   _saves = .int
   _exits = .int[]
   _coldexits = .int[]
+  _bodyview = .lltargetbodyview..view
+  _hasbodyview = .int
   *: factory
     return
   bound: factory
-    arg proof = .siteproof, operation = .int, procedureid = .int, domains = .int[], modes = .string[], getters = .string[], setters = .string[], literals = .lltarget..operand[], saveordinals = .int[], saves = .int, exits = .int[], ?coldexits = .int[]
+    arg proof = .siteproof, operation = .int, procedureid = .int, domains = .int[], modes = .string[], getters = .string[], setters = .string[], literals = .lltarget..operand[], saveordinals = .int[], saves = .int, exits = .int[], ?coldexits = .int[], ?bodyview = .lltargetbodyview..view
     _bound = 1; _proof = proof; _operation = operation; _procedure = procedureid
     _domains = domains; _modes = modes; _getters = getters; _setters = setters
     _literals = literals; _saveordinals = saveordinals; _saves = saves; _exits = exits
     if ?coldexits then _coldexits = coldexits
+    if ?bodyview then do; _bodyview = bodyview; _hasbodyview = 1; end
     return
   valid: method = .int
     if _bound = 0 then return 0
+    if _hasbodyview then do; if _bodyview.valid() = 0 then return 0; end
     return _proof.valid()
   status: method = .string
     if _bound = 0 then return 'invalid'
+    if valid() = 0 then return 'invalid'
     return _proof.status()
   reason: method = .string
     if _bound = 0 then return 'target.context.restore.unbound'
+    if _hasbodyview then do; if _bodyview.valid() = 0 then return _bodyview.reason(); end
     return _proof.reason()
   allowed: method = .int
     return valid() & status() = 'proved'
   require: method = .void
     if _bound = 0 then assembler signal "ERROR","LL_TARGET_SITE: unbound restoration plan"
     call _proof.require()
+    if _hasbodyview then call _bodyview.require()
     return
   row: method = .void
     arg ordinal = .int
@@ -771,8 +778,9 @@ analysis: class
    * on normal and exceptional prefixes. No absence is inferred from a facet's
    * missing row, nor from the fact that a callback eventually returned. */
   callbackmay: method = .int
-    arg sourceop = .int, ordinal = .int, site = 0
-    flow = dereference _flow; cfg_ref = flow.cfg(); cfg = dereference cfg_ref
+    arg sourceop = .int, ordinal = .int, site = 0, ?points = reference .lltargetflow..analysis
+    flow = dereference _flow; if ?points then flow = dereference points
+    cfg_ref = flow.cfg(); cfg = dereference cfg_ref
     do i = 0 to cfg.outedges(sourceop)
       if site then do; if sitespend(1) = 0 then return 1; end
       else if spend(1) = 0 then return 1
@@ -1613,7 +1621,7 @@ analysis: class
    * internal/resuming handlers retain the current view. Async timing does not
    * demand an instruction-by-instruction restoration proof. */
   contextrestoration: method = .lltargetsummary..restorationfact
-    arg sourceop = .int
+    arg sourceop = .int, ?points = reference .lltargetflow..analysis
     domains = .int[]; modes = .string[]; getters = .string[]; setters = .string[]
     literals = .lltarget..operand[]; saveordinals = .int[]; exits = .int[]; coldexits = .int[]; noexits = .int[]
     i = .int; j = .int; k = .int; d = .int; ordinal = .int; field = .int; code = .int; saves = 0
@@ -1621,7 +1629,7 @@ analysis: class
     result = .restorationfact
     providerfunction = 0; item = .lltarget..record; domain = .lltargettransfer..domain
     if sitebegin(sourceop) = 0 then return restorationfailure(sourceop,0,_sitefailure,'limit')
-    if sourceop <= _restorepresent[0] then do; if _restorepresent[sourceop] then return _restorefacts[sourceop]; end
+    if ?points = 0 & sourceop <= _restorepresent[0] then do; if _restorepresent[sourceop] then return _restorefacts[sourceop]; end
     flow = dereference _flow; owner = flow.owner(); source = dereference owner
     profile_ref = flow.transfers(); profile = dereference profile_ref; cfg_ref = flow.cfg(); cfg = dereference cfg_ref
     catalog = .llrxascatalog..catalog(); called = source.at(sourceop)
@@ -1630,8 +1638,13 @@ analysis: class
     selected = flow.targetat(sourceop)
     if selected.status() <> 'proved' then return restorationfailure(sourceop,0,selected.reason())
     provider_ref = selected.provider(); providerfunction = selected.procedure()
-    if (provider_ref <refsame> owner) = 0 then return restorationfailure(sourceop,providerfunction,'target.context.restore.provider.unproved')
-    body = source.body(providerfunction)
+    callerflow = _flow; callerprofile = profile_ref
+    if ?points then view = .lltargetbodyview..view(_flow,sourceop,points)
+    else view = .lltargetbodyview..view(_flow,sourceop,_flow)
+    if view.status() <> 'proved' then return restorationfailure(sourceop,providerfunction,view.reason())
+    bodyflow = view.points(); flow = dereference bodyflow; source = dereference provider_ref
+    profile_ref = view.transfers(); profile = dereference profile_ref; cfg_ref = view.cfg(); cfg = dereference cfg_ref
+    body = view.body()
     if sitespend(body.records() * 8 + max(0,sourceop - _restorepresent[0]) + 1) = 0 | sitereserve(body.records() * 24 + max(0,sourceop - _restorepresent[0]) * 24 + 192) = 0 then return restorationfailure(sourceop,providerfunction,_sitefailure,'limit')
     do i = 1 to body.records()
       item = body.record(i)
@@ -1653,7 +1666,7 @@ analysis: class
            * unrelated callbacks, delivery edges and concrete writes below
            * retain their own numeric restoration obligations. */
           if numericisolated = 0 then do
-            if callbackmay(item.id(),j,1) then allfields = 1
+            if callbackmay(item.id(),j,1,bodyflow) then allfields = 1
             if _sitefailure <> '' then return restorationfailure(sourceop,providerfunction,_sitefailure,'limit')
           end
         end
@@ -1703,7 +1716,7 @@ analysis: class
       end
     end
     if domains[0] = 0 then do
-      result = .restorationfact.bound(.siteproof(reference self,'proved'),sourceop,providerfunction,domains,modes,getters,setters,literals,saveordinals,0,noexits)
+      result = .restorationfact.bound(.siteproof(reference self,'proved'),sourceop,providerfunction,domains,modes,getters,setters,literals,saveordinals,0,noexits,coldexits,view)
     end
     else do
       do i = 1 to domains[0]
@@ -1724,7 +1737,16 @@ analysis: class
           prior = profile.domain(domains[k])
           if prior.nativebit() = domain.nativebit() then return restorationfailure(sourceop,providerfunction,'target.context.restore.domain.ambiguous')
         end
-        point = flow.componentat(sourceop,'context',0,domains[i]); literal = point.literal()
+        /* Domain ordinals belong to each exact profile. Match the public
+         * native field identity before querying the caller's captured view. */
+        incoming = dereference callerflow; incomingprofile = dereference callerprofile; callerdomain = 0
+        do d = 1 to incomingprofile.domains()
+          if sitespend(1) = 0 then return restorationfailure(sourceop,providerfunction,_sitefailure,'limit')
+          candidate = incomingprofile.domain(d)
+          if candidate.kind() = 'context' & candidate.nativebit() = domain.nativebit() then callerdomain = d
+        end
+        if callerdomain = 0 then return restorationfailure(sourceop,providerfunction,'target.context.restore.caller.domain.unrepresented')
+        point = incoming.componentat(sourceop,'context',0,callerdomain); literal = point.literal()
         modes[i] = 'saved'; saveordinals[i] = 0; literals[i] = .lltarget..operand()
         if point.known() & literal.kind() = 'I' then do; modes[i] = 'literal'; literals[i] = literal; end
         else do; saves = saves + 1; saveordinals[i] = saves; end
@@ -1734,9 +1756,9 @@ analysis: class
         if observablecallbacks(setterop) <> 0 then return restorationfailure(sourceop,providerfunction,'target.context.restore.setter.callback.unproved')
         getters[i] = getter; setters[i] = setter
       end
-      result = .restorationfact.bound(.siteproof(reference self,'proved'),sourceop,providerfunction,domains,modes,getters,setters,literals,saveordinals,saves,exits,coldexits)
+      result = .restorationfact.bound(.siteproof(reference self,'proved'),sourceop,providerfunction,domains,modes,getters,setters,literals,saveordinals,saves,exits,coldexits,view)
     end
-    _restorefacts[sourceop] = result; _restorepresent[sourceop] = 1
+    if ?points = 0 then do; _restorefacts[sourceop] = result; _restorepresent[sourceop] = 1; end
     return result
   procedure: method = .lltargetsummary..summary
     arg functionid = .int, mode = 'transitive'

@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.24)
-foreach(_required PROBE ASSEMBLER LINKER WORK)
+foreach(_required PROBE VM ASSEMBLER LINKER WORK)
   if(NOT DEFINED ${_required})
     message(FATAL_ERROR "Missing ${_required}")
   endif()
@@ -25,6 +25,37 @@ authority.box.add() .locals=2
 authority.helper() .locals=0 .expose=authority.helper
   .meta "authority.helper"="b" ".int" authority.helper() ""
   ret 43
+local_alias() .locals=0 .expose=authority.aliased
+  .meta "authority.aliased"="b" ".int" local_alias() ""
+  ret 47
+unbound_alias() .locals=0
+  .meta "authority.unbound"="b" ".int" unbound_alias() ""
+  ret 49
+authority.box.setref() .locals=2
+  .meta "authority.box.setref"="b" "reference .int" authority.box.setref() "x=.int"
+  linkattr r0,a1,0
+  icopy r0,a2
+  mkref r1,r0
+  unlink r0
+  ret r1
+authority.box.storevoid() .locals=1
+  .meta "authority.box.storevoid"="b" ".void" authority.box.storevoid() "x=.int"
+  linkattr r0,a1,0
+  icopy r0,a2
+  load a2,50
+  unlink r0
+  ret
+authority.box.rebind() .locals=0
+  .meta "authority.box.rebind"="b" ".int" authority.box.rebind() "other=.object"
+  link a1,a2
+  ret 0
+authority.box.fail() .locals=1
+  .meta "authority.box.fail"="b" ".void" authority.box.fail() ""
+  linkattr r0,a1,0
+  load r0,9
+  unlink r0
+  signal "FAILURE","owned receiver failure"
+  ret
 ]=])
 file(WRITE "${WORK}/rxvml_inline_import.rxas" [=[.globals=0
 authority.imported() .locals=1
@@ -51,7 +82,12 @@ authority.later() .locals=0
   .meta "authority.later"="b" ".int" authority.later() ""
   ret 19
 ]=])
-foreach(_member owner import shadow collision later)
+file(WRITE "${WORK}/rxvml_inline_rootstring.rxas" [=[.globals=0
+main() .locals=0
+  sayx "owned-root-string"
+  ret "done"
+]=])
+foreach(_member owner import shadow collision later rootstring)
   run_checked("assemble ${_member}" "${ASSEMBLER}" -n "${WORK}/rxvml_inline_${_member}.rxas")
 endforeach()
 run_checked("link exact multi-member image" "${LINKER}" -o "${WORK}/linked"
@@ -62,6 +98,10 @@ run_checked("owned entry and closure oracle" "${PROBE}"
   "${WORK}/rxvml_inline_later.rxbin" "${WORK}/rxvml_inline_collision.rxbin")
 if(NOT _stdout MATCHES "PRIVATE_INLINE_OWNED[|]failures=0")
   message(FATAL_ERROR "Missing owned-entry marker: ${_stdout}")
+endif()
+run_checked("plain string-return root argument cleanup" "${VM}" "${WORK}/rxvml_inline_rootstring.rxbin")
+if(NOT _stdout MATCHES "owned-root-string")
+  message(FATAL_ERROR "Missing plain string-return root marker: ${_stdout}")
 endif()
 file(REMOVE_RECURSE "${WORK}")
 message("PRIVATE_INLINE_OWNED|failures=0")

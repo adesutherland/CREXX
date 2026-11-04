@@ -2695,27 +2695,7 @@ RXVM_HANDLER(RET,
                 VM_ACTIVATE_FRAME_OR_NULL(current_frame->parent, RXVM_TRANSITION_RETURN);
                 if (!current_frame) {
                     DEBUG("TRACE - RETURNING FROM MAIN()\n");
-                    /* Copy back arguments for external calls */
-                    if (context->ext_proc && context->ext_args) {
-                        int k, m;
-                        int nargs = (int)temp_frame->baselocals[temp_frame->procedure->binarySpace->globals +
-                                                                temp_frame->procedure->locals]->int_value;
-                        for (k = 0, m = temp_frame->procedure->binarySpace->globals + temp_frame->procedure->locals + 1;
-                             k < nargs && k < context->ext_argc;
-                             k++, m++) {
-                            copy_value(context->ext_args[k], temp_frame->locals[m]);
-                        }
-                    }
-                    /* Free Argument Values a1... */
-                    int i, j;
-                    /* a0 is the number of args */
-                    int num_args = (int)temp_frame->baselocals[temp_frame->procedure->binarySpace->globals +
-                                                               temp_frame->procedure->locals]->int_value;
-                    for (i = 0, j = temp_frame->procedure->binarySpace->globals + temp_frame->procedure->locals + 1;
-                         i < num_args;
-                         i++, j++) {
-                        value_free(temp_frame->baselocals[j]);
-                    }
+                    complete_root_arguments(context, temp_frame);
                     rc = 0;
                     free_frame(temp_frame);
                     arguments_array = 0; /* We have freed it in the loop above */
@@ -2781,30 +2761,7 @@ RXVM_HANDLER(RET_REG,
                     if (temp_frame->return_reg) rc = (int) (temp_frame->return_reg->int_value);
                     else rc = return_rc;
 
-                    /* Copy back arguments for external calls */
-                    if (context->ext_proc && context->ext_args) {
-                        int k, m;
-                        int nargs = (int)temp_frame->baselocals[temp_frame->procedure->binarySpace->globals +
-                                                                temp_frame->procedure->locals]->int_value;
-                        for (k = 0, m = temp_frame->procedure->binarySpace->globals + temp_frame->procedure->locals + 1;
-                             k < nargs && k < context->ext_argc;
-                             k++, m++) {
-                            copy_value(context->ext_args[k], temp_frame->locals[m]);
-                        }
-                    }
-                    /* Free Argument Values a1... */
-                    int i, j;
-                    /* a0 is the number of args */
-                    int num_args = (int)temp_frame->baselocals[temp_frame->procedure->binarySpace->globals +
-                                                               temp_frame->procedure->locals]->int_value;
-                    for (i = 0, j =
-                                        temp_frame->procedure->binarySpace
-                                                ->globals +
-                                        temp_frame->procedure->locals + 1;
-                            i < num_args;
-                            i++, j++) {
-                        value_free(temp_frame->baselocals[j]);
-                    }
+                    complete_root_arguments(context, temp_frame);
                     free_frame(temp_frame);
                     arguments_array = 0; /* We have freed it in the loop above */
                     RXVM_HANDLER_FINISH();
@@ -2843,28 +2800,7 @@ RXVM_HANDLER(RET_FLOAT,
                 VM_ACTIVATE_FRAME_OR_NULL(current_frame->parent, RXVM_TRANSITION_RETURN);
                 if (!current_frame) {
                     DEBUG("TRACE - RETURNING FROM MAIN()\n");
-                    /* Copy back arguments for external calls */
-                    if (context->ext_proc && context->ext_args) {
-                        int k, m;
-                        int nargs = (int)temp_frame->baselocals[temp_frame->procedure->binarySpace->globals +
-                                                                temp_frame->procedure->locals]->int_value;
-                        for (k = 0, m = temp_frame->procedure->binarySpace->globals + temp_frame->procedure->locals + 1;
-                             k < nargs && k < context->ext_argc;
-                             k++, m++) {
-                            copy_value(context->ext_args[k], temp_frame->locals[m]);
-                        }
-                    }
-                    /* Free Argument Values a1... */
-                    int i, j;
-                    /* a0 is the number of args */
-                    int num_args = (int)temp_frame->baselocals[temp_frame->procedure->binarySpace->globals +
-                                                               temp_frame->procedure->locals]->int_value;
-                    for (i = 0, j = temp_frame->procedure->binarySpace->globals +
-                                    temp_frame->procedure->locals + 1;
-                            i < num_args;
-                            i++, j++) {
-                        value_free(temp_frame->baselocals[j]);
-                    }
+                    complete_root_arguments(context, temp_frame);
                     rc = 0;
                     free_frame(temp_frame);
                     arguments_array = 0; /* We have freed it in the loop above */
@@ -2908,30 +2844,10 @@ RXVM_HANDLER(RET_STRING,
                 VM_ACTIVATE_FRAME_OR_NULL(current_frame->parent, RXVM_TRANSITION_RETURN);
                 if (!current_frame) {
                     DEBUG("TRACE - RETURNING FROM MAIN()\n");
-                    /* Copy back arguments for external calls */
-                    if (context->ext_proc && context->ext_args) {
-                        int k, m;
-                        int nargs = (int)temp_frame->baselocals[temp_frame->procedure->binarySpace->globals +
-                                                                temp_frame->procedure->locals]->int_value;
-                        for (k = 0, m = temp_frame->procedure->binarySpace->globals + temp_frame->procedure->locals + 1;
-                             k < nargs && k < context->ext_argc;
-                             k++, m++) {
-                            copy_value(context->ext_args[k], temp_frame->locals[m]);
-                        }
-                    }
-                    /* Free Argument Values a1... */
-                    int i, j;
-                    /* a0 is the number of args */
-                    int num_args = (int)temp_frame->baselocals[temp_frame->procedure->binarySpace->globals +
-                                                               temp_frame->procedure->locals]->int_value;
-                    for (i = 0, j = temp_frame->procedure->binarySpace->globals +
-                            temp_frame->procedure->locals + 1;
-                            i < num_args;
-                            i++, j++) {
-                        value_free(temp_frame->baselocals[j]);
-                    }
+                    complete_root_arguments(context, temp_frame);
                     rc = 0;
                     free_frame(temp_frame);
+                    arguments_array = 0;
                     RXVM_HANDLER_FINISH();
                 }
                 rxvm_restore_frame_numeric_context(current_frame);

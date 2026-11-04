@@ -1,5 +1,9 @@
-/* Private RXVML routes. A declaration grants no callback or proof authority. */
+/* Private RXVML routes. A declaration grants no callback or proof authority.
+ * The optional provider profile preserves the original independent-hook arity;
+ * selected requests require its exact native-enrolled reference identity. */
 selectiontoken() .locals=0 .expose=_rxlinkinline.selectiontoken
-  .meta "_rxlinkinline.selectiontoken"="b" ".object" selectiontoken() "caller=reference .lltarget..module,sourceop=.int,provider=reference .lltarget..module,procedureid=.int,typeoperation=.int"
+  .meta "_rxlinkinline.selectiontoken"="b" ".object" selectiontoken() "caller=reference .lltarget..module,sourceop=.int,provider=reference .lltarget..module,procedureid=.int,typeoperation=.int,?providerprofile=reference .lltargettransfer..profile"
 selectioncheck() .locals=0 .expose=_rxlinkinline.selectioncheck
-  .meta "_rxlinkinline.selectioncheck"="b" ".int" selectioncheck() "capability=.object,caller=reference .lltarget..module,sourceop=.int,provider=reference .lltarget..module,procedureid=.int,typeoperation=.int"
+  .meta "_rxlinkinline.selectioncheck"="b" ".int" selectioncheck() "capability=.object,caller=reference .lltarget..module,sourceop=.int,provider=reference .lltarget..module,procedureid=.int,typeoperation=.int,?providerprofile=reference .lltargettransfer..profile"
+startupcheck() .locals=0 .expose=_rxlinkinline.startupcheck
+  .meta "_rxlinkinline.startupcheck"="b" ".int" startupcheck() "capability=.object,caller=reference .lltarget..module,sourceop=.int,provider=reference .lltarget..module,procedureid=.int,typeoperation=.int,?providerprofile=reference .lltargettransfer..profile"

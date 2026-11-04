@@ -2,7 +2,7 @@
  *
  * This header is not installed and does not expose a general native provider.
  * Only the adapter which owns a live RXVML request may install this callback.
- * The two fixed native procedures below return unproved without that owner.
+ * The fixed native procedures return unproved without that owner.
  * Argument values are borrowed for the callback; retaining an ordinary value
  * or reference does not make it immutable or extend its target lifetime.
  */
@@ -13,12 +13,19 @@
 
 enum rxvml_inline_operation {
     RXVML_INLINE_TOKEN = 1,
-    RXVML_INLINE_CHECK = 2
+    RXVML_INLINE_CHECK = 2,
+    /* Same selection capability/tuple as CHECK. Proves membership in the
+     * target request's immutable preloaded universe and its checked main
+     * operation, never analysis-VM READY. The B/L boundary also checks main. */
+    RXVML_INLINE_STARTUP_CHECK = 3
 };
 
 /* Return exactly 1 after publishing a proved result into RESULT. Every other
  * return is unproved and the staged result is discarded. Arguments and RESULT
- * are distinct even when the VM's eventual result aliases an input. */
+ * are distinct even when the VM's eventual result aliases an input. TOKEN
+ * receives caller/operation/provider/procedure/type and CHECK/STARTUP_CHECK
+ * prepend the capability. Either form may append an exact provider-profile
+ * reference; the installed owner controls whether that identity is required. */
 typedef int (*rxvml_inline_callback)(rxvml_context *ctx, void *userdata,
         enum rxvml_inline_operation operation, size_t argc,
         rxvml_value *const *arguments, rxvml_value *result);
@@ -33,9 +40,15 @@ int rxvml_inline_set_callback(rxvml_context *ctx,
  * The inclusive range can contain several linked members. A locator is its
  * basename, optionally ending in .rxas; it is never a context-wide lookup.
  * DESCRIPTOR has the complete META_FUNC name, including the class for methods.
+ * An ordinary namespaced procedure may use a local PROC name only when that
+ * definition's own nonimported exposure binds the exact META_FUNC name.
  * Resolve returns 0 on success, 1 for an absent member/name, and -1 for invalid,
  * duplicate, signature-mismatched or non-owned definitions. METHOD is 0 or 1.
  * Call returns 0 or -1 and requires a receiver exactly when METHOD is 1.
+ * METHOD calls synchronously borrow that exact receiver as a1: mutation and
+ * returned interior references retain its identity, with no receiver copyback.
+ * The host retains it through the call and any references it keeps afterwards.
+ * Explicit arguments retain ordinary external copy/copyback semantics.
  * These fixed entry points use the existing RXVML invocation/diagnostic owner.
  * Pins belong to the caller, on the context's owning thread. Context teardown
  * invalidates every live pin before releasing modules; free remains safe after

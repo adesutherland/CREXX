@@ -332,6 +332,20 @@ metaprofile: procedure = .string
   option = fields[2] as .lltarget..operand
   if option.kind() <> 'S' then return 'LL_RXAS_BINDING: metadata option must be a string'
   text = option.bytes() as .string
+  /* Preserve the native initializer registration as ordinary typed metadata.
+   * Native assembly/linking owns local bytecode and matching callable checks;
+   * the reader admits only its no-argument .void five-field spelling. */
+  if text = '.initializer' then do
+    message = 'LL_RXAS_BINDING: initializer metadata requires a no-argument .void callable'
+    if fields[0] <> 5 then return message
+    value = fields[3] as .lltarget..operand
+    if value.kind() <> 'S' | value.text() <> '.void' then return message
+    value = fields[4] as .lltarget..operand
+    if value.kind() <> 'P' then return message
+    value = fields[5] as .lltarget..operand
+    if value.kind() <> 'S' | value.length() <> 0 then return message
+    return ''
+  end
   if left(text,1) = '.' & text <> '.inline' then return 'LL_RXAS_PROFILE: unsupported runtime metadata option ' || text
   if text = '.inline' then do
     value = fields[3] as .lltarget..operand

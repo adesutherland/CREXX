@@ -5,6 +5,7 @@
  */
 
 #include "rxbin.h"
+#include "rxbin_inline_private.h"
 #include "rxinline_recipe.h"
 #include "rxsha256.h"
 
@@ -2034,6 +2035,13 @@ done:
     free(regions); free(ranges); free(actions); free(stack); free(boundaries); free(procedures);
     if (!ok) rxbin007_set_error("RXBIN 007 %s in module %s",fault,module && module->name ? module->name : "<unnamed>");
     return ok;
+}
+
+/* Private native-consumer seam: validation stays with the codec owner. */
+int rxbin_inline_validate_metadata(const module_file *module) {
+    return rxbin007_validate_inline_diagnostics(module) &&
+        rxbin007_validate_inlined_private(module) &&
+        rxbin007_validate_entry_state(module) && rxbin_validate_inline_exits(module);
 }
 
 int write_modules(module_file *const *input_modules,

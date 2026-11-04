@@ -7,6 +7,7 @@ import lltarget
 import lltargettransfer
 import lltargetcfg
 import lltargetflow
+import lltargetbodyview
 import lltargetremap
 import llrxascatalog
 
@@ -693,11 +694,183 @@ codeview: procedure = .lltargetnormalize..change
   end
   return .change.resolved('keep','normalization.codeview.checked',source,,,initialwork - work,initialbytes - bytes)
 
+/** A bounded source call/handler inventory rooted in checked main. This proves
+ * observer ingress, not inherited policy values or signal destinations. Only
+ * private ancestors of the affected bodies may borrow the checked root; other
+ * source entries and open execution routes remain explicit unknowns. */
+observeringress: class
+  _owner = reference .lltarget..module
+  _flow = reference .lltargetflow..analysis
+  _affected = .int[]
+  _members = .int[]
+  _heads = .int[]
+  _sources = .int[]
+  _next = .int[]
+  _pending = .int[]
+  _handlerowners = .int[]
+  _handlerprocedures = .int[]
+  _handlers = .int[]
+  _status = .string
+  _message = .string
+  _work = .int
+  _bytes = .int
+  _worklimit = .int
+  _bytelimit = .int
+  *: factory
+    arg owner = reference .lltarget..module, flow = reference .lltargetflow..analysis, affected = .int[], work = .int, bytes = .int
+    _owner = owner; _flow = flow; _affected = affected; _worklimit = work; _bytelimit = bytes; _status = 'building'
+    return
+  spend: method = .int
+    arg work = 1, bytes = 0
+    if work < 0 | bytes < 0 | work > _worklimit - _work | bytes > _bytelimit - _bytes then return fail('limit','normalization.placement.ingress.budget')
+    _work = _work + work; _bytes = _bytes + bytes
+    return 1
+  fail: method = .int
+    arg status = .string, message = .string
+    _status = status; _message = message
+    return 0
+  add: method = .int
+    arg source = .int, destination = .int, handler = 0
+    if destination < 2 | destination > _members[0] then return fail('unknown','normalization.placement.ingress.target.unavailable')
+    if spend(1,16 + handler * 16) = 0 then return 0
+    edge = _sources[0] + 1; _sources[edge] = source; _next[edge] = _heads[destination]; _heads[destination] = edge
+    if handler then do
+      n = _handlerowners[0] + 1; _handlerowners[n] = source; _handlerprocedures[n] = destination
+    end
+    if _members[destination] = 0 then do; _members[destination] = 1; _pending[_pending[0] + 1] = destination; end
+    return 1
+  run: method = .void
+    ignored = .int; i = .int; p = .int; root = .int; cursor = .int; fn = .int; code = .int; child = .int; edge = .int; previous = .int
+    target = .lltargetflow..targetfact; provider = reference .lltarget..module
+    if _status <> 'building' then return
+    source = dereference _owner; flow = dereference _flow
+    if flow.matches(_owner) = 0 then do; ignored = fail('invalid','normalization.placement.ingress.owner.stale'); return; end
+    profile_ref = flow.transfers(); profile = dereference profile_ref; catalog = .llrxascatalog..catalog()
+    graph_ref = source.ir(); graph = dereference graph_ref
+    ancestors = .int[]; pending = .int[]; handlerseen = .int[]
+    item = .lltarget..record; value = .lltarget..operand; body = .lltarget..body
+    if _bytelimit - _bytes < 192 then do; ignored = fail('limit','normalization.placement.ingress.budget'); return; end
+    if graph.functions() > (_bytelimit - _bytes - 192) / 64 then do; ignored = fail('limit','normalization.placement.ingress.budget'); return; end
+    if spend(source.procedures() + graph.functions() + 1,graph.functions() * 64 + 192) = 0 then return
+    root = source.procedureid('main')
+    if root < 2 then do; ignored = fail('unknown','normalization.placement.ingress.root.unmarked'); return; end
+    body = source.body(root)
+    if body.entrykind() <> 1 then do; ignored = fail('unknown','normalization.placement.ingress.root.unmarked'); return; end
+    do i = 1 to graph.functions(); _members[i] = 0; _heads[i] = 0; ancestors[i] = 0; handlerseen[i] = 0; end
+    do i = 1 to source.records()
+      if spend(1) = 0 then return
+      item = source.record(i)
+      if item.kind() = '.meta' & item.operands() > 1 then do
+        value = item.operand(2)
+        if value.text() = '.initializer' then do; ignored = fail('unknown','normalization.placement.ingress.initializer.unproved'); return; end
+      end
+    end
+    _members[root] = 1; _pending[1] = root; cursor = 1
+    do while cursor <= _pending[0]
+      fn = _pending[cursor]; cursor = cursor + 1
+      if spend(source.procedures() + 1) = 0 then return
+      body = source.body(fn)
+      do i = 1 to body.records()
+        if spend(1) = 0 then return
+        item = body.record(i)
+        if item.kind() <> 'instruction' then iterate
+        if flow.reached(item.id()) = 0 then iterate
+        code = item.opcode()
+        if catalog.classification(code) <> 0 then do; ignored = fail('unknown','normalization.placement.ingress.effects.unproved'); return; end
+        if catalog.selectionkind(code) <> 0 | (catalog.callinvokes(code) & catalog.callkind(code) <> 1) then do; ignored = fail('unknown','normalization.placement.ingress.target.unproved'); return; end
+        if spend(catalog.callcauses(code) + source.procedures() + 1) = 0 then return
+        if profile.callbackpolicyunknown(item.id()) then do; ignored = fail('unknown','normalization.placement.ingress.callback.unproved|procedure=' || body.name()); return; end
+        if catalog.callinvokes(code) then do
+          target = flow.targetat(item.id())
+          if flow.status() <> 'ok' then do; ignored = fail(flow.status(),flow.message()); return; end
+          if target.status() <> 'proved' then do; ignored = fail(target.status(),'normalization.placement.ingress.call.unproved|' || target.reason()); return; end
+          provider = target.provider()
+          if (provider <refsame> _owner) = 0 then do; ignored = fail('unknown','normalization.placement.ingress.provider.unavailable'); return; end
+          if add(fn,target.procedure()) = 0 then return
+        end
+        if catalog.signalproperties(code) <idiv> 8 % 2 then do
+          if catalog.policyeffect(code) = 15 then do; ignored = fail('unknown','normalization.placement.ingress.policy.unproved'); return; end
+          do p = 1 to item.operands()
+            if spend(source.procedures() + 1) = 0 then return
+            value = item.operand(p)
+            if value.kind() <> 'P' then iterate
+            child = source.procedureid(value.text())
+            if add(fn,child,1) = 0 then return
+          end
+        end
+      end
+    end
+    do i = 1 to _affected[0]
+      if spend(1) = 0 then return
+      fn = _affected[i]
+      if fn < 2 | fn > _members[0] then do; ignored = fail('invalid','normalization.placement.ingress.procedure.invalid'); return; end
+      if _members[fn] = 0 then do; ignored = fail('unknown','normalization.placement.ingress.procedure.outside.root'); return; end
+      if ancestors[fn] = 0 then do; ancestors[fn] = 1; pending[pending[0] + 1] = fn; end
+    end
+    cursor = 1
+    do while cursor <= pending[0]
+      fn = pending[cursor]; cursor = cursor + 1; edge = _heads[fn]
+      if spend(source.procedures() + 1) = 0 then return
+      body = source.body(fn)
+      if fn <> root & body.expose() <> '' then do; ignored = fail('unknown','normalization.placement.ingress.external.entry|procedure=' || body.name()); return; end
+      do while edge > 0
+        if spend(1) = 0 then return
+        previous = _sources[edge]
+        if ancestors[previous] = 0 then do; ancestors[previous] = 1; pending[pending[0] + 1] = previous; end
+        edge = _next[edge]
+      end
+    end
+    /* An unused source entry can still publish a helper address or invoke an
+     * unresolved target. It cannot borrow the selected root's handler table. */
+    do i = 1 to source.records()
+      if spend(1) = 0 then return
+      item = source.record(i)
+      if item.kind() <> 'instruction' then iterate
+      if _members[item.procedureid()] then iterate
+      code = item.opcode()
+      if catalog.selectionkind(code) <> 0 | (catalog.callinvokes(code) & catalog.callkind(code) <> 1) then do; ignored = fail('unknown','normalization.placement.ingress.external.target.unproved'); return; end
+      do p = 1 to item.operands()
+        if spend(source.procedures() + 1) = 0 then return
+        value = item.operand(p)
+        if value.kind() <> 'P' then iterate
+        child = source.procedureid(value.text())
+        if child > 1 then do
+          if ancestors[child] then do; ignored = fail('unknown','normalization.placement.ingress.external.reference|target=' || value.text()); return; end
+        end
+      end
+    end
+    do i = 1 to _handlerowners[0]
+      if spend(1) = 0 then return
+      if ancestors[_handlerowners[i]] = 0 then iterate
+      child = _handlerprocedures[i]
+      if handlerseen[child] then iterate
+      handlerseen[child] = 1; _handlers[_handlers[0] + 1] = child
+    end
+    _status = 'proved'
+    return
+  status: method = .string
+    call run(); return _status
+  message: method = .string
+    call run(); return _message
+  work: method = .int
+    return _work
+  bytes: method = .int
+    return _bytes
+  handlers: method = .int
+    return _handlers[0]
+  handler: method = .int
+    arg ordinal = .int
+    return _handlers[ordinal]
+
 /** Check a proposed physical register placement without changing the module.
  * Exact call targets and feasible signal-delivery installations share one
  * closure. A handler procedure can observe its interrupted parent's layout;
  * a local label handler remains part of its owning procedure. Symbolic
  * inherited/callback policies are unknown, never evidence of handler absence.
+ * Checked program-default main and its privately entered exact descendants
+ * use a closed source observer inventory despite symbolic inherited helper
+ * destinations. This does not resolve their signal or cleanup edges.
+ * Initializers and unclosed callback/foreign routes retain that uncertainty.
  * An unrelated observer elsewhere in the module cannot veto this placement.
  * @param owner Exact checked source module, never mutated.
  * @param affectedFunctions Physical procedure identities whose layout may change.
@@ -705,16 +878,21 @@ codeview: procedure = .lltargetnormalize..change
  * @param bytes Cumulative retained analysis/traversal byte allowance.
  * @param flowref Optional already prepared canonical flow for this exact owner;
  * its profile/CFG are borrowed and only new lazy-query work is charged.
+ * @param providers Optional exact peer-flow registry. Every crossed call still
+ * requires a matching selected body/profile view; missing peers stay unknown.
  * @return change: keep when checked, unknown with a causal owner, invalid or
  * limit on request failure. The result is always the unchanged input owner.
  */
 placement: procedure = .lltargetnormalize..change
-  arg owner = reference .lltarget..module, affectedFunctions = .int[], work = 10000000, bytes = 67108864, ?flowref = reference .lltargetflow..analysis
+  arg owner = reference .lltarget..module, affectedFunctions = .int[], work = 10000000, bytes = 67108864, ?flowref = reference .lltargetflow..analysis, ?providers = .lltargetbodyview..providers
   initialwork = work; initialbytes = bytes
   source = .lltarget..module; profile = .lltargettransfer..profile; cfg = .lltargetcfg..graph; flow = .lltargetflow..analysis
   profile_ref = reference .lltargettransfer..profile; cfg_ref = reference .lltargetcfg..graph
-  pendingfunctions = .int[]; seen = .int[]; unknown = ''; status = .string
-  i = .int; j = .int; k = .int; e = .int; p = .int; fn = .int; child = .int; cursor = .int; installedop = .int
+  points = reference .lltargetflow..analysis; walkowner = reference .lltarget..module; peerowner = reference .lltarget..module
+  walkprofile_ref = reference .lltargettransfer..profile; walkcfg_ref = reference .lltargetcfg..graph
+  pendingfunctions = .int[]; pendingowners = .int[]; seen = .int[]; peerwork = .int[]; peerbytes = .int[]; peerids = .int[]; unknown = ''; inheritedunknown = ''; status = .string
+  programroot = 0; rooted = 0; callbackclosed = 1; helperaffected = 0
+  i = .int; j = .int; k = .int; e = .int; p = .int; fn = .int; child = .int; cursor = .int; installedop = .int; n = .int; found = .int; currentowner = .int; childowner = .int; next = .int
   flowwork = .int; flowbytes = .int; flowid = .int; profileid = .int; cfgid = .int
   item = .lltarget..record; installed = .lltarget..record; body = .lltarget..body; value = .lltarget..operand
   instruction = .lltargettransfer..instruction; action = .lltargettransfer..action; edge = .lltargetcfg..edge
@@ -748,10 +926,48 @@ placement: procedure = .lltargetnormalize..change
     if work < 1 | bytes < 1 then return .change.resolved('limit','normalization.placement.analysis.budget',source)
     flowwork = flow.usedwork(); flowbytes = flow.usedbytes(); flowid = flow.identity(); profileid = profile.identity(); cfgid = cfg.identity()
     if profile.premise() <> 'canonical' then return .change.resolved('unknown','normalization.placement.canonical.profile.required',source,,,initialwork - work,initialbytes - bytes)
-    graph = dereference source.ir()
-    if graph.functions() > bytes / 24 then return .change.resolved('limit','normalization.placement.index.bytes',source)
-    bytes = bytes - graph.functions() * 24
+    flows = .lltargetbodyview..providers()
+    if ?providers then flows = providers
+    if ?flowref then actualflow = flowref
+    else actualflow = reference flow
+    /* These are borrowed analysis owners, never a new binding premise. Each
+     * crossed call below still requires the exact selected body/profile view. */
+    rootowner = flows.index(owner)
+    if rootowner = 0 then do
+      if flows.add(actualflow) = 0 then return .change.resolved('invalid','normalization.placement.peer.registry.invalid',source)
+      rootowner = flows.index(owner)
+    end
+    /* Infer each borrowed alias in its own loop scope. Direct dereference
+     * rebinding unlinks first; a repeated typed reset would clear its owner. */
+    do i = 1 to flows.count()
+      points = flows.points(i); budgetpeer = dereference points
+      if budgetpeer.valid() = 0 then return .change.resolved('invalid','normalization.placement.peer.expired',source)
+      peerwork[i] = budgetpeer.usedwork(); peerbytes[i] = budgetpeer.usedbytes(); peerids[i] = budgetpeer.identity()
+    end
+    do i = 1 to flows.count()
+      points = flows.points(i); indexpeer = dereference points; peerowner = indexpeer.owner(); indexsource = dereference peerowner; graph = dereference indexsource.ir()
+      if graph.functions() > (bytes - 64) / 24 then return .change.resolved('limit','normalization.placement.index.bytes',source)
+      bytes = bytes - graph.functions() * 24 - 64
+    end
     catalog = .llrxascatalog..catalog()
+    work = work - source.procedures() - 1
+    if work < 1 then return .change.resolved('limit','normalization.placement.work',source)
+    programroot = source.procedureid('main')
+    if programroot > 1 then do
+      body = source.body(programroot)
+      rooted = body.entrykind() = 1
+    end
+    /* The typed main starts with the VM's handler defaults. A startup body
+     * outside this observer walk cannot donate that closed handler universe. */
+    do i = 1 to source.records()
+      work = work - 1
+      if work < 1 then return .change.resolved('limit','normalization.placement.work',source)
+      item = source.record(i)
+      if item.kind() = '.meta' & item.operands() > 1 then do
+        value = item.operand(2)
+        if value.text() = '.initializer' then rooted = 0
+      end
+    end
     do i = 1 to source.procedures()
       work = work - 1
       if work < 1 then return .change.resolved('limit','normalization.placement.work',source)
@@ -762,74 +978,118 @@ placement: procedure = .lltargetnormalize..change
       if work < 1 then return .change.resolved('limit','normalization.placement.work',source)
       fn = affectedFunctions[i]
       if fn < 2 | fn > seen[0] then return .change.resolved('invalid','normalization.placement.procedure.invalid',source)
+      if fn <> programroot then helperaffected = 1
       body = source.body(fn)
       if seen[fn] then iterate
-      pendingfunctions[pendingfunctions[0] + 1] = fn; seen[fn] = 1
+      next = pendingfunctions[0] + 1; pendingfunctions[next] = fn; pendingowners[next] = rootowner; seen[fn] = 1
+    end
+    if rooted & helperaffected then do
+      ingress = .observeringress(owner,reference flow,affectedFunctions,work,bytes)
+      ingressstatus = ingress.status(); work = work - ingress.work(); bytes = bytes - ingress.bytes()
+      if ingressstatus = 'limit' | ingressstatus = 'invalid' then return .change.resolved(ingressstatus,ingress.message(),source)
+      if ingressstatus <> 'proved' then do; rooted = 0; unknown = ingress.message(); end
+      else do i = 1 to ingress.handlers()
+        work = work - 1
+        if work < 1 then return .change.resolved('limit','normalization.placement.work',source)
+        child = ingress.handler(i)
+        if seen[child] then iterate
+        seen[child] = 1; next = pendingfunctions[0] + 1; pendingfunctions[next] = child; pendingowners[next] = rootowner
+      end
     end
     cursor = 1
     do while cursor <= pendingfunctions[0]
-      fn = pendingfunctions[cursor]; cursor = cursor + 1; work = work - source.procedures() - 1
+      fn = pendingfunctions[cursor]; currentowner = pendingowners[cursor]; cursor = cursor + 1
+      points = flows.points(currentowner); walkflow = dereference points; walkowner = walkflow.owner(); walksource = dereference walkowner
+      walkprofile_ref = walkflow.transfers(); walkprofile = dereference walkprofile_ref; walkcfg_ref = walkflow.cfg(); walkcfg = dereference walkcfg_ref
+      work = work - walksource.procedures() - 1
       if work < 1 then return .change.resolved('limit','normalization.placement.work',source)
-      body = source.body(fn)
+      if walkprofile.premise() <> 'canonical' then return .change.resolved('unknown','normalization.placement.peer.canonical.profile.required',source,,,initialwork - work,initialbytes - bytes)
+      body = walksource.body(fn)
       do j = 1 to body.records()
         work = work - 1
         if work < 1 then return .change.resolved('limit','normalization.placement.work',source)
         item = body.record(j)
         if item.kind() <> 'instruction' then iterate
-        if flow.reached(item.id()) = 0 then iterate
-        if catalog.observations(item.opcode()) <> 0 then return .change.resolved('unknown','normalization.placement.physical.observation|procedure=' || body.name() || '|operation=' || item.id(),source,,,initialwork - work + flow.usedwork() - flowwork,initialbytes - bytes + flow.usedbytes() - flowbytes)
-        instruction = profile.instruction(item.id())
+        if walkflow.reached(item.id()) = 0 then iterate
+        if catalog.observations(item.opcode()) <> 0 then do
+          unknown = 'normalization.placement.physical.observation|procedure=' || body.name() || '|operation=' || item.id()
+          leave
+        end
+        instruction = walkprofile.instruction(item.id())
+        if rooted & callbackclosed then do
+          work = work - catalog.callcauses(item.opcode()) - walksource.procedures() - 1
+          if work < 1 then return .change.resolved('limit','normalization.placement.work',source)
+          if walkprofile.callbackpolicyunknown(item.id()) then do
+            callbackclosed = 0
+            if unknown = '' then unknown = 'normalization.placement.callback.observation.unproved|procedure=' || body.name() || '|operation=' || item.id()
+          end
+        end
         do k = 1 to instruction.actions()
           work = work - 1
           if work < 1 then return .change.resolved('limit','normalization.placement.work',source)
           action = instruction.action(k); if action.kind() <> 'call' then iterate
-          target = flow.targetat(item.id())
-          if flow.status() <> 'ok' then return .change.resolved(flow.status(),flow.message(),source)
+          target = walkflow.targetat(item.id())
+          if walkflow.status() <> 'ok' then return .change.resolved(walkflow.status(),walkflow.message(),source)
           if target.status() = 'limit' | target.status() = 'invalid' then return .change.resolved(target.status(),target.reason(),source)
           if target.status() <> 'proved' then do
             if unknown = '' then unknown = 'normalization.placement.child.observation.unproved|procedure=' || body.name() || '|reason=' || target.reason()
             iterate
           end
-          provider = target.provider()
-          if (provider <refsame> owner) = 0 then do
-            if unknown = '' then unknown = 'normalization.placement.child.observation.provider.unavailable|procedure=' || body.name()
+          provider = target.provider(); selected = flows.view(points,item.id())
+          if selected.status() <> 'proved' then do
+            if unknown = '' then unknown = 'normalization.placement.child.observation.provider.unavailable|procedure=' || body.name() || '|reason=' || selected.reason()
             iterate
           end
-          child = target.procedure()
-          if seen[child] then iterate
-          seen[child] = 1; pendingfunctions[pendingfunctions[0] + 1] = child
+          childowner = flows.index(provider); child = target.procedure(); found = 0
+          work = work - flows.count() - pendingfunctions[0] - 1
+          if work < 1 then return .change.resolved('limit','normalization.placement.work',source)
+          do n = 1 to pendingfunctions[0]
+            if pendingowners[n] = childowner & pendingfunctions[n] = child then found = 1
+          end
+          if found then iterate
+          next = pendingfunctions[0] + 1; pendingfunctions[next] = child; pendingowners[next] = childowner
         end
-        do e = 1 to cfg.outedges(item.id())
+        do e = 1 to walkcfg.outedges(item.id())
           /* outedge follows e linked rows; charge that shared query's scan. */
           work = work - e - 1
           if work < 1 then return .change.resolved('limit','normalization.placement.work',source)
-          edge = cfg.outedge(item.id(),e)
-          if cfg.edgefeasible(edge.id()) = 0 then iterate
+          edge = walkcfg.outedge(item.id(),e)
+          if walkcfg.edgefeasible(edge.id()) = 0 then iterate
           installedop = edge.policyinstallation()
           if installedop > 0 then do
-            installed = source.at(installedop)
+            installed = walksource.at(installedop)
             do p = 1 to installed.operands()
-              work = work - source.procedures() - 1
+              work = work - walksource.procedures() - 1
               if work < 1 then return .change.resolved('limit','normalization.placement.work',source)
               value = installed.operand(p); if value.kind() <> 'P' then iterate
-              child = source.procedureid(value.text())
+              child = walksource.procedureid(value.text())
               if child < 2 then do
                 if unknown = '' then unknown = 'normalization.placement.handler.body.unavailable|procedure=' || body.name() || '|installation=' || installedop || '|target=' || value.text()
                 iterate
               end
-              if seen[child] then iterate
-              seen[child] = 1; pendingfunctions[pendingfunctions[0] + 1] = child
+              found = 0; work = work - pendingfunctions[0] - 1
+              if work < 1 then return .change.resolved('limit','normalization.placement.work',source)
+              do n = 1 to pendingfunctions[0]
+                if pendingowners[n] = currentowner & pendingfunctions[n] = child then found = 1
+              end
+              if found then iterate
+              next = pendingfunctions[0] + 1; pendingfunctions[next] = child; pendingowners[next] = currentowner
             end
           end
           else if edge.complete() = 0 & wordpos(edge.boundarykind(),'inherited-signal-policy asynchronous-policy callback-policy') > 0 then do
-            if unknown = '' then unknown = 'normalization.placement.policy.context.unproved|procedure=' || body.name() || '|operation=' || item.id() || '|reason=' || edge.unknownreason() || '|entry=' || profile.executionreason()
+            if inheritedunknown = '' then inheritedunknown = 'normalization.placement.policy.context.unproved|procedure=' || body.name() || '|operation=' || item.id() || '|reason=' || edge.unknownreason() || '|entry=' || walkprofile.executionreason()
           end
         end
       end
     end
     if flow.matches(owner) = 0 | flow.identity() <> flowid | profile.identity() <> profileid | cfg.identity() <> cfgid then return .change.resolved('invalid','normalization.placement.premises.changed',source)
-    work = work - flow.usedwork() + flowwork; bytes = bytes - flow.usedbytes() + flowbytes
+    do i = 1 to flows.count()
+      points = flows.points(i); settledpeer = dereference points
+      if settledpeer.valid() = 0 | settledpeer.identity() <> peerids[i] then return .change.resolved('invalid','normalization.placement.peer.changed',source)
+      work = work - settledpeer.usedwork() + peerwork[i]; bytes = bytes - settledpeer.usedbytes() + peerbytes[i]
+    end
     if work < 1 | bytes < 1 then return .change.resolved('limit','normalization.placement.analysis.budget',source)
+    if inheritedunknown <> '' & (rooted = 0 | callbackclosed = 0) & unknown = '' then unknown = inheritedunknown
     if unknown <> '' then return .change.resolved('unknown',unknown,source,,,initialwork - work,initialbytes - bytes)
     return .change.resolved('keep','normalization.placement.checked',source,,,initialwork - work,initialbytes - bytes)
   on signal as problem

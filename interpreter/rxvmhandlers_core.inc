@@ -134,34 +134,8 @@ RXVM_HANDLER(RET_INT,
             VM_ACTIVATE_FRAME_OR_NULL(current_frame->parent,
                                       RXVM_TRANSITION_RETURN);
             if (!current_frame) {
-                int i;
-                int j;
-                int num_args;
                 DEBUG("TRACE - RETURNING FROM MAIN()\n");
-                if (context->ext_proc && context->ext_args) {
-                    int k;
-                    int m;
-                    int nargs = (int) temp_frame->baselocals[
-                            temp_frame->procedure->binarySpace->globals +
-                            temp_frame->procedure->locals]->int_value;
-                    for (k = 0,
-                         m = temp_frame->procedure->binarySpace->globals +
-                             temp_frame->procedure->locals + 1;
-                         k < nargs && k < context->ext_argc;
-                         k++, m++) {
-                        copy_value(context->ext_args[k], temp_frame->locals[m]);
-                    }
-                }
-                num_args = (int) temp_frame->baselocals[
-                        temp_frame->procedure->binarySpace->globals +
-                        temp_frame->procedure->locals]->int_value;
-                for (i = 0,
-                     j = temp_frame->procedure->binarySpace->globals +
-                         temp_frame->procedure->locals + 1;
-                     i < num_args;
-                     i++, j++) {
-                    value_free(temp_frame->baselocals[j]);
-                }
+                complete_root_arguments(context, temp_frame);
                 rc = (int) op1I;
                 free_frame(temp_frame);
                 arguments_array = 0;
