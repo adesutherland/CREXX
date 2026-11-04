@@ -442,13 +442,16 @@ but the VM dispatches their pending events after activating the parent or ending
 the root invocation. Canonical return continuations must not invent a same-frame
 post-RET skip or handler entry; repair that shared contract rather than adding
 an opcode-specific reachability exception.
-The Astra checkpoint identified an unclosed return boundary: emitted inline
-COPY currently dispatches a native copy-hook signal before logical exit cleanup,
-while physical RET_REG dispatches after parent activation and child retirement.
-Use one native hook witness with distinct caller/callee handlers to establish
-the observable case; then settle the VM return/COPY delivery contract or retain
-affected calls. This is separate from arena cost and incidental finalizer timing,
-and remains open under INL-AC02/04 until independently qualified.
+Interrupt requests made during native COPY hooks retain the accepted asynchronous
+delivery freedom, including delivery before or after return restoration and
+selection of the policy active at that point. They require no extra checkpoint
+and do not prevent inlining. Preserve required copy effects, explicit nested-call
+error/status semantics and cleanup on actual handler departures. A COPY hook has
+no return-signal channel; a nested embedding call reports its escaping error to
+the native caller, while rxvml_request_interrupt queues POSIX_INT. A distinct
+synchronous return-copy defect must first identify a supported API path and its
+violated observable contract. The physical RET dispatch point alone establishes
+no additional acceptance gate or ownership defect.
 HTTP server validation uses the existing canonical `CHANNEL_ERROR` condition;
 ordinary failing-service controls use `FAILURE` and retain their required 500
 response. Invalid arbitrary VM names remain terminal programming errors, not

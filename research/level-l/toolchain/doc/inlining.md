@@ -290,6 +290,15 @@ SIGNALORIGIN changes diagnostic provenance, not executable ownership.
 | **S4 — outward branch** | VM uses the selected handler's existing dynamic marker to discard younger saves. Copy the selected entry before cleanup; unwind real children first. Executable region ancestry describes other crossed numeric/reference/binding cleanup inside out, before owner handler entry. A real child's saved callsite identifies its suspended inline parent. |
 | **S5 — interrupted multi-tag cleanup** | Accepted SHRUG: ordinary successive POPs and existing dispatch remain. External interrupt timing/context may differ, including rare interrupted-run cleanup/terminal errors. Preserve ordinary ownership/values/control; no atomic group/return instruction or exact CALL/RET checkpoint proof. |
 | **S6 — KILL** | Accepted SHRUG: HALT/SILENT_HALT terminal status/reporting and later KILL policy differences do not veto inlining. Copy authored setters; never synthesize unsupported KILL PUSH/POP. No KILL snapshot extension. |
+
+An interrupt request made during a native COPY hook has the same delivery freedom
+as other external interrupts, including before or after return restoration and
+under the policy active at that point. It requires no compensating NOP, exact
+RET checkpoint or inlining refusal. Preserve the copy's required effects and
+explicit nested-call error/status semantics. Once a handler is selected, the
+existing region-departure rules still retire crossed state correctly. A separate
+synchronous COPY-failure claim needs a supported API path and a violated
+observable contract; the differing COPY/RET dispatch points alone are not one.
 | **S7 — producers/breakpoints** | Shared rules cover G blocks and C wrappers/relay. BPON with a procedure changes handler plus pending state; bare BPON/BPOFF affect pending state only. Preserve pending operations and protect changed handler entries. Physical TRACE/host observations retain their explicit M3 contract. |
 | **S8 — native mode recovery** | VM retirement reapplies the surviving parent policy when discarding a private child table. Native mode transitions preserve the first captured host disposition for final restoration. Real-child normal/unwind and host readback controls qualify this; it is not an inliner admission rule. |
 
