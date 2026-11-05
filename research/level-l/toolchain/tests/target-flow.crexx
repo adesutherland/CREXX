@@ -23,6 +23,15 @@ observercounter: procedure = .int
     if recorder.counterkey(i) == key then return recorder.countervalue(i)
   end
   return 0
+observerpartition: procedure = .int
+  arg owner = reference .llgraphobserve..session, prefix = .string, suffix = .string
+  i = .int; total = 0
+  recorder = dereference owner
+  do i = 1 to recorder.counters()
+    key = recorder.counterkey(i)
+    if left(key,length(prefix)) == prefix & right(key,length(suffix)) == suffix then total = total + recorder.countervalue(i)
+  end
+  return total
 one: procedure = .int
   arg body = .lltarget..bodydraft, name = .string, first = .lltarget..operand, at = .llir..origin
   fields = .object[]; fields[1] = first as .object
@@ -1100,6 +1109,17 @@ idempotentjoins: procedure = .int
       end
       total = observercounter(reference recorder,prefix || 'miss.result.left') + observercounter(reference recorder,prefix || 'miss.result.right') + observercounter(reference recorder,prefix || 'miss.result.neither')
       failures = failures + check(total = observercounter(reference recorder,prefix || 'miss'),'every successful completed miss has exactly one scalar result-ID classification')
+      prefix = 'target.flow:join-owner:transfer.'
+      do metric = 1 to 2
+        transfersuffix = word('completed.calls completed.inclusive.work',metric)
+        total = observerpartition(reference recorder,prefix || 'normal.opcode.','.' || transfersuffix)
+        failures = failures + check(total = observercounter(reference recorder,prefix || 'normal.' || transfersuffix),'normal opcode partition reconciles completed transfer ' || transfersuffix)
+        total = observerpartition(reference recorder,prefix || 'edge.opcode.','.' || transfersuffix)
+        failures = failures + check(total = observercounter(reference recorder,prefix || 'edge.' || transfersuffix),'edge opcode/route partition reconciles completed transfer ' || transfersuffix)
+      end
+      costrecord = target.at(changed); code = costrecord.opcode() as .string
+      failures = failures + check(observercounter(reference recorder,prefix || 'normal.opcode.' || code || '.completed.calls') > 0,'normal transfer names the actual authored copy opcode')
+      failures = failures + check(observercounter(reference recorder,prefix || 'edge.opcode.' || code || '.role.skip.phase.before.boundary.local.completed.calls') > 0,'parallel before-skip route names its actual source opcode and fixed edge categories')
     end
     work[mode + 1] = flow.usedwork()
   end

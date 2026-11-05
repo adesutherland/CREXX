@@ -541,7 +541,7 @@ throughout rather than successive per-opcode admission slices:
 | Block | Coherent scope and criteria served | State |
 |---|---|---|
 | **1 — direct-call engine** | Initial scalar checkpoint IN2-STEP01–03, then IN2-STEP04 completes normal direct/counted/fixed/fused calls, omission/defaults/varargs, repeated aliases and rebinding, finite/dynamic windows, nested children and multiple returns. Serves INL-AC02/03/06/07/09; five-duty cases remain block 2. | prior baseline, `root-tail` original/handwritten/generated compatibility and SIM04 bounded shared cleanup qualified locally; final integration remains open |
-| **2 — exit duties and exact imports** | IN2-STEP05 implements all five duties and M1–M3 together, including normal/internal/resuming/outward exits, exact module/private-global ownership, initializer readiness/poison/cycles and retained children. Serves INL-AC02–04/06/07/09. | in progress — compact local duty and exact-import baseline qualified locally; shared arena owner controls pass, but `crossed` positive exit remains open on cumulative work |
+| **2 — exit duties and exact imports** | IN2-STEP05 implements all five duties and M1–M3 together, including normal/internal/resuming/outward exits, exact module/private-global ownership, initializer readiness/poison/cycles and retained children. Serves INL-AC02–04/06/07/09. | in progress — compact local duty/exact-import baseline and higher-work `crossed` original/handwritten/generated functionality qualified locally; default-allowance resource success, complete cleanup and emitted-code quality remain open |
 | **3 — adapters, cleanup and research acceptance** | IN2-STEP06 connects assembler-local and exact-selected linker consumers plus independent handwritten/DSL use, completes bounded shared cleanup and qualifies the whole standalone outcome against INL-AC01–09. | todo — after block 2; selected linker final-image publication still needs last-good staging on write/close/map failure |
 
 **Block 2 implementation contract (IN2-STEP05).** Build one private compile-time
@@ -683,7 +683,8 @@ allowances remain binding; exhaustion still aborts atomically. This policy
 default relaxes no shared proof or ownership premise. The approved shared Level
 L representation repair is implemented and locally qualified through its shared
 owner controls. The selected `root-tail` positive gate is qualified under SIM04;
-the `crossed` positive gate remains open.
+the `crossed` default-allowance resource gate remains open. Its higher-work
+functional oracle is qualified under SDK02; cleanup and code quality remain open.
 `lltargetflow.analysis` owns an immutable canonical
 cell arena and a narrow sealed-checkpoint ID layer for before/after/incoming/
 edge/capture states. Mutable working states are made only for changed transfer
@@ -720,8 +721,10 @@ control covers values, flags, ABI rows, bindings and lifetimes in repeated
 query orders. Canonical action/ABI plan IDs avoid duplicate retained objects,
 and exact equal joins skip redundant merges. SIM04 locally qualifies the
 `root-tail` argument-tail/output and hand-shape gates at the unchanged request
-allowance. `crossed` still exhausts cumulative work after one expansion and
-publishes no candidate; its positive compatibility/resource gate remains open.
+allowance. At the default allowance, `crossed` still exhausts cumulative work
+at target-finish payload validation and publishes no candidate; that resource
+gate remains open. SDK02 separately qualifies higher-work functionality against
+the original and independent handwritten target; optional cleanup remains limited.
 Further shared analysis/index work needs its own causal review. A resource
 refusal does not establish the positive compatibility oracle. Do not raise the
 allowance or change an inliner admission rule merely to satisfy these fixtures.
@@ -750,7 +753,7 @@ is unknown. They are capabilities to complete, not new admission prerequisites.
 | ID | Closure requirement | State |
 |---|---|---|
 | **IN2-EFF01 — indexed bodies** | Shared target-owner procedure-record inventory replaces repeated whole-module body scans, preserving record order and owner/revision checks. | done — indexed owner/order/copy/limit controls qualified locally |
-| **IN2-EFF02 — scoped fact recomputation** | Review remaining request work, then implement the smallest sound procedure/dependency scope and reuse of unchanged provider facts. Changed bodies, affected callers, selection/authority and context dependencies invalidate their facts; old owner/revision facts cannot be reused by assertion. | done — scoped/eager owner and bounded-summary controls, native cohort reuse/invalidation and focused native address checks qualified locally; root-tail positive gate qualified locally; crossed positive gate remains open |
+| **IN2-EFF02 — scoped fact recomputation** | Review remaining request work, then implement the smallest sound procedure/dependency scope and reuse of unchanged provider facts. Changed bodies, affected callers, selection/authority and context dependencies invalidate their facts; old owner/revision facts cannot be reused by assertion. | done — scoped/eager owner and bounded-summary controls, native cohort reuse/invalidation and focused native address checks qualified locally; root-tail positive gate and higher-work crossed functionality qualified locally; crossed default-allowance resource gate remains open |
 | **IN2-EFF03 — cleanup precision** | Shared per-owned-root and binding facts support omission of unnecessary ENDLIFE and redundant known-base UNLINK while preserving borrowed/escaped state and normal/cold exits. | todo — selected shared precision is qualified under SIM01–04; wider duty/exit integration remains open |
 | **IN2-EFF04 — cleanup and assignment** | Complete the bounded shared constant/presence/flag, branch/dead-write, copy/permutation cleanup and constrained register assignment required by INL-AC05. | todo — SIM04 shared capabilities are qualified locally; the wider INL-AC05 integration gate remains open |
 
@@ -1158,12 +1161,15 @@ current workflow applies the existing graph-only intrinsic gate before those
 scalar requests, as specified below. No additional cache or private inliner
 fact service is introduced. Use the permanent bounded observer and source
 ownership to identify causal unnecessary work; keep no benchmark/result archive.
-The generic IR owner still has whole-source copies in source inventory,
-contributing-origin admission and origin verification that need checked pool-length
-reads. Preserve every source pool-ID check, including unreferenced sources, and
-the existing owned `bits()` results. Module-factory sealed/error checks also have
-two avoidable arena receiver copies. Current fees and allowances remain; no reduced
-fee bound or guaranteed crossed success follows, and CPU completion remains open.
+The generic IR source-inventory and origin extent checks now use checked
+pool-length reads, retaining every pool-ID check, including unreferenced sources,
+and the existing owned `bits()` results. Module-factory sealed/error reads avoid
+their two receiver copies while retaining the owned store. These repairs and
+bounded opcode/route attribution are locally qualified without changed fees or
+defaults. The higher-work crossed functional oracle passes against independent
+original, handwritten and generated programs. Cleanup still reaches its supplied
+larger allowance; cleanup/code-quality completion, the ordinary crossed resource
+screen and CPU completion remain open.
 
 The nested numeric-delta repair inventories every validated numeric `.inlineexit`
 field owned by the selected callee during its existing structural scan. For a
@@ -1398,7 +1404,7 @@ batch.
 | **SDK-AC01 — source and emission** | Done locally: selected read paths remove demonstrated whole-owner receiver copies, and guarded warm paths avoid their existing cold calls. Representative RXAS preserves required owned exports, exact reference anchors and cold construction. |
 | **SDK-AC02 — state and lifecycle** | Done locally: maintained owners preserve ordinary values, frozen mutation, copied/returned/stale/foreign owners, complete publication, exact budgets and first-use error behavior. No borrowed-owner liveness check is bypassed. |
 | **SDK-AC03 — shared consumers** | Done locally: the unchanged representative AST baseline and affected AST, lowering, analysis, prepared, generic IR/graph and source owners pass in the selected ordinary configuration/VM. The generated-language artifact and AST consumer oracle remain exact. |
-| **SDK-AC04 — request behavior and scope** | Done locally: ordinary loop/root controls retain exact output and work/bytes at unchanged allowances. Crossed retains the same payload refusal, unchanged sentinel and no partial candidate; its positive gate and wider acceptance remain open. Elapsed observations remain separate from causal work counters and production qualification. |
+| **SDK-AC04 — request behavior and scope** | Done locally: ordinary loop/root controls retain exact output and work/bytes at unchanged allowances. At the default allowance, crossed retains the same payload refusal, unchanged sentinel and no partial candidate; that resource gate and wider acceptance remain open. Elapsed observations remain separate from causal work counters and production qualification. |
 
 This locally qualified step follows the committed immutable-read baseline and
 unchanged AST baseline. Its coherent source contract, disjoint owner repairs,
@@ -1409,10 +1415,10 @@ affected metadata/consumer refresh. Qualification uses maintained `ts_llast`,
 generated-language consumer where their owned mechanisms change. Select one
 ordinary optimized B build and `rxbvm`; no backend/route/mode/VM fixture matrix
 or full compiler suite is commissioned. The selected local checks and ordinary
-consumer comparison are complete; CPU completion, the crossed positive request
+consumer comparison are complete; CPU completion, the crossed default-allowance positive request
 and wider acceptance remain open.
 
-**IN2-SDK02 — checked generic IR source extents (todo; selected).** Replace the
+**IN2-SDK02 — checked generic IR source extents (done; locally qualified).** Replace the
 source-inventory and origin extent-only byte copies with a nonexposed helper
 that borrows the existing pool vector, checks the same positive/in-range pool
 ID and returns its logical binary length. Keep the source-inventory check even
@@ -1425,9 +1431,9 @@ change is selected.
 
 | Acceptance | Observable local qualification |
 | --- | --- |
-| **SDK2-AC01 — bounded reads and ownership** | Representative RXAS reads source lengths without materializing complete source bytes, removes the factory's two scalar-read arena copies, and retains its required owned arena copy and original service reference. |
-| **SDK2-AC02 — invalid and ordinary owners** | The maintained generic IR owner preserves pool-ID rejection for an unreferenced source, contributing-origin bounds, frozen publication, owned byte results and ordinary roundtrips. A compact assertion extends the existing source/origin fixture; no new fixture matrix is required. |
-| **SDK2-AC03 — request diagnosis** | Ordinary default-allowance controls remain distinct from the explicitly approved higher-work crossed diagnostic. Original, independently handwritten and generated runtime oracles plus complete emitted-candidate review qualify functionality/atomicity at that supplied limit as local evidence only. Correlate existing observer work/routes with profiler calls/copies before selecting another algorithm. No reduced fee bound, default change or ordinary crossed success follows from this read repair. |
+| **SDK2-AC01 — bounded reads and ownership** | **Done locally.** Representative RXAS reads source lengths without materializing complete source bytes, removes the factory's two scalar-read arena copies, and retains its required owned arena copy and original service reference. |
+| **SDK2-AC02 — invalid and ordinary owners** | **Done locally.** The maintained generic IR owner preserves pool-ID rejection for an unreferenced source, contributing-origin bounds, frozen publication, owned byte results and ordinary roundtrips. A compact assertion extends the existing source/origin fixture; no new fixture matrix is required. |
+| **SDK2-AC03 — request diagnosis** | **Done locally for diagnosis and functionality.** Ordinary default-allowance controls remain distinct from the explicitly approved higher-work crossed diagnostic. Original, independently handwritten and generated runtime oracles plus complete emitted-candidate review qualify functionality/atomicity at that supplied limit as local evidence only. Correlate existing observer work/routes with profiler calls/copies before selecting another algorithm. No reduced fee bound, default change or ordinary crossed success follows from this read repair; cleanup and emitted-code quality remain open. |
 
 Record and peer-review this contract before editing `llir`, then cross-review
 source and first emitted helpers/factory before one affected import/metadata
@@ -1459,6 +1465,14 @@ work before the existing return; completed totals retain their original meaning.
 These inclusive opcode/route views overlap arena/merge/helper views and are not
 additive. Reconcile each complete partition against its existing aggregate before
 inferring a hotspot, using only separate diagnostic retention/key bounds.
+The selected IR/draft/flow owner checks and unchanged ordinary loop/root
+generated-code, work and byte controls qualify this increment locally. The
+20,000,000 functional crossed request passes its three independent runtime
+oracles; the 50,000,000 cleanup diagnostic still reaches its limit and retains
+the valid candidate. Its complete opcode/route and join-caller counter ledgers
+reconcile even when retained event history is lossy. The default 10,000,000
+crossed request still refuses atomically at target-finish payload validation.
+No further allowance increase or new algorithm is selected by these results.
 
 **IN2-PROF01 — counts-mode unwind timing (done; locally qualified).** Repair
 the native profiler's signal-unwind timestamp in `interpreter/rxvmintp.c` so counts mode
@@ -1712,7 +1726,7 @@ The service must not wait for an optional optimizer to hide construction defects
 | **IN2-STEP02 — new service** | done: typed clone/remap, CLI entry and return lowering emit the scalar loop without call scaffolding. The checkpoint gates incomplete normal control, nonempty reference duties and canonical-global-view cases using shared facts. Wider normal-family construction remains private/inactive until STEP04. |
 | **IN2-STEP03 — QA and commit** | done: focused reader/writer→assemble/link/VM and structural panel, retained-call/policy and malformed/resource/I/O atomicity checks, independent source/RXAS review and local commit. This does not complete block 1 or the wider outcome. |
 | **IN2-STEP04 — complete direct-call engine** | prior local baseline done: normal direct/counted/fixed/fused construction, aliases/rebinding, finite and unknown windows, bottom-up invalidation, multiple returns and causal refusals use shared call/selector facts. Owned-prefix/borrowed-suffix remap and compound binding normalization passed affected foundation checks. The callee-first `root-tail` argument-tail positive gate is qualified locally under the default request allowance; useful cleanup remains under SIM02–04. The retained fused-child reference/capture gap belongs to STEP05. |
-| **IN2-STEP05 — duties and exact imports** | in progress: the compact local duty cases and exact imported/retained/private-relocation controls pass; `crossed` positive exit still needs a complete rewrite and emitted-code review. Preserve the scalar/normal-call results for unchanged inputs; finish the five duties/M1–M3 and exact module lifecycle before closing this step. |
+| **IN2-STEP05 — duties and exact imports** | in progress: compact local duty and exact imported/retained/private-relocation controls pass; higher-work `crossed` rewrite, original/handwritten/generated runtime oracles and complete emitted-candidate review are qualified locally. Default-allowance resource success, complete cleanup and emitted-code quality remain open. Preserve unchanged scalar/normal-call results; finish the five duties/M1–M3 and exact module lifecycle before closing this step. |
 | **IN2-STEP06 — adapters, cleanup and final research QA** | todo: after STEP05, complete block 3's consumers, including atomic selected-linker final-image staging on write/close/map failure, and bounded optional cleanup. Independently review source/emitted code, then freeze and run the one final whole-outcome gate below against INL-AC01–09. Update enduring guides/limits, remove scratch and commit reviewed delivery; no implied release/publication/platform claim. |
 
 **Reuse boundary.** File/package reuse never approves all of its policy.

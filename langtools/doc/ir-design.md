@@ -932,6 +932,10 @@ byte-pool payloads; `capacity()` additionally counts allocated table slack.
 These figures exclude VM objects, array indexes, schema/service objects and
 allocator overhead. They are storage accounting, not process peak memory.
 
+Source extent checks read a checked pool entry's logical length without copying
+its bytes. Publication still validates every source data pool ID, including
+unreferenced sources; `bits()` retains its checked owned-binary result.
+
 Builders and loaders default to 1,000,000 records/pool entries and 64 MiB of
 logical record/payload bytes. Hosts can supply different positive budgets.
 Loaders also apply their byte budget to the complete input image. Facts have

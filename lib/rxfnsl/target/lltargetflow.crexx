@@ -2668,6 +2668,37 @@ analysis: class
     arg key = .string, amount = .int
     if _observing then ignored = tracenote('counter',0,key,amount)
     return
+  observertransferkey: method = .string
+    arg kind = .string, code = .int, role = '', phase = '', boundary = ''
+    if _observing = 0 then return ''
+    catalog = .llrxascatalog..catalog(); opcode = 'other'
+    if code >= 0 & code < catalog.count() then opcode = code as .string
+    if kind = 'normal' then return 'transfer.normal.opcode.' || opcode
+    if wordpos(role,'normal table skip handler resumed async unwind terminal unknown') = 0 then role = 'other'
+    if wordpos(phase,'none before partial after unknown') = 0 then phase = 'other'
+    category = 'other'
+    select
+      when boundary = '' then category = 'local'
+      when boundary = 'instruction-self-error' then category = 'source-error'
+      when boundary = 'inherited-signal-policy' then category = 'inherited-policy'
+      when boundary = 'asynchronous-policy' then category = 'async-policy'
+      when wordpos(boundary,'end departure') > 0 then category = 'departure'
+      when wordpos(boundary,'closed-main-default-halt program-default-halt program-default-silent-halt policy-halt local-policy policy-action-fail callback-policy-halt callback-policy') > 0 then category = 'policy'
+      otherwise nop
+    end
+    return 'transfer.edge.opcode.' || opcode || '.role.' || role || '.phase.' || phase || '.boundary.' || category
+  observertransfercost: method = .void
+    arg key = .string, amount = .int, state = .string
+    if _observing = 0 | key = '' then return
+    outcome = 'completed'; metric = 'inclusive.work'
+    if state <> 'building' then do
+      outcome = 'aborted.other'; metric = 'partial.work'
+      if state = 'limit' then outcome = 'aborted.limit'
+      else if state = 'invalid' then outcome = 'aborted.invalid'
+    end
+    call observercost(key || '.' || outcome || '.calls',1)
+    call observercost(key || '.' || outcome || '.' || metric,amount)
+    return
   observeridentity: method = .void
     _observerrevision = 0
     owner_ref = _owner
@@ -6286,7 +6317,7 @@ analysis: class
     edge = .lltargetcfg..edge; before = .state; current = .state; previous = .state; joined = .state
     next = .state; ignoredstate = .state; record = .lltarget..record
     normalcursor = .abicursor; normalstate = .state; replays = .replaycache; replay = .int; body = .lltarget..body
-    helperwork = .int
+    helperwork = .int; helperkey = .string; helpercode = .int; helperrecord = .lltarget..record
     value = .lltarget..operand; selected = .lltarget..operand; catalog = .llrxascatalog..catalog
     comparison = .int; visit = .int; visitwork = .int; visitbytes = .int; sameinput = .int; edgechanged = .int; queueevent = .int; stamp = .int
     windowfunctions = .int[]
@@ -6652,8 +6683,14 @@ analysis: class
                   end
                 end
                 if save(_before,_beforepresent,op,before) = 0 then return
-                if _observing then helperwork = _work
+                if _observing then do
+                  helpercode = -1
+                  if record.kind() = 'instruction' then helpercode = record.opcode()
+                  helperkey = observertransferkey('normal',helpercode)
+                  helperwork = _work
+                end
                 current = transfer(instruction,before)
+                if _observing then call observertransfercost(helperkey,_work - helperwork,_status)
                 if _status <> 'building' then return
                 if _observing then do
                   call observercost('transfer.normal.completed.calls',1)
@@ -6681,8 +6718,17 @@ analysis: class
               end
               e = _outnext[e]; iterate
             end
-            if _observing then helperwork = _work
+            if _observing then do
+              helpercode = -1
+              if _workop > 0 then do
+                helperrecord = target.at(_workop)
+                if helperrecord.kind() = 'instruction' then helpercode = helperrecord.opcode()
+              end
+              helperkey = observertransferkey('edge',helpercode,edge.role(),edge.phase(),edge.boundarykind())
+              helperwork = _work
+            end
             next = transitioned(current,edge,replays)
+            if _observing then call observertransfercost(helperkey,_work - helperwork,_status)
             if _status <> 'building' then return
             if _observing then do
               call observercost('transfer.edge.completed.calls',1)

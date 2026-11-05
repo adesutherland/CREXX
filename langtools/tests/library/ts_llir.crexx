@@ -459,6 +459,7 @@ origins: procedure = .int
   arg contract = .llir..contract
   draft = .llir..builder(contract)
   source = draft.source('δοκιμή.crexx','CEB10D0A00FF'x as .binary)
+  unused = draft.source('unused',''x as .binary)
   exact = source.origin(0,6); derived = exact.derive()
   fn = draft.function('origins',contract.voidtype()); entry = fn.block('entry'); call entry.returnvoid(derived)
   graph = draft.finish(); restored = llir..loadbinary(contract,graph.binary())
@@ -467,6 +468,9 @@ origins: procedure = .int
   failures = failures + check(bin2x(at.sourcebytes()) = 'CEB10D0A00FF','exact source bytes including CRLF, NUL and opaque byte')
   parent = at.parent(1)
   failures = failures + check(at.kind() = 'derived' & parent.kind() = 'exact','derived provenance survives image')
+  damaged = corrupt(graph.text(),'sources',unused.id(),2,'0')
+  refused = llir..loadtext(contract,damaged)
+  failures = failures + check(pos('LL_IR_INVALID:',refused.error()) = 1 & refused.functions() = 0,'invalid data pool ID on an unreferenced source is rejected atomically')
   return failures + contributingorigins(contract) + originrefusals(contract)
 
 /** A contributor DAG retains source order and repeated contributors through

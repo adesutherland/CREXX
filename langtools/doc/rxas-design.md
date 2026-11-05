@@ -633,6 +633,12 @@ Successful miss counters also distinguish result-ID equality with the ordered
 left or right input from a result equal to neither; they ask no descriptor
 comparison and establish no associative merge rule. All keys are formatted
 only when observation is enabled and share its existing finite bounds.
+Transfer call/work partitions identify canonical input opcodes and fixed edge
+role, phase and boundary categories. They reuse existing readonly producer data
+under that observation guard, with bounded other buckets and no signal-name or
+boundary-identity keys. Completed partitions reconcile with completed aggregate
+totals; refused partial work is separate. These inclusive views overlap helper
+and arena work and must not be summed.
 `max.index` is bytes, `max.cells` is explicit
 rows and a sealed state's `max.copy` can be one until its first mutation detaches
 the mutable arrays. None of these counters changes producer charging.
