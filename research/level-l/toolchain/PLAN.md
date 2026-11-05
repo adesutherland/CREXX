@@ -1508,6 +1508,33 @@ Further tracing is not selected. Cleanup/code-quality completion and the default
 crossed resource gate remain open; the next review starts with cleanup's actual
 semantic demands and conservative unknown results, not exhaustive signal routing.
 
+**IN2-DIAG03 — controlled signal-edge ablation (done; locally delimited diagnosis).**
+The same crossed request and supplied allowance preserve the exact in-process
+cleanup input/affected set, construction work and pre-cleanup candidate. A temporary selector
+omits cleanup CFG call-cause, intrinsic, callback and ambient signal edges after
+ordinary normal/departure edges, then resets before flow. Opcode bodies, calls,
+normal successors and physical return boundaries remain unchanged. This measures
+signal-CFG construction and downstream fact/reachability effects, not just
+edge-loop scheduling; its output is not a signal-correct candidate.
+The ablation completes cleanup and eliminates interpreted unresolved writes and
+their supported-store join fanout in the initial solve. Normal NULL work also
+falls materially; this is state/fact amplification, not evidence of exhaustive
+path enumeration. Completed counters and incidental observer-off elapsed time
+support the comparison without establishing a production performance verdict.
+The focused first-mutation witness selects the writer's register and excludes
+target-zero sinks, but its first loss is a retained foreign procedure's physical
+return callback barrier. It does not establish the local signal/merge dependency
+that makes the main-frame writer unresolved. That exact causal link remains
+open; no further diagnostic or algorithm is selected automatically. All temporary
+source and affected built images are restored; no guard, new option, API, counter
+framework or test matrix remains. The remaining repair starts
+with cheap cleanup candidates and their weakest shared facts, preserving genuine
+handler-visible effects and pinning only affected unknown edits. Carrying other
+procedures' register facts through a retained procedure's return is a concrete
+scope/representation review target alongside per-root and per-family demand;
+it alone proves neither a semantic bug nor the unresolved writer's cause. Cleanup
+quality, ordinary default-allowance crossed success and CPU completion remain open.
+
 **IN2-PROF01 — counts-mode unwind timing (done; locally qualified).** Repair
 the native profiler's signal-unwind timestamp in `interpreter/rxvmintp.c` so counts mode
 cannot publish elapsed or inclusive timing derived from an absent start clock.

@@ -101,6 +101,26 @@ An unrelated unknown must not poison an independent fact. Conservative emitted
 cleanup is a fallback, not evidence of a real obligation or an acceptable final
 shape for a descriptor-free scalar body.
 
+Published implementations support separating cloning duties from optional analysis.
+[LLVM's cloning API](https://github.com/llvm/llvm-project/blob/main/llvm/include/llvm/Transforms/Utils/Cloning.h)
+separates callsite legality from clone/remap construction; it supplies no general
+linear-cost guarantee. Shared flow already has a block worklist and unchanged-input
+skips. The recommended next change is narrower per-root and per-fact demand,
+not another scheduler or a prerequisite whole-program SSA conversion.
+[MLIR's dependency API](https://mlir.llvm.org/doxygen/classmlir_1_1DataFlowAnalysis.html)
+illustrates scheduling users of changed facts;
+[LazyValueInfo](https://llvm.org/doxygen/LazyValueInfo_8cpp_source.html) illustrates
+cached, bounded value/location queries that conservatively return unknown.
+For cleanup, discover eligible edits cheaply and request only their shared
+identity, binding, lifetime or value facts. Retain existing code when a required
+fact remains unknown; preserve exact owner/revision invalidation and request limits.
+[MemorySSA's precision discussion](https://llvm.org/docs/MemorySSA.html#precision)
+explains why eager precise alias partitions can multiply state; its walker refines
+requested clobbers lazily. A comparable lazy-clobber representation is a future
+architecture option only if scoped demands remain insufficient, not an approved
+redesign. LLVM/MLIR assumptions do not replace Rexx signal, lifetime or
+ordered-provenance contracts.
+
 Every existing and future inlining/optimization test has an independent
 handwritten target solution for initial and changed-golden review. Emitted-code
 tests use maintained RXAS witnesses, including diagnostic metadata and retained
