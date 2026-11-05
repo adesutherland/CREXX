@@ -16,6 +16,90 @@ inline enum/payload identities and supported optimisation shapes under
 the installed owning `rxc`. `rxcc_parse` success precedes backend validation;
 it does not implement INTERPRET.
 
+## Mandatory Level L proof and cost limits
+
+These rules MUST govern `research/level-l/`, `lib/rxfnsl/` and `langtools/`
+work, including shared analyses, inlining and cleanup. They do not authorize
+weakening stable program semantics or changing the ISA.
+
+1. **Checkpoint before complexity.** Before extending proof machinery, the
+   agent MUST state briefly: **edit; observable duty; weakest shared fact;
+   excluded routes/state/cost; independent handwritten target**. Use existing
+   commentary/owning plans, without new reports, forms or user-approval gates.
+
+2. **Published duty first.** The agent MUST use owning language/VM/catalogue
+   contracts and accepted SHRUGs, not conservative output or implementation
+   accidents. Apply the independent hand-target review under Emitted-code quality.
+   Extra instructions, lifetimes, context saves or call windows MUST follow a
+   required published duty. Remove semantically redundant machinery; apply
+   accepted SHRUGs where relevant or record a named repair gap. Captured output
+   MUST NOT become the oracle.
+
+3. **The VM owns signal delivery and unwind.** Level L MUST NOT require an
+   exhaustive account of every signal origin, timing, policy path or destination
+   for ordinary cloning or an optional edit. An ignored signal MUST retain its
+   defined skip/continuation and action-phase effects. Signal possibility alone
+   MUST NOT havoc scalar or binding state. Genuine instruction failures,
+   selected handlers, payloads, reference expiry and numeric restoration still
+   retain their published observable behavior.
+
+4. **Keep only relevant continuations.** Known local handler targets/control
+   and handler-visible values MUST retain suitable CFG entries, cold effects
+   and liveness; resuming-handler effects belong at the continuation. Terminal
+   and nonlocal exits leaving the analyzed procedure MUST remain boundary sinks,
+   not inline exits to local handlers. Full local-frame propagation into a sink
+   requires an actual consumer. Unresolved local flow MUST be unknown and pin/keep
+   affected optional edits; it MUST NOT trigger exhaustive destination solving.
+
+5. **Scope uncertainty to its obligation.** Unknowns MUST affect only the
+   relevant fact, edit, owned root or observable closure. One MKREF MUST NOT
+   veto unrelated cleanup for the whole frame; one uncertain root MUST NOT
+   justify ENDLIFE for every owned root. Identity/escape/retirement duties,
+   pointer-view stability and scalar/native COPY effects MUST be distinguished.
+   Preserve a genuinely exposed closure; do not infer reference creation from
+   pointer aliasing or demand whole-value emptiness for an identity-only duty.
+
+6. **Demand before solve.** Cheap structural candidate/effect/ownership
+   discovery MUST precede expensive point solving. Request only the facts the
+   proposed edit needs, using shared Level L owners and reusable summaries
+   checked against their exact owner/revision. A full solver MUST NOT be the
+   prerequisite merely to discover that unrelated frame-wide gates reject all
+   candidates. Do not add a private inliner proof framework, duplicate solver
+   or per-opcode permission list. Unknown precision keeps the edit unchanged.
+
+7. **Stop on pathological cost.** A roughly 100-instruction RXAS case taking
+   tens of seconds (including the 10–30 second range) or millions of unexplained
+   work units in ordinary observer-off analysis MUST remain an active
+   algorithmic defect. Separate preparation/build and instrumentation costs,
+   but MUST NOT dismiss it as Debug overhead or a tiny, difficult program.
+   Before more proof complexity, the agent MUST stop and simplify using the
+   causal explanation below. Existing overstrong-demand evidence MUST NOT
+   trigger another trace merely to repeat that diagnosis.
+   Budgets/timeouts are diagnostic, never repairs; this trigger adds no timing gate.
+
+8. **Explain opcode-rule amplification.** The agent MUST connect opcode
+   name/ID and source site -> specific catalogue/effect/transfer/proof rule
+   (function/file) -> added fact families, alias fanout, signal edges, joins or
+   materialization -> actual edit duty and necessity -> completed call/work
+   counts, graph/state/iteration dimensions, repetition/copies -> minimal shared
+   repair or owner-contract simplification. Use already available bounded
+   counters, witnesses or source conditions; reconcile counters when used.
+   Counts are not CPU time. Overlapping inclusive totals or a global first
+   unknown unrelated to the writer do not establish causality. The agent MUST
+   distinguish genuine opcode duties from overbroad modelling/repeated solving
+   or copying: a hot opcode list alone is not a cause. When the link is unproved,
+   the agent MUST state the exact gap and next bounded experiment in conversation,
+   not add proof complexity or claim cause/performance diagnosis complete.
+   Add no archive, run report or tests merely to produce this explanation.
+
+9. **Simplify rather than accumulate.** For impossible/disproportionate proof,
+   the agent MUST promptly surface the concrete legal case and an owning
+   contract/VM or shared-analysis simplification. Do not silently accumulate
+   conservative machinery. Real semantics MUST remain binding under existing
+   owner/user decision gates. Add tests/opcode combinations only for a distinct
+   actual risk; reuse maintained controls/hand targets under the existing
+   lifecycle.
+
 ## Checkout, branches and release status
 
 Use the existing synchronized `develop` checkout for ordinary development,
@@ -305,8 +389,10 @@ Shared Level L graph/proof performance work uses the permanent passive observer
 specified by [IN2-DIAG01](research/level-l/toolchain/PLAN.md) and its
 [owning IR guide](langtools/doc/ir-design.md#passive-graph-and-proof-observation-implementation-contract).
 Qualify and commit that shared tool before the separate CPU repair, then use its
-bounded causal evidence to select the repair. Preserve ordinary allowances and
-proof decisions; observation must not ask extra proofs or alter solver work.
+bounded causal evidence to select the repair. The observer itself must preserve
+ordinary allowances and proof decisions: it must not ask extra proofs or alter
+solver work. This observer-only noninterference does not prohibit an approved
+simplification of proof demands or algorithms.
 
 For performance work, read `performance/AGENTS.md`, `performance/ROADMAP.md`,
 `performance/PERFORMANCE-GOVERNANCE.md` and `performance/DECISIONS.md`. Keep only
