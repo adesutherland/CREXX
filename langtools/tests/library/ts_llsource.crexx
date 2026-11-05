@@ -88,6 +88,8 @@ triviachecks: procedure = .void
   regions = observed.trivia()
   call region(regions,1,1,1,7,0)
   call region(saved,2,2,20,23,1)
+  recovered = .llsource..prepared('a/*tail' as .binary,'utf8','','',1024,1,policies,10000)
+  call check(recovered.status() = 1 & recovered.offset() = 1 & bin2x(recovered.bytes()) == bin2x('a  tail' as .binary),'unfinished recovery restores only the candidate tail and retains failure')
   broken = .llsource..prepared('FF'x as .binary,'utf8','','',1024,0,policies,10000,1)
   call check(broken.status() = 1,'encoding failure remains separate')
   none = broken.trivia()

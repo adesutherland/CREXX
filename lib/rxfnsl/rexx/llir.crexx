@@ -615,6 +615,7 @@ schema_data: class
     return _error = ''
   manifest: method = .string
     if _manifestready then return _manifest
+    owner_ref = reference self; owner = dereference owner_ref
     i = .int; mode = .int; j = .int; field = .int; count = .int; first = .int
     field_name = .string; type_name = .string
     text = 'LLIR-SCHEMA-1' || '0a'x
@@ -632,14 +633,14 @@ schema_data: class
           at = ((i - 1) * 3 + mode - 1) * 8
           first = <at..u32>(at) _fieldindex; count = <at..u32>(at + 4) _fieldindex
         end
-        else count = arity(i,mode)
+        else count = owner.arity(i,mode)
         do j = 1 to count
           if _indexready then do
             field = <at..u32>((first + j - 1) * 4) _fieldids
             field_name = _names[field]; type = _fields.get(field,3); type_name = _types[type]
           end
           else do
-            field_name = fieldname(i,mode,j); type_name = typename(fieldtype(i,mode,j))
+            field_name = owner.fieldname(i,mode,j); type_name = owner.typename(owner.fieldtype(i,mode,j))
           end
           text = text || mode || ' ' || field_name || ' ' || type_name || '0a'x
         end
@@ -683,17 +684,21 @@ schema: class
   /** Look up an already registered type while defining extension signatures. */
   type: method = .llir..typeid
     arg name = .string
-    return .llir..typeid(_data.identity(),_data.typeindex(name))
+    data_ref = reference _data; data = dereference data_ref
+    return .llir..typeid(data.identity(),data.typeindex(name))
   /** Core type handles are available while registering extension signatures. */
   boolean: method = .llir..typeid
-    return .llir..typeid(_data.identity(),2)
+    data_ref = reference _data; data = dereference data_ref
+    return .llir..typeid(data.identity(),2)
   voidtype: method = .llir..typeid
-    return .llir..typeid(_data.identity(),1)
+    data_ref = reference _data; data = dereference data_ref
+    return .llir..typeid(data.identity(),1)
   finish: method = .llir..contract
     ok = _data.freeze()
     return .llir..contract(_data)
   error: method = .string
-    return _data.error()
+    data_ref = reference _data; data = dereference data_ref
+    return data.error()
 
 family: class
   _data = reference .llir..schema_data
@@ -808,22 +813,28 @@ contract: class
     _data = data
     return
   error: method = .string
-    if _data.sealed() = 0 then return 'LL_IR_SCHEMA: contract is not frozen'
-    return _data.error()
+    data_ref = reference _data; data = dereference data_ref
+    if data.sealed() = 0 then return 'LL_IR_SCHEMA: contract is not frozen'
+    return data.error()
   identity: method = .int
-    return _data.identity()
+    data_ref = reference _data; data = dereference data_ref
+    return data.identity()
   data: method = reference .llir..schema_data
     return reference _data
   type: method = .llir..typeid
     arg name = .string
-    return .llir..typeid(_data.identity(),_data.typeindex(name))
+    data_ref = reference _data; data = dereference data_ref
+    return .llir..typeid(data.identity(),data.typeindex(name))
   operation: method = .llir..operation
     arg name = .string
-    return .llir..operation(reference _data,_data.opindex(name))
+    data_ref = reference _data; data = dereference data_ref
+    return .llir..operation(data_ref,data.opindex(name))
   voidtype: method = .llir..typeid
-    return .llir..typeid(_data.identity(),1)
+    data_ref = reference _data; data = dereference data_ref
+    return .llir..typeid(data.identity(),1)
   boolean: method = .llir..typeid
-    return .llir..typeid(_data.identity(),2)
+    data_ref = reference _data; data = dereference data_ref
+    return .llir..typeid(data.identity(),2)
   manifest: method = .string
     return _data.manifest()
 
@@ -2117,7 +2128,8 @@ builder: class
     ok = _store.freeze()
     return .llir..module(_store)
   error: method = .string
-    return _store.error()
+    store_ref = reference _store; store = dereference store_ref
+    return store.error()
 
 /** Immutable published graph; returning handles does not copy record buffers. */
 module: class
@@ -2161,7 +2173,8 @@ module: class
     if error() <> '' then call bad(error())
     return .llir..block(reference _store,id)
   bytes: method = .int
-    return _store.bytes()
+    store_ref = reference _store; store = dereference store_ref
+    return store.bytes()
   capacity: method = .int
     return _store.capacity()
   binary: method = .binary

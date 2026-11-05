@@ -125,7 +125,7 @@ productions: class
 
   image: method = .binary
     arg budget_ref = reference .llprepared..budget
-    call build
+    if _built = 0 then call build
     absent = .binary
     if _status <> 0 then do; call llprepared..reject(_status,_error); return absent; end
     output = .llprepared..writer(budget_ref)
@@ -320,7 +320,7 @@ productions: class
    * full facts once; repeated nullable/FIRST queries keep a scalar ready guard. */
   preparefacts: method = .void
     if _factsready then return
-    call build
+    if _built = 0 then call build
     if _status <> 0 then return
     if (_facts is .llcheck..analysis) = 0 then do
       _limits = .lllimits..policy.artifact(_g.size())
@@ -401,10 +401,10 @@ productions: class
     if owners = '' then return _g.label(nt) || ' (line ' || _g.line(nt) || ')'
     return owners
   status: method = .int
-    call build
+    if _built = 0 then call build
     return _status
   source: method = .llcore..grammar
     return _g
   error: method = .string
-    call build
+    if _built = 0 then call build
     return _error

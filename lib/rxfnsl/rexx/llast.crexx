@@ -568,9 +568,10 @@ storage: class
     _entries = _entries + count; return 1
   add: method = .int
     arg rule = .int, start = .int, finish = .int, origin = 'exact'
+    contract_ref = reference _schema; contract = dereference contract_ref
     i = .int; slot = .int
     extent = <blen>(_source)
-    if rule < 1 | rule > _schema.size() | start < 0 | finish < start | finish > extent then do
+    if rule < 1 | rule > contract.size() | start < 0 | finish < start | finish > extent then do
       call fail('LL_AST_NODE: invalid node kind or source range'); return 0
     end
     if origin <> 'exact' & origin <> 'composite' & origin <> 'derived' & origin <> 'synthetic' & origin <> 'recovered' then do
@@ -583,11 +584,11 @@ storage: class
       call fail('LL_AST_ORIGIN: recovered nodes require recovery records'); return 0
     end
     if _damage.affects(start,finish) then origin = 'recovered'
-    fields = _schema.frozenfieldcount(rule); packedfields = fields >= 0
+    fields = contract.frozenfieldcount(rule); packedfields = fields >= 0
     if packedfields = 0 then do
       fields = 0
-      do i = 1 to _schema.fields()
-        if _schema.owner(i) = rule then fields = fields + 1
+      do i = 1 to contract.fields()
+        if contract.owner(i) = rule then fields = fields + 1
       end
     end
     if reserve(1 + fields) = 0 then return 0
@@ -595,12 +596,12 @@ storage: class
     _first[id] = _declaration[0] + 1
     if packedfields then do
       do i = 1 to fields
-        slot = _declaration[0] + 1; _declaration[slot] = _schema.frozenfieldat(rule,i)
+        slot = _declaration[0] + 1; _declaration[slot] = contract.frozenfieldat(rule,i)
         _text[slot] = ''; _set[slot] = 0; _head[slot] = 0; _tail[slot] = 0; _count[slot] = 0
       end
     end
-    else do i = 1 to _schema.fields()
-      if _schema.owner(i) <> rule then iterate
+    else do i = 1 to contract.fields()
+      if contract.owner(i) <> rule then iterate
       slot = _declaration[0] + 1; _declaration[slot] = i
       _text[slot] = ''; _set[slot] = 0; _head[slot] = 0; _tail[slot] = 0; _count[slot] = 0
     end
@@ -1224,22 +1225,28 @@ tree: class
     call _store.fail(message)
     return
   status: method = .int
-    if _store.error() = '' then return isrecovered()
-    if left(_store.error(),18) = 'LL_RESOURCE_LIMIT:' then return 2
+    store_ref = reference _store; store = dereference store_ref
+    if store.error() = '' then return isrecovered()
+    if left(store.error(),18) = 'LL_RESOURCE_LIMIT:' then return 2
     return 3
   error: method = .string
-    if _store.error() <> '' then return _store.error()
+    store_ref = reference _store; store = dereference store_ref
+    if store.error() <> '' then return store.error()
     if isrecovered() then return 'LL_AST_RECOVERED: input contains skipped damage; inspect diagnostics before use'
     return ''
   isrecovered: method = .int
-    return _store.isrecovered()
+    store_ref = reference _store; store = dereference store_ref
+    return store.isrecovered()
   damage: method = .llast..damage
-    return _store.damage()
+    store_ref = reference _store; store = dereference store_ref
+    return store.damage()
   root: method = .llast..node
-    return .llast..node(reference _store,_store.root())
+    store_ref = reference _store; store = dereference store_ref
+    return .llast..node(reference _store,store.root())
   walk: method = .llast..walk
     arg order = 'children first'
-    return .llast..walk(reference _store,_store.root(),order)
+    store_ref = reference _store; store = dereference store_ref
+    return .llast..walk(reference _store,store.root(),order)
   rewrite: method = .llast..rewrite
     arg order = 'children first'
     return .llast..rewrite(reference _store,order)
@@ -1252,12 +1259,15 @@ tree: class
     arg limit = 1000000
     return .llast..analysis(reference _store,limit)
   source: method = .binary
-    return _store.source()
+    store_ref = reference _store; store = dereference store_ref
+    return store.source()
   entries: method = .int
-    return _store.entries()
+    store_ref = reference _store; store = dereference store_ref
+    return store.entries()
   /** Immutable construction contract for checked analysis mappings. */
   contract: method = .llast..schema
-    return _store.schema()
+    store_ref = reference _store; store = dereference store_ref
+    return store.schema()
 
 /** A mutable replacement under construction, confined to its owning pass.
  * @param owner Pass-owned arena; expired drafts are invalid references.
@@ -1326,7 +1336,8 @@ rewrite: class
     if owner.error() <> '' then call _output.fail(owner.error())
     return
   next: method = .int
-    if _finished | _done | _output.error() <> '' then return 0
+    output_ref = reference _output; output = dereference output_ref
+    if _finished | _done | output.error() <> '' then return 0
     call _output.advance()
     if _walk.next() = 0 then do
       _done = 1
@@ -1338,19 +1349,19 @@ rewrite: class
     _current = _output.add(owner.rule(_raw),owner.start(_raw),owner.finish(_raw),owner.origin(_raw))
     if _current = 0 then return 0
     ok = _output.locate(_current,owner.offset(_raw))
-    do f = owner.firstfield(_raw) to owner.lastfield(_raw) while _output.error() = ''
+    do f = owner.firstfield(_raw) to owner.lastfield(_raw) while output.error() = ''
       decl = owner.declaration(f); name = contract.name(decl)
       if contract.mode(decl) = 'text' then ok = _output.settext(_current,name,owner.text(_raw,name))
       else do
         edge = owner.firstedge(f)
-        do while edge > 0 & _output.error() = ''
+        do while edge > 0 & output.error() = ''
           child = owner.edgechild(edge)
           ok = _output.append(_current,name,_mapped[child]); edge = owner.nextedge(edge)
         end
       end
     end
     _mapped[_raw] = _current
-    return _output.error() = ''
+    return output.error() = ''
   /** Input node corresponding to the current reconstructed node. */
   original: method = .llast..node
     if <refvalid>(_input) = 0 then call badfield('LL_AST_OWNER: rewrite input expired')
@@ -1361,11 +1372,12 @@ rewrite: class
     return .llast..node(reference _output,_current)
   make: method = .llast..draft
     arg kind = .string
+    output_ref = reference _output; output = dereference output_ref
     contract = dereference _output.contract()
     rule = contract.kindindex(kind); id = 0
     if _current = 0 | _done | _finished then call _output.fail('LL_AST_LIFECYCLE: make requires a current rewrite node')
     else if rule = 0 then call _output.fail('LL_AST_KIND: unknown replacement kind ' || kind)
-    else id = _output.add(rule,_output.start(_current),_output.finish(_current),'derived')
+    else id = _output.add(rule,output.start(_current),output.finish(_current),'derived')
     return .llast..draft(reference _output,id)
   /** Generate a node with no source spelling, anchored at an original byte. */
   synthetic: method = .llast..draft
@@ -1389,19 +1401,21 @@ rewrite: class
     _mapped[_raw] = id; _current = id
     return 1
   finish: method = .llast..tree
+    output_ref = reference _output; output = dereference output_ref
     if _finished then return .llast..tree.failed('LL_AST_LIFECYCLE: rewrite already finished')
     _finished = 1
     call _output.advance()
     if _done = 0 then call _output.fail('LL_AST_LIFECYCLE: finish requires a complete walk')
-    if _output.error() <> '' then return .llast..tree.failed(_output.error())
+    if output.error() <> '' then return .llast..tree.failed(output.error())
     if <refvalid>(_input) = 0 then return .llast..tree.failed('LL_AST_OWNER: rewrite input expired')
     owner = dereference _input
     if owner.identity() <> _identity then return .llast..tree.failed('LL_AST_OWNER: rewrite input replaced')
     ok = _output.freeze(_mapped[owner.root()])
-    if ok = 0 then return .llast..tree.failed(_output.error())
+    if ok = 0 then return .llast..tree.failed(output.error())
     return .llast..tree.loaded(_output)
   error: method = .string
-    return _output.error()
+    output_ref = reference _output; output = dereference output_ref
+    return output.error()
 
 /** Children-first translation into a different schema. Each input node must
  * receive one replacement or an explicit keep(). Completed target children are
@@ -1427,12 +1441,13 @@ lowering: class
     if limit < 0 then call _output.fail('LL_AST_LIMIT: tree.entries must be nonnegative')
     return
   error: method = .string
+    output_ref = reference _output; output = dereference output_ref
     if <refvalid>(_input) = 0 then call _output.fail('LL_AST_OWNER: lowering input expired or replaced')
     else do
       owner = dereference _input
       if owner.identity() <> _identity then call _output.fail('LL_AST_OWNER: lowering input replaced')
     end
-    return _output.error()
+    return output.error()
   active: method = .int
     if error() <> '' then return 0
     if _raw = 0 | _done | _finished then do
@@ -1456,11 +1471,13 @@ lowering: class
     _raw = _walk.node().id()
     return 1
   original: method = .llast..node
-    if active() = 0 then call badfield(_output.error())
+    output_ref = reference _output; output = dereference output_ref
+    if active() = 0 then call badfield(output.error())
     return .llast..node(_input,_raw)
   /** Obtain the completed output for an earlier visited input node. */
   translated: method = .llast..node
     arg source = .llast..node
+    output_ref = reference _output; output = dereference output_ref
     id = 0
     if active() then do
       if source.belongs(_input) = 0 then call _output.fail('LL_AST_OWNER: translated node belongs to another input')
@@ -1469,7 +1486,7 @@ lowering: class
         if id = 0 then call _output.fail('LL_AST_LOWERING: requested translation is not complete')
       end
     end
-    if _output.error() <> '' then id = 0
+    if output.error() <> '' then id = 0
     return .llast..node(reference _output,id)
   make: method = .llast..draft
     arg kind = .string
@@ -1507,16 +1524,18 @@ lowering: class
     return .llast..node(reference _output,id)
   replace: method = .int
     arg replacement = .llast..draft
+    output_ref = reference _output; output = dereference output_ref
     if active() = 0 then return 0
     if _mapped[_raw] <> 0 then do
       call _output.fail('LL_AST_LOWERING: current node already translated'); return 0
     end
     node = accept(replacement)
-    if _output.error() <> '' then return 0
+    if output.error() <> '' then return 0
     _mapped[_raw] = node.id()
     return 1
   /** Preserve the current kind and field names using translated children. */
   keep: method = .int
+    output_ref = reference _output; output = dereference output_ref
     if active() = 0 then return 0
     if _mapped[_raw] <> 0 then do
       call _output.fail('LL_AST_LOWERING: current node already translated'); return 0
@@ -1530,12 +1549,12 @@ lowering: class
     if id = 0 then return 0
     ok = _output.locate(id,source.offset())
     originalschema = dereference owner.contract()
-    do f = owner.firstfield(_raw) to owner.lastfield(_raw) while _output.error() = ''
+    do f = owner.firstfield(_raw) to owner.lastfield(_raw) while output.error() = ''
       declaration = owner.declaration(f); name = originalschema.name(declaration)
       if originalschema.mode(declaration) = 'text' then ok = _output.settext(id,name,source.text(name))
       else do
         edge = owner.firstedge(f)
-        do while edge > 0 & _output.error() = ''
+        do while edge > 0 & output.error() = ''
           ok = _output.append(id,name,_mapped[owner.edgechild(edge)])
           edge = owner.nextedge(edge)
         end
@@ -1545,12 +1564,13 @@ lowering: class
     _mapped[_raw] = id
     return 1
   finish: method = .llast..tree
+    output_ref = reference _output; output = dereference output_ref
     if _finished then return .llast..tree.failed('LL_AST_LIFECYCLE: lowering already finished')
     _finished = 1; call _output.advance()
     if _done = 0 then call _output.fail('LL_AST_LIFECYCLE: finish requires a complete lowering walk')
-    if error() <> '' then return .llast..tree.failed(_output.error())
+    if error() <> '' then return .llast..tree.failed(output.error())
     owner = dereference _input
-    if _output.freeze(_mapped[owner.root()]) = 0 then return .llast..tree.failed(_output.error())
+    if _output.freeze(_mapped[owner.root()]) = 0 then return .llast..tree.failed(output.error())
     return .llast..tree.loaded(_output)
 
 /** A completed table of application-defined node results. Values are objects;

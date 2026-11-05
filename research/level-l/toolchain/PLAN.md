@@ -1148,8 +1148,8 @@ at the existing allowances. The immutable-read increment establishes a material
 elapsed-time improvement in the selected ordinary Debug controls; this is not a
 formal production performance verdict. The crossed positive request gate at
 10,000,000 work is still open at target-finish payload validation: a refusal publishes no partial
-candidate. Global shared-SDK work, CPU completion and wider inliner acceptance
-remain open.
+candidate. The global shared-SDK read-cost increment is locally qualified; CPU
+completion and wider inliner acceptance remain open.
 
 The request already reuses an exact flow when the queried procedure belongs to
 its selected scope. A disconnected scope can require another flow even for the
@@ -1158,6 +1158,12 @@ current workflow applies the existing graph-only intrinsic gate before those
 scalar requests, as specified below. No additional cache or private inliner
 fact service is introduced. Use the permanent bounded observer and source
 ownership to identify causal unnecessary work; keep no benchmark/result archive.
+The generic IR owner still has whole-source copies in source inventory,
+contributing-origin admission and origin verification that need checked pool-length
+reads. Preserve every source pool-ID check, including unreferenced sources, and
+the existing owned `bits()` results. Module-factory sealed/error checks also have
+two avoidable arena receiver copies. Current fees and allowances remain; no reduced
+fee bound or guaranteed crossed success follows, and CPU completion remains open.
 
 The nested numeric-delta repair inventories every validated numeric `.inlineexit`
 field owned by the selected callee during its existing structural scan. For a
@@ -1358,7 +1364,7 @@ target body-view/cold-metadata owners qualify this increment. The unchanged
 ordinary request controls establish the local Debug benefit without closing the
 crossed ordinary-allowance positive request or wider acceptance.
 
-**IN2-SDK01 — global shared Level L read cost (todo; selected).** Adrian extended
+**IN2-SDK01 — global shared Level L read cost (done; locally qualified).** Adrian extended
 this CPU work across the shared Level L SDK, including AST and other functions.
 Audit the AST/tree, grammar/prepared/generated-language, generic IR/graph and
 source-preparation families against their owning source and existing emitted
@@ -1379,28 +1385,32 @@ is:
   Preserve reference destinations, immutable revision checks and recovery data.
 
 Existing packed readers already borrow their anchored payloads. Borrowed scanner
-and language-request liveness checks remain mandatory. Expanding the LL1 frozen
+and language-request liveness checks remain mandatory. Optional DFA/table aliases
+bind only inside their existing initialized/profile branches; they do not
+precede admission or introduce new reads on scanner-only/invalid definitions.
+Expanding the LL1 frozen
 format, redesigning repeated validation, new public unchecked getters, language
 or runtime changes, observer clocks and new request allowances are outside this
 batch.
 
 | Acceptance | Observable local qualification |
 | --- | --- |
-| **SDK-AC01 — source and emission** | Selected read paths remove demonstrated whole-owner receiver copies, and guarded warm paths avoid their existing cold calls. Early representative RXAS preserves required owned exports, exact reference anchors and cold construction. |
-| **SDK-AC02 — state and lifecycle** | Existing maintained owners preserve ordinary values, frozen mutation, copied/returned/stale/foreign owners, complete publication, exact budgets and first-use error behavior. No borrowed-owner liveness check is bypassed. |
-| **SDK-AC03 — shared consumers** | An unchanged representative AST owner/generated consumer baseline precedes edits. The affected AST, lowering, analysis, prepared, generic IR/graph and source owners pass in one selected ordinary configuration/VM; generated-language generation is checked only where affected. |
-| **SDK-AC04 — request behavior and scope** | Existing ordinary loop/root/crossed controls retain their independent output/atomicity and work/byte oracles at unchanged allowances. Report actual elapsed observations separately from causal work counters; local SDK qualification does not close the crossed positive gate or wider acceptance. |
+| **SDK-AC01 — source and emission** | Done locally: selected read paths remove demonstrated whole-owner receiver copies, and guarded warm paths avoid their existing cold calls. Representative RXAS preserves required owned exports, exact reference anchors and cold construction. |
+| **SDK-AC02 — state and lifecycle** | Done locally: maintained owners preserve ordinary values, frozen mutation, copied/returned/stale/foreign owners, complete publication, exact budgets and first-use error behavior. No borrowed-owner liveness check is bypassed. |
+| **SDK-AC03 — shared consumers** | Done locally: the unchanged representative AST baseline and affected AST, lowering, analysis, prepared, generic IR/graph and source owners pass in the selected ordinary configuration/VM. The generated-language artifact and AST consumer oracle remain exact. |
+| **SDK-AC04 — request behavior and scope** | Done locally: ordinary loop/root controls retain exact output and work/bytes at unchanged allowances. Crossed retains the same payload refusal, unchanged sentinel and no partial candidate; its positive gate and wider acceptance remain open. Elapsed observations remain separate from causal work counters and production qualification. |
 
-Sequence this step after committing the qualified immutable-read baseline:
-obtain the unchanged AST baseline, record the coherent source contract, apply
-the disjoint source-owner repairs, cross-review source and first representative
-RXAS, then freeze and prepare the affected metadata/consumer closure once.
-Reuse maintained `ts_llast`, `ts_lllowering` LR1, `ts_llanalysis`, `ts_llprepared`,
+This locally qualified step follows the committed immutable-read baseline and
+unchanged AST baseline. Its coherent source contract, disjoint owner repairs,
+reciprocal source review and representative RXAS gates precede the single
+affected metadata/consumer refresh. Qualification uses maintained `ts_llast`,
+`ts_lllowering` LR1, `ts_llanalysis`, `ts_llprepared`,
 `ts_llir`, `ts_llirgraph`, `ts_llsource`, the generated LR1 AST consumer and the
 generated-language consumer where their owned mechanisms change. Select one
 ordinary optimized B build and `rxbvm`; no backend/route/mode/VM fixture matrix
-or full compiler suite is commissioned. Keep this step todo until its selected
-checks and actual ordinary-consumer comparison pass.
+or full compiler suite is commissioned. The selected local checks and ordinary
+consumer comparison are complete; CPU completion, the crossed positive request
+and wider acceptance remain open.
 
 **IN2-DIAG01 — shared proof observer (done; locally qualified).** This permanent
 shared Level L asset is implemented and qualified for the initial consumers

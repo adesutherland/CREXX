@@ -629,10 +629,10 @@ tables: class
   canonicalstates: method = .int
     return _canonical
   status: method = .int
-    call build
+    if _built = 0 then call build
     return _status
   error: method = .string
-    call build
+    if _built = 0 then call build
     return _error
   conflictstate: method = .int
     return _conflictstate

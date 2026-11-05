@@ -84,20 +84,26 @@ request: class
     end
     return
   status: method = .int
-    call run(); return _status
+    if _ready = 0 then call run()
+    return _status
   error: method = .string
-    call run(); return _error
+    if _ready = 0 then call run()
+    return _error
   output: method = .llir..output
-    call run(); return _output
+    if _ready = 0 then call run()
+    return _output
   /** Owned lexical construction only after successful opted-in generation. */
   lexical: method = .binary
-    call run(); return _lexical
+    if _ready = 0 then call run()
+    return _lexical
   /** A tentative hit is not observable if current admission/output fails. */
   reused: method = .int
-    call run(); return _reused
+    if _ready = 0 then call run()
+    return _reused
   /** Actual cold-build shard count. Capsule hits and graph inspection use zero. */
   workersused: method = .int
-    call run(); return _workersused
+    if _ready = 0 then call run()
+    return _workersused
   fail: method = .void
     arg message = .string
     if _error = '' then _error = message

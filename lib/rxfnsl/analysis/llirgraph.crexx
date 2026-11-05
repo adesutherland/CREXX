@@ -556,11 +556,13 @@ index: class
     _bytes = _bytes + count * width
     return 1
   status: method = .string
-    call run(); return _status
+    if _status = 'building' then call run()
+    return _status
   message: method = .string
-    call run(); return _message
+    if _status = 'building' then call run()
+    return _message
   valid: method = .int
-    call run()
+    if _status = 'building' then call run()
     if _status <> 'ok' then return 0
     if <refvalid>(_owner) = 0 then return 0
     graph = dereference _owner
@@ -590,9 +592,11 @@ index: class
   schemaid: method = .int
     call require(); return _schema
   usedwork: method = .int
-    call run(); return _work
+    if _status = 'building' then call run()
+    return _work
   usedbytes: method = .int
-    call run(); return _bytes
+    if _status = 'building' then call run()
+    return _bytes
   functions: method = .int
     call require(); return _functions
   blocks: method = .int
@@ -874,15 +878,19 @@ cycles: class
     if count > (_bytelimit - _bytes) <idiv> width then do; call reject('limit','LL_RESOURCE_LIMIT: ir.loops.bytes exhausted'); return 0; end
     _bytes = _bytes + count * width; return 1
   status: method = .string
-    call run(); return _status
+    if _status = 'building' then call run()
+    return _status
   message: method = .string
-    call run(); return _message
+    if _status = 'building' then call run()
+    return _message
   usedwork: method = .int
-    call run(); return _work
+    if _status = 'building' then call run()
+    return _work
   usedbytes: method = .int
-    call run(); return _bytes
+    if _status = 'building' then call run()
+    return _bytes
   valid: method = .int
-    call run()
+    if _status = 'building' then call run()
     if _status <> 'ok' then return 0
     if <refvalid>(_owner) = 0 then return 0
     graph = dereference _owner
@@ -1051,7 +1059,7 @@ access: class
     return graph.identity() = _indexid & graph.revision() = _revision & graph.schemaid() = _schema
   mutable: method = .int
     if _sealed then call bad('LL_IR_ACCESS_FROZEN: projection is sealed')
-    call prepare()
+    if _prepared = 0 then call prepare()
     if _status <> 'building' then return 0
     if ownerlive() = 0 then do; call reject('invalid','LL_IR_GRAPH_OWNER: access index expired or replaced'); return 0; end
     return 1
@@ -1256,11 +1264,11 @@ access: class
     if valid() = 0 then call bad('LL_IR_GRAPH_OWNER: access projection unavailable or expired: ' || message())
     return
   status: method = .string
-    call prepare()
+    if _prepared = 0 then call prepare()
     if _status = 'ok' & ownerlive() = 0 then return 'invalid'
     return _status
   message: method = .string
-    call prepare()
+    if _prepared = 0 then call prepare()
     if _status = 'ok' & ownerlive() = 0 then return 'LL_IR_GRAPH_OWNER: access index expired or replaced'
     return _message
   identity: method = .int
@@ -1272,10 +1280,10 @@ access: class
   profile: method = .string
     call require(); return _profile
   usedwork: method = .int
-    call prepare()
+    if _prepared = 0 then call prepare()
     return _work
   usedbytes: method = .int
-    call prepare()
+    if _prepared = 0 then call prepare()
     return _bytes
   checkid: method = .void
     arg id = .int, count = .int
@@ -1622,15 +1630,19 @@ live: class
     if amount < 0 | amount > _worklimit - _work then do; call reject('limit','LL_RESOURCE_LIMIT: ir.live.work exhausted'); return 0; end
     _work = _work + amount; return 1
   status: method = .string
-    call run(); return _status
+    if _status = 'building' then call run()
+    return _status
   message: method = .string
-    call run(); return _message
+    if _status = 'building' then call run()
+    return _message
   usedwork: method = .int
-    call run(); return _work
+    if _status = 'building' then call run()
+    return _work
   usedbytes: method = .int
-    call run(); return _bytes
+    if _status = 'building' then call run()
+    return _bytes
   valid: method = .int
-    call run()
+    if _status = 'building' then call run()
     if _status <> 'ok' then return 0
     if <refvalid>(_owner) = 0 then return 0
     graph = dereference _owner

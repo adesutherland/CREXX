@@ -1535,6 +1535,12 @@ comment rules and already materialized trees/ASTs retain their own data after
 readers end. Later parsing/projection/AST construction still needs a live
 definition for its metadata; expiry does not retroactively invalidate results.
 
+Shared scalar readers use call-scoped aliases to their existing owners. Packed
+payload readers and named-tree scalar reads already follow that rule. Owned
+definition, source, schema and export results retain their value-copy behavior.
+A private ready flag may skip a completed cold build call, but owner-dependent
+operations still perform their required liveness and snapshot checks.
+
 ### Definition methods
 
 | Method | Result |
