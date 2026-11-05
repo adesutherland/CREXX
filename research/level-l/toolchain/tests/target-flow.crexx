@@ -1276,6 +1276,8 @@ sinkbudget: procedure = .int
  * DIGITS stays 18 and NULL-initialized r0 remains the same live resource. */
 unknownvaluewrite: procedure = .int
   failures = 0; ignored = .int; i = .int; integer = 0; digits = 0
+  recorder = .llgraphobserve..session; filter = .llgraphobserve..focus
+  event = .llgraphobserve..event; selected = 0; witnessfailures = .int; witnesskey = .string
   domain = .lltargettransfer..domain; literal = .lltarget..operand
   draft = .lltarget..draft('unknown.value.write','fixture:unknown.value.write',1)
   at = draft.synthetic('independent domain-only may-write oracle')
@@ -1288,7 +1290,7 @@ unknownvaluewrite: procedure = .int
   ignored = two(body,'icopy',body.reg('g',0),body.reg('r',0),at)
   fields = .object[]
   fields[1] = body.reg('r',2) as .object; fields[2] = body.reg('a',0) as .object
-  fields[3] = .lltarget..operand.integer(0) as .object; ignored = body.emit('linkarg',fields,at)
+  fields[3] = .lltarget..operand.integer(0) as .object; lostbinding = body.emit('linkarg',fields,at)
   changed = two(body,'icopy',body.reg('r',2),body.reg('r',1),at)
   saved = one(body,'getnumdgts',body.reg('r',1),at)
   ignored = one(body,'ret',.lltarget..operand.integer(0),at)
@@ -1298,13 +1300,17 @@ unknownvaluewrite: procedure = .int
   ignored = one(body,'null',body.reg('r',2),at)
   foreignformalpoint = one(body,'itos',body.reg('a',1),at)
   ignored = one(body,'itos',body.reg('a',2),at)
-  ignored = one(body,'ret',.lltarget..operand.integer(0),at)
+  foreignreturn = one(body,'ret',.lltarget..operand.integer(0),at)
   target = draft.finish()
   failures = failures + check(target.valid(),'unknown-target write source validates')
   if target.valid() = 0 then return failures
   profile = .lltargettransfer..profile(reference target)
   cfg = .lltargetcfg..graph(reference target,reference profile)
   flow = .lltargetflow..analysis(reference target,reference profile,reference cfg)
+  /* The unmatched proof retains ancestry, with no selected producer history. */
+  filter = .llgraphobserve..focus('target.flow','first-owner','not-a-producer-proof')
+  recorder = .llgraphobserve..session(filter,256,1048576,65536,8,256)
+  ignored = flow.observe(reference recorder,'first-owner')
   failures = failures + check(flow.status() = 'ok','unknown-target write owner solves')
   if flow.status() <> 'ok' then return failures
   do i = 1 to profile.domains()
@@ -1316,6 +1322,32 @@ unknownvaluewrite: procedure = .int
   if integer = 0 | digits = 0 then return failures
   unresolved = flow.storageat(changed,'r',2)
   failures = failures + check(unresolved.valid() & unresolved.active() = 0,'the causal integer writer has an unresolved active value target')
+  prefix = 'target.flow:first-owner:first.' || flow.identity() || '.'
+  witnessfailures = failures
+  do i = 1 to recorder.events()
+    event = recorder.event(recorder.handle(i))
+    if event.field('focus') <> 'ancestry' then selected = selected + 1
+  end
+  failures = failures + check(selected = 0 & observercounter(reference recorder,prefix || 'ready') = 1,'first-cause scalar rows are admitted without selected producer history')
+  failures = failures + check(observercounter(reference recorder,prefix || 'active.complete') = 1 & observercounter(reference recorder,prefix || 'writer.complete') = 1,'the actual binding loss and unresolved writer each complete their first snapshot')
+  /* Global reverse postorder visits the last-authored unused function first.
+   * Its physical-root return callback loses bindings independently of main. */
+  firstloss = target.at(observercounter(reference recorder,prefix || 'active.operation'))
+  failures = failures + check(firstloss.procedureid() = target.procedureid('unused'),'the first observed loss belongs to the independently authored unused return')
+  do i = 1 to 3
+    lossname = word('active base slot',i)
+    failures = failures + check(observercounter(reference recorder,prefix || lossname || '.complete') = 1 & observercounter(reference recorder,prefix || lossname || '.operation') = foreignreturn & observercounter(reference recorder,prefix || lossname || '.reason') = 12 & observercounter(reference recorder,prefix || lossname || '.old') > 0 & observercounter(reference recorder,prefix || lossname || '.new') = 0,'first ' || lossname || ' loss is the actual unused-return callback mutation')
+  end
+  beforeloss = flow.storageat(lostbinding,'r',2)
+  failures = failures + check(beforeloss.active() > 0 & beforeloss.base() = unresolved.base() & beforeloss.slotidentity() = unresolved.slotidentity(),'the later authored argument link loses main r2 activity while preserving its base and slot')
+  failures = failures + check(observercounter(reference recorder,prefix || 'writer.operation') = changed & observercounter(reference recorder,prefix || 'writer.opcode.known') = 1 & observercounter(reference recorder,prefix || 'writer.opcode') = 9 & observercounter(reference recorder,prefix || 'writer.reason') = 17,'the first unresolved writer is the independent ICOPY action')
+  failures = failures + check(observercounter(reference recorder,prefix || 'writer.refkind') = 1 & observercounter(reference recorder,prefix || 'writer.anchor') = 1 & observercounter(reference recorder,prefix || 'writer.incoming') > 0,'the witnessed writer uses an explicit active register with an actual incoming descriptor')
+  failures = failures + check(observercounter(reference recorder,prefix || 'writer.function') = target.procedureid('main') & observercounter(reference recorder,prefix || 'writer.bank') = 1 & observercounter(reference recorder,prefix || 'writer.index') = 2,'the shared global register ID maps to the authored main r2')
+  failures = failures + check(observercounter(reference recorder,prefix || 'active.register') <> observercounter(reference recorder,prefix || 'writer.register'),'the first global loss is not a claimed causal witness for a different writer register')
+  if failures > witnessfailures then do i = 1 to recorder.counters()
+    witnesskey = recorder.counterkey(i)
+    if left(witnesskey,length(prefix)) == prefix then say 'FIRST-CAUSE|' || witnesskey || '=' || recorder.countervalue(i)
+  end
   beforevalue = flow.componentat(changed,'a',1,integer)
   aftervalue = flow.componentat(saved,'a',1,integer)
   literal = beforevalue.literal()

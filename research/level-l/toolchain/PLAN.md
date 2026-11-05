@@ -1474,6 +1474,40 @@ reconcile even when retained event history is lossy. The default 10,000,000
 crossed request still refuses atomically at target-finish payload validation.
 No further allowance increase or new algorithm is selected by these results.
 
+**IN2-DIAG02 — first binding-loss cause (done; locally qualified diagnosis).**
+Record the first
+actual nonzero-to-zero active, base and slot mutation per analysis, and its
+first unresolved value-writing action. Observe the existing setter, exchange
+and clobber write branches, after successful materialization, without another
+state scan. A nullable context uses the arena's cached observation guard before
+dereferencing the analysis; no state fields or proof semantics change. Fixed
+producer reasons and current stage/pass/block/operation/edge plus scalar IDs
+identify the witnesses. Capture a writer only at its actual zero target with a
+nonzero incoming descriptor immediately before `writeid`, including status
+writes; context target replacement cannot create a false unresolved writer.
+Preregister four fixed scalar counter snapshots and once gates at attachment,
+verify complete key admission before enabling them, and mark each complete only
+after its reserved fields are filled. Event-ring loss cannot replace the first
+witness; missing admission/completion remains explicitly unavailable. A first
+loss and writer on different registers do not prove a causal relation.
+
+**DIAG2-AC01** (done locally) preserves observer-off behavior, solver scheduling,
+work/bytes and all bindings; **DIAG2-AC02** (done locally) checks actual mutation
+coverage and retained scalar witnesses without selected producer history in the
+existing unresolved-write owner; **DIAG2-AC03** (done locally for diagnosis) uses
+one cleanup-focused crossed replay at its already supplied larger allowance to
+identify or explicitly delimit the cause. Source and first
+RXAS review precede one affected flow/consumer refresh and the existing flow
+owner. No algorithm, fee, default allowance or per-register history matrix is
+selected by this diagnostic increment.
+The selected owner and replay qualify passive capture and its scalar retention;
+the candidate and work/byte oracles are unchanged. The first global binding loss
+and first unresolved writer name different registers, so their causal connection
+is not established. This delimits the diagnosis rather than fixing its cause.
+Further tracing is not selected. Cleanup/code-quality completion and the default
+crossed resource gate remain open; the next review starts with cleanup's actual
+semantic demands and conservative unknown results, not exhaustive signal routing.
+
 **IN2-PROF01 — counts-mode unwind timing (done; locally qualified).** Repair
 the native profiler's signal-unwind timestamp in `interpreter/rxvmintp.c` so counts mode
 cannot publish elapsed or inclusive timing derived from an absent start clock.

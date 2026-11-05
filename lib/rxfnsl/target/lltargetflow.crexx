@@ -608,6 +608,10 @@ cellarena: class
     _budget = owner
     parent = dereference owner; _observing = parent.observeractive()
     return
+  observercontext: method = reference .lltargetflow..analysis
+    empty = reference .lltargetflow..analysis
+    if _observing = 0 then return empty
+    return _budget
   copyspace: method = .int
     arg bytes = .int, work = .int
     owner = dereference _budget
@@ -1064,10 +1068,12 @@ state: class
     if reg < 1 | reg > _base[0] then return 0
     return _base[reg]
   bindbase: method = .void
-    arg reg = .int, storage = .int
-    if base(reg) = storage then return
+    arg reg = .int, storage = .int, reason = 2
+    old = base(reg)
+    if old = storage then return
     call materialize()
     _base[reg] = storage
+    if storage = 0 & _checkpoint = 0 then call bindingloss(2,reg,old,storage,reason)
     return
   slot: method = .int
     arg reg = .int
@@ -1075,16 +1081,20 @@ state: class
     if reg < 1 | reg > _slots[0] then return 0
     return _slots[reg]
   bind: method = .void
-    arg reg = .int, storage = .int
-    if mapping(reg) = storage then return
+    arg reg = .int, storage = .int, reason = 1
+    old = mapping(reg)
+    if old = storage then return
     call materialize()
     _map[reg] = storage
+    if storage = 0 & _checkpoint = 0 then call bindingloss(1,reg,old,storage,reason)
     return
   bindsidentity: method = .void
-    arg reg = .int, identity = .int
-    if slot(reg) = identity then return
+    arg reg = .int, identity = .int, reason = 3
+    old = slot(reg)
+    if old = identity then return
     call materialize()
     _slots[reg] = identity
+    if identity = 0 & _checkpoint = 0 then call bindingloss(3,reg,old,identity,reason)
     return
   setlifetime: method = .void
     arg storage = .int, lifetimevalue = .string, generationvalue = .int
@@ -1124,16 +1134,58 @@ state: class
     call materialize()
     assembler setattrs _capacityclean,0
     return
+  bindingcontext: method = reference .lltargetflow..analysis
+    empty = reference .lltargetflow..analysis
+    arena_ref = _arena
+    if <refvalid>(arena_ref) = 0 then return empty
+    arena = dereference arena_ref
+    return arena.observercontext()
+  bindingloss: method = .void
+    arg field = .int, reg = .int, old = .int, fresh = .int, reason = .int
+    if old < 1 | fresh <> 0 | _checkpoint > 0 then return
+    self_ref = reference self; point = dereference self_ref
+    context = point.bindingcontext()
+    if <refvalid>(context) = 0 then return
+    parent = dereference context
+    call parent.observerfirst(field,reason,reg,old,fresh)
+    return
   clobberbindings: method = .void
+    arg reason = 16
+    i = .int; active = .int; base = .int; slot = .int
+    activefound = 0; basefound = 0; slotfound = 0
     call materialize()
-    do i = 1 to _map[0]; _map[i] = 0; _base[i] = 0; _slots[i] = 0; end
+    self_ref = reference self; point = dereference self_ref
+    context = point.bindingcontext()
+    if <refvalid>(context) = 0 | _checkpoint > 0 then do
+      do i = 1 to _map[0]; _map[i] = 0; _base[i] = 0; _slots[i] = 0; end
+      return
+    end
+    parent = dereference context
+    do i = 1 to _map[0]
+      active = 0; base = 0; slot = 0
+      if activefound = 0 then active = _map[i]
+      if basefound = 0 then base = _base[i]
+      if slotfound = 0 then slot = _slots[i]
+      _map[i] = 0; _base[i] = 0; _slots[i] = 0
+      if active > 0 then do; call parent.observerfirst(1,reason,i,active,0); activefound = 1; end
+      if base > 0 then do; call parent.observerfirst(2,reason,i,base,0); basefound = 1; end
+      if slot > 0 then do; call parent.observerfirst(3,reason,i,slot,0); slotfound = 1; end
+    end
     return
   exchange: method = .void
     arg first = .int, second = .int
     if mapping(first) = mapping(second) & slot(first) = slot(second) then return
     call materialize()
-    value = _map[first]; _map[first] = _map[second]; _map[second] = value
-    value = _slots[first]; _slots[first] = _slots[second]; _slots[second] = value
+    value = _map[first]; incoming = _map[second]; _map[first] = incoming; _map[second] = value
+    if _checkpoint = 0 then do
+      if incoming = 0 then call bindingloss(1,first,value,incoming,4)
+      if value = 0 then call bindingloss(1,second,incoming,value,4)
+    end
+    value = _slots[first]; incoming = _slots[second]; _slots[first] = incoming; _slots[second] = value
+    if _checkpoint = 0 then do
+      if incoming = 0 then call bindingloss(3,first,value,incoming,4)
+      if value = 0 then call bindingloss(3,second,incoming,value,4)
+    end
     return
   at: method = .lltargetflow..cell
     arg storage = .int, domain = .int, entryvalue = .int
@@ -1234,11 +1286,11 @@ state: class
     /* Keep an immutable handle until a setter/putid actually changes the
      * meet. Absorption then needs no mutable array copy or dense index copy. */
     result = copy()
-    if registers() <> other.registers() then do; call result.clobber(); call result.clobberbindings(); return result; end
+    if registers() <> other.registers() then do; call result.clobber(); call result.clobberbindings(5); return result; end
     do i = 1 to registers()
-      if mapping(i) <> other.mapping(i) then call result.bind(i,0)
-      if base(i) <> other.base(i) then call result.bindbase(i,0)
-      if slot(i) <> other.slot(i) then call result.bindsidentity(i,0)
+      if mapping(i) <> other.mapping(i) then call result.bind(i,0,5)
+      if base(i) <> other.base(i) then call result.bindbase(i,0,5)
+      if slot(i) <> other.slot(i) then call result.bindsidentity(i,0,5)
       if lifetime(i) <> other.lifetime(i) | generation(i) <> other.generation(i) then call result.setlifetime(i,'unknown',0)
     end
     call result.initialize(ready(),isunknown() | other.isunknown(),domains)
@@ -2658,7 +2710,10 @@ analysis: class
     observer_ref = observer; recorder = dereference observer_ref
     _observer = observer; _observersession = recorder.identity(); _observerscope = scope; _observerparent = parent
     _observing = recorder.interested('target.flow',scope)
-    if _observing then call observeridentity()
+    if _observing then do
+      call observeridentity()
+      if _observing then call observerfirstinit()
+    end
     return _observing
   observeractive: method = .int
     return _observing
@@ -2667,6 +2722,72 @@ analysis: class
   observercost: method = .void
     arg key = .string, amount = .int
     if _observing then ignored = tracenote('counter',0,key,amount)
+    return
+  observerfirstinit: method = .void
+    if _observing = 0 then return
+    observer_ref = _observer; recorder = dereference observer_ref
+    prefix = 'target.flow:' || _observerscope || ':first.' || _identity || '.'
+    before = recorder.counters(); ignored = recorder.counter(prefix || 'ready',0)
+    if ignored = 1 then return
+    family = .int; field = .int; label = .string; names = .string
+    do family = 1 to 4
+      label = prefix || word('active base slot writer',family) || '.'
+      ignored = recorder.counter(label || 'gate',0)
+      ignored = recorder.counter(label || 'complete',0)
+      names = 'stage pass block operation edge register old new reason function bank index'
+      if family = 4 then names = names || ' opcode opcode.known action reference refkind anchor domain incoming source source.storage'
+      do field = 1 to words(names)
+        ignored = recorder.counter(label || word(names,field),0)
+      end
+    end
+    /* Every name is unique to this analysis attachment. Zero-valued counter
+     * returns cannot distinguish admission from loss; the count delta can. */
+    if recorder.counters() - before = 67 then ignored = recorder.counter(prefix || 'ready',1)
+    return
+  observerfirst: method = .void
+    arg family = .int, reason = .int, reg = .int, old = .int, fresh = .int, expose ?instruction = .lltargettransfer..instruction, expose ?action = .lltargettransfer..action, domain = 0, incomingid = 0, source = 0, sourcestorage = 0
+    if _observing = 0 then return
+    if _status <> 'building' & _status <> 'ok' then return
+    if family < 1 | family > 4 then return
+    if family = 4 then do
+      if ?instruction = 0 | ?action = 0 | incomingid < 1 | fresh <> 0 then return
+    end
+    else if old < 1 | fresh <> 0 then return
+    observer_ref = _observer
+    if <refvalid>(observer_ref) = 0 then return
+    recorder = dereference observer_ref
+    if recorder.identity() <> _observersession then return
+    prefix = 'target.flow:' || _observerscope || ':first.' || _identity || '.'
+    if recorder.counter(prefix || 'ready',0) <> 1 then return
+    label = prefix || word('active base slot writer',family) || '.'
+    if recorder.counter(label || 'gate',1) <> 1 then return
+    values = .int[]; field = .int; ignored = .int
+    names = 'stage pass block operation edge register old new reason function bank index'
+    values[1] = _workstage; values[2] = _workpass; values[3] = _workblock
+    values[4] = _workop; values[5] = _workedge; values[6] = reg
+    values[7] = old; values[8] = fresh; values[9] = reason
+    values[10] = 0; values[11] = 0; values[12] = 0
+    if reg > 0 & reg <= _regfunction[0] then do
+      values[10] = _regfunction[reg]; values[11] = wordpos(_regbank[reg],'r g a context'); values[12] = _regindex[reg]
+      if values[11] = 0 then values[11] = 5
+    end
+    if family = 4 then do
+      names = names || ' opcode opcode.known action reference refkind anchor domain incoming source source.storage'
+      action_ref = reference action; writing = dereference action_ref
+      item = instruction.record(); values[13] = 0; values[14] = 0
+      if item.kind() = 'instruction' then do; values[13] = item.opcode(); values[14] = 1; end
+      values[15] = writing.id(); values[16] = writing.subject(); values[17] = 5; values[18] = 6
+      if values[16] > 0 then do
+        profile = dereference _transfers; view = profile.ref(values[16])
+        code = wordpos(view.kind(),'explicit window address metadata'); if code > 0 then values[17] = code
+        code = wordpos(view.anchor(),'active base entry slot symbolic'); if code > 0 then values[18] = code
+      end
+      values[19] = domain; values[20] = incomingid; values[21] = source; values[22] = sourcestorage
+    end
+    do field = 1 to words(names)
+      ignored = recorder.counter(label || word(names,field),values[field])
+    end
+    ignored = recorder.counter(label || 'complete',1)
     return
   observertransferkey: method = .string
     arg kind = .string, code = .int, role = '', phase = '', boundary = ''
@@ -3690,7 +3811,7 @@ analysis: class
     postvalues = .int[]; postdomains = .int[]; postvalue = .int
     writesupport = .int[]; supportready = .int; writeanswer = .int
     normalcallback = 0; poststorage = 0; postmask = 0; postcaptured = 0; postbytes = 64
-    postordinal = .int; postreg = .int; postoverlap = .int; postbit = .int; framebindings = .int; callbackobserve = .int
+    postordinal = .int; postreg = .int; postoverlap = .int; postbit = .int; framebindings = .int; callbackobserve = .int; writerreported = .int
     capturedids = .int[]; capturedvalues = .int[]; callincoming = incoming.copy(); callprepared = 0; callbackpending = 0; deferredabi = 0; delegatedread = 0
     _abicurrent = .abicursor(instruction.opid())
     abiitem = instruction.record(); abicatalog = .llrxascatalog..catalog(); abineeded = abiexpected(instruction)
@@ -3747,6 +3868,7 @@ analysis: class
         sourceStorage = refstorage(instruction,action.sourceid(),current,capturedids,capturedvalues)
       end
       kind = action.kind()
+      if _observing then writerreported = 0
       if kind = 'callback' then do
         if wordpos(action.detail(),'catalog.callback.abi catalog.callback.departure') > 0 then iterate
         if poststorage > 0 & postcaptured = 0 then do
@@ -3864,8 +3986,15 @@ analysis: class
           domain = profile.domain(d)
           if domain.kind() <> 'flag' then iterate
           if action.domain() > 0 & action.domain() <> d then iterate
-          if supportready then writeanswer = writeid(current,storage,d,unknownid(),0,instruction.function(),writesupport)
-          else writeanswer = writeid(current,storage,d,unknownid(),0,instruction.function())
+          valueid = unknownid()
+          if _observing then do
+            if writerreported = 0 & storage = 0 & valueid > 0 then do
+              call observerfirst(4,18,subject,0,storage,instruction,action,d,valueid,source,sourceStorage)
+              writerreported = 1
+            end
+          end
+          if supportready then writeanswer = writeid(current,storage,d,valueid,0,instruction.function(),writesupport)
+          else writeanswer = writeid(current,storage,d,valueid,0,instruction.function())
           if writeanswer = 0 then return current
         end
         iterate
@@ -3877,14 +4006,14 @@ analysis: class
         iterate
       end
       if wordpos(kind,'link unlink swap') > 0 then do
-        if subject = 0 | action.certainty() <> 'must' | applicable <> 1 then do; call current.clobberbindings(); iterate; end
-        if kind = 'unlink' then call current.bind(subject,current.base(subject))
+        if subject = 0 | action.certainty() <> 'must' | applicable <> 1 then do; call current.clobberbindings(8); iterate; end
+        if kind = 'unlink' then call current.bind(subject,current.base(subject),7)
         else if kind = 'link' then do
-          call current.bind(subject,sourceStorage)
-          if action.detail() = 'active-base' then call current.bindbase(subject,sourceStorage)
+          call current.bind(subject,sourceStorage,6)
+          if action.detail() = 'active-base' then call current.bindbase(subject,sourceStorage,6)
         end
         else if source > 0 then call current.exchange(subject,source)
-        else call current.bind(subject,0)
+        else call current.bind(subject,0,8)
         iterate
       end
       if kind = 'unknown' then do
@@ -3892,7 +4021,7 @@ analysis: class
           _entrydemandcomplete[instruction.function()] = 0
           _entryreason[instruction.function()] = 'target.flow.entry.demand.effect.unproved'
         end
-        call current.clobber(); call current.clobberbindings(); iterate
+        call current.clobber(); call current.clobberbindings(9); iterate
       end
       if kind = 'external' & observe then do
         /* A checked intrinsic footprint accounts for this operation's Rexx
@@ -3938,7 +4067,7 @@ analysis: class
         iterate
       end
       if wordpos(kind,'read observe transport write clear derive flagwrite context') = 0 then do
-        if wordpos(kind,'return policy edge raise external') = 0 then do; call current.clobber(); call current.clobberbindings(); end
+        if wordpos(kind,'return policy edge raise external') = 0 then do; call current.clobber(); call current.clobberbindings(10); end
         iterate
       end
       if kind = 'context' & action.domain() = 0 then iterate
@@ -4012,13 +4141,19 @@ analysis: class
         if valueid = 0 then return current
         if action.certainty() = 'may' & instruction.complete('values') = 0 & callentry = 0 then valueid = _arena.uncertain(valueid)
         if valueid = 0 then return current
+        if _observing then do
+          if writerreported = 0 & target = 0 then do
+            call observerfirst(4,17,subject,0,target,instruction,action,d,valueid,source,sourceStorage)
+            writerreported = 1
+          end
+        end
         if supportready then writeanswer = writeid(current,target,d,valueid,action.certainty() = 'must' & applicable = 1,instruction.function(),writesupport)
         else writeanswer = writeid(current,target,d,valueid,action.certainty() = 'must' & applicable = 1,instruction.function())
         if writeanswer = 0 then return current
       end
     end
     if instruction.complete('effects') = 0 | instruction.complete('components') = 0 | instruction.complete('references') = 0 then call current.clobber()
-    if instruction.complete('bindings') = 0 then call current.clobberbindings()
+    if instruction.complete('bindings') = 0 then call current.clobberbindings(11)
     if abineeded then do
       if abiitem.kind() = 'instruction' & abicatalog.returnkind(abiitem.opcode()) > 0 & exceptional = 0 then do
         call abiexecute(instruction,current,'physical-return')
@@ -4186,7 +4321,7 @@ analysis: class
     arg expose current = .state, functionid = .int, observe = .int, preservebindings = 0
     if spend(current.count() + current.registers() + _storefunction[0] + 1) = 0 then return
     call current.clobber()
-    if preservebindings = 0 then call current.clobberbindings()
+    if preservebindings = 0 then call current.clobberbindings(12)
     if observe then do
       _entrycomplete[functionid] = 0
       if _entryreason[functionid] = '' then _entryreason[functionid] = 'target.flow.callback.observations.unproved'
@@ -5975,7 +6110,7 @@ analysis: class
       source = dereference _owner
       if edge.sourceop() > 0 then do; if source.regionat(edge.sourceop()) = 0 then return incoming; end
       if spend(incoming.copywork()) = 0 | scratch(incoming.bytes(),1) = 0 then return incoming
-      unknown = incoming.copy(); call unknown.clobber(); call unknown.clobberbindings(); return unknown
+      unknown = incoming.copy(); call unknown.clobber(); call unknown.clobberbindings(13); return unknown
     end
     if edge.coldactions() = 0 then return incoming
     if spend(incoming.count() + incoming.registers() + edge.coldactions() + 1) = 0 | scratch(incoming.bytes(),1) = 0 then return incoming
@@ -6017,14 +6152,14 @@ analysis: class
         else call result.clobber()
       end
       else if kind = 'unlink' then do
-        if reg > 0 then call result.bind(reg,result.base(reg))
-        else call result.clobberbindings()
+        if reg > 0 then call result.bind(reg,result.base(reg),14)
+        else call result.clobberbindings(14)
       end
       else if kind = 'swap' | kind = 'link' then do
         operand = action.operand(7); second = findregister(edge.function(),operand.bank(),operand.index())
-        if reg = 0 | second = 0 then call result.clobberbindings()
+        if reg = 0 | second = 0 then call result.clobberbindings(15)
         else if kind = 'swap' then call result.exchange(reg,second)
-        else call result.bind(reg,result.mapping(second))
+        else call result.bind(reg,result.mapping(second),15)
       end
     end
     return result

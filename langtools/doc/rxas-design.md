@@ -639,6 +639,28 @@ under that observation guard, with bounded other buckets and no signal-name or
 boundary-identity keys. Completed partitions reconcile with completed aggregate
 totals; refused partial work is separate. These inclusive views overlap helper
 and arena work and must not be summed.
+First-cause counters use `first.<analysis>.<active|base|slot|writer>.*`.
+Attachment reserves these fixed scalar rows; `first.<analysis>.ready=1` means
+all rows were admitted, and a family's `complete=1` means its first actual
+witness is present even if event history was evicted. Missing readiness or
+completion is unavailable evidence. Binding witnesses retain stage, pass,
+block, operation, edge, register, old/new IDs and a fixed producer-reason code.
+Function/bank/index coordinates name that global analysis register without a
+proof query; bank codes are r/g/a/context/other (1–5), or zero if unresolved.
+Writer witnesses retain the actual unresolved target, incoming descriptor,
+opcode/action/reference/domain and source IDs; `opcode.known` distinguishes an
+instruction opcode from a metadata record. They cover the interpreted value and
+status action write sites, not direct helper or cold/ABI writes. Binding
+coverage is the setters, exchange and clobber mutations, not snapshot imports
+or comparisons. Reference-kind codes are
+explicit/window/address/metadata/other (1–5), and anchor codes are
+active/base/entry/slot/symbolic/other (1–6). Reason codes 1–4 name the state
+active/base/slot setters and exchange; 5 is merge; 6–11 are ordinary
+link/unlink, unproved binding, unknown action, unrecognized action and incomplete
+binding premises; 12 is callback frame uncertainty; 13–15 are incomplete cold
+regions and cold unlink/binding resolution; 16 is generic binding clobber;
+17–18 are value and status writes. These are diagnostic categories. A first
+loss and first writer on different registers establish no causal connection.
 `max.index` is bytes, `max.cells` is explicit
 rows and a sealed state's `max.copy` can be one until its first mutation detaches
 the mutable arrays. None of these counters changes producer charging.
