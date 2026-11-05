@@ -491,6 +491,88 @@ entryandpreservation: procedure = .int
   end
   return failures
 
+/* A numeric cold row can be the body's only writer of that field. An unknown
+ * destination inside a validated region keeps actual cleanup unknown, but its
+ * possible numeric duty still needs a conservative outer restoration plan. */
+coldnumeric: procedure = .int
+  failures = 0; ignored = .int; i = .int; d = .int; fuzz = 0; unknownedges = 0; asyncunknown = 0; syncunknown = 0
+  edge = .lltargetcfg..edge; item = .lltarget..record; literal = .lltarget..operand
+  draft = .lltarget..draft('context.cold.numeric','fixture:context.cold.numeric',0)
+  at = draft.synthetic('cold-only numeric delta is independent of destination completeness')
+  root = draft.procedure('main',1,at)
+  seeded = one(root,'setnumfuz',.lltarget..operand.integer(0),at)
+  called = two(root,'call',root.reg('r',0),.lltarget..operand.procedure('leaf'),at)
+  mainret = one(root,'ret',.lltarget..operand.integer(0),at)
+  leaf = draft.procedure('leaf',1,at)
+  fields = .object[]
+  fields[1] = .lltarget..operand.integer(1) as .object; fields[2] = .lltarget..operand.integer(0) as .object
+  ignored = leaf.record('.inlineregion',fields,at)
+  fields[1] = .lltarget..operand.symbol('cold.begin') as .object; fields[2] = .lltarget..operand.symbol('cold.done') as .object
+  fields[3] = .lltarget..operand.integer(1) as .object
+  ignored = leaf.record('.inlinerange',fields,at)
+  fields[1] = .lltarget..operand.integer(1) as .object; fields[2] = .lltarget..operand.symbol('cold.begin') as .object
+  fields[3] = .lltarget..operand.symbol('cold.done') as .object; fields[4] = .lltarget..operand.integer(0) as .object
+  fields[5] = .lltarget..operand.string('fuzz' as .binary) as .object; fields[6] = .lltarget..operand.integer(5) as .object
+  ignored = leaf.record('.inlineexit',fields,at)
+  fields[4] = .lltarget..operand.integer(1) as .object; fields[5] = .lltarget..operand.string('unlink' as .binary) as .object
+  fields[6] = leaf.reg('r',0) as .object
+  ignored = leaf.record('.inlineexit',fields,at)
+  call objectarraydrop fields
+  fields[1] = .lltarget..operand.symbol('cold.begin') as .object; ignored = leaf.record('label',fields,at)
+  probe = two(leaf,'load',leaf.reg('r',0),.lltarget..operand.integer(1),at)
+  fields[1] = .lltarget..operand.symbol('cold.done') as .object; ignored = leaf.record('label',fields,at)
+  leafret = one(leaf,'ret',.lltarget..operand.integer(0),at)
+  source = draft.finish(); failures = failures + check(source.valid(),'cold-only numeric source validates')
+  if source.valid() = 0 then do; say source.error(); return failures; end
+  catalog = .llrxascatalog..catalog()
+  premise = .lltargettransfer..profiledraft(reference source,'fixture.context.cold.numeric.v1')
+  integer = premise.domain('component','fixture.integer',catalog.componentmask('I'))
+  do i = 1 to 5
+    getter = catalog.find(word('getnumdgts getnumfuz getnumfrm getnumcas getnumstd',i),'R')
+    d = premise.domain('context','fixture.numeric.' || i,catalog.contextreadmask(getter))
+    if i = 2 then fuzz = d
+  end
+  do i = 1 to source.records()
+    item = source.record(i)
+    if item.kind() <> 'procedure' & item.procedureid() > 1 then ignored = premise.operation(item.id())
+  end
+  ignored = premise.event(seeded,'context',0,fuzz,'literal',0,.lltarget..operand.integer(0))
+  provider = premise.ref(called,2,'procedure','symbolic'); ignored = premise.event(called,'call',0,0,'reference',provider)
+  ignored = premise.event(mainret,'return',0,integer,'literal',0,.lltarget..operand.integer(0))
+  destination = premise.ref(probe,1); ignored = premise.event(probe,'write',destination,integer,'literal',0,.lltarget..operand.integer(1))
+  ignored = premise.event(probe,'edge',0,0,'none',0,.lltarget..operand(),'may','all','after','async')
+  ignored = premise.event(probe,'edge',0,0,'none',0,.lltarget..operand(),'unknown','all','unknown','unknown')
+  ignored = premise.event(leafret,'return',0,integer,'literal',0,.lltarget..operand.integer(0))
+  profile = premise.finish(); cfg = .lltargetcfg..graph(reference source,reference profile)
+  flow = .lltargetflow..analysis(reference source,reference profile,reference cfg)
+  failures = failures + check(profile.status() = 'ok' & cfg.status() = 'ok' & flow.status() = 'ok','cold-only numeric evidence builds')
+  if profile.status() <> 'ok' | cfg.status() <> 'ok' | flow.status() <> 'ok' then return failures
+  do i = 1 to cfg.outedges(probe)
+    edge = cfg.outedge(probe,i)
+    if edge.regionreason() == 'target.cfg.region.destination.unknown' then do
+      unknownedges = unknownedges + 1
+      if edge.role() = 'async' then asyncunknown = 1
+      if edge.role() = 'unknown' then syncunknown = 1
+      failures = failures + check(edge.regioncomplete() = 0 & edge.coldactions() = 0,'unknown destination supplies no selected cleanup actions')
+    end
+  end
+  failures = failures + check(source.regionat(probe) = 1 & unknownedges > 0 & asyncunknown & syncunknown,'unknown synchronous and asynchronous destinations originate inside the validated region')
+  summaries = .lltargetsummary..analysis(reference flow); plan = summaries.contextrestoration(called)
+  failures = failures + check(plan.allowed(),'cold-only numeric duty has an outer restoration plan: ' || plan.reason())
+  if plan.allowed() then do
+    failures = failures + check(plan.fields() = 1 & plan.setter(1) = 'setnumfuz' & plan.mode(1) = 'literal','only the potential FUZZ row contributes a numeric duty, not UNLINK or other represented fields')
+    if plan.fields() = 1 then do
+      literal = plan.literal(1)
+      failures = failures + check(literal.kind() = 'I' & literal.index() = 0 & plan.saves() = 0,'the cold-only FUZZ duty restores the known caller value zero')
+    end
+    failures = failures + check(plan.coldexits() > 0,'unknown outward selection remains an explicit cold continuation')
+  end
+  do i = 1 to cfg.outedges(probe)
+    edge = cfg.outedge(probe,i)
+    if edge.regionreason() == 'target.cfg.region.destination.unknown' then failures = failures + check(edge.regioncomplete() = 0 & edge.coldactions() = 0,'numeric planning does not invent selected cleanup or control completeness')
+  end
+  return failures
+
 main: procedure = .int
   failures = 0; mode = .int
   empty = .lltargetsummary..restorationfact()
@@ -499,6 +581,7 @@ main: procedure = .int
   do mode = 0 to 2; failures = failures + canonicalvalue(mode); end
   do mode = 0 to 3; failures = failures + entryandpreservation(mode); end
   failures = failures + retainedchild(0) + retainedchild(1)
+  failures = failures + coldnumeric()
   do mode = 0 to 3; failures = failures + fusedchild(mode); end
   do mode = 0 to 5; failures = failures + referenceguards(mode); end
   say 'TARGET_CONTEXT_RESTORATION|failures=' || failures

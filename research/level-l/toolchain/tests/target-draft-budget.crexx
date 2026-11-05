@@ -25,7 +25,7 @@ main: procedure = .int
   call populate(reference draft)
   failures = failures + check(draft.usedwork() = 1000000 & draft.usedbytes() = 1000000,'unfinished construction grants no unused credit')
   result = draft.finish()
-  failures = failures + check(result.valid(),'ordinary bounded target construction validates')
+  failures = failures + check(result.valid() & result.status() = 'ok','ordinary bounded target construction validates')
   if result.valid() = 0 then do; say result.error(); return failures; end
   graphref = result.ir(); graph = dereference graphref; storeref = graph.storage(); store = dereference storeref
   failures = failures + check(result.validationwork() > 0 & draft.usedwork() >= result.validationwork() & draft.usedwork() < 1000000,'construction reports positive fuel/freeze and complete target validation debit')
@@ -35,11 +35,11 @@ main: procedure = .int
   worklimited = .lltarget..draft('draft.work','fixture:draft.work',0,1000000,1000000,1)
   call populate(reference worklimited)
   refused = worklimited.finish()
-  failures = failures + check(refused.valid() = 0 & worklimited.usedwork() = 1 & worklimited.usedbytes() = 1000000,'work failure returns no successful construction credit')
+  failures = failures + check(refused.valid() = 0 & refused.status() = 'limit' & worklimited.usedwork() = 1 & worklimited.usedbytes() = 1000000,'work failure returns no successful construction credit')
   bytelimited = .lltarget..draft('draft.bytes','fixture:draft.bytes',0,1000000,16384,1000000)
   call populate(reference bytelimited)
   refused = bytelimited.finish()
-  failures = failures + check(refused.valid() = 0 & pos('target.finish.bytes',bytelimited.error()) > 0 & bytelimited.usedbytes() = 16384,'validation scratch/index cap refuses before unchecked finish')
+  failures = failures + check(refused.valid() = 0 & refused.status() = 'limit' & pos('target.finish.bytes',bytelimited.error()) > 0 & bytelimited.usedbytes() = 16384,'validation scratch/index cap refuses before unchecked finish')
   failures = failures + check(result.valid() & result.identity() = identity,'failed construction retains the last good immutable owner')
   say 'TARGET_DRAFT_BUDGET|failures=' || failures
   return failures

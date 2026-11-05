@@ -351,6 +351,26 @@ edge's existing cold actions. A normal register return additionally retains its
 real source-COPY-hook obligation. `summary.contextrestoration()` omits a field
 only when every reached normal return and required outward continuation
 preserves it; partial or unknown restoration still needs ordinary GET/SET work.
+Numeric delta construction inventories the selected procedure's validated
+numeric `.inlineexit` fields structurally. If a feasible edge from a known
+active region has only its selected destination unknown, this potential union
+supplies a conservative delta; those fields cannot be omitted as preserved.
+Actual edge-region/cold-action and control/ownership facts remain unknown.
+Invalid regions, nonancestor destinations and missing numeric domains still
+refuse. This upper bound may include inactive metadata and uses existing
+literal-or-GET/save lowering; it invents no selected exit or runtime guard.
+
+Target draft finish accounts the generic verifier's sorted name index, its
+uncertain-name fallback and the unchanged mutable constructor scans separately.
+The shared module result's `status()` is `ok`, `invalid` or `limit`; the exact
+`LL_RESOURCE_LIMIT:` diagnostic prefix keeps resource refusal distinct from
+malformed input. Failed construction publishes no partial candidate.
+Work refusals additionally name the existing fee term and namespace, its
+row/count/width factors and remaining fuel. Name namespaces 1/2/3/4 mean
+function/block/slot/export; row terms use the generic IR table ID. The inliner
+observer's failure event includes the cached request reason within its existing
+payload bound, with visible truncation. These snapshots add no proof queries,
+charges or per-row trace events.
 
 `flow.coldactionused(actionOperation)` queries one exact current-owner
 `.inlineexit` record: 1 means a feasible handler route may consume it, 0 proves

@@ -26,6 +26,15 @@ selection/failure behavior, not a guessed target. Linker-local child expansions
 already performed by the assembler need not be repeated; remaining dependencies
 are processed bottom up with affected facts rebuilt after each body change.
 
+Prepare the fresh canonical profile/CFG before scalar flow. An exact local
+bytecode target, or a proved enrolled same-owner target, can fail the existing
+ordinary-entry normal-control gate directly from those structural facts.
+Foreign, dynamic and unproved targets retain the scalar path. Initial authored
+entry normalization remains mandatory. After a validated expansion, a fresh
+graph can establish that every remaining call already fails that intrinsic
+gate and finish before another scalar solve. This changes analysis scheduling,
+not call admission or the request allowance.
+
 Replacing a call does not delete its target procedure. Preserve every original
 procedure's definition, callable body and metadata, including private procedures
 visible through `METALOADEDPROCS`. Inliner2 performs no procedure pruning or

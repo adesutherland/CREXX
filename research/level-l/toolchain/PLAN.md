@@ -1146,19 +1146,64 @@ existing allowances. The crossed positive request gate at 10,000,000 work is
 still open: a refusal publishes no partial candidate. CPU completion and wider
 inliner acceptance are not claimed.
 
-Next investigate repeated flow construction for the same unchanged target
-owner: compare exact profile/CFG premises, selected roots and dependency closure
-before selecting shared fact/owner reuse. No new cache or private inliner fact
-service is selected by that investigation alone. Use the permanent bounded
-observer and source ownership to repair causal unnecessary work in existing
-shared services; do not open a parallel plan or add benchmark/result archives.
-This follow-up does not delay the approved functional sequence or turn its
-owner allowances into a performance verdict. The cleanup service currently
-rebuilds exact selected-root dependency flow after a changed batch; inspect
-demand and unchanged-premise reuse before considering another analysis API.
-Transport-definition and body inventories already avoid repeated scans.
-Do not add private inliner indexes/caches or reuse stale facts, and do not
-repeatedly rerun the whole panel after each small edit.
+The request already reuses an exact flow when the queried procedure belongs to
+its selected scope. A disconnected scope can require another flow even for the
+same owner; repeated flow IDs alone do not establish redundant solving. The
+current workflow applies the existing graph-only intrinsic gate before those
+scalar requests, as specified below. No additional cache or private inliner
+fact service is introduced. Use the permanent bounded observer and source
+ownership to identify causal unnecessary work; keep no benchmark/result archive.
+
+The nested numeric-delta repair inventories every validated numeric `.inlineexit`
+field owned by the selected callee during its existing structural scan. For a
+feasible exact `destination.unknown` edge from a known active source region,
+include that conservative field union and do not prove preservation for those
+fields. The actual edge's region completeness/cold-action list and all flow,
+control and ownership conclusions remain unknown. Invalid source/destination
+and nonancestor refusals remain; missing numeric domains still refuse. This is
+an upper bound on numeric writes, not an invented selected exit. Caller literal
+or ordinary GET/save restoration follows existing lowering. A cold-only FUZZ
+witness with unrelated nonnumeric cleanup proves metadata is included without
+requiring a new ancestry solver or per-edge inventory.
+
+Prepare the current canonical profile/CFG once before scalar flow. Apply the
+existing incomplete-normal-control refusal early only to an exact local
+bytecode target or a valid enrolled same-owner target with ordinary entry and
+a checked code view. Foreign, dynamic and unproved targets remain eligible for
+the existing scalar path. After a validated expansion, completed authored-entry
+normalization and checked construction permit a graph-only terminal scan before
+`facts(_dirtyfunction)`: when every remaining call already fails that same
+intrinsic gate, finish without another scalar solve. Initial authored
+normalization remains mandatory; changed owners get fresh graph facts, and
+profile/CFG accounting is charged once. No new refusal, private fact cache or
+solver is introduced.
+
+Replace generic IR verification's repeated prior-name scans with a bounded
+owner-qualified integer-row merge sort and original-row duplicate flags.
+Ordinary symbolic names use an ASCII-blank right-trimmed key; uncertain numeric
+prefixes retain the original loose pair comparisons, including cross-bucket
+pairs. Exports remain a separate strict-text namespace. Invalid pool references
+are left to the original checked row validation, and duplicate diagnostics are
+applied in the original row order. Malformed UTF8 takes the existing freeze
+invalid boundary; it needs no per-row recovery or diagnostic precedence between
+independent defects. This repairs verification only: mutable
+function/block/slot constructor scans remain and keep a separate conservative
+construction-work charge. Target finish replaces only the verified quadratic
+portion with the sort/key/fallback bound and keeps scratch/overflow checks.
+Resource-prefixed construction failures remain `limit`, with no partial result;
+malformed IR remains invalid. Do not infer an all-name n-log-n bound or add a
+mutable name cache without a separately demonstrated need.
+Shared target-finish refusals identify the existing fee term, namespace and
+count/width/remaining-fuel dimensions. The inliner failure event retains its
+already owned reason within the observer's normal payload bound. These are
+failure-only snapshots, without new proof queries, work charges or per-row
+events; use them to identify the refusing term before another algorithm change.
+These repairs do not turn owner allowances into a performance verdict. Cleanup
+retains its exact selected-root dependency facts and validated terminal-batch
+contract; transport-definition and body inventories avoid repeated scans.
+Private inliner indexes/caches and stale fact reuse remain excluded. Reuse
+valid prepared inputs and checks rather than repeating whole panels after small
+edits.
 The committed observer supplies cost attribution at unchanged request
 allowances. Bounded aggregates record materialization calls/work/byte envelopes,
 merge/equality and normal/edge-transfer work, plus arena intern/join cache
@@ -1166,8 +1211,8 @@ outcomes at existing producer boundaries. These are existing `_work` deltas and
 already supplied dimensions, guarded before dynamic counter keys; no proof,
 comparison traversal, state/checkpoint payload or producer debit changes.
 Nested totals are explicitly inclusive, not additive. Successful-exit aggregates
-do not attribute a refused operation's partial cost. Use one focused root replay
-and preserved loop/owner facts before selecting the shared repair; do not infer
+do not attribute a refused operation's partial cost. Select further repairs from
+bounded scope/cost evidence and independent owner facts; do not infer
 an invalid cycle from a few convergent passes or drop explicit sparse membership
 merely because an implicit descriptor appears similar.
 The selected shared repair separates private numeric-context atoms from

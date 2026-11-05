@@ -1671,6 +1671,7 @@ analysis: class
     literals = .lltarget..operand[]; saveordinals = .int[]; exits = .int[]; coldexits = .int[]; noexits = .int[]
     i = .int; j = .int; k = .int; d = .int; ordinal = .int; field = .int; code = .int; saves = 0
     name = .string
+    potentialcold = 0; unknowncold = 0; representedcold = .int; overlap = .int; coldmask = .int; sourceregion = .int; preserved = .int
     result = .restorationfact
     providerfunction = 0; item = .lltarget..record; domain = .lltargettransfer..domain
     if sitebegin(sourceop) = 0 then return restorationfailure(sourceop,0,_sitefailure,'limit')
@@ -1693,6 +1694,18 @@ analysis: class
     if sitespend(body.records() * 8 + max(0,sourceop - _restorepresent[0]) + 1) = 0 | sitereserve(body.records() * 24 + max(0,sourceop - _restorepresent[0]) * 24 + 192) = 0 then return restorationfailure(sourceop,providerfunction,_sitefailure,'limit')
     do i = 1 to body.records()
       item = body.record(i)
+      /* Numeric delta needs a may-write bound, not a selected exit path.
+       * Inventory typed procedure-owned metadata before reach/phase filters. */
+      if item.kind() = '.inlineexit' then do
+        field = wordpos(item.action(),'digits fuzz form case standard')
+        if field > 0 then do
+          code = catalog.find(word('getnumdgts getnumfuz getnumfrm getnumcas getnumstd',field),'R')
+          if code < 0 then return restorationfailure(sourceop,providerfunction,'target.context.restore.domain.unrepresented')
+          coldmask = catalog.contextreadmask(code)
+          if coldmask = 0 then return restorationfailure(sourceop,providerfunction,'target.context.restore.domain.unrepresented')
+          assembler ior potentialcold,potentialcold,coldmask
+        end
+      end
       /* Generic rewriting may retain dead returns. Enumerate their sites,
        * without using dead effects to weaken or strengthen the delta. */
       if item.kind() = 'instruction' then do
@@ -1727,7 +1740,13 @@ analysis: class
         edge = cfg.outedge(item.id(),j)
         if flow.edgefeasible(edge.id()) = 0 then iterate
         if deliverymay(edge) then allfields = 1
-        if edge.regioncomplete() = 0 & source.regionat(item.id()) <> 0 then return restorationfailure(sourceop,providerfunction,edge.regionreason())
+        if edge.regioncomplete() = 0 then do
+          sourceregion = source.regionat(item.id())
+          if sourceregion <> 0 then do
+            if sourceregion > 0 & edge.regionreason() == 'target.cfg.region.destination.unknown' then unknowncold = 1
+            else return restorationfailure(sourceop,providerfunction,edge.regionreason())
+          end
+        end
         if edge.targetblock() = 0 & wordpos(edge.role(),'normal table terminal') = 0 then do
           if sitereserve(8) = 0 then return restorationfailure(sourceop,providerfunction,_sitefailure,'limit')
           coldexits[coldexits[0] + 1] = edge.id()
@@ -1760,9 +1779,29 @@ analysis: class
         if represented = 0 then return restorationfailure(sourceop,providerfunction,'target.context.restore.domain.unrepresented')
       end
     end
+    if unknowncold & potentialcold > 0 then do
+      representedcold = 0
+      if sitespend(profile.domains() + 1) = 0 then return restorationfailure(sourceop,providerfunction,_sitefailure,'limit')
+      do d = 1 to profile.domains()
+        domain = profile.domain(d)
+        if domain.kind() <> 'context' then iterate
+        coldmask = domain.nativebit(); assembler iand overlap,potentialcold,coldmask
+        if overlap = 0 then iterate
+        assembler ior representedcold,representedcold,overlap
+        if addoutput(domains,d) = 0 then return restorationfailure(sourceop,providerfunction,_sitefailure,'limit')
+      end
+      if representedcold <> potentialcold then return restorationfailure(sourceop,providerfunction,'target.context.restore.domain.unrepresented')
+    end
     retaineddomains = .int[]
     do i = 1 to domains[0]
-      if numericpreserved(bodyflow,domains[i],exits,coldexits) = 0 then do
+      preserved = 1
+      if unknowncold then do
+        domain = profile.domain(domains[i]); coldmask = domain.nativebit()
+        assembler iand overlap,potentialcold,coldmask
+        if overlap > 0 then preserved = 0
+      end
+      if preserved then preserved = numericpreserved(bodyflow,domains[i],exits,coldexits)
+      if preserved = 0 then do
         if _sitefailure <> '' then return restorationfailure(sourceop,providerfunction,_sitefailure,'limit')
         if flow.status() <> 'ok' then return restorationfailure(sourceop,providerfunction,flow.reason(),flow.status())
         if addoutput(retaineddomains,domains[i]) = 0 then return restorationfailure(sourceop,providerfunction,_sitefailure,'limit')

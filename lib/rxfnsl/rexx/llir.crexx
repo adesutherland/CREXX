@@ -18,6 +18,96 @@ bad: procedure = .void
   assembler signal "ERROR",message
   return
 
+/* The standalone runtime keeps the C numeric locale. These symbolic prefixes
+ * cannot enter its loose numeric converter; everything uncertain retains the
+ * original comparisons below. Do not substitute DATATYPE's decimal grammar. */
+nameordinary: procedure = .int
+  arg name = .string
+  if length(name) = 0 then return 0
+  return pos(substr(name,1,1),'ABCDEFGHJKLMOPQRSTUVWXYZabcdefghjklmopqrstuvwxyz_$') > 0
+
+/* Sort only row identities, keeping exact names and owners cached once.
+ * Flags are consumed at the original validation sites, never in sorted order.
+ * Bad pool IDs remain for the original checked read/diagnostic. */
+nameduplicates: procedure = .int[]
+  arg owner = reference .llir..arena, table = .int, column = .int, ownercolumn = 0, strict = 0
+  store = dereference owner
+  flags = .int[]; owners = .int[]; present = .int[]; exceptional = .int[]
+  rows = .int[]; scratch = .int[]; exceptions = .int[]; names = .string[]; keys = .string[]
+  i = .int; j = .int; k = .int; id = .int; width = .int; first = .int; middle = .int; last = .int
+  a = .int; b = .int; out = .int; leftrow = .int; rightrow = .int; comparison = .int; duplicate = .int
+  count = store.count(table)
+  bounds = store.namebounds(table,column,strict)
+  if store.error() <> '' then return flags
+  if bounds[4] > (9223372036854775807 - count * 112) <idiv> 2 then do
+    call store.fail('LL_RESOURCE_LIMIT: ir.name verification scratch'); return flags
+  end
+  /* An immutable owner already passed this same bound at freeze. Public
+   * verify remains a read-only check rather than mutation admission. */
+  if store.sealed() = 0 then do
+    if store.canreserve(0,count * 112 + bounds[4] * 2) = 0 then return flags
+  end
+  do i = 1 to count
+    flags[i] = 0; owners[i] = 0; present[i] = 0; exceptional[i] = 0
+    id = store.get(table,i,column)
+    if id < 1 | id > store.poolsize() then iterate
+    name = store.text(id)
+    if name = '' then iterate
+    present[i] = 1; names[i] = name
+    if ownercolumn > 0 then owners[i] = store.get(table,i,ownercolumn)
+    if strict then keys[i] = name
+    else keys[i] = strip(name,'T',' ')
+    if strict = 0 & nameordinary(name) = 0 then do
+      exceptional[i] = 1; exceptions[exceptions[0] + 1] = i
+    end
+    else rows[rows[0] + 1] = i
+  end
+  /* Stable bottom-up merge: only integer row IDs move between passes. */
+  width = 1
+  do while width < rows[0]
+    do first = 1 to rows[0] by width * 2
+      middle = min(first + width,rows[0] + 1); last = min(first + width * 2,rows[0] + 1)
+      a = first; b = middle
+      do out = first to last - 1
+        comparison = 0
+        if a < middle then do
+          if b >= last then comparison = 1
+          else do
+            leftrow = rows[a]; rightrow = rows[b]
+            if owners[leftrow] < owners[rightrow] then comparison = 1
+            else if owners[leftrow] = owners[rightrow] then assembler slte comparison,keys[leftrow],keys[rightrow]
+          end
+        end
+        if comparison then do; scratch[out] = rows[a]; a = a + 1; end
+        else do; scratch[out] = rows[b]; b = b + 1; end
+      end
+    end
+    rows = scratch; width = width * 2
+  end
+  do i = 2 to rows[0]
+    leftrow = rows[i - 1]; rightrow = rows[i]
+    if owners[leftrow] <> owners[rightrow] then iterate
+    if strict then duplicate = names[leftrow] == names[rightrow]
+    else duplicate = names[leftrow] = names[rightrow]
+    if duplicate then flags[rightrow] = 1
+  end
+  /* A loose numeric comparison need not be an equivalence relation. Keep its
+   * original direction and all cross-bucket pairs, at most E*N comparisons. */
+  if exceptions[0] = 0 then return flags
+  do i = 1 to count
+    if present[i] = 0 then iterate
+    if exceptional[i] then do j = 1 to i - 1
+      if present[j] = 0 | owners[j] <> owners[i] then iterate
+      if names[j] = names[i] then flags[i] = 1
+    end
+    else do k = 1 to exceptions[0]
+      j = exceptions[k]; if j >= i then leave
+      if owners[j] <> owners[i] then iterate
+      if names[j] = names[i] then flags[i] = 1
+    end
+  end
+  return flags
+
 /** A compact checked table. Rows and columns are one based; fields are u32.
  * Capacity grows geometrically. Layout 1 is row-major; layout 2 is column-major.
  * The latter is retained for storage comparison, not a file-format switch.
@@ -861,6 +951,31 @@ arena: class
   text: method = .string
     arg id = .int
     return bits(id) as .string
+  /** Name-verifier preflight dimensions: populated rows, maximum byte width,
+   * loose exceptional rows and total byte width. This is an upper bound even
+   * for malformed rows; invalid pool IDs are left to checked row reads.
+   * @param table Function, block or slot table.
+   * @param column The name's pool-ID column.
+   * @param strict One for the separate strict export namespace.
+   * @return Count, maximum bytes, exceptional count and summed bytes. */
+  namebounds: method = .int[]
+    arg table = .int, column = .int, strict = 0
+    result = .int[]; result[1] = 0; result[2] = 1; result[3] = 0; result[4] = 0
+    i = .int; id = .int; size = .int
+    do i = 1 to count(table)
+      id = get(table,i,column)
+      if id < 1 | id > poolsize() then iterate
+      data = bits(id); size = <blen>(data)
+      if size > 9223372036854775807 - result[4] then do
+        call fail('LL_RESOURCE_LIMIT: ir.name verification extent'); return result
+      end
+      result[1] = result[1] + 1; result[2] = max(result[2],size); result[4] = result[4] + size
+      if strict = 0 then do
+        name = data as .string
+        if nameordinary(name) = 0 then result[3] = result[3] + 1
+      end
+    end
+    return result
   count: method = .int
     arg table = .int
     select table
@@ -1197,14 +1312,16 @@ arena: class
       message = codec.check(bits(get(8,i,2)))
       if message <> '' then call fail('LL_IR_CONSTANT: ' || message)
     end
+    if _error <> '' then return 0
+    functionnames = nameduplicates(reference self,1,1)
+    exportnames = nameduplicates(reference self,1,6,0,1)
+    if _error <> '' then return 0
     do fn = 1 to count(1) while _error = ''
       name = text(get(1,fn,1)); type = get(1,fn,2); blockid = get(1,fn,3)
       if name = '' | type < 1 | type > schema.types() | blockid < 1 | blockid > count(2) then do
         call fail('LL_IR_FUNCTION: invalid name, signature or entry block'); leave
       end
-      do i = 1 to fn - 1
-        if text(get(1,i,1)) = name then call fail('LL_IR_FUNCTION: duplicate function ' || name)
-      end
+      if functionnames[fn] then call fail('LL_IR_FUNCTION: duplicate function ' || name)
       if get(2,blockid,1) <> fn then call fail('LL_IR_OWNER: entry block belongs to another function')
       exportid = get(1,fn,6)
       if exportid > 0 then do
@@ -1212,12 +1329,7 @@ arena: class
           call fail('LL_IR_EXPORT: invalid export name'); leave
         end
         if text(exportid) = '' then call fail('LL_IR_EXPORT: empty export name')
-        do i = 1 to fn - 1
-          otherexport = get(1,i,6)
-          if otherexport > 0 then do
-            if text(otherexport) == text(exportid) then call fail('LL_IR_EXPORT: duplicate export name')
-          end
-        end
+        if exportnames[fn] then call fail('LL_IR_EXPORT: duplicate export name')
       end
       total = get(1,fn,5); start = get(1,fn,4); totalargs = totalargs + total
       if total = 0 & start <> 0 then call fail('LL_IR_SIGNATURE: empty argument range must have zero start')
@@ -1231,23 +1343,24 @@ arena: class
         end
       end
     end
+    if _error <> '' then return 0
+    slotnames = nameduplicates(reference self,5,3,1)
+    if _error <> '' then return 0
     do i = 1 to count(5) while _error = ''
       fn = get(5,i,1); type = get(5,i,2); name = text(get(5,i,3))
       if get(5,i,4) <> 0 then call fail('LL_IR_RESERVED: nonzero slot reserved field')
       if fn < 1 | fn > count(1) | type < 2 | type > schema.types() | name = '' then call fail('LL_IR_SLOT: invalid slot')
-      do j = 1 to i - 1
-        if get(5,j,1) = fn & text(get(5,j,3)) = name then call fail('LL_IR_SLOT: duplicate slot ' || name)
-      end
+      if slotnames[i] then call fail('LL_IR_SLOT: duplicate slot ' || name)
     end
     seen = .int[]; totalops = 0; operands = 0; results = 0; edges = 0; attributes = 0
+    blocknames = nameduplicates(reference self,2,4,1)
+    if _error <> '' then return 0
     do blockid = 1 to count(2) while _error = ''
       fn = get(2,blockid,1); op = get(2,blockid,2); last = get(2,blockid,3); name = text(get(2,blockid,4))
       if fn < 1 | fn > count(1) | op < 1 | op > count(3) | last < 1 | last > count(3) | name = '' then do
         call fail('LL_IR_BLOCK: invalid or unterminated block'); leave
       end
-      do j = 1 to blockid - 1
-        if get(2,j,1) = fn & text(get(2,j,4)) = name then call fail('LL_IR_BLOCK: duplicate block ' || name)
-      end
+      if blocknames[blockid] then call fail('LL_IR_BLOCK: duplicate block ' || name)
       do while op > 0 & _error = ''
         if op > count(3) then do
           call fail('LL_IR_ORDER: operation link is outside table'); leave

@@ -729,19 +729,26 @@ draft: class
     arg kind = .string, fields = .object[], at = .llir..origin
     call prepare()
     return appendrecord(reference _store,reference _fuel,_catalogue,0,kind,-1,fields,at)
+  finishrefused: method = .int
+    arg term = .string, namespaceid = .int, rows = .int, count = .int, width = .int, remaining = .int
+    call _store.fail('LL_RESOURCE_LIMIT: target.finish.work|term=' || term || '|namespace=' || namespaceid || '|rows=' || rows || '|count=' || count || '|width=' || width || '|remaining=' || remaining)
+    return 0
   finishfee: method = .int
-    arg count = .int, width = .int
-    if count < 0 | width < 0 then do; call _store.fail('LL_RESOURCE_LIMIT: target.finish.work'); return 0; end
+    arg count = .int, width = .int, term = 'rows', namespaceid = 0
+    remaining = .int
+    if count < 0 | width < 0 then return finishrefused(term,namespaceid,1,count,width,_fuel.remaining())
     if width > 0 then do
-      if count > _fuel.remaining() <idiv> width then do; call _store.fail('LL_RESOURCE_LIMIT: target.finish.work'); return 0; end
+      remaining = _fuel.remaining()
+      if count > remaining <idiv> width then return finishrefused(term,namespaceid,1,count,width,remaining)
     end
     return _fuel.take(reference _store,count * width)
-  finishsquare: method = .int
-    arg count = .int, width = .int
-    if count < 0 | width < 1 then do; call _store.fail('LL_RESOURCE_LIMIT: target.finish.work'); return 0; end
-    if count = 0 then return 1
-    if count > (_fuel.remaining() <idiv> count) <idiv> width then do; call _store.fail('LL_RESOURCE_LIMIT: target.finish.work'); return 0; end
-    return _fuel.take(reference _store,count * count * width)
+  finishproduct: method = .int
+    arg rows = .int, count = .int, width = .int, term = 'product', namespaceid = 0
+    if rows < 0 | count < 0 | width < 1 then return finishrefused(term,namespaceid,rows,count,width,_fuel.remaining())
+    if rows = 0 | count = 0 then return 1
+    remaining = _fuel.remaining()
+    if rows > (remaining <idiv> count) <idiv> width then return finishrefused(term,namespaceid,rows,count,width,remaining)
+    return _fuel.take(reference _store,rows * count * width)
   finishbytes: method = .int
     arg count = .int, width = .int
     if count < 0 | width < 1 then do; call _store.fail('LL_RESOURCE_LIMIT: target.finish.bytes'); return 0; end
@@ -750,32 +757,35 @@ draft: class
     if count > (available - _validationbytes) <idiv> width then do; call _store.fail('LL_RESOURCE_LIMIT: target.finish.bytes'); return 0; end
     _validationbytes = _validationbytes + count * width; return 1
   preparefinish: method = .int
-    i = .int; table = .int; column = .int; maximum = .int; width = .int; count = .int; poolid = .int
+    table = .int; source = .int; column = .int; maximum = .int; width = .int; count = .int
+    strict = .int; levels = .int; extent = .int; half = .int; other = .int
     /* The target schema has fixed codecs and no semantic verifier callback.
      * Charge its generic IR verification by actual rows/payload, including
-     * duplicate-name scans, before invoking that existing validator. */
+     * the revised name verifier and the unchanged constructor scans. */
     do table = 1 to 13
-      if finishfee(_store.count(table),32) = 0 then return 0
+      if finishfee(_store.count(table),32,'rows',table) = 0 then return 0
     end
-    if finishfee(_store.bytes(),4) = 0 then return 0
-    do table = 1 to 3
-      count = _store.count(table); column = 1
+    if finishfee(_store.bytes(),4,'payload') = 0 then return 0
+    do table = 1 to 4
+      source = 1; column = 1; strict = 0
+      if table = 2 then source = 2
       if table = 2 then column = 4
-      if table = 3 then do; count = _store.count(5); column = 3; end
-      maximum = 1
-      if finishfee(count,4) = 0 then return 0
-      do i = 1 to count
-        source = table; if table = 3 then source = 5
-        poolid = _store.get(source,i,column); bits = _store.bits(poolid)
-        maximum = max(maximum,<blen>(bits))
-        if table = 1 then do
-          poolid = _store.get(1,i,6)
-          if poolid > 0 then do; bits = _store.bits(poolid); maximum = max(maximum,<blen>(bits)); end
-        end
-      end
-      if maximum > (9223372036854775807 - 8) <idiv> 2 then do; call _store.fail('LL_RESOURCE_LIMIT: target.finish.names'); return 0; end
+      if table = 3 then do; source = 5; column = 3; end
+      if table = 4 then do; column = 6; strict = 1; end
+      if finishfee(_store.count(source),4,'names.bounds',table) = 0 then return 0
+      bounds = _store.namebounds(source,column,strict); count = bounds[1]; maximum = bounds[2]
+      if maximum > (9223372036854775807 - 16) <idiv> 2 then do; call _store.fail('LL_RESOURCE_LIMIT: target.finish.names'); return 0; end
       width = maximum * 2 + 8
-      if finishsquare(count,width) = 0 then return 0
+      /* Mutable constructors still inspect every prior row. Keep that
+       * conservative pair cost separate from verification's sorted index. */
+      half = count; other = max(0,count - 1)
+      if half <mod> 2 = 0 then half = half <idiv> 2
+      else other = other <idiv> 2
+      if finishproduct(half,other,width,'names.constructor',table) = 0 then return 0
+      levels = 0; extent = count
+      do while extent > 1; extent = (extent + 1) <idiv> 2; levels = levels + 1; end
+      if finishproduct(count,levels + 1,width + 8,'names.sort',table) = 0 then return 0
+      if finishproduct(bounds[3],count,width,'names.exceptional',table) = 0 then return 0
     end
     /* Logical capacity + a checked envelope for target indexes, sorting and
      * verification vectors/codec scratch; this is not an RSS measurement. */
@@ -2338,6 +2348,12 @@ module: class
   valid: method = .int
     call prepare()
     return _error = ''
+  /** Shared result classification. Resource refusal never becomes malformed IR. */
+  status: method = .string
+    call prepare()
+    if _error = '' then return 'ok'
+    if left(_error,18) == 'LL_RESOURCE_LIMIT:' then return 'limit'
+    return 'invalid'
   validationwork: method = .int
     call prepare()
     return _validationwork

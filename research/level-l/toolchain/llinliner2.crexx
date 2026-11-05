@@ -369,7 +369,14 @@ request: class
     if recorder.interested('inliner2','expansion') = 0 then return
     kind = 'failure'; if _status = 'ok' then kind = 'run-end'
     handle = recorder.reserve(kind,_observerroot,'inliner2','expansion','rewrite',_observerrevision,_observerrevision,0,'llinliner2.request.finish')
-    if handle > 0 then call recorder.finish(handle,_status,_work,_bytes)
+    if handle > 0 then do
+      if _status <> 'ok' then do
+        available = max(0,(recorder.room(handle) - 40) <idiv> 4)
+        if available > 0 then call recorder.detail(handle,'reason',substr(_message,1,min(length(_message),available)))
+        if length(_message) > available then call recorder.loss()
+      end
+      call recorder.finish(handle,_status,_work,_bytes)
+    end
     if _observerroot > 0 then call recorder.finish(_observerroot,_status,_work,_bytes)
     return
   observerdecision: method = .void
@@ -558,6 +565,17 @@ request: class
     if charge(1,length(text) + 16) then _sites[_sites[0] + 1] = text
     if _observing then call observerdecision(item.id(),category,reason,at.filename(),at.first())
     return
+  /** Structural facts have one exact owner and one accounting boundary.
+   * Their intrinsic refusals need no scalar state or provider materialization. */
+  graphfacts: method = .int
+    if _graphready then return 1
+    if _profile.status() <> 'ok' then return fail(_profile.status(),_profile.message())
+    if charge(_profile.usedwork(),_profile.usedbytes()) = 0 then return 0
+    _cfg = .lltargetcfg..graph(reference _current,reference _profile,_worklimit - _work,_bytelimit - _bytes)
+    if _cfg.status() <> 'ok' then return fail(_cfg.status(),_cfg.message())
+    if charge(_cfg.usedwork(),_cfg.usedbytes()) = 0 then return 0
+    _graphready = 1
+    return 1
   facts: method = .int
     arg functionid = 0
     if _flowready then do
@@ -565,15 +583,8 @@ request: class
       if _flow.includes(functionid) then return 1
       if settlefacts() = 0 then return 0
     end
+    if graphfacts() = 0 then return 0
     _factround = _factround + 1
-    if _graphready = 0 then do
-      if _profile.status() <> 'ok' then return fail(_profile.status(),_profile.message())
-      if charge(_profile.usedwork(),_profile.usedbytes()) = 0 then return 0
-      _cfg = .lltargetcfg..graph(reference _current,reference _profile,_worklimit - _work,_bytelimit - _bytes)
-      if _cfg.status() <> 'ok' then return fail(_cfg.status(),_cfg.message())
-      if charge(_cfg.usedwork(),_cfg.usedbytes()) = 0 then return 0
-      _graphready = 1
-    end
     if functionid = 0 then _flow = .lltargetflow..analysis(reference _current,reference _profile,reference _cfg,_worklimit - _work,_bytelimit - _bytes)
     else _flow = .lltargetflow..analysis.scoped(reference _current,reference _profile,reference _cfg,functionid,_worklimit - _work,_bytelimit - _bytes)
     if _hasobserver then call observeflow()
@@ -2333,7 +2344,7 @@ request: class
       if charge(mapper.usedwork(),mapper.usedbytes()) = 0 then return 0
     end
     candidate = draft.finish()
-    if candidate.valid() = 0 then return fail('invalid',candidate.error())
+    if candidate.valid() = 0 then return fail(candidate.status(),candidate.error())
     if charge(draft.usedwork(),draft.usedbytes()) = 0 then return 0
     actualgrowth = candidate.records() - _current.records()
     if actualgrowth > _growth - _growthused then do
@@ -2486,9 +2497,29 @@ request: class
       end
     end
     return ordered
-  /** Only a validated expansion can reach this terminal policy check. No
-   * further point proof is requested when there is no next candidate. */
+  /** This is the same intrinsic callee gate used by choose(), selected only
+   * from current checked graph facts. No point-value target is inferred. */
+  normalcontrolblocked: method = .int
+    arg item = .lltarget..record
+    if _graphready = 0 | _codereason <> '' then return 0
+    catalog = .llrxascatalog..catalog(); code = item.opcode()
+    if catalog.callkind(code) <> 1 | catalog.callcapture(code) <> 1 then return 0
+    selected = _profile.calllocaltarget(item.id())
+    if selected = 0 then do
+      binding = _profile.invocationtarget(item.id())
+      if binding.status() <> 'proved' then return 0
+      provider = binding.provider(); here = reference _current
+      if (provider <refsame> here) = 0 then return 0
+      selected = binding.procedure()
+    end
+    if selected < 2 | selected = item.procedureid() then return 0
+    body = _current.body(selected)
+    if body.entrykind() <> 0 then return 0
+    return _cfg.normalcomplete(selected) = 0 | body.normalcfgcomplete() = 0
+  /** Cheap cap/zero-call completion needs no graph. Intrinsic completion is
+   * requested only with fresh graph facts after authored normalization. */
   terminal: method = .int
+    arg intrinsic = 0
     if _authoredfinished = 0 | _changed < 1 then return 0
     i = .int; calls = 0; capped = _changed >= _sitelimit
     item = .lltarget..record; catalog = .llrxascatalog..catalog()
@@ -2500,17 +2531,32 @@ request: class
       if catalog.callinvokes(item.opcode()) = 0 then iterate
       calls = calls + 1
       if capped then call reason(item,'policy','inliner2.site.limit')
-      else return 0
+      else do
+        if intrinsic = 0 then return 0
+        if normalcontrolblocked(item) = 0 then return 0
+      end
     end
     if capped then return 1
     if calls = 0 then do; assembler setattrs _sites,0; return 1; end
-    return 0
+    /* Report only after all calls passed the intrinsic rejection check;
+     * an eligible call must not acquire duplicate decision snapshots. */
+    do i = 1 to _current.records()
+      if charge(1) = 0 then return 0
+      item = _current.record(i)
+      if item.kind() <> 'instruction' then iterate
+      if catalog.callinvokes(item.opcode()) = 0 then iterate
+      call reason(item,'fact','inliner2.callee.normal.control.incomplete')
+    end
+    return 1
   advance: method = .string
     i = .int; ignored = .int; previous = .int
     item = .lltarget..record; catalog = .llrxascatalog..catalog()
     if _phase <> 'enroll' then do; ignored = fail('invalid','inliner2.request.advance.without.enrollment'); return finish(); end
     _chosen = 0; assembler setattrs _sites,0
     if _enabled then do
+      if graphfacts() = 0 then return finish()
+      if terminal(1) then return finish()
+      if _status <> 'ok' then return finish()
       if facts(_dirtyfunction) = 0 then return finish()
       normalizedstate = entrynormalization()
       if normalizedstate = 0 then return finish()
@@ -2522,6 +2568,10 @@ request: class
       do i = 1 to ordered[0]
         if charge(1) = 0 then leave
         item = _current.at(ordered[i])
+        if normalcontrolblocked(item) then do
+          call reason(item,'fact','inliner2.callee.normal.control.incomplete')
+          iterate
+        end
         if facts(item.procedureid()) = 0 then return finish()
         ignored = choose(item)
         if _status <> 'ok' then return finish()

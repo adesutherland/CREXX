@@ -47,8 +47,61 @@ main: procedure = .int
   if restored.error() <> '' then say restored.error()
   failures = failures + check(restored.error() = '' & restored.text() = saved,'text round trip')
   failures = failures + check(pos('demo.add',graph.dump()) > 0,'named dump')
-  failures = failures + refusals(c,graph) + emission() + origins(c) + registration() + signatures() + optionalarguments() + protection(c) + schemareads() + schemabuckets() + controlschemas()
+  failures = failures + refusals(c,graph) + emission() + origins(c) + registration() + signatures() + optionalarguments() + protection(c) + schemareads() + schemabuckets() + controlschemas() + nameverification(c)
   say 'failures=' || failures
+  return failures
+
+/* Local names retain their owning function and loose Rexx identity; exports
+ * have an independent strict-text namespace. Mutate the image rather than
+ * relying on constructor rejection to exercise the publication validator. */
+nameverification: procedure = .int
+  arg contract = .llir..contract
+  draft = .llir..builder(contract); at = draft.synthetic('name verification')
+  padded = draft.source('cell ',''x as .binary)
+  paddedexport = draft.source('1 ',''x as .binary)
+  first = draft.function('Index',contract.voidtype()); call first.exportas('1')
+  entry = first.block('$entry'); tail = first.block('$tail')
+  cell = first.slot('cell',contract.type('demo.integer'))
+  spare = first.slot('spare',contract.type('demo.integer'))
+  call entry.jump(tail,at); call tail.returnvoid(at)
+  second = draft.function('Node',contract.voidtype()); call second.exportas('01')
+  otherentry = second.block('$entry'); othercell = second.slot('cell',contract.type('demo.integer'))
+  call otherentry.returnvoid(at)
+  graph = draft.finish()
+  failures = check(graph.error() = '' & graph.functions() = 2 & graph.blocks() = 3,'same local names across functions and strict numeric export names are legal')
+  if graph.error() <> '' then return failures
+  store_ref = graph.storage(); store = dereference store_ref
+  saved = graph.text(); restored = .llir..module
+  cases = .string[]; item = .string; damaged = .string; expected = .string
+  i = .int; table = .string; column = .int
+  cases[1] = 'functions 2 1 ' || store.get(1,1,1) || ' LL_IR_FUNCTION: duplicate function'
+  cases[2] = 'slots 2 3 ' || store.get(5,cell.id(),3) || ' LL_IR_SLOT: duplicate slot'
+  cases[3] = 'blocks 2 4 ' || store.get(2,entry.id(),4) || ' LL_IR_BLOCK: duplicate block'
+  cases[4] = 'functions 2 6 ' || store.get(1,1,6) || ' LL_IR_EXPORT: duplicate export name'
+  cases[5] = 'slots 2 3 ' || store.get(10,padded.id(),1) || ' LL_IR_SLOT: duplicate slot'
+  do i = 1 to cases[0]
+    item = cases[i]
+    damaged = corrupt(saved,word(item,1),word(item,2) as .int,word(item,3) as .int,word(item,4))
+    restored = llir..loadtext(contract,damaged); expected = subword(item,5)
+    failures = failures + check(pos(expected,restored.error()) = 1 & restored.functions() = 0,'raw owner-local or padded duplicate is rejected ' || i)
+  end
+  /* The same 1/01 pair must be rejected in each loose local-name namespace,
+   * while those exact spellings remain distinct exports in the valid image. */
+  do i = 1 to 3
+    table = word('functions blocks slots',i); column = word('1 4 3',i) as .int
+    damaged = corrupt(saved,table,1,column,store.get(1,1,6) as .string)
+    damaged = corrupt(damaged,table,2,column,store.get(1,2,6) as .string)
+    restored = llir..loadtext(contract,damaged)
+    expected = word('LL_IR_FUNCTION: LL_IR_BLOCK: LL_IR_SLOT:',i)
+    failures = failures + check(pos(expected || ' duplicate',restored.error()) = 1 & restored.functions() = 0,'raw numeric local-name equality is retained in ' || table)
+  end
+  damaged = corrupt(saved,'functions',2,6,store.get(10,paddedexport.id(),1) as .string)
+  restored = llir..loadtext(contract,damaged)
+  failures = failures + check(restored.error() = '' & restored.functions() = 2,'export trailing ASCII blank remains significant')
+  /* Raw name decoding remains checked; rejection publishes no partial owner. */
+  damaged = corrupt(saved,'pool',store.get(1,2,1),2,'FF')
+  restored = llir..loadtext(contract,damaged)
+  failures = failures + check(pos('LL_IR_INVALID:',restored.error()) = 1 & restored.functions() = 0,'undecodable raw name is rejected without publishing a partial owner')
   return failures
 
 /** Independent protected-invocation structure and setup-only slot facts. */

@@ -648,6 +648,23 @@ language/target contract remains responsible for passing valid required values.
 `module.function(id)` returns a borrowed function view with `name`, `resulttype`,
 `arguments`, `argumenttype(n)`, `optional(n)` and `exportname`. Exports must be
 nonempty and unique; consumer-specific symbol syntax is outside Level L.
+
+Publication verification indexes function, owner-local block/slot and export
+names independently. It caches names once, sorts integer row IDs, then applies
+duplicate decisions at the original row gates; pre-recorded errors stay sticky.
+Ordinary symbolic names use ASCII-blank right-trimmed keys; the
+standalone runtime's C numeric locale permits a conservative symbolic-prefix
+fast path. Uncertain prefixes, including ordinary I/N-prefixed names, retain the
+original loose comparisons against all relevant prior rows, including
+cross-bucket pairs. Exports keep strict text
+identity. This is not an all-name n-log-n claim: exceptional comparisons and
+mutable constructor scans remain bounded separately. `arena.namebounds()`
+reports the populated count, maximum byte width, exceptional count and summed
+byte width used by consumers' verification preflight; it does not certify rows.
+Bad pool IDs remain for checked row reads. Malformed UTF8 during bounded name
+preprocessing takes the existing freeze invalid-result boundary. No diagnostic
+precedence is promised between independently malformed records.
+
 Mutation of a frozen owner fails without changing its saved image. Unknown,
 foreign and expired handles are rejected. The display dump includes signature
 and export lines; it is still a view, not the lossless interchange format.
