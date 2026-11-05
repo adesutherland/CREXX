@@ -270,8 +270,8 @@ int main(int argc, char **argv) {
     if (!keys) { perror(keys_path); goto cleanup; }
     fputs("/* cREXX License (MIT). Generated; native rxop metadata is the owner. */\n"
           "options levelb\nnamespace llrxascatalog expose catalog\nimport rxfnsb\n\n"
-          "catalog: class\n  _rows = .binary\n  _rowindex = .binary\n"
-          "  _keys = .binary\n  _keyindex = .binary\n  _abiindex = .binary\n  *: factory\n", out);
+          "rxas_catalog_constants: procedure expose LL_RXAS_ROWS LL_RXAS_ROWINDEX LL_RXAS_ABIINDEX LL_RXAS_KEYS LL_RXAS_KEYINDEX\n"
+          "  /* Exact binary constants share read-only module-pool operands. */\n", out);
     for (opcode = 0; opcode < OP_MAX_INSTRUCTIONS; ++opcode) {
         const OpInfo *op = &op_table[opcode];
         RxOpEffects effect = rxop_effects(opcode);
@@ -453,38 +453,42 @@ int main(int argc, char **argv) {
         key_size[entry] = (uint32_t)ftell(keys) - key_start[entry];
     }
     write_failed = ferror(rows) || ferror(keys);
-    fputs("    _rows = '", out); hex_file(out, rows);
-    fputs("'x\n    _rowindex = '", out);
+    fputs("  constant LL_RXAS_ROWS = '", out); hex_file(out, rows);
+    fputs("'x as .binary\n  constant LL_RXAS_ROWINDEX = '", out);
     for (opcode = 0; opcode < OP_MAX_INSTRUCTIONS; ++opcode) {
         hex_u32(out, row_start[opcode]); hex_u32(out, row_size[opcode]);
     }
-    fputs("'x\n    _abiindex = '", out);
+    fputs("'x as .binary\n  constant LL_RXAS_ABIINDEX = '", out);
     for (entry = 0u; entry < abi_count; ++entry) {
         hex_u32(out, abi_tables[entry].start); hex_u32(out, abi_tables[entry].size);
     }
-    fputs("'x\n    _keys = '", out); hex_file(out, keys);
-    fputs("'x\n    _keyindex = '", out);
+    fputs("'x as .binary\n  constant LL_RXAS_KEYS = '", out); hex_file(out, keys);
+    fputs("'x as .binary\n  constant LL_RXAS_KEYINDEX = '", out);
     for (entry = 0; entry < lookup_count; ++entry) {
         hex_u32(out, key_start[entry]); hex_u32(out, key_size[entry]);
         hex_u32(out, (uint32_t)lookup[entry].opcode);
     }
-    fputs("'x\n", out);
-    fprintf(out, "    return\n  count: method = .int\n    return %d\n", OP_MAX_INSTRUCTIONS);
+    fputs("'x as .binary\n  return\n\ncatalog: class\n  *: factory\n    return\n", out);
+    fprintf(out, "  count: method = .int\n    return %d\n", OP_MAX_INSTRUCTIONS);
     fputs("  fingerprint: method = .string\n    return ", out); quoted(out, LL_RXAS_CATALOG_FINGERPRINT);
     fputs("\n  version: method = .string\n    return 'llrxas.catalog.v1'\n"
           "  field: method = .string\n    arg opcode = .int, column = .int\n"
           "    if opcode < 0 | opcode >= count() then return ''\n"
-          "    start = <at..u32>(opcode * 8) _rowindex\n"
-          "    size = <at..u32>(opcode * 8 + 4) _rowindex\n"
-          "    row = binsubstr(_rows,start + 1,size) as .string\n    return word(row,column)\n"
+          "    start = <at..u32>(opcode * 8) LL_RXAS_ROWINDEX\n"
+          "    size = <at..u32>(opcode * 8 + 4) LL_RXAS_ROWINDEX\n"
+          "    slice = .binary\n    assembler bresize slice,size\n"
+          "    assembler bcopy slice,LL_RXAS_ROWS,start\n"
+          "    row = slice as .string\n    return word(row,column)\n"
           "  find: method = .int\n    arg mnemonic = .string, signature = .string\n"
           "    key = lower(mnemonic) || '|' || signature\n"
-          "    low = 0; high = <blen>(_keyindex) <idiv> 12 - 1\n    do while low <= high\n"
+          "    low = 0; high = <blen>(LL_RXAS_KEYINDEX) <idiv> 12 - 1\n    do while low <= high\n"
           "      middle = low + (high - low) <idiv> 2\n"
-          "      start = <at..u32>(middle * 12) _keyindex\n"
-          "      size = <at..u32>(middle * 12 + 4) _keyindex\n"
-          "      candidate = binsubstr(_keys,start + 1,size) as .string\n"
-          "      if candidate = key then return <at..u32>(middle * 12 + 8) _keyindex\n"
+          "      start = <at..u32>(middle * 12) LL_RXAS_KEYINDEX\n"
+          "      size = <at..u32>(middle * 12 + 4) LL_RXAS_KEYINDEX\n"
+          "      slice = .binary\n      assembler bresize slice,size\n"
+          "      assembler bcopy slice,LL_RXAS_KEYS,start\n"
+          "      candidate = slice as .string\n"
+          "      if candidate = key then return <at..u32>(middle * 12 + 8) LL_RXAS_KEYINDEX\n"
           "      if candidate < key then low = middle + 1\n"
           "      else high = middle - 1\n    end\n    return -1\n"
           "  bit: method = .int\n    arg opcode = .int, column = .int, operand = .int\n"
@@ -546,14 +550,16 @@ int main(int argc, char **argv) {
     fputs("    if selected = 0 then return 'unknown'\n"
           "    table = word(translate(field(opcode,100),' ',','),selected) as .int\n"
           "    if table < 0 then return 'unknown'\n"
-          "    indexbytes = .int\n    indexbytes = <blen>(_abiindex)\n"
+          "    indexbytes = .int\n    indexbytes = <blen>(LL_RXAS_ABIINDEX)\n"
           "    entries = indexbytes <idiv> 8\n"
           "    if table >= entries then return 'unknown'\n"
           "    indexoffset = table * 8\n"
-          "    start = <at..u32>(indexoffset) _abiindex\n"
+          "    start = <at..u32>(indexoffset) LL_RXAS_ABIINDEX\n"
           "    sizeoffset = indexoffset + 4\n"
-          "    size = <at..u32>(sizeoffset) _abiindex\n"
-          "    record = binsubstr(_rows,start + 1,size) as .string\n"
+          "    size = <at..u32>(sizeoffset) LL_RXAS_ABIINDEX\n"
+          "    slice = .binary\n    assembler bresize slice,size\n"
+          "    assembler bcopy slice,LL_RXAS_ROWS,start\n"
+          "    record = slice as .string\n"
           "    if row = 0 then do\n      if column > 2 then return 'unknown'\n      return word(record,column)\n    end\n"
           "    if word(record,1) <> 'known' then return 'unknown'\n"
           "    if row > word(record,2) as .int then return 'unknown'\n"

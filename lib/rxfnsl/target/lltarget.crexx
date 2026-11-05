@@ -1497,6 +1497,10 @@ inlineindex: class
     if _prepared = 0 | <refvalid>(_owner) = 0 | <refvalid>(_recordsref) = 0 then return 0
     graph = dereference owner
     return _identity = graph.identity() & (_owner <refsame> owner) & (_recordsref <refsame> records_ref)
+  boundrevision: method = .int
+    arg owner = reference .llir..module, records_ref = reference .int[], revision = .int
+    if _prepared = 0 | <refvalid>(_owner) = 0 | <refvalid>(_recordsref) = 0 then return 0
+    return _identity = revision & (_owner <refsame> owner) & (_recordsref <refsame> records_ref)
   rebind: method = .int
     arg owner = reference .llir..module, records_ref = reference .int[]
     graph = dereference owner
@@ -1797,6 +1801,11 @@ coldindex: class
     if _prepared = 0 | <refvalid>(_owner) = 0 | <refvalid>(_recordsref) = 0 then return 0
     graph = dereference owner
     return _identity = graph.identity() & (_owner <refsame> owner) & (_recordsref <refsame> records_ref) & _inline.matches(owner,records_ref)
+  boundrevision: method = .int
+    arg owner = reference .llir..module, records_ref = reference .int[], revision = .int
+    if _prepared = 0 | <refvalid>(_owner) = 0 | <refvalid>(_recordsref) = 0 then return 0
+    addresses_ref = reference _inline; addresses = dereference addresses_ref
+    return _identity = revision & (_owner <refsame> owner) & (_recordsref <refsame> records_ref) & addresses.boundrevision(owner,records_ref,revision)
   rebind: method = .int
     arg owner = reference .llir..module, records_ref = reference .int[], addresses = .inlineindex
     graph = dereference owner
@@ -2061,6 +2070,263 @@ coldindex: class
     if ordinal = 0 then return count
     return 0
 
+/** Cold target validation writes the receiving module's existing fields.
+ * Persistent index owners use the supplied field references, never helper
+ * locals or a copied module receiver. The warm guard owns revision selection. */
+preparemodule: procedure = .void
+  arg graph_ref = reference .llir..module, records_ref = reference .int[], expose _cfg = .cfgcheck, expose _inline = .inlineindex, expose _cold = .coldindex, expose _headers = .int[], expose _bodyoffsets = .int[], expose _bodycounts = .int[], expose _bodyrecords = .int[], expose _error = .string, expose _name = .string, expose _artifact = .string, expose _globals = .int, expose _validationwork = .int, _validationlimit = .int, expose _prepared = .int, expose _revision = .int, revision = .int
+  _graph = dereference graph_ref; _records = dereference records_ref
+  if _prepared then do
+    assembler setattrs _records,0
+    assembler setattrs _headers,0
+    assembler setattrs _bodyoffsets,0
+    assembler setattrs _bodycounts,0
+    assembler setattrs _bodyrecords,0
+    _error = ''
+  end
+  _prepared = 1; _revision = revision
+  work = _validationlimit; initialwork = work; _validationwork = work
+  i = .int; j = .int; k = .int; fn = .int; slot = .int
+  found = .int; n = .int; size = .int; cost = .int; index = .int
+  position = .int; payloadbytes = .int
+  bits = .binary; vector = .binary; bank = .string; signature = .string
+  item = .record; declaration = .record; op = .llir..opview
+  field = .operand; imported = .operand; label = .operand
+  trace_source = .operand; trace_bank = .operand; trace_value = .operand
+  encoding = .llsource..prepared
+  do
+  _error = _graph.error(); catalog = .llrxascatalog..catalog()
+  if _error <> '' then return
+  store = dereference _graph.storage(); contract = dereference store.contract(); expected = schema()
+  if contract.manifest() <> expected.manifest() then do
+    _error = 'LL_TARGET_SCHEMA: incompatible target contract'; return
+  end
+  if _graph.functions() < 1 then do; _error = 'LL_TARGET_SCHEMA: missing catalogue'; return; end
+  /* Initialize the complete count extent, including empty bodies, before
+   * any increment reads it. No sparse/default payload is an index fact. */
+  if _graph.functions() > work then do; _error = 'LL_RESOURCE_LIMIT: target.body inventory work'; return; end
+  work = work - _graph.functions()
+  do fn = 1 to _graph.functions(); _bodycounts[fn] = 0; end
+  catalogue = _graph.function(1)
+  if catalogue.name() <> '$target.catalogue' then do; _error = 'LL_TARGET_SCHEMA: catalogue identity'; return; end
+  descriptor = 0
+  slotfn = .int[]; slotbank = .string[]; slotindex = .int[]
+  headerfn = .int[]; localcount = .int[]; type = contract.type('rxas.target.cell')
+  do i = 1 to _graph.operations()
+    work = work - 1
+    if work < 0 then do; _error = 'LL_RESOURCE_LIMIT: target.validation work'; return; end
+    op = _graph.operation(i)
+    if op.name() = 'rxas.target.module' then do
+      descriptor = descriptor + 1
+      _name = op.attribute('name') as .string; _artifact = op.attribute('artifact') as .string
+      bits = op.attribute('globals'); _globals = <at..i64>(0) bits
+      if op.attribute('catalog') as .string <> catalog.fingerprint() then _error = 'LL_TARGET_SCHEMA: stale opcode catalog'
+      else if _name = '' | _artifact = '' | _globals < 0 then _error = 'LL_TARGET_MODULE: invalid descriptor'
+      else if store.get(2,op.blockid(),1) <> 1 then _error = 'LL_TARGET_OWNER: module outside catalogue'
+      if _error <> '' then return
+    end
+    else if op.name() = 'rxas.target.register' then do
+      bits = op.attribute('body'); fn = <at..i64>(0) bits
+      bits = op.attribute('slot'); slot = <at..i64>(0) bits
+      bank = op.attribute('bank') as .string; bits = op.attribute('index'); index = <at..i64>(0) bits
+      if slot < 1 | slot > store.count(5) | fn < 2 | fn > _graph.functions() | wordpos(bank,'r g a') = 0 | index < 0 then do
+        _error = 'LL_TARGET_REGISTER: invalid descriptor'; return
+      end
+      if slotfn[slot] <> 0 | store.get(5,slot,1) <> fn | store.get(5,slot,2) <> type.id() | store.text(store.get(5,slot,3)) <> (bank || index) then do
+        _error = 'LL_TARGET_REGISTER: descriptor/slot mismatch'; return
+      end
+      if store.get(2,op.blockid(),1) <> 1 then do; _error = 'LL_TARGET_OWNER: register outside catalogue'; return; end
+      slotfn[slot] = fn; slotbank[slot] = bank; slotindex[slot] = index
+    end
+    else if isrecord(op.name()) = 0 & store.get(3,i,1) <> 7 & store.get(3,i,1) <> 5 then do
+      _error = 'LL_TARGET_SCHEMA: unexpected executable IR operation'; return
+    end
+    if isrecord(op.name()) = 0 then iterate
+    item = .record(graph_ref,i); _records[_records[0] + 1] = i
+    vector = op.attribute('operands'); codec = .operandcodec()
+    if codec.check(vector) <> '' then do; _error = 'LL_TARGET_OPERAND: invalid encoded vector'; return; end
+    n = item.operands(); size = <blen>(vector)
+    if n > work | size > work | n > work / max(1,n) then do; _error = 'LL_RESOURCE_LIMIT: target.validation work'; return; end
+    cost = n * n
+    if cost > work - size then do; _error = 'LL_RESOURCE_LIMIT: target.validation work'; return; end
+    work = work - cost - size
+    /* Every S is an RXAS string, including metadata fields. Charge the
+     * encoded payload before unpacking or constructing the shared UTF-8
+     * validator; B remains arbitrary binary spelling. */
+    position = 4
+    do j = 1 to n
+      payloadbytes = <at..u32>(position + 24) vector
+      if (<at..u32>(position) vector) = 3 then do
+        if payloadbytes > work then do; _error = 'LL_RESOURCE_LIMIT: target.string work'; return; end
+        work = work - payloadbytes
+        field = unpack(vector,j,store.identity())
+        encoding = .llsource..prepared(field.bytes())
+        call encoding.utf8()
+        if encoding.error() <> '' then do
+          _error = 'LL_TARGET_STRING: ' || encoding.error() || ' at byte ' || encoding.offset(); return
+        end
+      end
+      position = position + 28 + payloadbytes
+    end
+    shape = recordshape(item)
+    if shape <> '' then do; _error = 'LL_TARGET_RECORD: ' || shape; return; end
+    fn = item.procedureid()
+    if item.kind() = 'procedure' then do
+      if fn > _graph.functions() | headerfn[fn] <> 0 then do; _error = 'LL_TARGET_OWNER: procedure/header mismatch'; return; end
+      name = item.operand(1); number = item.operand(2); function_view = _graph.function(fn)
+      if name.text() <> function_view.name() | store.get(2,op.blockid(),1) <> 1 then do; _error = 'LL_TARGET_OWNER: procedure identity'; return; end
+      _headers[_headers[0] + 1] = i; headerfn[fn] = i; localcount[fn] = number.index()
+    end
+    else if store.get(2,op.blockid(),1) <> max(1,fn) then do
+      _error = 'LL_TARGET_OWNER: record/function mismatch'; return
+    end
+    else if fn > 1 then _bodycounts[fn] = _bodycounts[fn] + 1
+  end
+  if descriptor <> 1 then _error = 'LL_TARGET_SCHEMA: expected one module descriptor'
+  if _error <> '' then return
+  if _headers[0] <> _graph.functions() - 1 | slotfn[0] <> store.count(5) then do
+    _error = 'LL_TARGET_OWNER: orphan procedure or register'; return
+  end
+  index = 0
+  do fn = 2 to _graph.functions()
+    work = work - 1
+    if work < 0 then do; _error = 'LL_RESOURCE_LIMIT: target.body inventory work'; return; end
+    _bodyoffsets[fn] = index; index = index + _bodycounts[fn]
+    _bodycounts[fn] = 0
+  end
+  do i = 1 to store.count(5)
+    if slotfn[i] = 0 then do; _error = 'LL_TARGET_REGISTER: orphan slot'; return; end
+    if (slotbank[i] = 'r' & slotindex[i] >= localcount[slotfn[i]]) | (slotbank[i] = 'g' & slotindex[i] >= _globals) then do
+      _error = 'LL_TARGET_REGISTER: descriptor bank bounds'; return
+    end
+  end
+  do i = 1 to _records[0]
+    work = work - 1
+    if work < 0 then do; _error = 'LL_RESOURCE_LIMIT: target.body inventory work'; return; end
+    item = .record(graph_ref,_records[i])
+    signature = ''
+    if item.procedureid() > 1 & headerfn[item.procedureid()] = 0 then do; _error = 'LL_TARGET_OWNER: missing procedure'; return; end
+    fn = item.procedureid()
+    if fn > 1 & item.kind() <> 'procedure' then do
+      _bodycounts[fn] = _bodycounts[fn] + 1
+      _bodyrecords[_bodyoffsets[fn] + _bodycounts[fn]] = item.id()
+    end
+    if item.kind() = '.globalexpose' then do
+      global = item.operand(1)
+      if global.index() < 0 | global.index() >= _globals then do; _error = 'LL_TARGET_REGISTER: exposed global outside module'; return; end
+    end
+    if item.kind() = '.traceevent' then do
+      do k = 1 to 5
+        if k = 2 then iterate
+        field = item.operand(k)
+        if field.length() > 1 then do; _error = 'LL_TARGET_METADATA: TRACE code must be empty or one byte'; return; end
+        /* TRACE codes use raw quoted bytes. Admit literal ASCII controls
+         * and DEL, while naming the remaining native text boundaries. */
+        if field.length() = 1 then do
+          bits = field.bytes(); index = <at..u8>(0) bits
+          if index = 0 | index = 10 | index = 13 | index = 34 then do
+            _error = 'LL_TARGET_PROFILE: TRACE code byte is not representable in native RXAS text: ' || index; return
+          end
+          if index = 92 then do
+            _error = 'LL_TARGET_PROFILE: TRACE backslash token boundary needs lexical proof'; return
+          end
+          if index > 127 then do
+            _error = 'LL_TARGET_PROFILE: TRACE code byte is outside UTF-8 RXAS text'; return
+          end
+        end
+      end
+      trace_source = item.operand(3); trace_bank = item.operand(5); trace_value = item.operand(6)
+      if trace_source.text() = 'K' & trace_value.index() >= 0 then do
+        _error = 'LL_TARGET_PROFILE: TRACE constant-pool offset needs relocatable binding'; return
+      end
+      if trace_source.text() = 'R' & trace_value.index() >= 0 then do
+        if wordpos(lower(trace_bank.text()),'r g a') = 0 then do
+          _error = 'LL_TARGET_PROFILE: unsupported logical TRACE register bank'; return
+        end
+        bank = lower(trace_bank.text()); index = trace_value.index(); fn = item.procedureid(); found = 0
+        if (bank = 'r' & index >= localcount[fn]) | (bank = 'g' & index >= _globals) then do; _error = 'LL_TARGET_METADATA: TRACE register bank bounds'; return; end
+        do k = 1 to store.count(5)
+          work = work - 1
+          if work < 0 then do; _error = 'LL_RESOURCE_LIMIT: target.metadata work'; return; end
+          if slotfn[k] = fn & slotbank[k] = bank & slotindex[k] = index then found = 1
+        end
+        if found = 0 then do; _error = 'LL_TARGET_METADATA: TRACE register has no storage descriptor'; return; end
+      end
+    end
+    do j = 1 to item.operands()
+      work = work - 1
+      if work < 0 then do; _error = 'LL_RESOURCE_LIMIT: target.validation work'; return; end
+      field = item.operand(j)
+      signature = signature || field.kind()
+      if field.kind() = 'R' then do
+        slot = field.slotid(); fn = item.procedureid()
+        if slot < 1 | slot > store.count(5) then _error = 'LL_TARGET_REGISTER: invalid L slot'
+        else if slotfn[slot] <> fn | field.procedureid() <> fn | slotbank[slot] <> field.bank() | slotindex[slot] <> field.index() then _error = 'LL_TARGET_OWNER: register/descriptor mismatch'
+        else if (field.bank() = 'r' & field.index() >= localcount[fn]) | (field.bank() = 'g' & field.index() >= _globals) then _error = 'LL_TARGET_REGISTER: bank bounds'
+        if _error <> '' then return
+      end
+      if wordpos(field.kind(),'L P') > 0 then do
+        if field.kind() = 'P' & item.kind() = 'instruction' & qualifiedprocedure(field.text()) then nop
+        else if namesafe(field.text(),item.kind() = 'procedure' & j = 3) = 0 then _error = 'LL_TARGET_NAME: unsupported identifier spelling'
+        if _error <> '' then return
+      end
+      if wordpos(field.kind(),'F D C B') > 0 then do
+        work = work - field.length()
+        if work < 0 then do; _error = 'LL_RESOURCE_LIMIT: target.literal work'; return; end
+        if literalerror(field.kind(),field.bytes()) <> '' then _error = 'LL_TARGET_LITERAL: invalid spelling'
+        if _error <> '' then return
+      end
+      if item.kind() = 'instruction' & field.kind() = 'P' then do
+        work = work - _records[0]
+        if work < 0 then do; _error = 'LL_RESOURCE_LIMIT: target.binding work'; return; end
+        found = qualifiedprocedure(field.text()) | findprocedure(graph_ref,reference _headers,field.text()) > 0
+        do k = 1 to _records[0] while found = 0
+          work = work - 1
+          if work < 0 then do; _error = 'LL_RESOURCE_LIMIT: target.binding work'; return; end
+          declaration = .record(graph_ref,_records[k])
+          if declaration.kind() = '.import' & declaration.operands() > 0 then do
+            imported = declaration.operand(1); found = imported.text() == field.text()
+          end
+        end
+        if found = 0 then _error = 'LL_TARGET_BINDING: unresolved procedure ' || field.text()
+        if _error <> '' then return
+      end
+      if item.kind() = 'instruction' & catalog.branch(item.opcode(),j) then do
+        found = 0
+        do k = 1 to _records[0]
+          work = work - 1
+          if work < 0 then do; _error = 'LL_RESOURCE_LIMIT: target.binding work'; return; end
+          declaration = .record(graph_ref,_records[k])
+          if declaration.kind() = 'label' & declaration.procedureid() = item.procedureid() then do
+            label = declaration.operand(1)
+            if label.text() == field.text() then found = 1
+          end
+        end
+        if found = 0 then _error = 'LL_TARGET_BINDING: unresolved branch label ' || field.text()
+        if _error <> '' then return
+      end
+    end
+    if item.kind() = 'instruction' then do
+      opcode = item.opcode()
+      if opcode < 0 | opcode >= catalog.count() then _error = 'LL_TARGET_OPCODE: outside canonical catalog'
+      else if catalog.find(catalog.field(opcode,1),signature) <> opcode then _error = 'LL_TARGET_OPCODE: canonical signature mismatch'
+    end
+    if _error <> '' then return
+  end
+  _inline = .inlineindex(graph_ref,records_ref,work)
+  if _inline.error() <> '' then do; _error = _inline.error(); return; end
+  work = work - _inline.usedwork()
+  _cold = .coldindex(graph_ref,records_ref,_inline,_globals,work)
+  if _cold.error() <> '' then do; _error = _cold.error(); return; end
+  work = work - _cold.usedwork()
+  _cfg = .cfgcheck(graph_ref,records_ref,work,_inline)
+  if _cfg.error() <> '' then _error = _cfg.error()
+  else _validationwork = initialwork - work + _cfg.usedwork()
+  on signal as problem
+    if _error = '' then _error = 'LL_TARGET_INVALID: ' || problem.name() || ': ' || problem.message()
+  end
+  return
+
 module: class
   _graph = .llir..module
   _cfg = .cfgcheck
@@ -2085,262 +2351,20 @@ module: class
     _graph = graph; _validationlimit = work; _validationwork = work
     return
   prepare: method = .void
+    graph_ref = reference _graph; graph = dereference graph_ref
+    revision = graph.identity()
     if _prepared then do
-      if _revision = _graph.identity() then do
+      if _revision = revision then do
         if _error <> '' then return
-        if _inline.matches(reference _graph,reference _records) & _cold.matches(reference _graph,reference _records) then return
-        if _inline.rebind(reference _graph,reference _records) then do
-          if _cold.rebind(reference _graph,reference _records,_inline) then return
+        addresses_ref = reference _inline; addresses = dereference addresses_ref
+        cold_ref = reference _cold; cold = dereference cold_ref
+        if addresses.boundrevision(graph_ref,reference _records,revision) & cold.boundrevision(graph_ref,reference _records,revision) then return
+        if addresses.rebind(graph_ref,reference _records) then do
+          if cold.rebind(graph_ref,reference _records,addresses) then return
         end
-      end
-      assembler setattrs _records,0
-      assembler setattrs _headers,0
-      assembler setattrs _bodyoffsets,0
-      assembler setattrs _bodycounts,0
-      assembler setattrs _bodyrecords,0
-      _error = ''
-    end
-    _prepared = 1; _revision = _graph.identity()
-    work = _validationlimit; initialwork = work; _validationwork = work
-    i = .int; j = .int; k = .int; fn = .int; slot = .int
-    found = .int; n = .int; size = .int; cost = .int; index = .int
-    position = .int; payloadbytes = .int
-    bits = .binary; vector = .binary; bank = .string; signature = .string
-    item = .record; declaration = .record; op = .llir..opview
-    field = .operand; imported = .operand; label = .operand
-    trace_source = .operand; trace_bank = .operand; trace_value = .operand
-    encoding = .llsource..prepared
-    do
-    _error = _graph.error(); catalog = .llrxascatalog..catalog()
-    if _error <> '' then return
-    store = dereference _graph.storage(); contract = dereference store.contract(); expected = schema()
-    if contract.manifest() <> expected.manifest() then do
-      _error = 'LL_TARGET_SCHEMA: incompatible target contract'; return
-    end
-    if _graph.functions() < 1 then do; _error = 'LL_TARGET_SCHEMA: missing catalogue'; return; end
-    /* Initialize the complete count extent, including empty bodies, before
-     * any increment reads it. No sparse/default payload is an index fact. */
-    if _graph.functions() > work then do; _error = 'LL_RESOURCE_LIMIT: target.body inventory work'; return; end
-    work = work - _graph.functions()
-    do fn = 1 to _graph.functions(); _bodycounts[fn] = 0; end
-    catalogue = _graph.function(1)
-    if catalogue.name() <> '$target.catalogue' then do; _error = 'LL_TARGET_SCHEMA: catalogue identity'; return; end
-    descriptor = 0
-    slotfn = .int[]; slotbank = .string[]; slotindex = .int[]
-    headerfn = .int[]; localcount = .int[]; type = contract.type('rxas.target.cell')
-    do i = 1 to _graph.operations()
-      work = work - 1
-      if work < 0 then do; _error = 'LL_RESOURCE_LIMIT: target.validation work'; return; end
-      op = _graph.operation(i)
-      if op.name() = 'rxas.target.module' then do
-        descriptor = descriptor + 1
-        _name = op.attribute('name') as .string; _artifact = op.attribute('artifact') as .string
-        bits = op.attribute('globals'); _globals = <at..i64>(0) bits
-        if op.attribute('catalog') as .string <> catalog.fingerprint() then _error = 'LL_TARGET_SCHEMA: stale opcode catalog'
-        else if _name = '' | _artifact = '' | _globals < 0 then _error = 'LL_TARGET_MODULE: invalid descriptor'
-        else if store.get(2,op.blockid(),1) <> 1 then _error = 'LL_TARGET_OWNER: module outside catalogue'
-        if _error <> '' then return
-      end
-      else if op.name() = 'rxas.target.register' then do
-        bits = op.attribute('body'); fn = <at..i64>(0) bits
-        bits = op.attribute('slot'); slot = <at..i64>(0) bits
-        bank = op.attribute('bank') as .string; bits = op.attribute('index'); index = <at..i64>(0) bits
-        if slot < 1 | slot > store.count(5) | fn < 2 | fn > _graph.functions() | wordpos(bank,'r g a') = 0 | index < 0 then do
-          _error = 'LL_TARGET_REGISTER: invalid descriptor'; return
-        end
-        if slotfn[slot] <> 0 | store.get(5,slot,1) <> fn | store.get(5,slot,2) <> type.id() | store.text(store.get(5,slot,3)) <> (bank || index) then do
-          _error = 'LL_TARGET_REGISTER: descriptor/slot mismatch'; return
-        end
-        if store.get(2,op.blockid(),1) <> 1 then do; _error = 'LL_TARGET_OWNER: register outside catalogue'; return; end
-        slotfn[slot] = fn; slotbank[slot] = bank; slotindex[slot] = index
-      end
-      else if isrecord(op.name()) = 0 & store.get(3,i,1) <> 7 & store.get(3,i,1) <> 5 then do
-        _error = 'LL_TARGET_SCHEMA: unexpected executable IR operation'; return
-      end
-      if isrecord(op.name()) = 0 then iterate
-      item = .record(reference _graph,i); _records[_records[0] + 1] = i
-      vector = op.attribute('operands'); codec = .operandcodec()
-      if codec.check(vector) <> '' then do; _error = 'LL_TARGET_OPERAND: invalid encoded vector'; return; end
-      n = item.operands(); size = <blen>(vector)
-      if n > work | size > work | n > work / max(1,n) then do; _error = 'LL_RESOURCE_LIMIT: target.validation work'; return; end
-      cost = n * n
-      if cost > work - size then do; _error = 'LL_RESOURCE_LIMIT: target.validation work'; return; end
-      work = work - cost - size
-      /* Every S is an RXAS string, including metadata fields. Charge the
-       * encoded payload before unpacking or constructing the shared UTF-8
-       * validator; B remains arbitrary binary spelling. */
-      position = 4
-      do j = 1 to n
-        payloadbytes = <at..u32>(position + 24) vector
-        if (<at..u32>(position) vector) = 3 then do
-          if payloadbytes > work then do; _error = 'LL_RESOURCE_LIMIT: target.string work'; return; end
-          work = work - payloadbytes
-          field = unpack(vector,j,store.identity())
-          encoding = .llsource..prepared(field.bytes())
-          call encoding.utf8()
-          if encoding.error() <> '' then do
-            _error = 'LL_TARGET_STRING: ' || encoding.error() || ' at byte ' || encoding.offset(); return
-          end
-        end
-        position = position + 28 + payloadbytes
-      end
-      shape = recordshape(item)
-      if shape <> '' then do; _error = 'LL_TARGET_RECORD: ' || shape; return; end
-      fn = item.procedureid()
-      if item.kind() = 'procedure' then do
-        if fn > _graph.functions() | headerfn[fn] <> 0 then do; _error = 'LL_TARGET_OWNER: procedure/header mismatch'; return; end
-        name = item.operand(1); number = item.operand(2); function_view = _graph.function(fn)
-        if name.text() <> function_view.name() | store.get(2,op.blockid(),1) <> 1 then do; _error = 'LL_TARGET_OWNER: procedure identity'; return; end
-        _headers[_headers[0] + 1] = i; headerfn[fn] = i; localcount[fn] = number.index()
-      end
-      else if store.get(2,op.blockid(),1) <> max(1,fn) then do
-        _error = 'LL_TARGET_OWNER: record/function mismatch'; return
-      end
-      else if fn > 1 then _bodycounts[fn] = _bodycounts[fn] + 1
-    end
-    if descriptor <> 1 then _error = 'LL_TARGET_SCHEMA: expected one module descriptor'
-    if _error <> '' then return
-    if _headers[0] <> _graph.functions() - 1 | slotfn[0] <> store.count(5) then do
-      _error = 'LL_TARGET_OWNER: orphan procedure or register'; return
-    end
-    index = 0
-    do fn = 2 to _graph.functions()
-      work = work - 1
-      if work < 0 then do; _error = 'LL_RESOURCE_LIMIT: target.body inventory work'; return; end
-      _bodyoffsets[fn] = index; index = index + _bodycounts[fn]
-      _bodycounts[fn] = 0
-    end
-    do i = 1 to store.count(5)
-      if slotfn[i] = 0 then do; _error = 'LL_TARGET_REGISTER: orphan slot'; return; end
-      if (slotbank[i] = 'r' & slotindex[i] >= localcount[slotfn[i]]) | (slotbank[i] = 'g' & slotindex[i] >= _globals) then do
-        _error = 'LL_TARGET_REGISTER: descriptor bank bounds'; return
       end
     end
-    do i = 1 to _records[0]
-      work = work - 1
-      if work < 0 then do; _error = 'LL_RESOURCE_LIMIT: target.body inventory work'; return; end
-      item = .record(reference _graph,_records[i])
-      signature = ''
-      if item.procedureid() > 1 & headerfn[item.procedureid()] = 0 then do; _error = 'LL_TARGET_OWNER: missing procedure'; return; end
-      fn = item.procedureid()
-      if fn > 1 & item.kind() <> 'procedure' then do
-        _bodycounts[fn] = _bodycounts[fn] + 1
-        _bodyrecords[_bodyoffsets[fn] + _bodycounts[fn]] = item.id()
-      end
-      if item.kind() = '.globalexpose' then do
-        global = item.operand(1)
-        if global.index() < 0 | global.index() >= _globals then do; _error = 'LL_TARGET_REGISTER: exposed global outside module'; return; end
-      end
-      if item.kind() = '.traceevent' then do
-        do k = 1 to 5
-          if k = 2 then iterate
-          field = item.operand(k)
-          if field.length() > 1 then do; _error = 'LL_TARGET_METADATA: TRACE code must be empty or one byte'; return; end
-          /* TRACE codes use raw quoted bytes. Admit literal ASCII controls
-           * and DEL, while naming the remaining native text boundaries. */
-          if field.length() = 1 then do
-            bits = field.bytes(); index = <at..u8>(0) bits
-            if index = 0 | index = 10 | index = 13 | index = 34 then do
-              _error = 'LL_TARGET_PROFILE: TRACE code byte is not representable in native RXAS text: ' || index; return
-            end
-            if index = 92 then do
-              _error = 'LL_TARGET_PROFILE: TRACE backslash token boundary needs lexical proof'; return
-            end
-            if index > 127 then do
-              _error = 'LL_TARGET_PROFILE: TRACE code byte is outside UTF-8 RXAS text'; return
-            end
-          end
-        end
-        trace_source = item.operand(3); trace_bank = item.operand(5); trace_value = item.operand(6)
-        if trace_source.text() = 'K' & trace_value.index() >= 0 then do
-          _error = 'LL_TARGET_PROFILE: TRACE constant-pool offset needs relocatable binding'; return
-        end
-        if trace_source.text() = 'R' & trace_value.index() >= 0 then do
-          if wordpos(lower(trace_bank.text()),'r g a') = 0 then do
-            _error = 'LL_TARGET_PROFILE: unsupported logical TRACE register bank'; return
-          end
-          bank = lower(trace_bank.text()); index = trace_value.index(); fn = item.procedureid(); found = 0
-          if (bank = 'r' & index >= localcount[fn]) | (bank = 'g' & index >= _globals) then do; _error = 'LL_TARGET_METADATA: TRACE register bank bounds'; return; end
-          do k = 1 to store.count(5)
-            work = work - 1
-            if work < 0 then do; _error = 'LL_RESOURCE_LIMIT: target.metadata work'; return; end
-            if slotfn[k] = fn & slotbank[k] = bank & slotindex[k] = index then found = 1
-          end
-          if found = 0 then do; _error = 'LL_TARGET_METADATA: TRACE register has no storage descriptor'; return; end
-        end
-      end
-      do j = 1 to item.operands()
-        work = work - 1
-        if work < 0 then do; _error = 'LL_RESOURCE_LIMIT: target.validation work'; return; end
-        field = item.operand(j)
-        signature = signature || field.kind()
-        if field.kind() = 'R' then do
-          slot = field.slotid(); fn = item.procedureid()
-          if slot < 1 | slot > store.count(5) then _error = 'LL_TARGET_REGISTER: invalid L slot'
-          else if slotfn[slot] <> fn | field.procedureid() <> fn | slotbank[slot] <> field.bank() | slotindex[slot] <> field.index() then _error = 'LL_TARGET_OWNER: register/descriptor mismatch'
-          else if (field.bank() = 'r' & field.index() >= localcount[fn]) | (field.bank() = 'g' & field.index() >= _globals) then _error = 'LL_TARGET_REGISTER: bank bounds'
-          if _error <> '' then return
-        end
-        if wordpos(field.kind(),'L P') > 0 then do
-          if field.kind() = 'P' & item.kind() = 'instruction' & qualifiedprocedure(field.text()) then nop
-          else if namesafe(field.text(),item.kind() = 'procedure' & j = 3) = 0 then _error = 'LL_TARGET_NAME: unsupported identifier spelling'
-          if _error <> '' then return
-        end
-        if wordpos(field.kind(),'F D C B') > 0 then do
-          work = work - field.length()
-          if work < 0 then do; _error = 'LL_RESOURCE_LIMIT: target.literal work'; return; end
-          if literalerror(field.kind(),field.bytes()) <> '' then _error = 'LL_TARGET_LITERAL: invalid spelling'
-          if _error <> '' then return
-        end
-        if item.kind() = 'instruction' & field.kind() = 'P' then do
-          work = work - _records[0]
-          if work < 0 then do; _error = 'LL_RESOURCE_LIMIT: target.binding work'; return; end
-          found = qualifiedprocedure(field.text()) | findprocedure(reference _graph,reference _headers,field.text()) > 0
-          do k = 1 to _records[0] while found = 0
-            work = work - 1
-            if work < 0 then do; _error = 'LL_RESOURCE_LIMIT: target.binding work'; return; end
-            declaration = .record(reference _graph,_records[k])
-            if declaration.kind() = '.import' & declaration.operands() > 0 then do
-              imported = declaration.operand(1); found = imported.text() == field.text()
-            end
-          end
-          if found = 0 then _error = 'LL_TARGET_BINDING: unresolved procedure ' || field.text()
-          if _error <> '' then return
-        end
-        if item.kind() = 'instruction' & catalog.branch(item.opcode(),j) then do
-          found = 0
-          do k = 1 to _records[0]
-            work = work - 1
-            if work < 0 then do; _error = 'LL_RESOURCE_LIMIT: target.binding work'; return; end
-            declaration = .record(reference _graph,_records[k])
-            if declaration.kind() = 'label' & declaration.procedureid() = item.procedureid() then do
-              label = declaration.operand(1)
-              if label.text() == field.text() then found = 1
-            end
-          end
-          if found = 0 then _error = 'LL_TARGET_BINDING: unresolved branch label ' || field.text()
-          if _error <> '' then return
-        end
-      end
-      if item.kind() = 'instruction' then do
-        opcode = item.opcode()
-        if opcode < 0 | opcode >= catalog.count() then _error = 'LL_TARGET_OPCODE: outside canonical catalog'
-        else if catalog.find(catalog.field(opcode,1),signature) <> opcode then _error = 'LL_TARGET_OPCODE: canonical signature mismatch'
-      end
-      if _error <> '' then return
-    end
-    _inline = .inlineindex(reference _graph,reference _records,work)
-    if _inline.error() <> '' then do; _error = _inline.error(); return; end
-    work = work - _inline.usedwork()
-    _cold = .coldindex(reference _graph,reference _records,_inline,_globals,work)
-    if _cold.error() <> '' then do; _error = _cold.error(); return; end
-    work = work - _cold.usedwork()
-    _cfg = .cfgcheck(reference _graph,reference _records,work,_inline)
-    if _cfg.error() <> '' then _error = _cfg.error()
-    else _validationwork = initialwork - work + _cfg.usedwork()
-    on signal as problem
-      if _error = '' then _error = 'LL_TARGET_INVALID: ' || problem.name() || ': ' || problem.message()
-    end
+    call preparemodule(graph_ref,reference _records,_cfg,_inline,_cold,_headers,_bodyoffsets,_bodycounts,_bodyrecords,_error,_name,_artifact,_globals,_validationwork,_validationlimit,_prepared,_revision,revision)
     return
   error: method = .string
     call prepare()

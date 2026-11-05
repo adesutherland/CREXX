@@ -1140,13 +1140,16 @@ allowance remain unchanged.
 **After IN2-SIM04 — CPU cost (in progress).** The context/VALUE namespace,
 foreign-formal support, paid ownership index, ordered alias-transfer memo,
 lazy merge copying, canonical normal-write coverage and exact block-local
-foreign-resume reuse are implemented and locally qualified. Shared
-fact/producer/ABI/observer controls and unchanged
-loop/root generated-code and runtime oracles qualify this increment at the
-existing allowances. The crossed positive request gate at 10,000,000 work is
-still open at target-finish payload validation: a refusal publishes no partial
-candidate. A material elapsed-time improvement has not been established. CPU
-completion and wider inliner acceptance are not claimed.
+foreign-resume reuse are implemented and locally qualified. The immutable
+catalogue backing and small checked target-module preparation path are also
+locally qualified. Shared fact/producer/ABI/observer controls and unchanged
+loop/root generated-code, runtime and work/byte oracles qualify these increments
+at the existing allowances. The immutable-read increment establishes a material
+elapsed-time improvement in the selected ordinary Debug controls; this is not a
+formal production performance verdict. The crossed positive request gate at
+10,000,000 work is still open at target-finish payload validation: a refusal publishes no partial
+candidate. Global shared-SDK work, CPU completion and wider inliner acceptance
+remain open.
 
 The request already reuses an exact flow when the queried procedure belongs to
 its selected scope. A disconnected scope can require another flow even for the
@@ -1317,6 +1320,87 @@ has an exact owning charge. Review the representative emitted reads, then
 reuse one coherent preparation for the affected owner checks and unchanged
 loop/root/crossed consumers. Elapsed time is the investigation priority;
 smaller storage or lower abstract counters alone do not establish improvement.
+
+The locally qualified immutable-read increment prepares catalogue bytes as five
+exact `.binary` named constants in
+one explicit declaration procedure with an explicit EXPOSE family. The typed
+catalogue factory constructs only its lightweight value; the existing field,
+lookup and ABI readers use the shared read-only constant operands. Materialize
+only each selected small row/key with target-sized BCOPY from the constant
+source at the existing zero-based offset, after resizing its owned result to
+the generated exact byte count. Passing these constants as ordinary binary-call
+arguments would materialize the whole blob; BSLICE has no constant-source form.
+Preserve every serialized byte,
+public method and native fingerprint. Do not introduce
+a runtime backing owner, weak reference, initialization call or caller-specific
+cache. The private layout change requires rebuilding the complete import and
+metadata consumer closure. The maintained generator owner checks the constant
+family and empty factory while retaining its native row and atomic scratch
+oracles; early RXAS review checks one pool alias per blob and no factory payload
+copy before the existing catalogue and ordinary request controls run.
+
+Keep target module preparation's repeated read path small: read the current
+graph revision once through a lexical borrowed receiver and check exact physical
+graph/record bindings for both private indexes, including the cold index's own
+address-index copy. Private checked-revision predicates do not replace the
+public self-validating matches/rebind boundaries. Preserve copied/returned owner
+rebinding and cached errors for the same revision. Move full cold construction
+behind the checked guard without changing its reset, validation, allowance,
+error or signal sequence, and keep persistent graph/record references anchored
+to the actual module fields. A nonexposed procedure receives those two explicit
+references and a read-only allowance, with mutable outputs through EXPOSE
+parameters; it adds no public rebuild method or new state container. Its
+cold-call window leaves a meaningfully smaller warm frame. Review the warm
+frame and receiver emission before the owning copy/rebind and exact-budget
+controls. No new self-anchor cache, unchecked public getter or observer clock is
+selected. The generator scratch/atomic owner, catalogue import consumer and
+target body-view/cold-metadata owners qualify this increment. The unchanged
+ordinary request controls establish the local Debug benefit without closing the
+crossed ordinary-allowance positive request or wider acceptance.
+
+**IN2-SDK01 — global shared Level L read cost (todo; selected).** Adrian extended
+this CPU work across the shared Level L SDK, including AST and other functions.
+Audit the AST/tree, grammar/prepared/generated-language, generic IR/graph and
+source-preparation families against their owning source and existing emitted
+code. Apply one coherent batch of demonstrated read-cost repairs rather than
+adding consumer-specific caches or unchecked paths. The selected source scope
+is:
+
+- `llast` storage/schema reads, tree wrappers and rewrite/lowering helpers, and
+  `lllanguage` definition exports/readers: use lexical borrowed field/self
+  receivers for demonstrated whole-owner scalar-read copies. Retain necessary
+  owned source, schema, damage, definition and result copies.
+- `llcfg`, `lllr` and `llgenerate`: guard calls to existing one-shot cold methods
+  with their exact existing private completion flags. Preserve the public cold
+  methods, their first-use failures and allowances, and every mandatory owner
+  check before a cached return.
+- `llir` read wrappers/manifest construction and `llirgraph` exact cold guards,
+  plus the demonstrated redundant source-preparation copies in `llsource`.
+  Preserve reference destinations, immutable revision checks and recovery data.
+
+Existing packed readers already borrow their anchored payloads. Borrowed scanner
+and language-request liveness checks remain mandatory. Expanding the LL1 frozen
+format, redesigning repeated validation, new public unchecked getters, language
+or runtime changes, observer clocks and new request allowances are outside this
+batch.
+
+| Acceptance | Observable local qualification |
+| --- | --- |
+| **SDK-AC01 — source and emission** | Selected read paths remove demonstrated whole-owner receiver copies, and guarded warm paths avoid their existing cold calls. Early representative RXAS preserves required owned exports, exact reference anchors and cold construction. |
+| **SDK-AC02 — state and lifecycle** | Existing maintained owners preserve ordinary values, frozen mutation, copied/returned/stale/foreign owners, complete publication, exact budgets and first-use error behavior. No borrowed-owner liveness check is bypassed. |
+| **SDK-AC03 — shared consumers** | An unchanged representative AST owner/generated consumer baseline precedes edits. The affected AST, lowering, analysis, prepared, generic IR/graph and source owners pass in one selected ordinary configuration/VM; generated-language generation is checked only where affected. |
+| **SDK-AC04 — request behavior and scope** | Existing ordinary loop/root/crossed controls retain their independent output/atomicity and work/byte oracles at unchanged allowances. Report actual elapsed observations separately from causal work counters; local SDK qualification does not close the crossed positive gate or wider acceptance. |
+
+Sequence this step after committing the qualified immutable-read baseline:
+obtain the unchanged AST baseline, record the coherent source contract, apply
+the disjoint source-owner repairs, cross-review source and first representative
+RXAS, then freeze and prepare the affected metadata/consumer closure once.
+Reuse maintained `ts_llast`, `ts_lllowering` LR1, `ts_llanalysis`, `ts_llprepared`,
+`ts_llir`, `ts_llirgraph`, `ts_llsource`, the generated LR1 AST consumer and the
+generated-language consumer where their owned mechanisms change. Select one
+ordinary optimized B build and `rxbvm`; no backend/route/mode/VM fixture matrix
+or full compiler suite is commissioned. Keep this step todo until its selected
+checks and actual ordinary-consumer comparison pass.
 
 **IN2-DIAG01 — shared proof observer (done; locally qualified).** This permanent
 shared Level L asset is implemented and qualified for the initial consumers
