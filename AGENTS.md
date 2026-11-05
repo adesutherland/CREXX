@@ -301,6 +301,13 @@ checks through the lifecycle. Label incidental timings; investigate pathological
 cost without automatically launching a benchmark campaign. This exception does
 not waive actual SAN findings or agreed production-replacement gates.
 
+Shared Level L graph/proof performance work uses the permanent passive observer
+specified by [IN2-DIAG01](research/level-l/toolchain/PLAN.md) and its
+[owning IR guide](langtools/doc/ir-design.md#passive-graph-and-proof-observation-implementation-contract).
+Qualify and commit that shared tool before the separate CPU repair, then use its
+bounded causal evidence to select the repair. Preserve ordinary allowances and
+proof decisions; observation must not ask extra proofs or alter solver work.
+
 For performance work, read `performance/AGENTS.md`, `performance/ROADMAP.md`,
 `performance/PERFORMANCE-GOVERNANCE.md` and `performance/DECISIONS.md`. Keep only
 durable decisions/capability limits in HEAD; report measurements in conversation.

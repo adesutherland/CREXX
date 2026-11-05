@@ -1,0 +1,382 @@
+/* cREXX License (MIT). Independent passive graph-observer owner controls. */
+options levelb
+import rxfnsb
+import llir
+import llirgraph
+import llgraphobserve
+import lltarget
+import lltargettransfer
+import lltargetcfg
+import lltargetflow
+
+check: procedure = .int
+  arg condition = .int, message = .string
+  if condition then return 0
+  say 'FAIL:' message
+  return 1
+
+hastext: procedure = .int
+  arg lines = .string[], needle = .string
+  i = .int
+  do i = 1 to lines[0]
+    if pos(needle,lines[i]) > 0 then return 1
+  end
+  return 0
+
+countkind: procedure = .int
+  arg owner = reference .llgraphobserve..session, kind = .string
+  recorder = dereference owner; i = .int; count = 0
+  do i = 1 to recorder.events()
+    handle = recorder.handle(i); view = recorder.event(handle)
+    if view.kind() = kind then count = count + 1
+  end
+  return count
+
+safeascii: procedure = .int
+  arg lines = .string[]
+  i = .int; j = .int; ordinal = .int
+  do i = 1 to lines[0]
+    do j = 1 to length(lines[i])
+      ordinal = c2d(substr(lines[i],j,1))
+      if ordinal < 32 | ordinal > 126 then return 0
+    end
+  end
+  return 1
+
+/** These coordinates are logical identities, not generated graph/arena IDs.
+ * Input and dependency versions are deliberately separate arguments. */
+request: procedure = .int
+  arg owner = reference .llgraphobserve..session, parent = .int, inputversion = .int, complete = .int, revision = 1
+  recorder = dereference owner
+  return recorder.reserve('enter',parent,'fixture.graph','owner','fixture.proof',41,revision,17,'fixture.request',7,3,9,2,inputversion,complete,'logical-fixture',12)
+
+/** The same active complete request is a cyclic witness. Changing a dependency,
+ * an effective guard, or missing input evidence prevents that classification.
+ * A finished request repeated later is not an active cycle. */
+cycles: procedure = .int
+  failures = 0; i = .int
+  filter = .llgraphobserve..focus()
+  recorder = .llgraphobserve..session(filter,128,65536,65536,8,1024)
+  root = request(reference recorder,0,4,1)
+  call recorder.depends(root,'incoming.edge.5',3)
+  call recorder.depends(root,'callee.return.8',6)
+  call recorder.seal(root)
+  child = request(reference recorder,root,4,1)
+  call recorder.depends(child,'incoming.edge.5',3)
+  call recorder.depends(child,'callee.return.8',6)
+  call recorder.seal(child)
+  call recorder.finish(child,'unknown')
+  view = recorder.event(child)
+  failures = failures + check(root > 0 & child > 0 & view.complete(),'complete dependency tuple is retained')
+  failures = failures + check(view.cycle() = 'unchanged-active','complete unchanged active dependency cycle is identified')
+
+  changed = request(reference recorder,root,4,1)
+  call recorder.depends(changed,'incoming.edge.5',3)
+  call recorder.depends(changed,'callee.return.8',7)
+  call recorder.seal(changed)
+  call recorder.finish(changed,'proved')
+  view = recorder.event(changed)
+  failures = failures + check(view.complete() & view.cycle() <> 'unchanged-active','changed callee dependency defeats equality despite unchanged entry version')
+
+  guarded = request(reference recorder,root,4,1)
+  call recorder.depends(guarded,'incoming.edge.5',3)
+  call recorder.depends(guarded,'callee.return.8',6)
+  call recorder.guard(guarded,'existing.recursion.guard','blocked')
+  call recorder.seal(guarded)
+  call recorder.finish(guarded,'unknown')
+  view = recorder.event(guarded)
+  failures = failures + check(view.cycle() = 'guarded','an effective existing guard is distinct from an unguarded cycle')
+
+  incomplete = request(reference recorder,root,4,0)
+  call recorder.depends(incomplete,'incoming.edge.5',3)
+  call recorder.seal(incomplete)
+  call recorder.finish(incomplete,'unknown')
+  view = recorder.event(incomplete)
+  failures = failures + check(view.complete() = 0 & view.cycle() <> 'unchanged-active','omitted callee dependency remains incomplete')
+
+  replacement = request(reference recorder,root,4,1,2)
+  call recorder.depends(replacement,'incoming.edge.5',3)
+  call recorder.depends(replacement,'callee.return.8',6)
+  call recorder.seal(replacement)
+  call recorder.finish(replacement,'proved')
+  view = recorder.event(replacement)
+  failures = failures + check(view.owner() = 41 & view.revision() = 2 & view.cycle() <> 'unchanged-active','a replaced owner revision starts a distinct request key')
+  call recorder.finish(root,'unknown')
+  later = request(reference recorder,0,4,1)
+  call recorder.depends(later,'incoming.edge.5',3)
+  call recorder.depends(later,'callee.return.8',6)
+  call recorder.seal(later)
+  call recorder.finish(later,'proved')
+  view = recorder.event(later)
+  failures = failures + check(view.cycle() <> 'unchanged-active','sequential identical finished requests are not active cycles')
+
+  exactkeys = .llgraphobserve..session(filter,8,65536,65536,8,1024)
+  parent = request(reference exactkeys,0,4,1)
+  call exactkeys.depends(parent,'1',7); call exactkeys.seal(parent)
+  nested = request(reference exactkeys,parent,4,1)
+  call exactkeys.depends(nested,'01',7); call exactkeys.seal(nested)
+  call exactkeys.finish(nested,'proved')
+  view = exactkeys.event(nested)
+  failures = failures + check(view.complete() & view.cycle() <> 'unchanged-active','dependency keys remain exact uninterpreted text rather than numeric spellings')
+
+  /* Event pressure can lose causal evidence after an input tuple was sealed.
+   * A retained candidate must not become an unchanged-cycle claim after loss. */
+  lossy = .llgraphobserve..session(filter,8,65536,65536,8,1024)
+  parent = request(reference lossy,0,4,1)
+  call lossy.depends(parent,'incoming.edge.5',3)
+  call lossy.depends(parent,'callee.return.8',6)
+  call lossy.seal(parent)
+  nested = request(reference lossy,parent,4,1)
+  call lossy.depends(nested,'incoming.edge.5',3)
+  call lossy.depends(nested,'callee.return.8',6)
+  call lossy.seal(nested)
+  do i = 1 to 16
+    noise = request(reference lossy,parent,i,0)
+    if noise > 0 then call lossy.finish(noise,'unknown')
+  end
+  call lossy.finish(nested,'unknown')
+  view = lossy.event(nested)
+  failures = failures + check(lossy.truncated() > 0,'post-seal event pressure visibly loses diagnostic evidence')
+  if view.status() = 'ok' then failures = failures + check(view.complete() = 0 & view.cycle() <> 'unchanged-active','post-seal diagnostic loss cannot become a complete unchanged-cycle claim')
+  return failures
+
+/** Bounds are observer-owned. A missing/evicted/reset handle must not silently
+ * rebind to another event, and all text inspections share one output allowance. */
+bounds: procedure = .int
+  failures = 0; i = .int
+  filter = .llgraphobserve..focus
+  filter = .llgraphobserve..focus()
+  tiny = .llgraphobserve..session(filter,3,65536,1024,8,64)
+  root = request(reference tiny,0,1,1)
+  room = tiny.room(root)
+  failures = failures + check(root > 0 & room >= 0 & room <= 64,'payload room is reserved before display construction')
+  characters = max(0,(room - 16 - 4 * length('note')) <idiv> 4)
+  if characters > 0 then call tiny.detail(root,'note',substr('independent bounded payload',1,characters))
+  do i = 1 to 12
+    child = request(reference tiny,root,i,0)
+    if child > 0 then call tiny.finish(child,'unknown')
+  end
+  call tiny.finish(root,'proved')
+  failures = failures + check(tiny.events() <= 3 & tiny.usedbytes() <= 65536,'event and retained-byte bounds remain explicit')
+  failures = failures + check(tiny.dropped() > 0 | tiny.truncated() > 0,'event loss is visible')
+  view = tiny.event(root)
+  failures = failures + check(view.status() = 'ok','selected causal prefix survives event pressure')
+  first = tiny.text(); expanded = tiny.subproof(root,8); second = tiny.text()
+  failures = failures + check(tiny.outputbytes() <= 1024,'repeated text and subproof inspection share the cumulative output bound')
+  failures = failures + check(first[0] > 0,'bounded text includes an explanation or truncation state')
+
+  shallow = .llgraphobserve..session(filter,16,65536,4096,1,64)
+  parent = request(reference shallow,0,1,1)
+  deep = request(reference shallow,parent,1,1)
+  failures = failures + check(parent > 0 & deep = 0 & shallow.truncated() > 0,'depth is bounded before retaining a deeper request')
+
+  retained = .llgraphobserve..session(filter,16,2048,4096,8,65536)
+  selected = request(reference retained,0,1,1)
+  do i = 1 to 128
+    call retained.depends(selected,'dependency.' || i,i)
+  end
+  call retained.seal(selected)
+  call retained.finish(selected,'unknown')
+  view = retained.event(selected)
+  failures = failures + check(selected > 0 & retained.usedbytes() <= 2048,'dependency snapshots obey the retained-byte bound')
+  failures = failures + check(view.complete() = 0 & (retained.dropped() > 0 | retained.truncated() > 0),'truncated dependency tuples cannot establish complete input equality')
+
+  other = .llgraphobserve..session(filter)
+  otherhandle = request(reference other,0,1,1)
+  failures = failures + check(other.identity() <> tiny.identity() & otherhandle > 0,'sessions have distinct identities')
+  old = otherhandle
+  call other.reset()
+  new = request(reference other,0,2,1)
+  view = other.event(old)
+  failures = failures + check(new > 0 & new <> old & view.status() <> 'ok','reset invalidates old handles without rebinding their numbers')
+  prior = tiny.event(root)
+  failures = failures + check(prior.status() = 'ok','resetting one session preserves another session')
+  missing = other.event(9223372036854775807)
+  failures = failures + check(missing.status() <> 'ok','missing subproof handles have an explicit diagnostic state')
+  staleproof = other.subproof(old,1)
+  failures = failures + check(hastext(staleproof,'unavailable') | hastext(staleproof,'evicted') | hastext(staleproof,'stale'),'subproof text explicitly identifies its unavailable handle')
+  return failures
+
+/** Generic details and dependency coordinates are public diagnostic data, not
+ * a fixed list of fields belonging to the first target adapter. */
+rendering: procedure = .int
+  i = .int; wirebytes = 0
+  filter = .llgraphobserve..focus
+  filter = .llgraphobserve..focus(); recorder = .llgraphobserve..session(filter,128,65536,65536,8,1024)
+  root = recorder.reserve('enter',0,'fixture.graph','owner','fixture.proof',41,1,17,'fixture.request',7,3,9,2,4,1,'logical|source' || '0a'x,12)
+  call recorder.detail(root,'independent-note','handwritten-value')
+  call recorder.detail(root,'unicode-note','é🦊|' || '0a'x || 'LPROOF|forged')
+  call recorder.depends(root,'incoming.edge.5',3)
+  call recorder.seal(root); call recorder.finish(root,'proved')
+  lines = recorder.subproof(root,1)
+  failures = check(hastext(lines,'independent-note') & hastext(lines,'handwritten-value'),'text displays arbitrary recorded generic fields')
+  failures = failures + check(hastext(lines,'incoming.edge.5'),'text displays retained dependency coordinates')
+  failures = failures + check(safeascii(lines) & hastext(lines,'LPROOF|forged') = 0,'Unicode and control input is escaped without injecting diagnostic records')
+  do i = 1 to lines[0]
+    encoded = lines[i] as .binary
+    wirebytes = wirebytes + <blen>(encoded) + 1
+  end
+  failures = failures + check(wirebytes = recorder.outputbytes() & wirebytes <= 65536,'cumulative output accounting counts actual encoded bytes and line endings')
+  view = recorder.event(root)
+  failures = failures + check(view.dependencies() = 1 & view.depkey(1) = 'incoming.edge.5' & view.depversion(1) = 3,'recorded dependency keys and semantic versions remain exact')
+  return failures
+
+focuschecks: procedure = .int
+  filter = .llgraphobserve..focus
+  filter = .llgraphobserve..focus('fixture.graph','chosen','fixture.proof',7,3,9,'logical-fixture',12)
+  recorder = .llgraphobserve..session(filter)
+  ignored = recorder.reserve('visit',0,'fixture.graph','chosen','fixture.proof',41,1,17,'fixture.request',8,3,9,2,1,1,'logical-fixture',12)
+  selected = recorder.reserve('visit',0,'fixture.graph','chosen','fixture.proof',41,1,17,'fixture.request',7,3,9,2,1,1,'logical-fixture',12)
+  view = recorder.event(selected)
+  return check(ignored = 0 & selected > 0 & view.operation() = 7,'all logical focus coordinates select the intended source request')
+
+/** Independent graph:
+ *   entry: write dead; jump head
+ *   head: branch body/done
+ *   body: read value; jump head
+ *   done: return
+ * value is live in/out of entry/head/body and dead at done. dead is never live.
+ * The loop needs real fixed-point propagation but has no recursive proof fault.
+ */
+generic: procedure = .int
+  failures = 0; i = .int; j = .int; s = .int; attached = .int
+  filter = .llgraphobserve..focus; unrelatedfilter = .llgraphobserve..focus
+  schema = .llir..schema(); family = schema.family('independent.observer',1)
+  integer = family.type('integer',.llir..intcodec() as .object); contract = schema.finish()
+  draft = .llir..builder(contract); origin = draft.synthetic('independent observer loop')
+  fn = draft.function('loop',contract.voidtype())
+  entry = fn.block('entry'); head = fn.block('head'); body = fn.block('body'); done = fn.block('done')
+  value = fn.slot('value',integer); dead = fn.slot('dead',integer)
+  one = entry.constant(integer,'1',origin); call entry.store(dead,one,origin); call entry.jump(head,origin)
+  condition = head.constant(contract.boolean(),'true',origin); call head.branch(condition,body,done,origin)
+  read = body.load(value,origin); call body.jump(head,origin); call done.returnvoid(origin)
+  graph = draft.finish(); failures = failures + check(graph.error() = '','independent generic loop verifies')
+  if graph.error() <> '' then return failures
+  saved = graph.binary(); index = .llirgraph..index(reference graph)
+  failures = failures + check(index.status() = 'ok','generic loop graph index succeeds')
+  if index.status() <> 'ok' then return failures
+  plain = index.liveness()
+  failures = failures + check(plain.status() = 'ok','unobserved generic liveness completes')
+  if plain.status() <> 'ok' then return failures
+  filter = .llgraphobserve..focus(); recorder = .llgraphobserve..session(filter,128,65536,65536,8,256)
+  observed = index.liveness(); attached = observed.observe(reference recorder,'independent.generic')
+  failures = failures + check(attached & observed.status() = 'ok','real generic liveness accepts the observer before its first run')
+  if observed.status() <> 'ok' then return failures
+  failures = failures + check(plain.usedwork() = observed.usedwork() & plain.usedbytes() = observed.usedbytes(),'observation preserves exact ordinary generic work and byte accounting')
+  do i = 1 to index.blocks()
+    do s = 1 to index.slots()
+      failures = failures + check(plain.slotin(i,s) = observed.slotin(i,s) & plain.slotout(i,s) = observed.slotout(i,s),'observer off/on retains every generic liveness bit')
+    end
+  end
+  failures = failures + check(observed.slotin(entry.id(),value.id()) & observed.slotout(entry.id(),value.id()),'loop value reaches the entry')
+  failures = failures + check(observed.slotin(head.id(),value.id()) & observed.slotout(head.id(),value.id()),'loop head retains its demanded value')
+  failures = failures + check(observed.slotin(body.id(),value.id()) & observed.slotout(body.id(),value.id()),'loop backedge retains its demanded value')
+  failures = failures + check(observed.slotin(done.id(),value.id()) = 0 & observed.slotout(done.id(),value.id()) = 0,'return block has no spurious value demand')
+  do i = 1 to index.blocks()
+    failures = failures + check(observed.slotin(i,dead.id()) = 0 & observed.slotout(i,dead.id()) = 0,'unread written slot remains dead')
+  end
+  failures = failures + check(bin2x(saved) == bin2x(graph.binary()),'observation preserves the frozen generic source')
+  changes = 0; enqueues = 0; convergence = 0; unguarded = 0; causal = 0; causes = .int[]
+  do i = 1 to recorder.events()
+    handle = recorder.handle(i); event = recorder.event(handle)
+    if event.kind() = 'change' then do
+      changes = changes + 1
+      if event.domain() = value.id() & event.field('old') = '0' & event.field('new') = '1' then causes[causes[0] + 1] = handle
+    end
+    if event.kind() = 'enqueue' then do
+      enqueues = enqueues + 1
+      do j = 1 to causes[0]
+        causetext = causes[j] as .string
+        if event.field('cause') = causetext then causal = causal + 1
+      end
+    end
+    if event.kind() = 'convergence' then convergence = convergence + 1
+    if event.cycle() = 'unchanged-active' then unguarded = unguarded + 1
+  end
+  failures = failures + check(changes > 0 & enqueues > 0 & convergence > 0,'real generic work records change, wakeup and convergence')
+  failures = failures + check(causal > 0,'predecessor wakeup identifies its actual Boolean 0-to-1 dependency change')
+  failures = failures + check(unguarded = 0,'legitimate changing loop is not classified as an unchanged active proof cycle')
+
+  /* Diagnostic exhaustion and ordinary analysis exhaustion have independent
+   * owners. Neither can poison the previously published successful result. */
+  tiny = .llgraphobserve..session(filter,2,512,128,1,16)
+  bounded = index.liveness(); attached = bounded.observe(reference tiny,'independent.generic')
+  failures = failures + check(attached & bounded.status() = 'ok','exhausted observer cannot fail an ordinary graph demand')
+  failures = failures + check(bounded.usedwork() = plain.usedwork() & bounded.usedbytes() = plain.usedbytes() & bounded.slotin(entry.id(),value.id()),'tiny observation retains ordinary accounting and result')
+  limited = index.liveness(1)
+  limitedrecorder = .llgraphobserve..session(filter)
+  limitedobserved = index.liveness(1); attached = limitedobserved.observe(reference limitedrecorder,'independent.limit')
+  failures = failures + check(attached & limited.status() = 'limit' & limitedobserved.status() = 'limit','observer off/on keeps the same ordinary work-limit decision')
+  failures = failures + check(limited.usedwork() = limitedobserved.usedwork() & limited.usedbytes() = limitedobserved.usedbytes() & observed.valid(),'failed observed demand preserves prior published facts and accounting')
+  failures = failures + check(countkind(reference limitedrecorder,'convergence') = 0,'an exhausted graph demand is not reported as converged')
+
+  replacementrecorder = .llgraphobserve..session(filter)
+  replacement = index.liveness(); attached = replacement.observe(reference replacementrecorder,'independent.replacement')
+  oldidentity = replacementrecorder.identity(); replacementrecorder = .llgraphobserve..session(filter)
+  failures = failures + check(attached & replacement.status() = 'ok','replacing an observer owner cannot fail a graph demand')
+  failures = failures + check(replacementrecorder.identity() <> oldidentity & replacementrecorder.events() = 0,'a request does not silently attach to a replaced session')
+  failures = failures + check(replacement.usedwork() = plain.usedwork() & replacement.usedbytes() = plain.usedbytes(),'observer replacement preserves ordinary analysis accounting')
+
+  unrelatedfilter = .llgraphobserve..focus('unrelated.graph')
+  unrelatedrecorder = .llgraphobserve..session(unrelatedfilter)
+  retainedbefore = unrelatedrecorder.usedbytes()
+  unrelated = index.liveness(); attached = unrelated.observe(reference unrelatedrecorder,'independent.generic')
+  failures = failures + check(unrelated.status() = 'ok' & unrelatedrecorder.events() = 0 & unrelatedrecorder.counters() = 0,'off-focus algorithms record neither events nor metric keys')
+  failures = failures + check(unrelatedrecorder.usedbytes() = retainedbefore & unrelated.usedwork() = plain.usedwork(),'off-focus observation consumes no retained recorder space or ordinary analysis work')
+  return failures
+
+/** Independently authored target: a program-default root clears its only local
+ * and returns no value. It creates no descriptor, imports none, exposes no real
+ * child and changes no policy. Both owned-reference absence facets must hold.
+ * Repeating that exact proof uses the real owning cache, not a synthetic event.
+ */
+targetcache: procedure = .int
+  failures = 0; ignored = .int; i = .int; misses = 0; hits = 0; missorder = 0; hitorder = 0
+  fields = .object[]
+  draft = .lltarget..draft('observer.cache','fixture:observer.cache',0)
+  origin = draft.synthetic('owned-reference absence for NULL r0; RET 0')
+  body = draft.procedure('main',1,origin,'',1)
+  fields[1] = body.reg('r',0) as .object; ignored = body.emit('null',fields,origin)
+  fields[1] = .lltarget..operand.integer(0) as .object; ignored = body.emit('ret',fields,origin)
+  target = draft.finish(); failures = failures + check(target.valid(),'canonical NULL/RET target validates')
+  if target.valid() = 0 then return failures
+  functionid = target.procedureid('main')
+  profile = .lltargettransfer..profile(reference target)
+  failures = failures + check(profile.status() == 'ok','canonical program-default profile validates')
+  if profile.status() \== 'ok' then return failures
+  cfg = .lltargetcfg..graph(reference target,reference profile)
+  failures = failures + check(cfg.status() == 'ok','canonical NULL/RET CFG validates')
+  if cfg.status() \== 'ok' then return failures
+  plain = .lltargetflow..analysis(reference target,reference profile,reference cfg)
+  failures = failures + check(plain.status() == 'ok','unobserved target flow completes')
+  if plain.status() \== 'ok' then return failures
+  first = plain.ownedtreeabsence(functionid); firstwork = plain.usedwork(); firstbytes = plain.usedbytes()
+  second = plain.ownedtreeabsence(functionid); secondwork = plain.usedwork(); secondbytes = plain.usedbytes()
+  failures = failures + check(first.status() == 'proved' & first.absent() & second.status() == 'proved' & second.absent(),'NULL/RET independently has no owned identity or descriptor duty')
+  failures = failures + check(first.reason() == '' & second.reason() == '','proved absence has no retained unknown reason')
+
+  filter = .llgraphobserve..focus('target.flow','proof-cache','ownedtree')
+  recorder = .llgraphobserve..session(filter)
+  observed = .lltargetflow..analysis(reference target,reference profile,reference cfg)
+  attached = observed.observe(reference recorder,'proof-cache')
+  failures = failures + check(attached & observed.status() == 'ok','target flow attaches the generic session before evaluation')
+  if observed.status() \== 'ok' then return failures
+  actualfirst = observed.ownedtreeabsence(functionid)
+  failures = failures + check(actualfirst.status() == 'proved' & actualfirst.absent() & actualfirst.reason() == '','observed first target proof retains independent absence')
+  failures = failures + check(observed.usedwork() = firstwork & observed.usedbytes() = firstbytes,'observed first proof preserves normal work and bytes exactly')
+  actualsecond = observed.ownedtreeabsence(functionid)
+  failures = failures + check(actualsecond.status() == 'proved' & actualsecond.absent() & actualsecond.reason() == '','observed repeated target proof retains independent absence')
+  failures = failures + check(observed.usedwork() = secondwork & observed.usedbytes() = secondbytes,'observed cached proof preserves normal work and bytes exactly')
+  do i = 1 to recorder.events()
+    handle = recorder.handle(i); view = recorder.event(handle)
+    if view.algorithm() \== 'target.flow' | view.scope() \== 'proof-cache' | view.proof() \== 'ownedtree' | view.kind() \== 'enter' then iterate
+    if view.field('cache') == 'miss' then do; misses = misses + 1; missorder = i; end
+    if view.field('cache') == 'hit' then do; hits = hits + 1; hitorder = i; end
+  end
+  failures = failures + check(misses = 1 & hits = 1 & missorder < hitorder,'actual target proof records one cache miss followed by one cache hit')
+  return failures
+
+main: procedure = .int
+  failures = cycles() + bounds() + rendering() + focuschecks() + generic() + targetcache()
+  say 'TARGET_PROOF_OBSERVER|failures=' || failures
+  return failures

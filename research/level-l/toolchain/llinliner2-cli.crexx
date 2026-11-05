@@ -1,20 +1,97 @@
 /* cREXX License (MIT). Standalone consumer of the shared B/L inliner2. */
 options levelb
 import rxfnsb
+import llgraphobserve
 import lllimits
 import llrxasinput
 import llrxasoutput
 import llfileoutput
 import llinliner2
 
+/** Parse diagnostic coordinates only; this never inspects a target program. */
+prooffocus: procedure = .llgraphobserve..focus
+  arg specification = .string
+  entry = .string; key = .string; value = .string; separator = .int; equals = .int; number = .int
+  algorithm = ''; scope = ''; proof = ''; source = ''; operation = 0; domain = 0; storage = 0; line = 0
+  remaining = specification; seen = ''
+  if length(specification) > 2048 then assembler signal 'INVALID_ARGUMENTS','LL_INLINER2_OPTIONS: proof focus is too long'
+  do while remaining <> ''
+    separator = pos(';',remaining)
+    if separator = 0 then do; entry = remaining; remaining = ''; end
+    else do
+      entry = substr(remaining,1,separator - 1); remaining = substr(remaining,separator + 1)
+      if remaining = '' then assembler signal 'INVALID_ARGUMENTS','LL_INLINER2_OPTIONS: empty proof focus field'
+    end
+    equals = pos('=',entry)
+    if equals < 2 then assembler signal 'INVALID_ARGUMENTS','LL_INLINER2_OPTIONS: expected proof focus key=value'
+    key = substr(entry,1,equals - 1); value = substr(entry,equals + 1)
+    if wordpos(key,'algorithm scope proof op domain storage source line') = 0 | wordpos(key,seen) > 0 then assembler signal 'INVALID_ARGUMENTS','LL_INLINER2_OPTIONS: unknown or duplicate proof focus key'
+    seen = seen || ' ' || key
+    select key
+      when 'algorithm' then algorithm = value
+      when 'scope' then scope = value
+      when 'proof' then proof = value
+      when 'source' then source = value
+      otherwise do
+        number = proofnumber(value,1)
+        if number < 0 then assembler signal 'INVALID_ARGUMENTS','LL_INLINER2_OPTIONS: expected nonnegative proof focus coordinate'
+        select key
+          when 'op' then operation = number
+          when 'domain' then domain = number
+          when 'storage' then storage = number
+          when 'line' then line = number
+        end
+      end
+    end
+  end
+  return .llgraphobserve..focus(algorithm,scope,proof,operation,domain,storage,source,line)
+
+proofnumber: procedure = .int
+  arg text = .string, zero = 0
+  if text = '' | verify(text,'0123456789') > 0 then return -1
+  normalized = strip(text,'L','0')
+  if normalized = '' then do; if zero then return 0; return -1; end
+  if length(normalized) > 19 then return -1
+  if length(normalized) = 19 then do; if normalized >> '9223372036854775807' then return -1; end
+  return normalized as .int
+
+proofout: procedure = .void
+  arg owner = reference .llgraphobserve..session
+  i = .int
+  recorder = dereference owner
+  lines = recorder.text()
+  do i = 1 to lines[0]; call lineout 'stderr',lines[i]; end
+  return
+
 main: procedure = .int
   arg argv = .string[]
   input = ''; output = ''; enabled = 1; entries = 1000000; bytes = 134217728; work = 10000000
   growth = 4096; locals = 4096; depth = 32; sites = 32; i = 1; cleanup = 0
+  tracing = 0; traced = 0; focus = ''; traceevents = 128; tracebytes = 65536; traceoutput = 65536; tracedepth = 8; tracepayload = 256
+  recorder = .llgraphobserve..session
+  request = .llinliner2..result
+  value = .int
   do while i <= argv[0]
     option = argv[i]
     if option = '--off' then enabled = 0
     else if option = '--cleanup' then cleanup = 1
+    else if option = '--proof-trace' then tracing = 1
+    else if option = '--proof-focus' then do
+      if i = argv[0] then do; say 'LL_INLINER2_OPTIONS: missing proof focus'; return 2; end
+      i = i + 1; focus = argv[i]
+    end
+    else if wordpos(option,'--proof-events --proof-bytes --proof-output-bytes --proof-depth --proof-payload') > 0 then do
+      if i = argv[0] then do; say 'LL_INLINER2_OPTIONS: missing ' || option || ' value'; return 2; end
+      i = i + 1; value = proofnumber(argv[i])
+      if value < 1 then do; say 'LL_INLINER2_OPTIONS: expected positive proof bound'; return 2; end
+      select option
+        when '--proof-events' then traceevents = value
+        when '--proof-bytes' then tracebytes = value
+        when '--proof-output-bytes' then traceoutput = value
+        when '--proof-depth' then tracedepth = value
+        when '--proof-payload' then tracepayload = value
+      end
+    end
     else if wordpos(option,'--entries --bytes --work --growth --locals --depth --sites') > 0 then do
       if i = argv[0] then do; say 'LL_INLINER2_OPTIONS: missing ' || option || ' value'; return 2; end
       i = i + 1; text = argv[i]
@@ -38,17 +115,27 @@ main: procedure = .int
     i = i + 1
   end
   if input = '' | output = '' then do
-    say 'Usage: llinliner2 INPUT OUTPUT [--off] [--cleanup] [--entries N] [--bytes N] [--work N] [--growth N] [--locals N] [--depth N] [--sites N]'
+    say 'Usage: llinliner2 INPUT OUTPUT [--off] [--cleanup] [--entries N] [--bytes N] [--work N] [--growth N] [--locals N] [--depth N] [--sites N] [--proof-trace] [--proof-focus key=value;...] [--proof-events N] [--proof-bytes N] [--proof-output-bytes N] [--proof-depth N] [--proof-payload N]'
     return 2
+  end
+  if tracing then do
+    filter = prooffocus(focus)
+    recorder = .llgraphobserve..session(filter,traceevents,tracebytes,traceoutput,tracedepth,tracepayload)
+    if recorder.status() = 'invalid' then do; say 'LL_INLINER2_OPTIONS: invalid proof observer bounds'; return 2; end
+    on signal as optionsproblem
+      say 'LL_INLINER2_OPTIONS: ' || optionsproblem.message()
+      return 2
   end
   do
     source = readbinary(input)
     logical = input; slash = max(lastpos('/',logical),lastpos('\',logical)); logical = substr(logical,slash + 1)
     frontend = .llrxasinput..reader()
     parsed = frontend.parse(source,logical,'inliner2:' || logical,.lllimits..policy(),entries,bytes,work)
-    if parsed.status() <> 0 then do; say parsed.error(); return 1; end
+    if parsed.status() <> 0 then do; say parsed.error(); if tracing then call proofout(reference recorder); return 1; end
     module = parsed.result()
-    request = llinliner2..rewrite(reference module,enabled,entries,bytes,work,growth,locals,depth,sites,cleanup)
+    if tracing then request = llinliner2..rewrite(reference module,enabled,entries,bytes,work,growth,locals,depth,sites,cleanup,reference recorder)
+    else request = llinliner2..rewrite(reference module,enabled,entries,bytes,work,growth,locals,depth,sites,cleanup)
+    if tracing then do; call proofout(reference recorder); traced = 1; end
     if cleanup then call lineout 'stderr','IN2|cleanup|status=' || request.cleanupstatus() || '|work=' || request.cleanupwork() || '|bytes=' || request.cleanupbytes() || '|message=' || request.cleanupmessage()
     if request.status() <> 'ok' then do; say 'LL_INLINER2: ' || request.status() || ': ' || request.message(); return 1; end
     candidate = request.result()
@@ -61,6 +148,7 @@ main: procedure = .int
     call lineout 'stderr','IN2|ok|expanded=' || request.changed() || '|work=' || request.usedwork() || '|bytes=' || request.usedbytes()
   on signal as problem
     say 'LL_INLINER2: ' || problem.name() || ': ' || problem.message()
+    if tracing & traced = 0 then call proofout(reference recorder)
     return 1
   end
   return 0

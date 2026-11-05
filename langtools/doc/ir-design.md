@@ -150,6 +150,153 @@ Check `status()='proved'` and exact live `matches` before consuming a proof.
 Unknown is distinct from false; it prohibits the affected rewrite. Arbitrary
 `llirservices.facts.put` entries cannot turn into these checked conclusions.
 
+## Passive graph and proof observation (implementation contract)
+
+`llgraphobserve` belongs to optional `rxfnsl-analysis`, before `llirgraph` and
+`llireffects`. It imports only the ordinary B library; it knows no instruction,
+frontend, RXAS or inliner. The same request-owned recorder serves graph work and
+semantic proof clients. This is observation of existing algorithms, not a solver,
+proof cache, scheduler or serialized proof format. IN2-DIAG01 in the
+[toolchain plan](../../research/level-l/toolchain/PLAN.md) owns implementation and
+qualification status; wider analyses need not depend on the target package.
+
+The public objects are `focus`, `session` and read-only `event` views:
+
+- `focus(algorithm='',scope='',proof='',operation=0,domain=0,storage=0,
+  source='',line=0)` selects logical coordinates; empty/zero fields are wildcards.
+  `scope` distinguishes an adapter phase such as expansion or cleanup from an
+  algorithm such as target flow or generic liveness.
+- `session(focus,events=128,bytes=65536,outputbytes=65536,depth=8,payload=256)`
+  owns the bounded recorder. Its IDs are session-local and never consume graph,
+  target or analysis identity counters. An absent recorder is the null path.
+- `enabled()` and coarse `interested(algorithm,scope)` precede payload work.
+  `accept(...)` applies the full focus. `reserve(kind,parent,
+  algorithm,scope,proof,owner,revision,analysis,site,operation,domain,storage,
+  generation,inputversion,inputcomplete,source,line,block,edge)` returns a handle
+  or zero before text is built.
+  Numeric fields and fixed logical method names are bounded header data.
+- `detail(handle,key,boundedtext)` accepts only a producer prefix already clipped
+  to the space granted by `room(handle)`. Large literals/origins are never copied
+  merely to truncate them. `depends`, `cache`, `change`, `enqueue`, `guard`,
+  `finish`, `phase` and `counter` add typed relationships or existing outcomes.
+  They neither invoke producer methods nor accept evaluation callbacks.
+- `event(handle)`, `events()`, `text()` and `subproof(handle,depth)` inspect only
+  recorded snapshots. Missing, evicted, depth-limited or stale handles return an
+  explicit diagnostic state; they never reconstruct a proof. All text/expansion
+  calls share the cumulative output-byte allowance.
+
+Analyses expose `observe(reference session,scope='')` before their first run;
+late attachment cannot rerun one. Generic `index.liveness`, `accessliveness` and
+`live` construction are lazy: attach through `.observe` before requesting
+status or another result. Existing factory calls are unchanged. The analysis
+borrows the session for that request, with one cached `_observing` guard before
+event objects, keys, dynamic strings or payloads are constructed. Observer expiry, exhaustion or failure
+only stops recording and reports diagnostic loss; it cannot alter the analysis
+status, caches, scheduling or its work/byte counters. Recorder memory has its own
+explicit bound, separate from algorithm allowances. Returned events own their
+bounded snapshots and borrow no mutable analysis state.
+
+Events identify request/enter/exit, dependency, cache hit/miss, run start/end,
+block/element visit, first change, enqueue, guard, phase and convergence. The key
+contains exact owner/revision, analysis, query/site and operation/domain/storage
+coordinates. Input checkpoint/version and the complete dependency-version tuple
+are separate from that key. Registers are display names: slot, active/base/entry
+storage and generation differ; arena handles and semantic value IDs differ too.
+Logical names, dependency keys and scope prefixes use strict textual identity;
+numeric-looking names and trailing blanks remain distinct. Stable logical
+method names identify implementation sites independently of the target source
+origin. A line coordinate is present only when the producer already knows it.
+RXAS origins supply byte offsets, recorded as `source.offset` with line
+unavailable; the observer never scans source text to derive a line. Owner
+replacement starts a new key space. Older snapshots
+stay labelled with their original revision and never answer a current proof;
+session reset/eviction invalidates inspection handles without rebinding them.
+
+The producer supplies actual input/dependency stamps at existing reads and
+comparison outcomes. A fresh save/checkpoint ID or pass number is an occurrence,
+not a semantic input version. Advance semantic versions only at existing owning
+comparisons that report a changed fact. A forced-return revisit needs separate
+callee-return dependency versions even
+when its block-entry input is unchanged; if those are not completely retained,
+its input stamp remains incomplete.
+Input completeness is provisional until the complete retained dependency tuple
+is sealed. Loss, eviction or an unretained tuple clears it before classification.
+Only a complete retained tuple can establish unchanged
+inputs; hashes, fresh IDs, an omitted dependency or a truncated vector cannot.
+Active reentry is first a cycle candidate. An existing recursion guard and its
+outcome must be shown before classifying it as guarded or unguarded. Sequential
+identical requests, legitimate changing fixed points, cache hits and active
+reentry are different events. An unchanged cyclic dependency with complete
+inputs is a diagnostic witness, not permission to stop or reschedule evaluation.
+
+First-change detail belongs to the existing equality traversal. Generic
+liveness already owns its old/new Boolean fact. Target state comparisons report
+binding/lifetime/capacity/key differences at their existing failure branch.
+Within one canonical cell arena, unequal interned IDs already establish a full
+descriptor difference; report that coordinate as `canonical-diff`. The current
+adapter leaves descriptor payload detail unavailable rather than copying a
+complex cell to read optional headers. Cross-arena full equality reports its
+already computed mismatch as `compared-diff`, with detail unavailable. Neither
+case treats arena IDs as semantic value IDs or claims a particular payload
+field changed. Never add an equality traversal or call metered `arena.at`,
+`state.at`, `cellat`, a component/resource proof or another analysis query to
+explain an event. Bounded exact comparison of the recorder's own retained key
+and dependency tuples is allowed; it is not a producer-fact traversal. Display
+raw cached scalar fields or bounded prefixes supplied
+inside their existing owner; do not suppress legitimate producer charges.
+
+Retain a selected causal prefix and a ring around recent dependencies, reserving
+space for final status/failure/truncation. Event, retained-byte, output-byte,
+per-payload, depth and key/counter bounds apply before allocation/formatting.
+Each event reserves a 512-byte lifecycle header for result, guard and cost
+scalars, separate from its detail/dependency payload. Names have their own
+bounded header allowance. Retention charges a conservative UTF-8 envelope; text
+escapes bytes to printable ASCII and checks its output envelope before building
+a line. Saturating counters and explicit dropped/truncated counts remain
+bounded. Counter keys aggregate by algorithm/scope/phase/site, not every fresh analysis owner;
+one session can cover many expansion flows without hiding later cleanup. Focus
+selects that later scope while retaining its causal root and recent ring. Parent
+and changed-dependency handles are either retained or explicitly marked omitted;
+filtering cannot produce an unexplained dangling cause. Event eviction never
+turns an incomplete input stamp into an equality claim.
+
+Initial integration observes `llirgraph.live`'s existing ring worklist and
+`lltargetflow`'s solve/freeze/query execution. It records initial scheduling,
+input changes, forced return revisits, edge changes/retractions and convergence.
+The adapters emit the scheduling and comparison causes available at their
+existing branches; an omitted dependency never becomes a complete stamp.
+Target proof/cache hooks cover owned-tree, reference-call, callback, integer
+predicate and entry-dependency recursion; cleanup contributes the first rejected
+or accepted existing rule gate. Inliner/cleanup adapters supply stage/source
+coordinates to the same session. Existing work and byte snapshots supply phase
+and inclusive proof deltas, with bounded join/visit/explicit-copy and state/index
+size counters. Request-wide cost counters render before verbose event rows;
+finished solver version rows are retired so earlier owners cannot consume the
+whole request's bookkeeping capacity. Copywork envelopes are labelled separately
+from measured whole-request work; diagnostic events are not a per-debit stream.
+This first increment need not retrofit every existing analysis: any graph client can use the generic
+API without depending on the target package.
+
+The primary engineering model is Clang's
+[flow-sensitive Logger](https://clang.llvm.org/doxygen/classclang_1_1dataflow_1_1Logger.html):
+analysis boundaries, block revisits, element visits, state recording and
+convergence belong to an observer with disabled and textual implementations.
+Its [HTML logger](https://clang.llvm.org/doxygen/HTMLLogger_8cpp_source.html)
+demonstrates linking source, CFG position, iteration and state; a graphical
+backend is optional. Keep L observation limited to facts already computed.
+
+[MLIR's data-flow implementation](https://mlir.llvm.org/doxygen/DataFlowFramework_8cpp_source.html)
+provides the matching dependency/update/worklist event model. Souffle's
+[provenance interface](https://souffle-lang.github.io/provenance) provides
+minimal-height explanations, bounded depth and separately expandable subproofs;
+its [profiler](https://souffle-lang.github.io/profiler) separates rule/iteration,
+copy and tuple counts. These inform focused presentation and optional counters.
+Pacak and Erdweg's
+[Interactive Debugging of Datalog Programs](https://www.pl.informatik.uni-mainz.de/files/2024/06/datalog-debugging.pdf)
+(OOPSLA 2023, DOI 10.1145/3622824) supplies the step-into/step-over interaction
+model. L retains its existing evaluation algorithm; only those inspection
+interfaces are relevant here.
+
 ## The model
 
 An **intermediate representation**, or IR, describes operations and how their

@@ -2,6 +2,7 @@
 options levelb
 namespace lltargetcleanup expose cleanup result
 import rxfnsb
+import llgraphobserve
 import llir
 import llirgraph
 import llrxas
@@ -179,6 +180,8 @@ frame: class
     return
 
 request: class
+  _observer = reference .llgraphobserve..session
+  _observing = .int; _observersession = .int; _observerparent = .int; _observerfacts = .int; _observerrule = .int
   _original = .lltarget..module
   _current = .lltarget..module
   _affected = .string[]
@@ -222,13 +225,60 @@ request: class
   _quietready = .int[]
   _quietvalue = .int[]
   *: factory
-    arg owner = reference .lltarget..module, affected = .string[], work = .int, bytes = .int, entries = .int
+    arg owner = reference .lltarget..module, affected = .string[], work = .int, bytes = .int, entries = .int, ?observer = reference .llgraphobserve..session, parent = 0
     _entries = entries
     _status = 'ok'; _worklimit = work; _bytelimit = bytes; _affected = affected
+    _observing = 0; _observersession = 0; _observerparent = parent; _observerfacts = 0; _observerrule = 0
+    if ?observer then do
+      if <refvalid>(observer) then do
+        recorder = dereference observer
+        _observer = observer; _observersession = recorder.identity(); _observing = recorder.enabled()
+      end
+    end
     if <refvalid>(owner) = 0 then do; _status = 'invalid'; _reason = 'cleanup.owner.expired'; return; end
     source = dereference owner; _original = source; _current = source
     if source.valid() = 0 then do; _status = 'invalid'; _reason = source.error(); end
     if work < 1 | bytes < 1 then do; _status = 'limit'; _reason = 'cleanup.allowance.unavailable'; end
+    return
+  observe: method = .void
+    arg observer = reference .llgraphobserve..session
+    if <refvalid>(observer) = 0 then return
+    observer_ref = observer; recorder = dereference observer_ref
+    _observer = observer; _observersession = recorder.identity(); _observing = recorder.enabled()
+    return
+  observergate: method = .int
+    arg proof = .string, operation = 0, reason = '', outcome = 'reject'
+    if _observing = 0 then return 0
+    if <refvalid>(_observer) = 0 then do; _observing = 0; return 0; end
+    observer_ref = _observer; recorder = dereference observer_ref
+    if recorder.identity() <> _observersession then do; _observing = 0; return 0; end
+    scope = 'cleanup.' || _phase
+    if recorder.interested('target.cleanup',scope) = 0 then return 0
+    filename = ''; linenumber = 0; sourceoffset = 0
+    if operation > 0 then do
+      item = _current.at(operation)
+      if item.valid() then do; at = item.origin(); filename = at.filename(); sourceoffset = at.first(); end
+    end
+    parent = _observerrule; if parent = 0 then parent = _observerparent
+    kind = 'result'; if outcome = 'enter' then kind = 'enter'
+    handle = recorder.reserve(kind,parent,'target.cleanup',scope,proof,_current.identity(),_current.identity(),0,'lltargetcleanup.' || proof,operation,0,0,0,0,0,filename,linenumber)
+    if handle > 0 then do
+      if filename <> '' then do
+        if recorder.room(handle) >= 148 then call recorder.detail(handle,'source.offset',sourceoffset as .string)
+        else call recorder.loss()
+      end
+      if recorder.room(handle) >= length(reason) * 4 + 40 then call recorder.detail(handle,'reason',reason)
+      if outcome <> 'enter' then do
+        call recorder.finish(handle,outcome)
+        if _observerrule > 0 then call recorder.finish(_observerrule,outcome)
+      end
+    end
+    return handle
+  observerflow: method = .void
+    if _observing then ignored = _flow.observe(_observer,'cleanup.' || _phase,_observerfacts)
+    return
+  observerlive: method = .void
+    if _observing then ignored = _live.observe(_observer,'cleanup.' || _phase)
     return
   charge: method = .int
     arg work = .int, bytes = 0
@@ -262,6 +312,7 @@ request: class
   facts: method = .int
     i = .int; j = .int; f = .int; mainfunction = .int; roots = .int[]; domain = .lltargettransfer..domain
     _flowready = 0
+    if _observing then _observerfacts = observergate('facts',0,'fresh selected owner','enter')
     assembler setattrs roots,0
     if charge((_affected[0] + 1) * (_current.procedures() * 2 + 1),_affected[0] * 8 + 8) = 0 then return 0
     do i = 1 to _affected[0]
@@ -281,6 +332,7 @@ request: class
     if charge(_cfg.usedwork(),_cfg.usedbytes()) = 0 then return 0
     if status <> 'ok' then return stop(_cfg.message(),_cfg.status())
     _flow = .lltargetflow..analysis.scopedroots(reference _current,reference _profile,reference _cfg,roots,_worklimit - _work,_bytelimit - _bytes)
+    if _observing then call observerflow()
     _flowwork = 0; _flowbytes = 0; _flowready = 1
     if settle() = 0 then return 0
     assembler setattrs _frames,0; assembler setattrs _selected,0; assembler setattrs _permutedfunctions,0
@@ -480,10 +532,11 @@ request: class
    * pointer: no identity ingress/address capture/physical observer was admitted. */
   stable: method = .int
     arg first = .int, last = .int, value = .lltarget..operand, writes = 1
+    ignored = .int
     index = dereference _cfg.index(); firstblock = _cfg.projectedblock(first); lastblock = _cfg.projectedblock(last)
-    if index.dominates(firstblock,lastblock) = 0 then return 0
+    if index.dominates(firstblock,lastblock) = 0 then do; if _observing then ignored = observergate('stable',last,'not-dominated'); return 0; end
     before = _flow.storageat(first,value.bank(),value.index()); after = _flow.storageat(last,value.bank(),value.index())
-    if writes <> 2 then do; if before.active() = 0 | before.active() <> after.active() then return 0; end
+    if writes <> 2 then do; if before.active() = 0 | before.active() <> after.active() then do; if _observing then ignored = observergate('stable',last,'active-identity'); return 0; end; end
     pending = .int[]; seen = .int[]
     assembler setattrs pending,0; assembler setattrs seen,0
     pending[1] = lastblock; head = 1
@@ -495,19 +548,19 @@ request: class
       if seen[block] | block = firstblock then iterate
       seen[block] = 1
       if charge(index.predecessors(block) + 1,16) = 0 then return 0
-      if index.predecessors(block) = 0 then return 0
+      if index.predecessors(block) = 0 then do; if _observing then ignored = observergate('stable',last,'missing-ingress'); return 0; end
       do i = 1 to index.predecessors(block)
         p = index.predecessor(block,i); op = _cfg.sourceop(index.firstop(p))
-        if op = 0 then return 0
-        if index.blockfunction(p) <> f then return 0
+        if op = 0 then do; if _observing then ignored = observergate('stable',last,'missing-source-op'); return 0; end
+        if index.blockfunction(p) <> f then do; if _observing then ignored = observergate('stable',last,'foreign-ingress'); return 0; end
         item = _current.at(op)
         do j = 1 to _cfg.outedges(op)
           edge = _cfg.outedge(op,j)
           if edge.targetblock() <> block | _flow.edgefeasible(edge.id()) = 0 then iterate
-          if edge.role() <> 'normal' & _flow.defaultignore(edge.id()) = 0 then return 0
+          if edge.role() <> 'normal' & _flow.defaultignore(edge.id()) = 0 then do; if _observing then ignored = observergate('stable',last,'delivery-effects'); return 0; end
         end
         if op <> first & item.kind() = 'instruction' then do
-          if touches(item,value,writes) then return 0
+          if touches(item,value,writes) then do; if _observing then ignored = observergate('stable',last,'source-effects'); return 0; end
         end
         if charge(1,8) = 0 then return 0
         pending[pending[0] + 1] = p
@@ -516,6 +569,7 @@ request: class
     return 1
   touches: method = .int
     arg item = .lltarget..record, value = .lltarget..operand, writes = 1
+    ignored = .int
     catalog = .llrxascatalog..catalog(); values = .object[]; f = item.procedureid()
     call objectarraydrop values
     do n = 1 to item.operands(); values[n] = item.operand(n) as .object; end
@@ -530,7 +584,7 @@ request: class
       if writes = 0 then relevant = catalog.reads(item.opcode(),i)
       if relevant = 0 then iterate
       binding = _flow.storageat(item.id(),operand.bank(),operand.index())
-      if binding.active() = source.active() & source.active() > 0 then return 1
+      if binding.active() = source.active() & source.active() > 0 then do; if _observing then ignored = observergate('touches',item.id(),'same-active'); return 1; end
       if binding.active() = 0 then do
         if value.bank() <> 'r' then return 1
         if _frames[f].kind(value.index()) <> 1 then return 1
@@ -539,8 +593,8 @@ request: class
     instruction = _profile.instruction(item.id())
     do i = 1 to instruction.actions()
       action = instruction.action(i)
-      if action.kind() = 'unknown' | (action.kind() = 'external' & action.intrinsicfootprint() = 0) then return 1
-      if action.kind() = 'callback' then do; if _flow.callbackpossibleat(item.id(),i) then return 1; end
+      if action.kind() = 'unknown' | (action.kind() = 'external' & action.intrinsicfootprint() = 0) then do; if _observing then ignored = observergate('touches',item.id(),'unknown-effect'); return 1; end
+      if action.kind() = 'callback' then do; if _flow.callbackpossibleat(item.id(),i) then do; if _observing then ignored = observergate('touches',item.id(),'callback'); return 1; end; end
       if wordpos(action.kind(),'link unlink swap') > 0 & action.subject() > 0 then do
         ref = _profile.ref(action.subject())
         if ref.bank() = value.bank() & ref.index() = value.index() then return 1
@@ -993,6 +1047,7 @@ request: class
     if charge(_access.usedwork(),_access.usedbytes()) = 0 then return 0
     if _access.valid() = 0 then return stop(_access.message(),_access.status())
     _live = index.accessliveness(reference _access,_worklimit - _work,_bytelimit - _bytes)
+    if _observing then call observerlive()
     if charge(_live.usedwork(),_live.usedbytes()) = 0 then return 0
     if _live.valid() = 0 then return stop(_live.message(),_live.status())
     return settle()
@@ -1083,7 +1138,7 @@ request: class
   coalesce: method = .int
     i = .int; j = .int; k = .int; f = .int; start = .int; first = .int; d = .int; allowed = .int
     source = .lltarget..operand; destination = .lltarget..operand; value = .lltarget..operand
-    item = .lltarget..record
+    item = .lltarget..record; ignored = .int
     catalog = .llrxascatalog..catalog(); index = dereference _cfg.index()
     if charge(_current.records() * 2) = 0 then return 0
     do i = _current.records() to 1 by -1
@@ -1094,25 +1149,29 @@ request: class
       if ordinal < 1 | catalog.transportcomponents(item.opcode()) <> catalog.componentmask('all') | quiet(item) = 0 then iterate
       destination = item.operand(1); source = item.operand(ordinal)
       if destination.kind() <> 'R' | source.kind() <> 'R' | destination.bank() <> 'r' | source.bank() <> 'r' then iterate
-      if _frames[f].kind(source.index()) <> 1 | _frames[f].kind(destination.index()) <> 1 then iterate
+      if _observing then do
+        _observerrule = 0
+        _observerrule = observergate('coalesce',item.id(),'whole-COPY candidate','enter')
+      end
+      if _frames[f].kind(source.index()) <> 1 | _frames[f].kind(destination.index()) <> 1 then do; if _observing then ignored = observergate('coalesce',item.id(),'not-isolated-scalars'); iterate; end
       targetindex = _frames[f].redirect(destination.index())
       destination = _frames[f].value(targetindex)
-      if source.index() = destination.index() then iterate
-      if _frames[f].last(source.index()) <> i then iterate
-      first = _frames[f].first(source.index()); if first = 0 | first >= i then iterate
+      if source.index() = destination.index() then do; if _observing then ignored = observergate('coalesce',item.id(),'same-register'); iterate; end
+      if _frames[f].last(source.index()) <> i then do; if _observing then ignored = observergate('coalesce',item.id(),'source-not-last'); iterate; end
+      first = _frames[f].first(source.index()); if first = 0 | first >= i then do; if _observing then ignored = observergate('coalesce',item.id(),'missing-initializer'); iterate; end
       writer = _current.record(first); start = writer.id()
-      if writer.kind() <> 'instruction' | _drop[writer.id()] | quiet(writer) = 0 then iterate
+      if writer.kind() <> 'instruction' | _drop[writer.id()] | quiet(writer) = 0 then do; if _observing then ignored = observergate('coalesce',item.id(),'initializer-effects'); iterate; end
       value = writer.operand(1)
-      if value.kind() <> 'R' | value.bank() <> 'r' | value.index() <> source.index() then iterate
-      if wholedefinition(writer,1) = 0 then iterate
+      if value.kind() <> 'R' | value.bank() <> 'r' | value.index() <> source.index() then do; if _observing then ignored = observergate('coalesce',item.id(),'not-source-definition'); iterate; end
+      if wholedefinition(writer,1) = 0 then do; if _observing then ignored = observergate('coalesce',item.id(),'not-whole-definition'); iterate; end
       d = _frames[f].domain(source.index())
-      if _live.domainafter(_cfg.projectedop(item.id()),d) then iterate
+      if _live.domainafter(_cfg.projectedop(item.id()),d) then do; if _observing then ignored = observergate('coalesce',item.id(),'source-live-after'); iterate; end
       actualdestination = item.operand(1)
       d = _frames[f].domain(actualdestination.index())
-      if _live.domainbefore(_cfg.projectedop(start),d) then iterate
+      if _live.domainbefore(_cfg.projectedop(start),d) then do; if _observing then ignored = observergate('coalesce',item.id(),'actual-old-dest-live'); iterate; end
       d = _frames[f].domain(destination.index())
-      if _live.domainbefore(_cfg.projectedop(start),d) then iterate
-      if stable(start,item.id(),destination) = 0 then iterate
+      if _live.domainbefore(_cfg.projectedop(start),d) then do; if _observing then ignored = observergate('coalesce',item.id(),'ultimate-old-dest-live'); iterate; end
+      if stable(start,item.id(),destination) = 0 then do; if _observing then ignored = observergate('coalesce',item.id(),'destination-not-stable'); iterate; end
       allowed = 1
       do j = first to i - 1
         observed = _current.record(j)
@@ -1123,13 +1182,15 @@ request: class
           if index.dominates(_cfg.projectedblock(start),_cfg.projectedblock(observed.id())) = 0 then allowed = 0
         end
       end
-      if allowed = 0 then iterate
+      if allowed = 0 then do; if _observing then ignored = observergate('coalesce',item.id(),'source-use-not-dominated'); iterate; end
+      if _observing then ignored = observergate('coalesce',item.id(),'checked family','accept')
       call _frames[f].familymark(source.index())
       call _frames[f].familymark(actualdestination.index())
       call _frames[f].familymark(targetindex)
       call _frames[f].redirectto(source.index(),targetindex)
       _drop[item.id()] = 1; _changes = _changes + 1
     end
+    _observerrule = 0
     /* Redirect only this connected whole-result lifetime, never all producers
      * opportunistically read from other staged edits. */
     do i = 1 to _current.records()
@@ -1436,6 +1497,8 @@ request: class
  * names affected procedures and debits returned work/bytes even on refusal.
  * Failure returns the original owner; callers need no partial rollback. */
 cleanup: procedure = .lltargetcleanup..result
-  arg owner = reference .lltarget..module, affected = .string[], work = 1000000, bytes = 67108864, entries = 1000000
-  request = .request(owner,affected,work,bytes,entries)
+  arg owner = reference .lltarget..module, affected = .string[], work = 1000000, bytes = 67108864, entries = 1000000, ?observer = reference .llgraphobserve..session, parent = 0
+  request = .request
+  if ?observer then request = .request(owner,affected,work,bytes,entries,observer,parent)
+  else request = .request(owner,affected,work,bytes,entries)
   return request.run()

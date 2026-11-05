@@ -262,6 +262,11 @@ Optional IR packages have separate targets and images:
 `rxfnsl_analysis` supplies [graphs and proofs](doc/ir-design.md),
 `rxfnsl_rxas` supplies [RXAS records and register assignment](doc/rxas-design.md),
 and `rxfnsl_execute` supplies [bounded IR execution](doc/execute-design.md).
+The analysis package's `llgraphobserve` shared observer and passive
+graph/proof API are specified in the
+[IR guide](doc/ir-design.md#passive-graph-and-proof-observation-implementation-contract)
+under IN2-DIAG01. Graph clients use that generic module; RXAS/inliner only adapt
+their cached facts and source coordinates.
 Select them through imports and linking; normal SDK installation delivers all
 four images. Building the individual `rxfnsl` target prepares only the core and
 its base dependency. Optional packages do not enter grammar bootstrap or static
@@ -270,7 +275,7 @@ targets merely because they ship with the SDK.
 | Image / target | Public modules | Runtime image dependencies |
 |---|---|---|
 | `rxfnsl.rxbin` / `rxfnsl` | Core source, AST, IR and transformations | `library.rxbin` |
-| `rxfnsl-analysis.rxbin` / `rxfnsl_analysis` | `llirgraph`, `llireffects` | Core and `library.rxbin` |
+| `rxfnsl-analysis.rxbin` / `rxfnsl_analysis` | `llgraphobserve`, `llirgraph`, `llireffects` | Core and `library.rxbin` |
 | `rxfnsl-rxas.rxbin` / `rxfnsl_rxas` | `llrxascatalog`, `llrxas` | `library.rxbin` |
 | `rxfnsl-execute.rxbin` / `rxfnsl_execute` | `llirexecute` | Core, analysis and `library.rxbin` |
 

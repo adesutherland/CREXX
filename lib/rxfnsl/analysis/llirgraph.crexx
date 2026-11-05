@@ -3,6 +3,7 @@ options levelb
 namespace llirgraph expose edgeprofile index cycles access live
 import rxfnsb
 import llir
+import llgraphobserve
 
 boot: initialiser expose serial
   serial = 0
@@ -1393,27 +1394,87 @@ live: class
   _slots = .int
   _in = .binary
   _out = .binary
+  _observer = reference .llgraphobserve..session
+  _observing = .int; _observerscope = .string; _observerrun = .int; _observerrevision = .int; _observersession = .int
   *: factory
     arg owner = reference .llirgraph..index, work = 1000000, bytes = 67108864
     _owner = owner; _status = 'building'; _message = ''; _work = 0; _bytes = 0; _worklimit = work
     _bytelimit = bytes; _projected = 0
+    _observing = 0; _observerrun = 0; _observersession = 0; _observerrevision = 0; _observerscope = ''
     return
   projected: factory
     arg owner = reference .llirgraph..index, projection = reference .llirgraph..access, work = 1000000, bytes = 67108864
     _owner = owner; _status = 'building'; _message = ''; _work = 0; _bytes = 0; _worklimit = work
     _bytelimit = bytes; _projected = 1; _projection = projection
+    _observing = 0; _observerrun = 0; _observersession = 0; _observerrevision = 0; _observerscope = ''
     return
+  /** Attach before evaluation. Observation is optional and never reruns work. */
+  observe: method = .int
+    arg observer = reference .llgraphobserve..session, scope = ''
+    if _status <> 'building' | <refvalid>(observer) = 0 then return 0
+    recorder = dereference observer
+    _observer = observer; _observerscope = scope; _observing = recorder.interested('ir.live',scope); _observersession = recorder.identity()
+    return _observing
+  traceevent: method = .int
+    arg kind = .string, block = 0, domain = 0, version = 0, complete = 0, parent = -1
+    if _observing = 0 then return 0
+    if parent < 0 then parent = _observerrun
+    observer_ref = _observer; recorder = dereference observer_ref
+    return recorder.reserve(kind,parent,'ir.live',_observerscope,'solve',_identity,_observerrevision,_observerrun,'llirgraph.live.run',0,domain,0,0,version,complete,'',0,block)
+  tracenote: method = .int
+    arg kind = .string, handle = 0, first = 0, second = 0, label = ''
+    if _observing = 0 then return 0
+    observer_ref = _observer; recorder = dereference observer_ref
+    terminal = .int; terminalkind = .string; ignored = .int
+    select kind
+      when 'identity' then return recorder.identity()
+      when 'version' then return recorder.version(_observerrun,label,first)
+      when 'dependency' then call recorder.depends(handle,label,first)
+      when 'enqueue' then call recorder.enqueue(handle,first,second,label)
+      when 'change' then do
+        call recorder.change(handle,'live-in',first as .string,second as .string)
+        call recorder.seal(handle)
+      end
+      when 'visit' then do
+        call recorder.seal(handle); call recorder.finish(handle,'visited')
+        ignored = recorder.counter('ir.live:' || _observerscope || ':visits')
+      end
+      when 'finish' then do
+        terminalkind = 'failure'; if _status = 'ok' then terminalkind = 'convergence'
+        terminal = traceevent(terminalkind)
+        call recorder.finish(terminal,_status,_work,_bytes)
+        call recorder.finish(_observerrun,_status,_work,_bytes)
+        call recorder.retireversions(_observerrun)
+        ignored = recorder.counter('ir.live:' || _observerscope || ':work',_work)
+        ignored = recorder.counter('ir.live:' || _observerscope || ':bytes',_bytes)
+      end
+      otherwise nop
+    end
+    return 1
   run: method = .void
+    if _status <> 'building' then return
+    if _observing then do; if <refvalid>(_observer) = 0 then _observing = 0; end
+    if _observing then do; if tracenote('identity') <> _observersession then _observing = 0; end
+    call solve()
+    if _observing then call tracenote('finish')
+    return
+  solve: method = .void
     if _status <> 'building' then return
     work = _worklimit; bytes = _bytelimit; owner = _owner
     b = .int; f = .int; offset = .int; i = .int; s = .int; at = .int; op = .int; p = .int; source = .int
     projection = .llirgraph..access; kind = .int
+    visit = .int; delta = .int; firstdelta = .int
+    queuedelta = .int; oldbefore = .int; stamp = .int; ignored = .int
     projection_ref = _projection
     if work < 1 | bytes < 1 then do; call reject('limit','LL_RESOURCE_LIMIT: ir.live budgets must be positive'); return; end
     if <refvalid>(owner) = 0 then do; call reject('invalid','LL_IR_GRAPH_OWNER: index expired'); return; end
     graph = dereference owner
     if graph.valid() = 0 then do; call reject('invalid','LL_IR_GRAPH_OWNER: index unavailable'); return; end
     _identity = graph.identity(); _blocks = graph.blocks(); _slots = graph.slots()
+    if _observing then do
+      _observerrevision = graph.revision()
+      _observerrun = traceevent('run',0,0,0,0,0)
+    end
     if _projected then do
       if <refvalid>(projection_ref) = 0 then do; call reject('invalid','LL_IR_GRAPH_OWNER: access projection expired'); return; end
     end
@@ -1478,6 +1539,10 @@ live: class
       if spend(1) = 0 then return
       b = graph.rpo(p)
       tail = tail + 1; pending[tail] = b; queued[b] = 1; waiting = waiting + 1
+      if _observing then do
+        queuedelta = traceevent('enqueue',b)
+        call tracenote('enqueue',queuedelta,b,0,'initial')
+      end
     end
     /* Union/kill on a finite Boolean lattice only adds bits. Wake predecessors
      * when live-in changes; the ring holds at most one pending block. */
@@ -1485,6 +1550,10 @@ live: class
       b = pending[head]; head = head + 1
       if head > _blocks then head = 1
       waiting = waiting - 1; queued[b] = 0; changed = 0
+      if _observing then do
+        firstdelta = 0; stamp = tracenote('version',0,0,0,'block.' || b)
+        visit = traceevent('visit',b,0,stamp,stamp >= 0)
+      end
       f = graph.blockfunction(b); offset = (b - 1) * _slots
       do i = 1 to functiondomains(f)
         if spend(1) = 0 then return
@@ -1499,6 +1568,10 @@ live: class
           do j = 1 to graph.successors(b)
             if spend(1) = 0 then return
             target = graph.successor(b,j); incoming = <at..u8>((target - 1) * _slots + s - 1) _in
+            if _observing then do
+              stamp = tracenote('version',0,0,0,'block.' || target)
+              call tracenote('dependency',visit,stamp,0,'successor.' || target)
+            end
             if _projected then do
               if spend(projection.edgeaccesses(terminal,j) * 3 + 1) = 0 then return
               edgeuse = projection.edgehas(terminal,j,s,1) | projection.edgehas(terminal,j,s,2)
@@ -1509,7 +1582,19 @@ live: class
         end
         before = <at..u8>(at) use | (after & (<at..u8>(at) kill = 0))
         <at..u8>(at) _out = after
-        if before <> <at..u8>(at) _in then do; <at..u8>(at) _in = before; changed = 1; end
+        oldbefore = <at..u8>(at) _in
+        if before <> oldbefore then do
+          <at..u8>(at) _in = before; changed = 1
+          if _observing then do
+            delta = traceevent('change',b,s,oldbefore,1,visit)
+            call tracenote('change',delta,oldbefore,before)
+            if firstdelta = 0 then firstdelta = delta
+          end
+        end
+      end
+      if _observing then do
+        if changed then stamp = tracenote('version',0,1,0,'block.' || b)
+        call tracenote('visit',visit)
       end
       if changed then do p = 1 to graph.predecessors(b)
         if spend(1) = 0 then return
@@ -1518,6 +1603,10 @@ live: class
           tail = tail + 1
           if tail > _blocks then tail = 1
           pending[tail] = source; queued[source] = 1; waiting = waiting + 1
+          if _observing then do
+            queuedelta = traceevent('enqueue',source)
+            call tracenote('enqueue',queuedelta,source,firstdelta,'live-in.changed')
+          end
         end
       end
     end

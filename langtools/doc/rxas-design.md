@@ -520,83 +520,47 @@ identity checks remain invariant because coalescing never rebinds pointers.
 Catalogue accesses use original operand ordinals, with typed TRACE references
 handled as metadata observations.
 
-## Focused proof observer (design only)
+## Focused proof observer
 
 IN2-DIAG01 in the [toolchain plan](../../research/level-l/toolchain/PLAN.md)
-proposes an opt-in observer of the existing shared analyses. Select a proof,
-procedure or source operation, optionally narrowing to a domain and storage.
-The useful question is why that proof needed a fact and why a particular fact
-change caused more work. Start with a text view and a disabled observer whose
-guard avoids constructing diagnostic payloads. Permanent code and public
-interfaces remain unimplemented pending design review.
+owns qualification of the shared observer. Its generic objects, strict keys,
+passive snapshots, bounds and subproof contract belong to the
+[IR guide](ir-design.md#passive-graph-and-proof-observation-implementation-contract).
+The target package supplies adapters to existing facts and decisions; it adds no
+solver, executable certificate, VM instruction or frontend policy.
 
-Use the exact owner/revision, proof/query name, operation or edge, domain and
-storage generation as logical coordinates. Record the actual input checkpoint
-and dependency versions separately: equal query coordinates alone do not imply
-equal inputs during solving. Owner replacement starts a new identity space.
-Register spelling is display information: slot, active/base/entry storage and
-generation are distinct identities. Cell-arena handles and semantic value IDs
-are distinct too; unknown literals with different semantic IDs are not
-automatically equal.
-Show the analysis implementation call site alongside the target source span.
-The event vocabulary covers request/enter, dependency, result/exit, cache hit or
-miss, run start/end, block/operation visit, changed fact, enqueue cause and
-convergence. Each enqueue points to its changed dependency and first differing
-fact; caller requeues distinguish a whole-state comparison from the particular
-result requested by the caller.
-Initial scheduling, changed-edge work, forced return revisits and owner
-invalidation have distinct causes. An active cycle can have a valid recursion
-guard; show that guard and its outcome before classifying a fault.
+The inliner API appends an optional borrowed session to `prepare`, `request`
+and `rewrite`; shared cleanup accepts that same session and causal parent.
+Existing callers and defaults are unchanged. Each fresh target flow and generic
+liveness owner attaches the session before its first evaluation, tagged with
+its expansion/cleanup scope. Target flow reports existing solve/freeze/query
+work, proof/cache outcomes and owning comparison/requeue causes. Cleanup reports
+its actual first rejected or accepted gate without asking another proof.
 
-Keep a bounded ring around a selected request or repeated dependency, plus
-small counters. Bound retained bytes, cumulative output bytes and each displayed
-payload as well as depth/events; enforce these bounds before materializing a
-large literal or vector for display. Present a shallow explanation with visible
-truncation counts and expandable subproof handles. Expansion inspects already recorded or existing cached
-facts; it invokes no additional proof or satisfiability query.
-Metered getters that materialize descriptors or debit the analysis are not safe
-observer reads; use owner-supplied already available snapshots instead of
-suppressing their legitimate charges. Repeated visits,
-an active request, changed complete inputs, cache reuse and a fresh owner are
-separate observations. Compare facts using their owning equality, including
-availability, presence, literals, origins, conversions and alias information;
-display interned descriptor IDs separately. Fresh IDs or a loop iteration alone
-establish no algorithmic error. Diagnostic truncation must be explicit, with
-the observed causal prefix retained. The observer preserves evaluation order,
-scheduling, cache contents and ordinary work/byte limits. Trace output is
-temporary diagnostic material, not an executable proof certificate or an
-archive in Git.
+The CLI accepts `--proof-trace`, `--proof-focus` and the bounds
+`--proof-events`, `--proof-bytes`, `--proof-output-bytes`, `--proof-depth` and
+`--proof-payload`. Focus is one semicolon-separated `key=value` argument using
+algorithm, scope, proof, op, domain, storage, source and line; absent coordinates
+are wildcards. For example,
+`--proof-trace --proof-focus 'scope=cleanup;proof=ownedtree'` selects cleanup's
+proof family. Scope matching is a strict textual prefix. RXAS origins already
+provide a source name and zero-based byte offset, not a line: adapters record
+`source.offset` and mark the line unavailable. Use operation/source focus for
+these records; line focus applies only to producers that already know a line.
 
-The primary engineering model is Clang's
-[flow-sensitive Logger](https://clang.llvm.org/doxygen/classclang_1_1dataflow_1_1Logger.html):
-analysis boundaries, block revisits, element visits, state recording and
-convergence belong to an observer with disabled and textual implementations.
-Its [HTML logger](https://clang.llvm.org/doxygen/HTMLLogger_8cpp_source.html)
-demonstrates linking source, CFG position, iteration and state; a graphical
-backend is optional. Keep L observation limited to facts already computed.
+One bounded stderr dump follows normal request execution, including refusal or
+failure. It preserves generated RXAS, ordinary IN2 result/cost lines and
+optional-cleanup rollback. API consumers inspect owned bounded event snapshots
+and retained subproofs; expansion never invokes a producer query. Incomplete or
+expired input evidence cannot prove unchanged recursion. A legitimate changing
+fixed point, a cache hit and an effective recursion guard remain distinct from
+an unguarded complete-input cycle witness.
 
-[MLIR's data-flow implementation](https://mlir.llvm.org/doxygen/DataFlowFramework_8cpp_source.html)
-provides the matching dependency/update/worklist event model. Souffle's
-[provenance interface](https://souffle-lang.github.io/provenance) provides
-minimal-height explanations, bounded depth and separately expandable subproofs;
-its [profiler](https://souffle-lang.github.io/profiler) separates rule/iteration,
-copy and tuple counts. These inform focused presentation and optional counters.
-Pacak and Erdweg's
-[Interactive Debugging of Datalog Programs](https://www.pl.informatik.uni-mainz.de/files/2024/06/datalog-debugging.pdf)
-(OOPSLA 2023, DOI 10.1145/3622824) supplies the step-into/step-over interaction
-model. L retains its existing evaluation algorithm; only those inspection
-interfaces are relevant here.
-
-Qualification first enables a selected observer through the normal CLI and
-callable API without source edits. Use the maintained integer-loop example at
-ordinary defaults with cleanup; compare observer off/on results, resource limits
-and decisions, and generated program. Inspect its selected causal chain, detect
-an intentional unchanged-dependency cycle, and keep a legitimate changing loop
-or guarded cycle free of false fault reports. Small event, retained/output-byte
-and payload-display bounds must visibly truncate while preserving the causal
-prefix and subproof handles. Existing owner/stale/alias controls cover affected
-contracts. Neither repeated events nor instrumentation itself constitutes
-evidence of a solver defect.
+Observe results and costs at unchanged normal allowances before using the
+trace to select a repair. Source/site, query coordinates and storage identities
+remain distinct; an arena handle is not a semantic value ID. Metered getters or
+additional equality/proof traversals are not observer reads. Temporary diagnostic
+output is inspected and deleted, never retained as a trace archive in Git.
 
 ## Maintained checks and current boundary
 

@@ -2,6 +2,7 @@
 options levelb
 namespace lltargetflow expose analysis analyse valuefact storagefact lifetimefact entryread entrycoveragefact entrydemand targetfact invocationfact abicallbackfact abirow abiresource ownedtreefact callbackfact conversionfact
 import rxfnsb
+import llgraphobserve
 import llir
 import llirgraph
 import lltarget
@@ -728,6 +729,13 @@ cellarena: class
     if offset < 0 then do; if number < -9223372036854775808 - offset then return defaultid(1,0,0); end
     value = .cell('constant',0,0,'defined','present',.lltarget..operand.integer(number + offset))
     return intern(value)
+  observedifference: method = .void
+    arg contextid = .int, field = .string, storage = .int, domain = .int, old = .int, fresh = .int, oldtext = '', newtext = ''
+    budget_ref = _budget; owner = dereference budget_ref
+    /* The owning comparison supplies primitives. Never fetch a complex
+     * array receiver merely to display its header after the comparison. */
+    handle = owner.observedifference(contextid,field,storage,domain,old,fresh,oldtext,newtext)
+    return
   at: method = .cell
     arg id = .int
     if id < 1 | id > _cells[0] then return .cell()
@@ -1141,31 +1149,58 @@ state: class
       call result.putid(storage,domain,id)
     end
     return result
+  reportdifference: method = .void
+    arg contextid = .int, field = .string, storage = .int, domain = .int, old = .int, fresh = .int, oldtext = '', newtext = ''
+    arena_ref = arenaref()
+    if <refvalid>(arena_ref) = 0 then return
+    arena = dereference arena_ref
+    call arena.observedifference(contextid,field,storage,domain,old,fresh,oldtext,newtext)
+    return
   same: method = .int
-    arg other = .state, exact = 0
-    i = .int
+    arg other = .state, exact = 0, observation = 0
+    i = .int; oldnumber = .int; newnumber = .int; oldtext = .string; newtext = .string
     if _checkpoint > 0 & _checkpoint = other.checkpointid() then do
       if other.sealedby(_source) then return 1
     end
-    if ready() <> other.ready() | isunknown() <> other.isunknown() | registers() <> other.registers() | count() <> other.count() then return 0
-    if exact then do; if domains() <> other.domains() then return 0; end
+    oldnumber = ready(); newnumber = other.ready()
+    if oldnumber <> newnumber then do; if observation > 0 then call reportdifference(observation,'ready',0,0,oldnumber,newnumber); return 0; end
+    oldnumber = isunknown(); newnumber = other.isunknown()
+    if oldnumber <> newnumber then do; if observation > 0 then call reportdifference(observation,'unknown',0,0,oldnumber,newnumber); return 0; end
+    oldnumber = registers(); newnumber = other.registers()
+    if oldnumber <> newnumber then do; if observation > 0 then call reportdifference(observation,'register.extent',0,0,oldnumber,newnumber); return 0; end
+    oldnumber = count(); newnumber = other.count()
+    if oldnumber <> newnumber then do; if observation > 0 then call reportdifference(observation,'cell.extent',0,0,oldnumber,newnumber); return 0; end
+    if exact then do
+      oldnumber = domains(); newnumber = other.domains()
+      if oldnumber <> newnumber then do; if observation > 0 then call reportdifference(observation,'domain.extent',0,0,oldnumber,newnumber); return 0; end
+    end
     do i = 1 to registers()
-      if mapping(i) <> other.mapping(i) | base(i) <> other.base(i) | slot(i) <> other.slot(i) then return 0
-      if lifetime(i) <> other.lifetime(i) | generation(i) <> other.generation(i) then return 0
+      oldnumber = mapping(i); newnumber = other.mapping(i)
+      if oldnumber <> newnumber then do; if observation > 0 then call reportdifference(observation,'active',i,0,oldnumber,newnumber); return 0; end
+      oldnumber = base(i); newnumber = other.base(i)
+      if oldnumber <> newnumber then do; if observation > 0 then call reportdifference(observation,'base',i,0,oldnumber,newnumber); return 0; end
+      oldnumber = slot(i); newnumber = other.slot(i)
+      if oldnumber <> newnumber then do; if observation > 0 then call reportdifference(observation,'slot',i,0,oldnumber,newnumber); return 0; end
+      oldtext = lifetime(i); newtext = other.lifetime(i)
+      if oldtext <> newtext then do; if observation > 0 then call reportdifference(observation,'lifetime',i,0,0,0,oldtext,newtext); return 0; end
+      oldnumber = generation(i); newnumber = other.generation(i)
+      if oldnumber <> newnumber then do; if observation > 0 then call reportdifference(observation,'generation',i,0,oldnumber,newnumber); return 0; end
     end
     do i = 1 to max(capacityextent(),other.capacityextent())
-      if capacityclean(i) <> other.capacityclean(i) then return 0
+      oldnumber = capacityclean(i); newnumber = other.capacityclean(i)
+      if oldnumber <> newnumber then do; if observation > 0 then call reportdifference(observation,'capacity',i,0,oldnumber,newnumber); return 0; end
     end
     do i = 1 to count()
       storage = cellstorage(i); domain = celldomain(i)
-      if other.hascell(storage,domain) = 0 then return 0
+      if other.hascell(storage,domain) = 0 then do; if observation > 0 then call reportdifference(observation,'explicit-key',storage,domain,1,0); return 0; end
       otherarena = other.arenaref()
       if _arena <refsame> otherarena then do
-        if idat(storage,domain) <> other.idat(storage,domain) then return 0
+        oldnumber = idat(storage,domain); newnumber = other.idat(storage,domain)
+        if oldnumber <> newnumber then do; if observation > 0 then call reportdifference(observation,'descriptor',storage,domain,oldnumber,newnumber); return 0; end
       end
       else do
         value = cellat(i); incoming = other.at(storage,domain,0)
-        if value.same(incoming) = 0 then return 0
+        if value.same(incoming) = 0 then do; if observation > 0 then call reportdifference(observation,'cross-arena.descriptor',storage,domain,0,0); return 0; end
       end
     end
     return 1
@@ -2333,6 +2368,10 @@ replaycache: class
  */
 analysis: class
   _owner = reference .lltarget..module
+  _observer = reference .llgraphobserve..session
+  _observing = .int; _observersession = .int; _observerscope = .string
+  _observerrun = .int; _observerparent = .int; _observerrevision = .int; _observerchange = .int
+  _observermaxcells = .int; _observermaxindex = .int; _observermaxcopy = .int; _observerdepth = .int; _observerreported = .int
   _scoped = .int
   _scoperoots = .int[]
   _scope = .int[]
@@ -2459,15 +2498,140 @@ analysis: class
   *: factory
     arg owner = reference .lltarget..module, transfers = reference .lltargettransfer..profile, cfg = reference .lltargetcfg..graph, work = 1000000, bytes = 67108864
     _owner = owner; _transfers = transfers; _cfg = cfg; _identity = nextidentity()
+    _observing = 0; _observerrun = 0; _observerparent = 0; _observersession = 0
+    _observerchange = 0; _observermaxcells = 0; _observermaxindex = 0; _observermaxcopy = 0; _observerdepth = 0; _observerreported = 0
     _worklimit = work; _bytelimit = bytes; _status = 'building'; _message = ''; _workstage = 1
     return
   /** Run the same solver over one caller's exact structural dependency cone.
    * Ancestors preserve observer/handler ingress; their forward dependencies
    * preserve return and context facts. Omitted procedures remain unknown.
    * The default factory retains its whole-owner contract. */
+  /** Attach one passive request recorder before the first evaluation. */
+  observe: method = .int
+    arg observer = reference .llgraphobserve..session, scope = '', parent = 0
+    if _status <> 'building' | <refvalid>(observer) = 0 then return 0
+    observer_ref = observer; recorder = dereference observer_ref
+    _observer = observer; _observersession = recorder.identity(); _observerscope = scope; _observerparent = parent
+    _observing = recorder.interested('target.flow',scope)
+    if _observing then call observeridentity()
+    return _observing
+  observeridentity: method = .void
+    _observerrevision = 0
+    owner_ref = _owner
+    if <refvalid>(owner_ref) = 0 then do; _observing = 0; return; end
+    source = dereference owner_ref
+    _observerrevision = source.identity()
+    return
+  traceevent: method = .int
+    arg kind = .string, proof = 'solve', site = 'lltargetflow.run', operation = 0, domain = 0, storage = 0, version = 0, complete = 0, parent = -1, block = 0, edge = 0
+    if _observing = 0 then return 0
+    if <refvalid>(_observer) = 0 then do; _observing = 0; return 0; end
+    observer_ref = _observer; recorder = dereference observer_ref
+    if recorder.identity() <> _observersession then do; _observing = 0; return 0; end
+    if parent < 0 then do
+      parent = _observerparent
+      if parent = 0 then parent = _observerrun
+    end
+    filename = ''; linenumber = 0; sourceoffset = 0
+    if operation > 0 & (_workstage >= 3 | _status = 'ok') then do
+      owner_ref = _owner; source = dereference owner_ref
+      item = source.at(operation)
+      if item.valid() then do; at = item.origin(); filename = at.filename(); sourceoffset = at.first(); end
+    end
+    handle = recorder.reserve(kind,parent,'target.flow',_observerscope,proof,_observerrevision,_observerrevision,_identity,site,operation,domain,storage,0,version,complete,filename,linenumber,block,edge)
+    if handle > 0 & filename <> '' then do
+      if recorder.room(handle) >= 148 then call recorder.detail(handle,'source.offset',sourceoffset as .string)
+      else call recorder.loss()
+    end
+    return handle
+  observedifference: method = .int
+    arg contextid = .int, field = .string, storage = .int, domain = .int, old = .int, fresh = .int, oldtext = '', newtext = ''
+    if _observing = 0 then return 0
+    observer_ref = _observer; recorder = dereference observer_ref
+    contextview = recorder.event(contextid)
+    if contextview.status() <> 'ok' then return 0
+    valuestorage = storage
+    if wordpos(field,'active base slot') > 0 then valuestorage = 0
+    handle = traceevent('change','solve',contextview.site(),contextview.operation(),domain,valuestorage,0,0,contextid,contextview.block(),contextview.edge())
+    if handle > 0 then do
+      if wordpos(field,'active base slot') > 0 then call recorder.detail(handle,'register.id',storage as .string)
+      if field = 'cross-arena.descriptor' then do
+        if recorder.room(handle) >= 160 then do
+          call recorder.detail(handle,'field','cross-arena')
+          call recorder.detail(handle,'delta','unavailable')
+        end
+      end
+      else if recorder.room(handle) >= 160 then do
+        if oldtext <> '' | newtext <> '' then call recorder.change(handle,field,oldtext,newtext)
+        else call recorder.change(handle,field,old as .string,fresh as .string)
+      end
+      evidence = 'scalar-diff'
+      if field = 'descriptor' then evidence = 'canonical-diff'
+      if field = 'cross-arena.descriptor' then evidence = 'compared-diff'
+      if field = 'explicit-key' then evidence = 'structural-diff'
+      call recorder.finish(handle,evidence)
+    end
+    _observerchange = handle
+    return handle
+  tracenote: method = .int
+    arg kind = .string, handle = 0, label = '', first = 0, second = 0
+    if _observing = 0 then return 0
+    observer_ref = _observer; recorder = dereference observer_ref
+    if handle = 0 & wordpos(kind,'identity finish counter version querydone') = 0 then return 0
+    select kind
+      when 'identity' then return recorder.identity()
+      when 'cache' then call recorder.cache(handle,label)
+      when 'guard' then call recorder.guard(handle,label,'blocked')
+      when 'result' then do
+        if _status = 'limit' then call recorder.guard(handle,'resource-limit','blocked')
+        call recorder.seal(handle); call recorder.finish(handle,label,first,second)
+      end
+      when 'detail' then do
+        if recorder.room(handle) >= 64 then call recorder.detail(handle,label,first as .string)
+      end
+      when 'dependency' then call recorder.depends(handle,label,first,second)
+      when 'version' then return recorder.version(_observerrun,label,first)
+      when 'enqueue' then call recorder.enqueue(handle,first,second,label)
+      when 'counter' then return recorder.counter('target.flow:' || _observerscope || ':' || label,first)
+      when 'querydone' then do
+        ignored = recorder.counter('target.flow:' || _observerscope || ':proof.' || label || '.inclusive',first)
+        if _observerdepth = 0 & _workstage >= 10 then do
+          ignored = recorder.counter('target.flow:' || _observerscope || ':postsolve.query',max(0,_work - _observerreported))
+          _observerreported = _work
+        end
+      end
+      when 'finish' then do
+        _observerreported = _work
+        if recorder.room(_observerrun) >= 208 then do
+          call recorder.detail(_observerrun,'max.cells',_observermaxcells as .string)
+          call recorder.detail(_observerrun,'max.index',_observermaxindex as .string)
+          call recorder.detail(_observerrun,'max.copy',_observermaxcopy as .string)
+        end
+        call recorder.finish(_observerrun,_status,_work,_bytes)
+        call recorder.retireversions(_observerrun)
+        ignored = recorder.counter('target.flow:' || _observerscope || ':work',_work)
+        prepared = _work; solved = 0; frozen = 0; queried = 0
+        if _workstage >= 3 then do; prepared = _workprepared; solved = _work - prepared; end
+        if _workstage >= 6 then do; solved = _worksolved - prepared; frozen = _work - _worksolved; end
+        if _workstage >= 10 then do; frozen = _workfrozen - _worksolved; queried = _work - _workfrozen; end
+        ignored = recorder.counter('target.flow:' || _observerscope || ':prepare',prepared)
+        ignored = recorder.counter('target.flow:' || _observerscope || ':solve',max(0,solved))
+        ignored = recorder.counter('target.flow:' || _observerscope || ':freeze',max(0,frozen))
+        ignored = recorder.counter('target.flow:' || _observerscope || ':query',max(0,queried))
+        ignored = recorder.counter('target.flow:' || _observerscope || ':passes',_workpass)
+        ignored = recorder.counter('target.flow:' || _observerscope || ':visits',_workblocks)
+        ignored = recorder.counter('target.flow:' || _observerscope || ':transfers',_worktransfers)
+        ignored = recorder.counter('target.flow:' || _observerscope || ':replay.hit',_workreplayhits)
+        ignored = recorder.counter('target.flow:' || _observerscope || ':replay.miss',_workreplaymisses)
+      end
+      otherwise nop
+    end
+    return 1
   scoped: factory
     arg owner = reference .lltarget..module, transfers = reference .lltargettransfer..profile, cfg = reference .lltargetcfg..graph, functionid = .int, work = 1000000, bytes = 67108864
     _owner = owner; _transfers = transfers; _cfg = cfg; _identity = nextidentity()
+    _observing = 0; _observerrun = 0; _observerparent = 0; _observersession = 0
+    _observerchange = 0; _observermaxcells = 0; _observermaxindex = 0; _observermaxcopy = 0; _observerdepth = 0; _observerreported = 0
     _scoped = 1; _scoperoots[1] = functionid
     _worklimit = work; _bytelimit = bytes; _status = 'building'; _message = ''; _workstage = 1
     if functionid < 2 then do; _status = 'invalid'; _message = 'target.flow.scope.procedure'; end
@@ -2477,6 +2641,8 @@ analysis: class
   scopedroots: factory
     arg owner = reference .lltarget..module, transfers = reference .lltargettransfer..profile, cfg = reference .lltargetcfg..graph, functionids = .int[], work = 1000000, bytes = 67108864
     _owner = owner; _transfers = transfers; _cfg = cfg; _identity = nextidentity()
+    _observing = 0; _observerrun = 0; _observerparent = 0; _observersession = 0
+    _observerchange = 0; _observermaxcells = 0; _observermaxindex = 0; _observermaxcopy = 0; _observerdepth = 0; _observerreported = 0
     _scoped = 1; _scoperoots = functionids
     _worklimit = work; _bytelimit = bytes; _status = 'building'; _message = ''; _workstage = 1
     if functionids[0] = 0 then do; _status = 'invalid'; _message = 'target.flow.scope.empty'; end
@@ -2487,6 +2653,8 @@ analysis: class
   relational: factory
     arg owner = reference .lltarget..module, transfers = reference .lltargettransfer..profile, cfg = reference .lltargetcfg..graph, work = 1000000, bytes = 67108864
     _owner = owner; _transfers = transfers; _cfg = cfg; _identity = nextidentity()
+    _observing = 0; _observerrun = 0; _observerparent = 0; _observersession = 0
+    _observerchange = 0; _observermaxcells = 0; _observermaxindex = 0; _observermaxcopy = 0; _observerdepth = 0; _observerreported = 0
     _worklimit = work; _bytelimit = bytes; _status = 'building'; _message = ''; _workstage = 1
     return
   fail: method = .int
@@ -3820,7 +3988,10 @@ analysis: class
   isolatedcallbody: method = .int
     arg functionid = .int, stack = ''
     i = .int; mask = .int; bit = .int; overlap = .int; child = .int
-    if functionid < 2 | words(stack) >= 32 | wordpos(functionid as .string,stack) > 0 then return 0
+    if functionid < 2 | words(stack) >= 32 | wordpos(functionid as .string,stack) > 0 then do
+      if _observing then call tracenote('guard',_observerparent,'reference-call.recursion-or-depth')
+      return 0
+    end
     target = dereference _owner; profile = dereference _transfers; catalog = .llrxascatalog..catalog()
     body = target.body(functionid); stack = strip(stack || ' ' || functionid)
     if spend(body.records() * 4 + 1) = 0 then return 0
@@ -3934,6 +4105,23 @@ analysis: class
    * parents, descriptor/attribute indirection and recursive cones stay unknown.
    * Ordinary numeric setters affect only the child's real frame. */
   referencecallbody: method = .int
+    arg functionid = .int, stack = ''
+    handle = 0; parent = _observerparent; beforework = _work; beforebytes = _bytes
+    if _observing then do
+      _observerdepth = _observerdepth + 1
+      handle = traceevent('enter','reference-call','lltargetflow.referencecallbody',0,0,0,0,_status = 'ok' & stack = '')
+      if handle > 0 then _observerparent = handle
+      call tracenote('dependency',handle,'query.function.' || functionid,0)
+    end
+    answer = referencecallbodybody(functionid,stack)
+    if _observing then do
+      _observerparent = parent
+      call tracenote('result',handle,answer as .string,max(0,_work - beforework),max(0,_bytes - beforebytes))
+      _observerdepth = _observerdepth - 1
+      call tracenote('querydone',handle,'referencecallbody',max(0,_work - beforework))
+    end
+    return answer
+  referencecallbodybody: method = .int
     arg functionid = .int, stack = ''
     i = .int; j = .int; overlap = .int; mask = .int; bit = .int; returns = 0; child = .int; storage = .int
     instruction = .lltargettransfer..instruction; action = .lltargettransfer..action; view = .lltargettransfer..refview
@@ -4363,11 +4551,29 @@ analysis: class
     return .ownedtreefact(reference self,'proved','',0,1,1)
   ownedtreeproof: method = .string
     arg functionid = .int
+    handle = 0; parent = _observerparent; beforework = _work; beforebytes = _bytes
+    if _observing then do
+      _observerdepth = _observerdepth + 1
+      handle = traceevent('enter','ownedtree','lltargetflow.ownedtreeproof',0,0,0,0,_status = 'ok')
+      if handle > 0 then _observerparent = handle
+      call tracenote('dependency',handle,'query.function.' || functionid,0)
+    end
+    answer = ownedtreeproofbody(functionid)
+    if _observing then do
+      _observerparent = parent
+      call tracenote('result',handle,answer as .string,max(0,_work - beforework),max(0,_bytes - beforebytes))
+      _observerdepth = _observerdepth - 1
+      call tracenote('querydone',handle,'ownedtreeproof',max(0,_work - beforework))
+    end
+    return answer
+  ownedtreeproofbody: method = .string
+    arg functionid = .int
     i = .int; operation = .int; growth = .int; ignored = .int
     inventory = .lltargettransfer..ownershipfact
     if functionid < 2 | functionid > _scope[0] then return 'target.flow.procedure.outside.scope'
     if _scope[functionid] = 0 then return 'target.flow.procedure.outside.scope'
-    if functionid <= _ownedtreeready[0] then do; if _ownedtreeready[functionid] then return _ownedtreereasons[functionid]; end
+    if functionid <= _ownedtreeready[0] then do; if _ownedtreeready[functionid] then do; if _observing then call tracenote('cache',_observerparent,'hit'); return _ownedtreereasons[functionid]; end; end
+    if _observing then call tracenote('cache',_observerparent,'miss')
     source = dereference _owner; profile = dereference _transfers
     body = source.body(functionid); reason = ''; operation = 0
     growth = max(0,functionid - _ownedtreeready[0])
@@ -5484,7 +5690,26 @@ analysis: class
     return cfg.normalizationcomplete(functionid)
   entrydependencies: method = .int
     arg functionid = .int, stack = .string, demandonly = 0
+    handle = 0; parent = _observerparent; beforework = _work; beforebytes = _bytes
+    if _observing then do
+      _observerdepth = _observerdepth + 1
+      handle = traceevent('enter','entry-dependency','lltargetflow.entrydependencies',0,0,0,0,_status = 'ok' & stack = '')
+      if handle > 0 then _observerparent = handle
+      call tracenote('dependency',handle,'query.function.' || functionid,0)
+      call tracenote('dependency',handle,'query.demand.' || demandonly,0)
+    end
+    answer = entrydependenciesbody(functionid,stack,demandonly)
+    if _observing then do
+      _observerparent = parent
+      call tracenote('result',handle,answer as .string,max(0,_work - beforework),max(0,_bytes - beforebytes))
+      _observerdepth = _observerdepth - 1
+      call tracenote('querydone',handle,'entrydependencies',max(0,_work - beforework))
+    end
+    return answer
+  entrydependenciesbody: method = .int
+    arg functionid = .int, stack = .string, demandonly = 0
     if words(stack) >= 32 | wordpos(functionid as .string,stack) > 0 then do
+      if _observing then call tracenote('guard',_observerparent,'entry-dependency.recursion-or-depth')
       _entryreason[functionid] = 'target.flow.return.origin.recursion.or.depth'; return 0
     end
     if spend(_instructions[0] * 5 + words(_entrydepends[functionid]) + 1) = 0 then return 0
@@ -5779,12 +6004,30 @@ analysis: class
       if _status = 'ok' then call _arena.bind(reference self)
       return
     end
+    traceparent = _observerparent
+    if _observing then do
+      _observerrun = traceevent('run'); if _observerrun > 0 then _observerparent = _observerrun
+    end
+    call solve()
+    if _observing then do
+      terminalkind = 'failure'; if _status = 'ok' then terminalkind = 'convergence'
+      terminal = traceevent(terminalkind)
+      call tracenote('result',terminal,_status,_work,_bytes)
+      call tracenote('finish'); _observerparent = traceparent
+    end
+    return
+  solve: method = .void
+    if _status <> 'building' then do
+      if _status = 'ok' then call _arena.bind(reference self)
+      return
+    end
     instruction = .lltargettransfer..instruction; refview = .lltargettransfer..refview
     action = .lltargettransfer..action
     edge = .lltargetcfg..edge; before = .state; current = .state; previous = .state; joined = .state
     next = .state; ignoredstate = .state; record = .lltarget..record
     normalcursor = .abicursor; normalstate = .state; replays = .replaycache; replay = .int; body = .lltarget..body
     value = .lltarget..operand; selected = .lltarget..operand; catalog = .llrxascatalog..catalog
+    comparison = .int; visit = .int; visitwork = .int; visitbytes = .int; sameinput = .int; edgechanged = .int; queueevent = .int; stamp = .int
     windowfunctions = .int[]
     pendingblocks = .int[]; pendingreturns = .int[]; callheads = .int[]; callnext = .int[]; callblocks = .int[]
     emptyselectorids = .int[]; emptyselectorcells = .int[]; blank = .state()
@@ -5978,6 +6221,11 @@ analysis: class
           if pendingblocks[b] = 0 then iterate
           _workblocks = _workblocks + 1; _workjoinleft = 0; _workjoinright = 0
           pendingblocks[b] = 0; revisit = pendingreturns[b]; pendingreturns[b] = 0
+          visit = 0; visitwork = _work; visitbytes = _bytes
+          if _observing then do
+            visit = traceevent('enter','solve','lltargetflow.run.block',_blocklastsource[b],0,0,0,0,-1,b)
+            if revisit then call tracenote('detail',visit,'forced-return',1)
+          end
           f = index.blockfunction(b); joined = .state()
           if b = index.functionentry(f) then joined = resourceentry(f)
           e = _edgehead[b]
@@ -5987,7 +6235,16 @@ analysis: class
             edge = cfg.edge(e)
             if _edgepresent[e] & currentedgepossible(edge) then do
                 current = checkpoint(_edge[e])
+                if _observing then do
+                  stamp = tracenote('version',0,'edge.' || e)
+                  call tracenote('dependency',visit,'edge.' || e,stamp)
+                end
                 _workjoinleft = joined.count(); _workjoinright = current.count()
+                if _observing then do
+                  _observermaxcells = max(_observermaxcells,_workjoinleft,_workjoinright)
+                  _observermaxindex = max(_observermaxindex,joined.indexbytes(),current.indexbytes())
+                  ignored = tracenote('counter',0,'join.calls',1)
+                end
                 size = joined.count() + current.count() + _regfunction[0] + 1
                 /* Equality and a changed sparse union visit scalar IDs.
                  * Detachment and descriptor unions charge their own work. */
@@ -6053,10 +6310,25 @@ analysis: class
           if _incomingpresent[b] & revisit = 0 then do
             previous = checkpoint(_incoming[b])
             if spend(joined.count() + previous.count() + joined.registers() + 1) = 0 then return
-            if joined.same(previous) then iterate
+            comparison = 0
+            if _observing then do
+              _observerchange = 0
+              comparison = traceevent('enter','solve','lltargetflow.run.incoming',_blocklastsource[b],0,0,0,0,visit,b)
+            end
+            sameinput = joined.same(previous,0,comparison)
+            if _observing then call tracenote('result',comparison,sameinput as .string)
+            if sameinput then do
+              if _observing then call tracenote('result',visit,'unchanged-input',_work - visitwork,max(0,_bytes - visitbytes))
+              iterate
+            end
           end
           if save(_incoming,_incomingpresent,b,joined) = 0 then return
           _workstage = 4; _workedge = 0
+          if _observing then do
+            _observermaxcopy = max(_observermaxcopy,joined.copywork())
+            ignored = tracenote('counter',0,'explicit.copy.calls',1)
+            ignored = tracenote('counter',0,'explicit.copy.work',joined.copywork())
+          end
           current = joined.copy(); projected = index.firstop(b)
           do while projected > 0
             op = cfg.sourceop(projected)
@@ -6065,15 +6337,30 @@ analysis: class
             if op > 0 then do
               record = target.at(op)
               if record.procedureid() > 1 & record.kind() <> 'procedure' then do
-                instruction = profile.instruction(op); before = current.copy()
+                instruction = profile.instruction(op)
+                if _observing then do
+                  _observermaxcells = max(_observermaxcells,current.count())
+                  _observermaxindex = max(_observermaxindex,current.indexbytes())
+                  _observermaxcopy = max(_observermaxcopy,current.copywork())
+                  ignored = tracenote('counter',0,'explicit.copy.calls',1)
+                  ignored = tracenote('counter',0,'explicit.copy.work',current.copywork())
+                end
+                before = current.copy()
                 if record.kind() = 'instruction' & callheads[f] > 0 then do
                   catalog = .llrxascatalog..catalog()
                   if catalog.returnkind(record.opcode()) > 0 then do
                     returnchanged = 1
+                    if _observing then _observerchange = 0
                     if _beforepresent[op] then do
                       previous = checkpoint(_before[op])
                       if spend(before.count() + previous.count() + before.registers() + 1) = 0 then return
-                      returnchanged = before.same(previous) = 0
+                      comparison = 0
+                      if _observing then do
+                        _observerchange = 0
+                        comparison = traceevent('enter','solve','lltargetflow.run.return-before',op,0,0,0,0,visit,b)
+                      end
+                      returnchanged = before.same(previous,0,comparison) = 0
+                      if _observing then call tracenote('result',comparison,returnchanged as .string)
                     end
                     if returnchanged then do
                       caller = callheads[f]
@@ -6081,6 +6368,10 @@ analysis: class
                         if spend(1) = 0 then return
                         callerblock = callblocks[caller]
                         pendingblocks[callerblock] = 1; pendingreturns[callerblock] = 1; changed = 1
+                        if _observing then do
+                          queueevent = traceevent('enqueue','solve','lltargetflow.run.return-before',caller,0,0,0,0,visit,callerblock)
+                          call tracenote('enqueue',queueevent,'whole-return-before.changed',callerblock,_observerchange)
+                        end
                         caller = callnext[caller]
                       end
                     end
@@ -6115,14 +6406,27 @@ analysis: class
             if _status <> 'building' then return
             previous = .state()
             if _edgepresent[e] then previous = checkpoint(_edge[e])
-            if next.same(previous) = 0 then do
+            comparison = 0
+            if _observing then do
+              _observerchange = 0
+              comparison = traceevent('enter','solve','lltargetflow.run.edge',edge.sourceop(),0,0,0,0,visit,b,e)
+            end
+            edgechanged = next.same(previous,0,comparison) = 0
+            if _observing then call tracenote('result',comparison,edgechanged as .string)
+            if edgechanged then do
               changed = 1; if save(_edge,_edgepresent,e,next) = 0 then return
               targetblock = edge.targetblock()
               if targetblock > 0 then pendingblocks[targetblock] = 1
+              if _observing then do
+                stamp = tracenote('version',0,'edge.' || e,1)
+                queueevent = traceevent('enqueue','solve','lltargetflow.run.edge',edge.sourceop(),0,0,stamp,stamp >= 0,visit,targetblock,e)
+                call tracenote('enqueue',queueevent,'edge.changed',targetblock,_observerchange)
+              end
             end
             e = _outnext[e]
           end
           call clearreplays(replays)
+          if _observing then call tracenote('result',visit,'visited',_work - visitwork,max(0,_bytes - visitbytes))
         end
       end
       /* Materialize authoritative ABI paths and observations with the SAME
@@ -6383,6 +6687,25 @@ analysis: class
    * This query proves no initialization/presence fact. A selected normal
    * outcome and only neutral parallel IGNORE routes must dominate the use. */
   integerpredicateat: method = .int
+    arg operation = .int, bank = .string, number = .int, literal = 0
+    handle = 0; parent = _observerparent; beforework = _work; beforebytes = _bytes
+    if _observing then do
+      _observerdepth = _observerdepth + 1
+      handle = traceevent('enter','integer-predicate','lltargetflow.integerpredicateat',operation,0,0,0,_status = 'ok')
+      if handle > 0 then _observerparent = handle
+      call tracenote('dependency',handle,'query.bank.' || bank,0)
+      call tracenote('dependency',handle,'query.register.' || number,0)
+      call tracenote('dependency',handle,'query.literal.' || literal,0)
+    end
+    answer = integerpredicateatbody(operation,bank,number,literal)
+    if _observing then do
+      _observerparent = parent
+      call tracenote('result',handle,answer as .string,max(0,_work - beforework),max(0,_bytes - beforebytes))
+      _observerdepth = _observerdepth - 1
+      call tracenote('querydone',handle,'integerpredicateat',max(0,_work - beforework))
+    end
+    return answer
+  integerpredicateatbody: method = .int
     arg operation = .int, bank = .string, number = .int, literal = 0
     call run()
     if valid() = 0 then return 7
@@ -6777,6 +7100,24 @@ analysis: class
   /** Zero certifies only this typed hook's captured no-callback condition.
    * Missing phase, capture, tree/capacity evidence is always possible. */
   callbackpossibleat: method = .int
+    arg sourceop = .int, actionOrdinal = .int, edgeId = 0
+    handle = 0; parent = _observerparent; beforework = _work; beforebytes = _bytes
+    if _observing then do
+      _observerdepth = _observerdepth + 1
+      handle = traceevent('enter','callback','lltargetflow.callbackpossibleat',sourceop,0,0,0,_status = 'ok')
+      if handle > 0 then _observerparent = handle
+      call tracenote('dependency',handle,'query.action.' || actionOrdinal,0)
+      call tracenote('dependency',handle,'query.edge.' || edgeId,0)
+    end
+    answer = callbackpossibleatbody(sourceop,actionOrdinal,edgeId)
+    if _observing then do
+      _observerparent = parent
+      call tracenote('result',handle,answer as .string,max(0,_work - beforework),max(0,_bytes - beforebytes))
+      _observerdepth = _observerdepth - 1
+      call tracenote('querydone',handle,'callbackpossibleat',max(0,_work - beforework))
+    end
+    return answer
+  callbackpossibleatbody: method = .int
     arg sourceop = .int, actionOrdinal = .int, edgeId = 0
     call run()
     if valid() = 0 then return 1

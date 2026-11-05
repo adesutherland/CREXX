@@ -513,6 +513,26 @@ Recent observations from the RexxScript evaluator refactor:
   `reference left[parent]`, then dereference it inside the helper and assign the
   linked local.
 
+### Dereference destinations use the assignment's lexical scope
+
+A `dereference` assignment destination must be a plain local register variable,
+not an argument or global, declared in the same lexical scope as that assignment.
+Declaring a receiver outside an `if` and rebinding it with `dereference` inside
+that block raises `#DEREFERENCE_TARGET_NOT_LOCAL`; moving the source reference
+to a local alias does not change the destination rule. Use a branch-local
+receiver, or call a helper whose receiver is bound at the helper's top level:
+
+```rexx
+update: procedure
+  arg target = reference .int
+  value = dereference target
+  value = 1
+  return
+```
+
+Keep validity/disabled guards before calling a helper that dereferences an
+optional reference. The owning validator is `compiler/rxcp_val_type.c`.
+
 ### Keep hot Level B loops honest with RXAS
 
 Inlining correctness and inlining performance are separate questions. For

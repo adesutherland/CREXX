@@ -2,6 +2,7 @@
 options levelb
 namespace llinliner2 expose rewrite prepare request result
 import rxfnsb
+import llgraphobserve
 import llir
 import lltarget
 import lltargettransfer
@@ -85,6 +86,10 @@ result: class
  * invalidates changed dependency cohorts before enrolling the next round.
  * No provider is copied into the caller arena to manufacture body authority. */
 providerfacts: class
+  _observer = reference .llgraphobserve..session
+  _observersession = .int
+  _observerparent = .int
+  _hasobserver = .int
   _owner = reference .lltarget..module
   _image = .int
   _revision = .int
@@ -98,6 +103,20 @@ providerfacts: class
   *: factory
     arg owner = reference .lltarget..module, imageid = .int
     _owner = owner; _image = imageid; source = dereference owner; _revision = source.identity()
+    _hasobserver = 0; _observersession = 0; _observerparent = 0
+    return
+  observe: method = .void
+    arg observer = reference .llgraphobserve..session, parent = 0
+    if <refvalid>(observer) = 0 then return
+    recorder = dereference observer
+    _observer = observer; _observerparent = parent; _observersession = recorder.identity(); _hasobserver = recorder.enabled()
+    return
+  observeflow: method = .void
+    if _hasobserver = 0 then return
+    if <refvalid>(_observer) = 0 then do; _hasobserver = 0; return; end
+    observer_ref = _observer; recorder = dereference observer_ref
+    if recorder.identity() <> _observersession then do; _hasobserver = 0; return; end
+    ignored = _flow.observe(observer_ref,'expansion.provider',_observerparent)
     return
   reset: method = .void
     arg work = .int, bytes = .int
@@ -132,6 +151,7 @@ providerfacts: class
     _cfg = .lltargetcfg..graph(_owner,reference _profile,work,bytes)
     if _cfg.status() <> 'ok' then return 0
     _flow = .lltargetflow..analysis(_owner,reference _profile,reference _cfg,work,bytes)
+    if _hasobserver then call observeflow()
     if _flow.status() <> 'ok' then return 0
     _ready = 1
     return 1
@@ -160,8 +180,17 @@ providerfacts: class
 /** The request retains the existing target, graph and analysis owners. There
  * is no second instruction evaluator or private IR/transaction implementation.
  * Construction uses fresh cells; optional shared cleanup runs only after
- * validated expansion. Facts are discarded before replacing their exact owner. */
+ * validated expansion. Facts are discarded before replacing their exact owner.
+ * @param observer Optional borrowed passive session shared with provider facts
+ * and cleanup; recording has independent bounds and no analysis allowance. */
 request: class
+  _observer = reference .llgraphobserve..session
+  _observersession = .int
+  _observerroot = .int
+  _observerrevision = .int
+  _observerfinished = .int
+  _hasobserver = .int
+  _observing = .int
   _current = .lltarget..module
   _phase = .string
   _begun = .int
@@ -290,7 +319,15 @@ request: class
   _nextsource = .int
   _nextclause = .int
   *: factory
-    arg owner = reference .lltarget..module, enabled = 1, entries = 1000000, bytes = 134217728, work = 10000000, growth = 4096, locals = 4096, depth = 32, sites = 32, cleanup = 0
+    arg owner = reference .lltarget..module, enabled = 1, entries = 1000000, bytes = 134217728, work = 10000000, growth = 4096, locals = 4096, depth = 32, sites = 32, cleanup = 0, ?observer = reference .llgraphobserve..session
+    _hasobserver = 0; _observing = 0; _observersession = 0; _observerroot = 0; _observerrevision = 0; _observerfinished = 0
+    if ?observer then do
+      if <refvalid>(observer) then do
+        observer_ref = observer; recorder = dereference observer_ref
+        _observer = observer; _observersession = recorder.identity(); _hasobserver = recorder.enabled()
+        _observing = recorder.interested('inliner2','expansion')
+      end
+    end
     _status = 'ok'; _phase = 'new'; _imageid = -1; _enabled = enabled; _entries = entries
     _sitelimit = sites
     _cleanup = cleanup
@@ -303,6 +340,58 @@ request: class
       _status = 'invalid'; _message = 'inliner2.allowances.must.be.positive'; return
     end
     _current = source
+    _observerrevision = source.identity()
+    return
+  observerlive: method = .int
+    if _hasobserver = 0 then return 0
+    if <refvalid>(_observer) = 0 then do; _hasobserver = 0; _observing = 0; return 0; end
+    observer_ref = _observer; recorder = dereference observer_ref
+    if recorder.identity() <> _observersession then do; _hasobserver = 0; _observing = 0; return 0; end
+    return 1
+  observerstart: method = .void
+    if _observing = 0 then return
+    if observerlive() = 0 then return
+    observer_ref = _observer; recorder = dereference observer_ref
+    _observerroot = recorder.reserve('run',0,'inliner2','expansion','rewrite',_observerrevision,_observerrevision,0,'llinliner2.request')
+    return
+  observerphase: method = .void
+    arg name = .string, scope = 'expansion'
+    if observerlive() = 0 then return
+    observer_ref = _observer; recorder = dereference observer_ref
+    if recorder.interested('inliner2',scope) = 0 then return
+    handle = recorder.reserve('phase',_observerroot,'inliner2',scope,'rewrite',_observerrevision,_observerrevision,0,'llinliner2.request.phase')
+    if handle > 0 then call recorder.phase(handle,name,_work,_bytes)
+    return
+  observerfinish: method = .void
+    if _observerfinished | observerlive() = 0 then return
+    _observerfinished = 1
+    observer_ref = _observer; recorder = dereference observer_ref
+    if recorder.interested('inliner2','expansion') = 0 then return
+    kind = 'failure'; if _status = 'ok' then kind = 'run-end'
+    handle = recorder.reserve(kind,_observerroot,'inliner2','expansion','rewrite',_observerrevision,_observerrevision,0,'llinliner2.request.finish')
+    if handle > 0 then call recorder.finish(handle,_status,_work,_bytes)
+    if _observerroot > 0 then call recorder.finish(_observerroot,_status,_work,_bytes)
+    return
+  observerdecision: method = .void
+    arg operation = .int, category = .string, reason = .string, filename = .string, sourceoffset = .int
+    if _observing = 0 then return
+    if observerlive() = 0 then return
+    observer_ref = _observer; recorder = dereference observer_ref
+    handle = recorder.reserve('decision',_observerroot,'inliner2','expansion','inline',_current.identity(),_current.identity(),0,'llinliner2.request.reason',operation,0,0,0,0,0,filename,0)
+    if handle = 0 then return
+    if filename <> '' then do
+      if recorder.room(handle) >= 144 then call recorder.detail(handle,'source.offset',sourceoffset as .string)
+      else call recorder.loss()
+    end
+    available = max(0,(recorder.room(handle) - 48) <idiv> 4)
+    if available > 0 then call recorder.detail(handle,'category',substr(category,1,min(length(category),available)))
+    available = max(0,(recorder.room(handle) - 40) <idiv> 4)
+    if available > 0 then call recorder.detail(handle,'reason',substr(reason,1,min(length(reason),available)))
+    if length(reason) > available then call recorder.loss()
+    return
+  observeflow: method = .void
+    if observerlive() = 0 then return
+    ignored = _flow.observe(_observer,'expansion',_observerroot)
     return
   /** Selection membership contains only identities. The host must still
    * enroll each exact owner/profile tuple before advance materializes facts. */
@@ -360,6 +449,7 @@ request: class
     return _peers[ordinal].ready()
   prepareprofiles: method = .string
     if _status <> 'ok' then return finish()
+    if _hasobserver then call observerphase('profiles')
     _profile = .lltargettransfer..profile(reference _current,_worklimit - _work,_bytelimit - _bytes)
     _graphready = 0; _flowready = 0
     do i = 1 to _peers[0]
@@ -385,6 +475,7 @@ request: class
     ignored = .int
     peers = .lltargetbodyview..providers()
     do i = 1 to _peers[0]
+      if _hasobserver then do; if observerlive() then call _peers[i].observe(_observer,_observerroot); end
       if _peers[i].materialize(_worklimit - _work,_bytelimit - _bytes) = 0 then do
         ignored = fail(_peers[i].status(),_peers[i].message()); return peers
       end
@@ -404,6 +495,7 @@ request: class
     do i = 1 to _peers[0]
       peer = _peers[i]; original = peer.owner()
       if (original <refsame> selected) = 0 then iterate
+      if _hasobserver then do; if observerlive() then call _peers[i].observe(_observer,_observerroot); end
       if _peers[i].materialize(_worklimit - _work,_bytelimit - _bytes) = 0 then return fail(_peers[i].status(),_peers[i].message())
       _bodyowner = original; _bodyprofile = _peers[i].profile(); _bodycfg = _peers[i].cfg(); _bodyflow = _peers[i].flow(); _bodyimage = _peers[i].image()
       if settlepeers() = 0 then return 0
@@ -412,18 +504,23 @@ request: class
     return 0
   finish: method = .string
     empty = .string[]
+    cleaned = .lltargetcleanup..result
     if _status = 'ok' & _enabled & _cleanup & _changed > 0 & _cleaned = 0 then do
       _cleaned = 1
-      cleaned = lltargetcleanup..cleanup(reference _current,_affected,_worklimit - _work,_bytelimit - _bytes,_entries)
+      if _hasobserver then call observerphase('begin','cleanup')
+      if _hasobserver & observerlive() then cleaned = lltargetcleanup..cleanup(reference _current,_affected,_worklimit - _work,_bytelimit - _bytes,_entries,_observer,_observerroot)
+      else cleaned = lltargetcleanup..cleanup(reference _current,_affected,_worklimit - _work,_bytelimit - _bytes,_entries)
       _cleanupstatus = cleaned.status(); _cleanupmessage = cleaned.message()
       _cleanupwork = cleaned.usedwork(); _cleanupbytes = cleaned.usedbytes()
       if charge(_cleanupwork,_cleanupbytes) then do
         if _cleanupstatus = 'changed' then _current = cleaned.result()
       end
+      if _hasobserver then call observerphase(_cleanupstatus,'cleanup')
     end
     if _status = 'ok' then _publication = .result('ok','',_current,_sites,_changed,_work,_bytes,_warnings,_cleanupstatus,_cleanupmessage,_cleanupwork,_cleanupbytes)
     else _publication = .result(_status,_message,,empty,0,_work,_bytes,,_cleanupstatus,_cleanupmessage,_cleanupwork,_cleanupbytes)
     _phase = 'done'
+    if _hasobserver then call observerfinish()
     return _phase
   result: method = .llinliner2..result
     if _phase <> 'done' then do
@@ -459,6 +556,7 @@ request: class
     body = _current.body(item.procedureid()); at = item.origin()
     text = 'IN2|keep|module=' || _current.name() || '|procedure=' || body.name() || '|operation=' || item.id() || '|source=' || at.filename() || ':' || at.first() || '|category=' || category || '|reason=' || reason
     if charge(1,length(text) + 16) then _sites[_sites[0] + 1] = text
+    if _observing then call observerdecision(item.id(),category,reason,at.filename(),at.first())
     return
   facts: method = .int
     arg functionid = 0
@@ -478,6 +576,7 @@ request: class
     end
     if functionid = 0 then _flow = .lltargetflow..analysis(reference _current,reference _profile,reference _cfg,_worklimit - _work,_bytelimit - _bytes)
     else _flow = .lltargetflow..analysis.scoped(reference _current,reference _profile,reference _cfg,functionid,_worklimit - _work,_bytelimit - _bytes)
+    if _hasobserver then call observeflow()
     if _flow.status() <> 'ok' then return fail(_flow.status(),_flow.message())
     if charge(_flow.usedwork(),_flow.usedbytes()) = 0 then return 0
     _flowwork = _flow.usedwork(); _flowbytes = _flow.usedbytes()
@@ -2255,6 +2354,7 @@ request: class
     ignored = .int
     if _begun then return _phase
     _begun = 1
+    if _hasobserver then call observerstart()
     if _status <> 'ok' then return finish()
     if _enabled then do
       observed = lltargetnormalize..codeview(reference _current,_worklimit - _work,_bytelimit - _bytes)
@@ -2457,9 +2557,11 @@ request: class
     return result()
 
 /** Prepare the same rewrite engine for exact native selection enrollment.
- * The returned request yields before facts and after every owner change. */
+ * The returned request yields before facts and after every owner change.
+ * @param observer Optional borrowed passive session for the whole request. */
 prepare: procedure = .llinliner2..request
-  arg owner = reference .lltarget..module, enabled = 1, entries = 1000000, bytes = 134217728, work = 10000000, growth = 4096, locals = 4096, depth = 32, sites = 32, cleanup = 0
+  arg owner = reference .lltarget..module, enabled = 1, entries = 1000000, bytes = 134217728, work = 10000000, growth = 4096, locals = 4096, depth = 32, sites = 32, cleanup = 0, ?observer = reference .llgraphobserve..session
+  if ?observer then return .request(owner,enabled,entries,bytes,work,growth,locals,depth,sites,cleanup,observer)
   return .request(owner,enabled,entries,bytes,work,growth,locals,depth,sites,cleanup)
 
 /** Rewrite a checked module using direct B/L target construction.
@@ -2473,9 +2575,12 @@ prepare: procedure = .llinliner2..request
  * @param depth Maximum logical inlining ancestry.
  * @param sites Maximum expanded callsites in one request.
  * @param cleanup Optional shared cleanup, disabled by default and by enabled=0.
+ * @param observer Optional borrowed passive session, attached before shared facts.
  * @return Owned atomic result, causal retained-call and warning snapshots.
  */
 rewrite: procedure = .llinliner2..result
-  arg owner = reference .lltarget..module, enabled = 1, entries = 1000000, bytes = 134217728, work = 10000000, growth = 4096, locals = 4096, depth = 32, sites = 32, cleanup = 0
-  request = .request(owner,enabled,entries,bytes,work,growth,locals,depth,sites,cleanup)
+  arg owner = reference .lltarget..module, enabled = 1, entries = 1000000, bytes = 134217728, work = 10000000, growth = 4096, locals = 4096, depth = 32, sites = 32, cleanup = 0, ?observer = reference .llgraphobserve..session
+  request = .llinliner2..request
+  if ?observer then request = .request(owner,enabled,entries,bytes,work,growth,locals,depth,sites,cleanup,observer)
+  else request = .request(owner,enabled,entries,bytes,work,growth,locals,depth,sites,cleanup)
   return request.run()
