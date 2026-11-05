@@ -8,12 +8,21 @@ import lltargetflow
 import lltargetnormalize
 import lltargetcleanup
 import llrxascatalog
+import llgraphobserve
 
 check: procedure = .int
   arg condition = .int, message = .string
   if condition then return 0
   say 'FAIL:' message
   return 1
+observercounter: procedure = .int
+  arg owner = reference .llgraphobserve..session, key = .string
+  i = .int
+  recorder = dereference owner
+  do i = 1 to recorder.counters()
+    if recorder.counterkey(i) == key then return recorder.countervalue(i)
+  end
+  return 0
 one: procedure = .int
   arg body = .lltarget..bodydraft, name = .string, first = .lltarget..operand, at = .llir..origin
   fields = .object[]; fields[1] = first as .object
@@ -978,6 +987,8 @@ originlimitconversion: procedure = .int
  * Each destination assigns 99 without changing its saved predecessors. */
 idempotentjoins: procedure = .int
   failures = 0; ignored = .int; mode = .int; i = .int; subject = .int; source = .int
+  metric = .int; caller = .int; total = .int
+  recorder = .llgraphobserve..session; filter = .llgraphobserve..focus
   work = .int[]; literal = .lltarget..operand
   value = .lltargetflow..valuefact; binding = .lltargetflow..storagefact
   do mode = 0 to 1
@@ -1024,6 +1035,11 @@ idempotentjoins: procedure = .int
     ignored = premise.event(returned,'return',0,integer,'literal',0,.lltarget..operand.integer(0))
     profile = premise.finish(); cfg = .lltargetcfg..graph(reference target,reference profile)
     flow = .lltargetflow..analysis(reference target,reference profile,reference cfg)
+    if mode = 1 then do
+      filter = .llgraphobserve..focus('target.flow','join-owner')
+      recorder = .llgraphobserve..session(filter,256,1048576,65536,8,256)
+      ignored = flow.observe(reference recorder,'join-owner')
+    end
     failures = failures + check(flow.status() = 'ok','parallel predecessor control completes ' || mode || ': ' || flow.message())
     if flow.status() <> 'ok' then return failures
     do i = 1 to 2
@@ -1040,6 +1056,21 @@ idempotentjoins: procedure = .int
     failures = failures + check(value.known() & literal.index() = 17 + mode * 6,'both joins leave the frozen after-state literal intact ' || mode)
     value = flow.componentat(returned,'r',0,integer); literal = value.literal()
     failures = failures + check(value.known() & literal.index() = 99,'both predecessor shapes retain the independent final value 99')
+    if mode = 1 then do
+      prefix = 'target.flow:join-owner:join.'
+      failures = failures + check(observercounter(reference recorder,prefix || 'caller.merge.left.miss') > 0,'heterogeneous predecessor fixture attributes actual cell misses to the left merge loop')
+      do metric = 1 to 7
+        suffix = word('distinct.calls hit miss completed.inclusive.work miss.result.left miss.result.right miss.result.neither',metric)
+        total = 0
+        do caller = 1 to 9
+          name = word('legacy merge.left merge.right write.unresolved write.conditional return.unknown return.value resume.foreign write.alias',caller)
+          total = total + observercounter(reference recorder,prefix || 'caller.' || name || '.' || suffix)
+        end
+        failures = failures + check(total = observercounter(reference recorder,prefix || suffix),'fixed caller ledger reconciles the actual global join counter ' || suffix)
+      end
+      total = observercounter(reference recorder,prefix || 'miss.result.left') + observercounter(reference recorder,prefix || 'miss.result.right') + observercounter(reference recorder,prefix || 'miss.result.neither')
+      failures = failures + check(total = observercounter(reference recorder,prefix || 'miss'),'every successful completed miss has exactly one scalar result-ID classification')
+    end
     work[mode + 1] = flow.usedwork()
   end
   failures = failures + check(work[1] < work[2],'identical predecessor states use less work than required heterogeneous meets')

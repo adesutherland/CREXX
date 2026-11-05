@@ -1215,6 +1215,19 @@ do not attribute a refused operation's partial cost. Select further repairs from
 bounded scope/cost evidence and independent owner facts; do not infer
 an invalid cycle from a few convergent passes or drop explicit sparse membership
 merely because an implicit descriptor appears similar.
+Split existing distinct cell-join calls, hits, completed misses and inclusive
+work by eight fixed caller tags: the two state-merge loops, unresolved and
+conditional writes, unknown and value return combines, foreign resume and alias
+write. A trailing optional scalar defaults to the legacy/other tag; map labels
+and construct counter keys only under the existing observation guard. Equal
+IDs retain their early return. After a successful completed miss, classify the
+already computed result ID as left, right or neither, without comparing any
+descriptor. Existing aggregate counters and all algorithm work/debits remain
+unchanged; no producer fields, indexes, caches or proof reads are added.
+The existing observer bounds cover this finite ledger and report any loss.
+The maintained heterogeneous predecessor control reconciles fixed-caller
+totals and the three miss-result classes against real aggregate outcomes,
+retaining its independent value and frozen-sibling assertions.
 The selected shared repair separates private numeric-context atoms from
 addressable VALUE cells. Typed context events already target the current
 function's private context slot; they cannot alias r/g/a through object pointers.

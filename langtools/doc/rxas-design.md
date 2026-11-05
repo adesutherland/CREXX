@@ -613,7 +613,13 @@ Materialization counters report the actual copy debit and supplied payload-byte
 envelope. Merge, transfer and arena intern/join work deltas are labelled
 inclusive because they can contain each other; completed-exit totals omit an
 operation's refused partial cost. Arena join counts cover distinct-ID requests;
-equal IDs return without a join. `max.index` is bytes, `max.cells` is explicit
+equal IDs return without a join. Eight fixed caller tags split the same join
+calls, hits, completed misses and inclusive work, with a legacy/other default.
+Successful miss counters also distinguish result-ID equality with the ordered
+left or right input from a result equal to neither; they ask no descriptor
+comparison and establish no associative merge rule. All keys are formatted
+only when observation is enabled and share its existing finite bounds.
+`max.index` is bytes, `max.cells` is explicit
 rows and a sealed state's `max.copy` can be one until its first mutation detaches
 the mutable arrays. None of these counters changes producer charging.
 

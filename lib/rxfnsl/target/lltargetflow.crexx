@@ -787,12 +787,17 @@ cellarena: class
     result = _cells[id]
     return result
   joined: method = .int
-    arg left = .int, right = .int
+    arg left = .int, right = .int, caller = 0
     i = .int; bucket = .int; beforework = .int
+    callerkey = .string
     if left = right then return left
     owner = dereference _budget
     if _observing then do
       beforework = owner.observerwork(); call owner.observercost('join.distinct.calls',1)
+      label = 'legacy'
+      if caller > 0 & caller <= 8 then label = word('merge.left merge.right write.unresolved write.conditional return.unknown return.value resume.foreign write.alias',caller)
+      callerkey = 'join.caller.' || label
+      call owner.observercost(callerkey || '.distinct.calls',1)
     end
     if owner.spend(6) = 0 then return 0
     hash = hashnumber(left % 2147483647,right); capacity = _joinheads[0]; i = 0
@@ -803,6 +808,8 @@ cellarena: class
         if _observing then do
           call owner.observercost('join.hit',1)
           call owner.observercost('join.completed.inclusive.work',owner.observerwork() - beforework)
+          call owner.observercost(callerkey || '.hit',1)
+          call owner.observercost(callerkey || '.completed.inclusive.work',owner.observerwork() - beforework)
         end
         return _joinresult[i]
       end
@@ -840,6 +847,13 @@ cellarena: class
     if _observing then do
       call owner.observercost('join.miss',1)
       call owner.observercost('join.completed.inclusive.work',owner.observerwork() - beforework)
+      call owner.observercost(callerkey || '.miss',1)
+      call owner.observercost(callerkey || '.completed.inclusive.work',owner.observerwork() - beforework)
+      outcome = 'neither'
+      if result = left then outcome = 'left'
+      else if result = right then outcome = 'right'
+      call owner.observercost('join.miss.result.' || outcome,1)
+      call owner.observercost(callerkey || '.miss.result.' || outcome,1)
     end
     return result
   /** One immutable availability effect through a possibly aliased writer.
@@ -871,7 +885,7 @@ cellarena: class
       end
       i = _aliasnext[i]
     end
-    result = joined(oldid,incomingid)
+    result = joined(oldid,incomingid,8)
     if result = 0 then return 0
     old_ref = reference _cells[oldid]; oldcell = dereference old_ref
     incoming_ref = reference _cells[incomingid]; incomingcell = dereference incoming_ref
@@ -1238,7 +1252,7 @@ state: class
       if sharedarena = 0 & otherid > 0 then otherid = arena.intern(other.at(storage,domain,0))
       if otherid = 0 then otherid = arena.defaultid(other.isunknown(),storage,(storage - 1) * domains + domain)
       if otherid = 0 then return result
-      id = arena.joined(id,otherid)
+      id = arena.joined(id,otherid,1)
       if id = 0 then return result
       call result.putid(storage,domain,id)
     end
@@ -1248,7 +1262,7 @@ state: class
       id = arena.defaultid(isunknown(),storage,(storage - 1) * domains + domain); otherid = other.idat(storage,domain)
       if sharedarena = 0 then otherid = arena.intern(other.at(storage,domain,0))
       if id = 0 then return result
-      id = arena.joined(id,otherid)
+      id = arena.joined(id,otherid,2)
       if id = 0 then return result
       call result.putid(storage,domain,id)
     end
@@ -3268,7 +3282,7 @@ analysis: class
             oldid = current.idat(i,domain)
             if oldid = 0 then oldid = arena.defaultid(current.isunknown(),i,entryvalue(i,domain))
             if oldid = 0 then return 0
-            resultid = arena.joined(oldid,incomingid)
+            resultid = arena.joined(oldid,incomingid,3)
             if resultid = 0 | spend(current.putwork(i,domain)) = 0 then return 0
             call current.putid(i,domain,resultid)
           end
@@ -3309,7 +3323,7 @@ analysis: class
       oldid = current.idat(storage,domain)
       if oldid = 0 then oldid = arena.defaultid(current.isunknown(),storage,entryvalue(storage,domain))
       if oldid = 0 then return 0
-      resultid = arena.joined(oldid,incomingid)
+      resultid = arena.joined(oldid,incomingid,4)
       if resultid = 0 then return 0
     end
     if spend(current.putwork(storage,domain)) = 0 then return 0
@@ -5531,7 +5545,7 @@ analysis: class
         if _premise <> 'canonical' then do
           if returnready[j] = 0 then do
             if first then do; combinedid = unknownid(); first = 0; end
-            else combinedid = _arena.joined(combinedid,unknownid())
+            else combinedid = _arena.joined(combinedid,unknownid(),5)
             iterate
           end
         end
@@ -5575,7 +5589,7 @@ analysis: class
         end
         if valueid = 0 then return result
         if first then do; combinedid = valueid; first = 0; end
-        else combinedid = _arena.joined(combinedid,valueid)
+        else combinedid = _arena.joined(combinedid,valueid,6)
       end
       if combinedid = 0 then return result
       call result.putid(storage,d,combinedid)
@@ -6086,7 +6100,7 @@ analysis: class
         /* A callback can transport a dirty component from another reachable
          * value. Returning normally does not establish that its writes are
          * defined, even when this destination was defined before entry. */
-        id = _arena.joined(id,foreign)
+        id = _arena.joined(id,foreign,7)
         if id = 0 then return result
         call result.putid(storage,d,id)
       end
