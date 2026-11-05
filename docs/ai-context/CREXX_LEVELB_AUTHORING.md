@@ -533,6 +533,19 @@ update: procedure
 Keep validity/disabled guards before calling a helper that dereferences an
 optional reference. The owning validator is `compiler/rxcp_val_type.c`.
 
+For hot read-only getters on a large owner, inspect the bootstrap RXAS. An
+implicit-self inline in a compound expression can materialize the complete
+receiver before its scalar read. Inside an instance method, an explicit local
+`owner_ref = reference self; owner = dereference owner_ref`, followed by the
+central getter through `owner`, can preserve the borrow and avoid that COPY.
+Keep both assignments in the same lexical scope and verify the emitted shape.
+This constraint does not remove required value-copy operations.
+
+A class field-layout change also invalidates compiled consumers that inlined its
+getters, including private fields accessed by those getters. Relinking alone
+cannot update embedded attribute ordinals. Rebuild through the owning CMake
+consumer closure so its staged import metadata and dependent bytecode agree.
+
 ### Keep hot Level B loops honest with RXAS
 
 Inlining correctness and inlining performance are separate questions. For

@@ -520,6 +520,54 @@ identity checks remain invariant because coalescing never rebinds pointers.
 Catalogue accesses use original operand ordinals, with typed TRACE references
 handled as metadata observations.
 
+Canonical normal component projections apply each physical write once.
+Complete clear/transport/literal/definition coverage is removed from the generic
+normal MAY mask; only uncovered components retain that placeholder. Precise
+flag-read and derivation captures likewise replace generic definitions on their
+covered target components. Whole-reset dispatch uses the original masks before
+residual subtraction. Real clear actions, separately described failure writes,
+flags, callbacks and before-write captures retain their order and duties.
+Incomplete write inventories keep their unknown fallback. This prevents a
+placeholder unknown write from poisoning an alias before the actual known copy.
+
+Private numeric-context atoms are separate from addressable r/g/a VALUE cells.
+Typed context events target the current function's context slot, so object
+alias fanout cannot originate from or target that slot. Ownership classification
+is retained once per exact checked storage coordinate, charged at registration;
+hot alias/support scans read this immutable scalar instead of repeatedly asking
+the module's ownership index. Internal read-only getter calls use an explicit
+method-local borrowed receiver: bootstrap inlining must not materialize the
+complete analysis for a scalar table read. Inspect that representative RXAS;
+required program value copies remain unchanged. Owner replacement invalidates
+the analysis.
+
+A foreign procedure's absent a1+ entries are namespace templates. Value support
+starts with the current function, globals, nonowned r atoms and an all-support
+fallback for an unknown frame. Current-function active/base/entry mappings and
+explicit coordinates restore concrete imports, including foreign owned bases
+and formals; unrelated static maps from other functions are not imports. Both
+known borrowed and unresolved writes use this same closure. Within one typed
+object action, bindings stay fixed and writes add only supported or concretely
+selected storage, so its component loop reuses one transient support vector.
+Standalone writes compute fresh support. No per-state cache or serialized proof
+is introduced.
+
+Arena transfers retain one owner and full descriptor equality. The existing
+join memo uses an exact ordered pair of canonical arena IDs, distinct from
+semantic value IDs. The alias-write memo uses the complete ordered five-tuple
+`(oldid,incomingid,root,writer,definite)`; its old/incoming roles are not
+interchangeable. Hashes only choose candidates,
+all key fields are checked, and only successful nonzero results are retained.
+Both tables retire with their arena and charge lookup, growth and retained rows
+against the existing analysis allowance; a miss pays the original construction.
+
+State merge preserves a sealed left handle until an existing setter changes a
+binding/lifetime/capacity or explicit coordinate. An absorbed meet therefore
+reuses its immutable checkpoint; the first real write still detaches all mutable
+arrays. An implicit default does not erase explicit membership, and existing
+snapshot retention protects predecessor and sibling states. No additional
+solver, weaker equality or changed request default follows from this reuse.
+
 ## Focused proof observer
 
 IN2-DIAG01 in the [toolchain plan](../../research/level-l/toolchain/PLAN.md)
@@ -536,6 +584,13 @@ liveness owner attaches the session before its first evaluation, tagged with
 its expansion/cleanup scope. Target flow reports existing solve/freeze/query
 work, proof/cache outcomes and owning comparison/requeue causes. Cleanup reports
 its actual first rejected or accepted gate without asking another proof.
+Materialization counters report the actual copy debit and supplied payload-byte
+envelope. Merge, transfer and arena intern/join work deltas are labelled
+inclusive because they can contain each other; completed-exit totals omit an
+operation's refused partial cost. Arena join counts cover distinct-ID requests;
+equal IDs return without a join. `max.index` is bytes, `max.cells` is explicit
+rows and a sealed state's `max.copy` can be one until its first mutation detaches
+the mutable arrays. None of these counters changes producer charging.
 
 The CLI accepts `--proof-trace`, `--proof-focus` and the bounds
 `--proof-events`, `--proof-bytes`, `--proof-output-bytes`, `--proof-depth` and

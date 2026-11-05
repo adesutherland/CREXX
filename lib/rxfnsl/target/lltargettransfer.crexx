@@ -7,6 +7,13 @@ import lltarget
 import llrxascatalog
 import _rxlinkinline
 
+/* Typed masks can overlap. Remove only their intersection, once. */
+componentresidual: procedure = .int
+  arg mask = .int, covered = .int
+  overlap = .int
+  assembler iand overlap,mask,covered
+  return mask - overlap
+
 boot: initialiser expose serial
   serial = 0
   return
@@ -1295,6 +1302,7 @@ profile: class
     program = .bindingprogram; integerdomain = .int; selectionkind = .int; windowref = .int
     hookcaptures = .int[]; derivationcapture = .int; sourcedomain = .int; derivation = .int; derivationcontext = .int
     contextreads = .int; contextwrites = .int; contextreader = .int
+    normalcovered = .int; latecovered = .int; definitionmask = .int
     flagrule = .string; flagcapture = .int; flagreadmask = .int; flagwriter = .int; selectedmask = .int
     target = dereference _owner; catalog = .llrxascatalog..catalog(); value = .lltarget..operand
     do n = 1 to target.records()
@@ -1471,9 +1479,24 @@ profile: class
            * components. The broader may-write inventory remains available
            * for unknown writers and alias/callback reasoning. Status bits
            * have their own domains even when a value component also changes. */
+          /* These refinements are the normal physical write, not a second
+           * write after a speculative unknown placeholder. Failure writes
+           * below remain an independent phase-specific inventory. */
+          source = catalog.transportsource(code)
+          normalcovered = catalog.clearcomponents(code,j); latecovered = 0
+          if source > 0 & source <> j then bit = catalog.transportcomponents(code)
+          else if catalog.literaloperand(code) > 0 then bit = catalog.literalcomponents(code)
+          else bit = catalog.definitioncomponents(code,j)
+          assembler ior normalcovered,normalcovered,bit
+          if flagcapture > 0 & catalog.flagtarget(code) = j then latecovered = catalog.componentmask('I')
+          if derivationcapture > 0 then do
+            bit = catalog.writecomponents(code,j); assembler ior latecovered,latecovered,bit
+          end
+          assembler ior normalcovered,normalcovered,latecovered
           if catalog.writecomplete(code,j) then do
             mask = catalog.writecomponents(code,j); bit = catalog.clearcomponents(code,j)
             assembler ior mask,mask,bit
+            mask = componentresidual(mask,normalcovered)
             if mask > 0 then call domainevents(opid,'write',refid,mask,'component','may')
           end
           else if catalog.maywritecomponents(code,j) > 0 then ignored = event(opid,'write',refid,0,'none',0,.lltarget..operand(),'may')
@@ -1487,16 +1510,20 @@ profile: class
           end
           else call domainevents(opid,'flagwrite',refid,catalog.maywriteflags(code,j),'flag','may')
           call domainevents(opid,'clear',refid,catalog.clearcomponents(code,j))
-          source = catalog.transportsource(code)
-          if source > 0 & source <> j then call domainevents(opid,'transport',refid,catalog.transportcomponents(code),'component','must','normal','none','reference',refs[source])
+          if source > 0 & source <> j then do
+            mask = componentresidual(catalog.transportcomponents(code),latecovered)
+            if mask > 0 then call domainevents(opid,'transport',refid,mask,'component','must','normal','none','reference',refs[source])
+          end
           else if catalog.literaloperand(code) > 0 then do
             literal = item.operand(catalog.literaloperand(code))
-            call domainevents(opid,'write',refid,catalog.literalcomponents(code),'component','must','normal','none','literal',0,literal)
+            mask = componentresidual(catalog.literalcomponents(code),latecovered)
+            if mask > 0 then call domainevents(opid,'write',refid,mask,'component','must','normal','none','literal',0,literal)
           end
           else do
-            mask = catalog.definitioncomponents(code,j)
+            definitionmask = catalog.definitioncomponents(code,j)
+            mask = componentresidual(definitionmask,latecovered)
             allmask = catalog.componentmask('all')
-            if mask = allmask & catalog.clearcomponents(code,j) = allmask then do
+            if definitionmask = allmask & catalog.clearcomponents(code,j) = allmask then do
               /* A complete value reset has no transported source. The clear
                * leaves resource payloads absent; its integer field is zero.
                * Other scalar fields remain defined but conservatively
@@ -1504,9 +1531,10 @@ profile: class
                * and invent a finalizer at the following setter. */
               resmask = catalog.componentmask('reference'); bit = catalog.componentmask('native-payload'); assembler ior resmask,resmask,bit
               bit = catalog.componentmask('attribute-count'); assembler ior resmask,resmask,bit
-              othermask = mask - resmask - catalog.componentmask('I')
+              othermask = componentresidual(definitionmask - resmask - catalog.componentmask('I'),latecovered)
               if othermask > 0 then call domainevents(opid,'write',refid,othermask)
-              call domainevents(opid,'write',refid,catalog.componentmask('I'),'component','must','normal','none','literal',0,.lltarget..operand.integer(0))
+              mask = componentresidual(catalog.componentmask('I'),latecovered)
+              if mask > 0 then call domainevents(opid,'write',refid,mask,'component','must','normal','none','literal',0,.lltarget..operand.integer(0))
             end
             else if mask > 0 then call domainevents(opid,'write',refid,mask)
             else if catalog.writecomplete(code,j) = 0 & catalog.clearcomponents(code,j) <> catalog.componentmask('all') then call unknown(opid,'values','catalog.normal.definition.projection.unknown')

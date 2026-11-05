@@ -718,12 +718,11 @@ Complete terminal/unwind sinks now resolve from checked source checkpoints on
 demand; local, incomplete and synthetic edges remain eager. The shared owner
 control covers values, flags, ABI rows, bindings and lifetimes in repeated
 query orders. Canonical action/ABI plan IDs avoid duplicate retained objects,
-and exact equal joins skip redundant merges. `root-tail` still exhausts its
-cumulative work allowance after two valid callee-first expansions while
-reanalysing the changed module; its positive argument-tail/output gate remains
-open. `crossed` exhausts cumulative work after one expansion. Neither publishes
-a candidate. The arena repair does not close these request-wide resource gates;
-further shared analysis/index work needs its own causal review. A resource
+and exact equal joins skip redundant merges. SIM04 locally qualifies the
+`root-tail` argument-tail/output and hand-shape gates at the unchanged request
+allowance. `crossed` still exhausts cumulative work after one expansion and
+publishes no candidate; its positive compatibility/resource gate remains open.
+Further shared analysis/index work needs its own causal review. A resource
 refusal does not establish the positive compatibility oracle. Do not raise the
 allowance or change an inliner admission rule merely to satisfy these fixtures.
 
@@ -1138,10 +1137,21 @@ resource needs. This is not a build-time performance gate. The shared default
 1,000,000 allowance, separate exhaustion controls and inliner request 10,000,000
 allowance remain unchanged.
 
-**After IN2-SIM04 — CPU cost (todo).** Use a minimal incidental profile of the
-completed four-step result to investigate demanded facts, pruning/subsumption,
-worklist scheduling and reuse. Repair causal unnecessary work in the existing
-shared owners; do not open a parallel plan or add benchmark/result archives.
+**After IN2-SIM04 — CPU cost (in progress).** The context/VALUE namespace,
+foreign-formal support, paid ownership index, ordered alias-transfer memo,
+lazy merge copying and canonical normal-write coverage repairs are implemented
+and locally qualified. Shared fact/producer/ABI/observer controls and unchanged
+loop/root generated-code and runtime oracles qualify this increment at the
+existing allowances. The crossed positive request gate at 10,000,000 work is
+still open: a refusal publishes no partial candidate. CPU completion and wider
+inliner acceptance are not claimed.
+
+Next investigate repeated flow construction for the same unchanged target
+owner: compare exact profile/CFG premises, selected roots and dependency closure
+before selecting shared fact/owner reuse. No new cache or private inliner fact
+service is selected by that investigation alone. Use the permanent bounded
+observer and source ownership to repair causal unnecessary work in existing
+shared services; do not open a parallel plan or add benchmark/result archives.
 This follow-up does not delay the approved functional sequence or turn its
 owner allowances into a performance verdict. The cleanup service currently
 rebuilds exact selected-root dependency flow after a changed batch; inspect
@@ -1149,6 +1159,67 @@ demand and unchanged-premise reuse before considering another analysis API.
 Transport-definition and body inventories already avoid repeated scans.
 Do not add private inliner indexes/caches or reuse stale facts, and do not
 repeatedly rerun the whole panel after each small edit.
+The committed observer supplies cost attribution at unchanged request
+allowances. Bounded aggregates record materialization calls/work/byte envelopes,
+merge/equality and normal/edge-transfer work, plus arena intern/join cache
+outcomes at existing producer boundaries. These are existing `_work` deltas and
+already supplied dimensions, guarded before dynamic counter keys; no proof,
+comparison traversal, state/checkpoint payload or producer debit changes.
+Nested totals are explicitly inclusive, not additive. Successful-exit aggregates
+do not attribute a refused operation's partial cost. Use one focused root replay
+and preserved loop/owner facts before selecting the shared repair; do not infer
+an invalid cycle from a few convergent passes or drop explicit sparse membership
+merely because an implicit descriptor appears similar.
+The selected shared repair separates private numeric-context atoms from
+addressable VALUE cells. Typed context events already target the current
+function's private context slot; they cannot alias r/g/a through object pointers.
+Context writes bypass VALUE alias fanout, and VALUE alias fanout excludes context
+targets. The compact typed context/borrowed-write owner checks both directions
+without private state calls. Classify each storage's immutable ownership once
+when registering its exact checked function/bank/index: original r locals and
+a0 are owned; globals, borrowed arguments and context are not. Retain and charge
+one scalar per storage plus construction, then use direct classification in hot
+alias/support scans. Internal getter calls use an explicit borrowed owner
+receiver so bootstrap inlining does not COPY the complete analysis before a
+scalar table read; preserve lexical reference destinations and inspect the
+representative RXAS. Exact-owner invalidation and all existing scan debits stay.
+Borrowed a1+ atoms from another procedure are entry-namespace templates, not
+current invocation storage by themselves. Seed support from unknown frame,
+current function, globals and nonowned r atoms; re-add current-function
+active/base/entry mappings and all explicit storage coordinates. Callee actual
+substitution and foreign-origin rules remain the authority for imported values.
+Unknown current frames preserve all support. Both unresolved and known borrowed writes
+use that same closure, so no writer recreates a phantom foreign formal.
+Compute it once per typed object action/status group and reuse through its
+binding-stable component loop via a trailing optional EXPOSE vector on writeid;
+standalone calls compute fresh support as needed. No state payload or separate
+cache is added. The existing import/global/unknown-write owner control preserves
+explicit foreign owned and formal atoms while excluding untouched neighbours.
+
+Canonical normal component effects describe each physical write once. When
+complete typed clear/transport/literal/definition metadata refines a component,
+subtract that coverage from the preceding generic MAY mask and retain only its
+uncovered residual. Existing before-write flag/derivation captures similarly
+replace generic definitions on their precise final target components. Select
+whole-reset handling from original masks before subtraction. Keep genuine clear
+actions, failure-path writes, flags, callback/resource capture and source order
+unchanged; incomplete write inventories retain their unknown fallback. The
+independent two-known-7 argument/global control must remain unchanged: a known
+copy through a possibly aliased destination cannot first apply a fictitious
+unknown write. This fixes the canonical producer, not the borrowing fact oracle.
+
+Retain the existing ordered descriptor-pair join cache and full collision
+checks; no per-join normalization is added. Cache `aliaswritten` by its complete
+ORDERED `(oldid,incomingid,root,writer,definite)` tuple, because old/incoming roles
+are asymmetric; cache only successful nonzero canonical results within one
+arena lifetime. Charge new hash/probe/index growth and retained rows, and retain
+all actual miss-construction charges. In state merge, begin with the sealed
+copy and let existing guarded setters detach on the first real change; an
+absorbed meet can retain its checkpoint without copying arrays. Explicit sparse
+membership, defaults, bindings/lifetimes/capacity, descriptor equality, scheduler
+and request allowances are unchanged. Refine the existing parallel-join owner
+with reverse phase alternatives and frozen-sibling observations, retain alias
+and provenance controls, then qualify root and crossed at ordinary defaults.
 
 **IN2-DIAG01 — shared proof observer (done; locally qualified).** This permanent
 shared Level L asset is implemented and qualified for the initial consumers

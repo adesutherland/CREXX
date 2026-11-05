@@ -572,6 +572,7 @@ cell: class
  * Slots remain owned until analysis retirement and are counted once. */
 cellarena: class
   _budget = reference .lltargetflow..analysis
+  _observing = .int
   _cells = .cell[]
   _hashes = .int[]
   _next = .int[]
@@ -582,19 +583,41 @@ cellarena: class
   _joinhash = .int[]
   _joinnext = .int[]
   _joinheads = .int[]
+  _aliasold = .int[]
+  _aliasincoming = .int[]
+  _aliasroots = .int[]
+  _aliaswriters = .int[]
+  _aliasdefinite = .int[]
+  _aliasresult = .int[]
+  _aliashash = .int[]
+  _aliasnext = .int[]
+  _aliasheads = .int[]
   _unknowncell = .int
   _entrycells = .int[]
   *: factory
+    _observing = 0
+    assembler setattrs _aliasold,0; assembler setattrs _aliasincoming,0; assembler setattrs _aliasroots,0
+    assembler setattrs _aliaswriters,0; assembler setattrs _aliasdefinite,0; assembler setattrs _aliasresult,0
+    assembler setattrs _aliashash,0; assembler setattrs _aliasnext,0; assembler setattrs _aliasheads,0
     return
   bind: method = .void
     arg owner = reference .lltargetflow..analysis
     if _budget <refsame> owner then return
     _budget = owner
+    parent = dereference owner; _observing = parent.observeractive()
     return
   copyspace: method = .int
     arg bytes = .int, work = .int
     owner = dereference _budget
-    return owner.scratch(bytes,2) & owner.spend(work)
+    beforework = .int
+    if _observing then beforework = owner.observerwork()
+    answer = owner.scratch(bytes,2) & owner.spend(work)
+    if _observing then do
+      call owner.observercost('materialize.calls',1)
+      call owner.observercost('materialize.work',owner.observerwork() - beforework)
+      if answer then call owner.observercost('materialize.payload.bytes',bytes)
+    end
+    return answer
   /** Defaults are exact immutable templates, independent of explicit sparse
    * membership. Entry value IDs are the checked storage/domain coordinate;
    * caching their descriptor IDs does not turn them into arena identities. */
@@ -636,8 +659,11 @@ cellarena: class
     return owner.entrycell(storage,entryvalue)
   intern: method = .int
     arg expose value = .cell
-    bucket = .int
+    bucket = .int; beforework = .int
     owner = dereference _budget
+    if _observing then do
+      beforework = owner.observerwork(); call owner.observercost('intern.calls',1)
+    end
     if owner.spend(value.hashwork()) = 0 | owner.scratch(value.bytes(),2) = 0 then return 0
     hash = value.fingerprint(); capacity = _heads[0]; i = 0
     if capacity > 0 then i = _heads[hash % capacity + 1]
@@ -645,7 +671,13 @@ cellarena: class
       if owner.spend(1) = 0 then return 0
       if _hashes[i] = hash then do
         if owner.spend(value.comparework() + _cells[i].comparework()) = 0 then return 0
-        if _cells[i].same(value) then return i
+        if _cells[i].same(value) then do
+          if _observing then do
+            call owner.observercost('intern.hit',1)
+            call owner.observercost('intern.completed.inclusive.work',owner.observerwork() - beforework)
+          end
+          return i
+        end
       end
       i = _next[i]
     end
@@ -663,6 +695,10 @@ cellarena: class
     if owner.spend(value.comparework() + 4) = 0 | owner.reserve(32 + value.bytes()) = 0 then return 0
     i = _cells[0] + 1; _cells[i] = value; _hashes[i] = hash
     bucket = hash % capacity + 1; _next[i] = _heads[bucket]; _heads[bucket] = i
+    if _observing then do
+      call owner.observercost('intern.miss',1)
+      call owner.observercost('intern.completed.inclusive.work',owner.observerwork() - beforework)
+    end
     return i
   semantic: method = .int
     arg id = .int
@@ -748,15 +784,24 @@ cellarena: class
     return result
   joined: method = .int
     arg left = .int, right = .int
-    i = .int; bucket = .int
+    i = .int; bucket = .int; beforework = .int
     if left = right then return left
     owner = dereference _budget
+    if _observing then do
+      beforework = owner.observerwork(); call owner.observercost('join.distinct.calls',1)
+    end
     if owner.spend(6) = 0 then return 0
     hash = hashnumber(left % 2147483647,right); capacity = _joinheads[0]; i = 0
     if capacity > 0 then i = _joinheads[hash % capacity + 1]
     do while i > 0
       if owner.spend(3) = 0 then return 0
-      if _joinleft[i] = left & _joinright[i] = right then return _joinresult[i]
+      if _joinleft[i] = left & _joinright[i] = right then do
+        if _observing then do
+          call owner.observercost('join.hit',1)
+          call owner.observercost('join.completed.inclusive.work',owner.observerwork() - beforework)
+        end
+        return _joinresult[i]
+      end
       i = _joinnext[i]
     end
     /* Exact ordered ID pairs have immutable results. This bounded arena
@@ -785,6 +830,10 @@ cellarena: class
     if owner.spend(6) = 0 | owner.reserve(40) = 0 then return 0
     i = _joinleft[0] + 1; _joinleft[i] = left; _joinright[i] = right; _joinresult[i] = result; _joinhash[i] = hash
     bucket = hash % capacity + 1; _joinnext[i] = _joinheads[bucket]; _joinheads[bucket] = i
+    if _observing then do
+      call owner.observercost('join.miss',1)
+      call owner.observercost('join.completed.inclusive.work',owner.observerwork() - beforework)
+    end
     return result
   /** One immutable availability effect through a possibly aliased writer.
    * Every tag, guard source and existing record is derived from these exact
@@ -792,7 +841,29 @@ cellarena: class
   aliaswritten: method = .int
     arg oldid = .int, incomingid = .int, root = .int, writer = .int, definite = .int
     basetag = .int; basesource = .int; tag = .int; origin = .int
+    i = .int; bucket = .int; beforework = .int
     owner = dereference _budget
+    if _observing then do
+      beforework = owner.observerwork(); call owner.observercost('aliaswrite.calls',1)
+    end
+    /* The full ordered key is required: the old descriptor supplies alias
+     * history/base facts, while incoming supplies the new writer's tag. */
+    if owner.spend(10) = 0 then return 0
+    hash = hashnumber(oldid % 2147483647,incomingid)
+    hash = hashnumber(hash,root); hash = hashnumber(hash,writer); hash = hashnumber(hash,definite)
+    capacity = _aliasheads[0]; i = 0
+    if capacity > 0 then i = _aliasheads[hash % capacity + 1]
+    do while i > 0
+      if owner.spend(8) = 0 then return 0
+      if _aliashash[i] = hash & _aliasold[i] = oldid & _aliasincoming[i] = incomingid & _aliasroots[i] = root & _aliaswriters[i] = writer & _aliasdefinite[i] = definite then do
+        if _observing then do
+          call owner.observercost('aliaswrite.hit',1)
+          call owner.observercost('aliaswrite.completed.inclusive.work',owner.observerwork() - beforework)
+        end
+        return _aliasresult[i]
+      end
+      i = _aliasnext[i]
+    end
     result = joined(oldid,incomingid)
     if result = 0 then return 0
     proof = .aliasproof(0,0,0)
@@ -820,6 +891,28 @@ cellarena: class
     if owner.scratch(width,12) = 0 | owner.scaledwork(traversals,3) = 0 then return 0
     result = intern(_cells[result].withalias(proof))
     if result = 0 then return 0
+    /* Only completed nonzero results enter this arena-owned memo. Its
+     * descriptors never mutate or outlive the analysis that owns this table. */
+    if _aliasold[0] >= capacity then do
+      if capacity > (9223372036854775807 - 1) <idiv> 2 then return owner.fail('limit','target.flow.aliaswrite.index')
+      capacity = max(31,capacity * 2 + 1)
+      if owner.scaledwork(capacity,2) = 0 | owner.scaledwork(_aliasold[0],2) = 0 | owner.scratch(capacity,16) = 0 then return 0
+      if owner.reserve((capacity - _aliasheads[0]) * 8) = 0 then return 0
+      heads = .int[]; assembler setattrs heads,0; heads[capacity] = 0
+      do i = 1 to _aliasold[0]
+        bucket = _aliashash[i] % capacity + 1; _aliasnext[i] = heads[bucket]; heads[bucket] = i
+      end
+      _aliasheads = heads
+    end
+    if owner.spend(9) = 0 | owner.reserve(64) = 0 then return 0
+    i = _aliasold[0] + 1
+    _aliasold[i] = oldid; _aliasincoming[i] = incomingid; _aliasroots[i] = root
+    _aliaswriters[i] = writer; _aliasdefinite[i] = definite; _aliasresult[i] = result; _aliashash[i] = hash
+    bucket = hash % capacity + 1; _aliasnext[i] = _aliasheads[bucket]; _aliasheads[bucket] = i
+    if _observing then do
+      call owner.observercost('aliaswrite.miss',1)
+      call owner.observercost('aliaswrite.completed.inclusive.work',owner.observerwork() - beforework)
+    end
     return result
 
 /** Physical procedure state; slot rebinding never merges independently owned bases.
@@ -1115,7 +1208,9 @@ state: class
     i = .int; storage = .int; domain = .int
     if ready() = 0 then return other.copy()
     if other.ready() = 0 then return copy()
-    result = detached()
+    /* Keep an immutable handle until a setter/putid actually changes the
+     * meet. Absorption then needs no mutable array copy or dense index copy. */
+    result = copy()
     if registers() <> other.registers() then do; call result.clobber(); call result.clobberbindings(); return result; end
     do i = 1 to registers()
       if mapping(i) <> other.mapping(i) then call result.bind(i,0)
@@ -2417,6 +2512,7 @@ analysis: class
   _storefunction = .int[]
   _storebank = .string[]
   _storeindex = .int[]
+  _storeowned = .int[]
   _capture = .int[]
   _capturepresent = .int[]
   _before = .int[]
@@ -2498,6 +2594,7 @@ analysis: class
   *: factory
     arg owner = reference .lltarget..module, transfers = reference .lltargettransfer..profile, cfg = reference .lltargetcfg..graph, work = 1000000, bytes = 67108864
     _owner = owner; _transfers = transfers; _cfg = cfg; _identity = nextidentity()
+    assembler setattrs _storeowned,0
     _observing = 0; _observerrun = 0; _observerparent = 0; _observersession = 0
     _observerchange = 0; _observermaxcells = 0; _observermaxindex = 0; _observermaxcopy = 0; _observerdepth = 0; _observerreported = 0
     _worklimit = work; _bytelimit = bytes; _status = 'building'; _message = ''; _workstage = 1
@@ -2515,6 +2612,14 @@ analysis: class
     _observing = recorder.interested('target.flow',scope)
     if _observing then call observeridentity()
     return _observing
+  observeractive: method = .int
+    return _observing
+  observerwork: method = .int
+    return _work
+  observercost: method = .void
+    arg key = .string, amount = .int
+    if _observing then ignored = tracenote('counter',0,key,amount)
+    return
   observeridentity: method = .void
     _observerrevision = 0
     owner_ref = _owner
@@ -2630,6 +2735,7 @@ analysis: class
   scoped: factory
     arg owner = reference .lltarget..module, transfers = reference .lltargettransfer..profile, cfg = reference .lltargetcfg..graph, functionid = .int, work = 1000000, bytes = 67108864
     _owner = owner; _transfers = transfers; _cfg = cfg; _identity = nextidentity()
+    assembler setattrs _storeowned,0
     _observing = 0; _observerrun = 0; _observerparent = 0; _observersession = 0
     _observerchange = 0; _observermaxcells = 0; _observermaxindex = 0; _observermaxcopy = 0; _observerdepth = 0; _observerreported = 0
     _scoped = 1; _scoperoots[1] = functionid
@@ -2641,6 +2747,7 @@ analysis: class
   scopedroots: factory
     arg owner = reference .lltarget..module, transfers = reference .lltargettransfer..profile, cfg = reference .lltargetcfg..graph, functionids = .int[], work = 1000000, bytes = 67108864
     _owner = owner; _transfers = transfers; _cfg = cfg; _identity = nextidentity()
+    assembler setattrs _storeowned,0
     _observing = 0; _observerrun = 0; _observerparent = 0; _observersession = 0
     _observerchange = 0; _observermaxcells = 0; _observermaxindex = 0; _observermaxcopy = 0; _observerdepth = 0; _observerreported = 0
     _scoped = 1; _scoperoots = functionids
@@ -2653,6 +2760,7 @@ analysis: class
   relational: factory
     arg owner = reference .lltarget..module, transfers = reference .lltargettransfer..profile, cfg = reference .lltargetcfg..graph, work = 1000000, bytes = 67108864
     _owner = owner; _transfers = transfers; _cfg = cfg; _identity = nextidentity()
+    assembler setattrs _storeowned,0
     _observing = 0; _observerrun = 0; _observerparent = 0; _observersession = 0
     _observerchange = 0; _observermaxcells = 0; _observermaxindex = 0; _observermaxcopy = 0; _observerdepth = 0; _observerreported = 0
     _worklimit = work; _bytelimit = bytes; _status = 'building'; _message = ''; _workstage = 1
@@ -2870,9 +2978,15 @@ analysis: class
       if _storebank[i] = 'g' & _storeindex[i] = number then storage = i
     end
     if storage = 0 then do
-      if reserve(48) = 0 then return 0
+      if reserve(56) = 0 | spend(3) = 0 then return 0
       storage = _storefunction[0] + 1; _storefunction[storage] = functionid
       _storebank[storage] = bank; _storeindex[storage] = number
+      _storeowned[storage] = 0
+      if bank = 'a' then _storeowned[storage] = number = 0
+      else if bank = 'r' then do
+        owner_ref = _owner; source = dereference owner_ref
+        _storeowned[storage] = number >= 0 & number < source.ownedlocals(functionid)
+      end
     end
     _bases[n] = storage
     return n
@@ -3029,11 +3143,8 @@ analysis: class
     return .cell('entry',valueid,storage,'entry','unknown')
   ownedbase: method = .int
     arg storage = .int
-    if storage < 1 | storage > _storefunction[0] then return 0
-    if _storebank[storage] = 'a' then return _storeindex[storage] = 0
-    if _storebank[storage] <> 'r' then return 0
-    source = dereference _owner
-    return _storeindex[storage] >= 0 & _storeindex[storage] < source.ownedlocals(_storefunction[storage])
+    if storage < 1 | storage > _storeowned[0] then return 0
+    return _storeowned[storage]
   readid: method = .int
     arg current = .state, storage = .int, domain = .int
     if spend(1) = 0 then return 0
@@ -3124,12 +3235,16 @@ analysis: class
     if id = 0 then return 0
     return writeid(current,storage,domain,id,definite,functionid)
   writeid: method = .int
-    arg expose current = .state, storage = .int, domain = .int, incomingid = .int, definite = .int, functionid = 0
+    arg expose current = .state, storage = .int, domain = .int, incomingid = .int, definite = .int, functionid = 0, expose ?supported = .int[]
+    ownership_ref = reference self; ownership = dereference ownership_ref
     oldid = .int; resultid = .int; i = .int
     descriptor = .lltargettransfer..domain; bit = .int; resources = .int; overlap = .int
     if spend(3) = 0 then return 0
     arena_ref = reference _arena; arena = dereference arena_ref
     if incomingid = 0 then return 0
+    if ?supported then do
+      if supported[0] <> _storefunction[0] then return fail('invalid','target.flow.write.support.extent')
+    end
     if storage = 0 then do
       profile = dereference _transfers
       if _premise = 'canonical' & domain > 0 & domain <= _domains then do
@@ -3137,7 +3252,7 @@ analysis: class
         if wordpos(descriptor.kind(),'component flag') > 0 then do
           /* An unresolved VALUE destination is a may-write of this domain,
            * not a callback or physical retirement of every represented row. */
-          supported = valuesupport(current,functionid)
+          if ?supported = 0 then supported = valuesupport(current,functionid)
           if _status <> 'building' & _status <> 'ok' then return 0
           do i = 1 to _storefunction[0]
             if supported[i] = 0 | _storebank[i] = 'context' then iterate
@@ -3166,10 +3281,12 @@ analysis: class
     /* Availability through an aliased borrow uses one generic descriptor
      * operation. Its ordered guard extension derives only from these IDs
      * and the exact writer/root/definite inputs. */
-    if ownedbase(storage) = 0 then do
+    if _storebank[storage] <> 'context' & ownership.ownedbase(storage) = 0 then do
+      if ?supported = 0 then supported = valuesupport(current,functionid)
+      if _status <> 'building' & _status <> 'ok' then return 0
       if spend(_storefunction[0]) = 0 then return 0
       do i = 1 to _storefunction[0]
-        if i = storage | ownedbase(i) then iterate
+        if supported[i] = 0 | i = storage | _storebank[i] = 'context' | ownership.ownedbase(i) then iterate
         oldid = current.idat(i,domain)
         if oldid = 0 then oldid = arena.defaultid(current.isunknown(),i,entryvalue(i,domain))
         if oldid = 0 then return 0
@@ -3476,6 +3593,7 @@ analysis: class
     return .conversionfact(reference self,relation,complete,reason)
   transfer: method = .lltargetflow..state
     arg instruction = .lltargettransfer..instruction, incoming = .state, exceptional = 0, observe = 0, phase = 'unknown'
+    ownership_ref = reference self; ownership = dereference ownership_ref
     s = .int; d = .int; ordinal = .int; selectedordinal = .int; found = .int; prepared = .state; unrepresented = .int; observationready = .int
     _workop = instruction.opid()
     if scratch(incoming.bytes(),4) = 0 | spend(incoming.copywork()) = 0 then return incoming
@@ -3483,6 +3601,7 @@ analysis: class
     current = incoming.copy(); action = .lltargettransfer..action; domain = .lltargettransfer..domain
     value = .cell; prior = .cell; valueid = .int; literal = .lltarget..operand; catalog = .llrxascatalog..catalog
     postvalues = .int[]; postdomains = .int[]; postvalue = .int
+    writesupport = .int[]; supportready = .int; writeanswer = .int
     normalcallback = 0; poststorage = 0; postmask = 0; postcaptured = 0; postbytes = 64
     postordinal = .int; postreg = .int; postoverlap = .int; postbit = .int; framebindings = .int; callbackobserve = .int
     capturedids = .int[]; capturedvalues = .int[]; callincoming = incoming.copy(); callprepared = 0; callbackpending = 0; deferredabi = 0; delegatedread = 0
@@ -3645,13 +3764,22 @@ analysis: class
         iterate
       end
       if kind = 'status' then do
+        supportready = storage = 0
+        if storage > 0 then supportready = _storebank[storage] <> 'context' & ownership.ownedbase(storage) = 0
+        if supportready then do
+          writesupport = valuesupport(current,instruction.function())
+          if _status <> 'building' & _status <> 'ok' then return current
+          if storage > 0 then writesupport[storage] = 1
+        end
         /* Requested status bits do not replace the entire readable status.
          * Preserve payloads; unknown per-flag results remain unknown. */
         do d = 1 to _domains
           domain = profile.domain(d)
           if domain.kind() <> 'flag' then iterate
           if action.domain() > 0 & action.domain() <> d then iterate
-          if writeid(current,storage,d,unknownid(),0,instruction.function()) = 0 then return current
+          if supportready then writeanswer = writeid(current,storage,d,unknownid(),0,instruction.function(),writesupport)
+          else writeanswer = writeid(current,storage,d,unknownid(),0,instruction.function())
+          if writeanswer = 0 then return current
         end
         iterate
       end
@@ -3714,8 +3842,8 @@ analysis: class
           else if action.detail() = '' | action.detail() = 'end' | action.detail() = 'release' | action.detail() = 'expire' then lifetime = 'ended'
         end
         if storage > 0 then do
-          if ownedbase(storage) = 0 then do s = 1 to _storefunction[0]
-            if s <> storage & ownedbase(s) = 0 then call current.setlifetime(s,'unknown',0)
+          if ownership.ownedbase(storage) = 0 then do s = 1 to _storefunction[0]
+            if s <> storage & ownership.ownedbase(s) = 0 then call current.setlifetime(s,'unknown',0)
           end
           call current.setlifetime(storage,lifetime,generation)
         end
@@ -3732,6 +3860,22 @@ analysis: class
       else do
         domain = profile.domain(first)
         if domain.kind() = 'whole' then do; first = 1; last = _domains; end
+      end
+      /* Bindings are fixed across this one action. Its object-domain writes
+       * add rows only for these supported or concretely selected storages. */
+      supportready = 0
+      if kind <> 'read' & kind <> 'observe' & kind <> 'context' then do
+        supportready = storage = 0
+        if storage > 0 then supportready = _storebank[storage] <> 'context' & ownership.ownedbase(storage) = 0
+        if action.domain() > 0 then do
+          domain = profile.domain(action.domain())
+          if domain.kind() = 'context' then supportready = 0
+        end
+        if supportready then do
+          writesupport = valuesupport(current,instruction.function())
+          if _status <> 'building' & _status <> 'ok' then return current
+          if storage > 0 then writesupport[storage] = 1
+        end
       end
       do d = first to last
         domain = profile.domain(d)
@@ -3781,7 +3925,9 @@ analysis: class
         if valueid = 0 then return current
         if action.certainty() = 'may' & instruction.complete('values') = 0 & callentry = 0 then valueid = _arena.uncertain(valueid)
         if valueid = 0 then return current
-        if writeid(current,target,d,valueid,action.certainty() = 'must' & applicable = 1,instruction.function()) = 0 then return current
+        if supportready then writeanswer = writeid(current,target,d,valueid,action.certainty() = 'must' & applicable = 1,instruction.function(),writesupport)
+        else writeanswer = writeid(current,target,d,valueid,action.certainty() = 'must' & applicable = 1,instruction.function())
+        if writeanswer = 0 then return current
       end
     end
     if instruction.complete('effects') = 0 | instruction.complete('components') = 0 | instruction.complete('references') = 0 then call current.clobber()
@@ -4017,6 +4163,7 @@ analysis: class
    * Keep unknown effects for every reachable or unproved storage. */
   isolatedcallstate: method = .lltargetflow..state
     arg instruction = .lltargettransfer..instruction, incoming = .state, after = .state
+    ownership_ref = reference self; ownership = dereference ownership_ref
     i = .int; d = .int; reg = .int; storage = .int; bit = .int; overlap = .int
     resources = .int; resultstorage = .int; ordinal = .int
     domain = .lltargettransfer..domain
@@ -4060,7 +4207,7 @@ analysis: class
       if reg = 0 then iterate
       storage = incoming.mapping(reg)
       if storage < 1 | storage > _storefunction[0] then iterate
-      if exposed[storage] | storage = resultstorage | ownedbase(storage) = 0 | _storebank[storage] <> 'r' then iterate
+      if exposed[storage] | storage = resultstorage | ownership.ownedbase(storage) = 0 | _storebank[storage] <> 'r' then iterate
       do d = 1 to _domains
         domain = profile.domain(d)
         if wordpos(domain.kind(),'component flag') = 0 then iterate
@@ -4225,6 +4372,7 @@ analysis: class
    * when every reached return either preserves it or copies a clean source. */
   callreferences: method = .lltargetflow..state
     arg instruction = .lltargettransfer..instruction, incoming = .state, after = .state
+    ownership_ref = reference self; ownership = dereference ownership_ref
     i = .int; d = .int; child = .int; referenceid = 0; storage = .int
     result = after; profile = dereference _transfers; target = dereference _owner; catalog = .llrxascatalog..catalog()
     if _premise <> 'canonical' | target.globals() <> 0 then return result
@@ -4239,7 +4387,7 @@ analysis: class
     if referenceid = 0 then return result
     do storage = 1 to _storefunction[0]
       if spend(1) = 0 then return result
-      if _storefunction[storage] <> instruction.function() | ownedbase(storage) = 0 then iterate
+      if _storefunction[storage] <> instruction.function() | ownership.ownedbase(storage) = 0 then iterate
       value = cellat(incoming,storage,referenceid)
       if value.presence() <> 'absent' then iterate
       if referencecallunexposed(instruction,incoming,storage) = 0 then iterate
@@ -4260,11 +4408,12 @@ analysis: class
     return 1
   resourceentry: method = .lltargetflow..state
     arg functionid = .int
+    ownership_ref = reference self; ownership = dereference ownership_ref
     d = .int; domain = .lltargettransfer..domain
     current = .state(_bases,_domains,reference _arena); profile = dereference _transfers; catalog = .llrxascatalog..catalog()
     if _premise <> 'canonical' then return current
     do i = 1 to _storefunction[0]
-      if _storefunction[i] <> functionid | ownedbase(i) = 0 then iterate
+      if _storefunction[i] <> functionid | ownership.ownedbase(i) = 0 then iterate
       do j = 1 to _resourcedomains[0]
         d = _resourcedomains[j]; domain = profile.domain(d)
         if domain.nativebit() <> catalog.componentmask('reference') then iterate
@@ -4494,6 +4643,7 @@ analysis: class
    */
   ownedtreeat: method = .lltargetflow..ownedtreefact
     arg operation = .int, bank = .string, number = .int, edgeid = 0, anchor = 'base'
+    ownership_ref = reference self; ownership = dereference ownership_ref
     call run()
     if _status = 'limit' then return .ownedtreefact(reference self,'limit',message())
     if valid() = 0 then return .ownedtreefact(reference self,'invalid','target.ownedtree.owner.stale')
@@ -4520,7 +4670,7 @@ analysis: class
       storage = current.mapping(reg)
       if anchor = 'base' then storage = current.base(reg)
       else if anchor = 'entry' then storage = _bases[reg]
-      if ownedbase(storage) = 0 then return .ownedtreefact(reference self,'unknown','target.ownedtree.root.not.owned',storage)
+      if ownership.ownedbase(storage) = 0 then return .ownedtreefact(reference self,'unknown','target.ownedtree.root.not.owned',storage)
     end
     else do
       /* An unmentioned root has no sparse storage row. The structural proof
@@ -4599,6 +4749,7 @@ analysis: class
     return reason
   ownedtreeinstruction: method = .string
     arg operation = .int
+    ownership_ref = reference self; ownership = dereference ownership_ref
     j = .int; k = .int; view = .lltargettransfer..refview
     profile = dereference _transfers; cfg = dereference _cfg; source = dereference _owner
     instruction = profile.instruction(operation); item = instruction.record(); catalog = .llrxascatalog..catalog()
@@ -4658,7 +4809,7 @@ analysis: class
       if overlap <> bit | catalog.transportsource(item.opcode()) < 1 then return 'target.ownedtree.descriptor.writer.unproved'
       sourceid = operandref(instruction,catalog.transportsource(item.opcode()))
       sourcestorage = refstorage(instruction,sourceid,before)
-      if ownedbase(sourcestorage) = 0 then return 'target.ownedtree.descriptor.ingress.unproved'
+      if ownership.ownedbase(sourcestorage) = 0 then return 'target.ownedtree.descriptor.ingress.unproved'
     end
     if referencecalledges(operation) = 0 then return 'target.ownedtree.delivery.unproved'
     return ''
@@ -5435,6 +5586,7 @@ analysis: class
    * this projection identifies obligations on the root caller's owned cells. */
   projectobservation: method = .cell
     arg value = .cell, domain = .int, frames = .object[], functions = .int[], arguments = .string[], depth = .int
+    ownership_ref = reference self; ownership = dereference ownership_ref
     current = value; incoming = .state; combined = .cell; actual = .cell
     do level = depth to 1 by -1
       incoming = frames[level] as .state; actuals = arguments[level]
@@ -5452,7 +5604,7 @@ analysis: class
           if _storebank[origin] <> 'r' then return .cell()
           actual = .cell('returned',0,origin,current.availability(),'unknown')
         end
-        else if ownedbase(origin) then actual = .cell('defined',0,0,'defined','unknown')
+        else if ownership.ownedbase(origin) then actual = .cell('defined',0,0,'defined','unknown')
         else do
           storage = actualstorage(origin,functions[level],actuals,incoming)
           if storage = 0 then return .cell()
@@ -5589,13 +5741,14 @@ analysis: class
     return 1
   witness: method = .int
     arg instruction = .lltargettransfer..instruction, action = .lltargettransfer..action, reg = .int, storage = .int, domainid = .int, value = .cell, strict = 0
+    ownership_ref = reference self; ownership = dereference ownership_ref
     i = .int; profile = dereference _transfers; domain = profile.domain(domainid)
     returned = .lltargettransfer..instruction; projected = .cell; single = .int[]
     f = instruction.function()
     /* Borrowed storage is normalized by its caller. Its unknown contents do
      * not justify clearing a local; an unknown active binding still can. */
     if value.availability() = 'unknown' then do
-      if storage > 0 then do; if ownedbase(storage) = 0 then return 1; end
+      if storage > 0 then do; if ownership.ownedbase(storage) = 0 then return 1; end
       if value.originlimited() then _entryreason[f] = 'target.flow.entry.origins.limit'
       if value.hasalias() then do
         proof = value.alias()
@@ -5613,7 +5766,7 @@ analysis: class
       if base < 1 | base > _storefunction[0] then return fail('invalid','target.flow.entry.storage')
       /* A borrowed private suffix uses R spelling without owning that base,
        * exactly like a1+/globals. It is never an owned-entry clear target. */
-      if _storebank[base] <> 'r' | ownedbase(base) = 0 then iterate
+      if _storebank[base] <> 'r' | ownership.ownedbase(base) = 0 then iterate
       if _storefunction[base] <> f then do
         site = returnsite(base,domainid)
         if site = 0 then do; _entrycomplete[f] = 0; _entrydemandcomplete[f] = 0; _entryreason[f] = 'target.flow.return.origin.site.unproved'; if strict then return 0; iterate; end
@@ -5730,6 +5883,7 @@ analysis: class
    * replace this frame's register-slot bindings. */
   coldtransfer: method = .lltargetflow..state
     arg incoming = .state, edge = .lltargetcfg..edge
+    ownership_ref = reference self; ownership = dereference ownership_ref
     if edge.regioncomplete() = 0 then do
       source = dereference _owner
       if edge.sourceop() > 0 then do; if source.regionat(edge.sourceop()) = 0 then return incoming; end
@@ -5764,7 +5918,7 @@ analysis: class
       end
       else if kind = 'endlife' then do
         if reg > 0 then storage = _bases[reg]
-        if ownedbase(storage) then do
+        if ownership.ownedbase(storage) then do
           call result.setlifetime(storage,'ended',_storefunction[0] + action.id() * 2 + 1)
           do d = 1 to _domains
             domain = profile.domain(d)
@@ -5848,6 +6002,7 @@ analysis: class
    * value writes. Ownership alone cannot exclude explicit/imported bindings. */
   valuesupport: method = .int[]
     arg expose incoming = .state, functionid = .int
+    ownership_ref = reference self; ownership = dereference ownership_ref
     supported = .int[]; storage = .int; reg = .int; ordinal = .int; unknownframe = 0
     assembler setattrs supported,0
     if functionid < 2 | functionid > _scope[0] then unknownframe = 1
@@ -5857,7 +6012,7 @@ analysis: class
      * bounded scratch; no new retained per-state index or cache is created. */
     if scratch(_storefunction[0],24) = 0 then return supported
     do storage = 1 to _storefunction[0]
-      supported[storage] = unknownframe | _storefunction[storage] = functionid | ownedbase(storage) = 0
+      supported[storage] = unknownframe | _storefunction[storage] = functionid | _storebank[storage] = 'g' | (_storebank[storage] = 'r' & ownership.ownedbase(storage) = 0)
     end
     do reg = 1 to _regfunction[0]
       if _regfunction[reg] <> functionid then iterate
@@ -5933,6 +6088,7 @@ analysis: class
    * retirement remain ordered after the selected instruction checkpoint. */
   transitioned: method = .state
     arg normal = .state, edge = .lltargetcfg..edge, expose replays = .replaycache
+    ownership_ref = reference self; ownership = dereference ownership_ref
     next = .state(); op = edge.sourceop(); before = .state; replayed = 0
     /* An exact exceptional prefix replaces the normal checkpoint entirely.
      * Its executor/cache already charges its copy; do not first construct
@@ -5963,7 +6119,7 @@ analysis: class
       if edge.role() = 'terminal' | edge.role() = 'unwind' then do
         if spend(_storefunction[0]) = 0 then return .state()
         do s = 1 to _storefunction[0]
-          if _storefunction[s] = edge.function() & ownedbase(s) & _storebank[s] <> 'context' then call next.setlifetime(s,'ended',_storefunction[0] + edge.id() * 2 + 1)
+          if _storefunction[s] = edge.function() & ownership.ownedbase(s) & _storebank[s] <> 'context' then call next.setlifetime(s,'ended',_storefunction[0] + edge.id() * 2 + 1)
         end
       end
     end
@@ -6026,6 +6182,7 @@ analysis: class
     edge = .lltargetcfg..edge; before = .state; current = .state; previous = .state; joined = .state
     next = .state; ignoredstate = .state; record = .lltarget..record
     normalcursor = .abicursor; normalstate = .state; replays = .replaycache; replay = .int; body = .lltarget..body
+    helperwork = .int
     value = .lltarget..operand; selected = .lltarget..operand; catalog = .llrxascatalog..catalog
     comparison = .int; visit = .int; visitwork = .int; visitbytes = .int; sameinput = .int; edgechanged = .int; queueevent = .int; stamp = .int
     windowfunctions = .int[]
@@ -6253,8 +6410,16 @@ analysis: class
                    * bindings, generations, capacity and complete cell facts.
                    * Such a meet cannot add or change any retained row. */
                   if scaledwork(size,2) = 0 then return
-                  if joined.same(current,1) then do; e = _edgenext[e]; iterate; end
+                  if _observing then do
+                    call observercost('merge.equality.calls',1)
+                    call observercost('merge.equality.preflight.work',size * 2)
+                  end
+                  if joined.same(current,1) then do
+                    if _observing then call observercost('merge.equality.equal',1)
+                    e = _edgenext[e]; iterate
+                  end
                   if scaledwork(size,3) = 0 then return
+                  if _observing then call observercost('merge.preflight.work',size * 3)
                 end
                 else if spend(current.copywork()) = 0 then return
                 joinedbytes = joined.bytes(); currentbytes = current.bytes()
@@ -6262,7 +6427,12 @@ analysis: class
                   _message = _message || '|site=join|block=' || b || '|joined.bytes=' || joinedbytes || '|joined.cells=' || joined.count() || '|joined.index=' || joined.indexbytes() || '|current.bytes=' || currentbytes || '|current.cells=' || current.count() || '|current.index=' || current.indexbytes()
                   return
                 end
+                if _observing then helperwork = _work
                 joined = joined.merge(current,_domains)
+                if _observing & _status = 'building' then do
+                  call observercost('merge.completed.calls',1)
+                  call observercost('merge.completed.inclusive.work',_work - helperwork)
+                end
             end
             e = _edgenext[e]
           end
@@ -6378,8 +6548,13 @@ analysis: class
                   end
                 end
                 if save(_before,_beforepresent,op,before) = 0 then return
+                if _observing then helperwork = _work
                 current = transfer(instruction,before)
                 if _status <> 'building' then return
+                if _observing then do
+                  call observercost('transfer.normal.completed.calls',1)
+                  call observercost('transfer.normal.completed.inclusive.work',_work - helperwork)
+                end
                 if save(_after,_afterpresent,op,current) = 0 then return
               end
             end
@@ -6402,8 +6577,13 @@ analysis: class
               end
               e = _outnext[e]; iterate
             end
+            if _observing then helperwork = _work
             next = transitioned(current,edge,replays)
             if _status <> 'building' then return
+            if _observing then do
+              call observercost('transfer.edge.completed.calls',1)
+              call observercost('transfer.edge.completed.inclusive.work',_work - helperwork)
+            end
             previous = .state()
             if _edgepresent[e] then previous = checkpoint(_edge[e])
             comparison = 0
@@ -6791,6 +6971,7 @@ analysis: class
    * unknown. In particular two zero value IDs never establish equality. */
   integerunchanged: method = .int
     arg first = .lltargetcfg..edge, operation = .int, storage = .int, bank = .string, number = .int, integer = .int
+    ownership_ref = reference self; ownership = dereference ownership_ref
     cfg = dereference _cfg; index = dereference _index; profile = dereference _transfers
     source = dereference _owner
     block = first.targetblock(); previous = first.sourceop(); useblock = cfg.projectedblock(operation)
@@ -6839,7 +7020,7 @@ analysis: class
           if action.subject() = 0 then return 0
           destination = actionstorage(op,j,action.subject())
           if destination.active() = 0 | destination.active() = storage then return 0
-          if ownedbase(destination.active()) = 0 & ownedbase(storage) = 0 then return 0
+          if ownership.ownedbase(destination.active()) = 0 & ownership.ownedbase(storage) = 0 then return 0
         end
       end
       next = 0; normals = 0
@@ -7192,9 +7373,10 @@ analysis: class
    * admits only distinct owned cells in this exact current physical frame. */
   privatedistinct: method = .int
     arg functionid = .int, left = .int, right = .int
+    ownership_ref = reference self; ownership = dereference ownership_ref
     if valid() = 0 | left < 1 | right < 1 | left = right then return 0
     if left > _storefunction[0] | right > _storefunction[0] then return 0
-    return _storefunction[left] = functionid & _storefunction[right] = functionid & ownedbase(left) & ownedbase(right)
+    return _storefunction[left] = functionid & _storefunction[right] = functionid & ownership.ownedbase(left) & ownership.ownedbase(right)
   targetat: method = .lltargetflow..targetfact
     arg sourceop = .int
     current = .state
@@ -7534,11 +7716,12 @@ analysis: class
    * give no dead-definition kills for a possibly failed/resumed operation. */
   callaccess: method = .lltargetflow..accessrow
     arg instruction = .lltargettransfer..instruction, incoming = .state
+    ownership_ref = reference self; ownership = dereference ownership_ref
     row = .accessrow(); profile = dereference _transfers; domain = .lltargettransfer..domain
     if callprojectable(instruction) = 0 then do; call row.add('observe',0); return row; end
     if scaledwork(_storefunction[0],max(1,_domains) * 4) = 0 then return row
     do storage = 1 to _storefunction[0]
-      if _storefunction[storage] <> instruction.function() & ownedbase(storage) then iterate
+      if _storefunction[storage] <> instruction.function() & ownership.ownedbase(storage) then iterate
       do d = 1 to _domains
         domain = profile.domain(d)
         if domain.kind() <> 'component' & domain.kind() <> 'flag' then iterate
@@ -7568,6 +7751,7 @@ analysis: class
     return provider <refsame> _owner
   projectpath: method = .lltargetflow..accessrow
     arg instruction = .lltargettransfer..instruction, incoming = .state, exceptional = .int, phase = 'unknown', edgeid = 0
+    ownership_ref = reference self; ownership = dereference ownership_ref
     action = .lltargettransfer..action; ordinal = .int; dependency = .int; dependencies = .int; contextstorage = .int; overlap = .int; requiredmask = .int; represented = .int
     row = .accessrow(); current = incoming.copy()
     if callprojectable(instruction) then return callaccess(instruction,incoming)
@@ -7658,11 +7842,11 @@ analysis: class
           call row.add('write',id)
           /* Borrowed/global may aliases prohibit an exact external kill. */
           if action.certainty() = 'must' & applicable = 1 & target > 0 then do
-            if ownedbase(target) then call row.add('kill',id)
+            if ownership.ownedbase(target) then call row.add('kill',id)
           end
           if target > 0 then do
-            if ownedbase(target) = 0 then do s = 1 to _storefunction[0]
-              if ownedbase(s) = 0 then call row.add('write',accessdomain(instruction.function(),s,d))
+            if ownership.ownedbase(target) = 0 then do s = 1 to _storefunction[0]
+              if ownership.ownedbase(s) = 0 then call row.add('write',accessdomain(instruction.function(),s,d))
             end
           end
         end
@@ -7693,6 +7877,7 @@ analysis: class
     return
   deliveryedgeaccess: method = .void
     arg expose row = .accessrow, incoming = .state, edge = .lltargetcfg..edge
+    ownership_ref = reference self; ownership = dereference ownership_ref
     reg = deliveryregister(edge); storage = 0
     if reg > 0 then storage = incoming.mapping(reg)
     if storage = 0 then do; call row.add('observe',0); return; end
@@ -7702,7 +7887,7 @@ analysis: class
       domain = profile.domain(d)
       if domain.kind() <> 'component' & domain.kind() <> 'flag' then iterate
       id = accessdomain(edge.function(),storage,d); call row.add('write',id)
-      if ownedbase(storage) then call row.add('kill',id)
+      if ownership.ownedbase(storage) then call row.add('kill',id)
     end
     return
   buildprojection: method = .void

@@ -1,6 +1,23 @@
 * Independent crossed-exit oracle. Repeat the same logical lifetime twice.
 * The child cannot return under the installed OTHER branch; its incomplete
 * normal body deliberately keeps a real child without a physical observer.
+* Independent lowering sketch; names are logical and may be alpha-renamed:
+*   outer owned O; relay owned R0,R1,R2; main r0..r8 keep their identities.
+*   relay R0 := 42; relay count := 3 even though actuals 1 and 3 alias.
+*   MKREF main.r1,R0; LINK formal2.anchor,R0 (never rebind main.r2).
+*   retained CALL crossed_child(count=3, actuals=(main.r1,R0,main.r1)).
+* If retained as counted CALL, the child needs a contiguous linked window
+* for those scattered actuals; equivalent CALL3 with the same actuals is also
+* allowed. Copying values or separating the two aliases changes this oracle.
+* The child increments R0 to 43.
+* On OTHER, copy the selected payload before retiring R0, unwind the real
+* child, then retire relay and outer logical regions inside out. Restore
+* numeric DIGITS 7 -> 11 -> 23 and the enclosing ERROR IGNORE policy.
+* Retiring R0 invalidates the reference in main.r1; temporary formal bindings
+* must not change main.r2=5 or main.r3=9. The copied signal payload remains 43.
+* Thus the handler prints 0,23,5,9,43 twice, with no ordinary-return output.
+* Normal exits still require COPY-equivalent results before restoration,
+* owned-base retirement and temporary binding undo. Keep callable originals.
 .globals=0
 main() .locals=9 .entry=program-default
 setnumdgts 23
