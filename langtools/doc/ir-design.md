@@ -196,6 +196,27 @@ status, caches, scheduling or its work/byte counters. Recorder memory has its ow
 explicit bound, separate from algorithm allowances. Returned events own their
 bounded snapshots and borrow no mutable analysis state.
 
+Observer work units are the producer's logical resource accounting. Causal,
+copy, visit and cache counters explain executed analysis work; they do not
+measure elapsed CPU or wall time. A reduction in these counters alone does not
+establish a speed improvement. Pair them with the existing
+[RXVM timing/count profiler](../../docs/ai-context/RXVM_INTERPRETER.md#timingcount-profiling)
+when runtime execution costs need attribution. Counts-only mode disables clock
+reads but still incurs census overhead; timing mode reports instrumented wall
+time. Its instruction, procedure and other views overlap and must not be added
+together. Inlined helpers have no runtime frame and are attributed to their
+enclosing callable, so an absent procedure row does not mean no execution.
+
+Before inferring a hotspot from aggregates, require a complete selected counter
+ledger and reconcile caller partitions and outcome classes with their owning
+totals. Counters lost to observer bounds are unavailable, not zero. Event-ring
+loss can coexist with complete counters; inspect the reported loss and the
+ledger separately.
+Retained observer bytes and the selected key/event bound may need increasing so
+every selected counter key can register. This changes diagnostic retention only,
+not solver work/byte allowances or defaults; a larger recorder is not a larger
+analysis budget.
+
 Events identify request/enter/exit, dependency, cache hit/miss, run start/end,
 block/element visit, first change, enqueue, guard, phase and convergence. The key
 contains exact owner/revision, analysis, query/site and operation/domain/storage
