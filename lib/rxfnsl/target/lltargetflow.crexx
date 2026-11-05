@@ -2435,6 +2435,9 @@ replaycache: class
   _phases = .string[]
   _states = .int[]
   _cursors = .abicursor[]
+  _resumeinputs = .int[]
+  _resumefunctions = .int[]
+  _resumestates = .int[]
   _bytes = .int
   *: factory
     return
@@ -2472,6 +2475,28 @@ replaycache: class
     arg ordinal = .int
     cursor = _cursors[ordinal]
     return cursor.bytes()
+  resumerows: method = .int
+    return _resumeinputs[0]
+  resumelookup: method = .int
+    arg inputid = .int, functionid = .int
+    i = .int
+    do i = 1 to _resumeinputs[0]
+      if _resumeinputs[i] = inputid & _resumefunctions[i] = functionid then return i
+    end
+    return 0
+  putresume: method = .void
+    arg inputid = .int, functionid = .int, stateid = .int
+    n = .int
+    n = _resumeinputs[0] + 1
+    _resumeinputs[n] = inputid; _resumefunctions[n] = functionid; _resumestates[n] = stateid
+    _bytes = _bytes + 64
+    return
+  resumeinput: method = .int
+    arg ordinal = .int
+    return _resumeinputs[ordinal]
+  resumestate: method = .int
+    arg ordinal = .int
+    return _resumestates[ordinal]
   bytes: method = .int
     return _bytes
 
@@ -2981,8 +3006,15 @@ analysis: class
     return
   clearreplays: method = .void
     arg expose replays = .replaycache
-    do i = 1 to replays.rows(); call releasecheckpoint(replays.at(i)); end
-    _bytes = _bytes - replays.bytes()
+    i = .int
+    cache_ref = reference replays; cache = dereference cache_ref
+    do i = 1 to cache.rows(); call releasecheckpoint(cache.at(i)); end
+    /* Resume-row construction prepays these two ownership releases. */
+    do i = 1 to cache.resumerows()
+      call releasecheckpoint(cache.resumeinput(i))
+      call releasecheckpoint(cache.resumestate(i))
+    end
+    _bytes = _bytes - cache.bytes()
     replays = .replaycache()
     return
   registerslot: method = .int
@@ -3541,14 +3573,15 @@ analysis: class
   replaytransfer: method = .state
     arg instruction = .lltargettransfer..instruction, incoming = .state, exceptional = .int, observe = .int, phase = .string, expose replays = .replaycache
     result = .state; cursor = .abicursor
-    if replays.istransient() then return transfer(instruction,incoming,exceptional,observe,phase)
-    if spend(replays.rows() + 1) = 0 then return incoming
-    row = replays.lookup(instruction.opid(),exceptional,phase)
+    cache_ref = reference replays; cache = dereference cache_ref
+    if cache.istransient() then return transfer(instruction,incoming,exceptional,observe,phase)
+    if spend(cache.rows() + 1) = 0 then return incoming
+    row = cache.lookup(instruction.opid(),exceptional,phase)
     if row > 0 then do
       _workreplayhits = _workreplayhits + 1
-      if spend(replays.copywork(row)) = 0 | scratch(replays.copybytes(row),2) = 0 then return incoming
-      _abicurrent = replays.cursor(row)
-      return checkpoint(replays.at(row))
+      if spend(cache.copywork(row)) = 0 | scratch(cache.copybytes(row),2) = 0 then return incoming
+      _abicurrent = cache.cursor(row)
+      return checkpoint(cache.at(row))
     end
     _workreplaymisses = _workreplaymisses + 1
     result = transfer(instruction,incoming,exceptional,observe,phase)
@@ -6051,6 +6084,54 @@ analysis: class
       if storage > 0 & storage <= _storefunction[0] then supported[storage] = 1
     end
     return supported
+  /** Repeat only the pure resume step for one exact immutable input. Prefix
+   * replay owns the ABI cursor; this cache never reads or replaces it. */
+  replayresume: method = .state
+    arg expose incoming = .state, functionid = .int, expose replays = .replaycache
+    inputid = .int; row = .int; retainedinput = .int; retainedresult = .int
+    lookupwork = .int; constructwork = .int; eligible = 0
+    cache_ref = reference replays; cache = dereference cache_ref
+    incoming_ref = reference incoming; point = dereference incoming_ref
+    if cache.istransient() = 0 then do
+      if spend(4) = 0 then return .state()
+      inputid = point.checkpointid()
+      if inputid > 0 & inputid <= _checkpointrefs[0] then do
+        if _checkpointrefs[inputid] > 0 then do
+          incomingarena = point.arenaref(); currentarena = reference _arena
+          if (incomingarena <refsame> currentarena) & point.sealedby(reference _checkpoints[inputid]) then eligible = 1
+        end
+      end
+    end
+    if eligible then do
+      if _observing then do
+        call observercost('resume.replay.eligible',1)
+        lookupwork = _work
+      end
+      if spend(cache.resumerows() + 1) = 0 then return .state()
+      row = cache.resumelookup(inputid,functionid)
+      if _observing then call observercost('resume.replay.lookup.completed.inclusive.work',_work - lookupwork)
+      if row > 0 then do
+        if spend(1) = 0 then return .state()
+        if _observing then call observercost('resume.replay.hit',1)
+        return checkpoint(cache.resumestate(row))
+      end
+      if _observing then call observercost('resume.replay.miss',1)
+    end
+    else do; if _observing then call observercost('resume.replay.bypass',1); end
+    if _observing then constructwork = _work
+    result = foreignresume(incoming,functionid)
+    if _status <> 'building' & _status <> 'ok' then return result
+    if _observing then call observercost('resume.replay.construct.completed.inclusive.work',_work - constructwork)
+    if eligible = 0 then return result
+    /* Three scalar columns and their vector overhead, plus prepaid clear
+     * bookkeeping. The retained checkpoints charge their actual payloads. */
+    if spend(8) = 0 | reserve(64) = 0 then return result
+    retainedinput = retaincheckpoint(incoming)
+    if retainedinput = 0 then return result
+    retainedresult = retaincheckpoint(result)
+    if retainedresult = 0 then do; call releasecheckpoint(retainedinput); return result; end
+    call replays.putresume(retainedinput,functionid,retainedresult)
+    return result
   /** A state belongs to one procedure entry namespace, not every physical
    * activation. Keep all current/borrowed/global and explicitly supported
    * atoms, including concrete cross-owner bindings. Other procedures' absent
@@ -6134,7 +6215,7 @@ analysis: class
     if _status <> 'building' & _status <> 'ok' then return .state()
     if edge.targetblock() > 0 then do
       if wordpos(edge.exposure(),'event-binding event-binding-async') > 0 then next = deliverytransfer(next,edge)
-      else if wordpos(edge.exposure(),'inherited inherited-async handler-call handler-call-async') > 0 then next = foreignresume(next,edge.function())
+      else if wordpos(edge.exposure(),'inherited inherited-async handler-call handler-call-async') > 0 then next = replayresume(next,edge.function(),replays)
     end
     if _status <> 'building' & _status <> 'ok' then return .state()
     if edge.role() = 'async' | edge.role() = 'unknown' | edge.complete() = 0 then call next.clobber()

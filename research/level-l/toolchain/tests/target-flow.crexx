@@ -705,6 +705,10 @@ fullresetcount: procedure = .int
 ownedreferenceabsence: procedure = .int
   arg mode = 0
   failures = 0; ignored = .int; i = .int; j = .int; n = .int; referenceid = .int
+  mainseed = .int; maincall = .int; integerid = .int; resumededge = .int
+  recorder = .llgraphobserve..session; filter = .llgraphobserve..focus
+  value = .lltargetflow..valuefact; literal = .lltarget..operand
+  sourcebinding = .lltargetflow..storagefact; resumedbinding = .lltargetflow..storagefact
   points = .int[]; fields = .object[]; edge = .lltargetcfg..edge; resource = .lltargetflow..abiresource
   tree = .lltargetflow..ownedtreefact; inventory = .lltargettransfer..ownershipfact
   draft = .lltarget..draft('owned.reference.absence','fixture:owned.reference.absence',0)
@@ -713,9 +717,9 @@ ownedreferenceabsence: procedure = .int
   if mode = 1 then marked = 0
   body = draft.procedure('main',2,at,'',marked)
   if mode = 2 then ignored = two(body,'sigcall',.lltarget..operand.procedure('handler'),.lltarget..operand.string('OVERFLOW_UNDERFLOW' as .binary),at)
-  ignored = two(body,'load',body.reg('r',0),.lltarget..operand.integer(4),at)
+  mainseed = two(body,'load',body.reg('r',0),.lltarget..operand.integer(4),at)
   fields[1] = body.reg('r',1) as .object; fields[2] = .lltarget..operand.procedure('leaf') as .object
-  fields[3] = body.reg('r',0) as .object; ignored = body.emit('call1',fields,at)
+  fields[3] = body.reg('r',0) as .object; maincall = body.emit('call1',fields,at)
   ignored = one(body,'ret',.lltarget..operand.integer(0),at)
   body = draft.procedure('leaf',3,at)
   points[1] = one(body,'null',body.reg('r',1),at)
@@ -773,6 +777,11 @@ ownedreferenceabsence: procedure = .int
   failures = failures + check(boundedbytes.status() = 'limit' & boundedbytes.operations() = 0 & boundedbytes.directidentityfree() = 0,'structural byte exhaustion cannot publish a direct absence facet')
   cfg = .lltargetcfg..graph(reference target,reference profile)
   flow = .lltargetflow..analysis(reference target,reference profile,reference cfg)
+  if mode = 2 then do
+    filter = .llgraphobserve..focus('target.flow','resume-owner')
+    recorder = .llgraphobserve..session(filter,256,1048576,65536,8,256)
+    ignored = flow.observe(reference recorder,'resume-owner')
+  end
   failures = failures + check(flow.status() = 'ok','owned reference scalar loop flow builds')
   if flow.status() <> 'ok' then do; say flow.reason(); return failures; end
   whole = flow.ownedtreeabsence(target.procedureid('leaf'))
@@ -780,6 +789,7 @@ ownedreferenceabsence: procedure = .int
   do i = 1 to profile.domains()
     domain = profile.domain(i)
     if domain.kind() = 'component' & domain.nativebit() = catalog.componentmask('reference') then referenceid = i
+    if domain.kind() = 'component' & domain.nativebit() = catalog.componentmask('I') then integerid = i
   end
   if mode = 5 then do
     tree = flow.ownedtreeat(points[8],'r',1)
@@ -787,6 +797,26 @@ ownedreferenceabsence: procedure = .int
     return failures
   end
   if mode > 0 & mode < 4 then do
+    if mode = 2 then do
+      failures = failures + check(observercounter(reference recorder,'target.flow:resume-owner:resume.replay.hit') > 0,'parallel inherited handler routes reuse an exact foreign-resume checkpoint')
+      value = flow.componentat(mainseed,'r',0,integerid,1); literal = value.literal()
+      failures = failures + check(value.known() & literal.kind() = 'I' & literal.index() = 4,'foreign-resume reuse leaves the frozen normal LOAD result intact')
+      do j = 1 to cfg.outedges(maincall)
+        edge = cfg.outedge(maincall,j)
+        if edge.complete() = 0 | edge.targetblock() = 0 then iterate
+        if wordpos(edge.exposure(),'inherited inherited-async handler-call handler-call-async') = 0 then iterate
+        if flow.edgefeasible(edge.id()) = 0 then iterate
+        resumededge = edge.id(); leave
+      end
+      failures = failures + check(resumededge > 0,'retained child has a complete returning inherited handler route')
+      if resumededge > 0 then do
+        sourcebinding = flow.storageat(maincall,'r',0)
+        resumedbinding = flow.storageon(resumededge,'r',0)
+        failures = failures + check(sourcebinding.active() > 0 & resumedbinding.active() = sourcebinding.active() & resumedbinding.base() = sourcebinding.base() & resumedbinding.slotidentity() = sourcebinding.slotidentity(),'foreign-resume reuse preserves each returning route pointer binding')
+      end
+      value = flow.componentat(mainseed,'r',0,integerid,1); literal = value.literal()
+      failures = failures + check(value.known() & literal.kind() = 'I' & literal.index() = 4,'resumed sibling query does not mutate the frozen LOAD checkpoint')
+    end
     do n = 1 to 2
       resource = flow.resourceat(points[8],'r',n,0,'base')
       failures = failures + check(resource.referenceabsent() = 0,'unknown inherited policy cannot certify owned reference absence ' || mode || ' r' || n)

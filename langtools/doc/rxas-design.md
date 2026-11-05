@@ -501,6 +501,20 @@ invalidate retained-capacity evidence; integer/status writes preserve it.
 Genuine unknown effects, callbacks, resize and lifetime operations retain their
 existing broader effects.
 
+Parallel inherited/handler-call edges reuse the pure resumed-havoc result only
+after their actual cold transfer leaves an exact live sealed checkpoint in the
+current analysis and cell arena. The existing block replay cache keys this by
+checkpoint and function, retaining input/result until block cleanup and charging
+lookup, rows, retention and cleanup. Mutable or foreign inputs and transient
+queries use ordinary construction; no input is sealed just to obtain a key.
+A hit leaves the prefix ABI cursor untouched. Binding delivery, asynchronous
+clobber and physical retirement remain edge-specific, and direct call/preparation
+havoc is unchanged. Lexical borrowed receivers avoid full cache/checkpoint copies
+for scalar reads; owned cursor forks and cache reset retain their copies.
+Fixed observer counters report eligibility, hits, misses,
+bypasses and performed lookup/construction work; they claim no counterfactual
+avoided cost.
+
 Use component/edge liveness from this layer when constructing assignment rows
 and constraints. Include cold saved-base observations, owned reference roots,
 borrowed private suffixes and whole packed windows. The allocation kernel above

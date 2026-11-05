@@ -1139,12 +1139,14 @@ allowance remain unchanged.
 
 **After IN2-SIM04 — CPU cost (in progress).** The context/VALUE namespace,
 foreign-formal support, paid ownership index, ordered alias-transfer memo,
-lazy merge copying and canonical normal-write coverage repairs are implemented
-and locally qualified. Shared fact/producer/ABI/observer controls and unchanged
+lazy merge copying, canonical normal-write coverage and exact block-local
+foreign-resume reuse are implemented and locally qualified. Shared
+fact/producer/ABI/observer controls and unchanged
 loop/root generated-code and runtime oracles qualify this increment at the
 existing allowances. The crossed positive request gate at 10,000,000 work is
-still open: a refusal publishes no partial candidate. CPU completion and wider
-inliner acceptance are not claimed.
+still open at target-finish payload validation: a refusal publishes no partial
+candidate. A material elapsed-time improvement has not been established. CPU
+completion and wider inliner acceptance are not claimed.
 
 The request already reuses an exact flow when the queried procedure belongs to
 its selected scope. A disconnected scope can require another flow even for the
@@ -1228,6 +1230,25 @@ The existing observer bounds cover this finite ledger and report any loss.
 The maintained heterogeneous predecessor control reconciles fixed-caller
 totals and the three miss-result classes against real aggregate outcomes,
 retaining its independent value and frozen-sibling assertions.
+
+Reuse foreign-resume results only inside the existing analysis-owned block
+replay cache, after each edge's actual cold transfer. An exact live sealed
+checkpoint belonging to the current analysis and cell arena, together with the
+function ID, is the full key; mutable, stale/foreign and transient-query inputs
+take the ordinary path. Never seal an input solely to obtain a key. Retain the
+input and successful complete result until block-cache cleanup, charging the
+linear lookup, row, retention and cleanup work/storage. A hit returns a sealed
+copy-on-write result and leaves the current ABI cursor untouched. Event-binding
+delivery, asynchronous/unknown clobber and physical retirement remain per edge;
+the direct call/preparation resume sites are unchanged. No global state memo,
+cold-action equivalence, merge algebra or weakened observation follows.
+Cache/checkpoint scalar reads use lexical borrowed receivers, including prefix
+replay and cleanup; owned cursor forks and the original cache reset remain.
+Fixed passive eligible/hit/miss/bypass counters and performed lookup/construction
+work deltas describe actual work only; a past miss cost is not a counterfactual
+avoided-work measurement. Qualify a maintained parallel-handler ownership
+control and the existing ordinary-allowance consumers before judging benefit.
+
 The selected shared repair separates private numeric-context atoms from
 addressable VALUE cells. Typed context events already target the current
 function's private context slot; they cannot alias r/g/a through object pointers.
