@@ -1040,6 +1040,25 @@ prototype has been qualified by this roadmap update.
   exception; common clients must compile/start without that plugin and must not
   silently fall back to a different driver.
 
+#### Level B aggregate copying and checked borrows (proposal)
+
+**Owner: Level B language/compiler. Status: backlog proposal; no implementation
+or release assignment.** This is separate from the current shared Level L
+repair and the C-only research compiler scope. Preserve ordinary value
+semantics and the distinction between a live borrow and an explicit
+[`snapshot` deep copy](books/crexx_language_reference/data_types.md#references);
+this proposal does not make objects automatically pass by reference.
+Current `arg expose` permits mutation of caller storage, while current
+`reference` values are weak aliases, so neither is a checked read-only borrow
+contract. New syntax, lifetime and escape rules remain unselected and require
+language/contract approval before implementation.
+
+| ID | Proposed outcome | Status |
+| --- | --- | --- |
+| **LB-COPY-01** | Lower scalar getters and receiver reads directly, including indexed aggregate receivers, without copying the complete aggregate solely to read a scalar. Preserve receiver/argument evaluation order, selected storage identity and necessary owned result copies. | todo |
+| **LB-COPY-02** | Design checked read-only borrow parameters and receivers with explicit mutation, lifetime and escape restrictions. Select syntax and ownership guarantees before implementation; retain ordinary value parameters and explicit snapshots. | todo; language/contract approval required |
+| **LB-COPY-03** | Provide optional aggregate-copy diagnostics that connect source parameter, receiver and result boundaries to emitted RXAS copies, distinguishing necessary owned copies from avoidable receiver materialization. | todo |
+
 ### Evidence-gated performance follow-ons
 
 - CD, DeltaBlue, Towers and Havlak receive bounded mechanism reviews. NBody

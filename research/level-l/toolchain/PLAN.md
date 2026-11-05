@@ -1266,6 +1266,24 @@ and request allowances are unchanged. Refine the existing parallel-join owner
 with reverse phase alternatives and frozen-sibling observations, retain alias
 and provenance controls, then qualify root and crossed at ordinary defaults.
 
+Borrow immutable descriptor receivers for scalar reads in the existing
+`joined` and `aliaswritten` miss paths and `defaultid`/`literal` reads, and
+borrow both read-only operands in the shared exact operand comparison. Use
+lexical references to the checked
+arena rows and named dereferenced receivers, as the existing `derived` and
+`uncertain` helpers do. Bind alias-write rows after its initial join, and do
+not use a borrowed row after interning may grow the arena. Preserve every
+ordered merge, alias guard, origin union and full operand comparison; no new
+cache, solver or descriptor equivalence is introduced. The VM initially links
+call arguments: the existing `merged(other)` emission already reads its formal
+without a whole-cell defensive copy, so changing that declaration alone earns
+no work credit. Remove the demonstrated bootstrap receiver copies and retain
+the current conservative miss-construction debits unless a removed traversal
+has an exact owning charge. Review the representative emitted reads, then
+reuse one coherent preparation for the affected owner checks and unchanged
+loop/root/crossed consumers. Elapsed time is the investigation priority;
+smaller storage or lower abstract counters alone do not establish improvement.
+
 **IN2-DIAG01 — shared proof observer (done; locally qualified).** This permanent
 shared Level L asset is implemented and qualified for the initial consumers
 below. Commit it before using it for the separate CPU repair. The generic `llgraphobserve` module belongs to optional

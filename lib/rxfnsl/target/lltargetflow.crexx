@@ -24,10 +24,12 @@ hashnumber: procedure = .int
   arg hash = .int, number = .int
   return (hash * 131 + (number % 2147483647 + 2147483647) % 2147483647) % 2147483647
 sameoperand: procedure = .int
-  arg left = .lltarget..operand, right = .lltarget..operand
-  if left.kind() <> right.kind() | left.bank() <> right.bank() | left.index() <> right.index() then return 0
-  if left.owner() <> right.owner() | left.procedureid() <> right.procedureid() | left.slotid() <> right.slotid() | left.length() <> right.length() then return 0
-  do i = 0 to left.length() - 1; if left.byte(i) <> right.byte(i) then return 0; end
+  arg expose left = .lltarget..operand, expose right = .lltarget..operand
+  left_ref = reference left; leftvalue = dereference left_ref
+  right_ref = reference right; rightvalue = dereference right_ref
+  if leftvalue.kind() <> rightvalue.kind() | leftvalue.bank() <> rightvalue.bank() | leftvalue.index() <> rightvalue.index() then return 0
+  if leftvalue.owner() <> rightvalue.owner() | leftvalue.procedureid() <> rightvalue.procedureid() | leftvalue.slotid() <> rightvalue.slotid() | leftvalue.length() <> rightvalue.length() then return 0
+  do i = 0 to leftvalue.length() - 1; if leftvalue.byte(i) <> rightvalue.byte(i) then return 0; end
   return 1
 
 /** A sparse set for one executable continuation. */
@@ -645,7 +647,8 @@ cellarena: class
     if id > 0 then do
       /* An exact copied arena keeps this tuple. Check storage too rather
        * than trusting a caller-supplied value ID from another coordinate. */
-      if _cells[id].entry() = storage & _cells[id].value() = entryvalue then return id
+      source_ref = reference _cells[id]; source = dereference source_ref
+      if source.entry() = storage & source.value() = entryvalue then return id
     end
     value = owner.entrycell(storage,entryvalue); id = intern(value)
     if id > 0 then _entrycells[entryvalue] = id
@@ -735,9 +738,10 @@ cellarena: class
     return _cells[id].bytes()
   literal: method = .lltarget..operand
     arg id = .int
-    owner = dereference _budget; width = _cells[id].literallength()
+    source_ref = reference _cells[id]; source = dereference source_ref
+    owner = dereference _budget; width = source.literallength()
     if owner.scaledwork(8 + width,2) = 0 | owner.scratch(64 + width,2) = 0 then return .lltarget..operand()
-    return _cells[id].literal()
+    return source.literal()
   derived: method = .int
     arg sourceid = .int, definition = .int, ?relation = .conversion
     owner = dereference _budget
@@ -807,14 +811,17 @@ cellarena: class
     /* Exact ordered ID pairs have immutable results. This bounded arena
      * index avoids repeating descriptor construction at parallel CFG edges.
      * It is not state interning: sparse membership and bindings stay separate. */
-    width = max(_cells[left].bytes(),_cells[right].bytes())
-    traversals = max(_cells[left].comparework(),_cells[right].comparework())
-    /* One final constructor replaces the old with* construction chain.
-     * Five payload traversals cover argument, selected payload, constructor
-     * storage and logical results; byte scratch also covers scalar locals. */
+    left_ref = reference _cells[left]; leftcell = dereference left_ref
+    right_ref = reference _cells[right]; rightcell = dereference right_ref
+    width = max(leftcell.bytes(),rightcell.bytes())
+    traversals = max(leftcell.comparework(),rightcell.comparework())
+    /* Retain the conservative five-traversal miss envelope. Borrowed scalar
+     * reads remove receiver copies, while tuple selection, construction and
+     * logical results still own their payloads; scratch covers scalar locals. */
     if owner.scratch(width,12) = 0 | owner.scaledwork(traversals,5) = 0 then return 0
-    if owner.spend(_cells[left].origincount() + _cells[right].origincount() + 1) = 0 then return 0
-    result = intern(_cells[left].merged(_cells[right],1))
+    if owner.spend(leftcell.origincount() + rightcell.origincount() + 1) = 0 then return 0
+    /* Consume borrowed rows before intern can append to the arena. */
+    result = intern(leftcell.merged(rightcell,1))
     if result = 0 then return 0
     if _joinleft[0] >= capacity then do
       if capacity > (9223372036854775807 - 1) <idiv> 2 then return owner.fail('limit','target.flow.join.index')
@@ -866,23 +873,25 @@ cellarena: class
     end
     result = joined(oldid,incomingid)
     if result = 0 then return 0
+    old_ref = reference _cells[oldid]; oldcell = dereference old_ref
+    incoming_ref = reference _cells[incomingid]; incomingcell = dereference incoming_ref
     proof = .aliasproof(0,0,0)
-    if _cells[oldid].hasalias() then do
-      if owner.scratch(_cells[oldid].aliasbytes(),2) = 0 | owner.spend(_cells[oldid].aliaswork()) = 0 then return 0
-      proof = _cells[oldid].alias()
+    if oldcell.hasalias() then do
+      if owner.scratch(oldcell.aliasbytes(),2) = 0 | owner.spend(oldcell.aliaswork()) = 0 then return 0
+      proof = oldcell.alias()
     end
-    if _cells[oldid].hasalias() = 0 | proof.root() <> root then do
+    if oldcell.hasalias() = 0 | proof.root() <> root then do
       basetag = 0; basesource = 0
-      if _cells[oldid].availability() = 'defined' then basetag = 1
-      else if _cells[oldid].entry() > 0 & _cells[oldid].entryknown() & wordpos(_cells[oldid].availability(),'entry mixed') > 0 then do
-        basetag = 2; basesource = _cells[oldid].entry()
+      if oldcell.availability() = 'defined' then basetag = 1
+      else if oldcell.entry() > 0 & oldcell.entryknown() & wordpos(oldcell.availability(),'entry mixed') > 0 then do
+        basetag = 2; basesource = oldcell.entry()
       end
       proof = .aliasproof(root,basetag,basesource)
     end
     tag = 0; origin = 0
-    if _cells[incomingid].availability() = 'defined' then tag = 1
-    else if _cells[incomingid].entry() > 0 & _cells[incomingid].entryknown() & wordpos(_cells[incomingid].availability(),'entry mixed') > 0 then do
-      tag = 2; origin = _cells[incomingid].entry()
+    if incomingcell.availability() = 'defined' then tag = 1
+    else if incomingcell.entry() > 0 & incomingcell.entryknown() & wordpos(incomingcell.availability(),'entry mixed') > 0 then do
+      tag = 2; origin = incomingcell.entry()
     end
     if owner.spend(proof.rows() + 1) = 0 | owner.scratch(proof.bytes(),3) = 0 then return 0
     proof = proof.extended(writer,tag,origin,definite)

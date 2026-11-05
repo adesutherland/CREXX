@@ -580,6 +580,11 @@ interchangeable. Hashes only choose candidates,
 all key fields are checked, and only successful nonzero results are retained.
 Both tables retire with their arena and charge lookup, growth and retained rows
 against the existing analysis allowance; a miss pays the original construction.
+Scalar arena-row reads and exact operand comparison use lexical borrowed
+receivers, avoiding bootstrap-generated copies of the full descriptor for each
+getter. These reads finish before interning may grow the arena. Owned alias and
+literal results still copy their payloads; merge order and conservative work
+debits remain unchanged.
 
 State merge preserves a sealed left handle until an existing setter changes a
 binding/lifetime/capacity or explicit coordinate. An absorbed meet therefore
