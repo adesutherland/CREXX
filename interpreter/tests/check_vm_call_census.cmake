@@ -104,3 +104,41 @@ elseif(CASE STREQUAL "native_unwind")
 else()
     message(FATAL_ERROR "unknown call census case: ${CASE}")
 endif()
+
+# Exercise the production frame-discard path with counts-only timestamps too.
+# Keep the other call-census cases on their existing timing-mode checks.
+if(CASE STREQUAL "signal_unwind")
+    set(counts_output "${OUTPUT}.counts.csv")
+    file(REMOVE "${counts_output}" "${counts_output}.value-census.csv")
+    execute_process(
+            COMMAND "${VM}" --profile=counts --profile-output "${counts_output}" "${INPUT}" ${profile_args}
+            RESULT_VARIABLE counts_result
+            OUTPUT_VARIABLE counts_program_output
+            ERROR_VARIABLE counts_error)
+    if(NOT counts_result EQUAL 0 OR
+            NOT counts_program_output STREQUAL program_output OR
+            NOT counts_error STREQUAL profile_error)
+        message(FATAL_ERROR
+                "signal unwind counts replay changed runtime behavior (${counts_result})\nstdout:\n${counts_program_output}\nstderr:\n${counts_error}")
+    endif()
+    file(READ "${counts_output}" csv)
+    require_row("summary,profile_mode,counts" "counts mode")
+    require_row("summary,timer_read_min_ns,0," "clockless counts mode")
+    require_row("summary,invalid_events,0," "zero invalid events")
+    require_row("summary,counter_overflow,0," "zero counter overflow")
+    foreach(domain instructions procedures allocations call_census frame_entry value_operations branch_sites)
+        require_row("status,\"${domain}\",\"complete\"" "complete ${domain} counts")
+    endforeach()
+    require_row("unwind,\"signal\",\"events\",,2," "two counts-mode unwind events")
+    require_row("unwind,\"signal\",\"bytecode_frames_discarded\",,3," "three counts-mode discarded frames")
+    require_row("unwind,\"signal\",\"restoration_failures\",,0," "zero counts-mode restoration failures")
+    # Names/metric fields may be quoted CSV, including embedded commas/quotes.
+    set(csv_text "(\"([^\"]|\"\")*\"|[^,\r\n]*)")
+    file(STRINGS "${counts_output}" timing_rows
+            REGEX "^(instruction|transition|interrupt|procedure|frame_entry),")
+    foreach(row IN LISTS timing_rows)
+        if(NOT row MATCHES "^[^,]*,${csv_text},${csv_text},[^,]*,[^,]*,0,0,0,0,0(\\.0+)?(,|$)")
+            message(FATAL_ERROR "counts-mode unwind emitted nonzero timing fields: ${row}")
+        endif()
+    endforeach()
+endif()

@@ -1,3 +1,5 @@
+/* Keep the accounting assertions active in Release profiling builds. */
+#undef NDEBUG
 #include <assert.h>
 #include <string.h>
 #include "rxvmprofile.h"

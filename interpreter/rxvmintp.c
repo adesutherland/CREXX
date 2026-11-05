@@ -5383,7 +5383,7 @@ static stack_frame *rxsignal_unwind_to_frame(
         (void)mapping_restored;
 #ifdef CREXX_VM_PROFILING
         if (profile && profile->enabled) {
-            if (!unwind_time_ns) unwind_time_ns = rxvm_profile_now_ns();
+            if (!unwind_time_ns) unwind_time_ns = rxvm_profile_timestamp(profile);
             rxvm_profile_frame_unwind_at(profile, discard, unwind_time_ns);
         }
 #endif

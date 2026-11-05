@@ -13,7 +13,12 @@ main() .locals=16
      * exact counters. Default execution also covers linked-window cases. */
     ieq r0,a0,1
     brf linked_cases,r0
-    seq r0,a1,"census"
+    /* The CLI root receives one argv array, including when it is empty. */
+    getattrs r0,a1,0
+    bne linked_cases,r0,1
+    linkattr1 r15,a1,1
+    seq r0,r15,"census"
+    unlink r15
     brt canonical_cases,r0
 linked_cases:
     call r0,linked_receiver()

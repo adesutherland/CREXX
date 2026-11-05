@@ -1412,6 +1412,84 @@ or full compiler suite is commissioned. The selected local checks and ordinary
 consumer comparison are complete; CPU completion, the crossed positive request
 and wider acceptance remain open.
 
+**IN2-SDK02 — checked generic IR source extents (todo; selected).** Replace the
+source-inventory and origin extent-only byte copies with a nonexposed helper
+that borrows the existing pool vector, checks the same positive/in-range pool
+ID and returns its logical binary length. Keep the source-inventory check even
+when no origin refers to that source. Preserve public owned `bits()` results,
+source/origin diagnostics and validation order, including empty source data.
+The module factory still owns `_store = store`; a same-scope lexical borrower
+serves only its sealed/error reads, and service verification keeps the original
+field reference. No cache, public API, representation, codec, allowance or fee
+change is selected.
+
+| Acceptance | Observable local qualification |
+| --- | --- |
+| **SDK2-AC01 — bounded reads and ownership** | Representative RXAS reads source lengths without materializing complete source bytes, removes the factory's two scalar-read arena copies, and retains its required owned arena copy and original service reference. |
+| **SDK2-AC02 — invalid and ordinary owners** | The maintained generic IR owner preserves pool-ID rejection for an unreferenced source, contributing-origin bounds, frozen publication, owned byte results and ordinary roundtrips. A compact assertion extends the existing source/origin fixture; no new fixture matrix is required. |
+| **SDK2-AC03 — request diagnosis** | Ordinary default-allowance controls remain distinct from the explicitly approved higher-work crossed diagnostic. Original, independently handwritten and generated runtime oracles plus complete emitted-candidate review qualify functionality/atomicity at that supplied limit as local evidence only. Correlate existing observer work/routes with profiler calls/copies before selecting another algorithm. No reduced fee bound, default change or ordinary crossed success follows from this read repair. |
+
+Record and peer-review this contract before editing `llir`, then cross-review
+source and first emitted helpers/factory before one affected import/metadata
+refresh. Use the existing optimized generic IR owner and affected target draft
+boundary on `rxbvm`, with unchanged ordinary controls and the separate bounded
+higher-work diagnostic owned by the executor. Retain all current work debits.
+That diagnostic uses the independent executable
+`tests/inliner2-crossed-relay.expected.rxas`: preserve caller registers 0..8,
+separate outer/relay locals, an independent formal-2 carrier and the retained
+three-argument child call. Keep nested cold numeric/reference metadata and the
+callable originals. Qualify its handwritten runtime oracle before complete
+generated-candidate mapping; higher-work functionality and the ordinary
+10,000,000 resource screen are separate conclusions.
+Existing profiler and complete reconciled observer ledgers are the first
+attribution tools. If they cannot distinguish the relevant target opcode or
+signal route, review a bounded fixed-category observer adapter under its existing
+observation guard before implementation; it must add no proof reads, permission
+list, semantic version or producer charge. CPU completion and the ordinary
+crossed positive gate remain open.
+The selected transfer attribution partitions existing completed normal calls/work
+by canonical input opcode, and completed edge calls/work jointly by opcode and
+fixed role/phase/boundary categories. Keep metadata/unknown and other buckets;
+never form counter keys from arbitrary signal names or boundary identities.
+All extra readonly record/edge access and key formatting stays inside the cached
+observation guard, before the helper runs while its inputs are valid. A refusal
+uses only that saved key and actual work delta, with its limit/invalid outcome.
+Aborted transfers report separate calls and actual partial
+work before the existing return; completed totals retain their original meaning.
+These inclusive opcode/route views overlap arena/merge/helper views and are not
+additive. Reconcile each complete partition against its existing aggregate before
+inferring a hotspot, using only separate diagnostic retention/key bounds.
+
+**IN2-PROF01 — counts-mode unwind timing (done; locally qualified).** Repair
+the native profiler's signal-unwind timestamp in `interpreter/rxvmintp.c` so counts mode
+cannot publish elapsed or inclusive timing derived from an absent start clock.
+Use the existing timing-aware timestamp helper; preserve the synthetic `_at`
+clock API. Extend only the existing signal-unwind case in
+`interpreter/tests/check_vm_call_census.cmake` with a counts replay. Timing mode
+keeps its existing clock and nesting contract; event counts and census status
+remain unchanged. Review the owning profiler source and independent existing
+native unit before edits, then qualify the narrow repair with that unit and the
+tiny original, handwritten and generated crossed programs. Every timing field
+must be zero in counts mode, including unwound frames; all count/status domains
+and the independent runtime oracle must remain valid. These are **PROF-AC01**
+(clockless zero timing on unwind; done locally) and **PROF-AC02** (preserved
+counts/status and runtime behavior; done locally). Keep assertions active in
+the selected `test_rxvmprofile.c` unit even in a Release build; use its
+repository-local test pattern without
+changing VM build flags or unrelated test owners. This scalar accounting repair
+commissions no compiler suite or ASan matrix. Profiling evidence and the
+separately bounded higher-work full cleanup request still precede any inliner
+code-quality verdict.
+The existing `tests_signal_call_unwind.rxas` census selector must read the
+single root argument from its `a1` argument-vector element, preserving the
+`a0` guard and default/other/multiple-argument linked-window coverage. Reuse
+its existing scratch register and unlink the selected element before dispatch;
+retain the four-call/two-unwind census oracle.
+The assertions-active accounting unit, maintained default and timing/counts
+signal checks, and tiny original/handwritten/generated runtime and census
+controls complete this selected local repair. SDK02 and the higher-work cleanup
+and inliner code-quality conclusions retain their separate open checks.
+
 **IN2-DIAG01 — shared proof observer (done; locally qualified).** This permanent
 shared Level L asset is implemented and qualified for the initial consumers
 below. Commit it before using it for the separate CPU repair. The generic `llgraphobserve` module belongs to optional
