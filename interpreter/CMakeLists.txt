@@ -448,6 +448,7 @@ if(BUILD_TESTING)
     add_executable(test_rxseqfile tests/test_rxseqfile.c rxseqfile.c)
     target_include_directories(test_rxseqfile PRIVATE
             . ../binutils/include ../platform ../interpreter/rxvml)
+    target_link_libraries(test_rxseqfile PRIVATE rxbin)
     add_test(NAME rxseqfileformat COMMAND test_rxseqfile)
     set_tests_properties(rxseqfileformat PROPERTIES
             LABELS "interpreter;profiling;sequence")

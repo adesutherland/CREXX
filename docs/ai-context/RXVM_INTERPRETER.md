@@ -2677,11 +2677,16 @@ rxseq run.rxseq program.rxbin library.rxbin
 rxseq run.rxseq program.rxbin library.rxbin --output candidates.csv
 ```
 
-Module argument order does not matter, but every profiled module must be
-present with the exact content used by the run, and no additional module may
-be supplied. `rxseq` fails on a missing module, content-hash mismatch, or
-instruction-size mismatch. The profile records all loaded modules, even those
-with no non-zero site. Consequently, a capture made with `rxvme` or `rxbvme`
+Module argument order does not matter. Every code-bearing profiled module and
+every supplied RXBIN module must match one-to-one by exact name, content hash
+and instruction size; no input may be reused and extra inputs are rejected.
+Repeated identical instances require matching multiplicities. The profile
+also records zero-instruction runtime provider entries. Unmatched zero-code
+entries need no RXBIN and cannot have sequence sites. Format version 1 has no
+native-kind field, so this exemption is based on zero code, not a filename or
+verified native identity. If an empty same-name RXBIN is supplied, its hash and
+size must still match. Modules with code but no nonzero site still require their
+exact RXBIN. Consequently, a capture made with `rxvme` or `rxbvme`
 also requires the exact RXBIN image corresponding to its embedded standard
 library. Prefer `rxvm`/`rxbvm` with explicit inputs or a single linked image
 when a self-contained sequence-analysis workflow is needed.
