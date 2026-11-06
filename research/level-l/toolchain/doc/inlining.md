@@ -1,12 +1,22 @@
 # RXAS inlining architecture
 
-**Status: this design is approved. Native VM preparation, the shared Level L
-foundation and the subsequent native RXAS/core gate are qualified within the
-local and bounded SAN scopes recorded in the [single toolchain plan](../PLAN.md).
-The inliner2 scalar checkpoint is locally qualified; wider direct calls,
-exit duties and adapters remain open.** This document owns
-semantics and mapping rules; the plan owns numbered outcomes, tasks and gates.
-Inliner1 is not the implementation baseline for the new service.
+**Status: inliner2 is stopped and incomplete after a failed practical feasibility
+checkpoint.** Native VM preparation, the shared Level L foundation and native
+RXAS/core retain the local and bounded SAN qualification recorded in the
+[single toolchain plan](../PLAN.md). Limited loop/root and crossed fallback
+expansions work, but completed useful default-allowance crossed cleanup and
+sufficient practical cost were not achieved. The constrained hot-link prototype
+retains calls behind a callback/physical-placement check; no alternative hot
+expansion was exercised or qualified.
+
+The current uncommitted experimental source is preserved as frozen research,
+not accepted or default-ready; no code removal or surgery is selected. Wider direct-call, duty, adapter and whole-outcome criteria remain
+unmet; no further implementation, withdrawal or causal review is active. This
+practical conclusion does not establish mathematical impossibility of RXAS
+inlining. The contracts below preserve the approved design and known limits,
+not an active work assignment. This document owns semantics and mapping rules;
+the plan owns numbered outcomes and gates. Inliner1 is not the implementation
+baseline for the new service.
 
 ## Outcome, placement and core boundary
 
@@ -105,8 +115,9 @@ Published implementations support separating cloning duties from optional analys
 [LLVM's cloning API](https://github.com/llvm/llvm-project/blob/main/llvm/include/llvm/Transforms/Utils/Cloning.h)
 separates callsite legality from clone/remap construction; it supplies no general
 linear-cost guarantee. Shared flow already has a block worklist and unchanged-input
-skips. The recommended next change is narrower per-root and per-fact demand,
-not another scheduler or a prerequisite whole-program SSA conversion.
+skips. Per-root and per-fact demand was the selected direction rather than
+another scheduler or a prerequisite whole-program SSA conversion; its implemented
+candidate/pair experiment did not satisfy the practical checkpoint.
 [MLIR's dependency API](https://mlir.llvm.org/doxygen/classmlir_1_1DataFlowAnalysis.html)
 illustrates scheduling users of changed facts;
 [LazyValueInfo](https://llvm.org/doxygen/LazyValueInfo_8cpp_source.html) illustrates
@@ -120,6 +131,55 @@ requested clobbers lazily. A comparable lazy-clobber representation is a future
 architecture option only if scoped demands remain insufficient, not an approved
 redesign. LLVM/MLIR assumptions do not replace Rexx signal, lifetime or
 ordered-provenance contracts.
+
+The shared obligation-directed increment has one demand boundary. Structural edit,
+effect and per-root retirement inventory precedes detailed scalar flow. A request
+names the actual operation, bound root, anchor and canonical domain or independent
+fact family each edit needs. Typed dependency closure admits canonical pairs,
+without instantiating a root-by-family product; omitted facts are unknown, never
+absence. Structural liveness and allocation have no scalar prerequisite. Existing full-analysis clients retain their
+contract. Identity/binding and lifetime duties are separate from scalar values and
+native COPY effects. Retirement accounts for both references targeting a root and
+reference payload retained inside it, including attributes. One root's uncertainty
+does not pin unrelated roots or every frame edit.
+
+Trust published argument types, signatures and calling conventions rather than
+re-proving compiler compliance at each call. Invalid producer programs remain
+errors. Infer only missing effect/argument/result/signal clauses through the
+existing shared summary owner, with exact body/revision/dependency invalidation;
+types alone do not promise absence of reference/native payload or global effects.
+Bottom-up construction refreshes mandatory changed call facts, then runs optional
+cleanup after the expansion batch. Add no runtime contract guard or serialized
+proof artifact.
+Caller-facing signal clauses are names or wildcard, with argument may-write/retain
+and result-alias clauses. Numeric restoration needs only a per-field may-change
+mask: save/reset changed fields using ordinary operations; exact values and
+redundant-save elimination are later optimization. Basic cloning does not demand
+scalar value evaluation, flag folding, packing or COPY optimization first.
+Authored dirty-entry normalization keeps its existing shared analysis once, with
+the required clears/warnings. Relocating that normalized body and defining fresh
+private cells does not commission another full value solve after every clone.
+Post-expansion analysis retains atomic rejection of a genuinely new dirty read;
+unknown point facts never license an invented clear.
+
+Projected flow uses compact scoped unknown-write facts where a value family is
+not needed, preserving subsequent definite-write order and the affected support.
+Known local handlers retain control, entry effects and visible liveness; returning
+handlers apply coarse effects at continuation. Exits leaving the procedure remain
+lazy sinks unless consumed. Unknown local control pins only the affected edit;
+precise asynchronous placement and exhaustive signal routing are not prerequisites.
+The existing effect database, solver/checkpoint ownership and full-query path remain
+the algorithm owners. This is a shared representation/demand change, not another
+scheduler, private inliner evaluator or opcode permission list.
+Allocation eligibility is not a scalar fact request. Inventory each actual
+optional edit and its operation/root/anchor/domain queries first; propagate
+canonical pair dependencies for those requests through the existing flow owner.
+Liveness and allocation use structural effects and window/ownership constraints.
+Missing optional COPY, value or cold-metadata precision keeps that edit, rather
+than demanding a whole-frame solve merely to discover keep. The decisive
+default-allowance/handwritten/elapsed checkpoint and constrained one-generation
+hot-link comparison are recorded as CP01–04 in the owning plan; neither silently
+changes the wider inliner acceptance boundary.
 
 Every existing and future inlining/optimization test has an independent
 handwritten target solution for initial and changed-golden review. Emitted-code
@@ -767,12 +827,11 @@ without exact asynchronous checkpoints or a special clone-entry scope. Final
 address/source/task/graph relocation and sealing are transactional.
 
 The first scalar checkpoint proves only the integer CALL1/loop/result with no
-scaffolding. Normal call families continue coherently in block 1; block 2 adds
-five duties and exact imports; block 3 completes adapters and cleanup. Each
-block receives focused affected checks, reusing valid prepared inputs and earlier
-results. One final whole-outcome gate at IN2-STEP06 covers INL-AC01–09, generated/
-handwritten consumers, both placements and cleanup off/on. Wider required cases
-remain open until verified; the scalar checkpoint and block commits cannot close
-them. Native VM mechanisms are first qualified with handwritten fixtures and
+scaffolding. The approved wider scope covered normal call families in block 1,
+five duties/exact imports in block 2 and adapters/cleanup in block 3. The stopped
+effort did not complete that scope. The unrun final whole-outcome IN2-STEP06 gate
+still covers INL-AC01–09, generated/handwritten consumers, both placements and
+cleanup off/on. Wider required cases remain unmet; the scalar checkpoint and
+local block results cannot close them. Native VM mechanisms are first qualified with handwritten fixtures and
 shared L facts with independent clients. No code or full-coverage claim follows
 from this approved architecture document.

@@ -1,11 +1,23 @@
 # Level L target-toolchain research
 
-**Status: phase 1 VM preparation and phase 2 shared Level L foundation are
-implemented and locally qualified. Native RXAS/core ordinary functional
-qualification and its bounded SAN acceptance are complete; inliner2 remains
-open.** This is the single
-authoritative plan. The [inlining architecture](doc/inlining.md) owns the detailed
-mapping and exit contracts; this file owns outcomes, steps and completion gates.
+**Status: inliner2 research is stopped and incomplete after a failed practical
+feasibility checkpoint.** Phase 1 VM preparation, phase 2 shared Level L foundation
+and the native RXAS/core ordinary functional/bounded SAN gates retain their
+recorded qualification. Limited loop/root and crossed fallback expansions work;
+completed useful default-allowance crossed cleanup, sufficient practical cost and
+wider inliner acceptance were not achieved. This is not a claim that RXAS inlining
+is mathematically impossible.
+
+Current uncommitted experimental source is preserved as frozen research, not
+accepted or default-ready. No code removal or surgery is selected; no further
+tuning, withdrawal, rebuilding, tracing or algorithm work is assigned.
+Open/todo criteria below record unmet outcomes, not active implementation tasks;
+resumption requires an explicit new decision. Useful shared foundation and current
+source are preserved without implying wider qualification.
+
+This is the single authoritative plan. The [inlining architecture](doc/inlining.md)
+owns the detailed mapping and exit contracts; this file owns outcomes, steps and
+completion gates.
 
 ## Vision and approved delivery order
 
@@ -16,7 +28,7 @@ produce useful code, with the simple integer-loop example reduced to the loop
 and result work rather than a renamed call. Existing native AST inlining and
 product defaults are unchanged by this research initiative.
 
-Adrian has reset implementation around three sequential, coherent phases:
+The approved delivery order comprised three sequential, coherent phases:
 
 1. **VM preparation:** complete the approved runtime, native catalogue and
    supporting assembler/codec/loader/linker changes together; review, QA and
@@ -541,8 +553,8 @@ throughout rather than successive per-opcode admission slices:
 | Block | Coherent scope and criteria served | State |
 |---|---|---|
 | **1 — direct-call engine** | Initial scalar checkpoint IN2-STEP01–03, then IN2-STEP04 completes normal direct/counted/fixed/fused calls, omission/defaults/varargs, repeated aliases and rebinding, finite/dynamic windows, nested children and multiple returns. Serves INL-AC02/03/06/07/09; five-duty cases remain block 2. | prior baseline, `root-tail` original/handwritten/generated compatibility and SIM04 bounded shared cleanup qualified locally; final integration remains open |
-| **2 — exit duties and exact imports** | IN2-STEP05 implements all five duties and M1–M3 together, including normal/internal/resuming/outward exits, exact module/private-global ownership, initializer readiness/poison/cycles and retained children. Serves INL-AC02–04/06/07/09. | in progress — compact local duty/exact-import baseline and higher-work `crossed` original/handwritten/generated functionality qualified locally; default-allowance resource success, complete cleanup and emitted-code quality remain open |
-| **3 — adapters, cleanup and research acceptance** | IN2-STEP06 connects assembler-local and exact-selected linker consumers plus independent handwritten/DSL use, completes bounded shared cleanup and qualifies the whole standalone outcome against INL-AC01–09. | todo — after block 2; selected linker final-image publication still needs last-good staging on write/close/map failure |
+| **2 — exit duties and exact imports** | IN2-STEP05 implements all five duties and M1–M3 together, including normal/internal/resuming/outward exits, exact module/private-global ownership, initializer readiness/poison/cycles and retained children. Serves INL-AC02–04/06/07/09. | stopped/incomplete — limited local/exact-import and crossed fallback functionality is established; completed default-allowance cleanup, practical cost and wider emitted-code quality remain unmet |
+| **3 — adapters, cleanup and research acceptance** | IN2-STEP06 connects assembler-local and exact-selected linker consumers plus independent handwritten/DSL use, completes bounded shared cleanup and qualifies the whole standalone outcome against INL-AC01–09. | stopped/unmet — block 2 and whole-outcome acceptance were not completed; selected linker final-image failure staging remains unverified |
 
 **Block 2 implementation contract (IN2-STEP05).** Build one private compile-time
 site exit plan from the exact caller/provider profile, CFG and flow owners.
@@ -1140,7 +1152,7 @@ resource needs. This is not a build-time performance gate. The shared default
 1,000,000 allowance, separate exhaustion controls and inliner request 10,000,000
 allowance remain unchanged.
 
-**After IN2-SIM04 — CPU cost (in progress).** The context/VALUE namespace,
+**After IN2-SIM04 — CPU cost (stopped; incomplete).** The context/VALUE namespace,
 foreign-formal support, paid ownership index, ordered alias-transfer memo,
 lazy merge copying, canonical normal-write coverage and exact block-local
 foreign-resume reuse are implemented and locally qualified. The immutable
@@ -1149,18 +1161,20 @@ locally qualified. Shared fact/producer/ABI/observer controls and unchanged
 loop/root generated-code, runtime and work/byte oracles qualify these increments
 at the existing allowances. The immutable-read increment establishes a material
 elapsed-time improvement in the selected ordinary Debug controls; this is not a
-formal production performance verdict. The crossed positive request gate at
-10,000,000 work is still open at target-finish payload validation: a refusal publishes no partial
-candidate. The global shared-SDK read-cost increment is locally qualified; CPU
-completion and wider inliner acceptance remain open.
+formal production performance verdict. Limited crossed expansion now publishes a
+validated runtime-correct fallback at the unchanged default allowance, but useful
+cleanup still does not complete there. That resource/quality criterion, CPU
+completion and wider inliner acceptance remain unmet. The global shared-SDK
+read-cost increment retains its local qualification; no further cost work is active.
 
 The request already reuses an exact flow when the queried procedure belongs to
 its selected scope. A disconnected scope can require another flow even for the
 same owner; repeated flow IDs alone do not establish redundant solving. The
 current workflow applies the existing graph-only intrinsic gate before those
 scalar requests, as specified below. No additional cache or private inliner
-fact service is introduced. Use the permanent bounded observer and source
-ownership to identify causal unnecessary work; keep no benchmark/result archive.
+fact service is introduced. The permanent bounded observer and source ownership
+remain available research capabilities; no further causal review is selected.
+Keep no benchmark/result archive.
 The generic IR source-inventory and origin extent checks now use checked
 pool-length reads, retaining every pool-ID check, including unreferenced sources,
 and the existing owned `bits()` results. Module-factory sealed/error reads avoid
@@ -1203,10 +1217,10 @@ pairs. Exports remain a separate strict-text namespace. Invalid pool references
 are left to the original checked row validation, and duplicate diagnostics are
 applied in the original row order. Malformed UTF8 takes the existing freeze
 invalid boundary; it needs no per-row recovery or diagnostic precedence between
-independent defects. This repairs verification only: mutable
-function/block/slot constructor scans remain and keep a separate conservative
-construction-work charge. Target finish replaces only the verified quadratic
-portion with the sort/key/fallback bound and keeps scratch/overflow checks.
+independent defects. Ordinary eager arenas retain their constructor scans.
+Bulk target-draft deferred admission and elimination of its matching construction
+fee belong to IN2-DEMAND01; the verifier's sort/key/fallback and scratch/overflow
+bounds remain in either mode.
 Resource-prefixed construction failures remain `limit`, with no partial result;
 malformed IR remains invalid. Do not infer an all-name n-log-n bound or add a
 mutable name cache without a separately demonstrated need.
@@ -1535,6 +1549,220 @@ scope/representation review target alongside per-root and per-family demand;
 it alone proves neither a semantic bug nor the unresolved writer's cause. Cleanup
 quality, ordinary default-allowance crossed success and CPU completion remain open.
 
+**IN2-DEMAND01 — obligation-directed shared analysis (stopped; incomplete).** The
+selected shared repair contract covered one coherent block and its inliner consumers.
+Its practical acceptance failed; the following obligations remain unmet where not
+independently qualified, without an active implementation assignment.
+Cheap structural edit/effect/ownership inventory precedes scalar solving. Existing
+typed signatures and calling conventions are trusted at their published boundary;
+invalid producer programs remain source errors, not behavior to re-prove at each
+call. Infer only undeclared argument/result/effect/signal clauses in the existing
+shared summary owner, cached against the exact body, revision and dependencies.
+No runtime guard, new declaration syntax, RXBIN certificate, E-graph, native
+frontend or second evaluator/analysis framework is selected.
+Construction consumes coarse may-raise names/wildcard, argument may-write/retain
+and result-alias clauses, plus the small policy/reference/numeric obligations.
+For each numeric field, no possible change needs no save; a possible change uses
+ordinary GET before the clone and SET on required normal/cold exits. Proving exact
+numeric values or eliminating a redundant save belongs to later shared optimization,
+not the basic cloning prerequisite. Signal clauses contain no origin/timing/route
+enumeration. Ordinary value, flag, packing and COPY optimization likewise follows
+the expansion batch; it must not hide inside repeated clone-preparation queries.
+
+Shared fact requests name procedures, roots and families. Binding/identity and
+lifetime obligations remain independent of scalar values and native COPY effects;
+unrequested facts return explicit unknown and cannot license an edit. Preserve the
+ordinary full-analysis client contract. Per-root retirement summaries account for
+both externally reachable identity and reference payload retained in the root or
+its attributes. One MKREF does not veto unrelated roots or the whole frame.
+Unknown affects only the actual exposed closure and optional edit. Compact scoped
+unknown-write facts replace eager supported-store/component joins where precision
+is not requested; later definite writes and joins retain sound ordering and scope.
+Exact-owner/revision validity, immutable checkpoints, request accounting and
+mandatory entry/ABI observations remain binding.
+Projected foreign-resume effects operate only on requested component/flag
+domains intersected with the existing reachable support and requested stores.
+They must not materialize omitted coordinates through a direct state write.
+Keep canonical binding/lifetime/capacity effects separate, and preserve the full
+client path. Charge the actual selected loops, index growth and temporary vectors;
+this removes real work rather than discounting the prior full-width algorithm.
+Projected lookup storage uses immutable canonical-storage/domain rank maps on
+the existing cell arena, installed after demand closure and before any state.
+Sparse facts and public/entry IDs remain canonical; only the private lookup
+offset is packed. States borrow the same arena-owned maps and width, reanchored
+together by the existing copied-owner `usearena` path. Hot lookup dereferences
+those vectors directly, without a new per-cell VM call. Rank zero is omitted:
+unknown reads, no explicit membership and no payload write. All lookup readers,
+writers, growth preflights and COW accounting use the same packed key. Added
+scalar/reference handles and actual smaller lookup copies stay charged. The
+ordinary full-width path and canonical invalidation masks remain available.
+Cleanup requests flag values for its canonical flag predicate/masked-value read,
+not merely because an instruction writes or transports flags. Numeric reads/cold save queries
+similarly select numeric precision; writes remain effects without demanding values.
+Real physical-frame and executable/module observations retain their own edit
+boundaries, independently of per-root reference duties.
+Canonical `windowafter:N` call/selection operands denote both a value and a
+physical window location. Inventory retains the local count anchor and its
+bounded implicit local suffix, while unrelated prefix roots remain eligible.
+The existing assignment window constraint and fixed anchor preserve hidden cells,
+contiguity and the local/global boundary; scalar forwarding/alias/coalescing must
+not substitute that location-sensitive anchor. Explicit fixed argument operands
+retain their ordinary independent treatment. The crossed handwritten/runtime
+oracle checks this real window duty without a new opcode-combination matrix.
+Bulk target drafts use one immutable generic-arena deferred-name-admission option;
+ordinary arenas keep eager duplicate rejection. Deferred function/block/slot/export
+admission skips only cross-row name scans. Type, owner, lifecycle, reservation,
+empty-name and already-exported checks retain their existing order and behavior.
+No cache or mutable mode is introduced. Mandatory freeze still verifies every
+namespace with its existing owner-local, loose numeric/padded-name and strict
+export semantics before publication, including ambiguous-name fallback. Target
+finish removes only the fee for the constructor loops actually eliminated; row,
+payload, name bounds/sort/fallback and scratch fees and all allowances remain.
+The existing generic IR name/publication and target draft-budget owners cover
+eager refusal, deferred duplicate rejection and successful target debit.
+
+Keep real local-handler CFG entries, control and visible effects. Returning-handler
+effects apply at the continuation; procedure-exiting terminal/nonlocal sinks are
+lazy unless queried. Unknown local control pins affected edits instead of demanding
+precise asynchronous placement or exhaustive signal routing. Mandatory call facts
+are refreshed bottom-up only for changed bodies/dependencies; optional cleanup runs
+after the expansion batch. The implementation uses canonical effect/transfer data,
+not an inliner opcode permission list or a private proof cache.
+Construction is included: `request.facts` and provider materialization request the
+shared call/count, binding, numeric and necessary resource clauses rather than
+automatically solving every scalar domain. Target/body selection, argument-window
+capture, context restoration, placement and per-root exit planning consume those
+clauses; only an edit needing additional value precision requests it. This must
+reduce mandatory construction work as well as optional cleanup cost; leaving the
+inliner's old full-domain demand in place does not complete this block.
+Mandatory dirty-entry normalization keeps its proper shared facts on the original
+authored owner once, preserving its clears and warnings. Clone preparation does
+not repeat that complete scalar solve to certify each alpha-remapping; normalized
+bodies and explicitly initialized private cells are mechanically relocated. Keep
+the atomic failure path for a genuinely new dirty read discovered after the batch.
+
+**DEMAND-AC01 — scoped facts** (unmet; stopped): the existing ownership/binding/lifetime and
+summary owners demonstrate independent root/family requests, exact invalidation,
+compact unknown writes and explicit unknown for omitted facts; legacy full clients
+retain their results and failure/ownership contracts.
+**DEMAND-AC02 — consumer behavior** (unmet; stopped): cheap inventory precedes full value
+work; useful per-root retirement, call-window and value-copy cleanup coexist with
+real local/resuming handlers and cold lifetime/numeric duties. Each material output
+difference is justified against the maintained independent handwritten target.
+**DEMAND-AC03 — bounded work and elapsed cost** (unmet; stopped): keep the ordinary request
+allowances unchanged, including the default crossed positive requirement. The
+selected crossed request completes useful signal-correct cleanup without the
+previous initial full-scalar fallback; complete observer counters demonstrate the
+requested scope rather than another unchanged global solve. Compare ordinary
+observer-off elapsed time on unchanged prepared loop/root/crossed inputs, separating
+preparation and instrumentation. Subsecond analysis of the tiny case is the
+engineering target, not a new formal research performance/publication gate.
+**DEMAND-AC04 — coherent qualification** (unmet; stopped): review source and representative
+emitted helpers early for receiver/state copies, then freeze the block and refresh
+its metadata-consumer closure once. Use affected maintained flow/summary/cleanup
+and signal/cold-boundary controls, original/handwritten/generated crossed oracles,
+loop/root controls and the directly affected stale/error/atomic-refusal checks.
+Do not add an opcode-combination matrix or repeat unchanged broad suites. The
+coordinator commits the qualified block and reports before/after elapsed results;
+wider initiative and production-replacement acceptance remain separate.
+
+**CP01 — candidate-directed shared requests (stopped; frozen experiment, not accepted).** Inventory actual
+optional edits before point solving. Shared query rows name the operation,
+bound root, active/base/entry anchor and exact domain or independent fact family.
+Integer/flag consumers, numeric save literalization, COPY/callback resources and
+binding/permutation endpoints seed only their actual queries. Liveness, dead
+candidate discovery and allocation retain structural read/write/kill/observe,
+ownership and fixed/window constraints without a scalar prerequisite. An
+unavailable optional clause retains only that edit or metadata row. The same
+flow owner closes canonical storage/domain PAIRS over typed dependencies and
+the relevant CFG; it does not instantiate each requested family on every
+allocation-eligible root. Use one immutable canonical-pair rank map for compact
+lookup where appropriate, with direct hot reads, exact owner/COW accounting,
+explicit omitted unknown and preserved full-client APIs. No private solver,
+opcode permission list, new ISA, runtime guard or certificate is selected.
+The candidate/pair backend is implemented, but the checkpoint did not establish
+sufficient benefit or default-allowance completion. Tuning and withdrawal are no
+longer active tasks. Preserve the frozen experimental source and independently
+verified repairs; this closure does not accept the backend for default use.
+
+**CP02 — unchanged semantic/resource controls (stopped; functional checks passed, resource criterion failed).** Reuse the selected
+original/independent handwritten/generated loop, root and crossed controls with
+real signals enabled and the unchanged default 10M request. Require completed
+useful crossed cleanup and the exact maintained runtime oracle; a limit fallback
+does not meet this criterion. Reuse the existing shared flow/summary/resource,
+normalization, draft and observer owners where their inputs remain valid; replay
+only changed boundaries, including omission/COW and failure atomicity.
+The selected ten shared owners and loop/root functional controls pass. The
+required default-10M crossed cleanup still exhausts its allowance; its valid
+runtime-correct fallback does not satisfy completed-cleanup acceptance.
+
+**CP03 — decisive work/elapsed/shape checkpoint (evaluation complete; negative conclusion).** Freeze the coherent
+CP01 implementation and compare the same ordinary observer-off inputs, prepared
+tools and VM with the current baseline. Separate construction and optional
+cleanup, and inspect material emitted differences against the maintained hand
+target. Report whether the existing tiny-case subsecond engineering target is
+approached; add no formal production timing gate. If default completion or useful
+code quality still fails, or cost remains pathological, report that failure and
+the bounded causal evidence before further implementation. Do not continue
+width/receiver tuning or tracing by default; obtain the user's strategy choice.
+The completed comparison establishes neither sufficient elapsed benefit nor
+default crossed completion. This is a reported negative outcome, not acceptance
+of the backend or the wider optimization capability.
+
+**CP04 — constrained hot-link comparison (stopped; unqualified).** Prototype through the existing
+native RXlink host and B service/CLI, without a second native consumer. Fix the
+initial exact-selected hotlist before rewriting; expand one generation using the
+existing signature/exit contracts and fresh register growth. Preserve physical
+call windows, retained ordinary children and required context/lifetime work;
+exclude aggressive cleanup/packing and nested crossed expansion. Compare the
+same relevant handwritten/runtime behavior and construction cost with CP01.
+No alternative silently weakens the full inliner or the current crossed gate.
+The research-only selector is a transient `CREXX_L_INLINER_HOT` list of
+`image/procedure/original-call-ordinal` entries, bounded to 32 rows/2048 bytes;
+the first prototype selects root image 0. Snapshot those original sites before
+normalization/rewrites and retain original-site provenance/attempted bookkeeping.
+Introduced clone calls remain excluded even inside an original physical caller;
+current textual call ordinals are not stable identities. The existing host's
+original provider cohort supplies exact bodies, including retained real children.
+Unset selection preserves the general path. Reuse one maintained two-module
+handwritten imported-call/shared-child/private-counter/cold-site witness for general versus
+exactly-one-hot behavior; this is not a platform or opcode matrix.
+The same witness may accept an optional repeat count (default 1), exercising its
+one static hot call repeatedly and printing N then 77. One bounded N=10000
+observer/profiling-off runtime comparison may reuse those same four images;
+original normalization, entry/readiness and provider-global semantics remain.
+This first comparison selects immutable foreign-provider bodies only. A selected
+same-root mutable body retains its ordinary call with an explicit prototype
+reason; it is not mislabeled one-generation after another local expansion.
+The existing native host must adapt the current eleven-argument service prepare
+contract, supplying cleanup zero and a canonical empty observer reference. Keep
+strict signature matching and existing value ownership; correct only this stale
+host argument adapter, without changing resolver, VM or metadata contracts.
+Structural numeric restoration treats the canonical UNKNOWN dependency sentinel
+as the existing five public may-change fields, never a sixth GET/SET field.
+Keep precise clients conservative and retain real prefix/return COPY duties;
+no relaxed call-prefix validation or additional context domain is authorized.
+The selector and narrow host/summary repairs are implemented, but actual selected
+hot expansion remains blocked by the existing callback/physical-placement check.
+The prototype retains the calls; no alternative hot expansion was exercised.
+That placement refusal remains a known limit; no further causal review is active.
+No hot-expansion qualification or runtime-profitability claim follows from the
+original/handwritten controls.
+
+**CP-AC01–04** correspond to the observable outcomes of CP01–04: actual
+candidate/pair requests with unknown isolation; unchanged complete semantic and
+10M resource controls; an honest decisive elapsed/work/quality conclusion; and
+the constrained one-generation comparison. **CP-AC01** is implemented but not
+accepted; its source is frozen without an active withdrawal task. **CP-AC02**
+remains unmet because its completed-cleanup resource criterion fails despite selected functional
+success. **CP-AC03** is complete only as an honestly reported negative evaluation,
+not algorithm acceptance. **CP-AC04** is stopped, blocked and unqualified. The
+failed practical checkpoint closes the current effort without accepting either
+design. IN2-DEMAND01 and wider INL-AC01–09/IN2-STEP06 remain unmet wherever their
+existing outcomes have not been independently verified; no criterion is waived.
+No tests/opcode matrix, new report, default allowance change or
+production-performance claim is commissioned.
+
 **IN2-PROF01 — counts-mode unwind timing (done; locally qualified).** Repair
 the native profiler's signal-unwind timestamp in `interpreter/rxvmintp.c` so counts mode
 cannot publish elapsed or inclusive timing derived from an absent start clock.
@@ -1787,8 +2015,8 @@ The service must not wait for an optional optimizer to hide construction defects
 | **IN2-STEP02 — new service** | done: typed clone/remap, CLI entry and return lowering emit the scalar loop without call scaffolding. The checkpoint gates incomplete normal control, nonempty reference duties and canonical-global-view cases using shared facts. Wider normal-family construction remains private/inactive until STEP04. |
 | **IN2-STEP03 — QA and commit** | done: focused reader/writer→assemble/link/VM and structural panel, retained-call/policy and malformed/resource/I/O atomicity checks, independent source/RXAS review and local commit. This does not complete block 1 or the wider outcome. |
 | **IN2-STEP04 — complete direct-call engine** | prior local baseline done: normal direct/counted/fixed/fused construction, aliases/rebinding, finite and unknown windows, bottom-up invalidation, multiple returns and causal refusals use shared call/selector facts. Owned-prefix/borrowed-suffix remap and compound binding normalization passed affected foundation checks. The callee-first `root-tail` argument-tail positive gate is qualified locally under the default request allowance; useful cleanup remains under SIM02–04. The retained fused-child reference/capture gap belongs to STEP05. |
-| **IN2-STEP05 — duties and exact imports** | in progress: compact local duty and exact imported/retained/private-relocation controls pass; higher-work `crossed` rewrite, original/handwritten/generated runtime oracles and complete emitted-candidate review are qualified locally. Default-allowance resource success, complete cleanup and emitted-code quality remain open. Preserve unchanged scalar/normal-call results; finish the five duties/M1–M3 and exact module lifecycle before closing this step. |
-| **IN2-STEP06 — adapters, cleanup and final research QA** | todo: after STEP05, complete block 3's consumers, including atomic selected-linker final-image staging on write/close/map failure, and bounded optional cleanup. Independently review source/emitted code, then freeze and run the one final whole-outcome gate below against INL-AC01–09. Update enduring guides/limits, remove scratch and commit reviewed delivery; no implied release/publication/platform claim. |
+| **IN2-STEP05 — duties and exact imports** | stopped/incomplete: compact local/exact-import controls and limited crossed fallback original/handwritten/generated runtime behavior work. Completed useful default-allowance cleanup, practical cost, wider emitted-code quality and the full five-duty/M1–M3/module-lifecycle outcomes remain unmet; no further implementation is assigned. |
+| **IN2-STEP06 — adapters, cleanup and final research QA** | stopped/unmet: block 3's consumers, selected-linker final-image failure staging, useful cleanup and the final whole-outcome INL-AC01–09 gate remain incomplete. No final research, release, publication or platform qualification is claimed or scheduled. |
 
 **Reuse boundary.** File/package reuse never approves all of its policy.
 
@@ -1823,7 +2051,7 @@ does not itself require a native sanitizer rebuild or broad compiler matrix.
 
 **Focused block QA.** Budget preparation, review, compilation and retesting
 together before each block; normally reuse one normal configuration/VM and
-unchanged prepared tools. The current Block 1 development gate is the existing
+unchanged prepared tools. The preserved Block 1 development panel is the existing
 scalar check plus these fixed seven interaction cases:
 
 | Case | Distinct risk covered |
