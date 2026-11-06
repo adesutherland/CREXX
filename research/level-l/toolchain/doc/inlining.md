@@ -29,6 +29,33 @@ history. The [IR guide](../../../../langtools/doc/ir-design.md) and
 [RXAS](../../../../docs/ai-context/RXAS_ASSEMBLER.md) and
 [RXLINK](../../../../docs/ai-context/RXLINK_LINKER.md) own execution and formats.
 
+## Future compiler-produced inline form — discussion principles
+
+A separate future approach may generate a normal callable and an ABI-normalized
+inline form from the same compiler IR. The compiler owns all semantic
+normalization: argument/result and reported alias contracts, required COPY
+effects, owned lifetimes, one normal continuation, and numeric and signal
+entry/exit guarantees. Signal policy must remain untouched or be restored on
+exit; this is mandatory, not an optimization hint. Normal and nonlocal exits
+must preserve those guarantees, including the VM's required boundary metadata.
+Read-only argument bindings and read-only referents are distinct promises.
+If a conforming inline form cannot be constructed, emit only the normal callable.
+
+The linker trusts a valid compiler- or author-declared contract like an ordinary
+calling convention; it does not re-prove body compliance opcode by opcode.
+Its work is structural validation and exact provider/body/version binding,
+mechanical selection, register/block allocation and remapping, and label,
+global/private-global and initializer fixups. Contiguous argument windows and
+their count anchors remain groups. No fake calls or whole-body scalar proof
+are prerequisites. Later transforms must preserve, update or invalidate the
+contract against the exact resulting body.
+
+Signal-raise enumeration and exhaustive origin/timing/destination analysis are
+not required. Hotness is selection policy, separate from semantic authority.
+These principles select no concrete metadata format, ISA or implementation and
+do not reopen the stopped general inliner. The lightweight alternative remains
+unevaluated.
+
 ## Outcome, placement and core boundary
 
 The approved wider design used one B/L service: exact in-module expansion before

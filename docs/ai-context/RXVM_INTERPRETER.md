@@ -2612,14 +2612,28 @@ positive adjacent clock-read interval and zero-delta calibration count, but
 does not subtract them from short instructions. Compare instruction shares
 within equivalent profiled runs rather than treating the values as the
 uninstrumented VM's absolute cost. Instruction and transition counters use
-fixed per-run arrays; the common hot path performs no allocation, locking,
+fixed per-run arrays; those counter updates perform no allocation, locking,
 callbacks, sorting, or output formatting. Allocation accounting itself is
 fixed-state TLS-local addition at the existing allocation/frame boundaries.
 The procedure activation array is
 allocated once per run and grows only if call depth exceeds its current
 capacity. Bytecode procedure timing reuses the existing instruction
-timestamps; only native calls add a dedicated timer pair, and exceptional
-stack unwinds add a timestamp outside the ordinary path.
+timestamps; native-call and frame-entry phase timing add dedicated timer reads,
+and exceptional stack unwinds add a timestamp outside the ordinary path.
+
+The complete census has a separate scalability limit: branch-site and call-row
+lookup currently scan their accumulated rows linearly on each event. Activation
+traces and call-window attribution also allocate temporary storage, even when
+the VM reuses the underlying bytecode frame. This bookkeeping can strongly
+perturb call-heavy programs. It is included in instrumented procedure self and
+instruction/transition times; for example, branch-row lookup after the retire
+timestamp falls into the following transition. Counts mode removes clock reads,
+but retains this census work. Check domain completeness, invalid-event and
+overflow status before using counts; these do not establish uninstrumented CPU
+shares. Attribute ordinary execution
+with profiling-off native sampling or a controlled same-input comparison;
+neither a hot instruction count nor an instrumented self-time ranking alone
+establishes its ordinary CPU contribution.
 
 Do not use an inactive profiling build as the uninstrumented performance
 baseline: the enabled backend still contains inexpensive runtime guards. Only

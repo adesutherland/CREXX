@@ -1596,6 +1596,8 @@ cleanupprotocol: procedure = .int
   failures = 0; ignored = .int; i = .int; swaps = 0; branches = 0; instructions = ''
   copydestination = -1; copysource = -1; flagreceiver = -1; returnvalue = -1
   fields = .object[]; affected = .string[]; item = .lltarget..record; value = .lltarget..operand
+  equality = .int; integerdomain = .int; domain = .lltargettransfer..domain
+  fact = .lltargetflow..valuefact; binding = .lltargetflow..storagefact
   draft = .lltarget..draft('cleanup.protocol','fixture:cleanup.protocol',0)
   at = draft.synthetic('independent permutation and status branch targets')
   body = draft.procedure('main',2,at,'',1)
@@ -1614,6 +1616,7 @@ cleanupprotocol: procedure = .int
   else do
     if mode = 2 then do
       ignored = one(body,'null',body.reg('r',0),at)
+      ignored = two(body,'load',body.reg('r',0),.lltarget..operand.integer(42),at)
       ignored = two(body,'settp',body.reg('r',0),.lltarget..operand.integer(256),at)
     end
     else do
@@ -1627,11 +1630,34 @@ cleanupprotocol: procedure = .int
     fields[3] = .lltarget..operand.integer(256) as .object; ignored = body.emit('brtpandt',fields,at)
     ignored = one(body,'ret',.lltarget..operand.integer(0),at)
     ignored = label(body,'yes',at)
+    if mode = 2 then do
+      fields[1] = .lltarget..operand.symbol('equal') as .object; fields[2] = body.reg('r',0) as .object
+      fields[3] = .lltarget..operand.integer(42) as .object; equality = body.emit('beq',fields,at)
+      ignored = one(body,'ret',.lltarget..operand.integer(2),at)
+      ignored = label(body,'equal',at)
+    end
     ignored = one(body,'ret',.lltarget..operand.integer(1),at)
   end
   source = draft.finish(); affected[1] = 'main'
   failures = failures + check(source.valid(),'protocol handwritten input validates ' || mode)
   if source.valid() = 0 then return failures
+  if mode = 2 then do
+    profile = .lltargettransfer..profile(reference source)
+    cfg = .lltargetcfg..graph(reference source,reference profile)
+    flow = .lltargetflow..analysis(reference source,reference profile,reference cfg)
+    failures = failures + check(flow.status() = 'ok','initial scalar/flag control flow builds without phantom RET continuation')
+    if flow.status() <> 'ok' then return failures
+    integerdomain = 0; catalog = .llrxascatalog..catalog()
+    do i = 1 to profile.domains()
+      domain = profile.domain(i)
+      if domain.kind() = 'component' & domain.nativebit() = catalog.componentmask('I') then integerdomain = i
+    end
+    failures = failures + check(integerdomain > 0,'canonical integer domain is available before equality')
+    if integerdomain = 0 then return failures
+    fact = flow.componentat(equality,'r',0,integerdomain); value = fact.literal()
+    binding = flow.storageat(equality,'r',0)
+    failures = failures + check(binding.active() > 0 & fact.known() & value.kind() = 'I' & value.index() = 42,'initial equality retains I42 across independent flags and the false arm physical return')
+  end
   cleaned = lltargetcleanup..cleanup(reference source,affected,10000000)
   failures = failures + check(wordpos(cleaned.status(),'changed keep') > 0,'protocol cleanup retains a validated owner ' || mode || ': ' || cleaned.message())
   if wordpos(cleaned.status(),'changed keep') = 0 then return failures

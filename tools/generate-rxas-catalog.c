@@ -194,7 +194,8 @@ static const Query queries[] = {
     {"framecontrolmask", 121, 1}, {"integerbranchrelation", 122, 1},
     {"integerbranchleft", 123, 1}, {"integerbranchright", 124, 1},
     {"flagrule", 125, 0}, {"flagtarget", 126, 1}, {"flagsource", 127, 1},
-    {"flagliteral", 128, 1}, {"flagmaskoperand", 129, 1}, {"flagmaskfixed", 130, 1}
+    {"flagliteral", 128, 1}, {"flagmaskoperand", 129, 1}, {"flagmaskfixed", 130, 1},
+    {"executioncontinuations", 131, 1}
 };
 
 static int compare_lookup(const void *a, const void *b) {
@@ -277,6 +278,7 @@ int main(int argc, char **argv) {
         RxOpEffects effect = rxop_effects(opcode);
         RxOpFlagContract flag = rxop_flag_contract(opcode);
         RxOpSignalContract signal = rxop_signal_contract(opcode);
+        RxOpSignalContract execution = rxop_execution_signal_contract(opcode);
         RxOpCallContract call = rxop_call_contract(opcode);
         RxOpCallCauseContract call_causes = rxop_call_cause_contract(opcode);
         RxOpCallFrameContract call_frame = rxop_call_frame_contract(opcode);
@@ -417,10 +419,10 @@ int main(int argc, char **argv) {
                     rxop_frame_control_entry_value_name(rxop_call_frame_control_entry(opcode,
                             (RxOpFrameControlEntryField)i)));
         }
-        fprintf(rows, " %s %u %u %u %u %s %u %u %u %u %u\n", rxop_frame_control_state_name(frame_control.state), frame_control.mask,
+        fprintf(rows, " %s %u %u %u %u %s %u %u %u %u %u %u\n", rxop_frame_control_state_name(frame_control.state), frame_control.mask,
                 (unsigned int)integer_branch.relation, integer_branch.left_operand, integer_branch.right_operand,
                 rxop_flag_rule_name(flag.rule), flag.target_operand, flag.source_operand,
-                flag.literal_operand, flag.mask_operand, flag.mask);
+                flag.literal_operand, flag.mask_operand, flag.mask, execution.continuations);
         row_size[opcode] = (uint32_t)ftell(rows) - row_start[opcode];
     }
     /* Store each native immutable contract once. The opcode row holds only
@@ -633,6 +635,19 @@ int main(int argc, char **argv) {
                  RXOP_CALLBACK_CAPACITY, RXOP_CALLBACK_SELECTION,
                  RXOP_CALLBACK_HOST, RXOP_CALLBACK_ABI, RXOP_CALLBACK_DEPARTURE,
                  RXOP_CALLBACK_INVOCATION, RXOP_CALLBACK_PLUGIN_SYNC, RXOP_CALLBACK_UNKNOWN);
+    fprintf(out, "  /* Intrinsic and callback/execution producers have distinct masks.\n"
+                 "   * Independent ambient events do not inherit an intrinsic mask. */\n"
+                 "  continuationmask: method = .int\n    arg name = .string\n"
+                 "    if name = 'normal' then return %u\n"
+                 "    if name = 'skip' then return %u\n"
+                 "    if name = 'handler' then return %u\n"
+                 "    if name = 'unwind' then return %u\n"
+                 "    if name = 'terminal' then return %u\n"
+                 "    if name = 'all' then return %u\n"
+                 "    return 0\n", (unsigned int)RXOP_SIGNAL_CONT_NORMAL,
+                 (unsigned int)RXOP_SIGNAL_CONT_SKIP, (unsigned int)RXOP_SIGNAL_CONT_HANDLER,
+                 (unsigned int)RXOP_SIGNAL_CONT_UNWIND, (unsigned int)RXOP_SIGNAL_CONT_TERMINAL,
+                 (unsigned int)RXOP_SIGNAL_CONT_ALL);
     fprintf(out, "  /* Named native observation bits; zero for an unknown NAME\n"
                  "   * is not a proved empty observation set. */\n"
                  "  observationmask: method = .int\n    arg name = .string\n"
@@ -672,6 +687,8 @@ int main(int argc, char **argv) {
                 query->numeric ? "int" : "string");
         if (!strcmp(query->name, "callbackobligations"))
             fprintf(out, "    if opcode < 0 | opcode >= count() then return %u\n", RXOP_CALLBACK_UNKNOWN);
+        if (!strcmp(query->name, "executioncontinuations"))
+            fprintf(out, "    if opcode < 0 | opcode >= count() then return %u\n", (unsigned int)RXOP_SIGNAL_CONT_ALL);
         if (!strcmp(query->name, "callcausestate") || !strcmp(query->name, "callframestate") ||
                 !strcmp(query->name, "callbackvaluesurface") ||
                 !strcmp(query->name, "callframecontrolstate") || !strcmp(query->name, "framecontrolstate") ||

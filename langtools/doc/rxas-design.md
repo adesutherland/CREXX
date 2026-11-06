@@ -284,7 +284,8 @@ The named query surface is:
 | `readcomponents(op,i)`, `writecomponents(op,i)` | Native component masks; a scalar payload write is not a complete register-cell reset. |
 | `signalstate(op)`, `signalphase(op)`, `signalsource(op)`, `signalsourceoperand(op)`, `signalnames(op)` | Completeness, failure timing and signal identity source. Native source-operand indices are zero-based, with `-1` when absent. |
 | `failurewrites(op,i)`, `failurecomponents(op)`, `failurecontext(op)` | Writes potentially visible on a failure continuation. |
-| `signaldependencies(op)`, `continuations(op)`, `signalproperties(op)` | Numeric/plugin/policy dependencies and admitted failure outcomes/observations. Properties distinguish structural `POLICY_WRITE` (8), `PENDING_WRITE` (32), and static signal-name validation failure `STATIC_NAMES_TERMINAL` (64); an explicitly requested valid signal remains catchable. |
+| `signaldependencies(op)`, `continuations(op)`, `signalproperties(op)` | Intrinsic numeric/plugin/policy dependencies and admitted failure outcomes/observations. Properties distinguish structural `POLICY_WRITE` (8), `PENDING_WRITE` (32), and static signal-name validation failure `STATIC_NAMES_TERMINAL` (64); an explicitly requested valid signal remains catchable. |
+| `executioncontinuations(op)`, `continuationmask(name)` | Callback-inclusive execution continuation mask and native selectors `normal`, `skip`, `handler`, `unwind`, `terminal`, `all`. Invalid execution opcodes return conservative ALL; an unknown selector name returns zero, not a proof about an instruction. |
 | `policyeffect(op)`, `policysource(op)`, `policysourceoperand(op)`, `policyname(op)` | Typed structural-policy or pending-delivery transfer, selected by `signalproperties`. `BPOFF` clears a pending BREAKPOINT bit and retains its typed name/effect; it does not remove an installed handler or establish IGNORE. |
 | `unbounded(op)` | Native indirect-write/branch or asynchronous-entry flags require conservative frame handling. |
 
@@ -293,6 +294,13 @@ does not assign another numbering. A proven value kill, a component write and
 a failure-visible write answer different questions. Missing or UNKNOWN signal
 knowledge must not become a non-failing assumption. `field(op,column)` exposes
 the versioned low-level catalogue row for tooling; prefer the named methods.
+
+Signal producers keep separate contracts: intrinsic events use `continuations`,
+callbacks use `executioncontinuations`, and independent ambient events are not
+restricted by an intrinsic NONE contract. Physical return callbacks cannot
+resume after that RET or enter its departed procedure's handler; normal return,
+outward exits and ABI/COPY/lifetime effects remain. This is native execution
+contract integration, not a RET opcode permission list or scalar/flag coupling.
 
 ## Shared typed target analysis
 
@@ -314,11 +322,21 @@ names APIs, maintained controls and uncertainty boundaries. The
 owns baseline acceptance. Completed shared API contracts and their independent
 owner controls do not qualify inliner2 or the future Level L assembler/linker.
 The ordinary optimization assessment establishes finite loop/alias/clobber
-correctness. The confirmed control-reconsideration repair reaches the easy
-branch hand target and is idempotent, while hard tiny cases retain multi-second
-cleanup cost. No generally efficient or default-ready optimizer is claimed.
+correctness. Control reconsideration reaches the easy branch hand target and is
+idempotent. A separate canonical continuation integration preserves its original
+integer fact: a physical return cannot inject a callback SKIP into the later
+local label. Independent point/hand/runtime and affected owner controls cover
+that integration. Hard tiny cases retain multi-second cleanup cost. No generally
+efficient or default-ready optimizer is claimed.
 The plan's source/API inventory separates retained capabilities from excluded
 experiments and final baseline qualification.
+
+Immutable catalogue metadata and fixed vocabularies belong in generation or
+owner-bound preparation; hot analysis should consume typed/indexed data rather
+than repeatedly parse that text. This is a shared-owner design principle, not a
+claim that all current paths meet it. General `WORD`/`TRANSLATE` performance and
+inlining have separate owners; a metadata-decoder finding does not justify
+rewriting those BIFs globally.
 
 `lltargettransfer.profile.localdependency(operation)` exposes exact static
 same-owner direct-call dependencies without requiring point evaluation. Native

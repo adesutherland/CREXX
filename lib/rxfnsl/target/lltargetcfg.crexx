@@ -512,7 +512,8 @@ graph: class
     if _status = 'building' then do; _status = state; _message = message; end
     return
   stage: method = .void
-    arg source = .int, target = .int, role = .string, phase = 'none', boundary = '', boundaryid = '', signalname = '', complete = 1, reason = '', exposure = 'local', asynchronous = 0, policyinstallation = 0, callbackorigin = 0, callcauseordinal = 0
+    arg source = .int, target = .int, role = .string, phase = 'none', boundary = '', boundaryid = '', signalname = '', complete = 1, reason = '', exposure = 'local', asynchronous = 0, policyinstallation = 0, callbackorigin = 0, callcauseordinal = 0, continuations = -1
+    catalog = .llrxascatalog..catalog
     if wordpos(role,'normal table skip handler resumed async unwind terminal unknown') = 0 | wordpos(phase,'none before partial after unknown') = 0 | (target = 0 & boundary = '') | (target > 0 & boundary <> '') | (complete = 0 & reason = '') then do
       call reject('invalid','LL_TARGET_CFG: edge shape'); return
     end
@@ -524,6 +525,26 @@ graph: class
       if checkeditem.kind() <> 'instruction' then do; call reject('invalid','LL_TARGET_CFG: CALL cause source'); return; end
       if catalog.callcausestate(checkeditem.opcode()) <> 'known' | callcauseordinal > catalog.callcauses(checkeditem.opcode()) then do
         call reject('invalid','LL_TARGET_CFG: CALL cause owner/ordinal'); return
+      end
+    end
+    /* Normal and authored operational rows retain their own authority.
+     * Canonical signal producers supply their distinct native mask. A zero
+     * target alone is not an outward exit: local-policy gaps are HANDLER. */
+    if continuations >= 0 then do
+      if reserve(0,1) = 0 then return
+      catalog = .llrxascatalog..catalog(); required = 0; overlap = .int
+      select
+        when role = 'normal' | role = 'table' then required = catalog.continuationmask('normal')
+        when role = 'skip' | role = 'resumed' then required = catalog.continuationmask('skip')
+        when role = 'handler' then required = catalog.continuationmask('handler')
+        when role = 'unwind' | role = 'async' then required = catalog.continuationmask('unwind')
+        when role = 'terminal' then required = catalog.continuationmask('terminal')
+        when role = 'unknown' & (boundary = 'local-policy' | boundary = 'callback-policy') then required = catalog.continuationmask('handler')
+        otherwise required = 0
+      end
+      if required > 0 then do
+        assembler iand overlap,continuations,required
+        if overlap = 0 then return
       end
     end
     if reserve(184 + length(boundaryid) + length(signalname) + length(reason),1) = 0 then return
@@ -602,6 +623,12 @@ graph: class
     target = dereference _owner; catalog = .llrxascatalog..catalog()
     id = item.id(); f = item.procedureid(); cause = causeid
     if callback then cause = '.callback'
+    /* An independent ambient event is not restricted by an intrinsic NONE
+     * contract. Hook/CALL producers use the execution contract, including
+     * its physical-departure restrictions; intrinsic events retain theirs. */
+    continuations = catalog.continuationmask('all')
+    if callback | callcauseordinal > 0 then continuations = catalog.executioncontinuations(item.opcode())
+    else if asynchronous = 0 then continuations = catalog.continuations(item.opcode())
     /* Inherited CALL/action handlers can resume after the signal point. An
      * unknown outward destination does not remove that local successor. */
     profile = dereference _profile
@@ -612,7 +639,7 @@ graph: class
       if asynchronous then do; exposure = 'inherited-async'; boundaryid = id || cause || '.async.' || phase; end
       /* Boundary annotations have no successor ordinal. Keep synchronous and
        * asynchronous alternatives distinct even when role/name/phase match. */
-      call stage(id,0,'terminal',phase,'closed-main-default-halt',boundaryid,names,1,'',exposure,asynchronous,0,callback,callcauseordinal)
+      call stage(id,0,'terminal',phase,'closed-main-default-halt',boundaryid,names,1,'',exposure,asynchronous,0,callback,callcauseordinal,continuations)
     end
     else if profile.programdefaultresponse(f,'ERROR') <> 'unknown' & policyunknown = 0 then do
       /* The VM owns the complete mixed entry table. Split wildcard producers
@@ -629,24 +656,24 @@ graph: class
         else if response = 'HALT' then haltnames = haltnames || ' ' || defaultname
         else if response = 'SILENT_HALT' then silentnames = silentnames || ' ' || defaultname
       end
-      if ignorednames <> '' then call resumepaths(id,'skip',phase,translate(strip(ignorednames),'|',' '),'program-default-ignore',asynchronous,0,callback,callcauseordinal)
+      if ignorednames <> '' then call resumepaths(id,'skip',phase,translate(strip(ignorednames),'|',' '),'program-default-ignore',asynchronous,0,callback,callcauseordinal,continuations)
       exposure = 'inherited'; boundaryid = id || cause || '.default.sync.' || phase
       if asynchronous then do; exposure = 'inherited-async'; boundaryid = id || cause || '.default.async.' || phase; end
-      if haltnames <> '' then call stage(id,0,'terminal',phase,'program-default-halt',boundaryid,translate(strip(haltnames),'|',' '),1,'',exposure,asynchronous,0,callback,callcauseordinal)
-      if silentnames <> '' then call stage(id,0,'terminal',phase,'program-default-silent-halt',boundaryid,translate(strip(silentnames),'|',' '),1,'',exposure,asynchronous,0,callback,callcauseordinal)
+      if haltnames <> '' then call stage(id,0,'terminal',phase,'program-default-halt',boundaryid,translate(strip(haltnames),'|',' '),1,'',exposure,asynchronous,0,callback,callcauseordinal,continuations)
+      if silentnames <> '' then call stage(id,0,'terminal',phase,'program-default-silent-halt',boundaryid,translate(strip(silentnames),'|',' '),1,'',exposure,asynchronous,0,callback,callcauseordinal,continuations)
     end
     else do
-      call resumepaths(id,'resumed',phase,names,'inherited',asynchronous,0,callback,callcauseordinal)
+      call resumepaths(id,'resumed',phase,names,'inherited',asynchronous,0,callback,callcauseordinal,continuations)
       role = 'unwind'; boundary = 'inherited-signal-policy'; reason = 'signal.inherited.destination.unknown'
       if asynchronous then do; role = 'async'; boundary = 'asynchronous-policy'; reason = 'asynchronous.policy.unknown'; end
-      call stage(id,0,role,phase,boundary,(id as .string) || cause,names,0,reason,'inherited',asynchronous,0,callback,callcauseordinal)
+      call stage(id,0,role,phase,boundary,(id as .string) || cause,names,0,reason,'inherited',asynchronous,0,callback,callcauseordinal,continuations)
     end
     if policyunknown then do
       /* An unproved callback route may replace the receiver policy.
        * A complete public callback structural-policy contract preserves the
        * suspended frame's structural handler table before interrupt dispatch.
        * Both retain their separate signal producers and handler effects. */
-      call policygap(item,phase,names,asynchronous,'.callback',0,callback,callcauseordinal)
+      call policygap(item,phase,names,asynchronous,'.callback',0,callback,callcauseordinal,continuations)
     end
     localexposure = 'local'
     if asynchronous then localexposure = 'local-async'
@@ -659,10 +686,13 @@ graph: class
       policyid = installed.id() || cause || '.sync.' || phase
       if asynchronous then policyid = installed.id() || cause || '.async.' || phase
       if effect = 4 then do
-        call resumepaths(id,'skip',phase,tag,'local',asynchronous,installed.id(),callback,callcauseordinal)
+        call resumepaths(id,'skip',phase,tag,'local',asynchronous,installed.id(),callback,callcauseordinal,continuations)
       end
-      else if effect = 5 | effect = 6 then call stage(id,0,'terminal',phase,'policy-halt',policyid,tag,1,'',localexposure,asynchronous,installed.id(),callback,callcauseordinal)
+      else if effect = 5 | effect = 6 then call stage(id,0,'terminal',phase,'policy-halt',policyid,tag,1,'',localexposure,asynchronous,installed.id(),callback,callcauseordinal,continuations)
       else if effect = 7 | effect = 9 | effect = 14 then do
+        handlerbit = catalog.continuationmask('handler'); handlerallowed = .int
+        assembler iand handlerallowed,continuations,handlerbit
+        if handlerallowed = 0 then iterate
         dest = 0
         do operand = 1 to installed.operands()
           value = installed.operand(operand)
@@ -675,16 +705,16 @@ graph: class
           if effect = 9 then exposure = 'handler-call'
           if effect = 14 then exposure = 'event-binding'
           if asynchronous then exposure = exposure || '-async'
-          call stage(id,dest,'handler',phase,'','',tag,1,'',exposure,asynchronous,installed.id(),callback,callcauseordinal)
+          call stage(id,dest,'handler',phase,'','',tag,1,'',exposure,asynchronous,installed.id(),callback,callcauseordinal,continuations)
         end
         else do
-          call stage(id,0,'unknown',phase,'local-policy',policyid,tag,0,'signal.local.target.unknown',localexposure,asynchronous,installed.id(),callback,callcauseordinal)
+          call stage(id,0,'unknown',phase,'local-policy',policyid,tag,0,'signal.local.target.unknown',localexposure,asynchronous,installed.id(),callback,callcauseordinal,continuations)
           _local[f] = 0
         end
       end
       else if effect = 1 | effect = 2 | effect = 8 | effect = 11 then do
-        call resumepaths(id,'resumed',phase,tag,'handler-call',asynchronous,installed.id(),callback,callcauseordinal)
-        if effect = 11 then call stage(id,0,'terminal',phase,'policy-action-fail',policyid,tag,1,'',localexposure,asynchronous,installed.id(),callback,callcauseordinal)
+        call resumepaths(id,'resumed',phase,tag,'handler-call',asynchronous,installed.id(),callback,callcauseordinal,continuations)
+        if effect = 11 then call stage(id,0,'terminal',phase,'policy-action-fail',policyid,tag,1,'',localexposure,asynchronous,installed.id(),callback,callcauseordinal,continuations)
       end
     end
     return
@@ -711,7 +741,8 @@ graph: class
    * have replaced the suspended policy. Existing HALT/authored alternatives
    * remain possible; their destinations do not close this new policy gap. */
   policygap: method = .void
-    arg item = .lltarget..record, phase = .string, names = .string, asynchronous = .int, cause = .string, inherited = 1, callbackorigin = 0, callcauseordinal = 0
+    arg item = .lltarget..record, phase = .string, names = .string, asynchronous = .int, cause = .string, inherited = 1, callbackorigin = 0, callcauseordinal = 0, continuations = -1
+    if continuations < 0 then do; catalog = .llrxascatalog..catalog(); continuations = catalog.continuationmask('all'); end
     id = item.id(); identity = id || cause || '.sync.' || phase
     exposure = 'inherited'; localexposure = 'local'
     if asynchronous then do
@@ -719,14 +750,14 @@ graph: class
       exposure = 'inherited-async'; localexposure = 'local-async'
     end
     if inherited then do
-      call resumepaths(id,'resumed',phase,names,'inherited',asynchronous,0,callbackorigin,callcauseordinal)
+      call resumepaths(id,'resumed',phase,names,'inherited',asynchronous,0,callbackorigin,callcauseordinal,continuations)
       role = 'unwind'; boundary = 'inherited-signal-policy'
       if asynchronous then do; role = 'async'; boundary = 'asynchronous-policy'; end
-      call stage(id,0,role,phase,boundary,identity,names,0,'signal.callback.policy.destination.unknown',exposure,asynchronous,0,callbackorigin,callcauseordinal)
+      call stage(id,0,role,phase,boundary,identity,names,0,'signal.callback.policy.destination.unknown',exposure,asynchronous,0,callbackorigin,callcauseordinal,continuations)
     end
-    call resumepaths(id,'skip',phase,names,'inherited',asynchronous,0,callbackorigin,callcauseordinal)
-    call stage(id,0,'terminal',phase,'callback-policy-halt',identity || '.halt',names,1,'',exposure,asynchronous,0,callbackorigin,callcauseordinal)
-    call stage(id,0,'unknown',phase,'callback-policy',identity || '.policy',names,0,'signal.callback.policy.destination.unknown',localexposure,asynchronous,0,callbackorigin,callcauseordinal)
+    call resumepaths(id,'skip',phase,names,'inherited',asynchronous,0,callbackorigin,callcauseordinal,continuations)
+    call stage(id,0,'terminal',phase,'callback-policy-halt',identity || '.halt',names,1,'',exposure,asynchronous,0,callbackorigin,callcauseordinal,continuations)
+    call stage(id,0,'unknown',phase,'callback-policy',identity || '.policy',names,0,'signal.callback.policy.destination.unknown',localexposure,asynchronous,0,callbackorigin,callcauseordinal,continuations)
     return
   /** Expand only this reachable producer. Intrinsic, operation callback and
    * ambient events retain their own names, phases and boundary identities. */
@@ -735,25 +766,33 @@ graph: class
     catalog = .llrxascatalog..catalog(); code = item.opcode(); id = item.id(); f = item.procedureid()
     /* Initial staging also describes unreachable source operations. Only a
      * reachable producer may contribute these callback completeness gaps. */
-    _exceptional[f] = 0; _local[f] = 0; _policyexact[f] = 0
-    if _localreason[f] = '' then do
-      profile = dereference _profile
-      if catalog.callinvokes(code) then _localreason[f] = profile.callcausereason(id)
-      if _localreason[f] = '' then _localreason[f] = 'signal.callback.policy.destination.unknown'
+    _exceptional[f] = 0; _policyexact[f] = 0
+    continuations = catalog.executioncontinuations(code)
+    if catalog.flow(code) <> 3 then continuations = catalog.continuationmask('all')
+    handlerbit = catalog.continuationmask('handler'); handlerallowed = .int
+    if reserve(0,1) = 0 then return
+    assembler iand handlerallowed,continuations,handlerbit
+    if handlerallowed > 0 then do
+      _local[f] = 0
+      if _localreason[f] = '' then do
+        profile = dereference _profile
+        if catalog.callinvokes(code) then _localreason[f] = profile.callcausereason(id)
+        if _localreason[f] = '' then _localreason[f] = 'signal.callback.policy.destination.unknown'
+      end
     end
     if catalog.signalstate(code) <> 0 then do
       phase = word('none before after partial unknown',catalog.signalphase(code) + 1)
       names = raisednames(item)
       terminalstatic = catalog.signalproperties(code) <idiv> 64 % 2
       if terminalstatic = 0 | catalog.signalsource(code) <> 1 then do
-        if names <> '' then call policygap(item,phase,names,0,'.reachable-callback.intrinsic')
+        if names <> '' then call policygap(item,phase,names,0,'.reachable-callback.intrinsic',1,0,0,catalog.continuations(code))
       end
     end
     /* A direct non-resource callback already has its own unknown-policy
      * alternatives. A resource-only callback needs the incoming policy gap. */
-    if catalog.callbackobligations(code) <> 0 & owncallback = 0 then call policygap(item,'unknown','*',0,'.reachable-callback.callback')
+    if catalog.callbackobligations(code) <> 0 & owncallback = 0 then call policygap(item,'unknown','*',0,'.reachable-callback.callback',1,0,0,catalog.executioncontinuations(code))
     if catalog.flow(code) <> 3 then do
-      call policygap(item,'after','*',1,'.reachable-callback.ambient'); _async[f] = 0
+      call policygap(item,'after','*',1,'.reachable-callback.ambient',1,0,0,catalog.continuationmask('all')); _async[f] = 0
     end
     return
   /** Joint reachability/policy fixed point over staged local successors.
@@ -802,7 +841,7 @@ graph: class
     end
     return
   resumepaths: method = .void
-    arg id = .int, role = .string, phase = .string, name = .string, exposure = .string, asynchronous = .int, policyinstallation = 0, callbackorigin = 0, callcauseordinal = 0
+    arg id = .int, role = .string, phase = .string, name = .string, exposure = .string, asynchronous = .int, policyinstallation = 0, callbackorigin = 0, callcauseordinal = 0, continuations = -1
     if asynchronous then do
       exposure = exposure || '-async'
       /* An interrupt after a branch resumes its selected successor, not the
@@ -811,14 +850,14 @@ graph: class
       do while row > 0
         if reserve(0,1) = 0 then return
         following = _stagenext[row]
-        if _roles[row] = 'normal' & _to[row] > 0 then call stage(id,_to[row],role,phase,'','',name,1,'',exposure,asynchronous,policyinstallation,callbackorigin,callcauseordinal)
+        if _roles[row] = 'normal' & _to[row] > 0 then call stage(id,_to[row],role,phase,'','',name,1,'',exposure,asynchronous,policyinstallation,callbackorigin,callcauseordinal,continuations)
         if row = stop then leave
         row = following
       end
     end
     else do
       successor = _next[id]
-      if successor > 0 then call stage(id,successor,role,phase,'','',name,1,'',exposure,asynchronous,policyinstallation,callbackorigin,callcauseordinal)
+      if successor > 0 then call stage(id,successor,role,phase,'','',name,1,'',exposure,asynchronous,policyinstallation,callbackorigin,callcauseordinal,continuations)
     end
     return
   /** Project one canonical boundary and its lexical cold-region duties. */

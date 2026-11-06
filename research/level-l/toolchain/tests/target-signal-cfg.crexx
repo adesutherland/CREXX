@@ -737,7 +737,7 @@ pendingcontrol: procedure = .int
   return failures
 
 main: procedure = .int
-  i = .int; variant = .int; faultpolicy = .int
+  i = .int; variant = .int; faultpolicy = .int; localmask = .int
   catalog = .llrxascatalog..catalog()
   fields = .object[]
   failures = 0; row = .lltargetcfg..edge
@@ -766,7 +766,7 @@ main: procedure = .int
   cfg = .lltargetcfg..graph(reference target,reference profile)
   failures = failures + check(cfg.status() = 'ok','canonical signal CFG builds')
   if cfg.status() = 'ok' then do
-    localhandler = 0; inheritedresume = 0; outward = 0; leafexit = 0; callbackhandler = 0; departurepolicy = 0; faultpolicy = 0
+    localhandler = 0; inheritedresume = 0; outward = 0; leafexit = 0; callbackhandler = 0; departurepolicy = 0; faultpolicy = 0; returnlocal = 0
     do i = 1 to cfg.edges()
       row = cfg.edge(i)
       if row.sourceop() = fault then do
@@ -776,6 +776,9 @@ main: procedure = .int
         if row.boundarykind() = 'callback-policy' then faultpolicy = 1
       end
       if row.sourceop() = mainreturn & row.boundarykind() = 'callback-policy' & row.complete() = 0 then departurepolicy = 1
+      if row.sourceop() = mainreturn then do
+        if row.targetblock() > 0 | row.boundarykind() = 'local-policy' | row.boundarykind() = 'callback-policy' then returnlocal = returnlocal + 1
+      end
       if row.sourceop() = following & row.role() = 'handler' & row.targetop() = handler & row.phase() = 'unknown' & row.asynchronous() = 0 then callbackhandler = 1
       if row.sourceop() = leafreturn & row.role() = 'terminal' & row.targetblock() = 0 then leafexit = 1
     end
@@ -783,6 +786,13 @@ main: procedure = .int
     failures = failures + check(callbackhandler = 0,'setter cleanup cannot invent a handler-producing Rexx callback')
     failures = failures + check(cfg.localcomplete(target.procedureid('main')) & cfg.exceptionalcomplete(target.procedureid('main')) = 0 & departurepolicy = 0 & faultpolicy = 0,'complete resource-only departure inventory preserves local destinations while raw inherited departures remain open')
     failures = failures + check(leafexit & cfg.physicaldeparture(mainreturn) & cfg.physicaldeparture(leafreturn),'ordinary RETs depart their physical procedure frames')
+    failures = failures + check(returnlocal = 0,'physical RET callbacks cannot resume after RET or enter its departed procedure handler')
+    returnitem = target.at(mainreturn); skipmask = catalog.continuationmask('skip'); handlermask = catalog.continuationmask('handler')
+    assembler ior localmask,skipmask,handlermask
+    executionmask = catalog.executioncontinuations(returnitem.opcode())
+    assembler iand localmask,localmask,executionmask
+    failures = failures + check(localmask = 0 & executionmask <> catalog.continuations(returnitem.opcode()),'execution callback continuations remain distinct from intrinsic RET semantics')
+    failures = failures + check(catalog.executioncontinuations(-1) = catalog.continuationmask('all') & catalog.executioncontinuations(catalog.count()) = catalog.continuationmask('all'),'invalid execution opcode retains conservative continuation uncertainty')
   end
   else say cfg.message()
   closedprofile = .lltargettransfer..profile.closedmain(reference target,target.procedureid('main'),'closed-main-default-halt.v1')

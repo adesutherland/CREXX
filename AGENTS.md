@@ -66,6 +66,10 @@ weakening stable program semantics or changing the ISA.
    prerequisite merely to discover that unrelated frame-wide gates reject all
    candidates. Do not add a private inliner proof framework, duplicate solver
    or per-opcode permission list. Unknown precision keeps the edit unchanged.
+   Optional facts/certificates MUST follow an actual consumer; reuse exact-owner/
+   revision-qualified results and lazily prepared immutable inputs instead of
+   eagerly publishing unused sink detail. Required control, handlers and
+   observations, stale-owner rejection and resource refusal remain binding.
 
 7. **Stop on pathological cost.** A roughly 100-instruction RXAS case taking
    tens of seconds (including the 10–30 second range) or millions of unexplained

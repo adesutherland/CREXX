@@ -76,6 +76,95 @@ inliner completion condition is silently repurposed as an independent API gate.
 | BASEL-STEP05 / OPT-STEP06 | **Selected functional qualification done:** BEQ reconsideration, shared A/B validation repair and the UNKNOWN512 control are compiled together with withdrawal. Easy hand/idempotence, selected loop/alias and genuine-clobber runtime controls pass, as do all 28 retained target owners and 13 selected ordinary generic owners. Existing fixtures now distinguish callback-free STEMGET resource effects and genuinely different zero-ID values. Product source is frozen; limits and independent safety outcomes are unchanged. |
 | BASEL-STEP06 | **Done for the reviewed functional baseline:** stopped-inliner build/test registrations are absent, independent owners and the opt-in assessment remain, configuration/inventory is clean, and source/emission/guides plus bounded traffic findings are reconciled for the baseline commit; BASEL-AC01–05. The single post-repair loop capture confirms less validation traffic, not exclusive CPU cost. This is not whole-compiler/platform/release or production-performance qualification. |
 
+## Active remaining-cost diagnosis
+
+The qualified functional baseline stays complete; OPT-CF03 remains open.
+The selected follow-on investigates remaining shared Level L cost, not inlining.
+Work stays 1M and ordinary memory limits/hand targets remain unchanged.
+
+- **COST-AC01 — structural causal attribution:** reconcile one cleanup's stages,
+  profile/flow construction, CFG/root/domain/cell dimensions, solve/replay/freeze/
+  query iterations and RET modes/ABI rows with its accessor/parser traffic.
+  Explain each demand's necessity for the actual edits, including unused families
+  or repeated work. Leaf frequency and instrumented self time are not a root cause
+  or ordinary CPU share.
+- **COST-AC02 — bounded decision:** explain the dominant remaining rule chain on
+  the existing 11-instruction cleanup-only case or smallest loop case. State
+  invalidation/ownership duties, a weakest shared repair and unchanged hand target,
+  or the precise evidence gap. No speculative product edit or exhaustive matrix.
+- **COST-STEP01 — bounded ledger complete:** checked record/profile composition,
+  repeated point generations and unused boundary publication explain the measured
+  amplification; they do not assign exclusive ordinary CPU shares. Use that
+  source/counter chain and its remaining gaps to select each counterfactual.
+  This adds no proof engine, public authority, ISA or metadata framework.
+- **COST-AC03 / COST-STEP02 — completed partial counterfactual, port on hold:** an isolated
+  generated catalogue with immutable field/ABI byte spans was compared with the
+  textual decoder on the same easy input, ordinary timers and independent hand
+  target. It keeps native metadata, fingerprint, accessor answers/errors and
+  ownership unchanged; shared constants add space but no runtime cache/predecode.
+  Validate ASCII producer boundaries, invalid/padded-mode queries and emitted
+  target-sized copies. Reuse prepared tools/consumers; do not regenerate the main
+  native chain. The same-input comparison demonstrates a limited parsing cost
+  contribution, not the structural cause. Catalogue and generic-getter ports stay
+  on hold; COST-STEP04 records the separate execution-input evaluation below.
+- **COST-STEP03 — completed diagnostic, production change unselected:** an isolated flow artifact
+  omits only frozen terminal/unwind sink ABI suffix construction/publication.
+  Keep fixed-point control, normal certificates, exceptional witness replay and
+  observation/entry/capture facts, with the same class deduplication. The existing
+  easy cleanup has no edge-ABI consumer; its hand/runtime, idempotence and atomic
+  result stay unchanged under 1M. The comparison finds a limited contribution,
+  not the million-frame cause or an order-of-magnitude improvement. Missing
+  advanced edge certificates are diagnostic-only, never a weakened shipped API.
+  Production lazy-query lifecycle design remains unselected pending review.
+- **COST-AC04 / COST-STEP04 — negative evaluation complete; withdrawn:** a
+  private, exact-profile static input reused normalized operation/action/reference/
+  domain data in the existing dynamic executor. The same easy hand/runtime,
+  atomicity and idempotence controls passed under 1M, with unchanged demand, ABI
+  and catalogue. Some profile validation traffic fell, but most checked record/IR
+  transactions remained; preparation increased work/storage without convincing
+  elapsed benefit. The candidate source is withdrawn, not a retained API or
+  qualified optimization. No broader QA, cache tuning or getter rewrite follows.
+- **COST-STEP05 — bounded ordinary wall-time attribution complete:** the
+  isolated coarse `MTIME` partition reconciles with the cleanup-only outer timer
+  under unchanged work/bytes/status. Most elapsed time belongs to the three fact
+  generations: two projected requests (preparation, solve, freeze and settlement),
+  plus roots/profile, CFG and structural-inventory construction. The final
+  structural-only generation still has material cost. These are different
+  rendered owners, not demonstrated duplicate evaluation of one owner. Keep
+  parent/child intervals separate; neither this partition nor transaction counts
+  assign exclusive CPU cost to individual getters or VM primitives. The specific
+  whole-contract/schema-copy hypothesis in generic `opview.attribute` is rejected
+  by emitted borrows. Baseline source remains unchanged; no timing API, next
+  cache/getter change, precision repair or further run is selected by this result.
+- **COST-STEP06 — first-loss diagnosis complete:** integer 42 survives `SETTP`
+  and the flag branch. A feasible modeled callback SKIP from the false arm's
+  physical `RET` reaches the later equality label with cleared bindings and
+  contaminates its known incoming state. The native execution signal contract
+  forbids local SKIP/HANDLER after physical return; this is missing canonical
+  contract integration, not a scalar/flag coupling duty or need for a new solver.
+- **COST-AC05 / COST-STEP07 — owned repair qualification complete:** generated
+  `executioncontinuations` exposes the existing
+  native execution contract, preserving intrinsic `continuations` and all prior
+  column identities. Named mask selectors retain native values; invalid execution
+  opcodes conservatively return ALL. Canonical CFG staging threads the actual producer's
+  mask: intrinsic, callback/execution, or independent ambient ALL. Filter only its
+  matching continuation class, distinguishing unknown local-handler destinations
+  from outward boundaries. Preserve normal and authored operational edges,
+  intrinsic terminal self-errors, real local handlers, nonterminal callbacks,
+  outward exits, ABI/COPY/lifetime facts and unchanged resource allowances.
+  Do not introduce a RET opcode list, branch solver, metadata cache or VM change.
+  The original easy integer/binding facts are now known at the equality point;
+  the forbidden physical-RET local continuation is absent while the flag branch's
+  normal and independent ambient paths remain. Its unchanged 1M cleanup reaches
+  the independent hand target, with runtime, atomicity and idempotence controls
+  passing. The ordinary checkpoint improves, but does not establish the dominant
+  remaining CPU cost or a general efficiency claim. The affected signal, flow,
+  scope, context-restoration, proof-observer and normalization owners plus generator
+  scratch controls pass on the frozen change. The matched observer/source view
+  shows that this easy case avoids the former final structural-only refresh,
+  with unchanged selected domains; it does not directly count profile constructors
+  or assign CPU shares. Broader acceptance and OPT-CF03 remain open.
+
 ## Separate ordinary optimization confidence panel
 
 This assessment did not resume inlining. The maintained Level B driver uses the
@@ -109,14 +198,18 @@ establishes general optimization readiness.
 
 ## Known defects and limits
 
-- **Easy equality cleanup repaired:** after flag/control simplification the rebuilt
+- **Easy equality cleanup:** after flag/control simplification the rebuilt
   facts knew the equality, but the branch pass was revisited only after permutation.
   The repair schedules one reconsideration after an actual branch edit; if it edits
   control again, render and refresh structural reachability before pruning, with
   no additional scalar solve or whole-cleanup fixed-point loop. The hand target
-  and unchanged second-request result pass. Unknown callback/resource barriers
-  remain. The original pre-simplification unknown-binding
-  cause is separate and unproved; it is not needed to fix this scheduling defect.
+  and unchanged second-request result pass. The separate first-owner loss is now
+  traced to a forbidden callback SKIP after physical return: it joined the later
+  label with cleared bindings and poisoned the known incoming value. Integrating
+  the existing native execution continuation mask removes that phantom local
+  path and preserves the original equality fact. Its hand/runtime/idempotence
+  checkpoint and affected owner qualification pass under COST-AC05. Real
+  callback/resource barriers and outward return duties remain.
 - **Ordinary RXAS cost:** small hard loop/alias cases take multi-second ordinary
   cleanup and can approach the default work allowance. Lower CP01 logical work
   did not produce observed elapsed or output improvement. Further repairs would
@@ -199,6 +292,15 @@ The former IN2 steps are stopped research: STEP01–03 initial scalar service/wi
 controls completed locally; STEP04–06 wider call/duty/adapter/whole-outcome work
 remains incomplete. EFF/SIM/SDK selected capabilities do not close wider INL or
 CPU acceptance. No research experiment drives new baseline obligations.
+
+Separate future discussion considers normal and normalized inline forms from the
+same compiler IR, with mandatory argument/result, lifetime, numeric and signal
+entry/exit duties expressed by the compiler/author. A linker trusts a valid ABI/
+alias contract and performs exact binding, remapping and window allocation;
+it does not re-prove the body or enumerate signal origins. Preserve a normal call
+where no conforming inline form exists. The [closed architecture](doc/inlining.md)
+owns these principles; no format, ISA or implementation is selected, and the old
+general inliner remains stopped.
 
 ## Future complete Level L target-toolchain profile
 
