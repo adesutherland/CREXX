@@ -13,11 +13,98 @@ accepted or default-ready. No code removal or surgery is selected; no further
 tuning, withdrawal, rebuilding, tracing or algorithm work is assigned.
 Open/todo criteria below record unmet outcomes, not active implementation tasks;
 resumption requires an explicit new decision. Useful shared foundation and current
-source are preserved without implying wider qualification.
+source are preserved without implying wider qualification. The separately selected
+ordinary optimization confidence panel below does not resume inliner implementation.
 
 This is the single authoritative plan. The [inlining architecture](doc/inlining.md)
 owns the detailed mapping and exit contracts; this file owns outcomes, steps and
 completion gates.
+
+## Separate ordinary optimization confidence panel
+
+This bounded panel is selected independently of the stopped inliner effort.
+Preserve all frozen experimental product source. Add only maintained test inputs,
+a Level B driver and ordinary CMake build/execution orchestration; do not import
+or invoke the inliner service/CLI, repair algorithms, or start the IR/linker tracks.
+Use the same public cleanup API against two isolated prepared target images:
+the preserved pre-CP01 SDK and the frozen CP01 SDK, with the other package/tool
+inputs unchanged. Name the selected image in every result; success or failure of
+one adapter backend is not a verdict on generic IR services or all optimization.
+
+**OPT-CF01 — independent semantic and edit controls (finite semantics pass; full shape unmet).** Maintain original
+and independently authored hand targets for: an easy integer/individual-flag
+propagation and dead-branch case; an alias-aware integer-copy candidate in a loop
+with a retained ordinary call before each iteration's definite reset; and a
+counterexample that modifies the source through the same alias after its snapshot.
+The loop's counter-derived source is defined but unknown at the fixed point.
+Require preservation of its old observable value, allowing equivalent lowering
+and register renaming, while an unrelated safe constant-copy edit still succeeds.
+Do not require a copy instruction when literalization or another equivalent form
+is valid. Original, hand and optimized programs must match independent runtime
+outputs, and structural assertions must test the actual branch/transport duties.
+The ordinary helper remains a real call; this panel performs no inlining or LICM.
+All original/hand/optimized runtime oracles pass on both selected SDKs. The loop
+families remove the actual safe snapshots/literal copies, and the modified-source
+case retains its old-value carrier. The positive output retains one extra local
+relative to the hand target. Both SDKs still miss the easy full hand shape, retaining
+eight executable instructions where the independent target requires two.
+Known precision gap: the supported canonical integer-equality BEQ is not proved
+at its use. Its exact lower cause is unestablished; this is not unsupported syntax
+or a demonstrated callback obligation, and no further diagnosis is active.
+
+**OPT-CF02 — finite owner/backend boundary (done; bounded comparison only).** Reuse the maintained generic
+`llirservices.optimise` control independently. The new driver exercises existing
+RXAS input/output and shared cleanup, with optional existing generic structural
+index costs reported separately. Use one easy case and a fixed safe-lane family
+of sizes 1, 4 and 8 for each loop case, on each of the two prepared SDKs only.
+The independent loop outputs are sum `33 + 3*N*(N+1)/2`, helper count 3, and
+final source 12 or 13 without/with the genuine modification. No random opcode
+matrix, new proof engine, native/API/ISA change or product-source rollback is selected.
+The fixed two-backend panel is complete, with changed/atomic results for every
+case and identical optimized RXAS across the SDKs. The maintained generic IR
+optimizer control also passes independently; that result is distinct from the
+RXAS adapter's loop/alias evidence and does not establish wider proof readiness.
+
+**OPT-CF03 — bounded cost and scaling (unmet).** Keep public cleanup defaults
+unchanged: 1,000,000 work, 67,108,864 logical bytes and 1,000,000 entries. A limit
+is a reported failed confidence criterion with the valid original preserved,
+not permission to increase the allowance. Level B timers bracket parse, generic
+structural work, cleanup through status/result validation, and render separately;
+fixture construction, file I/O, VM startup and tool preparation stay distinguishable.
+Report public work/bytes and input/output dimensions; do not invent work counters
+for generic optimization APIs that do not expose them. Observation/profiling is off.
+The existing tiny-case subsecond engineering target and pathological-cost trigger
+remain relevant; mere 1M completion does not establish efficiency. This creates no
+formal production performance gate and no new Python performance framework.
+Both SDKs complete within the unchanged limits, but the hard families take seconds
+and the largest baseline cases approach the default work allowance. CP01 reduces
+logical work without changing output or establishing an observed elapsed benefit
+in this ordinary screen. The efficiency criterion is therefore unmet; no general
+optimizer scalability or production-performance conclusion follows.
+
+**OPT-CF04 — honest bounded conclusion (done; limitations reported).** Execute every fixed case despite
+individual transform/refusal/shape failures, retaining atomic-result checks and
+before/after/hand runtime oracles. Classify missing capability, stale preparation,
+incorrect output and backend-specific costs explicitly. Review the finite scaling
+and elapsed results, report the confidence boundary, then stop; no algorithm fix,
+unbounded debugging, new trace/profile campaign or inliner resumption follows.
+Keep measurements in conversation, not a committed timing table or run archive.
+
+The strict confidence screen is explicitly opt-in through the
+`assess_ordinary_optimization_confidence` build target because its known shape and
+cost gaps must remain visible, not registered as an automatically green baseline.
+Keep the independent oracle and failure status; no `WILL_FAIL` inversion or relaxed
+expectation is selected. The finite results do not establish wider ordinary
+optimization/proof readiness. No core fix or further campaign is active.
+
+**OPT-STEP01 — panel implementation (done):** independent kernels/hand targets,
+Level B driver and separate CMake orchestration are reviewed. **OPT-STEP02 —
+selected execution (done):** the central execution owner prepared two isolated
+public-API drivers, reused unchanged native tools and completed the fixed panel
+plus the existing generic control. **OPT-STEP03 — conclusion (done):** finite
+semantic success, missed full shape and unmet efficiency are reported; commit
+only the panel/documentation-owned changes. The assessment is complete despite
+those failed confidence criteria; all inliner acceptance stays stopped and unmet.
 
 ## Vision and approved delivery order
 

@@ -1,0 +1,194 @@
+/* cREXX License (MIT). Fixed ordinary cleanup confidence panel, no inliner.
+ * Timers and case/shape logic live here; CMake only prepares and executes.
+ * Logical work is not CPU time. All measurements use an observer-off owner.
+ */
+options levelb
+import rxfnsb
+import llir
+import llirgraph
+import lltarget
+import lltargettransfer
+import lltargetcfg
+import lltargetcleanup
+import llrxasinput
+import llrxasoutput
+import llfileoutput
+
+publishtext: procedure = .int
+  arg text = .string, path = .string
+  writer = .llir..writer(); call writer.write(text)
+  output = writer.finish(); message = llfileoutput..publish(output,path)
+  if message <> '' then do; say 'OPTCONF_ERROR|publish=' || message; return 0; end
+  return 1
+
+/* These two authored templates are separate from optimizer output. Expansion
+ * adds only the declared independent safe lanes, never learned instructions. */
+expand: procedure = .string
+  arg text = .string, size = .int, modified = .int, hand = 0
+  i = .int; a = .int; b = .int; lanes = ''; nl = '0a'x; mutation = ''
+  if modified then mutation = 'inc r2'
+  if hand then do
+    do i = 1 to size
+      accumulator = 'r2'; if modified then accumulator = 'r3'
+      lanes = lanes || 'iadd ' || accumulator || ',' || accumulator || ',' || i || nl
+    end
+  end
+  else do i = 1 to size
+    a = 6 + (i - 1) * 2; b = a + 1
+    lanes = lanes || 'null r' || a || nl || 'load r' || a || ',' || i || nl
+    lanes = lanes || 'null r' || b || nl || 'icopy r' || b || ',r' || a || nl
+    lanes = lanes || 'iadd r3,r3,r' || b || nl
+  end
+  text = changestr('@LOCALS@',text,(6 + size * 2) as .string)
+  text = changestr('@MUTATION@',text,mutation)
+  text = changestr('@SAFE_LANES@',text,lanes)
+  text = changestr('@HAND_LANES@',text,lanes)
+  return text
+
+/** Shape is an independent observable-duty check, not another optimizer.
+ * The ordinary call/backedge remain. A literal source is allowed if runtime
+ * equivalence holds; an old-value carrier need not use a specific COPY opcode.
+ */
+shape: procedure = .int
+  arg expose owner = .lltarget..module, kind = .string, size = .int
+  owner_ref = reference owner; target = dereference owner_ref
+  item = .lltarget..record; first = .lltarget..operand; second = .lltarget..operand; third = .lltarget..operand
+  i = .int; j = .int; mainid = target.procedureid('main'); instructions = 0; calls = 0; backedges = 0
+  saycount = 0; returns = 0; correctsay = 0; correctreturn = 0; literalcount = 0
+  root = -1; alias = -1; contribution = -1; changed = -1; scalarcontribution = 0; lanes = .int[]
+  do j = 1 to size; lanes[j] = 0; end
+  do i = 1 to target.records()
+    item = target.record(i)
+    if item.kind() <> 'instruction' | item.procedureid() <> mainid then iterate
+    instructions = instructions + 1
+    if item.mnemonic() = 'say' then do
+      saycount = saycount + 1; first = item.operand(1)
+      if first.kind() = 'S' then correctsay = first.text() == '42'
+    end
+    if item.mnemonic() = 'ret' then do
+      returns = returns + 1; if item.operands() > 0 then do
+        first = item.operand(1); if first.kind() = 'I' then correctreturn = first.index() = 0
+      end
+    end
+    if item.mnemonic() = 'call' then do
+      second = item.operand(2); if second.kind() = 'P' & second.text() == 'tick' then calls = calls + 1
+    end
+    if item.mnemonic() = 'blt' then backedges = backedges + 1
+    if item.mnemonic() = 'link' then do
+      first = item.operand(1); second = item.operand(2)
+      if first.kind() = 'R' & second.kind() = 'R' & second.index() = root then alias = first.index()
+    end
+    if item.mnemonic() = 'inc' then do
+      first = item.operand(1)
+      if first.kind() = 'R' & (first.index() = root | first.index() = alias) then changed = first.index()
+    end
+    if item.mnemonic() <> 'iadd' then iterate
+    first = item.operand(1); second = item.operand(2); third = item.operand(3)
+    if third.kind() = 'I' then do
+      if third.index() = 10 then root = first.index()
+      else if third.index() > 0 & third.index() <= size then lanes[third.index()] = 1
+      else scalarcontribution = 1
+    end
+    else if third.kind() = 'R' then contribution = third.index()
+  end
+  if kind = 'easy' then return instructions = 2 & saycount = 1 & returns = 1 & correctsay & correctreturn & target.body(mainid).locals() = 0
+  do j = 1 to size; if lanes[j] then literalcount = literalcount + 1; end
+  if calls <> 1 | backedges <> 1 | literalcount <> size then return 0
+  if scalarcontribution then return 1
+  if root < 0 | contribution < 0 then return 0
+  if kind = 'loop' then return contribution = root | contribution = alias
+  /* INC through the alias really changes A. Its pre-change value must still
+   * feed the contribution, unless an equivalent scalar lowering replaced it. */
+  return changed >= 0 & contribution <> root & contribution <> alias
+
+runone: procedure = .int
+  arg backend = .string, directory = .string, destination = .string, kind = .string, size = .int
+  name = kind || '-' || size; prefix = 'OPTCONF|backend=' || backend || '|case=' || name
+  source = .lltarget..module; candidate = .lltarget..module
+  ignored = .string; elapsed = .string; state = .string; message = .string; structural = 0; atomic = 0
+  input = ''; hand = ''; expected = ''; modified = kind = 'modify'; nl = '0a'x
+  parsed = .llrxasinput..parsed
+  profile = .lltargettransfer..profile; cfg = .lltargetcfg..graph
+  affected = .string[]; affected[1] = 'main'
+  do
+    if kind = 'easy' then do
+      input = readbinary(directory || '/easy.rxas') as .string
+      hand = readbinary(directory || '/easy.expected.rxas') as .string; expected = '42' || nl
+    end
+    else do
+      input = readbinary(directory || '/loop.rxas.in') as .string
+      handfile = '/loop.expected.rxas.in'; if modified then handfile = '/modify.expected.rxas.in'
+      hand = readbinary(directory || handfile) as .string
+      input = expand(input,size,modified); hand = expand(hand,size,modified,1)
+      total = 33 + 3 * size * (size + 1) <idiv> 2; final = 12 + modified
+      expected = total || nl || '3' || nl || final || nl
+    end
+    if publishtext(input,destination || '/' || name || '.original.rxas') = 0 then return 1
+    if publishtext(hand,destination || '/' || name || '.hand.rxas') = 0 then return 1
+    if publishtext(expected,destination || '/' || name || '.stdout') = 0 then return 1
+    frontend = .llrxasinput..reader()
+    ignored = time('R')
+    parsed = frontend.parse(input as .binary,'ordinary-' || name || '.rxas','optimization-confidence:' || name)
+    if parsed.status() = 0 then source = parsed.result()
+    elapsed = time('E')
+    say prefix || '|phase=parse|elapsed=' || elapsed || '|status=' || parsed.status()
+    if parsed.status() <> 0 then do; say prefix || '|phase=error|message=' || parsed.error(); return 1; end
+    /* These diagnostic preparations are independent of cleanup's own
+     * request. Their costs are separate views, never added to cleanup. */
+    ignored = time('R')
+    profile = .lltargettransfer..profile(reference source); state = profile.status()
+    elapsed = time('E')
+    say prefix || '|phase=profile|elapsed=' || elapsed || '|status=' || state || '|work=' || profile.usedwork() || '|bytes=' || profile.usedbytes()
+    ignored = time('R')
+    cfg = .lltargetcfg..graph(reference source,reference profile); state = cfg.status()
+    elapsed = time('E')
+    say prefix || '|phase=cfg|elapsed=' || elapsed || '|status=' || state || '|work=' || cfg.usedwork() || '|bytes=' || cfg.usedbytes()
+    if state = 'ok' then do
+      index = .llirgraph..index
+      index_ref = cfg.index(); index = dereference index_ref
+      /* Index accounting is included in CFG preparation, not additive CPU. */
+      say prefix || '|phase=generic-index-in-cfg|blocks=' || index.blocks() || '|operations=' || index.operations() || '|work=' || index.usedwork() || '|bytes=' || index.usedbytes()
+    end
+    beforeid = source.identity(); records = source.records()
+    ignored = time('R')
+    cleaned = lltargetcleanup..cleanup(reference source,affected)
+    state = cleaned.status(); candidate = cleaned.result(); valid = candidate.valid()
+    elapsed = time('E')
+    outrecords = 0
+    if valid then do
+      outrecords = candidate.records()
+      if state = 'changed' then atomic = 1
+      else atomic = candidate.identity() = beforeid
+    end
+    if valid & wordpos(state,'changed keep') > 0 then structural = shape(candidate,kind,size)
+    say prefix || '|phase=cleanup|elapsed=' || elapsed || '|status=' || state || '|work=' || cleaned.usedwork() || '|bytes=' || cleaned.usedbytes() || '|input.records=' || records || '|output.records=' || outrecords
+    say prefix || '|phase=result|status=' || state || '|structural=' || structural || '|atomic=' || atomic || '|work=' || cleaned.usedwork() || '|bytes=' || cleaned.usedbytes() || '|message=' || cleaned.message()
+    if valid = 0 then return 1
+    ignored = time('R')
+    rendered = llrxasoutput..render(reference candidate)
+    output = rendered.output(); message = rendered.error()
+    elapsed = time('E')
+    say prefix || '|phase=render|elapsed=' || elapsed || '|bytes=' || output.bytes() || '|status=' || (message = '')
+    if message <> '' then do; say prefix || '|phase=error|message=' || message; return 1; end
+    message = llfileoutput..publish(output,destination || '/' || name || '.optimized.rxas')
+    if message <> '' then do; say prefix || '|phase=error|message=' || message; return 1; end
+  on signal as problem
+    say prefix || '|phase=exception|name=' || problem.name() || '|message=' || problem.message()
+    return 1
+  end
+  return 0
+
+main: procedure = .int
+  arg argv = .string[]
+  if argv[0] <> 3 then do; say 'Usage: ordinary-optimization-confidence BACKEND FIXTURES OUTPUT'; return 2; end
+  failures = 0; i = .int; j = .int; size = .int; kind = .string
+  failures = failures + runone(argv[1],argv[2],argv[3],'easy',1)
+  do i = 1 to 2
+    kind = word('loop modify',i)
+    do j = 1 to 3 /* fixed family, not an opcode or platform matrix */
+      size = word('1 4 8',j) as .int
+      failures = failures + runone(argv[1],argv[2],argv[3],kind,size)
+    end
+  end
+  say 'OPTCONF_DRIVER|backend=' || argv[1] || '|cases=7|operational.failures=' || failures
+  return failures
