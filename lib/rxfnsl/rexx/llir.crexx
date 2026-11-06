@@ -872,11 +872,14 @@ arena: class
   _t11 = .llir..table
   _t12 = .llir..table
   _t13 = .llir..table
+  _deferrednames = .int
   *: factory
-    arg contract = .llir..contract, entries = 1000000, bytes = 67108864
+    arg contract = .llir..contract, entries = 1000000, bytes = 67108864, deferrednames = 0
     _identity = nextidentity(); _contract = contract; _sealed = 0; _error = contract.error()
     _entries = 0; _bytes = 0; _entrylimit = entries; _bytelimit = bytes
+    _deferrednames = deferrednames
     if entries < 1 | bytes < 1 then _error = 'LL_IR_BUDGET: entries and bytes must be positive'
+    if _error = '' & deferrednames <> 0 & deferrednames <> 1 then _error = 'LL_IR_NAME: deferred admission flag must be 0 or 1'
     _t1 = .llir..table(6)
     _t2 = .llir..table(4)
     _t3 = .llir..table(12)
@@ -895,6 +898,9 @@ arena: class
     return _identity
   sealed: method = .int
     return _sealed
+  /** Bulk drafts defer only cross-row name admission. Freeze remains mandatory. */
+  deferrednames: method = .int
+    return _deferrednames
   error: method = .string
     return _error
   contract: method = reference .llir..contract
@@ -1088,7 +1094,7 @@ arena: class
   function: method = .int
     arg name = .string, type = .llir..typeid
     if validtype(type,1) = 0 then return 0
-    do i = 1 to count(1)
+    if _deferrednames = 0 then do i = 1 to count(1)
       if text(get(1,i,1)) = name then do
         call fail('LL_IR_FUNCTION: duplicate function ' || name); return 0
       end
@@ -1105,7 +1111,7 @@ arena: class
     if fn < 1 | fn > count(1) then do
       call fail('LL_IR_OWNER: block requires an owning function'); return 0
     end
-    do i = 1 to count(2)
+    if _deferrednames = 0 then do i = 1 to count(2)
       if get(2,i,1) = fn & text(get(2,i,4)) = name then do
         call fail('LL_IR_BLOCK: duplicate block name ' || name); return 0
       end
@@ -1121,7 +1127,7 @@ arena: class
     if fn < 1 | fn > count(1) then do
       call fail('LL_IR_OWNER: slot requires an owning function'); return 0
     end
-    do i = 1 to count(5)
+    if _deferrednames = 0 then do i = 1 to count(5)
       if get(5,i,1) = fn & text(get(5,i,3)) = name then do
         call fail('LL_IR_SLOT: duplicate slot name ' || name); return 0
       end
@@ -1569,7 +1575,7 @@ function: class
     if store.reserve(0,0) = 0 then return
     if name = '' then call store.fail('LL_IR_EXPORT: empty export name')
     if store.get(1,_id,6) <> 0 then call store.fail('LL_IR_EXPORT: function already exported')
-    do i = 1 to store.count(1)
+    if store.deferrednames() = 0 then do i = 1 to store.count(1)
       other = store.get(1,i,6)
       if other > 0 then do
         if store.text(other) == name then call store.fail('LL_IR_EXPORT: duplicate export name')

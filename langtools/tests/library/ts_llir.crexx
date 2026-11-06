@@ -47,8 +47,47 @@ main: procedure = .int
   if restored.error() <> '' then say restored.error()
   failures = failures + check(restored.error() = '' & restored.text() = saved,'text round trip')
   failures = failures + check(pos('demo.add',graph.dump()) > 0,'named dump')
-  failures = failures + refusals(c,graph) + emission() + origins(c) + registration() + signatures() + optionalarguments() + protection(c) + schemareads() + schemabuckets() + controlschemas() + nameverification(c)
+  failures = failures + refusals(c,graph) + emission() + origins(c) + registration() + signatures() + optionalarguments() + protection(c) + schemareads() + schemabuckets() + controlschemas() + nameverification(c) + deferredadmission(c)
   say 'failures=' || failures
+  return failures
+
+/* Bulk admission changes when duplicate names are checked, never their
+ * identity or the mandatory publication gate. Ordinary drafts stay eager. */
+deferredadmission: procedure = .int
+  arg contract = .llir..contract
+  failures = 0
+  eager = .llir..arena(contract)
+  first = eager.function('1',contract.voidtype()); second = eager.function('01',contract.voidtype())
+  failures = failures + check(first > 0 & second = 0 & eager.error() == 'LL_IR_FUNCTION: duplicate function 01','ordinary arena retains immediate loose-name duplicate rejection')
+  duplicate = .llir..arena(contract,1000000,67108864,1)
+  sourceid = duplicate.source('bulk name validation',''x as .binary)
+  at = .llir..origin(reference duplicate,duplicate.origin(sourceid,0,0))
+  firstid = duplicate.function('1',contract.voidtype()); secondid = duplicate.function('01',contract.voidtype())
+  firstfn = .llir..function(reference duplicate,firstid); secondfn = .llir..function(reference duplicate,secondid)
+  firstblock = firstfn.block('entry'); secondblock = secondfn.block('entry')
+  call firstblock.returnvoid(at); call secondblock.returnvoid(at)
+  failures = failures + check(firstid > 0 & secondid > 0 & duplicate.error() = '' & duplicate.deferrednames(),'bulk names remain provisional until publication')
+  ok = duplicate.freeze()
+  failures = failures + check(ok = 0 & duplicate.sealed() & duplicate.error() == 'LL_IR_FUNCTION: duplicate function 01','bulk freeze preserves loose numeric-name rejection')
+  bulk = .llir..arena(contract,1000000,67108864,1)
+  sourceid = bulk.source('bulk owner-local names',''x as .binary)
+  at = .llir..origin(reference bulk,bulk.origin(sourceid,0,0))
+  firstid = bulk.function('alpha',contract.voidtype()); secondid = bulk.function('beta',contract.voidtype())
+  firstfn = .llir..function(reference bulk,firstid); secondfn = .llir..function(reference bulk,secondid)
+  call firstfn.exportas('1'); call secondfn.exportas('01')
+  firstblock = firstfn.block('entry'); secondblock = secondfn.block('entry')
+  firstslot = firstfn.slot('cell',contract.type('demo.integer')); secondslot = secondfn.slot('cell',contract.type('demo.integer'))
+  call firstblock.returnvoid(at); call secondblock.returnvoid(at)
+  renamed = bulk
+  call renamed.put(1,secondid,1,renamed.get(1,firstid,1))
+  ok = renamed.freeze()
+  failures = failures + check(ok = 0 & pos('LL_IR_FUNCTION: duplicate function',renamed.error()) = 1,'bulk freeze validates actual renamed rows without cached admission authority')
+  ok = bulk.freeze()
+  failures = failures + check(ok & bulk.error() = '' & firstslot.valid() & secondslot.valid(),'bulk freeze retains owner-local names and strict distinct exports in the unchanged owner')
+  guarded = .llir..arena(contract,1000000,67108864,1)
+  firstid = guarded.function('guarded',contract.voidtype()); firstfn = .llir..function(reference guarded,firstid)
+  call firstfn.exportas('first'); call firstfn.exportas('second')
+  failures = failures + check(guarded.error() == 'LL_IR_EXPORT: function already exported','bulk export never defers the same-function overwrite guard')
   return failures
 
 /* Local names retain their owning function and loose Rexx identity; exports

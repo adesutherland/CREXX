@@ -8,8 +8,8 @@ not become a baseline capability by calling it experimental. Audit each shared
 API against its actual contract, independent owner tests and consumers: retain
 completed useful capabilities; remove incomplete/unneeded experiments from the
 baseline; bring valuable unfinished work for explicit approval to complete now.
-The source/API audit selects the dispositions below; this documentation step
-does not itself perform source removal or a mass rollback.
+The source/API audit and surgical withdrawal implement the dispositions below;
+independently qualified repairs remain, without a mass rollback.
 
 Then diagnose and report the known supported easy-BEQ precision gap and ordinary
 RXAS cleanup cost, repair confirmed shared-owner defects, and qualify the affected
@@ -33,16 +33,20 @@ contract-only linker alternative was **not evaluated**. Preserve closed research
 separately; do not restart inliner tuning or surgery through this baseline task.
 Later B/G compiler IR and lightweight linker proposals are separate unimplemented
 tracks. This is not a claim of mathematical impossibility.
+Reconsidering the general inliner requires an order-of-magnitude practical cost
+improvement, not incremental shared-library gains alone. That is a reconsideration
+threshold, not a newly commissioned benchmark or optimization campaign. Shared
+repairs may help a future lightweight linker, but that benefit is unmeasured.
 
 ## Baseline acceptance
 
 | Stable criterion | Observable acceptance / current status |
 |---|---|
-| BASEL-AC01 — qualified capability inventory | Each included generic/target API has a completed documented contract, named independent positive/negative/lifecycle checks and actual consumers. Classify incomplete work separately from completed low-value experiments and known performance defects. **Inventory/disposition complete; source cleanup and final baseline QA remain open.** |
-| BASEL-AC02 — clean source and owning guides | Resolve keep/remove/approved-completion decisions without losing independently qualified repairs or leaving hidden consumer dependencies. Guides describe only the retained baseline; research evidence stays in research scope. Existing links and unverified obligations survive compact consolidation. **Open.** |
-| BASEL-AC03 — causal ordinary-optimizer diagnosis | Explain easy BEQ and ordinary cleanup cost from actual input/site -> catalogue/effect/proof rule -> facts/state/repetition/copies -> required edit. Distinguish logical work, elapsed time, preparation and overlapping inclusive costs; state remaining evidence gaps. **After documentation, against retained pre-pair behavior.** |
-| BASEL-AC04 — confirmed defects repaired | Restore the independent easy hand target and address demonstrated tiny-case cost at shared owners, preserving real control/handler/COPY/binding/lifetime duties, unknown and default resource limits. No speculative scope expansion or workaround that merely returns keep. **Pending diagnosis.** |
-| BASEL-AC05 — reviewed baseline delivery | Early source/representative RXAS review, frozen affected owner/panel/runtime/atomic/resource checks, precise scope and guide/known-limit reconciliation, then reviewed baseline commit. Wider compiler/platform/release/performance replacement gates remain distinct. **Open.** |
+| BASEL-AC01 — qualified capability inventory | Each included generic/target API has a completed documented contract, named independent positive/negative/lifecycle checks and actual consumers. Classify incomplete work separately from completed low-value experiments and known performance defects. **Inventory, disposition and selected functional owner qualification complete.** |
+| BASEL-AC02 — clean source and owning guides | Resolve keep/remove/approved-completion decisions without losing independently qualified repairs or leaving hidden consumer dependencies. Guides describe only the retained baseline; research evidence stays in research scope. Existing links and unverified obligations survive compact consolidation. **Complete: surgical withdrawal, preservation/conformance review, selected owners and build inventory pass.** |
+| BASEL-AC03 — causal ordinary-optimizer diagnosis | Explain easy BEQ and ordinary cleanup cost from actual input/site -> catalogue/effect/proof rule -> facts/state/repetition/copies -> required edit. Distinguish logical work, elapsed time, preparation and overlapping inclusive costs; state remaining evidence gaps. **Bounded diagnosis/report complete for missed control reconsideration and repeated warm checked reads. The post-repair comparison confirms their reduction; remaining multi-second cost is not fully CPU-attributed.** |
+| BASEL-AC04 — confirmed defects repaired | Restore the independent easy hand target and address demonstrated tiny-case cost at shared owners, preserving real control/handler/COPY/binding/lifetime duties, unknown and default resource limits. No speculative scope expansion or workaround that merely returns keep. **Selected repairs are functionally qualified by hand/runtime/idempotence and retained owners. The subsecond engineering target remains unmet under OPT-CF03.** |
+| BASEL-AC05 — reviewed baseline delivery | Early source/representative RXAS review, frozen affected owner/panel/runtime/atomic/resource checks, precise scope and guide/known-limit reconciliation, then reviewed baseline commit. Wider compiler/platform/release/performance replacement gates remain distinct. **Complete for this reviewed functional baseline: selected checks, build inventory and bounded traffic report pass; retained limits accompany the baseline commit.** |
 
 ### Source/API disposition checkpoint
 
@@ -55,22 +59,22 @@ inliner completion condition is silently repurposed as an independent API gate.
 | Checked source-pool reads, deferred name admission and target draft publication | Keep: `ts_llir` and target-draft-budget independently cover eager/deferred admission, mutable duplicate rejection and sealed publication. Mandatory freeze validates every source pool ID and namespace, including unreferenced sources/numeric-looking names. |
 | Per-root identity/descriptor retirement and native COPY facets | Keep: target-flow/context owners cover scalar/a0 absence, MKREF target/carrier duties, unrelated roots, borrowed/attribute cases and stale/resource refusal. These are independent facets; unknown is not absence and scalar types do not prove payload absence. |
 | Handler/layout inventory additions | Keep the real physical-layout protection under existing consumer/placement controls; add no mirror test merely for an accessor. A concrete uncovered behavior, rather than method novelty, would justify a new check. |
-| Structural context restoration | Keep the completed zero/one-field saved-restoration contract. Include a direct UNKNOWN512-to-five-public-fields oracle in later affected QA; CP04 supplied no direct five-field oracle or accepted clone. This qualifies the existing field contract, not a new capability. |
-| Coarse `mayraise`/`maywritearg`/`mayretainarg`/`resultalias` wrappers | **Remove, as selected by the user:** no callers or direct tests. Remove dedicated unconsumed helper branches only where dependency-safe; preserve qualified underlying summaries. No new contract-completion track is selected. |
+| Structural context restoration | Keep the zero/one-field saved-restoration contract and directly checked UNKNOWN512-to-five-public-fields lowering. The context owner passes; the sentinel remains a dependency top, never a sixth public setting. This qualifies the existing field contract, not the stopped CP04 clone. |
+| Coarse `mayraise`/`maywritearg`/`mayretainarg`/`resultalias` wrappers | **Removed and affected owners qualified:** no callers or direct tests. Their sole unused query helper is also removed; qualified underlying summaries remain. No new contract-completion track is selected. |
 | Construction contracts, root/family projected facts and compact state | Keep as completed functional capabilities: structural/no-certificate context controls and target-flow omitted-root/family, definite-write/merge, immutable COW/copied-owner controls pass. Known ordinary-optimizer cost is separate; full/scoped clients retain their contract. |
-| CP01 exact demand rows/pair backend and candidate-only cleanup integration | **Exclude from baseline:** completed and functionally checked but no demonstrated output/elapsed benefit. Remove dependency-aware, preserving full/scoped/projected/contracts, per-root facilities, compact state and independent fixes. No further tuning or whole-file rollback. Source change follows this documentation stage. |
-| Inliner/hot-selector research | Stopped and not part of qualified baseline delivery. Preserve separate research source as directed; do not make unfinished shared services baseline requirements merely to retain the inliner. |
+| CP01 exact demand rows/pair backend and candidate-only cleanup integration | **Withdrawn and retained owners qualified:** completed experiment with no demonstrated output/elapsed benefit. Full/scoped/projected/contracts, per-root facilities, row/column compact state and independent fixes remain. The retained root/family cleanup consumer is restored; no further pair-backend tuning or whole-file rollback. |
+| Inliner/hot-selector research | Stopped and not part of qualified baseline delivery. Preserve the separate research source/fixtures; remove its active inliner2 service/CLI/import/test/preparation registration from the baseline build. Independent target owners, IO and the opt-in ordinary assessment remain. Do not make unfinished shared services baseline requirements merely to retain the inliner. |
 
 ## Current steps and decision gates
 
 | Stable step | Status / criteria served |
 |---|---|
-| BASEL-STEP01 | **Done:** exact source/API keep-remove inventory with peer preservation/conformance review; BASEL-AC01. All disposition decisions are resolved; implementation/qualification remains below. |
-| BASEL-STEP02 / OPT-STEP04 | **In progress:** compact this plan, reconcile enduring guides/links and commit documentation before runtime diagnosis; BASEL-AC02. Do not advertise pending research APIs as qualified. |
-| BASEL-STEP03 | **After documentation commit:** surgically withdraw CP01 pair/candidate source and the four unused wrappers in parallel with diagnosis, preserving independently qualified projected/contracts/per-root/compact-state, underlying summaries and action/reachability fixes. No whole-file restoration or intermediate package rebuild. |
-| BASEL-STEP04 / OPT-STEP05 | **Next:** bounded diagnosis/report against the exact retained pre-pair package, initially easy plus one loop; BASEL-AC03. Check relevant methods against the withdrawn source. Do not diagnose/repair the discarded backend or infer cause from hot opcode totals. |
-| BASEL-STEP05 / OPT-STEP06 | **Pending confirmed causes:** batch selected exclusions, confirmed shared-owner fixes, the wrapper disposition and existing UNKNOWN512 field oracle into one affected metadata/package/client refresh and QA; BASEL-AC02/04. Preserve independent expectations, unchanged limits and owner/lifecycle contracts; no old inliner resurrection. |
-| BASEL-STEP06 | **Open:** freeze retained source/API baseline, run/reuse meaningful affected checks, update limits and commit reviewed baseline; BASEL-AC01–05. No unrun broad acceptance claim. |
+| BASEL-STEP01 | **Done:** exact source/API keep-remove inventory with peer preservation/conformance review; BASEL-AC01. All disposition decisions are resolved; implementation and selected qualification are completed under the remaining steps. |
+| BASEL-STEP02 / OPT-STEP04 | **Done:** plan/guides consolidated and documentation committed before runtime diagnosis; BASEL-AC02. Selected source/API baseline qualification is complete under BASEL-STEP06; excluded research APIs are not advertised as qualified. |
+| BASEL-STEP03 | **Done:** withdrawal, affected build, preservation review and selected generic/target owner qualification complete. CP01 pair/candidate and four unused wrappers are removed; qualified projected/contracts/per-root/compact-state, underlying summaries and action/reachability fixes remain. No whole-file restoration. |
+| BASEL-STEP04 / OPT-STEP05 | **Bounded diagnosis/report complete:** missed post-control branch reconsideration and repeated warm facade/profile/module/index validation identified against retained pre-pair behavior; BASEL-AC03. The tiny cleanup-only control excludes standalone diagnostic analyses, shape, repeats and rendering. Necessary parse/startup is separately labelled; executed traffic is not CPU percentages. Remaining cost requires causal attribution before another CPU repair, not inference from hot opcode totals. |
+| BASEL-STEP05 / OPT-STEP06 | **Selected functional qualification done:** BEQ reconsideration, shared A/B validation repair and the UNKNOWN512 control are compiled together with withdrawal. Easy hand/idempotence, selected loop/alias and genuine-clobber runtime controls pass, as do all 28 retained target owners and 13 selected ordinary generic owners. Existing fixtures now distinguish callback-free STEMGET resource effects and genuinely different zero-ID values. Product source is frozen; limits and independent safety outcomes are unchanged. |
+| BASEL-STEP06 | **Done for the reviewed functional baseline:** stopped-inliner build/test registrations are absent, independent owners and the opt-in assessment remain, configuration/inventory is clean, and source/emission/guides plus bounded traffic findings are reconciled for the baseline commit; BASEL-AC01–05. The single post-repair loop capture confirms less validation traffic, not exclusive CPU cost. This is not whole-compiler/platform/release or production-performance qualification. |
 
 ## Separate ordinary optimization confidence panel
 
@@ -85,9 +89,9 @@ observation is off. The strict assessment is explicitly opt-in through
 
 | Stable criterion | Outcome and remaining limit |
 |---|---|
-| OPT-CF01 — semantic and useful shape | All 42 original/hand/optimized executions match. Hard cases remove actual redundant snapshots/literal lanes; modification cases retain old-value semantics. Full easy target is unmet: a supported BEQ equality branch remains, with 8 executable instructions versus the 2-instruction hand target. One extra hard-positive local is an admitted minor residual, not full hand-shape equality. |
+| OPT-CF01 — semantic and useful shape | All 42 original/hand/optimized executions in the two-SDK assessment match. Hard cases remove actual redundant snapshots/literal lanes; modification cases retain old-value semantics. The selected baseline scheduling repair now reaches the easy 2-instruction hand target and is idempotent; selected loop/alias/modification controls remain correct. One extra hard-positive local is an admitted minor residual, not full hand-shape equality. Wider shapes are not certified. |
 | OPT-CF02 — bounded cross-layer evidence | Both SDKs complete all seven cleanup requests atomically and emit byte-identical optimized RXAS. The separate generic `ts_lloptimise` 120-check optimizer/barrier/interpreter control passes; it is not evidence that RXAS adapter or loop/alias proofs are generally efficient. Wider proof readiness is not established. |
-| OPT-CF03 — practical resource/cost behavior | Efficiency target unmet. Small hard RXAS cases take multi-second ordinary cleanup and the largest baseline cases approach 1M work; CP01 lowers logical work without observed elapsed benefit or output improvement. These bounded Debug observations are not a production benchmark or a claim that ordinary optimization always scales. |
+| OPT-CF03 — practical resource/cost behavior | **Open: efficiency target unmet.** Small hard RXAS cases retain multi-second ordinary cleanup and the largest baseline cases approach 1M work. CP01 lowered logical work without observed elapsed/output benefit; the retained checked-read repair gives a modest ordinary elapsed improvement, not the inherited subsecond target. These bounded Debug observations are not a production benchmark or a claim that ordinary optimization always scales. |
 | OPT-CF04 — honest reproducible assessment | Panel implementation, execution, emission review and negative/partial conclusion complete. Strict hand/runtime oracles remain; no WILL_FAIL, widened allowance or core repair was used to turn the result green. |
 
 Timers separate parse, independent diagnostic profile/CFG preparation, cleanup
@@ -99,20 +103,56 @@ part of this plan.
 
 
 OPT-STEP01–03 are done: independent kernels/hand targets, maintained B assessment,
-and finite execution/emission review with the negative/partial conclusion above.
-They do not close BASEL-AC03/04 or general optimization readiness.
+and finite execution/emission review with the bounded conclusion above.
+The baseline repair has its separate affected qualification; neither assessment
+establishes general optimization readiness.
 
 ## Known defects and limits
 
-- **Easy equality cleanup:** BEQ LRI opcode 41 is supported/classified with no
-  signal/callback/context/opaque barrier, but the expected equality branch remains
-  after flag/control simplification. The exact proof/propagation versus edit-
-  reconsideration cause is not established; do not call it unsupported syntax,
-  a real callback duty or a completed diagnosis.
+- **Easy equality cleanup repaired:** after flag/control simplification the rebuilt
+  facts knew the equality, but the branch pass was revisited only after permutation.
+  The repair schedules one reconsideration after an actual branch edit; if it edits
+  control again, render and refresh structural reachability before pruning, with
+  no additional scalar solve or whole-cleanup fixed-point loop. The hand target
+  and unchanged second-request result pass. Unknown callback/resource barriers
+  remain. The original pre-simplification unknown-binding
+  cause is separate and unproved; it is not needed to fix this scheduling defect.
 - **Ordinary RXAS cost:** small hard loop/alias cases take multi-second ordinary
   cleanup and can approach the default work allowance. Lower CP01 logical work
-  did not produce observed elapsed or output improvement. Investigate actual
-  demand, repeated state/transfer/query/copy costs before algorithm changes.
+  did not produce observed elapsed or output improvement. Further repairs would
+  require causal evidence for actual demand, state/transfer/query/copy costs;
+  no additional CPU repair is selected here.
+  The isolated tiny cleanup confirms repeated warm validation, not repeated
+  cold graph/index construction. A checked instruction facade immediately
+  delegated to another checked profile accessor; successful profile validation
+  prepared the target twice, and every warm preparation rechecked both indexes
+  plus the cold index's owned inline copy. The retained repair removes this
+  duplication/lazy-index coupling; the post-repair capture confirms a sharp
+  reduction in those binding checks and fewer profile/prepare validations.
+  Generic graph validation and table-access traffic remains. This comparison
+  does not rank their remaining exclusive CPU costs. Representative emission
+  borrows those owners;
+  ordinary calls/reference/frame work remains. These are executed traffic
+  counts, not per-method CPU percentages. The [VM guide](../../../docs/ai-context/RXVM_INTERPRETER.md)
+  owns the corrected unchanged-format sequence-reader matching contract. That
+  reader-only compatibility repair enables diagnosis; it neither changes VM
+  execution nor explains cleanup cost.
+
+The selected shared **A/B repair** deduplicates facade-to-owner full validation,
+retaining the facade's lifetime/profile-ID check and one checked owner accessor;
+public `instruction.require()` keeps its full behavior. Ordinary module prepare
+retains initial semantic validation, error caching and graph revision checking.
+Only actual inline/cold-index consumers repair copied internal anchors, with
+inline-only reads leaving cold bindings lazy. Cold reads also validate their
+owned inline index. Nonexposed helpers receive original graph/record references,
+never persist helper-local anchors, and a failed binding repair invokes original
+full preparation/error handling. Force that retry via the existing revision
+stamp, preserving prepared-state clearing of old rows. No new field, receipt,
+caller-supplied checked flag, public API or compiler/VM change is introduced.
+Independent copy/return/stale/invalid metadata controls and representative emitted
+guard/copy inspection remain binding. Selected ordinary observations improve,
+but hard cases remain multi-second and the subsecond engineering target is unmet;
+this is not a production performance verdict.
 - **Shared semantic boundaries:** active/base/entry/slot identity is distinct
   from scalar components/flags and from reference/native payload. Defined unknown
   is not dirty; possible write is not definite kill. Preserve handler-aware

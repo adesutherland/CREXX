@@ -96,6 +96,16 @@ run: procedure = .int
   summaries = .lltargetsummary..analysis(reference flow)
   plan = summaries.contextrestoration(called)
   failures = failures + check(plan.valid() & plan.operation() = called & plan.procedure() = source.procedureid('leaf'),'restoration binds exact call and body ' || mode)
+  if mode = 0 | mode = 1 then do
+    contractflow = .lltargetflow..analysis.contracts(reference source,reference profile,reference cfg,0,1000000)
+    contractsites = .lltargetsummary..analysis.sites(reference contractflow,1000000)
+    structural = contractsites.contextrestoration(called,reference contractflow,'structural')
+    failures = failures + check(contractflow.status() = 'ok' & structural.allowed() & contractflow.complete(source.procedureid('leaf'),'entry-observation') = 0,'construction restoration uses checked contracts without a point-observation certificate')
+    if structural.allowed() then do
+      if mode = 0 then failures = failures + check(structural.fields() = 0 & structural.saves() = 0,'a scalar procedure with no numeric writer adds no construction saves')
+      else failures = failures + check(structural.fields() = 1 & structural.saves() = 1 & structural.mode(1) = 'saved' & structural.setter(1) = 'setnumdgts','a may-change DIGITS contract saves/restores its one field without caller-value proof')
+    end
+  end
   if mode = 0 then do
     failures = failures + check(plan.allowed(),'no written numeric field needs no save or restore')
     if plan.allowed() then failures = failures + check(plan.fields() = 0 & plan.saves() = 0 & plan.exits() = 0,'zero delta publishes a zero-cost plan')
@@ -159,9 +169,10 @@ canonicalvalue: procedure = .int
   fields[2] = .lltarget..operand.procedure('leaf') as .object; fields[3] = root.reg('r',0) as .object
   called = root.emit('call1',fields,at)
   ignored = one(root,'ret',.lltarget..operand.integer(0),at)
-  leaf = draft.procedure('leaf',0,at)
+  leaf = draft.procedure('leaf',1,at)
   ignored = one(leaf,'setnumdgts',.lltarget..operand.integer(7),at)
-  ignored = one(leaf,'ret',.lltarget..operand.integer(0),at)
+  ignored = one(leaf,'null',leaf.reg('r',0),at)
+  ignored = one(leaf,'ret',leaf.reg('r',0),at)
   source = draft.finish()
   failures = failures + check(source.valid(),'canonical numeric value source validates ' || mode)
   if source.valid() = 0 then return failures
@@ -199,6 +210,13 @@ canonicalvalue: procedure = .int
     failures = failures + check(plan.fields() = 1 & plan.mode(1) = expected & plan.saves() = saves,'canonical known and unknown sources choose literal versus save ' || mode)
     if mode < 2 then failures = failures + check(plan.literal(1).kind() = 'I' & plan.literal(1).index() = 23,'canonical restore uses the caller value 23 ' || mode)
     else failures = failures + check(plan.saveordinal(1) = 1,'unknown canonical context reserves one save cell')
+  end
+  if mode = 0 then do
+    contracts = .lltargetflow..analysis.contracts(reference source,reference profile,reference cfg)
+    structural = .lltargetsummary..analysis.sites(reference contracts)
+    savedplan = structural.contextrestoration(called,,'structural')
+    failures = failures + check(savedplan.allowed(),'linear SETNUM then NULL-defined register return has a structural restoration plan: ' || savedplan.reason())
+    if savedplan.allowed() then failures = failures + check(savedplan.fields() = 1 & savedplan.saves() = 1 & savedplan.getter(1) = 'getnumdgts','a scalar register return after the entry reset adds no other numeric fields')
   end
   return failures
 
@@ -573,6 +591,55 @@ coldnumeric: procedure = .int
   end
   return failures
 
+/** A real zero-argument CALL has a dependency-top context action. It must
+ * widen structural restoration to the five public settings, never become
+ * a sixth field without a GET/SET lowering. No point proof supplies this. */
+unknownnumeric: procedure = .int
+  failures = 0; ignored = .int; i = .int; d = .int; sentinel = 0; witnessed = 0; ordinal = .int
+  seen = .int[]
+  draft = .lltarget..draft('context.unknown.field','fixture:context.unknown.field',0)
+  at = draft.synthetic('canonical unknown context dependency has five public restore fields')
+  root = draft.procedure('main',1,at)
+  called = two(root,'call',root.reg('r',0),.lltarget..operand.procedure('relay'),at)
+  ignored = one(root,'ret',.lltarget..operand.integer(0),at)
+  relay = draft.procedure('relay',1,at)
+  nested = two(relay,'call',relay.reg('r',0),.lltarget..operand.procedure('child'),at)
+  ignored = one(relay,'ret',.lltarget..operand.integer(0),at)
+  child = draft.procedure('child',0,at)
+  ignored = one(child,'ret',.lltarget..operand.integer(0),at)
+  source = draft.finish()
+  failures = failures + check(source.valid(),'unknown context field source validates')
+  if source.valid() = 0 then return failures
+  profile = .lltargettransfer..profile(reference source)
+  cfg = .lltargetcfg..graph(reference source,reference profile)
+  contracts = .lltargetflow..analysis.contracts(reference source,reference profile,reference cfg)
+  failures = failures + check(profile.status() = 'ok' & cfg.status() = 'ok' & contracts.status() = 'ok','unknown context field has checked structural premises')
+  if profile.status() <> 'ok' | cfg.status() <> 'ok' | contracts.status() <> 'ok' then return failures
+  do d = 1 to profile.domains()
+    domain = profile.domain(d)
+    if domain.kind() = 'context' & domain.nativebit() = 512 then sentinel = d
+  end
+  instruction = profile.instruction(nested)
+  do i = 1 to instruction.actions()
+    action = instruction.action(i)
+    if action.kind() = 'context' & action.domain() = sentinel & sentinel > 0 then witnessed = 1
+  end
+  failures = failures + check(witnessed,'the retained canonical CALL exposes the actual UNKNOWN512 context action')
+  summaries = .lltargetsummary..analysis.sites(reference contracts)
+  plan = summaries.contextrestoration(called,,'structural')
+  failures = failures + check(plan.allowed(),'unknown dependency context has a structural restoration plan: ' || plan.reason())
+  if plan.allowed() = 0 then return failures
+  failures = failures + check(plan.fields() = 5 & plan.saves() = 5,'dependency top widens to exactly the five public saved fields')
+  do i = 1 to 5; seen[i] = 0; end
+  do i = 1 to plan.fields()
+    ordinal = wordpos(plan.setter(i),'setnumdgts setnumfuz setnumfrm setnumcas setnumstd')
+    failures = failures + check(ordinal > 0,'restoration never lowers UNKNOWN512 as a sixth setting')
+    if ordinal < 1 then iterate
+    failures = failures + check(seen[ordinal] = 0 & plan.mode(i) = 'saved' & plan.getter(i) = word('getnumdgts getnumfuz getnumfrm getnumcas getnumstd',ordinal),'each public context field has one matching ordinary saved GET/SET')
+    seen[ordinal] = 1
+  end
+  return failures
+
 main: procedure = .int
   failures = 0; mode = .int
   empty = .lltargetsummary..restorationfact()
@@ -582,6 +649,7 @@ main: procedure = .int
   do mode = 0 to 3; failures = failures + entryandpreservation(mode); end
   failures = failures + retainedchild(0) + retainedchild(1)
   failures = failures + coldnumeric()
+  failures = failures + unknownnumeric()
   do mode = 0 to 3; failures = failures + fusedchild(mode); end
   do mode = 0 to 5; failures = failures + referenceguards(mode); end
   say 'TARGET_CONTEXT_RESTORATION|failures=' || failures

@@ -10,6 +10,10 @@ The demand experiment did not establish sufficient elapsed benefit. A constraine
 hot-selector prototype retained its selected call behind an existing callback/
 physical-placement check; a genuinely simple contract-only linker alternative
 was **not evaluated**. None of this proves mathematical impossibility.
+Reconsideration requires an order-of-magnitude practical cost improvement;
+smaller shared-library gains do not reopen this work. Their possible benefit
+to a future lightweight linker is unmeasured. This threshold commissions no
+new implementation or performance campaign.
 
 Preserve the inliner research source separately from the qualified Level L
 baseline. There is no active inliner tuning, withdrawal, implementation or further

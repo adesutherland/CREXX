@@ -314,10 +314,11 @@ names APIs, maintained controls and uncertainty boundaries. The
 owns baseline acceptance. Completed shared API contracts and their independent
 owner controls do not qualify inliner2 or the future Level L assembler/linker.
 The ordinary optimization assessment establishes finite loop/alias/clobber
-correctness, but misses the easy branch hand target and shows multi-second
-tiny-case cleanup cost. No generally efficient or default-ready optimizer is
-claimed. The plan's source/API inventory separates retained capabilities from
-selected experiment removals and final baseline qualification.
+correctness. The confirmed control-reconsideration repair reaches the easy
+branch hand target and is idempotent, while hard tiny cases retain multi-second
+cleanup cost. No generally efficient or default-ready optimizer is claimed.
+The plan's source/API inventory separates retained capabilities from excluded
+experiments and final baseline qualification.
 
 `lltargettransfer.profile.localdependency(operation)` exposes exact static
 same-owner direct-call dependencies without requiring point evaluation. Native
@@ -338,6 +339,16 @@ component/storage/entry and ownership queries remain unknown with
 unknown. Every result still names its exact module/profile/CFG identities.
 There is no transfer of facts across rewritten module revisions.
 
+Structural module preparation retains initial metadata validation, cached errors
+and graph-revision checks. Copied inline/cold index anchors are repaired at their
+actual consumers, including the cold index's own inline copy; simple record,
+name, IR and validity reads do not use those indexes. Failed rebinding returns
+to complete preparation before any index data is exposed. Instruction facades
+check their reference lifetime/profile identity, then delegate through the
+profile's checked data accessor without repeating its full validation. Explicit
+`instruction.require()` remains fully checked; no caller-supplied checked flag
+or new public authority is introduced.
+
 `analysis.scopedroots(owner,profile,cfg,functionids,work,bytes)` seeds that same
 closure with a nonempty `.int[]` of valid procedure IDs. Empty/invalid roots
 return invalid rather than implying whole-owner proof. Dependency bodies supply
@@ -353,9 +364,9 @@ only when local destinations are complete; otherwise it conservatively covers
 scoped records. This is a control fact, not a selected scalar execution path.
 Point values, bindings, lifetimes, resources and
 entry/ABI observation completeness are not granted by this construction mode.
-Inliner construction trusts published signatures/conventions and uses coarse
-effects; original dirty-read normalization keeps its proper shared facts once.
-Cloning normalized bodies does not repeat a complete scalar proof after each edit.
+Structural consumers trust published signatures/conventions only to their
+declared extent; this mode does not replace the proper shared facts required
+for original dirty-read normalization.
 
 `analysis.projected(owner,profile,cfg,functionids,roots,families,work,bytes)` is
 the optional point-optimization path. `roots` is an `.object[]` of bound register
@@ -383,8 +394,8 @@ nor explicit membership/writes; zero scalar demand remains projected, never a
 fallback to full entry facts. These controls do not imply minimum per-root or
 per-bit demand, or elapsed improvement.
 
-The candidate/pair demand backend and its cleanup integration are selected for
-exclusion from the baseline: their finite functional controls established no
+The candidate/pair demand backend and its cleanup integration are excluded
+from the baseline: their finite functional controls established no
 practical advantage. They are not part of this guide's
 qualified capability claims; the [research disposition](../../research/level-l/toolchain/doc/inlining.md#demand-and-comparison-checkpoint--retained-ids)
 retains the stopped experiment's scope. No missing projected fact may become an
@@ -710,8 +721,7 @@ Its generic objects, strict keys, passive snapshots, bounds and subproof contrac
 The target package supplies adapters to existing facts and decisions; it adds no
 solver, executable certificate, VM instruction or frontend policy.
 
-The inliner API appends an optional borrowed session to `prepare`, `request`
-and `rewrite`; shared cleanup accepts that same session and causal parent.
+Shared cleanup accepts an optional borrowed session and causal parent.
 Existing callers and defaults are unchanged. Each fresh target flow and generic
 liveness owner attaches the session before its first evaluation, tagged with
 its expansion/cleanup scope. Target flow reports existing solve/freeze/query

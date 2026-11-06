@@ -779,6 +779,10 @@ ownedreferenceabsence: procedure = .int
     failures = failures + check(inventory.operations() = 1 & inventory.operation(1) = points[8],'only the real register-return COPY hook needs detailed ownership facts ' || mode)
     if mode = 4 then failures = failures + check(inventory.bindings() > 0,'pointer effects remain visible independently of reference demand')
   end
+  if mode = 0 then do
+    failures = failures + check(inventory.rootretirementneeded('r',1) = 0 & inventory.rootretirementneeded('r',2) = 0 & inventory.rootretirementneeded('a',0) = 0,'scalar roots and private count have no invented identity or descriptor-retain duty')
+    failures = failures + check(inventory.rootcopyfree('r',1) & inventory.rootcopyfree('a',0) & inventory.returnpayload() = 0 & inventory.returncopyfree(),'the NULL-defined scalar return and canonical count have separate reference and native COPY absence')
+  end
   if mode = 5 then failures = failures + check(inventory.directingressfree() = 0 & inventory.absent() = 0,'borrowed whole COPY retains its independent descriptor-ingress residual')
   bounded = profile.ownedtreeeffects(target.procedureid('leaf'),1)
   failures = failures + check(bounded.status() = 'limit' & bounded.operations() = 0 & bounded.absent() = 0,'limited structural inventory publishes neither a residual list nor absence')
@@ -940,6 +944,11 @@ ownedtreeexposure: procedure = .int
   profile = .lltargettransfer..profile(reference target)
   inventory = profile.ownedtreeeffects(target.procedureid('main'))
   failures = failures + check(inventory.valid() & inventory.absent() = 0 & inventory.operations() > 0,'identity/child exposure stays an explicit structural residual ' || mode)
+  if mode = 0 then do
+    failures = failures + check(inventory.rootidentity('r',0) > 0 & inventory.rootretirementneeded('r',0),'MKREF retains the actual target root lifetime duty after later value resets')
+    failures = failures + check(inventory.rootpayload('r',1) > 0 & inventory.rootretirementneeded('r',1),'the descriptor carrier retains its independent outgoing reference duty')
+    failures = failures + check(inventory.rootretirementneeded('r',2) = 0 & inventory.rootretirementneeded('a',0) = 0,'one MKREF does not invent retirement of an unrelated scalar or count root')
+  end
   cfg = .lltargetcfg..graph(reference target,reference profile)
   flow = .lltargetflow..analysis(reference target,reference profile,reference cfg)
   failures = failures + check(flow.status() = 'ok','owned-tree exposure analysis builds ' || mode || ': ' || flow.message())
@@ -1282,7 +1291,7 @@ unknownvaluewrite: procedure = .int
   draft = .lltarget..draft('unknown.value.write','fixture:unknown.value.write',1)
   at = draft.synthetic('independent domain-only may-write oracle')
   body = draft.procedure('main',3,at,'',1)
-  ignored = one(body,'null',body.reg('r',0),at)
+  resourceclear = one(body,'null',body.reg('r',0),at)
   ignored = two(body,'load',body.reg('r',0),.lltarget..operand.integer(7),at)
   ignored = one(body,'null',body.reg('r',1),at)
   ignored = two(body,'load',body.reg('r',1),.lltarget..operand.integer(42),at)
@@ -1293,6 +1302,17 @@ unknownvaluewrite: procedure = .int
   fields[3] = .lltarget..operand.integer(0) as .object; lostbinding = body.emit('linkarg',fields,at)
   changed = two(body,'icopy',body.reg('r',2),body.reg('r',1),at)
   saved = one(body,'getnumdgts',body.reg('r',1),at)
+  /* One path may overwrite r1 with a different integer through r2; the
+   * other defines r1 directly. Their join must retain actual uncertainty. */
+  fields[1] = .lltarget..operand.symbol('projected.definite') as .object
+  fields[2] = body.reg('a',2) as .object; fields[3] = .lltarget..operand.integer(0) as .object
+  ignored = body.emit('bne',fields,at)
+  ignored = two(body,'icopy',body.reg('r',2),body.reg('r',0),at)
+  ignored = one(body,'br',.lltarget..operand.symbol('projected.joined'),at)
+  ignored = label(body,'projected.definite',at)
+  ignored = two(body,'load',body.reg('r',1),.lltarget..operand.integer(18),at)
+  ignored = label(body,'projected.joined',at)
+  joinedwrite = two(body,'load',body.reg('r',1),.lltarget..operand.integer(18),at)
   ignored = one(body,'ret',.lltarget..operand.integer(0),at)
   body = draft.procedure('unused',3,at)
   foreignpoint = one(body,'null',body.reg('r',0),at)
@@ -1306,7 +1326,10 @@ unknownvaluewrite: procedure = .int
   if target.valid() = 0 then return failures
   profile = .lltargettransfer..profile(reference target)
   cfg = .lltargetcfg..graph(reference target,reference profile)
-  flow = .lltargetflow..analysis(reference target,reference profile,reference cfg)
+  /* This functional owner also exercises the authored merge and detached
+   * support/import queries. Match its projection's explicit allowance; the
+   * separate refusal controls retain their deliberately limited budgets. */
+  flow = .lltargetflow..analysis(reference target,reference profile,reference cfg,10000000)
   /* The unmatched proof retains ancestry, with no selected producer history. */
   filter = .llgraphobserve..focus('target.flow','first-owner','not-a-producer-proof')
   recorder = .llgraphobserve..session(filter,256,1048576,65536,8,256)
@@ -1374,6 +1397,8 @@ unknownvaluewrite: procedure = .int
   formalone = flow.storageat(foreignformalpoint,'a',1); formaltwo = flow.storageat(foreignformalpoint,'a',2)
   globalbinding = flow.storageat(saved,'g',0); argumentbinding = flow.storageat(saved,'a',1)
   point = flow.sitebefore(saved); supported = flow.valuesupport(point,functionid)
+  failures = failures + check(flow.status() = 'ok','support query completes before its returned storage ordinals are used: ' || flow.message())
+  if flow.status() <> 'ok' then return failures
   failures = failures + check(foreignone.base() > 0 & foreigntwo.base() > 0 & supported[foreignone.base()] = 0 & supported[foreigntwo.base()] = 0,'unknown write does not materialize unused helper entry coordinates')
   failures = failures + check(formalone.base() > 0 & formaltwo.base() > 0 & supported[formalone.base()] = 0 & supported[formaltwo.base()] = 0,'unknown write does not materialize absent foreign formal namespaces')
   failures = failures + check(globalbinding.active() > 0 & argumentbinding.active() > 0 & supported[globalbinding.active()] & supported[argumentbinding.active()],'current borrowed bindings and shared globals stay in value support')
@@ -1386,19 +1411,73 @@ unknownvaluewrite: procedure = .int
   ignored = flow.writeid(point,formalone.base(),integer,descriptorid,1,functionid)
   ignored = flow.writeid(point,0,integer,descriptorid,1,functionid)
   supported = flow.valuesupport(point,functionid)
+  failures = failures + check(flow.status() = 'ok','explicit foreign import support query completes: ' || flow.message())
+  if flow.status() <> 'ok' then return failures
   failures = failures + check(supported[foreignone.base()] & supported[foreigntwo.base()] = 0,'explicit foreign incoming support survives a typed unknown write without importing an untouched neighbour')
   failures = failures + check(supported[formalone.base()] & supported[formaltwo.base()] = 0 & supported[globalbinding.active()],'explicit foreign formal import survives without donating support to its absent neighbour')
   resumed = flow.foreignresume(point,functionid); supported = flow.valuesupport(resumed,functionid)
+  failures = failures + check(flow.status() = 'ok','resumed imported support query completes: ' || flow.message())
+  if flow.status() <> 'ok' then return failures
   failures = failures + check(supported[foreignone.base()] & supported[foreigntwo.base()] = 0,'resumed havoc reuses the same exact imported support closure')
   failures = failures + check(supported[formalone.base()] & supported[formaltwo.base()] = 0 & supported[globalbinding.active()],'resumed havoc preserves imported formals and globals without importing absent formal namespaces')
   point = flow.sitebefore(saved); supported = flow.valuesupport(point,functionid)
+  failures = failures + check(flow.status() = 'ok','frozen support query completes: ' || flow.message())
+  if flow.status() <> 'ok' then return failures
   failures = failures + check(supported[foreignone.base()] = 0,'detached imported support never mutates the solved source owner')
   failures = failures + check(supported[formalone.base()] = 0,'detached foreign formal import leaves the solved namespace unchanged')
+  /* The same real unresolved writer exercises projected uncertainty, its
+   * later definite GET and the independently authored two-predecessor join. */
+  requestedfunctions = .int[]; requestedroots = .object[]
+  requestedfunctions[1] = functionid
+  writerecord = target.at(changed); requestedroot = writerecord.operand(2)
+  requestedroots[1] = requestedroot as .object
+  projected = .lltargetflow..analysis.projected(reference target,reference profile,reference cfg,requestedfunctions,requestedroots,'bindings lifetime integer numeric',10000000)
+  failures = failures + check(projected.status() = 'ok','the existing unresolved writer has a bounded root/family projection: ' || projected.message())
+  if projected.status() <> 'ok' then return failures
+  omittedroot = projected.componentat(changed,'r',0,integer)
+  omittedbinding = projected.storageat(changed,'r',0)
+  omittedlife = projected.lifetimeat(changed,'r',0)
+  omittedresource = projected.resourceat(changed,'r',1)
+  failures = failures + check(omittedroot.known() = 0 & omittedroot.availability() = 'unknown' & omittedbinding.active() = 0 & omittedlife.state() = 'unknown','omitted root facts cannot become entry, dirty, binding or lifetime claims')
+  failures = failures + check(omittedresource.referenceabsent() = 0 & omittedresource.nativeabsent() = 0 & projected.complete(functionid,'entry-observation') = 0,'omitted resource and full-observation families have no absence/completeness proof')
+  compactvalue = projected.componentat(saved,'r',1,integer)
+  failures = failures + check(compactvalue.known() = 0 & compactvalue.availability() = 'unknown','compact unresolved write retains actual uncertainty in its requested root')
+  restoredvalue = projected.componentat(saved,'r',1,integer,1); literal = restoredvalue.literal()
+  failures = failures + check(restoredvalue.known() & literal.kind() = 'I' & literal.index() = 18,'the following definite GET replaces compact uncertainty')
+  seedbinding = projected.storageat(changed,'r',1)
+  seedpoint = projected.sitebefore(changed); seedid = projected.readid(seedpoint,seedbinding.active(),integer)
+  definitepoint = projected.sitebefore(saved)
+  ignored = projected.writeid(definitepoint,seedbinding.active(),integer,seedid,1,functionid)
+  failures = failures + check(projected.readid(definitepoint,seedbinding.active(),integer) = seedid,'an explicit definite write clears only its detached invalidation')
+  joinedcontrol = flow.componentat(joinedwrite,'r',1,integer)
+  joinedvalue = projected.componentat(joinedwrite,'r',1,integer)
+  failures = failures + check(joinedcontrol.known() = 0 & joinedcontrol.availability() = 'defined' & joinedvalue.known() = 0 & joinedvalue.availability() = 'unknown','the actual CFG merge retains its predecessor possible different-value write')
+  joinedvalue = projected.componentat(joinedwrite,'r',1,integer,1); literal = joinedvalue.literal()
+  failures = failures + check(joinedvalue.known() & literal.kind() = 'I' & literal.index() = 18,'a definite write after the merge replaces its retained uncertainty')
+  compactvalue = projected.componentat(saved,'r',1,integer)
+  failures = failures + check(compactvalue.known() = 0 & compactvalue.availability() = 'unknown','detached projection writes and merges preserve the frozen solved checkpoint')
+  /* Retire the original arena-map owner after an ordinary analysis COPY.
+   * Its copied checkpoints must reanchor both compact coordinate vectors. */
+  copiedprojection = projected; projected = flow
+  copiedbefore = copiedprojection.componentat(saved,'r',1,integer)
+  copiedafter = copiedprojection.componentat(saved,'r',1,integer,1); literal = copiedafter.literal()
+  copiedomitted = copiedprojection.componentat(saved,'r',0,integer)
+  failures = failures + check(copiedbefore.known() = 0 & copiedbefore.availability() = 'unknown' & copiedafter.known() & literal.kind() = 'I' & literal.index() = 18 & copiedomitted.known() = 0 & copiedomitted.availability() = 'unknown','copied projected checkpoints reanchor packed maps after the prior owner is replaced')
+  /* Empty scalar projection remains distinct from ordinary full mode. */
+  bindingonly = .lltargetflow..analysis.projected(reference target,reference profile,reference cfg,requestedfunctions,requestedroots,'bindings lifetime',10000000)
+  failures = failures + check(bindingonly.status() = 'ok','a zero-scalar projection keeps its separate binding/lifetime mode: ' || bindingonly.message())
+  if bindingonly.status() <> 'ok' then return failures
+  onlybinding = bindingonly.storageat(changed,'r',1)
+  onlyvalue = bindingonly.componentat(changed,'r',1,integer)
+  failures = failures + check(onlybinding.active() > 0 & onlyvalue.known() = 0 & onlyvalue.availability() = 'unknown','zero scalar columns never fall back to full entry/value facts')
   return failures
 
 /* Independent cleanup targets precede generated comparison. Count transport
  * retains the whole NULL-defined result (including non-I fields/flags).
- * The HOST SAY case retains its exact input under current unknown facts.
+ * The HOST hand target caches argc before SAY7, then returns that complete
+ * value: NULL C; ICOPY C,a0; NULL A; LOAD A,7; ITOS A; SAY A; COPY A,C;
+ * RET A. Current unknown native-COPY facts retain the extra whole COPY;
+ * removing the dead post-assignment integer transport is independent.
  * The pure connected-chain hand target (alpha-renaming allowed) is NULL C;
  * ICOPY C,a0; NULL A; LOAD A,42; ITOS C; SCOPY g0,C; COPY C,A;
  * ITOS C; SCOPY g1,C; RET 0. The old global string observes argc and
@@ -1409,6 +1488,8 @@ cleanupcontract: procedure = .int
   olddestination = -1; oldobserver = -1; copydestination = -1; copysource = -1
   newdestination = -1; observerid = 0; copyid = 0; globals = 0; expected = 'changed'
   newobserver = -1; newobserverid = 0
+  firstcopydestination = -1; firstcopysource = -1; firstcopyid = 0
+  returned = -1; counttransports = 0; says = 0
   item = .lltarget..record; value = .lltarget..operand; affected = .string[]
   if mode = 3 then globals = 2
   draft = .lltarget..draft('cleanup.control','fixture:cleanup.control',globals)
@@ -1452,7 +1533,6 @@ cleanupcontract: procedure = .int
   source = draft.finish(); affected[1] = 'main'
   failures = failures + check(source.valid(),'cleanup handwritten input validates ' || mode)
   if source.valid() = 0 then return failures
-  if mode = 2 then expected = 'keep'
   cleaned = lltargetcleanup..cleanup(reference source,affected,10000000)
   failures = failures + check(cleaned.status() = expected,'cleanup independent target publishes ' || mode || ': ' || cleaned.message())
   if cleaned.status() <> expected then return failures
@@ -1464,6 +1544,20 @@ cleanupcontract: procedure = .int
     if item.mnemonic() = 'copy' then do
       copies = copies + 1; value = item.operand(1); copydestination = value.index(); copyid = item.id()
       value = item.operand(2); copysource = value.index()
+      if copies = 1 then do; firstcopydestination = copydestination; firstcopysource = copysource; firstcopyid = copyid; end
+    end
+    if mode = 2 then do
+      if item.mnemonic() = 'load' then do
+        value = item.operand(2)
+        if value.kind() = 'I' & value.index() = 7 then do; value = item.operand(1); newdestination = value.index(); end
+      end
+      if item.mnemonic() = 'icopy' then do
+        value = item.operand(2)
+        if value.bank() = 'a' & value.index() = 0 then do; counttransports = counttransports + 1; value = item.operand(1); olddestination = value.index(); end
+      end
+      if item.mnemonic() = 'itos' then do; value = item.operand(1); newobserver = value.index(); end
+      if item.mnemonic() = 'say' then do; says = says + 1; value = item.operand(1); oldobserver = value.index(); observerid = item.id(); end
+      if item.mnemonic() = 'ret' then do; value = item.operand(1); returned = value.index(); end
     end
     if mode = 3 & item.mnemonic() = 'load' then do
       value = item.operand(2)
@@ -1487,7 +1581,7 @@ cleanupcontract: procedure = .int
   end
   if mode = 0 then failures = failures + check(instructions = 'null icopy setnumdgts ret ' & nulls = 1 & target.procedure(1).locals() = 1,'hand target keeps one complete initialized result and direct a0 transport')
   if mode = 1 then failures = failures + check(instructions = 'null icopy ret ' & nulls = 1 & copies = 0 & target.procedure(1).locals() = 1,'hand target coalesces a complete clean result lifetime')
-  if mode = 2 then failures = failures + check(target.identity() = source.identity() & copies = 2,'unknown HOST/failure resource facts preserve the complete SAY7 observer input')
+  if mode = 2 then failures = failures + check(instructions = 'null load null icopy itos say copy copy ret ' & target.procedure(1).locals() = 3 & copies = 2 & counttransports = 1 & says = 1 & newdestination = newobserver & newobserver = oldobserver & oldobserver = firstcopydestination & olddestination = firstcopysource & firstcopydestination = copysource & copydestination = returned & observerid < firstcopyid & firstcopyid < copyid,'HOST cleanup preserves SAY7 and the cached complete count through unproved whole COPYs while dropping only dead integer transport')
   if mode = 3 then failures = failures + check(copies = 1 & instructions = 'null icopy null load itos scopy copy itos scopy ret ' & olddestination = oldobserver & oldobserver = copydestination & newdestination = copysource & newobserver = copydestination & observerid < copyid & copyid < newobserverid,'pure hand target observes old and assigned connected values around its required COPY')
   limited = lltargetcleanup..cleanup(reference source,affected,1)
   preserved = limited.result()
@@ -1500,7 +1594,7 @@ cleanupcontract: procedure = .int
 cleanupprotocol: procedure = .int
   arg mode = .int
   failures = 0; ignored = .int; i = .int; swaps = 0; branches = 0; instructions = ''
-  copydestination = -1; copysource = -1; flagreceiver = -1
+  copydestination = -1; copysource = -1; flagreceiver = -1; returnvalue = -1
   fields = .object[]; affected = .string[]; item = .lltarget..record; value = .lltarget..operand
   draft = .lltarget..draft('cleanup.protocol','fixture:cleanup.protocol',0)
   at = draft.synthetic('independent permutation and status branch targets')
@@ -1557,10 +1651,16 @@ cleanupprotocol: procedure = .int
       value = item.operand(1)
       failures = failures + check(value.bank() = 'r' & value.index() = 0,'whole permutation remaps the value writer to the hand carrier')
     end
+    if item.mnemonic() = 'ret' & item.operands() > 0 then do
+      value = item.operand(1); if value.kind() = 'I' then returnvalue = value.index()
+    end
   end
   if mode = 0 then failures = failures + check(instructions = 'null load iadd ret ' & target.procedure(1).locals() = 1,'pure setup and reverse swaps reach the complete one-cell hand target')
   if mode = 1 then failures = failures + check(swaps = 2,'a base restoration keeps the whole connected permutation')
-  if mode = 2 then failures = failures + check(instructions = 'ret ' & target.procedure(1).locals() = 0,'known individual status flag reaches hand RET1 without dead setup or dispatch')
+  if mode = 2 then do
+    if instructions <> 'ret ' | target.procedure(1).locals() <> 0 | returnvalue <> 1 then say 'CLEANUP_PROTOCOL|mode=2|instructions=' || instructions || '|locals=' || target.procedure(1).locals() || '|return=' || returnvalue
+    failures = failures + check(instructions = 'ret ' & target.procedure(1).locals() = 0 & returnvalue = 1,'known individual status flag reaches hand RET1 without dead setup or dispatch')
+  end
   if mode = 3 then failures = failures + check(branches = 1 & flagreceiver = copydestination & flagreceiver <> copysource,'ICOPY cannot transfer its source status flags to the branch receiver')
   return failures
 

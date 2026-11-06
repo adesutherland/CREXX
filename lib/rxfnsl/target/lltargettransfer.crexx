@@ -273,6 +273,29 @@ ownershipfact: class
   _worklimit = .int
   _bytelimit = .int
   _prepared = .int
+  _rootbanks = .string[]
+  _rootindices = .int[]
+  _rootowned = .int[]
+  _rootidentity = .int[]
+  _rootpayload = .int[]
+  _rootvalues = .int[]
+  _copyvalues = .int[]
+  _copywrites = .int[]
+  _copyseen = .int[]
+  _copyfrom = .int[]
+  _copyto = .int[]
+  _aliasfrom = .int[]
+  _aliasto = .int[]
+  _payloadfrom = .int[]
+  _payloadto = .int[]
+  _ownedlocals = .int
+  _calloperations = .int[]
+  _callflags = .int[]
+  _returnnodes = .int[]
+  _returnpayload = .int
+  _returncopy = .int
+  _outwardownership = .int
+  _layoutobserved = .int
   *: factory
     arg owner = reference .lltargettransfer..profile, functionid = .int, work = 1000000, bytes = 67108864
     _owner = owner; _function = functionid
@@ -303,11 +326,383 @@ ownershipfact: class
       _operations[_operations[0] + 1] = item.id()
       if _reason = '' then _reason = why || '|procedure=' || body.name() || '|operation=' || item.id()
     end
+    call rootinventory()
+    if _status <> 'building' then return
     if charge(1,length(_reason)) = 0 then return
     _status = 'proved'; if _operations[0] > 0 then _status = 'unknown'
     return
+  /** One structural may inventory. Nodes are physical register selectors;
+   * edges describe possible pointer bindings, not value equivalence. Its two
+   * duties are independent of native finalizers and scalar availability.
+   * Zero is proved absence, one a direct duty, two an unresolved duty. */
+  rootnode: method = .int
+    arg bank = .string, index = .int
+    i = .int
+    do i = 1 to _rootbanks[0]
+      if charge(1) = 0 then return 0
+      if _rootbanks[i] = bank & _rootindices[i] = index then return i
+    end
+    if charge(1,104 + length(bank)) = 0 then return 0
+    i = _rootbanks[0] + 1; _rootbanks[i] = bank; _rootindices[i] = index
+    _rootowned[i] = (bank = 'r' & index >= 0 & index < _ownedlocals) | (bank = 'a' & index = 0)
+    _rootidentity[i] = 0; _rootpayload[i] = 0; _rootvalues[i] = 0
+    _copyvalues[i] = 2; _copywrites[i] = 0; _copyseen[i] = 0
+    if _rootowned[i] = 0 then _rootvalues[i] = 2
+    return i
+  rootedge: method = .void
+    arg destination = .int, source = .int, transport = 0
+    n = .int
+    if destination = 0 | source = 0 then return
+    if charge(1,16) = 0 then return
+    if transport = 2 then do
+      n = _copyfrom[0] + 1; _copyfrom[n] = source; _copyto[n] = destination
+    end
+    else if transport then do
+      n = _payloadfrom[0] + 1; _payloadfrom[n] = source; _payloadto[n] = destination
+    end
+    else do
+      n = _aliasfrom[0] + 1; _aliasfrom[n] = destination; _aliasto[n] = source
+    end
+    return
+  rootref: method = .int
+    arg referenceid = .int
+    if referenceid = 0 | _status <> 'building' then return 0
+    if charge(1) = 0 then return 0
+    profile = dereference _owner; view = profile.ref(referenceid)
+    if view.kind() <> 'address' then do
+      if view.bank() = '' then return 0
+      return rootnode(view.bank(),view.index())
+    end
+    if wordpos(view.addresskind(),'attribute attribute1') > 0 then return rootref(view.baseid())
+    if view.addresskind() = 'reference' then return rootnode('exposed',0)
+    if view.addresskind() = 'parent' then return rootnode('external',0)
+    if view.selectorkind() = 'literal' then do
+      selected = view.selectorvalue(); number = selected.index()
+      /* A nonnegative addition is the published selector convention. An
+       * unrepresented/overflowing selector remains a bounded may set. */
+      if view.selectoroffset() >= 0 & number <= 9223372036854775807 - view.selectoroffset() then do
+        number = number + view.selectoroffset()
+        if number >= 0 then do
+          if view.addresskind() = 'argument' then return rootnode('a',number)
+          if view.addresskind() = 'localindex' then return rootpacked(number)
+        end
+      end
+    end
+    if view.addresskind() = 'argument' then return rootnode('arguments',0)
+    return rootnode('locals',0)
+  rootpacked: method = .int
+    arg number = .int
+    profile = dereference _owner; owner_ref = profile.owner(); owner = dereference owner_ref
+    body = owner.body(_function)
+    if number < body.locals() then return rootnode('r',number)
+    number = number - body.locals()
+    if number < owner.globals() then return rootnode('g',number)
+    return rootnode('a',number - owner.globals())
+  childrootflags: method = .int
+    arg functionid = .int
+    profile = dereference _owner
+    return profile.ownershipchildflags(functionid,reference self)
+  rootcall: method = .void
+    arg operation = .int, flags = .int
+    profile = dereference _owner; owner_ref = profile.owner(); owner = dereference owner_ref
+    item = owner.at(operation); catalog = .llrxascatalog..catalog()
+    i = .int; j = .int; node = .int; ordinal = .int; count = .int; start = .int; packed = .int
+    operand = .lltarget..operand; window = .lltarget..operand
+    if (flags <idiv> 4) % 2 then do
+      _layoutobserved = 1
+      do i = 1 to _rootbanks[0]
+        if charge(1) = 0 then return
+        if _rootowned[i] then do; _rootidentity[i] = 2; _rootpayload[i] = 2; _copywrites[i] = 2; end
+      end
+    end
+    ordinal = catalog.callresult(item.opcode())
+    if ordinal > 0 & ((flags <idiv> 8) % 2 | (flags <idiv> 16) % 2) then do
+      operand = item.operand(ordinal)
+      if operand.kind() = 'R' then do
+        node = rootnode(operand.bank(),operand.index())
+        if node > 0 then do
+          if (flags <idiv> 8) % 2 then _rootpayload[node] = 2
+          if (flags <idiv> 16) % 2 then _copywrites[node] = 2
+        end
+      end
+    end
+    if flags % 4 = 0 & (flags <idiv> 32) % 2 = 0 then return
+    /* Same-module globals are another published exposure, independently
+     * of the actual window. Bindings can make one name a caller-owned root. */
+    do j = 1 to _rootbanks[0]
+      if charge(1) = 0 then return
+      if _rootbanks[j] <> 'g' then iterate
+      if flags % 2 then _rootpayload[j] = 2
+      if (flags <idiv> 32) % 2 then _copywrites[j] = 2
+      if (flags <idiv> 2) % 2 then _rootidentity[j] = 2
+    end
+    actuals = translate(catalog.callactuals(item.opcode()),' ',',')
+    do i = 1 to words(actuals)
+      if charge(1) = 0 then return
+      ordinal = word(actuals,i) as .int; operand = item.operand(ordinal)
+      if operand.kind() <> 'R' then iterate
+      node = rootnode(operand.bank(),operand.index()); if node = 0 then return
+      if flags % 2 then _rootpayload[node] = 2
+      if (flags <idiv> 32) % 2 then _copywrites[node] = 2
+      if (flags <idiv> 2) % 2 then _rootidentity[node] = 2
+    end
+    ordinal = catalog.callwindow(item.opcode())
+    if ordinal < 1 then return
+    window = item.operand(ordinal); count = _rootbanks[0]
+    body = owner.body(_function); start = window.index()
+    if window.bank() = 'g' then start = start + body.locals()
+    else if window.bank() = 'a' then start = start + body.locals() + owner.globals()
+    /* Unknown count is one bounded physical argument window, in the same
+     * local/global/argument order used by the published call convention. */
+    do j = 1 to count
+      if charge(1) = 0 then return
+      if wordpos(_rootbanks[j],'r g a') = 0 then iterate
+      packed = _rootindices[j]
+      if _rootbanks[j] = 'g' then packed = packed + body.locals()
+      else if _rootbanks[j] = 'a' then packed = packed + body.locals() + owner.globals()
+      if packed <= start then iterate
+      if flags % 2 then _rootpayload[j] = 2
+      if (flags <idiv> 32) % 2 then _copywrites[j] = 2
+      if (flags <idiv> 2) % 2 then _rootidentity[j] = 2
+    end
+    return
+  rootinventory: method = .void
+    profile = dereference _owner; ownerref = profile.owner(); owner = dereference ownerref
+    body = owner.body(_function); _ownedlocals = body.ownedlocals()
+    catalog = .llrxascatalog..catalog(); i = .int; j = .int; k = .int; n = .int; node = .int
+    destination = .int; source = .int; resources = .int; overlap = .int; bit = .int; copyresources = .int
+    changed = .int; value = .int; reflected = .int; ignored = .int
+    prefix = 1; copyoverlap = .int
+    item = .lltarget..record; instruction = .lltargettransfer..instruction; domain = .lltargettransfer..domain
+    view = .lltargettransfer..refview
+    /* a0 is owned count storage too; a1+ and globals are borrowed inputs. */
+    ignored = rootnode('a',0)
+    /* Canonical bytecode entry value_init/value_zero resets a0's active
+     * payload before assigning the count; dirty ordinary locals differ. */
+    if profile.premise() = 'canonical' then _copyvalues[ignored] = 0
+    do i = 0 to _ownedlocals - 1; ignored = rootnode('r',i); end
+    if profile.parentobserved(_function,reference self) then do
+      _layoutobserved = 1
+      do j = 1 to _rootbanks[0]
+        if charge(1) = 0 then return
+        if _rootowned[j] then do; _rootidentity[j] = 2; _rootpayload[j] = 2; _copywrites[j] = 2; end
+      end
+    end
+    resources = catalog.componentmask('reference'); bit = catalog.componentmask('attribute-count')
+    assembler ior resources,resources,bit
+    copyresources = catalog.componentmask('native-payload'); assembler ior copyresources,copyresources,bit
+    do i = 1 to body.records()
+      if charge(1) = 0 then return
+      item = body.record(i); instruction = profile.instruction(item.id())
+      if item.kind() <> 'instruction' then iterate
+      /* A complete entry-prefix reset before any read establishes cheap
+       * COPY-hook absence even though recycled ordinary payload is dirty.
+       * Later may-ingress is tracked separately, so this is no value solve. */
+      do j = 1 to instruction.references()
+        if charge(1) = 0 then return
+        view = instruction.ref(j)
+        if view.kind() <> 'explicit' | view.operandordinal() < 1 then iterate
+        node = rootref(view.id()); if node = 0 then iterate
+        bit = catalog.clearcomponents(item.opcode(),view.operandordinal()); assembler iand overlap,bit,copyresources
+        if prefix & _rootowned[node] & _copyseen[node] = 0 & overlap = copyresources & catalog.binding(item.opcode()) = 0 & catalog.signalstate(item.opcode()) = 0 & catalog.callbackobligations(item.opcode()) = 0 then _copyvalues[node] = 0
+        if catalog.reads(item.opcode(),view.operandordinal()) | catalog.binding(item.opcode()) <> 0 then _copyseen[node] = 1
+      end
+      /* -1 is the catalogue's ordinary next-instruction shape. Labels do
+       * not add an entry before any transfer/handler installation occurs. */
+      if catalog.normalsuccessors(item.opcode()) <> -1 | catalog.callinvokes(item.opcode()) | catalog.returnkind(item.opcode()) > 0 | (catalog.signalproperties(item.opcode()) <idiv> 8) % 2 then prefix = 0
+      /* Frame-reflection or an unclassified physical-frame operation really
+       * can expose any owned root. Ordinary calls/signals do not imply this. */
+      bit = catalog.activation(item.opcode()); reflected = (bit <idiv> 256) % 2 | (bit <idiv> 4096) % 2
+      if profile.premise() <> 'canonical' | reflected then do
+        _layoutobserved = 1
+        do j = 1 to _rootbanks[0]
+          if charge(1) = 0 then return
+          if _rootowned[j] then do; _rootidentity[j] = 2; _rootpayload[j] = 2; _copywrites[j] = 2; end
+        end
+      end
+      /* REFERENCE_CREATE identifies the actual referenced inputs, rather
+       * than treating a frame-wide reference bit as all-root exposure. */
+      if (catalog.semantics(item.opcode()) <idiv> 64) % 2 then do j = 1 to instruction.references()
+        if charge(1) = 0 then return
+        view = instruction.ref(j)
+        if view.operandordinal() < 1 then iterate
+        if catalog.writes(item.opcode(),view.operandordinal()) then do
+          node = rootref(view.id()); if node > 0 then _rootpayload[node] = max(1,_rootpayload[node])
+        end
+        if catalog.reads(item.opcode(),view.operandordinal()) = 0 then iterate
+        node = rootref(view.id()); if node > 0 then _rootidentity[node] = max(1,_rootidentity[node])
+      end
+      if instruction.complete('bindings') = 0 then do j = 1 to instruction.references()
+        if charge(1) = 0 then return
+        view = instruction.ref(j)
+        if view.operandordinal() > 0 then do
+          if catalog.writes(item.opcode(),view.operandordinal()) = 0 then iterate
+        end
+        node = rootref(view.id())
+        if node > 0 then do; _rootidentity[node] = 2; _rootpayload[node] = 2; _copywrites[node] = 2; end
+      end
+      do j = 1 to instruction.actions()
+        if charge(1) = 0 then return
+        ownedaction = instruction.action(j); action_ref = reference ownedaction; action = dereference action_ref
+        kind = action.kind()
+        if wordpos(kind,'link swap write transport derive policy resize') = 0 then iterate
+        if wordpos(kind,'write transport derive') > 0 & action.domain() > 0 then do
+          domain = profile.domain(action.domain())
+          if domain.kind() <> 'component' & domain.kind() <> 'whole' then iterate
+          bit = domain.nativebit(); assembler ior overlap,resources,copyresources
+          assembler iand overlap,overlap,bit
+          if domain.kind() <> 'whole' & overlap = 0 then iterate
+        end
+        destination = rootref(action.subject())
+        /* Installing an event slot defers its write to delivery, but the
+         * retained event may carry reference payload in that owned tree. */
+        if kind = 'policy' | kind = 'resize' then do
+          if destination > 0 then do; _rootpayload[destination] = 2; _copywrites[destination] = 2; end
+          iterate
+        end
+        if wordpos(kind,'link swap') > 0 then do
+          source = rootref(action.sourceid()); call rootedge(destination,source)
+          if kind = 'swap' then call rootedge(source,destination)
+          iterate
+        end
+        if destination = 0 | wordpos(kind,'write transport derive') = 0 then iterate
+        copyoverlap = copyresources
+        if action.domain() > 0 then do
+          domain = profile.domain(action.domain())
+          if domain.kind() <> 'component' & domain.kind() <> 'whole' then iterate
+          bit = domain.nativebit(); assembler iand overlap,resources,bit
+          assembler iand copyoverlap,copyresources,bit
+          if domain.kind() <> 'whole' & overlap = 0 & copyoverlap = 0 then iterate
+        end
+        if copyoverlap > 0 then do
+          if kind = 'transport' & action.sourcekind() = 'reference' then do
+            source = rootref(action.sourceid()); call rootedge(destination,source,2)
+          end
+          else _copywrites[destination] = 2
+        end
+        if action.domain() > 0 then do
+          bit = domain.nativebit(); assembler iand overlap,resources,bit
+          if domain.kind() <> 'whole' & overlap = 0 then iterate
+        end
+        if kind = 'transport' & action.sourcekind() = 'reference' then do
+          source = rootref(action.sourceid()); call rootedge(destination,source,1)
+        end
+        else do
+          value = 2
+          if (catalog.semantics(item.opcode()) <idiv> 64) % 2 then value = 1
+          _rootpayload[destination] = max(value,_rootpayload[destination])
+        end
+      end
+      if catalog.callinvokes(item.opcode()) then do
+        k = _calloperations[0] + 1; _calloperations[k] = item.id()
+        _callflags[k] = childrootflags(profile.calllocaltarget(item.id()))
+      end
+      do j = 1 to item.operands()
+        if charge(1) = 0 then return
+        handler = profile.ownershiphandler(item.id(),j)
+        if handler = 0 then iterate
+        k = _calloperations[0] + 1; _calloperations[k] = item.id()
+        _callflags[k] = childrootflags(handler)
+      end
+      if catalog.returnkind(item.opcode()) = 2 then do
+        returned = item.operand(catalog.returnsource(item.opcode()))
+        node = rootnode(returned.bank(),returned.index())
+        if charge(1,8) = 0 then return
+        _returnnodes[_returnnodes[0] + 1] = node
+      end
+    end
+    do i = 1 to _calloperations[0]
+      call rootcall(_calloperations[i],_callflags[i])
+      if _status <> 'building' then return
+    end
+    /* Address uncertainty is a finite selector, not a new value domain. */
+    n = _rootbanks[0]
+    do i = 1 to n
+      if wordpos(_rootbanks[i],'locals arguments') = 0 then iterate
+      do j = 1 to n
+        if charge(1) = 0 then return
+        if _rootbanks[i] = 'locals' & wordpos(_rootbanks[j],'r g a') > 0 then call rootedge(i,j)
+        if _rootbanks[i] = 'arguments' & _rootbanks[j] = 'a' then call rootedge(i,j)
+      end
+    end
+    changed = 1
+    do while changed & _status = 'building'
+      changed = 0
+      do i = 1 to _aliasfrom[0]
+        if charge(3) = 0 then return
+        destination = _aliasfrom[i]; source = _aliasto[i]
+        value = max(_rootidentity[destination],_rootidentity[source])
+        if value <> _rootidentity[source] then do; _rootidentity[source] = value; changed = 1; end
+        value = max(_rootpayload[destination],_rootpayload[source])
+        if value <> _rootpayload[source] then do; _rootpayload[source] = value; changed = 1; end
+        value = max(_rootvalues[destination],max(_rootvalues[source],_rootpayload[source]))
+        if value <> _rootvalues[destination] then do; _rootvalues[destination] = value; changed = 1; end
+        value = max(_copywrites[destination],_copywrites[source])
+        if value <> _copywrites[source] then do; _copywrites[source] = value; changed = 1; end
+        value = max(_copyvalues[destination],max(_copyvalues[source],_copywrites[source]))
+        if value <> _copyvalues[destination] then do; _copyvalues[destination] = value; changed = 1; end
+      end
+      do i = 1 to _rootbanks[0]
+        if charge(1) = 0 then return
+        if _rootpayload[i] > _rootvalues[i] then do; _rootvalues[i] = _rootpayload[i]; changed = 1; end
+        if _copywrites[i] > _copyvalues[i] then do; _copyvalues[i] = _copywrites[i]; changed = 1; end
+        if _rootbanks[i] <> 'exposed' then iterate
+        do j = 1 to _rootbanks[0]
+          if charge(1) = 0 then return
+          if _rootowned[j] = 0 | _rootidentity[j] = 0 then iterate
+          value = max(_rootidentity[i],_rootidentity[j])
+          if value <> _rootidentity[j] then do; _rootidentity[j] = value; changed = 1; end
+          value = max(_rootpayload[i],_rootpayload[j])
+          if value <> _rootpayload[j] then do; _rootpayload[j] = value; changed = 1; end
+          value = max(_rootvalues[i],_rootvalues[j])
+          if value <> _rootvalues[i] then do; _rootvalues[i] = value; changed = 1; end
+          value = max(_copywrites[i],_copywrites[j])
+          if value <> _copywrites[j] then do; _copywrites[j] = value; changed = 1; end
+          value = max(_copyvalues[i],_copyvalues[j])
+          if value <> _copyvalues[i] then do; _copyvalues[i] = value; changed = 1; end
+        end
+      end
+      do i = 1 to _payloadfrom[0]
+        if charge(1) = 0 then return
+        source = _payloadfrom[i]; destination = _payloadto[i]
+        value = max(_rootvalues[source],_rootpayload[destination])
+        if value <> _rootpayload[destination] then do; _rootpayload[destination] = value; changed = 1; end
+      end
+      do i = 1 to _copyfrom[0]
+        if charge(1) = 0 then return
+        source = _copyfrom[i]; destination = _copyto[i]
+        value = max(_copyvalues[source],_copywrites[destination])
+        if value <> _copywrites[destination] then do; _copywrites[destination] = value; changed = 1; end
+      end
+    end
+    do i = 1 to _returnnodes[0]
+      if charge(1) = 0 then return
+      node = _returnnodes[i]
+      if node = 0 then do; _returnpayload = 2; _returncopy = 2; end
+      else do
+        _returnpayload = max(_returnpayload,_rootvalues[node])
+        _returncopy = max(_returncopy,_copyvalues[node])
+      end
+    end
+    do i = 1 to _rootbanks[0]
+      if charge(1) = 0 then return
+      if _rootowned[i] then iterate
+      if _rootpayload[i] > 0 then assembler ior _outwardownership,_outwardownership,1
+      if _rootidentity[i] > 0 then assembler ior _outwardownership,_outwardownership,2
+      if _copywrites[i] > 0 then assembler ior _outwardownership,_outwardownership,32
+    end
+    return
+  remainingwork: method = .int
+    return max(0,_worklimit - _work)
+  remainingbytes: method = .int
+    return max(0,_bytelimit - _bytes)
+  constructionfailure: method = .int
+    arg state = .string, reason = .string
+    _status = state; _reason = reason
+    return 0
   charge: method = .int
     arg work = .int, bytes = 0
+    if _status = 'limit' | _status = 'invalid' then return 0
     if work < 0 | bytes < 0 | work > _worklimit - _work | bytes > _bytelimit - _bytes then do
       _status = 'limit'; _reason = 'target.ownership.work.or.bytes'; return 0
     end
@@ -402,6 +797,64 @@ ownershipfact: class
     return valid() & _identityfree
   directingressfree: method = .int
     return valid() & _ingressfree
+  /** Root facets: 0 absent, 1 required, 2 unknown. Only original-owned
+   * locals and the owned argument-count cell can license an omission. */
+  rootordinal: method = .int
+    arg bank = .string, index = .int
+    if valid() = 0 then return 0
+    if bank = 'a' & index = 0 then return 1
+    if bank = 'r' & index >= 0 & index < _ownedlocals then return index + 2
+    return 0
+  rootidentity: method = .int
+    arg bank = .string, index = .int
+    ordinal = rootordinal(bank,index)
+    if ordinal = 0 then return 2
+    return _rootidentity[ordinal]
+  rootpayload: method = .int
+    arg bank = .string, index = .int
+    ordinal = rootordinal(bank,index)
+    if ordinal = 0 then return 2
+    return _rootpayload[ordinal]
+  rootretirementneeded: method = .int
+    arg bank = .string, index = .int
+    ordinal = rootordinal(bank,index)
+    if ordinal = 0 then return 1
+    return _rootidentity[ordinal] <> 0 | _rootpayload[ordinal] <> 0
+  /** COPY-hook absence is not reference retirement or native finalization.
+   * Dirty entry payload requires a dominating prefix reset; all later native
+   * payload/active-attribute ingress remains in the shared may inventory. */
+  rootcopyfree: method = .int
+    arg bank = .string, index = .int
+    ordinal = rootordinal(bank,index)
+    if ordinal = 0 then return 0
+    return _copyvalues[ordinal] = 0 & _copywrites[ordinal] = 0
+  /** Coarse result payload shares the same binding/descriptor closure.
+   * A COPY-equivalent scalar return is not a reference-producing event. */
+  returnpayload: method = .int
+    if valid() = 0 then return 2
+    return _returnpayload
+  returncopyfree: method = .int
+    if valid() = 0 then return 0
+    return _returncopy = 0
+  /** May duties reaching borrowed actual/global/address views. Internal
+   * descriptor work does not invent a mutation of every caller actual. */
+  outwardownership: method = .int
+    if valid() = 0 then return 35
+    return _outwardownership
+  /** Physical parent/frame observation pins layout, including unnamed tail
+   * slots. Reference creation alone has no such authority. */
+  layoutobserved: method = .int
+    if valid() = 0 then return 1
+    return _layoutobserved
+  rootreason: method = .string
+    arg bank = .string, index = .int
+    ordinal = rootordinal(bank,index)
+    if ordinal = 0 then return 'target.ownedroot.selector.or.owner.unproved'
+    if _rootidentity[ordinal] = 2 then return 'target.ownedroot.identity.unproved'
+    if _rootidentity[ordinal] = 1 then return 'target.ownedroot.identity.required'
+    if _rootpayload[ordinal] = 2 then return 'target.ownedroot.payload.unproved'
+    if _rootpayload[ordinal] = 1 then return 'target.ownedroot.payload.required'
+    return ''
   bindings: method = .int
     if valid() = 0 then return 0
     return _bindings
@@ -488,6 +941,17 @@ callcausefact: class
     if wordpos(point,'target initializer after-initializer frame-allocation') > 0 then return 'partial'
     return 'unknown'
 
+/** A facade retains its own lifetime/stamp check, then delegates data access
+ * to the profile's checked public boundary. This reference is the original
+ * owner, never a helper-local anchor or a caller-supplied checked receipt. */
+instructionowner: procedure = reference .lltargettransfer..profile
+  arg owner = reference .lltargettransfer..profile, identity = .int
+  empty = reference .lltargettransfer..profile
+  if <refvalid>(owner) = 0 then do; call bad('LL_TARGET_OWNER: expired instruction profile'); return empty; end
+  view = dereference owner
+  if view.identity() <> identity then do; call bad('LL_TARGET_OWNER: replaced instruction profile'); return empty; end
+  return owner
+
 instruction: class
   _profile = reference .lltargettransfer..profile
   _profileid = .int
@@ -505,33 +969,33 @@ instruction: class
   opid: method = .int
     return _op
   record: method = .lltarget..record
-    call require()
-    view = dereference _profile; target_ref = view.owner(); target = dereference target_ref
+    view_ref = instructionowner(_profile,_profileid); view = dereference view_ref
+    target_ref = view.owner(); target = dereference target_ref
     return target.at(_op)
   function: method = .int
     item = record(); return item.procedureid()
   references: method = .int
-    call require()
-    view = dereference _profile; return view.references(_op)
+    view_ref = instructionowner(_profile,_profileid); view = dereference view_ref
+    return view.references(_op)
   ref: method = .lltargettransfer..refview
     arg ordinal = .int
-    call require()
-    view = dereference _profile; return view.referenceat(_op,ordinal)
+    view_ref = instructionowner(_profile,_profileid); view = dereference view_ref
+    return view.referenceat(_op,ordinal)
   actions: method = .int
-    call require()
-    view = dereference _profile; return view.actions(_op)
+    view_ref = instructionowner(_profile,_profileid); view = dereference view_ref
+    return view.actions(_op)
   action: method = .lltargettransfer..action
     arg ordinal = .int
-    call require()
-    view = dereference _profile; return view.actionat(_op,ordinal)
+    view_ref = instructionowner(_profile,_profileid); view = dereference view_ref
+    return view.actionat(_op,ordinal)
   complete: method = .int
     arg family = .string
-    call require()
-    view = dereference _profile; return view.complete(_op,family)
+    view_ref = instructionowner(_profile,_profileid); view = dereference view_ref
+    return view.complete(_op,family)
   unknownreason: method = .string
     arg family = .string
-    call require()
-    view = dereference _profile; return view.unknownreason(_op,family)
+    view_ref = instructionowner(_profile,_profileid); view = dereference view_ref
+    return view.unknownreason(_op,family)
 
 /** First pass over the canonical semantic recipe vocabulary. No reference or
  * action is published until every step, operand and capture dependency checks.
@@ -741,6 +1205,10 @@ profile: class
   _declared = .int[]
   _relocationknown = .int[]
   _numericisolatedcalls = .int[]
+  _childflags = .int[]
+  _childready = .int[]
+  _parentexposure = .int[]
+  _parentready = .int
   _boundaryobservations = .string[]
   _refs = .lltargettransfer..refview[]
   _acts = .lltargettransfer..action[]
@@ -2111,6 +2579,89 @@ profile: class
     call require(); item = .lltarget..record(_graph,opid)
     if item.valid() = 0 then call bad('LL_TARGET_TRANSFER: not a source operation')
     return .lltargettransfer..instruction(reference self,opid)
+  /** Coarse child clauses over canonical actions. No point values, signal
+   * routes or type-compliance proof is needed: bit1 may retain/write a
+   * descriptor through an actual, bit2 may reference an actual, bit4 can
+   * inspect parent storage, bit8 may return a descriptor, bit16 may return a
+   * native COPY payload, bit32 may write native payload through actual/global
+   * exposure. A recursive or
+   * foreign dependency remains unknown for its actual/result closure. */
+  ownershipchildflags: method = .int
+    arg functionid = .int, budget = reference .lltargettransfer..ownershipfact, depth = 64
+    if functionid < 2 then return 63
+    call require()
+    account = dereference budget
+    if account.charge(1) = 0 then return 63
+    owner_ref = _owner; owner = dereference owner_ref
+    if functionid > owner.procedures() + 1 then return 63
+    if functionid <= _childready[0] then do
+      if _childready[functionid] = 1 then return 63
+      if _childready[functionid] = 2 then return _childflags[functionid]
+    end
+    if account.charge(1,max(0,functionid - _childready[0]) * 16) = 0 then return 63
+    if depth < 1 then do; _childflags[functionid] = 63; _childready[functionid] = 2; return 63; end
+    _childready[functionid] = 1
+    profile_ref = reference self; profile = dereference profile_ref
+    body = owner.body(functionid); catalog = .llrxascatalog..catalog(); result = 0
+    i = .int; j = .int; bit = .int; overlap = .int; resources = .int; copyresources = .int; flags = .int
+    item = .lltarget..record; instruction = .lltargettransfer..instruction; domain = .lltargettransfer..domain
+    resources = catalog.componentmask('reference'); bit = catalog.componentmask('attribute-count'); assembler ior resources,resources,bit
+    copyresources = catalog.componentmask('native-payload'); assembler ior copyresources,copyresources,bit
+    do i = 1 to body.records()
+      if account.charge(1) = 0 then do; _childready[functionid] = 0; return 63; end
+      item = body.record(i)
+      if item.kind() <> 'instruction' then iterate
+      bit = catalog.activation(item.opcode())
+      if (bit <idiv> 256) % 2 | (bit <idiv> 4096) % 2 then assembler ior result,result,4
+      if (catalog.semantics(item.opcode()) <idiv> 64) % 2 then assembler ior result,result,2
+      if catalog.returnkind(item.opcode()) = 2 then assembler ior result,result,24
+      instruction = profile.instruction(item.id())
+      if instruction.complete('effects') = 0 then assembler ior result,result,35
+      do j = 1 to instruction.actions()
+        if account.charge(1) = 0 then do; _childready[functionid] = 0; return 63; end
+        childaction = instruction.action(j); childaction_ref = reference childaction; action = dereference childaction_ref
+        /* An external/opaque observation or possible signal is not itself
+         * a reference write. Actual writes and unknown effects are separate. */
+        if action.kind() = 'unknown' then assembler ior result,result,35
+        if (action.kind() = 'policy' & action.subject() > 0) | action.kind() = 'resize' then assembler ior result,result,33
+        if wordpos(action.kind(),'write transport derive') = 0 then iterate
+        if action.domain() = 0 then do; assembler ior result,result,33; iterate; end
+        domain = profile.domain(action.domain())
+        if domain.kind() <> 'component' & domain.kind() <> 'whole' then iterate
+        bit = domain.nativebit(); assembler iand overlap,resources,bit
+        if domain.kind() = 'whole' | overlap > 0 then assembler ior result,result,1
+        assembler iand overlap,copyresources,bit
+        if domain.kind() = 'whole' | overlap > 0 then assembler ior result,result,32
+      end
+      if catalog.callinvokes(item.opcode()) then do
+        flags = ownershipchildflags(profile.calllocaltarget(item.id()),budget,depth - 1); assembler ior result,result,flags
+        if account.charge(0) = 0 then do; _childready[functionid] = 0; return 63; end
+      end
+      do j = 1 to item.operands()
+        if account.charge(1) = 0 then do; _childready[functionid] = 0; return 63; end
+        child = profile.ownershiphandler(item.id(),j)
+        if child = 0 then iterate
+        flags = ownershipchildflags(child,budget,depth - 1); assembler ior result,result,flags
+        if account.charge(0) = 0 then do; _childready[functionid] = 0; return 63; end
+      end
+    end
+    if result % 4 > 0 | (result <idiv> 8) % 2 | (result <idiv> 16) % 2 | (result <idiv> 32) % 2 then do
+      returned = .lltargettransfer..ownershipfact(reference self,functionid,account.remainingwork(),account.remainingbytes())
+      if account.charge(returned.usedwork(),returned.usedbytes()) = 0 then do; _childready[functionid] = 0; return 63; end
+      if returned.status() = 'limit' | returned.status() = 'invalid' then do
+        _childready[functionid] = 0
+        ignored = account.constructionfailure(returned.status(),returned.reason())
+        return 63
+      end
+      if (result <idiv> 8) % 2 & returned.returnpayload() = 0 then result = result - 8
+      if (result <idiv> 16) % 2 & returned.returncopyfree() then result = result - 16
+      outward = returned.outwardownership()
+      if result % 2 & outward % 2 = 0 then result = result - 1
+      if (result <idiv> 2) % 2 & (outward <idiv> 2) % 2 = 0 then result = result - 2
+      if (result <idiv> 32) % 2 & (outward <idiv> 32) % 2 = 0 then result = result - 32
+    end
+    _childflags[functionid] = result; _childready[functionid] = 2
+    return result
   /** Select only ownership-relevant residual operations, without point facts.
    * The immutable result owns its bounded construction accounting; consumers
    * charge that work/storage once to their cumulative request allowance. */
@@ -2122,6 +2673,111 @@ profile: class
   calllocaltarget: method = .int
     arg opid = .int
     call require(); return localcalltarget(opid)
+  /** A declared procedure handler is one coarse dependency, not an account
+   * of signal origins, phases or destinations. Zero means no P-handler;
+   * minus one retains an external/unavailable declared handler. */
+  ownershiphandler: method = .int
+    arg opid = .int, ordinal = .int
+    call require(); source = dereference _owner; item = source.at(opid); catalog = .llrxascatalog..catalog()
+    if item.kind() <> 'instruction' | ordinal < 1 | ordinal > item.operands() then return 0
+    if (catalog.signalproperties(item.opcode()) <idiv> 8) % 2 = 0 | catalog.policyeffect(item.opcode()) = 15 then return 0
+    target = item.operand(ordinal)
+    if target.kind() <> 'P' then return 0
+    functionid = source.procedureid(target.text())
+    if functionid < 2 then return -1
+    return functionid
+  /** A handler that can inspect its interrupted parent exposes the installer
+   * and its possible static descendants. This finite effect closure carries
+   * one bit, not signal routes or abstract values. */
+  parentobserved: method = .int
+    arg functionid = .int, budget = reference .lltargettransfer..ownershipfact
+    call require(); account = dereference budget; source = dereference _owner
+    if functionid < 2 | functionid > source.procedures() + 1 then return 1
+    if account.charge(1) = 0 then return 1
+    if _parentready = 2 then return _parentexposure[functionid]
+    if _parentready = 1 then return 1
+    _parentready = 1
+    functions = source.procedures() + 1
+    heads = .int[]; next = .int[]; into = .int[]; pending = .int[]
+    backheads = .int[]; backnext = .int[]; parents = .int[]; observes = .int[]
+    installers = .int[]; handlers = .int[]
+    i = .int; j = .int; f = .int; child = .int; flags = .int; n = .int; head = 1; edge = .int
+    item = .lltarget..record; catalog = .llrxascatalog..catalog()
+    profile_ref = reference self; profile = dereference profile_ref
+    if account.charge(functions * 4,functions * 40 + 256) = 0 then do; _parentready = 0; return 1; end
+    do f = 1 to functions
+      _parentexposure[f] = 0; heads[f] = 0; backheads[f] = 0; observes[f] = 0
+    end
+    do i = 1 to source.records()
+      if account.charge(1) = 0 then do; _parentready = 0; return 1; end
+      item = source.record(i); f = item.procedureid()
+      if f < 2 | item.kind() <> 'instruction' then iterate
+      flags = catalog.activation(item.opcode())
+      if (flags <idiv> 256) % 2 | (flags <idiv> 4096) % 2 then observes[f] = 1
+      if catalog.callinvokes(item.opcode()) then do
+        if account.charge(1,32) = 0 then do; _parentready = 0; return 1; end
+        child = profile.calllocaltarget(item.id()); n = into[0] + 1
+        into[n] = child; next[n] = heads[f]; heads[f] = n
+        if child > 1 then do
+          if account.charge(1,16) = 0 then do; _parentready = 0; return 1; end
+          n = parents[0] + 1; parents[n] = f; backnext[n] = backheads[child]; backheads[child] = n
+        end
+        else observes[f] = 1
+      end
+      do j = 1 to item.operands()
+        if account.charge(1) = 0 then do; _parentready = 0; return 1; end
+        child = profile.ownershiphandler(item.id(),j)
+        if child = 0 then iterate
+        if account.charge(1,16) = 0 then do; _parentready = 0; return 1; end
+        n = handlers[0] + 1; handlers[n] = child; installers[n] = f
+        if child > 1 then do
+          if account.charge(1,16) = 0 then do; _parentready = 0; return 1; end
+          n = parents[0] + 1; parents[n] = f; backnext[n] = backheads[child]; backheads[child] = n
+        end
+        else observes[f] = 1
+      end
+    end
+    /* First close the coarse parent-observation effect bottom-up. A queue
+     * visits each dependency once; no ownership inventory is re-entered. */
+    do f = 2 to functions; if observes[f] then pending[pending[0] + 1] = f; end
+    do while head <= pending[0]
+      f = pending[head]; head = head + 1; edge = backheads[f]
+      do while edge > 0
+        if account.charge(1) = 0 then do; _parentready = 0; return 1; end
+        child = parents[edge]
+        if observes[child] = 0 then do; observes[child] = 1; pending[pending[0] + 1] = child; end
+        edge = backnext[edge]
+      end
+    end
+    do i = 1 to handlers[0]
+      if account.charge(1) = 0 then do; _parentready = 0; return 1; end
+      child = handlers[i]
+      if child < 2 then _parentexposure[installers[i]] = 1
+      else if observes[child] then _parentexposure[installers[i]] = 1
+    end
+    assembler setattrs pending,0
+    head = 1
+    do f = 2 to functions; if _parentexposure[f] then pending[pending[0] + 1] = f; end
+    /* Only an installed parent-observing handler seeds inherited exposure. */
+    do while head <= pending[0]
+      f = pending[head]; head = head + 1; edge = heads[f]
+      do while edge > 0
+        if account.charge(1) = 0 then do; _parentready = 0; return 1; end
+        child = into[edge]
+        if child < 2 then do
+          do j = 2 to functions
+            if account.charge(1) = 0 then do; _parentready = 0; return 1; end
+            if _parentexposure[j] = 0 then do; _parentexposure[j] = 1; pending[pending[0] + 1] = j; end
+          end
+        end
+        else if _parentexposure[child] = 0 then do
+          _parentexposure[child] = 1; pending[pending[0] + 1] = child
+        end
+        edge = next[edge]
+      end
+    end
+    _parentready = 2
+    return _parentexposure[functionid]
   /** Exact static same-owner dependency, independent of reachability and
    * point values. A selected foreign body is a boundary, not a local name.
    * This inventory schedules shared analyses; it grants no clone permission. */

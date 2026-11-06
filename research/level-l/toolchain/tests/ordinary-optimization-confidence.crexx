@@ -1,14 +1,18 @@
 /* cREXX License (MIT). Fixed ordinary cleanup confidence panel, no inliner.
  * Timers and case/shape logic live here; CMake only prepares and executes.
- * Logical work is not CPU time. All measurements use an observer-off owner.
+ * Logical work is not CPU time. The default panel is observer-off; selected
+ * observer/probe diagnostics are labelled separately and provide no premises.
  */
 options levelb
 import rxfnsb
 import llir
 import llirgraph
+import llgraphobserve
+import llrxascatalog
 import lltarget
 import lltargettransfer
 import lltargetcfg
+import lltargetflow
 import lltargetcleanup
 import llrxasinput
 import llrxasoutput
@@ -20,6 +24,67 @@ publishtext: procedure = .int
   output = writer.finish(); message = llfileoutput..publish(output,path)
   if message <> '' then do; say 'OPTCONF_ERROR|publish=' || message; return 0; end
   return 1
+
+/* These are independent, explicitly charged diagnostic requests. They never
+ * supply cleanup premises or form an observer OFF/ON accounting comparison. */
+probefacts: procedure = .int
+  arg expose owner = .lltarget..module, prefix = .string, version = .string
+  owner_ref = reference owner; target = dereference owner_ref
+  i = .int; after = .int; integer = 0; ignored = .string; elapsed = .string
+  item = .lltarget..record; domain = .lltargettransfer..domain
+  catalog = .llrxascatalog..catalog()
+  profile = .lltargettransfer..profile(reference owner)
+  state = profile.status()
+  if state <> 'ok' then do
+    say prefix || '|phase=probe-profile|version=' || version || '|status=' || state || '|message=' || profile.message()
+    return 0
+  end
+  do i = 1 to profile.domains()
+    domain = profile.domain(i)
+    if domain.kind() = 'component' & domain.nativebit() = catalog.componentmask('I') then integer = i
+  end
+  cfg = .lltargetcfg..graph(reference owner,reference profile)
+  state = cfg.status()
+  if state <> 'ok' | integer = 0 then do
+    say prefix || '|phase=probe-cfg|version=' || version || '|status=' || state || '|integer.domain=' || integer || '|message=' || cfg.message()
+    return 0
+  end
+  ignored = time('R')
+  flow = .lltargetflow..analysis(reference owner,reference profile,reference cfg)
+  state = flow.status(); elapsed = time('E')
+  say prefix || '|phase=probe-flow|version=' || version || '|status=' || state || '|elapsed=' || elapsed || '|work=' || flow.usedwork() || '|bytes=' || flow.usedbytes() || '|message=' || flow.message()
+  if state <> 'ok' then return 0
+  do i = 1 to target.records()
+    item = target.record(i)
+    if item.kind() <> 'instruction' | item.procedureid() <> target.procedureid('main') then iterate
+    if wordpos(item.mnemonic(),'load settp brtpandt beq') = 0 then iterate
+    do after = 0 to 1
+      value = flow.componentat(item.id(),'r',0,integer,after); literal = value.literal()
+      say prefix || '|phase=probe-value|version=' || version || '|operation=' || item.id() || '|opcode=' || item.opcode() || '|mnemonic=' || item.mnemonic() || '|after=' || after || '|register=r0|domain=' || integer || '|status=' || value.status() || '|availability=' || value.availability() || '|known=' || value.known() || '|literal.kind=' || literal.kind() || '|literal.integer=' || literal.index() || '|storage=' || value.storage() || '|valueid=' || value.valueid() || '|reason=' || value.reason()
+      if flow.status() <> 'ok' then do
+        say prefix || '|phase=probe-stop|version=' || version || '|status=' || flow.status() || '|message=' || flow.message()
+        return 0
+      end
+    end
+    if item.mnemonic() = 'beq' then do
+      possible = flow.integerpredicateat(item.id(),'r',0,42)
+      say prefix || '|phase=probe-predicate|version=' || version || '|operation=' || item.id() || '|register=r0|literal=42|possible=' || possible || '|status=' || flow.status() || '|work=' || flow.usedwork() || '|bytes=' || flow.usedbytes()
+    end
+  end
+  return 1
+
+observerledger: procedure = .int
+  arg expose recorder = .llgraphobserve..session, prefix = .string, path = .string
+  recorder_ref = reference recorder; observer = dereference recorder_ref
+  i = .int; text = ''; nl = '0a'x
+  do i = 1 to observer.counters()
+    text = text || 'LPROOF|counter|key=' || observer.counterkey(i) || '|value=' || observer.countervalue(i) || nl
+  end
+  /* Loss is reported without claiming that event loss implies counter loss.
+   * This dump does not ask for more proof or serialize retained event rows. */
+  text = text || 'LPROOF|end|status=' || observer.status() || '|counters=' || observer.counters() || '|events=' || observer.events() || '|bytes=' || observer.usedbytes() || '|dropped=' || observer.dropped() || '|truncated=' || observer.truncated() || nl
+  say prefix || '|phase=observer|status=' || observer.status() || '|counters=' || observer.counters() || '|events=' || observer.events() || '|bytes=' || observer.usedbytes() || '|dropped=' || observer.dropped() || '|truncated=' || observer.truncated()
+  return publishtext(text,path)
 
 /* These two authored templates are separate from optimizer output. Expansion
  * adds only the declared independent safe lanes, never learned instructions. */
@@ -102,18 +167,21 @@ shape: procedure = .int
   return changed >= 0 & contribution <> root & contribution <> alias
 
 runone: procedure = .int
-  arg backend = .string, directory = .string, destination = .string, kind = .string, size = .int
+  arg backend = .string, directory = .string, destination = .string, kind = .string, size = .int, mode = 'normal'
   name = kind || '-' || size; prefix = 'OPTCONF|backend=' || backend || '|case=' || name
   source = .lltarget..module; candidate = .lltarget..module
   ignored = .string; elapsed = .string; state = .string; message = .string; structural = 0; atomic = 0
   input = ''; hand = ''; expected = ''; modified = kind = 'modify'; nl = '0a'x
   parsed = .llrxasinput..parsed
   profile = .lltargettransfer..profile; cfg = .lltargetcfg..graph
+  cleaned = .lltargetcleanup..result
+  filter = .llgraphobserve..focus; recorder = .llgraphobserve..session
   affected = .string[]; affected[1] = 'main'
   do
     if kind = 'easy' then do
       input = readbinary(directory || '/easy.rxas') as .string
-      hand = readbinary(directory || '/easy.expected.rxas') as .string; expected = '42' || nl
+      if mode <> 'cleanup-only' then hand = readbinary(directory || '/easy.expected.rxas') as .string
+      expected = '42' || nl
     end
     else do
       input = readbinary(directory || '/loop.rxas.in') as .string
@@ -123,9 +191,11 @@ runone: procedure = .int
       total = 33 + 3 * size * (size + 1) <idiv> 2; final = 12 + modified
       expected = total || nl || '3' || nl || final || nl
     end
-    if publishtext(input,destination || '/' || name || '.original.rxas') = 0 then return 1
-    if publishtext(hand,destination || '/' || name || '.hand.rxas') = 0 then return 1
-    if publishtext(expected,destination || '/' || name || '.stdout') = 0 then return 1
+    if mode <> 'cleanup-only' then do
+      if publishtext(input,destination || '/' || name || '.original.rxas') = 0 then return 1
+      if publishtext(hand,destination || '/' || name || '.hand.rxas') = 0 then return 1
+      if publishtext(expected,destination || '/' || name || '.stdout') = 0 then return 1
+    end
     frontend = .llrxasinput..reader()
     ignored = time('R')
     parsed = frontend.parse(input as .binary,'ordinary-' || name || '.rxas','optimization-confidence:' || name)
@@ -133,6 +203,18 @@ runone: procedure = .int
     elapsed = time('E')
     say prefix || '|phase=parse|elapsed=' || elapsed || '|status=' || parsed.status()
     if parsed.status() <> 0 then do; say prefix || '|phase=error|message=' || parsed.error(); return 1; end
+    if mode = 'cleanup-only' then do
+      /* A single ordinary request, without independent premise construction,
+       * shape inspection, reoptimization or output rendering. Sequence counts
+       * still include necessary reader/startup work, separately timed above. */
+      ignored = time('R')
+      cleaned = lltargetcleanup..cleanup(reference source,affected)
+      state = cleaned.status(); candidate = cleaned.result(); elapsed = time('E')
+      valid = candidate.valid()
+      say prefix || '|phase=cleanup-only|elapsed=' || elapsed || '|status=' || state || '|work=' || cleaned.usedwork() || '|bytes=' || cleaned.usedbytes() || '|valid.after.timing=' || valid || '|message=' || cleaned.message()
+      if valid = 0 then return 1
+      return 0
+    end
     /* These diagnostic preparations are independent of cleanup's own
      * request. Their costs are separate views, never added to cleanup. */
     ignored = time('R')
@@ -150,8 +232,13 @@ runone: procedure = .int
       say prefix || '|phase=generic-index-in-cfg|blocks=' || index.blocks() || '|operations=' || index.operations() || '|work=' || index.usedwork() || '|bytes=' || index.usedbytes()
     end
     beforeid = source.identity(); records = source.records()
+    if mode = 'observe' then do
+      filter = .llgraphobserve..focus()
+      recorder = .llgraphobserve..session(filter,2048,8388608,1048576,8,256)
+    end
     ignored = time('R')
-    cleaned = lltargetcleanup..cleanup(reference source,affected)
+    if mode = 'observe' then cleaned = lltargetcleanup..cleanup(reference source,affected,1000000,67108864,1000000,reference recorder)
+    else cleaned = lltargetcleanup..cleanup(reference source,affected)
     state = cleaned.status(); candidate = cleaned.result(); valid = candidate.valid()
     elapsed = time('E')
     outrecords = 0
@@ -172,6 +259,50 @@ runone: procedure = .int
     if message <> '' then do; say prefix || '|phase=error|message=' || message; return 1; end
     message = llfileoutput..publish(output,destination || '/' || name || '.optimized.rxas')
     if message <> '' then do; say prefix || '|phase=error|message=' || message; return 1; end
+    if kind = 'easy' & mode = 'normal' & structural then do
+      /* Once the independent hand shape is reached, one ordinary request
+       * must keep the same owner and text. Do not repeat the hard family. */
+      stableid = candidate.identity(); stabletext = output.text()
+      ignored = time('R')
+      stable = lltargetcleanup..cleanup(reference candidate,affected)
+      stablestate = stable.status(); stableowner = stable.result(); stablevalid = stableowner.valid()
+      elapsed = time('E'); sameowner = 0; sametext = 0
+      if stablevalid then do
+        sameowner = stableowner.identity() = stableid
+        stablerendered = llrxasoutput..render(reference stableowner)
+        if stablerendered.error() = '' then do
+          stableoutput = stablerendered.output(); sametext = stableoutput.text() == stabletext
+        end
+      end
+      say prefix || '|phase=idempotence|elapsed=' || elapsed || '|status=' || stablestate || '|same.owner=' || sameowner || '|same.output=' || sametext || '|work=' || stable.usedwork() || '|bytes=' || stable.usedbytes()
+      if stablestate <> 'keep' | sameowner = 0 | sametext = 0 then return 1
+    end
+    if mode = 'observe' then do
+      if observerledger(recorder,prefix,destination || '/' || name || '.observer.txt') = 0 then return 1
+    end
+    if mode = 'probe' then do
+      /* A second ordinary request on the actual first result distinguishes
+       * missed reconsideration from a permanently unavailable fact. */
+      secondid = candidate.identity()
+      ignored = time('R')
+      repeated = lltargetcleanup..cleanup(reference candidate,affected)
+      secondstate = repeated.status(); second = repeated.result(); secondvalid = second.valid()
+      elapsed = time('E'); secondshape = 0; secondatomic = 0
+      if secondvalid then do
+        if secondstate = 'changed' then secondatomic = 1
+        else secondatomic = second.identity() = secondid
+        if wordpos(secondstate,'changed keep') > 0 then secondshape = shape(second,kind,size)
+      end
+      say prefix || '|phase=cleanup-second|elapsed=' || elapsed || '|status=' || secondstate || '|structural=' || secondshape || '|atomic=' || secondatomic || '|work=' || repeated.usedwork() || '|bytes=' || repeated.usedbytes() || '|message=' || repeated.message()
+      if secondvalid = 0 then return 1
+      secondrendered = llrxasoutput..render(reference second)
+      if secondrendered.error() <> '' then do; say prefix || '|phase=error|message=' || secondrendered.error(); return 1; end
+      secondoutput = secondrendered.output()
+      message = llfileoutput..publish(secondoutput,destination || '/' || name || '.twice.rxas')
+      if message <> '' then do; say prefix || '|phase=error|message=' || message; return 1; end
+      probed = probefacts(source,prefix,'original')
+      probed = probefacts(candidate,prefix,'first-output')
+    end
   on signal as problem
     say prefix || '|phase=exception|name=' || problem.name() || '|message=' || problem.message()
     return 1
@@ -180,8 +311,20 @@ runone: procedure = .int
 
 main: procedure = .int
   arg argv = .string[]
-  if argv[0] <> 3 then do; say 'Usage: ordinary-optimization-confidence BACKEND FIXTURES OUTPUT'; return 2; end
+  if argv[0] < 3 | argv[0] > 5 then do; say 'Usage: ordinary-optimization-confidence BACKEND FIXTURES OUTPUT [easy-1|loop-1|loop-8|modify-1 [normal|observe|probe|cleanup-only]]'; return 2; end
   failures = 0; i = .int; j = .int; size = .int; kind = .string
+  if argv[0] > 3 then do
+    selected = argv[4]; mode = 'normal'; if argv[0] = 5 then mode = argv[5]
+    if wordpos(selected,'easy-1 loop-1 loop-8 modify-1') = 0 | wordpos(mode,'normal observe probe cleanup-only') = 0 then return 2
+    if wordpos(mode,'probe cleanup-only') > 0 & selected <> 'easy-1' then return 2
+    kind = 'loop'; size = 1
+    if selected = 'easy-1' then kind = 'easy'
+    if selected = 'modify-1' then kind = 'modify'
+    if selected = 'loop-8' then size = 8
+    failures = runone(argv[1],argv[2],argv[3],kind,size,mode)
+    say 'OPTCONF_DIAGNOSTIC|backend=' || argv[1] || '|case=' || selected || '|mode=' || mode || '|operational.failures=' || failures
+    return failures
+  end
   failures = failures + runone(argv[1],argv[2],argv[3],'easy',1)
   do i = 1 to 2
     kind = word('loop modify',i)

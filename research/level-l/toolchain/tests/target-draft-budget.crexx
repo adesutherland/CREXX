@@ -28,6 +28,7 @@ main: procedure = .int
   failures = failures + check(result.valid() & result.status() = 'ok','ordinary bounded target construction validates')
   if result.valid() = 0 then do; say result.error(); return failures; end
   graphref = result.ir(); graph = dereference graphref; storeref = graph.storage(); store = dereference storeref
+  failures = failures + check(store.deferrednames() & store.sealed(),'target bulk admission publishes only after mandatory generic freeze')
   failures = failures + check(result.validationwork() > 0 & draft.usedwork() >= result.validationwork() & draft.usedwork() < 1000000,'construction reports positive fuel/freeze and complete target validation debit')
   failures = failures + check(draft.usedbytes() >= store.capacity() & draft.usedbytes() < 1000000,'construction accounts arena capacity and its validation/index/scratch envelope')
   beforework = draft.usedwork(); beforebytes = draft.usedbytes(); identity = result.identity()

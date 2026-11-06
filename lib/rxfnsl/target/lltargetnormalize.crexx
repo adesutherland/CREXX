@@ -890,55 +890,70 @@ observeringress: class
 placement: procedure = .lltargetnormalize..change
   arg owner = reference .lltarget..module, affectedFunctions = .int[], work = 10000000, bytes = 67108864, ?flowref = reference .lltargetflow..analysis, ?providers = .lltargetbodyview..providers
   initialwork = work; initialbytes = bytes
-  source = .lltarget..module; profile = .lltargettransfer..profile; cfg = .lltargetcfg..graph; flow = .lltargetflow..analysis
-  profile_ref = reference .lltargettransfer..profile; cfg_ref = reference .lltargetcfg..graph
+  if <refvalid>(owner) = 0 then return .change.resolved('invalid','normalization.placement.owner.expired')
+  source_ref = owner; source = dereference source_ref
+  if source.valid() = 0 then return .change.resolved('invalid',source.error(),source)
+  if work < 1 | bytes < 1 then return .change.resolved('limit','normalization.budgets.must.be.positive',source)
+  ownedprofile = .lltargettransfer..profile; ownedcfg = .lltargetcfg..graph; ownedflow = .lltargetflow..analysis
+  selectedflow = reference .lltargetflow..analysis
+  do
+    if ?flowref then do
+      if <refvalid>(flowref) = 0 then return .change.resolved('invalid','normalization.placement.flow.expired',source)
+      supplied_ref = flowref; supplied = dereference supplied_ref
+      if supplied.matches(owner) = 0 then return .change.resolved('invalid','normalization.placement.flow.foreign.or.stale',source)
+      suppliedprofile_ref = supplied.transfers(); suppliedprofile = dereference suppliedprofile_ref
+      suppliedcfg_ref = supplied.cfg(); suppliedcfg = dereference suppliedcfg_ref
+      if suppliedprofile.matches(owner) = 0 | suppliedcfg.matches(owner,suppliedprofile_ref) = 0 then return .change.resolved('invalid','normalization.placement.premises.foreign.or.stale',source)
+      selectedflow = flowref
+      ingressroot = source.procedureid('main')
+      if ingressroot > 1 then do
+        if supplied.includes(ingressroot) = 0 then do
+          /* Broader ingress membership does not request scalar precision. */
+          if supplied.contractsonly() then ownedflow = .lltargetflow..analysis.contracts(owner,suppliedprofile_ref,suppliedcfg_ref,0,work,bytes)
+          else ownedflow = .lltargetflow..analysis(owner,suppliedprofile_ref,suppliedcfg_ref,work,bytes)
+          if ownedflow.status() <> 'ok' then return .change.resolved(ownedflow.status(),ownedflow.message(),source)
+          work = work - ownedflow.usedwork(); bytes = bytes - ownedflow.usedbytes()
+          selectedflow = reference ownedflow
+        end
+      end
+    end
+    else do
+      ownedprofile = .lltargettransfer..profile(owner,work,bytes)
+      if ownedprofile.status() <> 'ok' then return .change.resolved(ownedprofile.status(),ownedprofile.message(),source)
+      work = work - ownedprofile.usedwork(); bytes = bytes - ownedprofile.usedbytes()
+      ownedcfg = .lltargetcfg..graph(owner,reference ownedprofile,work,bytes)
+      if ownedcfg.status() <> 'ok' then return .change.resolved(ownedcfg.status(),ownedcfg.message(),source)
+      work = work - ownedcfg.usedwork(); bytes = bytes - ownedcfg.usedbytes()
+      ownedflow = .lltargetflow..analysis(owner,reference ownedprofile,reference ownedcfg,work,bytes)
+      if ownedflow.status() <> 'ok' then return .change.resolved(ownedflow.status(),ownedflow.message(),source)
+      work = work - ownedflow.usedwork(); bytes = bytes - ownedflow.usedbytes()
+      selectedflow = reference ownedflow
+    end
+    if ?providers then return placementchecked(owner,affectedFunctions,work,bytes,selectedflow,initialwork,initialbytes,providers)
+    return placementchecked(owner,affectedFunctions,work,bytes,selectedflow,initialwork,initialbytes)
+  on signal as problem
+    status = 'invalid'; if pos('LL_RESOURCE_LIMIT',problem.message()) > 0 then status = 'limit'
+    return .change.resolved(status,'normalization.placement.failed: ' || problem.name() || ': ' || problem.message(),source)
+  end
+  return .change.resolved('invalid','normalization.placement.no.result',source)
+
+/** All shared checks borrow their original owners in this lexical scope. */
+placementchecked: procedure = .lltargetnormalize..change
+  arg owner = reference .lltarget..module, affectedFunctions = .int[], work = .int, bytes = .int, flowref = reference .lltargetflow..analysis, initialwork = .int, initialbytes = .int, ?providers = .lltargetbodyview..providers
+  source_ref = owner; source = dereference source_ref
+  points_ref = flowref; flow = dereference points_ref
+  profile_ref = flow.transfers(); profile = dereference profile_ref
+  cfg_ref = flow.cfg(); cfg = dereference cfg_ref
   points = reference .lltargetflow..analysis; walkowner = reference .lltarget..module; peerowner = reference .lltarget..module
   walkprofile_ref = reference .lltargettransfer..profile; walkcfg_ref = reference .lltargetcfg..graph
+  actualflow = reference .lltargetflow..analysis
   pendingfunctions = .int[]; pendingowners = .int[]; seen = .int[]; peerwork = .int[]; peerbytes = .int[]; peerids = .int[]; unknown = ''; inheritedunknown = ''; status = .string
   programroot = 0; rooted = 0; callbackclosed = 1; helperaffected = 0
   i = .int; j = .int; k = .int; e = .int; p = .int; fn = .int; child = .int; cursor = .int; installedop = .int; n = .int; found = .int; currentowner = .int; childowner = .int; next = .int
   flowwork = .int; flowbytes = .int; flowid = .int; profileid = .int; cfgid = .int
   item = .lltarget..record; installed = .lltarget..record; body = .lltarget..body; value = .lltarget..operand
   instruction = .lltargettransfer..instruction; action = .lltargettransfer..action; edge = .lltargetcfg..edge
-  if <refvalid>(owner) = 0 then return .change.resolved('invalid','normalization.placement.owner.expired')
-  source = dereference owner
-  if source.valid() = 0 then return .change.resolved('invalid',source.error(),source)
-  if work < 1 | bytes < 1 then return .change.resolved('limit','normalization.budgets.must.be.positive',source)
   do
-    if ?flowref then do
-      if <refvalid>(flowref) = 0 then return .change.resolved('invalid','normalization.placement.flow.expired',source)
-      reusedflow = .lltargetflow..analysis
-      reusedflow = dereference flowref; flow = reusedflow
-      if flow.matches(owner) = 0 then return .change.resolved('invalid','normalization.placement.flow.foreign.or.stale',source)
-      profile_ref = flow.transfers(); cfg_ref = flow.cfg()
-      reusedprofile = .lltargettransfer..profile; reusedcfg = .lltargetcfg..graph
-      reusedprofile = dereference profile_ref; reusedcfg = dereference cfg_ref
-      profile = reusedprofile; cfg = reusedcfg
-      if profile.matches(owner) = 0 | cfg.matches(owner,profile_ref) = 0 then return .change.resolved('invalid','normalization.placement.premises.foreign.or.stale',source)
-      ingressroot = source.procedureid('main')
-      if ingressroot > 1 then do
-        if flow.includes(ingressroot) = 0 then do
-          /* A retained callable outside main's static cone still needs the
-           * complete existing ingress check. Reuse exact enrolled premises;
-           * omitted point facts never mean absent observers or call edges. */
-          flow = .lltargetflow..analysis(owner,profile_ref,cfg_ref,work,bytes)
-          if flow.status() <> 'ok' then return .change.resolved(flow.status(),flow.message(),source)
-          work = work - flow.usedwork(); bytes = bytes - flow.usedbytes()
-          flowref = reference flow
-        end
-      end
-    end
-    else do
-      profile = .lltargettransfer..profile(owner,work,bytes)
-      if profile.status() <> 'ok' then return .change.resolved(profile.status(),profile.message(),source)
-      work = work - profile.usedwork(); bytes = bytes - profile.usedbytes()
-      cfg = .lltargetcfg..graph(owner,reference profile,work,bytes)
-      if cfg.status() <> 'ok' then return .change.resolved(cfg.status(),cfg.message(),source)
-      work = work - cfg.usedwork(); bytes = bytes - cfg.usedbytes()
-      flow = .lltargetflow..analysis(owner,reference profile,reference cfg,work,bytes)
-      if flow.status() <> 'ok' then return .change.resolved(flow.status(),flow.message(),source)
-      work = work - flow.usedwork(); bytes = bytes - flow.usedbytes()
-    end
     if work < 1 | bytes < 1 then return .change.resolved('limit','normalization.placement.analysis.budget',source)
     flowwork = flow.usedwork(); flowbytes = flow.usedbytes(); flowid = flow.identity(); profileid = profile.identity(); cfgid = cfg.identity()
     if profile.premise() <> 'canonical' then return .change.resolved('unknown','normalization.placement.canonical.profile.required',source,,,initialwork - work,initialbytes - bytes)

@@ -357,7 +357,15 @@ targetcache: procedure = .int
 
   filter = .llgraphobserve..focus('target.flow','proof-cache','ownedtree')
   recorder = .llgraphobserve..session(filter)
-  observed = .lltargetflow..analysis(reference target,reference profile,reference cfg)
+  /* Structural summaries are cached by the exact profile. Compare equal
+   * cold inputs, rather than plain's cold build with a shared warm profile. */
+  observedprofile = .lltargettransfer..profile(reference target)
+  failures = failures + check(observedprofile.status() == 'ok','observed control has a fresh matching profile')
+  if observedprofile.status() \== 'ok' then return failures
+  observedcfg = .lltargetcfg..graph(reference target,reference observedprofile)
+  failures = failures + check(observedcfg.status() == 'ok','observed control has a fresh matching CFG')
+  if observedcfg.status() \== 'ok' then return failures
+  observed = .lltargetflow..analysis(reference target,reference observedprofile,reference observedcfg)
   attached = observed.observe(reference recorder,'proof-cache')
   failures = failures + check(attached & observed.status() == 'ok','target flow attaches the generic session before evaluation')
   if observed.status() \== 'ok' then return failures

@@ -627,7 +627,7 @@ draft: class
   *: factory
     arg logicalModule = .string, artifact = .string, globals = .int, entries = 1000000, bytes = 67108864, work = 1000000
     _worklimit = work; _bytelimit = bytes
-    contract = schema(); _store = .llir..arena(contract,entries,bytes); _fuel = .fuel(work)
+    contract = schema(); _store = .llir..arena(contract,entries,bytes,1); _fuel = .fuel(work)
     _globals = globals; _name = logicalModule; _artifact = artifact
     if logicalModule = '' | artifact = '' | globals < 0 | work < 1 then call _store.fail('LL_TARGET_MODULE: invalid identity, globals or work budget')
     return
@@ -758,10 +758,11 @@ draft: class
     _validationbytes = _validationbytes + count * width; return 1
   preparefinish: method = .int
     table = .int; source = .int; column = .int; maximum = .int; width = .int; count = .int
-    strict = .int; levels = .int; extent = .int; half = .int; other = .int
+    strict = .int; levels = .int; extent = .int
     /* The target schema has fixed codecs and no semantic verifier callback.
      * Charge its generic IR verification by actual rows/payload, including
-     * the revised name verifier and the unchanged constructor scans. */
+     * the name verifier. Bulk admission defers cross-row name scans to this
+     * mandatory verification; no quadratic constructor pass remains. */
     do table = 1 to 13
       if finishfee(_store.count(table),32,'rows',table) = 0 then return 0
     end
@@ -776,12 +777,6 @@ draft: class
       bounds = _store.namebounds(source,column,strict); count = bounds[1]; maximum = bounds[2]
       if maximum > (9223372036854775807 - 16) <idiv> 2 then do; call _store.fail('LL_RESOURCE_LIMIT: target.finish.names'); return 0; end
       width = maximum * 2 + 8
-      /* Mutable constructors still inspect every prior row. Keep that
-       * conservative pair cost separate from verification's sorted index. */
-      half = count; other = max(0,count - 1)
-      if half <mod> 2 = 0 then half = half <idiv> 2
-      else other = other <idiv> 2
-      if finishproduct(half,other,width,'names.constructor',table) = 0 then return 0
       levels = 0; extent = count
       do while extent > 1; extent = (extent + 1) <idiv> 2; levels = levels + 1; end
       if finishproduct(count,levels + 1,width + 8,'names.sort',table) = 0 then return 0
@@ -2070,6 +2065,22 @@ coldindex: class
     if ordinal = 0 then return count
     return 0
 
+/** Reanchor only at actual index reads. Supplied field references are the
+ * persistent owners; temporary EXPOSE receiver aliases are never installed. */
+bindinline: procedure = .int
+  arg graph_ref = reference .llir..module, records_ref = reference .int[], expose addresses = .inlineindex, revision = .int
+  addresses_ref = reference addresses; view = dereference addresses_ref
+  if view.boundrevision(graph_ref,records_ref,revision) then return 1
+  return view.rebind(graph_ref,records_ref)
+
+bindcold: procedure = .int
+  arg graph_ref = reference .llir..module, records_ref = reference .int[], expose addresses = .inlineindex, expose phases = .coldindex, revision = .int
+  if bindinline(graph_ref,records_ref,addresses,revision) = 0 then return 0
+  phases_ref = reference phases; cold = dereference phases_ref
+  if cold.boundrevision(graph_ref,records_ref,revision) then return 1
+  addresses_ref = reference addresses; view = dereference addresses_ref
+  return cold.rebind(graph_ref,records_ref,view)
+
 /** Cold target validation writes the receiving module's existing fields.
  * Persistent index owners use the supplied field references, never helper
  * locals or a copied module receiver. The warm guard owns revision selection. */
@@ -2353,17 +2364,11 @@ module: class
   prepare: method = .void
     graph_ref = reference _graph; graph = dereference graph_ref
     revision = graph.identity()
-    if _prepared then do
-      if _revision = revision then do
-        if _error <> '' then return
-        addresses_ref = reference _inline; addresses = dereference addresses_ref
-        cold_ref = reference _cold; cold = dereference cold_ref
-        if addresses.boundrevision(graph_ref,reference _records,revision) & cold.boundrevision(graph_ref,reference _records,revision) then return
-        if addresses.rebind(graph_ref,reference _records) then do
-          if cold.rebind(graph_ref,reference _records,addresses) then return
-        end
-      end
-    end
+    /* Copying an immutable owner does not invalidate structural facts.
+     * Index users repair their borrowed anchors only when those are read.
+     * A failed repair invalidates _revision, keeping _prepared set so the
+     * original full preparation clears its old owned arrays on retry. */
+    if _prepared & _revision = revision then return
     call preparemodule(graph_ref,reference _records,_cfg,_inline,_cold,_headers,_bodyoffsets,_bodycounts,_bodyrecords,_error,_name,_artifact,_globals,_validationwork,_validationlimit,_prepared,_revision,revision)
     return
   error: method = .string
@@ -2400,47 +2405,75 @@ module: class
   ownedlocals: method = .int
     arg functionid = .int
     call prepare()
+    if _error = '' then do
+      if bindcold(reference _graph,reference _records,_inline,_cold,_revision) = 0 then do; _revision = -1; call prepare(); end
+    end
     if _error <> '' | functionid < 2 | functionid > _graph.functions() then do; call bad('LL_TARGET_OWNER: invalid owned-local query'); return 0; end
     return _cold.ownedlocals(functionid)
   privatebindings: method = .int
     arg functionid = .int
     call prepare()
+    if _error = '' then do
+      if bindcold(reference _graph,reference _records,_inline,_cold,_revision) = 0 then do; _revision = -1; call prepare(); end
+    end
     if _error <> '' | functionid < 2 | functionid > _graph.functions() then return 0
     return _cold.privatebindings(functionid)
   regions: method = .int
     call prepare()
+    if _error = '' then do
+      if bindcold(reference _graph,reference _records,_inline,_cold,_revision) = 0 then do; _revision = -1; call prepare(); end
+    end
     if _error <> '' then return 0
     return _cold.regions()
   regionid: method = .int
     arg ordinal = .int
     call prepare()
+    if _error = '' then do
+      if bindcold(reference _graph,reference _records,_inline,_cold,_revision) = 0 then do; _revision = -1; call prepare(); end
+    end
     if _error <> '' | ordinal < 1 | ordinal > _cold.regions() then do; call bad('LL_TARGET_REGION: invalid region ordinal'); return 0; end
     return _cold.regionid(ordinal)
   region: method = .lltarget..record
     arg id = .int
     call prepare()
+    if _error = '' then do
+      if bindcold(reference _graph,reference _records,_inline,_cold,_revision) = 0 then do; _revision = -1; call prepare(); end
+    end
+    if _error <> '' then do; call bad('LL_TARGET_REGION: missing region identity'); return .record(reference _graph,0); end
     operation = _cold.regionop(id)
     if _error <> '' | operation = 0 then call bad('LL_TARGET_REGION: missing region identity')
     return .record(reference _graph,operation)
   regionat: method = .int
     arg operation = .int
     call prepare()
+    if _error = '' then do
+      if bindcold(reference _graph,reference _records,_inline,_cold,_revision) = 0 then do; _revision = -1; call prepare(); end
+    end
     if _error <> '' then return -1
     return _cold.regionat(operation)
   exitactionwork: method = .int
     arg regionid = .int
     call prepare()
+    if _error = '' then do
+      if bindcold(reference _graph,reference _records,_inline,_cold,_revision) = 0 then do; _revision = -1; call prepare(); end
+    end
     if _error <> '' then do; call bad('LL_TARGET_REGION: invalid target module'); return 0; end
     return _cold.actionwork(regionid)
   exitactionids: method = .int[]
     arg regionid = .int, operation = .int, work = 1000000, bytes = 67108864
     call prepare()
+    if _error = '' then do
+      if bindcold(reference _graph,reference _records,_inline,_cold,_revision) = 0 then do; _revision = -1; call prepare(); end
+    end
     empty = .int[]
     if _error <> '' then do; call bad('LL_TARGET_REGION: invalid target module'); return empty; end
     return _cold.actionids(regionid,operation,work,bytes)
   exitactions: method = .int
     arg regionid = .int, operation = .int
     call prepare()
+    if _error = '' then do
+      if bindcold(reference _graph,reference _records,_inline,_cold,_revision) = 0 then do; _revision = -1; call prepare(); end
+    end
     if _error <> '' then do; call bad('LL_TARGET_REGION: invalid target module'); return 0; end
     count = _cold.activeactions(regionid,operation)
     if count < 0 then do; call bad('LL_TARGET_REGION: foreign or invalid phase query'); return 0; end
@@ -2448,6 +2481,10 @@ module: class
   exitaction: method = .lltarget..record
     arg regionid = .int, operation = .int, ordinal = .int
     call prepare()
+    if _error = '' then do
+      if bindcold(reference _graph,reference _records,_inline,_cold,_revision) = 0 then do; _revision = -1; call prepare(); end
+    end
+    if _error <> '' then do; call bad('LL_TARGET_REGION: invalid active action ordinal'); return .record(reference _graph,0); end
     selected = _cold.activeactions(regionid,operation,ordinal)
     if _error <> '' | ordinal < 1 | selected = 0 then call bad('LL_TARGET_REGION: invalid active action ordinal')
     return .record(reference _graph,selected)
@@ -2455,50 +2492,80 @@ module: class
    * executable selection, activation equivalence or optimizer permission. */
   inlineframes: method = .int
     call prepare()
+    if _error = '' then do
+      if bindinline(reference _graph,reference _records,_inline,_revision) = 0 then do; _revision = -1; call prepare(); end
+    end
     if _error <> '' then return 0
     return _inline.frames()
   inlineframe: method = .lltarget..record
     arg ordinal = .int
     call prepare()
+    if _error = '' then do
+      if bindinline(reference _graph,reference _records,_inline,_revision) = 0 then do; _revision = -1; call prepare(); end
+    end
     if _error <> '' | ordinal < 1 | ordinal > _inline.frames() then call bad('LL_TARGET_INLINE: invalid frame ordinal')
     return .record(reference _graph,_inline.frame(ordinal))
   inlineframeindex: method = .int
     arg id = .int
     call prepare()
+    if _error = '' then do
+      if bindinline(reference _graph,reference _records,_inline,_revision) = 0 then do; _revision = -1; call prepare(); end
+    end
     if _error <> '' then return 0
     return _inline.frameindex(id)
   inlinemaps: method = .int
     call prepare()
+    if _error = '' then do
+      if bindinline(reference _graph,reference _records,_inline,_revision) = 0 then do; _revision = -1; call prepare(); end
+    end
     if _error <> '' then return 0
     return _inline.maps()
   inlinemap: method = .lltarget..record
     arg ordinal = .int
     call prepare()
+    if _error = '' then do
+      if bindinline(reference _graph,reference _records,_inline,_revision) = 0 then do; _revision = -1; call prepare(); end
+    end
     if _error <> '' | ordinal < 1 | ordinal > _inline.maps() then call bad('LL_TARGET_INLINE: invalid map ordinal')
     return .record(reference _graph,_inline.map(ordinal))
   inlinemapstart: method = .int
     arg ordinal = .int
     call prepare()
+    if _error = '' then do
+      if bindinline(reference _graph,reference _records,_inline,_revision) = 0 then do; _revision = -1; call prepare(); end
+    end
     if _error <> '' | ordinal < 1 | ordinal > _inline.maps() then return -1
     return _inline.mapstart(ordinal)
   inlinemapend: method = .int
     arg ordinal = .int
     call prepare()
+    if _error = '' then do
+      if bindinline(reference _graph,reference _records,_inline,_revision) = 0 then do; _revision = -1; call prepare(); end
+    end
     if _error <> '' | ordinal < 1 | ordinal > _inline.maps() then return -1
     return _inline.mapend(ordinal)
   inlineaddress: method = .int
     arg operation = .int
     call prepare()
+    if _error = '' then do
+      if bindinline(reference _graph,reference _records,_inline,_revision) = 0 then do; _revision = -1; call prepare(); end
+    end
     if _error <> '' then return -1
     return _inline.addressat(operation)
   inlineframeat: method = .int
     arg operation = .int
     call prepare()
+    if _error = '' then do
+      if bindinline(reference _graph,reference _records,_inline,_revision) = 0 then do; _revision = -1; call prepare(); end
+    end
     if _error <> '' then return -1
     return _inline.frameat(operation)
   inlinesourceid: method = .int
     arg step = .int
     call prepare()
+    if _error = '' then do
+      if bindinline(reference _graph,reference _records,_inline,_revision) = 0 then do; _revision = -1; call prepare(); end
+    end
     if _error <> '' | step < 1 then return 0
     return _inline.sourcerecord(step)
   normalcfgcomplete: method = .int

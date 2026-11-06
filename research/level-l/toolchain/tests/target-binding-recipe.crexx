@@ -121,7 +121,7 @@ stemaliaswriter: procedure = .int
       if domain.nativebit() = catalog.componentmask('native-payload') then callback = 1
     end
   end
-  failures = failures + check(linked > 0 & catalog.valuewriter(item.opcode(),1) = 'unknown' & cleared = 0 & callback = 0 & profile.callbackobligations(readop) > 0,'successful stem output alias retains unknown copy effects without a destination finalizer or must resource clear')
+  failures = failures + check(linked > 0 & catalog.valuewriter(item.opcode(),1) = 'unknown' & cleared = 0 & callback = 0 & profile.callbackobligations(readop) = 0,'successful stem output alias retains conditional resource release without inventing callbacks or a must resource clear')
   return failures
 
 main: procedure = .int

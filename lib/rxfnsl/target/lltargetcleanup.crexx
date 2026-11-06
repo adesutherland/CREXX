@@ -20,6 +20,18 @@ unique: procedure = .void
   items[items[0] + 1] = value
   return
 
+/* A packed count selects both an integer and the following physical slots.
+ * Explicit fixed-actual calls have no such implicit location operand. */
+localwindow: procedure = .int
+  arg opcode = .int, expose values = .object[]
+  catalog = .llrxascatalog..catalog(); ordinal = catalog.callwindow(opcode)
+  if catalog.selectionkind(opcode) > 0 then ordinal = catalog.selectionwindow(opcode)
+  if ordinal < 1 | ordinal > values[0] then return -1
+  if catalog.implicitrecipe(opcode) <> ('windowafter:' || ordinal) then return -1
+  value = values[ordinal] as .lltarget..operand
+  if value.kind() <> 'R' | value.bank() <> 'r' then return -1
+  return value.index()
+
 /** Optional failure owns the original validated input, never a partial edit. */
 result: class
   _status = .string
@@ -310,6 +322,7 @@ request: class
     if status <> 'ok' then return stop(_flow.message(),status)
     return 1
   facts: method = .int
+    arg pointvalues = 1
     i = .int; j = .int; f = .int; mainfunction = .int; roots = .int[]; domain = .lltargettransfer..domain
     _flowready = 0
     if _observing then _observerfacts = observergate('facts',0,'fresh selected owner','enter')
@@ -331,7 +344,7 @@ request: class
     status = _cfg.status()
     if charge(_cfg.usedwork(),_cfg.usedbytes()) = 0 then return 0
     if status <> 'ok' then return stop(_cfg.message(),_cfg.status())
-    _flow = .lltargetflow..analysis.scopedroots(reference _current,reference _profile,reference _cfg,roots,_worklimit - _work,_bytelimit - _bytes)
+    _flow = .lltargetflow..analysis.contracts(reference _current,reference _profile,reference _cfg,0,_worklimit - _work,_bytelimit - _bytes)
     if _observing then call observerflow()
     _flowwork = 0; _flowbytes = 0; _flowready = 1
     if settle() = 0 then return 0
@@ -356,7 +369,79 @@ request: class
       _selected[f] = 0
       do j = 1 to _affected[0]; if body.name() = _affected[j] then _selected[f] = 1; end
     end
-    return inventory()
+    if inventory() = 0 then return 0
+    if pointvalues = 0 then return 1
+    return pointfacts()
+  /** Root/family point projection is separate from structural ownership.
+   * Only actual flag/context readers add those fact families; producer-only
+   * writes do not seed them. Omitted projected facts remain unknown. */
+  pointfacts: method = .int
+    functions = .int[]; roots = .object[]; value = .lltarget..operand
+    i = .int; j = .int; f = .int
+    item = .lltarget..record; body = .lltarget..body
+    catalog = .llrxascatalog..catalog()
+    families = 'bindings lifetime integer resources'; needflags = 0; neednumeric = 0
+    if charge(_current.records() + _localwork + _current.procedures(),_localwork * 64 + _current.records() * 16) = 0 then return 0
+    do i = 1 to _current.procedures()
+      body = _current.procedure(i); f = body.functionid()
+      if _selected[f] = 0 then iterate
+      call unique functions,f
+      selectedframe_ref = reference _frames[f]; selectedframe = dereference selectedframe_ref
+      do j = 0 to body.locals() - 1
+        if selectedframe.kind(j) = 0 then iterate
+        value = selectedframe.value(j)
+        if value.kind() = 'R' then roots[roots[0] + 1] = value as .object
+      end
+    end
+    do i = 1 to _current.records()
+      item = _current.record(i); f = item.procedureid()
+      if f < 2 | _selected[f] = 0 then iterate
+      if item.kind() = 'instruction' then do
+        if wordpos(catalog.flagrule(item.opcode()),'any-set masked-read') > 0 then needflags = 1
+        if catalog.contextreadmask(item.opcode()) > 0 then neednumeric = 1
+        iterate
+      end
+      if item.kind() <> '.inlineexit' then iterate
+      if wordpos(item.action(),'digits fuzz form case standard') = 0 then iterate
+      neednumeric = 1
+      value = item.operand(6)
+      if value.kind() = 'R' then roots[roots[0] + 1] = value as .object
+    end
+    if roots[0] = 0 then return 1
+    if settle() = 0 then return 0
+    if needflags then families = families || ' flags'
+    if neednumeric then families = families || ' numeric'
+    _flow = .lltargetflow..analysis.projected(reference _current,reference _profile,reference _cfg,functions,roots,families,_worklimit - _work,_bytelimit - _bytes)
+    _flowwork = 0; _flowbytes = 0
+    if _observing then call observerflow()
+    if settle() = 0 then return 0
+    return pointinventory()
+  /** Ask the native COPY/resource question for each returned root.
+   * Its uncertainty pins that return and its possible binding views. */
+  pointinventory: method = .int
+    i = .int; j = .int; f = .int
+    item = .lltarget..record; value = .lltarget..operand; body = .lltarget..body
+    returned = .lltargetflow..storagefact; binding = .lltargetflow..storagefact
+    catalog = .llrxascatalog..catalog()
+    do i = 1 to _current.records()
+      if charge(1) = 0 then return 0
+      item = _current.record(i); f = item.procedureid()
+      if f < 2 | _selected[f] = 0 | item.kind() <> 'instruction' then iterate
+      if catalog.returnsource(item.opcode()) = 0 | _cfg.physicaldeparture(item.id()) = 0 then iterate
+      value = item.operand(catalog.returnsource(item.opcode()))
+      if value.kind() <> 'R' then iterate
+      if emptyat(item.id(),value) then iterate
+      if value.bank() = 'r' then call _frames[f].pinreturn(value.index())
+      returned = _flow.storageat(item.id(),value.bank(),value.index()); body = _current.body(f)
+      returnframe_ref = reference _frames[f]; returnframe = dereference returnframe_ref
+      do j = 0 to body.locals() - 1
+        if charge(1) = 0 then return 0
+        if returnframe.kind(j) <> 2 then iterate
+        binding = _flow.storageat(item.id(),'r',j)
+        if returned.active() = 0 | binding.active() = 0 | returned.active() = binding.active() then call _frames[f].pinreturn(j)
+      end
+    end
+    return settle()
   fields: method = .object[]
     arg item = .lltarget..record
     if _edited[item.id()] then return _edits[item.id()].fields()
@@ -375,25 +460,24 @@ request: class
     action = .lltargettransfer..action; ref = .lltargettransfer..refview; value = .lltarget..operand
     binding = .lltargetflow..storagefact; returned = .lltargetflow..storagefact
     item = .lltarget..record; body = .lltarget..body
-    catalog = .llrxascatalog..catalog(); ordinal = .int; n = .int
+    catalog = .llrxascatalog..catalog(); ordinal = .int; n = .int; windowstart = .int
+    values = .object[]
     assembler setattrs affected,0
     assembler setattrs departures,0
     do i = 1 to _current.procedures()
       body = _current.procedure(i); f = body.functionid()
       if _selected[f] = 0 then iterate
-      ownership = _profile.ownedtreeeffects(f,_worklimit - _work,_bytelimit - _bytes)
+      ownership = _flow.ownershipinventory(f)
+      if _flow.status() <> 'ok' then return stop(_flow.message(),_flow.status())
       status = ownership.status()
-      if charge(ownership.usedwork(),ownership.usedbytes()) = 0 then return 0
-      if status = 'limit' | status = 'invalid' then return stop(ownership.reason(),status)
-      if ownership.valid() = 0 | ownership.directidentityfree() = 0 then iterate
-      affected[1] = f
       if settle() = 0 then return 0
-      beforework = _flow.usedwork(); beforebytes = _flow.usedbytes()
-      placement = lltargetnormalize..placement(reference _current,affected,_worklimit - _work,_bytelimit - _bytes,reference _flow)
-      sharedwork = _flow.usedwork() - beforework; sharedbytes = max(0,_flow.usedbytes() - beforebytes)
-      if charge(max(0,placement.reservedwork() - sharedwork),max(0,placement.reservedbytes() - sharedbytes)) = 0 then return 0
-      if placement.status() = 'limit' | placement.status() = 'invalid' then return stop(placement.message(),placement.status())
-      if placement.status() = 'keep' then call _frames[f].allow(1)
+      if status = 'limit' | status = 'invalid' then return stop(ownership.reason(),status)
+      if ownership.valid() = 0 then return stop('cleanup.ownership.owner.stale','invalid')
+      call _frames[f].allow(1)
+      if ownership.layoutobserved() then call _frames[f].allow(0)
+      do j = 0 to body.ownedlocals() - 1
+        if ownership.rootretirementneeded('r',j) then call _frames[f].pin(j)
+      end
     end
     do i = 1 to _current.records()
       item = _current.record(i); f = item.procedureid()
@@ -401,6 +485,7 @@ request: class
       _renderwork = _renderwork + item.operands() + item.registerrefs() + 1
       _ordinal[item.id()] = i
       if f < 2 then iterate
+      recordframe_ref = reference _frames[f]; recordframe = dereference recordframe_ref
       if item.kind() = 'label' then do
         value = item.operand(1); key = f || ':' || value.text()
         if charge(length(key) + 1,length(key) + 32) = 0 then return 0
@@ -411,6 +496,15 @@ request: class
         if value.bank() = 'r' then call _frames[f].touch(value.index(),i)
       end
       if item.kind() <> 'instruction' | _selected[f] = 0 then iterate
+      values = fields(item); windowstart = localwindow(item.opcode(),values)
+      if windowstart >= 0 then do
+        body = _current.body(f)
+        if charge(body.locals() - windowstart + 1) = 0 then return 0
+        /* Without a captured finite extent the real packed window reaches
+         * the local-bank boundary. Preserve only this physical suffix, not
+         * the unrelated prefix or the whole procedure's optimization. */
+        do j = windowstart to body.locals() - 1; call _frames[f].pin(j); end
+      end
       if catalog.returnsource(item.opcode()) > 0 & _cfg.physicaldeparture(item.id()) then do
         if charge(1,8) = 0 then return 0
         departures[departures[0] + 1] = item.id()
@@ -420,42 +514,25 @@ request: class
       if ordinal > 0 then do
         value = item.operand(1)
         if value.kind() = 'R' & value.bank() = 'r' then do
-          _previous[item.id()] = _frames[f].definition(value.index())
+          _previous[item.id()] = recordframe.definition(value.index())
           call _frames[f].define(value.index(),item.id())
         end
-      end
-      if instruction.complete('references') = 0 | instruction.complete('bindings') = 0 | instruction.complete('effects') = 0 | instruction.complete('observations') = 0 then call _frames[f].allow(0)
-      do j = 1 to instruction.references()
-        ref = instruction.ref(j)
-        if ref.kind() = 'window' then call _frames[f].allow(0)
-        if ref.kind() = 'address' & ref.addresskind() <> 'argument' then call _frames[f].allow(0)
       end
       do j = 1 to instruction.actions()
         if charge(1) = 0 then return 0
         action = instruction.action(j)
-        if wordpos(action.kind(),'unknown call select resize lifetime') > 0 then call _frames[f].allow(0)
-        if action.kind() = 'external' & action.intrinsicfootprint() = 0 then call _frames[f].allow(0)
-        if action.kind() = 'callback' then do
-          /* Physical return bookkeeping does not expose private cells.
-           * Keep the return and its source effects; an actual removed COPY
-           * still needs its independent point resource/hook proof. */
-          if _cfg.physicaldeparture(item.id()) then do
-            if wordpos(action.detail(),'catalog.callback.abi catalog.callback.departure') > 0 then do
-              if catalog.contextsynccontract() <> 'value-only-nonreentrant.v1' then call _frames[f].allow(0)
-              iterate
-            end
-          end
-          if _flow.callbackpossibleat(item.id(),j) & catalog.callbackvaluesurface(item.opcode()) <> 'bytes-snapshot' then call _frames[f].allow(0)
-        end
+        /* The shared root inventory already pins the actual identity/
+         * payload/exposed closure. Native COPY hooks remain point checks
+         * in quiet(), not a frame-wide eligibility theorem. */
         if wordpos(action.kind(),'link unlink swap') = 0 then iterate
-        if action.subject() < 1 then do; call _frames[f].allow(0); iterate; end
+        if action.subject() < 1 then iterate
         ref = _profile.ref(action.subject())
-        if ref.kind() = 'address' then do; call _frames[f].allow(0); iterate; end
+        if ref.kind() = 'address' then iterate
         if ref.bank() = 'r' then do
           call _frames[f].binding(ref.index())
           if action.kind() = 'link' then do
             n = _viewops[0] + 1; _viewops[n] = item.id()
-            _previousview[n] = _frames[f].view(ref.index())
+            _previousview[n] = recordframe.view(ref.index())
             call _frames[f].viewat(ref.index(),n)
           end
         end
@@ -466,25 +543,6 @@ request: class
             n = _links[0] + 1; _links[n] = item.id(); _linkactions[n] = j
           end
         end
-      end
-    end
-    /* An unknown returned source keeps its own COPY/hook and binding views.
-     * It cannot veto earlier independent cells merely because later I/O
-     * made its resource facts unknown. All view kinds are now inventoried. */
-    do i = 1 to departures[0]
-      item = _current.at(departures[i]); f = item.procedureid()
-      if _frames[f].allowed() = 0 then iterate
-      value = item.operand(catalog.returnsource(item.opcode()))
-      if value.kind() <> 'R' then iterate
-      if emptyat(item.id(),value) then iterate
-      if value.bank() = 'r' then call _frames[f].pinreturn(value.index())
-      returned = _flow.storageat(item.id(),value.bank(),value.index())
-      body = _current.body(f)
-      do j = 0 to body.locals() - 1
-        if charge(1) = 0 then return 0
-        if _frames[f].kind(j) <> 2 then iterate
-        binding = _flow.storageat(item.id(),'r',j)
-        if returned.active() = 0 | binding.active() = 0 | returned.active() = binding.active() then call _frames[f].pinreturn(j)
       end
     end
     return settle()
@@ -1272,7 +1330,7 @@ request: class
     value = .lltarget..operand; item = .lltarget..record; catalog = .llrxascatalog..catalog()
     ids = .int[]; refs = .int[]; reads = .int[]
     writes = .int[]; kills = .int[]; observations = .int[]; seen = .int[]; values = .object[]
-    name = .string; signature = .string; code = .int
+    name = .string; signature = .string; code = .int; windowstart = .int
     do i = 1 to _current.procedures()
       body = _current.procedure(i); f = body.functionid()
       if _frames[f].allowed() = 0 then iterate
@@ -1319,6 +1377,15 @@ request: class
           do k = 1 to values[0]; value = values[k] as .lltarget..operand; signature = signature || value.kind(); end
           code = catalog.find(name,signature)
           if code < 0 then return stop('cleanup.assignment.effective.signature')
+        end
+        windowstart = -1
+        if item.kind() = 'instruction' then windowstart = localwindow(code,values)
+        if windowstart >= 0 then do
+          /* The existing kernel retains implicit members and validates the
+           * entire adjacency group. Fixing its anchor also preserves the
+           * local/global boundary for an open packed count. */
+          call kernel.window(windowstart,body.locals() - windowstart)
+          call kernel.fixed(windowstart)
         end
         do k = 1 to values[0]
           value = values[k] as .lltarget..operand
@@ -1413,17 +1480,19 @@ request: class
       if _drop[item.id()] then iterate
       at = lltargetremap..copyorigin(graphref,item.origin(),reference draft,reference sources,reference origins)
       if item.kind() = 'procedure' then do
-        body = _current.body(f); target = draft.procedure(body.name(),_frames[f].extent(),at,body.expose(),body.entrykind())
+        headerframe_ref = reference _frames[f]; headerframe = dereference headerframe_ref
+        body = _current.body(f); target = draft.procedure(body.name(),headerframe.extent(),at,body.expose(),body.entrykind())
         bodies[f] = target as .object; iterate
       end
       values = fields(item)
       if f = 0 then do; ignored = draft.record(item.kind(),values,at); iterate; end
+      operandframe_ref = reference _frames[f]; operandframe = dereference operandframe_ref
       target = bodies[f] as .lltarget..bodydraft
       if item.kind() = '.traceevent' then do
         call objectarraydrop replacements
         do j = 1 to item.registerrefs()
           value = item.registerref(j); n = value.index()
-          if value.bank() = 'r' then n = _frames[f].assigned(n)
+          if value.bank() = 'r' then n = operandframe.assigned(n)
           replacements[j] = target.reg(value.bank(),n) as .object
         end
         values = lltarget..remapregisters(item,replacements)
@@ -1431,7 +1500,7 @@ request: class
       else do j = 1 to values[0]
         value = values[j] as .lltarget..operand
         if value.kind() <> 'R' then iterate
-        n = value.index(); if value.bank() = 'r' then n = _frames[f].assigned(n)
+        n = value.index(); if value.bank() = 'r' then n = operandframe.assigned(n)
         if n < 0 then return stop('cleanup.assignment.referenced.cell.absent')
         values[j] = target.reg(value.bank(),n) as .object
       end
@@ -1448,9 +1517,15 @@ request: class
     end
     _current = candidate; return 1
   run: method = .lltargetcleanup..result
-    watermark = .int
+    watermark = .int; branchmark = .int; reconsider = 0
     if _status <> 'ok' then return .result(_status,_reason,_original,_work,_bytes)
     if _affected[0] = 0 then return .result('keep','cleanup.no.change',_original,_work,_bytes)
+    /* Executable/module observation is a real edit boundary, separate from
+     * reference creation and per-root lifetime obligations. */
+    context = lltargetnormalize..codeview(reference _current,_worklimit - _work,_bytelimit - _bytes)
+    if charge(context.reservedwork(),context.reservedbytes()) = 0 then return .result(_status,_reason,_original,_work,_bytes)
+    if context.status() = 'unknown' then return .result('keep',context.message(),_original,_work,_bytes)
+    if context.status() <> 'keep' then return .result(context.status(),context.message(),_original,_work,_bytes)
     do
       do 1
         _phase = 'initial.facts'
@@ -1460,7 +1535,9 @@ request: class
         if permutations() = 0 then leave
         if forward() = 0 then leave
         if aliases() = 0 then leave
+        branchmark = _changes
         if branches() = 0 then leave
+        reconsider = _changes <> branchmark
         if liveness() = 0 then leave
         if dead() = 0 then leave
         if emptymaps() = 0 then leave
@@ -1469,7 +1546,24 @@ request: class
           if facts() = 0 then leave
         end
         _phase = 'results'; watermark = _changes
-        if _permuted then do; if forward() = 0 then leave; if aliases() = 0 then leave; if branches() = 0 then leave; end
+        if _permuted then do; if forward() = 0 then leave; if aliases() = 0 then leave; end
+        if _permuted | reconsider then do
+          /* The preceding render can make a downstream predicate known.
+           * Reconsider once, without repeating the complete cleanup. */
+          branchmark = _changes
+          if branches() = 0 then leave
+          if _changes <> branchmark then do
+            /* Effective operands let dead setup disappear before rendering.
+             * New control then needs only fresh structural reachability;
+             * earlier point proofs must not cross that owner revision. */
+            if liveness() = 0 then leave
+            if dead() = 0 then leave
+            if emptymaps() = 0 then leave
+            if render() = 0 then leave
+            if facts(0) = 0 then leave
+            watermark = _changes
+          end
+        end
         if liveness() = 0 then leave
         if dead() = 0 then leave
         if assignmentbindings() = 0 then leave

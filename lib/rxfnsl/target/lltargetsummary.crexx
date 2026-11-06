@@ -792,6 +792,7 @@ analysis: class
   callbackmay: method = .int
     arg sourceop = .int, ordinal = .int, site = 0, ?points = reference .lltargetflow..analysis
     flow = dereference _flow; if ?points then flow = dereference points
+    if flow.contractsonly() then return 1
     cfg_ref = flow.cfg(); cfg = dereference cfg_ref
     do i = 0 to cfg.outedges(sourceop)
       if site then do; if sitespend(1) = 0 then return 1; end
@@ -835,6 +836,7 @@ analysis: class
     arg sourceop = .int, site = .int, intrinsic = .int
     i = .int; hiddenabi = .int; proof = .lltargetflow..abicallbackfact; ignored = .int
     flow = dereference _flow; cfg_ref = flow.cfg(); cfg = dereference cfg_ref
+    if flow.contractsonly() then return 1
     profile_ref = flow.transfers(); profile = dereference profile_ref; instruction = profile.instruction(sourceop)
     hiddenabi = 0
     do i = 1 to instruction.actions()
@@ -1006,6 +1008,8 @@ analysis: class
     arg expose result = .row, instruction = .lltargettransfer..instruction, action = .lltargettransfer..action, profile = .lltargettransfer..profile
     domain = .lltargettransfer..domain; refview = .lltargettransfer..refview
     ignored = .int; i = .int
+    flow = dereference _flow
+    if flow.contractsonly() then do; call contractevent(result,instruction,action,profile); return; end
     kind = action.kind(); family = 'components'; key = '*'; whole = action.domain() = 0
     if kind = 'callback' then do
       /* One ABI aggregate below also includes non-action departure edges. */
@@ -1053,7 +1057,7 @@ analysis: class
     end
     definite = action.certainty() = 'must' & action.path() <> 'failure'
     if definite & action.path() = 'normal' then do
-      flow = dereference _flow; cfg_ref = flow.cfg(); cfg = dereference cfg_ref
+      cfg_ref = flow.cfg(); cfg = dereference cfg_ref
       do e = 1 to cfg.outedges(instruction.opid())
         edge = cfg.outedge(instruction.opid(),e)
         if cfg.edgefeasible(edge.id()) = 0 then iterate
@@ -1072,6 +1076,59 @@ analysis: class
       ignored = rowadd(result,family,'read',key,instruction.opid(),0)
       call symboliceffect(result,instruction,action.sourceid(),'read',key,profile,action.ordinal())
     end
+    return
+  /** Coarse construction effects consume canonical actions, never a point
+   * alias/value proof or a signal-route expansion. Missing bindings affect
+   * only the argument/result clause rather than all scalar families. */
+  contractevent: method = .void
+    arg expose result = .row, instruction = .lltargettransfer..instruction, action = .lltargettransfer..action, profile = .lltargettransfer..profile
+    ignored = .int
+    instruction_ref = reference instruction; executing = dereference instruction_ref
+    action_ref = reference action; effect = dereference action_ref
+    profile_ref = reference profile; transfers = dereference profile_ref
+    kind = effect.kind(); key = '*'
+    if kind = 'callback' then do
+      if transfers.callnumericisolated(executing.opid()) then return
+      ignored = rowunknown(result,'signals')
+      if abiaction(action) then return
+      ignored = rowunknown(result,'numeric'); ignored = rowunknown(result,'arguments'); ignored = rowunknown(result,'return')
+      return
+    end
+    if kind = 'unknown' then do
+      ignored = rowunknown(result,'effects'); ignored = rowunknown(result,'arguments'); ignored = rowunknown(result,'return')
+      ignored = rowunknown(result,'signals'); ignored = rowunknown(result,'numeric')
+      return
+    end
+    if kind = 'raise' then do
+      literal = effect.literal()
+      if effect.sourcekind() = 'literal' & literal.kind() = 'S' then key = literal.text()
+      else ignored = rowunknown(result,'signals')
+      ignored = rowadd(result,'signals','raise',key,executing.opid(),0)
+      return
+    end
+    if kind = 'context' then do
+      if effect.domain() > 0 then do; domain = transfers.domain(effect.domain()); key = domain.key(); end
+      else ignored = rowunknown(result,'numeric')
+      ignored = rowadd(result,'numeric','write',key,executing.opid(),0)
+      return
+    end
+    if kind = 'call' then do; ignored = rowadd(result,'calls','call',effect.detail(),executing.opid(),0); return; end
+    if kind = 'return' then do
+      ignored = rowadd(result,'return','return','*',executing.opid(),0)
+      if effect.sourcekind() = 'reference' then do
+        returned = transfers.ref(effect.sourceid())
+        if returned.bank() = 'a' & returned.index() > 0 then ignored = rowadd(result,'return','alias','argument.' || returned.index(),executing.opid(),0)
+        else ignored = rowunknown(result,'return')
+      end
+      return
+    end
+    if wordpos(kind,'write transport derive clear resize lifetime link swap') = 0 then return
+    if effect.subject() = 0 then do; ignored = rowunknown(result,'arguments'); return; end
+    view = transfers.ref(effect.subject())
+    if view.kind() = 'address' | view.bank() <> 'a' then do; ignored = rowunknown(result,'arguments'); return; end
+    if view.index() < 1 then return
+    ignored = rowadd(result,'arguments','write','argument.' || view.index(),executing.opid(),0)
+    if wordpos(kind,'write transport derive resize') > 0 then ignored = rowadd(result,'arguments','retain','argument.' || view.index(),executing.opid(),0)
     return
   /** Cold exit metadata is executable only on its edge, not at the
    * declaration. Summaries expose those writes and saved-base reads through
@@ -1116,6 +1173,7 @@ analysis: class
     action = .lltargettransfer..action; instruction = .lltargettransfer..instruction
     f = .int; i = .int; j = .int; n = .int; c = .int; e = .int; ignored = .int; added = .int
     target = .int; changed = .int; familyordinal = .int; controlmask = .int
+    family = .string
     do
       if _worklimit < 1 | _bytelimit < 1 then do; ignored = fail('limit','target.summary.budgets'); return; end
       if <refvalid>(_flow) = 0 then do; ignored = fail('invalid','target.summary.owner.expired'); return; end
@@ -1130,6 +1188,15 @@ analysis: class
       do f = 2 to index.functions()
         _direct[f] = .row() as .object; _returnpossible[f] = 0; _returnunknown[f] = 0
         _callfirst[f] = 0; _callcount[f] = 0; _retfirst[f] = 0; _retcount[f] = 0
+        if flow.contractsonly() then do
+          direct = _direct[f] as .row
+          do familyordinal = 1 to 12
+            family = word('references components flags order control values observations ownership globals bindings framecontrol failure',familyordinal)
+            ignored = rowunknown(direct,family)
+          end
+          _direct[f] = direct as .object
+          _returnunknown[f] = 1
+        end
         if flow.includes(f) = 0 then do
           direct = _direct[f] as .row; ignored = rowunknown(direct,'*'); _direct[f] = direct as .object
           _returnunknown[f] = 1
@@ -1172,6 +1239,7 @@ analysis: class
             _retcount[f] = _retcount[f] + 1
           end
         end
+        if flow.contractsonly() = 0 then do
         do e = 1 to cfg.outedges(record.id())
           if spend(e + 1) = 0 then return
           edge = cfg.outedge(record.id(),e)
@@ -1182,6 +1250,7 @@ analysis: class
         if abimay(record.id()) then do
           if reserve(512) = 0 then return
           call abiunknown(direct)
+        end
         end
         if _status <> 'building' then return
         if direct.isunknown('control') | direct.isunknown('signals') then _returnunknown[f] = 1
@@ -1238,6 +1307,10 @@ analysis: class
       end
       /* Least fixed point of finite normal-return paths. A recursive call
        * with no returning base case cannot justify its own continuation. */
+      if flow.contractsonly() then do
+        do f = 2 to index.functions(); _returnpossible[f] = _retcount[f] > 0; end
+        _status = 'ok'; return
+      end
       changed = 1
       do while changed & _status = 'building'
         changed = 0
@@ -1664,18 +1737,23 @@ analysis: class
    * remain unknown; hooks conservatively include every represented numeric
    * field. Potential outward edges use the same fields in cold metadata, while
    * internal/resuming handlers retain the current view. Async timing does not
-   * demand an instruction-by-instruction restoration proof. */
+   * demand an instruction-by-instruction restoration proof. Structural mode
+   * requests only the may-change fields and saved values: it neither proves
+   * point constants/preservation nor enumerates the optional cold-edge list. */
   contextrestoration: method = .lltargetsummary..restorationfact
-    arg sourceop = .int, ?points = reference .lltargetflow..analysis
+    arg sourceop = .int, ?points = reference .lltargetflow..analysis, mode = 'precise'
     domains = .int[]; modes = .string[]; getters = .string[]; setters = .string[]
     literals = .lltarget..operand[]; saveordinals = .int[]; exits = .int[]; coldexits = .int[]; noexits = .int[]
     i = .int; j = .int; k = .int; d = .int; ordinal = .int; field = .int; code = .int; saves = 0
     name = .string
     potentialcold = 0; unknowncold = 0; representedcold = .int; overlap = .int; coldmask = .int; sourceregion = .int; preserved = .int
+    copyneeded = .int; copyview = .lltargettransfer..refview; returnedvalue = .lltarget..operand
+    ownership = .lltargettransfer..ownershipfact
     result = .restorationfact
     providerfunction = 0; item = .lltarget..record; domain = .lltargettransfer..domain
+    if wordpos(mode,'precise structural') = 0 then return restorationfailure(sourceop,0,'target.context.restore.mode.invalid','invalid')
     if sitebegin(sourceop) = 0 then return restorationfailure(sourceop,0,_sitefailure,'limit')
-    if ?points = 0 & sourceop <= _restorepresent[0] then do; if _restorepresent[sourceop] then return _restorefacts[sourceop]; end
+    if mode = 'precise' & ?points = 0 & sourceop <= _restorepresent[0] then do; if _restorepresent[sourceop] then return _restorefacts[sourceop]; end
     flow = dereference _flow; owner = flow.owner(); source = dereference owner
     profile_ref = flow.transfers(); profile = dereference profile_ref; cfg_ref = flow.cfg(); cfg = dereference cfg_ref
     catalog = .llrxascatalog..catalog(); called = source.at(sourceop)
@@ -1691,6 +1769,11 @@ analysis: class
     bodyflow = view.points(); flow = dereference bodyflow; source = dereference provider_ref
     profile_ref = view.transfers(); profile = dereference profile_ref; cfg_ref = view.cfg(); cfg = dereference cfg_ref
     body = view.body()
+    if mode = 'structural' then do
+      ownership = flow.ownershipinventory(providerfunction)
+      if flow.status() <> 'ok' then return restorationfailure(sourceop,providerfunction,flow.reason(),flow.status())
+      if ownership.status() = 'limit' then return restorationfailure(sourceop,providerfunction,ownership.reason(),'limit')
+    end
     if sitespend(body.records() * 8 + max(0,sourceop - _restorepresent[0]) + 1) = 0 | sitereserve(body.records() * 24 + max(0,sourceop - _restorepresent[0]) * 24 + 192) = 0 then return restorationfailure(sourceop,providerfunction,_sitefailure,'limit')
     do i = 1 to body.records()
       item = body.record(i)
@@ -1711,10 +1794,22 @@ analysis: class
       if item.kind() = 'instruction' then do
         if catalog.returnkind(item.opcode()) > 0 then exits[exits[0] + 1] = item.id()
       end
-      if item.kind() = 'procedure' | flow.reached(item.id()) = 0 then iterate
+      if item.kind() = 'procedure' then iterate
+      if mode = 'precise' then do; if flow.reached(item.id()) = 0 then iterate; end
       instruction = profile.instruction(item.id())
-      if instruction.complete('numeric') = 0 then return restorationfailure(sourceop,providerfunction,'target.context.restore.effects.unproved')
       allfields = 0; numericisolated = profile.callnumericisolated(item.id())
+      if instruction.complete('numeric') = 0 then do
+        if mode = 'structural' then allfields = 1
+        else return restorationfailure(sourceop,providerfunction,'target.context.restore.effects.unproved')
+      end
+      if mode = 'structural' & item.kind() = 'instruction' then do
+        /* Register RETURN performs source COPY before restoring the parent
+         * numeric view. This genuine hook differs from F5 finalization. */
+        if catalog.returnkind(item.opcode()) = 2 then do
+          returnedvalue = item.operand(catalog.returnsource(item.opcode()))
+          if ownership.rootcopyfree(returnedvalue.bank(),returnedvalue.index()) = 0 then allfields = 1
+        end
+      end
       do j = 1 to instruction.actions()
         if sitespend(1) = 0 then return restorationfailure(sourceop,providerfunction,_sitefailure,'limit')
         action = instruction.action(j)
@@ -1724,7 +1819,17 @@ analysis: class
            * unrelated callbacks, delivery edges and concrete writes below
            * retain their own numeric restoration obligations. */
           if numericisolated = 0 then do
-            if callbackmay(item.id(),j,1,bodyflow) then allfields = 1
+            if mode = 'structural' then do
+              copyneeded = 1
+              if action.subject() > 0 then do
+                copyview = profile.ref(action.subject())
+                if copyview.kind() = 'explicit' & copyview.extentknown() & copyview.extent() = 1 then do
+                  if ownership.rootcopyfree(copyview.bank(),copyview.index()) then copyneeded = 0
+                end
+              end
+              if copyneeded then allfields = 1
+            end
+            else if callbackmay(item.id(),j,1,bodyflow) then allfields = 1
             if _sitefailure <> '' then return restorationfailure(sourceop,providerfunction,_sitefailure,'limit')
           end
         end
@@ -1733,8 +1838,18 @@ analysis: class
         if d < 1 | d > profile.domains() then return restorationfailure(sourceop,providerfunction,'target.context.restore.domain.unrepresented')
         domain = profile.domain(d)
         if domain.kind() <> 'context' then return restorationfailure(sourceop,providerfunction,'target.context.restore.domain.unrepresented')
+        /* UNKNOWN is a dependency top, not a sixth numeric setting. The
+         * construction contract restores every public field conservatively;
+         * precise clients still require their existing effect proof. */
+        if mode = 'structural' & domain.nativebit() = 512 then do
+          allfields = 1
+          iterate
+        end
         if addoutput(domains,d) = 0 then return restorationfailure(sourceop,providerfunction,_sitefailure,'limit')
       end
+      /* Construction needs a may-change set, not signal phase/destination
+       * precision. Its cold region consumes the same selected fields. */
+      if mode = 'precise' then do
       do j = 1 to cfg.outedges(item.id())
         if sitespend(j + 1) = 0 then return restorationfailure(sourceop,providerfunction,_sitefailure,'limit')
         edge = cfg.outedge(item.id(),j)
@@ -1764,6 +1879,7 @@ analysis: class
           end
         end
       end
+      end
       /* A complete numeric callback footprint needs every public field.
        * An absent domain is missing evidence, never an unchanged field. */
       if allfields then do field = 1 to 5
@@ -1779,6 +1895,7 @@ analysis: class
         if represented = 0 then return restorationfailure(sourceop,providerfunction,'target.context.restore.domain.unrepresented')
       end
     end
+    if mode = 'structural' & potentialcold > 0 then unknowncold = 1
     if unknowncold & potentialcold > 0 then do
       representedcold = 0
       if sitespend(profile.domains() + 1) = 0 then return restorationfailure(sourceop,providerfunction,_sitefailure,'limit')
@@ -1795,6 +1912,7 @@ analysis: class
     retaineddomains = .int[]
     do i = 1 to domains[0]
       preserved = 1
+      if mode = 'structural' then preserved = 0
       if unknowncold then do
         domain = profile.domain(domains[i]); coldmask = domain.nativebit()
         assembler iand overlap,potentialcold,coldmask
@@ -1839,10 +1957,12 @@ analysis: class
           if candidate.kind() = 'context' & candidate.nativebit() = domain.nativebit() then callerdomain = d
         end
         if callerdomain = 0 then return restorationfailure(sourceop,providerfunction,'target.context.restore.caller.domain.unrepresented')
-        point = incoming.componentat(sourceop,'context',0,callerdomain); literal = point.literal()
         modes[i] = 'saved'; saveordinals[i] = 0; literals[i] = .lltarget..operand()
-        if point.known() & literal.kind() = 'I' then do; modes[i] = 'literal'; literals[i] = literal; end
-        else do; saves = saves + 1; saveordinals[i] = saves; end
+        if mode = 'precise' then do
+          point = incoming.componentat(sourceop,'context',0,callerdomain); literal = point.literal()
+          if point.known() & literal.kind() = 'I' then do; modes[i] = 'literal'; literals[i] = literal; end
+        end
+        if modes[i] <> 'literal' then do; saves = saves + 1; saveordinals[i] = saves; end
         if modes[i] = 'literal' then setterop = catalog.find(setter,'I')
         if setterop < 0 then return restorationfailure(sourceop,providerfunction,'target.context.restore.lowering.unproved')
         if catalog.contextwritemask(setterop) <> domain.nativebit() then return restorationfailure(sourceop,providerfunction,'target.context.restore.lowering.unproved')
@@ -1851,7 +1971,7 @@ analysis: class
       end
       result = .restorationfact.bound(.siteproof(reference self,'proved'),sourceop,providerfunction,domains,modes,getters,setters,literals,saveordinals,saves,exits,coldexits,view)
     end
-    if ?points = 0 then do; _restorefacts[sourceop] = result; _restorepresent[sourceop] = 1; end
+    if mode = 'precise' & ?points = 0 then do; _restorefacts[sourceop] = result; _restorepresent[sourceop] = 1; end
     return result
   procedure: method = .lltargetsummary..summary
     arg functionid = .int, mode = 'transitive'

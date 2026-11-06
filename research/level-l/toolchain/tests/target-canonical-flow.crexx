@@ -344,7 +344,7 @@ signalpolicy: procedure = .int
  *   BNE done,a0,0 ; LINKARG r0,a0,0  => private zero (EQ=2).
  *   BLE done,a0,0 ; LOAD a0,0 ; use  => changed value, private zero.
  *   BLE join,a0,0 ; BR join ; join: use => all outcomes, no edge dominance.
- * The unknown-pointer prefix deliberately loses scalar IDs before the guard;
+ * The unknown-pointer literal write joins distinct scalar IDs before the guard;
  * the same-storage no-write path still establishes positivity. An independently
  * initialized second cell with ID zero does not inherit that constraint. */
 integerpredicate: procedure = .int
@@ -368,8 +368,10 @@ integerpredicate: procedure = .int
     ignored = one(body,'null',body.reg('r',1),at)
     fields[1] = body.reg('r',0) as .object; fields[2] = body.reg('a',0) as .object; fields[3] = .lltarget..operand.integer(0) as .object
     ignored = body.emit('linkarg',fields,at)
-    call objectarraydrop fields; fields[1] = body.reg('r',0) as .object; fields[2] = body.reg('a',0) as .object
-    ignored = body.emit('icopy',fields,at)
+    /* A literal writer reads no dirty local. Writing the count's same value
+     * through this unresolved pointer would legitimately preserve its ID. */
+    call objectarraydrop fields; fields[1] = body.reg('r',0) as .object; fields[2] = .lltarget..operand.integer(1) as .object
+    ignored = body.emit('load',fields,at)
   end
   call objectarraydrop fields; fields[1] = .lltarget..operand.symbol('done') as .object
   if mode = 'join' then fields[1] = .lltarget..operand.symbol('join') as .object
@@ -461,6 +463,10 @@ integerpredicate: procedure = .int
     end
     value = flow.componentat(guarded,'a',0,integer)
     failures = failures + check(value.valueid() = 0,'unknown addressed write actually exercises zero-ID fallback ' || mode)
+    if mode = 'different-zero-id' then do
+      otherzero = flow.componentat(observed,'r',1,integer)
+      failures = failures + check(otherzero.valueid() = 0 & otherzero.availability() = 'defined' & otherzero.known() = 0,'independent defined-unknown cell also exercises zero-ID inequality')
+    end
   end
   if mode = 'positive' then do
     ignored = flow.limitremaining(1,67108864)
