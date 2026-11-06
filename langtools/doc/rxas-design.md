@@ -299,7 +299,7 @@ the versioned low-level catalogue row for tooling; prefer the named methods.
 `rxfnsl-target` is a separate optional research image, built explicitly with
 `cmake --build cmake-build-debug --target rxfnsl_target`. It contains `lltarget`,
 `lltargettransfer`, `lltargetcfg`, `lltargetremap`, `lltargetflow`,
-`lltargetbodyview`, `lltargetsummary` and `lltargetnormalize`. Its import/runtime
+`lltargetbodyview`, `lltargetsummary`, `lltargetnormalize` and `lltargetcleanup`. Its import/runtime
 closure includes the core, analysis and RXAS images plus `library.rxbin`.
 Enable `CREXX_BUILD_TARGET_IO=ON` and build `rxfnsl_target_io` for the prepared
 RXAS grammar and `llrxasinput`/`llrxasoutput` adapters. Parsing requests use the
@@ -311,8 +311,13 @@ facts, bounded procedure summaries and ordinary dirty-read normalization.
 The [target-analysis consumer map](../../docs/ai-context/RXAS_ASSEMBLER.md#level-l-target-analysis-consumer-map)
 names APIs, maintained controls and uncertainty boundaries. The
 [authoritative plan](../../research/level-l/toolchain/PLAN.md#phase-2--complete-the-shared-level-l-foundation)
-owns qualification; completion of this foundation does not qualify inliner2
-or the future Level L assembler/linker.
+owns baseline acceptance. Completed shared API contracts and their independent
+owner controls do not qualify inliner2 or the future Level L assembler/linker.
+The ordinary optimization assessment establishes finite loop/alias/clobber
+correctness, but misses the easy branch hand target and shows multi-second
+tiny-case cleanup cost. No generally efficient or default-ready optimizer is
+claimed. The plan's source/API inventory separates retained capabilities from
+selected experiment removals and final baseline qualification.
 
 `lltargettransfer.profile.localdependency(operation)` exposes exact static
 same-owner direct-call dependencies without requiring point evaluation. Native
@@ -335,11 +340,62 @@ There is no transfer of facts across rewritten module revisions.
 
 `analysis.scopedroots(owner,profile,cfg,functionids,work,bytes)` seeds that same
 closure with a nonempty `.int[]` of valid procedure IDs. Empty/invalid roots
-return invalid rather than implying whole-owner proof. Cleanup selects all
-affected procedures plus the named `main` ingress required by placement;
-dependency bodies supply facts but are transformed only when selected. Dynamic
+return invalid rather than implying whole-owner proof. Dependency bodies supply
+facts but are transformed only when selected. Dynamic
 inventory queries skip unselected bodies. Canonical profile/CFG, metadata maps
 and liveness indexes retain their full-owner structural contract.
+
+`analysis.contracts(owner,profile,cfg,functionid=0,work,bytes)` validates those
+same exact structural owners without scalar execution. It supplies static or
+enrolled executable-body selection and encoded argument counts; register-valued
+counts remain unknown. Boolean `reached()` uses the existing handler-aware CFG
+only when local destinations are complete; otherwise it conservatively covers
+scoped records. This is a control fact, not a selected scalar execution path.
+Point values, bindings, lifetimes, resources and
+entry/ABI observation completeness are not granted by this construction mode.
+Inliner construction trusts published signatures/conventions and uses coarse
+effects; original dirty-read normalization keeps its proper shared facts once.
+Cloning normalized bodies does not repeat a complete scalar proof after each edit.
+
+`analysis.projected(owner,profile,cfg,functionids,roots,families,work,bytes)` is
+the optional point-optimization path. `roots` is an `.object[]` of bound register
+operands from that exact owner. Families are `bindings`, `lifetime`, `integer`,
+`numeric`, `resources`, `values` and `flags`; typed source/binding dependencies
+enlarge only the demanded closure. Canonical domain IDs remain unchanged.
+The selected domains are a union across the requested roots, rather than a
+separate exact domain set for each root. A real flag consumer can therefore
+request the flag family across that closure; this is not per-bit minimality.
+Omitted root/family facts return explicit unknown, never entry, dirty, defined or
+absent evidence, and projected analysis grants no full entry-observation certificate.
+Procedure entries omit unrelated procedures' binding/lifetime facts. Unresolved
+component/flag writes use scoped invalidation bitsets rather than eager descriptor
+joins over every supported store. Definite writes clear their coordinate; state
+joins preserve either predecessor's uncertainty. COW, equality and accounting
+include those masks, with grouped words supporting larger custom domain sets.
+Ordinary full-analysis factories retain their precise client contract.
+Projected foreign-resume joins only requested supported stores and selected
+component/flag domains; support-wide lifetime/capacity effects remain separate.
+Compact lookup layout and invalidation masks remain internal to the same arena.
+Public storage/domain/entry identities stay canonical. Immutable checkpoints,
+copy-on-write mutation, copied-owner reanchoring, equality and accounting include
+the actual retained representation. Omitted coordinates have neither entry facts
+nor explicit membership/writes; zero scalar demand remains projected, never a
+fallback to full entry facts. These controls do not imply minimum per-root or
+per-bit demand, or elapsed improvement.
+
+The candidate/pair demand backend and its cleanup integration are selected for
+exclusion from the baseline: their finite functional controls established no
+practical advantage. They are not part of this guide's
+qualified capability claims; the [research disposition](../../research/level-l/toolchain/doc/inlining.md#demand-and-comparison-checkpoint--retained-ids)
+retains the stopped experiment's scope. No missing projected fact may become an
+absence, dirty-read, point/ABI or entry-observation certificate.
+
+Known local handlers keep control and visible effects; returning-handler effects
+apply at continuation. Procedure-exiting sinks can retain frozen checkpoints and
+reconstruct detailed edge state on demand, without dropping mandatory final
+observations. Unknown local destinations retain conservative reachability.
+Valid omitted action/callback queries return unknown/possible; invalid source,
+action and edge contracts remain checked. Ordinary full clients are unchanged.
 
 `profile.entrynumeric(functionid,contextbit)` supplies a VM-owned integer
 literal only for the checked program-default root's entry. Ordinary callable
@@ -359,9 +415,22 @@ Actual edge-region/cold-action and control/ownership facts remain unknown.
 Invalid regions, nonancestor destinations and missing numeric domains still
 refuse. This upper bound may include inactive metadata and uses existing
 literal-or-GET/save lowering; it invents no selected exit or runtime guard.
+`contextrestoration(operation,?points,mode='structural')` instead requests a
+construction may-change mask, without point-value or signal-route solving.
+Unchanged fields need no save; possibly changed fields use ordinary GET before
+the clone and SET on required exits. The default `precise` mode remains available
+for later optimization, including literal restoration and redundant-save removal.
+Unproved native COPY callbacks may still widen the numeric save set. This is
+not an exact alias or scalar summary. UNKNOWN512 is a dependency-top sentinel,
+not a sixth public setting; structural restoration widens it to the existing
+five fields. Its direct field oracle belongs to affected baseline QA. Unused
+coarse procedure-query wrappers are excluded from the baseline; the qualified
+underlying summaries remain.
 
-Target draft finish accounts the generic verifier's sorted name index, its
-uncertain-name fallback and the unchanged mutable constructor scans separately.
+Target drafts opt into immutable deferred name admission in the generic arena,
+so cross-row constructor scans are replaced by mandatory publication verification.
+Finish still accounts row/payload work, sorted name indexes, uncertain-name
+fallback and scratch; only the eliminated constructor scan fee is absent.
 The shared module result's `status()` is `ok`, `invalid` or `limit`; the exact
 `LL_RESOURCE_LIMIT:` diagnostic prefix keeps resource refusal distinct from
 malformed input. Failed construction publishes no partial candidate.
@@ -404,6 +473,24 @@ absence throughout the procedure's original owned trees. Consumers with known
 owned clone roots can ask once rather than repeat point/exit queries for every
 root. `ownedtreeat` retains point-specific storage and ownership checks. Neither
 query treats unrelated numeric work or pointer aliases as reference creation.
+The same inventory provides `rootidentity(bank,index)` and `rootpayload(bank,index)`:
+0 means absent, 1 conservatively possible/needed and 2 unknown.
+`rootretirementneeded(bank,index)` is false only
+when both are absent for an original-owned local or the owned `a0` count cell.
+The identity target of MKREF and its descriptor carrier have independent duties;
+an unrelated scalar root is not pinned by their existence. `rootcopyfree(bank,index)` and
+the coarse `returnpayload()`/`returncopyfree()` facets separately describe native
+COPY hooks and returned descriptor payload. They do not imply native finalization
+or arbitrary scalar contents absent. `flow.ownershipinventory(functionid)` reuses
+this exact profile-bound inventory without invoking the point solver; stale,
+limited or unresolved selectors cannot license a retirement omission.
+Persistent exact-profile structural summaries charge their actual cold
+construction once. Observer OFF/ON accounting comparisons use matching initial
+profile-cache states; a cold construction and a warm lookup do different work.
+`layoutobserved()` separately retains physical frame layouts for real reflection
+and parent-observing handler envelopes, including otherwise-unused tail slots.
+Reference creation alone does not grant that frame-wide authority. Executable
+or module observations retain the shared code-view edit boundary.
 
 The canonical catalogue exposes `integerbranchrelation(opcode)` as an LT=1,
 EQ=2, GT=4 outcome subset and `integerbranchleft/right(opcode)` as one-based
@@ -524,7 +611,8 @@ requiring its runtime length to be constant. Distinct placement is valid when
 optional lifetime sharing is unproved.
 
 `lltargetcleanup..cleanup(reference owner,affected,work=1000000,bytes=67108864,
-entries=1000000)` runs optional bounded cleanup after construction on a validated
+entries=1000000,?observer=reference .llgraphobserve..session,parent=0)` runs
+optional bounded cleanup after construction on a validated
 exact target module. `affected` is a `.string[]` of procedure names. It rebuilds
 the affected canonical profile/CFG/flow premises after dependent rewrite batches;
 callee facts from before cloning never authorize caller omission. The owned
@@ -534,6 +622,13 @@ failure, `result()` is the original validated module; no partial edit escapes.
 The enclosing request debits returned work and bytes even on refusal. Scalar
 storage remains distinct; only checked binding pairs with complete arrival and
 retirement coverage share without a whole-value reset.
+An implicit canonical `windowafter:N` operand is location-sensitive, not merely
+an integer count. Cleanup retains its local anchor and bounded suffix, including
+unseen members, and supplies the allocation kernel's existing window/fixed-anchor
+constraints. Scalar substitutions cannot shift that window independently of its
+actuals or the local/global boundary; unrelated prefix cells remain eligible.
+An unproved finite extent retains that bounded local suffix; it does not claim
+the smallest possible packed window.
 Inliner2 request/results retain this optional outcome through `cleanupstatus()`,
 `cleanupmessage()`, `cleanupwork()` and `cleanupbytes()`. Counters are part of the
 existing request total; reading snapshots asks no proof. Disabled cleanup has
@@ -609,9 +704,8 @@ solver, weaker equality or changed request default follows from this reuse.
 
 ## Focused proof observer
 
-IN2-DIAG01 in the [toolchain plan](../../research/level-l/toolchain/PLAN.md)
-owns qualification of the shared observer. Its generic objects, strict keys,
-passive snapshots, bounds and subproof contract belong to the
+The shared observer is locally qualified independently of inliner completion.
+Its generic objects, strict keys, passive snapshots, bounds and subproof contract belong to the
 [IR guide](ir-design.md#passive-graph-and-proof-observation-implementation-contract).
 The target package supplies adapters to existing facts and decisions; it adds no
 solver, executable certificate, VM instruction or frontend policy.
@@ -691,6 +785,18 @@ additional equality/proof traversals are not observer reads. Temporary diagnosti
 output is inspected and deleted, never retained as a trace archive in Git.
 
 ## Maintained checks and current boundary
+
+Independent shared-target controls live under
+`research/level-l/toolchain/tests/`; they exercise APIs without requiring a
+successful inliner outcome:
+
+| Owner controls | Contract boundary |
+|---|---|
+| `target-flow.crexx` | Components/individual flags, binding/lifetime/resource distinctions, supported unknown writes, immutable checkpoints, projected omissions, definite-write/merge and copied-owner lifetime. A proof result is not a general precision or speed guarantee. |
+| `target-summary.crexx`, `target-context-restoration.crexx` | Direct/transitive conservative summaries and zero/one-field structural restoration; precise and structural modes do not grant each other's certificates. |
+| `foundation-normalize.crexx`, `target-scope-flow.crexx`, `target-signal-cfg.crexx` | Dirty-entry and physical-observer boundaries, exact scoped ownership and real handler/control alternatives. |
+| `target-draft-budget.crexx`, `target-cold-metadata.crexx` | Checked publication, resource/error atomicity and executable metadata relocation/ownership. |
+| `target-proof-observer.crexx` | Passive observation with equal initial cache state and unchanged normal work/bytes; completed counters and history loss remain distinct. |
 
 `langtools/tests/library/ts_llrxas.crexx` supplies independent target examples,
 live-frame reduction, inclusive interference, resets/origins, windows, TRACE

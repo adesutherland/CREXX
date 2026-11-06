@@ -156,9 +156,10 @@ Unknown is distinct from false; it prohibits the affected rewrite. Arbitrary
 `llireffects`. It imports only the ordinary B library; it knows no instruction,
 frontend, RXAS or inliner. The same request-owned recorder serves graph work and
 semantic proof clients. This is observation of existing algorithms, not a solver,
-proof cache, scheduler or serialized proof format. IN2-DIAG01 in the
-[toolchain plan](../../research/level-l/toolchain/PLAN.md) owns implementation and
-qualification status; wider analyses need not depend on the target package.
+proof cache, scheduler or serialized proof format. This section owns the
+implemented, locally qualified observer contract (IN2-DIAG01); wider analyses
+need not depend on the target package. The [toolchain plan](../../research/level-l/toolchain/PLAN.md)
+owns current work and acceptance, not observer API semantics.
 
 The public objects are `focus`, `session` and read-only `event` views:
 
@@ -679,7 +680,14 @@ fast path. Uncertain prefixes, including ordinary I/N-prefixed names, retain the
 original loose comparisons against all relevant prior rows, including
 cross-bucket pairs. Exports keep strict text
 identity. This is not an all-name n-log-n claim: exceptional comparisons and
-mutable constructor scans remain bounded separately. `arena.namebounds()`
+ordinary eager constructor scans remain bounded separately. Bulk consumers may
+construct `arena(contract,entries,bytes,deferrednames=1)`: this immutable option
+defers only cross-row function/block/slot/export duplicate scans to mandatory
+freeze. Ordinary construction defaults to eager rejection. Types, ownership,
+lifecycle, reservations, empty-name checks and the already-exported guard remain
+immediate; deferred drafts cannot publish without the same complete verifier.
+No cache, mutable toggle or alternate name identity is introduced.
+`arena.namebounds()`
 reports the populated count, maximum byte width, exceptional count and summed
 byte width used by consumers' verification preflight; it does not certify rows.
 Bad pool IDs remain for checked row reads. Malformed UTF8 during bounded name
@@ -985,3 +993,10 @@ observable output effect and are ineligible for constant replacement.
 The independent [semantic-service fixture](../tests/library/ts_llirservices.crexx)
 defines a small non-C/G arithmetic family, a target lowering, and flow examples.
 It demonstrates that the generic library has no compiler-family dependency.
+
+The [IR owner](../tests/library/ts_llir.crexx) covers checked construction,
+publication, codec and owned lifecycle, including eager versus deferred name
+admission. The [optimizer owner](../tests/library/ts_lloptimise.crexx) separately
+covers registered folding, control/slot cleanup, barriers and independent
+interpretation. These generic controls qualify their bounded contracts, not
+RXAS adapter precision, loop/alias performance or general compiler readiness.

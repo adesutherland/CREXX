@@ -28,15 +28,16 @@ never a truncated successful result. Capture cannot be selected after lexing.
 
 ## Proposed target-toolchain research
 
-The [single target-toolchain plan](toolchain/PLAN.md) proposes a B/L RXAS
-assembler, RXBIN reassembler, module linker and shared instruction inliner,
-with explicit final-stage L validation. The selected
-[standalone inliner](toolchain/PLAN.md#selected-standalone-inliner-outcome)
-now has an approved VM → shared Level L → fresh inliner2 delivery sequence,
-independently of complete assembler/codec/linker delivery. The initial IN2
-proof, wider INL outcomes and all TGT criteria remain open. This neither closes
-this programme's criteria nor changes the separate C delivery or develop
-QA/publication scope. The assembler's [RXAS-CHECK-01 correctness-checking roadmap](toolchain/PLAN.md#rxas-correctness-checking-roadmap) explicitly includes component-level initialization, control/lifetime checks and post-transformation validation.
+The [single target-toolchain plan](toolchain/PLAN.md) now owns the qualified
+Level L baseline, API disposition and ordinary-optimization defects. The
+[general RXAS inliner](toolchain/PLAN.md#selected-standalone-inliner-outcome)
+stopped incomplete after its practical checkpoint: limited expansions work,
+but useful completed default-allowance crossed cleanup failed. A genuinely
+simple contract-only linker alternative was not evaluated. Broader INL and
+future assembler/codec/linker TGT criteria remain unmet, separately from this
+programme and C delivery. The [RXAS-CHECK-01 roadmap](toolchain/PLAN.md#rxas-correctness-checking-roadmap)
+retains component initialization, control/lifetime and post-transform validation
+requirements. No local baseline work implies broader QA or publication.
 
 <a id="current-action-ir-schema-reads"></a>
 
