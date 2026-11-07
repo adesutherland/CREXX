@@ -806,7 +806,7 @@ analysis: class
     return 0
   abiaction: method = .int
     arg action = .lltargettransfer..action
-    return action.kind() = 'callback' & wordpos(action.detail(),'catalog.callback.abi catalog.callback.departure') > 0
+    return action.effectkind() = 'callback' & wordpos(action.detail(),'catalog.callback.abi catalog.callback.departure') > 0
   /** Event population is a deferred slot write and may COPY a raw payload.
    * Immediate installer precision does not prove those later hooks absent. */
   deliverymay: method = .int
@@ -1007,10 +1007,10 @@ analysis: class
   eventrow: method = .void
     arg expose result = .row, instruction = .lltargettransfer..instruction, action = .lltargettransfer..action, profile = .lltargettransfer..profile
     domain = .lltargettransfer..domain; refview = .lltargettransfer..refview
-    ignored = .int; i = .int
+    ignored = .int; i = .int; d = .int; first = .int; last = .int
     flow = dereference _flow
     if flow.contractsonly() then do; call contractevent(result,instruction,action,profile); return; end
-    kind = action.kind(); family = 'components'; key = '*'; whole = action.domain() = 0
+    kind = action.effectkind(); family = 'components'; key = '*'; whole = action.domain() = 0
     if kind = 'callback' then do
       /* One ABI aggregate below also includes non-action departure edges. */
       if abiaction(action) then return
@@ -1023,6 +1023,7 @@ analysis: class
       if domain.kind() = 'context' then family = 'numeric'
       else if domain.kind() = 'flag' then family = 'flags'
     end
+    if action.kind() = 'flagmask' then do; family = 'flags'; whole = 0; end
     observedfamily = family
     select kind
       when 'read' then operation = 'read'
@@ -1064,17 +1065,27 @@ analysis: class
         if edge.role() <> 'normal' & edge.role() <> 'table' & edge.phase() <> 'none' & edge.targetblock() > 0 then definite = 0
       end
     end
-    ignored = rowadd(result,family,operation,key,instruction.opid(),definite)
-    if kind = 'observe' then ignored = rowadd(result,observedfamily,'read',key,instruction.opid(),definite)
-    if whole & wordpos(kind,'read observe transport write clear derive') > 0 then do
-      ignored = rowadd(result,'flags',operation,'*',instruction.opid(),definite)
-      if kind = 'transport' & action.sourcekind() = 'reference' then ignored = rowadd(result,'flags','read','*',instruction.opid(),0)
-    end
-    if action.certainty() = 'unknown' then ignored = rowunknown(result,family)
-    call symboliceffect(result,instruction,action.subject(),operation,key,profile,action.ordinal())
-    if action.sourcekind() = 'reference' & wordpos(kind,'transport derive write flagwrite capture status resize') > 0 then do
-      ignored = rowadd(result,family,'read',key,instruction.opid(),0)
-      call symboliceffect(result,instruction,action.sourceid(),'read',key,profile,action.ordinal())
+    first = 0; last = 0
+    if action.kind() = 'flagmask' then do; first = 1; last = profile.domains(); end
+    do d = first to last
+      if action.kind() = 'flagmask' then do
+        if spend(1) = 0 then return
+        domain = profile.domain(d)
+        if action.selectsflag(domain) = 0 then iterate
+        key = domain.key()
+      end
+      ignored = rowadd(result,family,operation,key,instruction.opid(),definite)
+      if kind = 'observe' then ignored = rowadd(result,observedfamily,'read',key,instruction.opid(),definite)
+      if whole & wordpos(kind,'read observe transport write clear derive') > 0 then do
+        ignored = rowadd(result,'flags',operation,'*',instruction.opid(),definite)
+        if kind = 'transport' & action.sourcekind() = 'reference' then ignored = rowadd(result,'flags','read','*',instruction.opid(),0)
+      end
+      if action.certainty() = 'unknown' then ignored = rowunknown(result,family)
+      call symboliceffect(result,instruction,action.subject(),operation,key,profile,action.ordinal())
+      if action.sourcekind() = 'reference' & wordpos(kind,'transport derive write flagwrite capture status resize') > 0 then do
+        ignored = rowadd(result,family,'read',key,instruction.opid(),0)
+        call symboliceffect(result,instruction,action.sourceid(),'read',key,profile,action.ordinal())
+      end
     end
     return
   /** Coarse construction effects consume canonical actions, never a point
@@ -1086,7 +1097,7 @@ analysis: class
     instruction_ref = reference instruction; executing = dereference instruction_ref
     action_ref = reference action; effect = dereference action_ref
     profile_ref = reference profile; transfers = dereference profile_ref
-    kind = effect.kind(); key = '*'
+    kind = effect.effectkind(); key = '*'
     if kind = 'callback' then do
       if transfers.callnumericisolated(executing.opid()) then return
       ignored = rowunknown(result,'signals')
@@ -1227,13 +1238,13 @@ analysis: class
           if spend(instruction.references() + 1) = 0 | reserve(128) = 0 then return
           action = instruction.action(j); call eventrow(direct,instruction,action,profile)
           if _status <> 'building' then return
-          if action.kind() = 'call' then do
+          if action.effectkind() = 'call' then do
             n = _callfunction[0] + 1; _callfunction[n] = f; _calloperation[n] = record.id(); _calltarget[n] = boundchild(instruction,action)
             if _callcount[f] = 0 then _callfirst[f] = n
             _callcount[f] = _callcount[f] + 1
             if _calltarget[n] = 0 then do; ignored = rowunknown(direct,'calls'); _returnunknown[f] = 1; end
           end
-          if action.kind() = 'return' then do
+          if action.effectkind() = 'return' then do
             n = _retfunction[0] + 1; _retfunction[n] = f; _retoperation[n] = record.id(); _retaction[n] = action.id()
             if _retcount[f] = 0 then _retfirst[f] = n
             _retcount[f] = _retcount[f] + 1
@@ -1458,7 +1469,7 @@ analysis: class
     end
     do i = 1 to instruction.actions()
       if sitespend(instruction.references() + 1) = 0 then return .discardfact(.siteproof(reference self,'limit',_sitefailure),0,outputs)
-      action = instruction.action(i); kind = action.kind()
+      action = instruction.action(i); kind = action.effectkind()
       if kind = 'callback' then do
         /* Native ABI rows are aggregated once using their intrinsic slice. */
         if abiaction(action) then iterate
@@ -1552,7 +1563,7 @@ analysis: class
     do i = 1 to instruction.actions()
       if sitespend(1) = 0 then return .footprintfact(.siteproof(reference self,'limit',_sitefailure),roles,constraints)
       action = instruction.action(i)
-      if action.kind() <> 'callback' then iterate
+      if action.effectkind() <> 'callback' then iterate
       if abiaction(action) then iterate
       possible = callbackmay(sourceop,i,1)
       if _sitefailure <> '' then return .footprintfact(.siteproof(reference self,'limit',_sitefailure),roles,constraints)
@@ -1580,7 +1591,7 @@ analysis: class
           if view.bank() <> value.bank() | view.index() <> value.index() then iterate
           do k = 1 to instruction.actions()
             action = instruction.action(k)
-            if wordpos(action.kind(),'link unlink swap') > 0 then fixed = 1
+            if wordpos(action.effectkind(),'link unlink swap') > 0 then fixed = 1
             if found then iterate
             used = action.subject() = view.id()
             if action.sourcekind() = 'reference' & action.sourceid() = view.id() then used = 1
@@ -1813,7 +1824,7 @@ analysis: class
       do j = 1 to instruction.actions()
         if sitespend(1) = 0 then return restorationfailure(sourceop,providerfunction,_sitefailure,'limit')
         action = instruction.action(j)
-        if action.kind() = 'callback' & abiaction(action) = 0 then do
+        if action.effectkind() = 'callback' & abiaction(action) = 0 then do
           /* Only this complete invocation-only envelope belongs to the real
            * child. Callback actions and flow/resource effects remain intact;
            * unrelated callbacks, delivery edges and concrete writes below
@@ -1833,7 +1844,7 @@ analysis: class
             if _sitefailure <> '' then return restorationfailure(sourceop,providerfunction,_sitefailure,'limit')
           end
         end
-        if action.kind() <> 'context' then iterate
+        if action.effectkind() <> 'context' then iterate
         d = action.domain()
         if d < 1 | d > profile.domains() then return restorationfailure(sourceop,providerfunction,'target.context.restore.domain.unrepresented')
         domain = profile.domain(d)

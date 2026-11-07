@@ -57,9 +57,20 @@ domain: class
   _kind = .string
   _key = .string
   _nativebit = .int
+  _maskbit = .int
   *: factory
     arg id = .int, kind = .string, key = .string, nativebit = 0
-    _id = id; _kind = kind; _key = key; _nativebit = nativebit
+    _id = id; _kind = kind; _key = key; _nativebit = nativebit; _maskbit = 0
+    if kind = 'flag' & left(key,9) = 'flag.bit.' then do
+      suffix = substr(key,10)
+      if length(suffix) <= 2 & datatype(suffix,'W') then do
+        ordinal = suffix as .int
+        if ordinal >= 0 & ordinal < 32 then do
+          bit = 1; assembler ishl bit,bit,ordinal
+          if nativebit = bit & key = ('flag.bit.' || ordinal) then _maskbit = bit
+        end
+      end
+    end
     return
   id: method = .int
     return _id
@@ -69,6 +80,10 @@ domain: class
     return _key
   nativebit: method = .int
     return _nativebit
+  /** Canonical singleton selector for compact flag effects. Arbitrary custom
+   * flag domains retain their native selector without joining this family. */
+  maskbit: method = .int
+    return _maskbit
   complete: method = .int
     return 1
 
@@ -176,13 +191,16 @@ action: class
   _sourcedomain = .int
   _derivation = .int
   _contextmask = .int
+  _flagoperation = .string
+  _flagmask = .int
   *: factory
-    arg id = .int, opid = .int, ordinal = .int, kind = .string, subject = .int, domainid = .int, sourcekind = .string, sourceid = .int, literal = .lltarget..operand, certainty = .string, path = .string, phase = .string, detail = .string, offset = 0, observation = 'unknown', intrinsicfootprint = 0, sourcedomain = 0, derivation = 0, contextmask = 0
+    arg id = .int, opid = .int, ordinal = .int, kind = .string, subject = .int, domainid = .int, sourcekind = .string, sourceid = .int, literal = .lltarget..operand, certainty = .string, path = .string, phase = .string, detail = .string, offset = 0, observation = 'unknown', intrinsicfootprint = 0, sourcedomain = 0, derivation = 0, contextmask = 0, flagoperation = '', flagmask = 0
     _id = id; _op = opid; _ordinal = ordinal; _kind = kind; _subject = subject; _domain = domainid
     _sourcekind = sourcekind; _source = sourceid; _literal = literal; _certainty = certainty
     _when = path; _phase = phase; _detail = detail; _offset = offset
     _observation = observation; _intrinsicfootprint = intrinsicfootprint
     _sourcedomain = sourcedomain; _derivation = derivation; _contextmask = contextmask
+    _flagoperation = flagoperation; _flagmask = flagmask
     return
   id: method = .int
     return _id
@@ -244,6 +262,20 @@ action: class
     return _derivation
   contextmask: method = .int
     return _contextmask
+  /** One real ordered effect over canonical flag-bit domains, never a whole
+   * value selector or a collection of virtual per-bit actions. */
+  flagoperation: method = .string
+    return _flagoperation
+  flagmask: method = .int
+    return _flagmask
+  effectkind: method = .string
+    if _kind = 'flagmask' then return _flagoperation
+    return _kind
+  selectsflag: method = .int
+    arg domain = .lltargettransfer..domain
+    bit = domain.maskbit(); selected = .int
+    assembler iand selected,_flagmask,bit
+    return selected <> 0
   unknownreason: method = .string
     if _certainty = 'unknown' | _kind = 'unknown' then return _detail
     return ''
@@ -1509,7 +1541,7 @@ profile: class
         return i
       end
     end
-    if reserve(64 + length(kind) + length(key),1) = 0 then return 0
+    if reserve(72 + length(kind) + length(key),1) = 0 then return 0
     id = _domains[0] + 1; _domains[id] = .lltargettransfer..domain(id,kind,key,nativebit)
     return id
   addref: method = .int
@@ -1579,11 +1611,11 @@ profile: class
     _rlast[opid] = id; _rcount[opid] = _rcount[opid] + 1
     return id
   event: method = .int
-    arg opid = .int, kind = .string, subject = .int, domainid = .int, sourcekind = 'none', sourceid = 0, ?literal = .lltarget..operand, certainty = 'must', path = 'normal', phase = 'none', detail = '', offset = 0, observation = 'unknown', intrinsicfootprint = 0, sourcedomain = 0, derivation = 0, contextmask = 0
+    arg opid = .int, kind = .string, subject = .int, domainid = .int, sourcekind = 'none', sourceid = 0, ?literal = .lltarget..operand, certainty = 'must', path = 'normal', phase = 'none', detail = '', offset = 0, observation = 'unknown', intrinsicfootprint = 0, sourcedomain = 0, derivation = 0, contextmask = 0, flagoperation = '', flagmask = 0
     ref = .lltargettransfer..refview; referenced = .lltarget..record; described = .lltargettransfer..domain
     catalog = .llrxascatalog..catalog
     if operation(opid) = 0 then return 0
-    if wordpos(kind,'read observe transport write clear derive flagwrite link unlink swap context policy call callcapture capture resize status select external callback return lifetime edge raise unknown') = 0 | wordpos(sourcekind,'none reference captured literal unknown') = 0 | wordpos(certainty,'must may unknown') = 0 | wordpos(path,'normal failure all') = 0 | wordpos(phase,'none before partial after unknown') = 0 then do
+    if wordpos(kind,'read observe transport write clear derive flagwrite flagmask link unlink swap context policy call callcapture capture resize status select external callback return lifetime edge raise unknown') = 0 | wordpos(sourcekind,'none reference captured literal unknown') = 0 | wordpos(certainty,'must may unknown') = 0 | wordpos(path,'normal failure all') = 0 | wordpos(phase,'none before partial after unknown') = 0 then do
       call reject('invalid','LL_TARGET_TRANSFER: event tags'); return 0
     end
     if subject < 0 | subject > _refs[0] | domainid < 0 | domainid > _domains[0] | sourceid < 0 then do
@@ -1602,7 +1634,7 @@ profile: class
         call reject('invalid','LL_TARGET_TRANSFER: callback component footprint'); return 0
       end
     end
-    if wordpos(kind,'read observe transport write clear derive flagwrite link unlink swap lifetime resize status select') > 0 & subject = 0 then do
+    if wordpos(kind,'read observe transport write clear derive flagwrite flagmask link unlink swap lifetime resize status select') > 0 & subject = 0 then do
       ambient = 0
       if kind = 'read' & domainid > 0 then do; described = _domains[domainid]; ambient = described.kind() = 'context'; end
       if ambient = 0 then do
@@ -1610,6 +1642,27 @@ profile: class
         call reject('invalid','LL_TARGET_TRANSFER: storage event requires a subject [operation=' || opid || '; mnemonic=' || source.mnemonic() || '; event=' || kind || '; subject=' || subject || ']'); return 0
       end
     end
+    if ?literal = 0 then literal = .lltarget..operand()
+    if kind = 'flagmask' then do
+      if domainid <> 0 | flagmask < 1 | flagmask > 4294967295 | wordpos(flagoperation,'read observe flagwrite') = 0 | wordpos(sourcekind,'none literal') = 0 then do
+        call reject('invalid','LL_TARGET_TRANSFER: masked flag shape'); return 0
+      end
+      if flagoperation <> 'flagwrite' & sourcekind <> 'none' then do; call reject('invalid','LL_TARGET_TRANSFER: masked flag read source'); return 0; end
+      represented = 0; maskbit = .int; overlap = .int
+      do d = 1 to _domains[0]
+        if reserve(0,1) = 0 then return 0
+        described = _domains[d]; maskbit = described.maskbit()
+        assembler iand overlap,flagmask,maskbit
+        assembler ior represented,represented,overlap
+      end
+      if represented <> flagmask then do; call reject('invalid','LL_TARGET_TRANSFER: undeclared masked flag domain'); return 0; end
+      if sourcekind = 'literal' then do
+        if literal.kind() <> 'I' then do; call reject('invalid','LL_TARGET_TRANSFER: masked flag literal'); return 0; end
+        ones = literal.index(); assembler iand overlap,flagmask,ones
+        if ones < 0 | ones <> overlap then do; call reject('invalid','LL_TARGET_TRANSFER: masked flag literal outside mask'); return 0; end
+      end
+    end
+    else if flagoperation <> '' | flagmask <> 0 then do; call reject('invalid','LL_TARGET_TRANSFER: masked flag fields'); return 0; end
     if domainid > 0 then do
       described = _domains[domainid]
       if kind = 'flagwrite' & described.kind() <> 'flag' then do; call reject('invalid','LL_TARGET_TRANSFER: flag domain expected'); return 0; end
@@ -1632,7 +1685,6 @@ profile: class
       if capture.opid() <> opid | capture.kind() <> 'capture' then do; call reject('invalid','LL_TARGET_TRANSFER: capture must precede consumer in same operation'); return 0; end
     end
     else if sourceid <> 0 then do; call reject('invalid','LL_TARGET_TRANSFER: unexpected source reference'); return 0; end
-    if ?literal = 0 then literal = .lltarget..operand()
     if detail = 'catalog.flags.masked' then do
       catalog = .llrxascatalog..catalog()
       if kind <> 'capture' | sourcekind <> 'reference' | domainid = 0 | certainty <> 'must' | offset < 0 | offset > catalog.flagmask('readable') then do
@@ -1674,9 +1726,9 @@ profile: class
         if captured.domain() <> sourcedomain then do; call reject('invalid','LL_TARGET_TRANSFER: derivation capture component mismatch'); return 0; end
       end
     end
-    if reserve(192 + literal.length() + length(detail),1) = 0 then return 0
+    if reserve(208 + literal.length() + length(detail) + length(flagoperation),1) = 0 then return 0
     id = _acts[0] + 1; ordinal = _acount[opid] + 1
-    _acts[id] = .lltargettransfer..action(id,opid,ordinal,kind,subject,domainid,sourcekind,sourceid,literal,certainty,path,phase,detail,offset,observation,intrinsicfootprint,sourcedomain,derivation,contextmask)
+    _acts[id] = .lltargettransfer..action(id,opid,ordinal,kind,subject,domainid,sourcekind,sourceid,literal,certainty,path,phase,detail,offset,observation,intrinsicfootprint,sourcedomain,derivation,contextmask,flagoperation,flagmask)
     _anext[id] = 0
     if _alast[opid] > 0 then _anext[_alast[opid]] = id
     else _afirst[opid] = id
@@ -2302,25 +2354,26 @@ profile: class
     return
   domainevents: method = .void
     arg opid = .int, kind = .string, refid = .int, mask = .int, domainkind = 'component', certainty = 'must', path = 'normal', phase = 'none', sourcekind = 'none', sourceid = 0, ?literal = .lltarget..operand
-    bit = 1; ordinal = 0; value = .lltarget..operand()
+    bit = 1; ordinal = 0; value = .lltarget..operand(); affected = mask; ignored = .int
     if ?literal then value = literal
     do while mask > 0
       if reserve(0,1) = 0 then return
       if mask % 2 then do
         domainid = adddomain(domainkind,domainkind || '.bit.' || ordinal,bit)
-        ignored = event(opid,kind,refid,domainid,sourcekind,sourceid,value,certainty,path,phase)
+        if domainkind <> 'flag' then ignored = event(opid,kind,refid,domainid,sourcekind,sourceid,value,certainty,path,phase)
       end
       mask = mask <idiv> 2; ordinal = ordinal + 1
       if mask > 0 then bit = bit * 2
     end
+    if domainkind = 'flag' & affected > 0 then ignored = event(opid,'flagmask',refid,0,sourcekind,sourceid,value,certainty,path,phase,'',0,'unknown',0,0,0,0,kind,affected)
     return
   /** SETTP replaces only requested public bands. Its zero request preserves
    * VM-private and language bits; OR defines only the requested set bits.
    * Ordered compound recipes invoke this same projection at every step. */
   literalflagevents: method = .void
     arg opid = .int, subject = .int, literal = .lltarget..operand, rule = .string, path = 'normal', phase = 'none'
-    catalog = .llrxascatalog..catalog(); requested = .int; writable = .int; affected = 0
-    band = .int; selected = .int; i = .int; bit = 1; ordinal = 0; state = .int; domainid = .int
+    catalog = .llrxascatalog..catalog(); requested = .int; writable = .int; affected = 0; ignored = .int
+    band = .int; selected = .int; i = .int; bit = 1; ordinal = 0; remaining = .int
     if literal.kind() <> 'I' | wordpos(rule,'band-replace or') = 0 then do
       call unknown(opid,'flags','catalog.flag.literal.rule.unknown'); return
     end
@@ -2335,16 +2388,16 @@ profile: class
       assembler iand selected,requested,band
       if selected <> 0 then assembler ior affected,affected,band
     end
-    do while affected > 0
+    remaining = affected
+    do while remaining > 0
       if reserve(0,1) = 0 then return
-      if affected % 2 then do
-        domainid = adddomain('flag','flag.bit.' || ordinal,bit)
-        state = (requested <idiv> bit) % 2
-        ignored = event(opid,'flagwrite',subject,domainid,'literal',0,.lltarget..operand.integer(state),'must',path,phase,'catalog.flags.literal')
+      if remaining % 2 then do
+        ignored = adddomain('flag','flag.bit.' || ordinal,bit)
       end
-      affected = affected <idiv> 2; ordinal = ordinal + 1
-      if affected > 0 then bit = bit * 2
+      remaining = remaining <idiv> 2; ordinal = ordinal + 1
+      if remaining > 0 then bit = bit * 2
     end
+    if affected > 0 then ignored = event(opid,'flagmask',subject,0,'literal',0,.lltarget..operand.integer(requested),'must',path,phase,'catalog.flags.literal',0,'unknown',0,0,0,0,'flagwrite',affected)
     return
   checkedprogram: method = .bindingprogram
     arg opid = .int, recipe = .string, allowempty = 0
@@ -3028,9 +3081,9 @@ profiledraft: class
     arg opid = .int, ordinal = .int, kind = 'explicit', anchor = 'active', extentknown = 1, extent = 1
     return _profile.addref(opid,ordinal,kind,anchor,extentknown,extent)
   event: method = .int
-    arg opid = .int, kind = .string, subject = .int, domainid = .int, sourcekind = 'none', sourceid = 0, ?literal = .lltarget..operand, certainty = 'must', path = 'normal', phase = 'none', detail = '', offset = 0, observation = 'unknown', intrinsicfootprint = 0, sourcedomain = 0, derivation = 0, contextmask = 0
+    arg opid = .int, kind = .string, subject = .int, domainid = .int, sourcekind = 'none', sourceid = 0, ?literal = .lltarget..operand, certainty = 'must', path = 'normal', phase = 'none', detail = '', offset = 0, observation = 'unknown', intrinsicfootprint = 0, sourcedomain = 0, derivation = 0, contextmask = 0, flagoperation = '', flagmask = 0
     if ?literal = 0 then literal = .lltarget..operand()
-    return _profile.event(opid,kind,subject,domainid,sourcekind,sourceid,literal,certainty,path,phase,detail,offset,observation,intrinsicfootprint,sourcedomain,derivation,contextmask)
+    return _profile.event(opid,kind,subject,domainid,sourcekind,sourceid,literal,certainty,path,phase,detail,offset,observation,intrinsicfootprint,sourcedomain,derivation,contextmask,flagoperation,flagmask)
   /** Interpret independently supplied operational recipe text with the same
    * checked decoder used by the canonical catalogue adapter. */
   binding: method = .int

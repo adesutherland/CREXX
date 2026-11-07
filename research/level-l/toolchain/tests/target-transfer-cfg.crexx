@@ -134,16 +134,19 @@ outputfootprints: procedure = .int
         callbacks = callbacks + 1
         failures = failures + check(action.detail() = 'catalog.callback.host' & action.certainty() = 'may' & action.path() = 'all' & action.phase() = 'unknown' & action.observation() = 'unknown' & action.intrinsicfootprint() = 0,'known intrinsic output cannot suppress or narrow a host observer ' || i)
       end
-      if action.kind() = 'read' | action.kind() = 'observe' then do
-        domain = profile.domain(action.domain())
-        if domain.kind() <> 'context' then do
-          selected = profile.ref(action.subject())
-          failures = failures + check(domain.kind() = 'component' & domain.nativebit() = catalog.componentmask('S') & selected.operandordinal() = 1,'register output observes only the string component of its exact operand ' || i)
-          if action.kind() = 'read' then reads = reads + 1
-          else observations = observations + 1
+      if action.effectkind() = 'read' | action.effectkind() = 'observe' then do
+        if action.kind() = 'flagmask' then failures = failures + check(0,'register output observes only the string component, never flags ' || i)
+        else do
+          domain = profile.domain(action.domain())
+          if domain.kind() <> 'context' then do
+            selected = profile.ref(action.subject())
+            failures = failures + check(domain.kind() = 'component' & domain.nativebit() = catalog.componentmask('S') & selected.operandordinal() = 1,'register output observes only the string component of its exact operand ' || i)
+            if action.effectkind() = 'read' then reads = reads + 1
+            else observations = observations + 1
+          end
         end
       end
-      if wordpos(action.kind(),'write clear transport derive flagwrite link unlink swap lifetime resize status') > 0 then do
+      if wordpos(action.effectkind(),'write clear transport derive flagwrite link unlink swap lifetime resize status') > 0 then do
         /* RXSC_UNKNOWN retains conservative writes on exceptional paths.
          * Those signal/host residuals are not intrinsic normal value writes. */
         if action.kind() = 'write' & action.path() = 'failure' then do

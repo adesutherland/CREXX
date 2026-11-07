@@ -956,6 +956,7 @@ correspondence: class
     do i = 1 to left.actions()
       if spend(3) = 0 then return 0
       la = left.action(i); ra = right.action(i)
+      if la.flagoperation() <> ra.flagoperation() | la.flagmask() <> ra.flagmask() then return 0
       if la.derivation() <> ra.derivation() | la.contextmask() <> ra.contextmask() then return 0
       if (la.sourcedomain() = 0) <> (ra.sourcedomain() = 0) then return 0
       if la.sourcedomain() > 0 then do

@@ -378,7 +378,7 @@ fusedchild: procedure = .int
   failures = failures + check(profile.callframedeferred(nested) = 0,'numeric isolation grants no stronger resource or post-prefix capture fact ' || mode)
   do i = 1 to instruction.actions()
     action = instruction.action(i)
-    if action.kind() = 'flagwrite' then flagordinal = i
+    if action.effectkind() = 'flagwrite' then flagordinal = i
     if action.kind() = 'swap' then swapordinal = i
     if action.kind() = 'callcapture' then captureordinal = i
     if action.kind() = 'callback' then callbacks = callbacks + 1

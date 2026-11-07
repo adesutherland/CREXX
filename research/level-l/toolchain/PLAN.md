@@ -223,40 +223,99 @@ Work stays 1M and ordinary memory limits/hand targets remain unchanged.
   Observer off/on work, storage and output agree; bounded event history remains
   incomplete. This qualifies the selected shared repair, not broader compiler,
   platform or release scope. Wider efficiency and OPT-CF03 remain open.
-- **COST-STEP12 — independent review complete; source/demand audit todo:** retain
-  RPO/pending worklists, unchanged-input checks, immutable checkpoints, exact-owner
-  invalidation and the separation of alias, component, lifetime and COPY duties.
-  The small pass count supplies no iteration/path-explosion diagnosis; no SSA,
-  new solver or allowance increase is selected. Retain qualified small repairs
-  and withdraw complex neutral prototypes.
-  First simplify demand: liveness prewarms `quiet` for every allowed operation,
-  cached once per operation/generation, not repeatedly per pass. Branch/dead/
-  coalesce cheap gates arrive late; forward/aliases/permutations already have
-  structural gates. Audit a coherent candidate/kill inventory before detailed
-  proof demand, rather than one branch patch or resurrected CP01 exact-pair work.
-  Representation proposals remain owner-reviewed: canonical `domainevents`/
-  `literalflagevents` can eagerly expand 31 flag rows. Compact typed masked
-  effects must preserve per-bit meaning, captures, phase, provenance and existing
-  consumer ID contracts; a generic `status` substitution is not equivalent.
-  A normal ABI callback decision is required. Non-ABI `actionplan` materializes
-  all applicable instruction actions for one predicate; separate decisions from
-  optional detailed witnesses under the same semantic owner, never a private fast solver.
-  Supporting audit targets are repeated `refreg`/`refstorage`/linear-register
-  rediscovery through one checked ID resolver, and `callreturn` scanning omitted
-  domains before filtering. Neither calls for a cache. Freeze only bounds the
-  possible whole-cleanup saving; no CPU dominance follows, and ABI array COPY
-  physical cost remains unknown. Class-key and entry-tail work are not priorities.
-  The comparison basis is [MemorySSA optional use/def optimization](https://llvm.org/docs/MemorySSA.html#use-and-def-optimization)
+- **COST-STEP12 — independent review complete; selected audit implemented in STEP13:**
+  retain RPO/pending worklists, unchanged-input checks, immutable checkpoints,
+  exact-owner invalidation and the separation of alias, component, lifetime and
+  COPY duties. The small pass count supplies no iteration/path-explosion
+  diagnosis; no SSA, new solver or allowance increase is selected. Retain
+  qualified small repairs and withdraw complex neutral prototypes.
+  The review identified all-operation `quiet` prewarming (cached once per
+  operation/generation, not repeatedly per pass), late branch/dead/coalesce
+  gates, and eager canonical per-bit flag actions. STEP13 completes the selected
+  demand-frontier/compact-effect increment with per-bit facts, captures, phase,
+  provenance and checked consumer identities preserved; generic `status` is not
+  its substitute. Forward/aliases/permutations already had structural gates.
+  Remaining supporting opportunities are explicit and **unselected**: a normal
+  ABI callback decision is required, while non-ABI `actionplan` still materializes
+  all applicable instruction actions for one predicate. Separate any optional
+  detailed witness under the same semantics owner, never a private fast solver.
+  Repeated `refreg`/`refstorage`/linear-register rediscovery may use one checked
+  ID resolver, and `callreturn` can avoid scanning omitted domains before late
+  filtering; neither calls for a cache. Root/family projection remains a union,
+  without CP01 exact-pair reconstruction or a claim of minimum demand.
+  Freeze bounds the possible whole-cleanup saving, not CPU dominance; ABI array
+  COPY physical cost remains unknown. Class-key and entry-tail work are not
+  priorities. The comparison basis is [MemorySSA optional use/def optimization](https://llvm.org/docs/MemorySSA.html#use-and-def-optimization)
   and [precision costs](https://llvm.org/docs/MemorySSA.html#precision),
   [KnownBits masks](https://llvm.org/doxygen/KnownBits_8h_source.html) as an example,
   not a Rexx substitution, [GCC's coarse memory SSA and alias oracle](https://gcc.gnu.org/onlinedocs/gccint/Alias-analysis.html),
   and [finite/distributive demand-analysis assumptions](https://research.cs.wisc.edu/wpis/papers/fse95a.pdf),
-  which do not guarantee that demand is faster.
-  Complete the source/demand-frontier audit first, then select one bounded shared
-  representation/materialization increment if its public contract is compatible;
-  otherwise bring the concrete contract decision before implementation. Keep the
-  independent hand/negative controls and 1M/64MiB limits. OPT-CF03 remains open;
-  the general inliner stays closed under its existing reconsideration threshold.
+  which do not guarantee that demand is faster. Independent hand/negative controls
+  and 1M/64MiB remain; OPT-CF03 is open and general inlining remains closed under
+  its existing reconsideration threshold. STEP14 records the separate incremental
+  and responsiveness review without selecting another implementation.
+- **COST-AC07 — compact operational work, qualification complete:** the approved
+  increment must reduce constructed canonical flag actions and unnecessary proof
+  products/traversal before improving remaining work. Keep per-bit abstract
+  facts, independent unknown value identity/provenance, weak writes, captures,
+  ordering/path/phase/certainty, exact owners and custom single-domain events.
+  Ordinary 1M/64MiB, handwritten output/runtime/atomicity and negative controls
+  stay unchanged; changed accounting alone is not acceptance. Qualify the
+  coherent target consumer closure and compare ordinary before/after elapsed.
+  **Complete for this increment:** actual action construction/traversal is reduced,
+  the selected target/hand/runtime/resource controls pass and ordinary observations
+  improve; the wider efficiency target remains open.
+- **COST-STEP13 — compact masked implementation reviewed and qualified:**
+  Canonical flag read/observe/write runs now use one real typed masked action
+  at their existing ordered position, sharing subject/source/path/phase/certainty.
+  Preserve canonical bit-domain IDs and actual earlier-capture links; action IDs
+  remain opaque profile-local identities. A native affected mask and literal
+  known-one mask select individual existing flag cells, including zero bits;
+  per-domain value/provenance generation keeps unknown bits independent. Masked
+  selectors address only validated canonical flag-bit domains, never arbitrary
+  custom domains or whole components. Existing custom singleton/status events
+  retain their semantics; there are no virtual per-bit action views.
+  Flow execution/publication/access/ABI barriers, summaries/contracts/
+  discardability, remap correspondence and cleanup consumers are migrated together. The
+  cleanup demand frontier keeps the current root/family projection, warms only
+  real eligible whole-scalar kills before access allowance construction, and
+  places existing structural gates before optional quiet proofs. This selects
+  neither a second solver/cache/index nor a new state abstraction/native ISA.
+  Checkpoint: the observable duty is the same independent loop/modified-carrier
+  hand target and preserved callbacks/COPY/binding/lifetime/error controls; the
+  weakest fact is one homogeneous typed flag operation over canonical bit cells.
+  Exclude fee-only savings, larger quotas, opcode permission lists, CP01/pair
+  reconstruction, general inlining and unrelated native changes. The concrete
+  shared contract, coherent source/independent fixtures and representative RXAS
+  are reviewed. The owning SDK/client closure is warning-free; all 28 target
+  owners and the affected local-fix replay pass. Seven hand cases retain
+  byte-identical optimized RXAS and all 21 original/hand/optimized executions
+  pass under unchanged limits. Ordinary observations improve; matched observer
+  off/on work, bytes, shape, atomicity and output agree. Bounded history remains
+  truncated, so it supplies no complete-trace or CPU-share claim. This completes
+  the compact increment, not wider efficiency, compiler/platform/release or
+  stopped-inliner acceptance; OPT-CF03 remains open.
+
+- **COST-STEP14 — incremental/time-bounded review complete; implementation unselected:**
+  existing changed-block queues, immutable checkpoints and lazy query reuse work
+  within one exact owner; exhaustion publishes no proof and a later ordinary
+  request is fresh. The passive observer is neither continuation nor proof cache.
+  Next classify remaining cost as repeated same-owner demand, changed-owner
+  repair or responsiveness. Demand/representation/materialization can reduce
+  total work; yielding alone cannot. A future same-owner work-quantum API would
+  retain phase/queue/cursor/capture/ABI/in-flight state, cumulative 1M/64MiB and
+  explicit pending distinct from limit; unfinished facts grant no permission.
+  Clock deadlines remain cooperative unless atomic transfer work is bounded.
+  If that separate API is selected later, start with existing generic liveness'
+  small finite queue, not the full target flow. Cross-render repair requires
+  explicit old/new identity/effect mapping plus insertion/deletion/SCC invalidation,
+  never rebinding old facts to a fresh owner. Compare [MLIR state erasure](https://mlir.llvm.org/doxygen/classmlir_1_1DataFlowSolver.html),
+  [LLVM update/invalidation](https://llvm.org/docs/NewPassManager.html#implementing-analysis-invalidation),
+  [finite-height monotone incremental repair](https://www.cse.iitm.ac.in/~krishna/preprints/oopsla25/oopsla25.pdf)
+  and [unfinished optimistic propagation](https://www.cs.wustl.edu/~cytron/531Pages/f11/Resources/Papers/cprop.pdf#page=16).
+  Applying incremental repair requires proving this layer's combined lattice and
+  edge-retraction assumptions; the small existing pass count selects no new solver.
+  No continuation API or incremental implementation belongs to STEP13's freeze.
 
 ## Separate ordinary optimization confidence panel
 

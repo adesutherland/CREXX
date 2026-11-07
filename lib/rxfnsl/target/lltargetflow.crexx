@@ -2156,7 +2156,8 @@ siteentryquery: class
     arg instruction = .lltargettransfer..instruction, rootop = .int, frames = .object[], functions = .int[], arguments = .string[], depth = .int, allpaths = .int
     owner = dereference _owner; profileref = owner.transfers(); profile = dereference profileref; cfgref = owner.cfg(); cfg = dereference cfgref
     action = .lltargettransfer..action; point = .actionpoint; item = instruction.record(); projected = .cell; edge = .lltargetcfg..edge
-    delivery = .callbackfact; i = .int; e = .int; edgeid = .int
+    domain = .lltargettransfer..domain
+    delivery = .callbackfact; i = .int; e = .int; edgeid = .int; firstdomain = .int; lastdomain = .int; observationdomain = .int
     do i = 1 to 7
       if spend(1) = 0 then return 0
       family = word('observations references effects components bindings order ownership',i)
@@ -2179,15 +2180,22 @@ siteentryquery: class
       do i = 1 to instruction.actions()
         if spend(1) = 0 then return 0
         action = instruction.action(i)
-        if action.kind() = 'unknown' then return fail('unknown','target.flow.site.hidden.observation.unproved')
-        if action.kind() = 'external' & action.intrinsicfootprint() = 0 then do
+        if action.effectkind() = 'unknown' then return fail('unknown','target.flow.site.hidden.observation.unproved')
+        if action.effectkind() = 'external' & action.intrinsicfootprint() = 0 then do
           if owner.delegatedcall(instruction,action) = 0 then return fail('unknown','target.flow.site.hidden.observation.unproved')
         end
-        if action.kind() <> 'observe' then iterate
-        if action.domain() = 0 then return fail('unknown','target.flow.site.observation.domain.unproved')
-        domain = profile.domain(action.domain())
-        if wordpos(domain.kind(),'component flag') = 0 then return fail('unknown','target.flow.site.observation.domain.unproved')
-        if domain.kind() = 'flag' & instruction.complete('values') = 0 then return fail('unknown','target.flow.site.flag.observation.unproved')
+        if action.effectkind() <> 'observe' then iterate
+        firstdomain = action.domain(); lastdomain = firstdomain
+        if action.kind() = 'flagmask' then do
+          firstdomain = 1; lastdomain = profile.domains()
+          if instruction.complete('values') = 0 then return fail('unknown','target.flow.site.flag.observation.unproved')
+        end
+        else do
+          if firstdomain = 0 then return fail('unknown','target.flow.site.observation.domain.unproved')
+          domain = profile.domain(firstdomain)
+          if wordpos(domain.kind(),'component flag') = 0 then return fail('unknown','target.flow.site.observation.domain.unproved')
+          if domain.kind() = 'flag' & instruction.complete('values') = 0 then return fail('unknown','target.flow.site.flag.observation.unproved')
+        end
         path = owner.actionplan(item.id(),edgeid)
         if flowcharge() = 0 then return 0
         if path.has(i) = 0 then do
@@ -2199,13 +2207,21 @@ siteentryquery: class
           if owner.applies(action,exceptional,phase) = 0 then iterate
           return fail('unknown','target.flow.site.observation.checkpoint.unproved')
         end
-        point = path.point(i); storage = owner.pointstorage(point,action.subject()); projected = owner.pointcomponent(point,action.subject(),action.domain())
-        if depth > 0 then do
-          projected = owner.projectobservation(projected,action.domain(),frames,functions,arguments,depth)
-          if projected.availability() = 'unknown' | projected.entryknown() = 0 then return fail('unknown','target.flow.site.call.observation.unproved')
+        point = path.point(i); storage = owner.pointstorage(point,action.subject())
+        do observationdomain = firstdomain to lastdomain
+          if spend(1) = 0 then return 0
+          if action.kind() = 'flagmask' then do
+            domain = profile.domain(observationdomain)
+            if action.selectsflag(domain) = 0 then iterate
+          end
+          projected = owner.pointcomponent(point,action.subject(),observationdomain)
+          if depth > 0 then do
+            projected = owner.projectobservation(projected,observationdomain,frames,functions,arguments,depth)
+            if projected.availability() = 'unknown' | projected.entryknown() = 0 then return fail('unknown','target.flow.site.call.observation.unproved')
+          end
+          if flowcharge() = 0 then return 0
+          if value(rootop,storage,observationdomain,projected) = 0 then return 0
         end
-        if flowcharge() = 0 then return 0
-        if value(rootop,storage,action.domain(),projected) = 0 then return 0
       end
     end
     return 1
@@ -2221,14 +2237,14 @@ siteentryquery: class
     do i = 1 to instruction.actions()
       if spend(1) = 0 then return 0
       action = instruction.action(i)
-      if profile.premise() <> 'canonical' & action.kind() = 'call' then do
+      if profile.premise() <> 'canonical' & action.effectkind() = 'call' then do
         if action.sourcekind() <> 'reference' then return fail('unknown','target.flow.site.call.profile.unproved')
         selected = profile.ref(action.sourceid()); expected = item.operand(catalog.calltarget(item.opcode())); supplied = selected.operand()
         if selected.kind() <> 'procedure' | selected.anchor() <> 'symbolic' | selected.operandordinal() <> catalog.calltarget(item.opcode()) | supplied.kind() <> 'P' then return fail('unknown','target.flow.site.call.profile.unproved')
         if (supplied.text() == expected.text()) = 0 then return fail('unknown','target.flow.site.call.profile.unproved')
       end
-      if action.kind() = 'callcapture' then captured = 1
-      if captured & action.kind() = 'callback' then do
+      if action.effectkind() = 'callcapture' then captured = 1
+      if captured & action.effectkind() = 'callback' then do
         if owner.callbackpossibleat(instruction.opid(),i) then return fail('unknown','target.flow.site.call.callback.phase.unproved')
       end
     end
@@ -2792,6 +2808,7 @@ analysis: class
   _demandroots = .object[]
   _demandfamilies = .string
   _demanddomains = .int[]
+  _demandflagmask = .int
   _demandstores = .int[]
   _scoperoots = .int[]
   _scope = .int[]
@@ -3224,8 +3241,8 @@ analysis: class
     subject = .lltargettransfer..refview; origin = .lltargettransfer..refview
     from = .int[]; into = .int[]
     i = .int; j = .int; d = .int; reg = .int; dest = .int; input = .int; n = .int; changed = .int; needed = .int; overlap = .int
-    domaincount = 0; storecount = 0
-    if spend(_domains + _storefunction[0] + _demandroots[0] + 1) = 0 | reserve((_domains + _storefunction[0]) * 8 + _demandroots[0] * 64 + length(_demandfamilies)) = 0 then return 0
+    domaincount = 0; storecount = 0; bit = .int; _demandflagmask = 0
+    if spend(_domains * 3 + _storefunction[0] + _demandroots[0] + 1) = 0 | reserve(8 + (_domains + _storefunction[0]) * 8 + _demandroots[0] * 64 + length(_demandfamilies)) = 0 then return 0
     do i = 1 to words(_demandfamilies)
       if wordpos(word(_demandfamilies,i),'bindings lifetime integer numeric resources values flags') = 0 then return fail('invalid','target.flow.demand.family')
     end
@@ -3244,6 +3261,7 @@ analysis: class
         end
       end
       _demanddomains[d] = needed
+      if needed then do; bit = domain.maskbit(); assembler ior _demandflagmask,_demandflagmask,bit; end
       domaincount = domaincount + needed
     end
     do i = 1 to _storefunction[0]
@@ -3283,7 +3301,7 @@ analysis: class
         if dest = 0 | input = 0 then iterate
         if reserve(16) = 0 then return 0
         n = from[0] + 1; from[n] = dest; into[n] = input
-        if action.kind() = 'swap' then do
+        if action.effectkind() = 'swap' then do
           if reserve(16) = 0 then return 0
           n = from[0] + 1; from[n] = input; into[n] = dest
         end
@@ -3754,6 +3772,16 @@ analysis: class
     arg action = .lltargettransfer..action, domain = .int, mode = .string
     definition = (_storefunction[0] + action.id()) * _domains + domain
     if mode = 'capture' then definition = 0
+    if action.kind() = 'flagmask' then do
+      value = .cell
+      if mode = 'literal' then do
+        profile = dereference _transfers; selected = profile.domain(domain); literal = action.literal()
+        literal = .lltarget..operand.integer((literal.index() <idiv> selected.maskbit()) % 2)
+        value = .cell('constant',definition,0,'defined','present',literal)
+      end
+      else value = .cell('write',definition,0,'defined','unknown')
+      return _arena.intern(value)
+    end
     if mode = 'literal' | mode = 'capture' then return definitionid(action.id(),domain,mode,definition,action.literal())
     return definitionid(action.id(),domain,mode,definition)
   definitionid: method = .int
@@ -3798,15 +3826,20 @@ analysis: class
   /** Optional uncertainty is one scoped invalidation, not one descriptor
    * join per supported root and component. Definite writes clear their bit. */
   compactwrite: method = .int
-    arg expose current = .state, expose supported = .int[], first = .int, last = .int, onlyflags = 0
+    arg expose current = .state, expose supported = .int[], first = .int, last = .int, onlyflags = 0, flagmask = 0
     masks = .int[]; selected = .int[]; profile_ref = _transfers; profile = dereference profile_ref
-    domain = .lltargettransfer..domain; d = .int; word = .int; shift = .int; bit = .int; i = .int; count = 0; stores = 0; resources = 0
+    domain = .lltargettransfer..domain; d = .int; word = .int; shift = .int; bit = .int; i = .int; count = 0; stores = 0; resources = 0; nativebit = .int; overlap = .int
     words = (_domains + 29) <idiv> 30
     if spend(last - first + supported[0] + words + 2) = 0 | scratch(supported[0] * 8 + words * 8,2) = 0 then return 0
     do word = 1 to words; masks[word] = 0; end
     do d = first to last
       if _demanddomains[d] = 0 then iterate
       domain = profile.domain(d)
+      if flagmask > 0 then do
+        nativebit = domain.maskbit()
+        assembler iand overlap,flagmask,nativebit
+        if overlap = 0 then iterate
+      end
       if domain.kind() <> 'flag' then do
         if onlyflags | domain.kind() <> 'component' then iterate
       end
@@ -3815,7 +3848,7 @@ analysis: class
       assembler ior masks[word],masks[word],bit
       count = count + 1
       if domain.kind() = 'component' then do
-        nativecatalog = .llrxascatalog..catalog(); nativebit = domain.nativebit(); overlap = .int
+        nativecatalog = .llrxascatalog..catalog(); nativebit = domain.nativebit()
         nativefields = nativecatalog.componentmask('reference'); bit = nativecatalog.componentmask('native-payload'); assembler ior nativefields,nativefields,bit
         bit = nativecatalog.componentmask('attribute-count'); assembler ior nativefields,nativefields,bit
         assembler iand overlap,nativefields,nativebit
@@ -3863,7 +3896,7 @@ analysis: class
     if spend(ordinal + 1) = 0 then return 0
     do i = 1 to ordinal - 1
       prior = instruction.action(i)
-      if wordpos(prior.kind(),'read observe capture') > 0 then iterate
+      if wordpos(prior.effectkind(),'read observe capture') > 0 then iterate
       if delegatedcall(instruction,prior) then iterate
       return 0
     end
@@ -4052,13 +4085,14 @@ analysis: class
       end
       i = i + 1
     end
-    all = action.domain() = 0 & wordpos(action.kind(),'link unlink swap callcapture') = 0
+    all = action.domain() = 0 & action.kind() <> 'flagmask' & wordpos(action.effectkind(),'link unlink swap callcapture') = 0
     if action.domain() > 0 then do; declared = profile.domain(action.domain()); all = declared.kind() = 'whole'; end
     do d = 1 to _domains
       if bindingsonly then leave
       domain = profile.domain(d)
       selected = all | action.domain() = d
-      if action.kind() = 'status' then selected = domain.kind() = 'flag'
+      if action.kind() = 'flagmask' then selected = action.selectsflag(domain)
+      if action.effectkind() = 'status' then selected = domain.kind() = 'flag'
       if domain.kind() = 'component' & domain.nativebit() = 1 then selected = 1
       if selected then domains[domains[0] + 1] = d
     end
@@ -4079,7 +4113,7 @@ analysis: class
       call point.add(view.id(),active,base,entry,slot,domains,values)
     end
     call _actionbuild.put(ordinal,point)
-    if action.kind() = 'callback' then do
+    if action.effectkind() = 'callback' then do
       /* Bindings for point-local deltas belong to the same immutable executor
        * checkpoint, including slots absent from the callback operand list. */
       bindings = .actionpoint(0); emptydomains = .int[]; emptyvalues = .int[]
@@ -4277,7 +4311,7 @@ analysis: class
     postvalues = .int[]; postdomains = .int[]; postvalue = .int
     writesupport = .int[]; supportready = .int; writeanswer = .int
     normalcallback = 0; poststorage = 0; postmask = 0; postcaptured = 0; postbytes = 64
-    postordinal = .int; postreg = .int; postoverlap = .int; postbit = .int; framebindings = .int; callbackobserve = .int; writerreported = .int
+    postordinal = .int; postreg = .int; postoverlap = .int; postbit = .int; framebindings = .int; callbackobserve = .int; writerreported = .int; mask = .int; overlap = .int
     capturedids = .int[]; capturedvalues = .int[]; callincoming = incoming.copy(); callprepared = 0; callbackpending = 0; deferredabi = 0; delegatedread = 0
     _abicurrent = .abicursor(instruction.opid())
     abiitem = instruction.record(); abicatalog = .llrxascatalog..catalog(); abineeded = abiexpected(instruction)
@@ -4320,10 +4354,15 @@ analysis: class
          * unknown pointer tables remain zero, never arbitrary identities. */
         if publishaction(instruction,ordinal,current,capturedids,capturedvalues,callbackpending) = 0 then return current
       end
-      kind = action.kind()
+      kind = action.effectkind()
       if _projectedfacts then do
         if spend(1) = 0 then return current
-        if kind = 'flagwrite' then do
+        if action.kind() = 'flagmask' then do
+          if spend(2) = 0 then return current
+          mask = action.flagmask(); assembler iand overlap,mask,_demandflagmask
+          if overlap = 0 then iterate
+        end
+        else if kind = 'flagwrite' then do
           if spend(2) = 0 then return current
           d = action.domain()
           /* Typed event validation makes a positive flagwrite domain a
@@ -4575,12 +4614,13 @@ analysis: class
         end
       end
       if _projectedfacts & storage = 0 & supportready then do
-        if compactwrite(current,writesupport,first,last) = 0 then return current
+        if compactwrite(current,writesupport,first,last,action.kind() = 'flagmask',action.flagmask()) = 0 then return current
         iterate
       end
       do d = first to last
         if _projectedfacts then do; if _demanddomains[d] = 0 then iterate; end
         domain = profile.domain(d)
+        if action.kind() = 'flagmask' then do; if action.selectsflag(domain) = 0 then iterate; end
         if domain.kind() = 'whole' then iterate
         if action.domain() = 0 & domain.kind() = 'context' then iterate
         selected = action.domain()
@@ -4751,7 +4791,7 @@ analysis: class
     do i = 1 to action.ordinal() - 1
       if spend(1) = 0 then return 1
       prior = instruction.action(i)
-      if prior.id() = action.sourceid() & prior.kind() = 'capture' & prior.domain() = action.domain() & prior.sourcekind() = 'reference' & prior.sourceid() = action.subject() then do
+      if prior.id() = action.sourceid() & prior.effectkind() = 'capture' & prior.domain() = action.domain() & prior.sourcekind() = 'reference' & prior.sourceid() = action.subject() then do
         matched = 1
         /* A callback can run only after its ordered capture. An exceptional
          * edge with an unknown failure phase may omit that capture from the
@@ -4764,7 +4804,7 @@ analysis: class
           if value = 0 then return 1
         end
       end
-      if wordpos(prior.kind(),'capture read observe') = 0 then untouched = 0
+      if wordpos(prior.effectkind(),'capture read observe') = 0 then untouched = 0
     end
     if matched = 0 | domain.kind() <> 'component' then return 1
     if action.detail() = 'catalog.callback.payload' then do
@@ -4797,7 +4837,7 @@ analysis: class
     do i = 1 to instruction.actions()
       if spend(1) = 0 then return 1
       action = instruction.action(i)
-      if action.kind() <> 'callback' then iterate
+      if action.effectkind() <> 'callback' then iterate
       found = 1
       if wordpos(action.detail(),'catalog.callback.abi catalog.callback.departure') > 0 then return 1
       if callbackpossible(instruction,action,.cell(),before) then return 1
@@ -4830,10 +4870,10 @@ analysis: class
       if spend(1) = 0 then return 0
       action = instruction.action(i)
       if action.subject() = referenceid then do
-        if wordpos(action.kind(),'link unlink swap') > 0 then binding = 1
-        else if wordpos(action.kind(),'read observe capture') = 0 then return 0
+        if wordpos(action.effectkind(),'link unlink swap') > 0 then binding = 1
+        else if wordpos(action.effectkind(),'read observe capture') = 0 then return 0
       end
-      if action.sourcekind() = 'reference' & action.sourceid() = referenceid & action.kind() = 'swap' then binding = 1
+      if action.sourcekind() = 'reference' & action.sourceid() = referenceid & action.effectkind() = 'swap' then binding = 1
     end
     return binding
   /** Compositional bound on current owned writes for a fixed local call.
@@ -5015,8 +5055,8 @@ analysis: class
       do j = 1 to instruction.actions()
         if spend(1) = 0 then return 0
         action = instruction.action(j)
-        if action.kind() = 'unknown' then return 0
-        if action.kind() = 'callback' then do
+        if action.effectkind() = 'unknown' then return 0
+        if action.effectkind() = 'callback' then do
           if wordpos(action.detail(),'catalog.callback.abi catalog.callback.departure') = 0 then do
             if callbackpossible(instruction,action,.cell(),before) then return 0
           end
@@ -5535,7 +5575,7 @@ analysis: class
     resources = catalog.componentmask('reference'); bit = catalog.componentmask('attribute-count'); assembler ior resources,resources,bit
     do j = 1 to instruction.actions()
       if spend(1) = 0 then return message()
-      action = instruction.action(j); kind = action.kind()
+      action = instruction.action(j); kind = action.effectkind()
       if wordpos(kind,'unknown call resize lifetime select') > 0 then return 'target.ownedtree.indirect.effect.unproved'
       if kind = 'external' & action.intrinsicfootprint() = 0 then return 'target.ownedtree.external.effect.unproved'
       if kind = 'callback' then do
@@ -5602,12 +5642,12 @@ analysis: class
         action = instruction.action(j)
         /* Only the deferred native ABI condition is contextual. Explicit
          * independent preeffects on the same RET still constrain resources. */
-        if cfg.physicaldeparture(item.id()) & action.kind() = 'callback' then do
+        if cfg.physicaldeparture(item.id()) & action.effectkind() = 'callback' then do
           if wordpos(action.detail(),'catalog.callback.abi catalog.callback.departure') > 0 then iterate
         end
-        if action.kind() = 'callback' then do; if callbackpossibleat(item.id(),j) then stable = 0; end
-        if wordpos(action.kind(),'call unknown external resize lifetime policy context') > 0 then stable = 0
-        if wordpos(action.kind(),'write clear transport derive status flagwrite') > 0 then do
+        if action.effectkind() = 'callback' then do; if callbackpossibleat(item.id(),j) then stable = 0; end
+        if wordpos(action.effectkind(),'call unknown external resize lifetime policy context') > 0 then stable = 0
+        if wordpos(action.effectkind(),'write clear transport derive status flagwrite') > 0 then do
           if action.subject() = 0 then stable = 0
           else do
             location = actionstorage(item.id(),j,action.subject())
@@ -5728,7 +5768,7 @@ analysis: class
     do i = 1 to instruction.actions()
       if spend(1) = 0 then return 1
       action = instruction.action(i)
-      if action.kind() = 'callback' & wordpos(action.detail(),'catalog.callback.abi catalog.callback.departure') > 0 then return 1
+      if action.effectkind() = 'callback' & wordpos(action.detail(),'catalog.callback.abi catalog.callback.departure') > 0 then return 1
     end
     return 0
   abiexecute: method = .void
@@ -6032,7 +6072,7 @@ analysis: class
     do i = 1 to instruction.actions()
       action = instruction.action(i)
       if action.certainty() <> 'must' | wordpos(action.path(),'normal all') = 0 | action.domain() <> 0 then return 0
-      select action.kind()
+      select action.effectkind()
         when 'clear' then do
           if cleared | captured | invoked | action.subject() <> resultref | action.sourcekind() <> 'none' then return 0
           cleared = 1
@@ -6075,18 +6115,18 @@ analysis: class
     do i = 1 to instruction.actions()
       action = instruction.action(i)
       if wordpos(action.path(),'normal all') = 0 | wordpos(action.phase(),'none before after') = 0 then return 0
-      if action.kind() = 'return' then do
+      if action.effectkind() = 'return' then do
         if returned | i <> instruction.actions() | action.certainty() <> 'must' | action.subject() <> 0 | action.domain() <> 0 | action.sourcekind() <> 'none' then return 0
         returned = 1
       end
-      else if wordpos(action.kind(),'read observe capture') = 0 then return 0
+      else if wordpos(action.effectkind(),'read observe capture') = 0 then return 0
     end
     return returned
   /** Only this canonical residual delegates intrinsic reads to its selected
    * procedure. An arbitrary external action on a CALL record stays unknown. */
   delegatedcall: method = .int
     arg instruction = .lltargettransfer..instruction, action = .lltargettransfer..action
-    if _premise <> 'canonical' | action.kind() <> 'external' | action.intrinsicfootprint() <> 0 then return 0
+    if _premise <> 'canonical' | action.effectkind() <> 'external' | action.intrinsicfootprint() <> 0 then return 0
     item = instruction.record(); catalog = .llrxascatalog..catalog()
     if item.kind() <> 'instruction' then return 0
     return catalog.callinvokes(item.opcode()) & action.subject() = 0 & action.domain() = 0 & action.sourcekind() = 'none' & action.detail() = 'catalog.opaque' & action.certainty() = 'may' & action.path() = 'all' & action.phase() = 'none'
@@ -6113,7 +6153,7 @@ analysis: class
        * Unproved intervening frame hooks cannot donate the old pointee facts. */
       do i = 1 to instruction.actions()
         action = instruction.action(i)
-        if action.kind() = 'callback' & action.detail() = 'catalog.callback.call-frame' then do
+        if action.effectkind() = 'callback' & action.detail() = 'catalog.callback.call-frame' then do
           if callbackpossible(instruction,action,.cell()) then return 0
         end
       end
@@ -6146,11 +6186,11 @@ analysis: class
     end
     do i = 1 to instruction.actions()
       action = instruction.action(i)
-      if action.kind() = 'callcapture' then do
+      if action.effectkind() = 'callcapture' then do
         if captured | invoked | action.certainty() <> 'must' | action.path() <> 'all' | action.phase() <> 'after' then return 0
         captured = 1; captureordinal = i
       end
-      else if action.kind() = 'call' then do
+      else if action.effectkind() = 'call' then do
         if captured = 0 | invoked | action.phase() <> 'after' then return 0
         if _premise = 'canonical' then do
           if action.detail() <> 'catalog.call.callee.unknown' | action.sourcekind() <> 'none' | action.certainty() <> 'unknown' | action.path() <> 'all' then return 0
@@ -6158,13 +6198,13 @@ analysis: class
         invoked = 1
       end
       if captured = 0 then do
-        if action.kind() = 'unknown' then return 0
-        if action.kind() = 'callback' then do
+        if action.effectkind() = 'unknown' then return 0
+        if action.effectkind() = 'callback' then do
           if _premise <> 'canonical' | callbackpossible(instruction,action,.cell()) then return 0
         end
-        if action.kind() = 'external' then do; if delegatedcall(instruction,action) = 0 then return 0; end
+        if action.effectkind() = 'external' then do; if delegatedcall(instruction,action) = 0 then return 0; end
         if exceptional | prepared = 0 then do
-          if wordpos(action.kind(),'write clear transport derive flagwrite link unlink swap resize status lifetime') > 0 then return 0
+          if wordpos(action.effectkind(),'write clear transport derive flagwrite link unlink swap resize status lifetime') > 0 then return 0
         end
       end
     end
@@ -6377,6 +6417,7 @@ analysis: class
     item = .lltarget..record; described = .lltargettransfer..instruction; action = .lltargettransfer..action
     before = .state; value = .cell; projected = .cell; observeddomain = .lltargettransfer..domain
     child = .lltarget..body; source = .int; storage = .int; reg = .int; origin = .int; edge = .lltargetcfg..edge
+    firstdomain = .int; lastdomain = .int; observationdomain = .int
     j = .int; k = .int; d = .int; e = .int; index = .int; familyindex = .int; actuals = .string
     childframes = .object[]; childfunctions = .int[]; childarguments = .string[]; single = .int[]
     rootincoming = frames[1] as .state; calleeid = callee.functionid()
@@ -6437,22 +6478,16 @@ analysis: class
         if spend(1 + described.references() + root.references()) = 0 then return 0
         deferred = 0
         if iscall then deferred = delegatedcall(described,action)
-        if action.kind() = 'unknown' | (action.kind() = 'external' & action.intrinsicfootprint() = 0 & deferred = 0) then do
+        if action.effectkind() = 'unknown' | (action.effectkind() = 'external' & action.intrinsicfootprint() = 0 & deferred = 0) then do
           _entrydemandcomplete[root.function()] = 0
           _entryreason[root.function()] = 'target.flow.call.observation.effect.unproved'; return 0
         end
-        if action.kind() <> 'observe' then do
-          if wordpos(action.kind(),'write clear transport derive flagwrite link unlink swap resize status callback unknown') > 0 then changed = 1
+        if action.effectkind() <> 'observe' then do
+          if wordpos(action.effectkind(),'write clear transport derive flagwrite link unlink swap resize status callback unknown') > 0 then changed = 1
           iterate
         end
-        if action.domain() = 0 then do
-          _entrycomplete[root.function()] = 0; _entrydemandcomplete[root.function()] = 0
-          _entryreason[root.function()] = 'target.flow.call.observation.domain.unproved'; return 0
-        end
-        observeddomain = profile.domain(action.domain())
-        if wordpos(observeddomain.kind(),'component flag') = 0 then do
-          _entrydemandcomplete[root.function()] = 0; _entryreason[root.function()] = 'target.flow.call.observation.domain.unproved'; return 0
-        end
+        firstdomain = action.domain(); lastdomain = firstdomain
+        if action.kind() = 'flagmask' then do; firstdomain = 1; lastdomain = profile.domains(); end
         /* Ordinary observations precede writes. Calls have the checked
          * post-preparation snapshot; other changing intra-op phases stay
          * explicitly unproved until an action-point summary is available. */
@@ -6461,35 +6496,50 @@ analysis: class
           _entrydemandcomplete[root.function()] = 0; _entryreason[root.function()] = 'target.flow.call.observation.phase.unproved'; return 0
         end
         storage = refstorage(described,action.subject(),before)
-        value = cellat(before,storage,action.domain())
-        projected = projectobservation(value,action.domain(),frames,functions,arguments,depth)
-        if projected.availability() = 'unknown' | projected.entryknown() = 0 then do
-          _entrycomplete[root.function()] = 0; _entrydemandcomplete[root.function()] = 0; _entryreason[root.function()] = 'target.flow.call.observation.availability.unproved'
-          do index = 1 to depth
-            if arguments[index] = '?' | left(arguments[index],1) = '~' then _entryreason[root.function()] = 'target.flow.call.observation.actuals.unproved'
+        do observationdomain = firstdomain to lastdomain
+          if spend(1) = 0 then return 0
+          if action.kind() = 'flagmask' then do
+            observeddomain = profile.domain(observationdomain)
+            if action.selectsflag(observeddomain) = 0 then iterate
           end
-          return 0
-        end
-        do d = 1 to projected.origincount()
-          origin = projected.origin(d)
-          if _storebank[origin] <> 'r' then iterate
-          reg = 0
-          if _storefunction[origin] = root.function() then do
-            reg = findregister(root.function(),'r',_storeindex[origin])
-            /* Prefer the captured actual's name for caller-owned origins.
-             * Foreign private origins resolve at their original RET. */
-            actuals = arguments[1]
-            if actuals = '?' | left(actuals,1) = '~' then actuals = ''
-            do index = 1 to words(actuals)
-              source = word(actuals,index) as .int
-              actual = cellat(rootincoming,rootincoming.mapping(source),action.domain())
-              do member = 1 to actual.origincount()
-                if actual.origin(member) = origin then do; reg = source; leave; end
+          if observationdomain = 0 then do
+            _entrycomplete[root.function()] = 0; _entrydemandcomplete[root.function()] = 0
+            _entryreason[root.function()] = 'target.flow.call.observation.domain.unproved'; return 0
+          end
+          observeddomain = profile.domain(observationdomain)
+          if wordpos(observeddomain.kind(),'component flag') = 0 then do
+            _entrydemandcomplete[root.function()] = 0; _entryreason[root.function()] = 'target.flow.call.observation.domain.unproved'; return 0
+          end
+          value = cellat(before,storage,observationdomain)
+          projected = projectobservation(value,observationdomain,frames,functions,arguments,depth)
+          if projected.availability() = 'unknown' | projected.entryknown() = 0 then do
+            _entrycomplete[root.function()] = 0; _entrydemandcomplete[root.function()] = 0; _entryreason[root.function()] = 'target.flow.call.observation.availability.unproved'
+            do index = 1 to depth
+              if arguments[index] = '?' | left(arguments[index],1) = '~' then _entryreason[root.function()] = 'target.flow.call.observation.actuals.unproved'
+            end
+            return 0
+          end
+          do d = 1 to projected.origincount()
+            origin = projected.origin(d)
+            if _storebank[origin] <> 'r' then iterate
+            reg = 0
+            if _storefunction[origin] = root.function() then do
+              reg = findregister(root.function(),'r',_storeindex[origin])
+              /* Prefer the captured actual's name for caller-owned origins.
+               * Foreign private origins resolve at their original RET. */
+              actuals = arguments[1]
+              if actuals = '?' | left(actuals,1) = '~' then actuals = ''
+              do index = 1 to words(actuals)
+                source = word(actuals,index) as .int
+                actual = cellat(rootincoming,rootincoming.mapping(source),observationdomain)
+                do member = 1 to actual.origincount()
+                  if actual.origin(member) = origin then do; reg = source; leave; end
+                end
               end
             end
+            single[1] = origin; value = projected.withorigins(single)
+            if witness(root,action,reg,origin,observationdomain,value,1) = 0 then return 0
           end
-          single[1] = origin; value = projected.withorigins(single)
-          if witness(root,action,reg,origin,action.domain(),value,1) = 0 then return 0
         end
       end
     end
@@ -6710,7 +6760,7 @@ analysis: class
     do ordinal = 1 to instruction.actions()
       if spend(1) = 0 then return 0
       action = instruction.action(ordinal)
-      if action.kind() <> 'policy' | action.subject() = 0 then iterate
+      if action.effectkind() <> 'policy' | action.subject() = 0 then iterate
       ref = profile.ref(action.subject())
       if ref.operandordinal() <> bindingoperand | ref.anchor() <> 'slot' | ref.bank() <> 'r' then iterate
       if spend(_regfunction[0] + 1) = 0 then return 0
@@ -7156,9 +7206,9 @@ analysis: class
           if spend(1) = 0 then return
           action = instruction.action(j)
           _definitionbound = max(_definitionbound,action.id())
-          if action.kind() = 'call' then hascall = 1
-          if wordpos(action.kind(),'observe call unknown external') > 0 then _witnessops[op] = 1
-          if action.kind() = 'callback' then do; _witnessops[op] = 1; _callbackops[op] = 1; end
+          if action.effectkind() = 'call' then hascall = 1
+          if wordpos(action.effectkind(),'observe call unknown external') > 0 then _witnessops[op] = 1
+          if action.effectkind() = 'callback' then do; _witnessops[op] = 1; _callbackops[op] = 1; end
         end
         /* Return projection reads only the selected local body's RET-before
          * facts. Dependency registration grants no call or callback proof. */
@@ -7871,7 +7921,7 @@ analysis: class
         if instruction.complete('effects') = 0 | instruction.complete('components') = 0 | instruction.complete('bindings') = 0 then return 0
         do j = 1 to instruction.actions()
           if spend(1) = 0 then return 0
-          action = instruction.action(j); kind = action.kind()
+          action = instruction.action(j); kind = action.effectkind()
           if wordpos(kind,'unknown call resize lifetime select') > 0 then return 0
           if kind = 'external' & action.intrinsicfootprint() = 0 then return 0
           if kind = 'callback' then do
@@ -8162,7 +8212,7 @@ analysis: class
     do i = 1 to instruction.actions()
       if spend(1) = 0 then return .valuefact(reference self,.cell(),0,domainId)
       action = instruction.action(i)
-      if action.id() = captureActionId & action.kind() = 'capture' then do; found = 1; leave; end
+      if action.id() = captureActionId & action.effectkind() = 'capture' then do; found = 1; leave; end
     end
     if found = 0 then do
       assembler signal "ERROR","LL_TARGET_FLOW: capture action has another source/kind"; return .valuefact(reference self,.cell(),0,domainId)
@@ -8199,7 +8249,7 @@ analysis: class
     profile = dereference _transfers; instruction = profile.instruction(sourceop)
     if actionOrdinal < 1 | actionOrdinal > instruction.actions() then do; assembler signal "ERROR","LL_TARGET_FLOW: callback action ordinal"; return 1; end
     action = instruction.action(actionOrdinal)
-    if action.kind() <> 'callback' then do; assembler signal "ERROR","LL_TARGET_FLOW: action is not a callback"; return 1; end
+    if action.effectkind() <> 'callback' then do; assembler signal "ERROR","LL_TARGET_FLOW: action is not a callback"; return 1; end
     if _contractmode then do; path = actionplan(sourceop,edgeId); return 1; end
     if _projectedfacts then do
       if sourceop > _beforepresent[0] then do; path = actionplan(sourceop,edgeId); return 1; end
@@ -8240,7 +8290,7 @@ analysis: class
       if edge.sourceop() <> sourceop then return .callbackfact(reference self,'invalid','target.callback.edge.source.mismatch',sourceop,actionOrdinal,edgeId)
     end
     action = instruction.action(actionOrdinal)
-    if action.kind() <> 'callback' then return .callbackfact(reference self,'invalid','target.callback.action.not.callback',sourceop,actionOrdinal,edgeId)
+    if action.effectkind() <> 'callback' then return .callbackfact(reference self,'invalid','target.callback.action.not.callback',sourceop,actionOrdinal,edgeId)
     if wordpos(action.detail(),'catalog.callback.abi catalog.callback.departure') > 0 then return .callbackfact(reference self,'unknown','target.callback.abi.row.required',sourceop,actionOrdinal,edgeId)
     path = actionplan(sourceop,edgeId)
     if valid() = 0 then return .callbackfact(reference self,status(),message(),sourceop,actionOrdinal,edgeId)
@@ -8649,7 +8699,7 @@ analysis: class
     if catalog.callinvokes(item.opcode()) = 0 | instruction.complete('references') = 0 then return 0
     if _callbackops[instruction.opid()] then do i = 1 to instruction.actions()
       action = instruction.action(i)
-      if action.kind() = 'callback' then do; if callbackpossibleat(instruction.opid(),i) then return 0; end
+      if action.effectkind() = 'callback' then do; if callbackpossibleat(instruction.opid(),i) then return 0; end
     end
     if spend(lookupcost() + instruction.references() + 1) = 0 then return 0
     if captureargumentcount(item.id()) < 0 then return 0
@@ -8671,7 +8721,7 @@ analysis: class
       action = instruction.action(ordinal)
       applicable = applies(action,exceptional,phase)
       if applicable = 0 then iterate
-      if action.kind() = 'callback' then do
+      if action.effectkind() = 'callback' then do
         if callbackpossibleat(instruction.opid(),ordinal,edgeid) then do; call row.add('observe',0); return row; end
         iterate
       end
@@ -8683,7 +8733,7 @@ analysis: class
       if action.sourcekind() = 'reference' then do
         sourceStorage = pointstorage(point,action.sourceid())
       end
-      kind = action.kind()
+      kind = action.effectkind()
       if kind = 'capture' then do
         if action.detail() = 'catalog.flags.masked' then do
           if spend(_domains + 1) = 0 then return row
@@ -8733,6 +8783,7 @@ analysis: class
       if whole then do; first = 1; last = _domains; end
       do d = first to last
         domain = profile.domain(d)
+        if action.kind() = 'flagmask' then do; if action.selectsflag(domain) = 0 then iterate; end
         if domain.kind() = 'whole' | (whole & domain.kind() = 'context') then iterate
         if kind = 'status' & domain.kind() <> 'flag' then iterate
         target = storage
@@ -8819,7 +8870,7 @@ analysis: class
         if instruction.complete('effects') = 0 | instruction.complete('references') = 0 | instruction.complete('components') = 0 | instruction.complete('observations') = 0 | instruction.complete('bindings') = 0 then iterate
       end
       hascall = 0
-      do j = 1 to instruction.actions(); action = instruction.action(j); if action.kind() = 'call' then hascall = 1; end
+      do j = 1 to instruction.actions(); action = instruction.action(j); if action.effectkind() = 'call' then hascall = 1; end
       if hascall & supportedcall = 0 then iterate
       if _beforepresent[op] then before = checkpoint(_before[op])
       else iterate

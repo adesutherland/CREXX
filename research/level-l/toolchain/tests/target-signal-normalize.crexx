@@ -79,7 +79,7 @@ sample: procedure = .int
     described = profile.instruction(binding); observations = 0
     do i = 1 to described.actions()
       action = described.action(i)
-      if action.kind() = 'observe' then observations = observations + 1
+      if action.effectkind() = 'observe' then observations = observations + 1
     end
     failures = failures + check(described.complete('observations') & observations = 0,'bound handler installation stores a slot without observing its payload')
   end

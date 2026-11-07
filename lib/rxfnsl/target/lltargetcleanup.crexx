@@ -559,10 +559,12 @@ request: class
     arg item = .lltarget..record
     i = .int
     if _quietready[item.id()] then return _quietvalue[item.id()]
-    catalog = .llrxascatalog..catalog(); instruction = _profile.instruction(item.id())
-    if charge(instruction.actions() + 1,16) = 0 then return 0
+    catalog = .llrxascatalog..catalog()
+    if charge(1,16) = 0 then return 0
     _quietready[item.id()] = 1
     if catalog.signalstate(item.opcode()) <> 0 | catalog.callinvokes(item.opcode()) | catalog.contextwritemask(item.opcode()) <> 0 then return 0
+    instruction = _profile.instruction(item.id())
+    if charge(instruction.actions()) = 0 then return 0
     if instruction.complete('effects') = 0 | instruction.complete('components') = 0 then return 0
     do i = 1 to instruction.actions()
       action = instruction.action(i)
@@ -681,17 +683,26 @@ request: class
         source = _profile.ref(action.sourceid())
         if source.kind() = 'explicit' & source.operandordinal() = ordinal then return -1
       end
-      if wordpos(action.kind(),'read observe') > 0 then refid = action.subject()
+      if wordpos(action.effectkind(),'read observe') > 0 then refid = action.subject()
       else if action.kind() = 'capture' & action.sourcekind() = 'reference' & action.detail() <> 'catalog.flags.masked' then refid = action.sourceid()
       if refid = 0 then iterate
       ref = _profile.ref(refid)
       if ref.kind() <> 'explicit' | ref.operandordinal() <> ordinal then iterate
-      if ref.anchor() <> 'active' | action.domain() < 1 then return -1
-      if _flow.observationstable(instruction,i) = 0 then return -1
-      domain = _profile.domain(action.domain()); bit = domain.nativebit()
-      if domain.kind() = 'flag' then bit = catalog.componentmask('attributes')
-      else if domain.kind() <> 'component' then return -1
+      if ref.anchor() <> 'active' then return -1
+      if action.kind() = 'flagmask' then do
+        /* The checked group names only canonical flag-bit domains; its zero
+         * domain is never a whole-component read. */
+        if action.flagmask() < 1 then return -1
+        bit = catalog.componentmask('attributes')
+      end
+      else do
+        if action.domain() < 1 then return -1
+        domain = _profile.domain(action.domain()); bit = domain.nativebit()
+        if domain.kind() = 'flag' then bit = catalog.componentmask('attributes')
+        else if domain.kind() <> 'component' then return -1
+      end
       if bit = 0 then return -1
+      if _flow.observationstable(instruction,i) = 0 then return -1
       assembler ior mask,mask,bit
     end
     return mask
@@ -912,7 +923,6 @@ request: class
       item = _current.record(i); f = item.procedureid()
       if item.kind() <> 'instruction' | f < 2 then iterate
       if _frames[f].allowed() = 0 then iterate
-      if quiet(item) = 0 then iterate
       if catalog.flagrule(item.opcode()) = 'any-set' then do
         left = item.operand(catalog.flagsource(item.opcode())); mask = catalog.flagmaskfixed(item.opcode())
         ordinal = catalog.flagmaskoperand(item.opcode())
@@ -923,6 +933,7 @@ request: class
           assembler iand mask,mask,bits
         end
         if left.kind() <> 'R' then iterate
+        if quiet(item) = 0 then iterate
         outcome = _flow.anyflagsat(item.id(),left.bank(),left.index(),mask)
         if settle() = 0 then return 0
         if outcome < 0 then iterate
@@ -939,6 +950,7 @@ request: class
       left = item.operand(catalog.integerbranchleft(item.opcode()))
       right = item.operand(catalog.integerbranchright(item.opcode()))
       if left.kind() <> 'R' | right.kind() <> 'I' then iterate
+      if quiet(item) = 0 then iterate
       possible = _flow.integerpredicateat(item.id(),left.bank(),left.index(),right.index())
       if settle() = 0 then return 0
       assembler iand overlap,possible,relation
@@ -1042,13 +1054,6 @@ request: class
     reads = .int[]; writes = .int[]; kills = .int[]; observes = .int[]
     catalog = .llrxascatalog..catalog(); indexref = _cfg.index(); index = dereference indexref
     if charge(_renderwork + _current.records() * 2 + _localwork,_current.records() * 32) = 0 then return 0
-    do i = 1 to _current.records()
-      item = _current.record(i); f = item.procedureid()
-      if item.kind() <> 'instruction' | f < 2 then iterate
-      if _frames[f].allowed() then ignored = quiet(item)
-    end
-    if settle() = 0 then return 0
-    _access = .llirgraph..access(indexref,'rxas.cleanup.closed-owned.v1',_entries,_bytelimit - _bytes,_worklimit - _work)
     /* A retained metadata use is an exact obligation, not an instruction
      * at its lexical position. Pin its cell before constructing the domains. */
     do i = 1 to _current.records()
@@ -1064,6 +1069,28 @@ request: class
         if value.bank() = 'r' then call _frames[f].pin(value.index())
       end
     end
+    /* Only a retained whole definition of an eligible scalar can consume
+     * quiet as an every-continuation kill premise. Discover that structural
+     * frontier before asking for callback/COPY facts, after metadata pins.
+     * Settle those facts before the access owner takes its allowance. */
+    do i = 1 to _current.records()
+      item = _current.record(i); f = item.procedureid()
+      if item.kind() <> 'instruction' | f < 2 | _drop[item.id()] then iterate
+      if _frames[f].allowed() = 0 then iterate
+      op = _cfg.projectedop(item.id()); if op = 0 then iterate
+      if index.opcode(op) <= 16 then iterate
+      values = fields(item)
+      if charge(values[0]) = 0 then return 0
+      do j = 1 to values[0]
+        value = values[j] as .lltarget..operand
+        if value.kind() <> 'R' | value.bank() <> 'r' then iterate
+        if _frames[f].kind(value.index()) <> 1 | catalog.writes(item.opcode(),j) = 0 then iterate
+        if wholedefinition(item,j) = 0 then iterate
+        ignored = quiet(item); leave
+      end
+    end
+    if settle() = 0 then return 0
+    _access = .llirgraph..access(indexref,'rxas.cleanup.closed-owned.v1',_entries,_bytelimit - _bytes,_worklimit - _work)
     do i = 1 to _current.procedures()
       body = _current.procedure(i); f = body.functionid()
       if _frames[f].allowed() = 0 then iterate
@@ -1138,7 +1165,7 @@ request: class
       if _frames[f].allowed() = 0 then iterate
       if charge(item.operands() + 1) = 0 then return 0
       if _flow.reached(item.id()) = 0 then do; _drop[item.id()] = 1; _changes = _changes + 1; iterate; end
-      values = fields(item); removable = quiet(item); writes = 0; op = _cfg.projectedop(item.id())
+      values = fields(item); removable = 1; writes = 0; op = _cfg.projectedop(item.id())
       if op = 0 then iterate
       do j = 1 to values[0]
         value = values[j] as .lltarget..operand
@@ -1150,7 +1177,9 @@ request: class
         if d = 0 then do; removable = 0; iterate; end
         if _live.domainafter(op,d) then removable = 0
       end
-      if removable & writes > 0 then do; _drop[item.id()] = 1; _changes = _changes + 1; end
+      if removable & writes > 0 then do
+        if quiet(item) then do; _drop[item.id()] = 1; _changes = _changes + 1; end
+      end
     end
     /* Binding definitions are effects on pointer views. Only unconsumed
      * metadata-paired retirements and unused static views are optional here. */
@@ -1204,7 +1233,7 @@ request: class
       if item.kind() <> 'instruction' | f < 2 then iterate
       if _frames[f].allowed() = 0 | _drop[item.id()] then iterate
       ordinal = catalog.transportsource(item.opcode())
-      if ordinal < 1 | catalog.transportcomponents(item.opcode()) <> catalog.componentmask('all') | quiet(item) = 0 then iterate
+      if ordinal < 1 | catalog.transportcomponents(item.opcode()) <> catalog.componentmask('all') then iterate
       destination = item.operand(1); source = item.operand(ordinal)
       if destination.kind() <> 'R' | source.kind() <> 'R' | destination.bank() <> 'r' | source.bank() <> 'r' then iterate
       if _observing then do
@@ -1218,10 +1247,12 @@ request: class
       if _frames[f].last(source.index()) <> i then do; if _observing then ignored = observergate('coalesce',item.id(),'source-not-last'); iterate; end
       first = _frames[f].first(source.index()); if first = 0 | first >= i then do; if _observing then ignored = observergate('coalesce',item.id(),'missing-initializer'); iterate; end
       writer = _current.record(first); start = writer.id()
-      if writer.kind() <> 'instruction' | _drop[writer.id()] | quiet(writer) = 0 then do; if _observing then ignored = observergate('coalesce',item.id(),'initializer-effects'); iterate; end
+      if writer.kind() <> 'instruction' | _drop[writer.id()] then do; if _observing then ignored = observergate('coalesce',item.id(),'initializer-effects'); iterate; end
       value = writer.operand(1)
       if value.kind() <> 'R' | value.bank() <> 'r' | value.index() <> source.index() then do; if _observing then ignored = observergate('coalesce',item.id(),'not-source-definition'); iterate; end
       if wholedefinition(writer,1) = 0 then do; if _observing then ignored = observergate('coalesce',item.id(),'not-whole-definition'); iterate; end
+      if quiet(item) = 0 then do; if _observing then ignored = observergate('coalesce',item.id(),'COPY-effects'); iterate; end
+      if quiet(writer) = 0 then do; if _observing then ignored = observergate('coalesce',item.id(),'initializer-effects'); iterate; end
       d = _frames[f].domain(source.index())
       if _live.domainafter(_cfg.projectedop(item.id()),d) then do; if _observing then ignored = observergate('coalesce',item.id(),'source-live-after'); iterate; end
       actualdestination = item.operand(1)

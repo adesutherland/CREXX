@@ -584,6 +584,85 @@ flagprojection: procedure = .int
   failures = failures + check(value.known() = 0 & flow.status() = 'limit' & flow.anyflagsat(points[9],'r',0,abi,1) = -1,'limited status queries publish no value or ANY decision')
   return failures
 
+/** One compact operation, independent per-bit unknown values and unchanged
+ * arbitrary custom flag domains; singleton writes are the semantic control. */
+compactflags: procedure = .int
+  failures = 0; ignored = .int; i = .int; mode = .int; groups = .int; singletons = .int
+  action = .lltargettransfer..action; builder = .lltargettransfer..profiledraft
+  value = .lltargetflow..valuefact; literal = .lltarget..operand
+  fields = .object[]; operations = .int[]; domains = .int[]; refs = .int[]
+  draft = .lltarget..draft('compact.flags','fixture:compact.flags',0)
+  at = draft.synthetic('compact native mask with independent singleton control')
+  body = draft.procedure('main',2,at)
+  fields[1] = body.reg('r',0) as .object; operations[1] = body.emit('null',fields,at)
+  fields[2] = body.reg('r',1) as .object; operations[2] = body.emit('icopy',fields,at)
+  call objectarraydrop fields; fields[1] = .lltarget..operand.integer(0) as .object; ignored = body.emit('ret',fields,at)
+  source = draft.finish()
+  failures = failures + check(source.valid(),'compact flag source validates')
+  if source.valid() = 0 then return failures
+  canonical = .lltargettransfer..profile(reference source)
+  failures = failures + check(canonical.status() = 'ok','compact canonical profile seals')
+  if canonical.status() <> 'ok' then return failures
+  row = canonical.instruction(operations[1]); groups = 0; singletons = 0
+  do i = 1 to row.actions()
+    action = row.action(i)
+    if action.kind() = 'flagwrite' then singletons = singletons + 1
+    if action.kind() = 'flagmask' & action.flagoperation() = 'flagwrite' then do
+      groups = groups + 1
+      failures = failures + check(action.domain() = 0 & action.flagmask() = 2147483647 & action.certainty() = 'may','NULL has one explicit 31-bit may-write mask')
+    end
+  end
+  failures = failures + check(groups = 1 & singletons = 0,'canonical broad writer constructs one real effect, without per-bit actions')
+  do mode = 0 to 1
+    builder = .lltargettransfer..profiledraft(reference source,'fixture.compact.flags')
+    domains[1] = builder.domain('flag','flag.bit.0',1); domains[2] = builder.domain('flag','flag.bit.1',2)
+    custom = builder.domain('flag','custom.same-native-bit',1)
+    huge = builder.domain('flag','flag.bit.999999999999999999999999',1)
+    do i = 1 to source.records(); item = source.record(i); ignored = builder.operation(item.id()); ignored = builder.relocation(item.id(),'none'); end
+    refs[1] = builder.ref(operations[1],1)
+    do i = 1 to 2
+      ignored = builder.event(operations[1],'flagwrite',refs[1],domains[i],'literal',0,.lltarget..operand.integer(2 - i))
+    end
+    ignored = builder.event(operations[1],'flagwrite',refs[1],custom,'literal',0,.lltarget..operand.integer(1))
+    refs[1] = builder.ref(operations[2],1); refs[2] = builder.ref(operations[2],2)
+    /* Seed the control register at the same ordered instruction, then write
+     * the group and its singleton control from fully defined old bits. */
+    do i = 1 to 2; ignored = builder.event(operations[2],'flagwrite',refs[2],domains[i],'literal',0,.lltarget..operand.integer(2 - i)); end
+    certainty = 'must'; if mode then certainty = 'may'
+    grouped = builder.event(operations[2],'flagmask',refs[1],0,'none',0,.lltarget..operand(),certainty,'normal','none','fixture.mask',0,'unknown',0,0,0,0,'flagwrite',3)
+    do i = 1 to 2; ignored = builder.event(operations[2],'flagwrite',refs[2],domains[i],'none',0,.lltarget..operand(),certainty); end
+    profile = builder.finish(); cfg = .lltargetcfg..graph(reference source,reference profile)
+    flow = .lltargetflow..analysis(reference source,reference profile,reference cfg)
+    failures = failures + check(profile.status() = 'ok' & cfg.status() = 'ok' & flow.status() = 'ok','compact and singleton control flow completes ' || mode)
+    if flow.status() <> 'ok' then do; say flow.message(); return failures; end
+    described = profile.domain(huge)
+    failures = failures + check(described.maskbit() = 0,'arbitrary numeric-looking flag keys retain custom-domain validity without integer conversion')
+    action = profile.action(grouped)
+    do i = 1 to 2
+      before = flow.actioncomponent(operations[2],action.ordinal(),refs[1],domains[i]); literal = before.literal()
+      failures = failures + check(before.known() & literal.index() = 2 - i,'one group checkpoint retains each selected bit before the write ' || i)
+      value = flow.flagat(operations[2],'r',0,domains[i],1); control = flow.flagat(operations[2],'r',1,domains[i],1)
+      failures = failures + check(value.known() = 0 & value.availability() = control.availability() & value.presence() = control.presence(),'compact write preserves singleton availability/presence ' || mode || ':' || i)
+    end
+    first = flow.flagat(operations[2],'r',0,domains[1],1); second = flow.flagat(operations[2],'r',0,domains[2],1)
+    if mode = 0 then failures = failures + check(first.availability() = 'defined' & first.valueid() > 0 & second.valueid() > 0 & first.valueid() <> second.valueid(),'unknown flag bits retain distinct defined value identities')
+    value = flow.flagat(operations[2],'r',0,custom,1); literal = value.literal()
+    failures = failures + check(value.known() & literal.index() = 1,'compact mask excludes arbitrary custom domains with the same native bit')
+  end
+  do mode = 0 to 4
+    builder = .lltargettransfer..profiledraft(reference source,'fixture.invalid.mask')
+    domain = builder.domain('flag','flag.bit.0',1); ignored = builder.domain('flag','custom.multibit',3)
+    ref = builder.ref(operations[1],1); mask = 0; ones = 0; selected = 0
+    if mode = 1 then mask = 2
+    if mode = 2 then do; mask = 1; ones = 2; end
+    if mode = 3 then do; mask = 1; selected = domain; end
+    if mode = 4 then mask = 4294967296
+    ignored = builder.event(operations[1],'flagmask',ref,selected,'literal',0,.lltarget..operand.integer(ones),'must','normal','none','',0,'unknown',0,0,0,0,'flagwrite',mask)
+    rejected = builder.finish()
+    failures = failures + check(rejected.status() = 'invalid','invalid/undeclared/overwide masked flag selector is rejected ' || mode)
+  end
+  return failures
+
 main: procedure = .int
   failures = calls(0) + calls(1) + calls(2)
   failures = failures + counted(0) + counted(1) + counted(2) + counted(3)
@@ -592,7 +671,7 @@ main: procedure = .int
   failures = failures + integerpredicate('zero-id') + integerpredicate('different-zero-id') + integerpredicate('rebound')
   failures = failures + integerpredicate('custom')
   failures = failures + integerpredicate('entry-backedge')
-  failures = failures + flagprojection()
+  failures = failures + flagprojection() + compactflags()
   say 'TARGET_CANONICAL_FLOW|held=signal-policy-handler-union'
   say 'TARGET_CANONICAL_FLOW|failures=' || failures
   return failures

@@ -39,9 +39,12 @@ selector: procedure = .int
       else if action.sourcekind() = 'captured' then failures = failures + check(action.sourceid() < action.id(),'resource callback consumes an earlier immutable capture')
     end
     if wordpos(action.kind(),'call callcapture') > 0 then calls = calls + 1
-    if action.kind() = 'observe' then do
+    if action.effectkind() = 'observe' then do
       failures = failures + check(written = 0,'selector observations precede result writes')
-      if action.subject() = windowref & action.domain() > 0 then do
+      if action.subject() = windowref & action.kind() = 'flagmask' then do
+        if action.flagmask() > 0 then flags = flags + 1
+      end
+      else if action.subject() = windowref & action.domain() > 0 then do
         domain = profile.domain(action.domain())
         if domain.kind() = 'component' & domain.nativebit() = catalog.componentmask('object-type') then attributes = attributes + 1
         if domain.kind() = 'flag' then flags = flags + 1
@@ -109,9 +112,13 @@ main: procedure = .int
   end
   do i = 1 to row.actions()
     action = row.action(i)
-    if action.kind() = 'observe' & action.subject() = targetref then do
-      observations = observations + 1; domain = profile.domain(action.domain())
-      failures = failures + check(domain.kind() = 'component' & domain.nativebit() = catalog.componentmask('I'),'DCALL observes integer target, never string')
+    if action.effectkind() = 'observe' & action.subject() = targetref then do
+      observations = observations + 1
+      if action.kind() = 'flagmask' then failures = failures + check(0,'DCALL observes integer target, never flags')
+      else do
+        domain = profile.domain(action.domain())
+        failures = failures + check(domain.kind() = 'component' & domain.nativebit() = catalog.componentmask('I'),'DCALL observes integer target, never string')
+      end
     end
     if action.kind() = 'callcapture' then captures = captures + 1
     if action.kind() = 'call' then calls = calls + 1

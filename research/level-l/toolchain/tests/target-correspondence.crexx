@@ -179,8 +179,42 @@ derivationcontracts: procedure = .int
   end
   return failures
 
+/** An opaque action ID cannot hide a changed native mask or operation. */
+maskprofile: procedure = .lltargettransfer..profile
+  arg owner = reference .lltarget..module, mask = .int, operation = 'flagwrite'
+  source = dereference owner; builder = .lltargettransfer..profiledraft(owner,'fixture.mask.correspondence')
+  ignored = builder.domain('flag','flag.bit.0',1); ignored = builder.domain('flag','flag.bit.1',2)
+  do i = 1 to source.records()
+    item = source.record(i); ignored = builder.operation(item.id()); ignored = builder.relocation(item.id(),'none')
+    if item.mnemonic() = 'null' then do
+      ref = builder.ref(item.id(),1)
+      ignored = builder.event(item.id(),'flagmask',ref,0,'none',0,.lltarget..operand(),'must','normal','none','',0,'unknown',0,0,0,0,operation,mask)
+    end
+  end
+  return builder.finish()
+
+maskcontracts: procedure = .int
+  failures = 0; draft = .lltarget..draft('mask.contract','fixture:mask.contract',0)
+  at = draft.synthetic('same real action with independently varied bit coverage')
+  body = draft.procedure('main',1,at); fields = .object[]; fields[1] = body.reg('r',0) as .object
+  ignored = body.emit('null',fields,at)
+  fields[1] = .lltarget..operand.integer(0) as .object; ignored = body.emit('ret',fields,at)
+  source = draft.finish(); candidate = source; operations = .int[]
+  do i = 1 to source.records(); item = source.record(i); operations[item.id()] = item.id(); end
+  before = maskprofile(reference source,3); cfg0 = .lltargetcfg..graph(reference source,reference before)
+  do mode = 0 to 2
+    mask = 3; operation = 'flagwrite'
+    if mode = 1 then mask = 1
+    if mode = 2 then operation = 'read'
+    after = maskprofile(reference candidate,mask,operation); cfg1 = .lltargetcfg..graph(reference candidate,reference after)
+    mapping = .lltargetremap..correspondence(reference source,reference candidate,reference before,reference after,reference cfg0,reference cfg1,operations)
+    if mode = 0 then failures = failures + check(mapping.status() = 'proved','same compact mask retains correspondence')
+    else failures = failures + check(mapping.status() = 'unknown' & mapping.reason() = 'correspondence.transfer.changed','changed compact mask/operation cannot retain correspondence ' || mode)
+  end
+  return failures
+
 main: procedure = .int
-  failures = footprintcorrespondence() + derivationcontracts(); mode = .int
+  failures = footprintcorrespondence() + derivationcontracts() + maskcontracts(); mode = .int
   do mode = 0 to 6; failures = failures + run(mode); end
   say 'TARGET_CORRESPONDENCE|failures=' || failures
   return failures

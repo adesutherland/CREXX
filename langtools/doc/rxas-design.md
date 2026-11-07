@@ -371,6 +371,34 @@ Existing append-only IDs and first/last/count fields certify a contiguous range
 when span equals count; ordinal selection then uses a direct offset. Interleaved
 operational drafts retain their original linked order and lookup path.
 
+Canonical homogeneous flag read, observation and write runs use one real ordered
+`action.kind()='flagmask'` row. `flagoperation()` is `read`, `observe` or
+`flagwrite`; `effectkind()` gives that operation for grouped rows and the ordinary
+kind otherwise. `flagmask()` is a nonzero native uint32 affected mask. The shared
+subject, path, phase, certainty, detail and source remain at the run's original
+position. A literal write stores native known-one bits and defines every affected
+bit, including zero bits; an unknown/may write keeps the same per-bit availability,
+weak join and provenance behavior as singleton writes. Actual action IDs are
+opaque profile-local identities, and captures refer to real preceding actions.
+There are no per-bit action objects or virtual action ordinals.
+
+Grouped domain zero denotes only the declared canonical flag-bit selectors,
+never whole components. `domain.maskbit()` is nonzero only for exact
+`flag.bit.N`/`2**N` flag domains with N in 0..31; `action.selectsflag(domain)` tests
+that membership. Canonical domain IDs and their ascending admission order are
+unchanged. Arbitrary custom flag keys/native selectors and existing singleton
+`flagwrite`/`status` events retain their contract. The optional trailing
+`event` fields `flagoperation=''` and `flagmask=0` admit explicit grouped drafts:
+invalid operations, zero/overwide/undeclared masks, nonzero grouped domain IDs,
+unrelated grouped fields and literal ones outside the affected mask are rejected.
+Empty canonical helper masks emit no action. Flow cells, access read/write/kill
+rows, observations, summaries and remap correspondence retain per-bit meaning;
+a group action point exposes selected bits before the entire homogeneous run.
+Clients embedding typed class getters must be recompiled against the current
+owning SDK when these class fields change: source append order does not preserve
+attribute indices. The representation changes only shared Level L operational
+data, not VM opcodes or serialized native metadata.
+
 `analysis.scopedroots(owner,profile,cfg,functionids,work,bytes)` seeds that same
 closure with a nonempty `.int[]` of valid procedure IDs. Empty/invalid roots
 return invalid rather than implying whole-owner proof. Dependency bodies supply
@@ -407,11 +435,12 @@ joins preserve either predecessor's uncertainty. COW, equality and accounting
 include those masks, with grouped words supporting larger custom domain sets.
 Ordinary full-analysis factories retain their precise client contract.
 Projected transfer checks applicability and performs required action publication
-before rejecting an explicit flag-write domain outside its demand. That omitted
-fact needs no common reference/mask preflight. The check is charged; requested
-flags and all other action, binding, callback and ABI duties remain. Ordinary
-loop/alias checkpoints show a modest elapsed reduction, while tiny hard cases
-retain multi-second cost and the engineering efficiency target remains open.
+before rejecting an explicit flag-write domain or compact flag group disjoint
+from its demand. An omitted fact needs no common reference/mask preflight. The
+check is charged; requested flags and all other action, binding, callback and ABI
+duties remain. Group execution shares selector/support preparation across the
+selected bits and uses the same arena for individual bit facts. Wider efficiency
+remains open.
 Projected foreign-resume joins only requested supported stores and selected
 component/flag domains; support-wide lifetime/capacity effects remain separate.
 Compact lookup layout and invalidation masks remain internal to the same arena.
@@ -682,7 +711,12 @@ arrival/retirement eligibility. Mark every coalesced source and actual,
 intermediate and final destination. Late COPY forwarding remains available for
 disjoint receivers/producers/source chains; renamed scalar values receive no
 point queries. The exact owner remains unchanged until the final validated
-render. Canonical liveness/dead cleanup and checked assignment consume effective
+render. Before constructing liveness access with its remaining allowance, cleanup
+warms optional quiet proofs only for eligible, unpinned local whole-scalar kills.
+Its existing per-operation/generation cache remains; structural branch/dead/
+coalesce gates and catalogue vetoes precede optional detailed proof requests.
+Root/family projection and genuine callback/COPY/binding/lifetime duties remain.
+Canonical liveness/dead cleanup and checked assignment consume effective
 staged operands and retained rows without a third scalar solve. Binding/slot
 identity checks remain invariant because coalescing never rebinds pointers.
 Catalogue accesses use original operand ordinals, with typed TRACE references

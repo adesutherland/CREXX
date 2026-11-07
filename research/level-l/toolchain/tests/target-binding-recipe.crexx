@@ -183,9 +183,9 @@ main: procedure = .int
   row = profile.instruction(arithmetic); written = 0; observations = 0
   do i = 1 to row.actions()
     action = row.action(i)
-    if action.kind() = 'read' | action.kind() = 'observe' then do
+    if action.effectkind() = 'read' | action.effectkind() = 'observe' then do
       failures = failures + check(written = 0,'ordinary aliased inputs precede every output write')
-      if action.kind() = 'observe' then observations = observations + 1
+      if action.effectkind() = 'observe' then observations = observations + 1
     end
     if action.kind() = 'write' | action.kind() = 'clear' | action.kind() = 'transport' then written = 1
   end
@@ -220,7 +220,7 @@ main: procedure = .int
   row = profile.instruction(fused); statusat = 0; swapat = 0; callcaptureat = 0; callat = 0
   do i = 1 to row.actions()
     action = row.action(i)
-    select action.kind()
+    select action.effectkind()
       when 'status' then statusat = i
       when 'flagwrite' then statusat = i
       when 'swap' then swapat = i
