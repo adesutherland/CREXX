@@ -1471,6 +1471,10 @@ live: class
     work = _worklimit; bytes = _bytelimit; owner = _owner
     b = .int; f = .int; offset = .int; i = .int; s = .int; at = .int; op = .int; p = .int; source = .int
     projection = .llirgraph..access; kind = .int
+    domaincount = .int; pinned = .int; terminal = .int; successorcount = .int; boundarycount = .int
+    successorids = .int[]; successorcounts = .int[]
+    successorcapacity = 0; successorwidth = 8; growth = .int; j = .int; target = .int
+    if _projected then successorwidth = 16
     visit = .int; delta = .int; firstdelta = .int
     queuedelta = .int; oldbefore = .int; stamp = .int; ignored = .int
     projection_ref = _projection
@@ -1563,27 +1567,60 @@ live: class
         visit = traceevent('visit',b,0,stamp,stamp >= 0)
       end
       f = graph.blockfunction(b); offset = (b - 1) * _slots
-      do i = 1 to functiondomains(f)
+      /* These sealed structural inputs do not change between domains in
+       * this visit. Empty continuation rows have exactly no extra effects. */
+      if spend(1) = 0 then return
+      domaincount = functiondomains(f); pinned = 0
+      successorcount = 0; boundarycount = 0
+      if domaincount > 0 then do
+        if spend(1) = 0 then return
+        pinned = pinnedfunction(f)
+        if pinned = 0 then do
+          if spend(2) = 0 then return
+          terminal = graph.lastop(b); successorcount = graph.successors(b)
+          if _projected then do
+            if spend(1) = 0 then return
+            boundarycount = projection.boundaryaccesses(terminal)
+          end
+          if successorcount > successorcapacity then do
+            growth = successorcount - successorcapacity
+            if growth > (bytes - _bytes) <idiv> successorwidth then do
+              call reject('limit','LL_RESOURCE_LIMIT: ir.live.bytes exhausted'); return
+            end
+            _bytes = _bytes + growth * successorwidth
+            successorcapacity = successorcount
+          end
+          do j = 1 to successorcount
+            if spend(1 + _projected) = 0 then return
+            successorids[j] = graph.successor(b,j)
+            if _projected then successorcounts[j] = projection.edgeaccesses(terminal,j)
+          end
+        end
+      end
+      do i = 1 to domaincount
         if spend(1) = 0 then return
         s = functiondomain(f,i); at = offset + s - 1; after = 0
-        if pinnedfunction(f) then after = 1
+        if pinned then after = 1
         else do
-          terminal = graph.lastop(b)
           if _projected then do
-            if spend(projection.boundaryaccesses(terminal) + 1) = 0 then return
-            after = projection.boundaryobserves(terminal,s)
+            if boundarycount > 0 then do
+              if spend(boundarycount) = 0 then return
+              after = projection.boundaryobserves(terminal,s)
+            end
           end
-          do j = 1 to graph.successors(b)
+          do j = 1 to successorcount
             if spend(1) = 0 then return
-            target = graph.successor(b,j); incoming = <at..u8>((target - 1) * _slots + s - 1) _in
+            target = successorids[j]; incoming = <at..u8>((target - 1) * _slots + s - 1) _in
             if _observing then do
               stamp = tracenote('version',0,0,0,'block.' || target)
               call tracenote('dependency',visit,stamp,0,'successor.' || target)
             end
             if _projected then do
-              if spend(projection.edgeaccesses(terminal,j) * 3 + 1) = 0 then return
-              edgeuse = projection.edgehas(terminal,j,s,1) | projection.edgehas(terminal,j,s,2)
-              incoming = edgeuse | (incoming & (projection.edgehas(terminal,j,s,8) = 0))
+              if successorcounts[j] > 0 then do
+                if spend(successorcounts[j] * 3) = 0 then return
+                edgeuse = projection.edgehas(terminal,j,s,1) | projection.edgehas(terminal,j,s,2)
+                incoming = edgeuse | (incoming & (projection.edgehas(terminal,j,s,8) = 0))
+              end
             end
             after = after | incoming
           end

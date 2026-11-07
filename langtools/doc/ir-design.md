@@ -111,6 +111,16 @@ over declared control; it does not prove result availability, alias safety,
 hidden cleanup or instruction equivalence. Existing value queries retain the
 index's conservative lifetime rules. Default `liveness()` behavior is unchanged.
 The projection cannot add control edges or supply path-specific kills.
+Within one backward transfer, the solver prepares immutable function/pin and
+block/terminal/successor inputs once. A sealed empty boundary/edge row set has no
+extra continuation effects, so its domain searches are omitted. Nonempty
+read/observation/kill equations, protected or unknown pinning, predecessor
+wakeups and exact-owner checks are unchanged; distinct effective access views
+still require distinct solves. Preparation and nonempty scans use the same work
+allowance. Local successor inputs are bounded before allocation; their peak
+logical footprint is eight bytes per successor for ordinary liveness and sixteen
+for projected liveness, in addition to the existing lattice/worklist storage.
+Failure publishes no usable partial liveness result and preserves prior owners.
 
 Construction checks entries, logical bytes and work before retaining rows.
 Entry accounting includes one row per operation, function, domain and access

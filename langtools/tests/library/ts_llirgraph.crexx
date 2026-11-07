@@ -17,6 +17,7 @@ typededges: procedure = .int
   contract = .llir..contract; graph = .llir..module; foreign = .llir..module
   profile = .llirgraph..edgeprofile; badprofile = .llirgraph..edgeprofile; tiny = .llirgraph..edgeprofile
   index = .llirgraph..index; refused = .llirgraph..index; projection = .llirgraph..access; live = .llirgraph..live
+  scratchlimited = .llirgraph..live; latticebytes = .int
   empty = .int[]; values = .int[]; flags = .int[]; failures = .int; ignored = .int; domain = .int; flag = .int
   contract = controlcontract(); graph = controlgraph(contract); saved = graph.binary()
   profile = .llirgraph..edgeprofile(reference graph)
@@ -36,6 +37,9 @@ typededges: procedure = .int
   ignored = projection.seal(); live = index.accessliveness(reference projection)
   failures = failures + check(ignored & live.status() = 'ok' & live.complete(1),'edge-qualified liveness is complete')
   if live.status() <> 'ok' then do; say live.message(); return failures; end
+  latticebytes = index.blocks() * 24 + index.blocks() * projection.domains() * 4
+  scratchlimited = index.accessliveness(reference projection,1000000,latticebytes)
+  failures = failures + check(scratchlimited.status() = 'limit' & scratchlimited.valid() = 0 & pos('ir.live.bytes',scratchlimited.message()) > 0 & scratchlimited.usedbytes() = latticebytes & live.valid() & projection.valid() & bin2x(graph.binary()) == bin2x(saved),'successor scratch refuses after the old lattice fits, preserving source and prior proofs')
   failures = failures + check(live.domainedge(1,1,domain) = 0 & live.domainedge(1,3,domain) = 0 & live.domainedge(1,2,domain),'success kills do not kill resumed incoming state')
   failures = failures + check(live.domainbefore(1,domain) & live.domainbefore(1,flag) & live.domainedge(1,1,flag),'independent flags and boundary observations remain live')
   foreign = graph; refused = .llirgraph..index.typed(reference foreign,reference profile)

@@ -433,6 +433,43 @@ Work stays 1M and ordinary memory limits/hand targets remain unchanged.
   remain above the inherited target; OPT-CF03 stays open. Projection access keeps
   its existing separate allowance/accounting boundary documented by the owner.
 
+
+- **COST-AC09 — selected large-case work reduction; reviewed and qualified:**
+  bounded completed counters and ordinary elapsed spans identify generic liveness
+  as the leading avoidable sampled phase. The shared repair removes empty
+  continuation searches and repeated immutable metadata queries, preserving
+  exact-owner/unknown/refusal/API duties and handwritten loop/modified-carrier
+  results under unchanged 1M/64MiB. Wider efficiency remains open.
+- **COST-STEP19 — generic liveness transfer preparation reviewed and qualified:**
+  post-certificate loop8/modify8 evidence separates actual elapsed from overlapping
+  logical work. Final certificate freeze remains absent; assignment allocation is
+  negligible and is not changed. The three liveness solves have distinct effective
+  access views and bounded unchanged visits, so there is no scheduler/solve-reuse
+  repair. The selected edit hoists immutable per-block function/pin/terminal/
+  successor/count inputs and skips searches over sealed empty boundary/edge rows.
+  The weakest fact is the validated sealed row count: zero rows have exactly no
+  extra continuation effects. Nonempty read/observe/kill equations, protected or
+  unknown pinning, exact-owner/public errors, worklist, observer dependencies and
+  atomic refusal remain. Local successor inputs are bounded and peak-metered
+  before allocation; preparation is charged once and nonempty scans retain their
+  envelope, without allowance credit or overlapping pools. No class fields,
+  public API, independent cache or solver are added. Cleanup, assignment,
+  metadata construction, native/ISA and stopped-inliner changes remain excluded.
+  Source and representative RXAS are reviewed. Warning-free ts_llirgraph and
+  target-proof-observer pass, including typed continuations, protected/unknown/
+  zero-domain cases and a new scratch-refusal control after the old lattice fits;
+  source and prior valid proofs survive refusal. Seven hand cases, all 21
+  original/hand/optimized executions and idempotence pass, with byte-identical
+  optimized RXAS. Matched larger-loop observation preserves work/bytes/status/
+  output and liveness visits. The sparse clock retains the same bounded rows and
+  confirms a material reduction in the selected kernel, with an ordinary Debug
+  elapsed gain for larger cases and the combined panel. Small-case preparation
+  has a real cost; this is not an all-case speed guarantee or a general
+  performance verdict. Remaining point-flow transfers and distinct-owner
+  profile/CFG/ownership preparation need separate causal diagnosis. Larger hard
+  cases remain above the inherited target; OPT-CF03 stays open. No timing table,
+  diagnostic source or raw output is kept.
+
 ## Separate ordinary optimization confidence panel
 
 This assessment did not resume inlining. The maintained Level B driver uses the
