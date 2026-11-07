@@ -732,8 +732,20 @@ callee facts from before cloning never authorize caller omission. The owned
 result exposes `status()` (`changed`, `keep`, `unknown`, `invalid` or `limit`),
 `message()`, `result()`, `usedwork()` and `usedbytes()`. On optional refusal or
 failure, `result()` is the original validated module; no partial edit escapes.
-The enclosing request debits returned work and bytes even on refusal. Scalar
-storage remains distinct; only checked binding pairs with complete arrival and
+The enclosing request debits returned work and bytes even on refusal. Direct
+scans do not repeatedly poll unchanged child usage. Before each potentially
+spending flow query, cleanup settles pending work, checks status/owner and
+refreshes the child cap from the parent's current remaining allowance. Pending
+usage and zero-delta refusal are handled before further direct work; local
+failure and owner replacement cannot discard it. This private accounting
+readiness grants no proof authority. Pure scans leave the child cap unchanged
+only because another spending query must pass the refreshed frontier first.
+Ready-state binding/reachability and completed fact getters retain their own
+validation without adding flow usage. Warm-proof, access/kernel and render
+handoffs still settle their budgets before publication or owner replacement.
+Passive `accounting.syncs` counters count actual status/usage pulls, including
+zero deltas; they are neither proof-query counts nor CPU measurements.
+Scalar storage remains distinct; only checked binding pairs with complete arrival and
 retirement coverage share without a whole-value reset.
 An implicit canonical `windowafter:N` operand is location-sensitive, not merely
 an integer count. Cleanup retains its local anchor and bounded suffix, including

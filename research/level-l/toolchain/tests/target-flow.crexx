@@ -1515,6 +1515,8 @@ cleanupcontract: procedure = .int
   newobserver = -1; newobserverid = 0
   firstcopydestination = -1; firstcopysource = -1; firstcopyid = 0
   returned = -1; counttransports = 0; says = 0
+  workcap = .int; shortcap = .int
+  preserved = .lltarget..module
   item = .lltarget..record; value = .lltarget..operand; affected = .string[]
   if mode = 3 then globals = 2
   draft = .lltarget..draft('cleanup.control','fixture:cleanup.control',globals)
@@ -1561,6 +1563,19 @@ cleanupcontract: procedure = .int
   cleaned = lltargetcleanup..cleanup(reference source,affected,10000000)
   failures = failures + check(cleaned.status() = expected,'cleanup independent target publishes ' || mode || ': ' || cleaned.message())
   if cleaned.status() <> expected then return failures
+  if mode = 3 then do
+    /* Calibrate only the public allowance boundary. The successful replay
+     * still faces the independently authored old/new carrier target below. */
+    workcap = cleaned.usedwork()
+    bounded = lltargetcleanup..cleanup(reference source,affected,workcap)
+    failures = failures + check(bounded.status() = 'changed' & bounded.usedwork() <= workcap & bounded.usedbytes() <= 67108864,'the same cleanup reaches its hand target within its reported cumulative allowance')
+    if bounded.status() <> 'changed' then return failures
+    shortcap = workcap - 1
+    limitedlate = lltargetcleanup..cleanup(reference source,affected,shortcap)
+    preserved = limitedlate.result()
+    failures = failures + check(limitedlate.status() = 'limit' & limitedlate.usedwork() <= shortcap & preserved.identity() = source.identity(),'one unit below the completed cleanup allowance refuses atomically within its shared cap')
+    cleaned = bounded
+  end
   target = cleaned.result()
   do i = 1 to target.records()
     item = target.record(i)

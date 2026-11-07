@@ -470,6 +470,39 @@ Work stays 1M and ordinary memory limits/hand targets remain unchanged.
   cases remain above the inherited target; OPT-CF03 stays open. No timing table,
   diagnostic source or raw output is kept.
 
+
+- **COST-AC10 — accounting frontier; reviewed and qualified:** the selected
+  shared repair removes repeated unchanged flow synchronization while retaining
+  exact enclosing 1M/64MiB caps, owner/refusal/API duties and the independent
+  handwritten/runtime loop and modified-carrier outcomes. Existing proof
+  counters, logical work/bytes and optimized RXAS remain unchanged.
+- **COST-STEP20 — query-frontier accounting reviewed and qualified:** bounded
+  elapsed attribution identifies repeated cleanup charge synchronization as
+  avoidable work; joins/materialization fees do not establish CPU dominance.
+  Small read-event probes and the native-zero callback profile/direct-reference
+  counterfactuals remain unselected. Only audited query frontiers can
+  add flow usage between direct scans. Reuse existing ready0/1/2 and snapshots:
+  validate, debit pending usage and successfully tighten the current child cap
+  before a spending query; pull pending usage and check failed/stale status,
+  including zero-delta failure, before direct work. Initial factories are capped,
+  both replacements reset snapshots, and failure/render/access/kernel handoffs
+  settle first. Private accounting readiness grants no proof authority; neutral
+  ready-state binding/reachability and completed fact getters keep their checks.
+  No fields, public API, cache, solver, allowance or native/inliner changes.
+  Source, query inventory and representative RXAS are reviewed. Warning-free
+  flow, canonical-flow, site-facets, proof-observer, scoped-analysis and
+  activation-ABI owners pass. The existing cleanupcontract public W/W−1 control
+  preserves the hand carrier at its successful cap and returns the exact original
+  owner on refusal; earlier tiny-budget/lifecycle controls remain. Seven hand
+  cases, all 21 original/hand/optimized executions and idempotence pass, with
+  byte-identical optimized RXAS. Matched observation preserves all existing
+  counters, work, bytes, status and output; only bounded accounting.syncs keys
+  are added. They count actual pulls, including empty ones, not queries or CPU.
+  Ordinary Debug observations show a bounded elapsed improvement; larger hard
+  cases remain above the inherited target. Point-flow transfers and distinct-owner
+  profile/CFG/ownership preparation remain for separate diagnosis; OPT-CF03 stays
+  open. No counterfactual sources, timing tables or task output are retained.
+
 ## Separate ordinary optimization confidence panel
 
 This assessment did not resume inlining. The maintained Level B driver uses the

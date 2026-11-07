@@ -210,7 +210,7 @@ request: class
   _access = .llirgraph..access
   _flowwork = .int
   _flowbytes = .int
-  _flowready = .int
+  _flowready = .int /* 0 absent, 1 accounted, 2 query may have added usage. */
   _frames = .frame[]
   _selected = .int[]
   _edited = .int[]
@@ -295,31 +295,47 @@ request: class
   charge: method = .int
     arg work = .int, bytes = 0
     if _status <> 'ok' then return 0
-    /* Lazy flow work belongs to this same enclosing request. Settle it
-     * before direct scans, then tighten its existing remaining allowance. */
-    if _flowready then do
+    /* Only an admitted query can change flow usage. Pull it before direct
+     * work, including a refused query that consumed no additional units. */
+    if _flowready = 2 then do
+      status = _flow.status()
       pendingwork = _flow.usedwork(); pendingbytes = _flow.usedbytes()
       flowwork = pendingwork - _flowwork; flowbytes = max(0,pendingbytes - _flowbytes)
       if flowwork > _worklimit - _work | flowbytes > _bytelimit - _bytes then do
         _status = 'limit'; _reason = 'cleanup.flow.accounting'; return 0
       end
       _work = _work + flowwork; _bytes = _bytes + flowbytes
-      _flowwork = pendingwork; _flowbytes = pendingbytes
+      _flowwork = pendingwork; _flowbytes = pendingbytes; _flowready = 1
+      if _observing & <refvalid>(_observer) then do
+        observer_ref = _observer; recorder = dereference observer_ref
+        if recorder.identity() = _observersession then do
+          if recorder.interested('target.cleanup','cleanup.' || _phase) then ignored = recorder.counter('target.cleanup:' || _phase || ':accounting.syncs')
+        end
+      end
+      if status <> 'ok' then return stop(_flow.message(),status)
     end
     if work < 0 | bytes < 0 | work > _worklimit - _work | bytes > _bytelimit - _bytes then do
       _status = 'limit'; _reason = 'cleanup.work.or.bytes'; return 0
     end
     _work = _work + work; _bytes = _bytes + bytes
-    if _flowready then ignored = _flow.limitremaining(_worklimit - _work,_bytelimit - _bytes)
     return 1
   stop: method = .int
     arg reason = .string, status = 'unknown'
+    if _status = 'ok' & _flowready = 2 then do; if charge(0) = 0 then return 0; end
     if _status = 'ok' then do; _status = status; _reason = reason; end
     return 0
+  /** Settle before child budgets/owner replacement. Query mode additionally
+   * admits one potentially spending flow demand under the current parent cap. */
   settle: method = .int
-    status = _flow.status()
+    arg query = 0
+    if _status <> 'ok' then return 0
+    _flowready = 2
     if charge(0) = 0 then return 0
-    if status <> 'ok' then return stop(_flow.message(),status)
+    if _flow.limitremaining(_worklimit - _work,_bytelimit - _bytes) = 0 then do
+      _flowready = 1
+      return stop('cleanup.flow.frontier.owner.unavailable','invalid')
+    end
+    if query then _flowready = 2
     return 1
   facts: method = .int
     arg pointvalues = 1
@@ -412,7 +428,7 @@ request: class
     if needflags then families = families || ' flags'
     if neednumeric then families = families || ' numeric'
     _flow = .lltargetflow..analysis.projected(reference _current,reference _profile,reference _cfg,functions,roots,families,_worklimit - _work,_bytelimit - _bytes)
-    _flowwork = 0; _flowbytes = 0
+    _flowwork = 0; _flowbytes = 0; _flowready = 1
     if _observing then call observerflow()
     if settle() = 0 then return 0
     return pointinventory()
@@ -467,10 +483,10 @@ request: class
     do i = 1 to _current.procedures()
       body = _current.procedure(i); f = body.functionid()
       if _selected[f] = 0 then iterate
+      if settle(1) = 0 then return 0
       ownership = _flow.ownershipinventory(f)
-      if _flow.status() <> 'ok' then return stop(_flow.message(),_flow.status())
-      status = ownership.status()
       if settle() = 0 then return 0
+      status = ownership.status()
       if status = 'limit' | status = 'invalid' then return stop(ownership.reason(),status)
       if ownership.valid() = 0 then return stop('cleanup.ownership.owner.stale','invalid')
       call _frames[f].allow(1)
@@ -554,6 +570,7 @@ request: class
   emptyat: method = .int
     arg operation = .int, value = .lltarget..operand, anchor = 'active', requirecapacity = 0
     if value.kind() <> 'R' then return 0
+    if settle(1) = 0 then return 0
     resource = _flow.resourceat(operation,value.bank(),value.index(),0,anchor)
     if settle() = 0 then return 0
     if resource.valid() = 0 | resource.storage() = 0 | resource.live() = 0 then return 0
@@ -575,7 +592,10 @@ request: class
       action = instruction.action(i)
       if action.kind() = 'unknown' then return 0
       if action.kind() = 'external' & action.intrinsicfootprint() = 0 then return 0
-      if action.kind() = 'callback' then do; if _flow.callbackpossibleat(item.id(),i) then return 0; end
+      if action.kind() = 'callback' then do
+        if settle(1) = 0 then return 0
+        if _flow.callbackpossibleat(item.id(),i) then return 0
+      end
       if wordpos(action.kind(),'link unlink swap resize lifetime policy call') > 0 then return 0
     end
     value = .lltarget..operand
@@ -621,8 +641,13 @@ request: class
         item = _current.at(op)
         do j = 1 to _cfg.outedges(op)
           edge = _cfg.outedge(op,j)
-          if edge.targetblock() <> block | _flow.edgefeasible(edge.id()) = 0 then iterate
-          if edge.role() <> 'normal' & _flow.defaultignore(edge.id()) = 0 then do; if _observing then ignored = observergate('stable',last,'delivery-effects'); return 0; end
+          if edge.targetblock() <> block then iterate
+          if settle(1) = 0 then return 0
+          if _flow.edgefeasible(edge.id()) = 0 then iterate
+          if edge.role() <> 'normal' then do
+            if settle(1) = 0 then return 0
+            if _flow.defaultignore(edge.id()) = 0 then do; if _observing then ignored = observergate('stable',last,'delivery-effects'); return 0; end
+          end
         end
         if op <> first & item.kind() = 'instruction' then do
           if touches(item,value,writes) then do; if _observing then ignored = observergate('stable',last,'source-effects'); return 0; end
@@ -659,7 +684,10 @@ request: class
     do i = 1 to instruction.actions()
       action = instruction.action(i)
       if action.kind() = 'unknown' | (action.kind() = 'external' & action.intrinsicfootprint() = 0) then do; if _observing then ignored = observergate('touches',item.id(),'unknown-effect'); return 1; end
-      if action.kind() = 'callback' then do; if _flow.callbackpossibleat(item.id(),i) then do; if _observing then ignored = observergate('touches',item.id(),'callback'); return 1; end; end
+      if action.kind() = 'callback' then do
+        if settle(1) = 0 then return 1
+        if _flow.callbackpossibleat(item.id(),i) then do; if _observing then ignored = observergate('touches',item.id(),'callback'); return 1; end
+      end
       if wordpos(action.kind(),'link unlink swap') > 0 & action.subject() > 0 then do
         ref = _profile.ref(action.subject())
         if ref.bank() = value.bank() & ref.index() = value.index() then return 1
@@ -707,6 +735,7 @@ request: class
         else if domain.kind() <> 'component' then return -1
       end
       if bit = 0 then return -1
+      if settle(1) = 0 then return -1
       if _flow.observationstable(instruction,i) = 0 then return -1
       assembler ior mask,mask,bit
     end
@@ -767,6 +796,7 @@ request: class
         end
         if mask = 0 then iterate
         if mask = catalog.componentmask('I') then do
+          if settle(1) = 0 then return 0
           fact = _flow.componentat(item.id(),value.bank(),value.index(),_integer)
           if fact.known() then do
             literal = fact.literal()
@@ -939,6 +969,7 @@ request: class
         end
         if left.kind() <> 'R' then iterate
         if quiet(item) = 0 then iterate
+        if settle(1) = 0 then return 0
         outcome = _flow.anyflagsat(item.id(),left.bank(),left.index(),mask)
         if settle() = 0 then return 0
         if outcome < 0 then iterate
@@ -956,6 +987,7 @@ request: class
       right = item.operand(catalog.integerbranchright(item.opcode()))
       if left.kind() <> 'R' | right.kind() <> 'I' then iterate
       if quiet(item) = 0 then iterate
+      if settle(1) = 0 then return 0
       possible = _flow.integerpredicateat(item.id(),left.bank(),left.index(),right.index())
       if settle() = 0 then return 0
       assembler iand overlap,possible,relation
@@ -1014,6 +1046,7 @@ request: class
       item = _current.record(i); f = item.procedureid()
       if charge(1) = 0 then return 0
       if f < 2 | _selected[f] = 0 | item.kind() <> '.inlineexit' then iterate
+      if settle(1) = 0 then return 0
       used = _flow.coldactionused(item.id())
       if settle() = 0 then return 0
       if used = 0 then do; _drop[item.id()] = 1; _changes = _changes + 1; end
@@ -1022,6 +1055,7 @@ request: class
         if value.kind() <> 'R' then iterate
         label = item.operand(2); op = labeloperation(f,label.text())
         if op = 0 then iterate
+        if settle(1) = 0 then return 0
         fact = _flow.componentat(op,value.bank(),value.index(),_integer)
         if fact.known() then do
           literal = fact.literal()
