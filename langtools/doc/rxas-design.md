@@ -366,6 +366,10 @@ check their reference lifetime/profile identity, then delegate through the
 profile's checked data accessor without repeating its full validation. Explicit
 `instruction.require()` remains fully checked; no caller-supplied checked flag
 or new public authority is introduced.
+Profile reference/action ordinal access keeps the same owner and bounds checks.
+Existing append-only IDs and first/last/count fields certify a contiguous range
+when span equals count; ordinal selection then uses a direct offset. Interleaved
+operational drafts retain their original linked order and lookup path.
 
 `analysis.scopedroots(owner,profile,cfg,functionids,work,bytes)` seeds that same
 closure with a nonempty `.int[]` of valid procedure IDs. Empty/invalid roots

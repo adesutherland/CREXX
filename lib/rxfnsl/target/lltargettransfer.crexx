@@ -2979,7 +2979,9 @@ profile: class
     call checkop(opid)
     if ordinal < 1 | ordinal > _rcount[opid] then call bad('LL_TARGET_TRANSFER: instruction reference ordinal')
     id = _rfirst[opid]
-    do i = 2 to ordinal; id = _rnext[id]; end
+    /* Append-only IDs fill the range exactly when its span equals count. */
+    if (_rlast[opid] - id + 1) = _rcount[opid] then id = id + (ordinal - 1)
+    else do i = 2 to ordinal; id = _rnext[id]; end
     return _refs[id]
   actions: method = .int
     arg opid = .int
@@ -2994,7 +2996,8 @@ profile: class
     call checkop(opid)
     if ordinal < 1 | ordinal > _acount[opid] then call bad('LL_TARGET_TRANSFER: instruction action ordinal')
     id = _afirst[opid]
-    do i = 2 to ordinal; id = _anext[id]; end
+    if (_alast[opid] - id + 1) = _acount[opid] then id = id + (ordinal - 1)
+    else do i = 2 to ordinal; id = _anext[id]; end
     return _acts[id]
 
 /** Construction accepts operational events, never claimed values, purity,

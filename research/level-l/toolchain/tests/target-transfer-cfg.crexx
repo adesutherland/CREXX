@@ -26,6 +26,73 @@ label: procedure = .int
   fields = .object[]; fields[1] = .lltarget..operand.symbol(name) as .object
   return body.record('label',fields,at)
 
+ordinalqueryfails: procedure = .int
+  arg expose profile = .lltargettransfer..profile, operation = .int, ordinal = .int, actionquery = 0
+  view = .lltargettransfer..refview; action = .lltargettransfer..action; ignored = .int
+  do
+    if actionquery then do; action = profile.actionat(operation,ordinal); ignored = action.id(); end
+    else do; view = profile.referenceat(operation,ordinal); ignored = view.id(); end
+    return 0
+  on signal
+    return 1
+  end
+  return 0
+
+/* Independent append order: A,B,A is interleaved; C,C is contiguous.
+ * The second A reference uses the separate checked address appender. */
+ordinalstreams: procedure = .int
+  failures = 0; ignored = .int; i = .int; ordinal = .int
+  view = .lltargettransfer..refview; action = .lltargettransfer..action
+  firstrefs = .int[]; firstactions = .int[]; thirdrefs = .int[]; thirdactions = .int[]; order = .int[]
+  draft = .lltarget..draft('ordinal.streams','fixture:ordinal.streams',0)
+  at = draft.synthetic('independent contiguous and interleaved ordinal oracle')
+  body = draft.procedure('main',2,at)
+  first = emittwo(body,'load',body.reg('r',0),.lltarget..operand.integer(7),at)
+  second = emittwo(body,'load',body.reg('r',1),.lltarget..operand.integer(9),at)
+  third = emittwo(body,'icopy',body.reg('r',1),body.reg('r',0),at)
+  empty = emitone(body,'ret',.lltarget..operand.integer(0),at)
+  source = draft.finish()
+  failures = failures + check(source.valid(),'ordinal stream source validates')
+  if source.valid() = 0 then return failures
+  profile = .lltargettransfer..profile.premises(reference source,'fixture.ordinal.streams')
+  integer = profile.adddomain('component','fixture.integer',1)
+  firstrefs[1] = profile.addref(first,1)
+  secondref = profile.addref(second,1)
+  firstrefs[2] = profile.address(first,'localindex',0,'literal',0,.lltarget..operand.integer(0))
+  thirdrefs[1] = profile.addref(third,1); thirdrefs[2] = profile.addref(third,2)
+  firstactions[1] = profile.event(first,'write',firstrefs[1],integer,'literal',0,.lltarget..operand.integer(7))
+  ignored = profile.event(second,'write',secondref,integer,'literal',0,.lltarget..operand.integer(9))
+  firstactions[2] = profile.event(first,'observe',firstrefs[2],integer)
+  thirdactions[1] = profile.event(third,'transport',thirdrefs[1],integer,'reference',thirdrefs[2])
+  thirdactions[2] = profile.event(third,'observe',thirdrefs[1],integer)
+  ignored = profile.operation(empty); ignored = profile.seal()
+  failures = failures + check(profile.status() = 'ok','interleaved and contiguous operational rows seal')
+  if profile.status() <> 'ok' then return failures
+  failures = failures + check(profile.references(first) = 2 & profile.actions(first) = 2 & profile.references(third) = 2 & profile.actions(third) = 2,'each independent stream has exactly two rows')
+  order[1] = 2; order[2] = 1; order[3] = 2
+  do i = 1 to order[0]
+    ordinal = order[i]
+    view = profile.referenceat(first,ordinal); action = profile.actionat(first,ordinal)
+    failures = failures + check(view.id() = firstrefs[ordinal] & view.opid() = first & action.id() = firstactions[ordinal] & action.opid() = first & action.ordinal() = ordinal,'interleaved ordinal lookup retains authored identity and order ' || ordinal)
+    view = profile.referenceat(third,ordinal); action = profile.actionat(third,ordinal)
+    failures = failures + check(view.id() = thirdrefs[ordinal] & view.opid() = third & action.id() = thirdactions[ordinal] & action.opid() = third & action.ordinal() = ordinal,'contiguous ordinal lookup retains authored identity and order ' || ordinal)
+  end
+  view = profile.referenceat(first,2)
+  failures = failures + check(view.kind() = 'address','interleaved second reference retains its typed address selector')
+  failures = failures + check(ordinalqueryfails(profile,first,0) & ordinalqueryfails(profile,first,3) & ordinalqueryfails(profile,third,3) & ordinalqueryfails(profile,empty,1),'reference lower, upper and empty-stream errors survive both layouts')
+  failures = failures + check(ordinalqueryfails(profile,first,0,1) & ordinalqueryfails(profile,first,3,1) & ordinalqueryfails(profile,third,3,1) & ordinalqueryfails(profile,empty,1,1),'action lower, upper and empty-stream errors survive both layouts')
+  replacementdraft = .lltarget..draft('ordinal.replacement','fixture:ordinal.replacement',0)
+  replacementat = replacementdraft.synthetic('a distinct valid immutable graph replaces the owner')
+  replacementbody = replacementdraft.procedure('main',0,replacementat)
+  ignored = emitone(replacementbody,'ret',.lltarget..operand.integer(0),replacementat)
+  replacement = replacementdraft.finish()
+  failures = failures + check(replacement.valid(),'the stale-owner control installs a valid replacement')
+  if replacement.valid() = 0 then return failures
+  source = replacement
+  failures = failures + check(source.valid() & profile.valid() = 0,'a distinct valid graph expires the old exact profile')
+  failures = failures + check(ordinalqueryfails(profile,first,1) & ordinalqueryfails(profile,third,1,1),'replacing the exact owner expires both ordinal query families')
+  return failures
+
 /** Intrinsic value reads are separate from retained output and host reentry.
  * The complete output family shares one metadata contract, with typed reads
  * only for its two register forms. No callback is proved absent here. */
@@ -211,5 +278,6 @@ main: procedure = .int
   else say transaction.message()
   failures = failures + check(bin2x(ir.binary()) = bin2x(sourceimage),'analysis and remapping preserve frozen source bytes')
   failures = failures + outputfootprints()
+  failures = failures + ordinalstreams()
   say 'TARGET_TRANSFER_CFG|failures=' || failures
   return failures

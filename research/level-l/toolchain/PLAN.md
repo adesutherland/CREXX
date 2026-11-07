@@ -194,10 +194,43 @@ Work stays 1M and ordinary memory limits/hand targets remain unchanged.
   output agree; bounded event history remains incomplete.
   Source and representative RXAS review are complete. This qualifies the selected
   shared repair, not broader compiler/platform/release or efficiency acceptance.
-- **COST-STEP10 — todo:** align the smallest post-commit elapsed partition of
-  frozen normal/exceptional witness replay, ABI class construction/publication
-  and the final entry-dependency tail. Attribute the remaining freeze cost before
-  selecting another repair; no new query framework or product repair is selected yet.
+- **COST-STEP10 — bounded attribution complete:** a current-baseline task-local
+  probe partitions disjoint outer normal/exceptional replay, explicit ABI
+  execute/publication, class-key and entry-tail intervals, with residual freeze
+  control. Explicit ABI execution is material; class-key work and the entry tail
+  do not explain the observed freeze cost. Replay includes its internal ABI work,
+  never added again as a nested interval. Work, storage and hand output match;
+  first-settlement output excludes later queries. This does not attribute every
+  CPU cost or select a lazy ABI/query framework.
+- **COST-STEP11 — selected repair and qualification complete:** `actionat` and
+  `referenceat` restarted their per-operation chains for every ordinal, making a
+  sequential scan quadratic. Existing append-only unique increasing row IDs,
+  first/last IDs and count are the weakest sufficient fact: a span whose
+  cardinality equals count contains the complete ordered range. After unchanged
+  owner/ordinal checks, use direct offset lookup for that range and preserve
+  the existing linked walk for interleaved streams. Canonical construction
+  completes one operation at a time; independent drafts keep arbitrary append
+  interleaving. Add no field, cache, index, API, solver or fee/accounting change.
+  The compact structural owner regression distinguishes contiguous and
+  interleaved references/actions, including address appends, random/reverse
+  access, invalid ordinals and a distinct valid replacement graph. Source and
+  representative RXAS review confirm scalar arithmetic and rebuilt facades
+  reached by cached consumers, without whole-owner copies. Ordinary loop
+  checkpoints preserve work, storage and hand output, with only a small
+  incidental elapsed difference; the removed linked hops were not separately
+  billed. Five affected owners pass, as do the complete existing seven-case
+  original/hand/optimized runtime and atomicity panel and easy idempotence control.
+  Observer off/on work, storage and output agree; bounded event history remains
+  incomplete. This qualifies the selected shared repair, not broader compiler,
+  platform or release scope. Wider efficiency and OPT-CF03 remain open.
+- **COST-STEP12 — independent algorithm/research review todo:** challenge the
+  actual shared dataflow/effect representation, demand and rebuild architecture
+  against published primary research and other optimizer implementations. Rank
+  what to retain, simplify or replace from independent contract and causal
+  evidence before further experiments. The ABI row/fact construction, repeated
+  field decoding and owned-array roundtrip are remaining evidence gaps, not a
+  predetermined next fix; emitted COPY is not physical copy-cost or CPU-share
+  proof. Further product patches and probes await this research direction.
 
 ## Separate ordinary optimization confidence panel
 
