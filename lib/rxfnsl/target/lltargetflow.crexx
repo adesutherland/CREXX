@@ -4693,7 +4693,15 @@ analysis: class
         if _entryreason[instruction.function()] = '' then _entryreason[instruction.function()] = 'target.flow.call.intrinsic.footprint.unproved'
       end
     end
-    if exceptional = 0 then current = callreturn(instruction,callincoming,current,observe,callprepared,delegatedread)
+    if exceptional = 0 then do
+      if spend(1) = 0 then return current
+      if abiitem.kind() = 'instruction' then do
+        if spend(1) = 0 then return current
+        /* Physical CALL admission is shared by canonical and independent
+         * profiles. Non-CALL transfers need no result projection or COPY. */
+        if abicatalog.callinvokes(abiitem.opcode()) then current = callreturn(instruction,callincoming,current,observe,callprepared,delegatedread)
+      end
+    end
     call capacitywrites(instruction,incoming,current,exceptional)
     /* Explicit callbacks already invalidated observations at their event.
      * The remaining deferred physical-return ABI must still invalidate state,
@@ -6278,12 +6286,23 @@ analysis: class
     if catalog.callresult(code) = 0 then return result
     resultref = operandref(instruction,catalog.callresult(code)); storage = refstorage(instruction,resultref,incoming)
     if storage = 0 then return result
+    if _projectedfacts then do
+      if spend(2) = 0 then return result
+      /* Intrinsic/borrowed observations above remain required even when no
+       * value coordinate of this result storage belongs to the consumer. */
+      if storage > _demandstores[0] then return result
+      if _demandstores[storage] = 0 then return result
+    end
     if actuals = '?' then do
       /* A borrowed return can carry dirty storage even when the old result
        * was defined. Forget only result payload/flags until the reached RET
        * summaries prove an actual-independent value or a void return. */
       do d = 1 to _domains
         if spend(1) = 0 then return result
+        if _projectedfacts then do
+          if spend(1) = 0 then return result
+          if _demanddomains[d] = 0 then iterate
+        end
         domain = profile.domain(d)
         if domain.kind() = 'component' | domain.kind() = 'flag' then do
           if spend(result.putwork(storage,d)) = 0 then return result
@@ -6309,6 +6328,10 @@ analysis: class
     end
     if returns[0] = 0 then return result
     do d = 1 to _domains
+      if _projectedfacts then do
+        if spend(1) = 0 then return result
+        if _demanddomains[d] = 0 then iterate
+      end
       domain = profile.domain(d)
       if domain.kind() <> 'component' & domain.kind() <> 'flag' then iterate
       first = 1

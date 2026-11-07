@@ -317,6 +317,49 @@ Work stays 1M and ordinary memory limits/hand targets remain unchanged.
   edge-retraction assumptions; the small existing pass count selects no new solver.
   No continuation API or incremental implementation belongs to STEP13's freeze.
 
+- **COST-STEP15 — CALL consumer frontier reviewed and qualified as work reduction:**
+  a fresh smallest-loop observer pair and bounded task-local CALL/resolver probe
+  reconcile completed work. Both projected generations perform their entire
+  scalar return-domain/RET walk for an omitted result storage; native call,
+  intrinsic/borrowed observations and global effects remain real duties. Non-CALL
+  transfers also enter `callreturn` and copy state before its metadata guard.
+  Structural copy widths and resolver comparisons are not physical CPU shares.
+  The selected coherent repair moves physical `catalog.callinvokes` admission to
+  the transfer caller for every profile, and gates optional projected result
+  storage/domains only after mandatory invocation/borrowed-observation work.
+  Keep selected-result RET policy/normalization/invalidation checks and full/
+  scoped/custom nonprojected behavior. Meter actual added predicates and remove
+  only skipped work; preserve post-call capacity/ABI processing. No resolver
+  redesign or actionplan machinery is selected in this increment.
+  Checkpoint: edit the shared CALL-result demand frontier; observable duty is
+  unchanged independent loop/modified-carrier output/shape plus callback/COPY/
+  binding/lifetime/handler/error/exact-owner behavior; weakest fact is that the
+  projected owner does not request this exact result storage/domain. Exclude
+  new caches/solvers, cross-owner reuse, exhaustive routes, private exact-pair
+  work, native/inliner changes and allowance increases. Keep 1M/64MiB and the
+  existing handwritten panel. The retained return owner now independently checks
+  requested projected I7 and omitted string/flag facts. Source and representative
+  RXAS are reviewed; warning-free flow/scope owners, seven hand cases, all 21
+  original/hand/optimized executions and idempotence pass. Optimized RXAS stays
+  byte-identical; matched observer off/on work, bytes, status and output agree.
+  Actual discarded return-domain work is removed and logical work falls, but
+  ordinary hard-case elapsed is neutral: this is not a speed improvement or CPU
+  dominance claim. Resolver rediscovery and actionplan materialization remain
+  named, unselected opportunities; wider cost and OPT-CF03 remain open.
+
+- **COST-STEP16 — sparse elapsed attribution authorized; product repair unselected:**
+  use task-local current cleanup/flow clones with a few direct MTIME boundary
+  marks in observer-off mode. Partition whole cleanup facts/preparation, pass
+  work, assignment and rendering; nest flow prepare/solve/freeze and bounded
+  ready-owner proof-query intervals. Label inclusive/nested spans and residual
+  caller/query/control gaps rather than adding overlapping totals. MTIME is
+  wall-clock time of day, not monotonic CPU time; handle midnight and bound
+  sparse output. No TIME('R'), class fields, per-action/cell clocks, proof calls
+  or accounting changes. Confirm ordinary work/bytes/RXAS unchanged, then use
+  actual elapsed attribution before selecting another shared repair. The CALL
+  work reduction closes independently; this diagnostic selects no resolver,
+  metadata, ABI or materialization implementation in advance.
+
 ## Separate ordinary optimization confidence panel
 
 This assessment did not resume inlining. The maintained Level B driver uses the

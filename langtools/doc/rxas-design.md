@@ -443,6 +443,18 @@ selected bits and uses the same arena for individual bit facts. Wider efficiency
 remains open.
 Projected foreign-resume joins only requested supported stores and selected
 component/flag domains; support-wide lifetime/capacity effects remain separate.
+Normal transfer enters return projection only for the physical catalogue's CALL
+classification, for canonical and independently supplied profiles alike. This
+avoids a no-op result helper and state roundtrip on non-CALL records. Real call
+intrinsic/borrowed observations, globals, frame/COPY/ABI and later capacity duties
+remain independent of whether the result is used.
+Projected return processing admits only requested result storage and component/
+flag domains, after required invocation/borrowed-observation work. Omitted result
+coordinates return the existing explicit unknown; they do not require RET-value
+materialization or provide coverage certificates. Selected results retain their
+normalization/policy, invalidation, alias and return-provenance checks. Full and
+scoped nonprojected return facts retain their contract; added demand predicates
+are charged rather than reducing fees for work still performed.
 Compact lookup layout and invalidation masks remain internal to the same arena.
 Public storage/domain/entry identities stay canonical. Immutable checkpoints,
 copy-on-write mutation, copied-owner reanchoring, equality and accounting include

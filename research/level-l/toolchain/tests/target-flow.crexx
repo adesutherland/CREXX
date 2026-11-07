@@ -62,6 +62,7 @@ stalewitness: procedure = .int
 callavailability: procedure = .int
   arg mode = .string, rawcase = 0
   failures = 0; ignored = .int; i = .int; called = .int; integer = 0
+  domain = .lltargettransfer..domain; literal = .lltarget..operand
   draft = .lltarget..draft('availability.' || mode || '.' || rawcase,'fixture:availability',0)
   at = draft.synthetic('captured actual identity and dirty provenance')
   body = draft.procedure('main',4,at)
@@ -128,6 +129,30 @@ callavailability: procedure = .int
   end
   else if mode = 'unknown' then failures = failures + check(value.availability() = 'unknown','unresolved alias remains unknown')
   else failures = failures + check(value.availability() = 'unknown' & value.known() = 0,'raw frame callback prevents an exhaustive dirty-origin proof ' || mode || ': ' || value.availability() || ' / ' || value.reason())
+  if mode = 'constant' & rawcase = 0 then do
+    /* The authored RET7 is independent of its unknown actual values. A
+     * selected result integer must survive without requesting S or flags. */
+    requestedfunctions = .int[]; requestedroots = .object[]
+    requestedfunctions[1] = target.procedureid('main')
+    callrecord = target.at(called); requestedroot = callrecord.operand(1)
+    requestedroots[1] = requestedroot as .object
+    stringdomain = 0; flagdomain = 0
+    do i = 1 to profile.domains()
+      domain = profile.domain(i)
+      if domain.kind() = 'component' & domain.nativebit() = catalog.componentmask('S') then stringdomain = i
+      if domain.kind() = 'flag' & domain.nativebit() = catalog.flagmask('value') then flagdomain = i
+    end
+    failures = failures + check(stringdomain > 0 & flagdomain > 0,'projected CALL control independently locates omitted string and ABI flag domains')
+    if stringdomain = 0 | flagdomain = 0 then return failures
+    projected = .lltargetflow..analysis.projected(reference target,reference profile,reference cfg,requestedfunctions,requestedroots,'bindings lifetime integer')
+    failures = failures + check(projected.status() = 'ok','selected CALL result has a bounded integer-only projection: ' || projected.message())
+    if projected.status() <> 'ok' then return failures
+    selectedvalue = projected.componentat(called,'r',2,integer,1); literal = selectedvalue.literal()
+    failures = failures + check(selectedvalue.availability() = 'defined' & selectedvalue.known() & literal.kind() = 'I' & literal.index() = 7,'projected normal CALL retains its independently authored integer return')
+    omittedstring = projected.componentat(called,'r',2,stringdomain,1)
+    omittedflag = projected.flagat(called,'r',2,flagdomain,1)
+    failures = failures + check(omittedstring.reason() = 'target.flow.value.not.requested' & omittedstring.availability() = 'unknown' & omittedstring.known() = 0 & omittedflag.reason() = 'target.flow.value.not.requested' & omittedflag.availability() = 'unknown' & omittedflag.known() = 0,'projected CALL publishes no string or flag fact from omitted return families')
+  end
   normalized = lltargetnormalize..normalize(reference target,reference flow)
   failures = failures + check(wordpos(normalized.status(),'changed keep') > 0,'partial normalization remains a valid result ' || mode)
   failures = failures + check(normalized.complete(target.procedureid('unrelated')) = 0,'unrelated incomplete body is not certified ' || mode)
