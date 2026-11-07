@@ -223,14 +223,40 @@ Work stays 1M and ordinary memory limits/hand targets remain unchanged.
   Observer off/on work, storage and output agree; bounded event history remains
   incomplete. This qualifies the selected shared repair, not broader compiler,
   platform or release scope. Wider efficiency and OPT-CF03 remain open.
-- **COST-STEP12 — independent algorithm/research review todo:** challenge the
-  actual shared dataflow/effect representation, demand and rebuild architecture
-  against published primary research and other optimizer implementations. Rank
-  what to retain, simplify or replace from independent contract and causal
-  evidence before further experiments. The ABI row/fact construction, repeated
-  field decoding and owned-array roundtrip are remaining evidence gaps, not a
-  predetermined next fix; emitted COPY is not physical copy-cost or CPU-share
-  proof. Further product patches and probes await this research direction.
+- **COST-STEP12 — independent review complete; source/demand audit todo:** retain
+  RPO/pending worklists, unchanged-input checks, immutable checkpoints, exact-owner
+  invalidation and the separation of alias, component, lifetime and COPY duties.
+  The small pass count supplies no iteration/path-explosion diagnosis; no SSA,
+  new solver or allowance increase is selected. Retain qualified small repairs
+  and withdraw complex neutral prototypes.
+  First simplify demand: liveness prewarms `quiet` for every allowed operation,
+  cached once per operation/generation, not repeatedly per pass. Branch/dead/
+  coalesce cheap gates arrive late; forward/aliases/permutations already have
+  structural gates. Audit a coherent candidate/kill inventory before detailed
+  proof demand, rather than one branch patch or resurrected CP01 exact-pair work.
+  Representation proposals remain owner-reviewed: canonical `domainevents`/
+  `literalflagevents` can eagerly expand 31 flag rows. Compact typed masked
+  effects must preserve per-bit meaning, captures, phase, provenance and existing
+  consumer ID contracts; a generic `status` substitution is not equivalent.
+  A normal ABI callback decision is required. Non-ABI `actionplan` materializes
+  all applicable instruction actions for one predicate; separate decisions from
+  optional detailed witnesses under the same semantic owner, never a private fast solver.
+  Supporting audit targets are repeated `refreg`/`refstorage`/linear-register
+  rediscovery through one checked ID resolver, and `callreturn` scanning omitted
+  domains before filtering. Neither calls for a cache. Freeze only bounds the
+  possible whole-cleanup saving; no CPU dominance follows, and ABI array COPY
+  physical cost remains unknown. Class-key and entry-tail work are not priorities.
+  The comparison basis is [MemorySSA optional use/def optimization](https://llvm.org/docs/MemorySSA.html#use-and-def-optimization)
+  and [precision costs](https://llvm.org/docs/MemorySSA.html#precision),
+  [KnownBits masks](https://llvm.org/doxygen/KnownBits_8h_source.html) as an example,
+  not a Rexx substitution, [GCC's coarse memory SSA and alias oracle](https://gcc.gnu.org/onlinedocs/gccint/Alias-analysis.html),
+  and [finite/distributive demand-analysis assumptions](https://research.cs.wisc.edu/wpis/papers/fse95a.pdf),
+  which do not guarantee that demand is faster.
+  Complete the source/demand-frontier audit first, then select one bounded shared
+  representation/materialization increment if its public contract is compatible;
+  otherwise bring the concrete contract decision before implementation. Keep the
+  independent hand/negative controls and 1M/64MiB limits. OPT-CF03 remains open;
+  the general inliner stays closed under its existing reconsideration threshold.
 
 ## Separate ordinary optimization confidence panel
 
