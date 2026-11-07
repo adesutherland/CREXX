@@ -469,6 +469,8 @@ abiqueries: procedure = .int
   arg recursive = 0
   failures = 0; ignored = .int; i = .int; foreignedge = .int; nestedcall = .int
   exact = .lltargetflow..abicallbackfact
+  row = .lltargetflow..abirow; edge = .lltargetcfg..edge
+  beforebytes = .int; normaledge = .int
   draft = .lltarget..draft('site.abi.query.' || recursive,'fixture:site.abi.query',0)
   at = draft.synthetic('sealed normal and edge ABI resource queries')
   root = draft.procedure('main',0,at)
@@ -548,6 +550,64 @@ abiqueries: procedure = .int
   saved = exact; flow = .lltargetflow..analysis(reference source,reference profile,reference cfg)
   ignoredstatus = flow.status()
   failures = failures + check(saved.valid() = 0,'ABI row views expire with their exact analysis owner')
+  /* Reuse this independently authored void CALL/RET owner. Point-only
+   * canonical projection may defer certificates, but its first caller-bound
+   * return still has the same ten native rows and exact checkpoints. */
+  canonicalprofile = .lltargettransfer..profile.closedcalls(reference source,source.procedureid('main'),'closed-main-default-halt.v1')
+  canonicalcfg = .lltargetcfg..graph(reference source,reference canonicalprofile)
+  requestedfunctions = .int[]; requestedroots = .object[]
+  requestedfunctions[1] = source.procedureid('main')
+  projected = .lltargetflow..analysis.projected(reference source,reference canonicalprofile,reference canonicalcfg,requestedfunctions,requestedroots,'bindings lifetime resources numeric')
+  failures = failures + check(projected.status() = 'ok','canonical projected ABI owner settles its point facts before any certificate query')
+  if projected.status() <> 'ok' then do; say projected.message(); return failures; end
+  projectedcontext = projected.invocationat(called)
+  failures = failures + check(projectedcontext.status() = 'proved' & projectedcontext.premise() = 'canonical','projected invocation comes from its own canonical point capture')
+  beforebytes = projected.usedbytes()
+  projectedraw = projected.abicallbackat(returned)
+  failures = failures + check(projectedraw.status() = 'proved' & projectedraw.possible() = 0 & projectedraw.rows() = 10 & projected.usedbytes() > beforebytes,'first projected ABI query constructs the ten cleanup-only rows of the declared internal return')
+  normaledge = 0
+  do i = 1 to canonicalcfg.outedges(returned)
+    edge = canonicalcfg.outedge(returned,i)
+    if edge.role() = 'terminal' & edge.phase() = 'none' & edge.boundarykind() = 'departure' & edge.asynchronous() = 0 then normaledge = edge.id()
+  end
+  failures = failures + check(normaledge > 0,'the authored RET has a distinct edge identity for the normal ABI executor class')
+  beforebytes = projected.usedbytes()
+  repeatedraw = projected.abicallbackat(returned)
+  if normaledge > 0 then do
+    edgeraw = projected.abicallbackat(returned,normaledge)
+    failures = failures + check(edgeraw.status() = 'proved' & edgeraw.possible() = 0 & edgeraw.rows() = 10,'normal-path and departure-edge queries preserve the same internal return rows')
+  end
+  failures = failures + check(repeatedraw.status() = 'proved' & repeatedraw.rows() = 10 & projected.status() = 'ok' & projected.usedbytes() = beforebytes,'repeated and same-class ABI queries retain one completed certificate')
+  projectedexact = projected.abicallbackat(returned,0,projectedcontext)
+  failures = failures + check(projectedexact.status() = 'proved' & projectedexact.possible() = 0 & projectedexact.rows() = 10,'first projected caller instantiation preserves the ten native void-return rows')
+  if projectedexact.status() = 'proved' & projectedexact.rows() = 10 then do
+    row = projectedexact.row(1)
+    failures = failures + check(row.mode() = 'physical-return' & row.operation() = 'restore-numeric' & row.checkpoint() = 'physical-numeric' & row.sourcerole() = 'parent-numeric' & row.destinationrole() = 'active-numeric' & row.sourceextent() = 'none' & row.destinationextent() = 'none','projected native numeric restoration retains its exact first-row endpoints')
+    row = projectedexact.row(2)
+    failures = failures + check(row.mode() = 'physical-return' & row.operation() = 'retire-frame' & row.checkpoint() = 'physical-retire' & row.sourcerole() = 'physical-frame' & row.destinationrole() = 'none','projected native retirement follows numeric restoration')
+  end
+  beforebytes = projected.usedbytes()
+  repeatedexact = projected.abicallbackat(returned,0,projectedcontext)
+  failures = failures + check(repeatedexact.status() = 'proved' & repeatedexact.rows() = 10 & projected.usedbytes() = beforebytes,'repeated checked invocation reuses its completed contextual ABI rows')
+  projectedroot = projected.abicallbackat(callerret)
+  failures = failures + check(projectedroot.possible() & projectedroot.reason() = 'target.abi.root.copyback.unproved','the declared execution root retains its independent external COPY-back uncertainty')
+  bounded = .lltargetflow..analysis.projected(reference source,reference canonicalprofile,reference canonicalcfg,requestedfunctions,requestedroots,'bindings lifetime resources numeric')
+  failures = failures + check(bounded.status() = 'ok','bounded projected ABI owner settles before its first certificate query')
+  ignored = bounded.limitremaining(0,67108864)
+  failures = failures + check(ignored,'a settled projected owner can tighten its allowance before its first ABI query')
+  boundedproof = bounded.abicallbackat(returned)
+  failures = failures + check(bounded.status() = 'limit' & boundedproof.valid() = 0 & boundedproof.possible() & boundedproof.rows() = 0,'first deferred ABI construction obeys the tightened cumulative allowance without a usable partial proof')
+  cold = .lltargetflow..analysis.projected(reference source,reference canonicalprofile,reference canonicalcfg,requestedfunctions,requestedroots,'bindings lifetime resources numeric')
+  failures = failures + check(cold.status() = 'ok','cold projected ABI owner settles before ordinary object COPY')
+  copiedcold = cold; cold = flow
+  copiedcontext = copiedcold.invocationat(called)
+  copiedproof = copiedcold.abicallbackat(returned,0,copiedcontext)
+  failures = failures + check(copiedcontext.status() = 'proved' & copiedproof.status() = 'proved' & copiedproof.possible() = 0 & copiedproof.rows() = 10,'a copied cold owner builds its first ABI certificate after the original analysis is replaced')
+  stale = .lltargetflow..analysis.projected(reference source,reference canonicalprofile,reference canonicalcfg,requestedfunctions,requestedroots,'bindings lifetime resources numeric')
+  failures = failures + check(stale.status() = 'ok','stale-owner control settles before its first ABI query')
+  canonicalprofile = profile
+  staleproof = stale.abicallbackat(returned)
+  failures = failures + check(stale.status() = 'invalid' & staleproof.valid() = 0 & staleproof.possible() & staleproof.rows() = 0,'replacing the profile before first ABI demand cannot construct a certificate from a stale owner')
   return failures
 
 /** Both paths use the same signal tag and AFTER phase. Only the canonical

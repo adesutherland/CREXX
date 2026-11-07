@@ -1715,6 +1715,44 @@ cleanupprotocol: procedure = .int
   if mode = 3 then failures = failures + check(branches = 1 & flagreceiver = copydestination & flagreceiver <> copysource,'ICOPY cannot transfer its source status flags to the branch receiver')
   return failures
 
+/* Under the explicit closed-main/default-HALT contract, scalar transport
+ * retains this dirty-I origin. Projected coverage stays unknown, but its partial
+ * witness must still be constructed on the first explicit request. */
+projectedentry: procedure = .int
+  failures = 0; ignored = .int; i = .int; integer = 0; found = 0
+  domain = .lltargettransfer..domain; witness = .lltargetflow..entryread
+  draft = .lltarget..draft('projected.entry','fixture:projected.entry',0)
+  at = draft.synthetic('scalar transport carries an owned entry integer to ITOS')
+  body = draft.procedure('main',2,at)
+  transported = two(body,'icopy',body.reg('r',1),body.reg('r',0),at)
+  observed = one(body,'itos',body.reg('r',1),at)
+  ignored = one(body,'ret',.lltarget..operand.integer(0),at)
+  target = draft.finish()
+  profile = .lltargettransfer..profile.closedmain(reference target,target.procedureid('main'),'closed-main-default-halt.v1')
+  cfg = .lltargetcfg..graph(reference target,reference profile)
+  catalog = .llrxascatalog..catalog()
+  do i = 1 to profile.domains()
+    domain = profile.domain(i)
+    if domain.kind() = 'component' & domain.nativebit() = catalog.componentmask('I') then integer = i
+  end
+  functions = .int[]; roots = .object[]; functions[1] = target.procedureid('main')
+  item = target.at(transported); roots[1] = item.operand(1) as .object; roots[2] = item.operand(2) as .object
+  projected = .lltargetflow..analysis.projected(reference target,reference profile,reference cfg,functions,roots,'bindings lifetime integer')
+  failures = failures + check(integer > 0 & projected.status() = 'ok','canonical projected dirty-entry owner settles point facts')
+  if projected.status() <> 'ok' | integer = 0 then return failures
+  failures = failures + check(projected.complete(functions[1],'entry-observation') = 0,'point readiness grants no projected entry certificate')
+  beforebytes = projected.usedbytes(); observations = projected.entryobservations()
+  do i = 1 to observations
+    witness = projected.entryobservation(i)
+    if witness.operation() = observed & witness.bank() = 'r' & witness.ownedindex() = 0 & witness.activebank() = 'r' & witness.activeindex() = 1 & witness.domain() = integer then found = 1
+  end
+  failures = failures + check(found & projected.usedbytes() > beforebytes,'first explicit entry request retains the authored transported dirty-I origin')
+  beforebytes = projected.usedbytes()
+  failures = failures + check(projected.entryobservations() = observations & projected.usedbytes() = beforebytes,'repeated entry requests reuse the completed partial witness extraction')
+  coverage = projected.entrycoverage(functions[1])
+  failures = failures + check(coverage.complete() = 0 & coverage.unresolved() & projected.complete(functions[1],'entry-observation') = 0,'materialized partial witnesses do not become projected coverage')
+  return failures
+
 main: procedure = .int
   failures = 0; ignored = .int; i = .int; normaledge = .int; beforeedge = .int; partialedge = .int; afteredge = .int
   haswitness = 0
@@ -1882,7 +1920,7 @@ main: procedure = .int
   failures = failures + callbackfreetransfer(0) + callbackfreetransfer(1) + ownedreferenceabsence() + ownedreferenceabsence(1) + ownedreferenceabsence(2) + ownedreferenceabsence(3) + ownedreferenceabsence(4) + ownedreferenceabsence(5)
   failures = failures + ownedtreeexposure(0) + ownedtreeexposure(1) + ownedtreeexposure(2) + descriptorcollision() + originlimitconversion()
   failures = failures + callhookreturn(0) + callhookreturn(1) + callhookreturn(2) + callresultorigins() + aliaslimit() + indexedbudget() + unknownmeet(0) + unknownmeet(1) + contextnamespace() + summaryrevisit() + summaryworklist(0) + summaryworklist(1) + privatecertificate(0) + privatecertificate(1) + ownedreturn(0) + ownedreturn(1) + ownedreturn(2) + fullresetcount() + idempotentjoins() + sinkbudget()
-  failures = failures + unknownvaluewrite()
+  failures = failures + unknownvaluewrite() + projectedentry()
   failures = failures + cleanupcontract(0) + cleanupcontract(1) + cleanupcontract(2) + cleanupcontract(3)
   failures = failures + cleanupprotocol(0) + cleanupprotocol(1) + cleanupprotocol(2) + cleanupprotocol(3)
   if failures = 0 then say 'TARGET_FLOW|failures=0'

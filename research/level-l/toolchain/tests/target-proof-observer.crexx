@@ -23,6 +23,14 @@ hastext: procedure = .int
   end
   return 0
 
+countervalue: procedure = .int
+  arg owner = reference .llgraphobserve..session, key = .string
+  recorder = dereference owner; i = .int
+  do i = 1 to recorder.counters()
+    if recorder.counterkey(i) == key then return recorder.countervalue(i)
+  end
+  return -1
+
 countkind: procedure = .int
   arg owner = reference .llgraphobserve..session, kind = .string
   recorder = dereference owner; i = .int; count = 0
@@ -337,7 +345,7 @@ targetcache: procedure = .int
   origin = draft.synthetic('owned-reference absence for NULL r0; RET 0')
   body = draft.procedure('main',1,origin,'',1)
   fields[1] = body.reg('r',0) as .object; ignored = body.emit('null',fields,origin)
-  fields[1] = .lltarget..operand.integer(0) as .object; ignored = body.emit('ret',fields,origin)
+  fields[1] = .lltarget..operand.integer(0) as .object; returned = body.emit('ret',fields,origin)
   target = draft.finish(); failures = failures + check(target.valid(),'canonical NULL/RET target validates')
   if target.valid() = 0 then return failures
   functionid = target.procedureid('main')
@@ -382,6 +390,28 @@ targetcache: procedure = .int
     if view.field('cache') == 'hit' then do; hits = hits + 1; hitorder = i; end
   end
   failures = failures + check(misses = 1 & hits = 1 & missorder < hitorder,'actual target proof records one cache miss followed by one cache hit')
+  /* A point-ready projected owner reports optional construction when the
+   * ABI consumer actually asks, without changing ordinary work or results. */
+  functions = .int[]; roots = .object[]; functions[1] = functionid
+  plainlate = .lltargetflow..analysis.projected(reference target,reference profile,reference cfg,functions,roots,'bindings lifetime resources numeric')
+  latefilter = .llgraphobserve..focus('target.flow','late-cert')
+  laterecorder = .llgraphobserve..session(latefilter,512,262144)
+  observedlate = .lltargetflow..analysis.projected(reference target,reference observedprofile,reference observedcfg,functions,roots,'bindings lifetime resources numeric')
+  attached = observedlate.observe(reference laterecorder,'late-cert')
+  failures = failures + check(attached & plainlate.status() = 'ok' & observedlate.status() = 'ok','late-certificate controls settle the same point request with observation off/on')
+  if plainlate.status() <> 'ok' | observedlate.status() <> 'ok' then return failures
+  pointwork = observedlate.usedwork()
+  failures = failures + check(plainlate.usedwork() = pointwork & plainlate.usedbytes() = observedlate.usedbytes() & countervalue(reference laterecorder,'target.flow:late-cert:freeze') = 0,'point settlement constructs no deferred certificates and preserves exact accounting')
+  plainabi = plainlate.abicallbackat(returned); observedabi = observedlate.abicallbackat(returned)
+  finalwork = observedlate.usedwork()
+  failures = failures + check(plainabi.possible() & observedabi.possible() & plainabi.reason() = 'target.abi.root.copyback.unproved' & observedabi.reason() = plainabi.reason() & observedabi.rows() = plainabi.rows(),'late raw RET certificates retain the independent root COPY-back refusal')
+  failures = failures + check(finalwork > pointwork & plainlate.usedwork() = finalwork & plainlate.usedbytes() = observedlate.usedbytes(),'late ABI construction consumes the same cumulative work and bytes off/on')
+  reported = countervalue(reference laterecorder,'target.flow:late-cert:work')
+  prepared = countervalue(reference laterecorder,'target.flow:late-cert:prepare')
+  solved = countervalue(reference laterecorder,'target.flow:late-cert:solve')
+  frozen = countervalue(reference laterecorder,'target.flow:late-cert:freeze')
+  queried = countervalue(reference laterecorder,'target.flow:late-cert:query')
+  failures = failures + check(prepared >= 0 & solved >= 0 & queried >= 0 & frozen > 0 & reported = finalwork & prepared + solved + frozen + queried = reported,'late freeze and residual query work reconcile with the owner total without double counting')
   return failures
 
 main: procedure = .int

@@ -2891,6 +2891,9 @@ analysis: class
   _entrydemandcomplete = .int[]
   _entryreason = .string[]
   _entrydepends = .string[]
+  _entrycertificates = .int
+  _certificatebuilding = .int
+  _certificateworkstart = .int
   _returnsites = .int[]
   _normalactions = .int[]
   _normalactionpresent = .int[]
@@ -2937,6 +2940,7 @@ analysis: class
   *: factory
     arg owner = reference .lltarget..module, transfers = reference .lltargettransfer..profile, cfg = reference .lltargetcfg..graph, work = 1000000, bytes = 67108864
     _owner = owner; _transfers = transfers; _cfg = cfg; _identity = nextidentity()
+    _entrycertificates = 0; _certificatebuilding = 0; _certificateworkstart = 0
     assembler setattrs _storeowned,0
     _observing = 0; _observerrun = 0; _observerparent = 0; _observersession = 0
     _observerchange = 0; _observermaxcells = 0; _observermaxindex = 0; _observermaxcopy = 0; _observerdepth = 0; _observerreported = 0
@@ -3143,10 +3147,7 @@ analysis: class
       when 'counter' then return recorder.counter('target.flow:' || _observerscope || ':' || label,first)
       when 'querydone' then do
         ignored = recorder.counter('target.flow:' || _observerscope || ':proof.' || label || '.inclusive',first)
-        if _observerdepth = 0 & _workstage >= 10 then do
-          ignored = recorder.counter('target.flow:' || _observerscope || ':postsolve.query',max(0,_work - _observerreported))
-          _observerreported = _work
-        end
+        if _observerdepth = 0 then call observerquerysettle()
       end
       when 'finish' then do
         _observerreported = _work
@@ -3178,6 +3179,7 @@ analysis: class
   scoped: factory
     arg owner = reference .lltarget..module, transfers = reference .lltargettransfer..profile, cfg = reference .lltargetcfg..graph, functionid = .int, work = 1000000, bytes = 67108864
     _owner = owner; _transfers = transfers; _cfg = cfg; _identity = nextidentity()
+    _entrycertificates = 0; _certificatebuilding = 0; _certificateworkstart = 0
     assembler setattrs _storeowned,0
     _observing = 0; _observerrun = 0; _observerparent = 0; _observersession = 0
     _observerchange = 0; _observermaxcells = 0; _observermaxindex = 0; _observermaxcopy = 0; _observerdepth = 0; _observerreported = 0
@@ -3190,6 +3192,7 @@ analysis: class
   contracts: factory
     arg owner = reference .lltarget..module, transfers = reference .lltargettransfer..profile, cfg = reference .lltargetcfg..graph, functionid = 0, work = 1000000, bytes = 67108864
     _owner = owner; _transfers = transfers; _cfg = cfg; _identity = nextidentity()
+    _entrycertificates = 0; _certificatebuilding = 0; _certificateworkstart = 0
     _contractmode = 1
     if functionid > 0 then do; _scoped = 1; _scoperoots[1] = functionid; end
     _worklimit = work; _bytelimit = bytes; _status = 'building'; _message = ''; _workstage = 1
@@ -3201,6 +3204,7 @@ analysis: class
   projected: factory
     arg owner = reference .lltarget..module, transfers = reference .lltargettransfer..profile, cfg = reference .lltargetcfg..graph, functionids = .int[], roots = .object[], families = .string, work = 1000000, bytes = 67108864
     _owner = owner; _transfers = transfers; _cfg = cfg; _identity = nextidentity()
+    _entrycertificates = 0; _certificatebuilding = 0; _certificateworkstart = 0
     _projectedfacts = 1; _scoped = 1; _scoperoots = functionids
     _demandroots = roots; _demandfamilies = families
     _worklimit = work; _bytelimit = bytes; _status = 'building'; _message = ''; _workstage = 1
@@ -3342,6 +3346,7 @@ analysis: class
   scopedroots: factory
     arg owner = reference .lltarget..module, transfers = reference .lltargettransfer..profile, cfg = reference .lltargetcfg..graph, functionids = .int[], work = 1000000, bytes = 67108864
     _owner = owner; _transfers = transfers; _cfg = cfg; _identity = nextidentity()
+    _entrycertificates = 0; _certificatebuilding = 0; _certificateworkstart = 0
     assembler setattrs _storeowned,0
     _observing = 0; _observerrun = 0; _observerparent = 0; _observersession = 0
     _observerchange = 0; _observermaxcells = 0; _observermaxindex = 0; _observermaxcopy = 0; _observerdepth = 0; _observerreported = 0
@@ -3355,6 +3360,7 @@ analysis: class
   relational: factory
     arg owner = reference .lltarget..module, transfers = reference .lltargettransfer..profile, cfg = reference .lltargetcfg..graph, work = 1000000, bytes = 67108864
     _owner = owner; _transfers = transfers; _cfg = cfg; _identity = nextidentity()
+    _entrycertificates = 0; _certificatebuilding = 0; _certificateworkstart = 0
     assembler setattrs _storeowned,0
     _observing = 0; _observerrun = 0; _observerparent = 0; _observersession = 0
     _observerchange = 0; _observermaxcells = 0; _observermaxindex = 0; _observermaxcopy = 0; _observerdepth = 0; _observerreported = 0
@@ -3461,6 +3467,10 @@ analysis: class
       frozen = _workfrozen - _worksolved; queried = _work - _workfrozen
       /* Public queries may nest: no source coordinate is promised here. */
       shownblock = 0; shownop = 0; shownedge = 0
+    end
+    if _certificatebuilding <> 0 then do
+      frozen = _workfrozen - _worksolved + _work - _certificateworkstart
+      queried = _certificateworkstart - _workfrozen
     end
     stage = word('prepare resources solve.join solve.normal solve.edge freeze.normal freeze.edge freeze.abi entry.dependencies query',_workstage)
     return fail('limit','target.flow.work|stage=' || stage || '|owner=' || _revision || '|flow=' || _identity || '|pass=' || _workpass || '|block=' || shownblock || '|op=' || shownop || '|edge=' || shownedge || '|used=' || _work || '|limit=' || _worklimit || '|debit.count=' || count || '|debit.width=' || width || '|prepare=' || prepared || '|solve=' || solved || '|freeze=' || frozen || '|query=' || queried || '|blocks=' || _workblocks || '|transfers=' || _worktransfers || '|replay.hit=' || _workreplayhits || '|replay.miss=' || _workreplaymisses || '|abi.shared=' || _workabishared || '|abi.plans=' || _abiplans[0] || '|join.left=' || _workjoinleft || '|join.right=' || _workjoinright || '|registers=' || _regfunction[0] || '|stores=' || _storefunction[0] || '|domains=' || _domains || '|bytes=' || _bytes)
@@ -5926,6 +5936,8 @@ analysis: class
       if edge.sourceop() <> sourceop then return .abicallbackfact(reference self,'unknown','target.abi.edge.source.mismatch',rows)
     end
     if _beforepresent[sourceop] = 0 then return .abicallbackfact(reference self,'unknown','target.abi.source.unreached',rows)
+    ignored = ensureabicertificate(sourceop,edgeId)
+    if valid() = 0 then return .abicallbackfact(reference self,'unknown',message(),rows)
     if edgeId > 0 then do
       if edgeId > _abiedgepresent[0] then return .abicallbackfact(reference self,'unknown','target.abi.edge.checkpoint.unproved',rows)
       if _abiedgepresent[edgeId] = 0 then return .abicallbackfact(reference self,'unknown','target.abi.edge.checkpoint.unproved',rows)
@@ -7069,6 +7081,276 @@ analysis: class
     if _status <> 'ok' then return .state()
     if scratch(next.bytes(),2) = 0 then return .state()
     return next
+  /** Report only residual query work; deferred certificate work is reported
+   * separately as freeze work without advancing past its enclosing query. */
+  observerquerysettle: method = .void
+    if _observing = 0 | _workstage < 10 | _certificatebuilding <> 0 then return
+    delta = _work - _observerreported
+    if delta <= 0 then return
+    call observercost('work',delta)
+    call observercost('query',delta)
+    call observercost('postsolve.query',delta)
+    _observerreported = _work
+    return
+  begincertificate: method = .int
+    arg kind = .int
+    if _certificatebuilding <> 0 then return fail('invalid','target.flow.certificate.reentry')
+    if valid() = 0 then return 0
+    if spend(1) = 0 | scratch(_abicurrent.bytes(),2) = 0 then return 0
+    _certificatebuilding = kind; _certificateworkstart = _work
+    return 1
+  endcertificate: method = .void
+    arg transfers = .int, replayhits = .int, replaymisses = .int
+    amount = _work - _certificateworkstart
+    _workfrozen = _workfrozen + amount
+    _certificatebuilding = 0
+    _workstage = 10; _workblock = 0; _workop = 0; _workedge = 0
+    if _observing then do
+      call observercost('work',amount)
+      call observercost('freeze',amount)
+      call observercost('transfers',_worktransfers - transfers)
+      call observercost('replay.hit',_workreplayhits - replayhits)
+      call observercost('replay.miss',_workreplaymisses - replaymisses)
+      _observerreported = _observerreported + amount
+    end
+    return
+  /** Executor-equivalent ABI paths share one sealed plan within a source.
+   * The exact edge ID remains separately checked and published. */
+  abicertificateclass: method = .string
+    arg instruction = .lltargettransfer..instruction, edge = .lltargetcfg..edge
+    exceptional = edge.phase() <> 'none' & edge.role() <> 'normal' & edge.role() <> 'table' & right(edge.exposure(),6) <> '-async'
+    unwind = 0
+    if edge.targetblock() = 0 & (edge.role() = 'unwind' | edge.role() = 'terminal') then do
+      item = instruction.record(); catalog = .llrxascatalog..catalog()
+      if item.kind() = 'instruction' then do
+        if catalog.returnkind(item.opcode()) = 0 then unwind = 1
+      end
+    end
+    phase = 'normal'; if exceptional then phase = edge.phase()
+    return exceptional || ':' || phase || ':' || unwind || ':' || edge.asynchronous()
+  buildabicertificate: method = .int
+    arg sourceop = .int, edgeid = .int
+    profile = dereference _transfers; cfg = dereference _cfg
+    instruction = profile.instruction(sourceop); edge = .lltargetcfg..edge; candidate = .lltargetcfg..edge
+    current = .state; before = .state; key = .string; candidatekey = .string
+    exceptional = 0; unwind = 0; j = .int; sharededge = .int
+    key = '0:normal:0:0'
+    _workop = sourceop; _workblock = cfg.projectedblock(sourceop); _workedge = edgeid
+    if edgeid > 0 then do
+      edge = cfg.edge(edgeid); key = abicertificateclass(instruction,edge)
+      if spend(length(key) + 1) = 0 then return 0
+      exceptional = edge.phase() <> 'none' & edge.role() <> 'normal' & edge.role() <> 'table' & right(edge.exposure(),6) <> '-async'
+      if edge.targetblock() = 0 & (edge.role() = 'unwind' | edge.role() = 'terminal') then do
+        item = instruction.record(); catalog = .llrxascatalog..catalog()
+        if item.kind() = 'instruction' then do
+          if catalog.returnkind(item.opcode()) = 0 then unwind = 1
+        end
+      end
+    end
+    _abifreezing = 1; _workstage = 6
+    /* No native ABI producer and no physical unwind means an exact empty
+     * cursor, without replaying unrelated scalar/binding actions. */
+    if unwind | abiexpected(instruction) then do
+      before = checkpoint(_before[sourceop])
+      phase = 'unknown'; if exceptional then phase = edge.phase()
+      current = transfer(instruction,before,exceptional,0,phase)
+      if _status <> 'ok' then return 0
+    end
+    else _abicurrent = .abicursor(sourceop)
+    _workstage = 8
+    if unwind then do
+      if edge.asynchronous() then call _abicurrent.ambient()
+      call abiexecute(instruction,current,'frame-unwind')
+      if _status <> 'ok' then return 0
+    end
+    sharededge = edgeid
+    if edgeid > 0 then do
+      call abipublish(sourceop,edgeid)
+      if _status <> 'ok' then return 0
+      if key = '0:normal:0:0' then do
+        call abipublish(sourceop,0,edgeid)
+        if _status <> 'ok' then return 0
+      end
+    end
+    /* Admit every feasible member of this exact class now. The existing ABI
+     * tables are the sole materialization table; no decision cache is added. */
+    do j = 1 to cfg.outedges(sourceop)
+      if spend(1) = 0 then return 0
+      candidate = cfg.outedge(sourceop,j)
+      if candidate.id() = edgeid then iterate
+      candidatekey = abicertificateclass(instruction,candidate)
+      if spend(length(key) + length(candidatekey) + 1) = 0 then return 0
+      if candidatekey <> key then iterate
+      if currentedgepossible(candidate) = 0 then iterate
+      if sharededge = 0 then do
+        call abipublish(sourceop,candidate.id())
+        if _status <> 'ok' then return 0
+        sharededge = candidate.id()
+        call abipublish(sourceop,0,sharededge)
+      end
+      else call abipublish(sourceop,candidate.id(),sharededge)
+      if _status <> 'ok' then return 0
+    end
+    if sharededge = 0 then call abipublish(sourceop,0)
+    return _status = 'ok'
+  ensureabicertificate: method = .int
+    arg sourceop = .int, edgeid = .int
+    if edgeid > 0 then do
+      if edgeid <= _abiedgepresent[0] then do; if _abiedgepresent[edgeid] then return 1; end
+    end
+    else if sourceop <= _abinormalpresent[0] then do; if _abinormalpresent[sourceop] then return 1; end
+    if _projectedfacts = 0 | _premise <> 'canonical' | _contractmode then return 0
+    if edgeid > 0 then do
+      cfg = dereference _cfg; edge = cfg.edge(edgeid)
+      if currentedgepossible(edge) = 0 then return 0
+      if _status <> 'ok' then return 0
+    end
+    if begincertificate(1) = 0 then return 0
+    previous = _abicurrent.fork(); freezing = _abifreezing
+    transfers = _worktransfers; replayhits = _workreplayhits; replaymisses = _workreplaymisses
+    answer = 0; ignored = .int
+    do
+      answer = buildabicertificate(sourceop,edgeid)
+    on signal as problem
+      ignored = fail('invalid','target.flow.abi.certificate.' || problem.name() || ': ' || problem.message())
+    end
+    _abicurrent = previous; _abifreezing = freezing
+    call endcertificate(transfers,replayhits,replaymisses)
+    return _status = 'ok' & answer
+  ensureentrycertificates: method = .int
+    call run()
+    if valid() = 0 then return 0
+    if _entrycertificates then return 1
+    if begincertificate(2) = 0 then return 0
+    previous = _abicurrent.fork(); freezing = _abifreezing
+    transfers = _worktransfers; replayhits = _workreplayhits; replaymisses = _workreplaymisses
+    answer = 0; ignored = .int
+    do
+      answer = freezecertificates(0)
+    on signal as problem
+      ignored = fail('invalid','target.flow.entry.certificate.' || problem.name() || ': ' || problem.message())
+    end
+    _abicurrent = previous; _abifreezing = freezing
+    call endcertificate(transfers,replayhits,replaymisses)
+    if _status <> 'ok' | answer = 0 then return 0
+    _entrycertificates = 1
+    return 1
+  /** Authoritative observation extraction uses the same executor as solve.
+   * Full owners also publish ABI paths; projected entry requests need only
+   * their existing partial witnesses/dependencies, never a new proof solver. */
+  freezecertificates: method = .int
+    arg publishabi = .int
+    target = dereference _owner; profile = dereference _transfers; cfg = dereference _cfg; index = dereference _index
+    instruction = .lltargettransfer..instruction; edge = .lltargetcfg..edge; record = .lltarget..record; catalog = .llrxascatalog..catalog
+    before = .state; normalstate = .state; next = .state; normalcursor = .abicursor; replays = .replaycache
+    i = .int; j = .int; f = .int; op = .int; replay = .int; normal = .int; exceptional = .int
+    abipathkeys = .string[]; abipathedges = .int[]
+    abipathkey = .string; abiphase = .string; abipathbytes = .int; abiunwind = .int; abishared = .int; pathindex = .int
+    _abifreezing = publishabi
+    do i = 1 to _instructions[0]
+      op = _instructions[i]
+      _workstage = 6; _workop = op; _workedge = 0; _workblock = cfg.projectedblock(op)
+      if _beforepresent[op] then do
+        before = checkpoint(_before[op]); instruction = profile.instruction(op)
+        replay = _witnessops[op] | abiexpected(instruction)
+        normal = cfg.outedges(op) = 0
+        do j = 1 to cfg.outedges(op)
+          edge = cfg.outedge(op,j)
+          if edge.role() = 'normal' | edge.role() = 'table' | edge.phase() = 'none' | right(edge.exposure(),6) = '-async' then normal = 1
+        end
+        if replay then normalstate = transfer(instruction,before,0,normal)
+        else do
+          normalstate = checkpoint(_after[op])
+          _abicurrent = .abicursor(op)
+        end
+        if publishabi then normalcursor = _abicurrent.fork()
+        replays = .replaycache()
+        _workstage = 8
+        if publishabi then call abipublish(op,0)
+        assembler setattrs abipathkeys,0
+        assembler setattrs abipathedges,0
+        abipathbytes = 0
+        do j = 1 to cfg.outedges(op)
+          edge = cfg.outedge(op,j)
+          _workstage = 7; _workedge = edge.id()
+          if currentedgepossible(edge) = 0 then iterate
+          /* Frozen reached delivery may observe escaped old aliases during
+           * raw COPY, before the final shell write kills their origins. */
+          if edge.targetblock() > 0 & wordpos(edge.exposure(),'event-binding event-binding-async') > 0 then do
+            _entrycomplete[instruction.function()] = 0; _entrydemandcomplete[instruction.function()] = 0
+            if _entryreason[instruction.function()] = '' then _entryreason[instruction.function()] = 'target.flow.delivery.copy.hook.unproved'
+          end
+          exceptional = edge.phase() <> 'none' & edge.role() <> 'normal' & edge.role() <> 'table' & right(edge.exposure(),6) <> '-async'
+          if publishabi = 0 then do
+            if exceptional then next = replaytransfer(instruction,before,1,1,edge.phase(),replays)
+            if _status <> 'building' & _status <> 'ok' then return 0
+            iterate
+          end
+          abiunwind = 0
+          if edge.targetblock() = 0 & (edge.role() = 'unwind' | edge.role() = 'terminal') then do
+            record = instruction.record(); catalog = .llrxascatalog..catalog()
+            if record.kind() = 'instruction' then do
+              if catalog.returnkind(record.opcode()) = 0 then abiunwind = 1
+            end
+          end
+          /* Within this frozen source, these are all executor inputs:
+           * normal versus exact exceptional phase, physical unwind, and
+           * asynchronous ambient ownership. Edge IDs remain separate;
+           * matching paths may borrow one immutable sealed ABI fact. */
+          abiphase = 'normal'; if exceptional then abiphase = edge.phase()
+          abipathkey = exceptional || ':' || abiphase || ':' || abiunwind || ':' || edge.asynchronous()
+          if spend(length(abipathkey) + 1) = 0 then return 0
+          abishared = 0
+          do pathindex = 1 to abipathkeys[0]
+            if spend(length(abipathkey) + length(abipathkeys[pathindex]) + 1) = 0 then return 0
+            if abipathkeys[pathindex] == abipathkey then do; abishared = abipathedges[pathindex]; leave; end
+          end
+          if abishared > 0 then do
+            _workstage = 8
+            call abipublish(op,edge.id(),abishared)
+            if _status <> 'building' & _status <> 'ok' then return 0
+            iterate
+          end
+          if reserve(64 + length(abipathkey)) = 0 then return 0
+          abipathbytes = abipathbytes + 64 + length(abipathkey)
+          if exceptional then next = replaytransfer(instruction,before,1,1,edge.phase(),replays)
+          else do; next = normalstate.copy(); _abicurrent = normalcursor.fork(); end
+          if _status <> 'building' & _status <> 'ok' then return 0
+          _workstage = 8
+          if abiunwind then do
+            if edge.asynchronous() then call _abicurrent.ambient()
+            call abiexecute(instruction,next,'frame-unwind')
+          end
+          call abipublish(op,edge.id())
+          if _status <> 'building' & _status <> 'ok' then return 0
+          pathindex = abipathkeys[0] + 1
+          abipathkeys[pathindex] = abipathkey; abipathedges[pathindex] = edge.id()
+        end
+        if publishabi then do
+          if spend(abipathkeys[0] + 1) = 0 then return 0
+          assembler setattrs abipathkeys,0
+          assembler setattrs abipathedges,0
+          _bytes = _bytes - abipathbytes
+        end
+        call clearreplays(replays)
+        if _status <> 'building' & _status <> 'ok' then return 0
+      end
+    end
+    _workstage = 9; _workblock = 0; _workop = 0; _workedge = 0
+    _abifreezing = 0
+    do f = 2 to index.functions()
+      if _entrydepends[f] = '' then iterate
+      /* Direct extraction has already located the required dirty owners.
+       * Their discharge belongs to candidate coverage, not this local
+       * completeness flag. Unconditional normalization remains recursive. */
+      if entrydependencies(f,'') = 0 then _entrycomplete[f] = 0
+      if _status <> 'building' & _status <> 'ok' then return 0
+    end
+    if _projectedfacts then do f = 1 to _scope[0]
+      _entrycomplete[f] = 0; _entrydemandcomplete[f] = 0
+      _entryreason[f] = 'target.flow.point.families.not.requested'
+    end
+    return 1
   run: method = .void
     if _status <> 'building' then do
       if _status = 'ok' then call _arena.bind(reference self)
@@ -7095,15 +7377,13 @@ analysis: class
     action = .lltargettransfer..action
     edge = .lltargetcfg..edge; before = .state; current = .state; previous = .state; joined = .state
     next = .state; ignoredstate = .state; record = .lltarget..record
-    normalcursor = .abicursor; normalstate = .state; replays = .replaycache; replay = .int; body = .lltarget..body
+    normalcursor = .abicursor; replays = .replaycache; body = .lltarget..body
     helperwork = .int; helperkey = .string; helpercode = .int; helperrecord = .lltarget..record
     value = .lltarget..operand; selected = .lltarget..operand; catalog = .llrxascatalog..catalog
     comparison = .int; visit = .int; visitwork = .int; visitbytes = .int; sameinput = .int; edgechanged = .int; queueevent = .int; stamp = .int
     windowfunctions = .int[]
     pendingblocks = .int[]; pendingreturns = .int[]; callheads = .int[]; callnext = .int[]; callblocks = .int[]
     emptyselectorids = .int[]; emptyselectorcells = .int[]; blank = .state()
-    abipathkeys = .string[]; abipathedges = .int[]
-    abipathkey = .string; abiphase = .string; abipathbytes = .int; abiunwind = .int; abishared = .int; pathindex = .int
     i = .int; j = .int; n = .int; f = .int; op = .int; b = .int; e = .int
     projected = .int; position = .int; targetblock = .int; changed = .int; normal = .int; exceptional = .int; ignored = .int
     hascall = .int; child = .int; caller = .int; revisit = .int; returnchanged = .int; callerblock = .int; identityroom = .int
@@ -7113,6 +7393,7 @@ analysis: class
       owner_ref = _owner; transfers_ref = _transfers; cfg_ref = _cfg
       target = dereference owner_ref; profile = dereference transfers_ref; cfg = dereference cfg_ref
       if target.valid() = 0 | profile.matches(_owner) = 0 | cfg.matches(_owner,_transfers) = 0 then do; ignored = fail('invalid','target.flow.owner.mismatch'); return; end
+      if reserve(24) = 0 then return
       _arena = .cellarena(); call _arena.bind(reference self)
       _revision = target.identity(); _profileid = profile.identity(); _cfgid = cfg.identity()
       _catalog = profile.catalog(); _premise = profile.premise(); _domains = profile.domains()
@@ -7128,6 +7409,7 @@ analysis: class
           _entryreason[f] = 'target.flow.point.families.not.requested'
         end
         _workprepared = _work; _worksolved = _work; _workfrozen = _work
+        _entrycertificates = 1
         _status = 'ok'
         return
       end
@@ -7552,105 +7834,19 @@ analysis: class
           if _observing then call tracenote('result',visit,'visited',_work - visitwork,max(0,_bytes - visitbytes))
         end
       end
-      /* Materialize authoritative ABI paths and observations with the SAME
-       * executor on the frozen solution, never from transient stage caches. */
-      _worksolved = _work; _workstage = 6
-      _abifreezing = 1
-      do i = 1 to _instructions[0]
-        op = _instructions[i]
-        _workstage = 6; _workop = op; _workedge = 0; _workblock = cfg.projectedblock(op)
-        if _beforepresent[op] then do
-          before = checkpoint(_before[op]); instruction = profile.instruction(op)
-          replay = _witnessops[op] | abiexpected(instruction)
-          normal = cfg.outedges(op) = 0
-          do j = 1 to cfg.outedges(op)
-            edge = cfg.outedge(op,j)
-            if edge.role() = 'normal' | edge.role() = 'table' | edge.phase() = 'none' | right(edge.exposure(),6) = '-async' then normal = 1
-          end
-          if replay then normalstate = transfer(instruction,before,0,normal)
-          else do
-            normalstate = checkpoint(_after[op])
-            _abicurrent = .abicursor(op)
-          end
-          normalcursor = _abicurrent.fork()
-          replays = .replaycache()
-          _workstage = 8
-          call abipublish(op,0)
-          assembler setattrs abipathkeys,0
-          assembler setattrs abipathedges,0
-          abipathbytes = 0
-          do j = 1 to cfg.outedges(op)
-            edge = cfg.outedge(op,j)
-            _workstage = 7; _workedge = edge.id()
-            if currentedgepossible(edge) = 0 then iterate
-            /* Frozen reached delivery may observe escaped old aliases during
-             * raw COPY, before the final shell write kills their origins. */
-            if edge.targetblock() > 0 & wordpos(edge.exposure(),'event-binding event-binding-async') > 0 then do
-              _entrycomplete[instruction.function()] = 0; _entrydemandcomplete[instruction.function()] = 0
-              if _entryreason[instruction.function()] = '' then _entryreason[instruction.function()] = 'target.flow.delivery.copy.hook.unproved'
-            end
-            exceptional = edge.phase() <> 'none' & edge.role() <> 'normal' & edge.role() <> 'table' & right(edge.exposure(),6) <> '-async'
-            abiunwind = 0
-            if edge.targetblock() = 0 & (edge.role() = 'unwind' | edge.role() = 'terminal') then do
-              record = instruction.record(); catalog = .llrxascatalog..catalog()
-              if record.kind() = 'instruction' then do
-                if catalog.returnkind(record.opcode()) = 0 then abiunwind = 1
-              end
-            end
-            /* Within this frozen source, these are all executor inputs:
-             * normal versus exact exceptional phase, physical unwind, and
-             * asynchronous ambient ownership. Edge IDs remain separate;
-             * matching paths may borrow one immutable sealed ABI fact. */
-            abiphase = 'normal'; if exceptional then abiphase = edge.phase()
-            abipathkey = exceptional || ':' || abiphase || ':' || abiunwind || ':' || edge.asynchronous()
-            if spend(length(abipathkey) + 1) = 0 then return
-            abishared = 0
-            do pathindex = 1 to abipathkeys[0]
-              if spend(length(abipathkey) + length(abipathkeys[pathindex]) + 1) = 0 then return
-              if abipathkeys[pathindex] == abipathkey then do; abishared = abipathedges[pathindex]; leave; end
-            end
-            if abishared > 0 then do
-              _workstage = 8
-              call abipublish(op,edge.id(),abishared)
-              if _status <> 'building' then return
-              iterate
-            end
-            if reserve(64 + length(abipathkey)) = 0 then return
-            abipathbytes = abipathbytes + 64 + length(abipathkey)
-            if exceptional then next = replaytransfer(instruction,before,1,1,edge.phase(),replays)
-            else do; next = normalstate.copy(); _abicurrent = normalcursor.fork(); end
-            if _status <> 'building' then return
-            _workstage = 8
-            if abiunwind then do
-              if edge.asynchronous() then call _abicurrent.ambient()
-              call abiexecute(instruction,next,'frame-unwind')
-            end
-            call abipublish(op,edge.id())
-            if _status <> 'building' then return
-            pathindex = abipathkeys[0] + 1
-            abipathkeys[pathindex] = abipathkey; abipathedges[pathindex] = edge.id()
-          end
-          if spend(abipathkeys[0] + 1) = 0 then return
-          assembler setattrs abipathkeys,0
-          assembler setattrs abipathedges,0
-          call clearreplays(replays)
-          _bytes = _bytes - abipathbytes
-          if _status <> 'building' then return
+      _worksolved = _work
+      if _projectedfacts & _premise = 'canonical' then do
+        /* Point readiness does not claim entry coverage. Partial entry rows
+         * remain an explicit later request on this same frozen owner. */
+        do f = 1 to _scope[0]
+          _entrycomplete[f] = 0; _entrydemandcomplete[f] = 0
+          _entryreason[f] = 'target.flow.point.families.not.requested'
         end
       end
-      _workstage = 9; _workblock = 0; _workop = 0; _workedge = 0
-      _abifreezing = 0
-      do f = 2 to index.functions()
-        if _entrydepends[f] = '' then iterate
-        /* Direct extraction has already located the required dirty owners.
-         * Their discharge belongs to candidate coverage, not this local
-         * completeness flag. Unconditional normalization remains recursive. */
-        if entrydependencies(f,'') = 0 then _entrycomplete[f] = 0
-        if _status <> 'building' then return
-      end
-      if _projectedfacts then do f = 1 to _scope[0]
-        _entrycomplete[f] = 0; _entrydemandcomplete[f] = 0
-        _entryreason[f] = 'target.flow.point.families.not.requested'
+      else do
+        _workstage = 6
+        if freezecertificates(1) = 0 then return
+        _entrycertificates = 1
       end
       _workfrozen = _work; _workstage = 10
       _status = 'ok'
@@ -8067,6 +8263,7 @@ analysis: class
     if valid() = 0 | storage < 1 | storage > _storeindex[0] then return -1
     return _storeindex[storage]
   usedwork: method = .int
+    if _observing then call observerquerysettle()
     if _projected then return _work + _projection.usedwork()
     return _work
   usedbytes: method = .int
@@ -8615,12 +8812,14 @@ analysis: class
     arg edgeid = .int, bank = .string, number = .int, domain = .int
     return componenton(edgeid,bank,number,domain)
   entryobservations: method = .int
-    call run()
+    call ensureentrycertificates()
     if valid() = 0 then return 0
     return _witnesses[0]
   entryobservation: method = .lltargetflow..entryread
     arg ordinal = .int
     call run()
+    if valid() = 0 | ordinal < 1 then assembler signal "ERROR","LL_TARGET_FLOW: unavailable entry-observation witness"
+    call ensureentrycertificates()
     if valid() = 0 | ordinal < 1 | ordinal > _witnesses[0] then assembler signal "ERROR","LL_TARGET_FLOW: unavailable entry-observation witness"
     return _witnesses[ordinal]
   /** Exhaustive grouped owned-entry demands. Callback preservation is a
@@ -8633,6 +8832,8 @@ analysis: class
     if valid() = 0 then return .entrycoveragefact(reference self,functionid,status(),message(),rows,0)
     if functionid < 2 | functionid > _entrydemandcomplete[0] then return .entrycoveragefact(reference self,functionid,'invalid','target.flow.entry.coverage.function.invalid',rows,0)
     if _scope[functionid] = 0 then return .entrycoveragefact(reference self,functionid,'unknown','target.flow.procedure.outside.scope',rows,0)
+    call ensureentrycertificates()
+    if valid() = 0 then return .entrycoveragefact(reference self,functionid,status(),message(),rows,0)
     if spend(_instructions[0] * 5 + _witnesses[0] + 1) = 0 then return .entrycoveragefact(reference self,functionid,'limit',message(),rows,0)
     dependencytext = _entrydepends[functionid]; dependencycount = words(dependencytext)
     if scaledwork(dependencycount,length(dependencytext) + 1) = 0 then return .entrycoveragefact(reference self,functionid,'limit',message(),rows,0)

@@ -353,12 +353,12 @@ Work stays 1M and ordinary memory limits/hand targets remain unchanged.
   phase, while profile/CFG/ownership preparation also costs materially. Final
   result/caller return time supplies no large hidden COPY gap. Spans are nested,
   wall-clock time of day with sparse-print overhead, not exclusive CPU shares.
-  Eager boundary ABI detail is an unused-product candidate, but the full API and
-  projected partial entry rows need exact lifecycle/materialization. Any future
-  lazy design must retain feasible/reached phase/async-specific ABI facts,
-  mandatory normal-RET decisions, full/custom/invocation and partial-entry APIs,
-  cumulative budgets and failure atomicity. That larger design remains unselected;
-  STEP17 instead uses existing native producer facts in measured preparation.
+  Canonical projected point clients need no final certificate publication, while
+  the full API and projected partial entry rows require exact materialization on
+  request. The qualified STEP18 lifecycle retains feasible/reached phase/async
+  ABI facts, mandatory normal-RET decisions, full/custom/invocation and partial
+  entry APIs, cumulative core budgets and failure atomicity. STEP17 separately
+  uses existing native producer facts in measured preparation.
   Facts on opposite sides of rendering
   have different exact owners, so old profile/CFG/ownership results cannot simply
   be rebound or reused. No timing tree or task output is retained in Git.
@@ -388,6 +388,50 @@ Work stays 1M and ordinary memory limits/hand targets remain unchanged.
   agree. The bounded ordinary Debug comparison shows a modest elapsed gain,
   not CPU attribution or a general performance verdict. The selected producer
   frontier is qualified; OPT-CF03 and the larger efficiency goal remain open.
+
+- **COST-AC08 — demand-built certificates; reviewed and qualified:** point-only
+  canonical projected clients construct no unrequested final certificates.
+  First/repeated ABI and entry requests retain all existing phase, feasibility,
+  row/endpoint, partial-witness, full/custom/invocation, stale/COPY and failure
+  semantics under the same core-flow cumulative 1M/64MiB. Observer off/on
+  accounting agrees, including late work; handwritten/runtime/idempotence oracles
+  stay unchanged.
+- **COST-STEP18 — optional certificate lifecycle reviewed and qualified:**
+  only validated canonical projected owners defer final extraction. Full/scoped,
+  independent/custom and construction factories retain their current contract.
+  Point solving still applies physical RET/ABI barriers and retains frozen
+  before/after/capture states. ABI requests materialize only their source/path
+  class through the same executor and existing ABI publication tables; entry
+  requests run the shared witness extractor without eagerly publishing all ABI
+  details. No second solver, independent cache or cross-render reuse is added.
+  Three private owner scalars track entry readiness, in-progress kind and work
+  start; status stays point-ready during deferred execution. Success alone marks
+  readiness, reentry/failure exposes no partial proof, and scratch cursor/state
+  is restored. Retained state and late work use the same core-flow cumulative
+  budget; optional resource failure occurs on request, with original atomic refusal.
+  ABI triggers are abicallbackat and its existing transitive consumers. Entry
+  observations/ordinal/coverage trigger entry extraction, preserving partial
+  rows even when projected coverage is unknown. Status/valid/accounting and
+  pure point/resource/actionpath/site queries do not force global certificates.
+  Checkpoint: edit certificate demand, preserve all published ABI/entry duties;
+  weakest fact is that this consumer has not requested that certificate yet.
+  Keep exact owners, reached/phase/async class meaning, invocation semantics,
+  and full/custom behavior; exclude native/ISA/inliner and unrelated redesign.
+  Extraction/triggers, source and representative RXAS are reviewed. The fresh
+  owning SDK/consumer closure and all 28 target owners pass warning-free, with
+  affected flow/observer replay after the local emission guard. New controls
+  retain exact first/repeated ABI rows and invocation endpoints, same-class reuse,
+  pre-first limit/stale refusal, cold-owner COPY, the authored closed-main
+  transported dirty-I partial witness and unknown projected coverage. Off/on late
+  accounting preserves
+  results and reconciles admitted work partitions. Seven hand cases, all 21
+  original/hand/optimized executions and idempotence pass; optimized RXAS remains
+  byte-identical. Matched ordinary off/on work, bytes, status and output agree;
+  both cleanup generations avoid unused freeze construction while retaining
+  point solving. The bounded ordinary Debug comparison shows a material elapsed
+  gain, not a general performance verdict or inliner reopening. Larger hard cases
+  remain above the inherited target; OPT-CF03 stays open. Projection access keeps
+  its existing separate allowance/accounting boundary documented by the owner.
 
 ## Separate ordinary optimization confidence panel
 

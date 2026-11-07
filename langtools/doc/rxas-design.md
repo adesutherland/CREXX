@@ -434,6 +434,29 @@ joins over every supported store. Definite writes clear their coordinate; state
 joins preserve either predecessor's uncertainty. COW, equality and accounting
 include those masks, with grouped words supporting larger custom domain sets.
 Ordinary full-analysis factories retain their precise client contract.
+The qualified demand-built lifecycle applies to canonical projected owners.
+Point settlement retains the original frozen checkpoints and applies physical
+return/ABI barriers without constructing unused final ABI or entry certificates.
+`abicallbackat` materializes only the requested
+source and feasible executor-equivalent path class through the same executor.
+The existing ABI tables retain completed plans, including normal/departure class
+sharing; exact edge identity, failure phase, unwind and asynchronous cause still
+qualify each request. Invocation instantiation retains its original native row
+order, endpoint meaning and COPY obligations. An empty nonproducer path needs no
+scalar replay. Entry observation count/ordinal and `entrycoverage` materialize
+the shared partial-witness/dependency extraction separately; requesting an ABI
+path does not force it. Projected entry coverage remains unknown after extraction.
+Full/scoped and independent/custom owners retain eager certificate construction.
+Status, validity, accounting, point/resource and actionpath queries do not force
+global certificates. Deferred certificate construction uses the exact analysis
+owner and its same core-flow cumulative work/byte allowance; optional resource
+failure occurs when requested. `flow.projection()` access retains its separate
+allowance initialized from the flow's remaining budget. Returned usage includes
+both owners; an enclosing aggregate budget manager must debit both. Ordinary
+cleanup uses its own access/charge manager. Only successful construction marks
+readiness. Stale owners and failed/reentrant construction expose no partial proof.
+Clients embedding analysis class getters must be recompiled against the current
+owning SDK when its private fields change.
 Projected transfer checks applicability and performs required action publication
 before rejecting an explicit flag-write domain or compact flag group disjoint
 from its demand. An omitted fact needs no common reference/mask preflight. The
@@ -827,6 +850,13 @@ under that observation guard, with bounded other buckets and no signal-name or
 boundary-identity keys. Completed partitions reconcile with completed aggregate
 totals; refused partial work is separate. These inclusive views overlap helper
 and arena work and must not be summed.
+Deferred certificate work is added to the same owner's `work` and `freeze`
+partitions when performed. Core `query` and `postsolve.query` are residual query
+work excluding that certificate delta; individual `proof.*.inclusive` counters
+still include nested construction. Query completion/accounting inspection settles
+the residual, so prepare + solve + freeze + query reconciles with reported work.
+The initial convergence event describes point settlement rather than promising
+that optional certificates have already been requested.
 First-cause counters use `first.<analysis>.<active|base|slot|writer>.*`.
 Attachment reserves these fixed scalar rows; `first.<analysis>.ready=1` means
 all rows were admitted, and a family's `complete=1` means its first actual
