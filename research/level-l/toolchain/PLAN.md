@@ -503,6 +503,39 @@ Work stays 1M and ordinary memory limits/hand targets remain unchanged.
   profile/CFG/ownership preparation remain for separate diagnosis; OPT-CF03 stays
   open. No counterfactual sources, timing tables or task output are retained.
 
+- **COST-AC11 — preparation work reduction; reviewed and qualified:** the
+  shared domain-inventory representation removes repeated admission/coverage
+  traversals while preserving exact owners, validation/refusal, per-bit/order/
+  provenance and independent handwritten outcomes under unchanged 1M/64MiB.
+  Metered storage increases; wider efficiency and OPT-CF03 remain open.
+- **COST-STEP21 — domain-inventory representation reviewed and qualified:**
+  bounded completed spans identify repeated profile domain admission and grouped
+  flag membership validation; generic indexing is small, and canonical residual
+  includes clock bookkeeping. Canonical profiles index exact spellings, and all
+  profiles maintain the admitted canonical flag-mask union. The weakest fact is
+  the same owner's append-only immutable domain inventory: stored IDs, key/kind/
+  nativebit and domain.maskbit never change. Exact hits retain conflict checks;
+  misses and independent/custom profiles retain the existing loose-key scan,
+  first-ID order and errors. The union replaces only grouped coverage rescans,
+  preserving existing maskbit meaning and undeclared-mask refusal. Index base,
+  per-row storage and the union scalar are charged before publication; refusal
+  publishes no new inventory. Fresh dependent typed consumers and representative
+  emission are checked. Warning-free transfer-CFG, flow, canonical-flow,
+  site-facets, proof-observer, scoped-analysis and activation-ABI owners pass,
+  including independent append-ID/order/conflict/alias and divergent cold-copy
+  controls. Seven hand cases, all 21 original/hand/optimized executions and
+  idempotence pass, with byte-identical optimized RXAS. Matched observation
+  preserves every existing observer counter and status/output; logical work
+  falls while the additional retained storage is metered. The initial panel is
+  elapsed-neutral; a bounded paired ordinary Debug comparison shows a clearer
+  profile improvement and a modest cleanup gain, not a large/general speedup or
+  production verdict. Operation/tag/procedure validation, other event work,
+  CFG/control and point solving remain separate costs. No new public API, proof
+  cache, solver, allowance, native/ISA or stopped-inliner change is included.
+  Earlier small counterfactuals remain unselected. Larger hard cases remain
+  above the inherited subsecond target; OPT-CF03 stays open. No timing table,
+  diagnostic source or raw output is retained.
+
 ## Separate ordinary optimization confidence panel
 
 This assessment did not resume inlining. The maintained Level B driver uses the

@@ -1249,6 +1249,8 @@ profile: class
   _refs = .lltargettransfer..refview[]
   _acts = .lltargettransfer..action[]
   _domains = .lltargettransfer..domain[]
+  _domainindex = .stem
+  _declaredflagmask = .int
   _rfirst = .int[]
   _rlast = .int[]
   _rnext = .int[]
@@ -1379,7 +1381,14 @@ profile: class
     if target.valid() = 0 then do; call reject('invalid',target.error()); return; end
     _graph = target.ir(); graph = dereference _graph; _revision = graph.identity()
     catalog = .llrxascatalog..catalog(); _catalog = catalog.fingerprint()
-    if reserve(graph.operations() * 80,graph.operations() + target.records() + 1) = 0 then return
+    if reserve(graph.operations() * 80 + 8,graph.operations() + target.records() + 1) = 0 then return
+    _declaredflagmask = 0
+    if _premise = 'canonical' then do
+      /* Includes the native stem's initial buckets/entry capacity. Per-row
+       * admission below covers geometric growth and retained key/value data. */
+      if reserve(1536,1) = 0 then return
+      _domainindex = .stem()
+    end
     _initializerfree = 1
     do i = 1 to graph.operations()
       _declared[i] = 0; _rfirst[i] = 0; _rlast[i] = 0; _rcount[i] = 0
@@ -1533,10 +1542,21 @@ profile: class
   adddomain: method = .int
     arg kind = .string, key = .string, nativebit = 0
     call ensureprepared()
-    value = .lltargettransfer..domain
+    value = .lltargettransfer..domain; indexed = .string; id = .int; indexbytes = .int; maskbit = .int
     if wordpos(kind,'component flag context whole') = 0 | key = '' | nativebit < 0 then do
       call reject('invalid','LL_TARGET_TRANSFER: domain shape'); return 0
     end
+    if _premise = 'canonical' then do
+      if reserve(0,1) = 0 then return 0
+      indexed = _domainindex.get(key)
+      if indexed <> '' then do
+        id = indexed as .int; value = _domains[id]
+        if value.kind() <> kind | value.nativebit() <> nativebit then call reject('invalid','LL_TARGET_TRANSFER: conflicting domain')
+        return id
+      end
+    end
+    /* Exact misses retain loose-key equality and the first admitted ID.
+     * Independent drafts always use this original admission path. */
     do i = 1 to _domains[0]
       if reserve(0,1) = 0 then return 0
       value = _domains[i]
@@ -1545,8 +1565,13 @@ profile: class
         return i
       end
     end
-    if reserve(72 + length(kind) + length(key),1) = 0 then return 0
-    id = _domains[0] + 1; _domains[id] = .lltargettransfer..domain(id,kind,key,nativebit)
+    id = _domains[0] + 1; indexbytes = 0
+    if _premise = 'canonical' then indexbytes = 128 + length(key) + length(id as .string)
+    if reserve(72 + length(kind) + length(key) + indexbytes,1 + (_premise = 'canonical')) = 0 then return 0
+    value = .lltargettransfer..domain(id,kind,key,nativebit)
+    _domains[id] = value
+    if _premise = 'canonical' then call _domainindex.set(key,id as .string)
+    maskbit = value.maskbit(); assembler ior _declaredflagmask,_declaredflagmask,maskbit
     return id
   addref: method = .int
     arg opid = .int, ordinal = .int, kind = 'explicit', anchor = 'active', extentknown = 1, extent = 1
@@ -1652,13 +1677,9 @@ profile: class
         call reject('invalid','LL_TARGET_TRANSFER: masked flag shape'); return 0
       end
       if flagoperation <> 'flagwrite' & sourcekind <> 'none' then do; call reject('invalid','LL_TARGET_TRANSFER: masked flag read source'); return 0; end
-      represented = 0; maskbit = .int; overlap = .int
-      do d = 1 to _domains[0]
-        if reserve(0,1) = 0 then return 0
-        described = _domains[d]; maskbit = described.maskbit()
-        assembler iand overlap,flagmask,maskbit
-        assembler ior represented,represented,overlap
-      end
+      represented = .int; overlap = .int
+      if reserve(0,1) = 0 then return 0
+      assembler iand represented,flagmask,_declaredflagmask
       if represented <> flagmask then do; call reject('invalid','LL_TARGET_TRANSFER: undeclared masked flag domain'); return 0; end
       if sourcekind = 'literal' then do
         if literal.kind() <> 'I' then do; call reject('invalid','LL_TARGET_TRANSFER: masked flag literal'); return 0; end

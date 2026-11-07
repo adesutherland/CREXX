@@ -93,6 +93,61 @@ ordinalstreams: procedure = .int
   failures = failures + check(ordinalqueryfails(profile,first,1) & ordinalqueryfails(profile,third,1,1),'replacing the exact owner expires both ordinal query families')
   return failures
 
+/** Domain identity is append order, independent of key spelling or lookup
+ * order. A cold profile copy owns its later admissions before either runs. */
+domaincontracts: procedure = .int
+  arg owner = reference .lltarget..module
+  failures = 0; first = .int; second = .int; third = .int; fourth = .int
+  repeatedfirst = .int; repeatedsecond = .int; fallback = .int; originalextra = .int; copiedfirst = .int; copiedsecond = .int
+  described = .lltargettransfer..domain
+  indexed = .lltargettransfer..profile(owner)
+  first = indexed.adddomain('flag','flag.bit.1',2)
+  second = indexed.adddomain('component','component.bit.0',1)
+  third = indexed.adddomain('context','fixture.extra.context',0)
+  fourth = indexed.adddomain('flag','fixture.padded.flag ',1)
+  failures = failures + check(first = 1 & second = 2 & third = 3 & fourth = 4,'canonical predeclarations retain independently authored append IDs')
+  repeatedfirst = indexed.adddomain('flag','flag.bit.1',2); repeatedsecond = indexed.adddomain('component','component.bit.0',1)
+  fallback = indexed.adddomain('flag','fixture.padded.flag',1)
+  failures = failures + check(repeatedfirst = 1 & repeatedsecond = 2,'canonical repeated exact keys retain first IDs')
+  failures = failures + check(fallback = 4,'canonical exact miss retains the first loose padded-key match')
+  copiedprofile = indexed
+  originalextra = indexed.adddomain('flag','flag.bit.7',128)
+  copiedfirst = copiedprofile.adddomain('flag','flag.bit.6',64); copiedsecond = copiedprofile.adddomain('flag','flag.bit.7',128)
+  failures = failures + check(originalextra = 5,'original cold profile appends its next domain')
+  failures = failures + check(copiedfirst = 5 & copiedsecond = 6,'cold profile copy owns independent exact-key admissions')
+  failures = failures + check(indexed.status() = 'ok' & copiedprofile.status() = 'ok','original and cold-copied canonical profiles both materialize')
+  if indexed.status() <> 'ok' | copiedprofile.status() <> 'ok' then return failures
+  described = indexed.domain(1)
+  failures = failures + check(described.kind() = 'flag' & described.key() == 'flag.bit.1' & described.nativebit() = 2,'canonical construction preserves the first declared flag row')
+  described = indexed.domain(2)
+  failures = failures + check(described.kind() = 'component' & described.key() == 'component.bit.0' & described.nativebit() = 1,'canonical construction preserves interleaved component order')
+  described = indexed.domain(3)
+  failures = failures + check(described.kind() = 'context' & described.key() == 'fixture.extra.context' & described.nativebit() = 0,'canonical construction retains an arbitrary admitted key')
+  described = indexed.domain(4)
+  failures = failures + check(described.key() == 'fixture.padded.flag ','canonical fallback preserves the first exact key spelling')
+  described = indexed.domain(5)
+  failures = failures + check(described.key() == 'flag.bit.7','original cold admission survives construction')
+  described = copiedprofile.domain(5)
+  failures = failures + check(described.key() == 'flag.bit.6','copied cold admission survives construction independently')
+  described = copiedprofile.domain(6)
+  failures = failures + check(described.key() == 'flag.bit.7','copied exact miss appends after its own prior admission')
+  conflicting = .lltargettransfer..profile(owner)
+  first = conflicting.adddomain('flag','flag.bit.0',1)
+  second = conflicting.adddomain('flag','flag.bit.0',2)
+  failures = failures + check(first = 1 & second = 1 & conflicting.status() = 'invalid','canonical exact-key hit rejects conflicting native metadata')
+  custom = .lltargettransfer..profiledraft(owner,'fixture.loose.domain.keys')
+  first = custom.domain('component','1',1); second = custom.domain('component','01',1)
+  third = custom.domain('flag','fixture.padded ',2); fourth = custom.domain('flag','fixture.padded',2)
+  loose = custom.finish()
+  failures = failures + check(first = 1 & second = 1 & third = 2 & fourth = 2 & loose.status() = 'ok','custom numeric and padded aliases keep the first IDs')
+  if loose.status() <> 'ok' then return failures
+  failures = failures + check(loose.domains() = 2,'custom loose aliases do not append extra domains')
+  described = loose.domain(1)
+  failures = failures + check(described.key() == '1','numeric alias retains the first declared spelling')
+  described = loose.domain(2)
+  failures = failures + check(described.key() == 'fixture.padded ','padded alias retains the first declared spelling')
+  return failures
+
 /** Intrinsic value reads are separate from retained output and host reentry.
  * The complete output family shares one metadata contract, with typed reads
  * only for its two register forms. No callback is proved absent here. */
@@ -282,5 +337,6 @@ main: procedure = .int
   failures = failures + check(bin2x(ir.binary()) = bin2x(sourceimage),'analysis and remapping preserve frozen source bytes')
   failures = failures + outputfootprints()
   failures = failures + ordinalstreams()
+  failures = failures + domaincontracts(reference original)
   say 'TARGET_TRANSFER_CFG|failures=' || failures
   return failures

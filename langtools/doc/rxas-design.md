@@ -371,6 +371,18 @@ Existing append-only IDs and first/last/count fields certify a contiguous range
 when span equals count; ordinal selection then uses a direct offset. Interleaved
 operational drafts retain their original linked order and lookup path.
 
+The canonical profile owns an exact-spelling index into its immutable domain
+rows. A repeated exact key keeps the original ID and kind/native-selector
+conflict checks. Misses use the original key-comparison admission path; independent
+operational drafts retain that path throughout. Domain order and public IDs do
+not change. The index is structural inventory, not proof authority, and its base
+capacity and per-row key/value storage are charged before allocation/publication.
+Every profile also maintains the union of admitted `domain.maskbit()` selectors.
+Grouped flag validation tests coverage against that union, preserving undeclared
+mask refusal and exclusion of domains whose `maskbit()` is zero without
+rescanning all rows. The union records declared selectors, not known flag values
+or availability.
+
 Canonical homogeneous flag read, observation and write runs use one real ordered
 `action.kind()='flagmask'` row. `flagoperation()` is `read`, `observe` or
 `flagwrite`; `effectkind()` gives that operation for grouped rows and the ordinary
