@@ -460,7 +460,7 @@ request: class
     action = .lltargettransfer..action; ref = .lltargettransfer..refview; value = .lltarget..operand
     binding = .lltargetflow..storagefact; returned = .lltargetflow..storagefact
     item = .lltarget..record; body = .lltarget..body
-    catalog = .llrxascatalog..catalog(); ordinal = .int; n = .int; windowstart = .int
+    catalog = .llrxascatalog..catalog(); ordinal = .int; n = .int; windowstart = .int; bindingproducer = .int
     values = .object[]
     assembler setattrs affected,0
     assembler setattrs departures,0
@@ -509,7 +509,6 @@ request: class
         if charge(1,8) = 0 then return 0
         departures[departures[0] + 1] = item.id()
       end
-      instruction = _profile.instruction(item.id())
       ordinal = catalog.transportsource(item.opcode())
       if ordinal > 0 then do
         value = item.operand(1)
@@ -518,6 +517,12 @@ request: class
           call _frames[f].define(value.index(),item.id())
         end
       end
+      /* This request builds a canonical profile. Only its binding producer
+       * can emit the link/unlink/swap actions consumed by this inventory. */
+      if charge(1) = 0 then return 0
+      bindingproducer = catalog.bindingrecipe(item.opcode()) <> '' | catalog.binding(item.opcode()) <> 0 | catalog.callinvokes(item.opcode())
+      if bindingproducer = 0 then iterate
+      instruction = _profile.instruction(item.id())
       do j = 1 to instruction.actions()
         if charge(1) = 0 then return 0
         action = instruction.action(j)

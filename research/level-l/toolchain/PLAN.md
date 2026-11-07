@@ -347,18 +347,47 @@ Work stays 1M and ordinary memory limits/hand targets remain unchanged.
   dominance claim. Resolver rediscovery and actionplan materialization remain
   named, unselected opportunities; wider cost and OPT-CF03 remain open.
 
-- **COST-STEP16 — sparse elapsed attribution authorized; product repair unselected:**
-  use task-local current cleanup/flow clones with a few direct MTIME boundary
-  marks in observer-off mode. Partition whole cleanup facts/preparation, pass
-  work, assignment and rendering; nest flow prepare/solve/freeze and bounded
-  ready-owner proof-query intervals. Label inclusive/nested spans and residual
-  caller/query/control gaps rather than adding overlapping totals. MTIME is
-  wall-clock time of day, not monotonic CPU time; handle midnight and bound
-  sparse output. No TIME('R'), class fields, per-action/cell clocks, proof calls
-  or accounting changes. Confirm ordinary work/bytes/RXAS unchanged, then use
-  actual elapsed attribution before selecting another shared repair. The CALL
-  work reduction closes independently; this diagnostic selects no resolver,
-  metadata, ABI or materialization implementation in advance.
+- **COST-STEP16 — sparse elapsed attribution complete:**
+  bounded MTIME cleanup/flow clones in observer-off mode preserve work, bytes
+  and optimized RXAS. Facts dominate elapsed; nested freeze is the largest flow
+  phase, while profile/CFG/ownership preparation also costs materially. Final
+  result/caller return time supplies no large hidden COPY gap. Spans are nested,
+  wall-clock time of day with sparse-print overhead, not exclusive CPU shares.
+  Eager boundary ABI detail is an unused-product candidate, but the full API and
+  projected partial entry rows need exact lifecycle/materialization. Any future
+  lazy design must retain feasible/reached phase/async-specific ABI facts,
+  mandatory normal-RET decisions, full/custom/invocation and partial-entry APIs,
+  cumulative budgets and failure atomicity. That larger design remains unselected;
+  STEP17 instead uses existing native producer facts in measured preparation.
+  Facts on opposite sides of rendering
+  have different exact owners, so old profile/CFG/ownership results cannot simply
+  be rebound or reused. No timing tree or task output is retained in Git.
+- **COST-STEP17 — canonical producer frontier reviewed and qualified:**
+  Preparation checks existing native producer predicates before traversing actions
+  or operands that cannot supply the requested binding/policy/handler fact.
+  Transfer ownership skips handler-operand resolution only when the existing
+  POLICY_WRITE/effect predicate proves no handler producer. Canonical CFG tag
+  discovery reuses its already populated policy-name inventory; per-operation
+  policy transfer retains callback-policy uncertainty before skipping absent
+  native policy producers. Independent operational profiles retain their action
+  scan. Cleanup searches binding actions only for the exact recipe/binding/CALL
+  producer condition used by the canonical adapter.
+  Checkpoint: edit these shared preparation demand frontiers; duty is unchanged
+  canonical/custom policy, handler exposure, binding/COPY/lifetime/metadata and
+  the independent loop/modified-carrier hand targets; weakest fact is the owning
+  native producer condition already used to emit those events. Keep actual
+  producer/dynamic/unknown behavior, exact owners and 1M/64MiB; meter new checks.
+  Exclude lazy ABI/entry readiness, resolver/profile/domain-admission redesign,
+  dead-field cleanup, caches/solvers, new APIs/fields and native/inliner changes.
+  Source and representative RXAS are reviewed. Warning-free signal-CFG,
+  binding-recipe, signal-normalize, scope-flow, context-restoration, target-flow
+  and target-generic-flow owners pass, including independent constructed-policy
+  positive/unknown controls on non-policy native carriers. Seven hand cases,
+  all 21 original/hand/optimized executions and idempotence pass; optimized RXAS
+  stays byte-identical and matched observer off/on work, bytes, status and output
+  agree. The bounded ordinary Debug comparison shows a modest elapsed gain,
+  not CPU attribution or a general performance verdict. The selected producer
+  frontier is qualified; OPT-CF03 and the larger efficiency goal remain open.
 
 ## Separate ordinary optimization confidence panel
 
@@ -375,7 +404,7 @@ observation is off. The strict assessment is explicitly opt-in through
 |---|---|
 | OPT-CF01 — semantic and useful shape | All 42 original/hand/optimized executions in the two-SDK assessment match. Hard cases remove actual redundant snapshots/literal lanes; modification cases retain old-value semantics. The selected baseline scheduling repair now reaches the easy 2-instruction hand target and is idempotent; selected loop/alias/modification controls remain correct. One extra hard-positive local is an admitted minor residual, not full hand-shape equality. Wider shapes are not certified. |
 | OPT-CF02 — bounded cross-layer evidence | Both SDKs complete all seven cleanup requests atomically and emit byte-identical optimized RXAS. The separate generic `ts_lloptimise` 120-check optimizer/barrier/interpreter control passes; it is not evidence that RXAS adapter or loop/alias proofs are generally efficient. Wider proof readiness is not established. |
-| OPT-CF03 — practical resource/cost behavior | **Open: efficiency target unmet.** Small hard RXAS cases retain multi-second ordinary cleanup and the largest baseline cases approach 1M work. CP01 lowered logical work without observed elapsed/output benefit; the retained checked-read repair gives a modest ordinary elapsed improvement, not the inherited subsecond target. These bounded Debug observations are not a production benchmark or a claim that ordinary optimization always scales. |
+| OPT-CF03 — practical resource/cost behavior | **Open: efficiency target unmet.** Small hard RXAS cases retain multi-second ordinary cleanup under unchanged 1M work/64MiB limits. Qualified shared work reductions preserve independent hand results and show bounded elapsed gains; some real work reductions are elapsed-neutral. The inherited subsecond target remains unmet. These local Debug observations are not a production benchmark or a claim that ordinary optimization always scales. |
 | OPT-CF04 — honest reproducible assessment | Panel implementation, execution, emission review and negative/partial conclusion complete. Strict hand/runtime oracles remain; no WILL_FAIL, widened allowance or core repair was used to turn the result green. |
 
 Timers separate parse, independent diagnostic profile/CFG preparation, cleanup

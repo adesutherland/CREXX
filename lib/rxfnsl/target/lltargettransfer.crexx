@@ -629,12 +629,16 @@ ownershipfact: class
         k = _calloperations[0] + 1; _calloperations[k] = item.id()
         _callflags[k] = childrootflags(profile.calllocaltarget(item.id()))
       end
-      do j = 1 to item.operands()
+      if charge(1) = 0 then return
+      if (catalog.signalproperties(item.opcode()) <idiv> 8) % 2 then do
         if charge(1) = 0 then return
-        handler = profile.ownershiphandler(item.id(),j)
-        if handler = 0 then iterate
-        k = _calloperations[0] + 1; _calloperations[k] = item.id()
-        _callflags[k] = childrootflags(handler)
+        if catalog.policyeffect(item.opcode()) <> 15 then do j = 1 to item.operands()
+          if charge(1) = 0 then return
+          handler = profile.ownershiphandler(item.id(),j)
+          if handler = 0 then iterate
+          k = _calloperations[0] + 1; _calloperations[k] = item.id()
+          _callflags[k] = childrootflags(handler)
+        end
       end
       if catalog.returnkind(item.opcode()) = 2 then do
         returned = item.operand(catalog.returnsource(item.opcode()))
@@ -2690,12 +2694,16 @@ profile: class
         flags = ownershipchildflags(profile.calllocaltarget(item.id()),budget,depth - 1); assembler ior result,result,flags
         if account.charge(0) = 0 then do; _childready[functionid] = 0; return 63; end
       end
-      do j = 1 to item.operands()
+      if account.charge(1) = 0 then do; _childready[functionid] = 0; return 63; end
+      if (catalog.signalproperties(item.opcode()) <idiv> 8) % 2 then do
         if account.charge(1) = 0 then do; _childready[functionid] = 0; return 63; end
-        child = profile.ownershiphandler(item.id(),j)
-        if child = 0 then iterate
-        flags = ownershipchildflags(child,budget,depth - 1); assembler ior result,result,flags
-        if account.charge(0) = 0 then do; _childready[functionid] = 0; return 63; end
+        if catalog.policyeffect(item.opcode()) <> 15 then do j = 1 to item.operands()
+          if account.charge(1) = 0 then do; _childready[functionid] = 0; return 63; end
+          child = profile.ownershiphandler(item.id(),j)
+          if child = 0 then iterate
+          flags = ownershipchildflags(child,budget,depth - 1); assembler ior result,result,flags
+          if account.charge(0) = 0 then do; _childready[functionid] = 0; return 63; end
+        end
       end
     end
     if result % 4 > 0 | (result <idiv> 8) % 2 | (result <idiv> 16) % 2 | (result <idiv> 32) % 2 then do
@@ -2777,17 +2785,21 @@ profile: class
         end
         else observes[f] = 1
       end
-      do j = 1 to item.operands()
+      if account.charge(1) = 0 then do; _parentready = 0; return 1; end
+      if (catalog.signalproperties(item.opcode()) <idiv> 8) % 2 then do
         if account.charge(1) = 0 then do; _parentready = 0; return 1; end
-        child = profile.ownershiphandler(item.id(),j)
-        if child = 0 then iterate
-        if account.charge(1,16) = 0 then do; _parentready = 0; return 1; end
-        n = handlers[0] + 1; handlers[n] = child; installers[n] = f
-        if child > 1 then do
+        if catalog.policyeffect(item.opcode()) <> 15 then do j = 1 to item.operands()
+          if account.charge(1) = 0 then do; _parentready = 0; return 1; end
+          child = profile.ownershiphandler(item.id(),j)
+          if child = 0 then iterate
           if account.charge(1,16) = 0 then do; _parentready = 0; return 1; end
-          n = parents[0] + 1; parents[n] = f; backnext[n] = backheads[child]; backheads[child] = n
+          n = handlers[0] + 1; handlers[n] = child; installers[n] = f
+          if child > 1 then do
+            if account.charge(1,16) = 0 then do; _parentready = 0; return 1; end
+            n = parents[0] + 1; parents[n] = f; backnext[n] = backheads[child]; backheads[child] = n
+          end
+          else observes[f] = 1
         end
-        else observes[f] = 1
       end
     end
     /* First close the coarse parent-observation effect bottom-up. A queue

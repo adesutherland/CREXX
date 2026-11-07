@@ -564,6 +564,16 @@ COPY hooks and returned descriptor payload. They do not imply native finalizatio
 or arbitrary scalar contents absent. `flow.ownershipinventory(functionid)` reuses
 this exact profile-bound inventory without invoking the point solver; stale,
 limited or unresolved selectors cannot license a retirement omission.
+Preparation checks the existing native producer before looking for facts that
+cannot occur: handler-operand resolution requires `POLICY_WRITE` with an effect
+other than 15. Canonical CFG policy names reuse their original native inventory,
+and policy transfer skips non-producers only after retaining callback-policy
+uncertainty. Independently authored profiles still discover and execute their
+own policy actions, including on otherwise non-policy instructions. Cleanup's
+binding-action inventory uses the canonical recipe/binding/CALL producer
+condition, preserving other metadata, window, return and value-definition work.
+These charged checks avoid unused traversals and facades; they add no facts,
+cache, readiness state or new API.
 Persistent exact-profile structural summaries charge their actual cold
 construction once. Observer OFF/ON accounting comparisons use matching initial
 profile-cache states; a cold construction and a warm lookup do different work.

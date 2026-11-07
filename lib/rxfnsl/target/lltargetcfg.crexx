@@ -943,6 +943,10 @@ graph: class
     if result.reason() <> '' | item.kind() <> 'instruction' then return result
     if profile.premise() = 'canonical' then do
       if profile.callbackpolicyunknown(operation) then call result.unknown('target.cfg.policy.callback.write.unknown')
+      if reserve(0,1) = 0 then return result
+      /* The canonical producer emits policy actions only for POLICY_WRITE.
+       * A possible callback policy mutation above remains independently unknown. */
+      if (catalog.signalproperties(item.opcode()) <idiv> 8) % 2 = 0 then return result
     end
     view = profile.instruction(operation)
     do ordinal = 1 to view.actions()
@@ -1001,18 +1005,23 @@ graph: class
       if reserve(length(name) + 16,1) = 0 then return
       _tags[_tags[0] + 1] = name
     end
-    do i = 1 to source.records()
-      item = source.record(i)
-      if item.kind() = 'procedure' then iterate
-      view = profile.instruction(item.id())
-      do ordinal = 1 to view.actions()
-        if reserve(0,1) = 0 then return
-        action = view.action(ordinal); value = action.literal()
-        if action.kind() <> 'policy' | action.sourcekind() <> 'literal' | value.kind() <> 'S' then iterate
-        name = upper(value.text())
-        if name = '*' | tagindex(name) > 0 then iterate
-        if reserve(length(name) + 16,1) = 0 then return
-        _tags[_tags[0] + 1] = name
+    if reserve(0,1) = 0 then return
+    /* Canonical tags were admitted above from the same native source/literal
+     * decoder. Independently supplied action streams still discover theirs. */
+    if profile.premise() <> 'canonical' then do
+      do i = 1 to source.records()
+        item = source.record(i)
+        if item.kind() = 'procedure' then iterate
+        view = profile.instruction(item.id())
+        do ordinal = 1 to view.actions()
+          if reserve(0,1) = 0 then return
+          action = view.action(ordinal); value = action.literal()
+          if action.kind() <> 'policy' | action.sourcekind() <> 'literal' | value.kind() <> 'S' then iterate
+          name = upper(value.text())
+          if name = '*' | tagindex(name) > 0 then iterate
+          if reserve(length(name) + 16,1) = 0 then return
+          _tags[_tags[0] + 1] = name
+        end
       end
     end
     if reserve(_from[0] * 8,_from[0]) = 0 then return
