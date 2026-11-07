@@ -164,6 +164,40 @@ Work stays 1M and ordinary memory limits/hand targets remain unchanged.
   shows that this easy case avoids the former final structural-only refresh,
   with unchanged selected domains; it does not directly count profile constructors
   or assign CPU shares. Broader acceptance and OPT-CF03 remain open.
+- **COST-STEP08 — negative counterfactual complete; withdrawn:** raw CALL,
+  ITOS and SAY context-effect masks seed context values unused by the hard
+  loop's integer/resource edits. An isolated typed-dependency closure removed
+  that demand while preserving the independent hand/runtime/atomicity panel
+  and actual GET dependency. Matched observer and ordinary runs confirm reduced
+  domains/stores, unchanged solve repetition and no useful elapsed gain.
+  Context demand is not the dominant remaining cost. Withdraw the candidate,
+  added precision test and API claim together; existing projected unknowns are
+  permitted and no independent consumer requires that extension. The baseline
+  and 1M/64MiB limits remain unchanged; OPT-CF03 remains open.
+- **COST-STEP09 — selected repair and qualification complete:**
+  native may-write flags expand into canonical `flagwrite` actions whose omitted
+  projected facts still incurred common reference/mask preflight without a
+  subsequent write. A task-local original-baseline trace separates publication,
+  preflight and write calls, with unchanged status/work/output. Its first
+  settlement excludes later lazy queries; counts and coarse phase clocks do not
+  assign individual CPU shares. The reviewed repair checks an explicit omitted
+  flag domain after applicability and required publication, before common
+  preflight. It charges the actual predicate and skips only unneeded work.
+  Existing typed event validation owns the flag-domain guarantee. Requested
+  flags, full/scoped analysis, other actions, domain-zero/whole, unknown and
+  callback/capture/handler/resource/ABI duties remain unchanged. Matched ordinary
+  loop checkpoints show a modest useful gain with unchanged hand shape, output
+  and storage; multi-second cost and OPT-CF03 remain open. The affected flow,
+  scope, context-restoration and proof-observer owners pass, as do the complete
+  existing seven-case hand/runtime/atomicity panel, its original/hand/optimized
+  executions and easy idempotence control. Observer off/on work, storage and
+  output agree; bounded event history remains incomplete.
+  Source and representative RXAS review are complete. This qualifies the selected
+  shared repair, not broader compiler/platform/release or efficiency acceptance.
+- **COST-STEP10 — todo:** align the smallest post-commit elapsed partition of
+  frozen normal/exceptional witness replay, ABI class construction/publication
+  and the final entry-dependency tail. Attribute the remaining freeze cost before
+  selecting another repair; no new query framework or product repair is selected yet.
 
 ## Separate ordinary optimization confidence panel
 
@@ -214,7 +248,8 @@ establishes general optimization readiness.
   cleanup and can approach the default work allowance. Lower CP01 logical work
   did not produce observed elapsed or output improvement. Further repairs would
   require causal evidence for actual demand, state/transfer/query/copy costs;
-  no additional CPU repair is selected here.
+  the selected omitted-flag preflight repair is bounded by COST-STEP09 and does
+  not establish the dominant remaining CPU cost.
   The isolated tiny cleanup confirms repeated warm validation, not repeated
   cold graph/index construction. A checked instruction facade immediately
   delegated to another checked profile accessor; successful profile validation

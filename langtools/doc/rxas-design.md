@@ -402,6 +402,12 @@ joins over every supported store. Definite writes clear their coordinate; state
 joins preserve either predecessor's uncertainty. COW, equality and accounting
 include those masks, with grouped words supporting larger custom domain sets.
 Ordinary full-analysis factories retain their precise client contract.
+Projected transfer checks applicability and performs required action publication
+before rejecting an explicit flag-write domain outside its demand. That omitted
+fact needs no common reference/mask preflight. The check is charged; requested
+flags and all other action, binding, callback and ABI duties remain. Ordinary
+loop/alias checkpoints show a modest elapsed reduction, while tiny hard cases
+retain multi-second cost and the engineering efficiency target remains open.
 Projected foreign-resume joins only requested supported stores and selected
 component/flag domains; support-wide lifetime/capacity effects remain separate.
 Compact lookup layout and invalidation masks remain internal to the same arena.

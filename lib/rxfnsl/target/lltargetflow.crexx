@@ -4320,6 +4320,18 @@ analysis: class
          * unknown pointer tables remain zero, never arbitrary identities. */
         if publishaction(instruction,ordinal,current,capturedids,capturedvalues,callbackpending) = 0 then return current
       end
+      kind = action.kind()
+      if _projectedfacts then do
+        if spend(1) = 0 then return current
+        if kind = 'flagwrite' then do
+          if spend(2) = 0 then return current
+          d = action.domain()
+          /* Typed event validation makes a positive flagwrite domain a
+           * flag. Omitted point facts need neither reference resolution nor
+           * a value write; ordered publication above remains independent. */
+          if d > 0 then do; if _demanddomains[d] = 0 then iterate; end
+        end
+      end
       touched = 1
       if action.domain() = 0 then touched = _domains
       else do; selecteddomain = profile.domain(action.domain()); if selecteddomain.kind() = 'whole' then touched = _domains; end
@@ -4333,7 +4345,6 @@ analysis: class
         source = refreg(instruction,action.sourceid(),current,capturedids,capturedvalues)
         sourceStorage = refstorage(instruction,action.sourceid(),current,capturedids,capturedvalues)
       end
-      kind = action.kind()
       if _observing then writerreported = 0
       if kind = 'callback' then do
         if wordpos(action.detail(),'catalog.callback.abi catalog.callback.departure') > 0 then iterate
