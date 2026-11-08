@@ -48,6 +48,17 @@ natural-loop header/membership queries. It does not claim a nesting forest for
 irreducible control. `liveness(work,bytes)` supplies slot entry/exit and operation
 before/after facts, plus block-local value before/after facts.
 
+The definition/use index covers existing immutable IR values; slot access lists
+do not supply cross-block reaching definitions or version mutable storage.
+The architectural assessment recommends an optional shared sparse def/use and
+edge-labelled join **analysis overlay**, not a change to the core no-phi IR
+described below. No such service is implemented or commissioned. LLVM's
+[MemorySSA](https://llvm.org/docs/MemorySSA.html) illustrates a virtual analysis
+IR with separate alias refinement; [GCC's SSA model](https://gcc.gnu.org/onlinedocs/gccint/SSA.html)
+associates join operands with incoming edges. Adapters would still own domain
+identity, definite versus possible writes and expression/effect meaning; existing
+access vectors alone do not specify copy or arithmetic value relationships.
+
 Both demands have independent retry budgets. Check `status()` before querying;
 `message()` describes invalid input or resource exhaustion. Failed construction
 publishes no usable facts. `valid()` and `matches(reference graph)` reject an

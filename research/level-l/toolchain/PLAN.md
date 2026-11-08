@@ -44,8 +44,8 @@ repairs may help a future lightweight linker, but that benefit is unmeasured.
 |---|---|
 | BASEL-AC01 — qualified capability inventory | Each included generic/target API has a completed documented contract, named independent positive/negative/lifecycle checks and actual consumers. Classify incomplete work separately from completed low-value experiments and known performance defects. **Inventory, disposition and selected functional owner qualification complete.** |
 | BASEL-AC02 — clean source and owning guides | Resolve keep/remove/approved-completion decisions without losing independently qualified repairs or leaving hidden consumer dependencies. Guides describe only the retained baseline; research evidence stays in research scope. Existing links and unverified obligations survive compact consolidation. **Complete: surgical withdrawal, preservation/conformance review, selected owners and build inventory pass.** |
-| BASEL-AC03 — causal ordinary-optimizer diagnosis | Explain easy BEQ and ordinary cleanup cost from actual input/site -> catalogue/effect/proof rule -> facts/state/repetition/copies -> required edit. Distinguish logical work, elapsed time, preparation and overlapping inclusive costs; state remaining evidence gaps. **Bounded diagnosis/report complete for missed control reconsideration and repeated warm checked reads. The post-repair comparison confirms their reduction; remaining multi-second cost is not fully CPU-attributed.** |
-| BASEL-AC04 — confirmed defects repaired | Restore the independent easy hand target and address demonstrated tiny-case cost at shared owners, preserving real control/handler/COPY/binding/lifetime duties, unknown and default resource limits. No speculative scope expansion or workaround that merely returns keep. **Selected repairs are functionally qualified by hand/runtime/idempotence and retained owners. The subsecond engineering target remains unmet under OPT-CF03.** |
+| BASEL-AC03 — causal ordinary-optimizer diagnosis | Explain easy BEQ and ordinary cleanup cost from actual input/site -> catalogue/effect/proof rule -> facts/state/repetition/copies -> required edit. Distinguish logical work, elapsed time, preparation and overlapping inclusive costs; state remaining evidence gaps. **Bounded diagnosis/report complete for missed control reconsideration and repeated warm checked reads. The post-repair comparison confirms their reduction; remaining cost is not fully CPU-attributed. COST-STEP24 separately establishes the VM build-mode effect.** |
+| BASEL-AC04 — confirmed defects repaired | Restore the independent easy hand target and address demonstrated tiny-case cost at shared owners, preserving real control/handler/COPY/binding/lifetime duties, unknown and default resource limits. No speculative scope expansion or workaround that merely returns keep. **Selected repairs are functionally qualified by hand/runtime/idempotence and retained owners. COST-STEP24 meets the fixed-panel subsecond engineering target on Release; larger Debug cases remain above it.** |
 | BASEL-AC05 — reviewed baseline delivery | Early source/representative RXAS review, frozen affected owner/panel/runtime/atomic/resource checks, precise scope and guide/known-limit reconciliation, then reviewed baseline commit. Wider compiler/platform/release/performance replacement gates remain distinct. **Complete for this reviewed functional baseline: selected checks, build inventory and bounded traffic report pass; retained limits accompany the baseline commit.** |
 
 ### Source/API disposition checkpoint
@@ -78,21 +78,28 @@ inliner completion condition is silently repurposed as an independent API gate.
 
 ## Remaining cost: current decision
 
-The functional baseline remains qualified; **OPT-CF03 is open**. Shared repairs
-have reduced constructed work and ordinary elapsed, but the larger fixed hand
-cases still exceed the inherited subsecond engineering target. These
-investigations prioritized elapsed time. Logical work, action/row visits and
-retained bytes are resource evidence, not CPU time; a work reduction alone is not
-a speed result.
+The functional baseline remains qualified; **OPT-CF03 is met for the retained
+fixed Release panel**. Unchanged optimizer bytecode meets the subsecond
+engineering target on the profiling-off Release VM; larger Debug cases remain
+above it. This is a bounded engineering result, not a general optimizer or
+production-performance verdict. Logical work, action/row visits and retained
+bytes are resource evidence, not CPU time; a work reduction alone is not a speed
+result.
 Keep the ordinary 1M work/64MiB limits and independent handwritten outcomes.
 COST-STEP23's shared bulk-read candidate was discarded by the user after missing
 its early elapsed gate. This cost-tuning work is closed and stopped; no further
 patch queue or prototype qualification remains. Earlier qualified improvements
-are retained, and the elapsed goal remains unmet.
+are retained.
 
-The ordinary L/native comparisons used Debug tools and profiling-off Debug
+The separately requested COST-STEP24 comparison and SSA-capability assessment
+are complete. They do not reopen the withdrawn reader or authorize an optimizer
+or IR implementation change.
+
+The earlier ordinary L/native comparisons used Debug tools and profiling-off Debug
 `rxbvm`. The matched normalized CHK experiment used Debug C (`-O0`) versus the
-Debug B VM. These are not Release performance qualification.
+Debug B VM. COST-STEP24 isolates profiling-off Release versus Debug builds of
+that same concrete VM with unchanged optimizer bytecode and ordinary execution
+code, and a compatible runtime ABI.
 
 ### Stable cost acceptance
 
@@ -108,13 +115,40 @@ Debug B VM. These are not Release performance qualification.
 | COST-AC09 | **Reviewed and qualified:** generic liveness omits empty continuation searches and repeated immutable metadata queries, preserving nonempty equations, pinning, owner errors and atomic resource refusal. |
 | COST-AC10 | **Reviewed and qualified:** query-frontier accounting removes unchanged synchronization while retaining enclosing caps, zero-delta refusal, owner checks and the independent outcomes. |
 | COST-AC11 | **Reviewed and qualified:** domain admission/coverage indexing removes real traversals, preserves IDs/conflicts/custom selectors and meters additional storage. The elapsed gain is modest, not proportional to the work reduction. |
-| COST-AC12 | **Qualified bounded increment; reviews complete:** the elapsed-first review identified repeated schema-name routing and qualified its shared-owner simplification with unchanged work/bytes/output and a modest ordinary elapsed gain. That bounded tuning round is finished; OPT-CF03 remains open and no wider efficiency or architecture acceptance is implied. |
-| COST-AC13 | **Withdrawn by user; experiment closed, elapsed goal unmet:** the shared bulk-read candidate showed an overall gain but missed the larger-case goal and slowed profile/CFG preparation. Its bounded early hand/runtime panel passed; broader qualification was not performed and no reader API or implementation is retained. |
+| COST-AC12 | **Qualified bounded increment; reviews complete:** the elapsed-first review identified repeated schema-name routing and qualified its shared-owner simplification with unchanged work/bytes/output and a modest ordinary elapsed gain. That bounded tuning round is finished; no wider efficiency or architecture acceptance is implied. |
+| COST-AC13 | **Withdrawn by user; experiment closed after its missed Debug gate:** the shared bulk-read candidate showed an overall gain but missed the larger-case goal and slowed profile/CFG preparation. Its bounded early hand/runtime panel passed; broader qualification was not performed and no reader API or implementation is retained. |
+| COST-AC14 | **Comparison and assessment complete:** unchanged retained bytecode on profiling-off Debug/Release builds of the same concrete B VM preserves all seven hand/control outcomes, optimized bytes, status and work/byte usage under 1M/64MiB; both runtime panels pass. All fixed Release cases meet the subsecond target; larger Debug cases do not. A shared sparse def/use/join overlay with a component adapter is recommended as a future capability, not a demonstrated explanation of the prior cost. No SSA, IR-format or native-port implementation is authorized. |
+
+### COST-STEP24 — VM build-mode comparison and SSA assessment complete
+
+**Checkpoint completed:** vary only the VM build mode. The comparison uses the
+exact retained bytecode, producer/library/native-plugin closure and inputs on
+profiling-off Debug/Release builds of the same concrete B VM with compatible
+runtime ABI and unchanged ordinary execution code. Preparation and diagnostic
+phase timings remain separate from cleanup. Work/bytes, status, output records
+and optimized bytes agree across
+build modes. The seven hand/structural/atomicity/idempotence controls and each
+VM's 21 original/handwritten/optimized runtime executions pass under unchanged
+1M work/64MiB. All fixed Release cases meet the subsecond engineering target;
+larger Debug cases remain above it. No algorithm change was needed for that
+bounded result; it establishes no general or production-performance verdict.
+
+The assessment recommends an optional shared sparse reaching-definition/use
+and edge-labelled join overlay with a target component adapter. Existing
+immutable-value indexes and interned abstract `phi` tuples are not that service.
+The current core no-phi IR remains unchanged. Aliases, unknown writes, signals,
+lifetime/resources and COPY duties stay with their semantic owners. An overlay
+could reduce repeated scalar-state propagation; its absence is not a proven
+cause of the earlier elapsed cost, and it would not automatically remove
+preparation/getter/frame or extra interprocedural work. Owning guides record this
+boundary. No product edit, SSA implementation, native port, default replacement
+or wider QA/CI/sanitizer campaign was commissioned. COST-STEP23 stays withdrawn
+and the general inliner stays stopped.
 
 ### COST-STEP23 — withdrawn and closed by user
 
 The shared immutable bulk-read migration was evaluated under unchanged 1M/64MiB
-and discarded after its early elapsed comparison missed the material larger-case
+and discarded after its early Debug comparison missed the material larger-case
 goal. The overall gain did not offset the new read-path machinery sufficiently;
 profile/CFG preparation regressed. The prototype and its fixture additions are
 removed; earlier qualified improvements remain.
@@ -123,7 +157,8 @@ The early seven-case handwritten/structural/atomicity/idempotence controls and
 all 21 original/handwritten/optimized runtime executions passed with unchanged
 optimized RXAS. That bounded panel did not qualify the prototype. Wider owner QA
 and product commit were not undertaken. No API, implementation protocol or
-follow-up obligation remains from this experiment; OPT-CF03 remains unmet.
+follow-up obligation remains from this experiment. COST-STEP24's later Release
+result applies to the retained implementation, not this prototype.
 
 ### COST-STEP22 — qualified bounded increment; tuning round finished
 
@@ -152,8 +187,9 @@ ordinary comparisons show a modest whole-panel elapsed gain, not a solution to
 the largest remaining cost or a general performance verdict.
 
 **Decision:** retain this small shared simplification and end that
-microtuning round. **OPT-CF03 remains open; the inherited subsecond target is
-unmet.** COST-STEP23's shared read-boundary experiment was withdrawn and closed
+microtuning round, with the Debug subsecond target then unmet. COST-STEP24 later
+met the fixed-panel target on Release. COST-STEP23's shared read-boundary
+experiment was withdrawn and closed
 by the user; demand-granularity and native migration remain unselected.
 Stopping this round does not complete, waive or rename the elapsed criterion.
 Any later selected increment must connect its actual consumer/weakest fact and
@@ -272,7 +308,7 @@ observation is off. The strict assessment is explicitly opt-in through
 |---|---|
 | OPT-CF01 — semantic and useful shape | All 42 original/hand/optimized executions in the two-SDK assessment match. Hard cases remove actual redundant snapshots/literal lanes; modification cases retain old-value semantics. The selected baseline scheduling repair now reaches the easy 2-instruction hand target and is idempotent; selected loop/alias/modification controls remain correct. One extra hard-positive local is an admitted minor residual, not full hand-shape equality. Wider shapes are not certified. |
 | OPT-CF02 — bounded cross-layer evidence | Both SDKs complete all seven cleanup requests atomically and emit byte-identical optimized RXAS. The separate generic `ts_lloptimise` 120-check optimizer/barrier/interpreter control passes; it is not evidence that RXAS adapter or loop/alias proofs are generally efficient. Wider proof readiness is not established. |
-| OPT-CF03 — practical resource/cost behavior | **Open: efficiency target unmet.** Larger fixed RXAS cases still exceed the inherited subsecond ordinary-cleanup target under unchanged 1M work/64MiB limits. Qualified shared work reductions preserve independent hand results and show bounded elapsed gains; some real work reductions are elapsed-neutral. These local Debug observations are not a production benchmark or a claim that ordinary optimization always scales. |
+| OPT-CF03 — practical resource/cost behavior | **Met for the retained fixed Release panel.** Every fixed cleanup case meets the inherited subsecond target under unchanged 1M work/64MiB, with independent hand/runtime/control results and unchanged output/work/bytes. Larger Debug cases remain above the target. This bounded build-mode result is not a general scaling or production-performance verdict. |
 | OPT-CF04 — honest reproducible assessment | Panel implementation, execution, emission review and negative/partial conclusion complete. Strict hand/runtime oracles remain; no WILL_FAIL, widened allowance or core repair was used to turn the result green. |
 
 Timers separate parse, independent diagnostic profile/CFG preparation, cleanup
@@ -290,10 +326,10 @@ establishes general optimization readiness.
 
 ## Known defects and limits
 
-- **Ordinary RXAS elapsed cost / OPT-CF03 remains open.** Larger fixed loop/alias
-  cases still exceed the inherited subsecond target. Qualified shared work and
-  elapsed reductions do not establish generally efficient/default-ready cleanup,
-  and paid-work savings need not produce comparable time savings. COST-STEP22
+- **Build-mode-dependent ordinary RXAS cost.** OPT-CF03's fixed Release panel
+  meets the subsecond target; larger Debug cases remain above it. This does not
+  establish generally efficient/default-ready cleanup, and paid-work savings
+  need not produce comparable time savings. COST-STEP22
   closed its bounded round; COST-STEP23 was discarded and cost tuning stopped
   by the user. The known elapsed limit is not an active patch queue. Do not keep
   treating the early omitted-flag repair or a withdrawn cache as the current cause.

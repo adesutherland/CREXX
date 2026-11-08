@@ -326,8 +326,12 @@ correctness. Control reconsideration reaches the easy branch hand target and is
 idempotent. A separate canonical continuation integration preserves its original
 integer fact: a physical return cannot inject a callback SKIP into the later
 local label. Independent point/hand/runtime and affected owner controls cover
-that integration. Larger fixed cases still exceed the inherited subsecond
-engineering target. No generally efficient or default-ready optimizer is claimed.
+that integration. The retained fixed seven-case panel meets the subsecond
+engineering target on profiling-off Release `rxbvm`; larger Debug cases remain
+above it. The same bytecode preserves output, work/bytes and independent
+hand/runtime/control outcomes across both builds. This bounded comparison is
+not a general scaling or production-performance verdict, and no default-ready
+optimizer is claimed.
 The plan's source/API inventory separates retained capabilities from excluded
 experiments and final baseline qualification.
 
@@ -340,8 +344,23 @@ and their current endpoints are not equivalent algorithms or identical cleanup
 outputs. Whole-pipeline timing compares practical capabilities and cost; it
 cannot isolate language/VM overhead from model, demand or algorithm differences.
 Logical-work reductions and emitted instruction counts alone establish no
-elapsed-time gain. The plan retains the open efficiency decision separately
-from functional qualification.
+elapsed-time gain. The plan records the bounded Release-panel result separately
+from general optimizer readiness.
+
+The shared-SSA assessment recommends a generic sparse reaching-definition/use
+and edge-labelled join overlay with a target component adapter; implementation
+is unselected. Existing target cells already intern abstract `phi` join results,
+but these are not predecessor-edge definitions with reverse users. Such an
+overlay could reduce repeated scalar-state propagation; its absence has not
+been shown to cause the measured cleanup cost. Building it only after a full
+point-state solve would duplicate the work it aims to replace; dynamic bindings
+need shared alias/effect premises or conservative may-definitions. Preparation, metadata reads,
+VM frames and the extra interprocedural duties remain separate. RXAS must retain
+binding/alias identity, possible writes, component presence, qualified signal
+continuations, lifetime/resources and native COPY obligations. A scalar value
+identity is no proof that those effects are absent; LLVM's
+[MemorySSA alias-refinement boundary](https://llvm.org/docs/MemorySSA.html#the-walker)
+is a useful precedent, not a replacement semantic contract.
 
 Immutable catalogue metadata and fixed vocabularies belong in generation or
 owner-bound preparation; hot analysis should consume typed/indexed data rather
