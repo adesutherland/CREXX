@@ -80,10 +80,19 @@ inliner completion condition is silently repurposed as an independent API gate.
 
 The functional baseline remains qualified; **OPT-CF03 is open**. Shared repairs
 have reduced constructed work and ordinary elapsed, but the larger fixed hand
-cases still exceed the inherited subsecond engineering target. The current
-priority is elapsed time. Logical work, action/row visits and retained bytes are
-resource evidence, not CPU time; a work reduction alone is not a speed result.
+cases still exceed the inherited subsecond engineering target. These
+investigations prioritized elapsed time. Logical work, action/row visits and
+retained bytes are resource evidence, not CPU time; a work reduction alone is not
+a speed result.
 Keep the ordinary 1M work/64MiB limits and independent handwritten outcomes.
+COST-STEP23's shared bulk-read candidate was discarded by the user after missing
+its early elapsed gate. This cost-tuning work is closed and stopped; no further
+patch queue or prototype qualification remains. Earlier qualified improvements
+are retained, and the elapsed goal remains unmet.
+
+The ordinary L/native comparisons used Debug tools and profiling-off Debug
+`rxbvm`. The matched normalized CHK experiment used Debug C (`-O0`) versus the
+Debug B VM. These are not Release performance qualification.
 
 ### Stable cost acceptance
 
@@ -99,7 +108,22 @@ Keep the ordinary 1M work/64MiB limits and independent handwritten outcomes.
 | COST-AC09 | **Reviewed and qualified:** generic liveness omits empty continuation searches and repeated immutable metadata queries, preserving nonempty equations, pinning, owner errors and atomic resource refusal. |
 | COST-AC10 | **Reviewed and qualified:** query-frontier accounting removes unchanged synchronization while retaining enclosing caps, zero-delta refusal, owner checks and the independent outcomes. |
 | COST-AC11 | **Reviewed and qualified:** domain admission/coverage indexing removes real traversals, preserves IDs/conflicts/custom selectors and meters additional storage. The elapsed gain is modest, not proportional to the work reduction. |
-| COST-AC12 | **Qualified bounded increment; reviews complete:** the elapsed-first review identified repeated schema-name routing and qualified its shared-owner simplification with unchanged work/bytes/output and a modest ordinary elapsed gain. The current tuning round is finished; OPT-CF03 remains open and no wider efficiency or architecture acceptance is implied. |
+| COST-AC12 | **Qualified bounded increment; reviews complete:** the elapsed-first review identified repeated schema-name routing and qualified its shared-owner simplification with unchanged work/bytes/output and a modest ordinary elapsed gain. That bounded tuning round is finished; OPT-CF03 remains open and no wider efficiency or architecture acceptance is implied. |
+| COST-AC13 | **Withdrawn by user; experiment closed, elapsed goal unmet:** the shared bulk-read candidate showed an overall gain but missed the larger-case goal and slowed profile/CFG preparation. Its bounded early hand/runtime panel passed; broader qualification was not performed and no reader API or implementation is retained. |
+
+### COST-STEP23 — withdrawn and closed by user
+
+The shared immutable bulk-read migration was evaluated under unchanged 1M/64MiB
+and discarded after its early elapsed comparison missed the material larger-case
+goal. The overall gain did not offset the new read-path machinery sufficiently;
+profile/CFG preparation regressed. The prototype and its fixture additions are
+removed; earlier qualified improvements remain.
+
+The early seven-case handwritten/structural/atomicity/idempotence controls and
+all 21 original/handwritten/optimized runtime executions passed with unchanged
+optimized RXAS. That bounded panel did not qualify the prototype. Wider owner QA
+and product commit were not undertaken. No API, implementation protocol or
+follow-up obligation remains from this experiment; OPT-CF03 remains unmet.
 
 ### COST-STEP22 — qualified bounded increment; tuning round finished
 
@@ -127,10 +151,10 @@ bytes and optimized RXAS agree; bounded history loss remains explicit. Repeated
 ordinary comparisons show a modest whole-panel elapsed gain, not a solution to
 the largest remaining cost or a general performance verdict.
 
-**Decision:** retain this small shared simplification and end the current
+**Decision:** retain this small shared simplification and end that
 microtuning round. **OPT-CF03 remains open; the inherited subsecond target is
-unmet.** Further demand-granularity or native/API/read-boundary work needs an
-explicit direction choice, rather than implicit continuation of this patch chain.
+unmet.** COST-STEP23's shared read-boundary experiment was withdrawn and closed
+by the user; demand-granularity and native migration remain unselected.
 Stopping this round does not complete, waive or rename the elapsed criterion.
 Any later selected increment must connect its actual consumer/weakest fact and
 unchanged hand target to a material elapsed product, with one coherent affected
@@ -270,9 +294,9 @@ establishes general optimization readiness.
   cases still exceed the inherited subsecond target. Qualified shared work and
   elapsed reductions do not establish generally efficient/default-ready cleanup,
   and paid-work savings need not produce comparable time savings. COST-STEP22
-  closes the current bounded tuning round without selecting another repair; do
-  not keep treating the early omitted-flag repair or a withdrawn cache as the
-  current cause.
+  closed its bounded round; COST-STEP23 was discarded and cost tuning stopped
+  by the user. The known elapsed limit is not an active patch queue. Do not keep
+  treating the early omitted-flag repair or a withdrawn cache as the current cause.
 - **Easy equality is repaired and qualified.** One branch reconsideration after
   control edits reaches the independent hand target; a further control edit
   refreshes structural reachability, without a whole-cleanup fixed point. The
