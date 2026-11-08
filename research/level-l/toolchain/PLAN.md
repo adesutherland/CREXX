@@ -19,7 +19,8 @@ and independent handwritten/runtime/atomicity oracles remain binding.
 
 The requested next vision is to complete the defined shared algorithms for both
 compiler IR and target analysis, then use them in a research RXAS assembler
-implemented in L/B. The sparse-SSA proposal below is not implementation approval.
+implemented in L/B. The approved sparse-SSA increment below covers the shared
+algorithm and its two adapters, not that assembler implementation.
 Compiler frontend/pass integration and assembler/optimization-level selection
 remain separate steps; the general inliner stays stopped.
 
@@ -107,8 +108,12 @@ Debug B VM. COST-STEP24 isolates profiling-off Release versus Debug builds of
 that same concrete VM with unchanged optimizer bytecode and ordinary execution
 code, and a compatible runtime ABI.
 
-The separate shared-SSA proposal below awaits explicit user approval before any
-product edit, build or experiment. It does not reopen COST-STEP23.
+The shared-SSA candidate below remains unqualified. The approved demand-driven
+adapter and SSA-consumer reconstruction is implemented, but its early Release
+integration gate was not met. Product changes, tuning, broader QA and a product
+commit are stopped pending Adrian's disposition. The retained `current` producer
+remains the default. This does not reopen COST-STEP23 or invalidate the retained
+baseline.
 
 ### Stable cost acceptance
 
@@ -126,12 +131,32 @@ product edit, build or experiment. It does not reopen COST-STEP23.
 | COST-AC11 | **Reviewed and qualified:** domain admission/coverage indexing removes real traversals, preserves IDs/conflicts/custom selectors and meters additional storage. The elapsed gain is modest, not proportional to the work reduction. |
 | COST-AC12 | **Qualified bounded increment; reviews complete:** the elapsed-first review identified repeated schema-name routing and qualified its shared-owner simplification with unchanged work/bytes/output and a modest ordinary elapsed gain. That bounded tuning round is finished; no wider efficiency or architecture acceptance is implied. |
 | COST-AC13 | **Withdrawn by user; experiment closed after its missed Debug gate:** the shared bulk-read candidate showed an overall gain but missed the larger-case goal and slowed profile/CFG preparation. Its bounded early hand/runtime panel passed; broader qualification was not performed and no reader API or implementation is retained. |
-| COST-AC14 | **Comparison and assessment complete:** unchanged retained bytecode on profiling-off Debug/Release builds of the same concrete B VM preserves all seven hand/control outcomes, optimized bytes, status and work/byte usage under 1M/64MiB; both runtime panels pass. All fixed Release cases meet the subsecond target; larger Debug cases do not. A shared sparse def/use/join overlay with a component adapter is recommended as a future capability, not a demonstrated explanation of the prior cost. No SSA, IR-format or native-port implementation is authorized. |
+| COST-AC14 | **Comparison and assessment complete:** unchanged retained bytecode on profiling-off Debug/Release builds of the same concrete B VM preserves all seven hand/control outcomes, optimized bytes, status and work/byte usage under 1M/64MiB; both runtime panels pass. All fixed Release cases meet the subsecond target; larger Debug cases do not. The shared sparse overlay was recommended, not shown to explain the prior cost. The subsequent SSA approval below is separate; core-IR/native-port changes remain outside it. |
 
-### Shared sparse component SSA — PROPOSED, not approved or implemented
+### Shared sparse component SSA — unqualified; disposition pending
 
-**Outcome:** one completed reusable analysis capability, with typed-IR and RXAS
-adapters, and a measured replacement of the current cleanup fact producer.
+The approved shared algorithm, adapters and demand-driven SSA cleanup consumer
+are implemented and source-reviewed. The affected source builds cleanly and
+focused generic/typed-IR and RXAS primitive controls pass. The early Release
+integration gate nevertheless failed: required loop snapshot elimination remains
+missing and larger requests exhaust the unchanged allowance. The retained
+producer still meets the independent hand panel. Original/hand/generated runtime
+controls pass, including atomic preservation of the original owner on refusal;
+these results do not close the open integration acceptance criteria.
+
+Keep `current` as the default. No pipeline enablement, broader QA, final matched
+material-comparison qualification or product commit followed the failed gate.
+Further product changes and tuning await Adrian's disposition, with no automatic
+repair queue. This implementation outcome proves neither complete replacement
+feasibility nor that shared sparse SSA is impossible.
+
+Adrian authorized bounded profiling and object-copy attribution on the frozen
+candidate. That bounded diagnosis is complete, with the attribution limits below;
+it does not authorize product tuning, broader QA or a default change, and does
+not close the missed integration gate.
+
+**Intended outcome:** one completed reusable analysis capability, with typed-IR
+and RXAS adapters, and a measured replacement of the current cleanup fact producer.
 Existing value indexes, interned abstract `phi` tuples, COW and pending-block
 scheduling remain real capabilities; they do not supply a shared cross-block
 storage-version graph. An SSA benefit is a hypothesis, not the explanation of
@@ -177,43 +202,144 @@ conservatism or a data-dependent bypass of the measured cases; no fallback is
 permitted in the seven-case comparison.
 
 The cleanup integration replaces the projected point-fact producer after
-structural ownership inventory. It must serve the same component/flag/predicate
-queries and the supporting active/base/entry storage, presence/lifetime,
-resource absence, callback/observation, edge/default-ignore and cold-action
-queries used by forwarding, branches, stability, liveness and assignment.
-This is a substantial adapter implementation: cleanup needs bindings, resources
-and callback predicates as well as scalar values.
-Structural profile/CFG/contracts and generic liveness remain. Non-scalar
-semantic duties retain their owners, with demand dependencies on the new value
-graph where needed. Do not construct SSA after a full old point solve or leave
-the old projected solve running for these support queries. Value-dependent
-selectors/callbacks require a shared dependency or justified may-definition;
-they are not grounds to assume a complete independent alias prepass. If that
-separation needs an unplanned whole-analysis rewrite, stop at the source gate.
-Provisional unresolved dependencies are not final absence or strong kills;
-support changes must reschedule or invalidate affected facts/edges before
-publication, or retain justified scoped unknown. Scalar SCCP monotonicity alone
-does not establish a sound alias-support update policy.
+cheap structural ownership and edit discovery. Before finite graph sealing,
+collect exact source-operation/register/domain endpoints for integer predicates,
+individual observed flag bits, active/base/entry storage, lifetime/resource
+absence and callback/observation premises. A register-name inventory is not a
+point demand. Do not cross every admitted register with every family or snapshot
+all components at every operand. Compact ordered action and changed-state
+indexes may remain eager; demanded dependencies close through shared owners,
+including selector/alias/callback support, before reduction. No full old point
+solve, independent alias-state prepass or second component interpreter is allowed.
+Unrequested facts remain unavailable, never absent; resource refusal is atomic.
 
-| Proposed criterion | Observable acceptance |
+The symbolic query contract separates a defined opaque value from unavailable
+state and from a constant payload. A settled canonical SSA identity may itself
+be a nontrivial edge-labelled phi with several runtime alternatives. Copy/phi
+wrappers may reduce to that existing anchor only when every relevant input
+selects it; equal unordered leaves or repeated static writer IDs do not prove
+equality. Expose exact component read/observation uses and reverse dependencies
+from the same frozen adapter owner. Typed-copy consumers discover a candidate
+structurally, require the published isolated-destination/quiet/resource duties,
+then walk its actual direct/dependent uses, checking the original source's exact
+component identity and binding at each use before one atomic edit batch. The
+typed route admits only complete two-operand read-source/write-destination
+transport with no additional component outputs or clears. These consumers do
+not search all earlier producers or redo two CFG stability walks for that same
+proof. Branch/literal and alias consumers request only their actual endpoints;
+non-scalar ownership, real handler/cold observations and assignment duties keep
+their owners. The adapter accepts only already prepared, exact-profile/function
+ownership certificates from that shared owner; construction is charged once.
+Descriptor/identity closure is not a scalar write theorem: a private root must
+also be excluded from this call's actual/window/result/alias support. Unknown
+calls affect their actual escaped/global support, not unrelated closed private
+locals; mere argument reads are not ancestor/frame exposure. Preserve complete
+synchronous and committed asynchronous default-IGNORE delivery facts while retaining source-operation
+effects and before/partial/after failure distinctions.
+
+Structural profile/CFG/contracts and generic liveness remain. Exact-owner
+results and immutable preparation are reused within a revision; compatible edits
+are batched before publication, and a changed owner rebuilds under existing
+policy. Finite support changes must reschedule affected facts/edges or retain
+justified scoped unknown. Scalar SCCP monotonicity alone does not establish a
+sound alias-support update policy. Adapter/core API agreement and one coherent
+source/hand-target review precede the coordinator's first build; later material
+fixes receive affected review/checks only.
+
+The reviewed API separates block-entry reads from ordered local definitions and
+final block/typed-edge exits. Declare finite nodes/exits, close that inventory,
+wire demanded entry phis and operands, then seal before reduction. Reducers cannot
+insert topology. Truth masks (pending/false/true/either) only widen; executable
+blocks and edges grow from function entries, including their initial versions
+at backedges. Pending cycles become conservative unknown, wake reverse users and
+resettle before publication. Callback allocation charges the shared parent
+allowance before interning and tightens the core at the reducer frontier.
+
+| Criterion — currently open | Observable acceptance |
 |---|---|
 | SSA-AC01 — shared complete contract | One generic exact-owner def/use/edge-phi service, with actual typed-IR and RXAS adapters and independent fact oracles. No RXAS enum dependency in the generic API, core-IR phi change, native port, new native ISA/ABI, frontend/default compiler pass or assembler implementation. |
 | SSA-AC02 — semantic equivalence | Same cleanup fact duties and handwritten output targets, with real alias/binding/capture, ordered-edge, context, signal, lifetime/resource and COPY observations. Phi selection/correlation and generation matter; equal unordered leaves or a repeated static writer ID do not prove value equality. Unknown is not absence or a definite kill. |
 | SSA-AC03 — real producer replacement | All seven cases select the new point provider; lazy SSA construction may be omitted when no scalar fact is demanded. Both large cases exercise SSA, with zero old projected solves for their support cone. No duplicate component interpreter or hidden pre-solved facts. Required public precision/edits are not dropped to reduce work; old full/scoped services remain intact outside this integration. |
 | SSA-AC04 — limits and lifecycle | One enclosing 1M-work/64MiB allowance charges new construction buffers/indexes, retained logical storage, adapter/SSA/support queries and publication under the existing accounting convention. This is not a physical VM-heap/RSS cap. Preserve stale/copied/replaced owner rejection, custom/unknown premises and atomic failure. Reuse only within the exact frozen revision; later edited owners rebuild under existing policy. No new incremental-mutation, concurrency or per-worker allowance scheme. |
 | SSA-AC05 — bounded functional qualification | Generic/IR and RXAS fact controls cover linear/component separation, ordered diamond/cyclic phis, strong/may alias and generations, missing/absent facts, captures/partial-handler/COPY effects, owner and resource refusal. Map existing fixtures first; add only missing primitive duties. All seven maintained hand/structural/atomic/idempotence cases and 21 original/hand/optimized executions pass; optimized output/shape is not weakened. |
-| SSA-AC06 — proposed material integration gate | At least 25% less inclusive public cleanup elapsed for the seven-case total **and each of loop8 and modify8**, with no repeatable other-case regression beyond paired noise. Both large cases also require at least 25% less total charged cleanup work, reconciled with fewer actual transfer/use visits, joins/checkpoints or materialized coordinates. No fee reduction for work still done, warm-up solve or omitted preparation. Logical work alone is not a speed result. |
+| SSA-AC06 — material integration gate | At least 25% less inclusive public cleanup elapsed for the seven-case total **and each of loop8 and modify8**, with no repeatable other-case regression beyond paired noise. Both large cases also require at least 25% less total charged cleanup work, reconciled with fewer actual transfer/use visits, joins/checkpoints or materialized coordinates. No fee reduction for work still done, warm-up solve or omitted preparation. Logical work alone is not a speed result. |
 
-| Proposed step | Scope and gate |
+| Approved step | Scope and gate |
 |---|---|
-| SSA-STEP01 | **Approval pending:** review this whole contract and obtain user approval before product work. Before implementation, map every current cleanup query to its producer, shared semantic reducer and residual duty; prove the support cone does not require the old scalar solve. Resolve the finite value/alias/callback dependency and update contract. Stop and report an infeasible separation or unplanned scope expansion before coding or a large build. |
-| SSA-STEP02 | Build one coherent generic owner, both adapters and replacement cleanup provider. Establish independent primitive/IR facts and the existing hand outcomes; inspect representative emission early, batch material corrections and freeze. This is functional capability work, not an automatically enabled baseline API. |
-| SSA-STEP03 | After minimum focused safety checks, report the early comparison **before broader QA or commit**. Reuse the retained profiling-off Release B VM and unchanged producer/plugin closure; prepare baseline/candidate SDKs with matching runtime ABI. Use one warm-up and three serial alternating recorded pairs of the unchanged seven cases. Time cleanup through returned status/owner validity, including all new preparation, queries/checks and internal rendering. Parse, standalone profile/CFG diagnostics and outer RXAS rendering stay separate, never summed into overlapping totals. Collect observer-ON mechanism counts separately from OFF elapsed. Permit one unchanged additional bounded block only if noise genuinely straddles the gate; otherwise label inconclusive. Debug adds only a focused correctness sanity check. |
-| SSA-STEP04 | A passing gate permits the agreed affected-owner qualification, final guides and reviewed commit without another permission round. A failed/inconclusive gate stops automatic pipeline enablement and further tuning; report retain/complete/withdraw options to the user. A completed useful shared algorithm is not discarded solely because pipeline preparation dominates, but an unfinished/unqualified service is not advertised as baseline. Any retention without the performance gate needs the user's explicit disposition and the functional contract completed. |
+| SSA-STEP01 | **Done:** user/design/source approval for the shared core, adapters and reconstructed cleanup consumer, preserving independent hand targets, actual semantic duties and the original allowance. Source review is not integration qualification. |
+| SSA-STEP02 | **Implemented, unqualified:** explicit endpoint/key construction, symbolic identity/reverse-use consumers and shared ownership/capture/delivery contracts are in place. Affected source builds cleanly; focused generic/typed-IR and RXAS primitive controls pass. All integration criteria remain open. |
+| SSA-STEP03 | **Early gate not met; stopped:** the unchanged Release hand panel still misses loop snapshot edits and larger requests refuse under 1M work/64MiB. The retained producer passes the hand panel. Bounded original/hand/generated runtime controls pass and refusal is atomic; no broader QA or final matched performance qualification was run. |
+| SSA-STEP04 | **Awaiting Adrian's disposition:** default `current` remains retained, with no pipeline enablement, product commit, broader QA or automatic tuning queue. Any resumed implementation or further qualification requires an explicit disposition; existing acceptance criteria and independent outcomes are not weakened. |
 
-The 25% thresholds are proposed decision gates, not predicted gains, a 2x promise
+The 25% thresholds are approved research decision gates, not predicted gains, a 2x promise
 or a formal production benchmark campaign. The Level L research exception still
 applies. No raw timing tables, traces or competing report/plan are retained.
+Any newly authorized qualification comparison retains one warm-up
+and three serial alternating recorded pairs on the retained profiling-off
+Release B VM, unchanged seven inputs and compatible producer/runtime closure.
+The timed public cleanup includes returned status/owner validity and all new
+preparation, queries and internal rendering; parse, independent diagnostics,
+outer rendering and passive-observer collection remain separate. An additional
+unchanged bounded block is permitted only when noise genuinely straddles the
+gate, not to tune after a miss.
+
+The implementation now constructs from explicit requests and memoized ordered
+state/key dependencies. Constructor roots are validated compatibility inventory,
+not an implicit all-register/domain projection. Exact flag masks select bit
+facts, typed-copy consumers use COPY-result reverse dependencies, and a
+nontrivial phi can retain symbolic identity. The former eager endpoint builder,
+old typed-copy producer/stability searches and incomplete asynchronous IGNORE
+predicate are superseded; they are not current explanations of the failed gate.
+Shared ownership certificates retain actual/window/result/alias scope, including
+ordinary pointer aliases and intrinsic address uncertainty. Preparation, result
+may-definitions, real callback/failure duties and deferred-frame/numeric limits
+remain binding.
+
+RXAS construction and proof publication retain two concrete unresolved limits.
+First, `construct` scans every CFG
+edge for each demanded block/key entry before selecting that entry's incoming
+edges. This adds work proportional to demanded entries times total CFG edges,
+rather than using a prepared incoming-edge index. It is a source-established
+extra traversal, not a measured CPU share or a complete elapsed-cost diagnosis.
+Second, the new typed-copy consumer has no retained rejection witness for the
+missed loop snapshot: the exact failed completeness, actual-use or symbolic
+identity condition was not established by the existing output/logs. Its typed
+route does not call the old `stable` proof, so the former `delivery-effects`
+rejection is not the current diagnosis. Source/hand-target feasibility review did
+not establish those loop facts.
+
+Accounting also amplifies checked calls: once the core is bound, provider fees
+tighten its quota through `limitremaining`, which revalidates the index and reducer;
+the reducer revalidates its provider and the module/profile/CFG/ownership chain.
+The matched call census establishes repeated warm validation, not repeated full
+preparation. Target-module `prepare` returns on its matching revision before
+calling the separate cold preparation helper; generic module identity/error
+getters likewise borrow their owner rather than rebuilding it.
+
+An ordinary profiling-off native sample found owned-backing retirement scans
+dominant in the selected interval. The walk visits retained attribute capacity,
+including inactive backing, on frame return; this does not establish that native
+finalizer callbacks ran. Nested copies are confirmed in ownership-fact storage
+and per-register retrieval, token/cell returns and result publication. Copies
+and grown helper scratch arrays can enlarge the backing scanned on later calls,
+even after logical reset or ENDLIFE. Exact per-helper CPU weights remain
+unresolved. The separate deferred, unselected
+[`VM-FINALIZER-SCAN-01`](../../../performance/ROADMAP.md#candidate-detail-and-deferred-ideas)
+owns any proposed VM scan change.
+
+The bounded observer confirms fewer constructed nodes/phis and core reductions
+than the earlier candidate, without a practical elapsed gain. Smaller core work
+is not an elapsed result, and different useful cleanup outputs do not support an
+equivalent-output speed ratio. The native optimizer independently achieves the
+alias-copy elimination, but retains different broader output and has narrower
+component duties and separate budgets.
+
+The proposed next boundary is cheap pure internal accounting/cap tightening,
+while retaining checked public, callback and publication stale-owner obligations.
+A bounded incoming-edge index and an exact rejected-copy witness remain proposed
+investigations. No implementation, VM change or automatic repair queue is
+selected; further work awaits Adrian's disposition. Generic/IR primitive success
+remains separate from every open RXAS integration criterion.
 
 ### COST-STEP24 — VM build-mode comparison and SSA assessment complete
 
@@ -510,6 +636,36 @@ and 3 maximum optimization where slower analysis is acceptable. These numbers
 are illustrative, not a CLI/level contract or a claim of native coverage.
 Exact mapping, defaults and any higher maximum-level budgets need a later
 decision; they cannot change this SSA comparison's 1M/64MiB allowance.
+
+**Future application selection:** an application/optimization level should state
+the required fact capabilities, elapsed/memory goals and cumulative resource
+caps; a compatible algorithm is a private implementation choice. Selection may
+use measured input size, demand and scaling, rather than assume SSA is always
+faster or smaller. Any optional fallback uses only the same remaining allowance
+and validated reusable preparation from the exact owner, never two full-budget
+analyses. Facts and numeric IDs stay producer-scoped; equal IDs or saved bytes
+do not make results interchangeable. This is a policy direction, not a new
+selection/fallback engine. The current comparison forces SSA and exposes its
+failures; policy cannot waive its hand outcomes or material gate. Current
+L-versus-L evidence establishes no native-C memory/speed advantage. Historical
+memory motivations remain unverified here; future scaling measurements must
+separate declared logical bytes from physical heap/RSS.
+
+**Priority future consumer — RXAS-AGGREGATE-COPY-01:** eliminate whole-object
+receiver copies used only to read or update a child, especially in Level G
+container code. Reuse shared IR/RXAS definition/use, component, alias and effect
+facts. A getter may read the original parent and copy only the requested child
+when an owned result is required. Copy-update-writeback may become a direct
+update only when the temporary and old parent are unobserved, do not escape and
+the copy's effects are equivalent. A genuine value copy such as
+`b = a; b.child = 3` must preserve `a`. Preserve evaluation order, flags/cursors,
+reference lifetime and observable native COPY hooks. Compiler receiver lowering
+([LB-COPY-01](../../../docs/ROADMAP.md#level-b-aggregate-copying-and-checked-borrows-proposal))
+and downstream generic RXAS repair are distinct consumers; the latter is a
+[deferred priority](../../../performance/ROADMAP.md#candidate-detail-and-deferred-ideas),
+not a pass commissioned by this SSA block. Later optimization levels should
+select it through measured cost and output quality.
+
 All **TGT-AC01–12 / TGT-STEP01–08** remain open and unassigned in the
 [retained future profile](doc/inlining.md#future-complete-level-l-target-toolchain-profile).
 Preserve full grammar/codec, exact module/initializer/provenance, lifecycle,

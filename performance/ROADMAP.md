@@ -305,7 +305,7 @@ immediate work; January/February is not a reason to postpone their repair.
 | PERF-COMPILE-LATENCY-01 | Can a no-optimizer assembler build and in-memory RXC-to-RXAS handoff materially shorten compile/load/first-result without losing diagnostics or correctness? | Compare current `rxc -n`/`rxas -n` and file-based `crexx` against in-memory text and, only if justified, typed handoff; report cold/repeated latency, RSS, artifact/package size and later execution cost separately. The [compiler-profile roadmap](../docs/ROADMAP.md#compiler-profiles-and-low-latency-compilation--comp-pipe-01) owns language and architecture decisions. |
 | PERF-RUNTIME-01 / PERF-REVIEW-01 / PERF-NEXT-02 | Which numeric/conversion, string-copy, signal or object/graph costs remain material? | Current profiles and representative workloads, including C/G/L and real consumers; equivalent semantics, ownership and exact negative controls. |
 | VM-PROFILER-COST-01 | Can exact census lookup and temporary trace storage avoid disproportionate profiling overhead on call-heavy programs? | Preserve counts, identities, status/overflow and unwind/restoration accounting; compare instrumentation perturbation against ordinary execution before trusting CPU attribution. Deferred; no implementation selected. |
-| VM-FINALIZER-SCAN-01 | Can frame retirement skip its owned-payload scan when no finalizer-bearing payload could have entered that activation? | Prove clean owned backing at entry and a conservative no-false-negative change indicator across payload set/copy/move, nested and inactive attributes, native callbacks, ancestor aliases and worker transfer. Preserve once-only cleanup on every exit; first measure whether the scan is material. |
+| VM-FINALIZER-SCAN-01 | Can frame retirement skip its owned-payload scan when no finalizer-bearing payload could have entered that activation? | Prove clean owned backing at entry and a conservative no-false-negative change indicator across payload set/copy/move, nested and inactive attributes, native callbacks, ancestor aliases and worker transfer. Preserve once-only cleanup on every exit. Bounded call-heavy Level L evidence establishes material scan cost; no mechanism is selected. |
 | PERF-LINK-01 | Can loading, binding, dead-code or artifact work improve real application lifecycle? | Separate startup/steady-state/memory/artifact verdicts with late-load, plugin and installed-application correctness. |
 
 The candidate descriptions below remain the detailed idea ledger. Inclusion
@@ -370,6 +370,20 @@ are recorded here or appeared in the completed programme ledger:
   finalisation, hoisting, and late-inlining consumers. Start from a current
   profile and reuse the graph/proof service; do not broaden an unsupported
   inline shape as a shortcut.
+- `RXAS-AGGREGATE-COPY-01` (under `PERF-COMPILER-01`; priority, implementation
+  deferred): remove whole-aggregate receiver copies used only for a child read
+  or a proved copy-update-writeback, especially in Level G containers. Reuse
+  shared IR/RXAS definition/use, alias, component and effect facts. Getters can
+  read the parent and produce only the required owned child; direct updates
+  require an unobserved, nonescaping temporary/old parent and equivalent copy
+  effects. Preserve genuine value-copy independence, evaluation order,
+  cursors/flags, reference lifetime and observable native COPY hooks. Independent
+  getter/update targets and a retained-copy negative precede measured elapsed
+  and memory comparisons; emitted COPY counts alone do not prove physical cost.
+  This downstream consumer is distinct from compiler
+  [LB-COPY-01](../docs/ROADMAP.md#level-b-aggregate-copying-and-checked-borrows-proposal).
+  Recording it selects no pass, default optimization level, language, ISA or VM
+  change; the current shared SSA increment supplies facts, not this rewrite.
 - `RXAS-COMPONENT-PACK-01` (under `PERF-COMPILER-01`; deferred): consider
   sharing a physical register between overlapping live ranges whose published
   component sets are disjoint. Canonical read/write/kill facts must prove every
@@ -416,9 +430,16 @@ are recorded here or appeared in the completed programme ledger:
   Require unchanged accounting and a bounded ordinary-versus-instrumented
   comparison before claiming better attribution. No profiler, VM, API or mode
   change is selected; current counts remain diagnostic, not CPU percentages.
-- `VM-FINALIZER-SCAN-01` (deferred, unselected; recorded 2 November 2026):
+- `VM-FINALIZER-SCAN-01` (deferred, unselected; evidence updated 8 November 2026):
   native finalizers are expected to be uncommon, while ordinary frame retirement
-  currently scans owned locals, `a0` and owned attribute backing. Consider a
+  currently scans owned locals, `a0` and owned attribute backing. Bounded
+  profiling-off native sampling of the frozen
+  [Level L cleanup candidate](../research/level-l/toolchain/PLAN.md) found that
+  scan dominant in the selected call-heavy interval. Recursive scan samples do
+  not establish actual finalizer callbacks. Nested object copies and grown
+  helper scratch arrays leave retained backing that later returns revisit;
+  exact per-helper CPU weights remain unresolved. This is workload-specific
+  cost evidence, not a portfolio gain or implementation selection. Consider a
   sticky conservative frame indication or a monotonic payload-generation
   counter captured at clean frame entry. An unchanged counter may skip only
   that payload scan; any possible insertion, copy or move of a finalizer-bearing

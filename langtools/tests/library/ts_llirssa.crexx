@@ -1,0 +1,368 @@
+/* cREXX License (MIT). Independent sparse-definition and typed-slot facts. */
+options levelb
+import rxfnsb
+import llir
+import llirgraph
+import llirssa
+import llirssair
+
+main: procedure = .int
+  failures = orderedjoins() + guardedjoin() + cycles() + symbolicjoins() + straightchain() + roots() + typedslots() + refusal()
+  say 'failures=' || failures
+  return failures
+
+check: procedure = .int
+  arg condition = .int, message = .string
+  if condition then return 0
+  say 'FAIL:' message
+  return 1
+
+/** A deliberately finite hand lattice. Zero is pending; 1 and 2 are distinct
+ * dirty/absent facts, 11 and 12 are distinct constants, and 3 is overdefined.
+ * The reducer has no graph, IR, alias or native-analysis access. */
+handfacts: class implements .llirssa..reducer
+  *: factory
+    return
+  valid: method = .int
+    return 1
+  identity: method = .int
+    return 72301
+  truth: method = .int
+    arg token = .int
+    if token = 0 then return 0
+    if token = 11 then return 1
+    if token = 12 then return 2
+    return 3
+  reduce: method = .int
+    arg kind = .int, tag = .int, inputs = .int[], previous = .int
+    if kind = 4 then return 3
+    answer = 0
+    if kind = 2 & tag = 1 then answer = inputs[1]
+    else if kind = 2 & tag = 2 then do
+      if inputs[1] = 11 then answer = 12
+      else if inputs[1] <> 0 then answer = 3
+    end
+    else if kind = 2 & tag = 4 then answer = 2
+    else if kind = 2 & tag = 5 then answer = 3
+    else do i = 1 to inputs[0]
+      value = inputs[i]
+      if value = 0 then iterate
+      if answer = 0 then answer = value
+      else if answer <> value then do; answer = 3; leave; end
+    end
+    if previous = 0 then return answer
+    if answer = 0 then return previous
+    if previous <> answer then return 3
+    return answer
+
+/** Two edges from the same predecessor carry opposite versions. Both joins
+ * have the same unordered leaves, but their edge-labelled selections differ.
+ * A third component has identical inputs; a fourth remains dirty. */
+orderedjoins: procedure = .int
+  schema = .llir..schema(); contract = schema.finish()
+  draft = .llir..builder(contract); at = draft.synthetic('ordered sparse joins')
+  fn = draft.function('diamond',contract.voidtype())
+  entry = fn.block('entry'); join = fn.block('join')
+  condition = entry.constant(contract.boolean(),'true',at)
+  call entry.branch(condition,join,join,at); call join.returnvoid(at)
+  source = draft.finish(); saved = source.binary()
+  index = .llirgraph..index(reference source)
+  failures = check(source.error() = '' & index.status() = 'ok','parallel-edge graph verifies')
+  if index.status() <> 'ok' then return failures
+  ssa = .llirssa..graph(reference index,'fixture.ordered')
+  a = ssa.key(fn.id(),'cell.integer'); b = ssa.key(fn.id(),'cell.other')
+  flag = ssa.key(fn.id(),'cell.flag'); dirty = ssa.key(fn.id(),'cell.dirty')
+  one = ssa.atom(entry.id(),11); two = ssa.atom(entry.id(),12)
+  empty = ssa.atom(entry.id(),2); missing = ssa.atom(entry.id(),1)
+  pendingcondition = ssa.node(entry.id(),1,1); call ssa.input(pendingcondition,1,pendingcondition)
+  call ssa.entry(a,one); call ssa.entry(b,two)
+  call ssa.entry(flag,empty); call ssa.entry(dirty,missing)
+  firstedge = index.edgeid(index.lastop(entry.id()),1); secondedge = index.edgeid(index.lastop(entry.id()),2)
+  call ssa.guard(firstedge,pendingcondition,1); call ssa.guard(secondedge,pendingcondition,2)
+  call ssa.edgeexit(firstedge,a,one); call ssa.edgeexit(secondedge,a,two)
+  call ssa.edgeexit(firstedge,b,two); call ssa.edgeexit(secondedge,b,one)
+  ignored = ssa.close()
+  avalue = ssa.readentry(join.id(),a); bvalue = ssa.readentry(join.id(),b)
+  flagvalue = ssa.readentry(join.id(),flag); dirtyvalue = ssa.readentry(join.id(),dirty)
+  failures = failures + check(ignored & firstedge <> secondedge & avalue <> bvalue,'distinct edge versions produce distinct join nodes')
+  failures = failures + check(ssa.inputs(avalue) = 2 & ssa.inputs(bvalue) = 2,'parallel predecessor edges remain two inputs')
+  failures = failures + check(ssa.phiedge(avalue,1) = firstedge & ssa.phiedge(avalue,2) = secondedge,'phi preserves actual incoming edge order')
+  failures = failures + check(ssa.inputnode(avalue,1) = one & ssa.inputnode(avalue,2) = two & ssa.inputnode(bvalue,1) = two & ssa.inputnode(bvalue,2) = one,'reversed edge selection is not unordered-leaf equality')
+  caught = 0; value = .int
+  do; value = ssa.fact(avalue); on signal; caught = 1; end
+  failures = failures + check(caught,'unpublished sparse fact read signals')
+  caught = 0
+  do; value = ssa.symbol(avalue); on signal; caught = 1; end
+  failures = failures + check(caught,'unpublished symbolic identity read signals')
+  ignored = ssa.seal(); reducer = .handfacts()
+  solved = ssa.solve(reducer)
+  failures = failures + check(ignored & solved & ssa.status() = 'ok','ordered graph settles')
+  if ssa.status() <> 'ok' then do; say ssa.message(); return failures; end
+  failures = failures + check(ssa.fact(avalue) = 3 & ssa.fact(bvalue) = 3,'different branch constants are not a constant')
+  failures = failures + check(ssa.equivalent(avalue,avalue) & ssa.equivalent(avalue,bvalue) = 0,'an overdefined phi retains exact identity without unordered-leaf equality')
+  failures = failures + check(ssa.fact(pendingcondition) = 3,'unresolved condition enables both edges before final publication')
+  failures = failures + check(ssa.fact(flagvalue) = 2 & ssa.fact(dirtyvalue) = 1,'component keys preserve absent versus dirty')
+  failures = failures + check(ssa.matches(reference index) & bin2x(saved) == bin2x(source.binary()),'sparse analysis preserves exact source')
+  foreign = index
+  failures = failures + check(ssa.matches(reference foreign) = 0,'equal copied index is a foreign owner')
+  index = .llirgraph..index(reference source)
+  failures = failures + check(ssa.matches(reference index) = 0,'replacing bound index expires sparse graph')
+  caught = 0
+  do; value = ssa.fact(avalue); on signal; caught = 1; end
+  failures = failures + check(caught,'stale sparse fact read signals')
+  caught = 0
+  do; value = ssa.firstuse(avalue); on signal; caught = 1; end
+  failures = failures + check(caught,'stale reverse-use read signals')
+  return failures
+
+/** An atomic false guard enables only the false-labelled edge. Its untaken
+ * sibling cannot poison the join, even though both remain in its topology. */
+guardedjoin: procedure = .int
+  schema = .llir..schema(); contract = schema.finish()
+  draft = .llir..builder(contract); at = draft.synthetic('guarded sparse join')
+  fn = draft.function('guarded',contract.voidtype()); entry = fn.block('entry'); join = fn.block('join')
+  condition = entry.constant(contract.boolean(),'false',at)
+  call entry.branch(condition,join,join,at); call join.returnvoid(at)
+  source = draft.finish(); index = .llirgraph..index(reference source)
+  failures = check(index.status() = 'ok','guarded source verifies')
+  if index.status() <> 'ok' then return failures
+  ssa = .llirssa..graph(reference index,'fixture.guard')
+  key = ssa.key(fn.id(),'value'); one = ssa.atom(entry.id(),11); two = ssa.atom(entry.id(),12)
+  call ssa.entry(key,one)
+  firstedge = index.edgeid(index.lastop(entry.id()),1); secondedge = index.edgeid(index.lastop(entry.id()),2)
+  call ssa.edgeexit(firstedge,key,one); call ssa.edgeexit(secondedge,key,two)
+  call ssa.guard(firstedge,one,1); call ssa.guard(secondedge,one,2)
+  ignored = ssa.close(); value = ssa.readentry(join.id(),key)
+  ignored = ssa.seal(); reducer = .handfacts(); solved = ssa.solve(reducer)
+  failures = failures + check(ignored & solved & ssa.status() = 'ok','atomic guard graph settles')
+  if ssa.status() <> 'ok' then do; say ssa.message(); return failures; end
+  failures = failures + check(ssa.fact(value) = 11,'only the compatible guarded edge contributes a value')
+  return failures
+
+/** The unchanged loop value is a trivial cyclic phi. A distinct cyclic term
+ * changes its input and must become overdefined. A pure pending cycle has no
+ * entry proof and must settle unknown, including its reverse users. */
+cycles: procedure = .int
+  schema = .llir..schema(); contract = schema.finish()
+  draft = .llir..builder(contract); at = draft.synthetic('finite sparse cycles')
+  fn = draft.function('cycles',contract.voidtype())
+  entry = fn.block('entry'); head = fn.block('head'); body = fn.block('body'); done = fn.block('done')
+  call entry.jump(head,at); condition = head.constant(contract.boolean(),'true',at)
+  call head.branch(condition,body,done,at); call body.jump(head,at); call done.returnvoid(at)
+  source = draft.finish(); saved = source.binary(); index = .llirgraph..index(reference source)
+  failures = check(source.error() = '' & index.status() = 'ok','cyclic sparse graph verifies')
+  if index.status() <> 'ok' then return failures
+  ssa = .llirssa..graph(reference index,'fixture.cycles')
+  same = ssa.key(fn.id(),'same'); changing = ssa.key(fn.id(),'changing')
+  strong = ssa.key(fn.id(),'strong'); weak = ssa.key(fn.id(),'weak')
+  one = ssa.atom(entry.id(),11); two = ssa.atom(body.id(),12)
+  call ssa.entry(same,one); call ssa.entry(changing,one)
+  call ssa.entry(strong,one); call ssa.entry(weak,one)
+  change = ssa.node(body.id(),2,1)
+  maywrite = ssa.node(body.id(),3,2)
+  pending = ssa.node(entry.id(),1,1); dependent = ssa.node(entry.id(),1,1)
+  call ssa.input(pending,1,pending); call ssa.input(dependent,1,pending)
+  call ssa.define(body.id(),changing,change)
+  call ssa.define(body.id(),strong,two); call ssa.define(body.id(),weak,maywrite)
+  ignored = ssa.close()
+  samebody = ssa.readentry(body.id(),same); samehead = ssa.readentry(head.id(),same)
+  changedhead = ssa.readentry(head.id(),changing)
+  call ssa.input(change,1,ssa.readentry(body.id(),changing))
+  call ssa.input(maywrite,1,ssa.readentry(body.id(),weak)); call ssa.input(maywrite,2,two)
+  strongafter = ssa.exit(body.id(),strong); weakafter = ssa.exit(body.id(),weak)
+  ignored = ssa.seal(); reducer = .handfacts(); solved = ssa.solve(reducer)
+  failures = failures + check(ignored & solved & ssa.status() = 'ok','finite cyclic graph settles')
+  if ssa.status() <> 'ok' then do; say ssa.message(); return failures; end
+  failures = failures + check(ssa.fact(samehead) = 11 & ssa.fact(samebody) = 11 & ssa.nodekind(samehead) = 1,'body-first cyclic trivial phis collapse to their anchored constant')
+  failures = failures + check(ssa.fact(changedhead) = 3,'changing loop does not equate repeated static writer values')
+  failures = failures + check(ssa.fact(strongafter) = 12 & ssa.fact(weakafter) = 3,'strong definition replaces while explicit may-write preserves old possibility')
+  failures = failures + check(ssa.fact(pending) = 3 & ssa.fact(dependent) = 3,'unanchored pending cycle and reverse user settle unknown')
+  failures = failures + check(ssa.nodes() < 100 & ssa.reductions() < 1000,'cycle does not expand node identities per iteration')
+  failures = failures + check(bin2x(saved) == bin2x(source.binary()),'cyclic solve leaves frozen IR unchanged')
+  return failures
+
+/** A stable loop carries one nontrivial diamond phi. Its two possible values
+ * forbid a constant claim; unchanged transport still has the same symbolic
+ * value. The observed input is discovered through the core reverse-use index.
+ */
+symbolicjoins: procedure = .int
+  schema = .llir..schema(); contract = schema.finish()
+  draft = .llir..builder(contract); at = draft.synthetic('stable multialternative identity')
+  fn = draft.function('symbolic',contract.voidtype())
+  entry = fn.block('entry'); left = fn.block('left'); right = fn.block('right'); join = fn.block('join')
+  head = fn.block('head'); body = fn.block('body'); done = fn.block('done')
+  condition = entry.constant(contract.boolean(),'true',at); call entry.branch(condition,left,right,at)
+  call left.jump(join,at); call right.jump(join,at); call join.jump(head,at)
+  repeat = head.constant(contract.boolean(),'true',at); call head.branch(repeat,body,done,at)
+  call body.jump(head,at); call done.returnvoid(at)
+  source = draft.finish(); index = .llirgraph..index(reference source)
+  failures = check(source.error() = '' & index.status() = 'ok','stable multialternative source verifies')
+  if index.status() <> 'ok' then return failures
+  ssa = .llirssa..graph(reference index,'fixture.symbolic')
+  key = ssa.key(fn.id(),'value'); one = ssa.atom(left.id(),11); two = ssa.atom(right.id(),12)
+  call ssa.entry(key,one); call ssa.define(left.id(),key,one); call ssa.define(right.id(),key,two)
+  observed = ssa.node(done.id(),1,1)
+  ignored = ssa.close(); carried = ssa.readentry(body.id(),key); joined = ssa.readentry(join.id(),key)
+  call ssa.input(observed,1,ssa.readentry(done.id(),key))
+  ignored = ssa.seal(); reducer = .handfacts(); solved = ssa.solve(reducer)
+  failures = failures + check(ignored & solved & ssa.status() = 'ok','stable multialternative graph settles')
+  if ssa.status() <> 'ok' then do; say ssa.message(); return failures; end
+  failures = failures + check(ssa.fact(joined) = 3 & ssa.fact(carried) = 3 & ssa.fact(observed) = 3,'multialternative identity establishes no scalar constant')
+  failures = failures + check(ssa.nodekind(joined) = 3 & ssa.equivalent(joined,carried),'loop transport retains its exact nontrivial phi anchor')
+  found = 0; use = ssa.firstuse(joined)
+  do while use > 0
+    if ssa.useconsumer(use) = observed then found = found + (ssa.useordinal(use) = 1)
+    use = ssa.nextuse(use)
+  end
+  failures = failures + check(found = 1,'sealed reverse uses identify the actual observed operand once')
+  return failures
+
+/** Straight points have no selection duty. A backward demand followed by all
+ * earlier entries reuses the sole seed, allocating no transient per-point phi.
+ */
+straightchain: procedure = .int
+  i = .int
+  schema = .llir..schema(); contract = schema.finish()
+  draft = .llir..builder(contract); at = draft.synthetic('compressed straight demand')
+  fn = draft.function('straight',contract.voidtype()); current = fn.block('entry')
+  blocks = .int[]; blocks[1] = current.id()
+  do i = 2 to 64
+    next = fn.block('point' || i); call current.jump(next,at); current = next; blocks[i] = current.id()
+  end
+  call current.returnvoid(at)
+  source = draft.finish(); index = .llirgraph..index(reference source)
+  failures = check(source.error() = '' & index.status() = 'ok','straight demand source verifies')
+  if index.status() <> 'ok' then return failures
+  ssa = .llirssa..graph(reference index,'fixture.straight')
+  key = ssa.key(fn.id(),'value'); seed = ssa.atom(blocks[1],11); call ssa.entry(key,seed)
+  ignored = ssa.close(); value = ssa.readentry(blocks[64],key)
+  same = value = seed
+  do i = 1 to 64; same = same & ssa.readentry(blocks[i],key) = seed; end
+  failures = failures + check(same & ssa.nodes() = 1,'straight demands memoize the seed without per-point phi allocation')
+  ignored = ssa.seal(); reducer = .handfacts(); solved = ssa.solve(reducer)
+  failures = failures + check(ignored & solved & ssa.status() = 'ok','compressed straight graph settles')
+  if ssa.status() <> 'ok' then do; say ssa.message(); return failures; end
+  failures = failures + check(ssa.fact(value) = 11 & ssa.symbol(value) = seed,'straight memoization preserves its independent fact and identity')
+  return failures
+
+/** A function-entry backedge cannot erase the initial activation's seed.
+ * An unreachable predecessor cannot contribute a different definition. */
+roots: procedure = .int
+  schema = .llir..schema(); contract = schema.finish()
+  draft = .llir..builder(contract); at = draft.synthetic('entry and unreachable sparse inputs')
+  fn = draft.function('roots',contract.voidtype())
+  head = fn.block('head'); done = fn.block('done'); dead = fn.block('dead')
+  condition = head.constant(contract.boolean(),'true',at)
+  call head.branch(condition,head,done,at); call done.returnvoid(at); call dead.jump(done,at)
+  source = draft.finish(); index = .llirgraph..index(reference source)
+  failures = check(source.error() = '' & index.status() = 'ok' & index.reachable(dead.id()) = 0,'entry-loop graph verifies with a disconnected predecessor')
+  if index.status() <> 'ok' then return failures
+  ssa = .llirssa..graph(reference index,'fixture.roots')
+  changed = ssa.key(fn.id(),'entry.changed'); preserved = ssa.key(fn.id(),'dead.only')
+  one = ssa.atom(head.id(),11); two = ssa.atom(head.id(),12)
+  call ssa.entry(changed,one); call ssa.entry(preserved,one)
+  call ssa.define(head.id(),changed,two); call ssa.define(dead.id(),preserved,two)
+  ignored = ssa.close(); initial = ssa.readentry(head.id(),changed); arrived = ssa.readentry(done.id(),preserved)
+  ignored = ssa.seal(); reducer = .handfacts(); solved = ssa.solve(reducer)
+  failures = failures + check(ignored & solved & ssa.status() = 'ok','entry-loop sparse graph settles')
+  if ssa.status() <> 'ok' then do; say ssa.message(); return failures; end
+  failures = failures + check(ssa.fact(initial) = 3,'entry seed and backedge version both reach function entry')
+  failures = failures + check(ssa.fact(arrived) = 11,'disconnected predecessor cannot poison a reachable fact')
+  return failures
+
+/** These facts come through the real typed-slot adapter, not hand-inserted
+ * graph definitions. The condition is a defined, unknown argument. */
+typedslots: procedure = .int
+  schema = .llir..schema(); family = schema.family('sparse.fixture',1)
+  integer = family.type('integer',.llir..intcodec() as .object); contract = schema.finish()
+  draft = .llir..builder(contract); at = draft.synthetic('typed sparse slots')
+  fn = draft.function('slots',contract.voidtype()); argument = fn.argument(contract.boolean()); secondargument = fn.argument(contract.boolean())
+  entry = fn.block('entry'); left = fn.block('left'); right = fn.block('right'); join = fn.block('join'); dead = fn.block('dead')
+  a = fn.slot('same',integer); b = fn.slot('different',integer); c = fn.slot('partial',integer)
+  seven = entry.constant(integer,'7',at); call entry.store(a,seven,at)
+  condition = entry.readarg(argument,at); othercondition = entry.readarg(secondargument,at); call entry.branch(condition,left,right,at)
+  eleven = left.constant(integer,'11',at); call left.store(a,eleven,at)
+  call left.store(b,eleven,at); call left.store(c,eleven,at); call left.jump(join,at)
+  same = right.constant(integer,'11',at); call right.store(a,same,at)
+  twelve = right.constant(integer,'12',at); call right.store(b,twelve,at); call right.jump(join,at)
+  reada = join.load(a,at); readb = join.load(b,at); readc = join.load(c,at); call join.returnvoid(at)
+  poison = dead.constant(integer,'99',at); call dead.store(a,poison,at); call dead.jump(join,at)
+  other = draft.function('independent',contract.voidtype()); otherentry = other.block('entry')
+  untouched = other.slot('same',integer); otherread = otherentry.load(untouched,at); call otherentry.returnvoid(at)
+  source = draft.finish(); saved = source.binary(); index = .llirgraph..index(reference source)
+  failures = check(source.error() = '' & index.status() = 'ok','typed-slot graph verifies')
+  if index.status() <> 'ok' then return failures
+  slots = .llirssair..analysis(reference index)
+  failures = failures + check(slots.status() = 'ok','typed-slot adapter settles: ' || slots.message())
+  if slots.status() <> 'ok' then return failures
+  graph_ref = slots.graph(); graph = dereference graph_ref; opaque = 0
+  do n = 1 to graph.nodes()
+    if graph.nodekind(n) = 1 & graph.nodeblock(n) = entry.id() then do
+      if graph.fact(n) = 1 then opaque = opaque + 1
+    end
+  end
+  failures = failures + check(slots.value(condition.id()) = slots.value(othercondition.id()) & opaque = 2,'equal unknown fact tokens retain two distinct argument definitions')
+  arena = dereference source.storage()
+  loadop = arena.get(4,reada.id(),1); leftconstant = arena.get(4,eleven.id(),1); storeop = index.nextop(leftconstant)
+  before = slots.slotbefore(storeop,a.id()); after = slots.slotafter(storeop,a.id())
+  joined = slots.slotbefore(loadop,a.id()); value = slots.value(reada.id())
+  failures = failures + check(slots.known(before) & slots.known(after) & slots.known(joined) & slots.known(value),'typed store points and equal-arm join are constant')
+  if slots.known(before) & slots.known(after) & slots.known(joined) & slots.known(value) then do
+    beforebits = slots.constant(before); afterbits = slots.constant(after)
+    joinedbits = slots.constant(joined); valuebits = slots.constant(value)
+    failures = failures + check(<at..i64>(0) beforebits = 7 & <at..i64>(0) afterbits = 11 & <at..i64>(0) joinedbits = 11 & <at..i64>(0) valuebits = 11,'actual typed store and load values match hand facts')
+    <at..i64>(0) valuebits = 99; freshbits = slots.constant(value)
+    failures = failures + check(<at..i64>(0) freshbits = 11,'constant query returns an owned binary')
+  end
+  different = slots.value(readb.id()); partial = slots.value(readc.id()); independent = slots.value(otherread.id())
+  failures = failures + check(slots.known(different) = 0 & slots.known(partial) = 0 & different <> partial,'defined unknown and a possibly dirty slot stay distinct')
+  failures = failures + check(partial = independent & slots.known(independent) = 0,'separate function entry does not inherit another frame definition')
+  failures = failures + check(bin2x(saved) == bin2x(source.binary()),'typed-slot overlay leaves core no-phi IR unchanged')
+  return failures
+
+/** The helper carries the actual index reference through unchanged. Its
+ * returned graph owns analysis data and does not borrow a helper-local index. */
+bounded: procedure = .llirssa..graph
+  arg owner = reference .llirgraph..index, functionid = .int, block = .int, work = 1000000, bytes = 67108864
+  ssa = .llirssa..graph(owner,'fixture.refusal',work,bytes)
+  if wordpos(ssa.status(),'invalid limit') > 0 then return ssa
+  key = ssa.key(functionid,'value')
+  if wordpos(ssa.status(),'invalid limit') > 0 then return ssa
+  one = ssa.atom(block,11)
+  if wordpos(ssa.status(),'invalid limit') > 0 then return ssa
+  call ssa.entry(key,one)
+  ignored = ssa.close()
+  if wordpos(ssa.status(),'invalid limit') > 0 then return ssa
+  value = ssa.readentry(block,key)
+  ignored = ssa.seal()
+  if wordpos(ssa.status(),'invalid limit') > 0 then return ssa
+  reducer = .handfacts(); ignored = ssa.solve(reducer)
+  return ssa
+
+refusal: procedure = .int
+  schema = .llir..schema(); contract = schema.finish()
+  draft = .llir..builder(contract); at = draft.synthetic('atomic sparse refusal')
+  fn = draft.function('refusal',contract.voidtype()); entry = fn.block('entry'); call entry.returnvoid(at)
+  source = draft.finish(); saved = source.binary(); index = .llirgraph..index(reference source)
+  failures = check(index.status() = 'ok','refusal source verifies')
+  if index.status() <> 'ok' then return failures
+  complete = bounded(reference index,fn.id(),entry.id())
+  failures = failures + check(complete.status() = 'ok','ordinary sparse allowance completes')
+  if complete.status() <> 'ok' then do; say complete.message(); return failures; end
+  work = complete.usedwork()
+  tinywork = bounded(reference index,fn.id(),entry.id(),1)
+  tinybytes = bounded(reference index,fn.id(),entry.id(),1000000,1)
+  late = bounded(reference index,fn.id(),entry.id(),work - 1)
+  failures = failures + check(tinywork.status() = 'limit' & tinybytes.status() = 'limit' & late.status() = 'limit','early work, storage and exact late allowance refuse')
+  caught = 0; value = .int
+  do; value = late.fact(1); on signal; caught = 1; end
+  failures = failures + check(caught & complete.valid() & complete.matches(reference index),'refused graph publishes no fact and preserves prior result')
+  querylimit = bounded(reference index,fn.id(),entry.id()); ignored = querylimit.limitremaining(0,0)
+  caught = 0
+  do; value = querylimit.symbol(1); on signal; caught = 1; end
+  failures = failures + check(ignored & caught & querylimit.status() = 'limit' & complete.valid(),'symbolic identity queries share the remaining cumulative allowance')
+  recovered = bounded(reference index,fn.id(),entry.id())
+  failures = failures + check(recovered.status() = 'ok' & recovered.usedwork() = work & bin2x(saved) == bin2x(source.binary()),'retry has the same complete duty and unchanged source')
+  refused = recovered.newnode(1,entry.id(),0,0,12)
+  failures = failures + check(refused = 0 & recovered.status() = 'invalid' & complete.valid(),'sealed helper cannot insert a new published fact')
+  return failures

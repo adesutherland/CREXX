@@ -1,6 +1,6 @@
 /* cREXX License (MIT). Point and edge facts over the shared target CFG. */
 options levelb
-namespace lltargetflow expose analysis analyse valuefact storagefact lifetimefact entryread entrycoveragefact entrydemand targetfact invocationfact abicallbackfact abirow abiresource ownedtreefact callbackfact conversionfact
+namespace lltargetflow expose analysis analyse valuefact storagefact lifetimefact entryread entrycoveragefact entrydemand targetfact invocationfact abicallbackfact abirow abiresource ownedtreefact callbackfact conversionfact cell eventvalue eventapplies payloadcallback resourceabsence derivedvalue committedignoreedge defaultignoreedge flagprojection maskedflagvalue offsetvalue
 import rxfnsb
 import llgraphobserve
 import llir
@@ -31,6 +31,103 @@ sameoperand: procedure = .int
   if leftvalue.owner() <> rightvalue.owner() | leftvalue.procedureid() <> rightvalue.procedureid() | leftvalue.slotid() <> rightvalue.slotid() | leftvalue.length() <> rightvalue.length() then return 0
   do i = 0 to leftvalue.length() - 1; if leftvalue.byte(i) <> rightvalue.byte(i) then return 0; end
   return 1
+
+/** Shared, input-only event reduction. Both point-state and sparse adapters
+ * use the published action/domain meaning; no instruction is interpreted here. */
+eventvalue: procedure = .lltargetflow..cell
+  arg action = .lltargettransfer..action, domain = .lltargettransfer..domain, definition = .int, mode = .string
+  if action.kind() = 'flagmask' & mode <> 'literal' then return .lltargetflow..cell('write',definition,0,'defined','unknown')
+  if mode = 'literal' | mode = 'capture' | mode = 'return' then do
+    literal = action.literal()
+    if action.kind() = 'flagmask' then literal = .lltarget..operand.integer((literal.index() <idiv> domain.maskbit()) % 2)
+    return .lltargetflow..cell('constant',definition,0,'defined','present',literal)
+  end
+  if mode = 'clear' then return .lltargetflow..cell('absent',definition,0,'defined','absent')
+  return .lltargetflow..cell('write',definition,0,'defined','unknown')
+/** Shared opaque derivation: it preserves availability/origins, not a
+ * newly evaluated arithmetic payload or a new opcode interpretation. */
+derivedvalue: procedure = .lltargetflow..cell
+  arg source = .lltargetflow..cell, definition = .int, ?relation = .lltargetflow..conversion
+  origins = source.origins(); conversion = .lltargetflow..conversion()
+  if ?relation then conversion = relation
+  return .lltargetflow..cell('derived',definition,source.entry(),source.availability(),'unknown',.lltarget..operand(),source.entryknown(),.lltargetflow..aliasproof(0,0,0),origins,conversion,source.originlimited())
+/** 0 is impossible, 1 definite, 2 a possible failure-phase action. */
+eventapplies: procedure = .int
+  arg action = .lltargettransfer..action, exceptional = .int, phase = 'unknown'
+  if exceptional = 0 then return action.path() = 'normal' | action.path() = 'all'
+  if action.path() <> 'failure' & action.path() <> 'all' then return 0
+  if action.phase() = 'none' | action.phase() = phase then return 1
+  if phase = 'before' & action.phase() = 'after' then return 0
+  return 2
+/** Ordered capture matching is the caller's obligation. This one predicate
+ * supplies the common native payload/tree callback condition. */
+payloadcallback: procedure = .int
+  arg detail = .string, nativebit = .int, presence = .string, known = .int, literal = .lltarget..operand
+  catalog = .llrxascatalog..catalog()
+  if detail = 'catalog.callback.payload' then do
+    if nativebit <> catalog.componentmask('reference') & nativebit <> catalog.componentmask('native-payload') then return 1
+    return presence <> 'absent'
+  end
+  if detail = 'catalog.callback.active-tree' & nativebit = catalog.componentmask('attribute-count') then do
+    if presence = 'absent' then return 0
+    if known & literal.kind() = 'I' then return literal.index() <> 0
+  end
+  return 1
+/** The common resource tuple uses independent component and lifetime facts.
+ * Bits are reference/native/active-tree/capacity absence, respectively. */
+resourceabsence: procedure = .int
+  arg live = .int, capacity = .int, referencepresence = .string, nativepresence = .string, attributepresence = .string, known = .int, literal = .lltarget..operand
+  if live & capacity then return 15
+  result = 0
+  if referencepresence = 'absent' then result = result + 1
+  if nativepresence = 'absent' then result = result + 2
+  empty = attributepresence = 'absent'
+  if known & literal.kind() = 'I' then empty = literal.index() = 0
+  if empty then result = result + 4
+  return result
+
+/** Pure selected-bit reduction. A missing bit is unknown, while ANY can
+ * use one known set bit. Both providers retain their own storage reads. */
+flagprojection: procedure = .int
+  arg states = .int[], bits = .int[], mask = .int, any = 0
+  catalog = .llrxascatalog..catalog()
+  if states[0] <> bits[0] | mask < 0 | mask > catalog.flagmask('readable') then return -1
+  remaining = mask; result = 0; overlap = .int
+  do i = 1 to states[0]
+    bit = bits[i]; assembler iand overlap,mask,bit
+    if overlap = 0 | (states[i] <> 0 & states[i] <> 1) then iterate
+    remaining = remaining - bit
+    if states[i] = 1 then do
+      if any then return 1
+      assembler ior result,result,bit
+    end
+  end
+  if remaining <> 0 then return -1
+  if any then return 0
+  return result
+maskedflagvalue: procedure = .lltargetflow..cell
+  arg bits = .int
+  if bits < 0 then return .lltargetflow..cell('write',0,0,'defined','unknown')
+  return .lltargetflow..cell('constant',0,0,'defined','present',.lltarget..operand.integer(bits))
+offsetvalue: procedure = .lltargetflow..cell
+  arg source = .lltargetflow..cell, offset = .int
+  if offset = 0 then return source
+  if source.literalkind() <> 'I' then return .lltargetflow..cell()
+  number = source.literalindex()
+  if offset > 0 then do; if number > 9223372036854775807 - offset then return .lltargetflow..cell(); end
+  if offset < 0 then do; if number < -9223372036854775808 - offset then return .lltargetflow..cell(); end
+  return .lltargetflow..cell('constant',0,0,'defined','present',.lltarget..operand.integer(number + offset))
+
+/** Pure certified delivery predicates shared by the point and sparse
+ * providers. Owners retain their own validity, scope and budget checks. */
+committedignoreedge: procedure = .int
+  arg edge = .lltargetcfg..edge
+  return edge.role() = 'skip' & edge.exposure() = 'program-default-ignore-async' & edge.asynchronous() & edge.phase() = 'after' & edge.complete() & edge.regioncomplete() & edge.coldactions() = 0
+defaultignoreedge: procedure = .int
+  arg edge = .lltargetcfg..edge
+  if edge.role() <> 'skip' | edge.targetblock() < 1 | edge.complete() = 0 | edge.regioncomplete() = 0 | edge.coldactions() <> 0 | edge.policyinstallation() <> 0 then return 0
+  if edge.exposure() = 'program-default-ignore' then return edge.asynchronous() = 0 & wordpos(edge.phase(),'before partial after') > 0
+  return committedignoreedge(edge)
 
 /** A sparse set for one executable continuation. */
 accessrow: class
@@ -780,9 +877,8 @@ cellarena: class
     owner = dereference _budget
     if owner.scratch(_cells[sourceid].bytes(),6) = 0 | owner.scaledwork(_cells[sourceid].comparework(),3) = 0 then return 0
     source_ref = reference _cells[sourceid]; source = dereference source_ref
-    origins = source.origins(); conversion = .lltargetflow..conversion()
-    if ?relation then conversion = relation
-    value = .cell('derived',definition,source.entry(),source.availability(),'unknown',.lltarget..operand(),source.entryknown(),.aliasproof(0,0,0),origins,conversion,source.originlimited())
+    if ?relation then value = derivedvalue(source,definition,relation)
+    else value = derivedvalue(source,definition)
     return intern(value)
   uncertain: method = .int
     arg id = .int
@@ -796,12 +892,7 @@ cellarena: class
   offset: method = .int
     arg id = .int, offset = .int
     if offset = 0 then return id
-    if _cells[id].literalkind() <> 'I' then return defaultid(1,0,0)
-    number = _cells[id].literalindex()
-    if offset > 0 then do; if number > 9223372036854775807 - offset then return defaultid(1,0,0); end
-    if offset < 0 then do; if number < -9223372036854775808 - offset then return defaultid(1,0,0); end
-    value = .cell('constant',0,0,'defined','present',.lltarget..operand.integer(number + offset))
-    return intern(value)
+    return intern(offsetvalue(_cells[id],offset))
   observedifference: method = .void
     arg contextid = .int, field = .string, storage = .int, domain = .int, old = .int, fresh = .int, oldtext = '', newtext = ''
     budget_ref = _budget; owner = dereference budget_ref
@@ -3632,38 +3723,38 @@ analysis: class
     arg current = .state, storage = .int, mask = .int, any = 0
     profile = dereference _transfers; catalog = .llrxascatalog..catalog()
     domain = .lltargettransfer..domain; value = .cell; literal = .lltarget..operand
-    remaining = mask; result = 0; bit = .int; overlap = .int; d = .int
+    states = .int[]; bits = .int[]; bit = .int; overlap = .int; d = .int
     if storage < 1 | current.ready() = 0 | mask < 0 | mask > catalog.flagmask('readable') then return -1
     if spend(1) = 0 then return -1
     if mask = 0 then return 0
+    if scratch(_domains,16) = 0 then return -1
     do d = 1 to _domains
       if spend(3) = 0 then return -1
       domain = profile.domain(d)
       if domain.kind() <> 'flag' then iterate
       bit = domain.nativebit(); assembler iand overlap,mask,bit
       if overlap = 0 then iterate
+      at = states[0] + 1; states[at] = -1; bits[at] = bit
       value = cellat(current,storage,d)
       if value.known() = 0 then iterate
       literal = value.literal()
       if literal.kind() <> 'I' then iterate
       if literal.index() <> 0 & literal.index() <> 1 then iterate
-      remaining = remaining - bit
-      if literal.index() = 1 then do
-        if any then return 1
-        assembler ior result,result,bit
+      states[at] = literal.index()
+      if any & literal.index() = 1 then do
+        if spend(states[0] * 3) = 0 then return -1
+        return flagprojection(states,bits,mask,any)
       end
     end
-    if remaining <> 0 then return -1
-    if any then return 0
-    return result
+    if spend(states[0] * 3) = 0 then return -1
+    return flagprojection(states,bits,mask,any)
   maskedflagid: method = .int
     arg current = .state, storage = .int, action = .lltargettransfer..action
     bits = flagbits(current,storage,action.offset())
     if _status <> 'building' & _status <> 'ok' then return 0
     /* No input-independent value identity is promised for unknown flags.
      * The integer is defined; ordinary transport retains that availability. */
-    if bits < 0 then return _arena.intern(.cell('write',0,0,'defined','unknown'))
-    return _arena.intern(.cell('constant',0,0,'defined','present',.lltarget..operand.integer(bits)))
+    return _arena.intern(maskedflagvalue(bits))
   addressindex: method = .lltarget..operand
     arg instruction = .lltargettransfer..instruction, view = .lltargettransfer..refview, current = .state, ids = .int[], cells = .int[]
     value = .cell; literal = .lltarget..operand()
@@ -3783,14 +3874,8 @@ analysis: class
     definition = (_storefunction[0] + action.id()) * _domains + domain
     if mode = 'capture' then definition = 0
     if action.kind() = 'flagmask' then do
-      value = .cell
-      if mode = 'literal' then do
-        profile = dereference _transfers; selected = profile.domain(domain); literal = action.literal()
-        literal = .lltarget..operand.integer((literal.index() <idiv> selected.maskbit()) % 2)
-        value = .cell('constant',definition,0,'defined','present',literal)
-      end
-      else value = .cell('write',definition,0,'defined','unknown')
-      return _arena.intern(value)
+      profile = dereference _transfers; selected = profile.domain(domain)
+      return _arena.intern(eventvalue(action,selected,definition,mode))
     end
     if mode = 'literal' | mode = 'capture' then return definitionid(action.id(),domain,mode,definition,action.literal())
     return definitionid(action.id(),domain,mode,definition)
@@ -3887,14 +3972,7 @@ analysis: class
     return 1
   applies: method = .int
     arg action = .lltargettransfer..action, exceptional = .int, phase = 'unknown'
-    if exceptional = 0 then return action.path() = 'normal' | action.path() = 'all'
-    if action.path() <> 'failure' & action.path() <> 'all' then return 0
-    if action.phase() = 'none' | action.phase() = phase then return 1
-    /* The edge is before any write; an explicitly after-write event cannot
-     * occur there. Other incomplete/partial phase relations are possible,
-     * never definite. */
-    if phase = 'before' & action.phase() = 'after' then return 0
-    return 2
+    return eventapplies(action,exceptional,phase)
   /** A possible exceptional observation still creates a may-read demand when
    * its complete ordered prefix leaves the instruction input unchanged.
    * Captures and reads do not change that state. The exact delegated call
@@ -4825,16 +4903,7 @@ analysis: class
       if wordpos(prior.effectkind(),'capture read observe') = 0 then untouched = 0
     end
     if matched = 0 | domain.kind() <> 'component' then return 1
-    if action.detail() = 'catalog.callback.payload' then do
-      if domain.nativebit() <> catalog.componentmask('reference') & domain.nativebit() <> catalog.componentmask('native-payload') then return 1
-      return _arena.presence(value) <> 'absent'
-    end
-    if action.detail() = 'catalog.callback.active-tree' & domain.nativebit() = catalog.componentmask('attribute-count') then do
-      if _arena.presence(value) = 'absent' then return 0
-      literal = _arena.literal(value)
-      if _arena.known(value) & literal.kind() = 'I' & literal.index() = 0 then return 0
-    end
-    return 1
+    return payloadcallback(action.detail(),domain.nativebit(),_arena.presence(value),_arena.known(value),_arena.literal(value))
   /** Only typed own-callback producers can disappear from point flow. The
    * native CFG remains a conservative supergraph. A nonempty complete action
    * inventory must independently disprove every callback from immutable entry
@@ -5255,23 +5324,19 @@ analysis: class
       ignored = spend(1)
       return .abiresource(reference self,0,0,0,0,0,0,0)
     end
-    referenceabsent = 0; nativeabsent = 0; activeempty = 0; capacityempty = 0
-    i = .int; d = .int; value = .cell; literal = .lltarget..operand
+    referencepresence = 'unknown'; nativepresence = 'unknown'; attribute = .cell()
+    i = .int; d = .int; mask = .int; value = .cell
     profile = dereference _transfers; catalog = .llrxascatalog..catalog()
     if spend(_resourcedomains[0] + 1) = 0 then return .abiresource(reference self,0,0,0,0,0,0,0)
     live = storage > 0 & current.lifetime(storage) = 'live' & current.generation(storage) > 0
-    capacityempty = live & current.capacityclean(storage)
     do i = 1 to _resourcedomains[0]
       d = _resourcedomains[i]; domain = profile.domain(d); value = cellat(current,storage,d)
-      if domain.nativebit() = catalog.componentmask('reference') then referenceabsent = value.presence() = 'absent'
-      if domain.nativebit() = catalog.componentmask('native-payload') then nativeabsent = value.presence() = 'absent'
-      if domain.nativebit() = catalog.componentmask('attribute-count') then do
-        literal = value.literal(); activeempty = value.presence() = 'absent'
-        if value.known() & literal.kind() = 'I' then activeempty = literal.index() = 0
-      end
+      if domain.nativebit() = catalog.componentmask('reference') then referencepresence = value.presence()
+      if domain.nativebit() = catalog.componentmask('native-payload') then nativepresence = value.presence()
+      if domain.nativebit() = catalog.componentmask('attribute-count') then attribute = value
     end
-    if capacityempty then do; referenceabsent = 1; nativeabsent = 1; activeempty = 1; end
-    return .abiresource(reference self,storage,current.generation(storage),live,referenceabsent,nativeabsent,activeempty,capacityempty)
+    mask = resourceabsence(live,current.capacityclean(storage),referencepresence,nativepresence,attribute.presence(),attribute.known(),attribute.literal())
+    return .abiresource(reference self,storage,current.generation(storage),live,mask % 2,(mask <idiv> 2) % 2,(mask <idiv> 4) % 2,(mask <idiv> 8) % 2)
   abicallstate: method = .lltargetflow..state
     arg operation = .int
     if operation > 0 & operation <= _capturepresent[0] then do; if _capturepresent[operation] then return checkpoint(_capture[operation]); end
@@ -7961,7 +8026,7 @@ analysis: class
    * only; the source operation's own effects still need their usual proof. */
   committedignore: method = .int
     arg edge = .lltargetcfg..edge
-    return edge.role() = 'skip' & edge.exposure() = 'program-default-ignore-async' & edge.asynchronous() & edge.phase() = 'after' & edge.complete() & edge.regioncomplete() & edge.coldactions() = 0
+    return committedignoreedge(edge)
   /** A certified default IGNORE continuation has no handler/cold effects.
    * Synchronous before/partial delivery does not commit the source operation;
    * consumers must still check all of that operation's possible effects. */
@@ -7975,9 +8040,7 @@ analysis: class
     edge = cfg.edge(edgeid)
     if edge.function() < 2 then return 0
     if _scope[edge.function()] = 0 then return 0
-    if edge.role() <> 'skip' | edge.targetblock() < 1 | edge.complete() = 0 | edge.regioncomplete() = 0 | edge.coldactions() <> 0 | edge.policyinstallation() <> 0 then return 0
-    if edge.exposure() = 'program-default-ignore' then return edge.asynchronous() = 0 & wordpos(edge.phase(),'before partial after') > 0
-    return committedignore(edge)
+    return defaultignoreedge(edge)
   /** One normal outcome plus neutral parallel delivery edges. Predecessor
    * rows count edges, including parallel copies, rather than source blocks.
    * Function entry has an additional implicit ingress absent from those rows. */

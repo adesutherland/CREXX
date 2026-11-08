@@ -818,6 +818,13 @@ ownershipfact: class
     if wordpos(_status,'proved unknown') = 0 | <refvalid>(_owner) = 0 then return 0
     profile = dereference _owner
     return profile.valid() & profile.identity() = _identity
+  /** Reuse requires the already prepared fact for this exact profile and
+   * procedure. Matching never starts another ownership construction. */
+  matches: method = .int
+    arg owner = reference .lltargettransfer..profile, functionid = .int
+    if _prepared = 0 | <refvalid>(owner) = 0 then return 0
+    if functionid <> _function | (_owner <refsame> owner) = 0 then return 0
+    return valid()
   status: method = .string
     call build()
     if _status = 'limit' | _status = 'invalid' then return _status

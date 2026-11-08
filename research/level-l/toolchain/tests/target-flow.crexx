@@ -799,6 +799,13 @@ ownedreferenceabsence: procedure = .int
   profile = .lltargettransfer..profile(reference target)
   inventory = profile.ownedtreeeffects(target.procedureid('leaf'))
   failures = failures + check(inventory.valid(),'structural ownership inventory needs no point/CFG owner ' || mode)
+  if mode = 0 then do
+    functionid = target.procedureid('leaf'); foreignprofile = profile
+    failures = failures + check(inventory.matches(reference profile,functionid),'prepared ownership fact matches its exact profile and procedure')
+    failures = failures + check(inventory.matches(reference foreignprofile,functionid) = 0 & inventory.matches(reference profile,target.procedureid('main')) = 0,'ownership matcher refuses a copied profile and a different procedure')
+    unprepared = profile.ownedtreeeffects(functionid)
+    failures = failures + check(unprepared.matches(reference profile,functionid) = 0,'ownership matching does not construct an unprepared fact')
+  end
   if mode = 0 | mode = 4 then do
     failures = failures + check(inventory.directidentityfree() & inventory.directingressfree(),'scalar/alias direct facets exclude identity and descriptor ingress ' || mode)
     failures = failures + check(inventory.operations() = 1 & inventory.operation(1) = points[8],'only the real register-return COPY hook needs detailed ownership facts ' || mode)
@@ -992,6 +999,7 @@ ownedtreeexposure: procedure = .int
   target = replacement.finish()
   failures = failures + check(tree.valid() = 0 & tree.status() = 'invalid' & tree.absent() = 0,'replacing the exact target invalidates owned-tree absence facts')
   failures = failures + check(inventory.valid() = 0 & inventory.status() = 'invalid' & inventory.directidentityfree() = 0 & inventory.operations() = 0,'owner replacement invalidates structural facets and residual inventory')
+  failures = failures + check(inventory.matches(reference profile,target.procedureid('main')) = 0,'ownership matching refuses a stale source owner')
   return failures
 
 /* The reduced descriptor hash deliberately collides at integer literals zero

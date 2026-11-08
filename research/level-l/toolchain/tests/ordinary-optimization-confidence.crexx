@@ -14,6 +14,7 @@ import lltargettransfer
 import lltargetcfg
 import lltargetflow
 import lltargetcleanup
+import llrxasssa
 import llrxasinput
 import llrxasoutput
 import llfileoutput
@@ -29,6 +30,7 @@ publishtext: procedure = .int
  * supply cleanup premises or form an observer OFF/ON accounting comparison. */
 probefacts: procedure = .int
   arg expose owner = .lltarget..module, prefix = .string, version = .string
+  prefix = prefix || '|probe.engine=current'
   owner_ref = reference owner; target = dereference owner_ref
   i = .int; after = .int; integer = 0; ignored = .string; elapsed = .string
   item = .lltarget..record; domain = .lltargettransfer..domain
@@ -73,15 +75,163 @@ probefacts: procedure = .int
   end
   return 1
 
-observerledger: procedure = .int
-  arg expose recorder = .llgraphobserve..session, prefix = .string, path = .string
-  recorder_ref = reference recorder; observer = dereference recorder_ref
-  i = .int; text = ''; nl = '0a'x
-  do i = 1 to observer.counters()
-    text = text || 'LPROOF|counter|key=' || observer.counterkey(i) || '|value=' || observer.countervalue(i) || nl
+/* Deliberately use the same field-receiver shape as cleanup. This diagnostic
+ * owner is separate from the direct provider and has its own stated allowance. */
+ssaprobeowner: class
+  _flow = .llrxasssa..analysis
+  *: factory
+    arg owner = reference .lltarget..module, profile = reference .lltargettransfer..profile, cfg = reference .lltargetcfg..graph, functions = .int[], roots = .object[], families = .string
+    _flow = .llrxasssa..analysis(owner,profile,cfg,functions,roots,families,1000000,67108864)
+    return
+  status: method = .string
+    return _flow.status()
+  message: method = .string
+    return _flow.message()
+  usedwork: method = .int
+    return _flow.usedwork()
+  usedbytes: method = .int
+    return _flow.usedbytes()
+  storageat: method = .llrxasssa..storage
+    arg operation = .int, number = .int
+    return _flow.storageat(operation,'r',number)
+  componentat: method = .llrxasssa..value
+    arg operation = .int, number = .int, domain = .int
+    return _flow.componentat(operation,'r',number,domain)
+
+ssaproberow: procedure = .void
+  arg prefix = .string, route = .string, role = .string, operation = .int, number = .int, binding = .llrxasssa..storage, value = .llrxasssa..value
+  literal = value.literal()
+  say prefix || '|phase=ssa-point|route=' || route || '|site=' || role || '|operation=' || operation || '|register=r' || number || '|binding.valid=' || binding.valid() || '|active=' || binding.active() || '|base=' || binding.base() || '|entry=' || binding.entry() || '|slot=' || binding.slotidentity() || '|binding.reason=' || binding.reason() || '|value.valid=' || value.valid() || '|known=' || value.known() || '|literal.kind=' || literal.kind() || '|literal.integer=' || literal.index() || '|definition=' || value.valueid() || '|availability=' || value.availability() || '|value.reason=' || value.reason()
+  return
+
+/** Paid, independent point queries, NOT passive observer data or cleanup
+ * premises. Fixed loop1 sites exercise the actual snapshot and safe lane. */
+probesparse: procedure = .int
+  arg owner = reference .lltarget..module, prefix = .string
+  target = dereference owner
+  snapshotop = 0; snapshotuse = 0; safeload = 0; safecopy = 0; safeuse = 0; integer = 0
+  components = 0; flags = 0; contexts = 0
+  i = .int; j = .int; k = .int; number = .int; child = .int; callop = 0; shown = 0; truncated = 0
+  state = .string; elapsed = .string; ignored = .string; families = 'bindings lifetime integer resources'
+  operations = .int[]; registers = .int[]; roles = .string[]; functions = .int[]; roots = .object[]
+  binding = .llrxasssa..storage; value = .llrxasssa..value; item = .lltarget..record
+  instruction = .lltargettransfer..instruction; action = .lltargettransfer..action
+  first = .lltarget..operand; second = .lltarget..operand; third = .lltarget..operand
+  mainid = target.procedureid('main'); catalog = .llrxascatalog..catalog()
+  do
+    profile = .lltargettransfer..profile; cfg = .lltargetcfg..graph
+    direct = .llrxasssa..analysis; field = .ssaprobeowner; domain = .lltargettransfer..domain; body = .lltarget..body
+    profile = .lltargettransfer..profile(owner,1000000,67108864)
+    if profile.status() <> 'ok' then do; say prefix || '|phase=ssa-probe-stop|stage=profile|status=' || profile.status() || '|message=' || profile.message(); return 0; end
+    cfg = .lltargetcfg..graph(owner,reference profile,1000000,67108864)
+    if cfg.status() <> 'ok' then do; say prefix || '|phase=ssa-probe-stop|stage=cfg|status=' || cfg.status() || '|message=' || cfg.message(); return 0; end
+    do i = 1 to profile.domains()
+      domain = profile.domain(i)
+      if domain.kind() = 'component' & domain.nativebit() = catalog.componentmask('I') then integer = i
+      if domain.kind() = 'component' then components = components + 1
+      if domain.kind() = 'flag' then flags = flags + 1
+      if domain.kind() = 'context' then contexts = contexts + 1
+    end
+    say prefix || '|phase=ssa-probe-domains|total=' || profile.domains() || '|components=' || components || '|flags=' || flags || '|contexts=' || contexts || '|integer.domain=' || integer
+    do i = 1 to target.records()
+      item = target.record(i)
+      if item.procedureid() <> mainid | item.kind() <> 'instruction' then iterate
+      if item.mnemonic() = 'call' & callop = 0 then callop = item.id()
+      if wordpos(catalog.flagrule(item.opcode()),'any-set masked-read') > 0 & pos(' flags',families) = 0 then families = families || ' flags'
+      if catalog.contextreadmask(item.opcode()) > 0 & pos(' numeric',families) = 0 then families = families || ' numeric'
+      if item.operands() < 2 then iterate
+      first = item.operand(1); second = item.operand(2)
+      if first.kind() <> 'R' | first.bank() <> 'r' then iterate
+      if item.mnemonic() = 'icopy' & second.kind() = 'R' & second.bank() = 'r' then do
+        if first.index() = 1 & second.index() = 2 & snapshotop = 0 then do
+          snapshotop = item.id(); roots[1] = first as .object; roots[2] = second as .object
+        end
+        if first.index() = 7 & second.index() = 6 & safecopy = 0 then do
+          safecopy = item.id(); roots[3] = first as .object; roots[4] = second as .object
+        end
+      end
+      if item.mnemonic() = 'load' & first.index() = 6 & second.kind() = 'I' & safeload = 0 then safeload = item.id()
+      if item.mnemonic() <> 'iadd' | item.operands() < 3 then iterate
+      third = item.operand(3)
+      if third.kind() <> 'R' | third.bank() <> 'r' then iterate
+      if third.index() = 1 & snapshotuse = 0 then snapshotuse = item.id()
+      if third.index() = 7 & safeuse = 0 then safeuse = item.id()
+    end
+    if integer = 0 | snapshotop = 0 | snapshotuse = 0 | safeload = 0 | safecopy = 0 | safeuse = 0 then do
+      say prefix || '|phase=ssa-probe-stop|stage=sites|status=unavailable|integer=' || integer || '|snapshot=' || snapshotop || '|snapshot.use=' || snapshotuse || '|safe.load=' || safeload || '|safe.copy=' || safecopy || '|safe.use=' || safeuse
+      return 0
+    end
+    if callop > 0 then do
+      child = profile.localdependency(callop)
+      say prefix || '|phase=ssa-probe-call|operation=' || callop || '|localdependency=' || child
+      if child > 1 then do
+        body = target.body(child)
+        do j = 1 to min(8,body.records())
+          item = body.record(j)
+          if item.kind() <> 'instruction' then iterate
+          instruction = profile.instruction(item.id())
+          say prefix || '|phase=ssa-probe-callee|operation=' || item.id() || '|mnemonic=' || item.mnemonic() || '|effects=' || instruction.complete('effects') || '|references=' || instruction.complete('references') || '|bindings=' || instruction.complete('bindings') || '|order=' || instruction.complete('order') || '|actions=' || instruction.actions()
+          do k = 1 to instruction.actions()
+            if shown >= 32 then do; truncated = 1; leave; end
+            action = instruction.action(k); shown = shown + 1
+            say prefix || '|phase=ssa-probe-action|operation=' || item.id() || '|ordinal=' || k || '|kind=' || action.effectkind() || '|detail=' || action.detail() || '|subject=' || action.subject() || '|domain=' || action.domain() || '|intrinsic=' || action.intrinsicfootprint()
+          end
+        end
+        if body.records() > 8 then truncated = 1
+        say prefix || '|phase=ssa-probe-callee-end|rows=' || shown || '|truncated=' || truncated
+      end
+    end
+    operations[1] = snapshotop; registers[1] = 1; roles[1] = 'snapshot.destination.before'
+    operations[2] = snapshotop; registers[2] = 2; roles[2] = 'snapshot.source.before'
+    operations[3] = snapshotuse; registers[3] = 1; roles[3] = 'snapshot.destination.use'
+    operations[4] = snapshotuse; registers[4] = 2; roles[4] = 'snapshot.source.nonoperand.use'
+    operations[5] = safeload; registers[5] = 6; roles[5] = 'safe.load.before'
+    operations[6] = safecopy; registers[6] = 6; roles[6] = 'safe.copy.source'
+    operations[7] = safecopy; registers[7] = 7; roles[7] = 'safe.copy.destination.before'
+    operations[8] = safeuse; registers[8] = 7; roles[8] = 'safe.copy.destination.use'
+    operations[9] = safeuse; registers[9] = 6; roles[9] = 'safe.source.nonoperand.use'
+    functions[1] = mainid
+    ignored = time('R')
+    direct = .llrxasssa..analysis(owner,reference profile,reference cfg,functions,roots,families,1000000,67108864)
+    state = direct.status(); elapsed = time('E')
+    say prefix || '|phase=ssa-probe-provider|route=direct|status=' || state || '|elapsed=' || elapsed || '|work=' || direct.usedwork() || '|bytes=' || direct.usedbytes() || '|work.limit=1000000|bytes.limit=67108864|families=' || families || '|message=' || direct.message()
+    if state <> 'ok' then return 0
+    do i = 1 to operations[0]
+      number = registers[i]
+      binding = direct.storageat(operations[i],'r',number); value = direct.componentat(operations[i],'r',number,integer)
+      call ssaproberow prefix,'direct',roles[i],operations[i],number,binding,value
+    end
+    say prefix || '|phase=ssa-probe-usage|route=direct|status=' || direct.status() || '|work=' || direct.usedwork() || '|bytes=' || direct.usedbytes()
+    ignored = time('R')
+    field = .ssaprobeowner(owner,reference profile,reference cfg,functions,roots,families)
+    state = field.status(); elapsed = time('E')
+    say prefix || '|phase=ssa-probe-provider|route=field|status=' || state || '|elapsed=' || elapsed || '|work=' || field.usedwork() || '|bytes=' || field.usedbytes() || '|work.limit=1000000|bytes.limit=67108864|families=' || families || '|message=' || field.message()
+    if state <> 'ok' then return 0
+    do i = 1 to operations[0]
+      number = registers[i]
+      binding = field.storageat(operations[i],number); value = field.componentat(operations[i],number,integer)
+      call ssaproberow prefix,'field',roles[i],operations[i],number,binding,value
+    end
+    say prefix || '|phase=ssa-probe-usage|route=field|status=' || field.status() || '|work=' || field.usedwork() || '|bytes=' || field.usedbytes()
+    return 1
+    on signal as problem
+      say prefix || '|phase=ssa-probe-stop|stage=exception|name=' || problem.name() || '|message=' || problem.message()
   end
+  return 0
+
+observerledger: procedure = .int
+  arg expose recorder = .llgraphobserve..session, prefix = .string, path = .string, details = 0
+  recorder_ref = reference recorder; observer = dereference recorder_ref
+  i = .int; text = ''; nl = '0a'x; rows = .string[]
+  if details then do
+    rows = observer.text()
+    do i = 1 to rows[0]; text = text || rows[i] || nl; end
+  end
+  else do i = 1 to observer.counters()
+      text = text || 'LPROOF|counter|key=' || observer.counterkey(i) || '|value=' || observer.countervalue(i) || nl
+    end
   /* Loss is reported without claiming that event loss implies counter loss.
-   * This dump does not ask for more proof or serialize retained event rows. */
+   * Focused details serialize existing bounded snapshots, never new proof. */
   text = text || 'LPROOF|end|status=' || observer.status() || '|counters=' || observer.counters() || '|events=' || observer.events() || '|bytes=' || observer.usedbytes() || '|dropped=' || observer.dropped() || '|truncated=' || observer.truncated() || nl
   say prefix || '|phase=observer|status=' || observer.status() || '|counters=' || observer.counters() || '|events=' || observer.events() || '|bytes=' || observer.usedbytes() || '|dropped=' || observer.dropped() || '|truncated=' || observer.truncated()
   return publishtext(text,path)
@@ -167,7 +317,7 @@ shape: procedure = .int
   return changed >= 0 & contribution <> root & contribution <> alias
 
 runone: procedure = .int
-  arg backend = .string, directory = .string, destination = .string, kind = .string, size = .int, mode = 'normal'
+  arg backend = .string, directory = .string, destination = .string, kind = .string, size = .int, mode = 'normal', engine = 'current', focus = ''
   name = kind || '-' || size; prefix = 'OPTCONF|backend=' || backend || '|case=' || name
   source = .lltarget..module; candidate = .lltarget..module
   ignored = .string; elapsed = .string; state = .string; message = .string; structural = 0; atomic = 0
@@ -208,7 +358,7 @@ runone: procedure = .int
        * shape inspection, reoptimization or output rendering. Sequence counts
        * still include necessary reader/startup work, separately timed above. */
       ignored = time('R')
-      cleaned = lltargetcleanup..cleanup(reference source,affected)
+      cleaned = lltargetcleanup..cleanup(reference source,affected,1000000,67108864,1000000,,0,engine)
       state = cleaned.status(); candidate = cleaned.result(); elapsed = time('E')
       valid = candidate.valid()
       say prefix || '|phase=cleanup-only|elapsed=' || elapsed || '|status=' || state || '|work=' || cleaned.usedwork() || '|bytes=' || cleaned.usedbytes() || '|valid.after.timing=' || valid || '|message=' || cleaned.message()
@@ -233,12 +383,12 @@ runone: procedure = .int
     end
     beforeid = source.identity(); records = source.records()
     if mode = 'observe' then do
-      filter = .llgraphobserve..focus()
+      filter = .llgraphobserve..focus(focus)
       recorder = .llgraphobserve..session(filter,2048,8388608,1048576,8,256)
     end
     ignored = time('R')
-    if mode = 'observe' then cleaned = lltargetcleanup..cleanup(reference source,affected,1000000,67108864,1000000,reference recorder)
-    else cleaned = lltargetcleanup..cleanup(reference source,affected)
+    if mode = 'observe' then cleaned = lltargetcleanup..cleanup(reference source,affected,1000000,67108864,1000000,reference recorder,0,engine)
+    else cleaned = lltargetcleanup..cleanup(reference source,affected,1000000,67108864,1000000,,0,engine)
     state = cleaned.status(); candidate = cleaned.result(); valid = candidate.valid()
     elapsed = time('E')
     outrecords = 0
@@ -264,7 +414,7 @@ runone: procedure = .int
        * must keep the same owner and text. Do not repeat the hard family. */
       stableid = candidate.identity(); stabletext = output.text()
       ignored = time('R')
-      stable = lltargetcleanup..cleanup(reference candidate,affected)
+      stable = lltargetcleanup..cleanup(reference candidate,affected,1000000,67108864,1000000,,0,engine)
       stablestate = stable.status(); stableowner = stable.result(); stablevalid = stableowner.valid()
       elapsed = time('E'); sameowner = 0; sametext = 0
       if stablevalid then do
@@ -278,14 +428,17 @@ runone: procedure = .int
       if stablestate <> 'keep' | sameowner = 0 | sametext = 0 then return 1
     end
     if mode = 'observe' then do
-      if observerledger(recorder,prefix,destination || '/' || name || '.observer.txt') = 0 then return 1
+      if observerledger(recorder,prefix,destination || '/' || name || '.observer.txt',focus <> '') = 0 then return 1
+    end
+    if mode = 'probe-ssa' then do
+      if probesparse(reference source,prefix) = 0 then return 1
     end
     if mode = 'probe' then do
       /* A second ordinary request on the actual first result distinguishes
        * missed reconsideration from a permanently unavailable fact. */
       secondid = candidate.identity()
       ignored = time('R')
-      repeated = lltargetcleanup..cleanup(reference candidate,affected)
+      repeated = lltargetcleanup..cleanup(reference candidate,affected,1000000,67108864,1000000,,0,engine)
       secondstate = repeated.status(); second = repeated.result(); secondvalid = second.valid()
       elapsed = time('E'); secondshape = 0; secondatomic = 0
       if secondvalid then do
@@ -311,26 +464,33 @@ runone: procedure = .int
 
 main: procedure = .int
   arg argv = .string[]
-  if argv[0] < 3 | argv[0] > 5 then do; say 'Usage: ordinary-optimization-confidence BACKEND FIXTURES OUTPUT [easy-1|loop-1|loop-8|modify-1 [normal|observe|probe|cleanup-only]]'; return 2; end
+  if argv[0] < 3 | argv[0] > 7 then do; say 'Usage: ordinary-optimization-confidence BACKEND FIXTURES OUTPUT [all|easy-1|loop-1|loop-8|modify-1 [normal|observe|probe|probe-ssa|cleanup-only [current|ssa [OBSERVER_ALGORITHM]]]]'; return 2; end
   failures = 0; i = .int; j = .int; size = .int; kind = .string
-  if argv[0] > 3 then do
-    selected = argv[4]; mode = 'normal'; if argv[0] = 5 then mode = argv[5]
-    if wordpos(selected,'easy-1 loop-1 loop-8 modify-1') = 0 | wordpos(mode,'normal observe probe cleanup-only') = 0 then return 2
-    if wordpos(mode,'probe cleanup-only') > 0 & selected <> 'easy-1' then return 2
+  selected = 'all'; mode = 'normal'; engine = 'current'; focus = ''
+  if argv[0] > 3 then selected = argv[4]
+  if argv[0] > 4 then mode = argv[5]
+  if argv[0] > 5 then engine = argv[6]
+  if argv[0] > 6 then focus = argv[7]
+  if wordpos(selected,'all easy-1 loop-1 loop-8 modify-1') = 0 | wordpos(mode,'normal observe probe probe-ssa cleanup-only') = 0 | wordpos(engine,'current ssa') = 0 then return 2
+  if wordpos(mode,'probe cleanup-only') > 0 & selected <> 'easy-1' then return 2
+  if mode = 'probe-ssa' & (selected <> 'loop-1' | engine <> 'ssa') then return 2
+  if argv[0] > 6 & mode <> 'observe' then return 2
+  say 'OPTCONF_ENGINE|backend=' || argv[1] || '|engine=' || engine
+  if selected <> 'all' then do
     kind = 'loop'; size = 1
     if selected = 'easy-1' then kind = 'easy'
     if selected = 'modify-1' then kind = 'modify'
     if selected = 'loop-8' then size = 8
-    failures = runone(argv[1],argv[2],argv[3],kind,size,mode)
+    failures = runone(argv[1],argv[2],argv[3],kind,size,mode,engine,focus)
     say 'OPTCONF_DIAGNOSTIC|backend=' || argv[1] || '|case=' || selected || '|mode=' || mode || '|operational.failures=' || failures
     return failures
   end
-  failures = failures + runone(argv[1],argv[2],argv[3],'easy',1)
+  failures = failures + runone(argv[1],argv[2],argv[3],'easy',1,mode,engine,focus)
   do i = 1 to 2
     kind = word('loop modify',i)
     do j = 1 to 3 /* fixed family, not an opcode or platform matrix */
       size = word('1 4 8',j) as .int
-      failures = failures + runone(argv[1],argv[2],argv[3],kind,size)
+      failures = failures + runone(argv[1],argv[2],argv[3],kind,size,mode,engine,focus)
     end
   end
   say 'OPTCONF_DRIVER|backend=' || argv[1] || '|cases=7|operational.failures=' || failures

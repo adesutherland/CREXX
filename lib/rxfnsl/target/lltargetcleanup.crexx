@@ -11,6 +11,7 @@ import lltarget
 import lltargettransfer
 import lltargetcfg
 import lltargetflow
+import llrxasssa
 import lltargetremap
 import lltargetnormalize
 
@@ -206,6 +207,15 @@ request: class
   _profile = .lltargettransfer..profile
   _cfg = .lltargetcfg..graph
   _flow = .lltargetflow..analysis
+  _sparse = .llrxasssa..analysis
+  _ssaready = .int
+  _ssacollecting = .int
+  _ssaownership = .lltargettransfer..ownershipfact[]
+  _ssacopies = .int[]
+  _ssacopydomains = .int[]
+  _ssadomains = .stem
+  _ssawhole = .int
+  _engine = .string
   _live = .llirgraph..live
   _access = .llirgraph..access
   _flowwork = .int
@@ -237,8 +247,8 @@ request: class
   _quietready = .int[]
   _quietvalue = .int[]
   *: factory
-    arg owner = reference .lltarget..module, affected = .string[], work = .int, bytes = .int, entries = .int, ?observer = reference .llgraphobserve..session, parent = 0
-    _entries = entries
+    arg owner = reference .lltarget..module, affected = .string[], work = .int, bytes = .int, entries = .int, ?observer = reference .llgraphobserve..session, parent = 0, engine = 'current'
+    _entries = entries; _engine = engine
     _status = 'ok'; _worklimit = work; _bytelimit = bytes; _affected = affected
     _observing = 0; _observersession = 0; _observerparent = parent; _observerfacts = 0; _observerrule = 0
     if ?observer then do
@@ -251,6 +261,7 @@ request: class
     source = dereference owner; _original = source; _current = source
     if source.valid() = 0 then do; _status = 'invalid'; _reason = source.error(); end
     if work < 1 | bytes < 1 then do; _status = 'limit'; _reason = 'cleanup.allowance.unavailable'; end
+    if wordpos(engine,'current ssa') = 0 then do; _status = 'invalid'; _reason = 'cleanup.engine.invalid'; end
     return
   observe: method = .void
     arg observer = reference .llgraphobserve..session
@@ -298,8 +309,9 @@ request: class
     /* Only an admitted query can change flow usage. Pull it before direct
      * work, including a refused query that consumed no additional units. */
     if _flowready = 2 then do
-      status = _flow.status()
+      status = factstatus()
       pendingwork = _flow.usedwork(); pendingbytes = _flow.usedbytes()
+      if _ssaready then do; pendingwork = pendingwork + _sparse.usedwork(); pendingbytes = pendingbytes + _sparse.usedbytes(); end
       flowwork = pendingwork - _flowwork; flowbytes = max(0,pendingbytes - _flowbytes)
       if flowwork > _worklimit - _work | flowbytes > _bytelimit - _bytes then do
         _status = 'limit'; _reason = 'cleanup.flow.accounting'; return 0
@@ -312,12 +324,21 @@ request: class
           if recorder.interested('target.cleanup','cleanup.' || _phase) then ignored = recorder.counter('target.cleanup:' || _phase || ':accounting.syncs')
         end
       end
-      if status <> 'ok' then return stop(_flow.message(),status)
+      if status <> 'ok' then return stop(factmessage(),status)
     end
     if work < 0 | bytes < 0 | work > _worklimit - _work | bytes > _bytelimit - _bytes then do
       _status = 'limit'; _reason = 'cleanup.work.or.bytes'; return 0
     end
     _work = _work + work; _bytes = _bytes + bytes
+    if _ssacollecting then do
+      /* Raw request accounting must not call status(), which seals the
+       * explicit inventory. Tighten before either owner admits more work. */
+      sparse_ref = reference _sparse; sparse = dereference sparse_ref
+      if sparse.limitremaining(_worklimit - _work,_bytelimit - _bytes) = 0 then do
+        _status = 'limit'; _reason = 'cleanup.ssa.request.frontier'; return 0
+      end
+      _flowready = 2
+    end
     return 1
   stop: method = .int
     arg reason = .string, status = 'unknown'
@@ -335,12 +356,78 @@ request: class
       _flowready = 1
       return stop('cleanup.flow.frontier.owner.unavailable','invalid')
     end
+    if _ssaready then do
+      if _sparse.limitremaining(_worklimit - _work,_bytelimit - _bytes) = 0 then return stop('cleanup.ssa.frontier.owner.unavailable','invalid')
+    end
     if query then _flowready = 2
     return 1
+  factstatus: method = .string
+    status = _flow.status()
+    if status <> 'ok' then return status
+    if _ssaready then do
+      if _ssacollecting then return 'ok'
+      return _sparse.status()
+    end
+    return status
+  factmessage: method = .string
+    if _ssaready then do; if _sparse.status() <> 'ok' then return _sparse.message(); end
+    return _flow.message()
+  pointstorage: method = .llrxasssa..storage
+    arg operation = .int, bank = .string, number = .int
+    if _ssaready then do
+      if settle(1) = 0 then return .llrxasssa..storage(reference _sparse,0,0,0,0,'cleanup.ssa.query.refused')
+      return _sparse.storageat(operation,bank,number)
+    end
+    fact = _flow.storageat(operation,bank,number)
+    return .llrxasssa..storage.legacy(reference _current,fact.active(),fact.base(),fact.entry(),fact.slotidentity())
+  pointvalue: method = .llrxasssa..value
+    arg operation = .int, bank = .string, number = .int, domain = .int
+    if _ssaready then return _sparse.componentat(operation,bank,number,domain)
+    fact = _flow.componentat(operation,bank,number,domain)
+    cell = .lltargetflow..cell(fact.kind(),fact.valueid(),0,fact.availability(),fact.presence(),fact.literal())
+    return .llrxasssa..value.legacy(reference _current,cell,fact.storage())
+  pointresource: method = .llrxasssa..resource
+    arg operation = .int, bank = .string, number = .int, edge = 0, anchor = 'active'
+    if _ssaready then return _sparse.resourceat(operation,bank,number,edge,anchor)
+    fact = _flow.resourceat(operation,bank,number,edge,anchor)
+    mask = fact.referenceabsent() + fact.nativeabsent() * 2 + fact.activeempty() * 4 + fact.capacityempty() * 8
+    return .llrxasssa..resource.legacy(reference _current,fact.storage(),fact.generation(),fact.live(),mask)
+  pointcallback: method = .int
+    arg operation = .int, ordinal = .int
+    if _ssaready then return _sparse.callbackpossibleat(operation,ordinal)
+    return _flow.callbackpossibleat(operation,ordinal)
+  pointedge: method = .int
+    arg edge = .int
+    if _ssaready then return _sparse.edgefeasible(edge)
+    return _flow.edgefeasible(edge)
+  pointignore: method = .int
+    arg edge = .int
+    if _ssaready then return _sparse.defaultignore(edge)
+    return _flow.defaultignore(edge)
+  pointstable: method = .int
+    arg instruction = .lltargettransfer..instruction, ordinal = .int
+    if _ssaready then return _sparse.observationstable(instruction,ordinal)
+    return _flow.observationstable(instruction,ordinal)
+  pointinteger: method = .int
+    arg operation = .int, bank = .string, number = .int, literal = .int
+    if _ssaready then return _sparse.integerpredicateat(operation,bank,number,literal)
+    return _flow.integerpredicateat(operation,bank,number,literal)
+  pointflags: method = .int
+    arg operation = .int, bank = .string, number = .int, mask = .int
+    if _ssaready then return _sparse.anyflagsat(operation,bank,number,mask)
+    return _flow.anyflagsat(operation,bank,number,mask)
+  pointcold: method = .int
+    arg operation = .int
+    if _ssaready then return _sparse.coldactionused(operation)
+    return _flow.coldactionused(operation)
+  pointreached: method = .int
+    arg operation = .int
+    if _ssaready then return _sparse.reached(operation)
+    return _flow.reached(operation)
   facts: method = .int
     arg pointvalues = 1
     i = .int; j = .int; f = .int; mainfunction = .int; roots = .int[]; domain = .lltargettransfer..domain
-    _flowready = 0
+    _flowready = 0; _ssaready = 0; _ssacollecting = 0
     if _observing then _observerfacts = observergate('facts',0,'fresh selected owner','enter')
     assembler setattrs roots,0
     if charge((_affected[0] + 1) * (_current.procedures() * 2 + 1),_affected[0] * 8 + 8) = 0 then return 0
@@ -364,6 +451,7 @@ request: class
     if _observing then call observerflow()
     _flowwork = 0; _flowbytes = 0; _flowready = 1
     if settle() = 0 then return 0
+    if _engine = 'ssa' then assembler setattrs _ssaownership,0
     assembler setattrs _frames,0; assembler setattrs _selected,0; assembler setattrs _permutedfunctions,0
     assembler setattrs _edited,0; assembler setattrs _edits,0; assembler setattrs _drop,0
     assembler setattrs _previousview,0; assembler setattrs _viewops,0
@@ -427,17 +515,349 @@ request: class
     if settle() = 0 then return 0
     if needflags then families = families || ' flags'
     if neednumeric then families = families || ' numeric'
-    _flow = .lltargetflow..analysis.projected(reference _current,reference _profile,reference _cfg,functions,roots,families,_worklimit - _work,_bytelimit - _bytes)
-    _flowwork = 0; _flowbytes = 0; _flowready = 1
-    if _observing then call observerflow()
-    if settle() = 0 then return 0
+    if _engine = 'ssa' then do
+      _sparse = .llrxasssa..analysis(reference _current,reference _profile,reference _cfg,functions,roots,families,_worklimit - _work,_bytelimit - _bytes)
+      _ssaready = 1; _ssacollecting = 1; _flowready = 2
+      sparse_ref = reference _sparse; sparse = dereference sparse_ref
+      if _observing then ignored = sparse.observe(_observer,'cleanup.' || _phase,_observerfacts)
+      if ssademands() = 0 then return 0
+      if settle() = 0 then return 0
+      _ssacollecting = 0
+      ignored = sparse.prepare()
+      if settle() = 0 then return 0
+    end
+    else do
+      _flow = .lltargetflow..analysis.projected(reference _current,reference _profile,reference _cfg,functions,roots,families,_worklimit - _work,_bytelimit - _bytes)
+      _flowwork = 0; _flowbytes = 0; _flowready = 1
+      if _observing then call observerflow()
+      if settle() = 0 then return 0
+    end
     return pointinventory()
+  /** Requests describe actual cleanup consumers, not every operand family.
+   * The adapter closes their ordered binding/value/callback dependencies once. */
+  ssarefused: method = .int
+    _ssaready = 1; _ssacollecting = 0; _flowready = 2
+    sparse_ref = reference _sparse; sparse = dereference sparse_ref
+    return stop(sparse.message(),sparse.status())
+  ssadomain: method = .int
+    arg mask = .int
+    profile_ref = reference _profile; profile = dereference profile_ref
+    name = mask as .string; found = _ssadomains.get(name)
+    if found <> '' then return found as .int
+    if charge(profile.domains()) = 0 then return 0
+    do d = 1 to profile.domains()
+      domain = profile.domain(d)
+      if domain.kind() = 'component' & domain.nativebit() = mask then do
+        if charge(length(name) + 1,64 + length(name)) = 0 then return 0
+        call _ssadomains.set(name,d as .string); return d
+      end
+    end
+    if charge(length(name) + 1,64 + length(name)) = 0 then return 0
+    call _ssadomains.set(name,'0'); return 0
+  ssaquietdemands: method = .int
+    arg item = .lltarget..record
+    action = .lltargettransfer..action
+    sparse_ref = reference _sparse; sparse = dereference sparse_ref
+    profile_ref = reference _profile; profile = dereference profile_ref
+    catalog = .llrxascatalog..catalog(); i = .int; overlap = .int; resources = .int; bit = .int
+    if catalog.signalstate(item.opcode()) <> 0 | catalog.callinvokes(item.opcode()) | catalog.contextwritemask(item.opcode()) <> 0 then return 1
+    instruction = profile.instruction(item.id())
+    if instruction.complete('effects') = 0 | instruction.complete('components') = 0 then return 1
+    if charge(instruction.actions() * 2 + 1) = 0 then return 0
+    do i = 1 to instruction.actions()
+      action = instruction.action(i)
+      if action.kind() = 'unknown' | (action.kind() = 'external' & action.intrinsicfootprint() = 0) then return 1
+      if wordpos(action.kind(),'link unlink swap resize lifetime policy call') > 0 then return 1
+    end
+    do i = 1 to instruction.actions()
+      action = instruction.action(i)
+      if action.kind() = 'callback' then do
+        if sparse.requestcallback(item.id(),i) = 0 then return ssarefused()
+      end
+    end
+    ordinal = catalog.transportsource(item.opcode())
+    if ordinal > 0 then do
+      resources = catalog.componentmask('reference'); bit = catalog.componentmask('native-payload'); assembler ior resources,resources,bit
+      bit = catalog.componentmask('attribute-count'); assembler ior resources,resources,bit
+      transported = catalog.transportcomponents(item.opcode()); assembler iand overlap,resources,transported
+      if overlap > 0 then do
+        value = item.operand(ordinal)
+        if value.kind() = 'R' then do
+          if sparse.requestresource(item.id(),value.bank(),value.index()) = 0 then return ssarefused()
+        end
+      end
+    end
+    return 1
+  /** Whole-COPY/coalescing retains its existing write-free interval duty.
+   * Collect only the support of an actual candidate interval, before sealing;
+   * this discovery establishes no value or alias theorem. */
+  ssastabledemands: method = .int
+    arg first = .int, last = .int, value = .lltarget..operand, writes = 1
+    j = .int
+    if value.kind() <> 'R' then return 1
+    sparse_ref = reference _sparse; sparse = dereference sparse_ref
+    profile_ref = reference _profile; profile = dereference profile_ref
+    index = dereference _cfg.index(); begin = _cfg.projectedblock(first); finish = _cfg.projectedblock(last)
+    if begin = 0 | finish = 0 then return 1
+    if index.dominates(begin,finish) = 0 then return 1
+    pending = .int[]; seen = .int[]; pending[1] = finish; head = 1
+    if writes <> 2 then do
+      if sparse.requeststorage(first,value.bank(),value.index()) = 0 then return ssarefused()
+      if sparse.requeststorage(last,value.bank(),value.index()) = 0 then return ssarefused()
+    end
+    do while head <= pending[0]
+      block = pending[head]; head = head + 1
+      if block = begin | seen[block] then iterate
+      seen[block] = 1
+      if charge(index.predecessors(block) + 1,16 + index.predecessors(block) * 8) = 0 then return 0
+      do i = 1 to index.predecessors(block)
+        previous = index.predecessor(block,i); operation = _cfg.sourceop(index.firstop(previous))
+        if operation = 0 then iterate
+        item = _current.at(operation); instruction = profile.instruction(operation)
+        if writes = 2 then do; if charge(instruction.actions()) = 0 then return 0; end
+        else do; if charge(item.operands() + instruction.actions()) = 0 then return 0; end
+        if writes <> 2 then do
+          if sparse.requeststorage(operation,value.bank(),value.index()) = 0 then return ssarefused()
+        end
+        do j = 1 to item.operands()
+          if writes = 2 then leave
+          operand = item.operand(j)
+          if operand.kind() <> 'R' then iterate
+          if sparse.requeststorage(operation,operand.bank(),operand.index()) = 0 then return ssarefused()
+        end
+        do j = 1 to instruction.actions()
+          action = instruction.action(j)
+          if action.kind() = 'callback' then do
+            if sparse.requestcallback(operation,j) = 0 then return ssarefused()
+          end
+        end
+        pending[pending[0] + 1] = previous
+      end
+    end
+    return 1
+  ssademands: method = .int
+    i = .int; j = .int; k = .int; n = .int; f = .int; ordinal = .int; mask = .int; overlap = .int; domainid = .int; exact = .int
+    first = .int[]; swapped = .stem; whole = .int[]; quietneeded = .int[]
+    name = .string; body = .lltarget..body
+    item = .lltarget..record; candidate = .lltarget..record; value = .lltarget..operand; source = .lltarget..operand; left = .lltarget..operand; right = .lltarget..operand
+    instruction = .lltargettransfer..instruction; action = .lltargettransfer..action; ref = .lltargettransfer..refview
+    sparse_ref = reference _sparse; sparse = dereference sparse_ref
+    profile_ref = reference _profile; profile = dereference profile_ref
+    index = dereference _cfg.index()
+    catalog = .llrxascatalog..catalog(); _ssadomains = .stem(); swapped = .stem()
+    if charge(1,_current.records() * 32 + (_current.procedures() + 2) * 8 + 256) = 0 then return 0
+    assembler setattrs _ssacopies,0; assembler setattrs _ssacopydomains,0; _ssawhole = 0
+    /* Reuse the structural owner already prepared and charged by inventory.
+     * Its exact-profile certificate proves closure, not scalar call purity;
+     * the adapter still checks this call's actual/window/result exposure. */
+    if charge(_current.procedures()) = 0 then return 0
+    do i = 1 to _current.procedures()
+      body = _current.procedure(i); f = body.functionid()
+      if _selected[f] = 0 then iterate
+      fact_ref = reference _ssaownership[f]; fact = dereference fact_ref
+      if sparse.ownership(f,fact) = 0 then return ssarefused()
+    end
+    do i = 1 to _current.records()
+      if charge(1) = 0 then return 0
+      item = _current.record(i); f = item.procedureid()
+      if f < 2 | _selected[f] = 0 then iterate
+      demandframe_ref = reference _frames[f]; demandframe = dereference demandframe_ref
+      if demandframe.allowed() = 0 then iterate
+      if item.kind() = '.inlineexit' & wordpos(item.action(),'digits fuzz form case standard') > 0 then do
+        value = item.operand(6); label = item.operand(2); operation = labeloperation(f,label.text())
+        if value.kind() = 'R' & operation > 0 then do
+          if sparse.requestvalue(operation,value.bank(),value.index(),_integer) = 0 then return ssarefused()
+        end
+      end
+      if item.kind() <> 'instruction' then iterate
+      if first[f] = 0 then first[f] = item.id()
+      instruction = profile.instruction(item.id())
+      if charge(instruction.actions() + item.operands()) = 0 then return 0
+      do j = 1 to instruction.actions()
+        action = instruction.action(j)
+        if action.kind() = 'link' & action.subject() > 0 then do
+          ref = profile.ref(action.subject()); value = ref.operand()
+          if value.kind() = 'R' & value.bank() = 'r' then do
+            if demandframe.kind(value.index()) <> 2 then iterate
+            if sparse.requestresource(item.id(),value.bank(),value.index(),0,'base') = 0 then return ssarefused()
+            if sparse.requestresource(item.id(),value.bank(),value.index(),0,'entry') = 0 then return ssarefused()
+          end
+        end
+        if action.kind() <> 'swap' then iterate
+        ref = profile.ref(action.subject()); value = ref.operand()
+        if value.kind() = 'R' & value.bank() = 'r' then do
+          name = f || ':' || value.index()
+          if swapped.get(name) = '' then do
+            if charge(length(name) + 1,64 + length(name)) = 0 then return 0
+            call swapped.set(name,'1')
+          end
+        end
+        ref = profile.ref(action.sourceid()); value = ref.operand()
+        if value.kind() = 'R' & value.bank() = 'r' then do
+          name = f || ':' || value.index()
+          if swapped.get(name) = '' then do
+            if charge(length(name) + 1,64 + length(name)) = 0 then return 0
+            call swapped.set(name,'1')
+          end
+        end
+      end
+      ordinal = catalog.transportsource(item.opcode())
+      if ordinal > 0 then do
+        value = item.operand(1); source = item.operand(ordinal); mask = catalog.transportcomponents(item.opcode())
+        if value.kind() = 'R' & value.bank() = 'r' & source.kind() = 'R' then do
+          if mask = catalog.componentmask('all') then do
+            whole[whole[0] + 1] = item.id(); _ssawhole = 1
+          end
+          else if demandframe.kind(value.index()) = 1 then do
+            /* Transport identity alone does not authorize deleting another
+             * published output. Admit the complete two-operand component
+             * shape; callback/status observations keep their own proofs. */
+            exact = item.operands() = 2 & ordinal = 2
+            exact = exact & catalog.reads(item.opcode(),1) = 0 & catalog.writes(item.opcode(),1)
+            exact = exact & catalog.reads(item.opcode(),2) & catalog.writes(item.opcode(),2) = 0
+            exact = exact & catalog.writecomponents(item.opcode(),1) = mask & catalog.clearcomponents(item.opcode(),1) = 0
+            if exact then do
+              domainid = ssadomain(mask)
+              if domainid > 0 then do
+                if sparse.requestcopy(item.id()) = 0 then return ssarefused()
+                if charge(1,8) = 0 then return 0
+                _ssacopies[_ssacopies[0] + 1] = item.id(); _ssacopydomains[item.id()] = domainid
+                quietneeded[item.id()] = 1
+              end
+            end
+          end
+        end
+      end
+      if catalog.returnsource(item.opcode()) > 0 & _cfg.physicaldeparture(item.id()) then do
+        value = item.operand(catalog.returnsource(item.opcode()))
+        if value.kind() = 'R' then do
+          if sparse.requestresource(item.id(),value.bank(),value.index()) = 0 then return ssarefused()
+          if sparse.requeststorage(item.id(),value.bank(),value.index()) = 0 then return ssarefused()
+          body = _current.body(f)
+          if charge(body.locals()) = 0 then return 0
+          do j = 0 to body.locals() - 1
+            if demandframe.kind(j) <> 2 then iterate
+            if sparse.requeststorage(item.id(),'r',j) = 0 then return ssarefused()
+          end
+        end
+      end
+      if catalog.integerbranchrelation(item.opcode()) > 0 then do
+        left = item.operand(catalog.integerbranchleft(item.opcode())); right = item.operand(catalog.integerbranchright(item.opcode()))
+        if left.kind() = 'R' & right.kind() = 'I' then do
+          if sparse.requestvalue(item.id(),left.bank(),left.index(),_integer) = 0 then return ssarefused()
+          quietneeded[item.id()] = 1
+        end
+      end
+      if catalog.flagrule(item.opcode()) = 'any-set' then do
+        left = item.operand(catalog.flagsource(item.opcode())); mask = catalog.flagmaskfixed(item.opcode()); ordinal = catalog.flagmaskoperand(item.opcode())
+        if ordinal > 0 then do
+          right = item.operand(ordinal)
+          if right.kind() = 'I' then do; bits = right.index(); assembler iand mask,mask,bits; end
+          else mask = 0
+        end
+        if left.kind() = 'R' & mask > 0 then do
+          if sparse.requestflags(item.id(),left.bank(),left.index(),mask) = 0 then return ssarefused()
+          quietneeded[item.id()] = 1
+        end
+      end
+      do j = 1 to item.operands()
+        value = item.operand(j)
+        if value.kind() <> 'R' then iterate
+        if value.bank() = 'r' then do
+          if demandframe.kind(value.index()) = 2 then do
+            viewindex = demandframe.view(value.index())
+            do while viewindex > 0
+              if charge(1) = 0 then return 0
+              candidate = _current.at(_viewops[viewindex])
+              if candidate.id() <> item.id() then do
+                if ssastabledemands(candidate.id(),item.id(),value,2) = 0 then return 0
+              end
+              viewindex = _previousview[viewindex]
+            end
+          end
+          if catalog.reads(item.opcode(),j) & catalog.writes(item.opcode(),j) = 0 then do
+            if demandframe.kind(value.index()) = 1 then do
+              mask = catalog.readcomponents(item.opcode(),j); bit = catalog.componentmask('I'); assembler iand overlap,mask,bit
+              if overlap > 0 then do
+                if sparse.requestvalue(item.id(),value.bank(),value.index(),_integer) = 0 then return ssarefused()
+              end
+            end
+            else if demandframe.kind(value.index()) = 2 then do
+              if sparse.requeststorage(item.id(),value.bank(),value.index()) = 0 then return ssarefused()
+              if charge(_links[0]) = 0 then return 0
+              do k = 1 to _links[0]
+                candidate = _current.at(_links[k]); if candidate.procedureid() <> f then iterate
+                linked = profile.instruction(candidate.id()); linkaction = linked.action(_linkactions[k]); ref = profile.ref(linkaction.sourceid()); source = ref.operand()
+                if source.kind() <> 'R' | source.bank() = 'r' then iterate
+                if sparse.requeststorage(item.id(),source.bank(),source.index()) = 0 then return ssarefused()
+              end
+            end
+          end
+          if demandframe.kind(value.index()) = 1 & catalog.writes(item.opcode(),j) then do
+            quietneeded[item.id()] = 1
+          end
+        end
+      end
+    end
+    /* Physical permutation consumers need only touched slot identities. */
+    do i = 1 to _current.records()
+      if charge(1) = 0 then return 0
+      item = _current.record(i); f = item.procedureid()
+      if f < 2 | _selected[f] = 0 then iterate
+      permutationframe_ref = reference _frames[f]; permutationframe = dereference permutationframe_ref
+      if permutationframe.allowed() = 0 then iterate
+      if charge(item.registerrefs()) = 0 then return 0
+      do j = 1 to item.registerrefs()
+        value = item.registerref(j)
+        if value.bank() <> 'r' then iterate
+        if swapped.get(f || ':' || value.index()) = '' then iterate
+        if sparse.requeststorage(first[f],'r',value.index()) = 0 then return ssarefused()
+        if item.kind() = 'instruction' then do
+          if sparse.requeststorage(item.id(),'r',value.index()) = 0 then return ssarefused()
+        end
+      end
+    end
+    /* Whole-COPY support is confined to actual destination uses and the
+     * initialized source lifetime considered by coalescing. */
+    do i = 1 to whole[0]
+      if charge(1) = 0 then return 0
+      candidate = _current.at(whole[i]); f = candidate.procedureid()
+      wholeframe_ref = reference _frames[f]; wholeframe = dereference wholeframe_ref
+      source = candidate.operand(catalog.transportsource(candidate.opcode())); destination = candidate.operand(1)
+      quietneeded[candidate.id()] = 1
+      if source.bank() = 'r' then do
+        start = wholeframe.first(source.index())
+        if start > 0 then do
+          writer = _current.record(start); quietneeded[writer.id()] = 1
+          if ssastabledemands(writer.id(),candidate.id(),destination) = 0 then return 0
+        end
+      end
+      do j = 1 to _current.bodyrecords(f)
+        if charge(1) = 0 then return 0
+        item = _current.bodyrecord(f,j)
+        if item.kind() <> 'instruction' then iterate
+        if charge(item.operands()) = 0 then return 0
+        do k = 1 to item.operands()
+          value = item.operand(k)
+          if value.kind() <> 'R' | value.bank() <> destination.bank() | value.index() <> destination.index() then iterate
+          if catalog.reads(item.opcode(),k) = 0 | catalog.writes(item.opcode(),k) then iterate
+          if ssastabledemands(candidate.id(),item.id(),destination) = 0 then return 0
+          if ssastabledemands(candidate.id(),item.id(),source) = 0 then return 0
+        end
+      end
+    end
+    do i = 1 to _current.records()
+      if charge(1) = 0 then return 0
+      item = _current.record(i)
+      if quietneeded[item.id()] & item.kind() = 'instruction' then do; if ssaquietdemands(item) = 0 then return 0; end
+    end
+    return 1
   /** Ask the native COPY/resource question for each returned root.
    * Its uncertainty pins that return and its possible binding views. */
   pointinventory: method = .int
     i = .int; j = .int; f = .int
     item = .lltarget..record; value = .lltarget..operand; body = .lltarget..body
-    returned = .lltargetflow..storagefact; binding = .lltargetflow..storagefact
+    returned = .llrxasssa..storage; binding = .llrxasssa..storage
     catalog = .llrxascatalog..catalog()
     do i = 1 to _current.records()
       if charge(1) = 0 then return 0
@@ -448,12 +868,12 @@ request: class
       if value.kind() <> 'R' then iterate
       if emptyat(item.id(),value) then iterate
       if value.bank() = 'r' then call _frames[f].pinreturn(value.index())
-      returned = _flow.storageat(item.id(),value.bank(),value.index()); body = _current.body(f)
+      returned = pointstorage(item.id(),value.bank(),value.index()); body = _current.body(f)
       returnframe_ref = reference _frames[f]; returnframe = dereference returnframe_ref
       do j = 0 to body.locals() - 1
         if charge(1) = 0 then return 0
         if returnframe.kind(j) <> 2 then iterate
-        binding = _flow.storageat(item.id(),'r',j)
+        binding = pointstorage(item.id(),'r',j)
         if returned.active() = 0 | binding.active() = 0 | returned.active() = binding.active() then call _frames[f].pinreturn(j)
       end
     end
@@ -474,7 +894,7 @@ request: class
   inventory: method = .int
     i = .int; j = .int; k = .int; f = .int; affected = .int[]; departures = .int[]
     action = .lltargettransfer..action; ref = .lltargettransfer..refview; value = .lltarget..operand
-    binding = .lltargetflow..storagefact; returned = .lltargetflow..storagefact
+    binding = .llrxasssa..storage; returned = .llrxasssa..storage
     item = .lltarget..record; body = .lltarget..body
     catalog = .llrxascatalog..catalog(); ordinal = .int; n = .int; windowstart = .int; bindingproducer = .int
     values = .object[]
@@ -489,6 +909,10 @@ request: class
       status = ownership.status()
       if status = 'limit' | status = 'invalid' then return stop(ownership.reason(),status)
       if ownership.valid() = 0 then return stop('cleanup.ownership.owner.stale','invalid')
+      if _engine = 'ssa' then do
+        if charge(1,16) = 0 then return 0
+        _ssaownership[f] = ownership
+      end
       call _frames[f].allow(1)
       if ownership.layoutobserved() then call _frames[f].allow(0)
       do j = 0 to body.ownedlocals() - 1
@@ -571,7 +995,7 @@ request: class
     arg operation = .int, value = .lltarget..operand, anchor = 'active', requirecapacity = 0
     if value.kind() <> 'R' then return 0
     if settle(1) = 0 then return 0
-    resource = _flow.resourceat(operation,value.bank(),value.index(),0,anchor)
+    resource = pointresource(operation,value.bank(),value.index(),0,anchor)
     if settle() = 0 then return 0
     if resource.valid() = 0 | resource.storage() = 0 | resource.live() = 0 then return 0
     if resource.referenceabsent() = 0 | resource.nativeabsent() = 0 | resource.activeempty() = 0 then return 0
@@ -594,7 +1018,7 @@ request: class
       if action.kind() = 'external' & action.intrinsicfootprint() = 0 then return 0
       if action.kind() = 'callback' then do
         if settle(1) = 0 then return 0
-        if _flow.callbackpossibleat(item.id(),i) then return 0
+        if pointcallback(item.id(),i) then return 0
       end
       if wordpos(action.kind(),'link unlink swap resize lifetime policy call') > 0 then return 0
     end
@@ -620,8 +1044,10 @@ request: class
     ignored = .int
     index = dereference _cfg.index(); firstblock = _cfg.projectedblock(first); lastblock = _cfg.projectedblock(last)
     if index.dominates(firstblock,lastblock) = 0 then do; if _observing then ignored = observergate('stable',last,'not-dominated'); return 0; end
-    before = _flow.storageat(first,value.bank(),value.index()); after = _flow.storageat(last,value.bank(),value.index())
-    if writes <> 2 then do; if before.active() = 0 | before.active() <> after.active() then do; if _observing then ignored = observergate('stable',last,'active-identity'); return 0; end; end
+    if writes <> 2 | _ssaready = 0 then do
+      before = pointstorage(first,value.bank(),value.index()); after = pointstorage(last,value.bank(),value.index())
+      if writes <> 2 then do; if before.active() = 0 | before.active() <> after.active() then do; if _observing then ignored = observergate('stable',last,'active-identity'); return 0; end; end
+    end
     pending = .int[]; seen = .int[]
     assembler setattrs pending,0; assembler setattrs seen,0
     pending[1] = lastblock; head = 1
@@ -643,10 +1069,10 @@ request: class
           edge = _cfg.outedge(op,j)
           if edge.targetblock() <> block then iterate
           if settle(1) = 0 then return 0
-          if _flow.edgefeasible(edge.id()) = 0 then iterate
+          if pointedge(edge.id()) = 0 then iterate
           if edge.role() <> 'normal' then do
             if settle(1) = 0 then return 0
-            if _flow.defaultignore(edge.id()) = 0 then do; if _observing then ignored = observergate('stable',last,'delivery-effects'); return 0; end
+            if pointignore(edge.id()) = 0 then do; if _observing then ignored = observergate('stable',last,'delivery-effects'); return 0; end
           end
         end
         if op <> first & item.kind() = 'instruction' then do
@@ -663,17 +1089,17 @@ request: class
     catalog = .llrxascatalog..catalog(); values = .object[]; f = item.procedureid()
     call objectarraydrop values
     do n = 1 to item.operands(); values[n] = item.operand(n) as .object; end
-    i = .int; binding = .lltargetflow..storagefact
+    i = .int; binding = .llrxasssa..storage
     instruction = _profile.instruction(item.id())
     if charge(item.operands() + instruction.actions() + 1) = 0 then return 1
-    source = _flow.storageat(item.id(),value.bank(),value.index())
+    if writes <> 2 | _ssaready = 0 then source = pointstorage(item.id(),value.bank(),value.index())
     do i = 1 to item.operands()
       operand = values[i] as .lltarget..operand
       if operand.kind() <> 'R' | writes = 2 then iterate
       relevant = catalog.writes(item.opcode(),i)
       if writes = 0 then relevant = catalog.reads(item.opcode(),i)
       if relevant = 0 then iterate
-      binding = _flow.storageat(item.id(),operand.bank(),operand.index())
+      binding = pointstorage(item.id(),operand.bank(),operand.index())
       if binding.active() = source.active() & source.active() > 0 then do; if _observing then ignored = observergate('touches',item.id(),'same-active'); return 1; end
       if binding.active() = 0 then do
         if value.bank() <> 'r' then return 1
@@ -686,7 +1112,7 @@ request: class
       if action.kind() = 'unknown' | (action.kind() = 'external' & action.intrinsicfootprint() = 0) then do; if _observing then ignored = observergate('touches',item.id(),'unknown-effect'); return 1; end
       if action.kind() = 'callback' then do
         if settle(1) = 0 then return 1
-        if _flow.callbackpossibleat(item.id(),i) then do; if _observing then ignored = observergate('touches',item.id(),'callback'); return 1; end
+        if pointcallback(item.id(),i) then do; if _observing then ignored = observergate('touches',item.id(),'callback'); return 1; end
       end
       if wordpos(action.kind(),'link unlink swap') > 0 & action.subject() > 0 then do
         ref = _profile.ref(action.subject())
@@ -736,7 +1162,7 @@ request: class
       end
       if bit = 0 then return -1
       if settle(1) = 0 then return -1
-      if _flow.observationstable(instruction,i) = 0 then return -1
+      if pointstable(instruction,i) = 0 then return -1
       assembler ior mask,mask,bit
     end
     return mask
@@ -758,6 +1184,10 @@ request: class
     return 0
   forward: method = .int
     arg whole = 0
+    if _ssaready then return ssaforward(whole)
+    return currentforward(whole)
+  currentforward: method = .int
+    arg whole = 0, wholeonly = 0
     i = .int; j = .int; k = .int; sourceordinal = .int; mask = .int; overlap = .int
     flags = .int; flagordinal = .int; bits = .int; flagliteral = .lltarget..operand; visited = .int[]
     catalog = .llrxascatalog..catalog(); value = .lltarget..operand; replacement = .lltarget..operand
@@ -797,7 +1227,7 @@ request: class
         if mask = 0 then iterate
         if mask = catalog.componentmask('I') then do
           if settle(1) = 0 then return 0
-          fact = _flow.componentat(item.id(),value.bank(),value.index(),_integer)
+          fact = pointvalue(item.id(),value.bank(),value.index(),_integer)
           if fact.known() then do
             literal = fact.literal()
             signature = ''
@@ -814,6 +1244,7 @@ request: class
          * producer proofs for another substitution in this batch. */
         assembler setattrs visited,0
         do while replacement.kind() = 'R'
+          if wholeonly & _ssawhole = 0 then leave
           if replacement.bank() <> 'r' then leave
           k = _frames[f].definition(replacement.index()); found = 0
           do while k > 0
@@ -823,6 +1254,7 @@ request: class
             if whole then do; if familytouches(candidate) then iterate; end
             sourceordinal = catalog.transportsource(candidate.opcode())
             bits = catalog.transportcomponents(candidate.opcode())
+            if wholeonly & bits <> catalog.componentmask('all') then iterate
             if whole = 0 & bits = catalog.componentmask('all') then iterate
             assembler iand overlap,mask,bits
             if overlap <> mask | quiet(candidate) = 0 then iterate
@@ -843,6 +1275,98 @@ request: class
     end
     return settle()
 
+  /** Actual COPY-result uses are selected by the shared adapter. Value
+   * identity is independent of constant knowledge; a loop phi is a valid
+   * anchor. Every replacement is staged only after the complete use set and
+   * each source-at-use identity have passed on this exact frozen owner. */
+  ssaforward: method = .int
+    arg whole = 0
+    i = .int; j = .int; k = .int; f = .int; ordinal = .int; domainid = .int; resultid = .int; mask = .int; allowed = .int; changed = .int; matched = .int
+    copies = .int[]; proposals = .edit[]; selected = .int[]
+    candidate = .lltarget..record; item = .lltarget..record; source = .lltarget..operand; destination = .lltarget..operand; value = .lltarget..operand; effective = .lltarget..operand
+    before = .llrxasssa..value; result = .llrxasssa..value; atuse = .llrxasssa..value; original = .llrxasssa..value
+    catalog = .llrxascatalog..catalog()
+    /* Literal consumers and the separately owned whole-COPY path keep their
+     * existing rules. The SSA typed route never searches earlier producers. */
+    if currentforward(whole,1) = 0 then return 0
+    if charge(1,_current.records() * 16) = 0 then return 0
+    sparse_ref = reference _sparse; sparse = dereference sparse_ref
+    do i = 1 to _ssacopies[0]
+      if charge(1) = 0 then return 0
+      candidate = _current.at(_ssacopies[i]); f = candidate.procedureid()
+      if _drop[candidate.id()] | _permutedfunctions[f] then iterate
+      copyframe_ref = reference _frames[f]; copyframe = dereference copyframe_ref
+      if copyframe.allowed() = 0 then iterate
+      if whole then do; if familytouches(candidate) then iterate; end
+      ordinal = catalog.transportsource(candidate.opcode()); domainid = _ssacopydomains[candidate.id()]
+      if ordinal = 0 | domainid = 0 then iterate
+      source = candidate.operand(ordinal); destination = candidate.operand(1)
+      if copyframe.kind(destination.index()) <> 1 then iterate
+      values = fields(candidate); effective = values[ordinal] as .lltarget..operand
+      if effective.kind() <> source.kind() | effective.bank() <> source.bank() | effective.index() <> source.index() then iterate
+      if quiet(candidate) = 0 then iterate
+      if settle(1) = 0 then return 0
+      if sparse.copycomplete(candidate.id()) = 0 then do; if settle() = 0 then return 0; iterate; end
+      copies = sparse.copyuses(candidate.id())
+      result = sparse.componentat(candidate.id(),destination.bank(),destination.index(),domainid,1)
+      before = sparse.componentat(candidate.id(),source.bank(),source.index(),domainid)
+      resultid = result.valueid()
+      if settle() = 0 then return 0
+      if result.valid() = 0 | before.valid() = 0 | resultid = 0 | before.valueid() <> resultid then iterate
+      assembler setattrs proposals,0; assembler setattrs selected,0
+      allowed = 1; mask = catalog.transportcomponents(candidate.opcode())
+      do j = 1 to copies[0]
+        if charge(1) = 0 then return 0
+        item = _current.at(copies[j])
+        if item.id() = candidate.id() | _drop[item.id()] then iterate
+        if item.kind() <> 'instruction' | item.procedureid() <> f then do; allowed = 0; leave; end
+        if whole then do; if familytouches(item) then do; allowed = 0; leave; end; end
+        values = fields(item); changed = 0; matched = 0
+        do k = 1 to item.operands()
+          if charge(1) = 0 then return 0
+          value = item.operand(k)
+          if value.kind() <> 'R' | catalog.reads(item.opcode(),k) = 0 then iterate
+          if value.bank() <> destination.bank() | value.index() <> destination.index() then iterate
+          if catalog.readcomponents(item.opcode(),k) <> mask then do; allowed = 0; leave; end
+          if catalog.writes(item.opcode(),k) then do; allowed = 0; leave; end
+          if catalog.observedflags(item.opcode(),k) <> 0 then do; allowed = 0; leave; end
+          if settle(1) = 0 then return 0
+          original = sparse.componentat(item.id(),value.bank(),value.index(),domainid)
+          if original.valueid() <> resultid then do; allowed = 0; leave; end
+          atuse = sparse.componentat(item.id(),source.bank(),source.index(),domainid)
+          if settle() = 0 then return 0
+          if original.valid() = 0 | atuse.valid() = 0 | atuse.valueid() <> resultid then do; allowed = 0; leave; end
+          matched = 1
+          effective = values[k] as .lltarget..operand
+          /* A literal substitution already discharged this frozen read.
+           * Any other staged register edit needs its own later-owner proof. */
+          if effective.kind() <> 'R' then iterate
+          if effective.bank() <> value.bank() | effective.index() <> value.index() then do; allowed = 0; leave; end
+          values[k] = source as .object; changed = 1
+        end
+        if matched = 0 then allowed = 0
+        if allowed = 0 then leave
+        if changed then do
+          if charge(1,64 + values[0] * 16) = 0 then return 0
+          proposals[item.id()] = .edit(values,item.mnemonic()); selected[item.id()] = 1
+        end
+      end
+      if allowed = 0 | copies[0] = 0 then iterate
+      if settle() = 0 then return 0
+      do j = 1 to copies[0]
+        if charge(1) = 0 then return 0
+        item = _current.at(copies[j])
+        if selected[item.id()] then do
+          proposal = proposals[item.id()]
+          if replace(item,proposal.fields()) = 0 then return 0
+          selected[item.id()] = 0
+        end
+      end
+      _drop[candidate.id()] = 1; _changes = _changes + 1
+      if _observing then ignored = observergate('ssa-copy',candidate.id(),'complete exact component uses','accept')
+    end
+    return settle()
+
   /** Remove only a complete pure permutation group. Flow supplies the
    * permutation; this pass does not replay SWAP recipes. Owned scalar cells
    * have no borrowed base/entry identity duty after physical frame retirement. */
@@ -851,7 +1375,7 @@ request: class
     pure = .int; swaps = .int; allowed = .int; carrier = .int; changed = .int
     action = .lltargettransfer..action; ref = .lltargettransfer..refview
     instruction = .lltargettransfer..instruction
-    touched = .int[]; selected = .int[]; proposals = .edit[]; anchors = .lltargetflow..storagefact[]
+    touched = .int[]; selected = .int[]; proposals = .edit[]; anchors = .llrxasssa..storage[]
     value = .lltarget..operand; source = .lltarget..operand; item = .lltarget..record
     if charge(_current.records() * 3 + _localwork,_current.records() * 64 + _localwork * 80) = 0 then return 0
     do i = 1 to _current.procedures()
@@ -886,7 +1410,7 @@ request: class
       do j = 0 to body.locals() - 1
         if touched[j + 1] then do
           if _frames[f].returnpinned(j) then allowed = 0
-          anchors[j + 1] = _flow.storageat(first,'r',j)
+          anchors[j + 1] = pointstorage(first,'r',j)
         end
       end
       if allowed = 0 then iterate
@@ -914,7 +1438,7 @@ request: class
           if value.bank() <> 'r' then iterate
           if touched[value.index() + 1] = 0 then iterate
           if item.kind() <> 'instruction' then do; allowed = 0; iterate; end
-          current = _flow.storageat(item.id(),'r',value.index()); carrier = -1
+          current = pointstorage(item.id(),'r',value.index()); carrier = -1
           original = anchors[value.index() + 1]
           if current.active() = 0 | original.base() = 0 | original.entry() = 0 | current.base() <> original.base() | current.entry() <> original.entry() | current.slotidentity() = 0 then do; allowed = 0; iterate; end
           do n = 0 to body.locals() - 1
@@ -970,7 +1494,7 @@ request: class
         if left.kind() <> 'R' then iterate
         if quiet(item) = 0 then iterate
         if settle(1) = 0 then return 0
-        outcome = _flow.anyflagsat(item.id(),left.bank(),left.index(),mask)
+        outcome = pointflags(item.id(),left.bank(),left.index(),mask)
         if settle() = 0 then return 0
         if outcome < 0 then iterate
         if outcome = 0 then do; _drop[item.id()] = 1; _changes = _changes + 1; end
@@ -988,7 +1512,7 @@ request: class
       if left.kind() <> 'R' | right.kind() <> 'I' then iterate
       if quiet(item) = 0 then iterate
       if settle(1) = 0 then return 0
-      possible = _flow.integerpredicateat(item.id(),left.bank(),left.index(),right.index())
+      possible = pointinteger(item.id(),left.bank(),left.index(),right.index())
       if settle() = 0 then return 0
       assembler iand overlap,possible,relation
       if overlap = 0 then do; _drop[item.id()] = 1; _changes = _changes + 1; end
@@ -1015,7 +1539,7 @@ request: class
         value = values[j] as .lltarget..operand
         if value.kind() <> 'R' | value.bank() <> 'r' then iterate
         if _frames[f].kind(value.index()) <> 2 | catalog.reads(item.opcode(),j) = 0 | catalog.writes(item.opcode(),j) then iterate
-        binding = _flow.storageat(item.id(),value.bank(),value.index())
+        binding = pointstorage(item.id(),value.bank(),value.index())
         if binding.active() = 0 then iterate
         do k = 1 to _links[0]
           if charge(1) = 0 then return 0
@@ -1023,7 +1547,7 @@ request: class
           instruction = _profile.instruction(candidate.id()); action = instruction.action(_linkactions[k])
           ref = _profile.ref(action.sourceid()); source = ref.operand()
           if source.kind() <> 'R' | source.bank() = 'r' then iterate
-          other = _flow.storageat(item.id(),source.bank(),source.index())
+          other = pointstorage(item.id(),source.bank(),source.index())
           if other.active() <> binding.active() then iterate
           values[j] = source as .object; changed = 1; leave
         end
@@ -1047,7 +1571,7 @@ request: class
       if charge(1) = 0 then return 0
       if f < 2 | _selected[f] = 0 | item.kind() <> '.inlineexit' then iterate
       if settle(1) = 0 then return 0
-      used = _flow.coldactionused(item.id())
+      used = pointcold(item.id())
       if settle() = 0 then return 0
       if used = 0 then do; _drop[item.id()] = 1; _changes = _changes + 1; end
       else if wordpos(item.action(),'digits fuzz form case standard') > 0 then do
@@ -1056,7 +1580,7 @@ request: class
         label = item.operand(2); op = labeloperation(f,label.text())
         if op = 0 then iterate
         if settle(1) = 0 then return 0
-        fact = _flow.componentat(op,value.bank(),value.index(),_integer)
+        fact = pointvalue(op,value.bank(),value.index(),_integer)
         if fact.known() then do
           literal = fact.literal()
           if literal.kind() = 'I' then do; values = fields(item); values[6] = literal as .object; if replace(item,values) = 0 then return 0; end
@@ -1203,7 +1727,7 @@ request: class
       if item.kind() <> 'instruction' | f < 2 | _drop[item.id()] then iterate
       if _frames[f].allowed() = 0 then iterate
       if charge(item.operands() + 1) = 0 then return 0
-      if _flow.reached(item.id()) = 0 then do; _drop[item.id()] = 1; _changes = _changes + 1; iterate; end
+      if pointreached(item.id()) = 0 then do; _drop[item.id()] = 1; _changes = _changes + 1; iterate; end
       values = fields(item); removable = 1; writes = 0; op = _cfg.projectedop(item.id())
       if op = 0 then iterate
       do j = 1 to values[0]
@@ -1661,8 +2185,8 @@ request: class
  * names affected procedures and debits returned work/bytes even on refusal.
  * Failure returns the original owner; callers need no partial rollback. */
 cleanup: procedure = .lltargetcleanup..result
-  arg owner = reference .lltarget..module, affected = .string[], work = 1000000, bytes = 67108864, entries = 1000000, ?observer = reference .llgraphobserve..session, parent = 0
+  arg owner = reference .lltarget..module, affected = .string[], work = 1000000, bytes = 67108864, entries = 1000000, ?observer = reference .llgraphobserve..session, parent = 0, engine = 'current'
   request = .request
-  if ?observer then request = .request(owner,affected,work,bytes,entries,observer,parent)
-  else request = .request(owner,affected,work,bytes,entries)
+  if ?observer then request = .request(owner,affected,work,bytes,entries,observer,parent,engine)
+  else request = .request(owner,affected,work,bytes,entries,,0,engine)
   return request.run()

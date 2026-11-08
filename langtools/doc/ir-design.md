@@ -50,14 +50,59 @@ before/after facts, plus block-local value before/after facts.
 
 The definition/use index covers existing immutable IR values; slot access lists
 do not supply cross-block reaching definitions or version mutable storage.
-The architectural assessment recommends an optional shared sparse def/use and
-edge-labelled join **analysis overlay**, not a change to the core no-phi IR
-described below. No such service is implemented or commissioned. LLVM's
+The approved shared sparse def/use and edge-labelled join **analysis overlay**
+is being implemented, with qualification still open in the
+[toolchain plan](../../research/level-l/toolchain/PLAN.md). It does not change the
+core no-phi IR described below. LLVM's
 [MemorySSA](https://llvm.org/docs/MemorySSA.html) illustrates a virtual analysis
 IR with separate alias refinement; [GCC's SSA model](https://gcc.gnu.org/onlinedocs/gccint/SSA.html)
 associates join operands with incoming edges. Adapters would still own domain
 identity, definite versus possible writes and expression/effect meaning; existing
 access vectors alone do not specify copy or arithmetic value relationships.
+
+The in-progress `llirssa` owner binds an exact frozen `llirgraph.index` and
+adapter profile. Finite node/exit inventory closes before demanded block-entry
+reads create phis; operands then seal before reduction. Block exit and actual
+typed-edge exit definitions are distinct from entry reads. Entry resolution
+memoizes straight single-predecessor chains without allocating a phi at each
+point; actual joins and discovered cycles retain placeholders. A function-entry
+backedge also retains the initial activation's seed, and parallel edges remain
+separate ordered inputs. A reducer facade
+retains its original semantic owner and supplies finite opaque tokens: zero is
+pending, never absence. Guard truth masks only widen; executable edges wake phis
+and reverse users. Remaining live cycles finalize conservatively and resettle
+before a fact is published. The core and adapter charge one enclosing allowance;
+the 64MiB convention counts logical storage, not VM heap/RSS. Passive observer
+counters request no facts. This describes the reviewed implementation contract,
+not an available qualified baseline service.
+
+Settled `symbol(node)` returns the exact canonical SSA node ID, and
+`equivalent(left,right)` compares those identities. One nontrivial edge-labelled
+phi remains a valid symbolic anchor even when its abstract scalar fact is
+overdefined. Identity establishes no availability, resource absence or runtime
+constant; equal tokens, static writer IDs or unordered leaves do not establish
+identity. Adapters own the semantic proof for copy, binding-selection and guard
+routes. IDs remain local to their exact overlay owner.
+
+`firstuse(node)` and `nextuse(cursor)` expose sealed reverse operand links;
+`useconsumer(cursor)` and `useordinal(cursor)` identify the original consumer
+and its input ordinal. These are topology dependencies, including inactive phi
+inputs and aliased consumers, rather than classified semantic observations.
+The adapter qualifies actual reads and equality routes, uses the corresponding
+phi edge for feasibility, and bounds traversal through cycles. Sealing indexes
+every operand by its canonical producer after trivial-phi removal, so an alias
+does not lose its actual consumers. Symbol and cursor queries share the same
+cumulative allowance as construction and reduction. Resource refusal and an
+expired, copied or replaced input owner prevent usable fact publication.
+
+Future application policy may select a compatible analysis from required fact
+capabilities, measured elapsed/memory goals and resource caps; the algorithm is
+an implementation choice, while facts/IDs remain scoped to their producing
+owner. Optional fallback must share the same remaining allowance and reuse only
+validated exact-owner preparation, not run two full-budget analyses. No such
+policy engine is implemented. The current forced-SSA comparison cannot hide
+refusal through fallback. L-versus-L measurements do not establish native-C
+performance or memory scaling; logical bytes are distinct from heap/RSS.
 
 Both demands have independent retry budgets. Check `status()` before querying;
 `message()` describes invalid input or resource exhaustion. Failed construction

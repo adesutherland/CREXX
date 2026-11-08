@@ -1,0 +1,768 @@
+/* cREXX License (MIT). Bounded sparse reaching definitions over frozen IR. */
+options levelb
+namespace llirssa expose reducer graph
+import rxfnsb
+import llirgraph
+import llgraphobserve
+
+boot: initialiser expose serial
+  serial = 0
+  return
+nextidentity: procedure = .int expose serial
+  if serial = 9223372036854775807 then assembler signal "ERROR","LL_IR_SSA: identities exhausted"
+  serial = serial + 1
+  return serial
+bad: procedure = .void
+  arg message = .string
+  assembler signal "ERROR",message
+  return
+pairhash: procedure = .int
+  arg kind = .int, where = .int, key = .int
+  return ((where % 1000003) * 1009 + key % 1000003 + kind * 17) % 2147483647
+
+/** Adapter-owned finite facts. Zero is pending, never absence or a kill.
+ * Kinds are 2 operation, 3 edge phi, and 4 final pending-to-unknown.
+ * Reduction may intern facts in its original owner but cannot mutate this graph.
+ * The previous token must be joined monotonically with the new result.
+ */
+reducer: interface
+  valid: method = .int
+  identity: method = .int
+  truth: method = .int
+    arg token = .int
+  reduce: method = .int
+    arg kind = .int, tag = .int, inputs = .int[], previous = .int
+
+/** Sparse SSA is an analysis overlay, not a change to the published IR.
+ * Declare finite nodes and exit definitions, close that inventory, resolve
+ * block-entry reads/wire operands, seal, and solve with one semantic adapter.
+ * @param owner Exact surviving frozen index variable.
+ * @param profile Nonempty adapter-premise identifier.
+ * @param work Cumulative construction/query/evaluation work allowance.
+ * @param bytes Logical retained and construction-buffer storage allowance.
+ */
+graph: class
+  _owner = reference .llirgraph..index
+  _indexid = .int
+  _revision = .int
+  _schema = .int
+  _identity = .int
+  _profile = .string
+  _status = .string
+  _message = .string
+  _worklimit = .int
+  _bytelimit = .int
+  _work = .int
+  _bytes = .int
+  _closed = .int
+  _sealed = .int
+  _reducing = .int
+  _incallback = .int
+  _reducer = .object
+  _reducerbound = .int
+  _reducerid = .int
+  _blocks = .int
+  _functions = .int
+  _edges = .int
+  _blockfunction = .int[]
+  _edgefrom = .int[]
+  _edgeto = .int[]
+  _predstart = .int[]
+  _predcount = .int[]
+  _prededges = .int[]
+  _readactive = .int[]
+  _entryblock = .int[]
+  _isentry = .int[]
+  _blocklive = .int[]
+  _blockhead = .int[]
+  _succstart = .int[]
+  _succcount = .int[]
+  _edgelive = .int[]
+  _guardnode = .int[]
+  _guardmask = .int[]
+  _guardnext = .int[]
+  _keyfunction = .int[]
+  _keyname = .string[]
+  _entry = .int[]
+  _kind = .int[]
+  _block = .int[]
+  _tag = .int[]
+  _start = .int[]
+  _count = .int[]
+  _alias = .int[]
+  _fact = .int[]
+  _usehead = .int[]
+  _queued = .int[]
+  _nextblock = .int[]
+  _guardhead = .int[]
+  _truth = .int[]
+  _inputnode = .int[]
+  _inputedge = .int[]
+  _usenode = .int[]
+  _usenext = .int[]
+  _mheads = .int[]
+  _mkind = .int[]
+  _mwhere = .int[]
+  _mkey = .int[]
+  _mvalue = .int[]
+  _mnext = .int[]
+  _queue = .int[]
+  _queuehead = .int
+  _reductions = .int
+  _finalized = .int
+  _stackbytes = .int
+  _valuesbytes = .int
+  _observer = reference .llgraphobserve..session
+  _observing = .int
+  _observersession = .int
+  _observerscope = .string
+  _observerreported = .int
+  _phis = .int
+  _activated = .int
+  _blockqueue = .int[]
+  _blockqueuehead = .int
+  *: factory
+    arg owner = reference .llirgraph..index, profile = 'ssa', work = 1000000, bytes = 67108864
+    b = .int; f = .int; e = .int; i = .int; source = .int; destination = .int; position = .int; filled = .int[]
+    _identity = nextidentity(); _owner = owner; _profile = profile
+    _status = 'building'; _worklimit = work; _bytelimit = bytes
+    if work < 1 | bytes < 1 then do; _status = 'limit'; _message = 'LL_RESOURCE_LIMIT: ir.ssa budgets'; return; end
+    if profile = '' | <refvalid>(owner) = 0 then do; _status = 'invalid'; _message = 'LL_IR_SSA: unavailable index/profile'; return; end
+    index = dereference owner
+    if index.status() <> 'ok' then do; _status = 'invalid'; _message = index.message(); return; end
+    _indexid = index.identity(); _revision = index.revision(); _schema = index.schemaid()
+    _blocks = index.blocks(); _functions = index.functions(); _edges = index.edges()
+    need = (_blocks + 1) * 88 + (_edges + 1) * 56 + (_functions + 1) * 8 + 127 * 8
+    if need > bytes then do; _status = 'limit'; _message = 'LL_RESOURCE_LIMIT: ir.ssa inventory bytes'; return; end
+    if _blocks + _functions + _edges * 2 + 127 > work then do; _status = 'limit'; _message = 'LL_RESOURCE_LIMIT: ir.ssa inventory work'; return; end
+    _bytes = need; _work = _blocks + _functions + _edges * 2 + 127
+    do b = 1 to _blocks
+      _blockfunction[b] = index.blockfunction(b); _predstart[b] = 0; _predcount[b] = 0
+      _isentry[b] = 0; _blocklive[b] = 0; _blockhead[b] = 0; _succstart[b] = 0; _succcount[b] = 0
+      _readactive[b] = 0
+    end
+    do f = 1 to _functions
+      b = index.functionentry(f); _entryblock[f] = b; if b > 0 then _isentry[b] = 1
+    end
+    do e = 1 to _edges
+      source = index.opblock(index.edgeop(e)); destination = index.successor(source,index.edgeordinal(e))
+      _edgefrom[e] = source; _edgeto[e] = destination
+      _edgelive[e] = 0; _guardnode[e] = 0; _guardmask[e] = 0; _guardnext[e] = 0
+      if _succstart[source] = 0 then _succstart[source] = e
+      _succcount[source] = _succcount[source] + 1
+      if index.reachable(source) then _predcount[destination] = _predcount[destination] + 1
+    end
+    position = 1; filled = .int[]
+    do b = 1 to _blocks; _predstart[b] = position; filled[b] = position; position = position + _predcount[b]; end
+    do e = 1 to _edges
+      b = _edgeto[e]
+      if index.reachable(_edgefrom[e]) then do; _prededges[filled[b]] = e; filled[b] = filled[b] + 1; end
+    end
+    do i = 1 to 127; _mheads[i] = 0; end
+    return
+  reject: method = .int
+    arg status = .string, message = .string
+    if status <> 'invalid' & status <> 'limit' then do; status = 'invalid'; message = 'LL_IR_SSA: invalid rejection status'; end
+    if wordpos(_status,'invalid limit') = 0 then do; _status = status; _message = message; end
+    return 0
+  /** Passive aggregate counters; attaching never constructs or requests facts. */
+  observe: method = .int
+    arg observer = reference .llgraphobserve..session, scope = ''
+    if _reducing | _status = 'ok' | <refvalid>(observer) = 0 then return 0
+    recorder = dereference observer
+    _observer = observer; _observersession = recorder.identity(); _observerscope = scope
+    _observing = recorder.interested('ir.ssa',scope)
+    return _observing
+  report: method = .int
+    if _observing = 0 | _observerreported | _reducing then return 0
+    if wordpos(_status,'ok invalid limit') = 0 | <refvalid>(_observer) = 0 then return 0
+    recorder = dereference _observer
+    if recorder.identity() <> _observersession then return 0
+    _observerreported = 1; prefix = 'ir.ssa:' || _observerscope || ':'
+    ignored = recorder.counter(prefix || 'work',_work)
+    ignored = recorder.counter(prefix || 'bytes',_bytes)
+    ignored = recorder.counter(prefix || 'nodes',_kind[0])
+    ignored = recorder.counter(prefix || 'phis',_phis)
+    ignored = recorder.counter(prefix || 'operands',_inputnode[0])
+    ignored = recorder.counter(prefix || 'reductions',_reductions)
+    ignored = recorder.counter(prefix || 'finalized',_finalized)
+    ignored = recorder.counter(prefix || 'queue.visits',_queuehead - 1)
+    ignored = recorder.counter(prefix || 'blocks',_blockqueue[0])
+    ignored = recorder.counter(prefix || 'edges',_activated)
+    return 1
+  reserve: method = .int
+    arg bytes = .int, work = .int
+    if wordpos(_status,'invalid limit') > 0 then return 0
+    if bytes < 0 | work < 0 | bytes > _bytelimit - _bytes | work > _worklimit - _work then return reject('limit','LL_RESOURCE_LIMIT: ir.ssa work/bytes')
+    _bytes = _bytes + bytes; _work = _work + work
+    return 1
+  ownerlive: method = .int
+    if <refvalid>(_owner) = 0 then return 0
+    index = dereference _owner
+    if index.valid() = 0 | index.identity() <> _indexid then return 0
+    if index.revision() <> _revision | index.schemaid() <> _schema then return 0
+    if _reducerbound then do
+      semantics = _reducer as .llirssa..reducer
+      if semantics.valid() = 0 | semantics.identity() <> _reducerid then return 0
+    end
+    return 1
+  require: method = .void
+    if ownerlive() = 0 | wordpos(_status,'invalid limit') > 0 then call bad('LL_IR_SSA: unavailable, expired or replaced owner')
+    return
+  mutable: method = .int
+    if ownerlive() = 0 then return reject('invalid','LL_IR_SSA: expired or replaced owner')
+    if _sealed | _reducing then return reject('invalid','LL_IR_SSA: graph is sealed')
+    return wordpos(_status,'invalid limit') = 0
+  key: method = .int
+    arg functionid = .int, name = .string
+    if mutable() = 0 then return 0
+    if _closed | functionid < 1 | functionid > _functions | name = '' then return reject('invalid','LL_IR_SSA: key declaration')
+    do i = 1 to _keyfunction[0]
+      if reserve(0,1) = 0 then return 0
+      if _keyfunction[i] = functionid & _keyname[i] == name then return i
+    end
+    bits = name as .binary
+    if reserve(24 + <blen>(bits),1) = 0 then return 0
+    id = _keyfunction[0] + 1; _keyfunction[id] = functionid; _keyname[id] = name; _entry[id] = 0
+    return id
+  newnode: method = .int
+    arg kind = .int, block = .int, tag = .int, arity = .int, token = 0
+    if mutable() = 0 then return 0
+    if kind < 1 | kind > 3 | (_closed & kind <> 3) then return reject('invalid','LL_IR_SSA: node construction phase')
+    if block < 0 | block > _blocks | arity < 0 then return reject('invalid','LL_IR_SSA: node descriptor')
+    if arity > (_bytelimit - _bytes) <idiv> 32 then return reject('limit','LL_RESOURCE_LIMIT: ir.ssa operands')
+    if reserve(96 + arity * 32,arity + 1) = 0 then return 0
+    id = _kind[0] + 1; _kind[id] = kind; _block[id] = block; _tag[id] = tag; _fact[id] = token
+    if kind = 3 then _phis = _phis + 1
+    _start[id] = _inputnode[0] + 1; _count[id] = arity; _alias[id] = id; _usehead[id] = 0; _queued[id] = 0
+    _nextblock[id] = 0; _guardhead[id] = 0; _truth[id] = 0
+    if block > 0 then do; _nextblock[id] = _blockhead[block]; _blockhead[block] = id; end
+    do i = 1 to arity
+      at = _inputnode[0] + 1; _inputnode[at] = 0; _inputedge[at] = 0; _usenode[at] = id; _usenext[at] = 0
+    end
+    return id
+  atom: method = .int
+    arg block = .int, token = .int
+    if mutable() = 0 then return 0
+    if _closed | token < 1 then return reject('invalid','LL_IR_SSA: atom declaration')
+    return newnode(1,block,0,0,token)
+  node: method = .int
+    arg block = .int, tag = .int, arity = .int
+    if mutable() = 0 then return 0
+    if _closed then return reject('invalid','LL_IR_SSA: definition inventory is closed')
+    return newnode(2,block,tag,arity)
+  input: method = .int
+    arg node = .int, ordinal = .int, source = .int
+    if mutable() = 0 then return 0
+    if node < 1 | node > _kind[0] | source < 1 | source > _kind[0] then return reject('invalid','LL_IR_SSA: input node')
+    if ordinal < 1 | ordinal > _count[node] then return reject('invalid','LL_IR_SSA: input ordinal')
+    at = _start[node] + ordinal - 1
+    if _inputnode[at] <> 0 & _inputnode[at] <> source then return reject('invalid','LL_IR_SSA: input already bound')
+    if reserve(0,1) = 0 then return 0
+    _inputnode[at] = source
+    return 1
+  findmap: method = .int
+    arg kind = .int, where = .int, key = .int
+    bucket = pairhash(kind,where,key) % _mheads[0] + 1; i = _mheads[bucket]
+    do while i > 0
+      if reserve(0,1) = 0 then return 0
+      if _mkind[i] = kind & _mwhere[i] = where & _mkey[i] = key then return i
+      i = _mnext[i]
+    end
+    return 0
+  putmap: method = .int
+    arg kind = .int, where = .int, key = .int, value = .int
+    i = .int; j = .int; bucket = .int; size = .int; heads = .int[]
+    if mutable() = 0 then return 0
+    if kind < 1 | kind > 3 | (_closed & kind <> 3) then return reject('invalid','LL_IR_SSA: definition construction phase')
+    i = findmap(kind,where,key)
+    if i > 0 then do
+      if _mvalue[i] <> value then return reject('invalid','LL_IR_SSA: definition already bound')
+      return 1
+    end
+    if wordpos(_status,'invalid limit') > 0 then return 0
+    if _mkind[0] >= _mheads[0] * 2 then do
+      size = _mheads[0] * 2 + 1
+      if reserve((size - _mheads[0]) * 8,size + _mkind[0]) = 0 then return 0
+      assembler setattrs heads,0
+      do j = 1 to size; heads[j] = 0; end
+      do j = 1 to _mkind[0]
+        bucket = pairhash(_mkind[j],_mwhere[j],_mkey[j]) % size + 1
+        _mnext[j] = heads[bucket]; heads[bucket] = j
+      end
+      _mheads = heads
+    end
+    if reserve(40,1) = 0 then return 0
+    i = _mkind[0] + 1; bucket = pairhash(kind,where,key) % _mheads[0] + 1
+    _mkind[i] = kind; _mwhere[i] = where; _mkey[i] = key; _mvalue[i] = value; _mnext[i] = _mheads[bucket]; _mheads[bucket] = i
+    return 1
+  entry: method = .int
+    arg key = .int, node = .int
+    if mutable() = 0 then return 0
+    if _closed | key < 1 | key > _entry[0] | node < 1 | node > _kind[0] then return reject('invalid','LL_IR_SSA: entry definition')
+    if _entry[key] <> 0 & _entry[key] <> node then return reject('invalid','LL_IR_SSA: entry already bound')
+    if reserve(0,1) = 0 then return 0
+    _entry[key] = node
+    return 1
+  define: method = .int
+    arg block = .int, key = .int, node = .int
+    if mutable() = 0 then return 0
+    if _closed | block < 1 | block > _blocks | key < 1 | key > _entry[0] | node < 1 | node > _kind[0] then return reject('invalid','LL_IR_SSA: exit definition')
+    if _blockfunction[block] <> _keyfunction[key] then return reject('invalid','LL_IR_SSA: foreign key')
+    if _block[node] > 0 then do; if _blockfunction[_block[node]] <> _keyfunction[key] then return reject('invalid','LL_IR_SSA: foreign definition node'); end
+    return putmap(1,block,key,node)
+  edgeexit: method = .int
+    arg edge = .int, key = .int, node = .int
+    if mutable() = 0 then return 0
+    if _closed | edge < 1 | edge > _edges | key < 1 | key > _entry[0] | node < 1 | node > _kind[0] then return reject('invalid','LL_IR_SSA: edge definition')
+    if _blockfunction[_edgefrom[edge]] <> _keyfunction[key] then return reject('invalid','LL_IR_SSA: foreign edge key')
+    return putmap(2,edge,key,node)
+  guard: method = .int
+    arg edge = .int, node = .int, mask = .int
+    if mutable() = 0 then return 0
+    if _closed | edge < 1 | edge > _edges | node < 1 | node > _kind[0] | (mask <> 1 & mask <> 2 & mask <> 3) then return reject('invalid','LL_IR_SSA: edge guard')
+    if _guardnode[edge] <> 0 then return reject('invalid','LL_IR_SSA: duplicate edge guard')
+    if reserve(0,1) = 0 then return 0
+    _guardnode[edge] = node; _guardmask[edge] = mask
+    _guardnext[edge] = _guardhead[node]; _guardhead[node] = edge
+    return 1
+  close: method = .int
+    if mutable() = 0 then return 0
+    if reserve(0,_entry[0] + 1) = 0 then return 0
+    do i = 1 to _entry[0]; if _entry[i] = 0 then return reject('invalid','LL_IR_SSA: missing entry definition'); end
+    _closed = 1
+    return 1
+  canonical: method = .int
+    arg node = .int
+    if node < 1 | node > _kind[0] then do; call bad('LL_IR_SSA: node ordinal'); return 0; end
+    do while _alias[node] <> node; node = _alias[node]; end
+    return node
+  trivial: method = .int
+    arg node = .int
+    if mutable() = 0 then return 0
+    if node < 1 | node > _kind[0] then return reject('invalid','LL_IR_SSA: phi ordinal')
+    if _kind[node] <> 3 then return reject('invalid','LL_IR_SSA: not a phi')
+    same = 0
+    do i = _start[node] to _start[node] + _count[node] - 1
+      if reserve(0,1) = 0 then return 0
+      value = canonical(_inputnode[i])
+      if value = node then iterate
+      if same = 0 then same = value
+      else if same <> value then return node
+    end
+    if same > 0 then _alias[node] = same
+    return canonical(node)
+  readentry: method = .int
+    arg block = .int, key = .int
+    found = .int; ignored = .int; need = .int; root = .int; top = .int; b = .int; node = .int
+    ordinal = .int; edge = .int; from = .int; value = .int; at = .int; child = .int
+    if mutable() = 0 then return 0
+    if _closed = 0 | block < 1 | block > _blocks | key < 1 | key > _entry[0] then return reject('invalid','LL_IR_SSA: entry read')
+    if _blockfunction[block] <> _keyfunction[key] then return reject('invalid','LL_IR_SSA: foreign entry key')
+    found = findmap(3,block,key)
+    if found > 0 then return canonical(_mvalue[found])
+    if _predcount[block] = 0 then do; ignored = putmap(3,block,key,_entry[key]); return _entry[key]; end
+    need = _blocks * 24
+    if need > _stackbytes then do; if reserve(need - _stackbytes,0) = 0 then return 0; _stackbytes = need; end
+    stackblocks = .int[]; stacknodes = .int[]; positions = .int[]
+    /* A straight predecessor chain has no choice to represent. Memoize its
+     * resolved definition without allocating a phi at every point. A chain
+     * cycle installs a placeholder only when it encounters an active frame. */
+    root = 0
+    if _predcount[block] <> 1 | _isentry[block] then do
+      root = newnode(3,block,key,_predcount[block] + _isentry[block]); if root = 0 then return 0
+      if putmap(3,block,key,root) = 0 then return 0
+    end
+    top = 1; stackblocks[top] = block; stacknodes[top] = root; positions[top] = 1; _readactive[block] = top
+    do while top > 0
+      if reserve(0,1) = 0 then return 0
+      b = stackblocks[top]; node = stacknodes[top]; ordinal = positions[top]
+      if node > 0 then do; if ordinal > _count[node] then do
+        ignored = trivial(node); if wordpos(_status,'invalid limit') > 0 then return 0
+        _readactive[b] = 0; top = top - 1; iterate
+      end; end
+      if _isentry[b] & ordinal = 1 then do
+        at = _start[node]; _inputnode[at] = _entry[key]; _inputedge[at] = 0
+        positions[top] = 2; iterate
+      end
+      edge = _prededges[_predstart[b] + ordinal - _isentry[b] - 1]; from = _edgefrom[edge]
+      value = 0; found = findmap(2,edge,key)
+      if found > 0 then value = _mvalue[found]
+      if value = 0 then do
+        found = findmap(1,from,key)
+        if found > 0 then value = _mvalue[found]
+      end
+      if value = 0 & _blockfunction[from] <> _keyfunction[key] then value = _entry[key]
+      if value = 0 then do
+        found = findmap(3,from,key)
+        if found > 0 then value = _mvalue[found]
+        else if _predcount[from] = 0 then do; value = _entry[key]; if putmap(3,from,key,value) = 0 then return 0; end
+        else do
+          child = 0
+          if _readactive[from] > 0 | _predcount[from] <> 1 | _isentry[from] then do
+            child = newnode(3,from,key,_predcount[from] + _isentry[from]); if child = 0 then return 0
+            if putmap(3,from,key,child) = 0 then return 0
+          end
+          if _readactive[from] > 0 then do
+            stacknodes[_readactive[from]] = child; value = child
+          end
+          else do
+            top = top + 1; stackblocks[top] = from; stacknodes[top] = child; positions[top] = 1; _readactive[from] = top
+            iterate
+          end
+        end
+      end
+      if wordpos(_status,'invalid limit') > 0 then return 0
+      node = stacknodes[top]; value = canonical(value)
+      if value = 0 then return 0
+      if node = 0 then do
+        if putmap(3,b,key,value) = 0 then return 0
+        _readactive[b] = 0; top = top - 1
+      end
+      else do
+        at = _start[node] + ordinal - 1; _inputnode[at] = value; _inputedge[at] = edge
+        positions[top] = ordinal + 1
+      end
+    end
+    found = findmap(3,block,key)
+    if found = 0 then return 0
+    return canonical(_mvalue[found])
+  read: method = .int
+    arg block = .int, key = .int
+    return readentry(block,key)
+  exit: method = .int
+    arg block = .int, key = .int
+    if mutable() = 0 then return 0
+    if _closed = 0 | block < 1 | block > _blocks | key < 1 | key > _entry[0] then return reject('invalid','LL_IR_SSA: exit read')
+    if _blockfunction[block] <> _keyfunction[key] then return reject('invalid','LL_IR_SSA: foreign exit key')
+    found = findmap(1,block,key)
+    if found > 0 then return canonical(_mvalue[found])
+    return readentry(block,key)
+  readedge: method = .int
+    arg edge = .int, key = .int
+    if mutable() = 0 then return 0
+    if edge < 1 | edge > _edges | key < 1 | key > _entry[0] then return reject('invalid','LL_IR_SSA: edge read')
+    if _blockfunction[_edgefrom[edge]] <> _keyfunction[key] then return reject('invalid','LL_IR_SSA: foreign edge key')
+    found = findmap(2,edge,key)
+    if found > 0 then return canonical(_mvalue[found])
+    self_ref = reference self; receiver = dereference self_ref
+    return receiver.exit(_edgefrom[edge],key)
+  seal: method = .int
+    n = .int; i = .int; e = .int; producer = .int; at = .int; user = .int; head = .int
+    todo = .int[]; before = .int; ignored = .int
+    if mutable() = 0 then return 0
+    if _closed = 0 then return reject('invalid','LL_IR_SSA: definition inventory is open')
+    if reserve(0,_inputnode[0] + _kind[0]) = 0 then return 0
+    do n = 1 to _kind[0]; _usehead[n] = 0; end
+    do i = 1 to _inputnode[0]
+      if _inputnode[i] < 1 | _inputnode[i] > _kind[0] then return reject('invalid','LL_IR_SSA: unbound operand')
+      producer = canonical(_inputnode[i]); _inputnode[i] = producer
+      _usenext[i] = _usehead[producer]; _usehead[producer] = i
+    end
+    /* A later child alias can make an earlier loop phi trivial. Revisit only
+     * reverse phi users, rather than rescanning every block/key. */
+    head = 1
+    do n = 1 to _kind[0]
+      if _kind[n] = 3 & _alias[n] = n then do
+        if reserve(8,1) = 0 then return 0
+        todo[todo[0] + 1] = n; _queued[n] = 1
+      end
+    end
+    do while head <= todo[0]
+      n = todo[head]; head = head + 1; _queued[n] = 0
+      if _alias[n] <> n then iterate
+      before = _alias[n]; ignored = trivial(n)
+      if wordpos(_status,'invalid limit') > 0 then return 0
+      if _alias[n] <> before then do
+        at = _usehead[n]
+        do while at > 0
+          if reserve(0,1) = 0 then return 0
+          user = _usenode[at]
+          if _kind[user] = 3 & _alias[user] = user & _queued[user] = 0 then do
+            if reserve(8,1) = 0 then return 0
+            todo[todo[0] + 1] = user; _queued[user] = 1
+          end
+          at = _usenext[at]
+        end
+      end
+    end
+    if reserve(0,_kind[0] + _inputnode[0]) = 0 then return 0
+    do n = 1 to _kind[0]; _usehead[n] = 0; end
+    do i = 1 to _inputnode[0]
+      producer = canonical(_inputnode[i]); _inputnode[i] = producer
+      _usenext[i] = _usehead[producer]; _usehead[producer] = i
+    end
+    do n = 1 to _kind[0]; _guardhead[n] = 0; end
+    do e = 1 to _edges
+      if _guardnode[e] = 0 then iterate
+      n = canonical(_guardnode[e]); _guardnode[e] = n
+      _guardnext[e] = _guardhead[n]; _guardhead[n] = e
+    end
+    _sealed = 1; _status = 'ready'
+    return 1
+  enqueue: method = .int
+    arg node = .int
+    if _reducing = 0 | _incallback then return reject('invalid','LL_IR_SSA: inactive solver queue')
+    if node < 1 | node > _kind[0] then return reject('invalid','LL_IR_SSA: queue node ordinal')
+    if _alias[node] <> node then return 1
+    if _queued[node] then return 1
+    if reserve(8,1) = 0 then return 0
+    _queue[_queue[0] + 1] = node; _queued[node] = 1
+    return 1
+  activateblock: method = .int
+    arg block = .int
+    if _reducing = 0 | _incallback then return reject('invalid','LL_IR_SSA: inactive control solver')
+    if block < 1 | block > _blocks then return reject('invalid','LL_IR_SSA: block ordinal')
+    if _blocklive[block] then return 1
+    if reserve(0,1) = 0 then return 0
+    _blocklive[block] = 1; _blockqueue[_blockqueue[0] + 1] = block
+    return 1
+  activateedge: method = .int
+    arg edge = .int
+    if _reducing = 0 | _incallback then return reject('invalid','LL_IR_SSA: inactive edge solver')
+    if edge < 1 | edge > _edges then return reject('invalid','LL_IR_SSA: edge ordinal')
+    if _edgelive[edge] then return 1
+    if reserve(0,1) = 0 then return 0
+    _edgelive[edge] = 1; _activated = _activated + 1; b = _edgeto[edge]
+    if activateblock(b) = 0 then return 0
+    n = _blockhead[b]
+    do while n > 0
+      if reserve(0,1) = 0 then return 0
+      if _kind[n] = 3 & _alias[n] = n then do; if enqueue(n) = 0 then return 0; end
+      n = _nextblock[n]
+    end
+    return 1
+  truthupdate: method = .int
+    arg node = .int, reducer = .llirssa..reducer
+    truth = .int; old = .int; together = .int; edge = .int; overlap = .int; mask = .int
+    if _reducing = 0 | _incallback then return reject('invalid','LL_IR_SSA: inactive truth solver')
+    if _guardhead[node] = 0 then return 1
+    if reserve(0,1) = 0 then return 0
+    _incallback = 1; truth = reducer.truth(_fact[node]); _incallback = 0
+    old = _truth[node]; together = .int
+    if truth < 0 | truth > 3 then return reject('invalid','LL_IR_SSA: invalid truth mask')
+    assembler ior together,old,truth
+    if together <> truth then return reject('invalid','LL_IR_SSA: nonmonotone truth mask')
+    _truth[node] = truth; edge = _guardhead[node]
+    do while edge > 0
+      if reserve(0,1) = 0 then return 0
+      mask = _guardmask[edge]; assembler iand overlap,truth,mask
+      if overlap > 0 & _blocklive[_edgefrom[edge]] then do; if activateedge(edge) = 0 then return 0; end
+      edge = _guardnext[edge]
+    end
+    return 1
+  solve: method = .int
+    arg reducer = .llirssa..reducer
+    n = .int; b = .int; edge = .int; f = .int; i = .int; token = .int; use = .int; user = .int
+    guard = .int; possible = .int; truth = .int; mask = .int; overlap = .int; width = .int; pending = .int; values = .int[]
+    if ownerlive() = 0 then return reject('invalid','LL_IR_SSA: stale solve owner')
+    if _sealed = 0 | _reducing | wordpos(_status,'invalid limit') > 0 then return reject('invalid','LL_IR_SSA: unavailable solve')
+    if reducer.valid() = 0 then return reject('invalid','LL_IR_SSA: unavailable reducer')
+    if _reducerbound then do
+      if reducer.identity() <> _reducerid then return reject('invalid','LL_IR_SSA: different reducer')
+      if _status = 'ok' then return 1
+    end
+    _reducer = reducer as .object; _reducerid = reducer.identity(); _reducerbound = 1
+    _reducing = 1; _status = 'solving'; _queuehead = 1; _blockqueuehead = 1
+    width = 0
+    do n = 1 to _kind[0]
+      width = max(width,_count[n])
+      if _block[n] = 0 & _alias[n] = n then do; if enqueue(n) = 0 then do; _reducing = 0; return 0; end; end
+    end
+    if width * 8 > _valuesbytes then do
+      if reserve(width * 8 - _valuesbytes,0) = 0 then do; _reducing = 0; return 0; end
+      _valuesbytes = width * 8
+    end
+    do f = 1 to _functions
+      if _entryblock[f] > 0 then do; if activateblock(_entryblock[f]) = 0 then do; _reducing = 0; return 0; end; end
+    end
+    pending = 1; values = .int[]
+    do while pending
+      do while _queuehead <= _queue[0] | _blockqueuehead <= _blockqueue[0]
+        do while _blockqueuehead <= _blockqueue[0]
+          b = _blockqueue[_blockqueuehead]; _blockqueuehead = _blockqueuehead + 1; n = _blockhead[b]
+          do while n > 0
+            if reserve(0,1) = 0 then do; _reducing = 0; return 0; end
+            if _alias[n] = n then do; if enqueue(n) = 0 then do; _reducing = 0; return 0; end; end
+            n = _nextblock[n]
+          end
+          do edge = _succstart[b] to _succstart[b] + _succcount[b] - 1
+            if reserve(0,1) = 0 then do; _reducing = 0; return 0; end
+            guard = _guardnode[edge]; possible = guard = 0
+            if guard > 0 then do; mask = _guardmask[edge]; truth = _truth[guard]; assembler iand overlap,truth,mask; possible = overlap > 0; end
+            if possible then do; if activateedge(edge) = 0 then do; _reducing = 0; return 0; end; end
+          end
+        end
+        if _queuehead > _queue[0] then iterate
+        n = _queue[_queuehead]; _queuehead = _queuehead + 1; _queued[n] = 0
+        if _kind[n] = 1 then do
+          if truthupdate(n,reducer) = 0 then do; _reducing = 0; return 0; end
+          iterate
+        end
+        if reserve(0,_count[n] + 1) = 0 then do; _reducing = 0; return 0; end
+        assembler setattrs values,0
+        do i = _start[n] to _start[n] + _count[n] - 1
+          token = _fact[_inputnode[i]]
+          if _kind[n] = 3 then do; edge = _inputedge[i]; if edge > 0 then do; if _edgelive[edge] = 0 then token = 0; end; end
+          values[values[0] + 1] = token
+        end
+        _incallback = 1; token = reducer.reduce(_kind[n],_tag[n],values,_fact[n]); _incallback = 0
+        _reductions = _reductions + 1
+        if token < 0 then do; _reducing = 0; return reject('invalid','LL_IR_SSA: negative fact token'); end
+        if _fact[n] > 0 & token = 0 then do; _reducing = 0; return reject('invalid','LL_IR_SSA: fact returned to pending'); end
+        if token <> _fact[n] then do
+          _fact[n] = token; use = _usehead[n]
+          do while use > 0
+            user = _usenode[use]
+            if _block[user] = 0 then do; if enqueue(user) = 0 then do; _reducing = 0; return 0; end; end
+            else if _blocklive[_block[user]] then do; if enqueue(user) = 0 then do; _reducing = 0; return 0; end; end
+            use = _usenext[use]
+          end
+          if truthupdate(n,reducer) = 0 then do; _reducing = 0; return 0; end
+        end
+      end
+      pending = 0
+      do n = 1 to _kind[0]
+        if reserve(0,1) = 0 then do; _reducing = 0; return 0; end
+        if _alias[n] <> n | _fact[n] <> 0 then iterate
+        if _block[n] > 0 then do; if _blocklive[_block[n]] = 0 then iterate; end
+        if reserve(0,_count[n]) = 0 then do; _reducing = 0; return 0; end
+        assembler setattrs values,0
+        do i = _start[n] to _start[n] + _count[n] - 1; values[values[0] + 1] = _fact[_inputnode[i]]; end
+        _incallback = 1; token = reducer.reduce(4,_tag[n],values,0); _incallback = 0
+        _reductions = _reductions + 1
+        if token < 1 then do; _reducing = 0; return reject('invalid','LL_IR_SSA: unresolved final fact'); end
+        _fact[n] = token; _finalized = _finalized + 1; pending = 1; use = _usehead[n]
+        do while use > 0
+          user = _usenode[use]
+          if _block[user] = 0 then do; if enqueue(user) = 0 then do; _reducing = 0; return 0; end; end
+          else if _blocklive[_block[user]] then do; if enqueue(user) = 0 then do; _reducing = 0; return 0; end; end
+          use = _usenext[use]
+        end
+        if truthupdate(n,reducer) = 0 then do; _reducing = 0; return 0; end
+      end
+    end
+    _reducing = 0
+    if ownerlive() = 0 then return reject('invalid','LL_IR_SSA: solve owner replaced')
+    _status = 'ok'
+    ignored = report()
+    return 1
+  fact: method = .int
+    arg node = .int
+    call require()
+    if _status <> 'ok' | _reducing then do; call bad('LL_IR_SSA: facts are not settled'); return 0; end
+    if node < 1 | node > _kind[0] then do; call bad('LL_IR_SSA: node ordinal'); return 0; end
+    if _block[node] > 0 then do; if _blocklive[_block[node]] = 0 then return 0; end
+    return _fact[canonical(node)]
+  /** Exact symbolic identity is independent of the adapter's abstract fact.
+   * In particular, one nontrivial edge-labelled phi retains its own identity
+   * even when its scalar fact is overdefined. This proves no availability,
+   * resource absence, equality of unrelated joins or runtime constant.
+   */
+  symbol: method = .int
+    arg node = .int
+    call require()
+    if _status <> 'ok' | _reducing then do; call bad('LL_IR_SSA: identities are not settled'); return 0; end
+    if node < 1 | node > _kind[0] then do; call bad('LL_IR_SSA: node ordinal'); return 0; end
+    if reserve(0,1) = 0 then do; call bad(message()); return 0; end
+    root = node
+    do while _alias[root] <> root
+      if reserve(0,1) = 0 then do; call bad(message()); return 0; end
+      root = _alias[root]
+    end
+    do while _alias[node] <> root
+      if reserve(0,1) = 0 then do; call bad(message()); return 0; end
+      next = _alias[node]; _alias[node] = root; node = next
+    end
+    return root
+  equivalent: method = .int
+    arg left = .int, right = .int
+    return symbol(left) = symbol(right)
+  /** Reverse dependency cursors identify actual sealed operand rows, not
+   * semantic reads. The adapter owns operation/selection interpretation and
+   * any traversal through proved equality routes. Zero terminates a chain.
+   */
+  firstuse: method = .int
+    arg node = .int
+    node = symbol(node)
+    return _usehead[node]
+  nextuse: method = .int
+    arg use = .int
+    call require()
+    if _status <> 'ok' | use < 1 | use > _inputnode[0] then do; call bad('LL_IR_SSA: unavailable use cursor'); return 0; end
+    if reserve(0,1) = 0 then do; call bad(message()); return 0; end
+    return _usenext[use]
+  useconsumer: method = .int
+    arg use = .int
+    call require()
+    if _status <> 'ok' | use < 1 | use > _inputnode[0] then do; call bad('LL_IR_SSA: unavailable use cursor'); return 0; end
+    if reserve(0,1) = 0 then do; call bad(message()); return 0; end
+    return _usenode[use]
+  useordinal: method = .int
+    arg use = .int
+    consumer = useconsumer(use)
+    return use - _start[consumer] + 1
+  reached: method = .int
+    arg block = .int
+    call require()
+    if _status <> 'ok' | block < 1 | block > _blocks then do; call bad('LL_IR_SSA: unavailable block'); return 0; end
+    return _blocklive[block]
+  feasible: method = .int
+    arg edge = .int
+    call require()
+    if _status <> 'ok' | edge < 1 | edge > _edges then do; call bad('LL_IR_SSA: unavailable edge'); return 0; end
+    return _edgelive[edge]
+  valid: method = .int
+    return ownerlive() & _sealed & wordpos(_status,'ready ok') > 0
+  matches: method = .int
+    arg owner = reference .llirgraph..index
+    return valid() & (_owner <refsame> owner)
+  status: method = .string
+    if wordpos(_status,'invalid limit') = 0 then do; if ownerlive() = 0 then return 'invalid'; end
+    return _status
+  message: method = .string
+    if ownerlive() = 0 then return 'LL_IR_SSA: expired or replaced owner'
+    return _message
+  identity: method = .int
+    return _identity
+  revision: method = .int
+    return _revision
+  schemaid: method = .int
+    return _schema
+  usedwork: method = .int
+    return _work
+  usedbytes: method = .int
+    return _bytes
+  limitremaining: method = .int
+    arg work = .int, bytes = .int
+    if ownerlive() = 0 | work < 0 | bytes < 0 | wordpos(_status,'invalid limit') > 0 then return 0
+    if work < _worklimit - _work then _worklimit = _work + work
+    if bytes < _bytelimit - _bytes then _bytelimit = _bytes + bytes
+    return 1
+  nodes: method = .int
+    call require(); return _kind[0]
+  reductions: method = .int
+    return _reductions
+  finalized: method = .int
+    return _finalized
+  nodekind: method = .int
+    arg node = .int
+    call require(); node = canonical(node); return _kind[node]
+  nodeblock: method = .int
+    arg node = .int
+    call require(); node = canonical(node); return _block[node]
+  inputs: method = .int
+    arg node = .int
+    call require(); return _count[node]
+  inputnode: method = .int
+    arg node = .int, ordinal = .int
+    call require()
+    if node < 1 | node > _kind[0] then do; call bad('LL_IR_SSA: node ordinal'); return 0; end
+    if ordinal < 1 | ordinal > _count[node] then do; call bad('LL_IR_SSA: operand ordinal'); return 0; end
+    return _inputnode[_start[node] + ordinal - 1]
+  phiedge: method = .int
+    arg node = .int, ordinal = .int
+    call require()
+    if node < 1 | node > _kind[0] then do; call bad('LL_IR_SSA: node ordinal'); return 0; end
+    if ordinal < 1 | ordinal > _count[node] then do; call bad('LL_IR_SSA: operand ordinal'); return 0; end
+    return _inputedge[_start[node] + ordinal - 1]

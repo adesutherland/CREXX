@@ -347,20 +347,120 @@ Logical-work reductions and emitted instruction counts alone establish no
 elapsed-time gain. The plan records the bounded Release-panel result separately
 from general optimizer readiness.
 
-The shared-SSA assessment recommends a generic sparse reaching-definition/use
-and edge-labelled join overlay with a target component adapter; implementation
-is unselected. Existing target cells already intern abstract `phi` join results,
-but these are not predecessor-edge definitions with reverse users. Such an
-overlay could reduce repeated scalar-state propagation; its absence has not
-been shown to cause the measured cleanup cost. Building it only after a full
-point-state solve would duplicate the work it aims to replace; dynamic bindings
-need shared alias/effect premises or conservative may-definitions. Preparation, metadata reads,
-VM frames and the extra interprocedural duties remain separate. RXAS must retain
-binding/alias identity, possible writes, component presence, qualified signal
-continuations, lifetime/resources and native COPY obligations. A scalar value
-identity is no proof that those effects are absent; LLVM's
-[MemorySSA alias-refinement boundary](https://llvm.org/docs/MemorySSA.html#the-walker)
-is a useful precedent, not a replacement semantic contract.
+The sparse component SSA implementation is an **unqualified candidate**. Its
+approved demand-driven adapter and SSA-consumer reconstruction is implemented;
+affected source builds cleanly and focused generic/typed-IR and RXAS primitive
+controls pass. The early Release integration gate was not met: required loop
+snapshot elimination remains missing and larger requests exhaust the unchanged
+allowance. Original/hand/generated runtime controls pass, and refusal preserves
+the original owner atomically. These bounded results do not qualify the RXAS
+integration. Product changes, tuning, broader QA and a product commit are stopped
+pending the user's disposition; default `current` remains retained. This outcome
+establishes neither complete replacement feasibility nor impossibility.
+`llirssa` owns reaching definitions, reverse uses and edge-labelled joins over the existing immutable CFG. `llrxasssa` lowers the canonical ordered
+action profile into that graph. It is an analysis overlay; the core no-phi IR
+and native bytecode formats do not change. Existing target cells already intern
+abstract `phi` results, but those descriptors are not a replacement for
+predecessor-edge definitions and reverse users.
+
+The candidate `cleanup(...,engine='ssa')` route replaces its projected point
+provider for explicit assessment, not baseline use. Structural profile/CFG/
+contracts and generic liveness remain, with no old projected solve or child
+point-state fallback. The default `current` route
+and full/scoped entry/ABI services retain their existing contracts. Ordered
+local definitions and captures bind exact node IDs; only final block and typed
+failure-edge exits are published. Canonical SSA definition routes, not equal
+abstract tokens or repeated static writer IDs, qualify scalar identity.
+
+The candidate collects finite `requestvalue`, `requeststorage`,
+`requestresource`, `requestcallback`, `requestflags` and `requestcopy` endpoints
+before `prepare()` closes construction. Requests name an actual source operation,
+register and component/observed flag mask; a root/name inventory does not request
+all fields at every operand. Ordered state/key dependencies memoize prior writes,
+captures, typed-edge versions and scoped alias/callback support. Raw request work
+and logical storage share the parent allowance during collection; reading usage
+or tightening a cap must not implicitly prepare the graph. Missing post-seal
+queries remain explicit `not.requested`, never a fallback solve. Building-time
+`ownership(function,fact)` binds an already prepared exact-profile structural
+certificate from the retained ownership owner. It licenses no scalar call purity:
+closed identity/payload roots must also lie outside that call's actual, packed
+window, result and alias support before their private state is preserved. Genuine
+ancestor/layout/escape uncertainty remains scoped to its real exposure.
+
+`requestcopy` keeps COPY-result provenance separate from symbolic source equality.
+The settled `copyuses`/`copycomplete` surface accounts for actual explicit and
+implicit observations, metadata/TRACE, call windows and escaped/opaque support.
+The typed-copy route requires a complete two-operand transport with a read-only
+source, write-only destination and no additional component write or clear. The
+consumer checks the exact original source value at every actual redirectable
+component read, stages the complete edit and then deletes the copy.
+It does not repeat the earlier-producer and two CFG stability searches. Broader
+whole-COPY/coalescing and physical-view assignment retain their separate duties,
+with support requested only for their actual candidate intervals. An opaque
+scalar value and a nontrivial edge-phi may retain stable symbolic identity without
+being a constant or proving presence/availability/resource absence. Reverse-use
+rows are topology dependencies; the adapter owns semantic selection and genuine
+observation completeness. Complete synchronous and committed asynchronous default
+IGNORE delivery remains neutral only to delivery, never to source effects.
+
+Binding and value dependencies share finite support nodes. Guarded may-writes
+retain the previous value even while an alias is provisionally singleton.
+Component presence, lifetime and resource absence remain independent of scalar
+equality. Callback guards consume pre-effect facts; executable edges and truth
+masks only grow. Pending cycles become conservative unknown and resettle before
+proof publication. A missing demanded point returns explicit `not.requested`,
+not absence. Transport/view families select real query endpoints without
+asserting alias equality; separate binding-target closure bounds indirect reads
+and may-writes. Physical-slot versions survive LINK and move with SWAP, but a
+possible binding-clobbering callback cannot recover them merely through a later
+LINK. The initial sparse provider does not infer cold-action non-use; it returns
+unknown for that optional precision. Direct-call summaries are structural may-effect/frame/COPY
+contracts, not a new interprocedural constant or return-value solver; unclosed
+actual, ancestor, callback or escape routes retain scoped uncertainty. Private
+caller storage is preserved only under the corresponding closed premises.
+The adapter excludes CFG-proved infeasible edges before facts join and omits
+unused departure post-state while retaining captures, callback facts and
+outward control. Typed invocation ownership preserves ordered preparation and
+conservative result/resource effects; it does not broaden the retained deferred
+frame or numeric-isolation promises. The old eager operand/domain projection
+and typed-copy producer/CFG-stability searches have been replaced. Complete
+synchronous and asynchronous-after default IGNORE is shared with the retained
+owner; the former delivery predicate omission is not the current copy-retention
+explanation.
+
+Current known limits remain in RXAS construction and proof publication.
+`construct` scans the full CFG edge set for every demanded entry before filtering
+its incoming edges, adding work proportional to demanded entries times the
+total edge count. The exact completeness, actual-use or symbolic-identity rejection for the missed loop copy
+was not captured by the existing consumer diagnostics. Its typed route does not
+use the old `stable` proof. Reduced graph/core traffic has not produced a
+practical elapsed gain; different useful outputs do not establish an equivalent
+speed ratio.
+
+Per-fee quota tightening also revalidates the complete core index/reducer and
+provider module/profile/CFG/ownership chain, amplifying warm checked calls. These
+are cached validation paths, not full preparation rebuilds. Bounded ordinary
+native sampling found the frame-retirement walk over retained owned attribute
+backing dominant in the selected interval; this is scan cost, not evidence that
+native finalizer callbacks ran. Confirmed nested ownership-fact/cell copies and
+grown helper scratch arrays can enlarge that backing. Exact per-helper CPU
+weights remain unresolved.
+
+Cheap pure internal accounting/cap tightening, preserving checked public,
+callback and publication stale-owner obligations, is a proposed next boundary.
+An incoming-edge index and exact rejection witness remain proposed bounded
+investigations. No implementation, VM change, automatic repair or wider QA is
+selected; further work awaits the user's disposition. The plan retains all
+unverified integration criteria separately from the passing primitive/runtime
+controls.
+
+Both engines share immutable cell reduction, flag-event templates, opaque derivation, path/phase,
+payload-callback and resource-tuple reducers. The provider's fact allocation and
+core construction/reduction debit one enclosing allowance; reducer allocation
+tightens the core's remaining cap. Original module/profile/CFG/index identities
+remain checked. No elapsed benefit or general optimizer readiness follows from
+the representation alone. Preparation, VM call mechanics and additional
+interprocedural duties remain separate costs.
 
 Immutable catalogue metadata and fixed vocabularies belong in generation or
 owner-bound preparation; hot analysis should consume typed/indexed data rather

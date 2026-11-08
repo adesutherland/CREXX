@@ -8,6 +8,9 @@ endforeach()
 if(NOT BACKEND MATCHES "^[A-Za-z0-9_-]+$")
   message(FATAL_ERROR "BACKEND must be a simple result label")
 endif()
+if(DEFINED ENGINE AND NOT ENGINE STREQUAL "current" AND NOT ENGINE STREQUAL "ssa")
+  message(FATAL_ERROR "ENGINE must be current or ssa")
+endif()
 
 # A normal maintained run is fresh. The executor may instead check an already
 # completed invocation, avoiding repetition of its analysis for orchestration.
@@ -34,7 +37,13 @@ else()
   endforeach()
   set(_outputs "${_scratch}/outputs")
   file(MAKE_DIRECTORY "${_outputs}")
-  execute_process(COMMAND "${VM}" "${DRIVER}" -a "${BACKEND}" "${FIXTURES}" "${_outputs}"
+  set(_driver_args "${BACKEND}" "${FIXTURES}" "${_outputs}")
+  # Omitting the selector preserves compatibility with the prepared baseline
+  # driver. The candidate's explicit engine uses the same seven hand cases.
+  if(DEFINED ENGINE AND ENGINE STREQUAL "ssa")
+    list(APPEND _driver_args all normal ssa)
+  endif()
+  execute_process(COMMAND "${VM}" "${DRIVER}" -a ${_driver_args}
     WORKING_DIRECTORY "${_scratch}" TIMEOUT 240
     RESULT_VARIABLE _driver_status OUTPUT_VARIABLE _driver_output ERROR_VARIABLE _driver_error)
   if(NOT _driver_status STREQUAL "0")
@@ -49,6 +58,9 @@ if(NOT _driver_error STREQUAL "")
   message(STATUS "OPTCONF_CHECK|driver.stderr=${_detail}")
 endif()
 if(NOT _driver_output MATCHES "OPTCONF_DRIVER[|]backend=${BACKEND}[|]cases=7[|]operational.failures=0([\r\n]|$)")
+  set(_driver_failed TRUE)
+endif()
+if(DEFINED ENGINE AND ENGINE STREQUAL "ssa" AND NOT _driver_output MATCHES "OPTCONF_ENGINE[|]backend=${BACKEND}[|]engine=ssa([\r\n]|$)")
   set(_driver_failed TRUE)
 endif()
 

@@ -1055,9 +1055,19 @@ language/contract approval before implementation.
 
 | ID | Proposed outcome | Status |
 | --- | --- | --- |
-| **LB-COPY-01** | Lower scalar getters and receiver reads directly, including indexed aggregate receivers, without copying the complete aggregate solely to read a scalar. Preserve receiver/argument evaluation order, selected storage identity and necessary owned result copies. | todo |
+| **LB-COPY-01** | Lower getters and receiver reads directly, including indexed aggregate receivers, without copying the complete aggregate solely to read a scalar or selected child. Copy the child when an owned result is needed; preserve receiver/argument evaluation order, selected storage identity and required value copies. | todo; priority consumer |
 | **LB-COPY-02** | Design checked read-only borrow parameters and receivers with explicit mutation, lifetime and escape restrictions. Select syntax and ownership guarantees before implementation; retain ordinary value parameters and explicit snapshots. | todo; language/contract approval required |
 | **LB-COPY-03** | Provide optional aggregate-copy diagnostics that connect source parameter, receiver and result boundaries to emitted RXAS copies, distinguishing necessary owned copies from avoidable receiver materialization. | todo |
+
+Keep compiler receiver lowering distinct from the deferred shared RXAS
+[`RXAS-AGGREGATE-COPY-01`](../performance/ROADMAP.md#candidate-detail-and-deferred-ideas)
+consumer. The latter should also recognize proved copy-update-writeback and
+reuse definition/use, alias, component and effect facts across source languages.
+It must retain genuine value copies (`b = a; b.child = 3` leaves `a` unchanged),
+reference lifetimes, cursor/flag effects and observable native COPY hooks.
+This is a priority for future Level G/container code and the research L/B RXAS
+assembler's measured optimization levels, not another pass in the current SSA
+implementation or approval of new borrow syntax.
 
 ### Evidence-gated performance follow-ons
 
