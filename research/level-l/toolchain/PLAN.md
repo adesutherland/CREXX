@@ -112,7 +112,8 @@ The shared-SSA candidate below remains unqualified. The approved demand-driven
 adapter and SSA-consumer reconstruction is implemented, but its early Release
 integration gate was not met. The bounded native-reference repair below is
 implemented, but its early screen still fails the integration gate. Further
-optimization, broader QA and default enablement are unselected. Reviewed WIP/source
+optimization outside the explicitly resumed native translation, broader QA and
+default enablement are unselected. Reviewed WIP/source
 checkpoints are distinct from qualification. The retained `current` producer
 remains the default. This does not reopen COST-STEP23 or invalidate the retained
 baseline.
@@ -135,7 +136,7 @@ baseline.
 | COST-AC13 | **Withdrawn by user; experiment closed after its missed Debug gate:** the shared bulk-read candidate showed an overall gain but missed the larger-case goal and slowed profile/CFG preparation. Its bounded early hand/runtime panel passed; broader qualification was not performed and no reader API or implementation is retained. |
 | COST-AC14 | **Comparison and assessment complete:** unchanged retained bytecode on profiling-off Debug/Release builds of the same concrete B VM preserves all seven hand/control outcomes, optimized bytes, status and work/byte usage under 1M/64MiB; both runtime panels pass. All fixed Release cases meet the subsecond target; larger Debug cases do not. The shared sparse overlay was recommended, not shown to explain the prior cost. The subsequent SSA approval below is separate; core-IR/native-port changes remain outside it. |
 
-### Shared sparse component SSA — unqualified; early gate not met
+### Shared sparse component SSA — unqualified; native algorithm translation in progress
 
 The approved shared algorithm, adapters and demand-driven SSA cleanup consumer
 are implemented and source-reviewed. The affected source builds cleanly and
@@ -154,7 +155,8 @@ Keep `current` as the default. The missed gate does not qualify pipeline
 enablement, broader QA or final matched material comparison. The approved
 native-reference repair is complete as a bounded source increment, with reviewed
 WIP/source checkpoints; a checkpoint preserves work and is not acceptance or a
-default change. No further optimization is selected automatically. The
+default change. Adrian has now explicitly commissioned the bounded native
+algorithm translation below; this does not reopen a general tuning queue. The
 pre-sparse executable source remains recoverable from the preceding checkpoint.
 This implementation outcome proves neither complete replacement feasibility nor
 that shared sparse SSA is impossible.
@@ -209,6 +211,69 @@ guards, control edges, value invalidation and output remain. Resource COPY,
 preclear, custom and genuinely unknown callback observations retain their
 subject/domain, alias, escaped-root and runtime duties. Frame/policy preservation
 alone never grants this omission.
+
+**Approved native algorithm translation.** The completed callback/cost repair
+above reused existing contracts; it did not translate the native analysis
+algorithm. The new increment must translate persistent delta states, lazy
+storage/component query caches and native use/proof traversal into shared
+Level L owners. Native transfer states retain mapping/component updates and
+clobber flags, returning the parent for an empty delta. Storage resolution is
+cached by `(state,register)`; component resolution is cached by
+`(state,canonical storage,domain)`. A storage phi belonging to the queried join
+selects its matching storage input on each incoming state. Cyclic placeholders,
+may-write old-plus-unknown versions, distinct COPY-result provenance and exact
+generation/edge identity remain part of the algorithm.
+
+A shared native-derived version-state layer may be a distinct class alongside
+the qualified generic def/use graph, with an actual typed-IR adapter consumer.
+It replaces RXAS's private action/key construction/resolution path; it must not
+become a second permanent RXAS-private solver. Typed-copy identity and actual
+use proofs must not require an abstract-cell fixed point over read, observe or
+capture-only states. Scalar constants, flags, context, resource/lifetime and
+callback conditions retain their required precision, computed only for their
+explicitly demanded duties. Native's narrower component vocabulary is not a
+permission to omit those Level L consumers. Current cleanup APIs, the default
+producer, frozen-owner rejection and the single 1M-work/64MiB allowance remain.
+
+Record and review the exact shared kernel/adapter API before product edits.
+Freeze state/effect inventory before publication; lazy cache and phi growth
+under queries remains paid within the same owner/revision allowance and never
+grants authority after stale-owner or resource refusal. Compare ordinary
+Release native C and cREXX implementations at a meaningful common kernel/query
+boundary, then assess inclusive cleanup against the retained producer and the
+preceding SSA version on the unchanged seven targets. Preparation, richer L
+duties, representation/copies and rendering remain separate explanations, not
+an assumed language-speed ratio. No native VM, native frontend, ISA or whole
+assembler port is authorized. Central execution/checkpoints and the early
+Release-before-broader-QA sequence remain binding.
+
+The agreed shared API is `llirssa.persistent(index-ref,profile,work,bytes)`.
+Construction uses `location(function,external)`, `entry(function)`,
+`transfer(parent,block,origin)`, `join(block,arity)`, ordered
+`incoming(join,ordinal,state,edge)`, `map(state,target,kind,source-state,
+source-location,storage,guard)`, `write(state,target-state,target-location,
+domain,value,may,guard)` and `clobber(state,target-state,target-location,
+domain,guard,mode)`. Mapping kinds are base/set/copy/unknown; clobber modes are
+all/target/dynamic/external. Numeric IDs are generic and zero denotes unknown
+storage or an omitted optional selector, never a proved absence. Only actual
+updates/clobbers create transfer states; ordered capture checkpoints can split
+one instruction's deltas without creating read-only states.
+
+`value(kind,domain,token,source-state,source-location,source-domain,origin,
+presence,truth)` creates native-shaped entry/unknown/absent/constant/write/copy/
+derived recipes. Presence is absent/present/unknown and truth is false/true/
+unknown, independent of identity. `predicate(presence|active-tree|any,source,
+inputs)` supplies finite generic guard recipes from already captured versions.
+Proven-false guards skip an effect; an exact proven update retains its declared
+definition, and uncertain execution or target aliasing preserves old plus
+unknown. There is no global abstract-cell iteration to establish a guard.
+After `freeze`, `storage(state,location)` and
+`component(state,canonical-storage,domain)` resolve native caches lazily;
+source/kind/token/origin/location/domain/input/presence/truth/constant/
+availability queries expose version facts. Public queries check the frozen
+owner once; private numeric recursion/cache operations cannot publish facts on
+their own. The initial direct native-style recursion has an explicit depth
+refusal and charged scratch high-water, not an unbounded host stack assumption.
 
 **Intended outcome:** one completed reusable analysis capability, with typed-IR
 and RXAS adapters, and a measured replacement of the current cleanup fact producer.
@@ -312,7 +377,7 @@ allowance before interning and tightens the core at the reducer frontier.
 
 | Criterion — currently open | Observable acceptance |
 |---|---|
-| SSA-AC01 — shared complete contract | One generic exact-owner def/use/edge-phi service, with actual typed-IR and RXAS adapters and independent fact oracles. No RXAS enum dependency in the generic API, core-IR phi change, native port, new native ISA/ABI, frontend/default compiler pass or assembler implementation. |
+| SSA-AC01 — shared complete contract | Shared exact-owner version/def-use/edge-phi services, with actual typed-IR and RXAS adapters and independent fact oracles. The explicitly approved bounded native-algorithm translation lives in the shared Level L owners. No RXAS enum dependency in the generic API, core-IR phi change, native VM/frontend port, new native ISA/ABI, default compiler pass or assembler implementation. |
 | SSA-AC02 — semantic equivalence | Same cleanup fact duties and handwritten output targets, with real alias/binding/capture, ordered-edge, context, signal, lifetime/resource and COPY observations. Phi selection/correlation and generation matter; equal unordered leaves or a repeated static writer ID do not prove value equality. Unknown is not absence or a definite kill. |
 | SSA-AC03 — real producer replacement | All seven cases select the new point provider; lazy SSA construction may be omitted when no scalar fact is demanded. Both large cases exercise SSA, with zero old projected solves for their support cone. No duplicate component interpreter or hidden pre-solved facts. Required public precision/edits are not dropped to reduce work; old full/scoped services remain intact outside this integration. |
 | SSA-AC04 — limits and lifecycle | One enclosing 1M-work/64MiB allowance charges new construction buffers/indexes, retained logical storage, adapter/SSA/support queries and publication under the existing accounting convention. This is not a physical VM-heap/RSS cap. Preserve stale/copied/replaced owner rejection, custom/unknown premises and atomic failure. Reuse only within the exact frozen revision; later edited owners rebuild under existing policy. No new incremental-mutation, concurrency or per-worker allowance scheme. |
@@ -324,8 +389,9 @@ allowance before interning and tightens the core at the reducer frontier.
 | SSA-STEP01 | **Done:** user/design/source approval for the shared core, adapters and reconstructed cleanup consumer, preserving independent hand targets, actual semantic duties and the original allowance. Source review is not integration qualification. |
 | SSA-STEP02 | **Implemented, unqualified integration:** explicit endpoint/key construction, symbolic identity/reverse-use consumers and shared ownership/capture/delivery contracts are in place. Affected source builds cleanly; focused generic/typed-IR and RXAS fact/COPY controls pass independently of complete RXAS integration. Integration acceptance remains open. |
 | SSA-STEP03 | **Early gate not met:** five of seven unchanged structural hand targets pass; both eight-lane cases refuse at `components.render.1` under 1M work/64MiB. The retained producer passes all seven and remains materially faster. No three-pair qualification campaign or broader QA follows this clear miss. |
-| SSA-STEP04 | **Default retained; further disposition pending:** no pipeline enablement or automatic optimization queue. Reviewed WIP/source checkpoints preserve progress and the pre-sparse baseline without qualifying either the integration or a default change. Existing acceptance criteria and independent outcomes remain unchanged. |
-| SSA-STEP05 | **Bounded repair and selected checks complete; integration unqualified:** the exact callback witness, canonical byte-snapshot observation repair, incoming-edge cursor, pure internal quota update and cold/borrowed scratch changes are reviewed and built. Generic/typed-IR, RXAS fact/COPY/preclear/child-mutation/edge controls and all 21 original/hand/generated executions pass. Passive ON/OFF decisions, work/bytes and output agree; focused witness rows are complete without loss. Representative emission matches the independent hand instructions, with only the retained allocator's loop register hole. The failed early gate remains open; no further product optimization or wider QA is selected. |
+| SSA-STEP04 | **Default retained; native translation separately selected:** no pipeline enablement or automatic optimization queue. Reviewed WIP/source checkpoints preserve progress and the pre-sparse baseline without qualifying either the integration or a default change. Existing acceptance criteria and independent outcomes remain unchanged. |
+| SSA-STEP05 | **Bounded repair and selected checks complete; integration unqualified:** the exact callback witness, canonical byte-snapshot observation repair, incoming-edge cursor, pure internal quota update and cold/borrowed scratch changes are reviewed and built. Generic/typed-IR, RXAS fact/COPY/preclear/child-mutation/edge controls and all 21 original/hand/generated executions pass. Passive ON/OFF decisions, work/bytes and output agree; focused witness rows are complete without loss. Representative emission matches the independent hand instructions, with only the retained allocator's loop register hole. The failed early gate remains open; the separately approved native translation belongs to STEP06. |
+| SSA-STEP06 | **In progress:** specify and independently review the faithful shared persistent-delta/cache kernel and actual RXAS/typed-IR adapters, replace the mismatched private resolution path, then freeze for focused semantics and a common-algorithm native C/cREXX comparison plus the unchanged inclusive seven-target early screen. Preserve all broader L duties and default/resource constraints; source checkpoints are not integration qualification. |
 
 The 25% thresholds are approved research decision gates, not predicted gains, a 2x promise
 or a formal production benchmark campaign. The Level L research exception still
@@ -396,10 +462,10 @@ alias-copy elimination, but retains different broader output and has narrower
 component duties and separate budgets.
 
 The bounded repair preserves checked public, callback and publication
-stale-owner obligations. Further implementation awaits Adrian's disposition;
-no native VM change, proof extension, budget increase or open-ended tuning queue
-is selected. Generic/IR core success remains separate from every open RXAS
-integration criterion.
+stale-owner obligations. The separately approved native algorithm translation
+has the STEP06 contract above; no native VM change, budget increase or open-ended
+tuning queue is selected. Generic/IR core success remains separate from every
+open RXAS integration criterion.
 
 ### COST-STEP24 — VM build-mode comparison and SSA assessment complete
 
