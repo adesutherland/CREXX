@@ -1,0 +1,82 @@
+/* cREXX License (MIT). One prepared-state native/L kernel control.
+ * The identical five-state trace is authored in native-ssa-kernel.c.
+ * Existing unchanged-alias loop oracle: both names select base r0 and I=3;
+ * repeated queries preserve identities and create no further arena/cache rows.
+ * C state/location IDs start at zero; L uses returned owner-local IDs.
+ * This single kernel control is separate from the seven-case cleanup gate.
+ */
+options levelb
+import rxfnsb
+import llir
+import llirgraph
+import llirssa
+
+main: procedure = .int
+  accepted = .int; firststorage0 = .int; firststorage1 = .int
+  firstvalue0 = .int; firstvalue1 = .int; repeatedstorage0 = .int; repeatedstorage1 = .int
+  repeatedvalue0 = .int; repeatedvalue1 = .int; failures = 0
+  schema = .llir..schema(); family = schema.family('native.kernel',1)
+  integer = family.type('integer',.llir..intcodec() as .object); contract = schema.finish()
+  draft = .llir..builder(contract); at = draft.synthetic('native persistent kernel control')
+  fn = draft.function('native.kernel',contract.voidtype())
+  entryblock = fn.block('entry'); headblock = fn.block('head')
+  backblock = fn.block('back'); doneblock = fn.block('done')
+  seed = entryblock.constant(integer,'3',at)
+  call entryblock.jump(headblock,at)
+  condition = headblock.constant(contract.boolean(),'true',at)
+  call headblock.branch(condition,backblock,doneblock,at)
+  call backblock.jump(headblock,at); call doneblock.returnvoid(at)
+  source = draft.finish(); index = .llirgraph..index(reference source)
+  if source.error() <> '' | index.status() <> 'ok' then do
+    say 'SSA_KERNEL|engine=L|status=carrier-failed'; return 1
+  end
+  loadorigin = index.firstop(entryblock.id()); linkorigin = index.lastop(entryblock.id())
+  entryedge = index.edgeid(index.lastop(entryblock.id()),1)
+  backedge = index.edgeid(index.lastop(backblock.id()),1)
+  bodyedge = index.edgeid(index.lastop(headblock.id()),1)
+  /* Frozen carrier metadata above is outside both kernel clocks. Arena,
+   * delta import, cache allocation and freeze remain charged preparation. */
+  ignored = time('R')
+  kernel = .llirssa..persistent(reference index,'native.kernel',1000000,67108864)
+  r0 = kernel.location(fn.id(),0); r1 = kernel.location(fn.id(),0)
+  initial = kernel.entry(fn.id())
+  literalversion = kernel.value('constant',1,3,0,0,0,loadorigin,1,1)
+  loaded = kernel.transfer(initial,entryblock.id(),loadorigin)
+  accepted = kernel.write(loaded,initial,r0,1,literalversion)
+  linked = kernel.transfer(loaded,entryblock.id(),linkorigin)
+  accepted = kernel.map(linked,r1,'copy',loaded,r0) & accepted
+  head = kernel.join(headblock.id(),2); back = kernel.join(backblock.id(),1)
+  accepted = kernel.incoming(head,1,linked,entryedge) & accepted
+  accepted = kernel.incoming(head,2,back,backedge) & accepted
+  accepted = kernel.incoming(back,1,head,bodyedge) & accepted
+  accepted = kernel.freeze() & accepted
+  prepared = time('E')
+  if accepted = 0 then do
+    say 'SSA_KERNEL|engine=L|status=import-failed|message=' || kernel.message(); return 1
+  end
+  firststarted = time('E')
+  firststorage0 = kernel.storage(head,r0); firststorage1 = kernel.storage(head,r1)
+  firstvalue0 = kernel.component(head,firststorage0,1); firstvalue1 = kernel.component(head,firststorage1,1)
+  firstdone = time('E')
+  storages = kernel.metrics('storages'); values = kernel.metrics('values')
+  storagecache = kernel.metrics('storage.cache'); valuecache = kernel.metrics('value.cache')
+  repeatstarted = time('E')
+  repeatedstorage0 = kernel.storage(head,r0); repeatedstorage1 = kernel.storage(head,r1)
+  repeatedvalue0 = kernel.component(head,repeatedstorage0,1); repeatedvalue1 = kernel.component(head,repeatedstorage1,1)
+  repeatdone = time('E')
+  firstelapsed = (firstdone as .float) - (firststarted as .float)
+  repeatelapsed = (repeatdone as .float) - (repeatstarted as .float)
+  queryelapsed = firstelapsed + repeatelapsed; elapsed = (prepared as .float) + queryelapsed
+  finalstorages = kernel.metrics('storages'); finalvalues = kernel.metrics('values')
+  finalstoragecache = kernel.metrics('storage.cache'); finalvaluecache = kernel.metrics('value.cache')
+  states = kernel.metrics('states'); storagephis = kernel.metrics('storage.phis'); valuephis = kernel.metrics('value.phis')
+  buckets = kernel.metrics('cache.buckets'); depth = kernel.metrics('depth.highwater')
+  work = kernel.usedwork(); bytes = kernel.usedbytes(); state = kernel.status()
+  if firststorage0 <> r0 | firststorage1 <> firststorage0 then failures = failures + 1
+  if firstvalue0 = 0 | firstvalue1 <> firstvalue0 then failures = failures + 1
+  if kernel.valuekind(firstvalue0) <> 'constant' | kernel.constant(firstvalue0) <> 3 then failures = failures + 1
+  if repeatedstorage0 <> firststorage0 | repeatedstorage1 <> firststorage1 | repeatedvalue0 <> firstvalue0 | repeatedvalue1 <> firstvalue1 then failures = failures + 1
+  if storages <> finalstorages | values <> finalvalues | storagecache <> finalstoragecache | valuecache <> finalvaluecache then failures = failures + 1
+  if states <> 5 | buckets <> 2048 | state <> 'ok' then failures = failures + 1
+  say 'SSA_KERNEL|engine=L|status=' || state || '|states=' || states || '|locations=2|map.updates=1|value.updates=1|queries=8|storages=' || finalstorages || '|values=' || finalvalues || '|storage.cache=' || finalstoragecache || '|value.cache=' || finalvaluecache || '|storage.phis=' || storagephis || '|value.phis=' || valuephis || '|cache.buckets=' || buckets || '|depth.highwater=' || depth || '|work.logical=' || work || '|bytes.logical=' || bytes || '|prepare.elapsed=' || prepared || '|query.first.elapsed=' || firstelapsed || '|query.repeat.elapsed=' || repeatelapsed || '|query.elapsed=' || queryelapsed || '|total.elapsed=' || elapsed || '|shared.base=' || (firststorage0 = firststorage1) || '|constant=3|failures=' || failures
+  return failures

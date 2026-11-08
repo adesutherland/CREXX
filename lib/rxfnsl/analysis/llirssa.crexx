@@ -1,6 +1,6 @@
 /* cREXX License (MIT). Bounded sparse reaching definitions over frozen IR. */
 options levelb
-namespace llirssa expose reducer graph
+namespace llirssa expose reducer graph persistent
 import rxfnsb
 import llirgraph
 import llgraphobserve
@@ -19,6 +19,15 @@ bad: procedure = .void
 pairhash: procedure = .int
   arg kind = .int, where = .int, key = .int
   return ((where % 1000003) * 1009 + key % 1000003 + kind * 17) % 2147483647
+nativepair: procedure = .int
+  arg left = .int, right = .int
+  /* Low32 retains every admitted power-of-two bucket bit, while checked B
+   * arithmetic never needs C's unsigned overflow. A64MiB table cannot use
+   * the discarded top bits (including those shifted down by the next pair). */
+  left = left <and> 4294967295; right = right <and> 4294967295
+  value = left + 2654435769; mixed = right + value * 64 + (value <idiv> 4)
+  result = .int; assembler ixor result,value,mixed
+  return result <and> 4294967295
 
 /** Adapter-owned finite facts. Zero is pending, never absence or a kill.
  * Kinds are 2 operation, 3 edge phi, and 4 final pending-to-unknown.
@@ -779,3 +788,952 @@ graph: class
     if node < 1 | node > _kind[0] then do; call bad('LL_IR_SSA: node ordinal'); return 0; end
     if ordinal < 1 | ordinal > _count[node] then do; call bad('LL_IR_SSA: operand ordinal'); return 0; end
     return _inputedge[_start[node] + ordinal - 1]
+
+/** Native-shaped persistent storage/component histories. State updates freeze
+ * before queries; query caches and write-once phis grow only on actual demand.
+ * Opaque component/token IDs carry no RXAS or frontend meaning here. */
+persistent: class
+  _owner = reference .llirgraph..index
+  _indexid = .int
+  _revision = .int
+  _schema = .int
+  _identity = .int
+  _profile = .string
+  _status = .string
+  _message = .string
+  _frozen = .int
+  _worklimit = .int
+  _bytelimit = .int
+  _work = .int
+  _bytes = .int
+  _depth = .int
+  _highdepth = .int
+  _depthlimit = .int
+  _lfunction = .int[]
+  _lexternal = .int[]
+  _sk = .int[]
+  _sp = .int[]
+  _sb = .int[]
+  _sf = .int[]
+  _so = .int[]
+  _sstart = .int[]
+  _scount = .int[]
+  _sinput = .int[]
+  _sedge = .int[]
+  _mhead = .int[]
+  _mn = .int[]
+  _mt = .int[]
+  _mk = .int[]
+  _ms = .int[]
+  _ml = .int[]
+  _mv = .int[]
+  _mg = .int[]
+  _whead = .int[]
+  _wn = .int[]
+  _ws = .int[]
+  _wl = .int[]
+  _wd = .int[]
+  _wv = .int[]
+  _wm = .int[]
+  _wg = .int[]
+  _hhead = .int[]
+  _hn = .int[]
+  _hs = .int[]
+  _hl = .int[]
+  _hd = .int[]
+  _hg = .int[]
+  _hk = .int[]
+  _tk = .int[]
+  _tr = .int[]
+  _tl = .int[]
+  _tj = .int[]
+  _tstart = .int[]
+  _tcount = .int[]
+  _tinput = .int[]
+  _vk = .int[]
+  _vr = .int[]
+  _vd = .int[]
+  _vt = .int[]
+  _vs = .int[]
+  _vl = .int[]
+  _vc = .int[]
+  _vo = .int[]
+  _vp = .int[]
+  _vtruth = .int[]
+  _vsource = .int[]
+  _vstart = .int[]
+  _vcount = .int[]
+  _vinput = .int[]
+  _sheads = .int[]
+  _vheads = .int[]
+  _ck = .int[]
+  _cs = .int[]
+  _cl = .int[]
+  _cd = .int[]
+  _cr = .int[]
+  _cn = .int[]
+  _cb = .int[]
+  _cm = .int[]
+  _storagecache = .int
+  _valuecache = .int
+  _storagephis = .int
+  _valuephis = .int
+  _walkmarks = .int[]
+  _walkqueue = .int[]
+  _walkgeneration = .int
+  _projecting = .int[]
+  _proofmarks = .int[]
+  _proofqueue = .int[]
+  _proofgeneration = .int
+  _storagerequests = .int
+  _valuerequests = .int
+  _storagehits = .int
+  _valuehits = .int
+  _storagemisses = .int
+  _valuemisses = .int
+  _storageparents = .int
+  _valueparents = .int
+  _storagejoinvisits = .int
+  _valuejoinvisits = .int
+  _storagewalkvisits = .int
+  _proofvisits = .int
+  _projectionvisits = .int
+  _cacheprobes = .int
+  _mayvalues = .int
+  _valuephiinputs = .int
+  *: factory
+    arg owner = reference .llirgraph..index, profile = 'persistent', work = 1000000, bytes = 67108864
+    i = .int
+    _owner = owner; _profile = profile; _identity = nextidentity(); _status = 'building'
+    _worklimit = work; _bytelimit = bytes; _depthlimit = 1024
+    if work < 1 | bytes < 1 then do; _status = 'limit'; _message = 'LL_RESOURCE_LIMIT: persistent budgets'; return; end
+    if <refvalid>(owner) = 0 | profile = '' then do; _status = 'invalid'; _message = 'LL_IR_PERSISTENT: owner/profile'; return; end
+    index = dereference owner
+    if index.status() <> 'ok' then do; _status = 'invalid'; _message = 'LL_IR_PERSISTENT: index'; return; end
+    _indexid = index.identity(); _revision = index.revision(); _schema = index.schemaid()
+    if work < 2048 | bytes < 16384 + 768 + 128 then do; _status = 'limit'; _message = 'LL_RESOURCE_LIMIT: persistent cache inventory'; return; end
+    _work = 2048; _bytes = 16384 + 768 + 128
+    do i = 1 to 1024; _sheads[i] = 0; _vheads[i] = 0; end
+    return
+  fail: method = .int
+    arg status = .string, message = .string
+    if wordpos(_status,'invalid limit') = 0 then do; _status = status; _message = message; end
+    return 0
+  reserve: method = .int
+    arg work = .int, bytes = 0
+    if wordpos(_status,'invalid limit') > 0 then return 0
+    if work < 0 | bytes < 0 | work > _worklimit - _work | bytes > _bytelimit - _bytes then return fail('limit','LL_RESOURCE_LIMIT: persistent work/bytes')
+    _work = _work + work; _bytes = _bytes + bytes; return 1
+  ownerlive: method = .int
+    if <refvalid>(_owner) = 0 then return 0
+    index = dereference _owner
+    return index.matchesstamp(_indexid,_revision,_schema)
+  require: method = .void
+    if ownerlive() = 0 | wordpos(_status,'invalid limit') > 0 then call bad('LL_IR_PERSISTENT: unavailable owner/result')
+    return
+  building: method = .int
+    if ownerlive() = 0 then return fail('invalid','LL_IR_PERSISTENT: expired or replaced owner')
+    if _frozen then return fail('invalid','LL_IR_PERSISTENT: frozen state inventory')
+    return wordpos(_status,'invalid limit') = 0
+  location: method = .int
+    arg functionid = .int, external = 0
+    if building() = 0 then return 0
+    index = dereference _owner
+    if functionid < 1 | functionid > index.functions() | (external <> 0 & external <> 1) then return fail('invalid','LL_IR_PERSISTENT: location')
+    if _sk[0] > 0 then return fail('invalid','LL_IR_PERSISTENT: locations precede states')
+    if reserve(1,64) = 0 then return 0
+    id = _lfunction[0] + 1; _lfunction[id] = functionid; _lexternal[id] = external
+    _tk[id] = 1; _tr[id] = id; _tl[id] = id; _tj[id] = 0; _tstart[id] = 0; _tcount[id] = 0
+    return id
+  newstate: method = .int
+    arg kind = .int, parent = .int, block = .int, functionid = .int, origin = .int, arity = 0
+    if reserve(1 + arity,96 + arity * 16) = 0 then return 0
+    id = _sk[0] + 1; _sk[id] = kind; _sp[id] = parent; _sb[id] = block; _sf[id] = functionid; _so[id] = origin
+    _sstart[id] = _sinput[0] + 1; _scount[id] = arity; _mhead[id] = 0; _whead[id] = 0; _hhead[id] = 0
+    do i = 1 to arity; at = _sinput[0] + 1; _sinput[at] = 0; _sedge[at] = 0; end
+    return id
+  entry: method = .int
+    arg functionid = .int
+    if building() = 0 then return 0
+    index = dereference _owner
+    if functionid < 1 | functionid > index.functions() then return fail('invalid','LL_IR_PERSISTENT: entry function')
+    return newstate(1,0,index.functionentry(functionid),functionid,0)
+  transfer: method = .int
+    arg parent = .int, block = .int, origin = 0
+    if building() = 0 then return 0
+    if parent < 1 | parent > _sk[0] then return fail('invalid','LL_IR_PERSISTENT: transfer parent')
+    index = dereference _owner
+    if block < 1 | block > index.blocks() then return fail('invalid','LL_IR_PERSISTENT: transfer block')
+    if index.blockfunction(block) <> _sf[parent] then return fail('invalid','LL_IR_PERSISTENT: foreign transfer')
+    return newstate(2,parent,block,_sf[parent],origin)
+  join: method = .int
+    arg block = .int, arity = .int
+    if building() = 0 then return 0
+    index = dereference _owner
+    if block < 1 | block > index.blocks() | arity < 1 then return fail('invalid','LL_IR_PERSISTENT: join')
+    return newstate(3,0,block,index.blockfunction(block),0,arity)
+  incoming: method = .int
+    arg state = .int, ordinal = .int, input = .int, edge = 0
+    if building() = 0 then return 0
+    if state < 1 | state > _sk[0] | input < 1 | input > _sk[0] then return fail('invalid','LL_IR_PERSISTENT: incoming state')
+    if _sk[state] <> 3 | ordinal < 1 | ordinal > _scount[state] | _sf[state] <> _sf[input] then return fail('invalid','LL_IR_PERSISTENT: incoming descriptor')
+    if reserve(1) = 0 then return 0
+    at = _sstart[state] + ordinal - 1
+    if _sinput[at] <> 0 & _sinput[at] <> input then return fail('invalid','LL_IR_PERSISTENT: incoming already bound')
+    _sinput[at] = input; _sedge[at] = edge; return 1
+  map: method = .int
+    arg state = .int, target = .int, kind = .string, sourceState = 0, sourceLoc = 0, storage = 0, guard = 0
+    if building() = 0 then return 0
+    k = wordpos(kind,'base set copy unknown')
+    if state < 1 | state > _sk[0] | target < 1 | target > _lfunction[0] | k = 0 then return fail('invalid','LL_IR_PERSISTENT: map')
+    if _sk[state] <> 2 | _sf[state] <> _lfunction[target] then return fail('invalid','LL_IR_PERSISTENT: map target')
+    if sourceState = 0 then sourceState = _sp[state]
+    if k = 2 then do
+      if storage < 0 | storage > _tk[0] then return fail('invalid','LL_IR_PERSISTENT: storage ID')
+      if storage > 0 then do; if _lfunction[_tl[storage]] <> _sf[state] then return fail('invalid','LL_IR_PERSISTENT: foreign storage ID'); end
+    end
+    if k = 3 then do
+      if sourceState < 1 | sourceState > _sk[0] | sourceLoc < 1 | sourceLoc > _lfunction[0] then return fail('invalid','LL_IR_PERSISTENT: map source')
+      if _sf[sourceState] <> _sf[state] | _lfunction[sourceLoc] <> _sf[state] then return fail('invalid','LL_IR_PERSISTENT: foreign map source')
+    end
+    if reserve(1,56) = 0 then return 0
+    n = _mn[0] + 1; _mn[n] = _mhead[state]; _mhead[state] = n
+    _mt[n] = target; _mk[n] = k; _ms[n] = sourceState; _ml[n] = sourceLoc; _mv[n] = storage; _mg[n] = guard
+    return 1
+  write: method = .int
+    arg state = .int, targetState = .int, targetLoc = .int, domain = .int, value = .int, may = 0, guard = 0
+    if building() = 0 then return 0
+    if state < 1 | state > _sk[0] | targetState < 1 | targetState > _sk[0] | targetLoc < 1 | targetLoc > _lfunction[0] | domain < 1 | value < 1 | value > _vk[0] then return fail('invalid','LL_IR_PERSISTENT: value update')
+    if _sk[state] <> 2 | _sf[state] <> _lfunction[targetLoc] | _sf[state] <> _sf[targetState] then return fail('invalid','LL_IR_PERSISTENT: foreign value update')
+    if reserve(1,64) = 0 then return 0
+    n = _wn[0] + 1; _wn[n] = _whead[state]; _whead[state] = n
+    _ws[n] = targetState; _wl[n] = targetLoc; _wd[n] = domain; _wv[n] = value; _wm[n] = may; _wg[n] = guard
+    return 1
+  clobber: method = .int
+    arg state = .int, targetState = 0, targetLoc = 0, domain = 0, guard = 0, mode = 'all'
+    if building() = 0 then return 0
+    k = wordpos(mode,'all target dynamic external')
+    if state < 1 | state > _sk[0] | k = 0 | domain < 0 then return fail('invalid','LL_IR_PERSISTENT: clobber')
+    if _sk[state] <> 2 then return fail('invalid','LL_IR_PERSISTENT: clobber state')
+    if targetState = 0 then targetState = _sp[state]
+    if k = 2 then do
+      if targetState < 1 | targetState > _sk[0] | targetLoc < 1 | targetLoc > _lfunction[0] then return fail('invalid','LL_IR_PERSISTENT: clobber target')
+      if _sf[targetState] <> _sf[state] | _lfunction[targetLoc] <> _sf[state] then return fail('invalid','LL_IR_PERSISTENT: foreign clobber target')
+    end
+    if reserve(1,48) = 0 then return 0
+    n = _hn[0] + 1; _hn[n] = _hhead[state]; _hhead[state] = n
+    _hs[n] = targetState; _hl[n] = targetLoc; _hd[n] = domain; _hg[n] = guard; _hk[n] = k
+    return 1
+  makevalue: method = .int
+    arg kind = .int, domain = .int, token = 0, sourceState = 0, sourceLoc = 0, sourceDomain = 0, origin = 0, presence = 2, truth = 2
+    if reserve(1,112) = 0 then return 0
+    id = _vk[0] + 1; _vk[id] = kind; _vr[id] = id; _vd[id] = domain; _vt[id] = token
+    _vs[id] = sourceState; _vl[id] = sourceLoc; _vc[id] = sourceDomain; _vo[id] = origin; _vp[id] = presence; _vtruth[id] = truth
+    _vsource[id] = 0; _vstart[id] = 0; _vcount[id] = 0; _projecting[id] = 0
+    return id
+  value: method = .int
+    arg kind = .string, domain = .int, token = 0, sourceState = 0, sourceLoc = 0, sourceDomain = 0, origin = 0, presence = 2, truth = 2
+    if building() = 0 then return 0
+    k = wordpos(kind,'unknown entry absent constant write copy derived')
+    if k = 0 | domain < 1 | presence < 0 | presence > 2 | truth < 0 | truth > 2 then return fail('invalid','LL_IR_PERSISTENT: value descriptor')
+    if k = 3 then do; presence = 0; truth = 0; end
+    if k = 4 then presence = 1
+    if k = 6 | k = 7 then do
+      if sourceState < 1 | sourceState > _sk[0] | sourceLoc < 1 | sourceLoc > _lfunction[0] | sourceDomain < 1 then return fail('invalid','LL_IR_PERSISTENT: value source')
+    end
+    return makevalue(k,domain,token,sourceState,sourceLoc,sourceDomain,origin,presence,truth)
+  predicate: method = .int
+    arg kind = .string, source = .int, ?inputs = .int[]
+    if building() = 0 then return 0
+    k = wordpos(kind,'presence active-tree any')
+    if k = 0 | source < 0 | source > _vk[0] then return fail('invalid','LL_IR_PERSISTENT: predicate')
+    id = makevalue(k + 8,0); if id = 0 then return 0
+    _vsource[id] = source
+    if k = 3 & ?inputs then do
+      if reserve(inputs[0],inputs[0] * 8) = 0 then return 0
+      _vstart[id] = _vinput[0] + 1; _vcount[id] = inputs[0]
+      do i = 1 to inputs[0]
+        if inputs[i] < 1 | inputs[i] > _vk[0] then return fail('invalid','LL_IR_PERSISTENT: predicate input')
+        _vinput[_vinput[0] + 1] = inputs[i]
+      end
+    end
+    return id
+  freeze: method = .int
+    if building() = 0 then return 0
+    i = .int
+    if reserve(_sinput[0] + _mn[0] + _wn[0] + _hn[0] + 1) = 0 then return 0
+    do i = 1 to _sinput[0]; if _sinput[i] = 0 then return fail('invalid','LL_IR_PERSISTENT: unbound join'); end
+    do i = 1 to _mn[0]; if _mg[i] < 0 | _mg[i] > _vk[0] then return fail('invalid','LL_IR_PERSISTENT: map guard'); end
+    do i = 1 to _wn[0]
+      if _wg[i] < 0 | _wg[i] > _vk[0] | (_wm[i] <> 0 & _wm[i] <> 1) then return fail('invalid','LL_IR_PERSISTENT: write guard/mode')
+      if _vd[_wv[i]] <> _wd[i] then return fail('invalid','LL_IR_PERSISTENT: write domain')
+    end
+    do i = 1 to _hn[0]; if _hg[i] < 0 | _hg[i] > _vk[0] then return fail('invalid','LL_IR_PERSISTENT: clobber guard'); end
+    _frozen = 1; _status = 'ok'; return 1
+  descend: method = .int
+    if reserve(1) = 0 then return 0
+    if _depth >= _depthlimit then return fail('limit','LL_RESOURCE_LIMIT: persistent resolution depth')
+    _depth = _depth + 1
+    if _depth > _highdepth then do
+      if reserve(0,96) = 0 then do; _depth = _depth - 1; return 0; end
+      _highdepth = _depth
+    end
+    return 1
+  tcanonical: method = .int
+    arg id = .int
+    do while id > 0
+      if reserve(1) = 0 then return 0
+      if _tr[id] = id then return id
+      id = _tr[id]
+    end
+    return 0
+  vcanonical: method = .int
+    arg id = .int
+    do while id > 0
+      if reserve(1) = 0 then return 0
+      if _vr[id] = id then return id
+      id = _vr[id]
+    end
+    return 0
+  bucket: method = .int
+    arg kind = .int, state = .int, key = .int, domain = .int, capacity = .int
+    hash = nativepair(state,key)
+    if kind = 2 then hash = nativepair(hash,domain)
+    return (hash <and> (capacity - 1)) + 1
+  findcache: method = .int
+    arg kind = .int, state = .int, key = .int, domain = 0
+    if kind = 1 then at = _sheads[bucket(kind,state,key,domain,_sheads[0])]
+    else at = _vheads[bucket(kind,state,key,domain,_vheads[0])]
+    do while at > 0
+      if reserve(1) = 0 then return 0
+      _cacheprobes = _cacheprobes + 1
+      if _cs[at] = state & _cl[at] = key & _cd[at] = domain then return at
+      at = _cn[at]
+    end
+    return 0
+  /** Rehash scratch belongs only to this cold frame, not each lazy lookup. */
+  growcache: method = .int
+    arg kind = .int
+    heads = .int[]
+    if kind = 1 then size = _sheads[0] * 2
+    else size = _vheads[0] * 2
+    if reserve(size + _ck[0],size * 16) = 0 then return 0
+    i = .int
+    do i = 1 to size; heads[i] = 0; end
+    do i = 1 to _ck[0]
+      if _ck[i] <> kind then iterate
+      at = bucket(kind,_cs[i],_cl[i],_cd[i],size)
+      _cn[i] = heads[at]; heads[at] = i
+    end
+    if kind = 1 then do i = 1 to size; _sheads[i] = heads[i]; end
+    else do i = 1 to size; _vheads[i] = heads[i]; end
+    return 1
+  addcache: method = .int
+    arg kind = .int, state = .int, key = .int, domain = .int, result = .int
+    at = .int
+    if kind = 1 then do
+      if _storagecache * 2 >= _sheads[0] then do; if growcache(kind) = 0 then return 0; end
+    end
+    else do
+      if _valuecache * 2 >= _vheads[0] then do; if growcache(kind) = 0 then return 0; end
+    end
+    if reserve(1,64) = 0 then return 0
+    id = _ck[0] + 1; _ck[id] = kind; _cs[id] = state; _cl[id] = key; _cd[id] = domain
+    _cr[id] = result; _cb[id] = 1; _cm[id] = 0
+    if kind = 1 then do
+      at = bucket(kind,state,key,domain,_sheads[0]); _cn[id] = _sheads[at]; _sheads[at] = id
+      _storagecache = _storagecache + 1
+    end
+    else do
+      at = bucket(kind,state,key,domain,_vheads[0]); _cn[id] = _vheads[at]; _vheads[at] = id
+      _valuecache = _valuecache + 1
+    end
+    return id
+  storagephi: method = .int
+    arg state = .int, location = .int
+    count = _scount[state]
+    if reserve(1 + count,48 + count * 8) = 0 then return 0
+    id = _tk[0] + 1; _tk[id] = 3; _tr[id] = id; _tl[id] = location; _tj[id] = state
+    _tstart[id] = _tinput[0] + 1; _tcount[id] = count
+    do i = 1 to count; _tinput[_tinput[0] + 1] = id; end
+    _storagephis = _storagephis + 1; return id
+  /** Native storage cache: acyclic joins elide phis; recursive joins publish
+   * a provisional identity before following the backedge. */
+  resolvestorage: method = .int
+    arg state = .int, location = .int
+    _storagerequests = _storagerequests + 1
+    if descend() = 0 then return 0
+    result = storagebody(state,location); _depth = _depth - 1; return result
+  storagebody: method = .int
+    arg state = .int, location = .int
+    row = findcache(1,state,location)
+    if row > 0 then do
+      _storagehits = _storagehits + 1
+      if _cb[row] & _cr[row] = 0 & _sk[state] = 3 then _cr[row] = storagephi(state,location)
+      return tcanonical(_cr[row])
+    end
+    _storagemisses = _storagemisses + 1
+    result = location
+    if _sk[state] = 3 then result = 0
+    row = addcache(1,state,location,0,result); if row = 0 then return 0
+    if _sk[state] = 2 then do
+      update = _mhead[state]; found = 0
+      do while update > 0
+        if reserve(1) = 0 then return 0
+        if _mt[update] = location then do
+          guard = guardtruth(_mg[update])
+          if guard <> 0 then do
+            found = 1
+            if guard = 2 then result = 0
+            else select
+              when _mk[update] = 1 then result = location
+              when _mk[update] = 2 then result = _mv[update]
+              when _mk[update] = 3 then result = resolvestorage(_ms[update],_ml[update])
+              otherwise result = 0
+            end
+            leave
+          end
+        end
+        update = _mn[update]
+      end
+      if found = 0 then do; _storageparents = _storageparents + 1; result = resolvestorage(_sp[state],location); end
+    end
+    else if _sk[state] = 3 then do
+      same = 0; have = 0; different = 0; phi = 0; i = .int
+      do i = 1 to _scount[state]
+        _storagejoinvisits = _storagejoinvisits + 1
+        input = resolvestorage(_sinput[_sstart[state] + i - 1],location)
+        input = tcanonical(input); phi = _cr[row]
+        if phi > 0 & input = phi then iterate
+        if have = 0 then do; same = input; have = 1; end
+        else if same <> input then different = 1
+      end
+      if have & different = 0 then result = same
+      else if have = 0 then result = 0
+      else do
+        if phi = 0 then do; phi = storagephi(state,location); _cr[row] = phi; end
+        result = phi
+      end
+      if phi > 0 then do
+        do i = 1 to _scount[state]
+          _storagejoinvisits = _storagejoinvisits + 1
+          _tinput[_tstart[phi] + i - 1] = resolvestorage(_sinput[_sstart[state] + i - 1],location)
+        end
+        if result <> phi then _tr[phi] = result
+      end
+    end
+    result = tcanonical(result); _cr[row] = result; _cb[row] = 0; return result
+  valuephi: method = .int
+    arg domain = .int, count = .int
+    id = makevalue(8,domain); if id = 0 then return 0
+    if reserve(count,count * 8) = 0 then return 0
+    _vstart[id] = _vinput[0] + 1; _vcount[id] = count
+    do i = 1 to count; _vinput[_vinput[0] + 1] = id; end
+    _valuephis = _valuephis + 1; _valuephiinputs = _valuephiinputs + count; return id
+  /** Shared native generation-marked storage walk:1unique BASE,2dynamic,
+   *3contains external BASE. One query visits each reachable storage once. */
+  storagewalk: method = .int
+    arg storage = .int, mode = .int
+    count = _tk[0]; old = _walkmarks[0]; i = .int
+    if count > old then do
+      if reserve(count - old,(count - old) * 16) = 0 then return 0
+      do i = old + 1 to count; _walkmarks[i] = 0; _walkqueue[i] = 0; end
+    end
+    _walkgeneration = _walkgeneration + 1
+    if _walkgeneration = 9223372036854775807 then do
+      if reserve(count) = 0 then return 0
+      do i = 1 to count; _walkmarks[i] = 0; end
+      _walkgeneration = 1
+    end
+    storage = tcanonical(storage)
+    if storage = 0 then return mode = 2
+    head = 1; tail = 1; root = 0
+    _walkqueue[1] = storage; _walkmarks[storage] = _walkgeneration
+    do while head <= tail
+      if reserve(1) = 0 then return 0
+      _storagewalkvisits = _storagewalkvisits + 1
+      storage = _walkqueue[head]; head = head + 1
+      if _tk[storage] = 1 then do
+        if mode = 1 then do
+          if root = 0 then root = storage
+          else if root <> storage then return 0
+        end
+        else if mode = 3 then do; if _lexternal[_tl[storage]] then return 1; end
+        iterate
+      end
+      if _tk[storage] <> 3 then do
+        if mode = 1 then return 0
+        if mode = 2 then return 1
+        iterate
+      end
+      do i = 1 to _tcount[storage]
+        child = tcanonical(_tinput[_tstart[storage] + i - 1])
+        if child = 0 then do
+          if mode = 1 then return 0
+          if mode = 2 then return 1
+          iterate
+        end
+        if _walkmarks[child] = _walkgeneration then iterate
+        _walkmarks[child] = _walkgeneration; tail = tail + 1; _walkqueue[tail] = child
+      end
+    end
+    if mode = 1 then return root
+    return 0
+  samebase: method = .int
+    arg left = .int, right = .int
+    left = tcanonical(left); right = tcanonical(right)
+    if left = 0 | right = 0 then return 0
+    if left = right then return 1
+    root = storagewalk(left,1); if root = 0 then return 0
+    return root = storagewalk(right,1)
+  /** Native external-entry alias relation, with explicit unknown target IDs
+   * kept conservative for generic adapters that supply a scoped MAY update. */
+  mayalias: method = .int
+    arg left = .int, right = .int
+    left = tcanonical(left); right = tcanonical(right)
+    if left = 0 | right = 0 | left = right then return 1
+    if storagewalk(left,3) then other = right
+    else if storagewalk(right,3) then other = left
+    else return 0
+    root = storagewalk(other,1); if root = 0 then return 1
+    return _lexternal[_tl[root]]
+  componentupdate: method = .int
+    arg state = .int, storage = .int, domain = .int
+    update = _whead[state]
+    do while update > 0
+      if reserve(1) = 0 then return 0
+      if _wd[update] = domain then do
+        guard = guardtruth(_wg[update])
+        if guard <> 0 then do
+          target = resolvestorage(_ws[update],_wl[update])
+          target = tcanonical(target); storage = tcanonical(storage)
+          if samebase(target,storage) then do
+            if _wm[update] | guard = 2 then return -1
+            return vcanonical(_wv[update])
+          end
+          if mayalias(target,storage) then return -1
+        end
+      end
+      update = _wn[update]
+    end
+    return 0
+  clobbers: method = .int
+    arg state = .int, storage = .int, domain = .int
+    update = _hhead[state]
+    do while update > 0
+      if reserve(1) = 0 then return 0
+      if _hd[update] = 0 | _hd[update] = domain then do
+        if guardtruth(_hg[update]) <> 0 then select
+          when _hk[update] = 1 then return 1
+          when _hk[update] = 2 then do
+            target = resolvestorage(_hs[update],_hl[update])
+            if samebase(target,storage) then return 1
+            if mayalias(target,storage) then return 1
+          end
+          when _hk[update] = 3 then do; if storagewalk(storage,2) then return 1; end
+          otherwise do; if storagewalk(storage,3) then return 1; end
+        end
+      end
+      update = _hn[update]
+    end
+    return 0
+  mayvalue: method = .int
+    arg state = .int, storage = .int, domain = .int, row = .int
+    if row > 0 then do; if _cm[row] then return vcanonical(_cr[row]); end
+    result = valuephi(domain,2); if result = 0 then return 0
+    _mayvalues = _mayvalues + 1
+    if row = 0 then row = addcache(2,state,storage,domain,result)
+    if row = 0 then return 0
+    _cr[row] = result; _cm[row] = 1; _cb[row] = 1
+    unknown = makevalue(1,domain); if unknown = 0 then return 0
+    _vinput[_vstart[result]] = unknown
+    _valueparents = _valueparents + 1; previous = resolvecomponent(_sp[state],storage,domain)
+    _vinput[_vstart[result] + 1] = vcanonical(previous)
+    _cb[row] = 0; return result
+  resolvecomponent: method = .int
+    arg state = .int, storage = .int, domain = .int
+    _valuerequests = _valuerequests + 1
+    if descend() = 0 then return 0
+    result = componentbody(state,storage,domain); _depth = _depth - 1; return result
+  /** The native pair/triple cache is authoritative. Unchanged transfers alias
+   * the parent's ID without a READ node or an abstract reducer invocation. */
+  componentbody: method = .int
+    arg state = .int, storage = .int, domain = .int
+    row = .int; result = .int; update = .int; kind = .int; phi = .int
+    same = .int; have = .int; different = .int; i = .int; inputstorage = .int; input = .int
+    storage = tcanonical(storage)
+    if storage = 0 then do
+      row = findcache(2,0,0,domain)
+      if row > 0 then do; _valuehits = _valuehits + 1; return _cr[row]; end
+      _valuemisses = _valuemisses + 1
+      result = makevalue(1,domain)
+      row = addcache(2,0,0,domain,result); if row > 0 then _cb[row] = 0
+      return result
+    end
+    row = findcache(2,state,storage,domain)
+    if row > 0 then do
+      _valuehits = _valuehits + 1
+      if _sk[state] = 2 then do
+        update = componentupdate(state,storage,domain)
+        if update < 0 then return mayvalue(state,storage,domain,row)
+        if update = 0 then do; if clobbers(state,storage,domain) then return mayvalue(state,storage,domain,row); end
+      end
+      return vcanonical(_cr[row])
+    end
+    _valuemisses = _valuemisses + 1
+    if _sk[state] = 2 then do
+      result = componentupdate(state,storage,domain)
+      if result < 0 then return mayvalue(state,storage,domain,0)
+      if result = 0 then do
+        if clobbers(state,storage,domain) then return mayvalue(state,storage,domain,0)
+        _valueparents = _valueparents + 1; result = resolvecomponent(_sp[state],storage,domain)
+      end
+      if result = 0 then return 0
+      row = addcache(2,state,storage,domain,result); if row > 0 then _cb[row] = 0
+      return vcanonical(result)
+    end
+    if _sk[state] = 1 then do
+      kind = 2; if _tk[storage] <> 1 then kind = 1
+      result = makevalue(kind,domain); if result = 0 then return 0
+      _vl[result] = _tl[storage]
+      row = addcache(2,state,storage,domain,result); if row > 0 then _cb[row] = 0
+      return result
+    end
+    phi = valuephi(domain,_scount[state]); if phi = 0 then return 0
+    row = addcache(2,state,storage,domain,phi); if row = 0 then return 0
+    same = 0; have = 0; different = 0
+    do i = 1 to _scount[state]
+      _valuejoinvisits = _valuejoinvisits + 1
+      inputstorage = storage
+      if _tk[storage] = 3 & _tj[storage] = state then inputstorage = _tinput[_tstart[storage] + i - 1]
+      input = resolvecomponent(_sinput[_sstart[state] + i - 1],inputstorage,domain)
+      input = vcanonical(input); _vinput[_vstart[phi] + i - 1] = input
+      if input = phi then iterate
+      if have = 0 then do; same = input; have = 1; end
+      else if same <> input then different = 1
+    end
+    result = phi
+    if have & different = 0 then result = same
+    else if have = 0 then result = makevalue(1,domain)
+    if result <> phi then _vr[phi] = result
+    result = vcanonical(result); _cr[row] = result; _cb[row] = 0; return result
+  resolvesource: method = .int
+    arg value = .int
+    value = vcanonical(value)
+    if value = 0 then return 0
+    if _vk[value] <> 6 & _vk[value] <> 7 then return _vsource[value]
+    if _vsource[value] > 0 then return vcanonical(_vsource[value])
+    storage = resolvestorage(_vs[value],_vl[value])
+    result = resolvecomponent(_vs[value],storage,_vc[value])
+    if result > 0 then _vsource[value] = result
+    return vcanonical(result)
+  guardtruth: method = .int
+    arg guard = .int
+    if guard = 0 then return 1
+    result = project(guard,2)
+    if result < 0 | result > 2 then return 2
+    return result
+  /** Scalar projections walk existing value provenance. Cycle-only paths do
+   * not invent a leaf. Modes1presence,2truth,3constant,4availability. */
+  project: method = .int
+    arg value = .int, mode = .int
+    _projectionvisits = _projectionvisits + 1
+    if descend() = 0 then return projectionunknown(mode)
+    value = vcanonical(value)
+    result = projectionunknown(mode)
+    if value > 0 then do
+      if _projecting[value] then result = -1
+      else do
+        _projecting[value] = 1
+        result = projectbody(value,mode)
+        _projecting[value] = 0
+      end
+    end
+    _depth = _depth - 1; return result
+  projectionunknown: method = .int
+    arg mode = .int
+    if mode = 3 then return 0
+    if mode = 4 then return 3
+    return 2
+  projectbody: method = .int
+    arg value = .int, mode = .int
+    i = .int; answer = .int; part = .int
+    kind = _vk[value]
+    if kind = 6 then return project(resolvesource(value),mode)
+    if kind = 8 then do
+      answer = -1
+      do i = 1 to _vcount[value]
+        part = project(_vinput[_vstart[value] + i - 1],mode)
+        if part = -1 then iterate
+        if answer = -1 then answer = part
+        else if answer <> part then do
+          if mode = 4 then answer = 2
+          else answer = projectionunknown(mode)
+        end
+      end
+      return answer
+    end
+    if kind >= 9 then do
+      answer = 2
+      if kind = 11 then do
+        answer = 0
+        do i = 1 to _vcount[value]
+          part = project(_vinput[_vstart[value] + i - 1],2)
+          if part = 1 then do; answer = 1; leave; end
+          if part <> 0 then answer = 2
+        end
+      end
+      else do
+        present = project(_vsource[value],1)
+        if present = 0 then answer = 0
+        else if present = 1 then answer = 1
+        if kind = 10 then do
+          active = project(_vsource[value],2)
+          if active = 0 then answer = 0
+          else if active <> 1 & answer <> 0 then answer = 2
+        end
+      end
+      if mode = 1 | mode = 4 then return 1
+      if mode = 3 then return 0
+      return answer
+    end
+    if mode = 1 then return _vp[value]
+    if mode = 2 then return _vtruth[value]
+    if mode = 3 then do; if kind = 4 then return _vt[value]; return 0; end
+    if kind = 2 then return 0
+    if kind = 1 then return 3
+    if kind = 7 then return project(resolvesource(value),mode)
+    return 1
+  proofspace: method = .int
+    count = _vk[0]; old = _proofmarks[0]
+    if count > old then do
+      if reserve(count - old,(count - old) * 16) = 0 then return 0
+      do i = old + 1 to count; _proofmarks[i] = 0; _proofqueue[i] = 0; end
+    end
+    return 1
+  /** Native generation-marked COPY/PHI walks visit a shared DAG node once.
+   *1is target-directed reduction;2is one unique non-UNKNOWN leaf. Source
+   * resolution uses separate storage scratch and may grow the value arena. */
+  proofwalk: method = .int
+    arg value = .int, target = .int, mode = .int
+    i = .int
+    if proofspace() = 0 then return 0
+    _proofgeneration = _proofgeneration + 1
+    if _proofgeneration = 9223372036854775807 then do
+      if reserve(_proofmarks[0]) = 0 then return 0
+      do i = 1 to _proofmarks[0]; _proofmarks[i] = 0; end
+      _proofgeneration = 1
+    end
+    value = vcanonical(value); target = vcanonical(target)
+    if value = 0 then return 0
+    head = 1; tail = 1; leaf = 0; sawtarget = 0
+    _proofqueue[1] = value; _proofmarks[value] = _proofgeneration
+    do while head <= tail
+      if reserve(1) = 0 then return 0
+      _proofvisits = _proofvisits + 1
+      value = vcanonical(_proofqueue[head]); head = head + 1
+      if mode = 1 & value = target then do; sawtarget = 1; iterate; end
+      kind = _vk[value]; count = 0; source = 0
+      if kind = 6 then do
+        source = resolvesource(value); if source = 0 then return 0
+        if proofspace() = 0 then return 0
+        count = 1
+      end
+      else if kind = 8 then count = _vcount[value]
+      else do
+        if mode = 1 | kind = 1 then return 0
+        part = value
+        if mode = 3 then do; if kind <> 4 then return 0; part = _vt[value]; if part = 0 then return 0; end
+        if leaf = 0 then leaf = part
+        else if leaf <> part then return 0
+        iterate
+      end
+      do i = 1 to count
+        child = source
+        if kind = 8 then child = _vinput[_vstart[value] + i - 1]
+        child = vcanonical(child); if child = 0 then return 0
+        if _proofmarks[child] = _proofgeneration then iterate
+        _proofmarks[child] = _proofgeneration; tail = tail + 1; _proofqueue[tail] = child
+      end
+    end
+    if mode = 1 then return sawtarget
+    return leaf
+  query: method = .int
+    if ownerlive() = 0 then return fail('invalid','LL_IR_PERSISTENT: expired or replaced owner')
+    if _frozen = 0 then return fail('invalid','LL_IR_PERSISTENT: state inventory is not frozen')
+    return wordpos(_status,'invalid limit') = 0
+  publish: method = .int
+    arg result = .int
+    if ownerlive() = 0 then return fail('invalid','LL_IR_PERSISTENT: owner changed during query')
+    if _status <> 'ok' then return 0
+    return result
+  storage: method = .int
+    arg state = .int, location = .int
+    if query() = 0 then return 0
+    if state < 1 | state > _sk[0] | location < 1 | location > _lfunction[0] then return fail('invalid','LL_IR_PERSISTENT: storage query')
+    if _sf[state] <> _lfunction[location] then return fail('invalid','LL_IR_PERSISTENT: foreign storage query')
+    return publish(resolvestorage(state,location))
+  component: method = .int
+    arg state = .int, storage = .int, domain = .int
+    if query() = 0 then return 0
+    if state < 1 | state > _sk[0] | storage < 0 | storage > _tk[0] | domain < 1 then return fail('invalid','LL_IR_PERSISTENT: component query')
+    if storage > 0 then do; if _sf[state] <> _lfunction[_tl[storage]] then return fail('invalid','LL_IR_PERSISTENT: foreign component query'); end
+    return publish(resolvecomponent(state,storage,domain))
+  canonical: method = .int
+    arg value = .int
+    if query() = 0 then return 0
+    if value < 1 | value > _vk[0] then return fail('invalid','LL_IR_PERSISTENT: value ID')
+    return publish(vcanonical(value))
+  equivalent: method = .int
+    arg left = .int, right = .int
+    if query() = 0 then return 0
+    if left < 1 | left > _vk[0] | right < 1 | right > _vk[0] then return fail('invalid','LL_IR_PERSISTENT: equivalence IDs')
+    left = vcanonical(left); right = vcanonical(right); result = left = right
+    if result = 0 then result = proofwalk(left,right,1)
+    if result = 0 then result = proofwalk(right,left,1)
+    if result = 0 then do
+      leaf = proofwalk(left,0,2)
+      if leaf > 0 then result = leaf = proofwalk(right,0,2)
+    end
+    return publish(result)
+  source: method = .int
+    arg value = .int
+    if query() = 0 then return 0
+    if value < 1 | value > _vk[0] then return fail('invalid','LL_IR_PERSISTENT: source value')
+    return publish(resolvesource(value))
+  projection: method = .int
+    arg value = .int, mode = .int
+    ignored = .int; result = .int
+    if query() = 0 then return projectionunknown(mode)
+    if value < 1 | value > _vk[0] then do; ignored = fail('invalid','LL_IR_PERSISTENT: projection value'); return projectionunknown(mode); end
+    if mode = 3 then result = proofwalk(value,0,3)
+    else result = project(value,mode)
+    if result < 0 then result = projectionunknown(mode)
+    if ownerlive() = 0 then ignored = fail('invalid','LL_IR_PERSISTENT: owner changed during projection')
+    if _status <> 'ok' then return projectionunknown(mode)
+    return result
+  presence: method = .int
+    arg value = .int
+    return projection(value,1)
+  truth: method = .int
+    arg value = .int
+    return projection(value,2)
+  constant: method = .int
+    arg value = .int
+    return projection(value,3)
+  availability: method = .int
+    arg value = .int
+    return projection(value,4)
+  valuekind: method = .string
+    arg value = .int
+    if query() = 0 then return ''
+    if value < 1 | value > _vk[0] then do; ignored = fail('invalid','LL_IR_PERSISTENT: value view'); return ''; end
+    value = vcanonical(value)
+    if publish(value) = 0 then return ''
+    return word('unknown entry absent constant write copy derived phi presence active-tree any',_vk[value])
+  valuetoken: method = .int
+    arg value = .int
+    value = canonical(value); if value = 0 then return 0
+    return _vt[value]
+  valueorigin: method = .int
+    arg value = .int
+    value = canonical(value); if value = 0 then return 0
+    return _vo[value]
+  valuelocation: method = .int
+    arg value = .int
+    value = canonical(value); if value = 0 then return 0
+    return _vl[value]
+  valuedomain: method = .int
+    arg value = .int
+    value = canonical(value); if value = 0 then return 0
+    return _vd[value]
+  inputs: method = .int
+    arg value = .int
+    value = canonical(value); if value = 0 then return 0
+    return _vcount[value]
+  input: method = .int
+    arg value = .int, ordinal = .int
+    value = canonical(value); if value = 0 then return 0
+    if ordinal < 1 | ordinal > _vcount[value] then return fail('invalid','LL_IR_PERSISTENT: value input')
+    return _vinput[_vstart[value] + ordinal - 1]
+  storagekind: method = .string
+    arg storage = .int
+    if query() = 0 then return ''
+    if storage < 0 | storage > _tk[0] then do; ignored = fail('invalid','LL_IR_PERSISTENT: storage view'); return ''; end
+    storage = tcanonical(storage)
+    if _status <> 'ok' then return ''
+    if storage = 0 then return 'unknown'
+    if publish(storage) = 0 then return ''
+    return word('base site phi',_tk[storage])
+  storagelocation: method = .int
+    arg storage = .int
+    if query() = 0 then return 0
+    if storage < 0 | storage > _tk[0] then return fail('invalid','LL_IR_PERSISTENT: storage view')
+    storage = tcanonical(storage); if publish(storage) = 0 then return 0
+    return _tl[storage]
+  metrics: method = .int
+    arg name = .string
+    /* Held aggregates are inspection metadata, including a partial/refused
+     * result. Reading them cannot resolve a cache, spend work or grant facts. */
+    if ownerlive() = 0 then do; call bad('LL_IR_PERSISTENT: expired metric owner'); return 0; end
+    select
+      when name = 'states' then return _sk[0]
+      when name = 'locations' then return _lfunction[0]
+      when name = 'map.updates' then return _mn[0]
+      when name = 'value.updates' then return _wn[0]
+      when name = 'clobbers' then return _hn[0]
+      when name = 'storages' then return _tk[0]
+      when name = 'values' then return _vk[0]
+      when name = 'storage.cache' then return _storagecache
+      when name = 'value.cache' then return _valuecache
+      when name = 'storage.phis' then return _storagephis
+      when name = 'value.phis' then return _valuephis
+      when name = 'cache.buckets' then return _sheads[0] + _vheads[0]
+      when name = 'depth.highwater' then return _highdepth
+      when name = 'storage.requests' then return _storagerequests
+      when name = 'value.requests' then return _valuerequests
+      when name = 'storage.cache.hits' then return _storagehits
+      when name = 'value.cache.hits' then return _valuehits
+      when name = 'storage.cache.misses' then return _storagemisses
+      when name = 'value.cache.misses' then return _valuemisses
+      when name = 'storage.parents' then return _storageparents
+      when name = 'value.parents' then return _valueparents
+      when name = 'storage.join.inputs' then return _storagejoinvisits
+      when name = 'value.join.inputs' then return _valuejoinvisits
+      when name = 'storage.walk.visits' then return _storagewalkvisits
+      when name = 'proof.visits' then return _proofvisits
+      when name = 'projection.visits' then return _projectionvisits
+      when name = 'cache.probes' then return _cacheprobes
+      when name = 'may.values' then return _mayvalues
+      when name = 'storage.phi.operands' then return _tinput[0]
+      when name = 'value.phi.operands' then return _valuephiinputs
+      otherwise return 0
+    end
+    return 0
+  identity: method = .int
+    return _identity
+  valid: method = .int
+    return ownerlive() & _frozen & _status = 'ok'
+  matches: method = .int
+    arg owner = reference .llirgraph..index
+    return valid() & (_owner <refsame> owner)
+  status: method = .string
+    if ownerlive() = 0 then return 'invalid'
+    return _status
+  message: method = .string
+    if ownerlive() = 0 then return 'LL_IR_PERSISTENT: expired or replaced owner'
+    return _message
+  usedwork: method = .int
+    return _work
+  usedbytes: method = .int
+    return _bytes
+  tighten: method = .int
+    arg work = .int, bytes = .int
+    if work < 0 | bytes < 0 | wordpos(_status,'invalid limit') > 0 then return 0
+    if work < _worklimit - _work then _worklimit = _work + work
+    if bytes < _bytelimit - _bytes then _bytelimit = _bytes + bytes
+    return 1
+  limitremaining: method = .int
+    arg work = .int, bytes = .int
+    if ownerlive() = 0 then return fail('invalid','LL_IR_PERSISTENT: expired or replaced owner')
+    return tighten(work,bytes)

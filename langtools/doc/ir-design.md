@@ -109,6 +109,72 @@ their existing checks; no validity lease survives a call boundary. Map growth
 keeps its rehash scratch in a cold helper rather than the ordinary insertion
 frame, preserving the growth threshold and logical storage/work accounting.
 
+`llirssa.persistent(index-ref,profile,work,bytes)` is the separately named,
+native-derived persistent storage/component kernel. It retains ENTRY,
+TRANSFER and ordered JOIN states. Locations precede states and have distinct
+initial BASE storage IDs; callers reuse the parent state for an empty delta.
+`map`, `write` and `clobber` record newest-first immutable updates, and
+`incoming` binds exact ordered input states and optional edge IDs. `freeze`
+closes this inventory. Mapping/component query caches and provisional phis may
+then grow on demand under the same cumulative allowance. The old `graph`
+reducer/fixed-point API remains a distinct capability; the persistent service
+does not invoke that reducer for reads or unchanged transfers.
+
+Storage caches use primitive numeric `(state,location)` keys. Component caches
+use `(state,canonical-storage,domain)`. The two hash tables start with 1024
+buckets each and grow at the native half-full threshold. Hashing retains the
+low bits needed by admitted table sizes without relying on unsigned arithmetic
+overflow. An acyclic storage join avoids a phi when all inputs agree; recursive
+reentry installs a provisional phi before descent. A component query for a
+storage phi owned by that same join pairs each incoming state with the storage
+input of the same ordinal. This preserves selection correlation rather than
+combining every possible storage with every predecessor. A definite update
+returns its value ID; an unchanged transfer returns its parent's ID. Cache hits
+recheck possible writes/clobbers as storage support resolves. A MAY write
+retains one cached old-plus-UNKNOWN phi and cannot donate its proposed value.
+
+Versions carry opaque domain/token IDs and lazy captured source state,
+location and domain. COPY keeps a distinct result version while `source`
+resolves its input only when required. `canonical` follows exact replacements;
+`equivalent` uses native target-directed COPY/PHI reduction and a unique-leaf
+fallback that rejects UNKNOWN. The generation-marked work queue requires an
+actual target/leaf and does not compare unordered multi-leaf sets. `constant`
+returns an opaque token only when all reachable constant leaves agree.
+Presence (absent/present/unknown), truth (false/true/unknown) and availability
+(entry/defined/mixed/unknown) are independent projections. Generic
+presence/active-tree/any predicates supply guarded effects without a target
+catalogue or private abstract-cell solver. A false guard skips an update;
+uncertain execution or target aliasing retains old plus UNKNOWN.
+
+The initial storage/component translation retains native recursive descent,
+with an explicit 1024-depth refusal and charged scratch high-water. Storage
+support and COPY/PHI proof traversals are generation-marked and bounded. Public
+queries and publication validate the exact frozen index; private numeric cache
+primitives do not repeatedly validate its module/profile. `tighten` only lowers
+the same numeric allowance and grants no validity lease. Failed/stale owners
+publish no usable IDs or projections. Logical bytes do not describe VM capacity
+or RSS. The bounded kernel does not intern native attribute paths or interpret
+numeric/effect/handler metadata; those remain explicit adapter obligations.
+
+`llirssair.persistentanalysis` is an actual typed core-IR consumer: private slot
+BASE locations, STORE deltas, lazy LOAD captures and reachable ordinary CFG
+joins use this kernel. Extended operations conservatively clobber slots; the
+adapter does not infer target-handler feasibility from ordinary CFG edges.
+The existing `llirssair.analysis` retains its access-projection and SCCP
+contract. Both preserve the core no-phi wire format. Native translation and
+RXAS integration qualification remain open in the authoritative toolchain plan.
+
+Persistent `metrics(name)` reads already-held inventory and traversal counters;
+it neither requests facts nor spends analysis work/storage. Partial counters
+remain readable after resource refusal while the exact input owner is live.
+Storage/value request counts include recursive resolver attempts, cache hits
+and misses describe actual lookups, and parent/join-input counts describe actual
+dependency traversals. Storage-support, COPY/PHI proof and projection visits,
+cache probes, MAY versions and allocated phi operands are separate aggregates.
+These counts can be emitted through the existing passive request recorder;
+observation adds no graph demand or proof authority. The held counter fields
+share the kernel's normal fixed storage fee in observer ON and OFF execution.
+
 Future application policy may select a compatible analysis from required fact
 capabilities, measured elapsed/memory goals and resource caps; the algorithm is
 an implementation choice, while facts/IDs remain scoped to their producing

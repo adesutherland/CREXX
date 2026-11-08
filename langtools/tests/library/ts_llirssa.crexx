@@ -108,8 +108,40 @@ orderedjoins: procedure = .int
   failures = failures + check(ssa.fact(pendingcondition) = 3,'unresolved condition enables both edges before final publication')
   failures = failures + check(ssa.fact(flagvalue) = 2 & ssa.fact(dirtyvalue) = 1,'component keys preserve absent versus dirty')
   failures = failures + check(ssa.matches(reference index) & bin2x(saved) == bin2x(source.binary()),'sparse analysis preserves exact source')
+  native = .llirssa..persistent(reference index,'fixture.native.ordered')
+  x = native.location(fn.id()); y = native.location(fn.id()); q = native.location(fn.id()); r = native.location(fn.id())
+  initial = native.entry(fn.id()); seeded = native.transfer(initial,entry.id())
+  nativeone = native.value('constant',1,11,0,0,0,0,1,1); nativetwo = native.value('constant',1,12,0,0,0,0,1,1)
+  call native.write(seeded,initial,x,1,nativeone); call native.write(seeded,initial,y,1,nativetwo)
+  leftstate = native.transfer(seeded,entry.id()); rightstate = native.transfer(seeded,entry.id())
+  call native.map(leftstate,q,'copy',seeded,x); call native.map(leftstate,r,'copy',seeded,y)
+  call native.map(rightstate,q,'copy',seeded,y); call native.map(rightstate,r,'copy',seeded,x)
+  joinedstate = native.join(join.id(),2)
+  call native.incoming(joinedstate,1,leftstate,firstedge); call native.incoming(joinedstate,2,rightstate,secondedge)
+  nativecopy = native.value('copy',1,0,joinedstate,q,1)
+  maystate = native.transfer(joinedstate,join.id()); call native.write(maystate,joinedstate,q,1,nativeone,1)
+  falsestate = native.transfer(joinedstate,join.id())
+  falseguard = native.value('constant',2,21,0,0,0,0,1,0)
+  call native.write(falsestate,joinedstate,x,1,nativetwo,0,falseguard)
+  failures = failures + check(native.freeze(),'native persistent inventory freezes')
+  qstorage = native.storage(joinedstate,q); rstorage = native.storage(joinedstate,r)
+  qvalue = native.component(joinedstate,qstorage,1); rvalue = native.component(joinedstate,rstorage,1)
+  failures = failures + check(native.storagekind(qstorage) = 'phi' & native.storagekind(rstorage) = 'phi' & qstorage <> rstorage,'persistent storage joins preserve opposite parallel selections')
+  failures = failures + check(native.constant(qvalue) = 0 & native.constant(rvalue) = 0 & native.equivalent(qvalue,rvalue) = 0,'correlated storage/component inputs do not compare unordered leaves')
+  failures = failures + check(native.equivalent(nativecopy,qvalue) & native.valuekind(nativecopy) = 'copy','lazy COPY preserves its own provenance and reduces to the selected phi anchor')
+  valuesbefore = native.metrics('values'); cachebefore = native.metrics('value.cache')
+  requestsbefore = native.metrics('value.requests'); hitsbefore = native.metrics('value.cache.hits')
+  heldwork = native.usedwork(); heldbytes = native.usedbytes(); operands = native.metrics('value.phi.operands')
+  failures = failures + check(operands > 0 & native.usedwork() = heldwork & native.usedbytes() = heldbytes,'passive persistent metrics spend no work or storage')
+  failures = failures + check(native.component(joinedstate,qstorage,1) = qvalue & native.metrics('values') = valuesbefore & native.metrics('value.cache') = cachebefore & native.metrics('value.requests') = requestsbefore + 1 & native.metrics('value.cache.hits') = hitsbefore + 1,'warm native query reuses IDs and records its actual cache hit')
+  mayvalue = native.component(maystate,native.storage(maystate,q),1)
+  failures = failures + check(native.constant(mayvalue) = 0 & native.inputs(mayvalue) = 2,'a MAY write retains old plus unknown instead of donating its new value')
+  failures = failures + check(native.component(falsestate,native.storage(falsestate,x),1) = nativeone,'proven false guard suppresses a persistent update')
+  tiny = .llirssa..persistent(reference index,'fixture.native.limit',1)
+  failures = failures + check(tiny.status() = 'limit' & native.valid(),'persistent refusal preserves the prior complete owner')
   foreign = index
   failures = failures + check(ssa.matches(reference foreign) = 0,'equal copied index is a foreign owner')
+  failures = failures + check(native.matches(reference foreign) = 0,'persistent IDs reject a copied index owner')
   index = .llirgraph..index(reference source)
   failures = failures + check(ssa.matches(reference index) = 0,'replacing bound index expires sparse graph')
   failures = failures + check(ssa.tighten(1,1) & ssa.valid() = 0 & ssa.limitremaining(1,1) = 0,'pure cap tightening grants no stale-owner or checked-query authority')
@@ -119,6 +151,7 @@ orderedjoins: procedure = .int
   caught = 0
   do; value = ssa.firstuse(avalue); on signal; caught = 1; end
   failures = failures + check(caught,'stale reverse-use read signals')
+  failures = failures + check(native.storage(joinedstate,q) = 0 & native.status() = 'invalid' & native.valid() = 0,'replaced owner prevents persistent cache publication')
   return failures
 
 /** An atomic false guard enables only the false-labelled edge. Its untaken
@@ -286,6 +319,7 @@ roots: procedure = .int
 /** These facts come through the real typed-slot adapter, not hand-inserted
  * graph definitions. The condition is a defined, unknown argument. */
 typedslots: procedure = .int
+  beforebits = .binary; afterbits = .binary
   schema = .llir..schema(); family = schema.family('sparse.fixture',1)
   integer = family.type('integer',.llir..intcodec() as .object); contract = schema.finish()
   draft = .llir..builder(contract); at = draft.synthetic('typed sparse slots')
@@ -330,6 +364,17 @@ typedslots: procedure = .int
   different = slots.value(readb.id()); partial = slots.value(readc.id()); independent = slots.value(otherread.id())
   failures = failures + check(slots.known(different) = 0 & slots.known(partial) = 0 & different <> partial,'defined unknown and a possibly dirty slot stay distinct')
   failures = failures + check(partial = independent & slots.known(independent) = 0,'separate function entry does not inherit another frame definition')
+  persistent = .llirssair..persistentanalysis(reference index)
+  failures = failures + check(persistent.status() = 'ok','typed IR lowers actual slot histories to the shared persistent kernel: ' || persistent.message())
+  if persistent.status() = 'ok' then do
+    kernel_ref = persistent.graph(); kernel = dereference kernel_ref
+    joinedversion = persistent.value(reada.id()); differentversion = persistent.value(readb.id()); partialversion = persistent.value(readc.id())
+    bits = persistent.constant(joinedversion)
+    failures = failures + check(<at..i64>(0) bits = 11 & kernel.availability(differentversion) = 1 & kernel.availability(partialversion) = 2,'persistent IR constant and defined-unknown/possibly-dirty duties match independent facts')
+    beforeversion = persistent.slotbefore(storeop,a.id()); afterversion = persistent.slotafter(storeop,a.id())
+    beforebits = persistent.constant(beforeversion); afterbits = persistent.constant(afterversion)
+    failures = failures + check(<at..i64>(0) beforebits = 7 & <at..i64>(0) afterbits = 11,'persistent IR store queries use exact before/after delta states')
+  end
   failures = failures + check(bin2x(saved) == bin2x(source.binary()),'typed-slot overlay leaves core no-phi IR unchanged')
   return failures
 
