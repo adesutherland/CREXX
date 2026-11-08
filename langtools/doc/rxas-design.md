@@ -349,13 +349,19 @@ from general optimizer readiness.
 
 The sparse component SSA implementation is an **unqualified candidate**. Its
 approved demand-driven adapter and SSA-consumer reconstruction is implemented;
-affected source builds cleanly and focused generic/typed-IR and RXAS primitive
-controls pass. The early Release integration gate was not met: required loop
-snapshot elimination remains missing and larger requests exhaust the unchanged
-allowance. Original/hand/generated runtime controls pass, and refusal preserves
-the original owner atomically. These bounded results do not qualify the RXAS
-integration. Product changes, tuning, broader QA and a product commit are stopped
-pending the user's disposition; default `current` remains retained. This outcome
+affected source builds cleanly and focused generic/typed-IR core controls pass.
+The completed native-reference callback/cost repair restores five of seven
+structural hand targets. Both eight-lane cases still exhaust the unchanged work
+allowance at the first component render/publication (`components.render.1`), and
+the retained producer passes all seven while remaining materially faster. The
+early Release gate is not met and RXAS integration remains unqualified. Affected
+RXAS fact/COPY/preclear/child-mutation/edge controls and all 21
+original/hand/generated executions pass. Passive ON/OFF decisions, work/bytes
+and output agree, with complete focused witnesses. These selected development
+checks are closed separately from the failed material gate. Reviewed WIP/source
+checkpoints preserve progress and the recoverable pre-sparse source without
+qualifying a default change. Default `current` remains retained; broader QA
+and further optimization are unselected after the missed gate. This outcome
 establishes neither complete replacement feasibility nor impossibility.
 `llirssa` owns reaching definitions, reverse uses and edge-labelled joins over the existing immutable CFG. `llrxasssa` lowers the canonical ordered
 action profile into that graph. It is an analysis overlay; the core no-phi IR
@@ -428,31 +434,45 @@ synchronous and asynchronous-after default IGNORE is shared with the retained
 owner; the former delivery predicate omission is not the current copy-retention
 explanation.
 
-Current known limits remain in RXAS construction and proof publication.
-`construct` scans the full CFG edge set for every demanded entry before filtering
-its incoming edges, adding work proportional to demanded entries times the
-total edge count. The exact completeness, actual-use or symbolic-identity rejection for the missed loop copy
-was not captured by the existing consumer diagnostics. Its typed route does not
-use the old `stable` proof. Reduced graph/core traffic has not produced a
-practical elapsed gain; different useful outputs do not establish an equivalent
-speed ratio.
+The native-reference repair now enumerates exact incoming edge IDs from the
+existing shared index instead of scanning the full CFG per demanded entry.
+The maintained passive witness identified callback completeness as the missed
+loop copy's blocker while its demanded source/result/use identities agreed.
+SSA now consumes the retained flow's canonical host `bytes-snapshot` contract
+and omits only that route's live-value observation. This does not prove callback
+absence or value preservation: callback execution, guards, edges, invalidation
+and output remain. Resource COPY, preclear, custom and unknown callbacks retain
+their existing observation duties. No directed phi proof is selected for these
+already equal endpoints. The typed route does not use the old `stable` proof.
+The callback repair is complete, but the remaining eight-lane cumulative work
+refusals and elapsed cost leave the integration unqualified. Refusal during
+rendering does not isolate its CPU cost or grant a separate publication budget.
+Different useful outputs do not establish an equivalent speed ratio.
 
-Per-fee quota tightening also revalidates the complete core index/reducer and
-provider module/profile/CFG/ownership chain, amplifying warm checked calls. These
-are cached validation paths, not full preparation rebuilds. Bounded ordinary
+Representative loop emission now matches the independent hand instructions:
+the safe alias snapshot is removed, the modified-alias case keeps its old-value
+carrier, and unrelated constant lanes use literals. The ordinary child call,
+real loop and required setup/output remain. The plain loop retains the existing
+allocator register hole compared with the hand layout; candidate and retained
+producer emit the same instruction/layout shape. No new machinery is introduced.
+
+The failed candidate coupled per-fee quota tightening to the complete core
+index/reducer and provider module/profile/CFG/ownership validation chain. These
+were warm checked calls, not full preparation rebuilds. Internal fees now use
+pure numeric tightening and one held ledger snapshot; public, callback and
+publication checks remain. Rehash scratch lives in cold helpers, and
+per-register ownership queries borrow their prepared fact. Bounded ordinary
 native sampling found the frame-retirement walk over retained owned attribute
 backing dominant in the selected interval; this is scan cost, not evidence that
 native finalizer callbacks ran. Confirmed nested ownership-fact/cell copies and
 grown helper scratch arrays can enlarge that backing. Exact per-helper CPU
 weights remain unresolved.
 
-Cheap pure internal accounting/cap tightening, preserving checked public,
-callback and publication stale-owner obligations, is a proposed next boundary.
-An incoming-edge index and exact rejection witness remain proposed bounded
-investigations. No implementation, VM change, automatic repair or wider QA is
-selected; further work awaits the user's disposition. The plan retains all
-unverified integration criteria separately from the passing primitive/runtime
-controls.
+The bounded repair has completed its early screen without meeting the gate.
+No native VM change, whole assembler port, second private proof engine, further
+optimization or wider QA is selected automatically. The plan retains all
+unverified integration criteria separately from passing core/RXAS/runtime
+development checks and reviewed WIP/source checkpoints.
 
 Both engines share immutable cell reduction, flag-event templates, opaque derivation, path/phase,
 payload-callback and resource-tuple reducers. The provider's fact allocation and

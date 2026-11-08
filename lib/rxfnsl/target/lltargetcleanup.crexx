@@ -1275,13 +1275,19 @@ request: class
     end
     return settle()
 
+  /** Passive rejection details reuse already computed proof IDs. */
+  ssacopywitness: method = .void
+    arg operation = .int, reason = .string, result = 0, source = 0, useoperation = 0, usevalue = 0
+    if _observing = 0 then return
+    ignored = observergate('ssa-copy',operation,reason || '|result=' || result || '|source=' || source || '|use.operation=' || useoperation || '|use.value=' || usevalue)
+    return
   /** Actual COPY-result uses are selected by the shared adapter. Value
    * identity is independent of constant knowledge; a loop phi is a valid
    * anchor. Every replacement is staged only after the complete use set and
    * each source-at-use identity have passed on this exact frozen owner. */
   ssaforward: method = .int
     arg whole = 0
-    i = .int; j = .int; k = .int; f = .int; ordinal = .int; domainid = .int; resultid = .int; mask = .int; allowed = .int; changed = .int; matched = .int
+    i = .int; j = .int; k = .int; f = .int; ordinal = .int; domainid = .int; resultid = .int; sourceid = .int; useid = .int; originalid = .int; mask = .int; allowed = .int; changed = .int; matched = .int
     copies = .int[]; proposals = .edit[]; selected = .int[]
     candidate = .lltarget..record; item = .lltarget..record; source = .lltarget..operand; destination = .lltarget..operand; value = .lltarget..operand; effective = .lltarget..operand
     before = .llrxasssa..value; result = .llrxasssa..value; atuse = .llrxasssa..value; original = .llrxasssa..value
@@ -1294,64 +1300,70 @@ request: class
     do i = 1 to _ssacopies[0]
       if charge(1) = 0 then return 0
       candidate = _current.at(_ssacopies[i]); f = candidate.procedureid()
-      if _drop[candidate.id()] | _permutedfunctions[f] then iterate
+      if _drop[candidate.id()] | _permutedfunctions[f] then do; if _observing then call ssacopywitness(candidate.id(),'already-edited-or-permuted'); iterate; end
       copyframe_ref = reference _frames[f]; copyframe = dereference copyframe_ref
-      if copyframe.allowed() = 0 then iterate
-      if whole then do; if familytouches(candidate) then iterate; end
+      if copyframe.allowed() = 0 then do; if _observing then call ssacopywitness(candidate.id(),'frame-not-allowed'); iterate; end
+      if whole then do; if familytouches(candidate) then do; if _observing then call ssacopywitness(candidate.id(),'candidate-whole-family'); iterate; end; end
       ordinal = catalog.transportsource(candidate.opcode()); domainid = _ssacopydomains[candidate.id()]
-      if ordinal = 0 | domainid = 0 then iterate
+      if ordinal = 0 | domainid = 0 then do; if _observing then call ssacopywitness(candidate.id(),'missing-transport-domain'); iterate; end
       source = candidate.operand(ordinal); destination = candidate.operand(1)
-      if copyframe.kind(destination.index()) <> 1 then iterate
+      if copyframe.kind(destination.index()) <> 1 then do; if _observing then call ssacopywitness(candidate.id(),'destination-not-isolated'); iterate; end
       values = fields(candidate); effective = values[ordinal] as .lltarget..operand
-      if effective.kind() <> source.kind() | effective.bank() <> source.bank() | effective.index() <> source.index() then iterate
-      if quiet(candidate) = 0 then iterate
+      if effective.kind() <> source.kind() | effective.bank() <> source.bank() | effective.index() <> source.index() then do; if _observing then call ssacopywitness(candidate.id(),'source-already-edited'); iterate; end
+      if quiet(candidate) = 0 then do; if _observing then call ssacopywitness(candidate.id(),'candidate-not-quiet'); iterate; end
       if settle(1) = 0 then return 0
-      if sparse.copycomplete(candidate.id()) = 0 then do; if settle() = 0 then return 0; iterate; end
+      if sparse.copycomplete(candidate.id()) = 0 then do; if settle() = 0 then return 0; if _observing then call ssacopywitness(candidate.id(),'incomplete-use-inventory'); iterate; end
       copies = sparse.copyuses(candidate.id())
       result = sparse.componentat(candidate.id(),destination.bank(),destination.index(),domainid,1)
       before = sparse.componentat(candidate.id(),source.bank(),source.index(),domainid)
       resultid = result.valueid()
       if settle() = 0 then return 0
-      if result.valid() = 0 | before.valid() = 0 | resultid = 0 | before.valueid() <> resultid then iterate
+      if result.valid() = 0 | before.valid() = 0 | resultid = 0 then do; if _observing then call ssacopywitness(candidate.id(),'result-or-source-unavailable',resultid); iterate; end
+      sourceid = before.valueid()
+      if sourceid <> resultid then do; if _observing then call ssacopywitness(candidate.id(),'result-source-identity',resultid,sourceid); iterate; end
       assembler setattrs proposals,0; assembler setattrs selected,0
       allowed = 1; mask = catalog.transportcomponents(candidate.opcode())
       do j = 1 to copies[0]
         if charge(1) = 0 then return 0
         item = _current.at(copies[j])
         if item.id() = candidate.id() | _drop[item.id()] then iterate
-        if item.kind() <> 'instruction' | item.procedureid() <> f then do; allowed = 0; leave; end
-        if whole then do; if familytouches(item) then do; allowed = 0; leave; end; end
+        if item.kind() <> 'instruction' | item.procedureid() <> f then do; if _observing then call ssacopywitness(candidate.id(),'foreign-or-noninstruction-use',resultid,sourceid,item.id()); allowed = 0; leave; end
+        if whole then do; if familytouches(item) then do; if _observing then call ssacopywitness(candidate.id(),'use-whole-family',resultid,sourceid,item.id()); allowed = 0; leave; end; end
         values = fields(item); changed = 0; matched = 0
         do k = 1 to item.operands()
           if charge(1) = 0 then return 0
           value = item.operand(k)
           if value.kind() <> 'R' | catalog.reads(item.opcode(),k) = 0 then iterate
           if value.bank() <> destination.bank() | value.index() <> destination.index() then iterate
-          if catalog.readcomponents(item.opcode(),k) <> mask then do; allowed = 0; leave; end
-          if catalog.writes(item.opcode(),k) then do; allowed = 0; leave; end
-          if catalog.observedflags(item.opcode(),k) <> 0 then do; allowed = 0; leave; end
+          if catalog.readcomponents(item.opcode(),k) <> mask then do; if _observing then call ssacopywitness(candidate.id(),'use-mixed-components',resultid,sourceid,item.id()); allowed = 0; leave; end
+          if catalog.writes(item.opcode(),k) then do; if _observing then call ssacopywitness(candidate.id(),'use-readwrite',resultid,sourceid,item.id()); allowed = 0; leave; end
+          if catalog.observedflags(item.opcode(),k) <> 0 then do; if _observing then call ssacopywitness(candidate.id(),'use-observed-flags',resultid,sourceid,item.id()); allowed = 0; leave; end
           if settle(1) = 0 then return 0
           original = sparse.componentat(item.id(),value.bank(),value.index(),domainid)
-          if original.valueid() <> resultid then do; allowed = 0; leave; end
+          originalid = original.valueid()
+          if originalid <> resultid then do; if _observing then call ssacopywitness(candidate.id(),'use-result-identity',resultid,sourceid,item.id(),originalid); allowed = 0; leave; end
           atuse = sparse.componentat(item.id(),source.bank(),source.index(),domainid)
           if settle() = 0 then return 0
-          if original.valid() = 0 | atuse.valid() = 0 | atuse.valueid() <> resultid then do; allowed = 0; leave; end
+          if original.valid() = 0 | atuse.valid() = 0 then do; if _observing then call ssacopywitness(candidate.id(),'use-value-unavailable',resultid,sourceid,item.id(),originalid); allowed = 0; leave; end
+          useid = atuse.valueid()
+          if useid <> resultid then do; if _observing then call ssacopywitness(candidate.id(),'source-at-use-identity',resultid,useid,item.id(),originalid); allowed = 0; leave; end
           matched = 1
           effective = values[k] as .lltarget..operand
           /* A literal substitution already discharged this frozen read.
            * Any other staged register edit needs its own later-owner proof. */
           if effective.kind() <> 'R' then iterate
-          if effective.bank() <> value.bank() | effective.index() <> value.index() then do; allowed = 0; leave; end
+          if effective.bank() <> value.bank() | effective.index() <> value.index() then do; if _observing then call ssacopywitness(candidate.id(),'use-already-edited',resultid,sourceid,item.id()); allowed = 0; leave; end
           values[k] = source as .object; changed = 1
         end
-        if matched = 0 then allowed = 0
+        if matched = 0 & allowed then do; if _observing then call ssacopywitness(candidate.id(),'use-has-no-exact-read',resultid,sourceid,item.id()); allowed = 0; end
         if allowed = 0 then leave
         if changed then do
           if charge(1,64 + values[0] * 16) = 0 then return 0
           proposals[item.id()] = .edit(values,item.mnemonic()); selected[item.id()] = 1
         end
       end
-      if allowed = 0 | copies[0] = 0 then iterate
+      if allowed = 0 then iterate
+      if copies[0] = 0 then do; if _observing then call ssacopywitness(candidate.id(),'empty-use-inventory',resultid,sourceid); iterate; end
       if settle() = 0 then return 0
       do j = 1 to copies[0]
         if charge(1) = 0 then return 0

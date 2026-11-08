@@ -83,6 +83,26 @@ ssaprobeowner: class
     arg owner = reference .lltarget..module, profile = reference .lltargettransfer..profile, cfg = reference .lltargetcfg..graph, functions = .int[], roots = .object[], families = .string
     _flow = .llrxasssa..analysis(owner,profile,cfg,functions,roots,families,1000000,67108864)
     return
+  ownership: method = .int
+    arg functionid = .int, fact = .lltargettransfer..ownershipfact
+    return _flow.ownership(functionid,fact)
+  requestcopy: method = .int
+    arg operation = .int
+    return _flow.requestcopy(operation)
+  requeststorage: method = .int
+    arg operation = .int, number = .int, after = 0
+    return _flow.requeststorage(operation,'r',number,after)
+  requestvalue: method = .int
+    arg operation = .int, number = .int, domain = .int, after = 0
+    return _flow.requestvalue(operation,'r',number,domain,after)
+  prepare: method = .int
+    return _flow.prepare()
+  copycomplete: method = .int
+    arg operation = .int
+    return _flow.copycomplete(operation)
+  copyuses: method = .int[]
+    arg operation = .int
+    return _flow.copyuses(operation)
   status: method = .string
     return _flow.status()
   message: method = .string
@@ -92,16 +112,16 @@ ssaprobeowner: class
   usedbytes: method = .int
     return _flow.usedbytes()
   storageat: method = .llrxasssa..storage
-    arg operation = .int, number = .int
-    return _flow.storageat(operation,'r',number)
+    arg operation = .int, number = .int, after = 0
+    return _flow.storageat(operation,'r',number,after)
   componentat: method = .llrxasssa..value
-    arg operation = .int, number = .int, domain = .int
-    return _flow.componentat(operation,'r',number,domain)
+    arg operation = .int, number = .int, domain = .int, after = 0
+    return _flow.componentat(operation,'r',number,domain,after)
 
 ssaproberow: procedure = .void
-  arg prefix = .string, route = .string, role = .string, operation = .int, number = .int, binding = .llrxasssa..storage, value = .llrxasssa..value
+  arg prefix = .string, route = .string, role = .string, operation = .int, number = .int, binding = .llrxasssa..storage, value = .llrxasssa..value, after = 0
   literal = value.literal()
-  say prefix || '|phase=ssa-point|route=' || route || '|site=' || role || '|operation=' || operation || '|register=r' || number || '|binding.valid=' || binding.valid() || '|active=' || binding.active() || '|base=' || binding.base() || '|entry=' || binding.entry() || '|slot=' || binding.slotidentity() || '|binding.reason=' || binding.reason() || '|value.valid=' || value.valid() || '|known=' || value.known() || '|literal.kind=' || literal.kind() || '|literal.integer=' || literal.index() || '|definition=' || value.valueid() || '|availability=' || value.availability() || '|value.reason=' || value.reason()
+  say prefix || '|phase=ssa-point|route=' || route || '|site=' || role || '|operation=' || operation || '|register=r' || number || '|after=' || after || '|binding.valid=' || binding.valid() || '|active=' || binding.active() || '|base=' || binding.base() || '|entry=' || binding.entry() || '|slot=' || binding.slotidentity() || '|binding.reason=' || binding.reason() || '|value.valid=' || value.valid() || '|known=' || value.known() || '|literal.kind=' || literal.kind() || '|literal.integer=' || literal.index() || '|definition=' || value.valueid() || '|availability=' || value.availability() || '|value.reason=' || value.reason()
   return
 
 /** Paid, independent point queries, NOT passive observer data or cleanup
@@ -111,15 +131,15 @@ probesparse: procedure = .int
   target = dereference owner
   snapshotop = 0; snapshotuse = 0; safeload = 0; safecopy = 0; safeuse = 0; integer = 0
   components = 0; flags = 0; contexts = 0
-  i = .int; j = .int; k = .int; number = .int; child = .int; callop = 0; shown = 0; truncated = 0
+  i = .int; j = .int; k = .int; number = .int; child = .int; accepted = .int; complete = .int; copyop = .int; copyindex = .int; useindex = .int; destination = .int; source = .int; callop = 0; shown = 0; truncated = 0
   state = .string; elapsed = .string; ignored = .string; families = 'bindings lifetime integer resources'
-  operations = .int[]; registers = .int[]; roles = .string[]; functions = .int[]; roots = .object[]
+  operations = .int[]; registers = .int[]; afters = .int[]; roles = .string[]; functions = .int[]; roots = .object[]; copies = .int[]; uses = .int[]
   binding = .llrxasssa..storage; value = .llrxasssa..value; item = .lltarget..record
   instruction = .lltargettransfer..instruction; action = .lltargettransfer..action
   first = .lltarget..operand; second = .lltarget..operand; third = .lltarget..operand
   mainid = target.procedureid('main'); catalog = .llrxascatalog..catalog()
   do
-    profile = .lltargettransfer..profile; cfg = .lltargetcfg..graph
+    profile = .lltargettransfer..profile; cfg = .lltargetcfg..graph; ownership = .lltargettransfer..ownershipfact
     direct = .llrxasssa..analysis; field = .ssaprobeowner; domain = .lltargettransfer..domain; body = .lltarget..body
     profile = .lltargettransfer..profile(owner,1000000,67108864)
     if profile.status() <> 'ok' then do; say prefix || '|phase=ssa-probe-stop|stage=profile|status=' || profile.status() || '|message=' || profile.message(); return 0; end
@@ -190,27 +210,77 @@ probesparse: procedure = .int
     operations[7] = safecopy; registers[7] = 7; roles[7] = 'safe.copy.destination.before'
     operations[8] = safeuse; registers[8] = 7; roles[8] = 'safe.copy.destination.use'
     operations[9] = safeuse; registers[9] = 6; roles[9] = 'safe.source.nonoperand.use'
-    functions[1] = mainid
+    operations[10] = snapshotop; registers[10] = 1; afters[10] = 1; roles[10] = 'snapshot.destination.after'
+    operations[11] = safecopy; registers[11] = 7; afters[11] = 1; roles[11] = 'safe.copy.destination.after'
+    copies[1] = snapshotop; copies[2] = safecopy; functions[1] = mainid
+    ownership = profile.ownedtreeeffects(mainid,1000000,67108864)
+    state = ownership.status()
+    say prefix || '|phase=ssa-probe-ownership|status=' || state || '|work=' || ownership.usedwork() || '|bytes=' || ownership.usedbytes() || '|message=' || ownership.reason()
+    if ownership.valid() = 0 then return 0
     ignored = time('R')
     direct = .llrxasssa..analysis(owner,reference profile,reference cfg,functions,roots,families,1000000,67108864)
-    state = direct.status(); elapsed = time('E')
+    accepted = direct.ownership(mainid,ownership)
+    do i = 1 to copies[0]
+      accepted = direct.requestcopy(copies[i]) & accepted
+    end
+    do i = 1 to operations[0]
+      accepted = direct.requeststorage(operations[i],'r',registers[i],afters[i]) & accepted
+      accepted = direct.requestvalue(operations[i],'r',registers[i],integer,afters[i]) & accepted
+    end
+    if accepted = 0 then do; say prefix || '|phase=ssa-probe-stop|stage=direct.requests|status=refused|message=' || direct.message(); return 0; end
+    accepted = direct.prepare(); state = direct.status(); elapsed = time('E')
     say prefix || '|phase=ssa-probe-provider|route=direct|status=' || state || '|elapsed=' || elapsed || '|work=' || direct.usedwork() || '|bytes=' || direct.usedbytes() || '|work.limit=1000000|bytes.limit=67108864|families=' || families || '|message=' || direct.message()
-    if state <> 'ok' then return 0
+    if state <> 'ok' | accepted = 0 then return 0
     do i = 1 to operations[0]
       number = registers[i]
-      binding = direct.storageat(operations[i],'r',number); value = direct.componentat(operations[i],'r',number,integer)
-      call ssaproberow prefix,'direct',roles[i],operations[i],number,binding,value
+      binding = direct.storageat(operations[i],'r',number,afters[i]); value = direct.componentat(operations[i],'r',number,integer,afters[i])
+      call ssaproberow prefix,'direct',roles[i],operations[i],number,binding,value,afters[i]
+    end
+    do copyindex = 1 to copies[0]
+      copyop = copies[copyindex]; item = target.at(copyop)
+      first = item.operand(1); second = item.operand(2); destination = first.index(); source = second.index()
+      complete = direct.copycomplete(copyop); uses = direct.copyuses(copyop)
+      say prefix || '|phase=ssa-copy-uses|route=direct|candidate=' || copyop || '|complete=' || complete || '|uses=' || uses[0]
+      do useindex = 1 to uses[0]
+        say prefix || '|phase=ssa-copy-use|route=direct|candidate=' || copyop || '|ordinal=' || useindex || '|operation=' || uses[useindex]
+        binding = direct.storageat(uses[useindex],'r',destination); value = direct.componentat(uses[useindex],'r',destination,integer)
+        call ssaproberow prefix,'direct','actual.destination.use',uses[useindex],destination,binding,value
+        binding = direct.storageat(uses[useindex],'r',source); value = direct.componentat(uses[useindex],'r',source,integer)
+        call ssaproberow prefix,'direct','actual.source.use',uses[useindex],source,binding,value
+      end
     end
     say prefix || '|phase=ssa-probe-usage|route=direct|status=' || direct.status() || '|work=' || direct.usedwork() || '|bytes=' || direct.usedbytes()
     ignored = time('R')
     field = .ssaprobeowner(owner,reference profile,reference cfg,functions,roots,families)
-    state = field.status(); elapsed = time('E')
+    accepted = field.ownership(mainid,ownership)
+    do i = 1 to copies[0]
+      accepted = field.requestcopy(copies[i]) & accepted
+    end
+    do i = 1 to operations[0]
+      accepted = field.requeststorage(operations[i],registers[i],afters[i]) & accepted
+      accepted = field.requestvalue(operations[i],registers[i],integer,afters[i]) & accepted
+    end
+    if accepted = 0 then do; say prefix || '|phase=ssa-probe-stop|stage=field.requests|status=refused|message=' || field.message(); return 0; end
+    accepted = field.prepare(); state = field.status(); elapsed = time('E')
     say prefix || '|phase=ssa-probe-provider|route=field|status=' || state || '|elapsed=' || elapsed || '|work=' || field.usedwork() || '|bytes=' || field.usedbytes() || '|work.limit=1000000|bytes.limit=67108864|families=' || families || '|message=' || field.message()
-    if state <> 'ok' then return 0
+    if state <> 'ok' | accepted = 0 then return 0
     do i = 1 to operations[0]
       number = registers[i]
-      binding = field.storageat(operations[i],number); value = field.componentat(operations[i],number,integer)
-      call ssaproberow prefix,'field',roles[i],operations[i],number,binding,value
+      binding = field.storageat(operations[i],number,afters[i]); value = field.componentat(operations[i],number,integer,afters[i])
+      call ssaproberow prefix,'field',roles[i],operations[i],number,binding,value,afters[i]
+    end
+    do copyindex = 1 to copies[0]
+      copyop = copies[copyindex]; item = target.at(copyop)
+      first = item.operand(1); second = item.operand(2); destination = first.index(); source = second.index()
+      complete = field.copycomplete(copyop); uses = field.copyuses(copyop)
+      say prefix || '|phase=ssa-copy-uses|route=field|candidate=' || copyop || '|complete=' || complete || '|uses=' || uses[0]
+      do useindex = 1 to uses[0]
+        say prefix || '|phase=ssa-copy-use|route=field|candidate=' || copyop || '|ordinal=' || useindex || '|operation=' || uses[useindex]
+        binding = field.storageat(uses[useindex],destination); value = field.componentat(uses[useindex],destination,integer)
+        call ssaproberow prefix,'field','actual.destination.use',uses[useindex],destination,binding,value
+        binding = field.storageat(uses[useindex],source); value = field.componentat(uses[useindex],source,integer)
+        call ssaproberow prefix,'field','actual.source.use',uses[useindex],source,binding,value
+      end
     end
     say prefix || '|phase=ssa-probe-usage|route=field|status=' || field.status() || '|work=' || field.usedwork() || '|bytes=' || field.usedbytes()
     return 1
@@ -218,6 +288,19 @@ probesparse: procedure = .int
       say prefix || '|phase=ssa-probe-stop|stage=exception|name=' || problem.name() || '|message=' || problem.message()
   end
   return 0
+
+/** Print existing bounded snapshots from the actual cleanup request. No
+ * standalone diagnostic request supplies data to these passive events. */
+observerwitness: procedure = .void
+  arg expose recorder = .llgraphobserve..session, prefix = .string
+  recorder_ref = reference recorder; observer = dereference recorder_ref
+  rows = observer.text(); shown = 0; i = .int
+  do i = 1 to rows[0]
+    if pos('|proof=ssa-copy|',rows[i]) = 0 then iterate
+    say prefix || '|phase=ssa-witness|' || rows[i]; shown = shown + 1
+  end
+  say prefix || '|phase=ssa-witness-end|rows=' || shown || '|status=' || observer.status() || '|dropped=' || observer.dropped() || '|truncated=' || observer.truncated()
+  return
 
 observerledger: procedure = .int
   arg expose recorder = .llgraphobserve..session, prefix = .string, path = .string, details = 0
@@ -382,12 +465,18 @@ runone: procedure = .int
       say prefix || '|phase=generic-index-in-cfg|blocks=' || index.blocks() || '|operations=' || index.operations() || '|work=' || index.usedwork() || '|bytes=' || index.usedbytes()
     end
     beforeid = source.identity(); records = source.records()
-    if mode = 'observe' then do
-      filter = .llgraphobserve..focus(focus)
-      recorder = .llgraphobserve..session(filter,2048,8388608,1048576,8,256)
+    if mode = 'observe' | mode = 'probe-ssa' then do
+      if mode = 'probe-ssa' then do
+        filter = .llgraphobserve..focus('','cleanup.','ssa-copy')
+        recorder = .llgraphobserve..session(filter,2048,8388608,1048576,8,1024)
+      end
+      else do
+        filter = .llgraphobserve..focus(focus)
+        recorder = .llgraphobserve..session(filter,2048,8388608,1048576,8,256)
+      end
     end
     ignored = time('R')
-    if mode = 'observe' then cleaned = lltargetcleanup..cleanup(reference source,affected,1000000,67108864,1000000,reference recorder,0,engine)
+    if mode = 'observe' | mode = 'probe-ssa' then cleaned = lltargetcleanup..cleanup(reference source,affected,1000000,67108864,1000000,reference recorder,0,engine)
     else cleaned = lltargetcleanup..cleanup(reference source,affected,1000000,67108864,1000000,,0,engine)
     state = cleaned.status(); candidate = cleaned.result(); valid = candidate.valid()
     elapsed = time('E')
@@ -431,6 +520,7 @@ runone: procedure = .int
       if observerledger(recorder,prefix,destination || '/' || name || '.observer.txt',focus <> '') = 0 then return 1
     end
     if mode = 'probe-ssa' then do
+      call observerwitness recorder,prefix
       if probesparse(reference source,prefix) = 0 then return 1
     end
     if mode = 'probe' then do

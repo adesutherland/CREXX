@@ -439,7 +439,10 @@ analysis: class
         do j = 1 to observed.registerrefs()
           if charge(1) = 0 then return 0
           operand = observed.registerref(j)
-          if operand.bank() = destination.bank() & operand.index() = destination.index() then _copycomplete[at] = 0
+          if operand.bank() = destination.bank() & operand.index() = destination.index() then do
+            if _observing then call copywitness(operation,'metadata-register',0,0,observed.id())
+            _copycomplete[at] = 0
+          end
         end
         iterate
       end
@@ -469,6 +472,31 @@ analysis: class
     _observer = observer; _observerscope = scope
     _observing = recorder.interested('ir.ssa',scope)
     return _observing
+  /** Passive proof witness. Every supplied ID is already held by the ordinary
+   * proof; recording never requests facts or spends the producer allowance. */
+  copywitness: method = .void
+    arg operation = .int, reason = .string, node = 0, related = 0, useoperation = 0, guard = 0, edge = 0
+    i = .int; callbackoperation = .int; callbackordinal = .int
+    if _observing = 0 | <refvalid>(_observer) = 0 then return
+    observer_ref = _observer; recorder = dereference observer_ref
+    if recorder.interested('ir.ssa',_observerscope) = 0 then return
+    handle = recorder.reserve('result',0,'ir.ssa',_observerscope,'ssa-copy',_ownerid,_ownerid,_identity,'llrxasssa.copywitness',operation,0,0,node,related,1,'',0,0,edge)
+    if handle = 0 then return
+    callbackoperation = 0; callbackordinal = 0
+    if guard > 0 then do i = 1 to _callbacknodes[0]
+      if _callbacknodes[i] <> guard then iterate
+      callbackoperation = _callbacksources[i]; callbackordinal = _callbackordinals[i]
+      leave
+    end
+    if recorder.room(handle) >= length(reason) * 4 + 40 then call recorder.detail(handle,'reason',reason)
+    callback = callbackoperation || ':' || callbackordinal || ':' || guard
+    if recorder.room(handle) >= length(callback) * 4 + 48 then call recorder.detail(handle,'callback',callback)
+    if recorder.room(handle) >= 128 then call recorder.detail(handle,'node',node as .string)
+    if recorder.room(handle) >= 144 then call recorder.detail(handle,'related.node',related as .string)
+    if recorder.room(handle) >= 148 then call recorder.detail(handle,'use.operation',useoperation as .string)
+    call recorder.seal(handle)
+    call recorder.finish(handle,'reject')
+    return
   identity: method = .int
     return _identity
   inputvalid: method = .int
@@ -528,12 +556,17 @@ analysis: class
     return total
   charge: method = .int
     arg work = .int, bytes = 0
+    currentwork = .int; currentbytes = .int
     if _status <> 'building' & _status <> 'ok' then return 0
-    if work < 0 | bytes < 0 | work > _worklimit - usedwork() | bytes > _bytelimit - usedbytes() then return fail('limit','rxas.ssa.budget')
+    if work < 0 | bytes < 0 then return fail('limit','rxas.ssa.budget')
+    currentwork = usedwork(); currentbytes = usedbytes()
+    if work > _worklimit - currentwork | bytes > _bytelimit - currentbytes then return fail('limit','rxas.ssa.budget')
     _work = _work + work; _bytes = _bytes + bytes
     if _graphready then do
       ownedgraph_ref = reference _graph; ownedgraph = dereference ownedgraph_ref
-      if ownedgraph.limitremaining(_worklimit - usedwork(),_bytelimit - usedbytes()) = 0 then return fail(ownedgraph.status(),ownedgraph.message())
+      /* No query or callback intervenes between this ledger snapshot and
+       * the numeric fee/cap update. Both owners retain the same allowance. */
+      if ownedgraph.tighten(_worklimit - currentwork - work,_bytelimit - currentbytes - bytes) = 0 then return fail(ownedgraph.status(),ownedgraph.message())
       return 1
     end
     return 1
@@ -562,20 +595,28 @@ analysis: class
       i = _tokennext[i]
     end
     if _tokens[0] >= capacity then do
-      if capacity > 4611686018427387903 then return fail('limit','rxas.ssa.tokens.capacity')
-      capacity = max(31,capacity * 2 + 1)
-      if capacity > (_bytelimit - usedbytes()) <idiv> 16 then return fail('limit','rxas.ssa.tokens.scratch')
-      if charge(capacity * 2 + _tokens[0] * 2,(capacity - _tokenheads[0]) * 8) = 0 then return 0
-      heads = .int[]; heads[capacity] = 0
-      do i = 1 to _tokens[0]
-        bucket = _tokenhash[i] % capacity + 1; _tokennext[i] = heads[bucket]; heads[bucket] = i
-      end
-      _tokenheads = heads
+      if growtokens() = 0 then return 0
+      capacity = _tokenheads[0]
     end
     if charge(cell.comparework() + 4,cell.bytes() + 32) = 0 then return 0
     n = _tokens[0] + 1; _tokens[n] = cell; _tokenhash[n] = hash
     bucket = hash % capacity + 1; _tokennext[n] = _tokenheads[bucket]; _tokenheads[bucket] = n
     return n
+  /** Keep retained rehash backing out of the frequently recycled intern
+   * activation. Growth thresholds, publication and logical fees are unchanged. */
+  growtokens: method = .int
+    i = .int; bucket = .int
+    capacity = _tokenheads[0]
+    if capacity > 4611686018427387903 then return fail('limit','rxas.ssa.tokens.capacity')
+    capacity = max(31,capacity * 2 + 1)
+    if capacity > (_bytelimit - usedbytes()) <idiv> 16 then return fail('limit','rxas.ssa.tokens.scratch')
+    if charge(capacity * 2 + _tokens[0] * 2,(capacity - _tokenheads[0]) * 8) = 0 then return 0
+    heads = .int[]; heads[capacity] = 0
+    do i = 1 to _tokens[0]
+      bucket = _tokenhash[i] % capacity + 1; _tokennext[i] = heads[bucket]; heads[bucket] = i
+    end
+    _tokenheads = heads
+    return 1
   token: method = .lltargetflow..cell
     arg token = .int
     if token < 1 | token > _tokens[0] then return .lltargetflow..cell()
@@ -723,7 +764,7 @@ analysis: class
       if charge(4,8) = 0 then return 0
       _closedroots[r] = 2; f = _regfunction[r]
       if _regbank[r] <> 'r' | _ownershippresent[f] = 0 then iterate
-      proof = _ownershipfacts[f]
+      proof_ref = reference _ownershipfacts[f]; proof = dereference proof_ref
       if proof.matches(_profile,f) = 0 then return fail('invalid','rxas.ssa.ownership.stale')
       if proof.layoutobserved() = 0 & proof.rootidentity('r',_regindex[r]) = 0 & proof.rootpayload('r',_regindex[r]) = 0 then _closedroots[r] = 1
     end
@@ -1247,7 +1288,7 @@ analysis: class
    * not create this obligation. */
   seedcopyobservations: method = .int
     source = dereference _owner; profile = dereference _profile; catalog = .llrxascatalog..catalog()
-    c = .int; state = .int; r = .int; guard = .int; child = .int; actual = .int; instruction = .lltargettransfer..instruction; action = .lltargettransfer..action
+    c = .int; state = .int; r = .int; guard = .int; child = .int; actual = .int; callbackobserve = .int; instruction = .lltargettransfer..instruction; action = .lltargettransfer..action
     edgeid = .int; j = .int; other = .int; at = .int; edge = .lltargetcfg..edge
     do c = 1 to _copyoperations[0]
       copied = source.at(_copyoperations[c]); f = copied.procedureid()
@@ -1264,7 +1305,14 @@ analysis: class
         item = source.at(_stateoperation[state]); if item.procedureid() <> f then iterate
         instruction = profile.instruction(item.id()); action = instruction.action(_stateordinal[state]); kind = action.effectkind(); actual = 0; guard = 0
         if kind = 'callback' & departuresink(item.id()) = 0 then do
-          if invocationowned(instruction,action) = 0 then do
+          callbackobserve = 1
+          /* The complete host route receives a byte snapshot, never a live
+           * value/frame handle. This is the retained flow's observation
+           * contract, not callback absence or register-value preservation. */
+          if profile.premise() = 'canonical' & action.detail() = 'catalog.callback.host' then do
+            if catalog.callbackvaluesurface(item.opcode()) = 'bytes-snapshot' then callbackobserve = 0
+          end
+          if callbackobserve & invocationowned(instruction,action) = 0 then do
             actual = 1; guard = callbackvalue(item.id(),_stateordinal[state],_stateedge[state])
           end
         end
@@ -1286,6 +1334,7 @@ analysis: class
         if wordpos(kind,'link swap') > 0 then do
           subject = refregister(instruction,action.subject()); other = refregister(instruction,action.sourceid())
           if subject = r | other = r then do
+            if _observing then call copywitness(copied.id(),'root-binding-change',0,0,item.id(),0,_stateedge[state])
             actual = 1; _copycomplete[c] = 0
           end
         end
@@ -1342,7 +1391,7 @@ analysis: class
   construct: method = .int
     ownedgraph_ref = reference _graph; ownedgraph = dereference ownedgraph_ref
     index = dereference _index; cfg = dereference _cfg; profile = dereference _profile
-    head = 1; entryhead = 1; state = .int; key = .int; node = .int; block = .int; typed = .int; edge = .lltargetcfg..edge; ignored = .int
+    head = 1; entryhead = 1; state = .int; key = .int; node = .int; block = .int; typed = .int; e = .int; incoming = .int; edge = .lltargetcfg..edge; ignored = .int
     name = .string
     do while head <= _queuedstates[0] | entryhead <= _entryblocks[0]
       do while head <= _queuedstates[0]
@@ -1387,15 +1436,17 @@ analysis: class
       do while entryhead <= _entryblocks[0]
         if charge(1) = 0 then return 0
         block = _entryblocks[entryhead]; key = _entrykeys[entryhead]; entryhead = entryhead + 1
-        do e = 1 to index.edges()
+        e = index.firstincoming(block)
+        do while e > 0
           if charge(1) = 0 then return 0
-          typed = 0; if e <= _generictyped[0] then typed = _generictyped[e]
+          incoming = e; e = index.nextincoming(e)
+          typed = 0; if incoming <= _generictyped[0] then typed = _generictyped[incoming]
           if typed = 0 then iterate
           edge = cfg.edge(typed)
           if edge.targetblock() <> block | cfg.edgefeasible(typed) = 0 then iterate
           if edge.function() <> _regfunction[_keyreg[key]] then iterate
           state = edgestate(typed); node = coordinate(state,key)
-          ignored = ownedgraph.edgeexit(e,key,node)
+          ignored = ownedgraph.edgeexit(incoming,key,node)
           if ignored = 0 then return fail(ownedgraph.status(),ownedgraph.message())
         end
       end
@@ -2087,7 +2138,10 @@ analysis: class
     if selected <= _copysettled[0] then do; if _copysettled[selected] then return 1; end
     source = dereference _owner; copied = source.at(_copyoperations[selected]); r = operationregister(copied.id(),'r',_copydestinations[selected])
     node = pointnode(copied.id(),r,_copydomains[selected],'active',1)
-    if node = 0 then do; _copycomplete[selected] = 0; _copysettled[selected] = 1; return 1; end
+    if node = 0 then do
+      if _observing then call copywitness(copied.id(),'result-not-requested')
+      _copycomplete[selected] = 0; _copysettled[selected] = 1; return 1
+    end
     ownedgraph_ref = reference _graph; ownedgraph = dereference ownedgraph_ref
     cfg = dereference _cfg; index = dereference _index
     pending = .int[]; seen = .int[]; operations = .int[]; operationseen = .int[]
@@ -2113,7 +2167,10 @@ analysis: class
               if charge(1,8) = 0 then return 0
               operationseen[operation] = 1; operations[operations[0] + 1] = operation
             end
-            if found <> '1' then _copycomplete[selected] = 0
+            if found <> '1' then do
+              if _observing then call copywitness(copied.id(),'read-not-redirectable',node,_pointreadnodes[i],operation)
+              _copycomplete[selected] = 0
+            end
           end
         end
         i = _readnodenext[i]
@@ -2129,8 +2186,14 @@ analysis: class
           end
           if possible then do
             guard = _copyobservationguards[i]
-            if guard = 0 then _copycomplete[selected] = 0
-            else if truthmask(ownedgraph.fact(guard)) <> 1 then _copycomplete[selected] = 0
+            if guard = 0 then do
+              if _observing then call copywitness(copied.id(),'live-unguarded-observation',node,_copyobservationnodes[i],0,guard,edgeid)
+              _copycomplete[selected] = 0
+            end
+            else if truthmask(ownedgraph.fact(guard)) <> 1 then do
+              if _observing then call copywitness(copied.id(),'live-callback-observation',node,_copyobservationnodes[i],0,guard,edgeid)
+              _copycomplete[selected] = 0
+            end
           end
         end
         i = _observationnodenext[i]

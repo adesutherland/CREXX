@@ -110,8 +110,10 @@ code, and a compatible runtime ABI.
 
 The shared-SSA candidate below remains unqualified. The approved demand-driven
 adapter and SSA-consumer reconstruction is implemented, but its early Release
-integration gate was not met. Product changes, tuning, broader QA and a product
-commit are stopped pending Adrian's disposition. The retained `current` producer
+integration gate was not met. The bounded native-reference repair below is
+implemented, but its early screen still fails the integration gate. Further
+optimization, broader QA and default enablement are unselected. Reviewed WIP/source
+checkpoints are distinct from qualification. The retained `current` producer
 remains the default. This does not reopen COST-STEP23 or invalidate the retained
 baseline.
 
@@ -133,21 +135,26 @@ baseline.
 | COST-AC13 | **Withdrawn by user; experiment closed after its missed Debug gate:** the shared bulk-read candidate showed an overall gain but missed the larger-case goal and slowed profile/CFG preparation. Its bounded early hand/runtime panel passed; broader qualification was not performed and no reader API or implementation is retained. |
 | COST-AC14 | **Comparison and assessment complete:** unchanged retained bytecode on profiling-off Debug/Release builds of the same concrete B VM preserves all seven hand/control outcomes, optimized bytes, status and work/byte usage under 1M/64MiB; both runtime panels pass. All fixed Release cases meet the subsecond target; larger Debug cases do not. The shared sparse overlay was recommended, not shown to explain the prior cost. The subsequent SSA approval below is separate; core-IR/native-port changes remain outside it. |
 
-### Shared sparse component SSA — unqualified; native-reference repair in progress
+### Shared sparse component SSA — unqualified; early gate not met
 
 The approved shared algorithm, adapters and demand-driven SSA cleanup consumer
 are implemented and source-reviewed. The affected source builds cleanly and
-focused generic/typed-IR and RXAS primitive controls pass. The early Release
-integration gate nevertheless failed: required loop snapshot elimination remains
-missing and larger requests exhaust the unchanged allowance. The retained
-producer still meets the independent hand panel. Original/hand/generated runtime
-controls pass, including atomic preservation of the original owner on refusal;
-these results do not close the open integration acceptance criteria.
+focused generic/typed-IR core controls pass. The native-reference callback and
+cost repair restores five of seven structural hand targets, including the
+smaller loop and modified-loop cases. Both eight-lane cases exhaust the unchanged
+work allowance during the first component render/publication
+(`components.render.1`). The retained producer meets all seven hand targets and
+remains materially faster. The early Release gate is therefore not met; passing
+core controls do not qualify RXAS integration. Affected RXAS/COPY-hook and bounded
+runtime checks pass, including all 21 original/hand/generated executions and
+atomic refusal. The selected development checks are closed; integration and the
+material gate remain open.
 
 Keep `current` as the default. The missed gate does not qualify pipeline
-enablement, broader QA or final matched material comparison. Adrian has resumed
-one coherent native-reference repair below, with reviewed WIP/source checkpoints;
-a checkpoint preserves work and is not acceptance or a default change. The
+enablement, broader QA or final matched material comparison. The approved
+native-reference repair is complete as a bounded source increment, with reviewed
+WIP/source checkpoints; a checkpoint preserves work and is not acceptance or a
+default change. No further optimization is selected automatically. The
 pre-sparse executable source remains recoverable from the preceding checkpoint.
 This implementation outcome proves neither complete replacement feasibility nor
 that shared sparse SSA is impossible.
@@ -156,7 +163,7 @@ Adrian authorized bounded profiling and object-copy attribution on the frozen
 candidate. That bounded diagnosis is complete, with the attribution limits below;
 the newly approved repair uses it without closing the missed integration gate.
 
-**Approved native-reference repair.** Read native RXAS lazy state/component
+**Implemented native-reference repair contract.** Read native RXAS lazy state/component
 resolution and M05 typed-copy proof as concrete algorithms, not as an SSA label.
 First publish a passive rejection witness from the existing copy completeness,
 result/source and actual-use checks, without requesting extra facts or changing
@@ -184,10 +191,24 @@ pure numeric monotone `graph.tighten(work,bytes)` used only for internal quota
 updates; it grants no owner or fact validity. `index.matchesstamp` performs one
 checked immutable identity/revision/schema comparison. A cold map-growth helper
 owns rehash scratch without changing thresholds or logical accounting. The
+existing index predecessor chains supply checked `firstincoming(block)` and
+`nextincoming(edge)` cursors, preserving parallel edge IDs without a second
+incoming-edge table or per-demand full-edge scan. The
 first rejection witness records only IDs and branch conditions already held by
 the ordinary proof; observer capacity is separate and no diagnostic query may
 construct facts or alter the producer allowance. A directed phi-wrapper relation
 is selected only after that witness identifies the actual precision duty.
+
+The witness establishes copy-completeness rejection from callback observation;
+the demanded copy source/result and actual-use identities already agree. No
+directed phi proof is selected for this repair. The selected observation repair
+reuses the retained flow's canonical `catalog.callback.host` plus complete
+`callbackvaluesurface = bytes-snapshot` contract: bytes-only host output does not
+observe a live Rexx value. Omit that observation only; callback execution,
+guards, control edges, value invalidation and output remain. Resource COPY,
+preclear, custom and genuinely unknown callback observations retain their
+subject/domain, alias, escaped-root and runtime duties. Frame/policy preservation
+alone never grants this omission.
 
 **Intended outcome:** one completed reusable analysis capability, with typed-IR
 and RXAS adapters, and a measured replacement of the current cleanup fact producer.
@@ -301,10 +322,10 @@ allowance before interning and tightens the core at the reducer frontier.
 | Approved step | Scope and gate |
 |---|---|
 | SSA-STEP01 | **Done:** user/design/source approval for the shared core, adapters and reconstructed cleanup consumer, preserving independent hand targets, actual semantic duties and the original allowance. Source review is not integration qualification. |
-| SSA-STEP02 | **Implemented, unqualified:** explicit endpoint/key construction, symbolic identity/reverse-use consumers and shared ownership/capture/delivery contracts are in place. Affected source builds cleanly; focused generic/typed-IR and RXAS primitive controls pass. All integration criteria remain open. |
-| SSA-STEP03 | **Early gate not met:** the unchanged Release hand panel still misses loop snapshot edits and larger requests refuse under 1M work/64MiB. The retained producer passes the hand panel. Bounded original/hand/generated runtime controls pass and refusal is atomic; no broader QA or final matched performance qualification was run. |
-| SSA-STEP04 | **Default retained; bounded repair authorized:** no pipeline enablement or broader QA. Reviewed WIP/source checkpoints preserve progress and the pre-sparse baseline without qualifying either the integration or a default change. Existing acceptance criteria and independent outcomes remain unchanged. |
-| SSA-STEP05 | **In progress:** establish the exact rejected-copy witness, map native lazy resolution/M05 duties to the shared core/adapter/consumer, then replace the demonstrated mismatched path and repeated internal accounting/traversal. Review and freeze one coherent block before central focused controls and the unchanged early Release screen; broader QA follows only a successful gate and its agreed disposition. |
+| SSA-STEP02 | **Implemented, unqualified integration:** explicit endpoint/key construction, symbolic identity/reverse-use consumers and shared ownership/capture/delivery contracts are in place. Affected source builds cleanly; focused generic/typed-IR and RXAS fact/COPY controls pass independently of complete RXAS integration. Integration acceptance remains open. |
+| SSA-STEP03 | **Early gate not met:** five of seven unchanged structural hand targets pass; both eight-lane cases refuse at `components.render.1` under 1M work/64MiB. The retained producer passes all seven and remains materially faster. No three-pair qualification campaign or broader QA follows this clear miss. |
+| SSA-STEP04 | **Default retained; further disposition pending:** no pipeline enablement or automatic optimization queue. Reviewed WIP/source checkpoints preserve progress and the pre-sparse baseline without qualifying either the integration or a default change. Existing acceptance criteria and independent outcomes remain unchanged. |
+| SSA-STEP05 | **Bounded repair and selected checks complete; integration unqualified:** the exact callback witness, canonical byte-snapshot observation repair, incoming-edge cursor, pure internal quota update and cold/borrowed scratch changes are reviewed and built. Generic/typed-IR, RXAS fact/COPY/preclear/child-mutation/edge controls and all 21 original/hand/generated executions pass. Passive ON/OFF decisions, work/bytes and output agree; focused witness rows are complete without loss. Representative emission matches the independent hand instructions, with only the retained allocator's loop register hole. The failed early gate remains open; no further product optimization or wider QA is selected. |
 
 The 25% thresholds are approved research decision gates, not predicted gains, a 2x promise
 or a formal production benchmark campaign. The Level L research exception still
@@ -330,26 +351,25 @@ ordinary pointer aliases and intrinsic address uncertainty. Preparation, result
 may-definitions, real callback/failure duties and deferred-frame/numeric limits
 remain binding.
 
-RXAS construction and proof publication retain two concrete unresolved limits.
-First, `construct` scans every CFG
-edge for each demanded block/key entry before selecting that entry's incoming
-edges. This adds work proportional to demanded entries times total CFG edges,
-rather than using a prepared incoming-edge index. It is a source-established
-extra traversal, not a measured CPU share or a complete elapsed-cost diagnosis.
-Second, the new typed-copy consumer has no retained rejection witness for the
-missed loop snapshot: the exact failed completeness, actual-use or symbolic
-identity condition was not established by the existing output/logs. Its typed
-route does not call the old `stable` proof, so the former `delivery-effects`
-rejection is not the current diagnosis. Source/hand-target feasibility review did
-not establish those loop facts.
+The entry-construction repair now consumes the existing incoming-edge index
+rather than scanning all CFG edges for every demanded block/key. Its coherent
+integration remains unqualified. The maintained passive copy witness identifies
+callback completeness as the missed loop snapshot's blocker; the demanded
+source/result/use identities agree. The selected bytes-snapshot observation
+repair above addresses that exact duty. The former `delivery-effects` rejection
+belongs to the replaced `stable` route and is not this cause. Native directed
+phi-wrapper proof is a separate precision capability, not a repair justified by
+these endpoints.
 
-Accounting also amplifies checked calls: once the core is bound, provider fees
-tighten its quota through `limitremaining`, which revalidates the index and reducer;
-the reducer revalidates its provider and the module/profile/CFG/ownership chain.
-The matched call census establishes repeated warm validation, not repeated full
-preparation. Target-module `prepare` returns on its matching revision before
-calling the separate cold preparation helper; generic module identity/error
-getters likewise borrow their owner rather than rebuilding it.
+The failed candidate amplified checked calls: each bound-core fee tightened its
+quota through checked `limitremaining`, revalidating the index/reducer and the
+provider's module/profile/CFG/ownership chain. The matched census establishes
+repeated warm validation, not repeated full preparation. The repair now uses
+numeric `tighten` for internal fees, reuses one held work/byte snapshot across
+the fee/cap arithmetic, and retains checked public/callback/publication
+boundaries. Target-module `prepare` returns on its matching revision before
+the separate cold helper; generic module identity/error getters likewise
+borrow their owner rather than rebuilding it.
 
 An ordinary profiling-off native sample found owned-backing retirement scans
 dominant in the selected interval. The walk visits retained attribute capacity,
@@ -358,23 +378,28 @@ finalizer callbacks ran. Nested copies are confirmed in ownership-fact storage
 and per-register retrieval, token/cell returns and result publication. Copies
 and grown helper scratch arrays can enlarge the backing scanned on later calls,
 even after logical reset or ENDLIFE. Exact per-helper CPU weights remain
-unresolved. The separate deferred, unselected
+unresolved. The bounded source repair moves map/token rehash scratch into cold
+helpers and borrows the prepared ownership fact for per-register queries. It
+does not change VM retirement or erase the remaining value-copy duties. The
+separate deferred, unselected
 [`VM-FINALIZER-SCAN-01`](../../../performance/ROADMAP.md#candidate-detail-and-deferred-ideas)
 owns any proposed VM scan change.
 
-The bounded observer confirms fewer constructed nodes/phis and core reductions
-than the earlier candidate, without a practical elapsed gain. Smaller core work
-is not an elapsed result, and different useful cleanup outputs do not support an
+The repair improves the structural result and practical cost, but still misses
+the required resource and elapsed gate. Both eight-lane requests refuse during
+the first component render after analysis and edits have already spent part of
+the same allowance. That refusal location does not identify an exclusive CPU
+cause or authorize a separate rendering budget. Smaller core work is not an
+elapsed result, and different useful cleanup outputs do not support an
 equivalent-output speed ratio. The native optimizer independently achieves the
 alias-copy elimination, but retains different broader output and has narrower
 component duties and separate budgets.
 
-The approved repair boundary is cheap pure internal accounting/cap tightening,
-an indexed incoming-edge traversal and the exact rejected-copy witness followed
-by the demonstrated native-reference proof/routing repair. Checked public,
-callback and publication stale-owner obligations remain. No native VM change or
-open-ended tuning queue is selected. Generic/IR primitive success remains
-separate from every open RXAS integration criterion.
+The bounded repair preserves checked public, callback and publication
+stale-owner obligations. Further implementation awaits Adrian's disposition;
+no native VM change, proof extension, budget increase or open-ended tuning queue
+is selected. Generic/IR core success remains separate from every open RXAS
+integration criterion.
 
 ### COST-STEP24 — VM build-mode comparison and SSA assessment complete
 
