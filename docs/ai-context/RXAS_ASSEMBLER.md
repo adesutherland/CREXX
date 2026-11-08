@@ -933,7 +933,9 @@ to parse arbitrary C handler bodies formally.
 ### Level L target-analysis consumer map
 
 The research Level L target owner is `lib/rxfnsl/target/`. The foundation
-contains independent target services consumed by inliner2 and other tools.
+contains independent target services used by ordinary cleanup, normalization
+and API consumers. Stopped inliner2 source remains a separate research consumer,
+not an active baseline tool or a completed inlining capability.
 Abandoned `llinline`, `lltargetfacts`,
 `llcleanup`, `lltargetrecipe` and the receipt-driven CLI are removed. There is
 no fake-scope executor, recycled-value history or clone-permission certificate

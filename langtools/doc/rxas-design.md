@@ -326,10 +326,22 @@ correctness. Control reconsideration reaches the easy branch hand target and is
 idempotent. A separate canonical continuation integration preserves its original
 integer fact: a physical return cannot inject a callback SKIP into the later
 local label. Independent point/hand/runtime and affected owner controls cover
-that integration. Hard tiny cases retain multi-second cleanup cost. No generally
-efficient or default-ready optimizer is claimed.
+that integration. Larger fixed cases still exceed the inherited subsecond
+engineering target. No generally efficient or default-ready optimizer is claimed.
 The plan's source/API inventory separates retained capabilities from excluded
 experiments and final baseline qualification.
+
+The native [RXAS optimizer](../../docs/ai-context/RXAS_ASSEMBLER.md#level-l-target-analysis-consumer-map)
+uses per-procedure demand routing and sparse identity/SSA proofs. This L pipeline
+also performs branch-literal simplification, proved-safe dead scalar setup
+removal and final local assignment, using projected abstract state over a
+call/handler dependency closure. Neither pipeline is a semantic-free peephole,
+and their current endpoints are not equivalent algorithms or identical cleanup
+outputs. Whole-pipeline timing compares practical capabilities and cost; it
+cannot isolate language/VM overhead from model, demand or algorithm differences.
+Logical-work reductions and emitted instruction counts alone establish no
+elapsed-time gain. The plan retains the open efficiency decision separately
+from functional qualification.
 
 Immutable catalogue metadata and fixed vocabularies belong in generation or
 owner-bound preparation; hot analysis should consume typed/indexed data rather
@@ -766,14 +778,9 @@ constraints. Scalar substitutions cannot shift that window independently of its
 actuals or the local/global boundary; unrelated prefix cells remain eligible.
 An unproved finite extent retains that bounded local suffix; it does not claim
 the smallest possible packed window.
-Inliner2 request/results retain this optional outcome through `cleanupstatus()`,
-`cleanupmessage()`, `cleanupwork()` and `cleanupbytes()`. Counters are part of the
-existing request total; reading snapshots asks no proof. Disabled cleanup has
-empty status/message and zero counters; requested but uninvoked cleanup reports
-`not-run`. The standalone CLI prints one `IN2|cleanup` outcome only with
-`--cleanup`, including the cleanup phase/render round on refusal. Optional
-refusal still publishes the validated expansion and preserves its normal
-request status.
+The stopped inliner2 experiment's request/CLI integration is closed research,
+not an active baseline tool or a completed general inlining capability. Its
+separate boundary belongs to the [research architecture](../../research/level-l/toolchain/doc/inlining.md).
 Component/count forwarding preserves whole-COPY boundaries until whole-result
 coalescing. Before that terminal batch, the frozen owner supplies binding
 arrival/retirement eligibility. Mark every coalesced source and actual,
@@ -907,21 +914,15 @@ loss and first writer on different registers establish no causal connection.
 rows and a sealed state's `max.copy` can be one until its first mutation detaches
 the mutable arrays. None of these counters changes producer charging.
 
-The CLI accepts `--proof-trace`, `--proof-focus` and the bounds
-`--proof-events`, `--proof-bytes`, `--proof-output-bytes`, `--proof-depth` and
-`--proof-payload`. Focus is one semicolon-separated `key=value` argument using
-algorithm, scope, proof, op, domain, storage, source and line; absent coordinates
-are wildcards. For example,
-`--proof-trace --proof-focus 'scope=cleanup;proof=ownedtree'` selects cleanup's
-proof family. Scope matching is a strict textual prefix. RXAS origins already
-provide a source name and zero-based byte offset, not a line: adapters record
-`source.offset` and mark the line unavailable. Use operation/source focus for
-these records; line focus applies only to producers that already know a line.
-
-One bounded stderr dump follows normal request execution, including refusal or
-failure. It preserves generated RXAS, ordinary IN2 result/cost lines and
-optional-cleanup rollback. API consumers inspect owned bounded event snapshots
-and retained subproofs; expansion never invokes a producer query. Incomplete or
+API consumers construct the typed focus/session described by the IR guide and
+inspect owned bounded snapshots after the ordinary request, including refusal
+or failure. Inspection preserves result/output and optional-cleanup rollback;
+subproof expansion never invokes a producer query. Scope matching is a strict
+textual prefix. RXAS origins provide a source name and zero-based byte offset,
+not a line: adapters record `source.offset` and mark the line unavailable. Use
+operation/source focus for these records; line focus applies only to producers
+that already know a line. Legacy inliner CLI switches/output are part of the
+stopped research integration, not a shared baseline CLI promise. Incomplete or
 expired input evidence cannot prove unchanged recursion. A legitimate changing
 fixed point, a cache hit and an effective recursion guard remain distinct from
 an unguarded complete-input cycle witness.

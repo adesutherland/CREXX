@@ -136,6 +136,23 @@ returns live. Invalid/expired result queries signal rather than returning a
 false fact. The independent generic graph fixture checks component separation,
 conditional writes, definite kills, joins, a loop and lifecycle refusal.
 
+These APIs supply no parallel, resumable or cross-revision analysis scheduler.
+Existing worklists, immutable checkpoints and lazy results reuse work within one
+exact owner. Exhaustion exposes no unfinished proof; an ordinary retry starts a
+fresh request. Changed-owner repair needs explicit identity/dependency mapping
+and invalidation, rather than rebinding an old fact to equal saved bytes.
+Local runtime workers own separate VMs and L objects; packets reconstruct owned
+data and do not preserve borrowed analysis handles. Any future function-kernel
+or dependency-SCC decomposition must retain exact input versions, validating
+publication and one enclosing cumulative allowance. Per-worker default budgets
+cannot multiply the caller's quota, and logical byte accounting is not an
+aggregate worker-RSS bound. Implementation remains unselected in the
+[toolchain plan](../../research/level-l/toolchain/PLAN.md).
+The current liveness representation still allocates four total-blocks by
+total-domains matrices, even when domains belong to disjoint functions. A future
+per-function/ragged layout could reduce that cross-product without changing
+public domain IDs; no such representation or parallel implementation is claimed.
+
 `llireffects.summary(inputs,results,version=1)` separates domain reads, writes,
 observations, allocation/release, operand value/borrow/escape modes, result
 normal/conditional/unknown availability, and failure/transfer/resume. Set the
@@ -217,6 +234,10 @@ reads but still incurs census overhead; timing mode reports instrumented wall
 time. Its instruction, procedure and other views overlap and must not be added
 together. Inlined helpers have no runtime frame and are attributed to their
 enclosing callable, so an absent procedure row does not mean no execution.
+The profiler's documented census scalability limit can strongly perturb
+call-heavy analyses. Compare with ordinary profiling-off elapsed first;
+instrumented self time or a hot call count alone cannot rank ordinary helper CPU
+cost. Use the VM guide's profiling-off sampling/controlled-comparison boundary.
 
 Before inferring a hotspot from aggregates, require a complete selected counter
 ledger and reconcile caller partitions and outcome classes with their owning
@@ -410,6 +431,14 @@ scoped receiver alias. Scalar module readers and operation-view construction
 likewise address the module's anchored arena without snapshotting that arena.
 Returned strings/scalars keep their owned-value contract, and an operation view
 continues to borrow the same arena with its existing identity/lifetime checks.
+
+Named operation-attribute reads resolve their ordinal once through the schema
+owner's `fieldordinal` helper, using the existing ordered field-ID index or the
+unindexed field-table fallback. Loose name equality, first-match order and the
+missing-attribute error are unchanged, including numeric-looking and padded
+queries. The operation view performs its original lifetime/identity check before
+the same value read. This adds no field/index/cache or unchecked read authority;
+it removes repeated per-candidate field-ID queries within the existing owner.
 These read aliases do not escape into persistent owner state.
 Private storage changes can still change `META_ATTR` slots used by imported
 inline templates. Restage current metadata and rebuild its declared consumer

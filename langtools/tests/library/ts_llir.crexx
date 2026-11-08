@@ -330,7 +330,7 @@ schemareadfields: procedure = .int
   op = .int; mode = .int; ordinal = .int
   do i = 1 to rows[0]
     row = rows[i]; op = word(row,1) as .int; mode = word(row,2) as .int; ordinal = word(row,3) as .int
-    failures = failures + check(data.fieldid(op,mode,ordinal) = (word(row,4) as .int) & data.fieldname(op,mode,ordinal) == word(row,5) & data.fieldtype(op,mode,ordinal) = (word(row,6) as .int),label || ' independent original global ID/name/type ' || i)
+    failures = failures + check(data.fieldid(op,mode,ordinal) = (word(row,4) as .int) & data.fieldname(op,mode,ordinal) == word(row,5) & data.fieldordinal(op,mode,word(row,5)) = ordinal & data.fieldtype(op,mode,ordinal) = (word(row,6) as .int),label || ' independent original global ID/name/ordinal/type ' || i)
   end
   invalid = .string[]
   invalid[1] = '0 1 1 0'; invalid[2] = '-1 1 1 0'; invalid[3] = '3 1 1 0'
@@ -358,7 +358,7 @@ schemabuckets: procedure = .int
   failures = failures + check(ok = 0 & original_error == 'LL_IR_SCHEMA: duplicate operation field shared' & poisoned.error() == original_error & poisoned.arity(1,1) = 4 & poisoned.fieldid(1,1,5) = 0 & poisoned.fieldname(1,1,1) = 'shared' & poisoned.manifest() == saved & data.error() = '','duplicate walk reaches the oldest bucket member after growth and preserves prior data')
   numeric_owner = schemabucketowner(); numeric_id = numeric_owner.addop('bucket.numeric'); numeric_boolean = .llir..typeid(numeric_owner.identity(),2)
   call numeric_owner.field(numeric_id,1,'1',numeric_boolean); call numeric_owner.field(numeric_id,1,'01',numeric_boolean)
-  failures = failures + check(numeric_owner.error() == 'LL_IR_SCHEMA: duplicate operation field 01' & numeric_owner.arity(numeric_id,1) = 1 & numeric_owner.fieldid(numeric_id,1,1) = 10 & numeric_owner.fieldid(numeric_id,1,2) = 0 & numeric_owner.fieldname(numeric_id,1,1) == '1','bucket comparison preserves loose numeric name equality')
+  failures = failures + check(numeric_owner.error() == 'LL_IR_SCHEMA: duplicate operation field 01' & numeric_owner.arity(numeric_id,1) = 1 & numeric_owner.fieldid(numeric_id,1,1) = 10 & numeric_owner.fieldid(numeric_id,1,2) = 0 & numeric_owner.fieldname(numeric_id,1,1) == '1' & numeric_owner.fieldordinal(numeric_id,1,'01') = 1,'bucket comparison preserves loose numeric name equality')
   ok = data.freeze(); copy_ok = copied.freeze()
   failures = failures + check(ok & copy_ok & data.error() = '' & copied.error() = '' & data.arity(1,1) = 4 & data.fieldid(1,1,4) = 10 & data.fieldid(2,3,1) = 6 & data.manifest() == schemabucketmanifest('primaryonly') & copied.manifest() == schemabucketmanifest('copyonly'),'sealing replaces temporary heads without changing ordered fields or manifest')
   return failures
@@ -644,7 +644,7 @@ signatures: procedure = .int
     say graph.error(); return failures
   end
   restored = llir..loadbinary(contract,graph.binary()); held = restored.operation(2)
-  failures = failures + check(held.results() = 2 & codec.format(held.attribute('tag')) = '42','named attribute and result round trip')
+  failures = failures + check(held.results() = 2 & codec.format(held.attribute('tag')) = '42' & codec.format(held.attribute('tag ')) = '42','named attribute and result round trip retain padded-name equality')
   failures = failures + check(pos('tag="42"',graph.dump()) > 0,'named attributes in readable dump')
   cases = .string[]
   cases[1] = 'arguments 1 2 2 LL_IR_TYPE'

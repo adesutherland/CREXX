@@ -517,6 +517,30 @@ schema_data: class
       end
     end
     return 0
+  /** Resolve a name in the owner's existing ordered field inventory.
+   * Frozen buckets avoid constructing one field-ID query per candidate. */
+  fieldordinal: method = .int
+    arg op = .int, mode = .int, name = .string
+    ordinal = .int; id = .int
+    if _indexready then do
+      if op < 1 | op > _ops[0] | mode < 1 | mode > 3 then return 0
+      at = ((op - 1) * 3 + mode - 1) * 8
+      count = <at..u32>(at + 4) _fieldindex
+      first = <at..u32>(at) _fieldindex
+      do ordinal = 1 to count
+        id = <at..u32>((first + ordinal - 1) * 4) _fieldids
+        if _names[id] = name then return ordinal
+      end
+      return 0
+    end
+    ordinal = 0
+    do id = 1 to _fields.size()
+      if _fields.get(id,1) = op & _fields.get(id,2) = mode then do
+        ordinal = ordinal + 1
+        if _names[id] = name then return ordinal
+      end
+    end
+    return 0
   fieldtype: method = .int
     arg op = .int, mode = .int, ordinal = .int
     i = fieldid(op,mode,ordinal)
@@ -2002,11 +2026,10 @@ opview: class
     call require(); store = dereference _owner
     contract = dereference store.contract(); schema = dereference contract.data()
     descriptor = store.get(3,_id,1) - 16
-    do i = 1 to schema.arity(descriptor,3)
-      if schema.fieldname(descriptor,3,i) = name then do
-        recordid = store.get(3,_id,10) + i - 1
-        return store.bits(store.get(8,store.get(11,recordid,4),2))
-      end
+    ordinal = schema.fieldordinal(descriptor,3,name)
+    if ordinal > 0 then do
+      recordid = store.get(3,_id,10) + ordinal - 1
+      return store.bits(store.get(8,store.get(11,recordid,4),2))
     end
     call bad('LL_IR_ATTRIBUTE: unknown attribute ' || name)
     return ''x as .binary
