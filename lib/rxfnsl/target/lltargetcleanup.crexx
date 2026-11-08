@@ -1290,7 +1290,6 @@ request: class
     i = .int; j = .int; k = .int; f = .int; ordinal = .int; domainid = .int; resultid = .int; sourceid = .int; useid = .int; originalid = .int; mask = .int; allowed = .int; changed = .int; matched = .int
     copies = .int[]; proposals = .edit[]; selected = .int[]
     candidate = .lltarget..record; item = .lltarget..record; source = .lltarget..operand; destination = .lltarget..operand; value = .lltarget..operand; effective = .lltarget..operand
-    before = .llrxasssa..value; result = .llrxasssa..value; atuse = .llrxasssa..value; original = .llrxasssa..value
     catalog = .llrxascatalog..catalog()
     /* Literal consumers and the separately owned whole-COPY path keep their
      * existing rules. The SSA typed route never searches earlier producers. */
@@ -1314,13 +1313,12 @@ request: class
       if settle(1) = 0 then return 0
       if sparse.copycomplete(candidate.id()) = 0 then do; if settle() = 0 then return 0; if _observing then call ssacopywitness(candidate.id(),'incomplete-use-inventory'); iterate; end
       copies = sparse.copyuses(candidate.id())
-      result = sparse.componentat(candidate.id(),destination.bank(),destination.index(),domainid,1)
-      before = sparse.componentat(candidate.id(),source.bank(),source.index(),domainid)
-      resultid = result.valueid()
+      if sparse.copybindingstable(candidate.id(),destination.bank(),destination.index()) = 0 then do; if _observing then call ssacopywitness(candidate.id(),'copy-storage-not-stable-base'); iterate; end
+      resultid = sparse.identityat(candidate.id(),destination.bank(),destination.index(),domainid,1)
+      sourceid = sparse.identityat(candidate.id(),source.bank(),source.index(),domainid)
       if settle() = 0 then return 0
-      if result.valid() = 0 | before.valid() = 0 | resultid = 0 then do; if _observing then call ssacopywitness(candidate.id(),'result-or-source-unavailable',resultid); iterate; end
-      sourceid = before.valueid()
-      if sourceid <> resultid then do; if _observing then call ssacopywitness(candidate.id(),'result-source-identity',resultid,sourceid); iterate; end
+      if resultid = 0 | sourceid = 0 then do; if _observing then call ssacopywitness(candidate.id(),'result-or-source-unavailable',resultid); iterate; end
+      if sparse.equivalentversions(sourceid,resultid) = 0 then do; if _observing then call ssacopywitness(candidate.id(),'result-source-identity',resultid,sourceid); iterate; end
       assembler setattrs proposals,0; assembler setattrs selected,0
       allowed = 1; mask = catalog.transportcomponents(candidate.opcode())
       do j = 1 to copies[0]
@@ -1339,14 +1337,12 @@ request: class
           if catalog.writes(item.opcode(),k) then do; if _observing then call ssacopywitness(candidate.id(),'use-readwrite',resultid,sourceid,item.id()); allowed = 0; leave; end
           if catalog.observedflags(item.opcode(),k) <> 0 then do; if _observing then call ssacopywitness(candidate.id(),'use-observed-flags',resultid,sourceid,item.id()); allowed = 0; leave; end
           if settle(1) = 0 then return 0
-          original = sparse.componentat(item.id(),value.bank(),value.index(),domainid)
-          originalid = original.valueid()
-          if originalid <> resultid then do; if _observing then call ssacopywitness(candidate.id(),'use-result-identity',resultid,sourceid,item.id(),originalid); allowed = 0; leave; end
-          atuse = sparse.componentat(item.id(),source.bank(),source.index(),domainid)
+          originalid = sparse.identityat(item.id(),value.bank(),value.index(),domainid)
+          if sparse.equivalentversions(originalid,resultid) = 0 then do; if _observing then call ssacopywitness(candidate.id(),'use-result-identity',resultid,sourceid,item.id(),originalid); allowed = 0; leave; end
+          useid = sparse.identityat(item.id(),source.bank(),source.index(),domainid)
           if settle() = 0 then return 0
-          if original.valid() = 0 | atuse.valid() = 0 then do; if _observing then call ssacopywitness(candidate.id(),'use-value-unavailable',resultid,sourceid,item.id(),originalid); allowed = 0; leave; end
-          useid = atuse.valueid()
-          if useid <> resultid then do; if _observing then call ssacopywitness(candidate.id(),'source-at-use-identity',resultid,useid,item.id(),originalid); allowed = 0; leave; end
+          if originalid = 0 | useid = 0 then do; if _observing then call ssacopywitness(candidate.id(),'use-value-unavailable',resultid,sourceid,item.id(),originalid); allowed = 0; leave; end
+          if sparse.equivalentversions(useid,resultid) = 0 then do; if _observing then call ssacopywitness(candidate.id(),'source-at-use-identity',resultid,useid,item.id(),originalid); allowed = 0; leave; end
           matched = 1
           effective = values[k] as .lltarget..operand
           /* A literal substitution already discharged this frozen read.

@@ -120,6 +120,16 @@ then grow on demand under the same cumulative allowance. The old `graph`
 reducer/fixed-point API remains a distinct capability; the persistent service
 does not invoke that reducer for reads or unchanged transfers.
 
+`finishtransfer(state)` returns the parent for an empty transfer batch and the
+same state for a real delta. Its construction ID remains charged and is never
+reused. Optional `incoming(...,edge,guard)` accepts an already captured generic
+predicate. A settled false guard omits that input at the same storage/component
+ordinal; unknown retains it. Full phi arity remains stable, with an omitted
+slot filled from an actual surviving input. All-false joins remain unknown.
+Resolving-cache, provisional-phi or projection-cycle dependencies make a guard
+unknown, including public truth projection and nested guards. Previously cached
+conservative joins may retain extra inputs; this is not a narrowing fixed point.
+
 Storage caches use primitive numeric `(state,location)` keys. Component caches
 use `(state,canonical-storage,domain)`. The two hash tables start with 1024
 buckets each and grow at the native half-full threshold. Hashing retains the
@@ -174,6 +184,12 @@ cache probes, MAY versions and allocated phi operands are separate aggregates.
 These counts can be emitted through the existing passive request recorder;
 observation adds no graph demand or proof authority. The held counter fields
 share the kernel's normal fixed storage fee in observer ON and OFF execution.
+
+`uniquebase(storage)` exposes the same charged, generation-marked storage walk
+used internally: one BASE through a possibly cyclic phi returns that BASE ID;
+multiple, dynamic or unknown leaves return zero. The checked query preserves
+owner/refusal scope. A unique base is not by itself a local-frame, unexposed,
+owned or generation-stability proof; those remain separate adapter premises.
 
 Future application policy may select a compatible analysis from required fact
 capabilities, measured elapsed/memory goals and resource caps; the algorithm is

@@ -136,34 +136,32 @@ baseline.
 | COST-AC13 | **Withdrawn by user; experiment closed after its missed Debug gate:** the shared bulk-read candidate showed an overall gain but missed the larger-case goal and slowed profile/CFG preparation. Its bounded early hand/runtime panel passed; broader qualification was not performed and no reader API or implementation is retained. |
 | COST-AC14 | **Comparison and assessment complete:** unchanged retained bytecode on profiling-off Debug/Release builds of the same concrete B VM preserves all seven hand/control outcomes, optimized bytes, status and work/byte usage under 1M/64MiB; both runtime panels pass. All fixed Release cases meet the subsecond target; larger Debug cases do not. The shared sparse overlay was recommended, not shown to explain the prior cost. The subsequent SSA approval below is separate; core-IR/native-port changes remain outside it. |
 
-### Shared sparse component SSA — unqualified; native algorithm translation in progress
+### Shared sparse component SSA — functional checks closed; elapsed gate open
 
-The approved shared algorithm, adapters and demand-driven SSA cleanup consumer
-are implemented and source-reviewed. The affected source builds cleanly and
-focused generic/typed-IR core controls pass. The native-reference callback and
-cost repair restores five of seven structural hand targets, including the
-smaller loop and modified-loop cases. Both eight-lane cases exhaust the unchanged
-work allowance during the first component render/publication
-(`components.render.1`). The retained producer meets all seven hand targets and
-remains materially faster. The early Release gate is therefore not met; passing
-core controls do not qualify RXAS integration. Affected RXAS/COPY-hook and bounded
-runtime checks pass, including all 21 original/hand/generated executions and
-atomic refusal. The selected development checks are closed; integration and the
-material gate remain open.
+The shared native-derived persistent kernel, actual typed-IR/RXAS adapters and
+native COPY-use/proof route are implemented and source-reviewed. All seven
+unchanged handwritten structural/atomic cases now finish under the original
+1M-work/64MiB allowance. Generic/typed-IR and RXAS fact/COPY/preclear/capture/
+child-mutation/edge controls, all 21 original/hand/generated executions and the
+selected byte-exact comparisons pass. The common native C/cREXX kernel trace
+has matching semantic and state/cache/phi outcomes. These named development
+checks are closed separately from integration acceptance.
 
-Keep `current` as the default. The missed gate does not qualify pipeline
-enablement, broader QA or final matched material comparison. The approved
-native-reference repair is complete as a bounded source increment, with reviewed
-WIP/source checkpoints; a checkpoint preserves work and is not acceptance or a
-default change. Adrian has now explicitly commissioned the bounded native
-algorithm translation below; this does not reopen a general tuning queue. The
-pre-sparse executable source remains recoverable from the preceding checkpoint.
-This implementation outcome proves neither complete replacement feasibility nor
-that shared sparse SSA is impossible.
+Both large cases meet the required charged-work reduction in the early screen,
+but inclusive elapsed remains worse than the retained producer. The elapsed
+material gate is not met; no default change or broader QA is qualified.
+Keep `current` as the default and preserve the pre-sparse/source checkpoints.
+Source checkpoints preserve functional work without closing the initiative.
+Adrian's explicit elapsed-repair instruction now selects the checked metadata
+reader reconstruction below; it does not select native VM/frontend changes,
+whole-module bulk readers, a new solver or an automatic tuning queue.
 
-Adrian authorized bounded profiling and object-copy attribution on the frozen
-candidate. That bounded diagnosis is complete, with the attribution limits below;
-the newly approved repair uses it without closing the missed integration gate.
+The completed ordinary profiling attributes residual cost to boxed-data/frame
+retirement and repeated checked record/instruction metadata reads. These are
+warm facade calls, not full rebuilds or fixed-point convergence. Copy counts
+and primitive kernel work have fallen; they do not establish inclusive elapsed
+qualification or a per-helper CPU percentage. The selected repair follows that
+concrete source/call path under the unchanged hand targets and allowance.
 
 **Implemented native-reference repair contract.** Read native RXAS lazy state/component
 resolution and M05 typed-copy proof as concrete algorithms, not as an SSA label.
@@ -250,7 +248,8 @@ Release-before-broader-QA sequence remain binding.
 The agreed shared API is `llirssa.persistent(index-ref,profile,work,bytes)`.
 Construction uses `location(function,external)`, `entry(function)`,
 `transfer(parent,block,origin)`, `join(block,arity)`, ordered
-`incoming(join,ordinal,state,edge)`, `map(state,target,kind,source-state,
+`incoming(join,ordinal,state,edge,guard=0)`, `finishtransfer(state)`,
+`map(state,target,kind,source-state,
 source-location,storage,guard)`, `write(state,target-state,target-location,
 domain,value,may,guard)` and `clobber(state,target-state,target-location,
 domain,guard,mode)`. Mapping kinds are base/set/copy/unknown; clobber modes are
@@ -258,6 +257,13 @@ all/target/dynamic/external. Numeric IDs are generic and zero denotes unknown
 storage or an omitted optional selector, never a proved absence. Only actual
 updates/clobbers create transfer states; ordered capture checkpoints can split
 one instruction's deltas without creating read-only states.
+`finishtransfer` aliases an empty transfer to its parent without reusing its
+arena ID. An incoming guard is the already captured generic predicate, not a
+new effect interpreter. False inputs are skipped at the same ordinal by both
+storage and component resolution; unknown inputs remain. Guard evaluation that
+observes a resolving cache/provisional phi or a projection cycle is unknown,
+including nested guards. Cached conservative joins may retain extra inputs;
+there is no narrowing fixed point or provisional-absence authority.
 
 `value(kind,domain,token,source-state,source-location,source-domain,origin,
 presence,truth)` creates native-shaped entry/unknown/absent/constant/write/copy/
@@ -269,11 +275,44 @@ definition, and uncertain execution or target aliasing preserves old plus
 unknown. There is no global abstract-cell iteration to establish a guard.
 After `freeze`, `storage(state,location)` and
 `component(state,canonical-storage,domain)` resolve native caches lazily;
-source/kind/token/origin/location/domain/input/presence/truth/constant/
-availability queries expose version facts. Public queries check the frozen
-owner once; private numeric recursion/cache operations cannot publish facts on
-their own. The initial direct native-style recursion has an explicit depth
+`uniquebase(storage)` publishes the existing native generation-marked storage
+walk, including cyclic phis with one actual BASE leaf. The M05 base duty keeps
+exact before/after storage equality and the isolated/unexposed root premise;
+a non-BASE phi kind alone is not a rejection. Distinct, dynamic, unknown or
+leafless storage cannot donate a base. Source/kind/token/origin/location/domain/
+input/presence/truth/constant/availability queries expose version facts. Public queries check the frozen
+owner at query/publication frontiers; private numeric recursion/cache operations
+cannot publish facts on their own. The initial direct native-style recursion has an explicit depth
 refusal and charged scratch high-water, not an unbounded host stack assumption.
+
+**Selected checked metadata-read contract (STEP07).** Move the existing
+`opview.attribute` schema/field/blob projection into `llir.arena.attribute(op,name)`;
+`opview.attribute` retains its exact existing handle check then delegates, so
+one owner keeps the decoding algorithm. Target `record.valid` borrows the
+current arena and checks its original serial, error policy, row range and
+`isrecord` descriptor directly. Fresh record scalar/operand reads check that
+view once, then use the shared attribute projection or original header cells,
+without constructing two temporary IR opviews per field. Preserve the distinct
+errored-arena policies: target record validity rejects the arena error through
+its existing module operations boundary; generic opview validity does not add
+that refusal. There is no retained reader/reference field, cache lease, raw
+unchecked handle or whole-module snapshot. RXAS lowering holds the checked
+instruction's immutable function/opcode once at the existing operation/action
+frontier and reuses those scalars inside numeric domain loops. Semantic actions,
+source fields, field codecs, stale/replaced-owner behavior and paid scans remain.
+No native VM, compiler frontend, ISA or opcode eligibility changes are selected.
+
+The RXAS bridge publishes raw `identityat` and checked `copybindingstable` /
+`equivalentversions` queries for the typed M05 consumer. Distinct COPY-result
+versions index actual direct reads; only reverse PHI dependents are followed.
+All registered endpoint/COPY source provenance closes before fixing that index,
+and generation marks/queues are reused across candidates. Rich constant/resource
+facades are reserved for their actual scalar consumers. Ordered flag-mask and
+offset captures use the existing pure semantic reducers lazily; every nested
+capture transform retains its order and overflow boundary. A possible capture
+cannot supply a definite value or absence. Unsupported native SITE/attribute-path
+precision and cold/foreign delivery retain the existing conservative fact/use
+boundary; execution and published ownership/handler duties are not dropped.
 
 **Intended outcome:** one completed reusable analysis capability, with typed-IR
 and RXAS adapters, and a measured replacement of the current cleanup fact producer.
@@ -366,14 +405,12 @@ sound alias-support update policy. Adapter/core API agreement and one coherent
 source/hand-target review precede the coordinator's first build; later material
 fixes receive affected review/checks only.
 
-The reviewed API separates block-entry reads from ordered local definitions and
-final block/typed-edge exits. Declare finite nodes/exits, close that inventory,
-wire demanded entry phis and operands, then seal before reduction. Reducers cannot
-insert topology. Truth masks (pending/false/true/either) only widen; executable
-blocks and edges grow from function entries, including their initial versions
-at backedges. Pending cycles become conservative unknown, wake reverse users and
-resettle before publication. Callback allocation charges the shared parent
-allowance before interning and tightens the core at the reducer frontier.
+The separately qualified generic graph API retains its finite def/use
+inventory, close/seal, monotone reducer and executable-edge contract. The native
+persistent RXAS route replaces that adapter's action/key fixed-point topology;
+it freezes state/update inputs, then permits budgeted lazy version/cache/phi
+construction. Both capabilities share exact-owner rejection and cumulative
+resource refusal; neither grants the other a hidden fallback solver.
 
 | Criterion — currently open | Observable acceptance |
 |---|---|
@@ -387,11 +424,12 @@ allowance before interning and tightens the core at the reducer frontier.
 | Approved step | Scope and gate |
 |---|---|
 | SSA-STEP01 | **Done:** user/design/source approval for the shared core, adapters and reconstructed cleanup consumer, preserving independent hand targets, actual semantic duties and the original allowance. Source review is not integration qualification. |
-| SSA-STEP02 | **Implemented, unqualified integration:** explicit endpoint/key construction, symbolic identity/reverse-use consumers and shared ownership/capture/delivery contracts are in place. Affected source builds cleanly; focused generic/typed-IR and RXAS fact/COPY controls pass independently of complete RXAS integration. Integration acceptance remains open. |
-| SSA-STEP03 | **Early gate not met:** five of seven unchanged structural hand targets pass; both eight-lane cases refuse at `components.render.1` under 1M work/64MiB. The retained producer passes all seven and remains materially faster. No three-pair qualification campaign or broader QA follows this clear miss. |
+| SSA-STEP02 | **Implemented; named functional checks closed:** explicit demands, shared persistent state/cache construction, native identity/use consumers and ownership/capture/delivery contracts are in place. Source is warning-free and the selected generic/typed-IR/RXAS controls pass. Elapsed integration acceptance remains open. |
+| SSA-STEP03 | **Work/functional screen passes; elapsed gate not met:** all seven unchanged structural/atomic targets complete under 1M work/64MiB, including both large cases with the required charged-work reduction. Inclusive elapsed remains worse than the retained producer. The elapsed qualification campaign and broader QA remain open. |
 | SSA-STEP04 | **Default retained; native translation separately selected:** no pipeline enablement or automatic optimization queue. Reviewed WIP/source checkpoints preserve progress and the pre-sparse baseline without qualifying either the integration or a default change. Existing acceptance criteria and independent outcomes remain unchanged. |
 | SSA-STEP05 | **Bounded repair and selected checks complete; integration unqualified:** the exact callback witness, canonical byte-snapshot observation repair, incoming-edge cursor, pure internal quota update and cold/borrowed scratch changes are reviewed and built. Generic/typed-IR, RXAS fact/COPY/preclear/child-mutation/edge controls and all 21 original/hand/generated executions pass. Passive ON/OFF decisions, work/bytes and output agree; focused witness rows are complete without loss. Representative emission matches the independent hand instructions, with only the retained allocator's loop register hole. The failed early gate remains open; the separately approved native translation belongs to STEP06. |
-| SSA-STEP06 | **In progress:** specify and independently review the faithful shared persistent-delta/cache kernel and actual RXAS/typed-IR adapters, replace the mismatched private resolution path, then freeze for focused semantics and a common-algorithm native C/cREXX comparison plus the unchanged inclusive seven-target early screen. Preserve all broader L duties and default/resource constraints; source checkpoints are not integration qualification. |
+| SSA-STEP06 | **Implemented and named functional checks closed:** shared native persistent-delta/cache/phi resolution and COPY/PHI proof walks, actual IR/RXAS consumers, direct-use/PHI-dependent index and unique-base M05 duty replace the private action/key solver. Common native/L kernel controls, generic/IR/RXAS controls, all seven hand/atomic cases, 21 runtimes and selected byte-exact checks pass. The early elapsed gate remains open. |
+| SSA-STEP07 | **Selected; in progress:** remove the demonstrated record/instruction metadata amplification through one checked shared attribute decoder and fresh checked target-record scalar reads, plus immutable function/opcode hoists at RXAS lowering frontiers. Preserve owner/serial/error/range/schema checks, all effects and all scan fees. Review and freeze, then use the existing owner/metadata controls and unchanged seven/21 panel; rerun the early ordinary Release comparison before broader QA. |
 
 The 25% thresholds are approved research decision gates, not predicted gains, a 2x promise
 or a formal production benchmark campaign. The Level L research exception still
@@ -405,8 +443,8 @@ outer rendering and passive-observer collection remain separate. An additional
 unchanged bounded block is permitted only when noise genuinely straddles the
 gate, not to tune after a miss.
 
-The implementation now constructs from explicit requests and memoized ordered
-state/key dependencies. Constructor roots are validated compatibility inventory,
+The implementation registers explicit requests, freezes ordered state deltas,
+then resolves native storage/component caches on actual demand. Constructor roots are validated compatibility inventory,
 not an implicit all-register/domain projection. Exact flag masks select bit
 facts, typed-copy consumers use COPY-result reverse dependencies, and a
 nontrivial phi can retain symbolic identity. The former eager endpoint builder,

@@ -820,6 +820,7 @@ persistent: class
   _scount = .int[]
   _sinput = .int[]
   _sedge = .int[]
+  _sguard = .int[]
   _mhead = .int[]
   _mn = .int[]
   _mt = .int[]
@@ -901,6 +902,8 @@ persistent: class
   _cacheprobes = .int
   _mayvalues = .int
   _valuephiinputs = .int
+  _guarddepth = .int
+  _guarduncertain = .int
   *: factory
     arg owner = reference .llirgraph..index, profile = 'persistent', work = 1000000, bytes = 67108864
     i = .int
@@ -911,8 +914,8 @@ persistent: class
     index = dereference owner
     if index.status() <> 'ok' then do; _status = 'invalid'; _message = 'LL_IR_PERSISTENT: index'; return; end
     _indexid = index.identity(); _revision = index.revision(); _schema = index.schemaid()
-    if work < 2048 | bytes < 16384 + 768 + 128 then do; _status = 'limit'; _message = 'LL_RESOURCE_LIMIT: persistent cache inventory'; return; end
-    _work = 2048; _bytes = 16384 + 768 + 128
+    if work < 2048 | bytes < 16384 + 768 + 128 + 24 then do; _status = 'limit'; _message = 'LL_RESOURCE_LIMIT: persistent cache inventory'; return; end
+    _work = 2048; _bytes = 16384 + 768 + 128 + 24
     do i = 1 to 1024; _sheads[i] = 0; _vheads[i] = 0; end
     return
   fail: method = .int
@@ -947,10 +950,10 @@ persistent: class
     return id
   newstate: method = .int
     arg kind = .int, parent = .int, block = .int, functionid = .int, origin = .int, arity = 0
-    if reserve(1 + arity,96 + arity * 16) = 0 then return 0
+    if reserve(1 + arity,96 + arity * 24) = 0 then return 0
     id = _sk[0] + 1; _sk[id] = kind; _sp[id] = parent; _sb[id] = block; _sf[id] = functionid; _so[id] = origin
     _sstart[id] = _sinput[0] + 1; _scount[id] = arity; _mhead[id] = 0; _whead[id] = 0; _hhead[id] = 0
-    do i = 1 to arity; at = _sinput[0] + 1; _sinput[at] = 0; _sedge[at] = 0; end
+    do i = 1 to arity; at = _sinput[0] + 1; _sinput[at] = 0; _sedge[at] = 0; _sguard[at] = 0; end
     return id
   entry: method = .int
     arg functionid = .int
@@ -966,6 +969,16 @@ persistent: class
     if block < 1 | block > index.blocks() then return fail('invalid','LL_IR_PERSISTENT: transfer block')
     if index.blockfunction(block) <> _sf[parent] then return fail('invalid','LL_IR_PERSISTENT: foreign transfer')
     return newstate(2,parent,block,_sf[parent],origin)
+  /** A scoped-away effect has no live delta. Keep its allocated ID private
+   * to construction, charged and unreused; publish the existing parent ID. */
+  finishtransfer: method = .int
+    arg state = .int
+    if building() = 0 then return 0
+    if state < 1 | state > _sk[0] then return fail('invalid','LL_IR_PERSISTENT: finish state')
+    if _sk[state] <> 2 then return fail('invalid','LL_IR_PERSISTENT: finish requires transfer')
+    if reserve(1) = 0 then return 0
+    if _mhead[state] = 0 & _whead[state] = 0 & _hhead[state] = 0 then return _sp[state]
+    return state
   join: method = .int
     arg block = .int, arity = .int
     if building() = 0 then return 0
@@ -973,14 +986,15 @@ persistent: class
     if block < 1 | block > index.blocks() | arity < 1 then return fail('invalid','LL_IR_PERSISTENT: join')
     return newstate(3,0,block,index.blockfunction(block),0,arity)
   incoming: method = .int
-    arg state = .int, ordinal = .int, input = .int, edge = 0
+    arg state = .int, ordinal = .int, input = .int, edge = 0, guard = 0
     if building() = 0 then return 0
     if state < 1 | state > _sk[0] | input < 1 | input > _sk[0] then return fail('invalid','LL_IR_PERSISTENT: incoming state')
     if _sk[state] <> 3 | ordinal < 1 | ordinal > _scount[state] | _sf[state] <> _sf[input] then return fail('invalid','LL_IR_PERSISTENT: incoming descriptor')
+    if guard < 0 | guard > _vk[0] then return fail('invalid','LL_IR_PERSISTENT: incoming guard')
     if reserve(1) = 0 then return 0
     at = _sstart[state] + ordinal - 1
     if _sinput[at] <> 0 & _sinput[at] <> input then return fail('invalid','LL_IR_PERSISTENT: incoming already bound')
-    _sinput[at] = input; _sedge[at] = edge; return 1
+    _sinput[at] = input; _sedge[at] = edge; _sguard[at] = guard; return 1
   map: method = .int
     arg state = .int, target = .int, kind = .string, sourceState = 0, sourceLoc = 0, storage = 0, guard = 0
     if building() = 0 then return 0
@@ -1166,9 +1180,11 @@ persistent: class
     result = storagebody(state,location); _depth = _depth - 1; return result
   storagebody: method = .int
     arg state = .int, location = .int
+    at = .int; input = .int
     row = findcache(1,state,location)
     if row > 0 then do
       _storagehits = _storagehits + 1
+      if _cb[row] & _guarddepth > 0 then _guarduncertain = 1
       if _cb[row] & _cr[row] = 0 & _sk[state] = 3 then _cr[row] = storagephi(state,location)
       return tcanonical(_cr[row])
     end
@@ -1202,6 +1218,8 @@ persistent: class
       same = 0; have = 0; different = 0; phi = 0; i = .int
       do i = 1 to _scount[state]
         _storagejoinvisits = _storagejoinvisits + 1
+        at = _sstart[state] + i - 1
+        if _sguard[at] > 0 then do; if guardtruth(_sguard[at]) = 0 then iterate; end
         input = resolvestorage(_sinput[_sstart[state] + i - 1],location)
         input = tcanonical(input); phi = _cr[row]
         if phi > 0 & input = phi then iterate
@@ -1217,7 +1235,10 @@ persistent: class
       if phi > 0 then do
         do i = 1 to _scount[state]
           _storagejoinvisits = _storagejoinvisits + 1
-          _tinput[_tstart[phi] + i - 1] = resolvestorage(_sinput[_sstart[state] + i - 1],location)
+          at = _sstart[state] + i - 1; input = same
+          if _sguard[at] = 0 then input = resolvestorage(_sinput[at],location)
+          else if guardtruth(_sguard[at]) <> 0 then input = resolvestorage(_sinput[at],location)
+          _tinput[_tstart[phi] + i - 1] = input
         end
         if result <> phi then _tr[phi] = result
       end
@@ -1360,11 +1381,15 @@ persistent: class
   componentbody: method = .int
     arg state = .int, storage = .int, domain = .int
     row = .int; result = .int; update = .int; kind = .int; phi = .int
-    same = .int; have = .int; different = .int; i = .int; inputstorage = .int; input = .int
+    same = .int; have = .int; different = .int; i = .int; inputstorage = .int; input = .int; skipped = .int; at = .int
     storage = tcanonical(storage)
     if storage = 0 then do
       row = findcache(2,0,0,domain)
-      if row > 0 then do; _valuehits = _valuehits + 1; return _cr[row]; end
+      if row > 0 then do
+        _valuehits = _valuehits + 1
+        if _cb[row] & _guarddepth > 0 then _guarduncertain = 1
+        return _cr[row]
+      end
       _valuemisses = _valuemisses + 1
       result = makevalue(1,domain)
       row = addcache(2,0,0,domain,result); if row > 0 then _cb[row] = 0
@@ -1373,6 +1398,7 @@ persistent: class
     row = findcache(2,state,storage,domain)
     if row > 0 then do
       _valuehits = _valuehits + 1
+      if _cb[row] & _guarddepth > 0 then _guarduncertain = 1
       if _sk[state] = 2 then do
         update = componentupdate(state,storage,domain)
         if update < 0 then return mayvalue(state,storage,domain,row)
@@ -1401,9 +1427,13 @@ persistent: class
     end
     phi = valuephi(domain,_scount[state]); if phi = 0 then return 0
     row = addcache(2,state,storage,domain,phi); if row = 0 then return 0
-    same = 0; have = 0; different = 0
+    same = 0; have = 0; different = 0; skipped = 0
     do i = 1 to _scount[state]
       _valuejoinvisits = _valuejoinvisits + 1
+      at = _sstart[state] + i - 1
+      if _sguard[at] > 0 then do
+        if guardtruth(_sguard[at]) = 0 then do; _vinput[_vstart[phi] + i - 1] = 0; skipped = 1; iterate; end
+      end
       inputstorage = storage
       if _tk[storage] = 3 & _tj[storage] = state then inputstorage = _tinput[_tstart[storage] + i - 1]
       input = resolvecomponent(_sinput[_sstart[state] + i - 1],inputstorage,domain)
@@ -1415,6 +1445,13 @@ persistent: class
     result = phi
     if have & different = 0 then result = same
     else if have = 0 then result = makevalue(1,domain)
+    if skipped then do
+      input = result; if have then input = same
+      if reserve(_scount[state]) = 0 then return 0
+      do i = 1 to _scount[state]
+        if _vinput[_vstart[phi] + i - 1] = 0 then _vinput[_vstart[phi] + i - 1] = input
+      end
+    end
     if result <> phi then _vr[phi] = result
     result = vcanonical(result); _cr[row] = result; _cb[row] = 0; return result
   resolvesource: method = .int
@@ -1430,8 +1467,13 @@ persistent: class
   guardtruth: method = .int
     arg guard = .int
     if guard = 0 then return 1
+    outer = _guarddepth = 0
+    if outer then _guarduncertain = 0
+    _guarddepth = _guarddepth + 1
     result = project(guard,2)
-    if result < 0 | result > 2 then return 2
+    _guarddepth = _guarddepth - 1
+    if _guarduncertain | result < 0 | result > 2 then result = 2
+    if outer then _guarduncertain = 0
     return result
   /** Scalar projections walk existing value provenance. Cycle-only paths do
    * not invent a leaf. Modes1presence,2truth,3constant,4availability. */
@@ -1442,7 +1484,10 @@ persistent: class
     value = vcanonical(value)
     result = projectionunknown(mode)
     if value > 0 then do
-      if _projecting[value] then result = -1
+      if _projecting[value] then do
+        result = -1
+        if _guarddepth > 0 then _guarduncertain = 1
+      end
       else do
         _projecting[value] = 1
         result = projectbody(value,mode)
@@ -1607,6 +1652,7 @@ persistent: class
     if query() = 0 then return projectionunknown(mode)
     if value < 1 | value > _vk[0] then do; ignored = fail('invalid','LL_IR_PERSISTENT: projection value'); return projectionunknown(mode); end
     if mode = 3 then result = proofwalk(value,0,3)
+    else if mode = 2 then result = guardtruth(value)
     else result = project(value,mode)
     if result < 0 then result = projectionunknown(mode)
     if ownerlive() = 0 then ignored = fail('invalid','LL_IR_PERSISTENT: owner changed during projection')
@@ -1671,6 +1717,14 @@ persistent: class
     if storage < 0 | storage > _tk[0] then return fail('invalid','LL_IR_PERSISTENT: storage view')
     storage = tcanonical(storage); if publish(storage) = 0 then return 0
     return _tl[storage]
+  /** Return the sole BASE selected through a cyclic storage phi, or zero
+   * for multiple/dynamic/unknown bases. This alone proves no frame isolation,
+   * ownership, generation stability or absence of external exposure. */
+  uniquebase: method = .int
+    arg storage = .int
+    if query() = 0 then return 0
+    if storage < 0 | storage > _tk[0] then return fail('invalid','LL_IR_PERSISTENT: unique-base storage')
+    return publish(storagewalk(storage,1))
   metrics: method = .int
     arg name = .string
     /* Held aggregates are inspection metadata, including a partial/refused

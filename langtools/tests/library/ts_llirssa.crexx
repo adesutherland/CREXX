@@ -176,6 +176,28 @@ guardedjoin: procedure = .int
   failures = failures + check(ignored & solved & ssa.status() = 'ok','atomic guard graph settles')
   if ssa.status() <> 'ok' then do; say ssa.message(); return failures; end
   failures = failures + check(ssa.fact(value) = 11,'only the compatible guarded edge contributes a value')
+  native = .llirssa..persistent(reference index,'fixture.native.guard')
+  x = native.location(fn.id()); y = native.location(fn.id()); q = native.location(fn.id())
+  initial = native.entry(fn.id()); seeded = native.transfer(initial,entry.id())
+  first = native.value('constant',1,11,0,0,0,0,1,1); second = native.value('constant',1,12,0,0,0,0,1,1)
+  absent = native.value('absent',2); falseguard = native.value('constant',2,21,0,0,0,0,1,0)
+  call native.write(seeded,initial,x,1,first); call native.write(seeded,initial,y,1,second); call native.write(seeded,initial,q,2,absent)
+  empty = native.transfer(seeded,entry.id()); leftstate = native.transfer(seeded,entry.id()); rightstate = native.transfer(seeded,entry.id())
+  call native.map(leftstate,q,'copy',seeded,x); call native.map(rightstate,q,'copy',seeded,y)
+  failures = failures + check(native.finishtransfer(empty) = seeded & native.finishtransfer(leftstate) = leftstate,'empty native transfer aliases its parent without losing a real delta')
+  selected = native.join(join.id(),2); missing = native.join(join.id(),2)
+  call native.incoming(selected,1,leftstate,firstedge); call native.incoming(selected,2,rightstate,secondedge,falseguard)
+  call native.incoming(missing,1,leftstate,firstedge,falseguard); call native.incoming(missing,2,rightstate,secondedge,falseguard)
+  cyclic = native.join(join.id(),2); body = native.transfer(cyclic,join.id())
+  captured = native.value('copy',2,0,cyclic,q,2); cyclicguard = native.predicate('presence',captured)
+  call native.write(body,cyclic,q,2,falseguard,0,cyclicguard)
+  call native.incoming(cyclic,1,seeded); call native.incoming(cyclic,2,body)
+  failures = failures + check(native.freeze(),'guarded persistent inventory freezes')
+  selectedstorage = native.storage(selected,q); selectedvalue = native.component(selected,selectedstorage,1)
+  missingstorage = native.storage(missing,q); missingvalue = native.component(missing,missingstorage,1)
+  failures = failures + check(selectedstorage = x & native.constant(selectedvalue) = 11,'settled false incoming edge is omitted from correlated storage and component joins')
+  failures = failures + check(missingstorage = 0 & native.constant(missingvalue) = 0 & native.presence(missingvalue) = 2,'all-false incoming edges establish unknown rather than absence')
+  failures = failures + check(native.truth(cyclicguard) = 2 & native.status() = 'ok','provisional and cyclic captured guard provenance cannot publish false')
   return failures
 
 /** The unchanged loop value is a trivial cyclic phi. A distinct cyclic term

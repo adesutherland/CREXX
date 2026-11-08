@@ -1,6 +1,6 @@
 /* cREXX License (MIT). Point and edge facts over the shared target CFG. */
 options levelb
-namespace lltargetflow expose analysis analyse valuefact storagefact lifetimefact entryread entrycoveragefact entrydemand targetfact invocationfact abicallbackfact abirow abiresource ownedtreefact callbackfact conversionfact cell eventvalue eventapplies payloadcallback resourceabsence derivedvalue committedignoreedge defaultignoreedge flagprojection maskedflagvalue offsetvalue
+namespace lltargetflow expose analysis analyse valuefact storagefact lifetimefact entryread entrycoveragefact entrydemand targetfact invocationfact abicallbackfact abirow abiresource ownedtreefact callbackfact conversionfact cell eventvalue eventapplies payloadcallback resourceabsence derivedvalue committedignoreedge defaultignoreedge flagprojection maskedflagvalue offsetvalue sameoperand
 import rxfnsb
 import llgraphobserve
 import llir
@@ -23,6 +23,7 @@ nextidentity: procedure = .int expose serial
 hashnumber: procedure = .int
   arg hash = .int, number = .int
   return (hash * 131 + (number % 2147483647 + 2147483647) % 2147483647) % 2147483647
+/** Exact typed operand identity, shared by immutable literal/token owners. */
 sameoperand: procedure = .int
   arg expose left = .lltarget..operand, expose right = .lltarget..operand
   left_ref = reference left; leftvalue = dereference left_ref

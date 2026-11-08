@@ -347,43 +347,66 @@ Logical-work reductions and emitted instruction counts alone establish no
 elapsed-time gain. The plan records the bounded Release-panel result separately
 from general optimizer readiness.
 
-The sparse component SSA implementation is an **unqualified candidate**. Its
-approved demand-driven adapter and SSA-consumer reconstruction is implemented;
-affected source builds cleanly and focused generic/typed-IR core controls pass.
-The completed native-reference callback/cost repair restores five of seven
-structural hand targets. Both eight-lane cases still exhaust the unchanged work
-allowance at the first component render/publication (`components.render.1`), and
-the retained producer passes all seven while remaining materially faster. The
-early Release gate is not met and RXAS integration remains unqualified. Affected
-RXAS fact/COPY/preclear/child-mutation/edge controls and all 21
-original/hand/generated executions pass. Passive ON/OFF decisions, work/bytes
-and output agree, with complete focused witnesses. These selected development
-checks are closed separately from the failed material gate. Reviewed WIP/source
-checkpoints preserve progress and the recoverable pre-sparse source without
-qualifying a default change. Default `current` remains retained; broader QA
-and further optimization are unselected after the missed gate. This outcome
-establishes neither complete replacement feasibility nor impossibility.
-`llirssa` owns reaching definitions, reverse uses and edge-labelled joins over the existing immutable CFG. `llrxasssa` lowers the canonical ordered
-action profile into that graph. It is an analysis overlay; the core no-phi IR
-and native bytecode formats do not change. Existing target cells already intern
-abstract `phi` results, but those descriptors are not a replacement for
-predecessor-edge definitions and reverse users.
+The sparse component SSA implementation remains an **unqualified candidate**
+for replacement. Its native-derived kernel, typed-IR/RXAS consumers and native
+COPY-use/proof route pass the named functional checks: all seven unchanged
+handwritten structural/atomic cases finish within the original allowance;
+generic/IR and RXAS fact/COPY/preclear/capture/child-mutation/edge controls,
+21 original/hand/generated executions and selected byte-exact comparisons pass.
+The common native C/cREXX kernel trace agrees semantically and structurally.
+Both large cases meet the charged-work reduction, but inclusive elapsed still
+misses the material gate. Default `current` remains retained; broader QA and
+replacement acceptance remain open.
+
+Residual profiling/source attribution selects a checked metadata-read repair:
+one shared `llir.arena.attribute` decoder, fresh target-record scalar reads after
+existing owner/serial/error/range/record-kind validation, and immutable
+instruction function/opcode hoists at the RXAS lowering frontier. It removes
+temporary IR views and repeated field discovery, without a whole-module bulk
+reader, cache lease, weaker stale-owner checks or native VM/frontend changes.
+The different existing error policies of target record and generic opview
+validity remain. This work is in progress under the same functional and early
+elapsed gates; profiling counts are not per-helper CPU percentages.
+
+The current reconstruction translates the actual native
+`assembler/rxas_flow_ssa.c` persistent delta/storage/component cache algorithm
+into shared `llirssa.persistent`; it is more than reuse of a callback property
+or a sparse-SSA label. The existing generic def/use graph remains a separate
+shared capability. An actual `llirssair.persistentanalysis` consumer lowers typed
+IR LOAD/STORE and reachable edge joins into the same persistent kernel. Its
+selected primitive controls and the fixed native C/cREXX query trace are
+separate from RXAS integration qualification.
+
+The RXAS adapter freezes semantic update histories, then resolves storage by
+`(state,location)` and components by `(state,canonical storage,domain)`. Empty
+transfers alias their parent; reads, observations and ordered captures do not
+create state/key wrapper nodes. Join-owned storage phis select their matching
+incoming storage/state pair. Native cache reentry placeholders, may-clobber
+old-plus-UNKNOWN versions, generation-aware storage walks and COPY/PHI proof
+walks belong to the shared kernel. Lazy cache/phi growth remains charged after
+inventory freeze. A captured generic predicate may guard an incoming edge;
+settled false skips the same ordinal in storage and component resolution.
+Resolving/provisional/cyclic guard provenance is unknown, including nested
+and public truth queries; cached joins may retain conservative extra inputs.
+There is no abstract-cell fixed point or second private RXAS resolver.
 
 The candidate `cleanup(...,engine='ssa')` route replaces its projected point
 provider for explicit assessment, not baseline use. Structural profile/CFG/
 contracts and generic liveness remain, with no old projected solve or child
 point-state fallback. The default `current` route
 and full/scoped entry/ABI services retain their existing contracts. Ordered
-local definitions and captures bind exact node IDs; only final block and typed
-failure-edge exits are published. Canonical SSA definition routes, not equal
-abstract tokens or repeated static writer IDs, qualify scalar identity.
+local deltas and captures bind exact persistent state/version IDs; final block
+and typed failure-edge histories retain before/partial/after distinctions.
+Canonical IDs and the native directed COPY/PHI-to-existing-anchor relation,
+not equal abstract tokens or repeated static writer IDs, qualify identity.
 
 The candidate collects finite `requestvalue`, `requeststorage`,
 `requestresource`, `requestcallback`, `requestflags` and `requestcopy` endpoints
 before `prepare()` closes construction. Requests name an actual source operation,
 register and component/observed flag mask; a root/name inventory does not request
-all fields at every operand. Ordered state/key dependencies memoize prior writes,
-captures, typed-edge versions and scoped alias/callback support. Raw request work
+all fields at every operand. One structural action/read census precedes the
+persistent state freeze. Actual writes, source recipes, captures, typed-edge
+histories and scoped alias/callback support then resolve through shared caches. Raw request work
 and logical storage share the parent allowance during collection; reading usage
 or tightening a cap must not implicitly prepare the graph. Missing post-seal
 queries remain explicit `not.requested`, never a fallback solve. Building-time
@@ -398,15 +421,31 @@ The settled `copyuses`/`copycomplete` surface accounts for actual explicit and
 implicit observations, metadata/TRACE, call windows and escaped/opaque support.
 The typed-copy route requires a complete two-operand transport with a read-only
 source, write-only destination and no additional component write or clear. The
-consumer checks the exact original source value at every actual redirectable
-component read, stages the complete edit and then deletes the copy.
+consumer checks before/after destination base storage and raw source/result/use
+versions through `identityat`, `copybindingstable` and `equivalentversions`,
+stages every actual redirectable component read, then deletes the copy.
+A stable cyclic storage phi satisfies the local-base duty only when the shared
+native `uniquebase` walk finds one real BASE leaf at that destination's owned
+entry location. A phi kind alone is not a refusal; dynamic, multiple, unknown
+or leafless storage is not a base proof. Exact before/after equality and the
+isolated/unexposed ownership premise remain independent requirements.
+The direct-use index retains the distinct COPY result; only PHI dependents are
+traversed, and lazy source provenance closes before the index is fixed. Service
+queues/operation marks are reused across candidates. Identity-only M05 checks do
+not materialize four nested component/fact objects per use.
 It does not repeat the earlier-producer and two CFG stability searches. Broader
 whole-COPY/coalescing and physical-view assignment retain their separate duties,
 with support requested only for their actual candidate intervals. An opaque
 scalar value and a nontrivial edge-phi may retain stable symbolic identity without
-being a constant or proving presence/availability/resource absence. Reverse-use
-rows are topology dependencies; the adapter owns semantic selection and genuine
-observation completeness. Complete synchronous and committed asynchronous default
+being a constant or proving presence/availability/resource absence. The adapter owns semantic selection and genuine observation completeness.
+Optional scalar flag-mask and ordered offset projections reuse the common pure
+reducers and never grant identity or effect absence. Every capture transform
+keeps its original order, including intermediate overflow. Nondefinite
+failure-phase captures cannot donate exact values or callback absence.
+Resource/lifetime/context/flag dimensions remain independent of the native C
+component count. Native SITE/attribute-path precision outside supported typed
+references remains conservative; real cold/foreign delivery retains its existing
+opaque-use pin and unknown fact boundary, without deleting execution rows. Complete synchronous and committed asynchronous default
 IGNORE delivery remains neutral only to delivery, never to source effects.
 
 Binding and value dependencies share finite support nodes. Guarded may-writes
