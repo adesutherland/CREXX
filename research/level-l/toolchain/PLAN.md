@@ -17,6 +17,12 @@ baseline. Diagnosis precedes product edits; do not invent another proof framewor
 new opcode matrix, ISA or native frontend. Existing ordinary work/memory limits
 and independent handwritten/runtime/atomicity oracles remain binding.
 
+The requested next vision is to complete the defined shared algorithms for both
+compiler IR and target analysis, then use them in a research RXAS assembler
+implemented in L/B. The sparse-SSA proposal below is not implementation approval.
+Compiler frontend/pass integration and assembler/optimization-level selection
+remain separate steps; the general inliner stays stopped.
+
 The generic and target APIs have different owners and qualification boundaries.
 [IR design](../../../langtools/doc/ir-design.md) owns generic records, graph and
 optimization/observation contracts; [RXAS design](../../../langtools/doc/rxas-design.md)
@@ -101,6 +107,9 @@ Debug B VM. COST-STEP24 isolates profiling-off Release versus Debug builds of
 that same concrete VM with unchanged optimizer bytecode and ordinary execution
 code, and a compatible runtime ABI.
 
+The separate shared-SSA proposal below awaits explicit user approval before any
+product edit, build or experiment. It does not reopen COST-STEP23.
+
 ### Stable cost acceptance
 
 | Criterion | Observable duty and current boundary |
@@ -118,6 +127,93 @@ code, and a compatible runtime ABI.
 | COST-AC12 | **Qualified bounded increment; reviews complete:** the elapsed-first review identified repeated schema-name routing and qualified its shared-owner simplification with unchanged work/bytes/output and a modest ordinary elapsed gain. That bounded tuning round is finished; no wider efficiency or architecture acceptance is implied. |
 | COST-AC13 | **Withdrawn by user; experiment closed after its missed Debug gate:** the shared bulk-read candidate showed an overall gain but missed the larger-case goal and slowed profile/CFG preparation. Its bounded early hand/runtime panel passed; broader qualification was not performed and no reader API or implementation is retained. |
 | COST-AC14 | **Comparison and assessment complete:** unchanged retained bytecode on profiling-off Debug/Release builds of the same concrete B VM preserves all seven hand/control outcomes, optimized bytes, status and work/byte usage under 1M/64MiB; both runtime panels pass. All fixed Release cases meet the subsecond target; larger Debug cases do not. A shared sparse def/use/join overlay with a component adapter is recommended as a future capability, not a demonstrated explanation of the prior cost. No SSA, IR-format or native-port implementation is authorized. |
+
+### Shared sparse component SSA — PROPOSED, not approved or implemented
+
+**Outcome:** one completed reusable analysis capability, with typed-IR and RXAS
+adapters, and a measured replacement of the current cleanup fact producer.
+Existing value indexes, interned abstract `phi` tuples, COW and pending-block
+scheduling remain real capabilities; they do not supply a shared cross-block
+storage-version graph. An SSA benefit is a hypothesis, not the explanation of
+the earlier Debug timings. Functional capability and current-pipeline speed are
+separate acceptance decisions.
+
+**Architecture and bounded first integration.** Keep the core no-phi IR and its
+wire format. The generic owner binds the existing frozen CFG/index and adapter
+effect premises, using generic location/component IDs, definitions, reverse uses
+and edge-labelled joins. Use one demand-driven pruned construction, following
+[Braun et al.](https://pp.ipd.kit.edu/uploads/publikationen/braun13cc.pdf): memoize
+requested block/key definitions, install loop-phi placeholders before following
+dependencies, and remove trivial phis through reverse users. The CFG is already
+sealed; do not add incomplete-CFG machinery, dominance-frontier construction or
+a dense liveness prerequisite. Use compact integer arrays/CSR and bounded
+iterative worklists, not an object/getter per edge or expressions expanded per
+loop iteration. Retain existing dominance checks for rewrite legality. Pruned
+construction does not claim minimal phis for every irreducible graph.
+
+The typed-IR adapter supplies immutable values, typed mutable slots and existing
+access/effect premises; a small independent IR graph must exercise actual reuse.
+The RXAS adapter supplies ordered captures, register-to-storage bindings,
+components/flags, strong versus possible writes and edge-specific exit versions.
+Parallel edges and before/partial/after failure phases remain distinct phi
+inputs; predecessor-block end state alone is insufficient. Keep missing/dirty,
+defined-unknown, absent and omitted/refused facts distinct. Use the existing
+scalar/effect reduction authority, rather than another opcode interpreter.
+All published component kinds can be opaque definitions without implementing
+every future arithmetic optimization. No opcode eligibility list replaces
+storage/effect premises; may-alias writes never become strong kills.
+Retain compact flag-mask effects with individual bit facts only on demand;
+passive observation adds no proof demand and preserves ON/OFF core work/decisions.
+
+Start with intraprocedural value flow, including loops, and existing conservative
+compositional call effects. The retained `tick` call/global effect is not removed
+or solved by executing its callee's scalar states. No new interprocedural
+constant/return solver is included. Unproved calls affect their actual escaped/
+global support, not unrelated private locals. Existing full/scoped clients keep
+their contract; requests outside the bounded new provider's contract select the
+retained producer by explicit API/demand coverage before SSA construction,
+without a second solve or budget. This is not an opcode whitelist, whole-frame
+conservatism or a data-dependent bypass of the measured cases; no fallback is
+permitted in the seven-case comparison.
+
+The cleanup integration replaces the projected point-fact producer after
+structural ownership inventory. It must serve the same component/flag/predicate
+queries and the supporting active/base/entry storage, presence/lifetime,
+resource absence, callback/observation, edge/default-ignore and cold-action
+queries used by forwarding, branches, stability, liveness and assignment.
+This is a substantial adapter implementation: cleanup needs bindings, resources
+and callback predicates as well as scalar values.
+Structural profile/CFG/contracts and generic liveness remain. Non-scalar
+semantic duties retain their owners, with demand dependencies on the new value
+graph where needed. Do not construct SSA after a full old point solve or leave
+the old projected solve running for these support queries. Value-dependent
+selectors/callbacks require a shared dependency or justified may-definition;
+they are not grounds to assume a complete independent alias prepass. If that
+separation needs an unplanned whole-analysis rewrite, stop at the source gate.
+Provisional unresolved dependencies are not final absence or strong kills;
+support changes must reschedule or invalidate affected facts/edges before
+publication, or retain justified scoped unknown. Scalar SCCP monotonicity alone
+does not establish a sound alias-support update policy.
+
+| Proposed criterion | Observable acceptance |
+|---|---|
+| SSA-AC01 — shared complete contract | One generic exact-owner def/use/edge-phi service, with actual typed-IR and RXAS adapters and independent fact oracles. No RXAS enum dependency in the generic API, core-IR phi change, native port, new native ISA/ABI, frontend/default compiler pass or assembler implementation. |
+| SSA-AC02 — semantic equivalence | Same cleanup fact duties and handwritten output targets, with real alias/binding/capture, ordered-edge, context, signal, lifetime/resource and COPY observations. Phi selection/correlation and generation matter; equal unordered leaves or a repeated static writer ID do not prove value equality. Unknown is not absence or a definite kill. |
+| SSA-AC03 — real producer replacement | All seven cases select the new point provider; lazy SSA construction may be omitted when no scalar fact is demanded. Both large cases exercise SSA, with zero old projected solves for their support cone. No duplicate component interpreter or hidden pre-solved facts. Required public precision/edits are not dropped to reduce work; old full/scoped services remain intact outside this integration. |
+| SSA-AC04 — limits and lifecycle | One enclosing 1M-work/64MiB allowance charges new construction buffers/indexes, retained logical storage, adapter/SSA/support queries and publication under the existing accounting convention. This is not a physical VM-heap/RSS cap. Preserve stale/copied/replaced owner rejection, custom/unknown premises and atomic failure. Reuse only within the exact frozen revision; later edited owners rebuild under existing policy. No new incremental-mutation, concurrency or per-worker allowance scheme. |
+| SSA-AC05 — bounded functional qualification | Generic/IR and RXAS fact controls cover linear/component separation, ordered diamond/cyclic phis, strong/may alias and generations, missing/absent facts, captures/partial-handler/COPY effects, owner and resource refusal. Map existing fixtures first; add only missing primitive duties. All seven maintained hand/structural/atomic/idempotence cases and 21 original/hand/optimized executions pass; optimized output/shape is not weakened. |
+| SSA-AC06 — proposed material integration gate | At least 25% less inclusive public cleanup elapsed for the seven-case total **and each of loop8 and modify8**, with no repeatable other-case regression beyond paired noise. Both large cases also require at least 25% less total charged cleanup work, reconciled with fewer actual transfer/use visits, joins/checkpoints or materialized coordinates. No fee reduction for work still done, warm-up solve or omitted preparation. Logical work alone is not a speed result. |
+
+| Proposed step | Scope and gate |
+|---|---|
+| SSA-STEP01 | **Approval pending:** review this whole contract and obtain user approval before product work. Before implementation, map every current cleanup query to its producer, shared semantic reducer and residual duty; prove the support cone does not require the old scalar solve. Resolve the finite value/alias/callback dependency and update contract. Stop and report an infeasible separation or unplanned scope expansion before coding or a large build. |
+| SSA-STEP02 | Build one coherent generic owner, both adapters and replacement cleanup provider. Establish independent primitive/IR facts and the existing hand outcomes; inspect representative emission early, batch material corrections and freeze. This is functional capability work, not an automatically enabled baseline API. |
+| SSA-STEP03 | After minimum focused safety checks, report the early comparison **before broader QA or commit**. Reuse the retained profiling-off Release B VM and unchanged producer/plugin closure; prepare baseline/candidate SDKs with matching runtime ABI. Use one warm-up and three serial alternating recorded pairs of the unchanged seven cases. Time cleanup through returned status/owner validity, including all new preparation, queries/checks and internal rendering. Parse, standalone profile/CFG diagnostics and outer RXAS rendering stay separate, never summed into overlapping totals. Collect observer-ON mechanism counts separately from OFF elapsed. Permit one unchanged additional bounded block only if noise genuinely straddles the gate; otherwise label inconclusive. Debug adds only a focused correctness sanity check. |
+| SSA-STEP04 | A passing gate permits the agreed affected-owner qualification, final guides and reviewed commit without another permission round. A failed/inconclusive gate stops automatic pipeline enablement and further tuning; report retain/complete/withdraw options to the user. A completed useful shared algorithm is not discarded solely because pipeline preparation dominates, but an unfinished/unqualified service is not advertised as baseline. Any retention without the performance gate needs the user's explicit disposition and the functional contract completed. |
+
+The 25% thresholds are proposed decision gates, not predicted gains, a 2x promise
+or a formal production benchmark campaign. The Level L research exception still
+applies. No raw timing tables, traces or competing report/plan are retained.
 
 ### COST-STEP24 — VM build-mode comparison and SSA assessment complete
 
@@ -404,7 +500,16 @@ general inliner remains stopped.
 
 ## Future complete Level L target-toolchain profile
 
-No full assembler/reassembler/linker migration is currently commissioned.
+The requested direction is a research RXAS assembler implemented in L/B after
+the defined shared foundation is complete, with algorithms reusable at compiler
+IR as well as target level. No assembler/reassembler/linker implementation is
+commissioned by this proposal. Numeric optimization levels should eventually
+select capabilities by measured cost and output quality: for example, 0 none,
+1 cheap local cleanup, 2 procedure SSA/native-equivalent-or-better optimization,
+and 3 maximum optimization where slower analysis is acceptable. These numbers
+are illustrative, not a CLI/level contract or a claim of native coverage.
+Exact mapping, defaults and any higher maximum-level budgets need a later
+decision; they cannot change this SSA comparison's 1M/64MiB allowance.
 All **TGT-AC01–12 / TGT-STEP01–08** remain open and unassigned in the
 [retained future profile](doc/inlining.md#future-complete-level-l-target-toolchain-profile).
 Preserve full grammar/codec, exact module/initializer/provenance, lifecycle,
