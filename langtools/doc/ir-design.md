@@ -43,6 +43,11 @@ and successors, reachable blocks, RPO, immediate dominators/dominance, value
 definitions/uses and slot read/write lists. IDs belong to the original frozen
 module. `functionblocks(f)`/`functionblock(f,i)` and the corresponding slot and
 operation methods let consumers avoid repeated whole-module filtering.
+`firstincoming(block)`/`nextincoming(edge)` enumerate exact incoming edge IDs,
+including parallel alternatives; their cursor order is not a phi-input ordinal.
+`matchesstamp(indexid,revision,schemaid)` checks the current owner once, then
+compares that index's immutable stamp; it does not replace exact-reference
+binding for dependent analysis owners.
 `loops(work,bytes)` adds SCCs, cyclic/irreducible classification, backedges and
 natural-loop header/membership queries. It does not claim a nesting forest for
 irreducible control. `liveness(work,bytes)` supplies slot entry/exit and operation
@@ -94,6 +99,15 @@ every operand by its canonical producer after trivial-phi removal, so an alias
 does not lose its actual consumers. Symbol and cursor queries share the same
 cumulative allowance as construction and reduction. Resource refusal and an
 expired, copied or replaced input owner prevent usable fact publication.
+
+`limitremaining(work,bytes)` remains an owner-checked quota frontier. Internal
+adapter fees use `tighten(work,bytes)` for the same monotone numeric cap update
+without recursively validating the index, reducer or source profile. A
+successful cap update grants no owner validity or fact authority, even on an
+expired owner. Public proof queries, semantic callbacks and publication retain
+their existing checks; no validity lease survives a call boundary. Map growth
+keeps its rehash scratch in a cold helper rather than the ordinary insertion
+frame, preserving the growth threshold and logical storage/work accounting.
 
 Future application policy may select a compatible analysis from required fact
 capabilities, measured elapsed/memory goals and resource caps; the algorithm is

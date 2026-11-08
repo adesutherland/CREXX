@@ -576,6 +576,11 @@ index: class
   matches: method = .int
     arg owner = reference .llir..module
     return valid() & (_owner <refsame> owner)
+  /** One checked immutable stamp for an already bound analysis owner. */
+  matchesstamp: method = .int
+    arg indexid = .int, revision = .int, schemaid = .int
+    if valid() = 0 then return 0
+    return _identity = indexid & _revision = revision & _schema = schemaid
   require: method = .void
     if valid() = 0 then call bad('LL_IR_GRAPH_OWNER: index unavailable, expired or replaced: ' || _message)
     return
@@ -676,6 +681,14 @@ index: class
   edgeordinal: method = .int
     arg edge = .int
     call checkid(edge,_edgeto[0]); return edge - _succstart[_edgefrom[edge]] + 1
+  /** Exact incoming edge IDs, including parallel alternatives. Cursor order
+   * follows the existing predecessor chain and is not a phi-input ordinal. */
+  firstincoming: method = .int
+    arg block = .int
+    call checkid(block,_blocks); return _predhead[block]
+  nextincoming: method = .int
+    arg edge = .int
+    call checkid(edge,_edgeto[0]); return _prednext[edge]
   predecessors: method = .int
     arg b = .int
     call checkid(b,_blocks); return _predcount[b]

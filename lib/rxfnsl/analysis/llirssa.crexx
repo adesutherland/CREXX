@@ -199,8 +199,7 @@ graph: class
   ownerlive: method = .int
     if <refvalid>(_owner) = 0 then return 0
     index = dereference _owner
-    if index.valid() = 0 | index.identity() <> _indexid then return 0
-    if index.revision() <> _revision | index.schemaid() <> _schema then return 0
+    if index.matchesstamp(_indexid,_revision,_schema) = 0 then return 0
     if _reducerbound then do
       semantics = _reducer as .llirssa..reducer
       if semantics.valid() = 0 | semantics.identity() <> _reducerid then return 0
@@ -272,7 +271,7 @@ graph: class
     return 0
   putmap: method = .int
     arg kind = .int, where = .int, key = .int, value = .int
-    i = .int; j = .int; bucket = .int; size = .int; heads = .int[]
+    i = .int; bucket = .int
     if mutable() = 0 then return 0
     if kind < 1 | kind > 3 | (_closed & kind <> 3) then return reject('invalid','LL_IR_SSA: definition construction phase')
     i = findmap(kind,where,key)
@@ -282,19 +281,26 @@ graph: class
     end
     if wordpos(_status,'invalid limit') > 0 then return 0
     if _mkind[0] >= _mheads[0] * 2 then do
-      size = _mheads[0] * 2 + 1
-      if reserve((size - _mheads[0]) * 8,size + _mkind[0]) = 0 then return 0
-      assembler setattrs heads,0
-      do j = 1 to size; heads[j] = 0; end
-      do j = 1 to _mkind[0]
-        bucket = pairhash(_mkind[j],_mwhere[j],_mkey[j]) % size + 1
-        _mnext[j] = heads[bucket]; heads[bucket] = j
-      end
-      _mheads = heads
+      if growmaps() = 0 then return 0
     end
     if reserve(40,1) = 0 then return 0
     i = _mkind[0] + 1; bucket = pairhash(kind,where,key) % _mheads[0] + 1
     _mkind[i] = kind; _mwhere[i] = where; _mkey[i] = key; _mvalue[i] = value; _mnext[i] = _mheads[bucket]; _mheads[bucket] = i
+    return 1
+  /** Rehash scratch belongs only to the cold growth activation, not every
+   * hot putmap frame retired after an ordinary lookup or insertion. */
+  growmaps: method = .int
+    j = .int
+    if mutable() = 0 then return 0
+    size = _mheads[0] * 2 + 1
+    if reserve((size - _mheads[0]) * 8,size + _mkind[0]) = 0 then return 0
+    heads = .int[]
+    do j = 1 to size; heads[j] = 0; end
+    do j = 1 to _mkind[0]
+      bucket = pairhash(_mkind[j],_mwhere[j],_mkey[j]) % size + 1
+      _mnext[j] = heads[bucket]; heads[bucket] = j
+    end
+    _mheads = heads
     return 1
   entry: method = .int
     arg key = .int, node = .int
@@ -735,7 +741,14 @@ graph: class
     return _bytes
   limitremaining: method = .int
     arg work = .int, bytes = .int
-    if ownerlive() = 0 | work < 0 | bytes < 0 | wordpos(_status,'invalid limit') > 0 then return 0
+    if ownerlive() = 0 then return 0
+    return tighten(work,bytes)
+  /** Pure quota arithmetic, not an owner or fact-validity query. Internal
+   * adapter fees may only lower the same cumulative allowance. Public proof,
+   * callback and publication boundaries retain their own exact-owner checks. */
+  tighten: method = .int
+    arg work = .int, bytes = .int
+    if work < 0 | bytes < 0 | wordpos(_status,'invalid limit') > 0 then return 0
     if work < _worklimit - _work then _worklimit = _work + work
     if bytes < _bytelimit - _bytes then _bytelimit = _bytes + bytes
     return 1

@@ -129,7 +129,7 @@ analysis: class
     if _status <> 'building' & _status <> 'ok' then return 0
     if work < 0 | bytes < 0 | work > _worklimit - usedwork() | bytes > _bytelimit - usedbytes() then return fail('limit','LL_RESOURCE_LIMIT: ir.ssa.ir work/bytes')
     _work = _work + work; _bytes = _bytes + bytes
-    if _graphready then return _graph.limitremaining(_worklimit - usedwork(),_bytelimit - usedbytes())
+    if _graphready then return _graph.tighten(_worklimit - usedwork(),_bytelimit - usedbytes())
     return 1
   intern: method = .int
     arg typeid = .int, bits = .binary

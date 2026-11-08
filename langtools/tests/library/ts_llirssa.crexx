@@ -69,6 +69,9 @@ orderedjoins: procedure = .int
   index = .llirgraph..index(reference source)
   failures = check(source.error() = '' & index.status() = 'ok','parallel-edge graph verifies')
   if index.status() <> 'ok' then return failures
+  indexid = index.identity(); revision = index.revision(); schemaid = index.schemaid()
+  failures = failures + check(index.matchesstamp(indexid,revision,schemaid),'one checked index stamp accepts the exact frozen revision')
+  failures = failures + check(index.matchesstamp(indexid + 1,revision,schemaid) = 0 & index.matchesstamp(indexid,revision + 1,schemaid) = 0 & index.matchesstamp(indexid,revision,schemaid + 1) = 0,'index stamp rejects another identity, revision or schema')
   ssa = .llirssa..graph(reference index,'fixture.ordered')
   a = ssa.key(fn.id(),'cell.integer'); b = ssa.key(fn.id(),'cell.other')
   flag = ssa.key(fn.id(),'cell.flag'); dirty = ssa.key(fn.id(),'cell.dirty')
@@ -78,6 +81,8 @@ orderedjoins: procedure = .int
   call ssa.entry(a,one); call ssa.entry(b,two)
   call ssa.entry(flag,empty); call ssa.entry(dirty,missing)
   firstedge = index.edgeid(index.lastop(entry.id()),1); secondedge = index.edgeid(index.lastop(entry.id()),2)
+  incoming = index.firstincoming(join.id()); otherincoming = index.nextincoming(incoming)
+  failures = failures + check(incoming <> otherincoming & (incoming = firstedge | incoming = secondedge) & (otherincoming = firstedge | otherincoming = secondedge) & index.nextincoming(otherincoming) = 0,'incoming cursor preserves both parallel edge identities exactly once')
   call ssa.guard(firstedge,pendingcondition,1); call ssa.guard(secondedge,pendingcondition,2)
   call ssa.edgeexit(firstedge,a,one); call ssa.edgeexit(secondedge,a,two)
   call ssa.edgeexit(firstedge,b,two); call ssa.edgeexit(secondedge,b,one)
@@ -107,6 +112,7 @@ orderedjoins: procedure = .int
   failures = failures + check(ssa.matches(reference foreign) = 0,'equal copied index is a foreign owner')
   index = .llirgraph..index(reference source)
   failures = failures + check(ssa.matches(reference index) = 0,'replacing bound index expires sparse graph')
+  failures = failures + check(ssa.tighten(1,1) & ssa.valid() = 0 & ssa.limitremaining(1,1) = 0,'pure cap tightening grants no stale-owner or checked-query authority')
   caught = 0
   do; value = ssa.fact(avalue); on signal; caught = 1; end
   failures = failures + check(caught,'stale sparse fact read signals')
@@ -217,11 +223,11 @@ symbolicjoins: procedure = .int
   failures = failures + check(found = 1,'sealed reverse uses identify the actual observed operand once')
   return failures
 
-/** Straight points have no selection duty. A backward demand followed by all
- * earlier entries reuses the sole seed, allocating no transient per-point phi.
+/** Straight points have no selection duty. Four independent components cross
+ * the map-growth boundary while reusing their seeds, without per-point phis.
  */
 straightchain: procedure = .int
-  i = .int
+  i = .int; k = .int
   schema = .llir..schema(); contract = schema.finish()
   draft = .llir..builder(contract); at = draft.synthetic('compressed straight demand')
   fn = draft.function('straight',contract.voidtype()); current = fn.block('entry')
@@ -234,15 +240,22 @@ straightchain: procedure = .int
   failures = check(source.error() = '' & index.status() = 'ok','straight demand source verifies')
   if index.status() <> 'ok' then return failures
   ssa = .llirssa..graph(reference index,'fixture.straight')
-  key = ssa.key(fn.id(),'value'); seed = ssa.atom(blocks[1],11); call ssa.entry(key,seed)
-  ignored = ssa.close(); value = ssa.readentry(blocks[64],key)
-  same = value = seed
-  do i = 1 to 64; same = same & ssa.readentry(blocks[i],key) = seed; end
-  failures = failures + check(same & ssa.nodes() = 1,'straight demands memoize the seed without per-point phi allocation')
+  keys = .int[]; seeds = .int[]
+  do k = 1 to 4
+    keys[k] = ssa.key(fn.id(),'value.' || k); seeds[k] = ssa.atom(blocks[1],11)
+    call ssa.entry(keys[k],seeds[k])
+  end
+  ignored = ssa.close(); same = 1
+  do k = 1 to 4
+    same = same & ssa.readentry(blocks[64],keys[k]) = seeds[k]
+    do i = 1 to 64; same = same & ssa.readentry(blocks[i],keys[k]) = seeds[k]; end
+  end
+  value = ssa.readentry(blocks[64],keys[1])
+  failures = failures + check(same & ssa.nodes() = 4,'independent straight demands preserve memoized seeds through map growth without per-point phis')
   ignored = ssa.seal(); reducer = .handfacts(); solved = ssa.solve(reducer)
   failures = failures + check(ignored & solved & ssa.status() = 'ok','compressed straight graph settles')
   if ssa.status() <> 'ok' then do; say ssa.message(); return failures; end
-  failures = failures + check(ssa.fact(value) = 11 & ssa.symbol(value) = seed,'straight memoization preserves its independent fact and identity')
+  failures = failures + check(ssa.fact(value) = 11 & ssa.symbol(value) = seeds[1],'straight memoization preserves its independent fact and identity')
   return failures
 
 /** A function-entry backedge cannot erase the initial activation's seed.
@@ -357,10 +370,11 @@ refusal: procedure = .int
   caught = 0; value = .int
   do; value = late.fact(1); on signal; caught = 1; end
   failures = failures + check(caught & complete.valid() & complete.matches(reference index),'refused graph publishes no fact and preserves prior result')
-  querylimit = bounded(reference index,fn.id(),entry.id()); ignored = querylimit.limitremaining(0,0)
+  querylimit = bounded(reference index,fn.id(),entry.id()); ignored = querylimit.tighten(0,0)
+  enlarged = querylimit.tighten(1000000,67108864)
   caught = 0
   do; value = querylimit.symbol(1); on signal; caught = 1; end
-  failures = failures + check(ignored & caught & querylimit.status() = 'limit' & complete.valid(),'symbolic identity queries share the remaining cumulative allowance')
+  failures = failures + check(ignored & enlarged & caught & querylimit.status() = 'limit' & complete.valid(),'pure quota updates cannot enlarge the remaining cumulative allowance')
   recovered = bounded(reference index,fn.id(),entry.id())
   failures = failures + check(recovered.status() = 'ok' & recovered.usedwork() = work & bin2x(saved) == bin2x(source.binary()),'retry has the same complete duty and unchanged source')
   refused = recovered.newnode(1,entry.id(),0,0,12)
