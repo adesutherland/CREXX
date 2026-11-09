@@ -754,7 +754,8 @@ analysis: class
   nativehavoc: method = .int
     arg state = .int, previous = .int, functionid = .int, guard = 0, bindings = 0, globalsonly = 0, calloperation = 0
     versions_ref = reference _versions; versions = dereference versions_ref
-    profile = dereference _profile
+    profile = dereference _profile; instruction = .lltargettransfer..instruction
+    if calloperation > 0 then instruction = profile.instruction(calloperation)
     if globalsonly = 0 & calloperation = 0 then do
       if versions.clobber(state,previous,0,0,guard,'all') = 0 then return 0
     end
@@ -763,7 +764,6 @@ analysis: class
       if _regfunction[r] <> functionid then iterate
       if globalsonly & _regbank[r] <> 'g' then iterate
       if calloperation > 0 then do
-        instruction = profile.instruction(calloperation)
         if callaffected(instruction,r) = 0 then iterate
       end
       if globalsonly | calloperation > 0 then do
@@ -781,26 +781,29 @@ analysis: class
   nativeaction: method = .int
     arg expose instruction = .lltargettransfer..instruction, expose action = .lltargettransfer..action, previous = .int, state = .int, applicable = .int, edge = 0
     i = .int; r = .int; other = .int; loc = .int; sourceLoc = .int; d = .int; value = .int; guard = .int; resultref = .int; derived = .int; matches = .int
-    domain = .lltargettransfer..domain; selecteddomain = .lltargettransfer..domain; literal = .lltarget..operand
+    domain = .lltargettransfer..domain; selecteddomain = .lltargettransfer..domain; literal = .lltarget..operand; record = .lltarget..record
+    functionid = .int; opcode = .int; actiondomain = .int; selectedwhole = .int
     versions_ref = reference _versions; versions = dereference versions_ref
-    profile = dereference _profile; catalog = .llrxascatalog..catalog(); record = instruction.record()
+    profile = dereference _profile; catalog = .llrxascatalog..catalog()
+    functionid = instruction.function()
     kind = action.effectkind(); definite = applicable = 1 & action.certainty() = 'must'
     if kind = 'callback' then do
+      record = instruction.record(); opcode = record.opcode()
       guard = nativecallback(instruction,action,previous,edge)
       if nativeobservation(previous,instruction.opid(),action.ordinal(),edge,guard) = 0 then return 0
       if departuresink(instruction.opid()) | invocationowned(instruction,action) then return 1
       preserve = 0
-      if profile.premise() = 'canonical' then preserve = catalog.callbacknormalpreservesframe(record.opcode())
-      return nativehavoc(state,previous,instruction.function(),guard,preserve = 0)
+      if profile.premise() = 'canonical' then preserve = catalog.callbacknormalpreservesframe(opcode)
+      return nativehavoc(state,previous,functionid,guard,preserve = 0)
     end
     if wordpos(kind,'read observe callcapture') > 0 then return nativeobservation(previous,instruction.opid(),action.ordinal(),edge)
     if wordpos(kind,'return edge raise external policy select capture') > 0 then return 1
     if wordpos(kind,'link unlink swap') > 0 then do
       r = refregister(instruction,action.subject()); other = refregister(instruction,action.sourceid())
-      if r = 0 | action.certainty() = 'unknown' then return nativehavoc(state,previous,instruction.function(),0,1)
+      if r = 0 | action.certainty() = 'unknown' then return nativehavoc(state,previous,functionid,0,1)
       if nativeobservation(previous,instruction.opid(),action.ordinal(),edge) = 0 then return 0
       if kind = 'swap' then do
-        if other = 0 | definite = 0 then return nativehavoc(state,previous,instruction.function(),0,1)
+        if other = 0 | definite = 0 then return nativehavoc(state,previous,functionid,0,1)
         if versions.map(state,_activelocations[r],'copy',previous,_activelocations[other]) = 0 then return 0
         if versions.map(state,_activelocations[other],'copy',previous,_activelocations[r]) = 0 then return 0
         if versions.map(state,_slotlocations[r],'copy',previous,_slotlocations[other]) = 0 then return 0
@@ -814,27 +817,28 @@ analysis: class
       return 1
     end
     if kind = 'call' then do
+      record = instruction.record(); opcode = record.opcode()
       if nativeobservation(previous,instruction.opid(),action.ordinal(),edge) = 0 then return 0
       child = profile.localdependency(instruction.opid())
       if invocationowned(instruction,action) = 0 | child < 2 then do
-        if nativehavoc(state,previous,instruction.function(),0,1,0,instruction.opid()) = 0 then return 0
+        if nativehavoc(state,previous,functionid,0,1,0,instruction.opid()) = 0 then return 0
       end
       else if _callunknown[child] then do
-        if nativehavoc(state,previous,instruction.function(),0,1,0,instruction.opid()) = 0 then return 0
+        if nativehavoc(state,previous,functionid,0,1,0,instruction.opid()) = 0 then return 0
       end
       else if _callglobal[child] then do
-        if nativehavoc(state,previous,instruction.function(),0,0,1) = 0 then return 0
+        if nativehavoc(state,previous,functionid,0,0,1) = 0 then return 0
       end
-      resultref = 0; resultordinal = catalog.callresult(record.opcode())
+      resultref = 0; resultordinal = catalog.callresult(opcode)
       do i = 1 to instruction.references()
         view = instruction.ref(i)
         if view.operandordinal() = resultordinal & resultordinal > 0 then do; resultref = view.id(); leave; end
       end
       if resultref > 0 then do
         loc = nativeref(instruction,resultref)
-        if loc = 0 then return nativehavoc(state,previous,instruction.function())
+        if loc = 0 then return nativehavoc(state,previous,functionid)
         do i = 1 to _nativedomains[0]
-          if _nativedomainfunctions[i] <> instruction.function() then iterate
+          if _nativedomainfunctions[i] <> functionid then iterate
           d = _nativedomains[i]
           if d > 0 then do
             domain = profile.domain(d)
@@ -849,33 +853,34 @@ analysis: class
     end
     if kind = 'unknown' then do
       if nativeobservation(previous,instruction.opid(),action.ordinal(),edge) = 0 then return 0
-      return nativehavoc(state,previous,instruction.function(),0,1)
+      return nativehavoc(state,previous,functionid,0,1)
     end
-    if kind = 'resize' then return nativehavoc(state,previous,instruction.function())
+    if kind = 'resize' then return nativehavoc(state,previous,functionid)
     if kind = 'lifetime' then do
       r = refregister(instruction,action.subject())
-      if r = 0 | _rebound[r] then return nativehavoc(state,previous,instruction.function())
+      if r = 0 | _rebound[r] then return nativehavoc(state,previous,functionid)
       generation = 0
       if definite & action.detail() = 'begin' then generation = _regfunction[0] + action.id()
       value = nativeconstant(.lltarget..operand.integer(generation),-1,instruction.opid())
       return versions.write(state,previous,_activelocations[r],nativedomainid(-1),value,definite = 0)
     end
-    if wordpos(kind,'write transport derive clear flagwrite context status') = 0 then return nativehavoc(state,previous,instruction.function(),0,1)
+    if wordpos(kind,'write transport derive clear flagwrite context status') = 0 then return nativehavoc(state,previous,functionid,0,1)
+    actiondomain = action.domain(); selectedwhole = 0
+    if actiondomain > 0 then do; selecteddomain = profile.domain(actiondomain); selectedwhole = selecteddomain.kind() = 'whole'; end
     loc = nativeref(instruction,action.subject())
     if kind = 'context' then do
-      r = reg(instruction.function(),'context',0); if r > 0 then loc = _activelocations[r]
+      r = reg(functionid,'context',0); if r > 0 then loc = _activelocations[r]
     end
     do i = 1 to _nativedomains[0]
-      if _nativedomainfunctions[i] <> instruction.function() then iterate
+      if _nativedomainfunctions[i] <> functionid then iterate
       d = _nativedomains[i]; if d < 1 then iterate
       if charge(1) = 0 then return 0
       domain = profile.domain(d); matches = 1
       if action.kind() = 'flagmask' then matches = action.selectsflag(domain)
-      else if action.domain() > 0 then do
-        selecteddomain = profile.domain(action.domain())
-        if selecteddomain.kind() <> 'whole' & action.domain() <> d then matches = 0
+      else if actiondomain > 0 then do
+        if selectedwhole = 0 & actiondomain <> d then matches = 0
       end
-      if action.domain() = 0 & domain.kind() = 'context' then matches = 0
+      if actiondomain = 0 & domain.kind() = 'context' then matches = 0
       if kind = 'status' & domain.kind() <> 'flag' then matches = 0
       if matches = 0 then iterate
       if loc = 0 then do
@@ -1011,18 +1016,19 @@ analysis: class
     kind = action.effectkind()
     if wordpos(kind,'write transport derive clear flagwrite context status lifetime') = 0 then return 1
     profile = dereference _profile
+    functionid = instruction.function(); actiondomain = action.domain(); whole = 0
+    if actiondomain > 0 then do; selecteddomain = profile.domain(actiondomain); whole = selecteddomain.kind() = 'whole'; end
     do i = 1 to _nativedomains[0]
       if charge(1) = 0 then return 0
-      if _nativedomainfunctions[i] <> instruction.function() then iterate
+      if _nativedomainfunctions[i] <> functionid then iterate
       d = _nativedomains[i]
       if kind = 'lifetime' then do; if d = -1 then return 1; iterate; end
       if d < 1 then iterate
       domain = profile.domain(d)
       if kind = 'status' & domain.kind() <> 'flag' then iterate
       if action.kind() = 'flagmask' then do; if action.selectsflag(domain) then return 1; iterate; end
-      if action.domain() = 0 then do; if domain.kind() <> 'context' then return 1; iterate; end
-      selecteddomain = profile.domain(action.domain())
-      if selecteddomain.kind() = 'whole' | action.domain() = d then return 1
+      if actiondomain = 0 then do; if domain.kind() <> 'context' then return 1; iterate; end
+      if whole | actiondomain = d then return 1
     end
     return 0
   /** Read/observe/capture-only checkpoints alias the same persistent state.

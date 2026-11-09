@@ -1315,6 +1315,20 @@ arena: class
     schema = dereference _contract.data()
     if opcode > 16 & opcode <= schema.ops() + 16 then return schema.opname(opcode - 16)
     return '<unknown>'
+  /** Decode one extension attribute in this arena. Borrowing view owners
+   * retain their own live-owner checks; this raw read grants no cached
+   * validity and preserves diagnostic reads from a held operation view. */
+  attribute: method = .binary
+    arg op = .int, name = .string
+    schema = dereference _contract.data()
+    descriptor = get(3,op,1) - 16
+    ordinal = schema.fieldordinal(descriptor,3,name)
+    if ordinal > 0 then do
+      recordid = get(3,op,10) + ordinal - 1
+      return bits(get(8,get(11,recordid,4),2))
+    end
+    call bad('LL_IR_ATTRIBUTE: unknown attribute ' || name)
+    return ''x as .binary
   /** Verifies every record, including unreachable blocks. Raw decoding does not
    * bypass this gate. No successful owner is published on failure. */
   verify: method = .int
@@ -2024,15 +2038,7 @@ opview: class
   attribute: method = .binary
     arg name = .string
     call require(); store = dereference _owner
-    contract = dereference store.contract(); schema = dereference contract.data()
-    descriptor = store.get(3,_id,1) - 16
-    ordinal = schema.fieldordinal(descriptor,3,name)
-    if ordinal > 0 then do
-      recordid = store.get(3,_id,10) + ordinal - 1
-      return store.bits(store.get(8,store.get(11,recordid,4),2))
-    end
-    call bad('LL_IR_ATTRIBUTE: unknown attribute ' || name)
-    return ''x as .binary
+    return store.attribute(_id,name)
   namedresult: method = .llir..valuehandle
     arg name = .string
     call require(); store = dereference _owner

@@ -358,15 +358,22 @@ Both large cases meet the charged-work reduction, but inclusive elapsed still
 misses the material gate. Default `current` remains retained; broader QA and
 replacement acceptance remain open.
 
-Residual profiling/source attribution selects a checked metadata-read repair:
-one shared `llir.arena.attribute` decoder, fresh target-record scalar reads after
-existing owner/serial/error/range/record-kind validation, and immutable
-instruction function/opcode hoists at the RXAS lowering frontier. It removes
+The checked metadata-read repair is implemented: one shared
+`llir.arena.attribute` decoder, fresh target-record scalar reads after existing
+owner/serial/error/range/record-kind validation, and immutable instruction
+function/opcode hoists at the RXAS lowering frontier. It removes
 temporary IR views and repeated field discovery, without a whole-module bulk
 reader, cache lease, weaker stale-owner checks or native VM/frontend changes.
 The different existing error policies of target record and generic opview
-validity remain. This work is in progress under the same functional and early
-elapsed gates; profiling counts are not per-helper CPU percentages.
+validity remain. Its early seven-case hand/atomic and target SSA checks pass,
+and elapsed improves, but SSA remains slower than `current` on the same repaired
+core in the matched Release comparison. Selected IR/target owner controls,
+both producers' seven/21 runtime panels, byte-exact comparisons and representative
+emission checks pass. Getter emission contains no temporary IR views or whole-self
+copies. Passive ON/OFF decisions, work/bytes and output agree; aggregate counters
+are retained, while event details can truncate and are not a complete trace.
+No further product repair or broader QA is selected. Profiling counts are not
+per-helper CPU percentages.
 
 The current reconstruction translates the actual native
 `assembler/rxas_flow_ssa.c` persistent delta/storage/component cache algorithm
@@ -437,7 +444,8 @@ It does not repeat the earlier-producer and two CFG stability searches. Broader
 whole-COPY/coalescing and physical-view assignment retain their separate duties,
 with support requested only for their actual candidate intervals. An opaque
 scalar value and a nontrivial edge-phi may retain stable symbolic identity without
-being a constant or proving presence/availability/resource absence. The adapter owns semantic selection and genuine observation completeness.
+being a constant or proving presence/availability/resource absence. The adapter
+owns semantic selection and genuine observation completeness.
 Optional scalar flag-mask and ordered offset projections reuse the common pure
 reducers and never grant identity or effect absence. Every capture transform
 keeps its original order, including intermediate overflow. Nondefinite
@@ -445,78 +453,41 @@ failure-phase captures cannot donate exact values or callback absence.
 Resource/lifetime/context/flag dimensions remain independent of the native C
 component count. Native SITE/attribute-path precision outside supported typed
 references remains conservative; real cold/foreign delivery retains its existing
-opaque-use pin and unknown fact boundary, without deleting execution rows. Complete synchronous and committed asynchronous default
-IGNORE delivery remains neutral only to delivery, never to source effects.
+opaque-use pin and unknown fact boundary, without deleting execution rows.
+Complete synchronous and committed asynchronous default IGNORE delivery remains neutral only to delivery, never to source effects.
 
-Binding and value dependencies share finite support nodes. Guarded may-writes
-retain the previous value even while an alias is provisionally singleton.
-Component presence, lifetime and resource absence remain independent of scalar
-equality. Callback guards consume pre-effect facts; executable edges and truth
-masks only grow. Pending cycles become conservative unknown and resettle before
-proof publication. A missing demanded point returns explicit `not.requested`,
-not absence. Transport/view families select real query endpoints without
-asserting alias equality; separate binding-target closure bounds indirect reads
-and may-writes. Physical-slot versions survive LINK and move with SWAP, but a
-possible binding-clobbering callback cannot recover them merely through a later
-LINK. The initial sparse provider does not infer cold-action non-use; it returns
-unknown for that optional precision. Direct-call summaries are structural may-effect/frame/COPY
-contracts, not a new interprocedural constant or return-value solver; unclosed
-actual, ancestor, callback or escape routes retain scoped uncertainty. Private
-caller storage is preserved only under the corresponding closed premises.
-The adapter excludes CFG-proved infeasible edges before facts join and omits
-unused departure post-state while retaining captures, callback facts and
-outward control. Typed invocation ownership preserves ordered preparation and
-conservative result/resource effects; it does not broaden the retained deferred
-frame or numeric-isolation promises. The old eager operand/domain projection
-and typed-copy producer/CFG-stability searches have been replaced. Complete
-synchronous and asynchronous-after default IGNORE is shared with the retained
-owner; the former delivery predicate omission is not the current copy-retention
-explanation.
+Physical-slot versions survive LINK and move with SWAP. A possible binding
+clobber cannot regain authority merely through a later LINK. Unknown cold/foreign
+facts pin optional edits while preserving execution rows. Direct-call summaries
+are structural may-effect/frame/COPY contracts, not an interprocedural scalar
+solver. Actual/window/ancestor/callback/escape support keeps its scoped duties;
+unused departure post-state is omitted without dropping outward control.
 
-The native-reference repair now enumerates exact incoming edge IDs from the
-existing shared index instead of scanning the full CFG per demanded entry.
-The maintained passive witness identified callback completeness as the missed
-loop copy's blocker while its demanded source/result/use identities agreed.
-SSA now consumes the retained flow's canonical host `bytes-snapshot` contract
-and omits only that route's live-value observation. This does not prove callback
-absence or value preservation: callback execution, guards, edges, invalidation
-and output remain. Resource COPY, preclear, custom and unknown callbacks retain
-their existing observation duties. No directed phi proof is selected for these
-already equal endpoints. The typed route does not use the old `stable` proof.
-The callback repair is complete, but the remaining eight-lane cumulative work
-refusals and elapsed cost leave the integration unqualified. Refusal during
-rendering does not isolate its CPU cost or grant a separate publication budget.
-Different useful outputs do not establish an equivalent speed ratio.
+Canonical host `bytes-snapshot` callbacks omit only live-value observation.
+Their execution, guards, control, invalidation and output remain; resource COPY,
+preclear, custom and unknown callbacks retain observation duties. The native
+COPY/PHI and unique-base proofs replace the old producer/stability searches.
+The completed functional emission matches the hand instructions: safe alias
+snapshots disappear, modified aliases retain the old-value carrier, and unrelated
+constant lanes use literals. Child calls and required loop/setup/output remain;
+the accepted allocator register hole is unchanged.
 
-Representative loop emission now matches the independent hand instructions:
-the safe alias snapshot is removed, the modified-alias case keeps its old-value
-carrier, and unrelated constant lanes use literals. The ordinary child call,
-real loop and required setup/output remain. The plain loop retains the existing
-allocator register hole compared with the hand layout; candidate and retained
-producer emit the same instruction/layout shape. No new machinery is introduced.
+Completed call counts show repeated checked metadata/facade traffic; ordinary
+CPU sampling shows material retained-backing retirement and copying in the
+selected interval. This does not mean native finalizer callbacks ran, nor give
+an exclusive per-helper or whole-run CPU attribution. The reader repair removes
+a demonstrated duplication, confirmed by reduced post-repair call/copy counts,
+and improves elapsed without closing the remaining gap. Native C reads checked structs and primitive caches; L also executes
+bytecode methods, data access and owned-value retirement. The matched kernel
+control establishes algorithm correspondence, not equivalent whole-assembler
+cost or general language throughput. Required L flag/context/resource/handler
+semantics remain separate from representation overhead. No native VM change or
+further tuning is selected by this block, and `current` stays the default.
 
-The failed candidate coupled per-fee quota tightening to the complete core
-index/reducer and provider module/profile/CFG/ownership validation chain. These
-were warm checked calls, not full preparation rebuilds. Internal fees now use
-pure numeric tightening and one held ledger snapshot; public, callback and
-publication checks remain. Rehash scratch lives in cold helpers, and
-per-register ownership queries borrow their prepared fact. Bounded ordinary
-native sampling found the frame-retirement walk over retained owned attribute
-backing dominant in the selected interval; this is scan cost, not evidence that
-native finalizer callbacks ran. Confirmed nested ownership-fact/cell copies and
-grown helper scratch arrays can enlarge that backing. Exact per-helper CPU
-weights remain unresolved.
-
-The bounded repair has completed its early screen without meeting the gate.
-No native VM change, whole assembler port, second private proof engine, further
-optimization or wider QA is selected automatically. The plan retains all
-unverified integration criteria separately from passing core/RXAS/runtime
-development checks and reviewed WIP/source checkpoints.
-
-Both engines share immutable cell reduction, flag-event templates, opaque derivation, path/phase,
-payload-callback and resource-tuple reducers. The provider's fact allocation and
-core construction/reduction debit one enclosing allowance; reducer allocation
-tightens the core's remaining cap. Original module/profile/CFG/index identities
+The retained point engine and native-derived adapter share pure flag-event,
+opaque derivation, path/phase, payload-callback and resource-tuple semantics.
+State/cache construction, optional projection and publication debit one enclosing
+allowance; internal allocation tightens the same core cap. Original module/profile/CFG/index identities
 remain checked. No elapsed benefit or general optimizer readiness follows from
 the representation alone. Preparation, VM call mechanics and additional
 interprocedural duties remain separate costs.

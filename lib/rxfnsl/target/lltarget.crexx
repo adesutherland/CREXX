@@ -944,17 +944,18 @@ record: class
   valid: method = .int
     if <refvalid>(_owner) = 0 then return 0
     graph = dereference _owner
-    if graph.identity() <> _identity | _id < 1 | _id > graph.operations() then return 0
-    op = graph.operation(_id)
-    return isrecord(op.name())
+    store_ref = graph.storage(); store = dereference store_ref
+    if store.identity() <> _identity | store.error() <> '' | _id < 1 | _id > store.count(3) then return 0
+    return isrecord(store.opname(store.get(3,_id,1)))
   require: method = .void
     if valid() = 0 then call bad('LL_TARGET_OWNER: stale or foreign record')
     return
   id: method = .int
     call require(); return _id
   blockid: method = .int
-    call require(); graph = dereference _owner; op = graph.operation(_id)
-    return op.blockid()
+    call require(); graph = dereference _owner
+    store_ref = graph.storage(); store = dereference store_ref
+    return store.get(3,_id,2)
   /** A logical instruction anchor, not an encoded address. Zero denotes the
    * body's end address, including preserved trailing metadata. */
   addressid: method = .int
@@ -972,24 +973,29 @@ record: class
     end
     return 0
   kind: method = .string
-    call require(); graph = dereference _owner; op = graph.operation(_id)
-    return op.attribute('kind') as .string
+    call require(); graph = dereference _owner
+    store_ref = graph.storage(); store = dereference store_ref
+    return store.attribute(_id,'kind') as .string
   procedureid: method = .int
-    call require(); graph = dereference _owner; op = graph.operation(_id)
-    bits = op.attribute('body'); return <at..i64>(0) bits
+    call require(); graph = dereference _owner
+    store_ref = graph.storage(); store = dereference store_ref
+    bits = store.attribute(_id,'body'); return <at..i64>(0) bits
   opcode: method = .int
-    call require(); graph = dereference _owner; op = graph.operation(_id)
-    bits = op.attribute('opcode'); return <at..i64>(0) bits
+    call require(); graph = dereference _owner
+    store_ref = graph.storage(); store = dereference store_ref
+    bits = store.attribute(_id,'opcode'); return <at..i64>(0) bits
   mnemonic: method = .string
     if kind() <> 'instruction' then return ''
     catalog = .llrxascatalog..catalog(); return catalog.field(opcode(),1)
   operands: method = .int
-    call require(); graph = dereference _owner; op = graph.operation(_id)
-    bits = op.attribute('operands'); return <at..u32>(0) bits
+    call require(); graph = dereference _owner
+    store_ref = graph.storage(); store = dereference store_ref
+    bits = store.attribute(_id,'operands'); return <at..u32>(0) bits
   operand: method = .lltarget..operand
     arg ordinal = .int
-    call require(); graph = dereference _owner; op = graph.operation(_id)
-    return unpack(op.attribute('operands'),ordinal,_identity)
+    call require(); graph = dereference _owner
+    store_ref = graph.storage(); store = dereference store_ref
+    return unpack(store.attribute(_id,'operands'),ordinal,_identity)
   /** Enumerate spelled register operands and typed TRACE bank/index pairs.
    * Implicit call windows/addressed registers still require the canonical
    * operation contract plus call-site facts; this is not a completeness proof. */
@@ -1040,8 +1046,9 @@ record: class
     if kind() <> '.inlineexit' then do; call bad('LL_TARGET_REGION: record is not a cold action'); return ''; end
     value = operand(5); return value.text()
   origin: method = .llir..origin
-    call require(); graph = dereference _owner; op = graph.operation(_id)
-    return op.origin()
+    call require(); graph = dereference _owner
+    store_ref = graph.storage(); store = dereference store_ref
+    return .llir..origin(store_ref,store.get(3,_id,11))
 
 /** Rebind typed references into another body. The receiving builder checks
  * exact storage ownership; no source text or physical-number substitution is

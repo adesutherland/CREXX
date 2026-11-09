@@ -65,7 +65,7 @@ associates join operands with incoming edges. Adapters would still own domain
 identity, definite versus possible writes and expression/effect meaning; existing
 access vectors alone do not specify copy or arithmetic value relationships.
 
-The in-progress `llirssa` owner binds an exact frozen `llirgraph.index` and
+The `llirssa.graph` overlay binds an exact frozen `llirgraph.index` and
 adapter profile. Finite node/exit inventory closes before demanded block-entry
 reads create phis; operands then seal before reduction. Block exit and actual
 typed-edge exit definitions are distinct from entry reads. Entry resolution
@@ -78,8 +78,8 @@ pending, never absence. Guard truth masks only widen; executable edges wake phis
 and reverse users. Remaining live cycles finalize conservatively and resettle
 before a fact is published. The core and adapter charge one enclosing allowance;
 the 64MiB convention counts logical storage, not VM heap/RSS. Passive observer
-counters request no facts. This describes the reviewed implementation contract,
-not an available qualified baseline service.
+counters request no facts. Focused generic and typed-IR controls cover this
+capability; they do not establish complete RXAS replacement qualification.
 
 Settled `symbol(node)` returns the exact canonical SSA node ID, and
 `equivalent(left,right)` compares those identities. One nontrivial edge-labelled
@@ -171,8 +171,13 @@ BASE locations, STORE deltas, lazy LOAD captures and reachable ordinary CFG
 joins use this kernel. Extended operations conservatively clobber slots; the
 adapter does not infer target-handler feasibility from ordinary CFG edges.
 The existing `llirssair.analysis` retains its access-projection and SCCP
-contract. Both preserve the core no-phi wire format. Native translation and
-RXAS integration qualification remain open in the authoritative toolchain plan.
+contract. Both preserve the core no-phi wire format. The native-port checkpoint
+passes the shared kernel/typed-IR controls, all seven maintained RXAS structural
+and atomic targets, and all 21 original/hand/optimized executions. Passive
+observation preserves exact output bytes and charged work/storage. This is a
+bounded functional baseline: the inclusive elapsed integration gate remains
+open in the authoritative toolchain plan, the default is unchanged, and broader
+QA has not been selected.
 
 Persistent `metrics(name)` reads already-held inventory and traversal counters;
 it neither requests facts nor spends analysis work/storage. Partial counters
@@ -589,8 +594,15 @@ owner's `fieldordinal` helper, using the existing ordered field-ID index or the
 unindexed field-table fallback. Loose name equality, first-match order and the
 missing-attribute error are unchanged, including numeric-looking and padded
 queries. The operation view performs its original lifetime/identity check before
-the same value read. This adds no field/index/cache or unchecked read authority;
-it removes repeated per-candidate field-ID queries within the existing owner.
+delegating to the single `arena.attribute(operation,name)` decoder. Target
+record views check the current arena's serial, error, operation range and record
+kind before reading that same decoder or a scalar row directly; they do not
+construct temporary operation views for individual record fields. No reference
+or validity result is retained across reads. Generic operation-view diagnostic
+reads retain their existing owner policy, while target records retain their
+existing rejection of an errored module. This adds no field/index/cache or
+unchecked read authority and preserves the missing-attribute error and owned
+binary result contract.
 These read aliases do not escape into persistent owner state.
 Private storage changes can still change `META_ATTR` slots used by imported
 inline templates. Restage current metadata and rebuild its declared consumer
