@@ -21,8 +21,9 @@ The requested next vision is to complete the defined shared algorithms for both
 compiler IR and target analysis, then use them in a research RXAS assembler
 implemented in L/B. The approved sparse-SSA increment below covers the shared
 algorithm and its two adapters, not that assembler implementation.
-Compiler frontend/pass integration and assembler/optimization-level selection
-remain separate steps; the general inliner stays stopped.
+The compiler-prepared inlining increment below selects one bounded compiler IR
+consumer and a mechanical linker adapter. Assembler/optimization-level selection
+remains separate; the general RXAS inliner stays stopped.
 
 The generic and target APIs have different owners and qualification boundaries.
 [IR design](../../../langtools/doc/ir-design.md) owns generic records, graph and
@@ -36,14 +37,256 @@ The **general RXAS inliner is stopped incomplete after a failed practical
 checkpoint**. Limited loop/root expansion and crossed runtime-correct fallback
 work; useful completed crossed cleanup at default 10M fails. A constrained
 hot-selector prototype retained its selected call, so a genuinely simple
-contract-only linker alternative was **not evaluated**. Preserve closed research
+contract-only linker alternative was **not evaluated at that checkpoint**. Preserve closed research
 separately; do not restart inliner tuning or surgery through this baseline task.
-Later B/G compiler IR and lightweight linker proposals are separate unimplemented
-tracks. This is not a claim of mathematical impossibility.
+The separately selected compiler-prepared approach below does not resume that
+implementation or reuse its proof/admission path. This is not a claim of
+mathematical impossibility.
 Reconsidering the general inliner requires an order-of-magnitude practical cost
 improvement, not incremental shared-library gains alone. That is a reconsideration
 threshold, not a newly commissioned benchmark or optimization campaign. Shared
 repairs may help a future lightweight linker, but that benefit is unmeasured.
+
+## Current action — compiler-prepared inlining
+
+**Complete for the selected local research increment.**
+The shared generic resolved-site owner is qualified for its bounded independent
+graph/value, provenance, ownership and refusal panel. Actual G in-module and
+native LP1 cross-module expansion execute against their handwritten targets;
+the native relocation/failure panel and focused native-memory check are qualified.
+Numeric restoration on normal return and before an outward handler, normal
+package/install consumers and the opt-in installed G compiler are qualified.
+The selected host is macOS ARM64 with ordinary Debug tools and one application
+VM; the new native relocation path also has focused Apple AddressSanitizer proof.
+This is no Linux LSan, full regression, wider platform, production-performance
+or publication claim. Existing broader acceptance remains under its owning plan.
+The coherent increment delivers reusable semantic-IR cloning, a compiler
+that retains the normal callable while preparing an optional normalized inline
+form, useful in-module expansion, and bounded one-generation expansion of
+selected hot cross-module calls after ordinary native RXAS assembly. The compiler
+owns language semantics and declares normalization duties through reusable Level L
+capabilities; the linker consumes a trusted prepared
+contract and performs structural binding and remapping. No fake call frame or new
+VM context plumbing is selected. Fresh registers may grow within actual encoding
+and resource limits; bounded optional cleanup may leave a correct larger body.
+
+The research G typed frontend supplies the existing exact static-call consumer;
+native B remains the build seed. Classic C's activation/pool/source-call protocol
+is a distinct semantic boundary and remains an ordinary call. This block does not
+complete B/G language coverage, B self-hosting, the C call inliner, the future L/B
+assembler/linker, production replacement, delivery to new platforms or release.
+The [compiler plan](../compilers/PLAN.md) retains completed C acceptance and all
+wider unverified criteria. Existing INL, DEMAND, CP, SSA and TGT criteria below
+retain their original status; none is closed by a narrower prepared-form result.
+
+### Ownership and design checkpoint
+
+- **Edit:** clone resolved compiler IR and carry a separately identified prepared
+  form to exact selected link targets. **Observable duty:** preserve evaluation
+  order, supplied/omitted arguments, result, storage isolation, real cleanup,
+  source/TRACE and module dependencies on normal and required abrupt exits.
+- **Weakest shared fact:** exact frozen source owner/revision plus the compiler's
+  resolved call/formal/presence/result and normalized-body contract. Generic L
+  does not infer language calls from operation names. Structural cloning needs
+  no scalar solver or per-opcode semantic permission list.
+- **Excluded routes/state/cost:** no old general inliner, recursive expansion of
+  freshly cloned calls, exhaustive signal-origin solving, duplicated runtime
+  algorithm or silent budget enlargement. An unsupported semantic boundary emits
+  only the normal callable or retains its call with an explicit reason.
+- **Independent handwritten target:** a simple expanded leaf without call-window,
+  frame or context setup, and a branched/presence-sensitive body with only the
+  required private slots, result transport, continuation and cleanup. Targets are
+  authored from the published duty before captured output is inspected.
+
+The shared API and producer/linker design below have internal coordinator
+clearance for product edits. Existing native
+RXC `META_INLINE` I6/I7 records transport AST/templates; they are not executable
+normalized bodies and gain no new linker authority. A prepared form needs its
+own unambiguous version and exact callable/body/provider binding. Later transforms
+must preserve, update or invalidate that binding. Public API/ISA and unapproved
+language decisions retain their existing gates.
+
+### Selected minimal construction contract
+
+The optional shared `llirinline` analysis capability receives an exact immutable
+module owner and compiler-resolved
+operation/callee/formal/presence/result maps. It reconstructs the existing arena
+and schema atomically: split the caller block, transport caller values still
+needed after the call through private slots, clone fresh callee blocks/slots,
+replace core argument/presence reads from the supplied mapping, and route returns
+through one result slot and continuation. The result supplies per-site clone and
+entry/exit identities for the compiler's own boundary handling. No language call
+names, runtime policy, source AST or hidden core opcode enters the generic owner.
+Invocation-wide protection is not cloned without an explicit scoped semantic
+contract; the current G producer has no such declaration. One-generation means
+only the original resolved site inventory is expanded.
+Run ordinary semantic optimization before this reconstruction; no subsequent
+unmapped reconstruction may invalidate its region/provenance coordinates.
+This first in-module adapter uses one original generation, not a claimed
+bottom-up recursive closure. A future bottom-up driver must reuse exact callee
+revisions rather than repeatedly rebuild the whole module without a bound.
+
+The optional shared RXAS capability `llrxasinline` owns neutral LP1 descriptor,
+numeric snapshot entry/normal/cold exit and output-copy/common-return emission.
+It consumes the existing `llrxas.program` catalogue read/write inventory and a
+compiler-supplied semantic snapshot. G supplies its existing static signature,
+presence mapping, numeric settings and unchanged policy/reference declarations;
+it owns no private clone, solver or generic normalization algorithm. The helper
+imports only the B runtime and existing RXAS owners. Minimal core/parser users
+acquire neither optional capability. Later languages, including any C activation
+adapter, must provide their own semantics through these descriptive boundaries;
+they must not be forced into G's calling policy.
+
+The selected prepared transport is a small **LP1** string in the existing optional
+`META_INLINE` envelope, attached to the exact normal callable and naming a
+module-local prepared procedure, fixed arity and result kind. Optionality stays
+in the normal callable signature and original per-slot presence bits.
+It is a distinct producer convention, not another I6/I7 AST interpretation or a
+new RXBIN record/ISA. The existing RXC recognizer accepts only I4–I7 and checks
+that predicate before attaching a template; an LP1 record therefore supplies no
+RXC optimization proof and leaves its independently valid normal callable usable.
+The new consumer treats an unsupported optional version as unavailable; malformed
+LP1 cannot silently become a valid contract. The exact handwritable payload is
+`LP1;prepared=NAME;arity=N;result=0|1`, where NAME has no procedure parentheses.
+
+The prepared procedure is ordinary RXAS storage for a trusted splice contract:
+`a0` is the captured result receiver, `a1..aN` are the original actual pointers
+and presence bits, and fresh `r` storage belongs to the expansion. It never reads
+the normal private `a0` count. Required/optional G formals use the existing value
+COPY/default rules, with no exposed/reference or vararg support. Repeated actuals
+retain their aliases; formal values still receive required by-value isolation.
+The producer must state any result/actual alias restrictions rather than letting
+the linker infer them. A value return COPYs to the result receiver before required
+cleanup, then branches to the common normal exit. Only the final void RET is the
+linker's removable splice seam. The normal callable remains separately valid.
+
+The current G profile changes no handler policy, creates no source reference
+descriptors and has no invocation-protection declaration. Retained inner calls
+remain real calls with their own boundary semantics. Same-profile in-module
+clones share the fixed typed numeric settings. A cross-module prepared body uses
+the existing canonical context inventory to identify actual numeric duties:
+integer-only bodies need no numeric save/install/restore, while context-sensitive
+bodies install the selected settings and restore required fields on normal and
+cold exits using existing GET/SET and executable inline metadata. The normal
+selector's unconditional numeric setup is not itself evidence of a duty. Scalar
+dead-storage release is separate from required reference expiry and must not
+become blanket cleanup scaffolding.
+
+**Accepted checkpoint variance:** removing the physical RET need not introduce
+a NOP, fake call or atomic return boundary. A native COPY hook's queued interrupt,
+or a resuming handler, may encounter a different ordinary instruction checkpoint
+around numeric setup/restoration. Handlers must not depend on numeric state
+midway through those successive operations. Preserve real COPY invocations and
+their published effects, and restore required outward context before entering
+the owning handler. This timing freedom does not waive synchronous errors,
+values, ownership, selected outward delivery or ordinary result COPY. It does not
+require proof that scalar storage has no native payload.
+
+The native adapter works after ordinary selected-graph/shared-pool relocation,
+using exact selected definitions rather than re-resolving names. Freeze original
+hot sites, map the prepared result/actuals and fresh locals/labels/metadata,
+preserve QPR1/QGR1 and borrowed private-global owners/dependencies, remove the
+selected call and final splice RET, and relocate the changed native instruction
+stream. Hot selection uses explicit selectors and expands their legal original
+sites within the bound; it adds no loop/repeated-target heuristic. Selected
+modules and their dependencies remain retained; this pass
+does not prune the normal provider, initialize an untaken clone early, or invoke
+the stopped general inliner. Normal CALL and any additionally supported spelling
+must have explicit capture/ingress and alias rules before implementation; an
+unsupported spelling retains its call.
+The explicit native selector is `CREXX_L_INLINER_HOT=0/procedure/ordinal[;...]`,
+where ordinals count physical invoking instructions in the original selected
+assembled body, including retained/dynamic calls. Same-start aliases share that
+inventory. `--inline-prepared` remains opt-in; `all-legal` considers eligible
+original sites within the bound, `never` selects none, and default without hot
+selectors demands no optional body/control analysis.
+
+The native count-final admission form requires the literal count after all
+possible integer writers, callbacks and control entries; flag-only SETTP may
+follow. `dynamic-count` means this bounded fact is unavailable, not that an
+actual count is inherently variable. Fresh clone-owned R cells form a C-cell
+prefix; old R coordinates shift by C and old G/A coordinates by C+K, where K is
+the new borrowed suffix. This preserves all original packed windows without K.
+A broken window can use existing plain CALL1–CALL4 only for a proven count 1–4,
+an exact selected bytecode target and no foreign initializer capture checkpoint.
+Other unrepresented windows retain only the affected prepared/borrow edit with
+an explicit reason. There is no alias/point solver or new call opcode.
+
+Identical local/owned/private-binding layouts on same-start PROC aliases share
+one emitted interval and synchronized headers/private entries. Incompatible
+layouts retain the selected interval call. A prepared form introducing an
+executable inline region into multiple local aliases retains that call as
+`caller-alias-cold-owner`: the current VM binds the exact PROC owner and the
+codec does not admit overlapping sibling range copies for separate alias owners.
+Scalar alias expansion remains available. META_REG and R-source TRACE use
+packed physical coordinates; TRACE's type hint remains unchanged. Metadata-only
+global observations therefore request the same exact borrowed owner as opcode
+operands. These are native relocation/representation limits, not new language
+or signal-analysis gates.
+The first G producer has no module initializer. A foreign prepared provider with an
+initializer retains its ordinary call until that exact ingress is supported;
+retaining its selected module alone is not initialization proof. Counted CALL
+and fixed CALL1–4 are the G emitter/assembler seams. The two-operand CALL's
+ingress result clear is a distinct normalization duty, not a new language rule.
+
+The selected G emitter omits a private slot only when the exact shared graph
+index reports zero core reads of that slot, including after ordinary shared
+slot forwarding. It omits that slot's store instruction but still selects every
+input-producing operation and its effects. Current G exposes no slot address,
+reference, local-variable TRACE binding or reflective consumer. This uses the
+weak structural `llirgraph.slotreads` fact, not a scalar solver or a new dead-store
+algorithm. Required loaded slots, source initialization of observed values and
+the normal procedure's fixed numeric entry remain unchanged. The independent
+simple leaf target is argument COPY, arithmetic, result COPY and final RET,
+without throwaway private stores or new context machinery.
+
+The shared `llbinmeta` RXBIN007 metadata projection admits the published
+`rxbin.h` header feature bits 0–12 and record kinds through `META_INLINE_EXIT`
+(29), while rejecting unknown bits and kinds. Every record retains its checked
+section, pool-local ordered identity, reserved flags, payload extent and zero
+padding. Callable/ownership/field projections retain their selected reference
+validation; execution and inline metadata payloads remain opaque. This admits
+ordinary compiler-produced prepared providers without turning the metadata
+reader into an executable-image validator or duplicating native VM validation.
+The existing metadata-classification fixture checks these admission boundaries;
+CIR-Q04 supplies a real generated numeric provider with inline-exit metadata.
+
+| Stable criterion | Observable acceptance / current status |
+|---|---|
+| **CIR-AC01 — one shared IR transform** | Exact resolved sites, formals and presence feed one generic bounded CFG clone/reconstruction owner. Fresh blocks/slots/values, caller live-value transport, multiple returns and one continuation preserve the IR's block-local value rules and original graph. Stale/foreign/invalid mappings and resource refusal publish no partial replacement. **Done for the bounded generic panel and G consumer.** |
+| **CIR-AC02 — compiler semantic authority** | The selected existing static G calls actually use that owner. The compiler retains the normal callable and emits a prepared form only when its argument/result, alias/value-copy, context, lifetime, normal/abrupt exit and source/TRACE duties are representable. Unsupported C activation calls, unresolved/dynamic calls and unsupported semantic forms remain ordinary calls; no new language completeness is inferred. **Done for the stated G profile.** |
+| **CIR-AC03 — useful in-module expansion** | At least a simple source call and one multi-block/presence-sensitive source call expand before target emission and execute against independent handwritten expectations. The simple case contains no residual selected call, fake frame, unnecessary call window or context scaffolding. Required copies/cleanup remain; admitted residual costs have a named owning limit. **Done for the source/handwritten-target panel.** |
+| **CIR-AC04 — exact prepared cross-module expansion** | A compiler-produced provider form and actual selected hot caller expand across modules, execute correctly with native RXAS optimization disabled, and retain the normal provider entry. Version/schema, signature/body and exact provider ownership are checked structurally; labels, registers, globals/private dependencies, initialization and source records retain their published identities. Missing/unsupported forms retain calls; malformed or inconsistent supplied contracts fail atomically according to the selected owning API. **Done for native and actual G providers, including numeric normal/cold restoration and ordinary native assembly.** |
+| **CIR-AC05 — bounded selection and cleanup** | Freeze eligible original call sites before one expansion generation; cloned inner calls remain calls. Hot selection, growth and legality are separate. Original nonselected/recursive/unavailable cases retain their specified shape. One cumulative default 1M-work/64MiB allowance covers each new shared transform/analysis request under the owning accounting convention; optional analysis fallback/cleanup shares its remaining allowance and may retain a valid larger expansion. This is no whole compiler/linker physical memory or CPU cap. Preserve existing separate frontend/output limits; no raised default or hidden second analysis budget. **Done for the specified bounded owners and controls.** |
+| **CIR-AC06 — finite independent qualification** | Use the fixed risk panel below, early independent source/first-RXAS review, then one frozen affected component qualification. Compare original, handwritten and expanded behavior/shape, including retained controls, stale/resource/atomic failure and repeat use. Native output is evidence, never the semantic oracle. No per-opcode combination matrix or automatic full compiler/SAN/platform campaign. **Done for the selected local panel.** |
+| **CIR-AC07 — enduring scope and local delivery** | Reconcile generic IR, compiler and native linker/metadata guides with implemented APIs, actual selection, prepared-format ownership and exact limits. Commit only reviewed authorized paths after selected checks; do not include stopped-inliner dirty work, publish, claim production performance or close wider acceptance. **Done by the reviewed local increment, including opt-in installed G consumer proof.** |
+
+### Fixed risk-based qualification panel
+
+Map these duties to existing maintained controls first. New fixtures exist only
+for a distinct uncovered failure mechanism; every emitted/retained case has an
+independently handwritten target, which may be shared when the contract is the
+same. Keep one normal prepared configuration and one application VM by default.
+The coordinator owns preparation, builds and execution; reuse unchanged prepared
+products and valid results. Preparation/rebuild and checks are budgeted together
+before execution; an unexpected expensive proof path is a simplification defect,
+not permission to grow the panel or raise the default allowance.
+
+| Cell | Distinct risk and independent expected result |
+|---|---|
+| **CIR-Q01 — simple source leaf** | Actual compiler-produced in-module call/result expansion, caller data used afterward, two calls with distinct private locals. Hand RXAS has direct useful operations and no selected call/frame/context setup. |
+| **CIR-Q02 — control and presence** | Multi-block body, multiple returns, caller continuation and supplied/omitted optional positions. Hand IR/target spells required private-slot/result transport and presence/default behavior; source actuals evaluate once in order. |
+| **CIR-Q03 — semantic retention** | Existing C activation calls plus one unresolved/recursive or unrepresentable selected-family boundary retain the normal call for the exact stated reason. Preserve existing language and cleanup oracles rather than inventing successful expansion. |
+| **CIR-Q04 — real cross-module consumer** | Compile normal plus prepared provider, compile caller separately, select its original hot site, link, and run original/hand/expanded variants. Include actual numeric normal-return and outward-handler restoration against a distinct enclosing context. Required body/provider/source/dependency identities survive; assemble the expansion with native optimization disabled, with one ordinary cleanup contrast only for its changed seam. |
+| **CIR-Q05 — dependency and one-generation boundary** | A prepared body containing a retained ordinary child call or required module dependency preserves that dependency; unselected original calls and newly cloned child calls remain. Distinct exact providers cannot alias through matching names or old ordinals. |
+| **CIR-Q06 — contract and lifecycle failures** | Missing/unsupported form retains the call; malformed version/body/provider mapping, stale/foreign shared owner and exact/one-short resource refusal retain the owning error/atomicity contract and previous output. Follow with a valid request to check reusable state. |
+
+| Stable step | Status, dependencies and criteria served |
+|---|---|
+| **CIR-STEP01 — done** | Exact existing G call-family, resolved-site shared API and LP1 prepared-form contracts received independent semantic/architecture review and coordinator product clearance; CIR-AC01/02/04/05. |
+| **CIR-STEP02 — done** | Shared IR owner, G adapter, normal/prepared producer and target helper are independently reviewed and qualified through the generic and actual source/handwritten-target panel; CIR-AC01–03. |
+| **CIR-STEP03 — done** | Mechanical hot selection, one-generation native splice, exact dependencies/metadata, growth bounds and normal/cold numeric restoration are implemented and qualified; CIR-AC04/05. |
+| **CIR-STEP04 — done** | Material repairs, frozen affected checks, ordinary and opt-in installed consumer proof, owning guides and the reviewed scoped local commit complete this increment; CIR-AC06/07. Broader initiative, platform/release and actual-SAN obligations remain under their owners. |
 
 <a id="coherent-level-l-baseline-review"></a>
 
@@ -503,14 +746,13 @@ controls completed locally; STEP04–06 wider call/duty/adapter/whole-outcome wo
 remains incomplete. EFF/SIM/SDK selected capabilities do not close wider INL or
 CPU acceptance. No research experiment drives new baseline obligations.
 
-Separate future discussion considers normal and normalized inline forms from the
-same compiler IR, with mandatory argument/result, lifetime, numeric and signal
-entry/exit duties expressed by the compiler/author. A linker trusts a valid ABI/
-alias contract and performs exact binding, remapping and window allocation;
-it does not re-prove the body or enumerate signal origins. Preserve a normal call
-where no conforming inline form exists. The [closed architecture](doc/inlining.md)
-owns these principles; no format, ISA or implementation is selected, and the old
-general inliner remains stopped.
+The distinct [compiler-prepared increment](#current-action--compiler-prepared-inlining)
+selects normal and normalized inline forms from the existing G compiler IR,
+with required duties expressed by the compiler/author and a mechanical bounded
+linker consumer. It does not resume this implementation, close these unmet IDs
+or make the failed prototype evidence for the new design. The
+[closed architecture](doc/inlining.md) retains the wider approved duties and
+unmet outcomes; the current CIR section owns the narrower selected contract.
 
 ## Future complete Level L target-toolchain profile
 

@@ -280,6 +280,16 @@ optimizer repair. Adrian accepted the RXC-only inline transport and the public
 status-bit assertion contract on 2026-09-18; the explanatory probe does not
 reopen those decisions.
 
+The distinct optional `LP1;prepared=NAME;arity=N;result=0|1` convention uses that
+same opaque `.inline` string envelope and ordinary local RXAS procedures. It
+does not extend RXAS syntax, RXBIN records or the instruction set. RXAS owns
+assembly of both normal and prepared forms; the producer must preserve or
+invalidate its prepared contract across later transformations. LP1's stable
+borrowed input slots, result COPY, final void-RET seam and the opt-in native
+linker's structural responsibilities are specified in
+[`RXLINK_LINKER.md`](RXLINK_LINKER.md#compiler-prepared-native-splicing). RXAS
+does not certify semantic equivalence between those two ordinary bodies.
+
 Source/debug metadata now has two separate identities:
 
 - `.srcstep` `step-id` is a module-local id for one concrete source anchor:

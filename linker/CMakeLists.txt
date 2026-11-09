@@ -9,6 +9,7 @@ include(${CMAKE_SOURCE_DIR}/cmake/CrexxConcurrencyTests.cmake)
 add_library(rxlink_main_object OBJECT rxlinkmain.c)
 add_executable(rxlink $<TARGET_OBJECTS:rxlink_main_object>
         rxlink_inline_service.c rxlink_inline_service.h
+        rxlink_prepared_inline.c rxlink_prepared_inline.h
         ../binutils/include/rxbin.h ../binutils/include/rxsignature.h)
 target_link_libraries(rxlink rxdaslib rxvml)
 include("${CMAKE_SOURCE_DIR}/cmake/CrexxRxasCatalog.cmake")
@@ -28,6 +29,15 @@ target_include_directories(rxlink_main_object PRIVATE
         ../binutils/include)
 
 if(BUILD_TESTING)
+    add_test(NAME rxlink_prepared_inline COMMAND ${CMAKE_COMMAND}
+        -DVM=$<TARGET_FILE:rxbvm> -DASSEMBLER=$<TARGET_FILE:rxas>
+        -DLINKER=$<TARGET_FILE:rxlink> -DDISASSEMBLER=$<TARGET_FILE:rxdas>
+        -DSOURCE=${CMAKE_CURRENT_SOURCE_DIR}/tests
+        -DWORK=${CMAKE_CURRENT_BINARY_DIR}/prepared-inline-work
+        -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/prepared_inline.cmake)
+    set_tests_properties(rxlink_prepared_inline PROPERTIES
+        LABELS "unit;rxlink;inline;regression" TIMEOUT 90
+        CREXX_PREP_TARGETS "rxbvm;rxas;rxlink;rxdas")
     add_executable(mutate_inline_rxbin EXCLUDE_FROM_ALL tests/mutate_inline_rxbin.c)
     target_link_libraries(mutate_inline_rxbin PRIVATE rxbin platform)
     target_include_directories(mutate_inline_rxbin PRIVATE ../binutils/include ../platform)

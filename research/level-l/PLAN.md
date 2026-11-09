@@ -45,7 +45,14 @@ Level L baseline, API disposition and ordinary-optimization defects. The
 [general RXAS inliner](toolchain/PLAN.md#selected-standalone-inliner-outcome)
 stopped incomplete after its practical checkpoint: limited expansions work,
 but useful completed default-allowance crossed cleanup failed. A genuinely
-simple contract-only linker alternative was not evaluated. Broader INL and
+simple contract-only linker alternative was not evaluated at that checkpoint.
+The separate [compiler-prepared increment](toolchain/PLAN.md#current-action--compiler-prepared-inlining)
+now qualifies shared procedural IR cloning, normal/prepared G forms and bounded
+native linker splicing for the existing static G profile. Language adapters
+supply semantic contracts; the shared Level L services own the algorithms.
+Selected source/handwritten-target, numeric restoration, package and installed
+consumer checks establish this local increment, not new B/C adapters or a restart
+of the general RXAS inliner. Broader INL and
 future assembler/codec/linker TGT criteria remain unmet, separately from this
 programme and C delivery. The [RXAS-CHECK-01 roadmap](toolchain/PLAN.md#rxas-correctness-checking-roadmap)
 retains component initialization, control/lifetime and post-transform validation

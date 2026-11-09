@@ -45,8 +45,8 @@ make it a runtime dependency of every Level L program.
 | Image | Build target | Purpose and image dependencies |
 |---|---|---|
 | `rxfnsl.rxbin` | `rxfnsl` | Core SDK; depends on `library.rxbin`. |
-| `rxfnsl-analysis.rxbin` | `rxfnsl_analysis` | `llgraphobserve`, `llirgraph`, `llirssa`, `llirssair` and `llireffects`; depends on core and `library.rxbin`. |
-| `rxfnsl-rxas.rxbin` | `rxfnsl_rxas` | `llrxascatalog` and `llrxas`; depends on `library.rxbin`. |
+| `rxfnsl-analysis.rxbin` | `rxfnsl_analysis` | `llgraphobserve`, `llirgraph`, `llirssa`, `llirssair`, `llireffects` and `llirinline`; depends on core and `library.rxbin`. |
+| `rxfnsl-rxas.rxbin` | `rxfnsl_rxas` | `llrxascatalog`, `llrxas` and `llrxasinline`; depends on `library.rxbin`. |
 | `rxfnsl-execute.rxbin` | `rxfnsl_execute` | `llirexecute`; depends on core, analysis and `library.rxbin`. |
 | `rxfnsl-target.rxbin` | `rxfnsl_target` | Typed RXAS target records, analyses and cleanup; depends on core, analysis, RXAS and `library.rxbin`. |
 | `rxfnsl-target-io.rxbin` | `rxfnsl_target_io` | `llrxasgrammar`, `llrxasinput` and `llrxasoutput`; depends on target, RXAS, core, `llrxastext.rxbin` and `library.rxbin`. |
@@ -260,6 +260,11 @@ C source parsing, INTERPRET and source calls remain C-owned; native B builds
 the implementation rather than serving as a new research B frontend.
 
 `llirservices` supplies the core analysis/transformation service. Optional
+`llirinline` reconstructs compiler-resolved procedural calls from exact
+formal/presence/result maps, without language names or a semantic solver.
+Language adapters retain invocation-state and target preparation duties; the
+generic transform owns cloning, control mapping, budgets and atomic publication.
+Optional
 `llirgraph` adds indexed control, reachability, dominators, SCCs, natural loops
 and liveness. `llirssa.graph` adds a reducer-driven sparse version overlay;
 `llirssa.persistent` supplies native-shaped lazy state/location and

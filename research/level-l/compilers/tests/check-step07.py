@@ -588,10 +588,16 @@ try:
                     assert b'numeric-fatal-c.crexx:13:' in diagnostic, diagnostic
                     assert b'unreachable' not in diagnostic, diagnostic
                 if name == 'scale' and level == 'g':
-                    # Literal appears only in the missing branch, and missing callers
-                    # clear supplied status without constructing an empty/default value.
+                    # Literal appears only in the missing branch. An ordinary
+                    # missing-actual call clears status; inlining removes that window.
                     assert re.search(r'brtpandt (llarg\d+)_present,a2,256\nload r\d+,2\n', text), text
-                    assert ',512\n' in text and not re.search(r'^load r\d+,""$', text, re.M)
+                    assert not re.search(r'^load r\d+,""$', text, re.M)
+                    if ir == 'off':
+                        assert ',512\n' in text
+                    else:
+                        body = re.search(r'^llf1\(\)[^\n]*\n(.*?)(?=^[A-Za-z_][A-Za-z_0-9]*\(\)|\Z)', text, re.M | re.S)
+                        assert body and not re.search(r'^\s*call[1-4]?\s', body.group(1), re.M), text
+                        assert '.inlineframe ' in text and '.inlinemap ' in text
                     execute(level, asm, expected, label+'-asopt', assembler='opt')
                 if a.c_only and name in ('scale', 'numeric'):
                     execute(level, asm, expected, label+'-asopt', assembler='opt')

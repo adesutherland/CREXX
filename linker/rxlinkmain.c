@@ -33,6 +33,7 @@
 #include "rxsignature.h"
 #include "rxinline_recipe.h"
 #include "rxlink_inline_service.h"
+#include "rxlink_prepared_inline.h"
 #include "../binutils/rxcore_bindings.h"
 
 typedef struct string_list {
@@ -83,6 +84,7 @@ typedef struct link_config {
     char *location;
     const char *inline_service;
     const char *inline_policy;
+    int inline_prepared;
     string_list inline_runtime;
     int strip_source_metadata;
     int strip_inline_metadata;
@@ -925,6 +927,7 @@ static void init_link_config(link_config *config) {
     config->location = 0;
     config->inline_service = 0;
     config->inline_policy = "default";
+    config->inline_prepared = 0;
     string_list_init(&config->inline_runtime);
     config->strip_source_metadata = 0;
     config->strip_inline_metadata = 1;
@@ -3110,7 +3113,48 @@ static RxGraph *prepare_linked_graph(rxlink_build_context *context,
     return graph;
 }
 
-static int write_linked_image(const link_config *config, rxlink_build_context *context, rxlink_output_list *outputs) {
+/* Splicing can add a native/imported child dependency to its caller's
+ * declaration/exposure chains. Rebuild the common graph once for the complete
+ * transformed image, then remap every graph operand from the same old owner.
+ * This is structural graph ownership, not language or point-flow analysis. */
+static RxGraph *rebuild_prepared_graph(module_file *const *modules,
+                                      size_t count, RxGraph *old) {
+    RxGraph *graph; char *error = NULL; size_t i;
+    graph = rx_graph_build_crexx(modules,count,&error);
+    if (!graph) {
+        fprintf(stderr,"ERROR: rebuilding prepared-inline graph: %s\n",error ? error : "unknown graph error");
+        free(error); return NULL;
+    }
+    free(error);
+    for (i = 0; i < count; ++i) {
+        bin_code *code = (bin_code *)modules[i]->instructions; size_t at = 0;
+        while (at < modules[i]->header.instruction_size) {
+            int opcode = code[at].instruction.opcode;
+            size_t width = rxop_format_operand_count(rxbin_opcode_format(opcode)), j;
+            for (j = 0; j < width; ++j) {
+                uint32_t id; char *text;
+                if (rx_graph_operand_kind(opcode,(unsigned)j) == RX_GRAPH_OPERAND_NONE) continue;
+                text = rx_graph_operand_text(old,opcode,(unsigned)j,(uint32_t)code[at + j + 1u].index);
+                error = NULL;
+                if (!text || !rx_graph_resolve_operand(graph,opcode,(unsigned)j,text,&id,&error)) {
+                    fprintf(stderr,"ERROR: relocating prepared-inline graph operand: %s\n",error ? error : "invalid old graph owner");
+                    free(text); free(error); rx_graph_release(&graph); return NULL;
+                }
+                code[at + j + 1u].index = id; free(text); free(error);
+            }
+            at += width + 1u;
+        }
+    }
+    for (i = 0; i < count; ++i) {
+        rx_graph_release(&modules[i]->semantic_graph);
+        modules[i]->semantic_graph = graph; rx_graph_retain(graph);
+        modules[i]->semantic_module_index = (uint32_t)i;
+    }
+    return graph;
+}
+
+static int write_linked_image(const link_config *config, rxlink_build_context *context, rxlink_output_list *outputs,
+                               rxlink_prepared_report **prepared_report) {
     FILE *fp;
     module_file **modules;
     RxGraph *graph;
@@ -3129,6 +3173,25 @@ static int write_linked_image(const link_config *config, rxlink_build_context *c
         return 0;
     }
     for (i = 0; i < outputs->count; i++) modules[i] = outputs->items[i].module;
+    if (config->inline_prepared) {
+        const module_file **sources = (const module_file **)calloc(outputs->count,sizeof(*sources));
+        int transformed;
+        if (!sources) { free(modules); rx_graph_release(&graph); detach_linked_pool(outputs); return 0; }
+        for (i = 0; i < outputs->count; ++i) {
+            sources[i] = outputs->items[i].source_module;
+            rx_graph_release(&modules[i]->semantic_graph);
+            modules[i]->semantic_graph = graph; rx_graph_retain(graph);
+            modules[i]->semantic_module_index = (uint32_t)i;
+        }
+        transformed = rxlink_prepared_inline(modules,sources,outputs->count,&context->shared_pool,config->inline_policy,prepared_report);
+        free(sources);
+        if (!transformed) { free(modules); rx_graph_release(&graph); detach_linked_pool(outputs); return 0; }
+        if (rxlink_prepared_report_changed(*prepared_report)) {
+            RxGraph *replacement = rebuild_prepared_graph(modules,outputs->count,graph);
+            if (!replacement) { free(modules); rx_graph_release(&graph); detach_linked_pool(outputs); return 0; }
+            rx_graph_release(&graph); graph = replacement;
+        }
+    }
     fp = openfile(config->output_path, "rxbin", config->location, "wb");
     if (!fp) {
         fprintf(stderr, "ERROR: opening output %s\n", config->output_path);
@@ -3238,7 +3301,9 @@ static void print_help(void) {
     printf("  -i              Preserve inline-body metadata in linked output\n");
     printf("  --inline-service PATH  Run the shared B/L service after exact selection\n");
     printf("  --inline-runtime PATH  Load an explicit service dependency (repeatable)\n");
+    printf("  --inline-prepared  Splice compiler LP1 forms with native relocation\n");
     printf("  --inline-policy POLICY Select default, all-legal or never\n");
+    printf("    prepared default uses CREXX_L_INLINER_HOT=0/procedure/call-ordinal[;...]\n");
     printf("  -d              Debug mode\n");
     printf("  -h              Help\n");
 }
@@ -3250,6 +3315,7 @@ int main(int argc, char *argv[]) {
     rxlink_output_list outputs;
     provider_requirement_list provider_requirements;
     rxlink_inline_messages *inline_messages = NULL;
+    rxlink_prepared_report *prepared_report = NULL;
     char *control_path = 0;
     int argi;
 
@@ -3260,6 +3326,9 @@ int main(int argc, char *argv[]) {
     memset(&provider_requirements, 0, sizeof(provider_requirements));
 
     for (argi = 1; argi < argc && argv[argi][0] == '-'; argi++) {
+        if (!strcmp(argv[argi], "--inline-prepared")) {
+            config.inline_prepared = 1; continue;
+        }
         if (!strcmp(argv[argi], "--inline-service")) {
             if (++argi >= argc) goto fail;
             config.inline_service = argv[argi]; continue;
@@ -3343,6 +3412,10 @@ int main(int argc, char *argv[]) {
         fprintf(stderr, "ERROR: no output file specified\n");
         goto fail;
     }
+    if (config.inline_prepared && config.inline_service) {
+        fprintf(stderr,"ERROR: --inline-prepared cannot be combined with --inline-service\n");
+        goto fail;
+    }
 
     if (!load_input_modules(&modules, &config)) goto fail;
     if (!select_modules(&modules, &config)) goto fail;
@@ -3356,13 +3429,16 @@ int main(int argc, char *argv[]) {
         fprintf(stderr, "ERROR: no modules selected for output\n");
         goto fail;
     }
-    if (!write_linked_image(&config, &build_context, &outputs)) goto fail;
+    if (!write_linked_image(&config, &build_context, &outputs, &prepared_report)) goto fail;
     if (!write_map_file(&modules, &provider_requirements, &config)) goto fail;
     if (!write_provider_requirements_file(&provider_requirements, &config)) goto fail;
 
     rxlink_inline_messages_emit(inline_messages);
     rxlink_inline_messages_free(inline_messages);
     inline_messages = NULL;
+    rxlink_prepared_report_emit(prepared_report);
+    rxlink_prepared_report_free(prepared_report);
+    prepared_report = NULL;
 
     provider_requirement_list_free(&provider_requirements);
     output_list_free(&outputs);
@@ -3372,6 +3448,7 @@ int main(int argc, char *argv[]) {
     return 0;
 
 fail:
+    rxlink_prepared_report_free(prepared_report);
     rxlink_inline_messages_free(inline_messages);
     provider_requirement_list_free(&provider_requirements);
     output_list_free(&outputs);

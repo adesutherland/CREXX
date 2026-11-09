@@ -40,6 +40,55 @@ their language selector; the selector uses checked target records and register
 assignment. It does not invoke either target cleanup producer. Assembler
 optimization is a further, separately controlled stage.
 
+The approved [compiler-prepared inlining contract](../../toolchain/PLAN.md#current-action--compiler-prepared-inlining)
+provides a consumer of the existing static G procedure profile, qualified for
+the selected local checks. Compiler-owned resolved site and
+formal/presence/result maps feed generic IR cloning; language operation names do
+not become generic L policy. Normal callables remain independently usable. LP1
+prepared RXAS bodies carry compiler-owned normalization and use a distinct tag in
+the optional `META_INLINE` envelope, separate from native RXC's I4–I7 AST forms.
+The linker validates and remaps the declared splice ABI; it does not discover
+source-language semantics or re-prove instruction bodies. Native B stays the
+build seed, and Classic C activation/pool/dynamic calls stay on their present
+ordinary-call path. No new G language coverage or B compiler is selected.
+
+The G service runs ordinary semantic optimization before selecting one original
+generation of exact local static calls through shared `llirinline`; direct
+recursive sites remain calls and cloned inner calls are not recursively revisited.
+The returned graph is emitted without another reconstruction that would stale its
+clone coordinates. Its caller/callee origins and disjoint physical instruction
+segments produce existing diagnostic inline frames/maps. Normal procedures remain.
+
+The same selector also emits private `llpN` prepared carriers from this IR. G
+supplies its fixed numeric snapshot and current stable scalar/no-policy/no-reference
+profile to shared `llrxasinline`; the latter owns LP1 and the common numeric and
+return mechanics. Selected-body catalogue context inventory excludes the normal
+unconditional NUMSCI. Integer-only carriers therefore have no numeric scaffold;
+context-sensitive carriers save before changing fields and restore normal/cold
+departures. Optional arguments retain original presence bit 256 in `a1..aN`,
+defaults stay provider-owned, and formal values retain required COPY ingress.
+No binding proxies or blanket scalar cleanup are synthesized. The existing G
+profile still excludes exposed/reference arguments and varargs.
+
+The shared IR consumes G's existing logical scalar codec/calling contract.
+Argument reads, private-slot forwarding and returns transport immutable typed
+values; they do not describe the ancillary components of a whole RXAS register.
+This is the same value abstraction used by the existing ordinary IR optimizer.
+The G adapter may therefore bind immutable supplied/returned values directly,
+while mutation remains in fresh private slots and original presence stays
+independent. This is not a target-level assertion that scalar VM storage has no
+payload. Native LP1 splicing retains actual selected COPY operations and their
+published hooks; arbitrary raw-register/native-sidecar interoperability is not
+newly qualified by this research increment.
+
+After shared slot forwarding, the G selector uses the exact shared graph's
+`slotreads(slot)` count to omit storage and stores for private slots with no
+remaining reads. It still evaluates every input producer and its effects. This
+is a selection omission, with no graph reconstruction, scalar solve or new
+dead-store framework. Loaded slots remain, and current G has no slot address,
+escape or local-variable TRACE binding that could observe an omitted store.
+Normal function numeric entry is separate from per-expansion cost.
+
 C additionally appends optional `providers:llcbindings.binding[]`,
 `routine_export:string` and `host_export:string` after those eight arguments.
 Bindings select prebuilt Classic activation-packet exports, admitted ordinary

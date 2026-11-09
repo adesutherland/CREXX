@@ -2,8 +2,9 @@
 
 `rxfnsl-rxas` is an optional Level L package for programs that select RXAS
 instructions. It supplies `llrxascatalog` for the canonical instruction
-description and `llrxas` for checked target records, whole-register assignment
-and RXAS rendering. A compiler, code generator or another tooling program can
+description, `llrxas` for checked target records, whole-register assignment
+and RXAS rendering, and `llrxasinline` for a producer-declared prepared entry/exit
+convention. A compiler, code generator or another tooling program can
 use it independently of the research Classic compiler.
 
 The broader Level L RXAS services also include the optional typed-target and
@@ -26,6 +27,7 @@ cmake --build cmake-build-debug --target rxfnsl_rxas
 
 The result is `cmake-build-debug/bin/rxfnsl-rxas.rxbin`. A Level B consumer
 imports `llrxas`, and imports `llrxascatalog` when it needs instruction queries.
+Prepared-form producers also import `llrxasinline`.
 Its runtime link includes `rxfnsl-rxas.rxbin` and `library.rxbin`. The package
 does not require a source compiler or the general analysis package at runtime.
 It is separate from the core `rxfnsl.rxbin` image and grammar bootstrap. Normal
@@ -260,6 +262,84 @@ positive-frame/budget contract and its own parsing, conservative window and
 rendering behavior.
 
 ## Query the canonical instruction view
+
+### Prepare a compiler-owned inline body
+
+`llrxasinline` is a language-neutral member of the optional `rxfnsl-rxas` image,
+alongside `llrxas` and `llrxascatalog`. It depends only on those owners and the B
+runtime; it adds no frontend, core IR or analysis dependency. The selected
+[research increment](../../research/level-l/toolchain/PLAN.md#current-action--compiler-prepared-inlining)
+is implemented and qualified for its selected generic/G and native consumer
+panel; wider language and platform outcomes remain separate.
+
+`descriptor(name,arity,result)` returns
+`LP1;prepared=NAME;arity=N;result=0|1`, or empty for an invalid descriptor. The
+name is a local ordinary identifier without parentheses, at most 1024 bytes;
+arity is 0..65535. Put that optional string
+in the existing `META_INLINE` envelope on the normal callable. Its ordinary
+signature remains the owner of types and optional formals; LP1 is a separate
+splice convention, not an I4–I7 AST template or an executable proof trace.
+
+`preparation(name,arity,result,region,locals,reads,writes,settings)` plans neutral
+entry/exit mechanics. `settings` has five compiler-declared integers in the order
+DIGITS, FUZZ, FORM, CASE, STANDARD. `reads` and `writes` are canonical catalogue
+context masks from the selected body, excluding artificial normal entry setup.
+Check `error()` before using `locals()` or `payload()`. Invalid contracts and
+numeric snapshots produce no payload or emitted records. UNKNOWN512 means all
+five numeric dependencies; it is never a sixth setting. Numeric fields retain
+the independent ordinary RXAS setter bounds, including an inherited FUZZ greater
+than or equal to DIGITS; no unrelated save or temporary FUZZ reset is introduced.
+
+Construct a target with the returned local extent, then use
+`entry(reference target)`, `returning(reference target,value,fallthrough=0)` at
+each source return, and `exit(reference target)` once. All GETs precede SETs.
+Only required fields are installed and restored, with existing executable
+region/phase metadata restoring them on cold departures. A value return COPYs
+to output-only `a0` before restoration; a void return leaves the captured result
+unchanged. The final RET has no operand and is the single splice seam. A final
+physical return may use `fallthrough=1` to omit its redundant branch. Integer
+bodies with no numeric duty gain no numeric entry/exit records or saved cells.
+The helper adds no lifetime clear, ENDLIFE, fake call or runtime context object.
+
+The [accepted checkpoint variance](../../research/level-l/toolchain/PLAN.md#selected-minimal-construction-contract)
+allows removed-RET, queued-interrupt and resuming-handler timing to differ around
+ordinary successive numeric setters. No NOP, atomic return or hook-absence proof
+is required to recreate those checkpoints. Real COPY effects remain, and a
+selected outward departure restores required context before its owning handler.
+Handlers must not rely on a numeric snapshot midway through setup/restoration.
+
+The producer still owns the convention's semantic promises: `a1..aN` are stable
+borrowed actual pointers with original presence flags; only value COPY and
+presence ingress may read them, and they are not rebound, overwritten or escaped.
+`a0` is output-only and is written after all required ingress. The producer owns
+source evaluation order, value/alias/result duties, policy/ref/lifetime behavior
+and any other normal or abrupt exit work. A required duty that cannot be expressed
+keeps the normal callable without a prepared form. The native consumer trusts
+that declaration and validates structure and exact provider/body binding.
+
+`program.contextreadmask()` and `contextwritemask()` aggregate the already
+catalogued admitted instructions without another parser or solver. They are
+structural inventories, not point facts. An invalid draft returns UNKNOWN512,
+so an admitted prefix cannot certify an absent duty. Existing admission work
+charges cover aggregation; no separate proof budget or default increase is added.
+`remainingwork()` reports the admitted draft's remaining allowance, or zero on
+error. The compiler's preparation draft passes that remainder to final admission
+and allocation, keeping its selected-body preparation and publication cumulative.
+
+To extend this capability for another language, first state that language's
+evaluation, formal presence/value/alias, result, ownership and normal/abrupt exit
+duties. Supply resolved facts through its adapter; keep generic clone/mapping,
+resource and publication algorithms in their shared Level L owners. This helper
+currently describes a fixed numeric snapshot and LP1's stable borrowed-input,
+output-only-result convention. It does not implement a language activation,
+variable pool, dynamic source call, handler policy or reference-lifetime algorithm.
+An actual new duty belongs in its existing shared owner when it has a consumer;
+do not create a compiler-private inliner or teach the linker language-family
+names. If the current convention cannot represent a required duty, retain the
+normal callable until the exact extension is designed and qualified. Optional
+cleanup must not be needed to make a prepared form correct.
+
+### Inspect canonical instruction contracts
 
 ```rexx
 import llrxascatalog

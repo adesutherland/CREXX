@@ -1,0 +1,23 @@
+/* Independent direct target: bump(7) is 8. Keep the ordinary provider and its
+ * prepared convention as separate bodies; no captured compiler output. */
+.globals=0
+main() .locals=2
+  load r1,7
+  iadd r1,r1,1
+  itos r1
+  say r1
+  ret 0
+normal_bump() .locals=3 .expose=inlineprovider.bump
+  .meta "inlineprovider.bump"="b" ".int" normal_bump() "value=.int"
+  .meta "inlineprovider.bump"=".inline" "LP1;prepared=prepared_bump;arity=1;result=1"
+  numsci 18,1,1
+  copy r1,a1
+  load r2,1
+  iadd r1,r1,r2
+  ret r1
+prepared_bump() .locals=3
+  copy r1,a1
+  load r2,1
+  iadd r1,r1,r2
+  copy a0,r1
+  ret

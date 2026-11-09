@@ -3046,11 +3046,13 @@ The core `rxfnsl.rxbin` image supplies parsing, trees, `llir` and
 | Task | Import | Link image | Build target |
 |---|---|---|---|
 | Construct, inspect, analyse or transform IR | `llir`, `llirservices` | `rxfnsl.rxbin` | `rxfnsl` |
+| Inline compiler-resolved procedural IR | `llirinline` | `rxfnsl-analysis.rxbin` | `rxfnsl_analysis` |
 | Index IR control, loops or liveness | `llirgraph` | `rxfnsl-analysis.rxbin` | `rxfnsl_analysis` |
 | Describe effects and request checked proofs | `llireffects` | `rxfnsl-analysis.rxbin` | `rxfnsl_analysis` |
 | Inspect sparse definitions, persistent versions or typed-IR SSA facts | `llirssa`, `llirssair` | `rxfnsl-analysis.rxbin` | `rxfnsl_analysis` |
 | Record passive, bounded analysis observations | `llgraphobserve` | `rxfnsl-analysis.rxbin` | `rxfnsl_analysis` |
 | Inspect RXAS instructions or assign registers | `llrxascatalog`, `llrxas` | `rxfnsl-rxas.rxbin` | `rxfnsl_rxas` |
+| Prepare compiler-owned inline entry/exit mechanics | `llrxasinline` | `rxfnsl-rxas.rxbin` | `rxfnsl_rxas` |
 | Construct and analyse typed RXAS, normalize or clean it up | `lltarget`, `lltargettransfer`, `lltargetcfg`, `lltargetflow`, `llrxasssa`, `lltargetcleanup` | `rxfnsl-target.rxbin` | `rxfnsl_target` |
 | Read or render ordinary RXAS text | `llrxasinput`, `llrxasoutput` | `rxfnsl-target-io.rxbin` | `rxfnsl_target_io` |
 | Run admitted IR with host-defined operations | `llirexecute` | `rxfnsl-execute.rxbin` | `rxfnsl_execute` |
@@ -3810,6 +3812,14 @@ export within the same pool. Imported prototypes do not become definitions
 when pools are merged. Genuine duplicate definitions remain ambiguous; private
 callables and malformed procedure/export references are rejected.
 
+The RXBIN007 envelope accepts the published `rxbin.h` feature bits 0–12 and
+record kinds through `META_INLINE_EXIT` (29); unknown bits or kinds refuse.
+All records retain section, pool-local identity/order, reserved-flag, extent and
+padding checks. Execution and inline payloads remain opaque unless used by a
+requested metadata projection. Native binutils and the VM own executable-image
+validation; importing callable metadata does not validate provider instructions
+or execution metadata semantics.
+
 `catalog.field(12, attributeName, '', 4)` returns the META_ATTR register index
 as decimal text: `-1` is the unmapped sentinel and `0..2147483647` are mapped
 indices. This reads the existing full 64-bit wire field, not a string-pool ID.
@@ -4029,6 +4039,54 @@ nor publishes a file. `graph()` returns frontend IR; after successful compilatio
 `emissiongraph()` returns the graph selected for emission. Link the service
 package with core Level L and the B runtime. Exact closure and publication rules
 are in the [backend reference](../../research/level-l/compilers/doc/backend.md).
+
+The separately approved [compiler-prepared inlining increment](../../research/level-l/toolchain/PLAN.md#current-action--compiler-prepared-inlining)
+targets this existing G static procedure profile. The implementation keeps each
+normal callable, prepares an optional normalized form and uses shared Level L
+capabilities for in-module cloning and normalized target entry/exit emission.
+The language adapter supplies G's signature, presence and semantic settings;
+the shared algorithms contain no G operation-name policy. Its selected functional
+panel covers source expansion, normal/prepared forms and native link expansion,
+including numeric restoration on normal return and before an outward handler.
+This work adds no G syntax, research B
+compiler, self-hosting or Classic C activation-call support; native B remains the
+build seed. The stopped general RXAS inliner remains separate.
+
+With compiler IR optimization enabled, the G adapter expands one original
+generation of exact local static calls. Direct recursive calls and newly cloned
+inner calls stay ordinary calls; this is not recursive bottom-up closure. `-n`
+disables that IR expansion together with ordinary IR optimization. Both choices
+retain normal procedures and emit LP1 prepared carriers for the existing routine
+profile. Optional argument defaults remain with the provider and original
+per-position presence remains distinct from the value.
+
+For the existing separate-module [scalelib example](../../research/level-l/compilers/examples/step07a/README.md),
+assemble the provider and caller normally, then select native link expansion
+explicitly. Run these commands from that example directory, with `BIN` naming
+the prepared installation and `WORK` an existing writable directory:
+
+```sh
+llrxc-g -i "$BIN" -o "$WORK/scalelib.rxas" scalelib.crexx
+rxas -n "$WORK/scalelib.rxas"
+llrxc-g -i "$WORK" -o "$WORK/import-g.rxas" import-g.crexx
+rxas -n "$WORK/import-g.rxas"
+rxlink --inline-prepared --inline-policy all-legal -o "$WORK/demo-linked" \
+  "$WORK/import-g.rxbin" "$WORK/scalelib.rxbin" "$BIN/library.rxbin"
+rxbvm "$WORK/demo-linked.rxbin"
+```
+
+The independent expected output is `14`, then `21`. The compiler's `-i` still
+names one explicit image directory; additional imported runtime images must be
+available there. No source import or hidden native source compilation occurs.
+
+`all-legal` applies one bounded original-site generation. The default policy
+instead uses explicit hot-site selectors; `never` preserves calls. Missing or
+unsupported optional prepared forms keep normal calls. No source compiler or
+general RXAS proof engine runs at link time. The
+[linker contract](../../docs/ai-context/RXLINK_LINKER.md#compiler-prepared-native-splicing)
+documents exact selector spelling, resource/growth limits, provider ownership,
+metadata and atomic failure. Keep optimization policy separate from semantic
+eligibility and from the compiler host/assembler optimization switches above.
 
 ## Optional arguments and separate G modules
 

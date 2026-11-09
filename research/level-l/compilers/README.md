@@ -13,6 +13,12 @@ acceptance; it commissions no release, platform, installation, sanitizer or
 performance campaign and no publication. New B/G work, self-hosting and default
 compiler replacement are outside scope; existing shared/G specifications remain.
 
+A separate [approved inlining increment](../toolchain/PLAN.md#current-action--compiler-prepared-inlining)
+targets existing exact static G procedure calls through shared IR cloning and
+compiler-prepared link forms. It adds no G syntax, B compiler or C activation-call
+support. The selected source, prepared-link and context-restoration checks are
+qualified locally; the general RXAS inliner remains stopped.
+
 ## Start here
 
 - [Classic Rexx compiler user guide (Level C)](doc/levelc-user-guide.md):

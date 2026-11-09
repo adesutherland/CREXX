@@ -14,6 +14,14 @@ for its stated scope; the selected local baseline milestone is complete. It
 introduces no B/G features, self-hosting, universal conformance or competing scope record.
 The C/G profile and wider qualification limits remain unchanged.
 
+The separately approved [compiler-prepared inlining increment](../toolchain/PLAN.md#current-action--compiler-prepared-inlining)
+uses only the existing research G static procedural profile as its first compiler
+consumer of shared IR cloning. It adds no G syntax or language coverage. Native B
+remains the build seed; Classic C's activation/pool/dynamic calls remain ordinary
+calls. Its CIR criteria and finite qualification belong to that existing toolchain
+plan, not to completed CFC acceptance or a competing compiler closure. Its selected
+functional qualification is complete; the CIR plan owns its local delivery status.
+
 The selected assignment-TRACE placement repair serves CFC-AC03/06 under
 BLR-STEP05. The emitter places an assignment event after successful `poolwrite`
 and before the existing pool-reference cleanup on that same control path,

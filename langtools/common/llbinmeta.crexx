@@ -23,7 +23,9 @@ validname: procedure = .int
 
 /** Bounded RXBIN007 metadata view. It reads the portable envelope, expands its
  * constant/metadata sections and resolves their pool-local IDs. Instructions
- * and optimiser templates are never executed or treated as declarations. */
+ * and optimiser templates are never executed or treated as declarations.
+ * Known execution/inline records retain checked envelopes but opaque payloads;
+ * this projection does not validate an executable image. */
 catalog: class
   _constants = .binary
   _metadata = .binary
@@ -158,7 +160,8 @@ catalog: class
     if size < 304 | size > _budget | binsubstr(image,1,8) <> 'cReXx007' as .binary then do
       call fail('expected bounded RXBIN007 image'); return
     end
-    if <at..u32>(8) image <> 64 | <at..u32>(12) image > 255 | <at..i64>(16) image <> size | <at..u32>(24) image <> 6 | <at..u32>(28) image = 0 | <at..i64>(32) image <> 64 then do
+    /* rxbin.h RXBIN007_SUPPORTED_FEATURES contains exactly bits 0 through 12. */
+    if <at..u32>(8) image <> 64 | <at..u32>(12) image > 8191 | <at..i64>(16) image <> size | <at..u32>(24) image <> 6 | <at..u32>(28) image = 0 | <at..i64>(32) image <> 64 then do
       call fail('invalid RXBIN007 header'); return
     end
     if bin2x(binsubstr(image,41,24)) <> copies('00',24) then do
@@ -289,7 +292,8 @@ catalog: class
       end
       pool = <at..u32>(at) data; id = <at..u32>(at + 4) data; kind = <at..u32>(at + 8) data
       size = <at..i64>(at + 16) data; key = pool * 1000001 + id
-      if pool >= pools | id > 1000000 | kind > 22 | <at..u32>(at + 12) data <> 0 | size < 0 | size > extent - at - 24 | key <= previous | (kind >= 7) <> metadata then do
+      /* rxbin.h const_pool_type ends at META_INLINE_EXIT (29). */
+      if pool >= pools | id > 1000000 | kind > 29 | <at..u32>(at + 12) data <> 0 | size < 0 | size > extent - at - 24 | key <= previous | (kind >= 7) <> metadata then do
         call fail('invalid or unordered record'); return
       end
       n = _keys[0] + 1; _keys[n] = key; _kind[n] = kind; _start[n] = at + 24; _length[n] = size; _pool[n] = pool

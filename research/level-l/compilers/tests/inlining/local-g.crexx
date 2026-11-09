@@ -1,0 +1,35 @@
+options levelg
+live = .int
+live = 7
+say twice(live)
+say choose(,live)
+say choose(4,live)
+call pair(mark(1),mark(2))
+say sumto(4)
+exit 0
+twice: procedure = .int
+  arg value = .int
+  return value + value
+choose: procedure = .int
+  arg first = 2, second = .int
+  if (?first) then return first + second
+  return second + first
+mark: procedure = .int
+  arg value = .int
+  say value
+  return value
+pair: procedure = .void
+  arg first = .int, second = .int
+  say first * 10 + second
+  return
+sumto: procedure = .int
+  arg limit = .int
+  total = .int
+  counter = .int
+  total = 0
+  counter = 1
+  do while counter <= limit
+    total = total + counter
+    counter = counter + 1
+  end
+  return total

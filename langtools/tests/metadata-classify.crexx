@@ -12,6 +12,7 @@ main: procedure = .int expose failed checks
   linked = uncompressed(readbinary(argv[2]))
   call names()
   call classifications(reference image,reference linked)
+  call formatprojection(reference image)
   call cacheappend(reference image)
   call malformed(reference image)
   call budgets(reference image,reference linked)
@@ -25,6 +26,30 @@ main: procedure = .int expose failed checks
   call check(retained.name() == 'classify.box.§factory.from_text' & retained.result() == '.classify..box' & retained.arguments() == 'text=.string','owned result keeps all fields')
   say 'META_CLASSIFY|checks=' || checks || '|failures=' || failed
   return failed
+
+formatprojection: procedure = .void
+  arg image_ref = reference .binary
+  image = dereference image_ref
+  /* Published execution features do not change the selected callable ABI. */
+  broken = image; <at..u32>(12) broken = 8191
+  call ordinary(reference broken,'known RXBIN007 execution feature bits accepted')
+  broken = image; <at..u32>(12) broken = <at..u32>(12) image <or> 8192
+  reader = .llbinmeta..catalog.bounded(reference broken,16777216,1000000)
+  call check(pos('invalid RXBIN007 header',reader.error()) > 0,'unknown RXBIN007 feature bit refuses')
+  opaque = record(reference image,15,'classify.other','unrelated')
+  call check(opaque > 0,'opaque projection mutation record located')
+  if opaque = 0 then return
+  /* Deliberately opaque payload, not a claim of executable-image validity. */
+  broken = image; <at..u32>(opaque + 8) broken = 29
+  call ordinary(reference broken,'known execution record envelope stays opaque')
+  broken = image; <at..u32>(opaque + 8) broken = 30
+  reader = .llbinmeta..catalog.bounded(reference broken,16777216,1000000)
+  call check(pos('invalid or unordered record',reader.error()) > 0,'unknown metadata record kind refuses')
+  broken = image; <at..u32>(opaque + 8) broken = 29
+  <at..i64>(opaque + 16) broken = <blen>(image)
+  reader = .llbinmeta..catalog.bounded(reference broken,16777216,1000000)
+  call check(pos('invalid or unordered record',reader.error()) > 0,'opaque execution record still checks payload extent')
+  return
 
 names: procedure = .void
   call check(llbinmeta..validname('é!?$@#.part') = 1,'pure name preserves Unicode and punctuation bytes')

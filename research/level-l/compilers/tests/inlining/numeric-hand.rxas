@@ -1,0 +1,121 @@
+/* Independent expanded target. The actual decimal quotient rounds to18
+ * significant digits. The same manual inline body runs first with3d, then0d;
+ * cold exit actions, not the handler, restore the owning caller's five fields. */
+.globals=0
+main() .locals=11
+  numsci 7,2,2
+  setnumfuz 2
+  setnumfrm 2
+  load r10,0
+  load r1,3d
+numeric_inline_begin:
+  .inlineregion 1,0
+  .inlinerange numeric_inline_begin,numeric_inline_end,1
+  getnumdgts r4
+  getnumfuz r5
+  getnumfrm r6
+  getnumcas r7
+  getnumstd r8
+numeric_inline_active:
+  .inlineexit 1,numeric_inline_active,numeric_inline_end,0,"digits",r4
+  .inlineexit 1,numeric_inline_active,numeric_inline_end,1,"fuzz",r5
+  .inlineexit 1,numeric_inline_active,numeric_inline_end,2,"form",r6
+  .inlineexit 1,numeric_inline_active,numeric_inline_end,3,"case",r7
+  .inlineexit 1,numeric_inline_active,numeric_inline_end,4,"standard",r8
+  setnumdgts 18
+  setnumfuz 0
+  setnumfrm 1
+  setnumcas 1
+  setnumstd 1
+  copy r0,r1
+  load r2,1d
+  ddiv r3,r2,r0
+  dtos r3
+  copy r9,r3
+  setnumdgts r4
+  setnumfuz r5
+  setnumfrm r6
+  setnumcas r7
+  setnumstd r8
+numeric_inline_end:
+  bne numeric_missing,r10,0
+  say r9
+  getnumdgts r3
+  bne numeric_bad,r3,7
+  getnumfuz r3
+  bne numeric_bad,r3,2
+  getnumfrm r3
+  bne numeric_bad,r3,2
+  getnumcas r3
+  bne numeric_bad,r3,2
+  getnumstd r3
+  bne numeric_bad,r3,2
+  load r3,"normal-restored"
+  say r3
+  sigbr numeric_caught,"DIVISION_BY_ZERO"
+  load r10,1
+  load r1,0d
+  br numeric_inline_begin
+numeric_caught:
+  getnumdgts r3
+  bne numeric_bad,r3,7
+  getnumfuz r3
+  bne numeric_bad,r3,2
+  getnumfrm r3
+  bne numeric_bad,r3,2
+  getnumcas r3
+  bne numeric_bad,r3,2
+  getnumstd r3
+  bne numeric_bad,r3,2
+  load r3,"cold-restored"
+  say r3
+  ret 0
+numeric_missing:
+  load r3,"missing-division-by-zero"
+  say r3
+  ret 1
+numeric_bad:
+  load r3,"numeric-context-not-restored"
+  say r3
+  ret 1
+normal_quotient() .locals=4 .expose=inlineprovider.quotient
+  .meta "inlineprovider.quotient"="b" ".string" normal_quotient() "p1=.decimal"
+  .meta "inlineprovider.quotient"=".inline" "LP1;prepared=prepared_quotient;arity=1;result=1"
+  numsci 18,1,1
+  copy r1,a1
+  load r2,1d
+  ddiv r3,r2,r1
+  dtos r3
+  ret r3
+prepared_quotient() .locals=9
+prepared_quotient_begin:
+  .inlineregion 2,0
+  .inlinerange prepared_quotient_begin,prepared_quotient_end,2
+  getnumdgts r4
+  getnumfuz r5
+  getnumfrm r6
+  getnumcas r7
+  getnumstd r8
+prepared_quotient_active:
+  .inlineexit 2,prepared_quotient_active,prepared_quotient_end,0,"digits",r4
+  .inlineexit 2,prepared_quotient_active,prepared_quotient_end,1,"fuzz",r5
+  .inlineexit 2,prepared_quotient_active,prepared_quotient_end,2,"form",r6
+  .inlineexit 2,prepared_quotient_active,prepared_quotient_end,3,"case",r7
+  .inlineexit 2,prepared_quotient_active,prepared_quotient_end,4,"standard",r8
+  setnumdgts 18
+  setnumfuz 0
+  setnumfrm 1
+  setnumcas 1
+  setnumstd 1
+  copy r1,a1
+  load r2,1d
+  ddiv r3,r2,r1
+  dtos r3
+  copy a0,r3
+  setnumdgts r4
+  setnumfuz r5
+  setnumfrm r6
+  setnumcas r7
+  setnumstd r8
+prepared_quotient_end:
+  ret

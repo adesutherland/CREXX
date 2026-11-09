@@ -1,0 +1,106 @@
+/* cREXX License (MIT). Language-neutral prepared target entry/exit convention. */
+options levelb
+namespace llrxasinline expose preparation descriptor
+import rxfnsb
+import llrxas
+import llrxascatalog
+
+/** Optional transport only; the normal callable signature remains separate. */
+descriptor: procedure = .string
+  arg name = .string, arity = .int, result = .int
+  if name = '' | length(name) > 1024 | verify(left(name,1),'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz_') <> 0 | verify(name,'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_') <> 0 | arity < 0 | arity > 65535 | (result <> 0 & result <> 1) then return ''
+  return 'LP1;prepared=' || name || ';arity=' || arity || ';result=' || result
+
+/** The producer supplies semantic numeric settings and the admitted body's
+ * canonical context inventory. This owner knows no language operation names,
+ * source AST, handler policy or reference algorithm. LP1 promises stable borrowed
+ * a1..N and output-only a0; the producer owns that promise and other exit duties.
+ * Optional cleanup is not necessary for a correct prepared body. */
+preparation: class
+  _name = .string
+  _arity = .int
+  _result = .int
+  _region = .int
+  _locals = .int
+  _saved = .int[]
+  _settings = .int[]
+  _mask = .int
+  _error = .string
+  *: factory
+    arg name = .string, arity = .int, result = .int, region = .int, locals = .int, reads = .int, writes = .int, settings = .int[]
+    combined = .int; field = .int; getter = .string; bit = .int; overlap = .int
+    catalog = .llrxascatalog..catalog; transport = .string
+    _name = name; _arity = arity; _result = result; _region = region
+    _locals = locals; _settings = settings
+    transport = descriptor(name,arity,result)
+    if transport = '' | region < 1 | locals < 1 | reads < 0 | writes < 0 | settings[0] <> 5 then do
+      _error = 'LL_RXAS_INLINE: invalid prepared contract'; return
+    end
+    if settings[1] < 1 | settings[2] < 0 | (settings[3] <> 1 & settings[3] <> 2) | (settings[4] <> 1 & settings[4] <> 2) | (settings[5] <> 1 & settings[5] <> 2) then do
+      _error = 'LL_RXAS_INLINE: invalid numeric snapshot'; return
+    end
+    assembler ior combined,reads,writes
+    assembler iand _mask,combined,31
+    if combined <idiv> 512 % 2 then _mask = 31
+    catalog = .llrxascatalog..catalog()
+    do field = 1 to 5
+      getter = word('getnumdgts getnumfuz getnumfrm getnumcas getnumstd',field)
+      bit = catalog.contextreadmask(catalog.find(getter,'R'))
+      assembler iand overlap,_mask,bit
+      if overlap = 0 then iterate
+      _saved[field] = _locals; _locals = _locals + 1
+    end
+    return
+  error: method = .string
+    return _error
+  locals: method = .int
+    return _locals
+  payload: method = .string
+    if _error <> '' then return ''
+    return descriptor(_name,_arity,_result)
+  entry: method = .void
+    arg target_ref = reference .llrxas..program
+    target = .llrxas..program; field = .int; order = .int
+    target = dereference target_ref
+    if _error <> '' then return
+    if _mask = 0 then return
+    call target.record(_name || '_begin:')
+    call target.record('.inlineregion',_region || ',0')
+    call target.record('.inlinerange',_name || '_begin,' || _name || '_end,' || _region)
+    do field = 1 to 5
+      if _saved[field] = 0 then iterate
+      call target.record(word('getnumdgts getnumfuz getnumfrm getnumcas getnumstd',field),'r' || _saved[field])
+    end
+    call target.record(_name || '_active:')
+    do field = 1 to 5
+      if _saved[field] = 0 then iterate
+      call target.record(word('setnumdgts setnumfuz setnumfrm setnumcas setnumstd',field),_settings[field] as .string)
+    end
+    order = 0
+    do field = 1 to 5
+      if _saved[field] = 0 then iterate
+      call target.record('.inlineexit',_region || ',' || _name || '_active,' || _name || '_end,' || order || ',"' || word('digits fuzz form case standard',field) || '",r' || _saved[field])
+      order = order + 1
+    end
+    return
+  returning: method = .void
+    arg target_ref = reference .llrxas..program, value = '', fallthrough = 0
+    target = .llrxas..program
+    target = dereference target_ref
+    if _error <> '' then return
+    if _result then call target.record('copy','a0,' || value)
+    if fallthrough = 0 then call target.record('br',_name || '_return')
+    return
+  exit: method = .void
+    arg target_ref = reference .llrxas..program
+    target = .llrxas..program; field = .int
+    target = dereference target_ref
+    if _error <> '' then return
+    call target.record(_name || '_return:')
+    do field = 1 to 5
+      if _saved[field] = 0 then iterate
+      call target.record(word('setnumdgts setnumfuz setnumfrm setnumcas setnumstd',field),'r' || _saved[field])
+    end
+    call target.record(_name || '_end:')
+    call target.record('ret')
+    return

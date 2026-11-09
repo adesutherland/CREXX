@@ -1,0 +1,89 @@
+/* Independent source calculation and effect order: 14, 9, 11, then mark1,
+ * mark2, pair12, then 1+2+3+4=10. Retain normal procedures and contracts. */
+.globals=0
+main() .locals=5
+  load r0,7
+  iadd r1,r0,r0
+  itos r1
+  say r1
+  load r2,2
+  iadd r1,r0,r2
+  itos r1
+  say r1
+  load r2,4
+  iadd r1,r2,r0
+  itos r1
+  say r1
+  /* Mark effects occur once each, before pair consumes their integer values. */
+  load r3,1
+  icopy r1,r3
+  itos r1
+  say r1
+  load r4,2
+  icopy r1,r4
+  itos r1
+  say r1
+  imult r1,r3,10
+  iadd r1,r1,r4
+  itos r1
+  say r1
+  /* The loop is expanded in this physical main, with fresh local backing. */
+  load r2,0
+  load r3,1
+  load r4,4
+main_sum_next:
+  bgt main_sum_done,r3,r4
+  iadd r2,r2,r3
+  iadd r3,r3,1
+  br main_sum_next
+main_sum_done:
+  icopy r1,r2
+  itos r1
+  say r1
+  ret 0
+twice() .locals=2
+  .meta "hand.twice"="b" ".int" twice() "value=.int"
+  copy r1,a1
+  iadd r1,r1,r1
+  ret r1
+choose() .locals=3
+  .meta "hand.choose"="b" ".int" choose() "?first=.int,second=.int"
+  brtpandt choose_present,a1,256
+  load r1,2
+  br choose_value
+choose_present:
+  copy r1,a1
+choose_value:
+  copy r2,a2
+  iadd r1,r1,r2
+  ret r1
+mark() .locals=3
+  .meta "hand.mark"="b" ".int" mark() "value=.int"
+  copy r1,a1
+  icopy r2,r1
+  itos r2
+  say r2
+  ret r1
+pair() .locals=4
+  .meta "hand.pair"="b" ".void" pair() "first=.int,second=.int"
+  copy r1,a1
+  copy r2,a2
+  load r3,10
+  imult r1,r1,r3
+  iadd r1,r1,r2
+  icopy r3,r1
+  itos r3
+  say r3
+  ret
+sumto() .locals=4
+  .meta "hand.sumto"="b" ".int" sumto() "limit=.int"
+  copy r1,a1
+  load r2,0
+  load r3,1
+sumto_next:
+  bgt sumto_done,r3,r1
+  iadd r2,r2,r3
+  iadd r3,r3,1
+  br sumto_next
+sumto_done:
+  ret r2

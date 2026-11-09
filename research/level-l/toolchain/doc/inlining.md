@@ -9,15 +9,17 @@ fallback; completed useful cleanup at the unchanged default 10M allowance failed
 The demand experiment did not establish sufficient elapsed benefit. A constrained
 hot-selector prototype retained its selected call behind an existing callback/
 physical-placement check; a genuinely simple contract-only linker alternative
-was **not evaluated**. None of this proves mathematical impossibility.
+was **not evaluated at that checkpoint**. The separately qualified compiler-prepared
+increment below now evaluates a bounded trusted-contract route. None of this
+proves mathematical impossibility.
 Reconsideration requires an order-of-magnitude practical cost improvement;
 smaller shared-library gains do not reopen this work. Their possible benefit
 to a future lightweight linker is unmeasured. This threshold commissions no
 new implementation or performance campaign.
 
 Preserve the inliner research source separately from the qualified Level L
-baseline. There is no active inliner tuning, withdrawal, implementation or further
-trace assignment. The [single plan](../PLAN.md) now owns the Level L baseline and
+baseline. There is no active tuning, withdrawal, implementation or further
+trace assignment for that general inliner. The [single plan](../PLAN.md) owns the Level L baseline and
 ordinary-optimization work. The approval/qualification inventory there decides
 which unfinished shared facilities must leave the baseline or receive explicit
 completion approval; a frozen research label is not baseline acceptance.
@@ -29,10 +31,13 @@ history. The [IR guide](../../../../langtools/doc/ir-design.md) and
 [RXAS](../../../../docs/ai-context/RXAS_ASSEMBLER.md) and
 [RXLINK](../../../../docs/ai-context/RXLINK_LINKER.md) own execution and formats.
 
-## Future compiler-produced inline form — discussion principles
+## Compiler-produced inline form — separate selected approach
 
-A separate future approach may generate a normal callable and an ABI-normalized
-inline form from the same compiler IR. The compiler owns all semantic
+A distinct [approved increment](../PLAN.md#current-action--compiler-prepared-inlining)
+selects a normal callable and an ABI-normalized inline form from the existing
+research G static procedural IR, shared generic cloning and a bounded mechanical
+native linker consumer. Its concrete reviewed contract and implementation status
+live in that plan. Its selected functional panel is qualified locally. The compiler owns all semantic
 normalization: argument/result and reported alias contracts, required COPY
 effects, owned lifetimes, one normal continuation, and numeric and signal
 entry/exit guarantees. Signal policy must remain untouched or be restored on
@@ -52,9 +57,11 @@ contract against the exact resulting body.
 
 Signal-raise enumeration and exhaustive origin/timing/destination analysis are
 not required. Hotness is selection policy, separate from semantic authority.
-These principles select no concrete metadata format, ISA or implementation and
-do not reopen the stopped general inliner. The lightweight alternative remains
-unevaluated.
+The selected LP1 payload reuses the optional compiler-inline envelope while
+remaining distinct from native RXC's I4–I7 AST templates. It introduces no new
+RXBIN record or ISA and does not reopen the stopped general inliner. The current
+increment must demonstrate useful actual expansion; the old retained-call
+prototype did not evaluate this approach.
 
 ## Outcome, placement and core boundary
 

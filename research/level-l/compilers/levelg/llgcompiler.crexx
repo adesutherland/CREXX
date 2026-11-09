@@ -6,6 +6,7 @@ import lltfrontend
 import lltrxas
 import llir
 import llirservices
+import llirinline
 import llsource
 import llcompilercontracts
 
@@ -22,6 +23,9 @@ request: class
   _budget = .int
   _optimise = .int
   _emission = .llir..module
+  _inlineinput = .llir..module
+  _inlineregions = .object[]
+  _inlineorigins = .object[]
   _ready = .int
   _error = .string
   _offset = .int
@@ -45,11 +49,58 @@ request: class
         _error = change.message(); return
       end
       _emission = change.result()
+      call inlinecalls()
+      if _error <> '' then return
     end
-    _backend = .lltrxas..compilation(_emission,_path,_bytes,_registers)
+    _backend = .lltrxas..compilation(_emission,_path,_bytes,_registers,_inlineregions,_inlineorigins)
     if _backend.status() <> 0 then do
       _error = _backend.error(); _offset = _backend.offset()
     end
+    return
+  /** Only this compiler resolves its language calls. The shared owner receives
+   * original exact sites and complete formal-to-input maps, never family policy.
+   * One original generation is selected; cloned calls are not revisited. */
+  inlinecalls: method = .void
+    edit = .llirinline..request; store = .llir..arena; op = .llir..opview
+    id = .int; callee = .int; fn = .int; supplied = .int; formal = .int; ordinal = .int
+    target = .string; reason = .string; mask = .binary; mapping = .int[]; empty = .int[]
+    change = .llirservices..change; region = .llirinline..region
+    _inlineinput = _emission
+    edit = .llirinline..request(reference _inlineinput,_budget,1000000,_bytes)
+    store = dereference _inlineinput.storage()
+    do id = 1 to store.count(3)
+      op = _inlineinput.operation(id)
+      if left(op.name(),12) <> 'crexx.calls.' then iterate
+      if op.attribute('package') as .string <> '' then iterate
+      target = op.attribute('target') as .string; callee = 0
+      do fn = 1 to store.count(1)
+        if store.text(store.get(1,fn,1)) = target then do; callee = fn; leave; end
+      end
+      if callee = 0 then do; _error = 'LL_COMPILER_LOWERING: missing local inline target'; return; end
+      /* Direct recursion retains the real call; other selected original sites
+       * receive just one finite clone generation. */
+      if store.get(2,op.blockid(),1) = callee then iterate
+      mask = op.attribute('presence'); supplied = 0; mapping = empty
+      do formal = 1 to <blen>(mask)
+        ordinal = 0
+        if <at..u8>(formal - 1) mask then do; supplied = supplied + 1; ordinal = supplied; end
+        mapping[formal] = ordinal
+      end
+      reason = edit.select(id,callee,mapping)
+      /* Missing optional representability retains that site. Map/owner/limit
+       * failures invalidate the batch and are reported by change(). */
+      if reason <> '' & pos('LL_IR_INLINE_UNKNOWN:',reason) <> 1 then leave
+    end
+    change = edit.change()
+    if change.status() = 'invalid' | change.status() = 'limit' then do
+      _error = change.message(); return
+    end
+    do ordinal = 1 to edit.regions()
+      region = edit.region(ordinal)
+      _inlineregions[ordinal] = region as .object
+      _inlineorigins[ordinal] = _inlineinput.operation(region.site()).origin() as .object
+    end
+    _emission = change.result()
     return
   status: method = .int
     call run(); return _error <> ''

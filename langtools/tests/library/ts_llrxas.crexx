@@ -3,6 +3,7 @@ options levelb
 import rxfnsb
 import llrxas
 import llrxascatalog
+import llrxasinline
 
 main: procedure = .int
   failures = 0
@@ -30,6 +31,38 @@ main: procedure = .int
   failures = failures + check(catalog.signalstate(addop) = 1 & catalog.signalphase(addop) = 1 & catalog.signalnames(addop) = 'OVERFLOW_UNDERFLOW','checked integer addition signals before writing')
   sayop = catalog.find('say','R')
   failures = failures + check(catalog.signalstate(sayop) = 2,'native unknown host signal stays unknown')
+
+  inventory = .llrxas..program(2,2)
+  call inventory.record('load','r1,7')
+  failures = failures + check(inventory.contextreadmask() = 0 & inventory.contextwritemask() = 0,'plain integer body has no numeric context duty')
+  call inventory.record('getnumdgts','r1'); call inventory.record('setnumfuz','0')
+  failures = failures + check(inventory.contextreadmask() = 1 & inventory.contextwritemask() = 2,'independent DIGITS-read and FUZZ-write inventory')
+  call inventory.record('not_an_instruction','r1')
+  failures = failures + check(inventory.contextreadmask() = 512 & inventory.contextwritemask() = 512,'invalid admitted prefix cannot certify absent context')
+
+  numericvalues = .int[]; numericvalues[1] = 18; numericvalues[2] = 0; numericvalues[3] = 1; numericvalues[4] = 1; numericvalues[5] = 1
+  prepared = .llrxasinline..preparation('prepared_leaf',0,1,1,2,0,0,numericvalues)
+  target = .llrxas..program(prepared.locals(),2)
+  call target.record('prepared_leaf()','.locals=2')
+  call prepared.entry(reference target)
+  call target.record('load','r1,7')
+  call prepared.returning(reference target,'r1',1)
+  call prepared.exit(reference target)
+  result = target.finish()
+  /* Handwritten target: one literal, a COPY into captured output, final RET.
+   * The labels only name the common continuation. No numeric/cleanup entry. */
+  failures = failures + check(prepared.error() = '' & prepared.locals() = 2 & prepared.payload() = 'LP1;prepared=prepared_leaf;arity=0;result=1','neutral LP1 shape and zero-duty storage')
+  failures = failures + check(result.valid() & result.records() = 6,'handwritten scalar prepared target record extent')
+  if result.valid() & result.records() = 6 then failures = failures + check(result.text(2) = 'load r1,7' & result.text(3) = 'copy a0,r1' & result.text(4) = 'prepared_leaf_return:' & result.text(5) = 'prepared_leaf_end:' & result.text(6) = 'ret','handwritten scalar prepared target has no frame/window/context scaffolding')
+  prepared = .llrxasinline..preparation('prepared_digits',0,0,2,2,1,0,numericvalues)
+  failures = failures + check(prepared.error() = '' & prepared.locals() = 3,'DIGITS duty saves only DIGITS, not an unrelated FUZZ field')
+  numericvalues[2] = 18
+  prepared = .llrxasinline..preparation('independent_fuzz',0,0,3,2,1,0,numericvalues)
+  failures = failures + check(prepared.error() = '' & prepared.locals() = 3,'ordinary RXAS allows inherited FUZZ independently of DIGITS')
+  numericvalues[1] = 0
+  prepared = .llrxasinline..preparation('invalid_snapshot',0,0,4,2,1,0,numericvalues)
+  failures = failures + check(pos('invalid numeric snapshot',prepared.error()) > 0 & prepared.payload() = '','invalid producer snapshot exposes no prepared transport')
+  failures = failures + check(llrxasinline..descriptor('1invalid',0,0) = '','prepared carrier requires an ordinary identifier')
 
   target = .llrxas..program(5,4)
   call target.record('demo()','.locals=5 .expose=sample',7)

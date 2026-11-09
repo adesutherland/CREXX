@@ -721,6 +721,8 @@ program: class
   _prepared = .int
   _kernel = .assignment
   _resets = .object[]
+  _contextreads = .int
+  _contextwrites = .int
   *: factory
     arg virtualLocals = .int, registerBudget = .int, workBudget = 1000000
     _virtual = virtualLocals; _budget = registerBudget; _work = workBudget
@@ -736,6 +738,17 @@ program: class
     _work = _work - cost; return 1
   error: method = .string
     return _error
+  /** Catalogue context inventory over the admitted records, not point facts.
+   * An invalid prefix cannot certify absent duties. UNKNOWN is dependency top. */
+  contextreadmask: method = .int
+    if _error <> '' then return 512
+    return _contextreads
+  contextwritemask: method = .int
+    if _error <> '' then return 512
+    return _contextwrites
+  remainingwork: method = .int
+    if _error <> '' then return 0
+    return max(0,_work)
   candidate: method = .void
     arg virtual = .int, kind = 'integer'
     if _sealed then do; _error = 'LL_RXAS_STATE: target already sealed'; return; end
@@ -788,6 +801,10 @@ program: class
     end
     opcode = item.opcode()
     if opcode >= 0 then do
+      bits = _catalog.contextreadmask(opcode)
+      assembler ior _contextreads,_contextreads,bits
+      bits = _catalog.contextwritemask(opcode)
+      assembler ior _contextwrites,_contextwrites,bits
       implicit = _catalog.field(opcode,5) as .int
       /* Numeric addressing and policy changes may observe any frame cell. */
       if implicit = 1 | implicit = 2 | _catalog.field(opcode,26) <> '0' | _catalog.unbounded(opcode) then _identity = 1

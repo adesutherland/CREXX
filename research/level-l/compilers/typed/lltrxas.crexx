@@ -8,7 +8,9 @@ import llcompilercontracts
 import llsource
 import llrxastext
 import llrxas
+import llrxasinline
 import llirgraph
+import llirinline
 
 /** A compile owns its source graph and emits only a fully checked output.
  * Fixed owners and the disjoint call window retain their identities; explicit
@@ -52,10 +54,23 @@ compilation: class
   _recordbytes = .int
   _writer = .llir..writer
   _output = .llir..output
+  _prepared = .int
+  _preparation = .llrxasinline..preparation
+  _returnfallthrough = .int
+  _inlineregions = .object[]
+  _inlineorigins = .object[]
+  _operationframes = .int[]
+  _definedframes = .int[]
+  _activeframe = .int
+  _segment = .int
+  _segmentlabel = .string
+  _segmentinstructions = .int
   *: factory
-    arg graph = .llir..module, artifacts = .string, bytes = 67108864, registers = 65536
+    arg graph = .llir..module, artifacts = .string, bytes = 67108864, registers = 65536, ?regions = .object[], ?callsites = .object[]
     _graph = graph; _path = artifacts; _limit = bytes; _reglimit = registers
     _ready = 0; _error = ''; _origin = 0; _offset = 0
+    if ?regions then _inlineregions = regions
+    if ?callsites then _inlineorigins = callsites
     return
   fail: method = .void
     arg reason = .string
@@ -77,12 +92,16 @@ compilation: class
   emit: method = .void
     arg mnemonic = .string, operands = ''
     if _error <> '' then return
-    if _sizing then return
+    if _sizing then do
+      if _prepared then call _target.record(mnemonic,operands,_origin)
+      return
+    end
     _recordbytes = _recordbytes + length(mnemonic) + length(operands) + 2
     if _recordbytes > _limit then do
       call fail('LIMIT: selected output exceeds output.bytes budget'); return
     end
     call _target.record(mnemonic,operands,_origin)
+    if _activeframe > 0 & left(mnemonic,1) <> '.' & right(mnemonic,1) <> ':' & right(mnemonic,2) <> '()' then _segmentinstructions = _segmentinstructions + 1
     return
   reg: method = .string
     arg index = .int
@@ -170,10 +189,13 @@ compilation: class
     i = .int
     if destination = '' then destination = reg(_scratch)
     if _sizing then do
-      _maxargs = max(_maxargs,count); return
+      _maxargs = max(_maxargs,count)
+      if _prepared = 0 then return
     end
-    if count < 0 | count > _locals - _callbase - 1 then do
-      call fail('REGISTER: call window exceeds frame'); return
+    if _sizing = 0 then do
+      if count < 0 | count > _locals - _callbase - 1 then do
+        call fail('REGISTER: call window exceeds frame'); return
+      end
     end
     call emit('load',reg(_callbase) || ',' || count)
     do i = 1 to count
@@ -249,6 +271,7 @@ compilation: class
     if _ready then return
     _ready = 1; _phase = 'admission'
     i = .int
+    regionindex = .int; region = .llirinline..region; clonedop = .int
     do
       if _graph.error() <> '' then do; _error = _graph.error(); return; end
 
@@ -275,6 +298,12 @@ compilation: class
         call checkoperation(op,expected)
         if _error <> '' then return
       end
+      do regionindex = 1 to _inlineregions[0]
+        region = _inlineregions[regionindex] as .llirinline..region
+        do clonedop = region.first() to region.last()
+          if clonedop > 0 then _operationframes[clonedop] = regionindex
+        end
+      end
       _phase = 'entry'; _writer = .llir..writer(_limit)
       call _writer.line('.globals=0')
       _origin = 0; _sizing = 0; _scratch = -1; _location = -1; _recordbytes = 0
@@ -292,8 +321,12 @@ compilation: class
       if _error <> '' then return
       end
       do f = 1 to store.count(1)
-        _phase = 'function ' || f; _fn = f; call procedurebody()
+        _phase = 'function ' || f; _fn = f; _prepared = 0; call procedurebody()
         if _error <> '' then return
+        if store.text(store.get(1,f,1)) <> '$MAIN' then do
+          _prepared = 1; call procedurebody()
+          if _error <> '' then return
+        end
       end
       do i = 1 to _names[0]
         signature = _signatures[i] as .llcompilercontracts..signature
@@ -331,6 +364,7 @@ compilation: class
   procedurebody: method = .void
     i = .int; b = .int; id = .int; op = .llir..opview
     blockindex = .int; slotindex = .int; operationindex = .int; valuetype = .string
+    reads = .int; writes = .int; targetwork = .int; numericvalues = .int[]; prefix = .string; payload = .string
     store = dereference _store; blocks = .int[]
     _phase = 'default planning'
     valueid = .int; name = .string
@@ -347,6 +381,10 @@ compilation: class
     _phase = 'slot allocation'; next = 1
     do slotindex = 1 to _index.functionslots(_fn)
       i = _index.functionslot(_fn,slotindex)
+      /* Shared forwarding can leave an unobserved source/temporary store.
+       * G slots have no address or reflective/TRACE consumer; keep input
+       * producers but allocate no target backing when no core read remains. */
+      if _index.slotreads(i) = 0 then do; _slots[i] = 0; iterate; end
       _slots[i] = next; next = next + 1
     end
     _phase = 'value allocation'; emptycandidates = .int[]; _candidates = emptycandidates
@@ -368,6 +406,10 @@ compilation: class
      * therefore participate without a second arity table to maintain. */
     _phase = 'frame planning'; _scratch = next; _location = next + 1; _callbase = next + 2
     _maxargs = -1; _needsscratch = 0; _sizing = 1; _fallthrough = 0
+    /* Reuse checked admission for the selected-body context inventory. This
+     * bounded draft is not finalized/allocated and contains no artificial
+     * numeric entry setup. The selector remains the sole opcode producer. */
+    if _prepared then _target = .llrxas..program(1000000,_reglimit,1000000)
 
     do i = 1 to blocks[0] while _error = ''
       id = store.get(2,blocks[i],2)
@@ -379,12 +421,24 @@ compilation: class
     end
     _sizing = 0
     if _error <> '' then return
+    reads = 0; writes = 0; targetwork = 1000000
+    if _prepared then do
+      if _target.error() <> '' then do; call fail('TARGET: ' || _target.error()); return; end
+      reads = _target.contextreadmask(); writes = _target.contextwritemask()
+      targetwork = _target.remainingwork()
+    end
     _phase = 'frame limits'; _scratch = -1; _location = -1; _callbase = -1
     if _needsscratch then do; _scratch = next; next = next + 1; end
 
     if _maxargs >= 0 then do; _callbase = next; next = next + _maxargs + 1; end
     _locals = next
-    _target = .llrxas..program(_locals,_reglimit,1000000)
+    if _prepared then do
+      numericvalues[1] = 18; numericvalues[2] = 0; numericvalues[3] = 1; numericvalues[4] = 1; numericvalues[5] = 1
+      _preparation = .llrxasinline..preparation('llp' || _fn,store.get(1,_fn,5),store.get(1,_fn,2) <> 1,_fn,_locals,reads,writes,numericvalues)
+      if _preparation.error() <> '' then do; call fail(_preparation.error()); return; end
+      _locals = _preparation.locals()
+    end
+    _target = .llrxas..program(_locals,_reglimit,targetwork)
     if _callbase >= 0 then call _target.window(_callbase,_locals - _callbase)
     do i = 1 to _candidates[0]
       call _target.candidate(_candidates[i],'integer')
@@ -392,8 +446,9 @@ compilation: class
     end
     _origin = 0
     declaration = '.locals=' || _locals
-    if store.get(1,_fn,6) > 0 then declaration = declaration || ' .expose=' || store.text(store.get(1,_fn,6))
-    call emit('llf' || _fn || '()',declaration)
+    if _prepared = 0 & store.get(1,_fn,6) > 0 then declaration = declaration || ' .expose=' || store.text(store.get(1,_fn,6))
+    prefix = 'llf'; if _prepared then prefix = 'llp'
+    call emit(prefix || _fn || '()',declaration)
     call clearsource()
     _routine = store.text(store.get(1,_fn,1))
     _phase = 'signature'; args = ''; first = store.get(1,_fn,4)
@@ -404,27 +459,75 @@ compilation: class
     end
     _phase = 'metadata'; name = 'llprogram.' || store.text(store.get(1,_fn,1))
     if store.get(1,_fn,6) > 0 then name = store.text(store.get(1,_fn,6))
-    call emit('.meta',llrxastext..quote(name as .binary) || '="b" ' || llrxastext..quote(targettype(store.get(1,_fn,2)) as .binary) || ' llf' || _fn || '() ' || llrxastext..quote(args as .binary))
-    /* Default typed profile; Classic helpers install their explicit snapshots. */
-    call emit('numsci','18,1,1')
+    if _prepared then call _preparation.entry(reference _target)
+    else do
+      call emit('.meta',llrxastext..quote(name as .binary) || '="b" ' || llrxastext..quote(targettype(store.get(1,_fn,2)) as .binary) || ' llf' || _fn || '() ' || llrxastext..quote(args as .binary))
+      if _routine <> '$MAIN' then do
+        payload = llrxasinline..descriptor('llp' || _fn,store.get(1,_fn,5),store.get(1,_fn,2) <> 1)
+        call emit('.meta',llrxastext..quote(name as .binary) || '=".inline" ' || llrxastext..quote(payload as .binary))
+      end
+      /* This language profile owns the snapshot; the shared prepared owner
+       * installs only fields needed by the selected body. */
+      call emit('numsci','18,1,1')
+    end
 
-    if store.get(1,_fn,3) <> blocks[1] then call emit('br','llb' || store.get(1,_fn,3))
+    if store.get(1,_fn,3) <> blocks[1] then call emit('br',blocklabel(store.get(1,_fn,3)))
     do blockindex = 1 to blocks[0]
       b = blocks[blockindex]; _fallthrough = 0
       if blockindex < blocks[0] then _fallthrough = blocks[blockindex + 1]
-      _origin = 0; call emit('llb' || b || ':')
+      _origin = 0; call emit(blocklabel(b) || ':')
       /* Predecessors can carry different dynamic location state. */
       _lastsource = ''; _lastlocation = ''
       id = store.get(2,b,2)
       do while id > 0 & _error = ''
         op = _graph.operation(id); _origin = op.origin().id(); _offset = op.origin().first()
+        call inlineframe(id)
         if _deferred[id] = 0 then call source(op.origin())
+        _returnfallthrough = blockindex = blocks[0]
         call selectop(op)
         id = store.get(3,id,3)
       end
+      call endinlineframe()
     end
-
+    if _prepared then call _preparation.exit(reference _target)
     call flush()
+    return
+  blocklabel: method = .string
+    arg block = .int
+    if _prepared then return 'llpb' || block
+    return 'llb' || block
+  /** Generic clone coordinates name disjoint physical segments, not a false
+   * numeric-ID interval in the emitted stream. Metadata has no executable frame. */
+  inlineframe: method = .void
+    arg operation = .int
+    ordinal = .int; frame = .int; savedorigin = .int; module = .string; routine = .string
+    region = .llirinline..region; callsite = .llir..origin
+    ordinal = _operationframes[operation]
+    frame = ordinal
+    if ordinal > 0 & _prepared then frame = frame + _inlineregions[0]
+    if frame = _activeframe then return
+    call endinlineframe()
+    if frame = 0 then return
+    region = _inlineregions[ordinal] as .llirinline..region
+    callsite = _inlineorigins[ordinal] as .llir..origin
+    savedorigin = _origin; _origin = callsite.id(); _lastsource = ''
+    call source(callsite)
+    if _definedframes[frame] = 0 then do
+      module = llcompilercontracts..sourcename(_graph.operation(region.first()).origin().filename())
+      routine = _graph.function(region.callee()).name()
+      call emit('.inlineframe',frame || ' 0 ' || llrxastext..quote(module as .binary) || ' ' || llrxastext..quote(routine as .binary) || ' ' || _origin)
+      _definedframes[frame] = 1
+    end
+    _origin = savedorigin; _activeframe = frame; _segment = _segment + 1
+    _segmentlabel = 'llinline_segment' || _segment
+    call emit(_segmentlabel || '_begin:')
+    _segmentinstructions = 0
+    return
+  endinlineframe: method = .void
+    if _activeframe = 0 then return
+    call emit(_segmentlabel || '_end:')
+    if _segmentinstructions > 0 then call emit('.inlinemap',_segmentlabel || '_begin,' || _segmentlabel || '_end,' || _activeframe)
+    _activeframe = 0; _segmentinstructions = 0
     return
   /** Explicit no-source anchor prevents generated entries/handlers inheriting
    * the last authored record of a preceding routine. */
@@ -483,11 +586,12 @@ compilation: class
     return
   selectop: method = .void
     arg op = .llir..opview
+    constantview = .llir..valuehandle; returntext = .string
     store = dereference _store; name = op.name(); dest = result(op); id = op.id()
     if _deferred[id] > 0 then return
     select
       when name = 'core.constant' then do
-        value = op.result(); type = typename(value.type().id()); bytes = value.bytes()
+        constantview = op.result(); type = typename(constantview.type().id()); bytes = constantview.bytes()
         schema = dereference _canonical.data(); typeid = schema.typeindex(type)
         if typeid = 0 then do; call fail('LOWERING: unsupported constant type ' || type); return; end
         codec = schema.codec(typeid) as .llir..typecodec
@@ -511,6 +615,7 @@ compilation: class
       end
       when name = 'core.optionalargument' then do
         label = 'llarg' || id; ordinal = store.get(3,id,12)
+        if _prepared then label = 'llparg' || id
         call emit('brtpandt',label || '_present,a' || ordinal || ',256')
         producer = store.get(4,op.input(1).id(),1)
         if _deferred[producer] = id then do
@@ -528,18 +633,30 @@ compilation: class
         call emit(mnemonic,dest || ',' || reg(_slots[slot]))
       end
       when name = 'core.store' then do
-        slot = store.get(3,id,12); mnemonic = 'copy'; dest = reg(_slots[slot])
-        call emit(mnemonic,dest || ',' || input(op))
+        slot = store.get(3,id,12)
+        if _index.slotreads(slot) > 0 then do
+          mnemonic = 'copy'; dest = reg(_slots[slot])
+          call emit(mnemonic,dest || ',' || input(op))
+        end
       end
       when name = 'core.jump' then do
-        if op.successor(1) <> _fallthrough then call emit('br','llb' || op.successor(1))
+        if op.successor(1) <> _fallthrough then call emit('br',blocklabel(op.successor(1)))
       end
       when name = 'core.branch' then do
-        call emit('brt','llb' || op.successor(1) || ',' || input(op))
-        if op.successor(2) <> _fallthrough then call emit('br','llb' || op.successor(2))
+        call emit('brt',blocklabel(op.successor(1)) || ',' || input(op))
+        if op.successor(2) <> _fallthrough then call emit('br',blocklabel(op.successor(2)))
       end
       when name = 'core.return' then do
-        if op.inputs() then call emit('ret',input(op))
+        if _prepared & _sizing then do
+          /* Inventory the actual prepared transfer, not a physical RET's
+           * distinct frame contract. Its final void seam has no context duty. */
+          if op.inputs() then call emit('copy','a0,' || input(op))
+        end
+        else if _prepared then do
+          returntext = ''; if op.inputs() then returntext = input(op)
+          call _preparation.returning(reference _target,returntext,_returnfallthrough)
+        end
+        else if op.inputs() then call emit('ret',input(op))
         else call emit('ret')
       end
       otherwise do

@@ -6,7 +6,7 @@ revision-bound facts, flow analysis, semantic-service dispatch and atomic
 transformations. Both are Level B modules in `rxfnsl`.
 
 The optional `rxfnsl-analysis` package adds `llgraphobserve`, `llirgraph`,
-`llirssa`, `llirssair` and `llireffects`, with
+`llirssa`, `llirssair`, `llireffects` and `llirinline`, with
 no cREXX frontend, runtime or instruction dependency. The separately selected
 [`rxfnsl-rxas` package](rxas-design.md) supplies instruction records and register
 assignment. Neither enters the core image or grammar bootstrap. Source-language
@@ -1095,6 +1095,81 @@ Replacement constants/branches have derived origins; retained operations keep
 their attributes and origins. The source graph stays immutable, and analyses
 must be recreated for the returned revision. No externally supplied sparse fact
 is treated as a proof by this pipeline.
+
+## Inline resolved procedural IR
+
+`llirinline` is an optional, language-neutral graph transformation in
+`rxfnsl-analysis.rxbin`. It depends on the core IR owners, with no dependency
+on graph solvers, RXAS, source grammars or a particular call family. A frontend
+resolves each selected call and supplies its ordinary by-value convention:
+
+```rexx
+import llirinline
+edit = .llirinline..request(reference graph,1000000,1000000,67108864)
+formalInputs = .int[]
+formalInputs[1] = 1
+formalInputs[2] = 0 /* omitted optional formal */
+reason = edit.select(call_operation_id,callee_function_id,formalInputs)
+change = edit.change()
+```
+
+Every formal maps to one original call-input ordinal, or zero for omission.
+The map must account for every call input exactly once. Required presence,
+input/result types, result arity and ordinary next continuation are checked.
+There is no generic built-in CALL operation: the adapter promises that its
+resolved extension has the callee's by-value argument/result semantics and
+that moving the body preserves invocation-specific numeric, signal, binding,
+ownership and observation duties. Exposed aliases, variadic conventions,
+activation protocols or hidden invocation state need an actual language-owned
+adapter contract; the generic clone does not infer them from operation names.
+
+The first profile clones all existing scalar types, typed slots, ordinary
+blocks, ordered edges, attributes and source provenance. A straight-line
+callee ending in one return expands in the caller block and maps the immutable
+return value directly. A callee CFG captures actual values once in typed private
+slots, maps all local storage, sends normal returns through one result slot and
+continuation, and spills only original caller values used across an actual
+split. Optional reads select the supplied value or the existing eager fallback;
+`hasarg` retains original presence. Callee origins remain primary, with the
+removed callsite retained as an ordered contributor. Original normal functions
+remain available. Only original selected sites expand: calls copied inside a
+callee remain ordinary calls, so this is one generation, not recursive
+whole-program expansion.
+
+Invocation-wide `core.protect` cannot simply be copied past a removed return;
+it retains the call with `LL_IR_INLINE_UNKNOWN` until an adapter has a scoped
+protection contract. Unknown continuations likewise retain that site. Read
+`refusal(operation_id)` for its exact reason. A malformed resolved map is
+`invalid`; insufficient work or logical storage is `limit`. Selection,
+inventory and reconstruction share the same cumulative work allowance; planning
+storage and the output arena share the logical-byte cap. These bounds do not
+describe VM heap/RSS. An empty selection performs no graph inventory.
+
+`change()` returns the ordinary `llirservices.change` protocol. A candidate
+is published only after complete freeze/verification; failure retains the
+original graph. The exact source reference/revision must remain live and
+unchanged through publication and coordinate queries. Equal saved bytes from a
+copied or replaced owner confer no authority. Obtain region coordinates before
+replacing that source variable, or retain a separate stable source field.
+
+`regions()` and `region(i)` describe each successful expansion. A region exposes
+`site`, `callee`, `entry`, `continuation`, inclusive `first`/`last` operation IDs,
+and `blocks`/`block(i)`, `slots`/`slot(i)`, `values`/`value(i)` and
+`exits`/`exit(i)`. An identity expansion can have zero operation extent. These
+coordinates belong to that exact returned revision; a later transformation
+must remap them. Backends map actual emitted segments, rather than assuming
+numeric IDs form one physical range. Coordinates are structural data, not a
+proof of cleanup or authority to insert NULL, ENDLIFE, state saves or VM frames.
+
+The current research G adapter supplies the existing fixed typed procedural
+profile, not a new B frontend or Classic C activation lowering. Its lack of
+reference creation and local policy setters means no invented logical lifetime
+or signal-restoration duty. A normal/prepared target emitter still owns actual
+numeric dependencies, result COPY and truthful inline diagnostics. The
+[independent neutral fixture](../tests/library/ts_llirinline.crexx) compares
+original, handwritten and transformed graphs for direct results, returning
+control, omission/presence and exact byte values, with atomic limit/map and
+stale-owner refusals. Registration does not establish unrun qualification.
 
 ## Saved forms and numeric storage
 
