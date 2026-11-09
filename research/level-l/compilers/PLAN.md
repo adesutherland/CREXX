@@ -1,5 +1,18 @@
 # Classic C research closure
 
+## Cross-component baseline review
+
+The approved [baseline review](../toolchain/PLAN.md#coherent-level-l-baseline-review)
+coordinates the next code, architecture and user-guide review of shared Level L,
+implemented RXAS services and research compilers. Review C/G implementation and
+shared dependencies against their actual profiles, including analysis-strategy
+use, runtime ownership and documented commands. Existing C acceptance below
+remains complete for its stated scope; review findings do not imply new B/G
+features, self-hosting or universal conformance. Material repairs and subsequent
+baseline QA will be selected from the consolidated findings, rather than starting
+another full test campaign during the review. This plan retains compiler-owned
+contracts and criteria; the coordination section introduces no competing scope.
+
 ## Vision and current scope
 
 The bounded C research acceptance is complete for the stated profile, selected

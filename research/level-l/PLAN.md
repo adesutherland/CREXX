@@ -1,5 +1,15 @@
 # Level L language tooling research — 10 October 2026
 
+## Cross-component baseline review
+
+The approved [baseline review](toolchain/PLAN.md#coherent-level-l-baseline-review)
+coordinates shared Level L, implemented RXAS services and research-compiler
+code, architecture and user-guide reviews. Existing criteria here remain owned
+by this programme. The review includes explicit supported SSA/non-SSA choice,
+with the retained point-flow engine preferred and future automatic selection
+dependent on broader profiling data. It does not select new parser algorithms,
+an ISA/API change, an inliner restart or wider qualification by implication.
+
 ## Supporting increment: optional captured comment regions
 
 The optional parser-side B/L integration is owned by DSLSH's
