@@ -1,10 +1,14 @@
-# Level L RXAS target package
+# Level L RXAS services
 
 `rxfnsl-rxas` is an optional Level L package for programs that select RXAS
 instructions. It supplies `llrxascatalog` for the canonical instruction
 description and `llrxas` for checked target records, whole-register assignment
 and RXAS rendering. A compiler, code generator or another tooling program can
 use it independently of the research Classic compiler.
+
+The broader Level L RXAS services also include the optional typed-target and
+text-I/O images described below. This descriptive name does not claim a
+standalone Level L/B assembler or linker.
 
 The general IR, graph analysis and semantic proof services have their own
 [IR guide](ir-design.md). Source-language evaluation rules belong to their
@@ -307,11 +311,25 @@ contract integration, not a RET opcode permission list or scalar/flag coupling.
 `rxfnsl-target` is a separate optional research image, built explicitly with
 `cmake --build cmake-build-debug --target rxfnsl_target`. It contains `lltarget`,
 `lltargettransfer`, `lltargetcfg`, `lltargetremap`, `lltargetflow`,
-`lltargetbodyview`, `lltargetsummary`, `lltargetnormalize` and `lltargetcleanup`. Its import/runtime
+`llrxasssa`, `lltargetbodyview`, `lltargetsummary`, `lltargetnormalize` and `lltargetcleanup`. Its import/runtime
 closure includes the core, analysis and RXAS images plus `library.rxbin`.
-Enable `CREXX_BUILD_TARGET_IO=ON` and build `rxfnsl_target_io` for the prepared
-RXAS grammar and `llrxasinput`/`llrxasoutput` adapters. Parsing requests use the
-prepared grammar and never invoke a native assembler or source compiler.
+Enable `CREXX_BUILD_TARGET_IO=ON` for complete opt-in build/install registration
+of both target images. `rxfnsl_target_io` builds the prepared RXAS grammar and
+`llrxasinput`/`llrxasoutput` adapters with the target prerequisite; `stage-product`
+prepares their complete normal installation closure. Normal `cmake --install`
+then installs both images and the existing core, analysis, RXAS and
+`llrxastext.rxbin` helper dependencies. With the option off, explicit build-tree
+target use remains available, while ordinary installation and the four-image
+`stage-l-libraries` closure remain unchanged. Parsing requests use the prepared
+grammar and never invoke a native assembler or source compiler.
+
+Ordinary label identity uses `llrxas..symbolkey`: ASCII A–Z fold to a–z and
+other bytes remain exact. Legacy allocation, typed construction/CFG validation,
+label relocation and diagnostic indexes use the same keys. Folded duplicate
+labels are invalid module-wide. Original legacy/direct typed record spelling
+and literal bytes remain intact; the text reader retains its established
+ordinary-symbol normalization. This rule does not change quoted-name,
+procedure-provider or literal identity.
 
 This shared layer is independent of an inliner. It owns module records and
 providers, typed relocation, graph/policy/exit analysis, storage and subvalue
@@ -347,8 +365,9 @@ Logical-work reductions and emitted instruction counts alone establish no
 elapsed-time gain. The plan records the bounded Release-panel result separately
 from general optimizer readiness.
 
-The sparse component SSA implementation remains an **unqualified candidate**
-for replacement. Its native-derived kernel, typed-IR/RXAS consumers and native
+The sparse component SSA implementation is a **functionally qualified explicit
+alternative**, with replacement acceptance still open. Its native-derived
+kernel, typed-IR/RXAS consumers and native
 COPY-use/proof route pass the named functional checks: all seven unchanged
 handwritten structural/atomic cases finish within the original allowance;
 generic/IR and RXAS fact/COPY/preclear/capture/child-mutation/edge controls,
@@ -397,8 +416,10 @@ Resolving/provisional/cyclic guard provenance is unknown, including nested
 and public truth queries; cached joins may retain conservative extra inputs.
 There is no abstract-cell fixed point or second private RXAS resolver.
 
-The candidate `cleanup(...,engine='ssa')` route replaces its projected point
-provider for explicit assessment, not baseline use. Structural profile/CFG/
+The explicit `cleanup(...,engine='ssa')` alternative uses the native-derived
+persistent provider in place of the projected point provider. Its selected
+functional qualification supports opt-in use; the unmet elapsed gate prevents
+default replacement, and `current` remains preferred. Structural profile/CFG/
 contracts and generic liveness remain, with no old projected solve or child
 point-state fallback. The default `current` route
 and full/scoped entry/ABI services retain their existing contracts. Ordered
@@ -407,7 +428,7 @@ and typed failure-edge histories retain before/partial/after distinctions.
 Canonical IDs and the native directed COPY/PHI-to-existing-anchor relation,
 not equal abstract tokens or repeated static writer IDs, qualify identity.
 
-The candidate collects finite `requestvalue`, `requeststorage`,
+The SSA adapter collects finite `requestvalue`, `requeststorage`,
 `requestresource`, `requestcallback`, `requestflags` and `requestcopy` endpoints
 before `prepare()` closes construction. Requests name an actual source operation,
 register and component/observed flag mask; a root/name inventory does not request
@@ -897,7 +918,7 @@ requiring its runtime length to be constant. Distinct placement is valid when
 optional lifetime sharing is unproved.
 
 `lltargetcleanup..cleanup(reference owner,affected,work=1000000,bytes=67108864,
-entries=1000000,?observer=reference .llgraphobserve..session,parent=0)` runs
+entries=1000000,?observer=reference .llgraphobserve..session,parent=0,engine='current')` runs
 optional bounded cleanup after construction on a validated
 exact target module. `affected` is a `.string[]` of procedure names. It rebuilds
 the affected canonical profile/CFG/flow premises after dependent rewrite batches;
@@ -905,6 +926,22 @@ callee facts from before cloning never authorize caller omission. The owned
 result exposes `status()` (`changed`, `keep`, `unknown`, `invalid` or `limit`),
 `message()`, `result()`, `usedwork()` and `usedbytes()`. On optional refusal or
 failure, `result()` is the original validated module; no partial edit escapes.
+`engine` accepts `current` (the preferred default) or `ssa`; invalid values are
+rejected. SSA selection uses its persistent provider for the requested point
+facts and never retries the retained producer after refusal. Stages with no
+point-fact demand construct neither point producer. The structural contracts
+owner and retained whole-COPY consumers used by SSA do not imply a fallback
+point solve. Passive `.legacy` fact wrappers only adapt existing facts.
+The normal result has no actual-engine field; callers should retain their
+requested selector. Persistent observer counters/events identify construction
+when present, but absent/truncated rows cannot establish a route. The
+[public strategy recipe](user-guide.md#rxas-cleanup-and-analysis-strategies)
+shows the selector and separate generic/typed-IR analysis services. Full,
+scoped and projected retained flow modes still serve their distinct duties;
+`analysis.relational` is a compatibility alias for current mode, not an
+additional relational refinement. Compiler IR optimization is a separate
+choice and does not select the target cleanup engine. No automatic policy is
+implemented or selected by this repair.
 The enclosing request debits returned work and bytes even on refusal. Direct
 scans do not repeatedly poll unchanged child usage. Before each potentially
 spending flow query, cleanup settles pending work, checks status/owner and

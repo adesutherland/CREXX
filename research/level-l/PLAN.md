@@ -2,11 +2,13 @@
 
 ## Cross-component baseline review
 
-The approved [baseline review](toolchain/PLAN.md#coherent-level-l-baseline-review)
-coordinates shared Level L, implemented RXAS services and research-compiler
-code, architecture and user-guide reviews. Existing criteria here remain owned
-by this programme. The review includes explicit supported SSA/non-SSA choice,
-with the retained point-flow engine preferred and future automatic selection
+The approved [baseline block](toolchain/PLAN.md#coherent-level-l-baseline-review)
+has completed the selected F01–08 repairs, owning-guide reconciliation and
+reviewed local baseline qualification across shared Level L, RXAS services and
+research compilers under BLR-STEP05. The selected local milestone is complete;
+the wider criteria owned by this programme remain open. The block documents
+supported SSA/non-SSA choice, with the retained point-flow engine preferred
+and future automatic selection
 dependent on broader profiling data. It does not select new parser algorithms,
 an ISA/API change, an inliner restart or wider qualification by implication.
 
@@ -2779,10 +2781,20 @@ claim a new platform pass. Current ownership is described above.
 | RS-STEP03 | Interpreter implemented; historical four-cell evidence retained, and the 60-case panel passes both VMs after develop integration. RS-F01 is closed and RS-AC04 verified for the declared scalar profile. |
 | RS-STEP04 | CMake/library/native runner, dual-format artifacts, second language, negative exits and local toolchain checks verified within the documented scope. |
 | RS-STEP05 | Local implementation and review guides delivered; qualification limitation and original research obligations remain explicit. |
-| GUIDE-STEP01–03 | Comprehensive Level L guide, runnable settings language and diagnostic audit delivered; GUIDE-AC01–03 verified locally. This row records the earlier guide checkpoint; the current recovery increment is below. LL-D01–06 remain open for their full obligations. |
+| GUIDE-STEP01–03 | Level L guide, runnable settings language and current diagnostic contract delivered; GUIDE-AC01–03 verified within their bounded local profile. LL-D01–06 retain the delivered capabilities and actual remaining duties described below; wider language/platform acceptance stays open. |
 | BOOT-STEP01–05 | Checkpoint 1 implemented and verified locally: Level B foundation, L0/L1/L2 bootstrap, native Unicode lexing and retained consumer/lifecycle evidence. BOOT-AC01–08 verified within the stated native-host scope; unmerged for review. |
 | LANG-STEP01 | Portfolio and proposed common-surface direction approved; one settings language is the progressive worked example. |
 | LANG-STEP02–08 | In progress: all six components have authored product routes. Shared messages, declaration resync, flat-record recovery, Pratt/LR regions and tree projection have executable increments and bounded evidence below. Captures, eighteen host budgets, pinned property classes, escaped coordinates and lexical/UTF8 recovery have bounded functional evidence under CONT-STEP01–04. Full Unicode comparison/display policies, wider composition/recovery contracts, default calibration and final qualification remain open. |
+
+The [current diagnostic contract](../../langtools/doc/diagnostics.md) preserves
+LL-D01–06 without treating implemented features as missing: lexical messages,
+EOF metadata, tree/AST mappings, token-literal refusal, source coordinates,
+stack-checked LR expectations, specification resynchronization and explicit
+flat-record recovery are delivered within their admitted profiles. Remaining
+duties include richer conflict/context explanations, captured-message context,
+structured related ranges, wider nested/token-stage recovery, display-cell
+policy and human assessment. These limits do not reopen delivered mechanisms
+or close the wider LANG criteria below.
 
 1. **LANG-AC01 — Six integrated components.** Generate and execute useful
    specifications through DFA, LL(1), LR(1), packrat PEG, Pratt and Earley using
@@ -2793,7 +2805,8 @@ claim a new platform pass. Current ownership is described above.
    Every accepted declaration affects the artifact or checked metadata; no
    ignored annotation or literal/token-ID reinterpretation. Exercise shared CFG
    examples across LL/LR/Earley and operator examples across applicable engines;
-   preserve ordered semantics separately. Covers remaining LL-D01/LL-D03 gaps.
+   preserve ordered semantics separately. Covers LL-D01/LL-D03 admission duties;
+   richer conflict explanation remains open.
 3. **LANG-AC03 — Unicode/source policy.** Preserve scalar and byte contracts,
    malformed-input locations, NUL-as-data and original spans. Implement the
    reviewed property/identifier/comparison/display profile with pinned data

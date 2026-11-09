@@ -5,7 +5,8 @@ read-only views, exact saved forms and a text emitter. `llirservices` supplies
 revision-bound facts, flow analysis, semantic-service dispatch and atomic
 transformations. Both are Level B modules in `rxfnsl`.
 
-The optional `rxfnsl-analysis` package adds `llirgraph` and `llireffects`, with
+The optional `rxfnsl-analysis` package adds `llgraphobserve`, `llirgraph`,
+`llirssa`, `llirssair` and `llireffects`, with
 no cREXX frontend, runtime or instruction dependency. The separately selected
 [`rxfnsl-rxas` package](rxas-design.md) supplies instruction records and register
 assignment. Neither enters the core image or grammar bootstrap. Source-language
@@ -55,13 +56,15 @@ before/after facts, plus block-local value before/after facts.
 
 The definition/use index covers existing immutable IR values; slot access lists
 do not supply cross-block reaching definitions or version mutable storage.
-The approved shared sparse def/use and edge-labelled join **analysis overlay**
-is being implemented, with qualification still open in the
-[toolchain plan](../../research/level-l/toolchain/PLAN.md). It does not change the
+The shared sparse def/use and edge-labelled join **analysis overlay** is
+implemented alongside the separately named persistent kernel described below.
+Their focused generic and typed-IR contracts are qualified; RXAS cleanup's
+elapsed replacement criterion remains open in the
+[toolchain plan](../../research/level-l/toolchain/PLAN.md). Neither changes the
 core no-phi IR described below. LLVM's
 [MemorySSA](https://llvm.org/docs/MemorySSA.html) illustrates a virtual analysis
 IR with separate alias refinement; [GCC's SSA model](https://gcc.gnu.org/onlinedocs/gccint/SSA.html)
-associates join operands with incoming edges. Adapters would still own domain
+associates join operands with incoming edges. Adapters own domain
 identity, definite versus possible writes and expression/effect meaning; existing
 access vectors alone do not specify copy or arithmetic value relationships.
 
@@ -171,13 +174,13 @@ BASE locations, STORE deltas, lazy LOAD captures and reachable ordinary CFG
 joins use this kernel. Extended operations conservatively clobber slots; the
 adapter does not infer target-handler feasibility from ordinary CFG edges.
 The existing `llirssair.analysis` retains its access-projection and SCCP
-contract. Both preserve the core no-phi wire format. The native-port checkpoint
-passes the shared kernel/typed-IR controls, all seven maintained RXAS structural
-and atomic targets, and all 21 original/hand/optimized executions. Passive
-observation preserves exact output bytes and charged work/storage. This is a
-bounded functional baseline: the inclusive elapsed integration gate remains
-open in the authoritative toolchain plan, the default is unchanged, and broader
-QA has not been selected.
+contract. Both preserve the core no-phi wire format. Shared kernel/typed-IR,
+target structural/atomic and original/hand/optimized runtime controls qualify
+the bounded functional profile. Passive observation preserves output bytes and
+charged work/storage. The inclusive elapsed integration gate remains unmet in
+the authoritative toolchain plan, and retained point flow remains cleanup's
+preferred default. The selected baseline review/repair milestone has its own
+open qualification; these component results do not close broader acceptance.
 
 Persistent `metrics(name)` reads already-held inventory and traversal counters;
 it neither requests facts nor spends analysis work/storage. Partial counters
@@ -673,8 +676,10 @@ own these declarations, and frozen mutation remains forbidden.
 schema with changed control bounds or flow. Constant evaluation, pure-operation
 deletion and pure lowering cannot remove a structural terminator, even if its
 state/failure/termination summaries otherwise look pure. Generic execution
-currently refuses extension structural control explicitly: declaring edges is
-not a runtime dispatch capability. The ordinary graph index can still analyze
+refuses structural `terminal` extension flow explicitly: declaring successors
+is not a runtime dispatch capability. This differs from a `next` extension whose
+semantic termination is `transfer`/`diverges`, admitted only through the
+executor's checked transfer port. The ordinary graph index can still analyze
 the declared CFG without a private graph or fabricated branch cascade.
 
 State and failure names are compiler-owned contract identifiers. Level L does

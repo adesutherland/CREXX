@@ -458,6 +458,12 @@ set(_product_install_inventory_bytecode_args)
 if(TARGET rxunicode_core)
     list(APPEND _product_install_inventory_bytecode_args --expect-bytecode rxunicode-core)
 endif()
+if(CREXX_BUILD_TARGET_IO)
+    list(APPEND _product_install_inventory_bytecode_args
+        --expect-bytecode rxfnsl-target --expect-bytecode rxfnsl-target-io
+        --target-client "${CMAKE_SOURCE_DIR}/research/level-l/toolchain/tests/target-installed.crexx"
+        --target-expected "${CMAKE_SOURCE_DIR}/research/level-l/toolchain/tests/optimization-confidence/easy.expected.rxas")
+endif()
 add_test(NAME product_install_inventory
     COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/scripts/tests/check_install_inventory.py
         --build ${CMAKE_BINARY_DIR} --cmake ${CMAKE_COMMAND}

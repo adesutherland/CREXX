@@ -3,15 +3,29 @@
 ## Cross-component baseline review
 
 The approved [baseline review](../toolchain/PLAN.md#coherent-level-l-baseline-review)
-coordinates the next code, architecture and user-guide review of shared Level L,
-implemented RXAS services and research compilers. Review C/G implementation and
-shared dependencies against their actual profiles, including analysis-strategy
-use, runtime ownership and documented commands. Existing C acceptance below
-remains complete for its stated scope; review findings do not imply new B/G
-features, self-hosting or universal conformance. Material repairs and subsequent
-baseline QA will be selected from the consolidated findings, rather than starting
-another full test campaign during the review. This plan retains compiler-owned
-contracts and criteria; the coordination section introduces no competing scope.
+coordinates the completed code, architecture and user-guide review of shared
+Level L, implemented RXAS services and research compilers. The selected repairs
+and documentation reconciliation are implemented, independently source-reviewed
+and qualified for the reviewed local baseline under BLR-STEP05.
+Compiler-owned repairs preserve located child syntax diagnostics and restore
+enclosing TRACE mode/format after normal or abrupt COMMAND teardown, retaining
+primary and cleanup conditions. Existing C acceptance below remains complete
+for its stated scope; the selected local baseline milestone is complete. It
+introduces no B/G features, self-hosting, universal conformance or competing scope record.
+The C/G profile and wider qualification limits remain unchanged.
+
+The selected assignment-TRACE placement repair serves CFC-AC03/06 under
+BLR-STEP05. The emitter places an assignment event after successful `poolwrite`
+and before the existing pool-reference cleanup on that same control path,
+using the already selected authored clause; it suppresses later duplicate emission.
+An event must not inherit a following join's address and observe a value from
+an unreached arm. Runtime instructions, value registers and the maintained
+authored-value oracle remain unchanged: no extra instruction, snapshot or
+metadata fence is selected. Existing assembler TRACE rewrite authority may
+omit or relocate an event only while preserving truthful reached observations.
+Placement is implemented and qualified through the selected source-generated
+TRACE checks. This does not expand practical TRACE coverage or establish wider
+qualification.
 
 ## Vision and current scope
 
@@ -25,10 +39,13 @@ recorded honestly. It is not universal Rexx conformance or production readiness.
 
 The selected qualification is the existing Classic instruction/BIF panel plus
 four compact dynamic interaction cells and one current-default authored-TRACE
-control. Reuse the unchanged baseline of 79 Classic C cells and 21 existing
-support cells. The `^llcompiler_c_` selector identifies the C panel before the
-supplemental cells; shared/support cells are not full G qualification. No whole
-79/100/161-cell replay is required for documentation or selector-only edits.
+control. The earlier bounded baseline comprises 79 Classic C registrations and
+21 support cells. The current configured two-VM `^llcompiler_c_` selector has
+87 registrations, including supplemental component, COMMAND/browser and compact
+interaction controls; it no longer names only the earlier 79-cell base. These
+are test registrations, not counts of independent language cases or new G
+qualification. The current cross-component milestone owns its selected replay;
+documentation or selector-only edits do not independently commission a full panel.
 
 Only a local commit is authorized. G/B language work, self-hosting, default
 replacement, release, publication, installed/platform qualification, sanitizer

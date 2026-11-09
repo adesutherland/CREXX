@@ -34,6 +34,12 @@ budgets, not a combined memory/CPU cap. These are protection limits,
 not throughput promises. Exhaustion fails the request and exposes no partial
 successful output. Register budgets below 16 are invalid.
 
+This `optimise` argument does not select the target cleanup service's
+`engine='current'|'ssa'`. Compiler requests call the shared IR optimizer and
+their language selector; the selector uses checked target records and register
+assignment. It does not invoke either target cleanup producer. Assembler
+optimization is a further, separately controlled stage.
+
 C additionally appends optional `providers:llcbindings.binding[]`,
 `routine_export:string` and `host_export:string` after those eight arguments.
 Bindings select prebuilt Classic activation-packet exports, admitted ordinary
@@ -217,11 +223,15 @@ through its formatting callback. All string/binary literal bytes go through one
 quoting routine: printable safe ASCII is literal; quotes, backslashes, control
 bytes and UTF-8 bytes use exactly two hexadecimal digits after `\x`.
 
-Target import catalogs are read as data, not executed. The initial adapter
-metadata uses existing runtime argument type spellings (`.rexxvalue`,
-`.rexxvariablepool`, `.rexxactivationarguments`) and fully qualified result
-spellings; the selector normalizes only these known argument names before
-checking. Broader module/type alias resolution remains a later ABI increment.
+Target import catalogs are read as data, not executed. The C selector's
+`qualifiedtype` maps an explicit set of established runtime/compiler short type
+names to their complete identities, preserving a leading `reference` qualifier.
+It includes the Classic value, pool, activation, context, host, condition and
+TRACE support types used by this ABI. Both argument and result checks use that
+mapping. Unrelated namespaces sharing a basename are not equivalent, and no
+general module/type alias resolver is implemented. C prepared provider
+signatures retain the complete types projected by `rxcontract`; compiler
+admission still decides which interfaces it can call.
 
 ## Source and errors
 

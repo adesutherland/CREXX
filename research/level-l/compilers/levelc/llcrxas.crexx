@@ -2204,7 +2204,7 @@ compilation: class
       id = store.get(2,blocks[i],2)
       do while id > 0 & _error = ''
         op = _graph.operation(id); _origin = op.origin().id(); _offset = op.origin().first()
-        call selectop(op,entry_ref,signal_ref,clause_ref,loop_ref)
+        call selectop(op,entry_ref,signal_ref,clause_ref,loop_ref,0)
         id = store.get(3,id,3)
       end
     end
@@ -2316,8 +2316,10 @@ compilation: class
           query = 0; if entryfacts.programcall(id) > 0 then query = id
           call source(op.origin(),clause,op.name() = 'crexx.c.clause.begin',query)
           if _captureowner >= 0 & signalfacts.owner(id) = 0 then call faultsite(op)
-          call selectop(op,entry_ref,signal_ref,clause_ref,loop_ref)
-          if _hastrace then call traceevent(op,clause)
+          call selectop(op,entry_ref,signal_ref,clause_ref,loop_ref,clause)
+          if _hastrace then do
+            if op.name() <> 'crexx.c.store' then call traceevent(op,clause)
+          end
         end
         id = store.get(3,id,3)
       end
@@ -2569,7 +2571,7 @@ compilation: class
     end
     return
   selectop: method = .void
-    arg op = .llir..opview, entry_ref = reference .llcprocedureprotocol..checked, signal_ref = reference .llcsignalprotocol..checked, clause_ref = reference .llcclauseprotocol..checked, loop_ref = reference .llcdoprotocol..checked
+    arg op = .llir..opview, entry_ref = reference .llcprocedureprotocol..checked, signal_ref = reference .llcsignalprotocol..checked, clause_ref = reference .llcclauseprotocol..checked, loop_ref = reference .llcdoprotocol..checked, traceclause = .int
     i = .int
     entryfacts = dereference entry_ref
     signalfacts = dereference signal_ref
@@ -2649,13 +2651,13 @@ compilation: class
         end
       end
       otherwise do
-        if left(name,8) = 'crexx.c.' then call classic(op,substr(name,9),entry_ref,signal_ref,loop_ref)
+        if left(name,8) = 'crexx.c.' then call classic(op,substr(name,9),entry_ref,signal_ref,loop_ref,traceclause)
         else call fail('LOWERING: unsupported operation ' || name)
       end
     end
     return
   classic: method = .void
-    arg op = .llir..opview, name = .string, entry_ref = reference .llcprocedureprotocol..checked, signal_ref = reference .llcsignalprotocol..checked, loop_ref = reference .llcdoprotocol..checked
+    arg op = .llir..opview, name = .string, entry_ref = reference .llcprocedureprotocol..checked, signal_ref = reference .llcsignalprotocol..checked, loop_ref = reference .llcdoprotocol..checked, traceclause = .int
     symbol = .string
     v = '.rexxvalue..rexxvalue'; a = '.rexxactivation..rexxactivationarguments'; p = '.rexxpool..rexxvariablepool'
     contexttype = 'reference@.rexxclassiccontext..rexxclassiccontext'
@@ -2753,7 +2755,11 @@ compilation: class
         symbol = imported('llctarget','llctarget.poolwrite','.void','reference@' || p || ' ' || v || ' .string')
         poolref = reg(_workbase + 2); call binding(input(op),'pool',poolref)
         call argcopy(1,poolref); call argcopy(2,input(op,2)); call argtext(3,op.attribute('name') as .string)
-        call invoke('',symbol,3); call emit('null',poolref)
+        call invoke('',symbol,3)
+        /* The existing cleanup is reached only after this store succeeds.
+         * A later metadata-only boundary could share a following join. */
+        if _hastrace & _sizing = 0 then call traceevent(op,traceclause)
+        call emit('null',poolref)
       end
       when name = 'numeric.digits' | name = 'numeric.fuzz' | name = 'numeric.form' then do
         setting = substr(name,9)
@@ -3189,7 +3195,9 @@ compilation: class
   /** Select admitted same-frame SIGNAL work. Table payload/transport has no
    * runtime representation; name transport aliases one owned scalar register. */
   /** Metadata observes the owned value after its actual producer. No
-   * conversion, helper call or artificial executable boundary is introduced. */
+   * conversion, helper call or artificial executable boundary is introduced.
+   * Assignment events precede the store's existing pool-reference cleanup,
+   * so an unreached predecessor cannot contribute an event at a shared join. */
   traceevent: method = .void
     arg op = .llir..opview, clause = .int
     name = op.name(); kind = ''; mask = 4; value = 0

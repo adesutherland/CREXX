@@ -7,6 +7,7 @@ import lltarget
 import lltargettransfer
 import lltargetcfg
 import llrxascatalog
+import llrxas
 
 bad: procedure = .void
   arg message = .string
@@ -326,10 +327,20 @@ mapping: class
       if reserve(0,1) = 0 then return 0
       prior = _old[i]
       same = prior.kind() = old.kind() & prior.bytes() = old.bytes()
+      if prior.kind() = 'L' & old.kind() = 'L' then do
+        if reserve(0,prior.length() + old.length()) = 0 then return 0
+        same = llrxas..symbolkey(prior.text()) == llrxas..symbolkey(old.text())
+      end
       if old.kind() = 'R' then same = same & prior.procedureid() = old.procedureid() & prior.bank() = old.bank() & prior.index() = old.index()
       if same = 0 then iterate
       prior = _new[i]
-      if prior.kind() <> replacement.kind() | prior.bank() <> replacement.bank() | prior.index() <> replacement.index() | prior.bytes() <> replacement.bytes() | prior.owner() <> replacement.owner() | prior.procedureid() <> replacement.procedureid() then call reject('invalid','LL_TARGET_REMAP: conflicting binding')
+      same = prior.kind() = replacement.kind() & prior.bank() = replacement.bank() & prior.index() = replacement.index() & prior.owner() = replacement.owner() & prior.procedureid() = replacement.procedureid()
+      if old.kind() = 'L' then do
+        if reserve(0,prior.length() + replacement.length()) = 0 then return 0
+        same = same & llrxas..symbolkey(prior.text()) == llrxas..symbolkey(replacement.text())
+      end
+      else same = same & prior.bytes() = replacement.bytes()
+      if same = 0 then call reject('invalid','LL_TARGET_REMAP: conflicting binding')
       return _status = 'ok'
     end
     if reserve(128 + old.length() + replacement.length(),1) = 0 then return 0
@@ -426,13 +437,22 @@ mapping: class
     return 1
   mapped: method = .lltarget..operand
     arg value = .lltarget..operand
-    index = .int
+    index = .int; replacement = .lltarget..operand
     do i = 1 to _old[0]
       if reserve(0,1) = 0 then return .lltarget..operand()
       old = _old[i]
       same = old.kind() = value.kind() & old.bytes() = value.bytes()
+      if old.kind() = 'L' & value.kind() = 'L' then do
+        if reserve(0,old.length() + value.length()) = 0 then return .lltarget..operand()
+        same = llrxas..symbolkey(old.text()) == llrxas..symbolkey(value.text())
+      end
       if value.kind() = 'R' then same = same & old.owner() = value.owner() & old.procedureid() = value.procedureid() & old.bank() = value.bank() & old.index() = value.index()
-      if same then return _new[i]
+      if same then do
+        replacement = _new[i]
+        /* An identity relocation retains each reference's authored spelling. */
+        if value.kind() = 'L' & bin2x(old.bytes()) == bin2x(replacement.bytes()) then return value
+        return replacement
+      end
     end
     if value.kind() = 'R' & value.owner() = _revision & value.procedureid() = _affinefunction then do
       index = value.index(); if value.bank() = 'r' then index = index + _affineprefix
@@ -1416,7 +1436,7 @@ modulemap: class
     return 1
   named: method = .int
     arg source = reference .lltarget..module, kind = .string, functionid = .int, old = .string, replacement = .string, target = reference .lltarget..module
-    i = .int; found = .int
+    i = .int; found = .int; oldkey = .string; same = .int
     if mutable() = 0 then return 0
     sourceid = selected(source); targetid = selected(target)
     if sourceid = 0 | targetid = 0 then return 0
@@ -1424,12 +1444,16 @@ modulemap: class
     original = dereference source; destination = dereference target
     if kind = 'label' then do
       if functionid < 2 then do; call reject('invalid','LL_TARGET_REMAP: label requires source function'); return 0; end
+      if reserve(0,length(old)) = 0 then return 0
+      oldkey = llrxas..symbolkey(old)
       found = 0
       do i = 1 to original.records()
         if reserve(0,1) = 0 then return 0
         item = original.record(i)
         if item.kind() = 'label' & item.procedureid() = functionid then do
-          value = item.operand(1); if value.text() = old then found = 1
+          value = item.operand(1)
+          if reserve(0,value.length()) = 0 then return 0
+          if llrxas..symbolkey(value.text()) == oldkey then found = 1
         end
       end
       if found = 0 then do; call reject('invalid','LL_TARGET_REMAP: source label missing'); return 0; end
@@ -1437,8 +1461,19 @@ modulemap: class
     if kind = 'procedure' & destination.procedureid(replacement) = 0 then do; call reject('invalid','LL_TARGET_REMAP: selected procedure definition missing'); return 0; end
     do i = 1 to _bindingold[0]
       if reserve(0,1) = 0 then return 0
-      if _bindingsource[i] = sourceid & _bindingfunction[i] = functionid & _bindingkind[i] = kind & _bindingold[i] = old then do
-        if _bindingnew[i] <> replacement | _bindingtarget[i] <> targetid then call reject('invalid','LL_TARGET_REMAP: conflicting named binding')
+      if _bindingsource[i] <> sourceid | _bindingfunction[i] <> functionid | _bindingkind[i] <> kind then iterate
+      same = _bindingold[i] = old
+      if kind = 'label' then do
+        if reserve(0,length(_bindingold[i])) = 0 then return 0
+        same = llrxas..symbolkey(_bindingold[i]) == oldkey
+      end
+      if same then do
+        same = _bindingnew[i] = replacement
+        if kind = 'label' then do
+          if reserve(0,length(_bindingnew[i]) + length(replacement)) = 0 then return 0
+          same = llrxas..symbolkey(_bindingnew[i]) == llrxas..symbolkey(replacement)
+        end
+        if same = 0 | _bindingtarget[i] <> targetid then call reject('invalid','LL_TARGET_REMAP: conflicting named binding')
         return _status = 'building'
       end
     end
@@ -1516,9 +1551,20 @@ modulemap: class
     return .lltargetremap..globalref(_modules[id],index)
   lookup: method = .int
     arg moduleid = .int, kind = .string, functionid = .int, name = .string
+    same = .int
+    if kind = 'label' then do
+      if reserve(0,length(name)) = 0 then return 0
+      name = llrxas..symbolkey(name)
+    end
     do i = 1 to _bindingold[0]
       if reserve(0,1) = 0 then return 0
-      if _bindingsource[i] = moduleid & _bindingkind[i] = kind & _bindingfunction[i] = functionid & _bindingold[i] = name then return i
+      if _bindingsource[i] <> moduleid | _bindingkind[i] <> kind | _bindingfunction[i] <> functionid then iterate
+      same = _bindingold[i] = name
+      if kind = 'label' then do
+        if reserve(0,length(_bindingold[i])) = 0 then return 0
+        same = llrxas..symbolkey(_bindingold[i]) == name
+      end
+      if same then return i
     end
     return 0
   rewrite: method = .lltargetremap..mappedrecord
@@ -1566,7 +1612,10 @@ modulemap: class
       if kind = '' then iterate
       found = lookup(moduleid,kind,functionid,value.text())
       if found = 0 then do; resultstate = 'keep'; reason = 'remap.' || kind || '.binding.missing'; iterate; end
-      if kind = 'label' then fields[i] = .lltarget..operand.symbol(_bindingnew[found]) as .object
+      if kind = 'label' then do
+        if _bindingold[found] == _bindingnew[found] then fields[i] = value as .object
+        else fields[i] = .lltarget..operand.symbol(_bindingnew[found]) as .object
+      end
       else do
         fields[i] = .lltarget..operand.procedure(_bindingnew[found]) as .object; providers[i] = _modules[_bindingtarget[found]]
         provider = providers[i]

@@ -83,6 +83,6 @@ add_custom_command(OUTPUT "${_publish_image}"
   COMMAND ${CMAKE_COMMAND} -E copy "${_link_image}" "${_publish_temp}"
   COMMAND ${CMAKE_COMMAND} -E rename "${_publish_temp}" "${_publish_image}"
   DEPENDS "${_link_image}" VERBATIM)
-add_custom_target(rxfnsl_target_io
+add_custom_target(rxfnsl_target_io ALL
   DEPENDS "${_publish_image}")
 crexx_install_bytecode(rxfnsl_target_io "${_publish_image}")

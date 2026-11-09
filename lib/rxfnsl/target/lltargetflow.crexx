@@ -9,6 +9,7 @@ import lltarget
 import lltargettransfer
 import lltargetcfg
 import llrxascatalog
+import llrxas
 
 boot: initialiser expose serial
   serial = 0
@@ -3446,9 +3447,8 @@ analysis: class
     _worklimit = work; _bytelimit = bytes; _status = 'building'; _message = ''; _workstage = 1
     if functionids[0] = 0 then do; _status = 'invalid'; _message = 'target.flow.scope.empty'; end
     return
-  /** Opt-in current-footprint refinement for a frozen final candidate. It
-   * seeds only checked original-owned reference-record absence. Dirty scalar,
-   * native payload and capacity/attribute entry states remain unknown. */
+  /** Compatibility factory for the current analysis mode. It adds no
+   * relational refinement or additional entry-state premises. */
   relational: factory
     arg owner = reference .lltarget..module, transfers = reference .lltargettransfer..profile, cfg = reference .lltargetcfg..graph, work = 1000000, bytes = 67108864
     _owner = owner; _transfers = transfers; _cfg = cfg; _identity = nextidentity()
@@ -7952,7 +7952,7 @@ analysis: class
     item = .lltarget..record; candidate = .lltarget..record; installed = .lltarget..record
     action = .lltarget..record; destination = .lltarget..record; value = .lltarget..operand
     edge = .lltargetcfg..edge; policy = .lltargetcfg..policyfact
-    beginname = .string; endname = .string; inherited = .int
+    beginname = .string; endname = .string; labelkey = .string; inherited = .int
     call run()
     if valid() = 0 | _contractmode | _premise <> 'canonical' | actionOperation < 1 then return -1
     if spend(8) = 0 | scratch(2048,1) = 0 then return -1
@@ -7968,12 +7968,15 @@ analysis: class
     body = source.body(functionid)
     if scaledwork(body.records(),length(beginname) + length(endname) + 4) = 0 then return -1
     if scratch(length(beginname) + length(endname) + 2048,1) = 0 then return -1
+    beginname = llrxas..symbolkey(beginname); endname = llrxas..symbolkey(endname)
     do i = 1 to body.records()
       candidate = body.record(i)
       if candidate.kind() <> 'label' then iterate
       value = candidate.operand(1)
-      if value.text() == beginname then first = source.inlineaddress(candidate.id())
-      if value.text() == endname then last = source.inlineaddress(candidate.id())
+      if spend(value.length()) = 0 then return -1
+      labelkey = llrxas..symbolkey(value.text())
+      if labelkey == beginname then first = source.inlineaddress(candidate.id())
+      if labelkey == endname then last = source.inlineaddress(candidate.id())
     end
     if first < 0 | last <= first then return -1
     do i = 1 to cfg.edges()

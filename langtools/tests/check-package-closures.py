@@ -12,7 +12,10 @@ import re
 
 
 ROOT = Path(__file__).resolve().parents[2]
-OPTIONAL = {'llirgraph', 'llireffects', 'llrxascatalog', 'llrxas', 'llirexecute'}
+# Independent package contract: do not derive expected membership from the
+# producer being checked, or an accidental selector change would bless itself.
+ANALYSIS = {'llgraphobserve', 'llirgraph', 'llirssa', 'llirssair', 'llireffects'}
+OPTIONAL = ANALYSIS | {'llrxascatalog', 'llrxas', 'llirexecute'}
 
 
 def digest(path):
@@ -116,8 +119,8 @@ def main():
         imports(sdk / 'rexx/imports' / module, originals)
 
     packages = (
-        ('analysis', 'analysis.ctl', 'rxfnsl-analysis', {'llirgraph', 'llireffects'},
-         core | {'llirgraph', 'llireffects', 'rxfnsb'}, [base, core_image]),
+        ('analysis', 'analysis.ctl', 'rxfnsl-analysis', ANALYSIS,
+         core | ANALYSIS | {'rxfnsb'}, [base, core_image]),
         ('rxas', 'rxas.ctl', 'rxfnsl-rxas', {'llrxascatalog', 'llrxas'},
          {'llrxascatalog', 'llrxas', 'rxfnsb'}, [base]),
         ('execute', 'execute.ctl', 'rxfnsl-execute', {'llirexecute'},

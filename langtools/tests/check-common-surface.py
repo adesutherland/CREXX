@@ -70,6 +70,7 @@ for backend in ([] if a.negative_only else a.backends):
                     bin_dir / 'rxfnsl.rxbin', bin_dir / 'library.rxbin'])
                 cases = {'good': (b'workers = 4\ngreeting = "Hello, \xce\xba\xcf\x8c\xcf\x83\xce\xbc\xce\xb5 \xf0\x9f\x98\x80"\n', 0),
                          'bad-value': (b'workers = many\n', 1),
+                         'multiline-string': (b'greeting = "first\nsecond"\n', 1),
                          'missing-value': (b'workers =', 1),
                          'after-value': (b'workers = 4 many', 1),
                          'bad-key': (b'4 = 4', 1)}
@@ -90,6 +91,8 @@ for backend in ([] if a.negative_only else a.backends):
                             assert expected in observed, (cell, case, observed)
                         if case in ['after-value', 'bad-key']:
                             assert b'value.error' not in observed, (cell, case, observed)
+                        if case == 'multiline-string':
+                            assert b'LL_LEXICAL' in observed and b' -> ' not in observed, (cell, case, observed)
                         records.append(dict(cell=cell, vm=vm, case=case, status=status,
                             source_sha256=hashlib.sha256(source).hexdigest(),
                             result_sha256=hashlib.sha256(observed).hexdigest()))

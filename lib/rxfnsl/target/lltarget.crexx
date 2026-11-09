@@ -4,6 +4,7 @@ namespace lltarget expose draft bodydraft module body record operand operandcode
 import rxfnsb
 import llir
 import llrxascatalog
+import llrxas
 import llsource
 
 bad: procedure = .void
@@ -556,6 +557,7 @@ bodycursor: class
     comparisons = _names[0] * size
     if work.take(_owner,comparisons + size) = 0 then return _current
     if namesafe(name) = 0 then do; call store.fail('LL_TARGET_NAME: invalid label'); return _current; end
+    name = llrxas..symbolkey(name)
     do i = 1 to _names[0]
       if _names[i] == name then do; _lastlabel = i; return _thunks[i] as .llir..block; end
     end
@@ -1150,7 +1152,7 @@ cfgcheck: class
     initialwork = work; _usedwork = work
     i = .int; j = .int; b = .int; f = .int; id = .int; at = .int; prior = .int
     arity = .int; found = .int; operand = .int; code = .int; first = .int; last = .int; ordinal = .int; activefn = .int
-    name = .string; expectedname = .string; bits = .binary
+    name = .string; expectedname = .string; blockname = .string; bits = .binary
     metadataend = .int
     item = .record; field = .operand; op = .llir..opview
     blockkind = .int[]; nextgroup = .int[]; lastgroup = .int[]; sequence = .int[]
@@ -1226,6 +1228,7 @@ cfgcheck: class
         field = item.operand(1); name = field.text()
         if _names[0] + 1 > work / (length(name) + 1) then do; _error = 'LL_RESOURCE_LIMIT: target.cfg labels'; return; end
         work = work - (_names[0] + 1) * (length(name) + 1)
+        name = llrxas..symbolkey(name)
         do j = 1 to _names[0]
           if _names[j] == name then do; _error = 'LL_TARGET_BINDING: duplicate label definition ' || name; return; end
         end
@@ -1234,7 +1237,10 @@ cfgcheck: class
         work = work - graph.blocks() * (length(expectedname) + 1); found = 0
         do j = 1 to graph.blocks()
           if store.get(2,j,1) <> f then iterate
-          if store.text(store.get(2,j,4)) == expectedname then found = j
+          blockname = store.text(store.get(2,j,4))
+          if length(blockname) > work then do; _error = 'LL_RESOURCE_LIMIT: target.cfg labels'; return; end
+          work = work - length(blockname)
+          if llrxas..symbolkey(blockname) == expectedname then found = j
         end
         if found = 0 then do; _error = 'LL_TARGET_CFG: label has no entry block'; return; end
         at = _names[0] + 1; _names[at] = name; _bodies[at] = f; _entries[at] = found; _groups[at] = b
@@ -1270,8 +1276,9 @@ cfgcheck: class
           ordinal = ordinal + 1
           field = item.operand(operand); found = 0
           name = field.text()
-          if _names[0] > work / (length(name) + 1) then do; _error = 'LL_RESOURCE_LIMIT: target.cfg labels'; return; end
-          work = work - _names[0] * (length(name) + 1)
+          if _names[0] + 1 > work / (length(name) + 1) then do; _error = 'LL_RESOURCE_LIMIT: target.cfg labels'; return; end
+          work = work - (_names[0] + 1) * (length(name) + 1)
+          name = llrxas..symbolkey(name)
           do j = 1 to _names[0]
             if _names[j] == name & _bodies[j] = f then found = j
           end
@@ -1355,6 +1362,7 @@ cfgcheck: class
   labelblock: method = .int
     arg functionid = .int, name = .string
     if valid() = 0 then do; call bad('LL_TARGET_OWNER: invalid CFG evidence'); return 0; end
+    name = llrxas..symbolkey(name)
     do i = 1 to _names[0]
       if _bodies[i] = functionid & _names[i] == name then return _entries[i]
     end
@@ -1549,6 +1557,7 @@ inlineindex: class
       if item.kind() = 'label' then do
         field = item.operand(1); key = right(item.procedureid() as .string,10,'0') || ':' || field.text()
         if spend(length(key)) = 0 then return
+        key = right(item.procedureid() as .string,10,'0') || ':' || llrxas..symbolkey(field.text())
         _labelkeys[_labelkeys[0] + 1] = key || ':' || right(item.id() as .string,10,'0')
       end
       if item.kind() = '.srcstep' then do
@@ -1560,7 +1569,8 @@ inlineindex: class
       item = .record(owner,coldrecords[i]); ordinal = 2
       if item.kind() = '.inlinerange' then ordinal = 1
       field = item.operand(ordinal + 1)
-      _endkeys[_endkeys[0] + 1] = right(item.procedureid() as .string,10,'0') || ':' || field.text()
+      if spend(field.length() + 11) = 0 then return
+      _endkeys[_endkeys[0] + 1] = right(item.procedureid() as .string,10,'0') || ':' || llrxas..symbolkey(field.text())
     end
     ignored = arraysort(_labelkeys); ignored = arraysort(sources)
     previous = 0
@@ -1605,7 +1615,8 @@ inlineindex: class
       if framefn[ordinal] <> item.procedureid() then do; _error = 'LL_TARGET_INLINE: map belongs to another physical procedure'; return; end
       name = item.operand(1); first = labelid(item.procedureid(),name.text())
       field = item.operand(2); last = labelid(item.procedureid(),field.text())
-      _endkeys[_endkeys[0] + 1] = right(item.procedureid() as .string,10,'0') || ':' || field.text()
+      if spend(field.length() + 11) = 0 then return
+      _endkeys[_endkeys[0] + 1] = right(item.procedureid() as .string,10,'0') || ':' || llrxas..symbolkey(field.text())
       if first = 0 | last = 0 then do
         if _error = '' then do
           _error = 'LL_TARGET_INLINE: unresolved range label'
@@ -1654,7 +1665,8 @@ inlineindex: class
     arg functionid = .int, name = .string, charge = 1
     /* The index sorts key:id rows. Compare the same terminated key: bare
      * names order differently when one is a prefix of another (.1/.10). */
-    key = right(functionid as .string,10,'0') || ':' || name || ':'; lower = 1; upper = _labelkeys[0]; less = .int
+    if charge then do; if spend(length(name)) = 0 then return 0; end
+    key = right(functionid as .string,10,'0') || ':' || llrxas..symbolkey(name) || ':'; lower = 1; upper = _labelkeys[0]; less = .int
     do while lower <= upper
       if charge then do; if spend(1) = 0 then return 0; end
       middle = lower + ((upper - lower) <idiv> 2); row = _labelkeys[middle]; candidate = left(row,length(key))
@@ -1701,7 +1713,7 @@ inlineindex: class
   endlabel: method = .int
     arg functionid = .int, name = .string
     call prepare()
-    key = right(functionid as .string,10,'0') || ':' || name; lower = 1; upper = _endkeys[0]; less = .int
+    key = right(functionid as .string,10,'0') || ':' || llrxas..symbolkey(name); lower = 1; upper = _endkeys[0]; less = .int
     do while lower <= upper
       middle = lower + (upper - lower) <idiv> 2; candidate = _endkeys[middle]
       if key == candidate then return 1
@@ -2107,7 +2119,7 @@ preparemodule: procedure = .void
   i = .int; j = .int; k = .int; fn = .int; slot = .int
   found = .int; n = .int; size = .int; cost = .int; index = .int
   position = .int; payloadbytes = .int
-  bits = .binary; vector = .binary; bank = .string; signature = .string
+  bits = .binary; vector = .binary; bank = .string; signature = .string; labelkey = .string
   item = .record; declaration = .record; op = .llir..opview
   field = .operand; imported = .operand; label = .operand
   trace_source = .operand; trace_bank = .operand; trace_value = .operand
@@ -2311,13 +2323,18 @@ preparemodule: procedure = .void
       end
       if item.kind() = 'instruction' & catalog.branch(item.opcode(),j) then do
         found = 0
+        work = work - field.length()
+        if work < 0 then do; _error = 'LL_RESOURCE_LIMIT: target.binding work'; return; end
+        labelkey = llrxas..symbolkey(field.text())
         do k = 1 to _records[0]
           work = work - 1
           if work < 0 then do; _error = 'LL_RESOURCE_LIMIT: target.binding work'; return; end
           declaration = .record(graph_ref,_records[k])
           if declaration.kind() = 'label' & declaration.procedureid() = item.procedureid() then do
             label = declaration.operand(1)
-            if label.text() == field.text() then found = 1
+            work = work - label.length()
+            if work < 0 then do; _error = 'LL_RESOURCE_LIMIT: target.binding work'; return; end
+            if llrxas..symbolkey(label.text()) == labelkey then found = 1
           end
         end
         if found = 0 then _error = 'LL_TARGET_BINDING: unresolved branch label ' || field.text()

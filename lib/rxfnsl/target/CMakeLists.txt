@@ -105,9 +105,12 @@ add_custom_command(OUTPUT "${_publish_image}"
   COMMAND ${CMAKE_COMMAND} -E copy "${_link_image}" "${_publish_temp}"
   COMMAND ${CMAKE_COMMAND} -E rename "${_publish_temp}" "${_publish_image}"
   DEPENDS "${_link_image}" VERBATIM)
-add_custom_target(rxfnsl_target DEPENDS "${_publish_image}")
-
-option(CREXX_BUILD_TARGET_IO "Build the optional Level L target RXAS adapters" OFF)
+if(CREXX_BUILD_TARGET_IO)
+  add_custom_target(rxfnsl_target ALL DEPENDS "${_publish_image}")
+  crexx_install_bytecode(rxfnsl_target "${_publish_image}")
+else()
+  add_custom_target(rxfnsl_target DEPENDS "${_publish_image}")
+endif()
 
 if(BUILD_TESTING)
   set(_test_imports "${CMAKE_CURRENT_BINARY_DIR}/test-imports")

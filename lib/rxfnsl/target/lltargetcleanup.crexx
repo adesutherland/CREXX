@@ -929,6 +929,7 @@ request: class
       if item.kind() = 'label' then do
         value = item.operand(1); key = f || ':' || value.text()
         if charge(length(key) + 1,length(key) + 32) = 0 then return 0
+        key = f || ':' || llrxas..symbolkey(value.text())
         call _labels.set(key,item.id() as .string)
       end
       do j = 1 to item.registerrefs()
@@ -1567,6 +1568,7 @@ request: class
     arg functionid = .int, name = .string
     key = functionid || ':' || name
     if charge(length(key) + 1) = 0 then return 0
+    key = functionid || ':' || llrxas..symbolkey(name)
     value = _labels.get(key)
     if value = '' then return 0
     return value as .int

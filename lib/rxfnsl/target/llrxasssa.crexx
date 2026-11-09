@@ -1285,7 +1285,7 @@ analysis: class
     source = dereference _owner; profile = dereference _profile; cfg = dereference _cfg
     catalog = .llrxascatalog..catalog(); domain = .lltargettransfer..domain
     item = .lltarget..record; view = .lltargettransfer..refview; action = .lltargettransfer..action
-    i = .int; j = .int; d = .int; f = .int; r = .int; needed = .int; bit = .int; overlap = .int
+    i = .int; j = .int; d = .int; f = .int; r = .int; needed = .int; bit = .int; overlap = .int; actioncount = .int
     if charge(source.records() + profile.domains() + 1,10240 + _roots[0] * 64 + _functions[0] * 8 + length(_families)) = 0 then return 0
     _points = .stem(); _bindings = .stem()
     _callbackmap = .stem(); _capturestates = .stem(); _resourcebindings = .stem()
@@ -1327,11 +1327,16 @@ analysis: class
         if view.kind() = 'explicit' & view.bank() <> '' & view.extentknown() & view.extent() = 1 then ignored = admitreg(f,view.bank(),view.index())
       end
     end
+    /* This binding-action census is a second traversal, independent of the
+     * reference inventory above. Reserve its actual rows before reading them. */
+    if charge(source.records()) = 0 then return 0
     do i = 1 to source.records()
       item = source.record(i); f = item.procedureid()
       if f < 2 | _scope[f] = 0 then iterate
       instruction = profile.instruction(item.id())
-      do j = 1 to instruction.actions()
+      actioncount = instruction.actions()
+      if charge(actioncount) = 0 then return 0
+      do j = 1 to actioncount
         action = instruction.action(j)
         if wordpos(action.effectkind(),'link unlink swap') = 0 then iterate
         if action.subject() > 0 then do
@@ -2032,7 +2037,8 @@ analysis: class
         if uncertain then do
           if departuresink(item.id()) = 0 then do
             _targettop[f] = 1
-            do r = 1 to _regfunction[0]; if _regfunction[r] = f then _rebound[r] = 1; end
+            /* The charged final register pass applies this top marker before
+             * any state construction. Binding/window queries already test top. */
           end
         end
       end

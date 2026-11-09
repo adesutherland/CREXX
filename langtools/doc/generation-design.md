@@ -2,8 +2,8 @@
 
 The [generic Level L plan](../../research/level-l/PLAN.md) owns the acceptance
 and sequence for these separate mechanisms. Trusted frozen generated definitions
-are the selected LFP implementation increment; its qualification remains tracked
-there. The checked scanner/nonregional LR1 prepared-definition profile is locally qualified under LDP; broader Level L
+are implemented under LFP; its bounded qualification and remaining programme
+criteria stay there. The checked scanner/nonregional LR1 prepared-definition profile is locally qualified under LDP; broader Level L
 acceptance remains open. Lexical construction reuse is locally qualified under
 LRUSE. This contract belongs to generic language tooling, not to one research
 source-language compiler.
@@ -186,8 +186,10 @@ checks, current limits or publication rules. Cache state is not grammar policy.
 
 ## Service contract
 
-Append optional `?lexical=.binary` after `bytes` in the existing request factory;
-all preceding arguments and defaults retain their meanings. Add these queries:
+The request factory takes `source`, `format='rxas'`, `filename='<source>'`,
+`limits=.lllimits..policy()`, `rxl=0`, `bytes=67108864`, optional
+`?lexical=.binary`, and trailing `workers=0`. Workers accepts 0, 1, 2, 4 or 8;
+it changes only cold DFA construction scheduling. The capsule queries are:
 
 | Call / input | Required behavior |
 |---|---|
@@ -196,6 +198,7 @@ all preceding arguments and defaults retain their meanings. Add these queries:
 | Present nonempty binary | Try checked reuse; any candidate miss falls back to cold construction. |
 | `lexical() -> .binary` | Owned candidate only after successful opted-in `rxas`/`crexx` generation; otherwise empty. |
 | `reused() -> .int` | 1 only after successful generation used the admitted complete DFA set; disabled/cold/graph/error requests return 0. |
+| `workersused() -> .int` | Actual cold-build shard count; graph inspection and a complete capsule hit return 0. |
 
 Queries join the existing once-only request evaluation; repeated queries neither
 rerun generation nor change results. A tentative hit followed by any current
@@ -350,7 +353,7 @@ No dependency points back to research, and no new native provider or bootstrap
 cycle is introduced. Check the source manifest/dependency coverage and narrow
 L0/L1/L2 fixed point; do not silently rely on stale prepared source.
 
-## DFA frontier MapReduce trial
+## DFA frontier MapReduce construction
 
 The Level L regex builder owns the NFA, byte classes, closure and canonical
 subset keys. Its serial construction now emits only accepted `(class, target)`
@@ -363,16 +366,11 @@ subset equality after bucket selection, applies the existing state limit at the
 same first failing transition and publishes only a complete result. A worker
 failure cancels its frontier and leaves the ordinary serial path available.
 
-The bootstrap generator is Level B and precedes the convenient Level G task
-syntax. The existing VM task workers provide isolation and copied messages,
-but they do not by themselves supply a prepared NFA to every worker or a
-bootstrap-safe callable binding. A linked scratch Level B/RXAS task probe ran
-equal CPU tasks at one, two, four and eight local workers and verified ordered
-results. A second probe initialized a worker's global binary in one task and
-read it in a later task on a one-worker pool. These prove the worker mechanism
-and worker-local persistence, not lexer speedup or a public B task-target API.
-The B `.tasktarget.binding()` is compiler-reserved, and the Level L bootstrap
-deliberately has no classlib dependency. One single-worker pool per shard
+The bootstrap generator is Level B. VM task workers provide isolation and
+copied messages; the Level L controller supplies each worker's immutable NFA
+snapshot and bootstrap-safe callable binding. The B `.tasktarget.binding()` is
+compiler-reserved, and the Level L bootstrap deliberately has no classlib
+dependency. One single-worker pool per shard
 provides stable worker ownership without relying on the provider's private
 round-robin scheduling. The internal `lllextransport` RXAS module supplies the
 bootstrap-safe boundary: authored `.task1` metadata names its
@@ -441,9 +439,9 @@ Level L library used by each bootstrap stage.
 The approved narrow build policy defaults only the single maintained RXAS
 grammar owner to four workers, through
 `CREXX_RXAS_GRAMMAR_LEXER_WORKERS=4`; set this option to zero for serial
-construction. The same-source cold comparison gives exact RXAS/capsule parity
-and lower elapsed generation cost with higher resident memory. This does not
-qualify a parallel default for other grammars. The snapshot cap admits at most
+construction. This selected owner has same-source serial/worker RXAS and
+capsule parity; it does not qualify a parallel default for other grammars.
+The snapshot cap admits at most
 61,662–61,665 NFA states, depending on class count,
 while the ordinary NFA allowance is 65,536; a general worker default would
 reduce the admitted domain. Concurrent four-worker generators each own their
@@ -453,20 +451,11 @@ packet cap nor the generation byte allowance bounds process memory.
 
 ## Qualification boundary
 
-Start with independent non-C/G fixtures: identity hits/misses; fresh parser
-errors; disabled/cold/warm identical `rxas` and `crexx` output; priority, Unicode,
-spans and comments; lower NFA/DFA limits; malformed/oversize capsules and partial
-manifests; failure atomicity, no-op/missing-cache behavior, concurrency and paths
-with spaces. Preserve generic provenance and current source-line diagnostics.
-Use narrow stamp-closure/fixed-point checks before the real consumer.
-
-Then perform one actual C cold fill and one parser-only warm generation with
-unchanged lexer semantics/output equivalence for that parser input; retain an
-unchanged G regression. Reuse current products and valid evidence. Independently
-inspect actual RXAS where emission changes. Measure only necessary nested-test
-additions in normal Debug and complete the required product build; no broad
-matrix, per-slice ASan or formal benchmark is commissioned. Keep lasting results
-in the generic plan, delete temporary diagnostics and preserve unrelated work.
-Implementation follows the approved contract and assigned ownership. After
-qualification, root clears scoped commits under Adrian's existing local-commit
-authority; push/publication remains a separate instruction.
+The maintained generic controls cover identity hits/misses, fresh parser errors,
+source/RXAS parity, priority, Unicode/spans/comments, malformed or oversized
+capsules, lowered limits and atomic output/cache publication. Worker controls
+use independent DFA/token targets, ordered serial/worker parity and raw transport
+failure cases. Compiler consumers retain their separate language regressions.
+These bounded component contracts do not establish arbitrary-grammar speedup,
+aggregate build-memory safety, authenticity of persisted data or wider platform
+acceptance. Current acceptance and future work belong to the generic plan.

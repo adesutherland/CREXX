@@ -479,7 +479,7 @@ integerpredicate: procedure = .int
  * band replacement, OR and ordered fused writes preserve unrelated bands.
  * Masked reads capture the old flags even when the integer destination aliases
  * the source; a true ANY test needs less information than a complete mask. */
-flagprojection: procedure = .int
+checkflagprojection: procedure = .int
   failures = 0; fields = .object[]; points = .int[]; i = .int; integer = 0; ignored = .int; number = .int
   value = .lltargetflow..valuefact; literal = .lltarget..operand; domain = .lltargettransfer..domain
   catalog = .llrxascatalog..catalog(); abi = catalog.flagmask('compiler-abi'); present = catalog.flagmask('value')
@@ -671,7 +671,7 @@ main: procedure = .int
   failures = failures + integerpredicate('zero-id') + integerpredicate('different-zero-id') + integerpredicate('rebound')
   failures = failures + integerpredicate('custom')
   failures = failures + integerpredicate('entry-backedge')
-  failures = failures + flagprojection() + compactflags()
+  failures = failures + checkflagprojection() + compactflags()
   say 'TARGET_CANONICAL_FLOW|held=signal-policy-handler-union'
   say 'TARGET_CANONICAL_FLOW|failures=' || failures
   return failures

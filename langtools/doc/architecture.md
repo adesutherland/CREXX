@@ -22,8 +22,10 @@ VM toolchain. The Level L specification language remains `options levell`.
 |---|---|
 | `langtools/` | `rxlang`, callable generation, bootstrap, tool helpers, general examples, documentation and independent tests. |
 | `lib/rxfnsl/rexx/` | Core reusable source, lexer/parser, tree, AST, flow, IR and transformation implementation. |
-| `lib/rxfnsl/analysis/` | Optional IR graph indexing, liveness and structured effect proofs. |
+| `lib/rxfnsl/analysis/` | Optional graph observation/indexing, liveness, generic and persistent SSA, typed-IR adapters and structured effect proofs. |
 | `lib/rxfnsl/rxas/` | Optional RXAS instruction catalogue, checked records and register assignment. |
+| `lib/rxfnsl/target/` | Optional typed RXAS records, transfer/CFG/point/SSA facts, ownership, normalization and cleanup. |
+| `lib/rxfnsl/target/io/` | Optional Level L RXAS grammar, text input and text output adapters. |
 | `lib/rxfnsl/execute/` | Optional neutral IR execution with trusted host handlers. |
 | `lib/rxfnsl/unicode/` | Pinned Unicode property data and its build inputs. |
 | `research/level-l/compilers/` | Source-language grammars, semantic families, frontends, selectors, compiler services and language runtime adapters. |
@@ -37,20 +39,25 @@ Language runtime adapters reuse their owning value and numeric algorithms.
 
 ## Delivered packages
 
-Installed images are separate selection units. Installing a package does not
+Bytecode images are separate selection units. Installing a package does not
 make it a runtime dependency of every Level L program.
 
 | Image | Build target | Purpose and image dependencies |
 |---|---|---|
 | `rxfnsl.rxbin` | `rxfnsl` | Core SDK; depends on `library.rxbin`. |
-| `rxfnsl-analysis.rxbin` | `rxfnsl_analysis` | `llirgraph` and `llireffects`; depends on core and `library.rxbin`. |
+| `rxfnsl-analysis.rxbin` | `rxfnsl_analysis` | `llgraphobserve`, `llirgraph`, `llirssa`, `llirssair` and `llireffects`; depends on core and `library.rxbin`. |
 | `rxfnsl-rxas.rxbin` | `rxfnsl_rxas` | `llrxascatalog` and `llrxas`; depends on `library.rxbin`. |
 | `rxfnsl-execute.rxbin` | `rxfnsl_execute` | `llirexecute`; depends on core, analysis and `library.rxbin`. |
+| `rxfnsl-target.rxbin` | `rxfnsl_target` | Typed RXAS target records, analyses and cleanup; depends on core, analysis, RXAS and `library.rxbin`. |
+| `rxfnsl-target-io.rxbin` | `rxfnsl_target_io` | `llrxasgrammar`, `llrxasinput` and `llrxasoutput`; depends on target, RXAS, core, `llrxastext.rxbin` and `library.rxbin`. |
 | `rxlanglib.rxbin` | `rxlanglib` | Specification frontend `llfront` and generation service `llgenerate`; depends on core and the B runtime. |
 | `llrxastext.rxbin`, `llbinmeta.rxbin`, `llfileoutput.rxbin` | Corresponding module name | Separate tool helpers for records, binary metadata and publication; the file publisher also uses the filesystem provider. |
 
 `stage-l-libraries` prepares the four SDK images. `stage-l-tools` prepares the
-generator and tool libraries. Both are in normal `stage-product`. Research
+generator and tool libraries. Both are in normal `stage-product`.
+`CREXX_BUILD_TARGET_IO=ON` additionally includes both target images and their
+helper closure in normal build/stage/install preparation; the default remains
+the four SDK images and tools above. Research
 compiler products require their opt-in stage and install component. The
 [bootstrap guide](bootstrap.md) describes the build prerequisites and standalone
 seed route.
@@ -245,9 +252,21 @@ facts, and construct checked replacement modules. A failed transformation
 preserves its input. Unknown effects cannot authorize removal or evaluation.
 Constant folding does not execute effectful runtime handlers.
 
+The research compilers register their own semantic families. G uses the
+`crexx.g` scalar family; Classic C adds `crexx.c` and `crexx.c.dynamic` while
+retaining shared scalar operations where applicable. Those family names do not
+make the frontends interchangeable or register runtime execution automatically.
+C source parsing, INTERPRET and source calls remain C-owned; native B builds
+the implementation rather than serving as a new research B frontend.
+
 `llirservices` supplies the core analysis/transformation service. Optional
 `llirgraph` adds indexed control, reachability, dominators, SCCs, natural loops
-and liveness. `llireffects` separates state domains, ownership, conditional
+and liveness. `llirssa.graph` adds a reducer-driven sparse version overlay;
+`llirssa.persistent` supplies native-shaped lazy state/location and
+state/storage/domain caches. `llirssair` supplies their distinct typed-IR
+consumers. Neither changes the saved core IR or makes target semantics generic.
+`llgraphobserve` records already available bounded counters and events without
+requesting proof facts. `llireffects` separates state domains, ownership, conditional
 result availability and failure/transfer/resume behavior. Its proof requests
 derive checked conclusions from declared premises. A caller-supplied fact is
 not interchangeable with a proved conclusion.
@@ -277,6 +296,25 @@ constraints. This is neither source-language instruction selection nor a new
 assembler. The emitted static application needs only its emitted runtime
 dependencies, not the producer's allocator. See the
 [RXAS reference](rxas-design.md).
+
+### Typed RXAS analysis and cleanup
+
+The separate target package stores checked RXAS records over core IR.
+`lltargettransfer` interprets the catalogue's ordered effects and explicit
+adapter premises; `lltargetcfg` preserves actual control edges and phases.
+The retained `lltargetflow` producer and demand-driven `llrxasssa` producer serve
+target consumers with different internal algorithms. Cleanup's existing
+`engine` argument selects `current` or `ssa`; `current` remains the preferred
+default. An unavailable or refused fact keeps an optional edit unchanged.
+The shared SSA kernels and typed-IR adapters are reusable qualified capabilities;
+the forced-SSA cleanup integration still has an unmet elapsed replacement gate.
+No automatic strategy or full-budget fallback is implemented. See the
+[target strategy recipe](user-guide.md#rxas-cleanup-and-analysis-strategies) and
+[target contract](rxas-design.md).
+
+Text parsing/emission belongs to `llrxasinput`/`llrxasoutput` in the separately
+selected target-I/O image. These producer libraries are not runtime dependencies
+of the static application they emit, and they do not implement a new assembler.
 
 ### Neutral IR execution
 
@@ -317,6 +355,9 @@ bound process RSS or validate provider code. These are metadata facts, while a
 consumer owns its language ABI admission. The
 [metadata API](user-guide.md#selected-callable-classification) specifies the exact
 identifier, lookup, ownership and budget rules.
+Native metadata contract reading belongs to binutils `rxcontract`; its native
+compiler AST adapter and the Level L `llbinmeta` reader retain their separate
+consumers. Neither metadata reader supplies source parsing or backend semantics.
 `llrxastext` escapes bytes and retains source-tagged records. `llfileoutput`
 publishes an existing output through an exclusively claimed sibling staging
 directory; failed construction/write/close preserves the prior destination.
@@ -345,8 +386,10 @@ they do not promise a process RSS limit or elapsed-time bound. Fixed token,
 representation and recursion ceilings remain separate. Hosts must also bound
 source acquisition, trusted callbacks and aggregate retained objects.
 
-Generated tables and optional lexical capsules are trusted build artifacts.
-Shape checking does not authenticate their claimed language. Metadata validity
+Generated LFP1 definitions are trusted build artifacts; checked LDP1 loading
+validates external representation. Optional lexical capsules are advisory:
+invalid or stale candidates miss and use ordinary construction. Shape checking
+does not authenticate a claimed language. Metadata validity
 does not prove provider-code safety. Registered evaluators, type services and
 handlers are semantic premises supplied by the host.
 

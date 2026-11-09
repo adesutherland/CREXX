@@ -47,14 +47,15 @@ repairs may help a future lightweight linker, but that benefit is unmeasured.
 
 <a id="coherent-level-l-baseline-review"></a>
 
-## Approved next milestone — coherent Level L baseline review
+## Coherent Level L baseline review and qualification
 
 Adrian selected a cross-component review before baselining shared Level L,
 the implemented **Level L RXAS services**, and the research compilers. This
-section coordinates that review; the [generic programme](../PLAN.md) and
-[compiler plan](../compilers/PLAN.md) retain their owning contracts and acceptance.
-The completed BASEL criteria below describe the earlier bounded baseline, not
-completion of this newly selected milestone.
+section records the completed component review and qualification; the
+[generic programme](../PLAN.md) and [compiler plan](../compilers/PLAN.md) retain
+their owning contracts and acceptance.
+The completed BASEL criteria below describe the earlier bounded baseline;
+BLR-AC01–06 close this reviewed local component milestone and opted-in delivery.
 
 Level L RXAS services means the existing catalogue, checked target records,
 text/binary adapters, analyses, cleanup and register-mapping services. It is a
@@ -69,8 +70,9 @@ baseline.
 The baseline includes a **complete opt-in installation** of RXAS target services
 and their required text-I/O/helper dependency closure. Keep minimal parser users'
 existing dependencies unchanged. The opted-in stage/install route must support
-an installed consumer for each advertised cleanup engine; this delivery work is
-selected, not already qualified. Wider platform acceptance remains separate.
+an installed consumer for each advertised cleanup engine. The opt-in build and
+installation closure is implemented, reviewed and qualified through installed-only
+consumers for both cleanup engines. Wider platform acceptance remains separate.
 
 ### Accepted analysis-selection direction
 
@@ -99,8 +101,8 @@ available. Add no selection framework merely for an unused capability.
 
 The failed SSA-AC06 elapsed comparison remains recorded as an unmet replacement
 criterion. This direction neither claims that gate passed nor changes the
-default. The review must distinguish qualified reusable SSA services from any
-still-unqualified integration before advertising the baseline.
+default. The qualified explicit SSA alternative and its shared services remain
+distinct from default replacement or a future strategy-selection policy.
 
 | Stable criterion | Observable baseline-review acceptance |
 |---|---|
@@ -115,31 +117,31 @@ still-unqualified integration before advertising the baseline.
 |---|---|
 | **BLR-STEP01 — done** | Analysis-selection policy, component names/scope and review/acceptance boundaries are recorded and source-scope reviewed. No strategy API or heuristic implementation is selected. |
 | **BLR-STEP02 — done** | Three advanced source reviews, complementary recognizer/tree/AST/flow coverage and independent architecture/user-guide passes cover the agreed component families and critical lifecycle paths; BLR-AC01–04. This is not exhaustive code proof or fresh functional qualification. No product edits or broad QA were performed. |
-| **BLR-STEP03 — done** | Findings and finite owning closures are consolidated below; the opt-in installation decision is approved. Public API/ISA gates remain binding if a later repair needs them. BLR-AC05 is complete for planning/reporting; implementation and baseline acceptance remain under STEP04–05. |
-| **BLR-STEP04 — todo** | Implement the selected coherent repairs and documentation reconciliation under existing owner/decision gates. Source and first representative emitted-code review precede the centrally owned build/checks; BLR-AC01/03/04. |
-| **BLR-STEP05 — todo** | Execute the agreed affected-component baseline qualification once after fixes/freeze, then review and commit the baseline with precise limits; BLR-AC06. Retain wider unverified criteria separately. |
+| **BLR-STEP03 — done** | Findings and finite owning closures are consolidated below; the opt-in installation decision is approved. Public API/ISA gates remain binding for later work. BLR-AC05 is complete; the selected implementation and qualification are closed under STEP04–05. |
+| **BLR-STEP04 — done** | The selected F01–08 repairs and owning documentation reconciliation are implemented and independently source-reviewed under the existing owner/decision gates; BLR-AC01/03/04. Their functional, delivery and representative emission boundaries are qualified under STEP05. |
+| **BLR-STEP05 — done** | The agreed shared-L/RXAS/compiler component checks, affected failure repairs/replays, owner/resource controls, representative emission, handwritten/runtime panels and fresh/repeated installed-only consumers qualify the reviewed local baseline and opt-in installation; BLR-AC06. The authorized local baseline retains the wider limits below. |
 
-The current increment is planning and review. It does not commission another
-SSA tuning sequence, restart the inliner, implement the future assembler, or
-automatically expand compiler language/platform acceptance. Reuse valid prepared
-tools/results and select later QA proportionately from the actual findings.
+The approved baseline repair block is implemented, reviewed and functionally
+qualified for this local component baseline and opt-in installation. The
+unchanged 1M-work/64MiB limits and preferred `current` default remain. This closes
+no SSA elapsed replacement gate, restarts no inliner, implements no future
+assembler, and expands no compiler language or platform acceptance.
 
 ### Baseline closure items
 
-These are current owning repairs or decisions, not a review/run archive. Source
-findings do not imply an executed reproducer. Confirm boundaries independently
-and reuse the named maintained checks when the repair block is selected.
+These are completed owning repairs and their qualified boundaries, not a
+review/run archive. The named maintained controls remain the closure oracles.
 
-| Stable item | Current gap and owning closure |
+| Stable item | Completed closure and qualification boundary |
 |---|---|
-| **BLR-F01 — package-contract checker** | **Confirmed:** `langtools/tests/check-package-closures.py` still expects two analysis members and rejects current observer/SSA dependencies. Reconcile its explicit independent inventory with the five-owner analysis package and replay the existing package-closure check; do not weaken foreign-import or freshness checks. |
-| **BLR-F02 — RXAS symbol identity** | **Confirmed by independent source review:** legacy `llrxas.program` and direct typed-target construction use case-sensitive label keys, unlike native RXAS and typed text input. Establish the shared ordinary-symbol key rule, preserve authored spelling/literal data and correct the existing case/duplicate oracle. Use existing legacy, typed CFG/input and one native-output control; no opcode-combination matrix. |
-| **BLR-F03 — SSA census accounting** | **Confirmed by independent source review:** repeated uncertain-binding register sweeps and a second action census are outside their work envelope. Remove redundant sweeps using the existing charged final pass where valid; otherwise charge actual traversals. Reconcile one cumulative allowance, tight-cap refusal and unchanged-input atomicity in the existing target-SSA control. This is not another general performance campaign. |
-| **BLR-F04 — child syntax diagnostics** | **Confirmed by independent source review:** file-loaded C child failure relays the generic frontend error instead of its already available located diagnostic. Use the existing diagnostic owner and extend `source-found-invalid-stops` to retain child identity/location, condition identity and no fallback. No new runtime or diagnostic algorithm. |
-| **BLR-F05 — introductory string grammar** | **Confirmed at the grammar owner:** the settings tutorial/lessons subtract quote before unioning CR/LF, admitting multiline strings contrary to their stated language. Parenthesize the example exclusion set and add one rejection to the existing lesson check. Preserve the implemented, documented set-operator precedence. |
-| **BLR-F06 — owning guides and architecture** | **Needs reconciliation:** package tables and public analysis/cleanup instructions omit delivered SSA owners and the existing `engine` argument. Reconcile stale SSA status, extension-control, C/G family and metadata-owner accounts, generator worker/reuse instructions, and diagnostics claims about tree mappings, LR filtering, recovery and literal binding with their actual owners. Preserve the strong tutorial structure, add one actual strategy-use recipe and distinguish compiler IR optimization from target cleanup. Document compatibility aliases honestly rather than introducing unused refinement machinery. Verify affected examples and local references, not a wholesale guide rewrite. |
-| **BLR-F07 — optional target delivery** | **Complete opt-in installation approved; implementation/QA open:** normal installation currently omits both optional target images. Supply one coherent opted-in stage/install dependency closure, without adding target dependencies to minimal parser users. Qualify an install-only consumer for each advertised cleanup engine; do not describe this delivery as already implemented. |
-| **BLR-F08 — COMMAND TRACE scope** | **Source-supported candidate; focused reproduction/contract confirmation required:** C COMMAND execution changes shared controller state without an evident enclosing-mode/format restoration, unlike compiled C entry/exit. Confirm normal and abrupt embedding behavior in existing COMMAND contracts before choosing the minimum owner repair. Preserve the primary/cleanup condition and existing TRACE presentation limits; no VM or second TRACE implementation. |
+| **BLR-F01 — package-contract checker** | **Complete:** the independent inventory names all five analysis owners and their actual dependencies. The existing package-closure check qualifies exact selectors, foreign-import refusal and staged-image freshness. |
+| **BLR-F02 — RXAS symbol identity** | **Complete:** shared `llrxas.symbolkey` folds only ASCII ordinary-symbol keys. Legacy allocation, typed construction/CFG, cleanup, relocation and diagnostic label indexes agree; folded duplicates are invalid module-wide. Existing legacy, CFG/input, cold-metadata relocation and native-output controls qualify authored record spelling and literal preservation. No ISA or global quoted-name rule changes. |
+| **BLR-F03 — SSA census accounting** | **Complete:** the second record/action census is prepaid; repeated uncertain-binding register sweeps reuse the existing charged final pass. The target-SSA control qualifies repeated uncertainty, exact/one-short cumulative refusal and original/completed-result atomicity, with unchanged fact/alias rules and allowance. |
+| **BLR-F04 — child syntax diagnostics** | **Complete:** file-loaded child syntax failure relays the existing located frontend diagnostic. `source-found-invalid-stops` qualifies selected child identity/location, SYNTAX/SIGNAL identity and terminal no-fallback behavior through the existing diagnostic/runtime owners. |
+| **BLR-F05 — introductory string grammar** | **Complete:** lessons 01–09 and the tutorial group quote/CR/LF as one excluded set. The existing lesson controls qualify the multiline-string rejection; established set-operator precedence is unchanged. |
+| **BLR-F06 — owning guides and architecture** | **Complete for the reviewed component scope:** package/SSA ownership, structural extension controls, C/G and metadata boundaries, generator worker/reuse commands and diagnostic behavior are reconciled and checked. The public recipe documents current/SSA choice, preferred current default, no silent retry, compatibility aliases and separate compiler IR optimization. No new strategy API or heuristic is introduced. |
+| **BLR-F07 — optional target delivery** | **Complete for the selected local installation:** `CREXX_BUILD_TARGET_IO=ON` includes both target images in normal build, `stage-product` and installation, with existing dependency/helper closure. Fresh/repeated installation into a space-containing prefix and installed-only compile/assemble/link/run qualify both cleanup engines against the independent hand target and unfiltered emitted runtime. Default minimal parser dependencies are unchanged; wider platforms remain separate. |
+| **BLR-F08 — COMMAND TRACE scope** | **Complete:** normal and abrupt COMMAND entry's reproduced shared TRACE mode/format leakage is repaired by saving enclosing state before runtime owner creation and restoring it after teardown. Existing COMMAND controls qualify both exits while preserving the primary condition and first cleanup condition. This changes no VM policy or TRACE algorithm. |
 
 Do not turn unclear foreign captured-value premises into a new blanket gate.
 Trusted adapters own semantic recipes, and immutable values can have legitimate
@@ -147,6 +149,41 @@ cross-function uses; an unpromised refusal is not a demonstrated core defect.
 The retained point-flow modes share one solver with distinct documented duties;
 neither that solver nor the generic/persistent SSA services is obsolete merely
 because an alternative exists.
+
+### Implemented baseline repair contract
+
+F01 keeps an independent explicit five-member analysis inventory in the package
+checker and preserves exact selectors, source-import isolation and staged-image
+freshness checks. F03 prepays the second inventory's record/action traversals
+through the existing cumulative ledger. An uncertain binding sets its function's
+existing top marker; the already charged final register pass applies rebound
+before state construction, replacing the redundant per-instruction register
+sweep. No fact, alias rule, public API, layout or default allowance changes.
+The existing target-SSA fixture checks exact/one-short refusal and unchanged
+source/previous results for repeated uncertainty. F05 groups quote/CR/LF as the
+single excluded set in lessons 01–09 and the tutorial, with one multiline-string
+negative in the existing lesson panel; set precedence remains unchanged.
+F06 reconciles current package/SSA, structural-control, worker/reuse and
+diagnostic contracts in the existing shared-L guides, preserving public
+compatibility aliases and the separate retained/SSA duties. The coordinator
+owns builds and finite affected checks; those selected functional, resource,
+emission and delivery boundaries are now qualified under STEP05.
+
+F02 shares the low RXAS owner's ASCII-only symbol key across the label consumers;
+identity relocation preserves each original record's spelling. F07 opts the target
+and I/O images into normal build and the existing installed-product dependency
+owner only when requested. Its installed-only client imports and links solely
+from the installed prefix, with no nested build or build-tree fallback. The
+independent hand comparison excludes only zero-width ordinary label definitions;
+headers, executable instructions and other metadata remain exact. Unfiltered
+rendered output is assembled and run for each engine. Reused native SIGNAL
+payload checks follow the owning positive fixture; terminal invalid operands
+retain their separate VM controls. F04 uses the existing located diagnostic
+owner. F08 restores the shared TRACE controller
+after both dynamic and host owners close, without masking an existing condition.
+Compiled assignment TRACE events follow the successful store before its existing
+arm-local cleanup, preventing an unexecuted predecessor's observation at a join
+without adding an executable checkpoint.
 
 ## Baseline acceptance
 
@@ -281,9 +318,9 @@ The checked metadata increment shares one `llir.arena.attribute` decoder and
 fresh target-record reads, preserving each view's owner/error/range policy.
 Immutable instruction-header hoists add no cache lease or unchecked authority.
 The exact owner/revision and one cumulative 1M-work/64MiB contract apply to
-construction, support, queries and publication; BLR-F03 owns the newly found
-census-accounting gap. Logical bytes are not VM heap/RSS. Public/callback checks
-remain distinct from pure internal quota tightening.
+construction, support, queries and publication; BLR-F03 records the qualified
+census-accounting repair. Logical bytes are not VM heap/RSS. Public/callback
+checks remain distinct from pure internal quota tightening.
 
 The maintained generic/IR, target fact/COPY/capture/edge and common native/L kernel
 controls establish their stated functional boundaries. All seven unchanged
@@ -394,8 +431,9 @@ establishes general optimization readiness.
 
 ## Known defects and limits
 
-- **Current closure:** BLR-F01–08 above owns the new baseline gaps/decisions.
-  Previous bounded functional qualification does not close this review milestone.
+- **Current closure:** BLR-F01–08 and STEP05 complete the reviewed local
+  component baseline and opt-in installation. This does not extend the stated
+  compiler profiles, wider platform acceptance or production replacement scope.
 - **Performance:** OPT-CF03 is met only for the retained fixed Release panel;
   SSA-AC06 remains unmet. No automatic tuning queue, general scaling result or
   production verdict follows. Remaining call/copy traffic is not fully CPU-attributed.

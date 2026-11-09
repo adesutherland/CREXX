@@ -9,6 +9,7 @@ import lllimits
 import llsource
 import llir
 import lltarget
+import llrxas
 import llrxasgrammar
 
 /** An atomic parse/bind result. Failed requests expose no partial target. */
@@ -278,12 +279,7 @@ bindingfailure: procedure = .llrxasinput..parsed
 /** ASCII symbol folding matches native RXAS; Unicode name bytes stay exact. */
 fold: procedure = .string
   arg text = .string
-  bytes = text as .binary
-  do i = 0 to <blen>(bytes) - 1
-    c = <at..u8>(i) bytes
-    if c >= 65 & c <= 90 then <at..u8>(i) bytes = c + 32
-  end
-  return bytes as .string
+  return llrxas..symbolkey(text)
 procname: procedure = .string
   arg text = .string
   return fold(left(text,length(text) - 2))

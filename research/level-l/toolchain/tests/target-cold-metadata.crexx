@@ -187,7 +187,7 @@ main: procedure = .int
   fields[1] = .lltarget..operand.procedure('worker') as .object; fields[2] = .lltarget..operand.symbol('worker') as .object
   ignored = draft.record('.import',fields,at)
   root = draft.procedure('main',4,at)
-  call objectarraydrop fields; fields[1] = .lltarget..operand.symbol('begin') as .object
+  call objectarraydrop fields; fields[1] = .lltarget..operand.symbol('BeGiN') as .object
   firstlabel = root.record('label',fields,at)
   call objectarraydrop fields; fields[1] = root.reg('r',3) as .object; fields[2] = .lltarget..operand.string('self' as .binary) as .object
   fields[3] = .lltarget..operand.integer(0) as .object; privateop = root.record('.inlinedprivate',fields,at)
@@ -198,7 +198,7 @@ main: procedure = .int
   call objectarraydrop fields; fields[1] = .lltarget..operand.symbol('saved') as .object; ignored = root.record('label',fields,at)
   call objectarraydrop fields; fields[1] = root.reg('r',0) as .object; fields[2] = .lltarget..operand.procedure('worker') as .object; fields[3] = root.reg('r',1) as .object
   called = root.emit('call',fields,at)
-  call objectarraydrop fields; fields[1] = .lltarget..operand.symbol('end') as .object; ignored = root.record('label',fields,at)
+  call objectarraydrop fields; fields[1] = .lltarget..operand.symbol('EnD') as .object; ignored = root.record('label',fields,at)
   call objectarraydrop fields; fields[1] = .lltarget..operand.integer(0) as .object; ignored = root.emit('ret',fields,at)
   call objectarraydrop fields; fields[1] = .lltarget..operand.symbol('begin') as .object; fields[2] = .lltarget..operand.symbol('end') as .object; fields[3] = .lltarget..operand.integer(7) as .object
   ignored = root.record('.inlinerange',fields,at)
@@ -223,6 +223,8 @@ main: procedure = .int
   failures = failures + check(change.status() = 'changed','owned entry insertion preserves private declarations: ' || change.message())
   if change.status() = 'changed' then do
     result = change.result(); firstcode = 0; movedlabel = change.operation(firstlabel); movedprivate = change.operation(privateop)
+    item = result.at(movedlabel); value = item.operand(1)
+    failures = failures + check(value.text() == 'BeGiN','identity relocation retains authored label spelling')
     do i = 1 to result.records()
       item = result.record(i)
       if item.kind() = 'instruction' & firstcode = 0 then firstcode = item.id()

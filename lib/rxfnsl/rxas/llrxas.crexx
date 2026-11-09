@@ -1,8 +1,19 @@
 /* cREXX License (MIT). Optional typed RXAS records and whole-cell assignment. */
 options levelb
-namespace llrxas expose program allocation assignment assignmentresult typedreset
+namespace llrxas expose program allocation assignment assignmentresult typedreset symbolkey
 import rxfnsb
 import llrxascatalog
+
+/** Canonical key for ordinary RXAS symbols. Only ASCII A-Z are folded;
+ * callers retain authored spelling and never pass quoted literal data. */
+symbolkey: procedure = .string
+  arg text = .string
+  bytes = text as .binary
+  do i = 0 to <blen>(bytes) - 1
+    c = <at..u8>(i) bytes
+    if c >= 65 & c <= 90 then <at..u8>(i) bytes = c + 32
+  end
+  return bytes as .string
 
 fail: procedure = .void
   arg message = .string
@@ -822,10 +833,10 @@ program: class
       if item.kind() <> 'label' then iterate
       label = item.mnemonic()
       if charge(length(label) + 1) = 0 then return
-      if labeltargets.get(label) = '' then do
-        if charge(length(label) + 1) = 0 then return
-        call labeltargets.set(label,i as .string)
-      end
+      label = symbolkey(label)
+      if labeltargets.get(label) <> '' then do; _error = 'LL_RXAS_RECORD: duplicate label definition'; return; end
+      if charge(length(label) + 1) = 0 then return
+      call labeltargets.set(label,i as .string)
       locations[locations[0] + 1] = i
     end
     do i = 1 to _records[0]
@@ -835,6 +846,7 @@ program: class
         if _catalog.branch(opcode,j) = 0 then iterate
         label = item.operand(j) || ':'
         if charge(length(label) + 1) = 0 then return
+        label = symbolkey(label)
         targettext = labeltargets.get(label)
         if targettext = '' then do; _error = 'LL_RXAS_RECORD: unresolved branch target'; return; end
         target = targettext as .int

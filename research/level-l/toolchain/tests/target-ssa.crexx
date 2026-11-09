@@ -130,11 +130,61 @@ borrowedcall: procedure = .int
   failures = failures + check(after.valid() & after.reason() = '' & after.known() = 0,'borrowed alias mutation cannot preserve the caller actual as 11')
   return failures
 
+/** Repeated uncertain bindings keep all affected values unknown. Preparation
+ * and the selected query share one allowance; refusal changes no input/result. */
+census: procedure = .int
+  ignored = .int; i = .int; subject = .int; origin = .int
+  draft = .lltarget..draft('ssa.census','fixture:ssa.census',0)
+  at = draft.synthetic('repeated uncertain binding census'); body = draft.procedure('main',3,at)
+  seeded = two(body,'load',body.reg('r',0),.lltarget..operand.integer(11),at)
+  first = two(body,'link',body.reg('r',2),body.reg('r',0),at)
+  second = two(body,'link',body.reg('r',2),body.reg('r',1),at)
+  observed = one(body,'say',body.reg('r',0),at)
+  ignored = one(body,'ret',.lltarget..operand.integer(0),at)
+  source = draft.finish(); failures = check(source.valid(),'census source validates')
+  if source.valid() = 0 then return failures
+  graph = dereference source.ir(); saved = graph.binary(); identity = source.identity()
+  premise = .lltargettransfer..profiledraft(reference source,'fixture.sparse.census.v1')
+  catalog = .llrxascatalog..catalog(); integer = premise.domain('component','fixture.integer',catalog.componentmask('I'))
+  record = .lltarget..record
+  do i = 1 to source.records()
+    record = source.record(i)
+    if record.procedureid() > 1 & record.kind() <> 'procedure' then ignored = premise.operation(record.id())
+  end
+  subject = premise.ref(seeded,1)
+  ignored = premise.event(seeded,'write',subject,integer,'literal',0,.lltarget..operand.integer(11))
+  subject = premise.ref(first,1); origin = premise.ref(first,2)
+  ignored = premise.event(first,'link',subject,0,'reference',origin,.lltarget..operand(),'unknown')
+  subject = premise.ref(second,1); origin = premise.ref(second,2)
+  ignored = premise.event(second,'link',subject,0,'reference',origin,.lltarget..operand(),'unknown')
+  subject = premise.ref(observed,1); ignored = premise.event(observed,'observe',subject,integer)
+  profile = premise.finish(); cfg = .lltargetcfg..graph(reference source,reference profile)
+  functions = .int[]; functions[1] = source.procedureid('main')
+  roots = .object[]; record = source.at(observed); roots[1] = record.operand(1) as .object
+  baseline = .llrxasssa..analysis(reference source,reference profile,reference cfg,functions,roots,'bindings integer')
+  ignored = baseline.requestvalue(observed,'r',0,integer)
+  failures = failures + check(baseline.status() = 'ok','repeated uncertainty settles')
+  if baseline.status() <> 'ok' then return failures
+  point = baseline.componentat(observed,'r',0,integer); known = point.known()
+  failures = failures + check(known = 0,'uncertain bindings cannot donate an exact scalar')
+  work = baseline.usedwork()
+  exact = .llrxasssa..analysis(reference source,reference profile,reference cfg,functions,roots,'bindings integer',work)
+  ignored = exact.requestvalue(observed,'r',0,integer)
+  point = exact.componentat(observed,'r',0,integer); known = point.known()
+  failures = failures + check(exact.status() = 'ok' & known = 0 & exact.usedwork() = work,'exact census and query allowance succeeds')
+  limited = .llrxasssa..analysis(reference source,reference profile,reference cfg,functions,roots,'bindings integer',work - 1)
+  ignored = limited.requestvalue(observed,'r',0,integer)
+  point = limited.componentat(observed,'r',0,integer); known = point.known()
+  failures = failures + check(limited.status() = 'limit' & limited.usedwork() <= work - 1,'one-short cumulative census and query allowance refuses')
+  graph = dereference source.ir()
+  failures = failures + check(source.valid() & source.identity() = identity & bin2x(graph.binary()) == bin2x(saved) & baseline.valid(),'census refusal preserves input and completed analysis')
+  return failures
+
 /** One existing may-binding/domain-isolation pattern and the existing ordered
  * COPY capture pattern. The empty-hook counterexample is an independent
  * function entry, so a possible earlier callback cannot donate its facts. */
 main: procedure = .int
-  failures = phases() + borrowedcall(); ignored = .int; i = .int; subject = .int; origin = .int; capture = .int
+  failures = phases() + borrowedcall() + census(); ignored = .int; i = .int; subject = .int; origin = .int; capture = .int
   record = .lltarget..record
   draft = .lltarget..draft('target.ssa','fixture:target.ssa',0)
   at = draft.synthetic('finite alias and pre-effect callback facts')

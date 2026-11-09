@@ -46,6 +46,13 @@ returns and explicitly admitted invocation protection are supported. Other core
 control, unregistered operations, opaque effects and escaping operands fail
 admission. A borrowed operand requires a registered binding-lease type.
 
+Structural extension control and semantic termination are separate contracts.
+The executor requires extension `flow='next'`; a structural `terminal` extension
+is refused even when its declared successor count is zero. Within the admitted
+`next` profile, semantic `transfer`/`diverges` termination requires the checked
+transfer port described below and cannot return normally. Declared structural
+successors are available to graph analyses, without implying runtime dispatch.
+
 ## Executable manifest
 
 `manifest(reference graph)` belongs to that exact live graph revision. Equal

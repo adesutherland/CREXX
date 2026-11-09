@@ -252,7 +252,7 @@ scan: lexer
   letter: charset = 'a' to 'z' | 'A' to 'Z' | '_'
   digit: charset = '0' to '9'
   space: charset = ' ' | U+0009
-  body: charset = scalar except '"' | U+000A | U+000D
+  body: charset = scalar except ('"' | U+000A | U+000D)
   name.lex: rule = letter (letter | digit)* then emit identifier
   number.lex: rule = digit+ then emit number
   string.lex: rule = '"' (body | '""')* '"' then emit string
@@ -3048,7 +3048,11 @@ The core `rxfnsl.rxbin` image supplies parsing, trees, `llir` and
 | Construct, inspect, analyse or transform IR | `llir`, `llirservices` | `rxfnsl.rxbin` | `rxfnsl` |
 | Index IR control, loops or liveness | `llirgraph` | `rxfnsl-analysis.rxbin` | `rxfnsl_analysis` |
 | Describe effects and request checked proofs | `llireffects` | `rxfnsl-analysis.rxbin` | `rxfnsl_analysis` |
+| Inspect sparse definitions, persistent versions or typed-IR SSA facts | `llirssa`, `llirssair` | `rxfnsl-analysis.rxbin` | `rxfnsl_analysis` |
+| Record passive, bounded analysis observations | `llgraphobserve` | `rxfnsl-analysis.rxbin` | `rxfnsl_analysis` |
 | Inspect RXAS instructions or assign registers | `llrxascatalog`, `llrxas` | `rxfnsl-rxas.rxbin` | `rxfnsl_rxas` |
+| Construct and analyse typed RXAS, normalize or clean it up | `lltarget`, `lltargettransfer`, `lltargetcfg`, `lltargetflow`, `llrxasssa`, `lltargetcleanup` | `rxfnsl-target.rxbin` | `rxfnsl_target` |
+| Read or render ordinary RXAS text | `llrxasinput`, `llrxasoutput` | `rxfnsl-target-io.rxbin` | `rxfnsl_target_io` |
 | Run admitted IR with host-defined operations | `llirexecute` | `rxfnsl-execute.rxbin` | `rxfnsl_execute` |
 
 Analysis depends on core; execution depends on core and analysis. The RXAS
@@ -3057,6 +3061,90 @@ package needs the B runtime but does not require core or analysis. All use
 the modules your application uses when importing and linking. The
 [architecture package table](architecture.md#delivered-packages) also covers
 the generator and separately installed tool helpers.
+
+The optional **Level L RXAS services** supply typed construction, analysis,
+cleanup and text adapters; they are not a standalone Level L/B assembler.
+Target services depend on core, analysis and RXAS support. Target I/O also uses
+the prepared grammar and the separately installed `llrxastext.rxbin` helper.
+Imports and runtime links need the selected images plus their dependency closure.
+Parsing requests do not launch a generator, compiler or native assembler.
+
+To build and install the complete optional target closure, opt in at configure
+time, prepare the existing product stage, then install normally:
+
+```sh
+cmake -S . -B cmake-build-debug -DCREXX_BUILD_TARGET_IO=ON
+cmake --build cmake-build-debug --target stage-product
+cmake --install cmake-build-debug --prefix /chosen/prefix
+```
+
+This installs both `rxfnsl-target.rxbin` and `rxfnsl-target-io.rxbin` with their
+existing core, analysis, RXAS and helper dependencies. The option defaults to
+`OFF`: `stage-l-libraries` still prepares the four ordinary SDK images, and
+minimal parser users acquire no target dependency. An explicit build of
+`rxfnsl_target` remains available without opting into target installation.
+
+<a id="rxas-cleanup-and-analysis-strategies"></a>
+
+### RXAS cleanup and analysis strategies
+
+Choose the service for the question your application needs answered:
+
+| Service | Purpose |
+|---|---|
+| `lltargetflow.analysis`, `.scoped`, `.scopedroots` | Retained point-flow facts and full or selected-procedure entry/ABI duties. |
+| `lltargetflow.analysis.projected` | Retained point-flow solver restricted to selected roots and fact families. |
+| `lltargetflow.analysis.contracts` | Structural construction/ownership contracts; no scalar point solve. |
+| `lltargetflow.analysis.relational` | Compatibility alias for the current mode; it adds no relational refinement. |
+| `llrxasssa.analysis` | Explicit RXAS endpoint requests over the native-derived persistent SSA kernel. |
+| `llirssa.graph` / `.persistent` | Generic def/use graph and persistent storage/version kernel, respectively. |
+| `llirssair.analysis` / `.persistentanalysis` | Typed-IR adapters to those separate generic services. |
+
+For ordinary target cleanup, `lltargetcleanup..cleanup` already accepts
+`engine='current'` or `engine='ssa'`. `current` is the preferred default.
+`ssa` selects the native-derived storage/component and COPY-use proof route.
+Both keep the same structural ownership, effects, handler, liveness and final
+assignment duties. The selected finite functional controls pass for both;
+SSA's elapsed-time replacement gate remains unmet. There is no automatic
+strategy heuristic or coverage router.
+
+This fragment assumes `source` is RXAS text and demonstrates the public selector:
+
+```rexx
+import llrxasinput
+import llrxasoutput
+import lltargetcleanup
+
+frontend = .llrxasinput..reader()
+parsed = frontend.parse(source as .binary,'client.rxas','client:target')
+if parsed.status() <> 0 then say parsed.diagnostic()
+else do
+  module = parsed.result()
+  affected = .string[]; affected[1] = 'main'
+  engine = 'ssa' /* Use 'current', or omit the final argument, for the default. */
+  cleaned = lltargetcleanup..cleanup(reference module,affected,1000000,67108864,1000000,,0,engine)
+  say cleaned.status() cleaned.message()
+  result = cleaned.result()
+  emitted = llrxasoutput..render(reference result)
+end
+```
+
+The [installed-only client](../../research/level-l/toolchain/tests/target-installed.crexx)
+is a complete example exercised with each engine against an independent hand
+target. Compile with `rxc -x --no-exe-import -i /chosen/prefix/bin`, assemble
+with `rxas`, and link the client with `library`, core, analysis, RXAS, target,
+target-I/O and `llrxastext` images from that installed directory.
+
+Cleanup never retries `current` after an SSA refusal. `invalid`, `unknown` and
+`limit` preserve the original validated module; debit `usedwork()` and
+`usedbytes()` even on refusal. A stage needing no point facts constructs neither
+point producer. Retained whole-COPY consumers and passive compatibility fact
+wrappers do not switch the selected producer. The normal result has no engine
+field: keep the requested selector in your application. Optional persistent-SSA
+observer events can confirm actual construction when present; missing or
+truncated events do not establish a different route. Compiler IR optimization
+and its optimize/`-n` controls are separate from this cleanup selector and from
+native assembler optimization.
 
 ### Understand the pieces of an IR module
 
@@ -3512,7 +3600,7 @@ Messages identify the original grammar file and source location.
 
 ```text
 rxlang specification.crexx [--rxas|--graph] [--limit name=count]
-       [--lexer-in PATH] [--lexer-out NEWPATH]
+       [--lexer-in PATH] [--lexer-out NEWPATH] [--lexer-workers 0|1|2|4|8]
 rxlang --limits
 ```
 
@@ -3536,6 +3624,16 @@ output. Check its exit code before treating output as a generated module:
 
 `--limit name=count` can be repeated to set several build allowances. These are
 settings for that invocation; they do not become rules of the generated language.
+
+`--lexer-workers` selects cold DFA construction: 0 is serial (the command's
+default), while 1, 2, 4 and 8 use that many local worker shards. An explicit
+nonzero cold build uses workers or fails; it does not silently fall back to
+serial. Graph inspection and a complete lexical-capsule hit start no workers.
+This option changes construction scheduling, not lexical priority or the
+generated module. Workers own separate NFA snapshots and scratch, so more
+workers can increase memory or setup cost. The private snapshot cap also admits
+fewer NFA states than the serial allowance; see the
+[worker construction contract](generation-design.md#dfa-frontier-mapreduce-construction).
 
 For `rxas` or source output, `--lexer-in` can supply an owned lexical capsule
 from an earlier successful generation, and `--lexer-out` writes the current
@@ -3572,7 +3670,12 @@ still run freshly; a failed generation preserves prior output/cache. The wrapper
 serializes that output's transaction and publishes the manifest last. An equal
 capsule is not rewritten, and removing the optional cache does not force an
 otherwise up-to-date build. Clean the three sidecars with the owning output.
-Only the research C grammar opts in by default; bootstrap generation stays cold.
+The maintained research C and RXAS grammar owners opt in to reuse; bootstrap
+generation stays cold. The wrapper accepts `-DLEXER_WORKERS=0|1|2|4|8`.
+The general CMake default `CREXX_LEVEL_L_LEXER_WORKERS` is zero; the RXAS grammar
+has its own selected default `CREXX_RXAS_GRAMMAR_LEXER_WORKERS=4`. Set that to
+zero to use serial construction for that owner. These build choices do not
+change the direct command's serial default.
 
 `FORMAT=crexx` selects source output. Compile it with `rxc`, assemble with `rxas`,
 and link as for an RXAS-generated module. Level L delegates bytecode production
@@ -3826,7 +3929,7 @@ end
 
 Here source is `.binary`. Formats are `rxas`, `crexx` and `graph`; optional
 arguments are `limits=.lllimits..policy()`, `rxl=0`, `bytes=67108864`, and a
-trailing optional `lexical=.binary`.
+trailing optional `lexical=.binary` followed by `workers=0` (0, 1, 2, 4 or 8).
 Set `rxl=1` for a short-form specification whose OPTIONS header is optional;
 the command selects this automatically for `.rxl` filenames. `filename` supplies
 the logical source name for diagnostics and does not open a file.
@@ -3844,6 +3947,18 @@ unprepared manual builds. Source/parser/policy/output checks always run on the
 current specification. The existing `bytes` cap bounds capsule/key work too;
 oversize/stale/malformed candidates miss without overriding ordinary limits.
 Persisted-byte integrity is the host's responsibility; the wrapper checks SHA256.
+
+`workersused()` reports the actual cold-build shard count. It is zero for
+serial generation, graph inspection and a complete capsule hit. To select
+workers without requesting a capsule, omit the seventh positional argument:
+
+```rexx
+request = .llgenerate..request(source,'rxas','lesson.levell',.lllimits..policy(),0,67108864,,4)
+```
+
+This requires importing `lllimits` as well as `llgenerate`. Worker count changes
+only scheduling; source/parser/policy/output checks and the existing limits
+still apply. Use the serial default when copying or worker setup dominates.
 
 <a id="compiling-cg-source-into-shared-ir"></a>
 <a id="compiling-cg-source-to-rxas"></a>
