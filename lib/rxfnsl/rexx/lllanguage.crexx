@@ -17,6 +17,17 @@ import llproject
 import llast
 import lllimits
 import llprepared
+import llrecords
+
+/* Snapshot tokens qualify immutable grammar/mapping contents across ordinary
+ * value copies. This is identity bookkeeping, never a cache or wire field. */
+recordsnapshots: initialiser expose record_snapshot_serial
+  record_snapshot_serial = 0
+  return
+nextrecordsnapshot: procedure = .int expose record_snapshot_serial
+  if record_snapshot_serial = 9223372036854775807 then assembler signal "ERROR","LL_RECORD_OWNER: snapshot identities exhausted"
+  record_snapshot_serial = record_snapshot_serial + 1
+  return record_snapshot_serial
 
 /* Fixed envelope directory access; only the compiled header admits it. */
 frozenfirst: procedure = .int
@@ -91,8 +102,10 @@ definition: class
   _diagnosticrule = .string[]
   _diagnostictext = .string[]
   _diagnosticmask = .binary[]
+  _recordsnapshot = .int
   *: factory
     arg dfa = .llmunch..automaton, parser = .lllr..tables, encoding = .string, opening = '', closing = ''
+    _recordsnapshot = nextrecordsnapshot()
     _dfa = dfa; _parser = parser; _encoding = encoding; _open = opening; _close = closing
     _hasparser = 1; _malformed = ''; _unmatched = ''; _eof = -1
     _backend = 'lr1'; _root = 0; _sync = -1
@@ -102,6 +115,7 @@ definition: class
     return
   interpreted: factory
     arg dfa = .llmunch..automaton, graph = .llcore..grammar, root = .int, backend = .string, encoding = .string, opening = '', closing = ''
+    _recordsnapshot = nextrecordsnapshot()
     _dfa = dfa; _graph = graph; _root = root; _backend = backend
     _encoding = encoding; _open = opening; _close = closing
     _hasparser = 1; _malformed = ''; _unmatched = ''; _eof = -1
@@ -112,6 +126,7 @@ definition: class
     return
   scanner: factory
     arg dfa = .llmunch..automaton, encoding = .string, opening = '', closing = ''
+    _recordsnapshot = nextrecordsnapshot()
     _dfa = dfa; _encoding = encoding; _open = opening; _close = closing
     _hasparser = 0; _malformed = ''; _unmatched = ''; _eof = -1
     _backend = 'none'; _root = 0; _sync = -1
@@ -121,6 +136,7 @@ definition: class
     return
   operatorform: factory
     arg dfa = .llmunch..automaton, operators = .llpratt..operators, name = .string, encoding = .string, opening = '', closing = ''
+    _recordsnapshot = nextrecordsnapshot()
     _dfa = dfa; _operators = operators; _expressionname = name; _backend = 'pratt'
     _encoding = encoding; _open = opening; _close = closing; _sync = -1
     _hasparser = 1; _malformed = ''; _unmatched = ''; _eof = -1; _root = 0
@@ -130,6 +146,7 @@ definition: class
     return
   regional: factory
     arg dfa = .llmunch..automaton, parser = .lllr..tables, operators = .llpratt..operators, virtual = .int, open = .int, close = .int, encoding = .string, opening = '', closing = ''
+    _recordsnapshot = nextrecordsnapshot()
     _dfa = dfa; _parser = parser; _operators = operators; _backend = 'regional'
     _regional = .llregional..plan.loaded(parser,operators,virtual,open,close)
     _encoding = encoding; _open = opening; _close = closing; _sync = -1
@@ -141,6 +158,7 @@ definition: class
   /** Trusted generated data. All retained references are owning values. */
   compiled: factory
     arg source_ref = reference .binary, profile = .int
+    _recordsnapshot = nextrecordsnapshot()
     source = dereference source_ref
     _frozen = 1; _hasparser = profile; _root = 0; _backend = 'none'
     if profile then _backend = 'lr1'
@@ -474,6 +492,7 @@ definition: class
     _eof = config_numbers[1]; _sync = config_numbers[2]
     _comments = policies; _stages = passes; _tokens = token_names; _schema = projection; _ast = ast_schema
     _diagnosticname = diag_names; _diagnosticrule = diag_rules; _diagnostictext = diag_texts; _diagnosticmask = diag_masks
+    _recordsnapshot = nextrecordsnapshot()
     return 1
 
   usecomments: method = .void
@@ -498,11 +517,22 @@ definition: class
   astmap: method = .int
     arg rule = .string, kind = .string
     if _frozen then return llprepared..frozenmutation('language definition')
-    return _ast.mapping(rule,kind)
+    accepted = _ast.mapping(rule,kind)
+    _recordsnapshot = nextrecordsnapshot()
+    return accepted
   astfield: method = .int
     arg rule = .string, name = .string, source = .string, mode = .string, card = .string
     if _frozen then return llprepared..frozenmutation('language definition')
-    return _ast.field(rule,name,source,mode,card)
+    accepted = _ast.field(rule,name,source,mode,card)
+    _recordsnapshot = nextrecordsnapshot()
+    return accepted
+  /** Prepare the tree-free LR output mode once. These explicit allowances
+   * belong to preparation, independently of per-input recognition limits. */
+  recordplan: method = .llrecords..plan
+    arg work = 1000000, bytes = 67108864, ?limits = .lllimits..policy
+    if _backend <> 'lr1' | _hasparser = 0 then return .llrecords..plan.failed(1,'LL_RECORD_BACKEND: semantic records require LR1')
+    if ?limits then return _parser.recordplan(reference _ast,_recordsnapshot,work,bytes,limits)
+    return _parser.recordplan(reference _ast,_recordsnapshot,work,bytes)
   astschema: method = .llast..schema
     return _ast
   schema: method = .llproject..schema
@@ -625,6 +655,9 @@ definition: class
   borrowedparser: method = .lllr..parser
     arg input = .llcore..stream, fuel = 1000000
     return .lllr..parser.borrowed(reference _parser,input,fuel)
+  borrowedrecordparser: method = .lllr..parser
+    arg input = .llcore..stream, plan = reference .llrecords..plan, fuel = 1000000, entries = 1000000
+    return .lllr..parser.recording(reference _parser,input,plan,_recordsnapshot,fuel,entries)
   backend: method = .string
     return _backend
   grammar: method = .llcore..grammar
@@ -871,12 +904,16 @@ request: class
   _trivialimit = .int
   _triviasealed = .int
   _trivia = .llcomments..regions
+  _recordresult = .llrecords..result
+  _recordselected = .int
+  _recordready = .int
   *: factory
     arg language = .definition, source = .binary, ?limits = .lllimits..policy
     _borrowed = 0; _admitted = 1; _trivialimit = 0; _triviasealed = 0
+    _recordready = 0; _recordselected = 0
     empty_owner = reference .definition; _owner = empty_owner
     _language = language; _source = source; _root = 0; _status = 0; _offset = 0; _error = ''; _lexed = 0
-    _tokens = .llcore..stream.tokens(source); _tree = .llcore..tree.from_source(source)
+    _tokens = .llcore..stream.tokens(source)
     _forestroot = 0
     if ?limits = 0 then limits = .lllimits..policy()
     _limits = limits
@@ -891,8 +928,9 @@ request: class
   borrowed: factory
     arg language = reference .definition, source = .binary, ?limits = .lllimits..policy, ?comments = .llcomments..rules
     _borrowed = 1; _admitted = 0; _owner = language; _trivialimit = 0; _triviasealed = 0
+    _recordready = 0; _recordselected = 0
     _source = source; _root = 0; _status = 0; _offset = 0; _error = ''; _lexed = 0
-    _tokens = .llcore..stream.tokens(source); _tree = .llcore..tree.from_source(source)
+    _tokens = .llcore..stream.tokens(source)
     _forestroot = 0
     if ?limits = 0 then limits = .lllimits..policy()
     _limits = limits
@@ -1004,6 +1042,8 @@ request: class
     return parse_tokens(_tokens)
   parse_tokens: method = .int
     arg tokens = .llcore..stream
+    _recordready = 0; _recordselected = 0
+    assembler null _recordresult
     _triviasealed = 1
     at = .int; bytes = .binary; found = .string; fallback = .string
     ownerref = reference _language
@@ -1112,7 +1152,41 @@ request: class
     return _status
   tokens: method = .llcore..stream
     return _tokens
+  /** Recognize with the same prepared LR tables, producing compact semantic
+   * records directly. It constructs neither a derivation tree nor an AST. */
+  parse_records: method = .int
+    arg tokens = .llcore..stream, plan = reference .llrecords..plan
+    _triviasealed = 1; _root = 0; _recordselected = 1; _recordready = 0
+    assembler null _tree
+    assembler null _recordresult
+    ownerref = reference _language
+    if _borrowed then do
+      ownerref = _owner
+      if languagealive(ownerref) = 0 then do; _status = 3; _error = 'LL_RECORD_OWNER: live language definition required'; return _status; end
+    end
+    language = dereference ownerref
+    if _borrowed & _admitted = 0 then return _status
+    if _limits.error() <> '' then do; _status = 3; _error = _limits.error(); return _status; end
+    if tokens.source() <> _source then do; _status = 3; _error = 'LL_SOURCE_OWNER: token source differs'; return _status; end
+    if language.backend() <> 'lr1' | language.hasparser() = 0 then do; _status = 3; _error = 'LL_RECORD_BACKEND: semantic records require LR1'; return _status; end
+    _tokens = tokens
+    parser = language.borrowedrecordparser(tokens,plan,_limits.limit('parse.work'),_limits.limit('tree.entries'))
+    _status = parser.run(); _offset = parser.offset(); _error = parser.error(); _recordresult = parser.records()
+    _recordready = 1
+    if _status = 1 then do
+      at = parser.position(); bytes = binsubstr(_source,tokens.start(at) + 1,tokens.finish(at + 1) - tokens.start(at))
+      found = llsource..lexeme(bytes,at >= tokens.size())
+      fallback = 'unexpected ' || found || '; expected ' || parser.expected()
+      _error = language.explain(parser.contexts(),found,parser.expected(),fallback)
+      _recordresult = .llrecords..result(_status,_error,_offset,_recordresult.usedwork(),_recordresult.usedbytes())
+    end
+    return _status
+  records: method = .llrecords..result
+    if _recordready then return _recordresult
+    if _status = 0 then return .llrecords..result(3,'LL_RECORD_RESULT: no completed semantic record result',_offset,0,0)
+    return .llrecords..result(_status,_error,_offset,0,0)
   tree: method = .llcore..tree
+    if _recordselected = 0 & (_tree is .llcore..tree) = 0 then _tree = .llcore..tree.from_source(_source)
     return _tree
   root: method = .int
     return _root
@@ -1123,19 +1197,24 @@ request: class
   /** Projection is explicit and refuses failed/forest requests. The original
    * derivation remains available even if an application arity check fails. */
   projection: method = .llproject..projection
+    /* Its factory reads source bytes before run() rejects root zero. Keep
+     * that complete failure contract even before an ordinary parse, or when
+     * projection is explicitly requested after selecting semantic records. */
+    source = tree()
+    if (source is .llcore..tree) = 0 then source = .llcore..tree.from_source(_source)
     ownerref = reference _language
     if _borrowed then do
       ownerref = _owner
       if languagealive(ownerref) = 0 then do
         _status = 3; _error = 'LL_BORROW_OWNER: request requires a live initialized definition'
-        return .llproject..projection(_tree,0,.llproject..schema(),_limits.limit('tree.entries'))
+        return .llproject..projection(source,0,.llproject..schema(),_limits.limit('tree.entries'))
       end
     end
     language = dereference ownerref
-    if _borrowed & _admitted = 0 then return .llproject..projection(_tree,0,.llproject..schema(),_limits.limit('tree.entries'))
+    if _borrowed & _admitted = 0 then return .llproject..projection(source,0,.llproject..schema(),_limits.limit('tree.entries'))
     root = _root
     if _status <> 0 then root = 0
-    return .llproject..projection(_tree,root,language.schema(),_limits.limit('tree.entries'))
+    return .llproject..projection(source,root,language.schema(),_limits.limit('tree.entries'))
   /** Construct an owned AST only from a successful unique parse. */
   ast: method = .llast..tree
     ownerref = reference _language

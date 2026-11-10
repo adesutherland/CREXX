@@ -49,86 +49,114 @@ improvement, not incremental shared-library gains alone. That is a reconsiderati
 threshold, not a newly commissioned benchmark or optimization campaign. Shared
 repairs may help a future lightweight linker, but that benefit is unmeasured.
 
-## Current action — optimization-OFF RXAS cost diagnosis
+## Current action — shared parse-to-record construction
 
-**Done — bounded local diagnosis; next repair awaits selection.**
-Explain the cost of the delivered research assembler relative to native
-`rxas -n`, without changing its assembly algorithm, optimization policy or
-default 1M-work allowance. The completed implementation and qualified selected
-milestone criteria remain below. Legacy-equivalent optimization has not started.
+**Done — qualified local shared-record increment.** Deliver a
+reusable generic Level L route from shared parser reductions to
+application records, then use it for complete physical RXAS ingress. Preserve
+the prepared grammar, catalogue, source/spans, literal and metadata identity,
+physical PROC aliases/fallthrough and the existing RXBIN 007 assembly contract.
+The physical OFF route must construct no derivation/projected tree or
+application AST and must invoke no optimization or analysis. Existing tree/AST consumers retain
+their published behavior and remain available through their existing APIs.
 
-First distinguish the assembler's OFF request policy from the compiler and
-assembler flags used to build its own B implementation. Verify actual source,
-TRACE and inline-diagnostic metadata through the compiled and linked image
-closure, separately from native Debug/Release flags and VM profiling support.
-Use one retained full-debug linked `llrxas` image, identical workload bytes,
-arguments, logical allowances and native-provider closure on the same concrete
-ordinary profiling-off Debug and Release VM. Keep the current stripped packed
-image as an explicitly labelled control; do not rebuild different B bytecode
-and call the result a VM-only comparison. A matched native `rxas -n` control
-uses the same source and compatible output obligations.
+**Design checkpoint:** edit shared reduction-plan execution and its RXAS
+adapter; observable duty is identical admitted physical records and assembled
+behavior; weakest shared fact is the prepared grammar's reduction/capture plan
+with exact token/source positions. Core and frontend owners agree the reusable
+API, ownership, status and allowance contract with the coordinator before
+product edits. RXAS policy stays in its adapter; introduce no private RXAS
+parser, native frontend, new ISA/VM or parallel grammar/AST algorithm.
+Independent local, cross-module and numeric handwritten targets remain the
+machine-work and correctness oracles.
 
-Separate process/startup/loading cost from input acquisition, grammar/record
-construction, binding/layout, shared codec and publication. Existing profiling
-can attribute bytecode procedures, loops, value copies, call mechanics and
-native-call time; its instrumentation and coverage limits must remain explicit.
-Only propose additional diagnostic markers if the existing profile cannot
-resolve a named phase. Establish causal evidence for copying, repeated loops or
-API costs before proposing a repair. Any new measurement orchestration belongs
-in Level B under the performance workspace rules.
+**Reviewed API:** `llrecords` supplies an immutable prepared plan and flat owned
+result. `definition.recordplan(work=1000000,bytes=67108864,?limits)` prepares the
+numeric reduction/capture recipes once. A request calls
+`parse_records(tokens,reference plan)` and obtains `records()`; its selected
+LR recording mode uses the existing action engine without tree construction.
+The plan supplies `kindid(name)` and `fieldid(kind,name)` for cached selectors;
+the result supplies status/error/offset/root/rows, numeric kind/source spans and
+field count/text/child reads. Preparation has its own explicit allowance;
+runtime retains the existing `parse.work`/`tree.entries` policy and physical
+assembly's unchanged request cap. Existing AST requests retain their tree path.
 
-Retain independent handwritten local, cross-module and numeric outcomes and
-the OFF instruction/register identity checks. Report preparation cost, exact
-commands, retained/stripped metadata, concrete VM/provider configuration and
-incidental samples in conversation, then delete scratch. This is a bounded,
-nonrepresentative single-tool diagnosis, with no corresponding RexxCPS workload;
-it establishes no portfolio, production replacement, platform or speed claim.
-The Level L research performance exception applies. No optimizer implementation,
-new tier, default-limit increase, general-inliner work, ISA/API change or broad
-QA/benchmark campaign is authorized by this action.
+Keep the existing default 1M work and 64MiB construction allowance, named parser
+policy, truthful stage accounting and atomic failure/reuse. No larger retry,
+cap increase or hidden fallback repairs cost. Bound generic success, malformed,
+limit and lifecycle checks to the new shared boundary; reuse the maintained
+fixed M1 grammar/format and handwritten panel, affected existing AST controls
+and installed command/library consumers. Do not create another opcode/mode
+matrix or broaden native/sanitizer/platform qualification for a B/L-only edit.
 
-**Lasting conclusions and limits:** OFF describes the submitted assembly job;
-the assembler's own B implementation uses ordinary optimized native compiler
-and assembler output. The packed command uses the compiler-selected switch VM
-on this AppleClang host. Native Debug flags and source/TRACE stripping are
-independent axes. The matched control reuses one source/TRACE-retaining linked
-image and the same Release native-provider closure on Debug and Release VMs;
-the stripped image remains a separate control. Independent output values and
-exact binary equality across the selected ordinary/instrumented runs hold.
+The coordinator freezes the unchanged baseline and obtains an early matched
+profiling-off Release before/after comparison with retained source/TRACE,
+identical workloads/providers/caps and independent output checks **before full
+QA**. One maintained manual Level B public-service consumer is compiled once
+against the baseline and relinked against the candidate, without internal phase
+probes or timing thresholds; it separates service preparation, repeated assembly
+and atomic publication under unchanged caps. Keep preparation/startup distinct
+from repeated assembly; phase ceilings
+and call counts are not CPU shares. This is bounded nonrepresentative research,
+not a production performance gate. Report measurements in conversation and
+delete scratch. Finish source/emission review, affected qualification, enduring
+API/delivery docs and one coherent authorized local commit. Legacy-equivalent
+optimization, shared field-name-index tuning and LR-dispatch tuning remain
+unselected separate work.
 
-Release VM execution reduces the observed cost but leaves a substantial gap
-against native OFF assembly on the selected handwritten and real generated
-input. Direct shell timing controls avoid the ADDRESS child controller's
-polling/capture overhead on tiny cells. Repeated in-process phase observations
-place AST/field-schema construction ahead of the other named construction
-phases; lexing and LR parsing remain material, while physical binding and the
-common codec occupy smaller elapsed intervals. Startup/loading and metadata
-cost remain separate from steady repeated assembly.
-
-These phase intervals are elapsed ceilings, and call/count profiles do not
-prove CPU shares. Instrumented initializer catalogue refresh materially
-perturbs profiler startup, so its elapsed profile is not an ordinary-execution
-cost partition. The next **proposed**, unapproved repair is a shared frozen-
-schema field-name index that avoids packed-text decoding/materialization for
-failed candidates while retaining the existing matching authority, field IDs,
-ordering and ownership. Assess immutable LR-production dispatch separately
-after that decision; do not combine startup work or infer a need for a new VM
-primitive. No assembler optimization or performance repair is implemented or
-approved by this diagnosis.
+The matched local profiling-off Release comparison reduces command and repeated-
+service cost on the selected handwritten/generated inputs while retaining exact
+binary output, allowances and logical usage. This is bounded nonrepresentative
+research evidence, not a general speed or CPU-share claim, and does not close
+the remaining native-assembler gap.
 
 | Stable criterion | Observable outcome / current status |
 |---|---|
-| **RXCOST-AC01 — configuration and metadata identity** | Own B compiler/assembler options, source/TRACE/inline metadata, packed VM selection and native Debug/Release/profiling flags are verified from their owners and current artifacts. Full-debug and stripped controls are explicitly distinguished. **Done for the selected local configuration.** |
-| **RXCOST-AC02 — matched execution controls** | The exact same retained-debug linked bytecode and native-provider closure execute on the same concrete profiling-off Debug/Release VM. Native `rxas -n` receives the same maintained input and output duties; independent handwritten results and OFF shape remain correct. **Done for the selected handwritten/generated controls; unchanged milestone correctness remains qualified.** |
-| **RXCOST-AC03 — causal phase/profile account** | Bounded startup/process and named assembly-phase observations are kept distinct from instrumented procedure/opcode/copy/loop/API evidence. Report coverage, instrumented overhead and unresolved attribution without claiming unobserved causality. **Done as a bounded account with explicit phase ceilings and no CPU-share claim.** |
-| **RXCOST-AC04 — bounded disposition** | The coordinator reports the configuration, cost attribution and limitations, deletes scratch and records only lasting conclusions/next decisions. Default 1M and existing semantics remain unchanged; optimization implementation and legacy-equivalent work await separate selection. **Done for diagnostic disposition; final review, local commit and scratch removal are coordinator closeout duties.** |
+| **PRREC-AC01 — reusable generic route** | A reviewed shared reduction-plan API constructs the records needed by a consumer without derivation-tree, projected-tree or AST materialization or an RXAS-specific parser. Ownership, uniqueness/admission, diagnostics and logical allowances are explicit. **Done for the selected generic/source qualification.** |
+| **PRREC-AC02 — complete physical RXAS identity** | The new adapter accepts the full current physical grammar and preserves source/spans, literal bits, opcode/operand records, labels/fixups, aliases/fallthrough and all metadata through current RXBIN 007 output. OFF performs no analysis/optimization; maintained independent shapes and runtime results hold. **Done for the selected fixed M1 grammar/format, hand/generated and interoperability panel.** |
+| **PRREC-AC03 — unchanged bounded lifecycle** | Default 1M/64MiB and separate parser policy remain unchanged. Malformed/exhausted requests publish no partial result, preserve last good output and permit valid reuse; accounting covers the new route without resets, larger retry or hidden fallback. **Done for the selected generic and public assembler invalid/limit/atomicity/reuse controls.** |
+| **PRREC-AC04 — existing consumers preserved** | Existing tree/AST APIs and consumers retain their success, diagnostics, ownership and limit contracts. The new generic route is opt-in and shares the prepared grammar/parser owner. **Done for the selected existing AST, borrowing, prepared-definition and typed RXAS/optimizer consumers.** |
+| **PRREC-AC05 — early matched cost evidence** | Before full QA, the coordinator compares frozen baseline/candidate on the same profiling-off Release VM, source/TRACE policy, native-provider closure, inputs and caps, with handwritten/generated correctness and explicit lifecycle limits. No fixed speed claim or CPU-share inference substitutes for the observation. **Done for the selected local paired Release command/service controls, with lifecycle/host limits disclosed.** |
+| **PRREC-AC06 — coherent qualification and delivery** | Independent generic controls, the existing fixed M1/handwritten panel, affected AST/package/install consumers and source/emission review pass for the selected local closure. Owning API/delivery docs and the plan describe the result for one reviewed local commit; no logs/timing tables are retained. **Done for the selected local generic/M1/hand/AST/installed-command/library/package closure and authorized local commit scope.** |
 
 | Stable step | Status, dependencies and boundary |
 |---|---|
-| **RXCOST-STEP01 — done** | Owning configuration/profile contracts and exact compile/link/pack flags define the retained-debug image and matched native/VM/provider controls; AC01–02. |
-| **RXCOST-STEP02 — done** | Coordinator reuses prepared bytecode, builds only required native VM/profile components and verifies matched handwritten/generated correctness before bounded startup/phase observations; depends STEP01, AC02–03. |
-| **RXCOST-STEP03 — done** | Existing profiles, native sampling and scratch-only phase markers expose the copy/loop/API candidates and instrumentation limits. No optimization edits; depends STEP02, AC03. |
-| **RXCOST-STEP04 — done** | Bounded diagnosis and proposed next decision are reconciled here; coordinator owns final review, local commit and deletion of scratch rather than retaining run output; depends STEP02–03, AC04. |
+| **PRREC-STEP01 — done** | Exact shared API and adapter contract have coordinator clearance; finite independent controls and the comparison baseline are frozen before product edits; AC01–06. |
+| **PRREC-STEP02 — done** | Shared reduction-plan execution and the complete physical RXAS adapter use unchanged allowances without derivation/projected trees or ASTs. Coherent source, generic controls and first representative hand/generated output are reviewed; full acceptance remains below; depends STEP01, AC01–04. |
+| **PRREC-STEP03 — done** | Necessary preparations and early matched Release correctness/cost evidence precede the full panel; depends STEP02, AC05. |
+| **PRREC-STEP04 — done** | Material fixes and selected generic/M1/hand/AST/install checks are complete. Enduring docs and bounded final review cover one coherent authorized local commit; scratch is deleted rather than archived; depends STEP03, AC01–06. |
+
+Qualification is local macOS ARM64: selected normal Debug correctness/delivery
+on the switch VM and matched ordinary profiling-off Release command/service
+observations. No native ownership change or new sanitizer/platform campaign is
+selected. Legacy-equivalent optimization, field-name-index/LR-dispatch tuning,
+production replacement and release remain open separate work.
+
+<a id="current-action--optimization-off-rxas-cost-diagnosis"></a>
+
+## Completed diagnosis — optimization-OFF RXAS cost
+
+The bounded local diagnosis distinguishes optimized implementation bytecode,
+native Debug/Release flags and source/TRACE stripping. One retained-debug image
+and common Release providers on matched switch VMs preserve independent output
+and binary identity; Release execution leaves a material native gap. Repeated
+phase observations identify AST/field-schema construction as the leading named
+construction interval, with lexing/LR material and binding/codec smaller.
+Startup/loading, ADDRESS polling overhead and instrumented catalogue refresh
+remain separate. Phase intervals are elapsed ceilings; calls do not prove CPU
+shares. The shared parse-to-record action above owns the selected repair; field-name
+indexing and immutable LR dispatch remain separate proposals.
+
+| Preserved stable criterion / step | Status and durable scope |
+|---|---|
+| **RXCOST-AC01 — configuration and metadata identity** | **Done:** own compile/link/pack flags and concrete VM/profile configuration verified; full-debug and stripped controls distinguished. |
+| **RXCOST-AC02 — matched execution controls** | **Done:** exact retained-debug bytecode/provider closure, matched native OFF and handwritten/generated correctness; unchanged M1 proof retained. |
+| **RXCOST-AC03 — causal phase/profile account** | **Done:** bounded phase/profile account with instrumentation limits and no CPU-share claim. |
+| **RXCOST-AC04 — bounded disposition** | **Done:** diagnosis reported with lasting conclusions only; default caps/semantics unchanged and separate repair selection required. |
+| **RXCOST-STEP01 — done** | Owning configuration and matched controls established. |
+| **RXCOST-STEP02 — done** | Necessary native preparations and bounded correctness/startup/phase observations completed. |
+| **RXCOST-STEP03 — done** | Existing profiles/native samples and scratch phase markers exposed candidates and diagnostic limits. |
+| **RXCOST-STEP04 — done** | Bounded diagnosis reconciled, reviewed and locally committed; no retained run-output archive. |
 
 <a id="current-action--research-rxas-milestone-1-optimization-off"></a>
 

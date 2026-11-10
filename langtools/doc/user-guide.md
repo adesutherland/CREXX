@@ -1553,6 +1553,7 @@ operations still perform their required liveness and snapshot checks.
 | `unicodeversion()` | Unicode property-data version recorded in the definition. |
 | `image(bytes=67108864)` | Explicit owned checked LDP1 export from a supported definition, including a trusted frozen one. |
 | `frozenimage(bytes=67108864)` | Validate and encode trusted read-ready LFP1 data at build time. |
+| `recordplan(work=1000000,bytes=67108864,?limits)` | Prepare an owned immutable `.llrecords..plan` for direct LR semantic records under explicit preparation allowances. |
 
 Metadata retains the spelling of declared names. Use that spelling, including
 case, for string lookups such as `tokenid()` and comparisons with tree labels.
@@ -1567,6 +1568,8 @@ Capture-field lookup is case-insensitive.
 | `lex(0)` | Prepare and lex, leaving declared token stages unapplied. Returns a status. |
 | `classify_tokens(tokens)` | Apply the declared stages to a supplied token stream from the same source. Returns a status. |
 | `parse_tokens(tokens)` | Parse supplied tokens from the same source. The caller handles source validation, lexing and classification. Returns a status. |
+| `parse_records(tokens,reference plan)` | Run the same LR engine with a prepared record plan, producing flat semantic records without a derivation tree or AST. |
+| `records()` | Return the owned `.llrecords..result` from the direct record route. |
 | `capturetrivia(limit)` | Before lexing or parsing, select a maximum number of outer comment observations; 0 disables capture. Returns 1 when selected, 0 on refusal. |
 | `trivia()` | Return an owned `.llcomments..regions` table from the same comment-preparation scan. It owns no additional source bytes. |
 | `tokens()` | Token stream held by the request. |
@@ -1580,6 +1583,50 @@ Use a fresh request for each document. Lexing is cached: calling `lex()` after
 `lex(0)` does not classify the cached stream. To insert a custom token pass,
 call `lex(0)`, perform that pass, call `classify_tokens(...)` if needed, then
 call `parse_tokens(...)`. Check the status after every operation.
+
+### Direct semantic records from LR parsing
+
+Import `llrecords` when an application needs mapped values and ordered records
+without tree navigation. Prepare `plan = language.recordplan()` once from an
+anchored definition. For each source, create a fresh request, lex/classify it,
+then call `request.parse_records(request.tokens(),reference plan)`. Check both
+the returned status and `request.records().status()` before using the result.
+The prepared plan and request must belong to the exact unchanged definition.
+A foreign plan is refused before parsing. On a mutable definition, every later
+`astmap`/`astfield` attempt invalidates earlier plans, including a refused setter
+that may poison the schema; frozen-definition mutation refusal remains unchanged.
+
+This path uses the existing LR recognition loop and `then tree` declarations
+as numeric reduction/capture recipes. It constructs no derivation tree,
+projected tree or application AST. Existing `parse_tokens`, `tree`, `projection`
+and `ast` behavior remains on the ordinary tree path; direct records do not
+silently select another backend or reconstruct a tree.
+
+Cache `plan.kindid(name)` and `plan.fieldid(kind,name)` once before traversal.
+IDs/field ordinals are local to that plan. The owned result exposes:
+
+| Method | Result |
+|---|---|
+| `status()`, `error()`, `offset()` | Outcome, diagnostic and original byte offset. A refusal exposes no root or rows. |
+| `root()`, `rows()` | Root row and number of flat semantic rows. |
+| `kind(row)`, `start(row)`, `finish(row)` | Numeric semantic kind and half-open source byte span. |
+| `count(row,field)` | Number of values in that field. |
+| `text(row,field,occurrence=1)` | Exact source spelling for a text field. |
+| `child(row,field,occurrence=1)` | Child row for an optional, single or repeated child field. |
+| `usedwork()`, `usedbytes()` | Charged logical construction usage, not elapsed CPU or process RSS. |
+
+Token mappings, exact quoted/original spelling, optional and repeated captures
+retain their declared semantics. Mappings of the same kind still require the
+same ordered public field names, text-versus-child shape and cardinalities;
+their source capture selectors may differ. Result storage owns its source and flat values, so it
+remains readable after the request ends. Keep the definition and plan live and
+unchanged during recognition; record results do not extend a weak owner's life.
+Preparation uses its own explicit work/byte allowance; recognition retains the
+existing `parse.work` and `tree.entries` policy. Exhaustion is an atomic refusal,
+with no automatic larger retry. The optional research RXAS assembler uses this
+generic route for physical records; no RXAS policy is embedded in `llrecords`.
+
+### Comment capture
 
 Comment capture is optional and disabled by default. It records outer comments
 only, using the existing delimiter/shielding policy: nested comments form one

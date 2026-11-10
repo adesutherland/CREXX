@@ -435,6 +435,23 @@ non-object values as initialized, so it cannot identify that slot as an absent
 provider. Reuse an existing clear/reset method when it establishes the same
 typed absence contract. Classic host access and clock providers use this pattern.
 
+The `NULL` instruction clears a value to defined zero; `initialized(value)` therefore does not
+prove that a factory ran or that the value has a class payload. For a cached
+typed result cleared with `NULL`, keep an explicit ready flag, clear it with the
+cache and set it only after the result factory returns. When unready, construct
+and return a complete failed result instead of returning or calling methods on
+the cleared slot. The shared [LR parser's `records()`](../../lib/rxfnsl/rexx/lllr.crexx)
+and [language request's `records()`](../../lib/rxfnsl/rexx/lllanguage.crexx)
+use this pattern.
+
+For staged construction that calls instance helpers, receive the factory result
+before invoking preparation on that owner. The
+[`llrecords.plan` pattern](../../lib/rxfnsl/rexx/llrecords.crexx) uses a minimal
+factory followed by `call plan.prepare(...)` on the received value. Do not use
+an unqualified self-helper call inside that factory as if its result had already
+reached the receiving owner; that factory-self form is unsupported in this
+construction path. Direct attribute initialization remains in the factory.
+
 ```rexx
 vehicle: interface
   *: factory

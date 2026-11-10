@@ -8,7 +8,7 @@ endif()
 set(RXFNSL_REXX_MODULES
   lllimits llprepared lludata llproperties llir llirservices
   llcore llcheck llcap llcfg lllr llmunch llproject llstage llcharset
-  lllextransport llregular llcomments llsource llpeg llforest llearley llpratt llregional lllanguage llrecover lltree llast llannotation llflow
+  lllextransport llregular llcomments llsource llpeg llforest llearley llpratt llregional lllanguage llrecover lltree llast llrecords llannotation llflow
 )
 
 set(RXFNSL_REXX_BINS)
@@ -37,7 +37,7 @@ set(RXFNSL_DEPS_llproperties lludata llcharset)
 set(RXFNSL_DEPS_llcheck llcore lllimits)
 set(RXFNSL_DEPS_llcap llcore llcheck)
 set(RXFNSL_DEPS_llcfg llcore llcheck lllimits llprepared)
-set(RXFNSL_DEPS_lllr lllimits llcore llcheck llcap llcfg llprepared)
+set(RXFNSL_DEPS_lllr lllimits llcore llcheck llcap llcfg llprepared llast llrecords)
 set(RXFNSL_DEPS_llmunch lllimits llcore llprepared)
 set(RXFNSL_DEPS_llproject lllimits llcore llprepared)
 set(RXFNSL_DEPS_llstage lllimits llcore llprepared)
@@ -47,12 +47,13 @@ set(RXFNSL_DEPS_llpeg lllimits llcore llcheck llcap)
 set(RXFNSL_DEPS_llearley lllimits llcore llcfg llcheck llcap llforest)
 set(RXFNSL_DEPS_llpratt lllimits llcore llcheck llcap)
 set(RXFNSL_DEPS_llregional lllimits llcore llcfg llpratt lllr)
-set(RXFNSL_DEPS_lllanguage lllimits llcore lllr llpeg llearley llforest llpratt llregional llproject llmunch llstage llsource llcomments llast llprepared)
+set(RXFNSL_DEPS_lllanguage lllimits llcore lllr llpeg llearley llforest llpratt llregional llproject llmunch llstage llsource llcomments llast llprepared llrecords)
 set(RXFNSL_DEPS_llrecover lllimits llcore lllanguage llmunch llsource llast)
 set(RXFNSL_DEPS_llcomments llmunch lllimits llprepared)
 set(RXFNSL_DEPS_llsource lllimits llcomments)
 set(RXFNSL_DEPS_lltree llcore lllimits)
 set(RXFNSL_DEPS_llast llcore lltree lllimits llprepared)
+set(RXFNSL_DEPS_llrecords llcfg llast llcore lllimits)
 set(RXFNSL_DEPS_llannotation llast)
 set(RXFNSL_DEPS_llflow llast llsource)
 foreach(_binfile IN LISTS RXFNSL_REXX_BINS)

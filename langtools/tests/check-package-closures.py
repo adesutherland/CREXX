@@ -102,6 +102,7 @@ def main():
     assert output == sdk / 'rexx/linked/rxfnsl'
     assert digest(output.with_suffix('.rxbin')) == digest(core_image), 'stale published core image'
     assert core == {path.stem for path in core_inputs} and not core & OPTIONAL
+    assert 'llrecords' in core, 'missing shared reduction-record API'
     assert all(path.parent == sdk / 'rexx' for path in core_inputs)
     core_sources = list((ROOT / 'lib/rxfnsl/rexx').glob('*.crexx'))
     source_imports(core_sources, core | {'rxfnsb'})
@@ -156,12 +157,12 @@ def main():
         assert digest(output.with_suffix('.rxbin')) == digest(public_image), \
             (image, 'stale published optional image')
         if directory == 'target/io':
-            members = {'llrxasgrammar', 'llrxasrecords', 'llrxasinput', 'llrxasoutput', 'llrxasopt'}
+            members = {'llrxasgrammar', 'llrxasrecords', 'llrxasprojection', 'llrxasinput', 'llrxasoutput', 'llrxasopt'}
             assert selectors == members == {path.stem for path in inputs}, (image, selectors)
             assert all(path.parent == sdk / directory for path in inputs), image
             allowed = core | {'rxfnsb', 'llrxas', 'llrxascatalog', 'llrxastext', 'lltarget',
                               'lltargetcleanup', 'llrxasinput', 'llrxasoutput', 'llrxasgrammar',
-                              'llrxasrecords'}
+                              'llrxasrecords', 'llrxasprojection'}
             source_imports([ROOT / 'lib/rxfnsl/target/io' / (name + '.crexx')
                             for name in members - {'llrxasgrammar'}], allowed)
             imports(sdk / directory / 'imports', [base, core_image, analysis_image,

@@ -42,6 +42,7 @@ set(LL_GENERATOR_STAMP_SOURCES
   lib/rxfnsl/rexx/llprepared.crexx
   lib/rxfnsl/rexx/llproject.crexx
   lib/rxfnsl/rexx/llproperties.crexx
+  lib/rxfnsl/rexx/llrecords.crexx
   lib/rxfnsl/rexx/llrecover.crexx
   lib/rxfnsl/rexx/llregional.crexx
   lib/rxfnsl/rexx/llregular.crexx

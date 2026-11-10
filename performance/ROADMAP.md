@@ -120,33 +120,34 @@ verdict and selects no new VM mechanism or broad campaign. The plan's future-onl
 LDP-FUTURE-01 retains hydration buffer-lifetime measurement as an opportunity,
 not additional implementation or qualification.
 
-**LEVEL-L-RXAS-COST-01 — bounded optimization-OFF diagnosis complete.** The
-[authoritative toolchain plan](../research/level-l/toolchain/PLAN.md#current-action--optimization-off-rxas-cost-diagnosis)
-owns RXCOST-AC01–04/STEP01–04 before legacy-equivalent optimization. Hypothesis:
-native VM build configuration, metadata/load cost and repeated construction,
-value-copy, loop or API work may explain the research assembler's cost relative
-to native `rxas -n`. Affected
-surfaces are the B implementation's compile/link/pack closure, physical parser
-and binder, shared codec/provider boundary and VM profiling configuration.
-Preserve source/TRACE/debug observations, literal/metadata identity, OFF
-instruction/register order, ownership, atomic failure/reuse and default 1M work.
+**LEVEL-L-RXAS-COST-01 — shared parse-to-record increment locally qualified.** The
+[authoritative toolchain plan](../research/level-l/toolchain/PLAN.md#current-action--shared-parse-to-record-construction)
+owns completed PRREC-AC01–06/STEP01–04 and the preserved bounded RXCOST diagnosis.
+The selected hypothesis was that a physical-record consumer could avoid
+unneeded derivation/projected-tree and AST construction through the existing
+shared LR engine. The implemented generic immutable reduction plan and flat
+owned result preserve existing mapping/grammar authority; the RXAS adapter
+caches numeric selectors and retains source/spans, literals, metadata, physical
+layout, atomic lifecycle and unchanged default 1M-work/64MiB allowances. Existing
+tree/AST consumers retain their ordinary path. No private RXAS parser, native
+frontend, new ISA/VM or serialized format is introduced.
 
-The selected evidence holds one exact retained-debug linked image and Release
-provider closure across profiling-off Debug/Release switch VMs, with matched
-native-OFF input and independent handwritten/generated correctness. Release
-execution leaves a material native gap; repeated phase observations identify
-AST/field-schema construction as the leading named construction interval, with
-lexing/LR parsing material and binding/codec smaller. These are elapsed ceilings;
-call counts do not prove CPU shares. Startup and the profiler's catalogue-refresh
-perturbation remain separate. The next proposed repair is a shared frozen-schema
-field-name index avoiding packed-text materialization for failed candidates;
-assess immutable LR-production dispatch separately. Disposition: diagnosis
-complete, proposed repairs unselected; no optimization, limit increase, new
-API/ISA or legacy-tier implementation. This is a nonrepresentative single-tool investigation;
-RexxCPS has no corresponding workload in this mechanism. The Level L research
-exception applies, with no production performance verdict or wider benchmark
-campaign selected. Report samples in conversation and delete scratch; retain no
-timing tables or logs here.
+The bounded matched profiling-off Release controls use the same VM/provider
+closure, source/TRACE policy, handwritten/generated inputs and caps. Command
+and repeated-service cost is lower with exact binary and accounting identity;
+this does not close the native-assembler gap or establish CPU shares. Independent
+generic, fixed M1/hand, existing AST/typed-consumer, installed-command/library and
+package controls qualify the selected local increment. Startup/loading and
+profiler catalogue-refresh perturbation remain separate.
+
+Disposition: implemented and locally qualified on macOS ARM64 with selected
+normal Debug correctness/delivery and bounded Release observations. Shared
+field-name indexing and immutable LR-production dispatch remain unselected;
+legacy-equivalent optimization has not started. This is a nonrepresentative
+single-tool increment with no corresponding RexxCPS workload. The Level L
+research exception applies; no production replacement, broader platform or
+performance campaign is selected. Measurements belong in conversation, with
+scratch deleted and no timing tables/logs retained here.
 
 **LIR-SCHEMA-READ-01 — implemented and locally qualified: bounded startup repairs.** The
 [generic Level L plan](../research/level-l/PLAN.md#current-action-ir-schema-reads)

@@ -1,0 +1,185 @@
+/* cREXX License (MIT). Independent shared LR semantic-record contracts. */
+options levelb
+import rxfnsb
+import llcore
+import llmunch
+import lllr
+import lllanguage
+import llrecords
+import lllimits
+import llast
+
+main: procedure = .int expose checks failures
+  checks = 0; failures = 0
+  language = makelanguage()
+  plan = language.recordplan()
+  call check(plan.status() = 0,'prepared numeric record plan: ' || plan.error())
+  if plan.status() <> 0 then return failures
+  programkind = plan.kindid('Program'); entrykind = plan.kindid('Entry')
+  numberkind = plan.kindid('Number')
+  items = plan.fieldid(programkind,'items'); namefield = plan.fieldid(entrykind,'name')
+  valuefield = plan.fieldid(entrykind,'value'); spellingfield = plan.fieldid(numberkind,'spelling')
+  call check(programkind > 0 & entrykind > 0 & numberkind > 0 & items > 0 & namefield > 0 & valuefield > 0 & spellingfield > 0,'cached numeric selectors')
+  source = 'a=007;b=;a=23;' as .binary
+  unparsed = .lllanguage..request.borrowed(reference language,source)
+  projected = unparsed.projection()
+  call check(projected.run() = 3 & projected.root() = 0,'projection before parse is a complete refusal')
+  projectiontree = projected.tree(); observed = projectiontree.source(); same = 0
+  assembler bineq same,observed,source
+  call check(same,'preparse projection preserves original source')
+  failedsource = '?' as .binary
+  lexfailed = .lllanguage..request.borrowed(reference language,failedsource)
+  call check(lexfailed.lex() = 1,'projection failure witness rejects unknown token')
+  projected = lexfailed.projection()
+  call check(projected.run() = 3 & projected.root() = 0,'lex-failed projection is a complete refusal')
+  projectiontree = projected.tree(); observed = projectiontree.source(); same = 0
+  assembler bineq same,observed,failedsource
+  call check(same,'lex-failed projection preserves original source')
+  held = readrecords(reference language,reference plan,source)
+  call check(held.status() = 0 & held.rows() > 0,'owned complete records')
+  if held.status() <> 0 then return failures
+  root = held.root(); first = held.child(root,items,1)
+  second = held.child(root,items,2); third = held.child(root,items,3)
+  number = held.child(first,valuefield)
+  call check(held.kind(root) = programkind & held.count(root,items) = 3,'root list cardinality')
+  call check(held.start(root) = 0 & held.finish(root) = 14,'root exact source span')
+  call check(held.kind(first) = entrykind & held.text(first,namefield) == 'a' & held.start(first) = 0 & held.finish(first) = 6,'first entry and span')
+  call check(held.kind(number) = numberkind & held.text(number,spellingfield) == '007' & held.start(number) = 2 & held.finish(number) = 5,'token-level mapped spelling and span')
+  call check(held.kind(second) = entrykind & held.text(second,namefield) == 'b' & held.count(second,valuefield) = 0 & held.start(second) = 6 & held.finish(second) = 9,'same-kind alternate capture selector and absent optional')
+  call check(held.text(held.child(third,valuefield),spellingfield) == '23' & held.start(third) = 9 & held.finish(third) = 14,'ordered repeated capture')
+  empty = readrecords(reference language,reference plan,'' as .binary)
+  call check(empty.status() = 0 & empty.kind(empty.root()) = programkind & empty.count(empty.root(),items) = 0,'empty repetition has one mapped root')
+
+  ordinary = .lllanguage..request.borrowed(reference language,source)
+  call check(ordinary.parse() = 0,'existing derivation route')
+  ast = ordinary.ast(); astroot = ast.root()
+  call check(ast.status() = 0 & astroot.kind() == 'Program' & astroot.count('items') = 3,'existing AST result')
+  call check(astroot.child('items',1).child('value').text('spelling') == '007' & astroot.child('items',2).text('name') == 'b' & astroot.child('items',2).count('value') = 0,'existing token/optional/capture semantics')
+
+  invalidsource = 'a==1;' as .binary
+  invalid = .lllanguage..request.borrowed(reference language,invalidsource)
+  call check(invalid.lex() = 0,'malformed example remains lexically valid')
+  status = invalid.parse_records(invalid.tokens(),reference plan)
+  refused = invalid.records()
+  call check(status = 1 & refused.rows() = 0 & refused.root() = 0 & invalid.offset() = 2,'invalid syntax is atomic and located')
+  ordinarybad = .lllanguage..request.borrowed(reference language,invalidsource)
+  call check(ordinarybad.parse() = 1 & ordinarybad.offset() = invalid.offset() & ordinarybad.error() == invalid.error(),'same grammar diagnostic authority')
+  policy = .lllimits..policy(); ok = policy.set('parse.work',1)
+  limited = .lllanguage..request.borrowed(reference language,source,policy)
+  call check(limited.lex() = 0,'parse-limit source lexes')
+  status = limited.parse_records(limited.tokens(),reference plan)
+  refused = limited.records()
+  call check(status = 2 & refused.rows() = 0 & refused.root() = 0,'parse work refusal has no records')
+  policy = .lllimits..policy(); ok = policy.set('tree.entries',1)
+  limited = .lllanguage..request.borrowed(reference language,source,policy)
+  call check(limited.lex() = 0,'record-limit source lexes')
+  status = limited.parse_records(limited.tokens(),reference plan)
+  refused = limited.records()
+  call check(status = 2 & refused.rows() = 0 & refused.root() = 0,'record entry refusal has no records')
+  shortplan = language.recordplan(1)
+  call check(shortplan.status() = 2,'explicit preparation work limit')
+  shortplan = language.recordplan(,1)
+  call check(shortplan.status() = 2,'explicit preparation byte limit')
+  again = readrecords(reference language,reference plan,source)
+  call check(again.status() = 0 & again.count(again.root(),items) = 3,'valid reuse after refusals')
+  call check(held.text(held.child(held.child(held.root(),items,1),valuefield),spellingfield) == '007','earlier owned result survives later requests')
+
+  identical = makelanguage(); foreignplan = identical.recordplan()
+  misbound = .lllanguage..request.borrowed(reference language,source)
+  call check(misbound.lex() = 0,'foreign-plan source lexes')
+  status = misbound.parse_records(misbound.tokens(),reference foreignplan)
+  refused = misbound.records()
+  call check(status = 3 & refused.status() = 3 & refused.rows() = 0 & refused.root() = 0 & pos('LL_RECORD_OWNER',misbound.error()) = 1,'another identical definition cannot supply this request plan')
+  mutableowner = makelanguage(0,1); staleplan = mutableowner.recordplan()
+  ok = mutableowner.astmap('unused','Unused')
+  ok = mutableowner.astfield('unused','spelling','','text','one')
+  call check(ok > 0 & staleplan.status() = 0,'accepted public mapping mutation after preparation')
+  stale = .lllanguage..request.borrowed(reference mutableowner,source)
+  call check(stale.lex() = 0,'stale-plan source lexes')
+  status = stale.parse_records(stale.tokens(),reference staleplan)
+  refused = stale.records()
+  call check(status = 3 & refused.status() = 3 & refused.rows() = 0 & refused.root() = 0 & pos('LL_RECORD_OWNER',stale.error()) = 1,'mapping mutation refuses stale plan before parsing')
+  call check(held.text(held.child(held.child(held.root(),items,1),valuefield),spellingfield) == '007','owner refusals preserve earlier owned result')
+
+  conflicting = makelanguage(1)
+  badplan = conflicting.recordplan()
+  call check(badplan.status() <> 0 & pos('LL_AST_SCHEMA:',badplan.error()) > 0,'conflicting same-kind field contract refused')
+  ordinarybad = .lllanguage..request.borrowed(reference conflicting,source)
+  call check(ordinarybad.parse() = 0,'schema conflict does not change recognition')
+  badast = ordinarybad.ast()
+  call check(badast.status() <> 0 & pos('LL_AST_SCHEMA:',badast.error()) > 0,'ordinary AST retains same schema refusal')
+  say 'LL_RECORDS|checks=' || checks || '|failures=' || failures
+  return failures
+
+/** The local request ends before the caller inspects this owned flat result. */
+readrecords: procedure = .llrecords..result
+  arg owner = reference .lllanguage..definition, plan = reference .llrecords..plan, source = .binary
+  request = .lllanguage..request.borrowed(owner,source)
+  status = request.lex()
+  call check(status = 0,'independent record lexing')
+  if status = 0 then status = request.parse_records(request.tokens(),plan)
+  call check(status = 0,'shared record recognition: ' || request.error())
+  derivation = request.tree()
+  call check((derivation is .llcore..tree) = 0,'selected route constructs no derivation tree')
+  return request.records()
+
+/* a=number?; and b=number?; share an ordered Entry contract but select their
+ * names through different captures. The Number mapping belongs to a token. */
+makelanguage: procedure = .lllanguage..definition
+  arg conflict = 0, mutable = 0
+  graph = .llcore..grammar('contextfree')
+  a = graph.add(1,1,0,'name.a',1); b = graph.add(1,2,0,'name.b',2)
+  number = graph.add(1,3,0,'number',3); equals = graph.add(1,4,0,'equals',4)
+  semi = graph.add(1,5,0,'semi',5)
+  keya = graph.add(5,a,0,'@field.keya',6); keyb = graph.add(5,b,0,'@field.keyb',7)
+  value = graph.add(5,number,0,'@field.value',8)
+  optional = graph.add(15,value,0,'optional.value',9)
+  left = graph.add(2,keya,equals,'a.assignment',10)
+  left = graph.add(2,left,optional,'a.optional',11)
+  left = graph.add(2,left,semi,'a.terminated',12)
+  first = graph.add(5,left,0,'entry.a',13)
+  right = graph.add(2,keyb,equals,'b.assignment',14)
+  right = graph.add(2,right,optional,'b.optional',15)
+  right = graph.add(2,right,semi,'b.terminated',16)
+  second = graph.add(5,right,0,'entry.b',17)
+  choice = graph.add(4,first,second,'entry.choice',18)
+  item = graph.add(5,choice,0,'@field.item',19)
+  many = graph.add(7,item,0,'entries',20)
+  root = graph.add(5,many,0,'program',21)
+  built = .lllr..tables(graph,root,'lr1')
+  call check(built.status() = 0,'independent small LR construction')
+  tables = .lllr..tables.loaded(graph,root,built.image(),graph.signature() || '|root=' || root)
+  language = .lllanguage..definition(makedfa(),tables,'utf8','/*','*/')
+  call language.token(1,'name.a'); call language.token(2,'name.b')
+  call language.token(3,'number'); call language.token(4,'equals'); call language.token(5,'semi')
+  ok = language.astmap('number','Number')
+  ok = language.astfield('number','spelling','','text','one')
+  ok = language.astmap('entry.a','Entry')
+  ok = language.astfield('entry.a','name','keya','text','one')
+  ok = language.astfield('entry.a','value','value','capture','optional')
+  ok = language.astmap('entry.b','Entry')
+  fieldname = 'name'; if conflict then fieldname = 'different'
+  ok = language.astfield('entry.b',fieldname,'keyb','text','one')
+  ok = language.astfield('entry.b','value','value','capture','optional')
+  ok = language.astmap('program','Program')
+  ok = language.astfield('program','items','item','capture','many')
+  if conflict | mutable then return language
+  return lllanguage..compiled(language.frozenimage())
+
+makedfa: procedure = .llmunch..automaton
+  dfa = .llmunch..automaton(7,6)
+  ok = dfa.mapping(97,0); ok = dfa.mapping(98,1)
+  do digit = 48 to 57; ok = dfa.mapping(digit,2); end
+  ok = dfa.mapping(61,3); ok = dfa.mapping(59,4)
+  ok = dfa.mapping(32,5); ok = dfa.mapping(10,5)
+  do category = 0 to 5; ok = dfa.transition(1,category,category + 2); end
+  ok = dfa.transition(4,2,4); ok = dfa.transition(7,5,7)
+  do state = 2 to 6; ok = dfa.accepting(state,state - 1); end
+  ok = dfa.accepting(7,-1)
+  return .llmunch..automaton.loaded(dfa.image())
+
+check: procedure = .void expose checks failures
+  arg passed = .int, message = .string
+  checks = checks + 1
+  if passed = 0 then do; failures = failures + 1; say 'FAIL|' || message; end
+  return

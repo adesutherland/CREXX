@@ -439,6 +439,21 @@ complete, `1` is invalid and `2` is a resource refusal. Failed modules expose no
 partial records. The existing `reader.parse` remains the strict typed-target
 adapter; ordinary optimizer callers retain their existing profile and closure.
 
+The physical reader lazily prepares one shared `llrecords.plan` from the existing
+grammar and semantic mappings on its first `records` request. Preparation success
+or failure is cached for that reader; AST-only callers do not prepare this plan.
+Its LR request reduces directly to immutable
+numeric semantic records, without constructing a derivation tree or AST.
+`llrxasprojection.layout` resolves RXAS kind and field names once with the plan;
+each request traverses numeric rows, ordered child occurrences and
+original text spans. It does not search a field schema by name for each record,
+copy the semantic output owner per lookup or introduce a second parser.
+The projection preserves source declaration order, same-line label/case spans,
+literal decoding and TRACE raw-code rules before the existing physical binder.
+A stale, invalid or nonapplicable shared plan refuses the request without an
+AST fallback. Shared parser policy bounds remain separate from the unchanged
+physical construction caps.
+
 Construction uses the explicit work/logical-byte caps with no larger retry.
 The prepared grammar and lexer/parser policies retain their separate named
 bounds. The private `rxllbincodec` provider borrows already resolved cells and

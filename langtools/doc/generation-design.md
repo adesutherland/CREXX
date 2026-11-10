@@ -60,6 +60,42 @@ consumption, and separate mutable builders/drafts, annotations and IR for
 construction or analysis. Rewrites publish a new tree. Immutability and packed
 storage are distinct; selecting one does not imply the other.
 
+## Tree-free semantic records
+
+An LR definition can prepare a shared `llrecords.plan` from its existing
+production layout and `then tree` mappings. This is an optional output mode of
+the same LR action/goto engine, not another recognizer. Numeric recipes preserve
+named-capture visibility, text spans, token mappings, ordered repeated children
+and each mapping's cardinality checks. Existing schema admission still requires
+one kind to have the same ordered field names, text-versus-child shape and
+cardinalities; different
+rules may select those fields from different captures.
+
+The recording route discards transparent grammar wrappers during reductions.
+It retains compact semantic record and operand rows, source spans and temporary
+capture frontiers, without constructing a derivation tree, named tree view or
+AST arena. Final field occurrences occupy contiguous indexed ranges, so reading
+the nth item of a module list does not traverse its preceding items. The ordinary
+derivation and AST APIs keep their separate output route.
+
+Preparation has an explicit separate default allowance of 1M work and 64 MiB
+logical bytes. Immutable artifact dimensions supply omitted grammar policy;
+explicit policies still apply. Recognition, semantic frontier/field walks and
+one owned numeric-program transfer use the existing per-input `parse.work`
+allowance, while `tree.entries` bounds stack and semantic storage. The RXAS
+physical-construction allowance remains its separate unchanged 1M-work/64-MiB
+owner. These are logical reservations, not CPU or process-memory bounds.
+
+A definition's grammar/mapping snapshot identity survives value copies and
+changes on mapping mutation attempts, including setters that invalidate the
+schema's error state. A stale or foreign plan is refused before
+recognition. Plans retain owned numeric data rather than references into a
+factory receiver; successful results own their source and complete numeric
+records after the request ends. Failure exposes no partial root or rows and
+selects no fallback. The plan is derived at runtime from the existing prepared
+sections: LFP1/LDP1 formats, grammar semantics and existing validators are
+unchanged.
+
 ## Prepared definitions (LDP1)
 
 The checked SDK data route is `definition.image()` followed by

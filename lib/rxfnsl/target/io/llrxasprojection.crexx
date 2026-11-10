@@ -1,0 +1,82 @@
+/* cREXX License (MIT). Numeric projection of shared parser records to RXAS. */
+options levelb
+namespace llrxasprojection expose layout
+import rxfnsb
+import llrecords
+
+/** Prepared selectors for the public RXAS grammar. Names are resolved once;
+ * request traversal uses only numeric semantic rows and field ordinals. The
+ * layout owns no request, source, parser stack or borrowed plan reference. */
+layout: class
+  _kinds = .string[]
+  _counts = .int[]
+  _slots = .int[]
+  _error = .string
+  *: factory
+    arg planref = reference .llrecords..plan
+    plan = dereference planref
+    names = 'Module Procedure ExposedProcedure ExposedEntryProcedure Import Globals GlobalExpose Metadata Instruction Label Constant JumpTable JumpTableMode JumpCase SourceStep TraceEvent InlineFrame InlineMap InlineRegion InlineExit PrivateBinding Blank Register Integer Float Decimal String Character Binary Function Symbol Directive'
+    ids = .int[]; i = .int; j = .int; id = .int; maximum = 0
+    name = .string; fields = .string; slot = .int
+    _error = ''
+    if plan.status() <> 0 then do; _error = plan.error(); return; end
+    do i = 1 to words(names)
+      name = word(names,i); id = plan.kindid(name)
+      if id < 1 then do; _error = 'LL_RXAS_PROJECTION: missing semantic kind ' || name; return; end
+      ids[i] = id; maximum = max(maximum,id)
+    end
+    do i = 1 to maximum
+      _kinds[i] = ''; _counts[i] = 0
+    end
+    do i = 1 to maximum * 12
+      _slots[i] = 0
+    end
+    do i = 1 to words(names)
+      name = word(names,i); id = ids[i]; _kinds[id] = name; fields = ''
+      select name
+        when 'Module' then fields = 'items'
+        when 'Procedure' then fields = 'name locals count'
+        when 'ExposedProcedure' then fields = 'name locals count expose symbol'
+        when 'ExposedEntryProcedure' then fields = 'name locals count expose symbol entry contract'
+        when 'Import' then fields = 'name expose symbol'
+        when 'Globals' then fields = 'directive count'
+        when 'GlobalExpose' then fields = 'slot expose symbol'
+        when 'Metadata' then fields = 'directive name values'
+        when 'Instruction' then fields = 'mnemonic values'
+        when 'Label' then fields = 'name'
+        when 'Constant' then fields = 'directive name type value'
+        when 'JumpTable' then fields = 'directive name'
+        when 'JumpTableMode' then fields = 'directive name algorithm'
+        when 'JumpCase' then fields = 'directive name value'
+        when 'SourceStep' then fields = 'directive step clause flags file line first last source'
+        when 'TraceEvent' then fields = 'directive kind modes source type bank value step clause flags symbol resolved'
+        when 'InlineFrame' then fields = 'directive id parent provider member step'
+        when 'InlineMap' then fields = 'directive first last frame'
+        when 'InlineRegion' then fields = 'directive id parent'
+        when 'InlineExit' then fields = 'directive id first last order action values'
+        when 'PrivateBinding' then fields = 'directive local provider global'
+        when 'Blank' then nop
+        otherwise fields = 'spelling'
+      end
+      _counts[id] = words(fields)
+      do j = 1 to words(fields)
+        slot = plan.fieldid(id,word(fields,j))
+        if slot < 1 then do; _error = 'LL_RXAS_PROJECTION: missing semantic field ' || name || '.' || word(fields,j); return; end
+        _slots[(id - 1) * 12 + j] = slot
+      end
+    end
+    return
+  error: method = .string
+    return _error
+  /** Resolve a numeric shared kind without schema-name lookup. */
+  kind: method = .string
+    arg id = .int
+    if id < 1 | id > _kinds[0] then return ''
+    return _kinds[id]
+  /** RXAS selector order is declared above and resolved against the shared
+   * schema's checked field contract for each semantic kind. */
+  slot: method = .int
+    arg kind = .int, ordinal = .int
+    if kind < 1 | kind > _counts[0] then return 0
+    if ordinal < 1 | ordinal > _counts[kind] then return 0
+    return _slots[(kind - 1) * 12 + ordinal]

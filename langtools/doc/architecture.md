@@ -21,7 +21,7 @@ VM toolchain. The Level L specification language remains `options levell`.
 | Location | Responsibility |
 |---|---|
 | `langtools/` | `rxlang`, callable generation, bootstrap, tool helpers, general examples, documentation and independent tests. |
-| `lib/rxfnsl/rexx/` | Core reusable source, lexer/parser, tree, AST, flow, IR and transformation implementation. |
+| `lib/rxfnsl/rexx/` | Core reusable source, lexer/parser, semantic records, tree, AST, flow, IR and transformation implementation. |
 | `lib/rxfnsl/analysis/` | Optional graph observation/indexing, liveness, generic and persistent SSA, typed-IR adapters and structured effect proofs. |
 | `lib/rxfnsl/rxas/` | Optional RXAS instruction catalogue, checked records and register assignment. |
 | `lib/rxfnsl/target/` | Optional typed RXAS records, transfer/CFG/point/SSA facts, ownership, normalization and cleanup. |
@@ -49,7 +49,7 @@ make it a runtime dependency of every Level L program.
 | `rxfnsl-rxas.rxbin` | `rxfnsl_rxas` | `llrxascatalog`, `llrxas` and `llrxasinline`; depends on `library.rxbin`. |
 | `rxfnsl-execute.rxbin` | `rxfnsl_execute` | `llirexecute`; depends on core, analysis and `library.rxbin`. |
 | `rxfnsl-target.rxbin` | `rxfnsl_target` | Typed RXAS target records, analyses and cleanup; depends on core, analysis, RXAS and `library.rxbin`. |
-| `rxfnsl-target-io.rxbin` | `rxfnsl_target_io` | `llrxasgrammar`, `llrxasrecords`, `llrxasinput`, `llrxasoutput` and `llrxasopt`; depends on target, analysis, RXAS, core, `llrxastext.rxbin` and `library.rxbin`. |
+| `rxfnsl-target-io.rxbin` | `rxfnsl_target_io` | `llrxasgrammar`, `llrxasrecords`, `llrxasprojection`, `llrxasinput`, `llrxasoutput` and `llrxasopt`; depends on target, analysis, RXAS, core, `llrxastext.rxbin` and `library.rxbin`. |
 | `rxfnsl-rxas-assemble.rxbin` | `rxfnsl_rxas_assemble` | `llrxasassemble`; depends on target I/O and its existing closure, plus the private `rxllbincodec` provider for the common RXBIN graph/codec. |
 | `rxlanglib.rxbin` | `rxlanglib` | Specification frontend `llfront` and generation service `llgenerate`; depends on core and the B runtime. |
 | `llrxastext.rxbin`, `llbinmeta.rxbin`, `llfileoutput.rxbin` | Corresponding module name | Separate tool helpers for records, binary metadata and publication; the file publisher also uses the filesystem provider. |
@@ -198,9 +198,11 @@ flowchart LR
     P --> L["Longest-match lexer"]
     L --> T["Declared token stages"]
     T --> R["Selected parser / regional composition"]
-    R --> N["Raw derivation tree or forest"]
+    R --> N["Ordinary raw derivation tree or forest"]
     N --> V["Named view or mapped AST"]
+    R --> D["Selected LR recording mode: flat semantic records"]
     V --> A["Application semantics"]
+    D --> A
 ```
 
 Comment preparation preserves source coordinates. Token stages perform
@@ -210,7 +212,16 @@ referencing another rule does not create another processing stage.
 
 The raw tree retains grammar structure. `lltree` exposes a named view that hides
 generated helper nodes. `then tree` mappings and `llast` construct an
-application AST with checked kinds and fields. `llannotation` supplies sparse
+application AST with checked kinds and fields. The opt-in `llrecords` plan uses
+the same grammar and mapping authority to prepare numeric reduction/capture
+recipes. Selected LR recording mode constructs owned flat rows with source
+spans and field ordinals, without a derivation tree, projection or AST. Plans
+bind the exact unchanged definition; existing tree consumers retain their
+ordinary path. Preparation and request allowances remain separate and explicit.
+The physical RXAS adapter caches its own numeric selectors and preserves RXAS
+policy outside the generic engine; no native parser or new wire format enters
+this route. See the [record API](user-guide.md#direct-semantic-records-from-lr-parsing).
+`llannotation` supplies sparse
 properties; `llflow` interprets authored flow mappings for source-shaped
 control analysis. An application decides which branches to execute.
 Flow conditions, graphs and analysis results track whether their borrowed root

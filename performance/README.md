@@ -69,6 +69,19 @@ use a matched direct-shell timing control with independent output correctness;
 the bounded RXAS diagnosis used zsh `TIMEFMT='%*E'` for that control. Do not
 interpret a ratio dominated by controller overhead as an assembler-kernel ratio.
 
+`tests/performance/levell_rxas_assemble.crexx` is a manual public-service
+consumer for the research OFF assembler. Compile it once, then relink the same
+object against baseline and candidate images. It accepts input/output paths and
+an optional repeat count (default 3, maximum 32), checks successful RXBIN 007
+output and atomic publication, and reports file-read, service-factory,
+per-request assembly and publication microseconds with logical work/bytes.
+The first assembly includes any lazy preparation; later requests reuse the one
+service. Process/module startup is outside these intervals. Keep the same
+profiling-off VM, native providers, source/TRACE policy and 1M-work/64MiB caps;
+the maintained hand-target panel supplies full correctness. This consumer has
+no timing threshold or CTest performance gate. Delete generated images/output
+after reporting the selected comparison.
+
 `tools/run_lifecycle.crexx` is also Level B cREXX. It keeps lifecycle phases
 outside the steady-state aggregate and emits one CSV row per runtime, phase and
 sequence. The final phase is named `load_first_result` because the public CLIs
