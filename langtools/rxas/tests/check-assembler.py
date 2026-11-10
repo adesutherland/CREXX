@@ -259,7 +259,7 @@ def main():
             linked = work / 'installed-client-linked.rxbin'
             run([tool('rxlink'), '-o', linked, client.with_suffix('.rxbin'), *runtime])
             generated = work / 'installed-service-output.rxbin'
-            report = run([tool('rxbvm'), '--no-autoload', '-p', provider, linked,
+            report = run([tool('rxbvm'), '--no-autoload', linked, provider,
                           '-a', generated])
             assert report.stdout.replace(b'\r\n', b'\n') == b'RXAS_OFF_SERVICE_INSTALLED|PASS\n', report.stdout
             assert generated.read_bytes()[:8] == b'cReXx007'

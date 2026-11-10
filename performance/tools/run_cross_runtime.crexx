@@ -135,6 +135,13 @@ main: procedure = .int
   rows = .string[]
   rows[1] = "workload,runtime,variant,lifecycle,phase,sequence,elapsed_ns,exit_code,correctness,benchmark_metric,benchmark_unit"
   failed = 0
+  sequence = .int
+  elapsed_ns = .int
+  child_rc = .int
+  correctness = .string
+  metric_value = .string
+  metric_unit = .string
+  capture_rc = .int
 
   do sequence = 1 to warmups while failed = 0
     elapsed_ns = 0

@@ -57,6 +57,18 @@ every sample, keeps process elapsed time separate from an optional
 benchmark-native metric, and writes the exact argv and cREXX version to
 `manifest.json`.
 
+Its elapsed interval surrounds the complete `ADDRESS CREXX "run :command[]"`
+statement: provider/controller dispatch, environment snapshots, child launch,
+wait, captured-stream draining and result publication are included. It is an
+ADDRESS-child lifecycle measurement, not child-only elapsed or kernel time.
+The current POSIX cancellable-child controller polls `waitpid` in 10 ms slices,
+which can impose an effective polling floor on very short cells. Switching to
+`ADDRESS SYSTEM` retains the same controller and adds shell dispatch.
+For tiny native-tool comparisons, keep this lifecycle explicitly labelled and
+use a matched direct-shell timing control with independent output correctness;
+the bounded RXAS diagnosis used zsh `TIMEFMT='%*E'` for that control. Do not
+interpret a ratio dominated by controller overhead as an assembler-kernel ratio.
+
 `tools/run_lifecycle.crexx` is also Level B cREXX. It keeps lifecycle phases
 outside the steady-state aggregate and emits one CSV row per runtime, phase and
 sequence. The final phase is named `load_first_result` because the public CLIs

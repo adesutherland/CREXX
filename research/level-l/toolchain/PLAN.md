@@ -49,7 +49,90 @@ improvement, not incremental shared-library gains alone. That is a reconsiderati
 threshold, not a newly commissioned benchmark or optimization campaign. Shared
 repairs may help a future lightweight linker, but that benefit is unmeasured.
 
-## Current action — research RXAS milestone 1 (optimization OFF)
+## Current action — optimization-OFF RXAS cost diagnosis
+
+**Done — bounded local diagnosis; next repair awaits selection.**
+Explain the cost of the delivered research assembler relative to native
+`rxas -n`, without changing its assembly algorithm, optimization policy or
+default 1M-work allowance. The completed implementation and qualified selected
+milestone criteria remain below. Legacy-equivalent optimization has not started.
+
+First distinguish the assembler's OFF request policy from the compiler and
+assembler flags used to build its own B implementation. Verify actual source,
+TRACE and inline-diagnostic metadata through the compiled and linked image
+closure, separately from native Debug/Release flags and VM profiling support.
+Use one retained full-debug linked `llrxas` image, identical workload bytes,
+arguments, logical allowances and native-provider closure on the same concrete
+ordinary profiling-off Debug and Release VM. Keep the current stripped packed
+image as an explicitly labelled control; do not rebuild different B bytecode
+and call the result a VM-only comparison. A matched native `rxas -n` control
+uses the same source and compatible output obligations.
+
+Separate process/startup/loading cost from input acquisition, grammar/record
+construction, binding/layout, shared codec and publication. Existing profiling
+can attribute bytecode procedures, loops, value copies, call mechanics and
+native-call time; its instrumentation and coverage limits must remain explicit.
+Only propose additional diagnostic markers if the existing profile cannot
+resolve a named phase. Establish causal evidence for copying, repeated loops or
+API costs before proposing a repair. Any new measurement orchestration belongs
+in Level B under the performance workspace rules.
+
+Retain independent handwritten local, cross-module and numeric outcomes and
+the OFF instruction/register identity checks. Report preparation cost, exact
+commands, retained/stripped metadata, concrete VM/provider configuration and
+incidental samples in conversation, then delete scratch. This is a bounded,
+nonrepresentative single-tool diagnosis, with no corresponding RexxCPS workload;
+it establishes no portfolio, production replacement, platform or speed claim.
+The Level L research performance exception applies. No optimizer implementation,
+new tier, default-limit increase, general-inliner work, ISA/API change or broad
+QA/benchmark campaign is authorized by this action.
+
+**Lasting conclusions and limits:** OFF describes the submitted assembly job;
+the assembler's own B implementation uses ordinary optimized native compiler
+and assembler output. The packed command uses the compiler-selected switch VM
+on this AppleClang host. Native Debug flags and source/TRACE stripping are
+independent axes. The matched control reuses one source/TRACE-retaining linked
+image and the same Release native-provider closure on Debug and Release VMs;
+the stripped image remains a separate control. Independent output values and
+exact binary equality across the selected ordinary/instrumented runs hold.
+
+Release VM execution reduces the observed cost but leaves a substantial gap
+against native OFF assembly on the selected handwritten and real generated
+input. Direct shell timing controls avoid the ADDRESS child controller's
+polling/capture overhead on tiny cells. Repeated in-process phase observations
+place AST/field-schema construction ahead of the other named construction
+phases; lexing and LR parsing remain material, while physical binding and the
+common codec occupy smaller elapsed intervals. Startup/loading and metadata
+cost remain separate from steady repeated assembly.
+
+These phase intervals are elapsed ceilings, and call/count profiles do not
+prove CPU shares. Instrumented initializer catalogue refresh materially
+perturbs profiler startup, so its elapsed profile is not an ordinary-execution
+cost partition. The next **proposed**, unapproved repair is a shared frozen-
+schema field-name index that avoids packed-text decoding/materialization for
+failed candidates while retaining the existing matching authority, field IDs,
+ordering and ownership. Assess immutable LR-production dispatch separately
+after that decision; do not combine startup work or infer a need for a new VM
+primitive. No assembler optimization or performance repair is implemented or
+approved by this diagnosis.
+
+| Stable criterion | Observable outcome / current status |
+|---|---|
+| **RXCOST-AC01 — configuration and metadata identity** | Own B compiler/assembler options, source/TRACE/inline metadata, packed VM selection and native Debug/Release/profiling flags are verified from their owners and current artifacts. Full-debug and stripped controls are explicitly distinguished. **Done for the selected local configuration.** |
+| **RXCOST-AC02 — matched execution controls** | The exact same retained-debug linked bytecode and native-provider closure execute on the same concrete profiling-off Debug/Release VM. Native `rxas -n` receives the same maintained input and output duties; independent handwritten results and OFF shape remain correct. **Done for the selected handwritten/generated controls; unchanged milestone correctness remains qualified.** |
+| **RXCOST-AC03 — causal phase/profile account** | Bounded startup/process and named assembly-phase observations are kept distinct from instrumented procedure/opcode/copy/loop/API evidence. Report coverage, instrumented overhead and unresolved attribution without claiming unobserved causality. **Done as a bounded account with explicit phase ceilings and no CPU-share claim.** |
+| **RXCOST-AC04 — bounded disposition** | The coordinator reports the configuration, cost attribution and limitations, deletes scratch and records only lasting conclusions/next decisions. Default 1M and existing semantics remain unchanged; optimization implementation and legacy-equivalent work await separate selection. **Done for diagnostic disposition; final review, local commit and scratch removal are coordinator closeout duties.** |
+
+| Stable step | Status, dependencies and boundary |
+|---|---|
+| **RXCOST-STEP01 — done** | Owning configuration/profile contracts and exact compile/link/pack flags define the retained-debug image and matched native/VM/provider controls; AC01–02. |
+| **RXCOST-STEP02 — done** | Coordinator reuses prepared bytecode, builds only required native VM/profile components and verifies matched handwritten/generated correctness before bounded startup/phase observations; depends STEP01, AC02–03. |
+| **RXCOST-STEP03 — done** | Existing profiles, native sampling and scratch-only phase markers expose the copy/loop/API candidates and instrumentation limits. No optimization edits; depends STEP02, AC03. |
+| **RXCOST-STEP04 — done** | Bounded diagnosis and proposed next decision are reconciled here; coordinator owns final review, local commit and deletion of scratch rather than retaining run output; depends STEP02–03, AC04. |
+
+<a id="current-action--research-rxas-milestone-1-optimization-off"></a>
+
+## Completed milestone — research RXAS milestone 1 (optimization OFF)
 
 **Done — qualified local research milestone.** Deliver a usable optional research
 assembler for the complete current public RXAS grammar and RXBIN 007 format,
@@ -147,15 +230,15 @@ their owning worklist/closure requirements.
 | **RXM1-AC02 — independent RXBIN 007 output** | L/B assembly construction/layout/fixups and the common RXBIN graph/codec owner produce compatible current RXBIN 007 instructions, literal bits, constants, feature bits, exposures and metadata without native RXAS invocation or a duplicate serializer. Independent structure, canonical disassembly and native linker/VM consumers qualify the binary boundary. **Done within the selected local qualification.** |
 | **RXM1-AC03 — genuine optimization OFF** | Authored executable order, registers, physical entries and required metadata are preserved. No optimizer, point analysis, assignment/register renaming or inliner runs. Representative simple and handwritten local/cross/numeric cases retain their independent required shape and behavior. **Done within the selected local qualification.** |
 | **RXM1-AC04 — bounded atomic lifecycle** | Explicit construction/publication allowances, invalid input, exact/short limits, file/output failures and repeated requests have truthful outcomes. Failure preserves the last good destination and valid reuse succeeds; no silent allowance reset or native fallback. **Done for public service/command controls and the independent native byte frontier.** |
-| **RXM1-AC05 — usable optional delivery** | The opt-in command and library build/install closure use existing TARGET_IO registration, preserve default minimal consumers and support fresh/repeated installed-only assembly. The installed research invocation requires no native assembler; bootstrap construction remains explicit. **Done for the selected local packed-command and installed-library consumers.** |
-| **RXM1-AC06 — finite milestone qualification** | Independent source/emission review, fixed handwritten targets, selected representative native grammar/format fixtures, one-VM/link interoperability and failure/install controls pass on frozen coherent inputs. Early preparation/assembly and generated-program timings are reported with limits. Owning guides and this plan describe delivered scope for one reviewed local commit. **Done for selected macOS ARM64 normal Debug qualification, installed consumers and the focused maintained Apple AddressSanitizer native-codec control; no finding was reported. Final bounded source/docs review covers the coherent authorized commit scope.** |
+| **RXM1-AC05 — usable optional delivery** | The opt-in command and library build/install closure use existing TARGET_IO registration, preserve default minimal consumers and support fresh/repeated installed-only assembly. The installed research invocation requires no native assembler; bootstrap construction remains explicit. **Done for the selected local packed-command and installed-library consumers, with explicit positional RXPA providers and wrapper exit status authoritative.** |
+| **RXM1-AC06 — finite milestone qualification** | Independent source/emission review, fixed handwritten targets, selected representative native grammar/format fixtures, one-VM/link interoperability and failure/install controls pass on frozen coherent inputs. Early preparation/assembly and generated-program timings are reported with limits. Owning guides and this plan describe delivered scope for one reviewed local commit. **Done for selected macOS ARM64 normal Debug qualification, installed-command/library consumers and the focused maintained Apple AddressSanitizer native-codec control; no finding was reported. The installed wrapper requires every consumer to succeed and cannot mask a later failure with an intermediate PASS marker.** |
 
 | Stable step | Status, dependencies and boundary |
 |---|---|
 | **RXM1-STEP01 — done** | Full milestone contract, exact private codec/service/command APIs and finite risk panel have coordinator clearance before product edits. Independent maintained hand/format expectations and a frozen native-OFF comparison baseline are prepared; AC01–06. |
 | **RXM1-STEP02 — done** | Full physical source construction, common-owner RXBIN 007 encoding and the optional command/install closure are implemented, including the necessary CHAR, TRACE K-source and binary64 constructor repairs. OFF bypasses analysis/optimization; serves AC01–05, with final qualification and commit owned by STEP04. |
 | **RXM1-STEP03 — done** | Coherent source and first representative RXBIN output have independent review against authored expectations. Representative preparation/assembly and generated-program timings were reported; material source repairs are batched and unchanged preparation is reused. This early proof does not close milestone acceptance; AC01–04/06. |
-| **RXM1-STEP04 — done** | Selected finite hand/fixture/interoperability/failure/install and native-component checks qualify the frozen inputs. Required repairs and affected replays are complete; enduring guides and final bounded review cover one coherent local commit of authorized paths; AC01–06. |
+| **RXM1-STEP04 — done** | Selected finite hand/fixture/interoperability/failure/install and native-component checks qualify the frozen inputs. Required repairs and affected replays are complete; enduring guides and final bounded review cover the coherent authorized paths; AC01–06. |
 
 Milestone 1 does not close the broader **TGT-AC01–12 / TGT-STEP01–08** profile.
 **Legacy-equivalent Level L optimization remains open and has not started.**

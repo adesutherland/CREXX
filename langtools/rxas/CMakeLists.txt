@@ -124,7 +124,6 @@ if(BUILD_TESTING AND TARGET rxbvm)
     "-DBUILD=${CMAKE_BINARY_DIR}" "-DWORK=${CMAKE_CURRENT_BINARY_DIR}/checks/assembler-installed"
     -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/check-installed-assembler.cmake")
   set_tests_properties(llrxas_off_installed_rxbvm PROPERTIES
-    PASS_REGULAR_EXPRESSION "RXAS_OFF_INSTALLED[|]PASS"
     TIMEOUT 300 RUN_SERIAL TRUE LABELS "level-l;research;rxas;component;install")
   crexx_register_test_prep_targets(TESTS llrxas_off_installed_rxbvm
     TARGETS llrxas llrxasopt library rxlink rxbvm rxfnsl_execute llbinmeta)

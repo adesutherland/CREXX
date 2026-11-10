@@ -120,6 +120,34 @@ verdict and selects no new VM mechanism or broad campaign. The plan's future-onl
 LDP-FUTURE-01 retains hydration buffer-lifetime measurement as an opportunity,
 not additional implementation or qualification.
 
+**LEVEL-L-RXAS-COST-01 — bounded optimization-OFF diagnosis complete.** The
+[authoritative toolchain plan](../research/level-l/toolchain/PLAN.md#current-action--optimization-off-rxas-cost-diagnosis)
+owns RXCOST-AC01–04/STEP01–04 before legacy-equivalent optimization. Hypothesis:
+native VM build configuration, metadata/load cost and repeated construction,
+value-copy, loop or API work may explain the research assembler's cost relative
+to native `rxas -n`. Affected
+surfaces are the B implementation's compile/link/pack closure, physical parser
+and binder, shared codec/provider boundary and VM profiling configuration.
+Preserve source/TRACE/debug observations, literal/metadata identity, OFF
+instruction/register order, ownership, atomic failure/reuse and default 1M work.
+
+The selected evidence holds one exact retained-debug linked image and Release
+provider closure across profiling-off Debug/Release switch VMs, with matched
+native-OFF input and independent handwritten/generated correctness. Release
+execution leaves a material native gap; repeated phase observations identify
+AST/field-schema construction as the leading named construction interval, with
+lexing/LR parsing material and binding/codec smaller. These are elapsed ceilings;
+call counts do not prove CPU shares. Startup and the profiler's catalogue-refresh
+perturbation remain separate. The next proposed repair is a shared frozen-schema
+field-name index avoiding packed-text materialization for failed candidates;
+assess immutable LR-production dispatch separately. Disposition: diagnosis
+complete, proposed repairs unselected; no optimization, limit increase, new
+API/ISA or legacy-tier implementation. This is a nonrepresentative single-tool investigation;
+RexxCPS has no corresponding workload in this mechanism. The Level L research
+exception applies, with no production performance verdict or wider benchmark
+campaign selected. Report samples in conversation and delete scratch; retain no
+timing tables or logs here.
+
 **LIR-SCHEMA-READ-01 — implemented and locally qualified: bounded startup repairs.** The
 [generic Level L plan](../research/level-l/PLAN.md#current-action-ir-schema-reads)
 owns the sealed field-ID index/canonical manifest cache, bucketed mutable field
@@ -304,7 +332,7 @@ immediate work; January/February is not a reason to postpone their repair.
 | PERF-COMPILER-01 / RXAS-MAINT-01 | Which source/inlining or machine transformations remain useful on the complete C/G/L product? | Current emitted-shape/cost evidence; coherent AST rewriting; common RXAS facts, typed proof plans and edit contracts; no transported compiler-only assertion. |
 | PERF-COMPILE-LATENCY-01 | Can a no-optimizer assembler build and in-memory RXC-to-RXAS handoff materially shorten compile/load/first-result without losing diagnostics or correctness? | Compare current `rxc -n`/`rxas -n` and file-based `crexx` against in-memory text and, only if justified, typed handoff; report cold/repeated latency, RSS, artifact/package size and later execution cost separately. The [compiler-profile roadmap](../docs/ROADMAP.md#compiler-profiles-and-low-latency-compilation--comp-pipe-01) owns language and architecture decisions. |
 | PERF-RUNTIME-01 / PERF-REVIEW-01 / PERF-NEXT-02 | Which numeric/conversion, string-copy, signal or object/graph costs remain material? | Current profiles and representative workloads, including C/G/L and real consumers; equivalent semantics, ownership and exact negative controls. |
-| VM-PROFILER-COST-01 | Can exact census lookup and temporary trace storage avoid disproportionate profiling overhead on call-heavy programs? | Preserve counts, identities, status/overflow and unwind/restoration accounting; compare instrumentation perturbation against ordinary execution before trusting CPU attribution. Deferred; no implementation selected. |
+| VM-PROFILER-COST-01 | Can exact census lookup, catalogue refresh and temporary trace storage avoid disproportionate profiling overhead on call-heavy or initializer-heavy programs? | Preserve counts, identities, status/overflow and unwind/restoration accounting; compare instrumentation perturbation against ordinary execution before trusting CPU attribution. Repeated initializer catalogue refresh materially perturbs the selected llrxas diagnostic. Deferred; no implementation selected. |
 | VM-FINALIZER-SCAN-01 | Can frame retirement skip its owned-payload scan when no finalizer-bearing payload could have entered that activation? | Prove clean owned backing at entry and a conservative no-false-negative change indicator across payload set/copy/move, nested and inactive attributes, native callbacks, ancestor aliases and worker transfer. Preserve once-only cleanup on every exit. Bounded call-heavy Level L evidence establishes material scan cost; no mechanism is selected. |
 | PERF-LINK-01 | Can loading, binding, dead-code or artifact work improve real application lifecycle? | Separate startup/steady-state/memory/artifact verdicts with late-load, plugin and installed-application correctness. |
 
@@ -424,7 +452,11 @@ are recorded here or appeared in the completed programme ledger:
   recorded 6 November 2026): the [timing/count census](../docs/ai-context/RXVM_INTERPRETER.md#timingcount-profiling)
   performs linear branch/call-row lookup and allocates activation trace and
   call-window scratch storage. This bookkeeping can dominate instrumented
-  timings and is included in procedure self time. Consider indexed exact-row
+  timings and is included in procedure self time. The selected llrxas diagnostic
+  also repeatedly refreshes the catalogue at initializer boundaries; native
+  sampling attributes substantial instrumented startup to that refresh. This
+  perturbs the diagnostic and does not attribute ordinary assembler cost.
+  Consider indexed exact-row
   lookup and bounded trace-storage reuse, preserving site/target identities,
   counts, schema, overflow/degraded status, signal unwind and restoration.
   Require unchanged accounting and a bounded ordinary-versus-instrumented
