@@ -262,6 +262,16 @@ provide checked read-only queries. Missing descriptions report possible reads,
 observations and writes, with no definite kills. They conservatively pin every
 domain in the containing function; completeness is false there.
 
+`boundaryput(operation_id,observations)` supplies the complete observation union
+for terminal or nonlocal exits. A foreign destination identity may remain
+unknown when that union is known. `seal()` defers this specific typed-boundary
+pin until the adapter has supplied its summary. The adapter must separately
+use `pincontinuation(operation_id)` for unresolved local control; a boundary
+summary neither invents local edges nor discharges that uncertainty. Missing
+operation descriptions, core escapes and explicit continuation pins remain
+pinned independently. Boundary identities and completeness remain unchanged in
+the typed edge owner, and ordinary liveness retains its existing policy.
+
 `index.accessliveness(reference projection,work=1000000,bytes=67108864)` reuses
 the same bounded backward solver and predecessor worklist as `liveness()`.
 `domainin(block,domain)`, `domainout(block,domain)`, `domainbefore(op,domain)` and
@@ -808,9 +818,21 @@ supports `functions`, `function(id)`, `blocks`, `operations`, `operation(id)`, `
 | Block | `constant`, `constantbytes`, `readarg(ordinal,origin,fallback)`, `hasarg(ordinal,origin)`, `load(slot,origin)`, `store(slot,value,origin)`. |
 | Block | `binary(descriptor,left,right,origin)` for two inputs, one result and no attributes; `operation(descriptor,origin)` for a named draft. |
 | Block | `jump(block,origin)`, `branch(boolean,yes,no,origin)`, `protect(normal,exceptional,origin)`, `returnvoid(origin)`, `returnvalue(value,origin)`. |
-| Operation draft | `input(name,value)`, `attribute(name,bits)`, `finish()`. Every declared field must be supplied once. |
+| Operation draft | `input(name,value)`, `attribute(name,bits)`, `attributeconstant(name,source,id)`, `finish()`. Every declared field must be supplied once. |
 | Operation view | `name`, `inputs`, `input`, `results`, `result`, `namedresult`, `attribute`, `origin`, `next`, `blockid`, `successors`, `successor`, `schema`. |
 | Value handle | `type`, `isconstant`, `bytes` for literal constants. |
+
+Shared construction owners can explicitly attach an already constructed
+constant with `opdraft.attributeconstant(name,source,id)`. `source` is a live
+reference to the draft's exact arena; an equal copied arena is foreign. The
+constant row must exist and match the declared field type, checked both when
+attached and again at `finish()`. Missing, duplicate and unknown fields keep
+their existing errors. Each operation still receives its own attribute row;
+only the referenced constant is shared. Ordinary `attribute(name,bits)` retains
+its original constant construction and codec checks. Explicit references add
+no automatic interning or codec-purity assumption; mandatory freeze still checks
+every actual constant and attribute. Record layouts and saved formats are
+unchanged. Framework owners must charge their bounded lookup/storage work.
 
 An operation draft produces a view; use `namedresult('value')` to obtain a result
 by its declared name. Read operations in a block with `block.first()` and
@@ -898,6 +920,11 @@ No cache, mutable toggle or alternate name identity is introduced.
 `arena.namebounds()`
 reports the populated count, maximum byte width, exceptional count and summed
 byte width used by consumers' verification preflight; it does not certify rows.
+`arena.poolextent(id)` returns one checked pool entry's exact byte length without
+returning an owned payload copy. It is read-only on mutable and frozen arenas,
+reserves no storage and retains the ordinary `LL_IR_POOL` invalid-ID rejection.
+Use it to bound a subsequent payload operation; `bits()` still returns owned
+bytes, while `bytes()` still counts the arena's logical storage, including rows.
 Bad pool IDs remain for checked row reads. Malformed UTF8 during bounded name
 preprocessing takes the existing freeze invalid-result boundary. No diagnostic
 precedence is promised between independently malformed records.

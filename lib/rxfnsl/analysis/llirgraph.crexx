@@ -1023,13 +1023,6 @@ access: class
     if reserve(_core,_core,32) = 0 then return
     if spend(_operations + _functions + _core) = 0 then return
     do f = 1 to _functions; _pinned[f] = 0; _fncount[f] = 0; _fnstart[f] = 0; end
-    if graph.typedmode() then do
-      typedref = graph.edgeprofile(); typedprofile = dereference typedref
-      if spend(typedprofile.rows()) = 0 then return
-      do row = 1 to typedprofile.rows()
-        if typedprofile.complete(row) = 0 then _pinned[graph.blockfunction(graph.opblock(typedprofile.sourceop(row)))] = 1
-      end
-    end
     do edge = 1 to graph.edges(); _edgestart[edge] = 0; _edgecount[edge] = 0; _edgeknown[edge] = 0; end
     do d = 1 to _core; _domainfn[d] = graph.slotfunction(d); _keys[d] = ''; end
     do op = 1 to _operations
@@ -1214,8 +1207,10 @@ access: class
     end
     _edgeknown[edge] = 1
     return
-  /** Aggregate observations of terminal/nonlocal boundary exits. Boundary
-   * identities remain in the typed edge profile; liveness needs their union. */
+  /** Complete aggregate observations of terminal/nonlocal boundary exits.
+   * Boundary identities remain in the typed edge profile; liveness needs their
+   * union even when a foreign destination identity is unknown. The adapter
+   * must separately pin unresolved local control with pincontinuation(). */
   boundaryput: method = .void
     arg op = .int, observations = .int[]
     graph = .llirgraph..index; i = .int; j = .int; d = .int; f = .int
@@ -1253,10 +1248,26 @@ access: class
     return
   seal: method = .int
     graph = .llirgraph..index; op = .int; d = .int; f = .int; next = .int
+    typedprofile = .llirgraph..edgeprofile; row = .int
+    typedref = reference typedprofile
     if _sealed then return valid()
     if mutable() = 0 then do; _sealed = 1; return 0; end
     graph = dereference _owner
     if spend(_operations + _functions + _domains * 3) = 0 then do; _sealed = 1; return 0; end
+    if graph.typedmode() then typedref = graph.edgeprofile()
+    typedprofile = dereference typedref
+    /* A complete boundary observation union can describe an outward exit
+     * without knowing its foreign destination. Defer only this source of
+     * pinning until the adapter has supplied those rows. Never clear pins
+     * from core escapes, missing operations or explicit continuation gaps. */
+    if graph.typedmode() then do
+      if spend(typedprofile.rows()) = 0 then do; _sealed = 1; return 0; end
+      do row = 1 to typedprofile.rows()
+        if typedprofile.complete(row) then iterate
+        op = typedprofile.sourceop(row)
+        if _boundaryknown[op] = 0 then _pinned[graph.blockfunction(graph.opblock(op))] = 1
+      end
+    end
     do op = 1 to _operations
       if _known[op] = 0 then _pinned[graph.blockfunction(graph.opblock(op))] = 1
     end

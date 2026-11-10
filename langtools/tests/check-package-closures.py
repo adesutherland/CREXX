@@ -151,10 +151,20 @@ def main():
         private_image = sdk / directory / 'linked' / (image + '.rxbin')
         if not private_image.is_file():
             continue
-        _, _, output = control(sdk / directory / filename)
+        inputs, selectors, output = control(sdk / directory / filename)
         assert output == sdk / directory / 'linked' / image
         assert digest(output.with_suffix('.rxbin')) == digest(public_image), \
             (image, 'stale published optional image')
+        if directory == 'target/io':
+            members = {'llrxasgrammar', 'llrxasinput', 'llrxasoutput', 'llrxasopt'}
+            assert selectors == members == {path.stem for path in inputs}, (image, selectors)
+            assert all(path.parent == sdk / directory for path in inputs), image
+            allowed = core | {'rxfnsb', 'llrxas', 'llrxascatalog', 'llrxastext', 'lltarget',
+                              'lltargetcleanup', 'llrxasinput', 'llrxasoutput', 'llrxasgrammar'}
+            source_imports(list((ROOT / 'lib/rxfnsl/target/io').glob('*.crexx')), allowed)
+            imports(sdk / directory / 'imports', [base, core_image, analysis_image,
+                    build / 'bin/rxfnsl-rxas.rxbin', build / 'bin/rxfnsl-target.rxbin',
+                    build / 'langtools/common/llrxastext.rxbin'])
 
     # Hash the current source files in the canonical owner's declared order,
     # independently of the prepared view and its compiled-in fingerprint.

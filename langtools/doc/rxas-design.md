@@ -280,6 +280,15 @@ in the existing `META_INLINE` envelope on the normal callable. Its ordinary
 signature remains the owner of types and optional formals; LP1 is a separate
 splice convention, not an I4–I7 AST template or an executable proof trace.
 
+`preparedname(payload)` reads the same LP1 descriptor and returns its exact
+carrier name. It accepts the native ordinary-symbol byte spelling and decimal
+leading zeros; the existing field order, name extent, arity and result bounds
+remain binding. Other optional versions return empty and remain opaque.
+Malformed recognized LP1 raises `LL_RXAS_INLINE` and supplies no identity.
+This shared reader identifies a relocatable body; it grants no callable,
+signature, provider or expansion proof. Bounded clients charge the payload
+before calling it.
+
 `preparation(name,arity,result,region,locals,reads,writes,settings)` plans neutral
 entry/exit mechanics. `settings` has five compiler-declared integers in the order
 DIGITS, FUZZ, FORM, CASE, STANDARD. `reads` and `writes` are canonical catalogue
@@ -386,6 +395,92 @@ resume after that RET or enter its departed procedure's handler; normal return,
 outward exits and ABI/COPY/lifetime effects remain. This is native execution
 contract integration, not a RET opcode permission list or scalar/flag coupling.
 
+## Compose target optimization
+
+The optional target-I/O image includes `llrxasopt`, a composition service for
+ordinary admitted RXAS text. It reuses the prepared reader, checked target
+module, `lltargetcleanup` including final assignment, and renderer. It supplies
+no separate parser, scalar solver, inliner, allocator or binary codec.
+
+```rexx
+import llrxasopt
+
+optimizer = .llrxasopt..service()
+transformed = optimizer.optimise(source as .binary,'client.rxas','client:target')
+if transformed.status() = 'changed' | transformed.status() = 'keep' then do
+  output = transformed.output()
+  /* Stream or publish this complete ordinary RXAS output. */
+end
+else say transformed.diagnostic()
+```
+
+`service.optimise(source,module,artifact,?affected,engine='current',work=1000000,
+bytes=67108864,entries=1000000,?limits,preparationwork=5000000)` requires explicit logical module and
+artifact identities. `affected` is a `.string[]` of local procedure names; its
+absence selects all declared local bodies once. Imports are not local bodies.
+An explicit empty selection, unknown local name, duplicate selection or unknown
+engine is an error. Ordinary names use the existing ASCII-folding symbol owner.
+`current` remains the default; explicit `ssa` uses the established alternative
+without retrying another engine after refusal. `none` performs input validation,
+profile/selection admission and rendering without constructing cleanup,
+assignment or point-flow owners. It returns `keep` with `cleanup.disabled` and
+preserves the validated executable records, frames and metadata.
+
+The result exposes `status`, `message`, `diagnostic`, `requestedengine`,
+`usedwork`, `usedbytes`, successful `result` and `output` methods. `changed` and
+`keep` supply a validated complete module/output. Keep retains its exact reason
+and does not establish useful optimization. `unknown`, `invalid` and `limit`
+supply no publishable output. Returned output and successful modules own their
+lifetime; a later independent request cannot mutate an earlier result.
+
+Input preparation uses `preparationwork`, defaulting to a bounded 5M-work
+profile. Cheap service admission and selection scans debit that same preparation
+allowance. One cleanup/assignment request across all selected procedures and its
+rebuilds retains `work`, defaulting to 1M; rendering has its own `work` allowance.
+Each owner has the supplied logical-byte cap, defaulting to 64MiB. No owner retries
+or resets its allowance per procedure. Usage getters sum charged work and logical
+bytes across the three owners, so their totals may exceed an individual cap.
+Failure reservations are included as documented by the existing I/O owners.
+The separate lexer/parser policies retain their existing defaults. These bounds
+do not measure process RSS, total CPU or grammar preparation.
+The command exposes `--prepare-work N`, `--work N` and `--bytes N` as positive
+decimal integer caps. The 1M cleanup default is a regression sentinel rather
+than a promise to admit every module. A larger job can explicitly select larger
+work/byte caps; no failed request retries itself with a different profile.
+
+The basic route is qualified independently from higher optimization. Its
+finite source/hand panel uses `none` plus native `rxas -n`, then ordinary native
+RXAS optimization of the same rendered source as an external legacy control.
+This does not implement those legacy algorithms in Level L. The explicit
+`assess_llrxasopt_g_current` target qualifies the higher route's strict value and
+useful-code assertions with a declared 200M-work/256MiB job profile and a bounded
+1200-second process guard; it is separate from ordinary default regression
+checks. Selected local qualification uses macOS ARM64 normal Debug and one
+application VM, including opt-in installation and affected owner/error controls.
+It is not full compiler, engine-matrix, platform, sanitizer or Release qualification.
+
+The compiler/hand comparison demonstrates instruction and frame reductions,
+while the inlined SUMTO loop still has staging copies and extra branch structure.
+Component-aware forwarding/coalescing/assignment and compare/branch fusion remain
+shared-owner work. Large ordinary compiler cleanup cost remains an open
+algorithmic performance defect, not an explanation based on Debug overhead.
+Neither functional qualification nor static code reduction establishes generated
+program speed or practical analysis cost.
+
+The current typed profile cannot represent physical same-start PROC aliases,
+empty physical procedures or lexical fallthrough across procedure/end-of-image
+boundaries. The service rejects those exact shapes before requesting cleanup;
+it never inserts an executable RET to make a different model. Ordinary pointer,
+argument and global aliases remain governed by the shared target owners.
+Existing unsupported directives likewise retain the reader's profile errors.
+
+LP1 descriptors and normal callable signatures remain separate metadata.
+Supported edits retain procedure/provider names and prepared-body bindings,
+source/TRACE identities, diagnostic frames/maps and executable cold actions.
+Existing typed assignment remaps their register associations; it does not infer
+a language's activation or numeric policy. Output is RXAS text, not a linked
+image or a completed Level L assembler. Post-link binary cleanup is separate.
+
 ## Shared typed target analysis
 
 `rxfnsl-target` is a separate optional research image, built explicitly with
@@ -402,6 +497,21 @@ then installs both images and the existing core, analysis, RXAS and
 target use remains available, while ordinary installation and the four-image
 `stage-l-libraries` closure remain unchanged. Parsing requests use the prepared
 grammar and never invoke a native assembler or source compiler.
+
+`parsed.usedwork()` and `usedbytes()` report completed target binding usage:
+the preliminary record scan plus the draft's charged construction/validation
+work, and the draft's logical retained/validation bytes. Lexer/parser policy
+allowances remain separate. `emission.usedwork()` reports charged rendering work;
+`usedbytes()` reports its exact LF-inclusive output reservation. These getters
+are stable and trigger no preparation. An unsuccessful stage may conservatively
+reserve its supplied target caps, following the draft's failure convention;
+those reservations are not performed-work or CPU measurements. No fallback
+follows failed parsing or rendering. Direct calls to the existing `parsed` and
+`emission` factories retain zero usage defaults unless trailing usage arguments
+are supplied. A consumer enforcing an aggregate allowance can debit these
+charges before its next stage. `llrxasopt` instead retains the three existing
+owner caps and reports their aggregate usage; it does not impose a new shared
+quota or retry a refused owner.
 
 Ordinary label identity uses `llrxas..symbolkey`: ASCII A–Z fold to a–z and
 other bytes remain exact. Legacy allocation, typed construction/CFG validation,
@@ -833,6 +943,17 @@ status. This fact does not omit normal numeric restoration. It applies only
 after construction in that exact owner: cloning changes the physical owner, so
 a caller must rebuild its profile, CFG and flow before querying its rows.
 
+Cleanup also preserves the future use promised by an existing LP1 declaration.
+Its paid structural inventory resolves the shared descriptor's carrier name
+through the current module's ASCII-folded ordinary procedure identity. Known
+missing/ambiguous carriers or malformed LP1 refuse atomically; unknown optional
+versions stay opaque.
+While a carrier remains exported by LP1, its cold actions and their region/range
+are retained: retirement of its present physical frame does not prove that a
+future caller's surviving handler cannot consume those rows after splicing.
+This does not veto other carrier cleanup or change numeric entry facts.
+Ordinary physical regions retain the exact-owner `coldactionused` optimization.
+
 Owned-tree absence distinguishes pointer aliases from reference state. A
 LINK/LINKARG/UNLINK/SWAP changes bindings without itself creating a target
 identity or importing a descriptor into owned backing. Genuine creation,
@@ -1054,7 +1175,7 @@ intermediate and final destination. Late COPY forwarding remains available for
 disjoint receivers/producers/source chains; renamed scalar values receive no
 point queries. The exact owner remains unchanged until the final validated
 render. Before constructing liveness access with its remaining allowance, cleanup
-warms optional quiet proofs only for eligible, unpinned local whole-scalar kills.
+warms optional quiet proofs only for eligible, unpinned local definite definitions.
 Its existing per-operation/generation cache remains; structural branch/dead/
 coalesce gates and catalogue vetoes precede optional detailed proof requests.
 Root/family projection and genuine callback/COPY/binding/lifetime duties remain.
@@ -1063,6 +1184,44 @@ staged operands and retained rows without a third scalar solve. Binding/slot
 identity checks remain invariant because coalescing never rebinds pointers.
 Catalogue accesses use original operand ordinals, with typed TRACE references
 handled as metadata observations.
+
+The same generic access/liveness solver tracks demanded canonical components
+of independently owned scalar cells. Its coarse whole-cell domain remains for
+whole-COPY coalescing, pointer views, status fallbacks and existing consumers.
+Metadata pins, uncertain cells and staged mnemonic changes retain that coarse
+model. A component kill requires complete write/clear coverage and the existing
+every-continuation quiet proof; a may-write never supplies a kill. Dead transport
+checks only its actual written/cleared components. Complete canonical FIELD
+writers with no separate flag rule use that precise projection; setter/unknown
+flag effects also require the coarse domain to be dead. Canonical ATTRIBUTES
+denotes VM status, independently from child-count/native ownership components.
+No scalar type proves an unrelated field absent. Per-frame component maps and
+their domain IDs are cleared at every liveness construction. Their bounded
+storage/reset inventory and peak access vectors are prepaid, and domain/vector
+construction and duplicate-search frontiers debit the existing access owner.
+
+Return COPY/resource uncertainty still pins the physical cell for assignment,
+motion and whole-COPY coalescing. If that return pin was applied to an already
+isolated scalar, it retains only component-dead eligibility. Ordinary ownership,
+metadata and binding pins clear that eligibility and repeated return pins cannot
+restore it. Such a cell permits deletion only of a complete canonical FIELD
+write with no separate flag rule, no reference/native-payload/child-count write
+or clear, the existing quiet proof, and every affected component dead. Missing
+or blocked component maps keep the instruction; they never fall back to coarse
+whole-cell deletion. The actual return and its complete COPY/native-resource
+duties remain unchanged. This does not manufacture a stronger point-resource
+or entry-lifetime fact.
+
+An unknown inherited signal destination outside the current function is a
+boundary sink, rather than an unknown local jump. `edge.outwardboundary()`
+identifies the checked terminal/unwind/async shape without certifying its cold
+actions or operand effects. After metadata and ownership pins, cleanup supplies
+the existing generic boundary observation summary only when every zero-target
+exit at that source has this outward shape. Actual local handler and resumption
+successors remain in the CFG; unresolved local or callback-policy destinations
+remain pinned. The point-flow adapter preserves that local-control pin even
+when it supplies a separate boundary observation union. No entry-default policy
+or foreign destination is inferred to obtain this precision.
 
 Canonical normal component projections apply each physical write once.
 Complete clear/transport/literal/definition coverage is removed from the generic

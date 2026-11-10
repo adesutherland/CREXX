@@ -93,6 +93,11 @@ edge: class
     return _ordinal
   targetblock: method = .int
     return _target
+  /** This function is left by terminal completion or outward signal unwind.
+   * A foreign destination may be unknown without inventing a local target.
+   * This shape grants no cold-action, operand or resource-observation proof. */
+  outwardboundary: method = .int
+    return _ordinal = 0 & _target = 0 & wordpos(_role,'terminal unwind async') > 0
   boundarykind: method = .string
     return _boundary
   boundaryid: method = .string

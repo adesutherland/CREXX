@@ -1728,6 +1728,30 @@ if("g" IN_LIST _languages AND TARGET rxbvm)
     LABELS "level-l;compiler;component")
   crexx_register_test_prep_targets(TESTS llcompiler_g_prepared_inline_opt_rxbvm
     TARGETS llcompiler_llrxc-g_opt library rxas rxlink rxdas rxbvm)
+  if(TARGET llrxasopt)
+    add_test(NAME llrxasopt_g_baseline_rxbvm COMMAND ${Python3_EXECUTABLE}
+      "${CMAKE_SOURCE_DIR}/langtools/rxas/tests/check-optimizer.py"
+      --build "${CMAKE_BINARY_DIR}"
+      --work "${CMAKE_CURRENT_BINARY_DIR}/checks/llrxasopt_g_baseline_rxbvm"
+      --engine none)
+    set_tests_properties(llrxasopt_g_baseline_rxbvm PROPERTIES
+      PASS_REGULAR_EXPRESSION "RXAS_OPT_BASELINE[|]PASS"
+      TIMEOUT 900 RUN_SERIAL TRUE RESOURCE_LOCK llcompiler_backend
+      LABELS "level-l;compiler;target;component")
+    crexx_register_test_prep_targets(TESTS llrxasopt_g_baseline_rxbvm
+      TARGETS llrxasopt llcompiler_llrxc-g_opt library rxas rxlink rxbvm)
+    # Explicit higher-engine assessment keeps its strict useful-code oracle.
+    # It is not an always-failing default regression or an ALL build action.
+    add_custom_target(assess_llrxasopt_g_current
+      COMMAND ${Python3_EXECUTABLE}
+        "${CMAKE_SOURCE_DIR}/langtools/rxas/tests/check-optimizer.py"
+        --build "${CMAKE_BINARY_DIR}"
+        --work "${CMAKE_CURRENT_BINARY_DIR}/checks/assess_llrxasopt_g_current"
+        --engine current --job-work 200000000 --job-bytes 268435456
+      DEPENDS llrxasopt llcompiler_llrxc-g_opt library rxas rxlink rxbvm
+      COMMENT "Assessing current-engine target optimization; unmet quality fails"
+      USES_TERMINAL VERBATIM)
+  endif()
 endif()
 
 # The generic test directory is configured before these selected host products.

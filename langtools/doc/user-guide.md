@@ -3090,6 +3090,51 @@ minimal parser users acquire no target dependency. An explicit build of
 
 ### RXAS cleanup and analysis strategies
 
+For an opt-in file route, enable `CREXX_BUILD_TARGET_IO=ON` and build the
+`llrxasopt` target. The existing optional target-I/O installation includes the
+command and its library closure:
+
+```sh
+llrxasopt --engine none -o optimized.rxas input.rxas
+rxas -n optimized.rxas
+```
+
+The first command uses the shared target services; the second remains native
+encoding. Add `--procedure NAME` for each explicitly selected local procedure,
+or omit it to select all local bodies. `--engine none` validates and renders the
+basic route without cleanup or assignment. `--engine current|ssa` selects the
+established cleanup strategy described below, with `current` still the default
+when no engine option is present.
+Input preparation has a separate 5M-work profile. `--prepare-work N` selects
+a positive decimal work limit for that stage; it does not change the 1M cleanup
+or rendering allowance. Each stage retains its own 64MiB logical-byte cap.
+`--work N` explicitly selects the cleanup and rendering work caps for a larger
+job. The 1M default remains useful as a regression sentinel; a larger authored
+module may need an explicitly larger allowance. The command never retries with
+a different cap after refusal.
+`--bytes N` selects the logical-byte cap for each owner. For example, an explicit
+larger advanced job can use `--engine current --work 200000000 --bytes 268435456`;
+this changes neither the defaults nor the ordinary regression sentinel.
+Native `rxas` without `-n` separately selects its existing legacy optimization;
+this external bridge is not a claim that Level L implements those algorithms.
+The destination is required. Only complete changed/keep output is published;
+invalid, unknown and resource-limit requests return nonzero and preserve an
+existing destination. The diagnostic includes status, reason, engine and target
+usage. A keep is explicit, not a claim of useful optimization.
+The [composition reference](rxas-design.md#compose-target-optimization) specifies
+the reusable API, existing per-owner allowances, aggregate usage and exact
+physical-ingress profile limits.
+This remains a research route; its owning block's qualification is recorded in
+the [toolchain plan](../../research/level-l/toolchain/PLAN.md#current-action--operational-shared-rxas-optimization-block-1).
+The selected local qualification covers macOS ARM64 normal Debug with one
+application VM: the disabled route and native legacy control, the explicit
+larger `current` compiler/hand assessment, owner/error controls and the opt-in
+installed command consumer. This is not full compiler/platform/sanitizer or
+Release qualification. Higher cleanup removes redundant instructions and reduces
+frames, but loop staging/branch work remains and large compiler cleanup cost is
+an open shared-owner algorithmic defect. No generated-program speed or practical
+analysis-cost claim follows.
+
 Choose the service for the question your application needs answered:
 
 | Service | Purpose |

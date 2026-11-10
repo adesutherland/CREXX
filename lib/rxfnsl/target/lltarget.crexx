@@ -458,11 +458,95 @@ recordshape: procedure = .string
   end
   return ''
 
+/** One direct-key construction cache, not a semantic optimizer. The fixed
+ * target schema's bytes/int codecs are pure; operand vectors remain fresh.
+ * Cache references are rebound with the receiving draft after value copying. */
+attributeconstants: class
+  _owner = reference .llir..arena
+  _fuel = reference .fuel
+  _identity = .int
+  _integer = .llir..typeid
+  _bytes = .llir..typeid
+  _kinds = .int[]
+  _numbers = .int[]
+  _opcodeceiling = .int
+  *: factory
+    return
+  bind: method = .void
+    arg owner = reference .llir..arena, fuel_ref = reference .fuel
+    store = dereference owner; work = dereference fuel_ref
+    if _identity <> 0 & _identity <> store.identity() then do; call store.fail('LL_TARGET_OWNER: foreign attribute cache'); return; end
+    if _identity = 0 then do
+      if work.take(owner,8) = 0 then return
+      if store.reserve(0,128) = 0 then return
+    end
+    _owner = owner; _fuel = fuel_ref; _identity = store.identity()
+    contract = dereference store.contract()
+    _integer = contract.type('rxas.target.integer'); _bytes = contract.type('rxas.target.bytes')
+    catalog = .llrxascatalog..catalog(); _opcodeceiling = catalog.count() - 1
+    return
+  kind: method = .int
+    arg ordinal = .int, spelling = .string
+    return cachedconstant(_owner,_fuel,reference _kinds,ordinal,_bytes,0,spelling,0)
+  number: method = .int
+    arg value = .int
+    store = dereference _owner
+    if value < -1 | value > max(_opcodeceiling,store.count(1)) then do; call store.fail('LL_TARGET_ATTRIBUTE: scalar cache key out of range'); return 0; end
+    return cachedconstant(_owner,_fuel,reference _numbers,value + 2,_integer,value,'',1)
+
+/** Vector growth is bounded by validated kind/function/opcode keys. Raw arena
+ * mutation cannot make a hit authoritative: check its current type, extent and
+ * exact small value before reusing an ID. Mismatch constructs a fresh constant.
+ * Extent is checked before the owned bits read; no arbitrary payload is copied. */
+cachedconstant: procedure = .int
+  arg owner = reference .llir..arena, fuel_ref = reference .fuel, ids_ref = reference .int[], key = .int, type = .llir..typeid, value = .int, spelling = .string, scalar = .int
+  store = dereference owner; work = dereference fuel_ref; ids = dereference ids_ref
+  size = 8; if scalar = 0 then size = <blen>(spelling as .binary)
+  /* Row/type/extent frontier is fixed work. A scalar hit owns eight bytes and
+   * reads one word; a kind hit also copies expected bytes and compares them.
+   * Misses separately pay checked payload construction/codec/pool transfers. */
+  if work.take(owner,12) = 0 then return 0
+  if key < 1 then do; call store.fail('LL_TARGET_ATTRIBUTE: invalid cache key'); return 0; end
+  if key > ids[0] then do
+    delta = key - ids[0]
+    if work.take(owner,delta + 1) = 0 then return 0
+    if delta > 9223372036854775807 <idiv> 8 then do; call store.fail('LL_RESOURCE_LIMIT: target attribute cache bytes'); return 0; end
+    if store.reserve(0,delta * 8) = 0 then return 0
+    first = ids[0] + 1
+    do j = first to key; ids[j] = 0; end
+  end
+  id = ids[key]; bits = .binary; expected = .binary; equal = .int; poolid = .int
+  if id > 0 & id <= store.count(8) then do
+    if store.get(8,id,1) = type.id() then do
+      poolid = store.get(8,id,2)
+      if poolid > 0 & poolid <= store.poolsize() then do
+        if store.poolextent(poolid) = size then do
+          hitwork = size + 1; if scalar = 0 then hitwork = size * 3
+          if work.take(owner,hitwork) = 0 then return 0
+          bits = store.bits(poolid)
+          if scalar then do; if <at..i64>(0) bits = value then return id; end
+          else do
+            expected = spelling as .binary
+            assembler bineq equal,bits,expected
+            if equal then return id
+          end
+        end
+      end
+    end
+  end
+  if work.take(owner,size * 4) = 0 then return 0
+  if scalar then bits = integerbits(value)
+  else bits = spelling as .binary
+  id = store.constant(type,bits)
+  if store.error() = '' then ids[key] = id
+  return id
+
 appendrecord: procedure = .int
-  arg owner = reference .llir..arena, fuel_ref = reference .fuel, block = .llir..block, bodyid = .int, kind = .string, opcode = .int, fields = .object[], at = .llir..origin, ?edges = .object[]
+  arg owner = reference .llir..arena, fuel_ref = reference .fuel, block = .llir..block, bodyid = .int, kind = .string, opcode = .int, fields = .object[], at = .llir..origin, ?edges = .object[], ?constants_ref = reference .attributeconstants
   store = dereference owner; work = dereference fuel_ref
   if work.take(owner,fields[0] + 1) = 0 then return 0
-  if wordpos(kind,'procedure instruction label .meta .srcfile .srcline .srcstep .traceevent .inlineframe .inlinemap .inlineregion .inlinerange .inlineexit .inlinedprivate .const .import .globalexpose') = 0 then do
+  kindindex = wordpos(kind,'procedure instruction label .meta .srcfile .srcline .srcstep .traceevent .inlineframe .inlinemap .inlineregion .inlinerange .inlineexit .inlinedprivate .const .import .globalexpose')
+  if kindindex = 0 then do
     call store.fail('LL_TARGET_RECORD: unsupported record kind ' || kind); return 0
   end
   if at.belongs(owner) = 0 then do
@@ -487,10 +571,23 @@ appendrecord: procedure = .int
   end
   operation = contract.operation(opname)
   draft = block.operation(operation,at)
-  call draft.attribute('kind',kind as .binary); call draft.attribute('body',integerbits(bodyid))
+  if ?constants_ref then do
+    constants = dereference constants_ref
+    kindconstant = constants.kind(kindindex,kind)
+    bodyconstant = constants.number(bodyid)
+    opcodeconstant = constants.number(opcode)
+    if store.error() <> '' then return 0
+    call draft.attributeconstant('kind',owner,kindconstant)
+    call draft.attributeconstant('body',owner,bodyconstant)
+    call draft.attributeconstant('opcode',owner,opcodeconstant)
+  end
+  else do
+    call draft.attribute('kind',kind as .binary); call draft.attribute('body',integerbits(bodyid))
+    call draft.attribute('opcode',integerbits(opcode))
+  end
   bits = pack(fields,owner,fuel_ref)
   if store.error() <> '' then return 0
-  call draft.attribute('opcode',integerbits(opcode)); call draft.attribute('operands',bits)
+  call draft.attribute('operands',bits)
   if ?edges then do i = 1 to edges[0]
     if edges[i] is .llir..block then target = edges[i] as .llir..block
     else do; call store.fail('LL_TARGET_CFG: successor is not a block'); return 0; end
@@ -626,10 +723,12 @@ draft: class
   _bytelimit = .int
   _validationbytes = .int
   _finishedok = .int
+  _constants = .attributeconstants
   *: factory
     arg logicalModule = .string, artifact = .string, globals = .int, entries = 1000000, bytes = 67108864, work = 1000000
     _worklimit = work; _bytelimit = bytes
     contract = schema(); _store = .llir..arena(contract,entries,bytes,1); _fuel = .fuel(work)
+    _constants = .attributeconstants()
     _globals = globals; _name = logicalModule; _artifact = artifact
     if logicalModule = '' | artifact = '' | globals < 0 | work < 1 then call _store.fail('LL_TARGET_MODULE: invalid identity, globals or work budget')
     return
@@ -639,6 +738,7 @@ draft: class
     if _store.error() <> '' then return
     if _catalogueid > 0 then do
       if _catalogue.belongs(reference _store) then return
+      call _constants.bind(reference _store,reference _fuel)
       _catalogue = .llir..block(reference _store,_catalogueid)
       do i = 1 to _cursors[0]
         cursor_ref = reference _cursors[i]; cursor = dereference cursor_ref
@@ -646,6 +746,8 @@ draft: class
       end
       return
     end
+    call _constants.bind(reference _store,reference _fuel)
+    if _store.error() <> '' then return
     contract = dereference _store.contract()
     functionid = _store.function('$target.catalogue',contract.voidtype())
     if _store.error() <> '' then return
@@ -725,12 +827,12 @@ draft: class
     fields = .object[]; fields[1] = .operand.procedure(name) as .object
     fields[2] = .operand.integer(locals) as .object; fields[3] = .operand.symbol(exposed) as .object
     if entrykind then fields[4] = .operand.integer(entrykind) as .object
-    headerid = appendrecord(reference _store,reference _fuel,_catalogue,fn.id(),'procedure',-1,fields,at)
-    return .lltarget..bodydraft(reference _store,reference _fuel,reference _cursors[n],_catalogue,fn.id(),locals,_globals,headerid)
+    headerid = appendrecord(reference _store,reference _fuel,_catalogue,fn.id(),'procedure',-1,fields,at,,reference _constants)
+    return .lltarget..bodydraft(reference _store,reference _fuel,reference _cursors[n],_catalogue,fn.id(),locals,_globals,headerid,reference _constants)
   record: method = .int
     arg kind = .string, fields = .object[], at = .llir..origin
     call prepare()
-    return appendrecord(reference _store,reference _fuel,_catalogue,0,kind,-1,fields,at)
+    return appendrecord(reference _store,reference _fuel,_catalogue,0,kind,-1,fields,at,,reference _constants)
   finishrefused: method = .int
     arg term = .string, namespaceid = .int, rows = .int, count = .int, width = .int, remaining = .int
     call _store.fail('LL_RESOURCE_LIMIT: target.finish.work|term=' || term || '|namespace=' || namespaceid || '|rows=' || rows || '|count=' || count || '|width=' || width || '|remaining=' || remaining)
@@ -760,7 +862,7 @@ draft: class
     _validationbytes = _validationbytes + count * width; return 1
   preparefinish: method = .int
     table = .int; source = .int; column = .int; maximum = .int; width = .int; count = .int
-    strict = .int; levels = .int; extent = .int
+    strict = .int; levels = .int; extent = .int; row = .int; payload = .int
     /* The target schema has fixed codecs and no semantic verifier callback.
      * Charge its generic IR verification by actual rows/payload, including
      * the name verifier. Bulk admission defers cross-row name scans to this
@@ -768,7 +870,24 @@ draft: class
     do table = 1 to 13
       if finishfee(_store.count(table),32,'rows',table) = 0 then return 0
     end
-    if finishfee(_store.bytes(),4,'payload') = 0 then return 0
+    /* Generic verification reads constant codec payloads and source identity
+     * text. Source contents supply only a checked extent; arena.bytes() also
+     * includes table storage already paid by the row envelope above. Obtain
+     * payload extents without making an uncharged owned byte copy. The fixed
+     * target schema has no arbitrary semantic verification callback. */
+    if finishfee(_store.count(8) + _store.count(10),4,'payload.inventory') = 0 then return 0
+    payload = 0
+    do row = 1 to _store.count(8)
+      extent = _store.poolextent(_store.get(8,row,2))
+      if extent > 9223372036854775807 - payload then do; call _store.fail('LL_RESOURCE_LIMIT: target.finish.payload extent'); return 0; end
+      payload = payload + extent
+    end
+    do row = 1 to _store.count(10)
+      extent = _store.poolextent(_store.get(10,row,1))
+      if extent > 9223372036854775807 - payload then do; call _store.fail('LL_RESOURCE_LIMIT: target.finish.payload extent'); return 0; end
+      payload = payload + extent
+    end
+    if finishfee(payload,4,'payload') = 0 then return 0
     do table = 1 to 4
       source = 1; column = 1; strict = 0
       if table = 2 then source = 2
@@ -828,12 +947,14 @@ bodydraft: class
   _locals = .int
   _globals = .int
   _header = .int
+  _constants = reference .attributeconstants
   *: factory
-    arg ?owner = reference .llir..arena, ?work = reference .fuel, ?cursor = reference .bodycursor, ?catalogue = .llir..block, functionid = 0, locals = 0, globals = 0, headerid = 0
+    arg ?owner = reference .llir..arena, ?work = reference .fuel, ?cursor = reference .bodycursor, ?catalogue = .llir..block, functionid = 0, locals = 0, globals = 0, headerid = 0, ?constants_ref = reference .attributeconstants
     if ?owner then _owner = owner
     if ?work then _fuel = work
     if ?cursor then _cursor = cursor
     if ?catalogue then _catalogue = catalogue
+    if ?constants_ref then _constants = constants_ref
     _function = functionid; _locals = locals; _globals = globals; _header = headerid
     return
   functionid: method = .int
@@ -865,7 +986,13 @@ bodydraft: class
       slotid = store.slot(_function,name,contract.type('rxas.target.cell'))
       origin = .llir..origin(_owner,1)
       descriptor = _catalogue.operation(contract.operation('rxas.target.register'),origin)
-      call descriptor.attribute('body',integerbits(_function)); call descriptor.attribute('slot',integerbits(slotid))
+      if <refvalid>(_constants) then do
+        constants = dereference _constants; bodyconstant = constants.number(_function)
+        if store.error() <> '' then return .operand()
+        call descriptor.attributeconstant('body',_owner,bodyconstant)
+      end
+      else call descriptor.attribute('body',integerbits(_function))
+      call descriptor.attribute('slot',integerbits(slotid))
       call descriptor.attribute('bank',bank as .binary); call descriptor.attribute('index',integerbits(index))
       result = descriptor.finish()
     end
@@ -911,7 +1038,8 @@ bodydraft: class
     end
     cursor = dereference _cursor; block = cursor.before(at)
     edges = cursor.targets(opcode,fields)
-    id = appendrecord(_owner,_fuel,block,_function,'instruction',opcode,fields,at,edges)
+    if <refvalid>(_constants) then id = appendrecord(_owner,_fuel,block,_function,'instruction',opcode,fields,at,edges,_constants)
+    else id = appendrecord(_owner,_fuel,block,_function,'instruction',opcode,fields,at,edges)
     call cursor.after(opcode)
     return id
   record: method = .int
@@ -932,6 +1060,7 @@ bodydraft: class
     if kind = 'label' & fields[0] = 1 & fields[1] is .operand then do
       source = fields[1] as .operand; call cursor.define(source.text(),at)
     end
+    if <refvalid>(_constants) then return appendrecord(_owner,_fuel,block,_function,kind,-1,fields,at,,_constants)
     return appendrecord(_owner,_fuel,block,_function,kind,-1,fields,at)
 
 /** Views borrow the exact published L owner. No arena copies on scalar queries. */

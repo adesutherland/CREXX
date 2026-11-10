@@ -987,6 +987,13 @@ arena: class
     return total
   poolsize: method = .int
     return _pool[0]
+  /** Read a checked pool byte extent without returning an owned payload copy.
+   * @param id Existing pool-local byte identity.
+   * @return Exact byte extent; invalid IDs retain LL_IR_POOL rejection.
+   */
+  poolextent: method = .int
+    arg id = .int
+    return poollength(reference _pool,id)
   pool: method = .int
     arg bits = .binary
     if reserve(1,<blen>(bits)) = 0 then return 0
@@ -2062,6 +2069,7 @@ opdraft: class
   _attributes = .binary[]
   _present = .int[]
   _done = .int
+  _attributeconstants = .int[]
   *: factory
     arg owner = reference .llir..arena, blockid = .int, opcode = .llir..operation, at = .llir..origin
     _owner = owner; store = dereference owner; _identity = store.identity()
@@ -2099,6 +2107,35 @@ opdraft: class
     end
     call store.fail('LL_IR_ATTRIBUTE: unknown attribute ' || name)
     return
+  /** Explicitly reuse one constant already constructed in this exact arena.
+   * Ordinary attribute(bits) still constructs and checks its own constant.
+   * @param name Declared attribute field, supplied exactly once.
+   * @param source Live exact draft arena, not an equal copied owner.
+   * @param constantid Existing constant row with the field's declared type.
+   */
+  attributeconstant: method = .void
+    arg name = .string, source = reference .llir..arena, constantid = .int
+    call require(); store = dereference _owner; contract = dereference store.contract(); schema = dereference contract.data()
+    if <refvalid>(source) = 0 then do
+      call store.fail('LL_IR_OWNER: attribute constant owner expired'); return
+    end
+    if (_owner <refsame> source) = 0 then do
+      call store.fail('LL_IR_OWNER: attribute constant belongs to another arena'); return
+    end
+    do i = 1 to schema.arity(_op,3)
+      if schema.fieldname(_op,3,i) = name then do
+        if _present[i] then do; call store.fail('LL_IR_ATTRIBUTE: duplicate attribute ' || name); return; end
+        if constantid < 1 | constantid > store.count(8) then do
+          call store.fail('LL_IR_CONSTANT: invalid attribute constant reference'); return
+        end
+        if store.get(8,constantid,1) <> schema.fieldtype(_op,3,i) then do
+          call store.fail('LL_IR_TYPE: attribute constant type mismatch'); return
+        end
+        _attributeconstants[i] = constantid; _present[i] = 1; return
+      end
+    end
+    call store.fail('LL_IR_ATTRIBUTE: unknown attribute ' || name)
+    return
   /** Append one actual ordered successor; duplicate target blocks are legal.
    * @param target Live block in the draft operation's own function.
    * No graph rows or reservation counters change before finish. */
@@ -2121,12 +2158,17 @@ opdraft: class
     return
   finish: method = .llir..opview
     call require(); _done = 1; store = dereference _owner; contract = dereference store.contract(); schema = dereference contract.data()
-    id = 0; i = .int
+    id = 0; i = .int; c = .int
     do i = 1 to schema.arity(_op,1)
       if _inputs[i] = 0 then call store.fail('LL_IR_INPUT: missing input ' || schema.fieldname(_op,1,i))
     end
     do i = 1 to schema.arity(_op,3)
       if _present[i] = 0 then call store.fail('LL_IR_ATTRIBUTE: missing attribute ' || schema.fieldname(_op,3,i))
+      c = _attributeconstants[i]
+      if c > 0 then do
+        if c > store.count(8) then call store.fail('LL_IR_CONSTANT: invalid attribute constant reference')
+        else if store.get(8,c,1) <> schema.fieldtype(_op,3,i) then call store.fail('LL_IR_TYPE: attribute constant type mismatch')
+      end
     end
     if _edges[0] < schema.minsuccessors(_op) | _edges[0] > schema.maxsuccessors(_op) then call store.fail('LL_IR_EDGE: extension successor count outside declared range')
     if store.error() = '' then do
@@ -2139,7 +2181,9 @@ opdraft: class
         call store.put(3,id,10,store.count(11) + 1)
         do i = 1 to schema.arity(_op,3)
           type = .llir..typeid(contract.identity(),schema.fieldtype(_op,3,i))
-          c = store.constant(type,_attributes[i]); a = store.add(11)
+          c = _attributeconstants[i]
+          if c = 0 then c = store.constant(type,_attributes[i])
+          a = store.add(11)
           if a = 0 then leave
           call store.put(11,a,1,id); call store.put(11,a,2,i); call store.put(11,a,3,type.id()); call store.put(11,a,4,c)
         end

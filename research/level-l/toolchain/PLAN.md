@@ -47,7 +47,243 @@ improvement, not incremental shared-library gains alone. That is a reconsiderati
 threshold, not a newly commissioned benchmark or optimization campaign. Shared
 repairs may help a future lightweight linker, but that benefit is unmeasured.
 
-## Current action — compiler-prepared inlining
+## Current action — operational shared RXAS optimization (block 1)
+
+**Done — locally qualified research increment.** One reusable service and
+opt-in command compose prepared L parsing, checked target construction, the
+existing cleanup/assignment owners and RXAS rendering for real compiler output.
+Native `rxas -n` remains the explicit encoding
+bridge; this does not complete the independent L/B assembler or its binary
+codec. The completed compiler-prepared inliner below remains the call-expansion
+owner. No stopped-inliner code or new scalar/signal solver enters this route.
+
+Lowering uses value semantics already supplied by verified source IR. Current G
+logical bool/int, text, float and decimal transport between private values/slots
+uses the matching typed component operation. Keep full
+formal/supplied-argument ingress, outgoing call capture, prepared output COPY and
+physical return behavior at their published ABI boundaries. Do not infer raw
+RXAS payload absence from a scalar instruction or retrofit that assumption into
+the generic optimizer. Exact text bytes, float bits, decimal values, original
+presence and numeric restoration remain observable duties.
+
+**Design checkpoint:** the edit is shared target-service composition and typed
+private-value lowering. The weakest facts are validated exact-owner target
+records and the compiler's existing scalar IR codecs/private-slot contract.
+The independent local loop, presence/effect-order, cross-module and numeric
+handwritten targets define the expected values and useful machine work.
+Exclude exhaustive signal-origin solving, compiler-private DSE/register
+allocation, a new codec/ISA, post-link binary rewriting and higher optimization
+levels. Optional cleanup is never a prerequisite for correct emitted code.
+
+The default remains `current`. The existing 1M-work/64MiB cleanup allowance
+covers one request across all selected procedures, including its rebuilds;
+rendering retains its own 1M-work/64MiB cap. Input preparation has a separately
+bounded 5M-work/64MiB command profile, explicitly adjustable without changing
+the cleanup limit. Composition does not turn
+the cleanup allowance into a new, stricter whole-pipeline quota. Report summed
+charged stage usage/reservations accurately; the sum may exceed an individual
+owner's cap. Cheap service admission/selection work belongs to the input stage's
+remaining allowance. The 1M default is a regression sentinel, not a universal
+job-size limit: callers may explicitly select a larger cleanup allowance.
+There is no automatic larger fallback, owner retry or per-procedure reset.
+Existing parser/lexer policy and physical VM memory
+remain separate named bounds, not an asserted whole-process CPU/RSS cap.
+Unsupported input and exhausted explicit requests report their cause and
+preserve prior published output.
+
+Qualification separates three routes: disabled cleanup through the shared
+reader/validator/renderer and native `rxas -n`; ordinary native RXAS optimization
+of that same output as the legacy baseline; and higher shared Level L cleanup
+under an explicit job allowance. Establish functional correctness against the
+same handwritten targets independently of analysis speed. Keep the default 1M
+regression sentinel, but do not use it as a universal size limit. High analysis
+cost remains a named shared-owner issue, not a reason to withhold the disabled
+or native baseline. Assigning numeric optimization tiers and assessing advanced
+build cost versus generated-program runtime benefit are subsequent work; static
+instruction counts alone are not a speed or return-on-cost claim.
+
+### Block 1 acceptance
+
+**Reviewed composition contract.** Optional target-I/O module `llrxasopt` owns
+one prepared reader and exposes `service.optimise(source,module,artifact,
+?affected,engine='current',work=1000000,bytes=67108864,entries=1000000,?limits,
+preparationwork=5000000)`.
+Absent `affected` selects declared local procedures once; imports are not local
+bodies. One existing cleanup request handles the selection and its final
+assignment. The result owns status, reason, requested engine, usage and successful
+validated module/output. Add performed binding/draft and rendering usage to the
+existing input/output results; defaulted factory additions preserve old callers.
+Debits include refusals and direct selection scans before the next stage begins.
+Usage is the sum of the separately bounded existing owners, not a new shared
+allowance. Known lexer/parser policy remains explicitly separate.
+
+The opt-in `llrxasopt --engine none|current|ssa --procedure NAME ... --work N --bytes N --prepare-work N -o output.rxas
+input.rxas` command requires an explicit destination, publishes only complete
+`changed`/`keep` output through existing `llfileoutput`, and reports unsuccessful
+`invalid`/`unknown`/`limit` requests without replacing the destination. A successful
+keep retains its reason; it is not a useful-cleanup claim. The command invokes
+neither a source compiler nor an assembler. Existing target-I/O opt-in build and
+installation own its closure; native `rxas -n` remains the separate encoding step.
+Engine `none` validates and renders without invoking cleanup, assignment or
+point-flow analysis. Its explicit `cleanup.disabled` reason distinguishes it
+from an attempted optional edit that was retained. The ordinary native RXAS
+control is external; it does not claim an independently implemented Level L
+optimizer equivalent to the native one.
+
+The current typed model does not represent physical same-start PROC aliases or
+implicit control falling from one physical procedure into another. This ingress
+must receive an exact unsupported-profile diagnostic before optional cleanup,
+rather than treating an empty/unterminated source body as a separate returning
+function. It does not reject ordinary pointer/argument/global aliases. Full
+physical PROC alias/control representation stays with the independent assembler
+profile; normal compiler-produced procedures retain their existing entry/exit
+and metadata contracts.
+
+Shared construction uses checked noncopying pool extents and exact-owner
+constant attachment, documented in the [IR guide](../../../langtools/doc/ir-design.md).
+Target finalization separates retained source extents from verifier-scanned
+payload; fixed primitive attributes reuse checked constants with bounded cache
+storage. Arbitrary codecs and mandatory generic/target validation remain intact.
+The schema, wire representation and record identities are unchanged.
+
+**Later shared label-validation reduction.** Reuse the existing target
+label index for every module, including modules without inline metadata. One
+exact-owner inventory of canonical labels, definitions and entry blocks serves
+branch binding, inline/cold ranges and CFG validation. Replace repeated
+branch-by-record, label-by-block and inverse-entry searches with checked index
+lookups/direct integer links. Preserve authored spelling, duplicate/unresolved
+diagnostics, function ownership, source/TRACE entry cohorts, branch arity and
+target checks. Do not merge metadata address groups or relax validation to save
+work. Charge index construction, lookup and retained storage under the existing
+owner limits. This reduces repeated work in shared target validation rather
+than adding a second CFG or an optimizer-specific proof system. This is a
+separate shared-owner improvement, not a block 1 completion prerequisite.
+
+**Prepared-carrier contract.** Producer-owned LP1 bodies are
+relocatable inline forms. A proof that an outward signal retires the current
+physical frame does not justify deleting their cold restoration records: a
+later link splice removes that physical frame. Shared target metadata binding
+identifies the exact LP1-referenced carrier and preserves its cold actions,
+regions and ranges against that nonportable proof. Keep ordinary physical-body
+cold pruning and unrelated carrier optimization available. Use the existing
+prepared contract and owner identity; no new signal solver, side channel,
+format or runtime instruction. The existing independent panel qualifies both
+ordinary physical pruning and prepared numeric normal/cold restoration.
+
+**Component-liveness contract.** Use the existing generic liveness owner with canonical instruction
+read/write/clear component masks for independently owned scalar cells. Alias,
+pointer-view and uncertain cells retain conservative whole-cell domains. Remove
+a write only when its affected components are dead and the existing effect/
+ownership quietness checks permit it; preserve untouched components and native
+payload/reference duties. Keep domain construction and solving under the job
+ledger. This is a shared consumer correction, not a new solver, opcode list or
+assumption that scalar instructions imply whole-register emptiness. The
+overwritten integer witness and retained mixed-component behavior are qualified
+alongside the existing compiler/hand panel; broader coalescing and fine flag tuning remain
+later optimization work.
+
+A return-resource uncertainty may still pin physical assignment and whole-value
+motion. It must not veto a dead non-resource component write in a root already
+proved isolated before that return pin. Preserve those physical pins and RET
+COPY/hooks; permit only complete quiet FIELD edits with dead affected
+components. Any ordinary identity, metadata or binding pin clears that narrower
+eligibility, and repeated return pins cannot restore it. Missing component facts
+retain the instruction. The ordinary-entry mixed return witness qualifies this
+separation without claiming stronger resource or entry-lifetime facts.
+
+**Boundary-observation contract.** An inherited handler with an unknown
+ancestor destination is an outward boundary, not an unknown local jump.
+Generic access must allow an explicit complete `boundaryput` summary to supply
+that boundary's observations before sealing, rather than irreversibly pinning
+the entire function during preparation. Explicit continuation pins and
+unresolved local control remain binding. The RXAS cleanup adapter may certify
+only proven zero-target outward boundaries, preserving real local handlers,
+resumption edges and required cold observations. No stronger entry-policy
+assumption or new signal solver is introduced. The existing generic typed-edge
+cell, ordinary-entry mixed-component witness and whole compiler/hand assessment
+qualify these boundaries.
+
+**Terminal catalogue contract.** EXIT, EXIT_REG and EXIT_INT finish execution;
+their handlers do not dispatch a resumable Rexx callback or copy a result into
+a caller. Mark that existing effect inventory complete, preserving terminal
+flow and VM-owned once-only retirement. Do not give EXIT ordinary RETURN
+semantics. A fictitious callback/resumption must not invent a local handler
+policy at code following termination. The native effect inventory, exact typed
+CFG and existing functional/quality panel qualify this contract.
+
+The completed scope is local macOS ARM64 normal Debug qualification with one
+application VM (`rxbvm`). It covers the disabled shared route and external native
+legacy control, the explicitly budgeted `current` compiler/hand assessment,
+affected owner/error/lifetime controls, package inventories/closures and the
+opt-in installed consumer. It does not establish the full compiler regression
+suite, an engine matrix, other platforms, Release, sanitizer or release readiness.
+
+| Stable criterion | Observable outcome / current status |
+|---|---|
+| **RXT1-AC01 — shared composition** | One service uses the existing prepared grammar, typed target, cleanup/assignment and rendering owners; a source compiler and an independent handwritten RXAS consumer exercise it. No second optimizer, parser or runtime algorithm. **Done.** |
+| **RXT1-AC02 — usable opt-in route** | A command transforms admitted RXAS into validated RXAS with explicit selection and diagnostics, without invoking native source compilers or an assembler inside the library. Native `rxas -n` then assembles the result for execution. Existing defaults and minimal parser dependencies remain unchanged. **Done.** |
+| **RXT1-AC03 — correct lowering** | Verified G scalar transport uses the appropriate component semantics in private storage; ABI COPY/return, optional presence, evaluation order, text/float/decimal and normal/cold numeric duties remain correct. Actual emission and existing scalar controls qualify the change. **Done.** |
+| **RXT1-AC04 — useful code quality** | The maintained loop, simple leaf and separate-module source/hand/generated comparisons demonstrate concrete reduction of redundant transport/control work and frame extent. Remaining loop staging and branch shape have named shared-owner limits below. **Done.** |
+| **RXT1-AC05 — metadata and lifetime** | Original procedures, LP1 transport, source/TRACE, diagnostic frames/maps, executable cold exits and module/provider identities survive supported parsing, edits, assignment and rendering. Repeated/independent requests preserve exact ownership and no partial output escapes. **Done.** |
+| **RXT1-AC06 — bounded failure** | Default allowances/engine are unchanged. Exact/short limits, malformed or unsupported input, invalid selection and output failure have explicit results and preserve the last good file; compatible valid reuse succeeds afterward. No enlarged fallback allowance. **Done.** |
+| **RXT1-AC07 — qualification and local delivery** | Independent source/emission review and the finite affected functional/package/installed-consumer panel qualify the reviewed local increment. Owning guides state its capability and limits. Local commits remain restricted to reviewed paths; broader assembler/linker, optimization tiers, platform/SAN/release outcomes stay open. **Done.** |
+
+### Block 1 implementation and qualification
+
+| Stable step | Status, dependencies and boundary |
+|---|---|
+| **RXT1-STEP01 — done** | Ownership, scalar semantics, composition/CLI, per-owner accounting and fixed risk panel have independent source/coordinator clearance before product edits; AC01–07. |
+| **RXT1-STEP02 — done** | Implement the shared opt-in pipeline and necessary typed lowering/profile repairs as one coherent block, reusing existing owners; AC01–03/05/06. |
+| **RXT1-STEP03 — done** | Changed owners/prerequisites and representative loop/leaf/cross emission are qualified against independent targets; actual component, boundary and metadata repairs are complete; AC03–06. Pathological cost remains an open shared-owner defect. |
+| **RXT1-STEP04 — done** | Reviewed inputs, finite owner/consumer/failure and opt-in delivery checks, enduring docs and independent before/after comparison qualify the local increment; AC01–07. Broader qualification and publication are separate. |
+
+The finite panel reuses the maintained local arithmetic/loop/optional/effect-order
+and cross-module/numeric hand targets, existing typed scalar/conversion and
+shared target I/O/cleanup controls. Add only distinct uncovered composition,
+resource/atomic-publication and installed-command cases. Use one ordinary
+configuration/application VM, native assembly optimization disabled as the primary oracle,
+and one existing ordinary-assembly contrast for its changed seam. No automatic
+full C/B/G or sanitizer matrix follows source-only L/B changes. Preparation,
+fixture compilation, source review and retesting are part of this increment's
+cost; reuse prepared grammars/images and unchanged valid results.
+
+**Completed integration gate.** The maintained whole compiler/hand module is
+functionally and structurally qualified with explicit `current` work/byte caps
+of 200M/256MiB. Default 1M regression controls, the disabled/native baseline and
+strict handwritten value/code-quality oracles remain intact. This is a bounded
+correctness/code-shape result, not a practical-cost or generated-program speed
+claim; larger allowances never arise from an automatic fallback.
+
+**Remaining emitted-code work — todo.** The inlined SUMTO callsite still retains
+staging copies and a more elaborate branch shape than its independent hand
+target. Component-aware forwarding, coalescing and assignment, and compare/branch
+fusion belong to the shared target owners. These are optimization limits, not
+additional semantic duties. Their closure check is the same compiler/hand
+comparison with values, metadata and ownership preserved.
+
+**Large compiler cleanup cost — open algorithmic defect.** Observer-off cleanup
+of ordinary compiler output remains pathologically expensive in the shared target
+owner. Functional qualification under the explicit larger allowance follows the
+user's correctness-at-any-speed decision; it does not resolve or excuse that cost
+as Debug overhead or input difficulty. The later demand/validation work below
+retains ownership of this defect. No new trace, tuning or benchmark campaign is
+commissioned by this local closeout.
+
+**Later shared demand improvement.** Cleanup currently projects one family
+union over selected roots, so a flag/numeric reader in one procedure broadens
+other selected procedures' requests. Scoped states also retain the complete
+module register-vector extent for equality and meet traversal. The shared
+cleanup owner should evaluate a structural consumer frontier and lazy
+per-function projected providers, reusing the exact profile/CFG and one parent
+ledger, before considering a larger root/domain layout change. Use references
+for retained providers, preserve call/handler dependency closure and invalidate
+on owner revision. This is a bounded future optimization, not a semantic defect
+claim or a prerequisite to the operational block; retain the existing large
+compiler/hand panel as its later closure check.
+
+<a id="current-action--compiler-prepared-inlining"></a>
+
+## Completed increment — compiler-prepared inlining
 
 **Complete for the selected local research increment.**
 The shared generic resolved-site owner is qualified for its bounded independent
@@ -679,7 +915,9 @@ establishes general optimization readiness.
   compiler profiles, wider platform acceptance or production replacement scope.
 - **Performance:** OPT-CF03 is met only for the retained fixed Release panel;
   SSA-AC06 remains unmet. No automatic tuning queue, general scaling result or
-  production verdict follows. Remaining call/copy traffic is not fully CPU-attributed.
+  production verdict follows. RXT1's large ordinary compiler cleanup cost remains
+  an open shared-owner algorithmic defect despite its bounded functional
+  qualification. Remaining call/copy traffic is not fully CPU-attributed.
 - **Semantic boundaries:** preserve active/base/entry/slot identities,
   components/flags, reference/native payload and physical layout separately.
   Unknown is not absent, dirty or a definite kill. Real handlers, metadata/TRACE,

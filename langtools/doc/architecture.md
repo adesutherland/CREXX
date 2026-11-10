@@ -49,7 +49,7 @@ make it a runtime dependency of every Level L program.
 | `rxfnsl-rxas.rxbin` | `rxfnsl_rxas` | `llrxascatalog`, `llrxas` and `llrxasinline`; depends on `library.rxbin`. |
 | `rxfnsl-execute.rxbin` | `rxfnsl_execute` | `llirexecute`; depends on core, analysis and `library.rxbin`. |
 | `rxfnsl-target.rxbin` | `rxfnsl_target` | Typed RXAS target records, analyses and cleanup; depends on core, analysis, RXAS and `library.rxbin`. |
-| `rxfnsl-target-io.rxbin` | `rxfnsl_target_io` | `llrxasgrammar`, `llrxasinput` and `llrxasoutput`; depends on target, RXAS, core, `llrxastext.rxbin` and `library.rxbin`. |
+| `rxfnsl-target-io.rxbin` | `rxfnsl_target_io` | `llrxasgrammar`, `llrxasinput`, `llrxasoutput` and `llrxasopt`; depends on target, analysis, RXAS, core, `llrxastext.rxbin` and `library.rxbin`. |
 | `rxlanglib.rxbin` | `rxlanglib` | Specification frontend `llfront` and generation service `llgenerate`; depends on core and the B runtime. |
 | `llrxastext.rxbin`, `llbinmeta.rxbin`, `llfileoutput.rxbin` | Corresponding module name | Separate tool helpers for records, binary metadata and publication; the file publisher also uses the filesystem provider. |
 
@@ -320,6 +320,24 @@ No automatic strategy or full-budget fallback is implemented. See the
 Text parsing/emission belongs to `llrxasinput`/`llrxasoutput` in the separately
 selected target-I/O image. These producer libraries are not runtime dependencies
 of the static application they emit, and they do not implement a new assembler.
+The same image's `llrxasopt` service composes those owners with existing target
+cleanup and assignment. The optional `llrxasopt` command adds file input and
+atomic publication, with no optimizer of its own. Input preparation has a separate
+5M-work profile. Cleanup and rendering each default to 1M work; the command can
+select explicit work caps without retrying. Each owner retains a 64MiB logical-byte
+cap, and usage reports their sum. Grammar/lexer/parser policies remain separate.
+`engine=none` uses only validated input, admission and rendering; cleanup,
+assignment and point solving are not constructed. Native legacy RXAS optimization
+remains an external baseline control, distinct from the Level L higher engines.
+Native `rxas -n` is still the encoding bridge after this text transformation.
+This optional composition is locally qualified on macOS ARM64 normal Debug with
+one application VM, independent compiler/hand values, metadata/failure controls
+and an installed command consumer. Disabled cleanup/native legacy correctness
+and explicitly budgeted higher cleanup are separate qualified routes. Full
+assembler implementation, optimization tiers and broader qualification remain
+future work. Large compiler cleanup cost remains an open shared-owner algorithmic
+defect, and residual loop staging/branch work is an optimization limit rather
+than an extra semantic duty.
 
 ### Neutral IR execution
 

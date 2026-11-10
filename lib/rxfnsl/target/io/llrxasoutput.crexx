@@ -12,10 +12,17 @@ import llrxascatalog
 emission: class
   _module = .lltarget..module
   _output = .llir..output
+  _usedwork = .int
+  _usedbytes = .int
   *: factory
-    arg module = .lltarget..module, output = .llir..output
-    _module = module; _output = output
+    arg module = .lltarget..module, output = .llir..output, usedwork = 0, usedbytes = 0
+    _module = module; _output = output; _usedwork = usedwork; _usedbytes = usedbytes
     return
+  /** Completed render usage; failed requests may reserve their supplied caps. */
+  usedwork: method = .int
+    return _usedwork
+  usedbytes: method = .int
+    return _usedbytes
   error: method = .string
     return _output.error()
   output: method = .llir..output
@@ -27,20 +34,20 @@ emission: class
  * participates: every structural field comes from the checked target owner. */
 render: procedure = .llrxasoutput..emission
   arg owner = reference .lltarget..module, bytes = 67108864, work = 1000000
-  j = .int
+  j = .int; initialwork = work; initialbytes = bytes
   module = dereference owner; output = .llir..writer(bytes,'')
   catalog = .llrxascatalog..catalog()
-  if module.error() <> '' then return failed(module,module.error())
-  if work < 1 then return failed(module,'LL_RESOURCE_LIMIT: positive RXAS rendering work required')
+  if module.error() <> '' then return failed(module,module.error(),max(0,initialwork),max(0,initialbytes))
+  if work < 1 then return failed(module,'LL_RESOURCE_LIMIT: positive RXAS rendering work required',max(0,initialwork),max(0,initialbytes))
   do
     header = '.globals=' || module.globals(); used = <blen>(header as .binary) + 1
-    if used > bytes then return failed(module,'LL_RESOURCE_LIMIT: output.bytes')
+    if used > bytes then return failed(module,'LL_RESOURCE_LIMIT: output.bytes',max(0,initialwork),max(0,initialbytes))
     call output.line(header)
     do i = 1 to module.records()
       item = module.record(i); kind = item.kind(); work = work - 1 - item.operands()
-      if work < 0 then return failed(module,'LL_RESOURCE_LIMIT: RXAS rendering work')
+      if work < 0 then return failed(module,'LL_RESOURCE_LIMIT: RXAS rendering work',max(0,initialwork),max(0,initialbytes))
       size = recordbytes(item,work,bytes - used)
-      if size < 0 then return failed(module,'LL_RESOURCE_LIMIT: output.bytes')
+      if size < 0 then return failed(module,'LL_RESOURCE_LIMIT: output.bytes',max(0,initialwork),max(0,initialbytes))
       at = item.origin(); text = ''
       select
         when kind = 'procedure' then do
@@ -99,17 +106,17 @@ render: procedure = .llrxasoutput..emission
           end
         end
         when kind = '.inlinemap' then text = kind || ' ' || operandtext(item.operand(1)) || ',' || operandtext(item.operand(2)) || ',' || operandtext(item.operand(3))
-        otherwise return failed(module,'LL_RXAS_PROFILE: unsupported rendered record ' || kind)
+        otherwise return failed(module,'LL_RXAS_PROFILE: unsupported rendered record ' || kind,max(0,initialwork),max(0,initialbytes))
       end
       call output.line(text,at.id())
-      if output.error() <> '' then return failed(module,output.error())
+      if output.error() <> '' then return failed(module,output.error(),max(0,initialwork),max(0,initialbytes))
       used = used + size
     end
-    return .emission(module,output.finish())
+    return .emission(module,output.finish(),initialwork - work,used)
   on signal as problem
-    return failed(module,'LL_RXAS_OUTPUT: ' || problem.name() || ': ' || problem.message())
+    return failed(module,'LL_RXAS_OUTPUT: ' || problem.name() || ': ' || problem.message(),max(0,initialwork),max(0,initialbytes))
   end
-  return failed(module,'LL_RXAS_OUTPUT: rendering did not return')
+  return failed(module,'LL_RXAS_OUTPUT: rendering did not return',max(0,initialwork),max(0,initialbytes))
 
 operandtext: procedure = .string
   arg value = .lltarget..operand
@@ -134,9 +141,9 @@ codetext: procedure = .string
   return '"' || (value.bytes() as .string) || '"'
 
 failed: procedure = .llrxasoutput..emission
-  arg module = .lltarget..module, message = .string
+  arg module = .lltarget..module, message = .string, work = 0, bytes = 0
   chunks = .binary[]; origins = .int[]
-  return .emission(module,.llir..output(chunks,origins,0,message))
+  return .emission(module,.llir..output(chunks,origins,0,message),work,bytes)
 
 /** Preflight exact byte size before constructing a line or quoting a payload.
  * Subtraction checks avoid overflowing accumulated growth. Charge payload scans

@@ -49,21 +49,27 @@ crexx_add_import_root(rxfnsl_target_io_imports
     "${CMAKE_BINARY_DIR}/bin/rxfnsl.rxbin"
     "${CMAKE_BINARY_DIR}/bin/rxfnsl-rxas.rxbin"
     "${CMAKE_BINARY_DIR}/bin/rxfnsl-target.rxbin"
+    "${CMAKE_BINARY_DIR}/bin/rxfnsl-analysis.rxbin"
     "${CMAKE_BINARY_DIR}/langtools/common/llrxastext.rxbin"
-  DEPENDS library rxfnsl rxfnsl_rxas rxfnsl_target llrxastext)
+  DEPENDS library rxfnsl rxfnsl_rxas rxfnsl_target rxfnsl_analysis llrxastext)
 set(_flags)
 if(CREXX_LEVEL_L_NOOPT)
   list(APPEND _flags -n)
 endif()
 set(_bins "${CMAKE_CURRENT_BINARY_DIR}/llrxasgrammar.rxbin")
-foreach(_module llrxasinput llrxasoutput)
+foreach(_module llrxasinput llrxasoutput llrxasopt)
+  set(_deps)
+  if(_module STREQUAL "llrxasopt")
+    list(APPEND _deps "${CMAKE_CURRENT_BINARY_DIR}/llrxasinput.rxbin"
+      "${CMAKE_CURRENT_BINARY_DIR}/llrxasoutput.rxbin")
+  endif()
   crexx_add_fixture_command(OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/${_module}.rxbin"
     COMMAND $<TARGET_FILE:rxc> ${_flags} -x --no-exe-import
       -i "${CMAKE_CURRENT_BINARY_DIR}/imports;${CMAKE_CURRENT_BINARY_DIR}"
       -o "${CMAKE_CURRENT_BINARY_DIR}/${_module}"
       "${CMAKE_CURRENT_SOURCE_DIR}/${_module}.crexx"
     COMMAND $<TARGET_FILE:rxas> ${_flags} "${CMAKE_CURRENT_BINARY_DIR}/${_module}"
-    DEPENDS rxc rxas rxfnsl_target_io_imports ${_imports} llrxasgrammar
+    DEPENDS rxc rxas rxfnsl_target_io_imports ${_imports} llrxasgrammar ${_deps}
       "${CMAKE_CURRENT_SOURCE_DIR}/${_module}.crexx" VERBATIM)
   list(APPEND _bins "${CMAKE_CURRENT_BINARY_DIR}/${_module}.rxbin")
 endforeach()
@@ -73,7 +79,7 @@ set(_link_image "${_link_root}/rxfnsl-target-io.rxbin")
 set(_publish_image "${CMAKE_BINARY_DIR}/bin/rxfnsl-target-io.rxbin")
 set(_publish_temp "${CMAKE_CURRENT_BINARY_DIR}/publish/rxfnsl-target-io.rxbin.tmp")
 file(GENERATE OUTPUT "${_control}" CONTENT
-  "INPUT ${CMAKE_CURRENT_BINARY_DIR}/llrxasgrammar.rxbin\nINPUT ${CMAKE_CURRENT_BINARY_DIR}/llrxasinput.rxbin\nINPUT ${CMAKE_CURRENT_BINARY_DIR}/llrxasoutput.rxbin\nINCLUDE llrxasgrammar\nINCLUDE llrxasinput\nINCLUDE llrxasoutput\nPRESERVE INLINE\nOUTPUT ${_link_root}/rxfnsl-target-io\n")
+  "INPUT ${CMAKE_CURRENT_BINARY_DIR}/llrxasgrammar.rxbin\nINPUT ${CMAKE_CURRENT_BINARY_DIR}/llrxasinput.rxbin\nINPUT ${CMAKE_CURRENT_BINARY_DIR}/llrxasoutput.rxbin\nINPUT ${CMAKE_CURRENT_BINARY_DIR}/llrxasopt.rxbin\nINCLUDE llrxasgrammar\nINCLUDE llrxasinput\nINCLUDE llrxasoutput\nINCLUDE llrxasopt\nPRESERVE INLINE\nOUTPUT ${_link_root}/rxfnsl-target-io\n")
 crexx_add_fixture_command(OUTPUT "${_link_image}"
   COMMAND ${CMAKE_COMMAND} -E make_directory "${_link_root}"
   COMMAND $<TARGET_FILE:rxlink> -c "${_control}"

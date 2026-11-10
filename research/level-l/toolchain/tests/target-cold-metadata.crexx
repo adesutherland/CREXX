@@ -8,6 +8,7 @@ import lltargettransfer
 import lltargetremap
 import lltargetcfg
 import lltargetflow
+import lltargetcleanup
 
 check: procedure = .int
   arg condition = .int, message = .string
@@ -179,8 +180,82 @@ coldconsumer: procedure = .int
   failures = failures + check(flow.coldactionused(cold) = -1 & flow.status() = 'invalid','replacement owner invalidates a prior cold-row fact')
   return failures
 
+/** The same body is also exported for a future caller's physical frame.
+ * Its ordinary physical invocation can retire before an ancestor handler;
+ * LP1 instead requires the existing row after the frame-removing splice. */
+preparedfixture: procedure = .lltarget..module
+  arg payload = .string
+  ignored = .int
+  draft = .lltarget..draft('prepared.cold','fixture:prepared.cold',0)
+  at = draft.synthetic('independent relocatable prepared cold target')
+  body = draft.procedure('main',2,at); fields = .object[]
+  fields[1] = .lltarget..operand.symbol('caught') as .object
+  fields[2] = .lltarget..operand.string('ERROR' as .binary) as .object
+  ignored = body.emit('sigbr',fields,at)
+  fields[1] = body.reg('r',0) as .object; fields[2] = .lltarget..operand.integer(0) as .object
+  ignored = body.emit('load',fields,at)
+  fields[1] = body.reg('r',1) as .object; fields[2] = .lltarget..operand.procedure('prepared') as .object
+  fields[3] = body.reg('r',0) as .object; ignored = body.emit('call',fields,at)
+  call objectarraydrop fields; fields[1] = .lltarget..operand.integer(0) as .object; ignored = body.emit('ret',fields,at)
+  fields[1] = .lltarget..operand.symbol('caught') as .object; ignored = body.record('label',fields,at)
+  fields[1] = .lltarget..operand.integer(1) as .object; ignored = body.emit('ret',fields,at)
+  body = draft.procedure('normal',0,at)
+  fields[1] = .lltarget..operand.string('fixture.normal' as .binary) as .object
+  fields[2] = .lltarget..operand.string('b' as .binary) as .object
+  fields[3] = .lltarget..operand.string('.void' as .binary) as .object
+  fields[4] = .lltarget..operand.procedure('normal') as .object
+  fields[5] = .lltarget..operand.string(''x) as .object; ignored = body.record('.meta',fields,at)
+  call objectarraydrop fields; fields[1] = .lltarget..operand.string('fixture.normal' as .binary) as .object
+  fields[2] = .lltarget..operand.string('.inline' as .binary) as .object
+  fields[3] = .lltarget..operand.string(payload as .binary) as .object; ignored = body.record('.meta',fields,at)
+  call objectarraydrop fields; fields[1] = .lltarget..operand.integer(5) as .object; ignored = body.emit('setnumdgts',fields,at)
+  fields[1] = .lltarget..operand.string('ERROR' as .binary) as .object; ignored = body.emit('signal',fields,at)
+  call objectarraydrop fields; ignored = body.emit('ret',fields,at)
+  body = draft.procedure('prepared',1,at)
+  fields[1] = .lltarget..operand.symbol('begin') as .object; ignored = body.record('label',fields,at)
+  fields[1] = .lltarget..operand.integer(7) as .object; fields[2] = .lltarget..operand.integer(0) as .object
+  ignored = body.record('.inlineregion',fields,at)
+  call objectarraydrop fields; fields[1] = body.reg('r',0) as .object; ignored = body.emit('getnumdgts',fields,at)
+  fields[1] = .lltarget..operand.symbol('active') as .object; ignored = body.record('label',fields,at)
+  fields[1] = .lltarget..operand.integer(5) as .object; ignored = body.emit('setnumdgts',fields,at)
+  fields[1] = .lltarget..operand.string('ERROR' as .binary) as .object; ignored = body.emit('signal',fields,at)
+  fields[1] = body.reg('r',0) as .object; ignored = body.emit('setnumdgts',fields,at)
+  fields[1] = .lltarget..operand.symbol('done') as .object; ignored = body.record('label',fields,at)
+  call objectarraydrop fields; ignored = body.emit('ret',fields,at)
+  fields[1] = .lltarget..operand.symbol('begin') as .object; fields[2] = .lltarget..operand.symbol('done') as .object
+  fields[3] = .lltarget..operand.integer(7) as .object; ignored = body.record('.inlinerange',fields,at)
+  fields[1] = .lltarget..operand.integer(7) as .object; fields[2] = .lltarget..operand.symbol('active') as .object
+  fields[3] = .lltarget..operand.symbol('done') as .object; fields[4] = .lltarget..operand.integer(0) as .object
+  fields[5] = .lltarget..operand.string('digits' as .binary) as .object; fields[6] = body.reg('r',0) as .object
+  ignored = body.record('.inlineexit',fields,at)
+  return draft.finish()
+
+preparedconsumer: procedure = .int
+  failures = 0; rows = 0; i = .int; payload = .lltarget..operand
+  source = preparedfixture('LP1;prepared=PREPARED;arity=0;result=0')
+  failures = failures + check(source.valid(),'independent LP1 carrier source validates: ' || source.error())
+  if source.valid() = 0 then return failures
+  affected = .string[]; affected[1] = 'prepared'
+  changed = lltargetcleanup..cleanup(reference source,affected)
+  failures = failures + check(wordpos(changed.status(),'changed keep') > 0,'prepared cold cleanup completes: ' || changed.message())
+  if wordpos(changed.status(),'changed keep') = 0 then return failures
+  retained = changed.result()
+  do i = 1 to retained.records()
+    item = retained.record(i)
+    if item.kind() = '.inlineexit' then do
+      rows = rows + 1; payload = item.operand(6)
+      failures = failures + check(item.action() = 'digits' & payload.kind() = 'R','prepared cold action retains saved-state operand')
+    end
+  end
+  failures = failures + check(retained.regions() = 1 & rows = 1,'LP1 carrier retains cold action, region and range despite physical ancestor retirement')
+  missing = preparedfixture('LP1;prepared=absent;arity=0;result=0')
+  refused = lltargetcleanup..cleanup(reference missing,affected)
+  failures = failures + check(refused.status() = 'invalid' & refused.result().identity() = missing.identity() & pos('carrier.missing',refused.message()) > 0,'missing known carrier fails atomically without changing the input owner')
+  failures = failures + check(retained.valid() & retained.regions() = 1,'failed independent binding does not mutate a prior successful owner')
+  return failures
+
 main: procedure = .int
-  failures = ownerreturns() + coldconsumer(0) + coldconsumer(1) + coldconsumer(2) + coldconsumer(3)
+  failures = ownerreturns() + coldconsumer(0) + coldconsumer(1) + coldconsumer(2) + coldconsumer(3) + preparedconsumer()
   i = .int; fields = .object[]; item = .lltarget..record; value = .lltarget..operand
   draft = .lltarget..draft('cold.model','fixture:cold.model',1)
   at = draft.synthetic('independent exact phase and private ownership')

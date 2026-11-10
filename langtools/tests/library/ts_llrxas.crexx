@@ -63,6 +63,9 @@ main: procedure = .int
   prepared = .llrxasinline..preparation('invalid_snapshot',0,0,4,2,1,0,numericvalues)
   failures = failures + check(pos('invalid numeric snapshot',prepared.error()) > 0 & prepared.payload() = '','invalid producer snapshot exposes no prepared transport')
   failures = failures + check(llrxasinline..descriptor('1invalid',0,0) = '','prepared carrier requires an ordinary identifier')
+  failures = failures + check(llrxasinline..preparedname('LP1;prepared=@carrier.$!;arity=0002;result=00') = '@carrier.$!','shared LP1 reader retains native symbols and decimal leading zeros')
+  failures = failures + check(llrxasinline..preparedname('LP2;prepared=opaque;arity=0;result=0') = '','unknown optional prepared version remains opaque')
+  failures = failures + check(badprepared(),'malformed recognized LP1 has no carrier identity')
 
   target = .llrxas..program(5,4)
   call target.record('demo()','.locals=5 .expose=sample',7)
@@ -452,6 +455,15 @@ typedchecks: procedure = .int
   failures = failures + check(duplicate.valid() = 0 & pos('duplicate record ID',duplicate.error()) > 0,'record ID uniqueness is checked before owned publication')
   failures = failures + check(dense.valid() & dense.locals() = 3,'later failed requests preserve an earlier owned allocation')
   return failures
+
+/** A malformed known version must fail rather than grant a partial identity. */
+badprepared: procedure = .int
+  do
+    ignored = llrxasinline..preparedname('LP1;prepared=carrier;arity=65536;result=0')
+  on signal as problem
+    return pos('LL_RXAS_INLINE:',problem.message()) > 0
+  end
+  return 0
 
 check: procedure = .int
   arg condition = .int, message = .string

@@ -81,6 +81,21 @@ payload. Native LP1 splicing retains actual selected COPY operations and their
 published hooks; arbitrary raw-register/native-sidecar interoperability is not
 newly qualified by this research increment.
 
+The G selector carries this distinction into its instructions. Private typed
+slot LOAD/STORE, `fromtruth`, unary positive and conversion staging use `ICOPY`
+for integers/Booleans, `SCOPY` for text, `FCOPY` for float64 and `DCOPY` for
+decimal. These transports copy the component described by the exact verified
+IR type. Text retains its bytes and Unicode metrics/certificates; its lookup
+cache is VM-private, and no integer cursor belongs to a G text value. Float
+transport performs no arithmetic or formatting, preserving signed zero.
+Decimal transport copies its payload or absence without numeric-context reads,
+rounding or signalling. Conversion staging writes a fresh private result before
+the existing conversion instruction; it never rewrites a borrowed argument.
+Formal/optional supplied ingress, outgoing argument capture, LP1 result COPY
+and physical RET retain their whole-value ABI operations and published effects.
+Dead setup, control simplification and register assignment remain shared target
+service responsibilities; the selector adds no private analysis or allocator.
+
 After shared slot forwarding, the G selector uses the exact shared graph's
 `slotreads(slot)` count to omit storage and stores for private slots with no
 remaining reads. It still evaluates every input producer and its effects. This

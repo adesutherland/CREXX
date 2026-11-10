@@ -135,6 +135,22 @@ compilation: class
       otherwise call fail('LOWERING: unsupported value type ' || name)
     end
     return ''
+  /** Private IR transport carries the canonical logical scalar component.
+   * ABI captures, argument ingress and returns retain whole-value COPY/RET.
+   * @param id exact verified IR type identity
+   * @return existing typed-copy mnemonic; unsupported types fail lowering
+   */
+  valuecopy: method = .string
+    arg id = .int
+    name = typename(id)
+    select
+      when name = 'core.boolean' | name = 'crexx.g.boolean' | name = 'crexx.g.int64' then return 'icopy'
+      when name = 'crexx.g.text' then return 'scopy'
+      when name = 'crexx.g.float64' then return 'fcopy'
+      when name = 'crexx.g.decimal' then return 'dcopy'
+      otherwise call fail('LOWERING: unsupported scalar transport type ' || name)
+    end
+    return ''
   localname: method = .string
     arg identity = .string
     store = dereference _store
@@ -629,13 +645,13 @@ compilation: class
         call emit(label || '_done:')
       end
       when name = 'core.load' then do
-        slot = store.get(3,id,12); mnemonic = 'copy'
+        slot = store.get(3,id,12); mnemonic = valuecopy(op.result().type().id())
         call emit(mnemonic,dest || ',' || reg(_slots[slot]))
       end
       when name = 'core.store' then do
         slot = store.get(3,id,12)
         if _index.slotreads(slot) > 0 then do
-          mnemonic = 'copy'; dest = reg(_slots[slot])
+          mnemonic = valuecopy(op.input(1).type().id()); dest = reg(_slots[slot])
           call emit(mnemonic,dest || ',' || input(op))
         end
       end
@@ -733,7 +749,7 @@ compilation: class
     arg op = .llir..opview, name = .string
     target = .string
     dest = result(op); left = ''; if op.inputs() > 0 then left = input(op)
-    if name = 'fromtruth' then do; call emit('copy',dest || ',' || left); return; end
+    if name = 'fromtruth' then do; call emit(valuecopy(op.input(1).type().id()),dest || ',' || left); return; end
     if name = 'decimal.default' then do; call emit('null',dest); return; end
     if name = 'say' then do; call emit('say',left); return; end
     if name = 'exit' then do; call emit('exit',left); return; end
@@ -748,13 +764,13 @@ compilation: class
       source = word(parts,2); target = word(parts,3)
       from = word('i s b f d',wordpos(source,'int64 text boolean float64 decimal'))
       targetcode = word('i s b f d',wordpos(target,'int64 text boolean float64 decimal'))
-      call emit('copy',dest || ',' || left)
+      call emit(valuecopy(op.input(1).type().id()),dest || ',' || left)
       call emit(from || 'to' || targetcode,dest); return
     end
     type = word(parts,1); operation = word(parts,2)
     prefix = word('i s i f d',wordpos(type,'int64 text boolean float64 decimal'))
     if type = 'text' & operation <> 'strict' then prefix = 'r'
-    if operation = 'positive' then do; call emit('copy',dest || ',' || left); return; end
+    if operation = 'positive' then do; call emit(valuecopy(op.input(1).type().id()),dest || ',' || left); return; end
     if operation = 'negative' then do
       if type = 'float64' then do
         call emit('load',dest || ',-1.0')

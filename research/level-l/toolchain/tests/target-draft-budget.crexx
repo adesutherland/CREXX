@@ -21,6 +21,7 @@ populate: procedure = .void
   return
 main: procedure = .int
   failures = 0
+  failures = failures + constructionreuse()
   draft = .lltarget..draft('draft.debit','fixture:draft.debit',0,1000000,1000000,1000000)
   call populate(reference draft)
   failures = failures + check(draft.usedwork() = 1000000 & draft.usedbytes() = 1000000,'unfinished construction grants no unused credit')
@@ -42,5 +43,51 @@ main: procedure = .int
   refused = bytelimited.finish()
   failures = failures + check(refused.valid() = 0 & refused.status() = 'limit' & pos('target.finish.bytes',bytelimited.error()) > 0 & bytelimited.usedbytes() = 16384,'validation scratch/index cap refuses before unchecked finish')
   failures = failures + check(result.valid() & result.identity() = identity,'failed construction retains the last good immutable owner')
+  /* Source contents are retained for provenance and checked by extent during
+   * generic verification. They are not four additional byte-walking passes. */
+  sourced = .lltarget..draft('draft.source','fixture:draft.source',0,1000000,67108864,1000000)
+  file = sourced.source('retained-source.rxas',copies('x',300000) as .binary)
+  call populate(reference sourced)
+  sourceowner = sourced.finish()
+  failures = failures + check(sourceowner.valid() & sourced.usedwork() < 1000000,'source snapshot extent does not become verifier payload-walk work')
+  if sourceowner.valid() then do
+    sourceref = sourceowner.ir(); sourcegraph = dereference sourceref
+    arenaref = sourcegraph.storage(); arena = dereference arenaref
+    failures = failures + check(arena.poolextent(arena.get(10,file.id(),2)) = 300000 & sourced.usedbytes() > 300000,'large source remains retained and charged to logical bytes')
+  end
   say 'TARGET_DRAFT_BUDGET|failures=' || failures
+  return failures
+
+/** Shared constants reduce construction rows, not executable records. A copied
+ * builder owns its rebound cache, and raw mutation is not a lasting hit proof. */
+constructionreuse: procedure = .int
+  ignored = .int
+  failures = 0; draft = .lltarget..draft('draft.cache','fixture:draft.cache',0)
+  at = draft.synthetic('shared primitive attributes'); body = draft.procedure('main',1,at)
+  fields = .object[]; fields[1] = body.reg('r',0) as .object; fields[2] = .lltarget..operand.integer(7) as .object
+  first = body.emit('load',fields,at)
+  ownerref = body.storage(); owner = dereference ownerref
+  attr = owner.get(3,first,10) + 2; originalconstant = owner.get(11,attr,4)
+  originalpool = owner.get(8,originalconstant,2); codec = .llir..intcodec()
+  changedpool = owner.pool(codec.parse('999999'))
+  call owner.put(8,originalconstant,2,changedpool)
+  second = body.emit('load',fields,at)
+  secondattr = owner.get(3,second,10) + 2
+  failures = failures + check(owner.get(11,secondattr,4) <> originalconstant,'changed cached scalar creates a fresh checked constant')
+  call owner.put(8,originalconstant,2,originalpool)
+  do i = 1 to 14; ignored = body.emit('load',fields,at); end
+  call objectarraydrop fields; fields[1] = .lltarget..operand.integer(0) as .object
+  ignored = body.emit('ret',fields,at)
+  copied = draft
+  otherat = copied.synthetic('copied builder'); otherbody = copied.procedure('other',0,otherat)
+  ignored = otherbody.emit('ret',fields,otherat)
+  original = draft.finish(); expanded = copied.finish()
+  failures = failures + check(original.valid() & expanded.valid(),'original and copied builder caches validate independently')
+  if original.valid() & expanded.valid() then do
+    failures = failures + check(original.procedures() = 1 & expanded.procedures() = 2 & original.records() = 18,'construction reuse retains executable record and procedure identities')
+    graphref = original.ir(); graph = dereference graphref
+    arenaref = graph.storage(); arena = dereference arenaref
+    failures = failures + check(arena.count(8) < arena.count(11),'repeated primitive attributes share fewer actual constant rows')
+    failures = failures + check(original.at(first).origin().id() = at.id() & original.at(second).origin().id() = at.id(),'primitive sharing preserves each original source identity')
+  end
   return failures

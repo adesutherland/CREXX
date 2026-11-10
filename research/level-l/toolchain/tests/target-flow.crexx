@@ -1636,13 +1636,61 @@ cleanupcontract: procedure = .int
   failures = failures + check(limited.status() = 'limit' & preserved.identity() = source.identity(),'optional limited cleanup retains exact validated input')
   return failures
 
+/** A dead integer overwrite shares a cell with live float/status components.
+ * The hand target drops only the first ICOPY; raw return still observes the
+ * float and public status. No scalar type grants absence of another field. */
+componentcleanup: procedure = .int
+  ignored = .int; i = .int; copies = 0; floats = 0; statuses = 0
+  floatreg = -1; statusreg = -2; integerreg = -3; returnreg = -4
+  item = .lltarget..record; value = .lltarget..operand; literal = .lltarget..operand
+  draft = .lltarget..draft('cleanup.components','fixture:cleanup.components',0)
+  at = draft.synthetic('independent I overwrite with live F and status')
+  /* Ordinary callable entry retains unknown inherited outward destinations. */
+  body = draft.procedure('main',2,at)
+  ignored = one(body,'null',body.reg('r',0),at)
+  ignored = two(body,'load',body.reg('r',0),.lltarget..operand.literal('F','4.5' as .binary),at)
+  ignored = two(body,'settp',body.reg('r',0),.lltarget..operand.integer(256),at)
+  ignored = two(body,'load',body.reg('r',1),.lltarget..operand.integer(0),at)
+  ignored = two(body,'icopy',body.reg('r',0),body.reg('r',1),at)
+  ignored = two(body,'load',body.reg('r',1),.lltarget..operand.integer(7),at)
+  ignored = two(body,'icopy',body.reg('r',0),body.reg('r',1),at)
+  ignored = one(body,'ret',body.reg('r',0),at)
+  source = draft.finish(); failures = check(source.valid(),'mixed component hand target validates')
+  if source.valid() = 0 then return failures
+  affected = .string[]; affected[1] = 'main'
+  cleaned = lltargetcleanup..cleanup(reference source,affected)
+  failures = failures + check(cleaned.status() = 'changed','mixed component cleanup completes within the default owner cap: ' || cleaned.message())
+  if cleaned.status() <> 'changed' then return failures
+  retained = cleaned.result()
+  do i = 1 to retained.records()
+    item = retained.record(i)
+    if item.kind() <> 'instruction' then iterate
+    value = item.operand(1)
+    if item.mnemonic() = 'icopy' then do; copies = copies + 1; integerreg = value.index(); end
+    if item.mnemonic() = 'ret' then returnreg = value.index()
+    if item.mnemonic() = 'load' then do
+      literal = item.operand(2)
+      if literal.kind() = 'F' then do; floats = floats + 1; floatreg = value.index(); end
+    end
+    if item.mnemonic() = 'settp' then do
+      literal = item.operand(2)
+      if literal.index() = 256 then do; statuses = statuses + 1; statusreg = value.index(); end
+    end
+  end
+  failures = failures + check(copies = 1 & floats = 1 & statuses = 1 & floatreg = statusreg & statusreg = integerreg & integerreg = returnreg,'dead I transport disappears while live F/status and whole return keep the same cell')
+  return failures
+
 /* Complete hand target for the pure owned permutation is:
  * NULL r0; LOAD r0,22; IADD r0,r0,1; RET r0 (one local).
- * A real intervening base restoration retains both SWAP instructions. */
+ * A real intervening base restoration retains both SWAP instructions.
+ * The status-isolation hand target is RET0. A retained false branch may
+ * instead test the NULL-initialized carrier; ICOPY never copies source flags. */
 cleanupprotocol: procedure = .int
   arg mode = .int
   failures = 0; ignored = .int; i = .int; swaps = 0; branches = 0; instructions = ''
-  copydestination = -1; copysource = -1; flagreceiver = -1; returnvalue = -1
+  flagreceiver = -1; returnvalue = -1; nullreceiver = -2; nulls = 0
+  branchlabel = ''; branchmask = -1; targetseen = 0; fallthroughvalue = -1; targetvalue = -1
+  folded = .int; retainedbranch = .int
   fields = .object[]; affected = .string[]; item = .lltarget..record; value = .lltarget..operand
   equality = .int; integerdomain = .int; domain = .lltargettransfer..domain
   fact = .lltargetflow..valuefact; binding = .lltargetflow..storagefact
@@ -1711,15 +1759,23 @@ cleanupprotocol: procedure = .int
   if wordpos(cleaned.status(),'changed keep') = 0 then return failures
   target = cleaned.result()
   do i = 1 to target.records()
-    item = target.record(i); if item.kind() <> 'instruction' then iterate
+    item = target.record(i)
+    if mode = 3 & item.kind() = 'label' then do
+      value = item.operand(1)
+      if value.text() = branchlabel then targetseen = 1
+    end
+    if item.kind() <> 'instruction' then iterate
     instructions = instructions || item.mnemonic() || ' '
     if item.mnemonic() = 'swap' then swaps = swaps + 1
     if item.mnemonic() = 'brtpandt' then do
       branches = branches + 1; value = item.operand(2); flagreceiver = value.index()
+      if mode = 3 then do
+        value = item.operand(1); branchlabel = value.text()
+        value = item.operand(3); branchmask = value.index()
+      end
     end
-    if mode = 3 & item.mnemonic() = 'icopy' then do
-      value = item.operand(1); copydestination = value.index()
-      value = item.operand(2); copysource = value.index()
+    if mode = 3 & item.mnemonic() = 'null' then do
+      nulls = nulls + 1; value = item.operand(1); nullreceiver = value.index()
     end
     if mode = 0 & item.mnemonic() = 'iadd' then do
       value = item.operand(1)
@@ -1727,6 +1783,10 @@ cleanupprotocol: procedure = .int
     end
     if item.mnemonic() = 'ret' & item.operands() > 0 then do
       value = item.operand(1); if value.kind() = 'I' then returnvalue = value.index()
+      if mode = 3 & value.kind() = 'I' then do
+        if targetseen then targetvalue = value.index()
+        else fallthroughvalue = value.index()
+      end
     end
   end
   if mode = 0 then failures = failures + check(instructions = 'null load iadd ret ' & target.procedure(1).locals() = 1,'pure setup and reverse swaps reach the complete one-cell hand target')
@@ -1735,7 +1795,13 @@ cleanupprotocol: procedure = .int
     if instructions <> 'ret ' | target.procedure(1).locals() <> 0 | returnvalue <> 1 then say 'CLEANUP_PROTOCOL|mode=2|instructions=' || instructions || '|locals=' || target.procedure(1).locals() || '|return=' || returnvalue
     failures = failures + check(instructions = 'ret ' & target.procedure(1).locals() = 0 & returnvalue = 1,'known individual status flag reaches hand RET1 without dead setup or dispatch')
   end
-  if mode = 3 then failures = failures + check(branches = 1 & flagreceiver = copydestination & flagreceiver <> copysource,'ICOPY cannot transfer its source status flags to the branch receiver')
+  if mode = 3 then do
+    folded = instructions = 'ret ' & target.procedure(1).locals() = 0 & returnvalue = 0
+    retainedbranch = instructions = 'null brtpandt ret ret ' & target.procedure(1).locals() = 1
+    retainedbranch = retainedbranch & nulls = 1 & branches = 1 & flagreceiver = nullreceiver & branchmask = 256
+    retainedbranch = retainedbranch & targetseen & fallthroughvalue = 0 & targetvalue = 1
+    failures = failures + check(folded | retainedbranch,'ICOPY status isolation reaches RET0 or tests only the NULL carrier after dead source setup disappears')
+  end
   return failures
 
 /* Under the explicit closed-main/default-HALT contract, scalar transport
@@ -1945,6 +2011,7 @@ main: procedure = .int
   failures = failures + callhookreturn(0) + callhookreturn(1) + callhookreturn(2) + callresultorigins() + aliaslimit() + indexedbudget() + unknownmeet(0) + unknownmeet(1) + contextnamespace() + summaryrevisit() + summaryworklist(0) + summaryworklist(1) + privatecertificate(0) + privatecertificate(1) + ownedreturn(0) + ownedreturn(1) + ownedreturn(2) + fullresetcount() + idempotentjoins() + sinkbudget()
   failures = failures + unknownvaluewrite() + projectedentry()
   failures = failures + cleanupcontract(0) + cleanupcontract(1) + cleanupcontract(2) + cleanupcontract(3)
+  failures = failures + componentcleanup()
   failures = failures + cleanupprotocol(0) + cleanupprotocol(1) + cleanupprotocol(2) + cleanupprotocol(3)
   if failures = 0 then say 'TARGET_FLOW|failures=0'
   else say 'TARGET_FLOW|failures=' || failures

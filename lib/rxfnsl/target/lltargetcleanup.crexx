@@ -7,6 +7,7 @@ import llir
 import llirgraph
 import llrxas
 import llrxascatalog
+import llrxasinline
 import lltarget
 import lltargettransfer
 import lltargetcfg
@@ -87,12 +88,18 @@ frame: class
   _returnpins = .int[]
   _families = .int[]
   _bindingunsafe = .int[]
+  _componentwidth = .int
+  _componentmasks = .int[]
+  _componentids = .int[]
+  _componentblocked = .int[]
+  _returncomponents = .int[]
   *: factory
     arg locals = .int, owned = .int
     _locals = locals; _owned = owned; _extent = locals
     do i = 0 to locals - 1
       _kind[i + 1] = 0; _mapping[i + 1] = i; _redirect[i + 1] = i
       _families[i + 1] = 0; _bindingunsafe[i + 1] = 0
+      _returncomponents[i + 1] = 0
       if i < owned then _kind[i + 1] = 1
     end
     return
@@ -108,19 +115,33 @@ frame: class
     return _kind[index + 1]
   pin: method = .void
     arg index = .int
-    if index >= 0 & index < _locals then _kind[index + 1] = 0
+    if index >= 0 & index < _locals then do
+      _kind[index + 1] = 0; _returncomponents[index + 1] = 0
+    end
     return
   pinreturn: method = .void
     arg index = .int
-    call pin(index)
-    if index >= 0 & index < _locals then _returnpins[index + 1] = 1
+    if index >= 0 & index < _locals then do
+      if _kind[index + 1] = 1 then _returncomponents[index + 1] = 1
+      _kind[index + 1] = 0; _returnpins[index + 1] = 1
+    end
     return
+  /** Return COPY uncertainty still pins physical allocation and motion.
+   * Only a previously isolated scalar retains precise component DSE; an
+   * ordinary observation/ownership pin or binding never grants that fact. */
+  componenteligible: method = .int
+    arg index = .int
+    if index < 0 | index >= _locals then return 0
+    return _kind[index + 1] = 1 | _returncomponents[index + 1]
   returnpinned: method = .int
     arg index = .int
     return _returnpins[index + 1]
   binding: method = .void
     arg index = .int
-    if index >= 0 & index < _owned then do; if _kind[index + 1] <> 0 then _kind[index + 1] = 2; end
+    if index >= 0 & index < _owned then do
+      _returncomponents[index + 1] = 0
+      if _kind[index + 1] <> 0 then _kind[index + 1] = 2
+    end
     return
   register: method = .void
     arg value = .lltarget..operand
@@ -137,6 +158,43 @@ frame: class
   setdomain: method = .void
     arg index = .int, value = .int
     _domain[index + 1] = value
+    return
+  /** Each access owner has fresh domain IDs, including repeated liveness on
+   * this same frame after staged edits. The coarse domain remains independent. */
+  resetcomponents: method = .void
+    arg width = .int
+    _componentwidth = width
+    assembler setattrs _componentids,0
+    do i = 0 to _locals - 1
+      _domain[i + 1] = 0; _componentmasks[i + 1] = 0; _componentblocked[i + 1] = 0
+      do j = 1 to width; _componentids[i * width + j] = 0; end
+    end
+    return
+  componentwidth: method = .int
+    return _componentwidth
+  addcomponents: method = .void
+    arg index = .int, mask = .int
+    if componenteligible(index) = 0 then return
+    combined = _componentmasks[index + 1]
+    assembler ior combined,combined,mask
+    _componentmasks[index + 1] = combined
+    return
+  blockcomponents: method = .void
+    arg index = .int
+    if index >= 0 & index < _locals then _componentblocked[index + 1] = 1
+    return
+  components: method = .int
+    arg index = .int
+    if componenteligible(index) = 0 then return 0
+    if _componentblocked[index + 1] then return 0
+    return _componentmasks[index + 1]
+  componentdomain: method = .int
+    arg index = .int, ordinal = .int
+    if index < 0 | index >= _locals | ordinal < 1 | ordinal > _componentwidth then return 0
+    return _componentids[index * _componentwidth + ordinal]
+  setcomponentdomain: method = .void
+    arg index = .int, ordinal = .int, domainid = .int
+    _componentids[index * _componentwidth + ordinal] = domainid
     return
   assign: method = .void
     arg index = .int, value = .int
@@ -246,6 +304,7 @@ request: class
   _localwork = .int
   _quietready = .int[]
   _quietvalue = .int[]
+  _carriers = .int[]
   *: factory
     arg owner = reference .lltarget..module, affected = .string[], work = .int, bytes = .int, entries = .int, ?observer = reference .llgraphobserve..session, parent = 0, engine = 'current'
     _entries = entries; _engine = engine
@@ -467,15 +526,62 @@ request: class
     end
     do i = 1 to _current.procedures()
       body = _current.procedure(i); f = body.functionid()
-      if charge(body.locals() + 1,body.locals() * 128 + 64) = 0 then return 0
+      if charge(body.locals() * 2 + 1,body.locals() * 136 + 64) = 0 then return 0
       _localwork = _localwork + body.locals()
       _frames[f] = .frame(body.locals(),body.ownedlocals())
       _selected[f] = 0
       do j = 1 to _affected[0]; if body.name() = _affected[j] then _selected[f] = 1; end
     end
+    if carrierinventory() = 0 then return 0
     if inventory() = 0 then return 0
     if pointvalues = 0 then return 1
     return pointfacts()
+  /** LP1 exports a body for a future physical owner. A proof about retirement
+   * of this current frame cannot delete its promised cold restoration rows.
+   * The shared descriptor reader grants no callable/signature proof. */
+  carrierinventory: method = .int
+    i = .int; j = .int; n = .int; functionid = .int; namesize = .int; name = .string; key = .string
+    item = .lltarget..record; option = .lltarget..operand; payload = .lltarget..operand
+    names = .string[]; lengths = .int[]; functions = .int[]
+    if charge(_current.records() * 2,_current.procedures() * 32 + 32) = 0 then return 0
+    assembler setattrs _carriers,0
+    do i = 1 to _current.records()
+      item = _current.record(i)
+      if item.kind() <> 'procedure' then iterate
+      option = item.operand(1); namesize = option.length()
+      if charge(namesize * 2 + 1,namesize) = 0 then return 0
+      n = names[0] + 1; names[n] = llrxas..symbolkey(option.text())
+      lengths[n] = namesize; functions[n] = item.procedureid()
+      _carriers[item.procedureid()] = 0
+    end
+    do
+      do i = 1 to _current.records()
+        item = _current.record(i)
+        if item.kind() <> '.meta' | item.operands() <> 3 then iterate
+        option = item.operand(2)
+        if charge(option.length() + 1) = 0 then return 0
+        if option.text() <> '.inline' then iterate
+        payload = item.operand(3)
+        if charge(payload.length() * 4 + 4,payload.length() * 2 + 64) = 0 then return 0
+        name = llrxasinline..preparedname(payload.text())
+        if name = '' then iterate
+        namesize = <blen>(name as .binary)
+        if charge(namesize * 2 + 1) = 0 then return 0
+        key = llrxas..symbolkey(name); functionid = 0
+        do j = 1 to names[0]
+          if charge((lengths[j] + namesize) * 2 + 3) = 0 then return 0
+          if names[j] == key then do
+            if functionid > 0 then return stop('cleanup.prepared.carrier.ambiguous','invalid')
+            functionid = functions[j]
+          end
+        end
+        if functionid < 2 then return stop('cleanup.prepared.carrier.missing','invalid')
+        _carriers[functionid] = 1
+      end
+    on signal as problem
+      return stop(problem.name() || ': ' || problem.message(),'invalid')
+    end
+    return 1
   /** Root/family point projection is separate from structural ownership.
    * Only actual flag/context readers add those fact families; producer-only
    * writes do not seed them. Omitted projected facts remain unknown. */
@@ -1580,6 +1686,9 @@ request: class
       item = _current.record(i); f = item.procedureid()
       if charge(1) = 0 then return 0
       if f < 2 | _selected[f] = 0 | item.kind() <> '.inlineexit' then iterate
+      /* This carrier's next owner may be a caller with a surviving handler.
+       * Keep the producer's rows while LP1 still exports the body. */
+      if _carriers[f] then iterate
       if settle(1) = 0 then return 0
       used = pointcold(item.id())
       if settle() = 0 then return 0
@@ -1622,8 +1731,10 @@ request: class
    * Metadata and all explicit handler reads remain observations. */
   liveness: method = .int
     i = .int; j = .int; f = .int; d = .int; op = .int; binding = .int; ignored = .int
+    width = .int; extent = .int; ordinal = .int; bit = .int; mask = .int; part = .int; represented = .int
+    readmask = .int; writemask = .int; maximumfields = .int; fieldwrite = .int
     value = .lltarget..operand; action = .lltargettransfer..action; ref = .lltargettransfer..refview
-    item = .lltarget..record; values = .object[]
+    item = .lltarget..record; values = .object[]; body = .lltarget..body
     reads = .int[]; writes = .int[]; kills = .int[]; observes = .int[]
     catalog = .llrxascatalog..catalog(); indexref = _cfg.index(); index = dereference indexref
     if charge(_renderwork + _current.records() * 2 + _localwork,_current.records() * 32) = 0 then return 0
@@ -1642,7 +1753,48 @@ request: class
         if value.bank() = 'r' then call _frames[f].pin(value.index())
       end
     end
-    /* Only a retained whole definition of an eligible scalar can consume
+    /* Retain the whole-cell shadow for its existing consumers. Isolated owned
+     * scalars additionally receive only demanded canonical component domains.
+     * A view, changed mnemonic or unrepresented mask keeps the coarse model. */
+    width = 0; extent = catalog.componentmask('all'); maximumfields = 0
+    do while extent > 0; width = width + 1; extent = extent <idiv> 2; end
+    if charge(_renderwork + _current.records() + _localwork * (width * 2 + 5),_localwork * (width + 3) * 8 + _current.procedures() * 128) = 0 then return 0
+    do i = 1 to _current.procedures()
+      body = _current.procedure(i); f = body.functionid()
+      call _frames[f].resetcomponents(width)
+    end
+    do i = 1 to _current.records()
+      item = _current.record(i); f = item.procedureid()
+      if f < 2 | item.kind() <> 'instruction' | _drop[item.id()] then iterate
+      if _frames[f].allowed() = 0 then iterate
+      values = fields(item); maximumfields = max(maximumfields,values[0])
+      do j = 1 to values[0]
+        value = values[j] as .lltarget..operand
+        if value.kind() <> 'R' | value.bank() <> 'r' then iterate
+        if _frames[f].componenteligible(value.index()) = 0 then iterate
+        if _edited[item.id()] then do
+          if _edits[item.id()].name() <> item.mnemonic() then do; call _frames[f].blockcomponents(value.index()); iterate; end
+        end
+        mask = catalog.mayreadcomponents(item.opcode(),j)
+        if catalog.writecomplete(item.opcode(),j) then part = catalog.writecomponents(item.opcode(),j)
+        else part = catalog.maywritecomponents(item.opcode(),j)
+        assembler ior mask,mask,part
+        part = catalog.clearcomponents(item.opcode(),j); assembler ior mask,mask,part
+        /* Canonical ATTRIBUTES is VM status, not child-count backing. The
+         * broad may-flag inventory remains conservative for readers/setters. */
+        fieldwrite = catalog.writecomplete(item.opcode(),j) & catalog.valuewriter(item.opcode(),j) = 'field' & catalog.flagrule(item.opcode()) = 'none'
+        if catalog.mayreadflags(item.opcode(),j) <> 0 | (fieldwrite = 0 & catalog.maywriteflags(item.opcode(),j) <> 0) then do
+          part = catalog.componentmask('attributes'); assembler ior mask,mask,part
+        end
+        part = catalog.componentmask('all'); assembler iand represented,mask,part
+        if represented <> mask then call _frames[f].blockcomponents(value.index())
+        else call _frames[f].addcomponents(value.index(),mask)
+      end
+    end
+    /* Four reused access vectors need only the largest operand/component
+     * frontier, not retained storage for another module snapshot. */
+    if charge(0,maximumfields * (width + 1) * 32 + 128) = 0 then return 0
+    /* Only a retained definite definition of an eligible scalar can consume
      * quiet as an every-continuation kill premise. Discover that structural
      * frontier before asking for callback/COPY facts, after metadata pins.
      * Settle those facts before the access owner takes its allowance. */
@@ -1657,8 +1809,9 @@ request: class
       do j = 1 to values[0]
         value = values[j] as .lltarget..operand
         if value.kind() <> 'R' | value.bank() <> 'r' then iterate
-        if _frames[f].kind(value.index()) <> 1 | catalog.writes(item.opcode(),j) = 0 then iterate
-        if wholedefinition(item,j) = 0 then iterate
+        if _frames[f].componenteligible(value.index()) = 0 | catalog.writes(item.opcode(),j) = 0 then iterate
+        if wholedefinition(item,j) = 0 & _frames[f].components(value.index()) = 0 then iterate
+        if catalog.writecomplete(item.opcode(),j) = 0 then iterate
         ignored = quiet(item); leave
       end
     end
@@ -1668,8 +1821,17 @@ request: class
       body = _current.procedure(i); f = body.functionid()
       if _frames[f].allowed() = 0 then iterate
       do j = 0 to body.locals() - 1
-        if _frames[f].kind(j) = 0 then iterate
+        if _frames[f].kind(j) = 0 & _frames[f].componenteligible(j) = 0 then iterate
         d = _access.domain(f,'owned.cell.' || j); call _frames[f].setdomain(j,d)
+        mask = _frames[f].components(j); bit = 1
+        do ordinal = 1 to width
+          assembler iand part,mask,bit
+          if part then do
+            d = _access.domain(f,'owned.cell.' || j || '.component.' || bit)
+            call _frames[f].setcomponentdomain(j,ordinal,d)
+          end
+          bit = bit * 2
+        end
       end
     end
     do i = 1 to _current.records()
@@ -1684,22 +1846,54 @@ request: class
           value = values[j] as .lltarget..operand
           if value.kind() <> 'R' | value.bank() <> 'r' then iterate
           d = _frames[f].domain(value.index()); if d = 0 then iterate
-          if item.kind() <> 'instruction' then do; call unique observes,d; iterate; end
+          if item.kind() <> 'instruction' then do; if liveadd(observes,d) = 0 then return livefailed(); iterate; end
           binding = bindingdefinition(item,value)
           if _frames[f].kind(value.index()) = 2 then do
-            if binding then do; call unique writes,d; call unique kills,d; end
-            else call unique reads,d
+            if binding then do
+              if liveadd(writes,d) = 0 then return livefailed()
+              if liveadd(kills,d) = 0 then return livefailed()
+            end
+            else if liveadd(reads,d) = 0 then return livefailed()
           end
           else do
-            if catalog.reads(item.opcode(),j) then call unique reads,d
+            if catalog.reads(item.opcode(),j) then do; if liveadd(reads,d) = 0 then return livefailed(); end
             if catalog.writes(item.opcode(),j) then do
-              call unique writes,d
-              if wholedefinition(item,j) & quiet(item) then call unique kills,d
+              if liveadd(writes,d) = 0 then return livefailed()
+              if wholedefinition(item,j) & quiet(item) then do; if liveadd(kills,d) = 0 then return livefailed(); end
+            end
+            mask = _frames[f].components(value.index())
+            if mask = 0 then iterate
+            readmask = catalog.mayreadcomponents(item.opcode(),j)
+            if catalog.mayreadflags(item.opcode(),j) <> 0 then do
+              part = catalog.componentmask('attributes'); assembler ior readmask,readmask,part
+            end
+            writemask = catalog.maywritecomponents(item.opcode(),j); part = catalog.clearcomponents(item.opcode(),j)
+            assembler ior writemask,writemask,part
+            if catalog.maywriteflags(item.opcode(),j) <> 0 then do
+              part = catalog.componentmask('attributes'); assembler ior writemask,writemask,part
+            end
+            bit = 1
+            if _access.spend(width + 1) = 0 then return livefailed()
+            do ordinal = 1 to width
+              d = _frames[f].componentdomain(value.index(),ordinal)
+              if d > 0 then do
+                assembler iand part,readmask,bit
+                if part then do; if liveadd(reads,d) = 0 then return livefailed(); end
+                assembler iand part,writemask,bit
+                if part then do
+                  if liveadd(writes,d) = 0 then return livefailed()
+                  if wholedefinition(item,j,bit) & quiet(item) then do; if liveadd(kills,d) = 0 then return livefailed(); end
+                end
+              end
+              bit = bit * 2
             end
           end
         end
       end
       call _access.put(op,reads,observes,writes,kills)
+      if f >= 2 then do
+        if _frames[f].allowed() then do; if liveboundary(item.id(),op) = 0 then return livefailed(); end
+      end
     end
     ignored = _access.seal()
     if charge(_access.usedwork(),_access.usedbytes()) = 0 then return 0
@@ -1709,13 +1903,48 @@ request: class
     if charge(_live.usedwork(),_live.usedbytes()) = 0 then return 0
     if _live.valid() = 0 then return stop(_live.message(),_live.status())
     return settle()
+  /** Pay the actual duplicate-search frontier in the same access owner as
+   * domain/vector construction; no second budget is interleaved with it. */
+  liveadd: method = .int
+    arg expose values = .int[], domainid = .int
+    if _access.spend(values[0] + 1) = 0 then return 0
+    call unique values,domainid
+    return 1
+  /** Metadata and ownership already pin externally observed local cells.
+   * Closed private domains have no further observation at a true outward
+   * boundary. A local target gap remains undescribed and conservatively pinned. */
+  liveboundary: method = .int
+    arg source = .int, projected = .int
+    i = .int; count = .int; hasboundary = 0; alloutward = 1
+    edge = .lltargetcfg..edge; empty = .int[]
+    if _access.spend(1) = 0 then return 0
+    count = _cfg.outedges(source)
+    do i = 1 to count
+      /* outedge walks its bounded linked-list prefix for this ordinal. */
+      if _access.spend(i + 1) = 0 then return 0
+      edge = _cfg.outedge(source,i)
+      if edge.successorordinal() > 0 then iterate
+      hasboundary = 1
+      if edge.outwardboundary() = 0 then alloutward = 0
+    end
+    if hasboundary & alloutward then do
+      assembler setattrs empty,0
+      call _access.boundaryput(projected,empty)
+    end
+    return 1
+  livefailed: method = .int
+    /* Refusal retains the child owner's already consumed work/reservations. */
+    if charge(_access.usedwork(),_access.usedbytes()) = 0 then return 0
+    return stop(_access.message(),_access.status())
   wholedefinition: method = .int
-    arg item = .lltarget..record, ordinal = .int
+    arg item = .lltarget..record, ordinal = .int, requested = 0
     catalog = .llrxascatalog..catalog(); mask = .int; written = .int; cleared = .int
     if catalog.writecomplete(item.opcode(),ordinal) = 0 then return 0
     written = catalog.writecomponents(item.opcode(),ordinal); cleared = catalog.clearcomponents(item.opcode(),ordinal)
     assembler ior mask,written,cleared
-    return mask = catalog.componentmask('all')
+    if requested = 0 then return mask = catalog.componentmask('all')
+    assembler iand mask,mask,requested
+    return mask = requested
   bindingdefinition: method = .int
     arg item = .lltarget..record, value = .lltarget..operand
     if item.kind() <> 'instruction' then return 0
@@ -1729,14 +1958,20 @@ request: class
     return 0
   dead: method = .int
     i = .int; j = .int; d = .int; f = .int; op = .int; removable = .int; writes = .int
+    mask = .int; part = .int; bit = .int; ordinal = .int; width = .int; flags = .int; fieldwrite = .int
+    resources = .int; overlap = .int
     value = .lltarget..operand; item = .lltarget..record; catalog = .llrxascatalog..catalog()
     instruction = .lltargettransfer..instruction; action = .lltargettransfer..action
+    resources = catalog.componentmask('reference'); part = catalog.componentmask('native-payload')
+    assembler ior resources,resources,part
+    part = catalog.componentmask('attribute-count'); assembler ior resources,resources,part
     if charge(_current.records() * 2 + _links[0]) = 0 then return 0
     do i = 1 to _current.records()
       item = _current.record(i); f = item.procedureid()
       if item.kind() <> 'instruction' | f < 2 | _drop[item.id()] then iterate
       if _frames[f].allowed() = 0 then iterate
-      if charge(item.operands() + 1) = 0 then return 0
+      width = _frames[f].componentwidth()
+      if charge(item.operands() * (width + 3) + 1) = 0 then return 0
       if pointreached(item.id()) = 0 then do; _drop[item.id()] = 1; _changes = _changes + 1; iterate; end
       values = fields(item); removable = 1; writes = 0; op = _cfg.projectedop(item.id())
       if op = 0 then iterate
@@ -1745,10 +1980,39 @@ request: class
         if value.kind() <> 'R' | catalog.writes(item.opcode(),j) = 0 then iterate
         writes = writes + 1
         if value.bank() <> 'r' then do; removable = 0; iterate; end
-        if _frames[f].kind(value.index()) <> 1 then do; removable = 0; iterate; end
+        if _frames[f].componenteligible(value.index()) = 0 then do; removable = 0; iterate; end
         d = _frames[f].domain(value.index())
         if d = 0 then do; removable = 0; iterate; end
-        if _live.domainafter(op,d) then removable = 0
+        if _frames[f].components(value.index()) = 0 then do
+          if _frames[f].kind(value.index()) <> 1 then removable = 0
+          else if _live.domainafter(op,d) then removable = 0
+          iterate
+        end
+        /* Value components and public status are independent effects. The
+         * existing coarse shadow conservatively preserves every flag write. */
+        fieldwrite = catalog.writecomplete(item.opcode(),j) & catalog.valuewriter(item.opcode(),j) = 'field' & catalog.flagrule(item.opcode()) = 'none'
+        flags = 0
+        if fieldwrite = 0 then flags = catalog.maywriteflags(item.opcode(),j)
+        if flags <> 0 then do; if _live.domainafter(op,d) then removable = 0; end
+        if catalog.writecomplete(item.opcode(),j) then mask = catalog.writecomponents(item.opcode(),j)
+        else mask = catalog.maywritecomponents(item.opcode(),j)
+        part = catalog.clearcomponents(item.opcode(),j)
+        assembler ior mask,mask,part
+        if _frames[f].kind(value.index()) <> 1 then do
+          assembler iand overlap,mask,resources
+          if fieldwrite = 0 | overlap <> 0 then do; removable = 0; iterate; end
+        end
+        if mask = 0 & flags = 0 then do; removable = 0; iterate; end
+        bit = 1
+        do ordinal = 1 to width
+          assembler iand part,mask,bit
+          if part then do
+            d = _frames[f].componentdomain(value.index(),ordinal)
+            if d = 0 then removable = 0
+            else if _live.domainafter(op,d) then removable = 0
+          end
+          bit = bit * 2
+        end
       end
       if removable & writes > 0 then do
         if quiet(item) then do; _drop[item.id()] = 1; _changes = _changes + 1; end

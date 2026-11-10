@@ -47,8 +47,93 @@ main: procedure = .int
   if restored.error() <> '' then say restored.error()
   failures = failures + check(restored.error() = '' & restored.text() = saved,'text round trip')
   failures = failures + check(pos('demo.add',graph.dump()) > 0,'named dump')
+  failures = failures + poolextents(c,graph)
+  failures = failures + attributeconstants()
   failures = failures + refusals(c,graph) + emission() + origins(c) + registration() + signatures() + optionalarguments() + protection(c) + schemareads() + schemabuckets() + controlschemas() + nameverification(c) + deferredadmission(c)
   say 'failures=' || failures
+  return failures
+
+/** Explicit sharing preserves ordinary attribute rows and checked ownership. */
+attributeconstants: procedure = .int
+  schema = .llir..schema(); family = schema.family('attributes',1)
+  integer = family.type('integer',.llir..intcodec() as .object)
+  descriptor = family.operation('annotate'); call descriptor.attribute('tag',integer)
+  contract = schema.finish(); codec = .llir..intcodec(); bits = codec.parse('42')
+  failures = 0; i = .int; mode = .int; rejected = .int
+  statement = .llir..opdraft; built = .llir..opview
+  store = .llir..arena(contract); sourceid = store.source('attributes',''x as .binary)
+  originid = store.origin(sourceid,0,0,4); at = .llir..origin(reference store,originid)
+  fnid = store.function('main',contract.voidtype()); fn = .llir..function(reference store,fnid); entry = fn.block('entry')
+  constantid = store.constant(integer,bits)
+  do i = 1 to 2
+    statement = entry.operation(descriptor,at)
+    call statement.attributeconstant('tag',reference store,constantid)
+    built = statement.finish()
+  end
+  call entry.returnvoid(at); ok = store.freeze(); graph = .llir..module(store)
+  failures = failures + check(ok & graph.error() = '' & store.count(8) = 1 & store.count(11) = 2,'explicit attributes reuse one constant with separate attribute rows')
+  failures = failures + check(store.get(11,1,4) = constantid & store.get(11,2,4) = constantid & codec.format(built.attribute('tag')) = '42','attribute references retain exact constant identity and value')
+  restored = llir..loadbinary(contract,graph.binary())
+  failures = failures + check(restored.error() = '' & bin2x(restored.binary()) = bin2x(graph.binary()),'shared attribute constant survives existing binary roundtrip')
+  rejected = 0
+  do
+    call statement.attributeconstant('tag',reference store,constantid)
+  on signal as problem
+    rejected = pos('LL_IR_LIFECYCLE',problem.message()) > 0
+  end
+  failures = failures + check(rejected & store.error() = '' & graph.error() = '','finished attribute draft retains lifecycle rejection')
+  do mode = 1 to 7
+    store = .llir..arena(contract); sourceid = store.source('attributes',''x as .binary)
+    originid = store.origin(sourceid,0,0,4); at = .llir..origin(reference store,originid)
+    fnid = store.function('main',contract.voidtype()); fn = .llir..function(reference store,fnid); entry = fn.block('entry')
+    constantid = store.constant(integer,bits); statement = entry.operation(descriptor,at)
+    select mode
+      when 1 then do
+        foreign = store
+        call statement.attributeconstant('tag',reference foreign,constantid)
+      end
+      when 2 then call statement.attributeconstant('tag',reference store,0)
+      when 3 then do
+        wrong = store.constant(contract.boolean(),'01'x as .binary)
+        call statement.attributeconstant('tag',reference store,wrong)
+      end
+      when 4 then do
+        call statement.attribute('tag',bits)
+        call statement.attributeconstant('tag',reference store,constantid)
+      end
+      when 5 then call statement.attributeconstant('absent',reference store,constantid)
+      when 6 then do
+        call statement.attributeconstant('tag',reference store,constantid)
+        call store.put(8,constantid,1,contract.boolean().id())
+      end
+      otherwise nop
+    end
+    built = statement.finish()
+    expected = word('LL_IR_OWNER LL_IR_CONSTANT LL_IR_TYPE LL_IR_ATTRIBUTE LL_IR_ATTRIBUTE LL_IR_TYPE LL_IR_ATTRIBUTE',mode)
+    failures = failures + check(pos(expected,store.error()) = 1 & store.count(3) = 0,'attribute reference refuses before operation mutation ' || mode)
+  end
+  return failures
+
+poolextents: procedure = .int
+  arg contract = .llir..contract, graph = .llir..module
+  failures = 0; mode = .int; id = .int; rejected = .int; extent = .int
+  store = .llir..arena(contract)
+  empty = store.pool(''x as .binary); payload = store.pool('00FF41'x as .binary)
+  beforeentries = store.entries(); beforebytes = store.bytes(); beforecapacity = store.capacity()
+  failures = failures + check(store.poolextent(empty) = 0 & store.poolextent(payload) = 3,'pool extent preserves empty and arbitrary byte lengths')
+  failures = failures + check(store.entries() = beforeentries & store.bytes() = beforebytes & store.capacity() = beforecapacity & bin2x(store.bits(payload)) = '00FF41','extent reads preserve payload and reservation state')
+  do mode = 1 to 2
+    id = 0; if mode = 2 then id = store.poolsize() + 1
+    rejected = 0
+    do
+      extent = store.poolextent(id)
+    on signal as problem
+      rejected = pos('LL_IR_POOL',problem.message()) > 0
+    end
+    failures = failures + check(rejected & store.error() = '' & store.entries() = beforeentries & store.bytes() = beforebytes,'invalid extent ID retains checked pool rejection ' || mode)
+  end
+  owner = dereference graph.storage(); frozenbits = owner.bits(1)
+  failures = failures + check(owner.sealed() & owner.poolextent(1) = <blen>(frozenbits),'extent query remains available on a frozen arena')
   return failures
 
 /* Bulk admission changes when duplicate names are checked, never their

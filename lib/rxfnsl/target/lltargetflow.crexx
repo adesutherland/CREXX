@@ -9176,6 +9176,10 @@ analysis: class
         do j = 1 to cfg.outedges(op)
           edge = cfg.outedge(op,j)
           if currentedgepossible(edge) = 0 then do; paths[j] = .accessrow() as .object; iterate; end
+          /* A boundary observation union cannot describe an unrepresented
+           * local destination. Keep that control gap independently pinned. */
+          if spend(1) = 0 then leave
+          if edge.complete() = 0 & edge.outwardboundary() = 0 then call _projection.pincontinuation(projected)
           /* Bound-event delivery overwrites the then-active saved slot and
            * can COPY native payloads into its event tree. This is a future
            * continuation effect, never an install-time value observation. */

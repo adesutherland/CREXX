@@ -850,6 +850,11 @@ existing handlers and do not change VM or RXBIN semantics.
   pending events dispatch after departure in the resumed parent or external
   context. A return therefore has no same-procedure post-RET skip or handler
   continuation; outward uncertainty and normal return remain represented.
+  The three EXIT forms finish the execution directly after selecting the
+  integer process status. Their complete inventory has no Rexx callback or
+  caller-result COPY; the VM still performs its ordinary once-only frame and
+  native-resource cleanup. EXIT does not acquire RETURN semantics or a local
+  skip/handler continuation from that cleanup.
   The native C point query `rxas_flow_callback_resources_at_instruction()` can
   prove native-payload and zero-child absence for an explicitly cleared source.
   Native transformations currently retain their conservative hook effects;

@@ -754,6 +754,7 @@ static void check_callback_execution_contracts(void) {
     static const int returns[] = {
         OP_RET, OP_RET_REG, OP_RET_INT, OP_RET_FLOAT, OP_RET_STRING
     };
+    static const int exits[] = { OP_EXIT, OP_EXIT_REG, OP_EXIT_INT };
     size_t member;
     for (opcode = 0; opcode < OP_MAX_INSTRUCTIONS; opcode++) {
         size_t operand;
@@ -813,6 +814,26 @@ static void check_callback_execution_contracts(void) {
                   execution.continuations == (RXOP_SIGNAL_CONT_NORMAL |
                       RXOP_SIGNAL_CONT_UNWIND | RXOP_SIGNAL_CONT_TERMINAL),
               "return hooks dispatch after departure without a local skip or handler route", &op_table[opcode]);
+    }
+    for (member = 0; member < sizeof(exits) / sizeof(exits[0]); ++member) {
+        RxOpEffects effects;
+        opcode = exits[member];
+        effects = rxop_effects(opcode);
+        intrinsic = rxop_signal_contract(opcode);
+        execution = rxop_execution_signal_contract(opcode);
+        check(effects.callback_inventory_complete &&
+                  rxop_callback_obligations(opcode) == RXOP_CALLBACK_NONE &&
+                  effects.flow == FLOW_TERM &&
+                  !(effects.semantics & RXOP_SEM_RETURN) &&
+                  rxop_normal_successors(opcode) == 0 &&
+                  !rxop_normal_fallthrough(opcode),
+              "EXIT finishes execution without a Rexx callback or caller return", &op_table[opcode]);
+        check(intrinsic.state == RXOP_SIGNAL_STATE_NONE &&
+                  execution.state == intrinsic.state && execution.phase == intrinsic.phase &&
+                  execution.source == intrinsic.source &&
+                  execution.continuations == intrinsic.continuations &&
+                  execution.policy_effect == intrinsic.policy_effect,
+              "EXIT cleanup invents no resumable callback or handler policy", &op_table[opcode]);
     }
     check(rxop_execution_signal_contract(OP_COPY_REG_REG).continuations ==
               RXOP_SIGNAL_CONT_ALL &&

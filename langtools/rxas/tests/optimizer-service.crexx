@@ -1,0 +1,101 @@
+/* cREXX License (MIT). Atomic composition with existing per-owner allowances. */
+options levelb
+import rxfnsb
+import llrxasopt
+import llrxasinput
+import llrxasoutput
+import lltargetcleanup
+
+main: procedure = .int expose checks failures
+  checks = 0; failures = 0; nl = '0a'x
+  engine = .llrxasopt..service()
+  source = 'main() .locals=1 .entry=program-default' || nl
+  source = source || 'load r0,42' || nl || 'beq good,r0,42' || nl || 'say "BAD"' || nl || 'ret 1' || nl
+  source = source || 'good:' || nl || 'say "42"' || nl || 'ret 0' || nl
+  first = engine.optimise(source as .binary,'owner.rxas','fixture:optimizer')
+  call check(first.status() = 'changed','independent easy hand target has a real cleanup')
+  if first.status() <> 'changed' then do; say first.diagnostic(); return 1; end
+  text = first.output().text(); work = first.usedwork(); bytes = first.usedbytes()
+  call check(pos('say "42"',text) > 0 & pos('beq ',text) = 0 & pos('"BAD"',text) = 0,'constant branch agrees with independent hand target')
+  call check(work > 0 & work <= 7000000 & bytes > 0 & bytes <= 201326592,'aggregate usage stays within separately bounded preparation, cleanup and output')
+  repeated = engine.optimise(source as .binary,'owner.rxas','fixture:optimizer')
+  call check(repeated.status() = 'changed' & repeated.output().text() == text,'reused grammar and independent request have the same output')
+  call check(repeated.usedwork() = work & repeated.usedbytes() = bytes,'completed usage is stable across independent repeat')
+  /* Bound owners independently. Charged cleanup cost is not a minimum or an
+   * invariant across different input owners, caps and reusable caches. */
+  reader = .llrxasinput..reader()
+  parsed = reader.parse(source as .binary,'owner.rxas','fixture:optimizer')
+  rawmodule = parsed.result(); allbodies = .string[]; allbodies[1] = 'main'
+  cleaned = lltargetcleanup..cleanup(reference rawmodule,allbodies)
+  candidate = cleaned.result(); emitted = llrxasoutput..render(reference candidate)
+  call check(cleaned.status() = 'changed' & emitted.output().text() == text,'independent renderer charges describe the same complete hand target')
+  capwork = max(cleaned.usedwork(),emitted.usedwork())
+  capbytes = max(parsed.usedbytes() + 12,cleaned.usedbytes(),emitted.usedbytes())
+  matched = reader.parse(source as .binary,'owner.rxas','fixture:optimizer',,,capbytes,5000000)
+  call check(matched.status() = 0,'reader admits the same input at matching byte cap and explicit preparation cap')
+  if matched.status() <> 0 then do; say matched.diagnostic(); return 1; end
+  matchedmodule = matched.result()
+  /* Authored input: eight records, then one four-byte MAIN name. Admission
+   * costs 8 + 4 + 1 work and 4 + 8 bytes after the actual matching parse. */
+  inputwork = matched.usedwork() + 13; inputbytes = matched.usedbytes() + 12
+  call check(matchedmodule.records() = 8 & matchedmodule.procedures() = 1 & inputwork <= 5000000 & inputbytes <= capbytes,'independent authored admission fits the preparation owner')
+  exact = engine.optimise(source as .binary,'owner.rxas','fixture:optimizer',,'current',capwork,capbytes,,,inputwork)
+  call check(exact.status() = 'changed' & exact.output().text() == text,'exact separate preparation and largest cleanup/output caps are sufficient')
+  reporttext = 'tight aggregate decomposes within stage caps|default.work=' || work || '|default.bytes=' || bytes
+  reporttext = reporttext || '|tight.work=' || exact.usedwork() || '|tight.bytes=' || exact.usedbytes()
+  reporttext = reporttext || '|parse.work=' || parsed.usedwork() || '|parse.bytes=' || parsed.usedbytes()
+  reporttext = reporttext || '|matching.parse.work=' || matched.usedwork() || '|matching.parse.bytes=' || matched.usedbytes()
+  reporttext = reporttext || '|cleanup.work=' || cleaned.usedwork() || '|cleanup.bytes=' || cleaned.usedbytes()
+  reporttext = reporttext || '|output.work=' || emitted.usedwork() || '|output.bytes=' || emitted.usedbytes()
+  reporttext = reporttext || '|prepare.work=' || inputwork || '|owner.work=' || capwork || '|owner.bytes=' || capbytes
+  chargedwork = exact.usedwork() - inputwork - emitted.usedwork()
+  chargedbytes = exact.usedbytes() - inputbytes - emitted.usedbytes()
+  call check(chargedwork > 0 & chargedwork <= capwork & chargedbytes > 0 & chargedbytes <= capbytes,reporttext)
+  shortpreparation = engine.optimise(source as .binary,'owner.rxas','fixture:optimizer',,'current',capwork,capbytes,,,inputwork - 1)
+  call check(shortpreparation.status() = 'limit' & shortpreparation.output().bytes() = 0,'one-short input preparation work publishes no partial output')
+  shortwork = engine.optimise(source as .binary,'owner.rxas','fixture:optimizer',,'current',capwork - 1,capbytes,,,inputwork)
+  call check(shortwork.status() = 'limit' & shortwork.output().bytes() = 0,'one-short owning-stage work publishes no partial output')
+  shortbytes = engine.optimise(source as .binary,'owner.rxas','fixture:optimizer',,'current',capwork,capbytes - 1,,,inputwork)
+  call check(shortbytes.status() = 'limit' & shortbytes.output().bytes() = 0,'one-short owning-stage bytes publishes no partial output')
+  plaininput = changestr('load r0,42',source,'.srcstep 7 0 17 "none.crexx" 1 1 10 "load r0,42"' || nl || 'load r0,42')
+  plain = engine.optimise(plaininput as .binary,'none.rxas','fixture:none',,'none')
+  plainparsed = reader.parse(plaininput as .binary,'none.rxas','fixture:none',,,,5000000)
+  plainmodule = plainparsed.result(); plainemitted = llrxasoutput..render(reference plainmodule)
+  plaintext = plain.output().text()
+  plainwork = plainparsed.usedwork() + plainmodule.records() + 5 + plainemitted.usedwork()
+  plainbytes = plainparsed.usedbytes() + 12 + plainemitted.usedbytes()
+  plainvalid = plain.status() = 'keep' & plain.message() = 'cleanup.disabled' & plaintext == plainemitted.output().text()
+  plainvalid = plainvalid & pos('.srcstep 7 ',plaintext) > 0 & pos('beq ',plaintext) > 0
+  call check(plainvalid & plain.usedwork() = plainwork & plain.usedbytes() = plainbytes,'none retains metadata and exact input/admission/output charges without advanced work')
+  badengine = engine.optimise(source as .binary,'owner.rxas','fixture:optimizer',,'current ssa')
+  call check(badengine.status() = 'invalid' & badengine.usedwork() = 0,'unknown strategy is rejected before admission')
+  selection = .string[]
+  empty = engine.optimise(source as .binary,'owner.rxas','fixture:optimizer',selection)
+  call check(empty.status() = 'invalid' & empty.usedwork() = 0,'explicit empty selection is rejected early')
+  selection[1] = 'absent'
+  missing = engine.optimise(source as .binary,'owner.rxas','fixture:optimizer',selection)
+  call check(missing.status() = 'invalid' & pos('unknown local procedure',missing.message()) > 0,'unknown selected procedure is not a successful keep')
+  selected = .string[]; selected[1] = 'MAIN'
+  folded = engine.optimise(source as .binary,'owner.rxas','fixture:optimizer',selected)
+  call check(folded.status() = 'changed' & folded.output().text() == text,'ordinary procedure identity uses the shared symbol owner')
+  declarations = engine.optimise(('.globals=0' || nl) as .binary,'declarations.rxas','fixture:declarations')
+  call check(declarations.status() = 'keep' & declarations.output().text() == '.globals=0' || nl,'valid declaration-only input remains usable')
+  /* These are the same missing physical-boundary representation: shared
+   * headers, then lexical fallthrough. Neither becomes an invented RET. */
+  alias = 'first() .locals=1' || nl || 'second() .locals=1' || nl || 'load r0,42' || nl || 'ret r0' || nl
+  refused = engine.optimise(alias as .binary,'alias.rxas','fixture:alias')
+  call check(refused.status() = 'invalid' & pos('shared-start procedure aliases',refused.message()) > 0,'physical same-start ingress refuses before cleanup')
+  fallthrough = 'first() .locals=1' || nl || 'load r0,42' || nl || 'second() .locals=1' || nl || 'ret r0' || nl
+  refused = engine.optimise(fallthrough as .binary,'fallthrough.rxas','fixture:fallthrough')
+  call check(refused.status() = 'invalid' & pos('physical procedure fallthrough',refused.message()) > 0,'physical cross-procedure fallthrough refuses before cleanup')
+  valid = engine.optimise(source as .binary,'owner.rxas','fixture:optimizer')
+  call check(valid.status() = 'changed' & first.output().text() == text,'valid request after refusals preserves earlier owned result')
+  say 'RXAS_OPT_SERVICE|checks=' || checks || '|failures=' || failures
+  return failures
+
+check: procedure = .void expose checks failures
+  arg condition = .int, label = .string
+  checks = checks + 1
+  if condition then return
+  failures = failures + 1; say 'FAIL|' || label
+  return

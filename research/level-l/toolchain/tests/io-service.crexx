@@ -17,6 +17,7 @@ main: procedure = .int expose checks failures
   first = frontend.parse(source as .binary,'service-one.rxas','fixture:one')
   call check(first.status() = 0,'ordinary source admitted without final newline')
   if first.status() = 0 then do
+    call usagechecks(frontend,source as .binary,first)
     firstmodule = first.result(); id = firstmodule.identity(); found = 0
     do i = 1 to firstmodule.records()
       record = firstmodule.record(i)
@@ -343,6 +344,35 @@ entrychecks: procedure = .void
     source = parsed.result(); body = source.body(source.procedureid('main'))
     call check(body.entrykind() = 0,'metadata text confers no executable entry contract')
   end
+  return
+
+/** One existing source exercises the composed allowance boundary, without
+ * charging lexer/parser policy to target binding or rendering. */
+usagechecks: procedure = .void
+  arg frontend = .llrxasinput..reader, source = .binary, parsed = .llrxasinput..parsed
+  usagework = parsed.usedwork(); usagebytes = parsed.usedbytes()
+  call check(usagework > 0 & usagework <= 1000000 & usagebytes > 0 & usagebytes <= 67108864,'completed binding reports bounded nonzero usage')
+  call check(parsed.usedwork() = usagework & parsed.usedbytes() = usagebytes,'binding usage queries are stable')
+  exact = frontend.parse(source,'service-one.rxas','fixture:one',,1000000,usagebytes,usagework)
+  call check(exact.status() = 0 & exact.usedwork() <= usagework & exact.usedbytes() <= usagebytes,'exact reported binding allowance is sufficient')
+  short = frontend.parse(source,'service-one.rxas','fixture:one',,1000000,usagebytes,usagework - 1)
+  call check(short.status() = 2 & short.usedwork() = usagework - 1 & short.usedbytes() = usagebytes,'one-short binding work refuses without renewing quota')
+  short = frontend.parse(source,'service-one.rxas','fixture:one',,1000000,usagebytes - 1,usagework)
+  call check(short.status() = 2 & short.usedbytes() = usagebytes - 1,'one-short binding bytes refuses')
+  legacy = .llrxasinput..parsed(source,'legacy',1,'fixture',0)
+  call check(legacy.usedwork() = 0 & legacy.usedbytes() = 0,'existing parsed factory keeps zero usage defaults')
+  module = parsed.result(); rendered = llrxasoutput..render(reference module); output = rendered.output()
+  usagework = rendered.usedwork(); usagebytes = rendered.usedbytes()
+  call check(rendered.error() = '' & usagework > 0 & usagebytes = output.bytes(),'completed rendering reports work and exact output bytes')
+  call check(rendered.usedwork() = usagework & rendered.usedbytes() = usagebytes,'render usage queries are stable')
+  rendered = llrxasoutput..render(reference module,usagebytes,usagework)
+  call check(rendered.error() = '' & rendered.usedwork() = usagework & rendered.usedbytes() = usagebytes,'exact reported render allowance is sufficient')
+  rendered = llrxasoutput..render(reference module,usagebytes,usagework - 1)
+  call check(rendered.error() <> '' & rendered.output().bytes() = 0 & rendered.usedwork() = usagework - 1,'one-short render work refuses atomically')
+  rendered = llrxasoutput..render(reference module,usagebytes - 1,usagework)
+  call check(rendered.error() <> '' & rendered.output().bytes() = 0 & rendered.usedbytes() = usagebytes - 1,'one-short render bytes refuses atomically')
+  oldemission = .llrxasoutput..emission(module,output)
+  call check(oldemission.usedwork() = 0 & oldemission.usedbytes() = 0,'existing emission factory keeps zero usage defaults')
   return
 
 tracecodes: procedure = .int

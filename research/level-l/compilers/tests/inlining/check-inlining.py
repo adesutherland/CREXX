@@ -92,7 +92,12 @@ def main():
                     text = assembly.read_text(encoding='utf-8')
                     bodies = procedures(text)
                     assert not any(re.match(r'call[1-4]?\s', line) for line in bodies['llf1']), bodies['llf1']
+                    assert not any(line.startswith('copy ') for line in bodies['llf1']), bodies['llf1']
                     assert all('llf' + str(n) in bodies and 'llp' + str(n) in bodies for n in range(2, 7))
+                    normal_loop_copies = [line for line in bodies['llf6'] if line.startswith('copy ')]
+                    prepared_loop_copies = [line for line in bodies['llp6'] if line.startswith('copy ')]
+                    assert len(normal_loop_copies) == 1 and re.fullmatch(r'copy r\d+,a1', normal_loop_copies[0]), normal_loop_copies
+                    assert len(prepared_loop_copies) == 2 and re.fullmatch(r'copy r\d+,a1', prepared_loop_copies[0]) and re.fullmatch(r'copy a0,r\d+', prepared_loop_copies[1]), prepared_loop_copies
                     leaf = bodies['llp2']
                     assert [line.split()[0] for line in leaf] == ['copy', 'iadd', 'copy', 'ret'], leaf
                     assert leaf[-1] == 'ret' and sum(line == 'ret' for line in leaf) == 1, leaf
