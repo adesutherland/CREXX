@@ -49,7 +49,74 @@ improvement, not incremental shared-library gains alone. That is a reconsiderati
 threshold, not a newly commissioned benchmark or optimization campaign. Shared
 repairs may help a future lightweight linker, but that benefit is unmeasured.
 
-## Current action — shared parse-to-record construction
+## Current action — remaining optimization-OFF RXAS cost gap
+
+**Done — bounded diagnosis, with the next repair unselected.** Explain the remaining research-assembler
+gap after the completed shared parse-to-record increment. Use the same
+handwritten and real G-generated inputs, native `rxas -n` control, exact output
+checks and ordinary profiling-off Release VM/provider/source-metadata policy.
+Default 1M-work/64MiB allowances and separate preparation/parser policies stay
+unchanged; no larger retry or fallback is a diagnostic remedy.
+
+Separate process startup/native loading, one-time preparation and repeated
+assembly. Bound the named phases: lexing, token copying, direct LR-record
+construction, physical-record conversion, binding, common encoding and output
+publication. Use temporary probes and the existing public-service consumer;
+keep uninstrumented process/service observations distinct from probe overhead.
+Observer/census evidence must connect the costly source operation to its shared
+owner, actual repetition/copy/state dimensions and published duty before naming
+the next largest unnecessary L work. Phase ceilings, overlapping inclusive
+totals and call counts do not establish CPU shares or a repair by themselves.
+
+This is a nonrepresentative local diagnosis, with no broad QA, new corpus/mode
+matrix, production performance claim, legacy optimizer or new implementation
+selected. Completed PRREC and M1 qualification remains below. Report bounded
+measurements in conversation; delete temporary probes/output and retain only
+lasting conclusions and an evidence-backed next proposal in this plan.
+
+**Durable causal finding:** on the selected generated input, most lexical-phase
+cost belongs to `llsource.prepared` comment coordination, not UTF-8 validation
+or the main token DFA. `llcomments.processor.run` repeatedly visits each policy
+at source positions and calls `shieldend`/opener matching; the selected policies
+duplicate the same quoted-string shielding. This work remains substantial on
+input with no actual comments, including apparent delimiters inside quoted
+source text. The smaller hand input retains relatively more direct LR cost.
+The LR census shows mostly unary/transparent normalized reductions relative to
+shifts and mapped records; it establishes normal-form overhead, not path explosion.
+
+The next **proposed**, unapproved boundary is shared prepared-comment
+coordination: immutable policy preparation, a delimiter-byte candidate filter,
+reuse of exactly identical shielding and advancement across proved protected
+quote ranges. Preserve mutable/override policy admission, rule priority and
+longest matching, distinct custom shields, nested/unclosed comments, exact
+masking/source/trivia coordinates and bounded failure behavior. This evidence
+does not establish that the entire comment interval is removable or require a
+new language feature. Field-name indexing and LR tuning remain separate proposals.
+
+Help returns before service construction or grammar preparation. Its remaining
+cost includes full-image loading, linking, runtime preparation, module
+initialization and teardown; those contributions are not separately attributed.
+A stripped-metadata control is diagnostic evidence for a load-volume hypothesis,
+not a replacement baseline. Probe/count images retain exact output and usage;
+native canonical disassembly and independent hand/G execution remain correct.
+
+| Stable criterion | Observable outcome / current status |
+|---|---|
+| **RXGAP-AC01 — matched unchanged controls** | Hand/G/native controls retain exact output, default caps and truthful accounting under the same profiling-off Release configuration; startup and repeated-service lifecycles are labelled. **Done for the selected local controls.** |
+| **RXGAP-AC02 — remaining-phase breakdown** | Startup/preparation, lex/token copy, direct LR records, physical conversion, binding/encoding and publication have bounded, nonoverlapping observations or explicit attribution gaps; temporary instrumentation cost stays separate. **Done with the startup subphase attribution gap explicit.** |
+| **RXGAP-AC03 — source-causal candidate** | Observer/census and source evidence identify the next largest unnecessary shared L work, its owning function/rule, repetition/copy dimensions and required semantics. Timing rank or counts alone do not select a repair. **Done: duplicated shared comment coordination is the next generated-input candidate; no implementation is selected.** |
+| **RXGAP-AC04 — bounded disposition** | Report the causal account, uncertainty and next proposal, remove probes/scratch and record only durable conclusions. No implementation, cap increase, broad qualification or legacy-optimization work is performed. **Done for the selected local diagnosis; temporary probes, images and output removed.** |
+
+| Stable step | Status, dependencies and boundary |
+|---|---|
+| **RXGAP-STEP01 — done** | Existing hand/G/native inputs, exact-output oracles, Release configuration and temporary boundaries are frozen; AC01–02. |
+| **RXGAP-STEP02 — done** | Bounded startup/preparation and repeated phase observations retain unchanged caps and output; depends STEP01, AC01–02. |
+| **RXGAP-STEP03 — done** | Observer/census dimensions and source duty identify the shared comment-coordination candidate without a repair; depends STEP02, AC03. |
+| **RXGAP-STEP04 — done** | Bounded source review, coordinator findings and temporary-diagnostic removal complete the selected diagnosis; depends STEP02–03, AC04. |
+
+<a id="current-action--shared-parse-to-record-construction"></a>
+
+## Completed increment — shared parse-to-record construction
 
 **Done — qualified local shared-record increment.** Deliver a
 reusable generic Level L route from shared parser reductions to

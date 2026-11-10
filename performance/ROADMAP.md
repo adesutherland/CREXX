@@ -120,9 +120,10 @@ verdict and selects no new VM mechanism or broad campaign. The plan's future-onl
 LDP-FUTURE-01 retains hydration buffer-lifetime measurement as an opportunity,
 not additional implementation or qualification.
 
-**LEVEL-L-RXAS-COST-01 — shared parse-to-record increment locally qualified.** The
-[authoritative toolchain plan](../research/level-l/toolchain/PLAN.md#current-action--shared-parse-to-record-construction)
-owns completed PRREC-AC01–06/STEP01–04 and the preserved bounded RXCOST diagnosis.
+**LEVEL-L-RXAS-COST-01 — next avoidable cost identified; repair unselected.** The
+[authoritative toolchain plan](../research/level-l/toolchain/PLAN.md#current-action--remaining-optimization-off-rxas-cost-gap)
+owns the bounded RXGAP diagnosis, completed PRREC-AC01–06/STEP01–04 and preserved
+RXCOST criteria.
 The selected hypothesis was that a physical-record consumer could avoid
 unneeded derivation/projected-tree and AST construction through the existing
 shared LR engine. The implemented generic immutable reduction plan and flat
@@ -140,9 +141,23 @@ generic, fixed M1/hand, existing AST/typed-consumer, installed-command/library a
 package controls qualify the selected local increment. Startup/loading and
 profiler catalogue-refresh perturbation remain separate.
 
-Disposition: implemented and locally qualified on macOS ARM64 with selected
-normal Debug correctness/delivery and bounded Release observations. Shared
-field-name indexing and immutable LR-production dispatch remain unselected;
+Remaining-gap phase/census evidence identifies duplicated shared comment
+coordination as the leading avoidable generated-input candidate. The source
+preparation pass repeatedly probes policies and their identical quoted-string
+shields even when there are no actual comments. Proposed shared work is
+immutable policy preparation, delimiter-byte filtering, exact shield reuse and
+skipping proved protected quote ranges. Preserve custom/override rules, ordering,
+nested/unclosed comments, exact masking/trivia spans and resource refusal.
+The evidence does not establish that the whole comment interval is removable.
+Direct LR cost is largely unary/transparent normal-form reduction overhead,
+not observed path explosion; the hand input gives it relatively more weight.
+Help excludes service/grammar preparation, but loading/linking/runtime
+preparation/module initialization/teardown remain an unpartitioned startup cost.
+
+Disposition: shared-record implementation locally qualified on macOS ARM64;
+remaining-gap diagnosis reported and temporary diagnostics removed. No
+comment-coordination implementation is approved. Shared field-name indexing
+and immutable LR-production dispatch remain unselected;
 legacy-equivalent optimization has not started. This is a nonrepresentative
 single-tool increment with no corresponding RexxCPS workload. The Level L
 research exception applies; no production replacement, broader platform or
