@@ -156,15 +156,33 @@ def main():
         assert digest(output.with_suffix('.rxbin')) == digest(public_image), \
             (image, 'stale published optional image')
         if directory == 'target/io':
-            members = {'llrxasgrammar', 'llrxasinput', 'llrxasoutput', 'llrxasopt'}
+            members = {'llrxasgrammar', 'llrxasrecords', 'llrxasinput', 'llrxasoutput', 'llrxasopt'}
             assert selectors == members == {path.stem for path in inputs}, (image, selectors)
             assert all(path.parent == sdk / directory for path in inputs), image
             allowed = core | {'rxfnsb', 'llrxas', 'llrxascatalog', 'llrxastext', 'lltarget',
-                              'lltargetcleanup', 'llrxasinput', 'llrxasoutput', 'llrxasgrammar'}
-            source_imports(list((ROOT / 'lib/rxfnsl/target/io').glob('*.crexx')), allowed)
+                              'lltargetcleanup', 'llrxasinput', 'llrxasoutput', 'llrxasgrammar',
+                              'llrxasrecords'}
+            source_imports([ROOT / 'lib/rxfnsl/target/io' / (name + '.crexx')
+                            for name in members - {'llrxasgrammar'}], allowed)
             imports(sdk / directory / 'imports', [base, core_image, analysis_image,
                     build / 'bin/rxfnsl-rxas.rxbin', build / 'bin/rxfnsl-target.rxbin',
                     build / 'langtools/common/llrxastext.rxbin'])
+
+    assembler_image = build / 'bin/rxfnsl-rxas-assemble.rxbin'
+    assembler_private = sdk / 'target/io/assembler-linked/rxfnsl-rxas-assemble.rxbin'
+    if assembler_private.is_file():
+        inputs, selectors, output = control(sdk / 'target/io/assembler.ctl')
+        assert selectors == {'llrxasassemble'} == {path.stem for path in inputs}
+        assert output == sdk / 'target/io/assembler-linked/rxfnsl-rxas-assemble'
+        assert digest(assembler_private) == digest(assembler_image), 'stale published assembler image'
+        source_imports([ROOT / 'lib/rxfnsl/target/io/llrxasassemble.crexx'],
+                       core | {'rxfnsb', 'llrxas', 'llrxascatalog', 'llrxasinput',
+                               'llrxasrecords', 'llbincodec'})
+        imports(sdk / 'target/io/assembler-imports', [base, core_image, analysis_image,
+                build / 'bin/rxfnsl-rxas.rxbin', build / 'bin/rxfnsl-target.rxbin',
+                build / 'bin/rxfnsl-target-io.rxbin',
+                build / 'langtools/common/llrxastext.rxbin',
+                build / 'bin/providers/rxllbincodec.rxplugin'])
 
     # Hash the current source files in the canonical owner's declared order,
     # independently of the prepared view and its compiled-in fingerprint.

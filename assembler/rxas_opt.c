@@ -2116,6 +2116,7 @@ void rxasqmte(Assembler_Context *context, Assembler_Token *kind, Assembler_Token
               Assembler_Token *value_source, Assembler_Token *value_type, Assembler_Token *register_type,
               Assembler_Token *value_ref, Assembler_Token *source_step, Assembler_Token *clause,
               Assembler_Token *flags, Assembler_Token *symbol, Assembler_Token *resolved_name) {
+    if (!rxas_trace_source_allowed(context, value_source)) return;
     if (context->optimise) {
         queue_trace_event(context, kind, mode_mask, value_source, value_type, register_type, value_ref,
                           source_step, clause, flags, symbol, resolved_name);

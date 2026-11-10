@@ -180,11 +180,17 @@ load r1,"hello"
 load r2,"quoted \"text\""
 ```
 
-Character literals are single quoted:
+Character literals are single quoted and must decode to exactly one byte:
 
 ```rxas
-load r1,'A'
+say 'A'
+say '\n'
 ```
+
+Accepted character spellings use the existing string escape decoder; `\n`
+therefore denotes byte 10. Unknown escapes or spellings that decode to multiple
+bytes are errors. The character-token grammar is unchanged; this does not make
+every arbitrary-length string spelling a character literal.
 
 Binary literals use byte-paired hexadecimal after `0x` or `0X`. The empty binary
 literal `0x` is valid:
@@ -251,6 +257,11 @@ The source-step and trace-event forms are:
 .srcstep <step-id> <clause-id> <flags> "<file>" <line> <start-col> <end-col> "<source line>"
 .traceevent "<kind>" <mode-mask> "<value-source>" "<value-type>" "<register-type>" <value-ref> <source-step-id> <clause-id> <flags> "<symbol>" "<resolved-name>"
 ```
+
+Use value-source `R` for a register or `N` for no attached value. The former
+`K` source form used a native constant-pool byte offset and is retired; both
+native and research assemblers reject it. Existing RXBIN 007 `K` records remain
+binary compatible, without a new portable-symbol source spelling.
 
 `.meta` has several scoped forms. The compiler should be treated as the owner of
 most `.meta` payload formats unless an instruction or linking feature documents

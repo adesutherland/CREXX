@@ -1,4 +1,20 @@
 cmake_minimum_required(VERSION 3.24)
+
+# Private native boundary to the common RXBIN graph/codec owner. The Level L
+# assembler owns parsing, construction, layout and fixups; this provider does
+# not link the native assembler or any target-analysis implementation.
+include("${CMAKE_SOURCE_DIR}/rxpa/RXPluginFunction.cmake")
+add_dynamic_plugin_target(llrxbin_codec native/rxbin_codec.c PROVIDER_ID rxllbincodec)
+set_target_properties(llrxbin_codec PROPERTIES
+  LIBRARY_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin/providers"
+  RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin/providers")
+add_static_plugin_target(llrxbin_codec native/rxbin_codec.c PROVIDER_ID rxllbincodec)
+target_link_libraries(llrxbin_codec PRIVATE rxbin)
+target_link_libraries(llrxbin_codec_static PRIVATE rxbin)
+target_include_directories(llrxbin_codec PRIVATE "${CMAKE_SOURCE_DIR}/binutils")
+target_include_directories(llrxbin_codec_static PRIVATE "${CMAKE_SOURCE_DIR}/binutils")
+add_rxpa_provider_package(llrxbin_codec PROVIDER_ID rxllbincodec LINK_TARGETS rxbin INSTALL)
+crexx_install_targets(llrxbin_codec llrxbin_codec_static)
 set(CREXX_RXAS_GRAMMAR_LEXER_WORKERS "4" CACHE STRING
   "Maintained RXAS grammar lexer shards: 0 serial, or 1/2/4/8 local task workers")
 set_property(CACHE CREXX_RXAS_GRAMMAR_LEXER_WORKERS PROPERTY STRINGS 0 1 2 4 8)
@@ -57,11 +73,17 @@ if(CREXX_LEVEL_L_NOOPT)
   list(APPEND _flags -n)
 endif()
 set(_bins "${CMAKE_CURRENT_BINARY_DIR}/llrxasgrammar.rxbin")
-foreach(_module llrxasinput llrxasoutput llrxasopt)
+set(_modules llrxasrecords llrxasinput llrxasoutput llrxasopt)
+foreach(_module IN LISTS _modules)
   set(_deps)
+  if(NOT _module STREQUAL "llrxasrecords")
+    list(APPEND _deps "${CMAKE_CURRENT_BINARY_DIR}/llrxasrecords.rxbin")
+  endif()
   if(_module STREQUAL "llrxasopt")
-    list(APPEND _deps "${CMAKE_CURRENT_BINARY_DIR}/llrxasinput.rxbin"
-      "${CMAKE_CURRENT_BINARY_DIR}/llrxasoutput.rxbin")
+    list(APPEND _deps "${CMAKE_CURRENT_BINARY_DIR}/llrxasinput.rxbin")
+  endif()
+  if(_module STREQUAL "llrxasopt")
+    list(APPEND _deps "${CMAKE_CURRENT_BINARY_DIR}/llrxasoutput.rxbin")
   endif()
   crexx_add_fixture_command(OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/${_module}.rxbin"
     COMMAND $<TARGET_FILE:rxc> ${_flags} -x --no-exe-import
@@ -78,8 +100,16 @@ set(_link_root "${CMAKE_CURRENT_BINARY_DIR}/linked")
 set(_link_image "${_link_root}/rxfnsl-target-io.rxbin")
 set(_publish_image "${CMAKE_BINARY_DIR}/bin/rxfnsl-target-io.rxbin")
 set(_publish_temp "${CMAKE_CURRENT_BINARY_DIR}/publish/rxfnsl-target-io.rxbin.tmp")
-file(GENERATE OUTPUT "${_control}" CONTENT
-  "INPUT ${CMAKE_CURRENT_BINARY_DIR}/llrxasgrammar.rxbin\nINPUT ${CMAKE_CURRENT_BINARY_DIR}/llrxasinput.rxbin\nINPUT ${CMAKE_CURRENT_BINARY_DIR}/llrxasoutput.rxbin\nINPUT ${CMAKE_CURRENT_BINARY_DIR}/llrxasopt.rxbin\nINCLUDE llrxasgrammar\nINCLUDE llrxasinput\nINCLUDE llrxasoutput\nINCLUDE llrxasopt\nPRESERVE INLINE\nOUTPUT ${_link_root}/rxfnsl-target-io\n")
+set(_control_text "INPUT ${CMAKE_CURRENT_BINARY_DIR}/llrxasgrammar.rxbin\n")
+foreach(_module IN LISTS _modules)
+  string(APPEND _control_text "INPUT ${CMAKE_CURRENT_BINARY_DIR}/${_module}.rxbin\n")
+endforeach()
+string(APPEND _control_text "INCLUDE llrxasgrammar\n")
+foreach(_module IN LISTS _modules)
+  string(APPEND _control_text "INCLUDE ${_module}\n")
+endforeach()
+string(APPEND _control_text "PRESERVE INLINE\nOUTPUT ${_link_root}/rxfnsl-target-io\n")
+file(GENERATE OUTPUT "${_control}" CONTENT "${_control_text}")
 crexx_add_fixture_command(OUTPUT "${_link_image}"
   COMMAND ${CMAKE_COMMAND} -E make_directory "${_link_root}"
   COMMAND $<TARGET_FILE:rxlink> -c "${_control}"
@@ -92,3 +122,50 @@ add_custom_command(OUTPUT "${_publish_image}"
 add_custom_target(rxfnsl_target_io ALL
   DEPENDS "${_publish_image}")
 crexx_install_bytecode(rxfnsl_target_io "${_publish_image}")
+
+# Keep the assembler/native-codec boundary out of the existing typed-reader and
+# text-optimizer runtime closure. Both images are selected by TARGET_IO, but
+# only an assembler consumer imports this separate composition image.
+crexx_add_import_root(llrxasassemble_imports
+  DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/assembler-imports"
+  OUTPUT_VARIABLE _assembler_imports
+  FILES ${_imports} "${_publish_image}"
+    "${CMAKE_BINARY_DIR}/bin/providers/rxllbincodec.rxplugin"
+  DEPENDS rxfnsl_target_io rxfnsl_target_io_imports llrxbin_codec)
+set(_assembler_module "${CMAKE_CURRENT_BINARY_DIR}/llrxasassemble")
+crexx_add_fixture_command(OUTPUT "${_assembler_module}.rxbin"
+  BYPRODUCTS "${_assembler_module}.rxas"
+  COMMAND $<TARGET_FILE:rxc> ${_flags} -x --no-exe-import
+    -i "${CMAKE_CURRENT_BINARY_DIR}/assembler-imports" -o "${_assembler_module}"
+    "${CMAKE_CURRENT_SOURCE_DIR}/llrxasassemble.crexx"
+  COMMAND $<TARGET_FILE:rxas> ${_flags} "${_assembler_module}"
+  DEPENDS rxc rxas llrxasassemble_imports ${_assembler_imports}
+    "${CMAKE_CURRENT_SOURCE_DIR}/llrxasassemble.crexx" VERBATIM)
+set(_assembler_control "${CMAKE_CURRENT_BINARY_DIR}/assembler.ctl")
+set(_assembler_link "${CMAKE_CURRENT_BINARY_DIR}/assembler-linked/rxfnsl-rxas-assemble.rxbin")
+set(_assembler_publish "${CMAKE_BINARY_DIR}/bin/rxfnsl-rxas-assemble.rxbin")
+file(GENERATE OUTPUT "${_assembler_control}" CONTENT
+  "INPUT ${_assembler_module}.rxbin\nINCLUDE llrxasassemble\nPRESERVE INLINE\nOUTPUT ${CMAKE_CURRENT_BINARY_DIR}/assembler-linked/rxfnsl-rxas-assemble\n")
+crexx_add_fixture_command(OUTPUT "${_assembler_link}"
+  COMMAND ${CMAKE_COMMAND} -E make_directory "${CMAKE_CURRENT_BINARY_DIR}/assembler-linked"
+  COMMAND $<TARGET_FILE:rxlink> -c "${_assembler_control}"
+  DEPENDS rxlink "${_assembler_module}.rxbin" "${_assembler_control}" VERBATIM)
+add_custom_command(OUTPUT "${_assembler_publish}"
+  COMMAND ${CMAKE_COMMAND} -E make_directory "${CMAKE_CURRENT_BINARY_DIR}/publish"
+  COMMAND ${CMAKE_COMMAND} -E copy "${_assembler_link}" "${CMAKE_CURRENT_BINARY_DIR}/publish/assembler.rxbin.tmp"
+  COMMAND ${CMAKE_COMMAND} -E rename "${CMAKE_CURRENT_BINARY_DIR}/publish/assembler.rxbin.tmp" "${_assembler_publish}"
+  DEPENDS "${_assembler_link}" VERBATIM)
+add_custom_target(rxfnsl_rxas_assemble ALL DEPENDS "${_assembler_publish}")
+add_dependencies(rxfnsl_rxas_assemble llrxbin_codec_runtime_package)
+crexx_install_bytecode(rxfnsl_rxas_assemble "${_assembler_publish}")
+
+if(BUILD_TESTING)
+  add_executable(test_llrxbin_codec native/test_rxbin_codec.c)
+  target_include_directories(test_llrxbin_codec PRIVATE "${CMAKE_SOURCE_DIR}/binutils")
+  target_link_libraries(test_llrxbin_codec PRIVATE rxbin)
+  add_test(NAME llrxbin_codec_records COMMAND test_llrxbin_codec)
+  set_tests_properties(llrxbin_codec_records PROPERTIES
+    TIMEOUT 30 LABELS "unit;level-l;rxbin;native;ownership")
+  crexx_register_test_prep_targets(TESTS llrxbin_codec_records TARGETS test_llrxbin_codec)
+  crexx_schedule_directory_qa_tier_finalization()
+endif()

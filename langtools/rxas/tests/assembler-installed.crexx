@@ -1,0 +1,43 @@
+/* cREXX License (MIT). Installed library consumer with an explicit provider. */
+options levelb
+import rxfnsb
+import llrxasassemble
+
+main: procedure = .int
+  arg files = .string[]
+  if files[0] <> 1 then return 2
+  nl = '0a'x
+  source = 'main() .locals=1' || nl || 'load r0,42' || nl || 'itos r0' || nl || 'say r0' || nl || 'ret 0' || nl
+  assembler_service = .llrxasassemble..service()
+  assembled = assembler_service.assemble(source as .binary,'installed-service.rxas','installed:service')
+  if assembled.status() <> 'ok' then do; say assembled.diagnostic(); return 1; end
+  firstoutput = assembled.output(); firstimage = firstoutput.chunk(1); work = assembled.usedwork()
+  if firstoutput.bytes() < 8 | work < 2 then do; say 'FAIL|complete owned binary and positive usage'; return 1; end
+  exact = assembler_service.assemble(source as .binary,'installed-service.rxas','installed:service',work)
+  if exact.status() <> 'ok' then do; say 'FAIL|exact construction work: ' || exact.diagnostic(); return 1; end
+  shortwork = assembler_service.assemble(source as .binary,'installed-service.rxas','installed:service',work - 1)
+  if shortwork.status() <> 'limit' | shortwork.output().bytes() <> 0 then do; say 'FAIL|one-short work exposes no partial output'; return 1; end
+  shortbytes = assembler_service.assemble(source as .binary,'installed-service.rxas','installed:service',,1)
+  if shortbytes.status() <> 'limit' | shortbytes.output().bytes() <> 0 then do; say 'FAIL|byte refusal exposes no partial output'; return 1; end
+  malformed = 'main() .locals=0' || nl || 'br missing' || nl
+  refused = assembler_service.assemble(malformed as .binary,'invalid.rxas','installed:invalid')
+  if refused.status() <> 'invalid' | refused.output().bytes() <> 0 then do; say 'FAIL|invalid fixup exposes no partial output'; return 1; end
+  repeated = assembler_service.assemble(source as .binary,'installed-service.rxas','installed:service')
+  if repeated.status() <> 'ok' then do; say 'FAIL|valid reuse after refusals'; return 1; end
+  output = repeated.output(); image = output.chunk(1); same = 0
+  assembler bineq same,firstimage,image
+  if same = 0 | firstoutput.bytes() <> output.bytes() then do; say 'FAIL|earlier owned result changed'; return 1; end
+  path = files[1]; mode = 'wb'; handle = 0; status = 0
+  assembler fopen handle,path,mode
+  if handle = 0 then return 1
+  do i = 1 to output.chunks()
+    part = output.chunk(i)
+    assembler fwriteb handle,part
+    assembler ferror status,handle
+    if status <> 0 then leave
+  end
+  closed = 0
+  assembler fclose closed,handle
+  if status <> 0 | closed <> 0 then return 1
+  say 'RXAS_OFF_SERVICE_INSTALLED|PASS'
+  return 0

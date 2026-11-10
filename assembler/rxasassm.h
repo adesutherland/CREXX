@@ -63,6 +63,8 @@ void rxasmeiext(Assembler_Context *, Assembler_Token *, Assembler_Token *, Assem
 void rxasqmstp(Assembler_Context *context, Assembler_Token *step, Assembler_Token *clause, Assembler_Token *flags,
                Assembler_Token *file, Assembler_Token *line, Assembler_Token *start, Assembler_Token *end,
                Assembler_Token *source);
+int rxas_decode_char_literal(Assembler_Context *context, Assembler_Token *token, unsigned char *value);
+int rxas_trace_source_allowed(Assembler_Context *context, Assembler_Token *value_source);
 void rxasqmte(Assembler_Context *context, Assembler_Token *kind, Assembler_Token *mode_mask,
               Assembler_Token *value_source, Assembler_Token *value_type, Assembler_Token *register_type,
               Assembler_Token *value_ref, Assembler_Token *source_step, Assembler_Token *clause,

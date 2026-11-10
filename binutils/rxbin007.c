@@ -6,6 +6,7 @@
 
 #include "rxbin.h"
 #include "rxbin_inline_private.h"
+#include "rxbin_records_private.h"
 #include "rxinline_recipe.h"
 #include "rxsha256.h"
 
@@ -1284,10 +1285,11 @@ static int rxbin007_pack_sections(rxbin007_section *sections) {
     return 1;
 }
 
-static int rxbin007_write_container(rxbin007_section *sections,
+static int rxbin007_build_container(rxbin007_section *sections,
                                     size_t module_count,
                                     uint32_t feature_flags,
-                                    FILE *file) {
+                                    rxbin_byte_buffer *result,
+                                    size_t limit) {
     rxbin_byte_buffer output;
     static const unsigned char zeros[304] = {0};
     uint64_t file_size;
@@ -1295,6 +1297,17 @@ static int rxbin007_write_container(rxbin007_section *sections,
 
     rxbin_byte_buffer_init(&output);
     if (!rxbin007_pack_sections(sections)) goto error;
+    file_size = sizeof(zeros);
+    for (i = 0u; i < RXBIN007_SECTION_COUNT; i++) {
+        uint64_t padding = (8u - (file_size & 7u)) & 7u;
+        if (file_size > UINT64_MAX - padding ||
+            sections[i].bytes.size > UINT64_MAX - file_size - padding) goto error;
+        file_size += padding + sections[i].bytes.size;
+    }
+    if (file_size > limit) {
+        rxbin007_set_error("RXBIN_LIMIT: encoded output exceeds the explicit byte limit");
+        goto error;
+    }
     if (!rxbin_byte_buffer_append_bytes(&output, zeros, sizeof(zeros))) goto error;
     for (i = 0u; i < RXBIN007_SECTION_COUNT; i++) {
         if (!rxbin007_align(&output, sections[i].alignment)) goto error;
@@ -1321,17 +1334,29 @@ static int rxbin007_write_container(rxbin007_section *sections,
             !rxbin007_put_u64(&output, row + 24u, sections[i].bytes.size) ||
             !rxbin007_put_u64(&output, row + 32u, sections[i].expanded_size)) goto error;
     }
-    if (fwrite(output.data, 1u, output.size, file) != output.size) {
-        rxbin007_set_error("RXBIN 007 cannot write the output container");
-        goto error;
-    }
-    rxbin_byte_buffer_free(&output);
+    *result = output;
     return 1;
 
 error:
     rxbin_byte_buffer_free(&output);
     if (!rxbin007_error[0]) rxbin007_set_error("RXBIN 007 cannot assemble the output container");
     return 0;
+}
+
+static int rxbin007_write_container(rxbin007_section *sections,
+                                    size_t module_count,
+                                    uint32_t feature_flags,
+                                    FILE *file) {
+    rxbin_byte_buffer output;
+    if (!rxbin007_build_container(sections, module_count, feature_flags,
+                                  &output, SIZE_MAX)) return 0;
+    if (fwrite(output.data, 1u, output.size, file) != output.size) {
+        rxbin007_set_error("RXBIN 007 cannot write the output container");
+        rxbin_byte_buffer_free(&output);
+        return 0;
+    }
+    rxbin_byte_buffer_free(&output);
+    return 1;
 }
 
 typedef struct rxbin007_inline_frame_check {
@@ -2044,10 +2069,12 @@ int rxbin_inline_validate_metadata(const module_file *module) {
         rxbin007_validate_entry_state(module) && rxbin_validate_inline_exits(module);
 }
 
-int write_modules(module_file *const *input_modules,
+static int rxbin007_encode_modules(module_file *const *input_modules,
                   size_t module_count,
                   RxGraph *semantic_graph,
-                  FILE *outFile) {
+                  FILE *outFile,
+                  rxbin_byte_buffer *outBuffer,
+                  size_t limit) {
     rxbin007_module_write *modules;
     rxbin007_pool *pools;
     uint32_t pool_count;
@@ -2062,7 +2089,7 @@ int write_modules(module_file *const *input_modules,
     int ok;
 
     rxbin007_clear_error();
-    if (!input_modules || !module_count || module_count > UINT32_MAX || !outFile) {
+    if (!input_modules || !module_count || module_count > UINT32_MAX || (!outFile && !outBuffer)) {
         rxbin007_set_error("RXBIN 007 writer requires one or more modules and an output file");
         return 1;
     }
@@ -2118,6 +2145,7 @@ int write_modules(module_file *const *input_modules,
         semantic_graph = built_graph;
     }
     if (!rxbin007_materialize_task_bindings(pools, pool_count, semantic_graph)) {
+        rx_graph_release(&built_graph);
         goto error;
     }
 
@@ -2198,7 +2226,11 @@ int write_modules(module_file *const *input_modules,
     }
     free(graph_facts);
     free(graph_indexes);
-    ok = rxbin007_write_container(sections,
+    if (outBuffer) ok = rxbin007_build_container(sections,
+                                  module_count,
+                                  feature_flags,
+                                  outBuffer, limit);
+    else ok = rxbin007_write_container(sections,
                                   module_count,
                                   feature_flags,
                                   outFile);
@@ -2216,6 +2248,14 @@ error:
     rxbin007_free_pools(pools, pool_count);
     free(modules);
     return 1;
+}
+
+int write_modules(module_file *const *input_modules,
+                  size_t module_count,
+                  RxGraph *semantic_graph,
+                  FILE *outFile) {
+    return rxbin007_encode_modules(input_modules, module_count, semantic_graph,
+                                    outFile, NULL, SIZE_MAX);
 }
 
 int write_module(module_file *module, FILE *outFile) {
@@ -3215,6 +3255,127 @@ static int rxbin007_head_offset(const rxbin007_pool_read *pool,
     if (native_offset > INT_MAX) return 0;
     *offset = (int)native_offset;
     return 1;
+}
+
+int rxbin_encode_resolved_module(const rxbin_resolved_module *input,
+                                rxbin_byte_buffer *output,
+                                size_t *reserved_bytes) {
+    rxbin007_section_view constants, metadata;
+    rxbin007_pool_read *pools = NULL;
+    uint32_t pool_count = 0u, maximum_records, id;
+    module_file module, *modules[1];
+    bin_code *instructions = NULL;
+    size_t words, at, total, native_size = 0u;
+    int status = 1;
+
+    rxbin007_clear_error();
+    if (reserved_bytes) *reserved_bytes = 0u;
+    if (!output) {
+        rxbin007_set_error("RXBIN resolved output owner is null");
+        return 1;
+    }
+    rxbin_byte_buffer_init(output);
+    if (!input || !input->name || input->name_size > 16u * 1024u * 1024u ||
+        memchr(input->name, 0, input->name_size) ||
+        input->name[input->name_size] != 0 || input->globals < 0 ||
+        input->cells_size % 8u || (input->cells_size && !input->cells) ||
+        !input->constants || !input->metadata ||
+        input->constants_size < 16u || input->metadata_size < 16u ||
+        input->constants_size > SIZE_MAX - input->metadata_size) goto done;
+    total = input->constants_size + input->metadata_size;
+    if (input->cells_size > input->output_limit || total > input->output_limit) {
+        status = 2; goto done;
+    }
+    if (total / 24u > UINT32_MAX) goto done;
+    maximum_records = (uint32_t)(total / 24u);
+    memset(&constants, 0, sizeof(constants));
+    memset(&metadata, 0, sizeof(metadata));
+    constants.data = input->constants; constants.size = input->constants_size;
+    metadata.data = input->metadata; metadata.size = input->metadata_size;
+    if (!rxbin007_parse_record_section(&constants, "RXC7", 0, 1u,
+                                       maximum_records, &pools, &pool_count) ||
+        !rxbin007_parse_record_section(&metadata, "RXD7", 1, 1u,
+                                       maximum_records, &pools, &pool_count) ||
+        pool_count != 1u) goto done;
+    /* Bound native materialization before allocating it. Existing graph
+     * construction retains its separately documented checked limits. */
+    for (id = 0u; id < pools[0].record_count; id++) {
+        size_t width;
+        if (!pools[0].records[id].present) goto done;
+        width = rxbin007_native_size(&pools[0].records[id]);
+        if (!width) goto done;
+        if (width > input->output_limit - native_size) { status = 2; goto done; }
+        native_size += width;
+    }
+    if (input->cells_size > input->output_limit - native_size) { status = 2; goto done; }
+    native_size += input->cells_size;
+    if (reserved_bytes) *reserved_bytes = native_size;
+    if (!rxbin007_materialize_pool(&pools[0])) goto done;
+    words = input->cells_size / 8u;
+    instructions = words ? (bin_code *)calloc(words, sizeof(*instructions)) : NULL;
+    if (words && !instructions) { status = 2; goto done; }
+    at = 0u;
+    while (at < words) {
+        uint32_t opcode = rxbin007_read_u32_at(input->cells + at * 8u);
+        uint32_t count = rxbin007_read_u32_at(input->cells + at * 8u + 4u);
+        OpFormat format;
+        size_t operand;
+        if (opcode >= OP_MAX_INSTRUCTIONS || rxbin007_retired_opcode((int)opcode)) goto done;
+        format = rxbin_opcode_format((int)opcode);
+        if (count != rxop_format_operand_count(format) || count >= words - at ||
+            count > INT_MAX) goto done;
+        instructions[at].instruction.opcode = (int)opcode;
+        instructions[at].instruction.no_ops = (int)count;
+        for (operand = 0u; operand < count; operand++) {
+            uint64_t value = rxbin007_read_u64_at(input->cells + (at + operand + 1u) * 8u);
+            OperandType kind = rxop_format_operand_type(format, operand);
+            bin_code *cell = &instructions[at + operand + 1u];
+            if (rxbin007_pool_operand_type(kind)) {
+                if (value > UINT32_MAX ||
+                    !rxbin007_pool_operand_id_valid(&pools[0], kind, (uint32_t)value)) goto done;
+                cell->index = pools[0].offsets[(uint32_t)value];
+            } else if (kind == OP_INT) {
+                memcpy(&cell->iconst, &value, sizeof(cell->iconst));
+            } else if (kind == OP_CHAR) {
+                if (value > UCHAR_MAX) goto done;
+                cell->cconst = (char)(unsigned char)value;
+            } else {
+                if (value > SIZE_MAX) goto done;
+                cell->index = (size_t)value;
+            }
+        }
+        at += (size_t)count + 1u;
+    }
+    init_module(&module);
+    module.name = (char *)input->name; module.description = (char *)input->name;
+    module.header.name_size = input->name_size + 1u;
+    module.header.description_size = input->name_size + 1u;
+    module.header.globals = input->globals;
+    module.header.instruction_size = words;
+    module.header.constant_size = pools[0].shared->size;
+    module.instructions = instructions; module.constant = pools[0].shared->data;
+    if (!rxbin007_head_offset(&pools[0], input->procedure_head,
+                              RXBIN007_REF_PROCEDURE, &module.header.proc_head) ||
+        !rxbin007_head_offset(&pools[0], input->exposure_head,
+                              RXBIN007_REF_EXPOSE, &module.header.expose_head) ||
+        !rxbin007_head_offset(&pools[0], input->metadata_head,
+                              RXBIN007_REF_METADATA, &module.header.meta_head)) goto done;
+    modules[0] = &module;
+    status = rxbin007_encode_modules(modules, 1u, NULL, NULL, output,
+                                     input->output_limit - native_size);
+    if (!status && reserved_bytes) *reserved_bytes = native_size + output->size;
+    if (status && rxbin_last_error() && !strncmp(rxbin_last_error(), "RXBIN_LIMIT:", 12u)) status = 2;
+done:
+    free(instructions);
+    rxbin007_free_pool_reads(pools, pool_count);
+    if (status) {
+        rxbin_byte_buffer_free(output);
+        if (status == 2 && reserved_bytes && input) *reserved_bytes = input->output_limit;
+        if (!rxbin007_error[0]) rxbin007_set_error(status == 2
+            ? "RXBIN_LIMIT: resolved materialization exceeds the explicit byte limit"
+            : "RXBIN resolved module has invalid records, IDs or physical cells");
+    }
+    return status;
 }
 
 static int rxbin007_parse_modules(const rxbin007_section_view *module_section,

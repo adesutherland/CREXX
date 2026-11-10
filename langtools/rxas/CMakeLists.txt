@@ -1,7 +1,8 @@
 cmake_minimum_required(VERSION 3.24)
 
 # The optional shared target-I/O image owns the algorithm composition. This
-# command only reads/publishes files; native RXAS remains an external bridge.
+# optimizer command only reads/publishes text; native RXAS remains its external
+# bridge. The separate llrxas command assembles through the physical L service.
 set(_images
   "${CMAKE_BINARY_DIR}/bin/rxfnsl-target-io.rxbin"
   "${CMAKE_BINARY_DIR}/bin/rxfnsl-target.rxbin"
@@ -36,6 +37,36 @@ configure_linker_for_static_lib(llrxasopt fs)
 target_link_libraries(llrxasopt rxvml rxpashim)
 crexx_install_targets(llrxasopt)
 
+set(_assembler_images "${CMAKE_BINARY_DIR}/bin/rxfnsl-rxas-assemble.rxbin" ${_images})
+crexx_add_import_root(llrxas_command_imports
+  DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/assembler-imports"
+  OUTPUT_VARIABLE _assembler_imports
+  FILES ${_assembler_images} "${CMAKE_BINARY_DIR}/bin/rxfs.rxplugin"
+  DEPENDS rxfnsl_rxas_assemble rxfnsl_target_io rxfnsl_target rxfnsl_rxas
+    rxfnsl_analysis rxfnsl llrxastext llfileoutput library fs)
+set(_assembler_stem "${CMAKE_CURRENT_BINARY_DIR}/llrxas-command")
+crexx_add_fixture_command(OUTPUT "${_assembler_stem}-linked.rxbin"
+  BYPRODUCTS "${_assembler_stem}.rxas" "${_assembler_stem}.rxbin"
+  COMMAND $<TARGET_FILE:rxc> -x --no-exe-import
+    -i "${CMAKE_CURRENT_BINARY_DIR}/assembler-imports" -o "${_assembler_stem}"
+    "${CMAKE_CURRENT_SOURCE_DIR}/llrxas-cli.crexx"
+  COMMAND $<TARGET_FILE:rxas> "${_assembler_stem}"
+  COMMAND $<TARGET_FILE:rxlink> -s -o "${_assembler_stem}-linked"
+    "${_assembler_stem}.rxbin" ${_assembler_images}
+  DEPENDS rxc rxas rxlink llrxas_command_imports ${_assembler_imports}
+    "${CMAKE_CURRENT_SOURCE_DIR}/llrxas-cli.crexx" VERBATIM)
+add_custom_target(llrxas_bytecode DEPENDS "${_assembler_stem}-linked.rxbin")
+add_custom_command(OUTPUT "${_assembler_stem}-launcher.c"
+  COMMAND $<TARGET_FILE:rxcpack> -o "${_assembler_stem}-launcher"
+    "${_assembler_stem}-linked"
+  DEPENDS rxcpack "${_assembler_stem}-linked.rxbin" VERBATIM)
+add_executable(llrxas "${_assembler_stem}-launcher.c")
+add_dependencies(llrxas llrxas_bytecode)
+configure_linker_for_static_lib(llrxas fs)
+configure_linker_for_static_lib(llrxas llrxbin_codec PROVIDER_ID rxllbincodec)
+target_link_libraries(llrxas rxvml rxpashim rxbin)
+crexx_install_targets(llrxas)
+
 if(BUILD_TESTING AND TARGET rxbvm)
   find_package(Python3 REQUIRED COMPONENTS Interpreter)
   set(_service "${CMAKE_CURRENT_BINARY_DIR}/optimizer-service")
@@ -67,5 +98,35 @@ if(BUILD_TESTING AND TARGET rxbvm)
     TIMEOUT 300 RUN_SERIAL TRUE LABELS "level-l;target;component;install")
   crexx_register_test_prep_targets(TESTS llrxasopt_installed_rxbvm
     TARGETS llrxasopt library rxas rxlink rxbvm)
+
+  set(_assembler_panel_args)
+  if(NOT TARGET llrxc-g)
+    list(APPEND _assembler_panel_args --without-source-consumers)
+  endif()
+  add_test(NAME llrxas_off_panel_rxbvm
+    COMMAND ${Python3_EXECUTABLE} "${CMAKE_CURRENT_SOURCE_DIR}/tests/check-assembler.py"
+      --build "${CMAKE_BINARY_DIR}" --work "${CMAKE_CURRENT_BINARY_DIR}/checks/assembler"
+      ${_assembler_panel_args})
+  set_tests_properties(llrxas_off_panel_rxbvm PROPERTIES
+    PASS_REGULAR_EXPRESSION "RXAS_OFF_PANEL[|]PASS"
+    TIMEOUT 600 RUN_SERIAL TRUE LABELS "level-l;research;rxas;component")
+  set(_assembler_panel_prep llrxas rxdas rxas rxlink rxbvm library)
+  if(TARGET llrxc-g)
+    list(APPEND _assembler_panel_prep llrxc-g)
+  endif()
+  crexx_register_test_prep_targets(TESTS llrxas_off_panel_rxbvm
+    TARGETS ${_assembler_panel_prep})
+
+  add_test(NAME llrxas_off_installed_rxbvm COMMAND ${CMAKE_COMMAND}
+    "-DCOMMAND_BUILD=${CMAKE_CURRENT_BINARY_DIR}" "-DCOMMAND_FILE=$<TARGET_FILE:llrxas>"
+    "-DCONFIG=$<CONFIG>" "-DPYTHON=${Python3_EXECUTABLE}"
+    "-DCHECKER=${CMAKE_CURRENT_SOURCE_DIR}/tests/check-assembler.py"
+    "-DBUILD=${CMAKE_BINARY_DIR}" "-DWORK=${CMAKE_CURRENT_BINARY_DIR}/checks/assembler-installed"
+    -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/check-installed-assembler.cmake")
+  set_tests_properties(llrxas_off_installed_rxbvm PROPERTIES
+    PASS_REGULAR_EXPRESSION "RXAS_OFF_INSTALLED[|]PASS"
+    TIMEOUT 300 RUN_SERIAL TRUE LABELS "level-l;research;rxas;component;install")
+  crexx_register_test_prep_targets(TESTS llrxas_off_installed_rxbvm
+    TARGETS llrxas llrxasopt library rxlink rxbvm rxfnsl_execute llbinmeta)
   crexx_schedule_directory_qa_tier_finalization()
 endif()

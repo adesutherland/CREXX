@@ -56,7 +56,7 @@ scan: lexer input utf8
 
 parse: parser semantics contextfree input tokens start module backend lr1
 module: rule = (record as item)* then tree Module(items = item*)
-record: rule = declaration | exposure | global.exposure | header | metadata | instruction | label.record | constant | source.step | trace.event | inline.frame | inline.map | inline.region | inline.exit | private.binding | blank
+record: rule = declaration | exposure | global.exposure | header | metadata | instruction | label.record | constant | jump.table | jump.table.mode | jump.case | source.step | trace.event | inline.frame | inline.map | inline.region | inline.exit | private.binding | blank
 declaration: rule = plain.declaration | exposed.declaration | exposed.entry.declaration
 /* Share the same capture reduction before '='; the following integer/name
  * distinguishes .locals declarations from .expose imports. Directive spelling
@@ -82,6 +82,13 @@ instruction: rule = identifier as mnemonic (operand as value (comma operand as v
 label.record: rule = label as name then tree Label(name = text(name))
 constant: rule = directive as directive identifier as name identifier as type operand as value newline
   then tree Constant(directive = text(directive), name = text(name), type = text(type), value = value)
+jump.table: rule = directive as directive identifier as name newline
+  then tree JumpTable(directive = text(directive), name = text(name))
+jump.table.mode: rule = directive as directive identifier as name identifier as type newline
+  then tree JumpTableMode(directive = text(directive), name = text(name), algorithm = text(type))
+jump.case: rule = directive as directive identifier as name case.literal as value newline
+  then tree JumpCase(directive = text(directive), name = text(name), value = value)
+case.literal: rule = integer.operand | string.operand | binary.operand
 source.step: rule = directive as directive integer as step integer as clause integer as flags string as file integer as line integer as first integer as last string as source newline
   then tree SourceStep(directive = text(directive), step = text(step), clause = text(clause), flags = text(flags), file = text(file), line = text(line), first = text(first), last = text(last), source = text(source))
 trace.event: rule = directive as directive string as kind integer as modes string as source string as type string as bank integer as value integer as step integer as clause integer as flags string as symbol string as resolved newline

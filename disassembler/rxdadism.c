@@ -138,21 +138,39 @@ static size_t encode_print(char* buffer, size_t buffer_len, const char* string, 
 
 /* Preserve snprintf-style length reporting while reserving a terminator at
  * every capacity, including the exact closing-quote boundary. */
-size_t rxda_quote_text(char *buffer, size_t capacity,
-                       const char *source, size_t length) {
+static size_t rxda_quote_delimited(char *buffer, size_t capacity,
+                                    const char *source, size_t length,
+                                    char delimiter) {
     size_t encoded;
     size_t copied;
     if (capacity < 2u) {
         encoded = encode_print(NULL, 0u, source, length);
         if (capacity) buffer[0] = 0;
     } else {
-        buffer[0] = '"';
+        buffer[0] = delimiter;
         encoded = encode_print(buffer + 1u, capacity - 2u, source, length);
         copied = encoded < capacity - 2u ? encoded : capacity - 2u;
-        if (copied < capacity - 2u) buffer[1u + copied++] = '"';
+        if (copied < capacity - 2u) buffer[1u + copied++] = delimiter;
         buffer[1u + copied] = 0;
     }
     return encoded > SIZE_MAX - 2u ? SIZE_MAX : encoded + 2u;
+}
+
+size_t rxda_quote_text(char *buffer, size_t capacity,
+                       const char *source, size_t length) {
+    return rxda_quote_delimited(buffer, capacity, source, length, '"');
+}
+
+/* CHAR accepts the existing one-byte escape spellings, not STRING's arbitrary
+ * hex escape form. Leave the historical raw spelling for unmapped bytes. */
+static size_t rxda_quote_character(char *buffer, size_t capacity, char value) {
+    switch (value) {
+        case 0: case '\n': case '\t': case '\a': case '\b': case '\f':
+        case '\r': case '\v': case '\'': case '"': case '\\': case '?':
+            return rxda_quote_delimited(buffer, capacity, &value, 1u, '\'');
+        default:
+            return (size_t)snprintf(buffer, capacity, "'%c'", value);
+    }
 }
 
 /* Encodes a binary array to a hex string buffer. Like snprintf() it returns the number of characters
@@ -675,7 +693,8 @@ static size_t disassemble_operand(bin_space *pgm,
                                            FLOAT_CONST_VALUE(pgm->const_pool, pgm->binary[index].index));
             break;
         case OP_CHAR:
-            out_len = snprintf(buffer, buffer_len, "\'%c\'", pgm->binary[index].cconst);
+            out_len = rxda_quote_character(buffer, buffer_len,
+                                            pgm->binary[index].cconst);
             break;
         case OP_STRING:
             ix = pgm->binary[index].index;

@@ -17,10 +17,12 @@ baseline. Diagnosis precedes product edits; do not invent another proof framewor
 new opcode matrix, ISA or native frontend. Existing ordinary work/memory limits
 and independent handwritten/runtime/atomicity oracles remain binding.
 
-The requested next vision is to complete the defined shared algorithms for both
-compiler IR and target analysis, then use them in a research RXAS assembler
-implemented in L/B. The approved sparse-SSA increment below covers the shared
-algorithm and its two adapters, not that assembler implementation.
+The completed selected milestone delivers a research RXAS assembler implemented
+in L/B with optimization OFF, including compatible RXBIN 007 output. It reuses
+the prepared source grammar and generated catalogue, and does not invoke the
+native assembler to encode its input. The completed milestone below owns that
+increment. The approved sparse-SSA increment below covers the shared algorithm
+and its two adapters, separately from assembler construction.
 The compiler-prepared inlining increment below selects one bounded compiler IR
 consumer and a mechanical linker adapter. Assembler/optimization-level selection
 remains separate; the general RXAS inliner stays stopped.
@@ -47,7 +49,124 @@ improvement, not incremental shared-library gains alone. That is a reconsiderati
 threshold, not a newly commissioned benchmark or optimization campaign. Shared
 repairs may help a future lightweight linker, but that benefit is unmeasured.
 
-## Current action — operational shared RXAS optimization (block 1)
+## Current action — research RXAS milestone 1 (optimization OFF)
+
+**Done — qualified local research milestone.** Deliver a usable optional research
+assembler for the complete current public RXAS grammar and RXBIN 007 format,
+including their metadata, symbol/fixup and physical procedure layout contracts.
+This is one coherent reviewed implementation, bounded milestone qualification
+and local commit before work on a Level L optimizer equivalent to legacy RXAS.
+Complete grammar coverage does not mean exhaustive combinations of every opcode
+and operand. Native opcode/format and metadata owners remain the contract; a
+native implementation accident is not a correctness oracle.
+
+**Design checkpoint:** the edit is source-record construction, binary encoding
+and an opt-in command/install route. Its observable duty is faithful assembly:
+preserve literal bits, authored registers and ordered instructions, physical
+labels/PROC aliases/fallthrough, references and RXBIN metadata/feature identity.
+The weakest shared facts are the prepared grammar, generated public opcode
+catalogue, checked physical records and existing binary-format definitions.
+Level L owns assembly choices, physical layout and fixups; the existing common
+`rxbin` owner retains semantic-graph construction and checked encoding under
+[format ownership](../../../docs/ai-context/RXBIN_007_SEMANTIC_GRAPH.md#5-common-binutils-ownership).
+The reviewed private binding accepts resolved cells and RXC7/RXD7 records; it
+introduces no native RXAS parser, optimizer or selected assembly service. Level L
+chooses constants, metadata, symbols and layout. The binding materializes those
+records through the common graph/codec owner and returns one fresh binary.
+Its seed/output limits are logical units, not native graph CPU fuel.
+Optimization OFF invokes no cleanup, point analysis, assignment or register
+renaming. Exclude the stopped general inliner, new linker work, the legacy-
+equivalent optimizer, advanced tuning, new syntax/ISA/ABI and new platforms.
+Independent handwritten local, cross-module and numeric targets define the
+required machine work and outcomes; captured native output is comparison
+evidence only.
+
+The physical assembler route must not inherit the optional optimizer's typed
+profile exclusions for same-start PROC aliases or implicit inter-procedure
+fallthrough. Source parsing/catalogue generation have one owner, reused by
+physical and typed consumers where compatible. The assembler retains opaque
+compiler inline payloads without proving them. Its use of the shared RXBIN 007 writer preserves
+the current feature-bit, constant-pool, relocation, exposure, initializer,
+provider/autoload, source/TRACE and inline/cold metadata contracts. No temporary
+native encoding bridge is milestone completion.
+
+**Accepted TRACE source decision:** retire `.traceevent` value-source `K`, whose
+integer operand was a native constant-pool byte offset. Both native and Level L
+RXAS source admission reject it, irrespective of the numeric operand. Do not
+introduce portable-symbol syntax or a shadow native-offset pool. Existing
+RXBIN 007 `K` records remain readable/writable through the unchanged binary
+codec; that compatibility does not admit legacy `K` dump text as RXAS source.
+One maintained negative source witness qualifies the retirement separately
+from frozen native-OFF controls for unchanged source forms.
+
+**Literal-construction clarification:** CHAR is one decoded byte under the
+existing accepted token spellings and shared string escape owner. The former
+native constructor's `\n` to backslash mapping is a confirmed defect, not the
+independent oracle: the selected witness requires byte 10 and plain `A` requires
+65. Compare this fixture with the corrected current native control; keep the
+old native result classified as wrong. No new token grammar or ISA is selected.
+Binary64 fields retain signed zero, true subnormals and explicit NaN payload
+bits; a `nan(bits)` spelling must actually encode a NaN. The private scalar
+field codec reuses the established native conversion owner rather than changing
+the runtime numeric-key parser's separate range behavior.
+
+The coordinator has reviewed the frontend/backend/command composition contract
+before product edits. Existing explicit preparation/work/storage allowances
+must bound owned construction and publication, with no silent larger retry.
+Invalid input, exhausted requests and output failure preserve the last good
+destination; a subsequent valid request remains usable. The CLI uses the
+existing atomic output owner and stable logical source identity. Preparation,
+encoding and publication costs are reported separately from execution of the
+generated program; logical allowances are not whole-process CPU/RSS claims.
+
+Qualification is local macOS ARM64 in one normal configuration with one concrete
+VM. Reuse unchanged prepared native tools/runtime and the maintained hand
+targets. Select a finite representative public-native-assembler fixture panel
+by distinct grammar/format risks: literal constructors and exact bits, all
+metadata families, symbols/forward fixups, physical aliases/fallthrough and
+feature-bearing operand formats. Check independent expected structure first,
+then canonical disassembly and native linker/VM interoperability. Inspect a
+simple OFF output for instruction/register identity and absence of optimizer
+machinery. Test malformed/limit/last-good/reuse controls and a fresh/repeated
+installed-only consumer with no native assembler at invocation time.
+
+The coordinator obtains an early representative preparation/assembly timing,
+including an estimate of grammar-regeneration/rebuild cost, before scheduling
+the finite panel. Report incidental assembly and generated-program timings in
+conversation; do not retain timing/run tables. Reuse valid prepared stages and
+batch material fixes before final qualification. This research milestone has
+no production performance verdict gate. Broad C/B/G suites, new host/platform
+qualification and a full sanitizer matrix are outside this panel. The private
+common-codec binding receives focused native ownership checks and its maintained
+sanitizer control after functional qualification; actual sanitizer findings retain
+their owning worklist/closure requirements.
+
+| Stable criterion | Observable outcome / current status |
+|---|---|
+| **RXM1-AC01 — complete public ingress** | Prepared grammar/catalogue reuse accepts the complete current public RXAS syntax, including literal/declaration/metadata forms and physical PROC aliases/fallthrough. Rejected runtime-only mnemonics, malformed input and unresolved/duplicate symbols retain explicit diagnostics. Representative maintained fixtures and owning-source review cover each distinct grammar family. **Done for the selected local macOS ARM64 normal Debug qualification.** |
+| **RXM1-AC02 — independent RXBIN 007 output** | L/B assembly construction/layout/fixups and the common RXBIN graph/codec owner produce compatible current RXBIN 007 instructions, literal bits, constants, feature bits, exposures and metadata without native RXAS invocation or a duplicate serializer. Independent structure, canonical disassembly and native linker/VM consumers qualify the binary boundary. **Done within the selected local qualification.** |
+| **RXM1-AC03 — genuine optimization OFF** | Authored executable order, registers, physical entries and required metadata are preserved. No optimizer, point analysis, assignment/register renaming or inliner runs. Representative simple and handwritten local/cross/numeric cases retain their independent required shape and behavior. **Done within the selected local qualification.** |
+| **RXM1-AC04 — bounded atomic lifecycle** | Explicit construction/publication allowances, invalid input, exact/short limits, file/output failures and repeated requests have truthful outcomes. Failure preserves the last good destination and valid reuse succeeds; no silent allowance reset or native fallback. **Done for public service/command controls and the independent native byte frontier.** |
+| **RXM1-AC05 — usable optional delivery** | The opt-in command and library build/install closure use existing TARGET_IO registration, preserve default minimal consumers and support fresh/repeated installed-only assembly. The installed research invocation requires no native assembler; bootstrap construction remains explicit. **Done for the selected local packed-command and installed-library consumers.** |
+| **RXM1-AC06 — finite milestone qualification** | Independent source/emission review, fixed handwritten targets, selected representative native grammar/format fixtures, one-VM/link interoperability and failure/install controls pass on frozen coherent inputs. Early preparation/assembly and generated-program timings are reported with limits. Owning guides and this plan describe delivered scope for one reviewed local commit. **Done for selected macOS ARM64 normal Debug qualification, installed consumers and the focused maintained Apple AddressSanitizer native-codec control; no finding was reported. Final bounded source/docs review covers the coherent authorized commit scope.** |
+
+| Stable step | Status, dependencies and boundary |
+|---|---|
+| **RXM1-STEP01 — done** | Full milestone contract, exact private codec/service/command APIs and finite risk panel have coordinator clearance before product edits. Independent maintained hand/format expectations and a frozen native-OFF comparison baseline are prepared; AC01–06. |
+| **RXM1-STEP02 — done** | Full physical source construction, common-owner RXBIN 007 encoding and the optional command/install closure are implemented, including the necessary CHAR, TRACE K-source and binary64 constructor repairs. OFF bypasses analysis/optimization; serves AC01–05, with final qualification and commit owned by STEP04. |
+| **RXM1-STEP03 — done** | Coherent source and first representative RXBIN output have independent review against authored expectations. Representative preparation/assembly and generated-program timings were reported; material source repairs are batched and unchanged preparation is reused. This early proof does not close milestone acceptance; AC01–04/06. |
+| **RXM1-STEP04 — done** | Selected finite hand/fixture/interoperability/failure/install and native-component checks qualify the frozen inputs. Required repairs and affected replays are complete; enduring guides and final bounded review cover one coherent local commit of authorized paths; AC01–06. |
+
+Milestone 1 does not close the broader **TGT-AC01–12 / TGT-STEP01–08** profile.
+**Legacy-equivalent Level L optimization remains open and has not started.**
+It is the following separate milestone;
+advanced optimization/tuning and a new linker remain later work. Existing
+unverified compiler, platform, sanitizer, production replacement and release
+criteria remain unchanged.
+
+<a id="current-action--operational-shared-rxas-optimization-block-1"></a>
+
+## Completed increment — operational shared RXAS optimization (block 1)
 
 **Done — locally qualified research increment.** One reusable service and
 opt-in command compose prepared L parsing, checked target construction, the
@@ -994,10 +1113,11 @@ unmet outcomes; the current CIR section owns the narrower selected contract.
 
 ## Future complete Level L target-toolchain profile
 
-The requested direction is a research RXAS assembler implemented in L/B after
-the defined shared foundation is complete, with algorithms reusable at compiler
-IR as well as target level. No assembler/reassembler/linker implementation is
-commissioned by this proposal. Numeric optimization levels should eventually
+The completed [research RXAS milestone 1](#current-action--research-rxas-milestone-1-optimization-off)
+delivers the optimization-OFF assembler increment from this wider profile, using
+the completed shared foundation. The remaining reassembler/linker and later
+optimization implementation are not commissioned by this profile. Algorithms
+remain reusable at compiler IR as well as target level. Numeric optimization levels should eventually
 select capabilities by measured cost and output quality: for example, 0 none,
 1 cheap local cleanup, 2 ordinary procedure analysis and optimization,
 and 3 maximum optimization where slower analysis is acceptable. Analysis strategy

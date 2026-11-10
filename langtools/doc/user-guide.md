@@ -3055,6 +3055,7 @@ The core `rxfnsl.rxbin` image supplies parsing, trees, `llir` and
 | Prepare compiler-owned inline entry/exit mechanics | `llrxasinline` | `rxfnsl-rxas.rxbin` | `rxfnsl_rxas` |
 | Construct and analyse typed RXAS, normalize or clean it up | `lltarget`, `lltargettransfer`, `lltargetcfg`, `lltargetflow`, `llrxasssa`, `lltargetcleanup` | `rxfnsl-target.rxbin` | `rxfnsl_target` |
 | Read or render ordinary RXAS text | `llrxasinput`, `llrxasoutput` | `rxfnsl-target-io.rxbin` | `rxfnsl_target_io` |
+| Assemble public RXAS to RXBIN 007 with optimization OFF | `llrxasassemble` | `rxfnsl-rxas-assemble.rxbin` | `rxfnsl_rxas_assemble` |
 | Run admitted IR with host-defined operations | `llirexecute` | `rxfnsl-execute.rxbin` | `rxfnsl_execute` |
 
 Analysis depends on core; execution depends on core and analysis. The RXAS
@@ -3065,7 +3066,8 @@ the modules your application uses when importing and linking. The
 the generator and separately installed tool helpers.
 
 The optional **Level L RXAS services** supply typed construction, analysis,
-cleanup and text adapters; they are not a standalone Level L/B assembler.
+cleanup and text adapters. A separate optional research assembler supplies the
+physical RXAS-to-RXBIN 007 route with optimization OFF.
 Target services depend on core, analysis and RXAS support. Target I/O also uses
 the prepared grammar and the separately installed `llrxastext.rxbin` helper.
 Imports and runtime links need the selected images plus their dependency closure.
@@ -3080,11 +3082,48 @@ cmake --build cmake-build-debug --target stage-product
 cmake --install cmake-build-debug --prefix /chosen/prefix
 ```
 
-This installs both `rxfnsl-target.rxbin` and `rxfnsl-target-io.rxbin` with their
-existing core, analysis, RXAS and helper dependencies. The option defaults to
+This installs `rxfnsl-target.rxbin`, `rxfnsl-target-io.rxbin`, the separate
+`rxfnsl-rxas-assemble.rxbin`, `llrxas`/`llrxasopt` commands and their core,
+analysis, RXAS, helper and private codec-provider dependencies. The option defaults to
 `OFF`: `stage-l-libraries` still prepares the four ordinary SDK images, and
 minimal parser users acquire no target dependency. An explicit build of
 `rxfnsl_target` remains available without opting into target installation.
+
+### Assemble RXAS with optimization OFF
+
+With `CREXX_BUILD_TARGET_IO=ON`, build the `llrxas` target or use the installed
+command:
+
+```sh
+llrxas -n -o program.rxbin program.rxas
+rxlink -o application program.rxbin
+rxvm application.rxbin
+```
+
+`llrxas` defaults to optimization OFF, so `-n` is optional. The output filename
+is required and used exactly. The command accepts the current public RXAS
+syntax, preserving physical procedure aliases/fallthrough, registers,
+instructions, literal bits and metadata. No native assembler, optimizer,
+point-flow analysis or register assignment runs when it assembles a file.
+The native toolchain bootstraps the research implementation.
+
+`--work N` and `--bytes N` select positive decimal construction caps, defaulting
+to 1,000,000 work units and 64MiB logical bytes. A larger authored input may
+need an explicit larger cap; a refusal never retries with another allowance.
+Grammar/parser policy and the common codec's format/graph checks remain separate.
+Reported logical work and bytes are not whole-process CPU or memory measurements.
+Invalid input, limits and publication failure return nonzero and preserve an
+existing destination. A successful result is a complete RXBIN 007 file.
+
+For a library request, import `llrxasassemble`, use its
+[`service.assemble` contract](rxas-design.md#assemble-physical-rxas-with-optimization-off)
+and link the selected assembler image plus its documented dependency closure.
+The installed library client can select the installed `bin/providers`
+directory with the VM's `--provider-path`; the packed `llrxas` command already
+contains its providers.
+This is the research milestone's OFF route. Legacy-equivalent optimization,
+advanced optimization, new platforms and production replacement are separate
+work in the [toolchain plan](../../research/level-l/toolchain/PLAN.md#current-action--research-rxas-milestone-1-optimization-off).
 
 <a id="rxas-cleanup-and-analysis-strategies"></a>
 

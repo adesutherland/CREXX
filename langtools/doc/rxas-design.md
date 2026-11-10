@@ -395,6 +395,87 @@ resume after that RET or enter its departed procedure's handler; normal return,
 outward exits and ABI/COPY/lifetime effects remain. This is native execution
 contract integration, not a RET opcode permission list or scalar/flag coupling.
 
+## Assemble physical RXAS with optimization OFF
+
+The optional `rxfnsl-rxas-assemble.rxbin` image supplies
+`llrxasassemble..service`. It accepts the current public RXAS syntax and returns
+RXBIN 007 through the common binutils graph/codec owner. Level L owns source
+admission, operand selection, constants, symbols, metadata, physical layout and
+fixups. It invokes no native RXAS parser or assembler. Existing native tools
+bootstrap its implementation.
+
+```rexx
+import llrxasassemble
+
+assembler_service = .llrxasassemble..service()
+assembled = assembler_service.assemble(source as .binary,'client.rxas','client:assembly')
+if assembled.status() = 'ok' then output = assembled.output()
+else say assembled.diagnostic()
+```
+
+`service.assemble(source,name,artifact,work=1000000,bytes=67108864,?limits)`
+requires explicit stable logical source and artifact identities. A result owns
+`status` (`ok`, `invalid` or `limit`), `diagnostic`, `usedwork`, `usedbytes` and
+an `llir.output`. Only `ok` supplies publishable binary output. Independent or
+failed later calls cannot mutate an earlier result. The command publishes that
+output through `llfileoutput`; failures preserve the previous destination.
+
+Optimization is OFF. No cleanup, point analysis, assignment, register renaming
+or inliner is constructed. This route preserves physical same-start procedure
+aliases, fallthrough, ordered instructions, registers, forward fixups, exact
+literals and all supported metadata. It does not convert the source to the
+typed optimizer's more restrictive function/control model. Opaque compiler
+inline payloads remain opaque; assembling them does not certify their meaning.
+The retired TRACE value-source `K` source form is rejected by both assemblers;
+its old native pool offset has no portable source spelling. Existing RXBIN 007
+`K` binary records keep their codec compatibility. No shadow native-offset pool
+or new syntax is introduced by the research assembler.
+
+`llrxasinput..reader.records(source,module,artifact,?limits,entries=1000000,
+bytes=67108864,work=1000000)` reuses the prepared grammar and returns an immutable
+`llrxasrecords.module`. Its source declaration ordinals and spans describe
+authored physical records, never inferred control-flow facts. Status `0` is
+complete, `1` is invalid and `2` is a resource refusal. Failed modules expose no
+partial records. The existing `reader.parse` remains the strict typed-target
+adapter; ordinary optimizer callers retain their existing profile and closure.
+
+Construction uses the explicit work/logical-byte caps with no larger retry.
+The prepared grammar and lexer/parser policies retain their separate named
+bounds. The private `rxllbincodec` provider borrows already resolved cells and
+RXC7/RXD7 records synchronously, materializes them through common `rxbin`, then
+returns fresh binary output. Native pool/cell/output reservation is reported;
+common semantic-graph construction retains its own checked format limits.
+An adjacent private scalar primitive preserves binary64 field conversion,
+including signed zero and subnormals. Level L still selects literal kinds,
+checks explicit NaN payloads and decides promotions; the primitive parses no
+RXAS records or symbols. Runtime numeric-key conversion retains its separate
+range policy.
+These are logical construction bounds, not a process RSS or native CPU cap.
+No format, graph algorithm, native parser or optimizer is duplicated in Level L.
+
+`CREXX_BUILD_TARGET_IO=ON` selects the new image, native provider package and
+`llrxas` command. The command's packed executable statically owns the required
+codec/filesystem providers and does not need native `rxas` when invoked. The
+library service's installed closure includes `rxllbincodec`; existing typed I/O,
+text optimization and minimal RXAS packages gain no codec dependency. Wider
+platform, optimization and replacement acceptance remain separate in the
+[milestone](../../research/level-l/toolchain/PLAN.md#current-action--research-rxas-milestone-1-optimization-off).
+
+Selected local functional qualification uses macOS ARM64 normal Debug and one
+application VM, `rxbvm`. It covers independent local/cross/numeric hand targets,
+actual G source consumers, the generated public mnemonic/signature inventory,
+representative grammar/metadata/physical-layout fixtures, canonical disassembly,
+native linker/VM interoperability, refusal/reuse controls and fresh/repeated
+installed command/library consumers. Partial metadata catalogues retain their
+own standalone-VM oracle rather than being treated as complete linked interface
+programs. This is finite research qualification, not exhaustive opcode
+combinations, broader compiler/platform assurance, optimization or release
+readiness. The focused maintained Apple AddressSanitizer control covers the
+native resolved-record codec and its failure/cleanup boundary, with no finding
+reported. It does not qualify a full sanitizer matrix or Linux LSan; Apple leak
+detection is unsupported. The plan records this selected assurance and local
+milestone closure.
+
 ## Compose target optimization
 
 The optional target-I/O image includes `llrxasopt`, a composition service for

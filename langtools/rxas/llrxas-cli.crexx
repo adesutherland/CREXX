@@ -1,0 +1,81 @@
+/* cREXX License (MIT). Optional Level L RXAS assembler command. */
+options levelb
+import rxfnsb
+import llrxasassemble
+import llfileoutput
+import llsource
+
+main: procedure = .int
+  arg argv = .string[]
+  sourcefile = ''; destination = ''; work = 1000000; bytes = 67108864
+  workoption = 0; bytesoption = 0; i = 1
+  do while i <= argv[0]
+    option = argv[i]
+    if option = '-h' | option = '--help' then do; call usage(); return 0; end
+    if option = '-n' then nop
+    else if option = '-o' | option = '--work' | option = '--bytes' then do
+      if i = argv[0] then do; say 'LL_RXAS_OPTIONS: missing value for ' || option; return 2; end
+      i = i + 1
+      select option
+        when '-o' then do
+          if destination <> '' then do; say 'LL_RXAS_OPTIONS: repeated -o'; return 2; end
+          destination = argv[i]
+        end
+        when '--work' then do
+          if workoption then do; say 'LL_RXAS_OPTIONS: repeated --work'; return 2; end
+          workoption = 1; work = positivework(argv[i])
+          if work < 1 then do; say 'LL_RXAS_OPTIONS: --work requires a positive decimal integer'; return 2; end
+        end
+        when '--bytes' then do
+          if bytesoption then do; say 'LL_RXAS_OPTIONS: repeated --bytes'; return 2; end
+          bytesoption = 1; bytes = positivework(argv[i])
+          if bytes < 1 then do; say 'LL_RXAS_OPTIONS: --bytes requires a positive decimal integer'; return 2; end
+        end
+      end
+    end
+    else if left(option,1) = '-' | sourcefile <> '' then do; call usage(); return 2; end
+    else sourcefile = option
+    i = i + 1
+  end
+  if sourcefile = '' | destination = '' then do; call usage(); return 2; end
+  do
+    source = readbinary(sourcefile); name = basename(sourcefile)
+    assembler_service = .llrxasassemble..service()
+    assembled = assembler_service.assemble(source,name,'llrxas:' || name,work,bytes)
+    say 'LL_RXAS: ' || name || ': ' || assembled.status() || '|work=' || assembled.usedwork() || '|bytes=' || assembled.usedbytes()
+    if assembled.status() <> 'ok' then do
+      say name || ': ' || llsource..diagnostic(source,assembled.erroroffset(),'LL_RXAS',assembled.diagnostic())
+      return 1
+    end
+    message = llfileoutput..publish(assembled.output(),destination)
+    if message <> '' then do; say message; return 1; end
+  on signal as problem
+    say 'LL_RXAS_INPUT: ' || sourcefile || ': ' || problem.name() || ': ' || problem.message()
+    return 1
+  end
+  return 0
+
+usage: procedure = .void
+  say 'Usage: llrxas [-n] [--work N] [--bytes N] -o output.rxbin input.rxas'
+  say 'Research RXAS assembly; optimization is OFF.'
+  return
+
+/** Parse a positive decimal cap without a lossy numeric conversion. */
+positivework: procedure = .int
+  arg text = .string
+  value = 0
+  do i = 1 to length(text)
+    digit = pos(substr(text,i,1),'0123456789') - 1
+    if digit < 0 then return 0
+    if value > (9223372036854775807 - digit) <idiv> 10 then return 0
+    value = value * 10 + digit
+  end
+  return value
+
+/** Diagnostics and module identity do not expose host scratch directories. */
+basename: procedure = .string
+  arg path = .string
+  do i = length(path) to 1 by -1
+    if substr(path,i,1) = '/' | substr(path,i,1) = '\' then return substr(path,i + 1)
+  end
+  return path

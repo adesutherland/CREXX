@@ -2,6 +2,20 @@
 
 The `rxas` assembler is responsible for translating human-readable Intermediate Representation (IR) assembly (`.rxas`) into packed executable bytecode (`.rxbin`) consumed by the `rxvm` interpreter.
 
+The separate optional research command `llrxas` implements the current public
+RXAS syntax with optimization OFF. It uses the prepared Level L grammar and
+generated opcode catalogue, preserves physical procedures/aliases/fallthrough,
+and owns operand binding, constants, metadata, layout and fixups in Level B.
+Its private `rxllbincodec` provider passes only resolved cells and existing
+RXC7/RXD7 records to the common binutils semantic-graph/codec owner. It invokes
+no native RXAS parser or assembler, no optional analysis and no register
+renaming. Existing native tools bootstrap its image; ordinary invocation needs
+no native assembler. This does not implement legacy-equivalent optimization or
+replace the native tool. The [service contract](../../langtools/doc/rxas-design.md#assemble-physical-rxas-with-optimization-off)
+and [qualified milestone](../../research/level-l/toolchain/PLAN.md#current-action--research-rxas-milestone-1-optimization-off)
+own its optional package, bounds and qualification scope. The native pipeline
+and encoding profiles described below remain native-tool contracts.
+
 RXAS `-E encoding` selects assembly input encoding before opening files.
 Desktop input remains UTF-8; explicit CMS/TSO raw profiles use the shared
 [seven-page platform codec](../planning/beta-3/text-boundary-2026-09-28.md).
@@ -389,8 +403,13 @@ compound name, `L` literal, `O` binary operation, `P` prefix operation, `F`
 function result, and `M` message. The TRACE exit handler maps those to classic
 prefixes such as `>=>`, `>V>`, `>C>`, `>L>`, `>O>`, `>P>`, `>F>`, and `+++`.
 The mode mask controls visibility in modes such as Results and Intermediates.
-`value-source` is `R` for a register, `K` for a constant-pool value, or `N`
-when no value is attached. Register-backed events must name an actual available
+In current RXAS source, use `value-source` `R` for a register or `N` when no
+value is attached. The former `K` source form used an integer native
+constant-pool byte offset and is retired: both assemblers reject it regardless
+of that integer, including `-1`. There is no portable-symbol replacement or
+shadow native-offset map. Existing RXBIN 007 `K` records retain binary
+read/write compatibility; a legacy `K` disassembly is not an admitted RXAS
+source form. Register-backed events must name an actual available
 register at that address; handlers must not infer values from source text or
 scope metadata.
 
@@ -645,6 +664,14 @@ string operands are unescaped and validated before entering the constant pool;
 invalid UTF-8 is an assembly error with guidance to use `0x...` binary
 literals. Use `load rDst,0x...`, `freadb`, `fwriteb`, `sockrecvb`, or
 `socksendb` for arbitrary bytes.
+
+Single-quoted CHAR operands denote exactly one decoded byte. Accepted spellings
+reuse the existing string escape decoder, so `say '\n'` encodes newline byte
+10, while plain `say 'A'` encodes byte 65. Unknown escapes or a decoded width
+other than one byte are errors. This repairs the former native token constructor
+that returned a leading backslash without decoding; no character-token grammar
+or ISA change is introduced. RXDAS uses its existing quote/escape owner to render
+the accepted mapped byte escapes, including newline, back into character source.
 
 ### Symbol Tracking (AVL Trees)
 

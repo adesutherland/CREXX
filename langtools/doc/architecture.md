@@ -25,7 +25,7 @@ VM toolchain. The Level L specification language remains `options levell`.
 | `lib/rxfnsl/analysis/` | Optional graph observation/indexing, liveness, generic and persistent SSA, typed-IR adapters and structured effect proofs. |
 | `lib/rxfnsl/rxas/` | Optional RXAS instruction catalogue, checked records and register assignment. |
 | `lib/rxfnsl/target/` | Optional typed RXAS records, transfer/CFG/point/SSA facts, ownership, normalization and cleanup. |
-| `lib/rxfnsl/target/io/` | Optional Level L RXAS grammar, text input and text output adapters. |
+| `lib/rxfnsl/target/io/` | Optional Level L RXAS grammar, physical records, typed text adapters and separate assembler composition. |
 | `lib/rxfnsl/execute/` | Optional neutral IR execution with trusted host handlers. |
 | `lib/rxfnsl/unicode/` | Pinned Unicode property data and its build inputs. |
 | `research/level-l/compilers/` | Source-language grammars, semantic families, frontends, selectors, compiler services and language runtime adapters. |
@@ -49,14 +49,16 @@ make it a runtime dependency of every Level L program.
 | `rxfnsl-rxas.rxbin` | `rxfnsl_rxas` | `llrxascatalog`, `llrxas` and `llrxasinline`; depends on `library.rxbin`. |
 | `rxfnsl-execute.rxbin` | `rxfnsl_execute` | `llirexecute`; depends on core, analysis and `library.rxbin`. |
 | `rxfnsl-target.rxbin` | `rxfnsl_target` | Typed RXAS target records, analyses and cleanup; depends on core, analysis, RXAS and `library.rxbin`. |
-| `rxfnsl-target-io.rxbin` | `rxfnsl_target_io` | `llrxasgrammar`, `llrxasinput`, `llrxasoutput` and `llrxasopt`; depends on target, analysis, RXAS, core, `llrxastext.rxbin` and `library.rxbin`. |
+| `rxfnsl-target-io.rxbin` | `rxfnsl_target_io` | `llrxasgrammar`, `llrxasrecords`, `llrxasinput`, `llrxasoutput` and `llrxasopt`; depends on target, analysis, RXAS, core, `llrxastext.rxbin` and `library.rxbin`. |
+| `rxfnsl-rxas-assemble.rxbin` | `rxfnsl_rxas_assemble` | `llrxasassemble`; depends on target I/O and its existing closure, plus the private `rxllbincodec` provider for the common RXBIN graph/codec. |
 | `rxlanglib.rxbin` | `rxlanglib` | Specification frontend `llfront` and generation service `llgenerate`; depends on core and the B runtime. |
 | `llrxastext.rxbin`, `llbinmeta.rxbin`, `llfileoutput.rxbin` | Corresponding module name | Separate tool helpers for records, binary metadata and publication; the file publisher also uses the filesystem provider. |
 
 `stage-l-libraries` prepares the four SDK images. `stage-l-tools` prepares the
 generator and tool libraries. Both are in normal `stage-product`.
-`CREXX_BUILD_TARGET_IO=ON` additionally includes both target images and their
-helper closure in normal build/stage/install preparation; the default remains
+`CREXX_BUILD_TARGET_IO=ON` additionally includes both target images, the separate
+assembler image, `llrxas`/`llrxasopt` commands and their helper/provider closure
+in normal build/stage/install preparation; the default remains
 the four SDK images and tools above. Research
 compiler products require their opt-in stage and install component. The
 [bootstrap guide](bootstrap.md) describes the build prerequisites and standalone
@@ -112,8 +114,9 @@ not automatic fallbacks. See the [backend tutorial](user-guide.md#choose-a-backe
 Generation emits either RXAS loaders, readable Level B source or an inspection
 graph. A generated module exports `NAMESPACE..language()`, returning an
 `lllanguage..definition`. Loaders use public SDK operations rather than embedding
-native object layouts. RXAS and RXLINK retain binary serialization and linking;
-Level L has no direct RXBIN writer.
+native object layouts. The common `rxbin` library retains binary serialization
+and semantic-graph construction; RXLINK retains linking. The optional research
+assembler below uses that same codec rather than a Level L serializer.
 
 ### Packed images and lexical reuse
 
@@ -319,8 +322,18 @@ No automatic strategy or full-budget fallback is implemented. See the
 
 Text parsing/emission belongs to `llrxasinput`/`llrxasoutput` in the separately
 selected target-I/O image. These producer libraries are not runtime dependencies
-of the static application they emit, and they do not implement a new assembler.
-The same image's `llrxasopt` service composes those owners with existing target
+of the static application they emit. `llrxasinput` exposes distinct physical
+records and strict typed-target adapters over one prepared grammar.
+The separate `llrxasassemble` image binds physical records directly, preserving
+same-start procedures and fallthrough without optional analysis. It selects
+symbols/constants/metadata/layout/fixups in Level L and passes only resolved
+cells and existing RXC7/RXD7 records through the private `rxllbincodec` binding
+to common `rxbin`. The `llrxas` command packs this closure, including its native
+providers; ordinary invocation needs no native assembler. Optimization is OFF:
+no cleanup, point flow, assignment or register renaming runs. The existing typed
+and text consumers do not acquire the codec provider. See the
+[physical assembler contract](rxas-design.md#assemble-physical-rxas-with-optimization-off).
+The target-I/O image's `llrxasopt` service composes those owners with existing target
 cleanup and assignment. The optional `llrxasopt` command adds file input and
 atomic publication, with no optimizer of its own. Input preparation has a separate
 5M-work profile. Cleanup and rendering each default to 1M work; the command can
@@ -334,7 +347,7 @@ This optional composition is locally qualified on macOS ARM64 normal Debug with
 one application VM, independent compiler/hand values, metadata/failure controls
 and an installed command consumer. Disabled cleanup/native legacy correctness
 and explicitly budgeted higher cleanup are separate qualified routes. Full
-assembler implementation, optimization tiers and broader qualification remain
+optimization beyond the OFF assembler, optimization tiers and broader qualification remain
 future work. Large compiler cleanup cost remains an open shared-owner algorithmic
 defect, and residual loop staging/branch work is an optimization limit rather
 than an extra semantic duty.

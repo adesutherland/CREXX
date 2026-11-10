@@ -448,6 +448,12 @@ The generic Level L SDK is `lib/rxfnsl/`, delivered as `rxfnsl.rxbin`. Tool
 implementation, bootstrap and command code live in `langtools/`; clients of
 `llfront` or `llgenerate` explicitly import/link `rxlanglib.rxbin`. Generic tool
 helpers have their own `llrxastext`, `llbinmeta` and `llfileoutput` packages.
+With `CREXX_BUILD_TARGET_IO=ON`, the separate research assembler image
+`rxfnsl-rxas-assemble.rxbin` supplies `llrxasassemble` and the packed `llrxas`
+command. Level B owns physical assembly; its private `rxllbincodec` provider
+reuses the common compiled `rxbin` semantic graph and encoder. The existing
+typed-reader/text-optimizer image and minimal RXAS catalogue retain their
+separate closures. See the [RXAS service ownership](../../langtools/doc/rxas-design.md#assemble-physical-rxas-with-optimization-off).
 Experimental C/G compiler packages belong to `research/level-l/compilers/` and
 are not dependencies of the SDK or generator. See the
 [SDK user guide](../../langtools/doc/user-guide.md) and
