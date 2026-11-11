@@ -26,6 +26,17 @@ frontier construction, refuelling, and transport remain contested. Scouts can
 carry messages initially; a smaller packet boat is a later option if simultaneous
 operations need a separate courier role.
 
+## Delivery architecture
+
+The intended player interface is a website. The first playable may use the
+ANSI console host so that orders, delayed reports, side-specific knowledge,
+and game outcomes can be tested before the game's graphical projection is
+authored. GTK is a useful intermediate host when the game has a graphical
+view. The shared UI already has GTK and browser scene support; this example
+does not yet use it. The Level G game model and semantic commands stay the
+same across hosts, while each host projects supported controls in its own way.
+The choice between local browser Wasm and a hosted game session remains open.
+
 ## First playable boundary
 
 **The First Prospect** starts after the first useful deposit has been surveyed.
@@ -49,9 +60,10 @@ The first playable should establish these observable behaviours:
 4. The monitor's carrier, delivery, assembly, and activation have distinct
    states. Opposing action can delay activation without requiring a full
    shipbuilding or ground-combat model.
-5. The game can be played through the shared UI session with a system-and-route
-   graph, an order form, dated reports, and a staff summary. ANSI may present a
-   semantic system list; hosts receive only the active side's projected view.
+5. The initial ANSI game can be played through the shared UI session with a
+   semantic system list, order entry, dated reports, and a staff summary.
+   Later GTK and browser views can add a system-and-route graph without changing
+   the game model. Every host receives only the active side's projected view.
 
 The eventual Level G feature will own game state, side-specific knowledge,
 orders, time advancement, outcomes, and view projection. The shared UI will
