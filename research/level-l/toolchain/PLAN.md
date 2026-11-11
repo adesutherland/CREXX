@@ -49,23 +49,27 @@ improvement, not incremental shared-library gains alone. That is a reconsiderati
 threshold, not a newly commissioned benchmark or optimization campaign. Shared
 repairs may help a future lightweight linker, but that benefit is unmeasured.
 
-## Current proposal — shared grammar compaction and record materialisation
+<a id="current-proposal--shared-grammar-compaction-and-record-materialisation"></a>
+<a id="current-action--shared-grammar-compaction-and-record-materialisation"></a>
 
-**Proposed only — implementation is not approved.** After user selection,
-deliver grammar compaction and record materialisation as one coherent shared L
+## Completed shared grammar compaction and record materialisation
+
+**Done — selected local implementation and finite qualification.**
+Grammar compaction and record materialisation form one coherent shared L
 block, with the same handwritten/native/full-metadata controls and allowances.
 The accepted small hand case remains a control, not a tuning target; startup is
-separate. A material gain is not promised. Completed increments/diagnosis below
-remain qualified; optimizer/inliner work is outside this proposal.
+separate. The early matched Release comparison did not establish a material
+elapsed-time gain. Completed increments/diagnosis below remain qualified;
+optimizer/inliner work is outside this increment.
 
 **Explicit architecture choice:** generate an optional private typed/versioned
 RECORD execution bundle once after canonical LR admission, embedded in the
-existing generated grammar module. This new generated artifact needs approval;
-it is not noncanonical data hidden in old sections. Canonical LFP/LDP and
+existing generated grammar module. This new artifact is approved explicitly,
+not noncanonical data hidden in old sections. Canonical LFP/LDP and
 CFG/raw-tree identities, and ordinary tree/AST APIs, remain unchanged. Select the compact
 RECORD profile explicitly before a request; canonical parsing stays separately
 selectable. Both record profiles use the same LR engine; no runtime LR rebuild,
-third recognizer, private RXAS parser, VM/ISA or RXAS META change is proposed.
+third recognizer, private RXAS parser, VM/ISA or RXAS META change is included.
 
 **Bounded grammar route:** splice unobserved token and anonymous single-use
 sequence/choice helpers; flatten choice chains only into alternatives, never
@@ -78,11 +82,21 @@ order and published raw-tree identities on their canonical route.
 
 On compact syntax or record-semantic rejection only, release failed scratch
 and replay the existing canonical RECORD parser on the same lexed tokens for
-the authored diagnostic. Replay debits the same remaining work/entry/storage
-allowance; it cannot reset fuel, retry a resource limit or publish fallback
+the authored diagnostic. Replay shares the same remaining `parse.work` and
+`tree.entries` allowance and aggregates reported bytes; parsing has no byte cap.
+The 64MiB cap belongs to plan preparation and physical construction. Replay
+cannot reset fuel, retry a resource limit or publish fallback
 success, and never handles owner/configuration failures. Canonical acceptance
 reports a compact inconsistency. This avoids a new item-origin equivalence
 solver and retains existing diagnostic authority.
+
+`compiledrecords(canonicalLFP1,privateLRC1)` attaches the prepared sibling;
+`compactrecordplan` returns the existing `llrecords.plan` with profile epochs.
+Canonical and compact plans share one cumulative existing preparation cap.
+`parse_compact_records(tokens,compactplan,canonicalplan)` owns selection/replay.
+Generator CLI `--records canonical|compact` appends the selector after the existing
+`llgenerate.request` workers argument; canonical remains the default. Only RXAS
+grammar generation opts in; missing/invalid/repeated selectors are usage errors.
 
 **One record owner:** extend existing `llrecords` rows/fields/occurrences with
 full `.int` scalar cells and opaque numeric tags/owned bytes, retaining source
@@ -120,20 +134,28 @@ adding only typed-cell/range/lifetime/frontier and bundle/recipe risk witnesses.
 Review the result before full affected checks and one authorized local commit;
 no new opcode matrix, automatic platform/SAN campaign or timing archive follows.
 
-| Stable criterion | Observable outcome / proposed status |
-|---|---|
-| **GRCM-AC01 — shared compact execution** | The explicit versioned generated RECORD sibling has bounded recipes, checked owner/format admission and the same LR engine, with canonical grammar/tree/AST behavior retained. **Proposed; not implemented.** |
-| **GRCM-AC02 — one owned materialisation route** | Typed flat cells and anchored checked access preserve values/spans/order and owned lifetimes; public boxed publication remains explicit, compatible and budgeted, without a duplicate persistent owner. **Proposed; not implemented.** |
-| **GRCM-AC03 — diagnostics and bounded failure** | Authored diagnostics use budget-sharing canonical rejection replay only; resource limits never retry. Same caps, truthful preparation/runtime usage, owner expiry/replacement, invalid ranges, atomic refusal/last-good preservation and valid reuse are verified. **Proposed; not implemented.** |
-| **GRCM-AC04 — complete source/output identity** | Capture/barrier/group/nullable/recursive cases, raw-tree compatibility, full RXAS syntax/metadata and handwritten/native runtime targets retain exact required results; no optimization or parser-policy substitution occurs. **Proposed; not implemented.** |
-| **GRCM-AC05 — early matched Release evidence** | Before full QA, a fresh matched full-metadata baseline/candidate comparison of the complete block reports generation/preparation and service/process costs separately, exact output and actual bounded gain or loss, without a promised saving or startup/native-gap claim. **Proposed; not implemented.** |
-| **GRCM-AC06 — finite coherent delivery** | Reviewed source/emission, independent generic/compatibility/limit controls, existing fixed M1 consumers and affected generated-artifact closure checks qualify one documented local increment and commit; scratch is removed and broader qualification stays separate. **Proposed; not implemented.** |
+**Qualified limits:** compact execution reduces the admitted layout and LR state
+inventory, but both canonical and compact prepared artifacts remain present.
+Typed materialisation removes per-field facade construction from assembly;
+validation, owned snapshot publication and checked-access call overhead remain
+real work. Accounted construction bytes increase on the retained inputs. Neither
+change establishes a cheaper hot path, zero-copy publication, lower RSS or a
+closed native RXAS gap. Further cost attribution or tuning is a separate task.
 
-| Stable step | Proposed status, dependencies and boundary |
+| Stable criterion | Observable outcome / current status |
 |---|---|
-| **GRCM-STEP01 — proposed** | Obtain user selection of this artifact/access/diagnostic architecture; freeze exact owner contracts, finite independent targets and unchanged baseline before product edits; AC01–06. |
-| **GRCM-STEP02 — proposed** | Implement both parts as one coherent block, review source/first outputs and run minimum focused correctness, then freeze and report the early matched Release comparison before full affected QA; depends STEP01, AC01–05. |
-| **GRCM-STEP03 — proposed** | Reconcile the early result, batch material fixes, qualify the finite affected panel and generated closure, update owning docs, remove scratch and commit authorized paths once; depends STEP02, AC01–06. |
+| **GRCM-AC01 — shared compact execution** | The explicit versioned generated RECORD sibling has bounded recipes, checked owner/format admission and the same LR engine, with canonical grammar/tree/AST behavior retained. **Done.** |
+| **GRCM-AC02 — one owned materialisation route** | Typed flat cells and anchored checked access preserve values/spans/order and owned lifetimes; public boxed publication remains explicit, compatible and budgeted, without a duplicate persistent owner. **Done, including the independent public compatibility target.** |
+| **GRCM-AC03 — diagnostics and bounded failure** | Authored diagnostics use budget-sharing canonical rejection replay only; resource limits never retry. Same caps, truthful preparation/runtime usage, owner expiry/replacement, invalid ranges, atomic refusal/last-good preservation and valid reuse are verified. **Done.** |
+| **GRCM-AC04 — complete source/output identity** | Capture/barrier/group/nullable/recursive cases, raw-tree compatibility, full RXAS syntax/metadata and handwritten/native runtime targets retain exact required results; no optimization or parser-policy substitution occurs. **Done for the selected generic and fixed M1 panels.** |
+| **GRCM-AC05 — early matched Release evidence** | Before full QA, a fresh matched full-metadata baseline/candidate comparison of the complete block reports generation/preparation and service/process costs separately, exact output and actual bounded gain or loss, without a promised saving or startup/native-gap claim. **Done; no material elapsed-time improvement established.** |
+| **GRCM-AC06 — finite coherent delivery** | Reviewed source/emission, independent generic/compatibility/limit controls, existing fixed M1 consumers and affected generated-artifact closure checks qualify one documented local increment and commit; scratch is removed and broader qualification stays separate. **Done for this local increment; broader qualification remains separate.** |
+
+| Stable step | Status, dependencies and boundary |
+|---|---|
+| **GRCM-STEP01 — done** | Approved artifact/access/diagnostic contracts and finite independent targets have coordinator/peer review; the unchanged comparison baseline is frozen before product edits; AC01–06. |
+| **GRCM-STEP02 — done** | Coherent source, minimum focused correctness and first-output review precede the reported early matched Release comparison; depends STEP01, AC01–05. |
+| **GRCM-STEP03 — done** | Finite generic, compatibility and fixed M1 checks, generated closure, owning documentation and scratch cleanup qualify one authorized local commit; depends STEP02, AC01–06. |
 
 <a id="current-action--startup-and-generated-rxas-scaling-diagnosis"></a>
 
@@ -175,10 +197,10 @@ directly. This is normal-form amplification, not reparse, explosion or a defect.
 Future compaction must preserve captures, spans, barriers and published raw-tree
 expansion identities; removable benefit is unproved.
 
-**Unselected options:** shared lowering compaction and investigating repeated
-materialization across flat records, physical conversion, owned publication and
-caller receives require a later decision. Deep-copy/avoidable-call cost is not
-proved. Exact grammar, metadata, owned APIs and caps remain duties. No cache/index,
+**Diagnosis boundary:** this diagnosis did not implement shared compaction or
+record materialisation; GRCM above owns that approved follow-up. Deep-copy/
+avoidable-call cost was not proved. Exact grammar, metadata, owned APIs and caps
+remain duties. No cache/index,
 private parser, ISA/format change, optimizer/inliner, broader QA, delivery/platform
 or sanitizer work is selected. The native gap remains open. Raw observations
 stay in conversation; probes/generated output are removed, with no result archive.

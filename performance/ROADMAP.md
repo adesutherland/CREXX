@@ -120,9 +120,9 @@ verdict and selects no new VM mechanism or broad campaign. The plan's future-onl
 LDP-FUTURE-01 retains hydration buffer-lifetime measurement as an opportunity,
 not additional implementation or qualification.
 
-**LEVEL-L-RXAS-COST-01 — compaction/materialisation proposal; implementation unapproved.** The
-[authoritative toolchain plan](../research/level-l/toolchain/PLAN.md#current-proposal--shared-grammar-compaction-and-record-materialisation)
-owns proposed GRCM and completed RXSG/LRK/LRDIAG/COMMENT/PRREC/RXGAP/RXCOST criteria. Shared records
+**LEVEL-L-RXAS-COST-01 — compaction/materialisation locally qualified.** The
+[authoritative toolchain plan](../research/level-l/toolchain/PLAN.md#current-action--shared-grammar-compaction-and-record-materialisation)
+owns approved GRCM and completed RXSG/LRK/LRDIAG/COMMENT/PRREC/RXGAP/RXCOST criteria. Shared records
 avoid derivation/AST construction for physical RXAS; request-local comment
 preparation shares exact shields and filters opener candidates. Those repairs
 retain grammar/source/metadata identity, atomic lifecycle and unchanged
@@ -171,16 +171,20 @@ capture, binary-sequence and left-choice/list nonterminals induce linear helper
 reductions even tree-free, with exactly reconciled lookup counts. Native Lemon
 expresses the terminals directly; no removable benefit is established.
 
-Shared compaction is unselected and must preserve captures, spans, barriers and
-published raw-tree identities. The separate flat-record/physical/owned-publication/
-caller materialization boundary remains unproved. No repair, cache/index or API
-change follows; grammar, source metadata, owned APIs and unchanged caps remain
-binding. The native gap and detailed startup/copy attribution remain open.
-GRCM proposes one coherent generated RECORD-only sibling plus existing-owner
+The completed diagnosis left compaction/materialisation unselected; GRCM below
+owns the approved follow-up. Captures, spans, barriers, published raw-tree
+identities and owned APIs remain duties. Avoidable materialisation cost and
+benefit remain unproved; no cache/index follows. The native gap and detailed
+startup/copy attribution remain open.
+GRCM selects one coherent generated RECORD-only sibling plus existing-owner
 typed flat access/publication block, explicitly retaining canonical tree/AST
 routes and budget-sharing authored diagnostics. Its private typed/versioned
-artifact and access contract await user selection; early matched full-metadata
-Release evidence would precede full affected QA. No material saving is promised.
+artifact/access architecture and finite affected qualification are complete.
+Early matched full-metadata Release evidence preceded the full affected panel;
+it did not establish a material elapsed-time improvement. Compact tables reduce
+the LR inventory, while owned publication, validation and checked-access call
+costs remain; logical construction bytes increase on retained inputs. The native
+gap remains open. Further attribution or tuning is separately selected work.
 Legacy-equivalent optimization has not started. This is a nonrepresentative
 single-tool investigation with no corresponding RexxCPS workload. The Level L
 research exception applies; no production replacement or broader performance

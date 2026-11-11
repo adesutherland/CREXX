@@ -25,6 +25,11 @@ endif()
 # The prepared L grammar is build input; no parsing request invokes a tool.
 set(_grammar "${CMAKE_CURRENT_BINARY_DIR}/llrxasgrammar.rxas")
 set(_grammar_stamp "${_grammar}.generation.stamp")
+set(_records_profile compact)
+set(_records_profile_file "${_grammar}.records-profile")
+# The output profile is a build dependency, not part of lexical semantics.
+# Make must also rebuild when the same generator switches record profiles.
+file(GENERATE OUTPUT "${_records_profile_file}" CONTENT "${_records_profile}\n")
 set(_generator_identity "${CMAKE_BINARY_DIR}/langtools/bootstrap/source/generator.identity")
 # Full Unicode RXAS uses the maintained Classic grammar's finite DFA allowance.
 # Keep this build profile local and reuse the canonical output-owned lexer cache.
@@ -33,6 +38,7 @@ set_property(DIRECTORY APPEND PROPERTY ADDITIONAL_CLEAN_FILES
 set(_generate_args
   -DLEVEL_L=$<TARGET_FILE:rxlang>
   -DSPEC=${CMAKE_CURRENT_SOURCE_DIR}/rxas.rxl -DOUTPUT=${_grammar} -DFORMAT=rxas
+  -DRECORDS=${_records_profile}
   -DGENERATOR_LIMITS=dfa.states=16384 -DREUSE_LEXER=ON
   -DLEXER_WORKERS=${CREXX_RXAS_GRAMMAR_LEXER_WORKERS}
   -DGENERATOR_IDENTITY=${_generator_identity})
@@ -40,7 +46,7 @@ add_custom_command(OUTPUT "${_grammar_stamp}" BYPRODUCTS "${_grammar}"
   COMMAND ${CMAKE_COMMAND} ${_generate_args}
     -P "${CMAKE_SOURCE_DIR}/langtools/cmake/generate.cmake"
   COMMAND ${CMAKE_COMMAND} -E touch "${_grammar_stamp}"
-  DEPENDS rxlang rxlanglib "${_generator_identity}" "${CMAKE_CURRENT_SOURCE_DIR}/rxas.rxl"
+  DEPENDS rxlang rxlanglib "${_generator_identity}" "${_records_profile_file}" "${CMAKE_CURRENT_SOURCE_DIR}/rxas.rxl"
     "${CMAKE_SOURCE_DIR}/langtools/cmake/generate.cmake" VERBATIM)
 if(CMAKE_GENERATOR MATCHES "^Ninja")
   add_custom_target(llrxasgrammar_source DEPENDS "${_grammar_stamp}")

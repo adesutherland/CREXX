@@ -145,6 +145,46 @@ selects no fallback. The plan is derived at runtime from the existing prepared
 sections: LFP1/LDP1 formats, grammar semantics and existing validators are
 unchanged.
 
+Typed physical consumers use the same `llrecords` row/field/occurrence owner,
+with optional full-width scalar cells, opaque tags and owned binary payloads.
+Ordered latest-row appends make each field's occurrence range contiguous.
+Construction and owned publication reserve source, rows, fields, cells and
+payload storage before growth; the publication snapshot includes a second
+source extent. These are logical construction bounds, not every getter/VM copy
+or process RSS. A scoped reader checks a live receiving owner and immutable
+content identity, returning primitive values or explicit owned payloads, never
+mutable arrays. It must be bound after the owned result reaches that receiver.
+
+## Generated compact RECORD profile
+
+`--records compact` generates an optional sibling after canonical LR admission;
+the default remains canonical. Private versioned LRC1 contains exact canonical
+grammar/CFG/AST pairing data, an RCF1 derived layout, packed LR tables and their
+directory. It is embedded in the existing generated grammar module and loaded
+by `compiledrecords`; no input request rebuilds LR tables. Canonical LFP/LDP
+exports and ordinary CFG/raw-tree/AST behavior remain unchanged. These are
+generated-data contracts, not a new external prepared-image interchange route.
+
+Compaction splices unobserved token and anonymous single-use sequence/choice
+helpers, retaining semantic, named, capture, group, nullable, recursive and
+shared boundaries. Choice chains become alternatives without distribution
+through sequences. Layout/recipe work is bounded by grammar nodes/edges, with
+existing generation/table limits. Nonapplicable, conflicting or limited compact
+generation fails explicitly; canonical execution remains separately selected.
+
+The same LR engine consumes a compact `llrecords.plan` under its own profile
+epoch. RXAS prepares canonical and compact plans under one existing cumulative
+preparation allowance. Only compact syntax/record-semantic rejection obtains a
+throwaway canonical RECORD replay on the same tokens, after failed scratch is
+released. Replay shares remaining `parse.work` and `tree.entries`, using the
+parser's scalar `usedentries()` result; bytes are aggregated reports, not a
+parser byte cap. Resource/owner/configuration failures never replay, and replay
+never publishes fallback success. Canonical acceptance is a compact inconsistency.
+
+The sibling supplements rather than replaces the canonical prepared artifact,
+so a smaller execution layout does not imply a smaller generated module or
+cheaper loading. Runtime and preparation costs require consumer measurements.
+
 ## Prepared definitions (LDP1)
 
 The checked SDK data route is `definition.image()` followed by

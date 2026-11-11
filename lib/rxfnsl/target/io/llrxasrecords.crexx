@@ -1,7 +1,8 @@
 /* cREXX License (MIT). Physical RXAS syntax records, without a control graph. */
 options levelb
-namespace llrxasrecords expose operand record module builder stringlength stringbytes
+namespace llrxasrecords expose operand record module builder flatmodule flatbuilder recordkind operandtag operandkind operandbank stringlength stringbytes
 import rxfnsb
+import llrecords
 
 /** A source operand. Registers have bank/index coordinates, never invented
  * analysis slots. F/D/C/B retain their literal spelling for the single binder. */
@@ -132,6 +133,19 @@ builder: class
     if initial > bytes then do; _status = 2; _message = 'LL_RESOURCE_LIMIT: physical RXAS source'; return; end
     _work = 1; _bytes = initial
     return
+  /** Compatibility publication continues the same physical allowance. */
+  continuing: factory
+    arg name = .string, artifact = .string, source = .binary, entries = .int, bytes = .int, work = .int, usedwork = .int, usedbytes = .int
+    _name = name; _artifact = artifact; _source = source
+    _entries = entries; _bytelimit = bytes; _worklimit = work
+    initial = <blen>(source) + <blen>(name as .binary) + <blen>(artifact as .binary) + 128
+    _work = usedwork; _bytes = usedbytes
+    if name = '' | artifact = '' then do; _status = 1; _message = 'LL_RXAS_IDENTITY: explicit module and artifact identities are required'; return; end
+    if entries < 1 | bytes < 1 | work < 1 | usedwork < 0 | usedbytes < 0 | usedwork >= work | usedbytes > bytes | initial > bytes - usedbytes then do
+      _status = 2; _message = 'LL_RESOURCE_LIMIT: compatibility publication'; return
+    end
+    _work = _work + 1; _bytes = _bytes + initial
+    return
   fail: method = .void
     arg status = .int, message = .string, offset = .int
     if _status = 0 then do
@@ -176,6 +190,185 @@ builder: class
     return
   finish: method = .llrxasrecords..module
     return .llrxasrecords..module(_name,_artifact,_source,_records,_globals,_status,_message,_offset,_work,_bytes)
+
+/* Application tags are private RXAS policy, never VM or serialized IDs. */
+recordkind: procedure = .string
+  arg kind = .int
+  if kind < 1 | kind > 18 then return ''
+  return word('globals procedure import globalexpose instruction label .meta .const .jtable .jcase .srcstep .traceevent .inlineframe .inlinemap .inlineregion .inlineexit .inlinedprivate .inlinerange',kind)
+operandtag: procedure = .int
+  arg kind = .string, bank = .string
+  if kind == 'R' then do
+    select bank
+      when 'r' then return 11
+      when 'g' then return 12
+      when 'a' then return 13
+      otherwise return 0
+    end
+  end
+  if length(kind) <> 1 then return 0
+  return pos(kind,'IPSFDCBLK')
+operandkind: procedure = .string
+  arg tag = .int
+  if tag >= 11 & tag <= 13 then return 'R'
+  if tag < 1 | tag > 9 then return ''
+  return substr('IPSFDCBLK',tag,1)
+operandbank: procedure = .string
+  arg tag = .int
+  if tag = 11 then return 'r'
+  if tag = 12 then return 'g'
+  if tag = 13 then return 'a'
+  return ''
+
+/** Owned flat physical output. Generic llrecords is the sole row/cell owner;
+ * this facade adds only module identity, globals and publication status. */
+flatmodule: class
+  _name = .string
+  _artifact = .string
+  _globals = .int
+  _status = .int
+  _message = .string
+  _offset = .int
+  _work = .int
+  _bytes = .int
+  _rows = .llrecords..result
+  *: factory
+    arg name = .string, artifact = .string, globals = .int, status = .int, message = .string, offset = .int, work = .int, bytes = .int, ?rows = .llrecords..result
+    _name = name; _artifact = artifact; _globals = globals; _status = status
+    _message = message; _offset = offset; _work = work; _bytes = bytes
+    if status = 0 & ?rows then _rows = rows
+    return
+  status: method = .int
+    return _status
+  error: method = .string
+    return _message
+  offset: method = .int
+    return _offset
+  usedwork: method = .int
+    return _work
+  usedbytes: method = .int
+    return _bytes
+  name: method = .string
+    return _name
+  artifact: method = .string
+    return _artifact
+  globals: method = .int
+    return _globals
+  data: method = reference .llrecords..result
+    if _status <> 0 then assembler signal "ERROR","LL_RXAS_RECORD_ID: failed flat module has no rows"
+    return reference _rows
+  /** This explicit compatibility projection runs before public publication.
+   * It pays the overlapping flat source and boxed destination in one budget;
+   * ordinary old record()/operand() getters never gain quota side effects. */
+  boxed: method = .llrxasrecords..module
+    arg source = .binary, entries = .int, bytes = .int, work = .int
+    fields = .object[]; records = .llrxasrecords..record[]
+    i = .int; j = .int; row = .int; cell = .int; tag = .int; size = .int
+    kind = .string; mnemonic = .string
+    if _status <> 0 then return .llrxasrecords..module(_name,_artifact,source,records,_globals,_status,_message,_offset,_work,_bytes)
+    view = .llrecords..reader(reference _rows)
+    target = .llrxasrecords..builder.continuing(_name,_artifact,source,entries,bytes,work,_work,_bytes)
+    if target.error() <> '' then return target.finish()
+    call target.globals(_globals)
+    do i = 1 to view.count(view.root(),1)
+      row = view.child(view.root(),1,i)
+      kind = recordkind(view.kind(row))
+      size = 80 + <blen>(kind as .binary) + view.payloadextent(view.valueindex(row,1)) + (view.fields(row) - 2) * 48
+      do j = 3 to view.fields(row)
+        size = size + view.payloadextent(view.valueindex(row,j))
+      end
+      if target.preflight(view.fields(row) - 1,size) = 0 then return target.finish()
+      mnemonic = view.payload(view.valueindex(row,1)) as .string
+      call objectarraydrop fields
+      do j = 3 to view.fields(row)
+        cell = view.valueindex(row,j); tag = view.celltag(cell)
+        fields[j - 2] = .llrxasrecords..operand(operandkind(tag),operandbank(tag),view.scalar(cell),view.payload(cell)) as .object
+      end
+      call target.append(kind,mnemonic,view.scalar(view.valueindex(row,2)),view.start(row),view.finish(row),fields)
+      if target.error() <> '' then return target.finish()
+    end
+    return target.finish()
+
+/** One linear physical normalizer, writing primitive cells directly. The two
+ * header fields are mnemonic bytes and source procedure ordinal. Public
+ * operand ordinals start after them; a final Module row owns the item range. */
+flatbuilder: class
+  _name = .string
+  _artifact = .string
+  _writer = .llrecords..writer
+  _recordlimit = .int
+  _records = .int
+  _row = .int
+  _expected = .int
+  _next = .int
+  _globals = .int
+  _extent = .int
+  _signature = .string
+  _marker = .string
+  *: factory
+    arg name = .string, artifact = .string, source = .binary, entries = 1000000, bytes = 67108864, work = 1000000
+    _name = name; _artifact = artifact; _recordlimit = entries; _records = 0; _row = 0; _expected = 0; _next = 1; _globals = 0
+    _extent = <blen>(source)
+    _writer = .llrecords..writer(source,work,bytes,0,<blen>(name as .binary) + <blen>(artifact as .binary) + 96)
+    if name = '' | artifact = '' then call _writer.fail(1,'LL_RXAS_IDENTITY: explicit module and artifact identities are required')
+    if entries < 1 then call _writer.fail(2,'LL_RESOURCE_LIMIT: positive physical record allowances required')
+    return
+  fail: method = .void
+    arg status = .int, message = .string, offset = -1
+    call _writer.fail(status,message,offset)
+    return
+  position: method = .void
+    arg offset = .int
+    call _writer.position(offset)
+    return
+  preflight: method = .int
+    arg work = .int, bytes = .int
+    return _writer.preflight(work,bytes)
+  error: method = .string
+    return _writer.error()
+  globals: method = .void
+    arg count = .int
+    _globals = count
+    return
+  begin: method = .void
+    arg kind = .int, mnemonic = .string, procedureid = .int, first = .int, last = .int, fields = .int
+    ignored = .int
+    if _writer.status() <> 0 then return
+    if _name = '' | _artifact = '' then do; call _writer.fail(1,'LL_RXAS_IDENTITY: explicit module and artifact identities are required',first); return; end
+    if _records >= _recordlimit then do; call _writer.fail(2,'LL_RESOURCE_LIMIT: physical RXAS record count',first); return; end
+    _row = _writer.row(kind,first,last,fields + 2); _expected = fields; _next = 1; _signature = ''; _marker = ''
+    ignored = _writer.value(_row,1,3,0,mnemonic as .binary)
+    ignored = _writer.value(_row,2,1,procedureid)
+    return
+  put: method = .void
+    arg ordinal = .int, kind = .string, bank = .string, scalar = .int, ?payload = .binary
+    tag = operandtag(kind,bank); ignored = .int
+    if _writer.status() <> 0 then return
+    if ordinal <> _next | ordinal > _expected | tag < 1 then do; call _writer.fail(1,'LL_RXAS_OPERAND: unordered or unknown physical field'); return; end
+    if ?payload then ignored = _writer.value(_row,ordinal + 2,tag,scalar,payload)
+    else ignored = _writer.value(_row,ordinal + 2,tag,scalar)
+    _signature = _signature || kind; _next = _next + 1
+    if kind == 'K' & ?payload then _marker = payload as .string
+    return
+  signature: method = .string
+    return _signature
+  marker: method = .string
+    return _marker
+  commit: method = .void
+    if _writer.status() <> 0 then return
+    if _next <> _expected + 1 then do; call _writer.fail(1,'LL_RXAS_OPERAND: incomplete physical record'); return; end
+    _records = _records + 1
+    return
+  finish: method = .llrxasrecords..flatmodule
+    i = .int; ignored = .int; root = .int
+    if _writer.status() = 0 then do
+      root = _writer.row(19,0,_extent,1)
+      do i = 1 to _records
+        ignored = _writer.value(root,1,0,0,,i)
+      end
+    end
+    rows = _writer.finish(root)
+    return .llrxasrecords..flatmodule(_name,_artifact,_globals,rows.status(),rows.error(),rows.offset(),rows.usedwork(),rows.usedbytes(),rows)
 
 /** Native RXAS escape decoding. Clients prepay the bounded token walk and
  * reserve stringlength() bytes before stringbytes() allocates the result. */

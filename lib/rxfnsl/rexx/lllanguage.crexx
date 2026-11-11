@@ -1,6 +1,6 @@
 /* cREXX License (MIT). Reusable generated-language definition and parse request. */
 options levelb
-namespace lllanguage expose definition request prepared compiled
+namespace lllanguage expose definition request prepared compiled compiledrecords
 import rxfnsb
 import llcore
 import lllr
@@ -18,6 +18,7 @@ import llast
 import lllimits
 import llprepared
 import llrecords
+import llcfg
 
 /* Snapshot tokens qualify immutable grammar/mapping contents across ordinary
  * value copies. This is identity bookkeeping, never a cache or wire field. */
@@ -103,6 +104,8 @@ definition: class
   _diagnostictext = .string[]
   _diagnosticmask = .binary[]
   _recordsnapshot = .int
+  _recordparser = .lllr..tables
+  _compactid = .int
   *: factory
     arg dfa = .llmunch..automaton, parser = .lllr..tables, encoding = .string, opening = '', closing = ''
     _recordsnapshot = nextrecordsnapshot()
@@ -517,12 +520,14 @@ definition: class
   astmap: method = .int
     arg rule = .string, kind = .string
     if _frozen then return llprepared..frozenmutation('language definition')
+    _compactid = 0
     accepted = _ast.mapping(rule,kind)
     _recordsnapshot = nextrecordsnapshot()
     return accepted
   astfield: method = .int
     arg rule = .string, name = .string, source = .string, mode = .string, card = .string
     if _frozen then return llprepared..frozenmutation('language definition')
+    _compactid = 0
     accepted = _ast.field(rule,name,source,mode,card)
     _recordsnapshot = nextrecordsnapshot()
     return accepted
@@ -533,6 +538,97 @@ definition: class
     if _backend <> 'lr1' | _hasparser = 0 then return .llrecords..plan.failed(1,'LL_RECORD_BACKEND: semantic records require LR1')
     if ?limits then return _parser.recordplan(reference _ast,_recordsnapshot,work,bytes,limits)
     return _parser.recordplan(reference _ast,_recordsnapshot,work,bytes)
+  /** Explicit generated record profile; ordinary recordplan() stays canonical. */
+  compactrecordplan: method = .llrecords..plan
+    arg work = 1000000, bytes = 67108864, ?limits = .lllimits..policy
+    if _compactid < 1 then return .llrecords..plan.failed(1,'LL_RECORD_COMPACT: no generated execution bundle')
+    if ?limits then return _recordparser.recordplan(reference _ast,_compactid,work,bytes,limits)
+    return _recordparser.recordplan(reference _ast,_compactid,work,bytes)
+  recordidentity: method = .int
+    arg compact = 0
+    if compact then return _compactid
+    return _recordsnapshot
+  /** Generation-only sibling construction. LR states are built here, never
+   * by compactrecordplan() or a source parsing request. */
+  recordimage: method = .binary
+    arg canonical_ref = reference .binary, work = 1000000, bytes = 67108864, ?limits = .lllimits..policy
+    absent = .binary
+    if _backend <> 'lr1' | _hasparser <> 1 | <refvalid>(canonical_ref) = 0 then do; call llprepared..reject(2,'compact records require a generated LR definition'); return absent; end
+    base = _parser.grammar()
+    if ?limits = 0 then limits = .lllimits..policy.artifact(base.nonterminals() - 1)
+    plan = _parser.recordplan(reference _ast,_recordsnapshot,work,bytes,limits)
+    if plan.status() <> 0 then do
+      status = 3; if plan.status() = 2 then status = 4
+      call llprepared..reject(status,plan.error()); return absent
+    end
+    size = plan.programsize()
+    remainingwork = work - plan.usedwork(); remainingbytes = bytes - plan.usedbytes()
+    if size > remainingwork | size > remainingbytes then do; call llprepared..reject(4,'compact program transfer exceeds preparation allowance'); return absent; end
+    remainingwork = remainingwork - size; remainingbytes = remainingbytes - size
+    program = plan.program(); layout = .llcfg..productions.recording()
+    call layout.specialize(reference base,reference program,remainingwork,remainingbytes,limits)
+    if layout.status() <> 0 then do; call llprepared..reject(layout.status(),layout.error()); return absent; end
+    budget = .llprepared..budget(remainingbytes - layout.recordbytes())
+    tables = .lllr..tables.recording(layout,limits)
+    if tables.status() <> 0 then do; call llprepared..reject(tables.status(),tables.error()); return absent; end
+    if budget.take(4,8) = 0 then do; call llprepared..reject(4,budget.error()); return absent; end
+    sections = .binary[]
+    sections[1] = recordkey(canonical_ref,reference budget)
+    sections[2] = layout.recordimage(reference budget)
+    sections[3] = tables.image(reference budget)
+    if budget.take(tables.states(),48) = 0 then do; call llprepared..reject(4,budget.error()); return absent; end
+    loaded = .lllr..tables.recordloaded(layout,sections[3])
+    if loaded.status() <> 0 then do; call llprepared..reject(loaded.status(),loaded.error()); return absent; end
+    sections[4] = loaded.directory()
+    total = 68; i = .int; cursor = .int
+    do i = 1 to 4
+      size = <blen>(sections[i])
+      if size < 1 | size > 4294967295 - total then do; call llprepared..reject(4,'compact sibling extent'); return absent; end
+      total = total + size
+    end
+    output = .llprepared..writer(reference budget)
+    call output.raw('4c524331'x as .binary); call output.u32(1); call output.u32(total)
+    call output.u32(1); call output.u32(4); cursor = 68
+    do i = 1 to 4
+      size = <blen>(sections[i]); call output.u32(i); call output.u32(cursor); call output.u32(size); cursor = cursor + size
+    end
+    do i = 1 to 4; call output.raw(sections[i]); end
+    if output.status() <> 0 then do; call llprepared..reject(output.status(),output.error()); return absent; end
+    return output.finish()
+  /** Install a complete generated sibling only after this receiver is owned. */
+  installrecords: method = .void
+    arg canonical_ref = reference .binary, sibling = .binary, bytes = 67108864
+    if _compactid > 0 then do; assembler signal 'ERROR','LL_RECORD_COMPACT: sibling already installed'; return; end
+    if _frozen <> 1 | _hasparser <> 1 then do; call llprepared..reject(3,'compact sibling requires frozen canonical LR owner'); return; end
+    extent = <blen>(sibling)
+    if extent < 68 then do; call llprepared..reject(3,'truncated compact sibling'); return; end
+    if bytes < extent then do; call llprepared..reject(4,'compact sibling exceeds byte allowance'); return; end
+    if <at..u32>(0) sibling <> 826495564 | <at..u32>(4) sibling <> 1 | <at..u32>(8) sibling <> extent | <at..u32>(12) sibling <> 1 | <at..u32>(16) sibling <> 4 then do; call llprepared..reject(3,'invalid compact sibling header'); return; end
+    budget = .llprepared..budget(bytes)
+    if budget.take(8,8) = 0 then do; call llprepared..reject(4,budget.error()); return; end
+    offsets = .int[]; sizes = .int[]; cursor = 68; i = .int; at = .int; first = .int; size = .int
+    do i = 1 to 4
+      at = 20 + (i - 1) * 12; first = <at..u32>(at + 4) sibling; size = <at..u32>(at + 8) sibling
+      if <at..u32>(at) sibling <> i | first <> cursor | size < 1 | size > extent - cursor then do; call llprepared..reject(3,'invalid compact sibling directory'); return; end
+      offsets[i] = first; sizes[i] = size; cursor = cursor + size
+    end
+    if cursor <> extent then do; call llprepared..reject(3,'compact sibling trailing extent'); return; end
+    if budget.take(extent) = 0 then do; call llprepared..reject(4,budget.error()); return; end
+    expected = recordkey(canonical_ref,reference budget)
+    if budget.take(sizes[1],2) = 0 then do; call llprepared..reject(4,budget.error()); return; end
+    actual = binsubstr(sibling,offsets[1] + 1,sizes[1]); same = 0
+    assembler bineq same,expected,actual
+    if same = 0 then do; call llprepared..reject(3,'LL_RECORD_OWNER: sibling differs from canonical grammar/CFG/AST'); return; end
+    if budget.take(sizes[2] + sizes[3] + sizes[4]) = 0 then do; call llprepared..reject(4,budget.error()); return; end
+    layoutbytes = binsubstr(sibling,offsets[2] + 1,sizes[2])
+    image = binsubstr(sibling,offsets[3] + 1,sizes[3]); directory = binsubstr(sibling,offsets[4] + 1,sizes[4])
+    base = _parser.grammar(); layout = .llcfg..productions.recording()
+    call layout.loadrecord(reference base,layoutbytes,reference budget)
+    if layout.status() <> 0 then do; call llprepared..reject(layout.status(),layout.error()); return; end
+    candidate = .lllr..tables.recordloaded(layout,image,directory)
+    if candidate.status() <> 0 then do; call llprepared..reject(candidate.status(),candidate.error()); return; end
+    _recordparser = candidate; _compactid = nextrecordsnapshot()
+    return
   astschema: method = .llast..schema
     return _ast
   schema: method = .llproject..schema
@@ -658,6 +754,9 @@ definition: class
   borrowedrecordparser: method = .lllr..parser
     arg input = .llcore..stream, plan = reference .llrecords..plan, fuel = 1000000, entries = 1000000
     return .lllr..parser.recording(reference _parser,input,plan,_recordsnapshot,fuel,entries)
+  borrowedcompactrecordparser: method = .lllr..parser
+    arg input = .llcore..stream, plan = reference .llrecords..plan, fuel = 1000000, entries = 1000000
+    return .lllr..parser.recording(reference _recordparser,input,plan,_compactid,fuel,entries)
   backend: method = .string
     return _backend
   grammar: method = .llcore..grammar
@@ -722,6 +821,36 @@ compiled: procedure = .definition
     return absent
   end
   return absent
+
+/** Explicit generated sibling entry. Both values are prevalidated generated
+ * artifacts; fixed envelopes/pairing/derived layout are admitted atomically. */
+compiledrecords: procedure = .definition
+  arg canonical = .binary, sibling = .binary, bytes = 67108864
+  absent = .definition
+  candidate = compiled(canonical)
+  call candidate.installrecords(reference canonical,sibling,bytes)
+  return candidate
+
+/** Exact grammar/CFG/AST pairing key. Lexer policy remains canonical authority. */
+recordkey: procedure = .binary
+  arg source_ref = reference .binary, budget_ref = reference .llprepared..budget
+  absent = .binary
+  if <refvalid>(source_ref) = 0 | <refvalid>(budget_ref) = 0 then do; call llprepared..reject(3,'expired record pairing owner'); return absent; end
+  data = dereference source_ref; budget = dereference budget_ref
+  extent = <blen>(data)
+  if extent < 164 | <at..u32>(12) data <> 1 then do; call llprepared..reject(3,'record pairing requires canonical frozen LR data'); return absent; end
+  output = .llprepared..writer(budget_ref)
+  if budget.take(3,8) = 0 then do; call llprepared..reject(4,budget.error()); return absent; end
+  ids = .int[]; ids[1] = 2; ids[2] = 3; ids[3] = 11
+  do i = 1 to 3
+    first = frozenfirst(source_ref,ids[i],1); size = frozenfirst(source_ref,ids[i],1,1)
+    if first < 164 | size < 1 | size > extent - first then do; call llprepared..reject(3,'canonical pairing section extent'); return absent; end
+    if budget.take(size) = 0 then do; call llprepared..reject(4,budget.error()); return absent; end
+    part = binsubstr(data,first + 1,size)
+    call output.binary(part)
+  end
+  if output.status() <> 0 then do; call llprepared..reject(output.status(),output.error()); return absent; end
+  return output.finish()
 
 /** Load one complete data-only definition. A handled failure returns absence,
  * never the local candidate. No new factory-return convention is required. */
@@ -1180,6 +1309,75 @@ request: class
       _error = language.explain(parser.contexts(),found,parser.expected(),fallback)
       _recordresult = .llrecords..result(_status,_error,_offset,_recordresult.usedwork(),_recordresult.usedbytes())
     end
+    return _status
+  /** Explicit generated record execution. Rejected input alone obtains its
+   * canonical diagnostic with the remaining SAME work and entry allowance. */
+  parse_compact_records: method = .int
+    arg tokens = .llcore..stream, plan = reference .llrecords..plan, canonicalplan = reference .llrecords..plan
+    _triviasealed = 1; _root = 0; _recordselected = 1; _recordready = 0
+    assembler null _tree
+    assembler null _recordresult
+    ownerref = reference _language
+    if _borrowed then do
+      ownerref = _owner
+      if languagealive(ownerref) = 0 then do; _status = 3; _error = 'LL_RECORD_OWNER: live language definition required'; return _status; end
+    end
+    language = dereference ownerref
+    if _borrowed & _admitted = 0 then return _status
+    if _limits.error() <> '' then do; _status = 3; _error = _limits.error(); return _status; end
+    if tokens.source() <> _source then do; _status = 3; _error = 'LL_SOURCE_OWNER: token source differs'; return _status; end
+    if language.backend() <> 'lr1' | language.hasparser() = 0 then do; _status = 3; _error = 'LL_RECORD_BACKEND: semantic records require LR1'; return _status; end
+    if <refvalid>(plan) = 0 | <refvalid>(canonicalplan) = 0 then do; _status = 3; _error = 'LL_RECORD_OWNER: both prepared record plans required'; return _status; end
+    selected = dereference plan; original = dereference canonicalplan
+    if initialized(selected) = 0 | initialized(original) = 0 then do
+      _status = 3; _error = 'LL_RECORD_OWNER: constructed record plans required'; return _status
+    end
+    if (selected is .llrecords..plan) = 0 | (original is .llrecords..plan) = 0 then do
+      _status = 3; _error = 'LL_RECORD_OWNER: constructed record plans required'; return _status
+    end
+    if selected.status() <> 0 | original.status() <> 0 then do
+      _status = 3; if selected.status() = 2 | original.status() = 2 then _status = 2
+      _error = selected.error() || original.error(); return _status
+    end
+    if language.recordidentity(1) < 1 | selected.identity() <> language.recordidentity(1) | original.identity() <> language.recordidentity() then do
+      _status = 3; _error = 'LL_RECORD_OWNER: compact/canonical plan snapshot differs'; return _status
+    end
+    _tokens = tokens; workcap = _limits.limit('parse.work'); entrycap = _limits.limit('tree.entries')
+    parser = language.borrowedcompactrecordparser(tokens,plan,workcap,entrycap)
+    _status = parser.run(); _offset = parser.offset(); _error = parser.error(); _recordresult = parser.records()
+    _recordready = 1
+    if _status = 0 | parser.recordrejected() = 0 then return _status
+    firstwork = min(workcap,max(0,_recordresult.usedwork())); firstbytes = _recordresult.usedbytes(); firstentries = parser.usedentries()
+    remainingwork = workcap - firstwork; remainingentries = entrycap - firstentries
+    /* The engine's failed local vectors have ended; release remaining owners
+     * before starting the existing canonical throwaway failure path. */
+    assembler null parser
+    _recordready = 0
+    assembler null _recordresult
+    if remainingwork < 1 | remainingentries < 1 then do
+      _status = 2; _error = 'LL_RESOURCE_LIMIT: canonical record diagnostic remainder'
+      _recordresult = .llrecords..result(_status,_error,_offset,firstwork,firstbytes)
+      _recordready = 1
+      return _status
+    end
+    parser = language.borrowedrecordparser(tokens,canonicalplan,remainingwork,remainingentries)
+    _status = parser.run(); _offset = parser.offset(); _error = parser.error()
+    replayed = parser.records(); usedwork = firstwork + replayed.usedwork(); usedbytes = firstbytes + replayed.usedbytes()
+    if _status = 0 then do
+      _status = 3; _error = 'LL_RECORD_COMPACT_INCONSISTENCY: canonical parser accepted rejected input'
+    end
+    else if usedwork > workcap then do
+      _status = 2; _error = 'LL_RESOURCE_LIMIT: canonical record diagnostic work'
+      usedwork = workcap
+    end
+    else if _status = 1 then do
+      at = parser.position(); bytes = binsubstr(_source,tokens.start(at) + 1,tokens.finish(at + 1) - tokens.start(at))
+      found = llsource..lexeme(bytes,at >= tokens.size())
+      fallback = 'unexpected ' || found || '; expected ' || parser.expected()
+      _error = language.explain(parser.contexts(),found,parser.expected(),fallback)
+    end
+    _recordresult = .llrecords..result(_status,_error,_offset,usedwork,usedbytes)
+    _recordready = 1
     return _status
   records: method = .llrecords..result
     if _recordready then return _recordresult

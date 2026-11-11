@@ -6,6 +6,7 @@ import llir
 import lltarget
 import llrxasinput
 import llrxasoutput
+import llrxasrecords
 
 main: procedure = .int expose checks failures
   i = .int; record = .lltarget..record; value = .lltarget..operand
@@ -144,9 +145,59 @@ main: procedure = .int expose checks failures
   call entrychecks(frontend,nl)
   call initializerchecks(frontend,nl)
   call coldchecks(frontend,nl)
+  boxed = boxedchecks(frontend,nl)
+  if boxed.status() = 0 then do
+    boxedrecord = boxed.record(4); boxedvalue = boxedrecord.operand(1)
+    call check(upper(bin2x(boxedvalue.bytes())) == '636166C3A900','boxed payload remains owned after helper and source owner end')
+  end
   say 'RXAS_IO|checks=' || checks || '|failures=' || failures
   if failures > 0 then return 1
   return 0
+
+/* Independent public physical target, LF after first four lines and no final
+ * LF: five records at 0..11,11..28,28..48,48..64,64..70. UTF8 café is five
+ * source bytes; literal backslash-x00 is four. No observed output is the oracle. */
+boxedchecks: procedure = .llrxasrecords..module
+  arg frontend = .llrxasinput..reader, nl = .string
+  text = '.globals=0' || nl || 'main() .locals=1' || nl || 'load r0,+4294967297' || nl || 'say "café\x00"' || nl || 'ret r0'
+  source = text as .binary; name = 'boxed-compat.rxas'; artifact = 'fixture:boxed-compat'
+  held = frontend.records(source,name,artifact)
+  call check(held.status() = 0 & held.records() = 5 & held.globals() = 0,'public physical boxed publication has five authored records: ' || held.error())
+  if held.status() <> 0 then return held
+  observed = held.source(); same = 0
+  assembler bineq same,observed,source
+  call check(same & held.name() == name & held.artifact() == artifact & <blen>(observed) = 70,'boxed module preserves exact source and logical identities')
+  starts = .int[]; finishes = .int[]; i = .int; item = .llrxasrecords..record
+  starts[1] = 0; starts[2] = 11; starts[3] = 28; starts[4] = 48; starts[5] = 64
+  finishes[1] = 11; finishes[2] = 28; finishes[3] = 48; finishes[4] = 64; finishes[5] = 70
+  do i = 1 to 5
+    item = held.record(i)
+    call check(item.start() = starts[i] & item.finish() = finishes[i] & item.procedure() = (i > 1),'boxed original span and procedure ordinal ' || i)
+  end
+  item = held.record(1); value = item.operand(1)
+  call check(item.kind() == 'globals' & item.operands() = 1 & value.kind() == 'I' & value.index() = 0,'boxed globals scalar')
+  item = held.record(2); procname = item.operand(1); locals = item.operand(2); exposure = item.operand(3); entry = item.operand(4)
+  call check(item.kind() == 'procedure' & item.operands() = 4 & procname.kind() == 'P' & procname.text() == 'main' & locals.kind() == 'I' & locals.index() = 1 & exposure.kind() == 'L' & exposure.text() == '' & entry.kind() == 'I' & entry.index() = 0,'boxed procedure fields retain old getter types and defaults')
+  item = held.record(3); registervalue = item.operand(1); wide = item.operand(2)
+  call check(item.kind() == 'instruction' & item.mnemonic() == 'load' & item.operands() = 2 & registervalue.kind() == 'R' & registervalue.bank() == 'r' & registervalue.index() = 0 & wide.kind() == 'I' & wide.index() = 4294967297,'boxed register bank and full-width positive scalar')
+  item = held.record(4); retained = item.operand(1)
+  call check(item.mnemonic() == 'say' & item.operands() = 1 & retained.kind() == 'S' & upper(bin2x(retained.bytes())) == '636166C3A900','boxed decoded Unicode and NUL bytes')
+  item = held.record(5); value = item.operand(1)
+  call check(item.mnemonic() == 'ret' & item.operands() = 1 & value.kind() == 'R' & value.bank() == 'r' & value.index() = 0,'boxed final instruction without a final newline')
+  work = held.usedwork(); bytes = held.usedbytes(); limits = .lllimits..policy()
+  flat = frontend.flatrecords(source,name,artifact)
+  call check(flat.status() = 0 & work > flat.usedwork() & bytes > flat.usedbytes(),'compatibility publication continues rather than resets flat usage')
+  exactwork = frontend.records(source,name,artifact,limits,1000000,67108864,work)
+  shortwork = frontend.records(source,name,artifact,limits,1000000,67108864,work - 1)
+  exactbytes = frontend.records(source,name,artifact,limits,1000000,bytes,1000000)
+  shortbytes = frontend.records(source,name,artifact,limits,1000000,bytes - 1,1000000)
+  call check(exactwork.status() = 0 & exactwork.usedwork() = work & shortwork.status() = 2 & shortwork.records() = 0,'boxed exact and one-short total work frontier')
+  call check(exactbytes.status() = 0 & exactbytes.usedbytes() = bytes & shortbytes.status() = 2 & shortbytes.records() = 0,'boxed exact and one-short total byte frontier')
+  bad = frontend.records(('main() .locals=1' || nl || 'load r0,') as .binary,name,artifact)
+  call check(bad.status() = 1 & bad.records() = 0,'boxed malformed input exposes no partial records')
+  again = frontend.records(source,name,artifact)
+  call check(again.status() = 0 & again.records() = 5 & retained.kind() == 'S' & upper(bin2x(retained.bytes())) == '636166C3A900' & held.usedwork() = work & held.usedbytes() = bytes,'boxed valid reuse and old getters preserve prior values and usage')
+  return held
 
 /** Initializer registration is existing handwritable metadata. Its ordered
  * typed rows survive the same reader/writer as ordinary callable metadata. */

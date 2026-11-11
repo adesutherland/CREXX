@@ -1650,6 +1650,60 @@ existing `parse.work` and `tree.entries` policy. Exhaustion is an atomic refusal
 with no automatic larger retry. The optional research RXAS assembler uses this
 generic route for physical records; no RXAS policy is embedded in `llrecords`.
 
+An explicitly compact generated definition also offers
+`compactrecordplan(work=1000000,bytes=67108864,?limits)`. Prepare its canonical
+and compact plans once, cumulatively within the selected preparation allowance,
+then call `request.parse_compact_records(tokens,reference compact,reference canonical)`.
+The private generated sibling and profile epochs must match that exact owner;
+ordinary `recordplan`, parsing, raw-tree and AST routes remain canonical.
+Generation performs the table work, never a source request.
+
+On syntax or record-semantic rejection, the request discards failed compact
+scratch and obtains the canonical diagnostic from the same tokens with the
+remaining `parse.work`/`tree.entries`. Low-level LR `usedentries()` reports the
+charged entry count; reported bytes do not introduce a parser byte cap. Limits,
+owner/configuration failures and successful input never replay. Replay cannot
+reset allowances or publish fallback success; canonical acceptance reports a
+compact inconsistency. Check request/result status before reading records.
+
+### Typed flat cells and scoped reads
+
+`llrecords.writer(source,work=1000000,bytes=67108864,usedwork=0,usedbytes=0)`
+constructs the same row/field/occurrence model with optional full-width `.int`
+scalars, opaque numeric tags and owned binary payloads. Tags have no language
+meaning in this generic owner; source text spans and child rows retain their
+existing meaning. Carried usage joins the same construction allowance.
+
+| Writer method | Contract |
+|---|---|
+| `row(kind,first,last,width)` | Append a positive-kind row with an original half-open source span and fixed field width. |
+| `value(row,field,tag,scalar=0,?payload,child=0,first=-1,last=-1)` | Append an occurrence to the latest row, in nondecreasing field order. Repeats are contiguous, skipped fields are empty, and a child must be an earlier row. Omitted spans use the child span when present, otherwise the row span. |
+| `preflight(work,bytes)` | Check byte headroom and charge work; retained storage is charged by append/publication before allocation or copy. |
+| `finish(root)` | Publish one complete owned result once. Invalid/limited construction returns a failed result with no root/rows; another finish cannot change an earlier result. |
+| `status()`, `error()`, `usedwork()`, `usedbytes()` | Observe construction status and cumulative logical usage. |
+
+The owned result adds `fields(row)`, `cells()`, `identity()`, `celltag(cell)`,
+`scalar(cell)`, `payload(cell)` and `payloadextent(cell)`. Payloads are owned
+values; embedded NUL and arbitrary bytes are preserved. Existing result fields
+and methods remain compatible, including results without typed cells.
+
+After receiving a constructed result into a stable variable, create
+`view = .llrecords..reader(reference owned)`. Its row/span/count/child methods
+and `valueindex(row,field,occurrence=1)` give checked O(1) scalar/range access;
+`celltag`, `scalar`, `payload` and `payloadextent` read a selected cell. No
+interior array or escaping reference is returned. A reader borrows its receiver
+and checks its immutable identity; copying the reader does not extend that
+receiver's life. An explicit owned result copy can anchor its own new reader.
+An absent, expired, failed or replaced owner makes `valid()` false; other reads
+signal `ERROR` with `LL_RECORD_OWNER`. Invalid indices on a valid owner return
+zero/empty without poisoning it. Ordinary owned result copies preserve content
+identity. These lifetime rules do not establish an absence of value-copy cost.
+
+Primitive cells avoid per-field facade construction, but construction still
+validates and appends vectors and publishes an owned snapshot. Checked reads
+retain ordinary call and ownership checks. These APIs promise their documented
+values, bounds and lifetimes, not a speed or memory saving for every consumer.
+
 ### Comment capture
 
 Comment capture is optional and disabled by default. It records outer comments
@@ -3756,7 +3810,8 @@ Messages identify the original grammar file and source location.
 ### Use the generator directly
 
 ```text
-rxlang specification.crexx [--rxas|--graph] [--limit name=count]
+rxlang specification.crexx [--rxas|--graph] [--records canonical|compact]
+       [--limit name=count]
        [--lexer-in PATH] [--lexer-out NEWPATH] [--lexer-workers 0|1|2|4|8]
 rxlang --limits
 ```
@@ -3781,6 +3836,14 @@ output. Check its exit code before treating output as a generated module:
 
 `--limit name=count` can be repeated to set several build allowances. These are
 settings for that invocation; they do not become rules of the generated language.
+
+`--records` selects generated record support and appears at most once. The
+default `canonical` keeps the ordinary artifact. `compact` adds a private
+versioned RECORD-only sibling after canonical LR admission; it does not change
+the canonical grammar, raw-tree or AST interfaces. Compact construction must
+succeed under the existing generation limits; input requests never rebuild LR
+tables or silently choose another profile. Missing or unknown selector values
+and repeated selectors are usage errors.
 
 `--lexer-workers` selects cold DFA construction: 0 is serial (the command's
 default), while 1, 2, 4 and 8 use that many local worker shards. An explicit

@@ -1,10 +1,24 @@
 /* cREXX License (MIT). Numeric LR semantic records without derivation trees. */
 options levelb
-namespace llrecords expose plan result
+namespace llrecords expose plan result writer reader
 import rxfnsb
 import llcfg
 import llast
 import lllimits
+
+/* Result identities qualify immutable contents; references independently
+ * anchor the receiving owner. No identity is accepted from a caller. */
+resultidentities: initialiser expose record_result_serial
+  record_result_serial = 0
+  return
+nextresultidentity: procedure = .int expose record_result_serial
+  if record_result_serial = 9223372036854775807 then assembler signal "ERROR","LL_RECORD_OWNER: result identities exhausted"
+  record_result_serial = record_result_serial + 1
+  return record_result_serial
+recorderror: procedure = .void
+  arg message = .string
+  assembler signal "ERROR",message
+  return
 
 /** An owned numeric reduction program compiled from the existing grammar and
  * then-tree declarations. Preparation is separate from recognition and never
@@ -245,13 +259,21 @@ result: class
   _children = .int[]
   _textstarts = .int[]
   _textfinishes = .int[]
+  _identity = .int
+  _tags = .int[]
+  _scalars = .int[]
+  _payloads = .binary[]
   *: factory
-    arg status = .int, message = .string, offset = .int, work = .int, bytes = .int, ?source = .binary, root = 0, ?kinds = .int[], ?starts = .int[], ?finishes = .int[], ?first = .int[], ?width = .int[], ?counts = .int[], ?values = .int[], ?children = .int[], ?textstarts = .int[], ?textfinishes = .int[]
+    arg status = .int, message = .string, offset = .int, work = .int, bytes = .int, ?source = .binary, root = 0, ?kinds = .int[], ?starts = .int[], ?finishes = .int[], ?first = .int[], ?width = .int[], ?counts = .int[], ?values = .int[], ?children = .int[], ?textstarts = .int[], ?textfinishes = .int[], ?tags = .int[], ?scalars = .int[], ?payloads = .binary[]
+    _identity = nextresultidentity()
     _status = status; _error = message; _offset = offset; _work = work; _bytes = bytes
     if status = 0 then do
       _source = source; _root = root; _kinds = kinds; _starts = starts; _finishes = finishes
       _first = first; _width = width; _counts = counts; _values = values
       _children = children; _textstarts = textstarts; _textfinishes = textfinishes
+      if ?tags then _tags = tags
+      if ?scalars then _scalars = scalars
+      if ?payloads then _payloads = payloads
     end
     return
   valid: method = .int
@@ -311,3 +333,251 @@ result: class
     at = valueindex(row,field,occurrence)
     if at = 0 then return ''
     return binsubstr(_source,_textstarts[at] + 1,_textfinishes[at] - _textstarts[at]) as .string
+
+  /** Immutable content identity, preserved by an ordinary owned value copy. */
+  identity: method = .int
+    return _identity
+  fields: method = .int
+    arg row = .int
+    if row < 1 | row > _kinds[0] then return 0
+    return _width[row]
+  cells: method = .int
+    return _children[0]
+  celltag: method = .int
+    arg cell = .int
+    if cell < 1 | cell > _tags[0] then return 0
+    return _tags[cell]
+  scalar: method = .int
+    arg cell = .int
+    if cell < 1 | cell > _scalars[0] then return 0
+    return _scalars[cell]
+  payload: method = .binary
+    arg cell = .int
+    absent = .binary
+    if cell < 1 | cell > _payloads[0] then return absent
+    return _payloads[cell]
+  payloadextent: method = .int
+    arg cell = .int
+    if cell < 1 | cell > _payloads[0] then return 0
+    return <blen>(_payloads[cell])
+  source: method = .binary
+    return _source
+
+/** Bounded ordered construction of the same flat row/field/occurrence model.
+ * Tags, full-width scalar values and opaque payloads have no language meaning
+ * here. Repeated occurrences of a field must be appended contiguously, in
+ * nondecreasing field order, and only to the newest row. The caller's existing
+ * work/byte owner may supply already charged usage; no allowance is reset.
+ * preflight checks byte headroom and charges work. Retained and publication
+ * storage is charged by row(), value() and finish() before allocation/copy.
+ * finish() reserves a second source and row/cell snapshot for publication; this
+ * is a logical construction bound, not a meter of ordinary getter copies/RSS.
+ */
+writer: class
+  _source = .binary
+  _worklimit = .int
+  _bytelimit = .int
+  _work = .int
+  _bytes = .int
+  _payloadbytes = .int
+  _status = .int
+  _error = .string
+  _offset = .int
+  _finished = .int
+  _lastfield = .int
+  _kinds = .int[]
+  _starts = .int[]
+  _finishes = .int[]
+  _first = .int[]
+  _width = .int[]
+  _counts = .int[]
+  _values = .int[]
+  _children = .int[]
+  _textstarts = .int[]
+  _textfinishes = .int[]
+  _tags = .int[]
+  _scalars = .int[]
+  _payloads = .binary[]
+  *: factory
+    arg source = .binary, work = 1000000, bytes = 67108864, usedwork = 0, usedbytes = 0
+    _worklimit = work; _bytelimit = bytes; _work = usedwork; _bytes = usedbytes
+    _status = 0; _error = ''; _finished = 0; _lastfield = 0; _payloadbytes = 0
+    initial = <blen>(source) + 128
+    if work < 1 | bytes < 1 | usedwork < 0 | usedbytes < 0 | usedwork >= work | usedbytes > bytes | initial > bytes - usedbytes then do
+      _status = 2; _error = 'LL_RESOURCE_LIMIT: flat record construction'; return
+    end
+    _source = source; _work = _work + 1; _bytes = _bytes + initial
+    return
+  fail: method = .void
+    arg status = .int, message = .string, offset = -1
+    if _status = 0 then do
+      _status = status; _error = message
+      if offset >= 0 then _offset = offset
+    end
+    return
+  position: method = .void
+    arg offset = .int
+    if _status = 0 then _offset = offset
+    return
+  preflight: method = .int
+    arg work = .int, bytes = .int
+    if _status <> 0 then return 0
+    if _finished then do; call fail(1,'LL_RECORD_LIFECYCLE: writer is finished'); return 0; end
+    if work < 0 | bytes < 0 | work > _worklimit - _work | bytes > _bytelimit - _bytes then do
+      call fail(2,'LL_RESOURCE_LIMIT: flat record construction'); return 0
+    end
+    _work = _work + work
+    return 1
+  row: method = .int
+    arg kind = .int, first = .int, last = .int, width = .int
+    extent = <blen>(_source); i = .int; slot = .int
+    if _status <> 0 then return 0
+    _offset = first
+    if kind < 1 | first < 0 | last < first | last > extent | width < 0 then do; call fail(1,'LL_RECORD_ROW: invalid kind, span or field width'); return 0; end
+    if width > (_bytelimit - _bytes) <idiv> 16 then do; call fail(2,'LL_RESOURCE_LIMIT: flat field width'); return 0; end
+    size = 40 + width * 16
+    if preflight(width + 1,size) = 0 then return 0
+    _bytes = _bytes + size
+    id = _kinds[0] + 1; _kinds[id] = kind; _starts[id] = first; _finishes[id] = last
+    _first[id] = _counts[0] + 1; _width[id] = width; _lastfield = 0
+    do i = 1 to width
+      slot = _counts[0] + 1; _counts[slot] = 0; _values[slot] = 0
+    end
+    return id
+  value: method = .int
+    arg row = .int, field = .int, tag = .int, scalar = 0, ?payload = .binary, child = 0, first = -1, last = -1
+    extent = <blen>(_source); size = .int; slot = .int
+    if _status <> 0 then return 0
+    if row < 1 | row <> _kinds[0] | field < 1 | field > _width[row] | field < _lastfield then do; call fail(1,'LL_RECORD_ORDER: values require the newest row and ordered contiguous fields'); return 0; end
+    if child < 0 | child >= row then do; call fail(1,'LL_RECORD_CHILD: child must precede its parent'); return 0; end
+    if first = -1 then do
+      first = _starts[row]; if child > 0 then first = _starts[child]
+    end
+    if last = -1 then do
+      last = _finishes[row]; if child > 0 then last = _finishes[child]
+    end
+    if first < 0 | last < first | last > extent then do; call fail(1,'LL_RECORD_SPAN: value outside source'); return 0; end
+    size = 48
+    if ?payload then size = size + <blen>(payload)
+    if preflight(1,size) = 0 then return 0
+    _bytes = _bytes + size; _payloadbytes = _payloadbytes + size - 48
+    id = _children[0] + 1; slot = _first[row] + field - 1
+    if _counts[slot] = 0 then _values[slot] = id
+    _counts[slot] = _counts[slot] + 1; _lastfield = field
+    _children[id] = child; _textstarts[id] = first; _textfinishes[id] = last
+    _tags[id] = tag; _scalars[id] = scalar
+    if ?payload then _payloads[id] = payload
+    else _payloads[id] = ''x as .binary
+    return id
+  finish: method = .llrecords..result
+    arg root = .int
+    size = .int; work = .int
+    if _finished then return .llrecords..result(1,'LL_RECORD_LIFECYCLE: writer finish is one-shot',_offset,_work,_bytes)
+    if _status = 0 then do
+      if root < 1 | root > _kinds[0] then call fail(1,'LL_RECORD_ROOT: complete root required')
+    end
+    if _status = 0 then do
+      work = _kinds[0] + _counts[0] + _children[0]
+      sourceextent = <blen>(_source)
+      size = sourceextent + _kinds[0] * 40 + _counts[0] * 16 + _children[0] * 48 + _payloadbytes
+      if preflight(work,size) then _bytes = _bytes + size
+    end
+    _finished = 1
+    if _status <> 0 then return .llrecords..result(_status,_error,_offset,_work,_bytes)
+    return .llrecords..result(0,'',0,_work,_bytes,_source,root,_kinds,_starts,_finishes,_first,_width,_counts,_values,_children,_textstarts,_textfinishes,_tags,_scalars,_payloads)
+  status: method = .int
+    return _status
+  error: method = .string
+    return _error
+  usedwork: method = .int
+    return _work
+  usedbytes: method = .int
+    return _bytes
+
+/** Scoped immutable access. Construct only after the owned result reaches its
+ * stable receiver. A copied reader still borrows that same receiver; it never
+ * extends its lifetime or silently follows a replacement. Returned payloads
+ * are explicit owned values; no internal array/reference is published.
+ */
+reader: class
+  _owner = reference .llrecords..result
+  _identity = .int
+  *: factory
+    arg owner = reference .llrecords..result
+    _owner = owner; _identity = 0
+    if <refvalid>(owner) = 0 then return
+    input = dereference owner
+    if initialized(input) = 0 then return
+    if input is .llrecords..result then _identity = input.identity()
+    return
+  valid: method = .int
+    if <refvalid>(_owner) = 0 | _identity < 1 then return 0
+    input = dereference _owner
+    if initialized(input) = 0 then return 0
+    if (input is .llrecords..result) = 0 then return 0
+    return input.identity() = _identity & input.valid()
+  require: method = .void
+    if valid() = 0 then call recorderror('LL_RECORD_OWNER: result owner expired, failed or replaced')
+    return
+  root: method = .int
+    call require(); input = dereference _owner
+    return input.root()
+  rows: method = .int
+    call require(); input = dereference _owner
+    return input.rows()
+  kind: method = .int
+    arg row = .int
+    call require(); input = dereference _owner
+    return input.kind(row)
+  start: method = .int
+    arg row = .int
+    call require(); input = dereference _owner
+    return input.start(row)
+  finish: method = .int
+    arg row = .int
+    call require(); input = dereference _owner
+    return input.finish(row)
+  fields: method = .int
+    arg row = .int
+    call require(); input = dereference _owner
+    return input.fields(row)
+  count: method = .int
+    arg row = .int, field = .int
+    call require(); input = dereference _owner
+    return input.count(row,field)
+  valueindex: method = .int
+    arg row = .int, field = .int, occurrence = 1
+    call require(); input = dereference _owner
+    return input.valueindex(row,field,occurrence)
+  child: method = .int
+    arg row = .int, field = .int, occurrence = 1
+    call require(); input = dereference _owner
+    return input.child(row,field,occurrence)
+  fieldstart: method = .int
+    arg row = .int, field = .int, occurrence = 1
+    call require(); input = dereference _owner
+    return input.fieldstart(row,field,occurrence)
+  fieldfinish: method = .int
+    arg row = .int, field = .int, occurrence = 1
+    call require(); input = dereference _owner
+    return input.fieldfinish(row,field,occurrence)
+  celltag: method = .int
+    arg cell = .int
+    call require(); input = dereference _owner
+    return input.celltag(cell)
+  scalar: method = .int
+    arg cell = .int
+    call require(); input = dereference _owner
+    return input.scalar(cell)
+  payload: method = .binary
+    arg cell = .int
+    call require(); input = dereference _owner
+    return input.payload(cell)
+  payloadextent: method = .int
+    arg cell = .int
+    call require(); input = dereference _owner
+    return input.payloadextent(cell)
+  text: method = .string
+    arg row = .int, field = .int, occurrence = 1
+    call require(); input = dereference _owner
+    return input.text(row,field,occurrence)

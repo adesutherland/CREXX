@@ -6,6 +6,7 @@ import llir
 import lllimits
 import llrxasinput
 import llrxasrecords
+import llrecords
 import llrxascatalog
 import llbincodec
 
@@ -234,21 +235,21 @@ service: class
     return
   assemble: method = .llrxasassemble..result
     arg source = .binary, name = .string, artifact = .string, work = 1000000, bytes = 67108864, ?limits = .lllimits..policy
-    physical = .llrxasrecords..module
+    physical = .llrxasrecords..flatmodule
     readerref = reference _reader; reader = dereference readerref
-    if ?limits then physical = reader.records(source,name,artifact,limits,1000000,bytes,work)
-    else physical = reader.records(source,name,artifact,,1000000,bytes,work)
+    if ?limits then physical = reader.flatrecords(source,name,artifact,limits,1000000,bytes,work)
+    else physical = reader.flatrecords(source,name,artifact,,1000000,bytes,work)
     if physical.status() <> 0 then do
       status = 'invalid'; if physical.status() = 2 then status = 'limit'
       return .result(status,physical.error(),physical.offset(),physical.usedwork(),physical.usedbytes())
     end
-    request = .binding(physical,work,bytes)
+    request = .binding(reference physical,work,bytes)
     return request.assemble()
 
 /* Physical binding has one source inventory and one emission pass. Shared
  * declarations may have equal addresses; no implicit RET or CFG is invented. */
 binding: class
-  _source = .llrxasrecords..module
+  _source = reference .llrxasrecords..flatmodule
   _fuel = .allowance
   _symbols = .symbols
   _leaves = .symbols
@@ -274,9 +275,17 @@ binding: class
   _exposuretail = .int
   _metadatatail = .int
   _cells = .buffer
+  _view = .llrecords..reader
+  _globals = .int
+  _name = .string
   *: factory
-    arg source = .llrxasrecords..module, work = .int, bytes = .int
-    _source = source; _fuel = .allowance(work,bytes,source.usedwork(),source.usedbytes())
+    arg source = reference .llrxasrecords..flatmodule, work = .int, bytes = .int
+    _source = source; _fuel = .allowance(work,bytes)
+    _globals = 0; _name = ''
+    if <refvalid>(source) = 0 then do; call _fuel.fail('LL_RECORD_OWNER: physical owner expired'); return; end
+    physical = dereference source
+    if initialized(physical) = 0 then do; call _fuel.fail('LL_RECORD_OWNER: physical owner is uninitialized'); return; end
+    _fuel = .allowance(work,bytes,physical.usedwork(),physical.usedbytes())
     _catalog = .llrxascatalog..catalog()
     _procedurehead = -1; _exposurehead = -1; _metadatahead = -1
     _proceduretail = -1; _exposuretail = -1; _metadatatail = -1
@@ -336,63 +345,64 @@ binding: class
     _exposuretail = id
     return id
   inventory: method = .void
-    item = .llrxasrecords..record; field = .llrxasrecords..operand; out = .buffer
+    recordtype = .int
+    item = .int; field = .int; out = .buffer
     codeaddress = 0; id = .int; ordinal = .int; locals = .int; name = .string; exposed = .string; code = .int[]
-    if _source.globals() < 0 | _source.globals() > 2147483647 then do; call _fuel.fail('global count exceeds RXBIN physical range'); return; end
-    do i = 1 to _source.records()
-      item = _source.record(i); call _fuel.at(item.start())
+    if _globals < 0 | _globals > 2147483647 then do; call _fuel.fail('global count exceeds RXBIN physical range'); return; end
+    do i = 1 to recordcount()
+      item = recordat(i); recordtype = _view.kind(item); call _fuel.at(recordstart(item))
       if _fuel.take(1,80) = 0 then return
       _address[i] = codeaddress
       select
-        when item.kind() = 'procedure' | item.kind() = 'import' then do
-          ordinal = item.procedure(); field = item.operand(1); name = field.text(); locals = 0
+        when recordtype = 2 | recordtype = 3 then do
+          ordinal = recordprocedure(item); field = recordcell(item,1); name = celltext(field); locals = 0
           if left(name,1) = '@' then do; call _fuel.fail('qualified procedure references are operand-only'); return; end
-          if item.kind() = 'procedure' then do; field = item.operand(2); locals = field.index(); field = item.operand(3); end
-          else do; field = item.operand(2); locals = -1; end
-          if item.kind() = 'procedure' & (locals < 0 | locals > 2147483647) then do; call _fuel.fail('procedure local count exceeds RXBIN physical range'); return; end
-          exposed = field.text(); out = .buffer(reference _fuel)
+          if recordtype = 2 then do; field = recordcell(item,2); locals = cellscalar(field); field = recordcell(item,3); end
+          else do; field = recordcell(item,2); locals = -1; end
+          if recordtype = 2 & (locals < 0 | locals > 2147483647) then do; call _fuel.fail('procedure local count exceeds RXBIN physical range'); return; end
+          exposed = celltext(field); out = .buffer(reference _fuel)
           call out.number(-1); call out.number(locals)
-          if item.kind() = 'import' then call out.number(-1,8)
+          if recordtype = 3 then call out.number(-1,8)
           else call out.number(codeaddress,8)
           call out.number(-1); call out.number(<blen>(name as .binary)); call out.append(name as .binary)
           id = add(4,out.bytes()); _procids[ordinal] = id; _proclocals[ordinal] = locals; _procowned[ordinal] = locals; _procrecord[ordinal] = i
           call _symbols.put('p|' || name,id + 1)
-          if item.kind() = 'procedure' then do
+          if recordtype = 2 then do
             if _proceduretail < 0 then _procedurehead = id
             else call patch(_proceduretail,0,id)
             _proceduretail = id
           end
           if exposed <> '' then do
-            imported = item.kind() = 'import'; exposedid = exposure(6,id,exposed,imported)
+            imported = recordtype = 3; exposedid = exposure(6,id,exposed,imported)
             call patch(id,16,exposedid)
           end
         end
-        when item.kind() = 'globalexpose' then do
-          field = item.operand(1); global = field.index(); field = item.operand(2)
-          if global < 0 | global >= _source.globals() then do; call _fuel.fail('exposed global register outside module'); return; end
-          id = exposure(5,global,field.text())
+        when recordtype = 4 then do
+          field = recordcell(item,1); global = cellscalar(field); field = recordcell(item,2)
+          if global < 0 | global >= _globals then do; call _fuel.fail('exposed global register outside module'); return; end
+          id = exposure(5,global,celltext(field))
         end
-        when item.kind() = 'label' then do
-          field = item.operand(1); call _symbols.put('l|' || field.text(),codeaddress + 1)
+        when recordtype = 6 then do
+          field = recordcell(item,1); call _symbols.put('l|' || celltext(field),codeaddress + 1)
         end
-        when item.kind() = 'instruction' then do; codeaddress = codeaddress + item.operands() + 1; code[item.procedure()] = 1; end
-        when item.kind() = '.const' then do
-          field = item.operand(2); typename = field.text(); field = item.operand(3)
-          if (typename <> 'string' & typename <> 'binary') | (typename = 'string' & field.kind() <> 'S') | (typename = 'binary' & field.kind() <> 'B') then do; call _fuel.fail('constant alias requires matching string or binary kind and literal'); return; end
-          field = item.operand(3); id = literal(field)
-          field = item.operand(1); name = field.text(); call _symbols.put('a|' || name,id + 1)
+        when recordtype = 5 then do; codeaddress = codeaddress + recordfields(item) + 1; code[recordprocedure(item)] = 1; end
+        when recordtype = 8 then do
+          field = recordcell(item,2); typename = celltext(field); field = recordcell(item,3)
+          if (typename <> 'string' & typename <> 'binary') | (typename = 'string' & cellkind(field) <> 'S') | (typename = 'binary' & cellkind(field) <> 'B') then do; call _fuel.fail('constant alias requires matching string or binary kind and literal'); return; end
+          field = recordcell(item,3); id = literal(field)
+          field = recordcell(item,1); name = celltext(field); call _symbols.put('a|' || name,id + 1)
           if id >= 0 then do; _aliases[id + 1] = id + 1; if _kind[id + 1] = 0 then _aliaskind[id + 1] = 'S'; else _aliaskind[id + 1] = 'B'; end
         end
-        when item.kind() = '.jtable' then do
-          field = item.operand(1); name = tablekey(item.procedure(),field.text()); field = item.operand(2)
-          table = .jumptable(reference _fuel,field.text()); id = _tables[0] + 1; _tables[id] = table
+        when recordtype = 9 then do
+          field = recordcell(item,1); name = tablekey(recordprocedure(item),celltext(field)); field = recordcell(item,2)
+          table = .jumptable(reference _fuel,celltext(field)); id = _tables[0] + 1; _tables[id] = table
           call _symbols.put(name,id)
         end
-        when item.kind() = '.inlinedprivate' then do
-          field = item.operand(1); ordinal = item.procedure()
-          foreign = item.operand(3)
-          if code[ordinal] | field.bank() <> 'r' | field.index() >= _proclocals[ordinal] | foreign.bank() <> 'g' | foreign.index() > 4294967295 then do; call _fuel.fail('private bindings must precede code and name a local plus provider global'); return; end
-          _procowned[ordinal] = min(_procowned[ordinal],field.index())
+        when recordtype = 17 then do
+          field = recordcell(item,1); ordinal = recordprocedure(item)
+          foreign = recordcell(item,3)
+          if code[ordinal] | cellbank(field) <> 'r' | cellscalar(field) >= _proclocals[ordinal] | cellbank(foreign) <> 'g' | cellscalar(foreign) > 4294967295 then do; call _fuel.fail('private bindings must precede code and name a local plus provider global'); return; end
+          _procowned[ordinal] = min(_procowned[ordinal],cellscalar(field))
         end
         otherwise nop
       end
@@ -403,18 +413,18 @@ binding: class
     arg procedureid = .int, name = .string
     return 't|' || procedureid || '|' || name
   reg: method = .int
-    arg field = .llrxasrecords..operand, procedureid = .int
-    index = field.index(); locals = _proclocals[procedureid]
+    arg field = .int, procedureid = .int
+    index = cellscalar(field); locals = _proclocals[procedureid]
     if index < 0 then do; call _fuel.fail('register index must be nonnegative'); return 0; end
-    if field.bank() = 'r' then do
+    if cellbank(field) = 'r' then do
       if index >= locals then call _fuel.fail('local register outside declared frame')
       return index
     end
-    if field.bank() = 'g' then do
-      if index >= _source.globals() then call _fuel.fail('global register outside declared module')
+    if cellbank(field) = 'g' then do
+      if index >= _globals then call _fuel.fail('global register outside declared module')
       return locals + index
     end
-    base = locals + _source.globals()
+    base = locals + _globals
     if index > 9223372036854775807 - base then return -9223372036854775808 + (index - (9223372036854775807 - base) - 1)
     return base + index
   lookup: method = .int
@@ -423,9 +433,9 @@ binding: class
     if found = 0 & _fuel.status() = 'ok' then call _fuel.fail('unresolved assembly symbol: ' || name)
     return found - 1
   literal: method = .int
-    arg field = .llrxasrecords..operand, promoted = 0
-    spelling = field.text(); kind = field.kind(); bytes = .binary
-    if kind = 'S' then return leaf(0,field.bytes(),length(spelling))
+    arg field = .int, promoted = 0
+    spelling = celltext(field); kind = cellkind(field); bytes = .binary
+    if kind = 'S' then return leaf(0,cellbytes(field),length(spelling))
     if kind = 'B' then do
       if _fuel.take(length(spelling),length(spelling)) = 0 then return -1
       return leaf(1,x2bin(substr(spelling,3)))
@@ -475,6 +485,11 @@ binding: class
   assemble: method = .llrxasassemble..result
     /* Bind interior borrowers only after this request is received by its live
      * owner; copying a factory result must not preserve references to locals. */
+    if _fuel.status() <> 'ok' then return .result(_fuel.status(),_fuel.error(),_fuel.offset(),_fuel.usedwork(),_fuel.usedbytes())
+    if <refvalid>(_source) = 0 then return .result('invalid','LL_RECORD_OWNER: physical owner expired',0,_fuel.usedwork(),_fuel.usedbytes())
+    source = dereference _source
+    if initialized(source) = 0 then return .result('invalid','LL_RECORD_OWNER: physical owner is uninitialized',0,_fuel.usedwork(),_fuel.usedbytes())
+    _view = .llrecords..reader(source.data()); _globals = source.globals(); _name = source.name()
     _symbols = .symbols(reference _fuel); _leaves = .symbols(reference _fuel); _cells = .buffer(reference _fuel)
     do
     call inventory()
@@ -484,9 +499,9 @@ binding: class
     constants = section(0); metadatasection = section(1); cells = _cells.bytes()
     if _fuel.status() <> 'ok' then return .result(_fuel.status(),_fuel.error(),_fuel.offset(),_fuel.usedwork(),_fuel.usedbytes())
     image = .binary; error = .string; reserved = .int
-    namebytes = (_source.name() as .binary) || '00'x
+    namebytes = (_name as .binary) || '00'x
     if _fuel.take(1) = 0 then return .result(_fuel.status(),_fuel.error(),_fuel.offset(),_fuel.usedwork(),_fuel.usedbytes())
-    status = llbincodec..encode(namebytes,_source.globals(),_procedurehead,_exposurehead,_metadatahead,cells,constants,metadatasection,_fuel.remainingbytes(),image,error,reserved)
+    status = llbincodec..encode(namebytes,_globals,_procedurehead,_exposurehead,_metadatahead,cells,constants,metadatasection,_fuel.remainingbytes(),image,error,reserved)
     if _fuel.take(0,reserved) = 0 then return .result(_fuel.status(),_fuel.error(),_fuel.offset(),_fuel.usedwork(),_fuel.usedbytes())
     if status <> 0 then do
       state = 'invalid'; if status = 2 then state = 'limit'
@@ -498,52 +513,53 @@ binding: class
     end
     return .result(_fuel.status(),_fuel.error(),_fuel.offset(),_fuel.usedwork(),_fuel.usedbytes())
   instructions: method = .void
-    item = .llrxasrecords..record; field = .llrxasrecords..operand; table = .jumptable
+    recordtype = .int
+    item = .int; field = .int; table = .jumptable
     signature = .string; wanted = .string; actual = .string; name = .string; label = .string
     opcode = .int; found = .int; tableid = .int; position = .int; mode = .string; value = .int; i = .int; j = .int; candidate = .int; bytes = .binary
-    do i = 1 to _source.records()
+    do i = 1 to recordcount()
       if _fuel.status() <> 'ok' then return
-      item = _source.record(i); call _fuel.at(item.start())
+      item = recordat(i); recordtype = _view.kind(item); call _fuel.at(recordstart(item))
       if _fuel.take(1) = 0 then return
-      if item.kind() = 'label' then do; field = item.operand(1); label = field.text(); end
-      if item.kind() = '.jcase' then do
-        field = item.operand(1); tableid = lookup(tablekey(item.procedure(),field.text())) + 1
+      if recordtype = 6 then do; field = recordcell(item,1); label = celltext(field); end
+      if recordtype = 10 then do
+        field = recordcell(item,1); tableid = lookup(tablekey(recordprocedure(item),celltext(field))) + 1
         if tableid <= 0 then return
-        field = item.operand(2)
-        call addcase(reference _tables[tableid],field,lookup('l|' || label))
+        field = recordcell(item,2)
+        call addcase(reference _tables[tableid],cellkind(field),cellscalar(field),cellbytes(field),lookup('l|' || label))
       end
-      if item.kind() <> 'instruction' then iterate
+      if recordtype <> 5 then iterate
       signature = ''; tableid = 0; position = 2; mode = ''
       select
-        when item.mnemonic() = 'jumps' then mode = 'S'
-        when item.mnemonic() = 'jumpb' then mode = 'B'
-        when item.mnemonic() = 'jumpbs' then do; mode = 'X'; position = 3; end
-        when item.mnemonic() = 'jumpi' then mode = 'I'
-        when item.mnemonic() = 'jumpr' then mode = 'P'
-        when item.mnemonic() = 'jumpn' then mode = 'N'
+        when recordmnemonic(item) = 'jumps' then mode = 'S'
+        when recordmnemonic(item) = 'jumpb' then mode = 'B'
+        when recordmnemonic(item) = 'jumpbs' then do; mode = 'X'; position = 3; end
+        when recordmnemonic(item) = 'jumpi' then mode = 'I'
+        when recordmnemonic(item) = 'jumpr' then mode = 'P'
+        when recordmnemonic(item) = 'jumpn' then mode = 'N'
         otherwise nop
       end
-      do j = 1 to item.operands()
-        field = item.operand(j); actual = field.kind()
+      do j = 1 to recordfields(item)
+        field = recordcell(item,j); actual = cellkind(field)
         if mode <> '' & j = position then do
           if actual <> 'L' then do; call _fuel.fail('jump table operand must name a declared procedure-local .jtable'); return; end
-          tableid = lookup(tablekey(item.procedure(),field.text())) + 1
+          tableid = lookup(tablekey(recordprocedure(item),celltext(field))) + 1
           if tableid <= 0 then return
           call usetable(reference _tables[tableid],mode); actual = 'B'
           _instructiontables[i] = tableid; _tablepositions[i] = position
         end
         else if actual = 'L' then do
-          found = _symbols.lookup('a|' || field.text())
+          found = _symbols.lookup('a|' || celltext(field))
           if found then actual = _aliaskind[found]
         end
         signature = signature || actual
       end
-      if _fuel.take(64 + 32 * (length(item.mnemonic()) + length(signature)),length(signature)) = 0 then return
-      opcode = _catalog.find(item.mnemonic(),signature)
+      if _fuel.take(64 + 32 * (length(recordmnemonic(item)) + length(signature)),length(signature)) = 0 then return
+      opcode = _catalog.find(recordmnemonic(item),signature)
       if opcode < 0 & pos('F',signature) > 0 then do
         do candidate = 0 to _catalog.count() - 1
           if _fuel.take(length(signature) + 2) = 0 then return
-          if _catalog.field(candidate,8) <> '1' | _catalog.field(candidate,1) <> item.mnemonic() then iterate
+          if _catalog.field(candidate,8) <> '1' | _catalog.field(candidate,1) <> recordmnemonic(item) then iterate
           wanted = _catalog.field(candidate,2)
           if length(wanted) <> length(signature) then iterate
           matches = 1
@@ -554,58 +570,58 @@ binding: class
           if matches then do; opcode = candidate; signature = wanted; leave; end
         end
       end
-      if opcode < 0 then do; call _fuel.fail('unknown instruction/operand signature: ' || item.mnemonic() || '/' || signature); return; end
+      if opcode < 0 then do; call _fuel.fail('unknown instruction/operand signature: ' || recordmnemonic(item) || '/' || signature); return; end
       _opcodes[i] = opcode; _signatures[i] = signature
     end
     do i = 1 to _tables[0]
       bytes = finishtable(reference _tables[i]); id = leaf(1,bytes); ignored = tableconstant(reference _tables[i],id)
     end
     /* Every fixup now resolves against the complete physical inventory. */
-    do i = 1 to _source.records()
-      item = _source.record(i); call _fuel.at(item.start())
-      if item.kind() <> 'instruction' then iterate
+    do i = 1 to recordcount()
+      item = recordat(i); recordtype = _view.kind(item); call _fuel.at(recordstart(item))
+      if recordtype <> 5 then iterate
       if _fuel.status() <> 'ok' then return
       opcode = _opcodes[i]; signature = _signatures[i]
-      call _cells.number(opcode); call _cells.number(item.operands())
-      do j = 1 to item.operands()
-        field = item.operand(j); actual = substr(signature,j,1)
+      call _cells.number(opcode); call _cells.number(recordfields(item))
+      do j = 1 to recordfields(item)
+        field = recordcell(item,j); actual = substr(signature,j,1)
         if _tablepositions[i] = j then do
           value = tableconstant(reference _tables[_instructiontables[i]])
           call _cells.number(value,8); iterate
         end
         select
-          when actual = 'R' then value = reg(field,item.procedure())
-          when actual = 'I' then value = field.index()
+          when actual = 'R' then value = reg(field,recordprocedure(item))
+          when actual = 'I' then value = cellscalar(field)
           when actual = 'C' then do
-            bytes = llrxasrecords..stringbytes(field.bytes(),llrxasrecords..stringlength(field.bytes()))
+            bytes = llrxasrecords..stringbytes(cellbytes(field),llrxasrecords..stringlength(cellbytes(field)))
             if <blen>(bytes) <> 1 then call _fuel.fail('character operand must decode to one byte')
             else value = <at..u8>(0) bytes
           end
           when actual = 'P' then do
-            name = field.text()
+            name = celltext(field)
             if left(name,1) = '@' then value = qualified(name)
             else value = lookup('p|' || name)
           end
-          when actual = 'L' then value = lookup('l|' || field.text())
+          when actual = 'L' then value = lookup('l|' || celltext(field))
           otherwise do
-            if field.kind() = 'L' then do
-              found = _symbols.lookup('a|' || field.text())
+            if cellkind(field) = 'L' then do
+              found = _symbols.lookup('a|' || celltext(field))
               if found then value = found - 1
               else do
-                tableid = lookup(tablekey(item.procedure(),field.text())) + 1
+                tableid = lookup(tablekey(recordprocedure(item),celltext(field))) + 1
                 if tableid <= 0 then return
                 value = tableconstant(reference _tables[tableid])
               end
             end
-            else value = literal(field,actual = 'D' & field.kind() = 'F')
+            else value = literal(field,actual = 'D' & cellkind(field) = 'F')
           end
         end
         call _cells.number(value,8)
       end
       /* These canonical operations publish two independent output receivers. */
-      if item.mnemonic() = 'chanopen' | item.mnemonic() = 'chanstart' | item.mnemonic() = 'chanwait' then do
-        first = item.operand(1); second = item.operand(2)
-        if first.bank() = second.bank() & first.index() = second.index() then call _fuel.fail('channel output registers must be distinct')
+      if recordmnemonic(item) = 'chanopen' | recordmnemonic(item) = 'chanstart' | recordmnemonic(item) = 'chanwait' then do
+        first = recordcell(item,1); second = recordcell(item,2)
+        if cellbank(first) = cellbank(second) & cellscalar(first) = cellscalar(second) then call _fuel.fail('channel output registers must be distinct')
       end
     end
     return
@@ -635,45 +651,46 @@ binding: class
     call out.number((name = 'self') * 2); call out.number(size); call out.append(bytes)
     return leaf(1,out.bytes())
   textfield: method = .string
-    arg item = .llrxasrecords..record, ordinal = .int
-    field = item.operand(ordinal)
-    return field.text()
+    arg item = .int, ordinal = .int
+    field = recordcell(item,ordinal)
+    return celltext(field)
   intfield: method = .int
-    arg item = .llrxasrecords..record, ordinal = .int
-    field = item.operand(ordinal)
-    return field.index()
+    arg item = .int, ordinal = .int
+    field = recordcell(item,ordinal)
+    return cellscalar(field)
   inlineinteger: method = .int
-    arg item = .llrxasrecords..record, ordinal = .int, minimum = 0
+    arg item = .int, ordinal = .int, minimum = 0
     value = intfield(item,ordinal)
     if value < minimum | value > 4294967295 then call _fuel.fail('inline metadata integer outside checked u32 range')
     return value
   inlineindex: method = .int
-    arg field = .llrxasrecords..operand
-    value = field.index()
-    if field.kind() <> 'R' | value < 0 | value > 4294967295 then call _fuel.fail('inline exit register index outside checked u32 range')
+    arg field = .int
+    value = cellscalar(field)
+    if cellkind(field) <> 'R' | value < 0 | value > 4294967295 then call _fuel.fail('inline exit register index outside checked u32 range')
     return value
   metadata: method = .void
-    item = .llrxasrecords..record; field = .llrxasrecords..operand; first = .llrxasrecords..operand; second = .llrxasrecords..operand
+    recordtype = .int
+    item = .int; field = .int; first = .int; second = .int
     out = .buffer; body = .buffer; kind = .int; id = .int; at = .int; n = .int; j = .int
     begin = .int; finish = .int; action = .string; bank = .int; index = .int; source = .int; literal = .int
-    do i = 1 to _source.records()
+    do i = 1 to recordcount()
       if _fuel.status() <> 'ok' then return
-      item = _source.record(i); call _fuel.at(item.start()); at = _address[i]; kind = -1
+      item = recordat(i); recordtype = _view.kind(item); call _fuel.at(recordstart(item)); at = _address[i]; kind = -1
       if _fuel.take(1) = 0 then return
       body = .buffer(reference _fuel)
       select
-        when item.kind() = 'procedure' then do
+        when recordtype = 2 then do
           if intfield(item,4) = 0 then iterate
-          kind = 26; call body.number(_procids[item.procedure()]); call body.number(1); call body.number(1)
+          kind = 26; call body.number(_procids[recordprocedure(item)]); call body.number(1); call body.number(1)
         end
-        when item.kind() = '.meta' then do; call ordinarymeta(item,at); iterate; end
-        when item.kind() = '.srcstep' then do
+        when recordtype = 7 then do; call ordinarymeta(item,at); iterate; end
+        when recordtype = 11 then do
           kind = 17; call body.number(string(textfield(item,4))); call body.number(string(textfield(item,8)))
           call body.number(intfield(item,1)); call body.number(intfield(item,2))
           do j = 5 to 7; call body.number(intfield(item,j)); end
           call body.number(intfield(item,3))
         end
-        when item.kind() = '.traceevent' then do
+        when recordtype = 12 then do
           kind = 18
           kindcode = code(textfield(item,1),0); sourcecode = code(textfield(item,3),78)
           typecode = code(textfield(item,4),0); bankcode = code(textfield(item,5),0)
@@ -685,54 +702,54 @@ binding: class
           call body.number(value); name = textfield(item,11); value = -1; if name <> '' then value = string(name)
           call body.number(value); call body.number(max(0,intfield(item,7)) <and> 4294967295); call body.number(max(0,intfield(item,8)) <and> 4294967295)
         end
-        when item.kind() = '.inlineframe' then do
+        when recordtype = 13 then do
           kind = 23; call body.number(inlineinteger(item,1,1)); call body.number(inlineinteger(item,2)); call body.number(inlineinteger(item,5))
           call body.number(string(textfield(item,3))); call body.number(string(textfield(item,4)))
         end
-        when item.kind() = '.inlinemap' | item.kind() = '.inlinerange' then do
-          kind = 24; if item.kind() = '.inlinerange' then kind = 28
+        when recordtype = 14 | recordtype = 18 then do
+          kind = 24; if recordtype = 18 then kind = 28
           begin = lookup('l|' || textfield(item,1)); finish = lookup('l|' || textfield(item,2))
           if begin >= finish then do; call _fuel.fail('inline address range must be nonempty'); return; end
           call body.number(begin,8); call body.number(finish,8); call body.number(inlineinteger(item,3,1))
         end
-        when item.kind() = '.inlineregion' then do
-          kind = 27; call body.number(_procids[item.procedure()]); call body.number(1)
+        when recordtype = 15 then do
+          kind = 27; call body.number(_procids[recordprocedure(item)]); call body.number(1)
           call body.number(inlineinteger(item,1,1)); call body.number(inlineinteger(item,2))
         end
-        when item.kind() = '.inlineexit' then do
+        when recordtype = 16 then do
           kind = 29; begin = lookup('l|' || textfield(item,2)); finish = lookup('l|' || textfield(item,3))
           if begin >= finish then do; call _fuel.fail('inline exit range must be nonempty'); return; end
           call body.number(begin,8); call body.number(finish,8); call body.number(inlineinteger(item,1,1)); call body.number(inlineinteger(item,4))
-          action = textfield(item,5); first = item.operand(6)
+          action = textfield(item,5); first = recordcell(item,6)
           actionkind = wordpos(action,'digits fuzz form case standard'); source = 0; literal = 0
           bank = 0; index = 0; bank2 = 0; index2 = 0; context = 0
           if actionkind > 0 then do
             context = 2 ** (actionkind - 1); actionkind = 1
-            if item.operands() <> 6 then call _fuel.fail('numeric inline exit requires one source')
-            if first.kind() = 'I' then do; source = 1; literal = first.index(); end
+            if recordfields(item) <> 6 then call _fuel.fail('numeric inline exit requires one source')
+            if cellkind(first) = 'I' then do; source = 1; literal = cellscalar(first); end
             else do
-              source = 2; bank = banknumber(first.bank()); index = inlineindex(first)
-              if first.kind() <> 'R' | bank <> 0 then call _fuel.fail('numeric inline exit requires an owned R base')
+              source = 2; bank = banknumber(cellbank(first)); index = inlineindex(first)
+              if cellkind(first) <> 'R' | bank <> 0 then call _fuel.fail('numeric inline exit requires an owned R base')
             end
           end
           else do
             actionkind = wordpos(action,'endlife unlink swap link') + 1
-            if actionkind < 2 | first.kind() <> 'R' then call _fuel.fail('invalid inline exit action')
-            bank = banknumber(first.bank()); index = inlineindex(first)
+            if actionkind < 2 | cellkind(first) <> 'R' then call _fuel.fail('invalid inline exit action')
+            bank = banknumber(cellbank(first)); index = inlineindex(first)
             if actionkind >= 4 then do
-              if item.operands() <> 7 then do; call _fuel.fail('binary inline exit requires two registers'); return; end
-              second = item.operand(7); bank2 = banknumber(second.bank()); index2 = inlineindex(second)
-              if second.kind() <> 'R' then call _fuel.fail('binary inline exit requires two registers')
+              if recordfields(item) <> 7 then do; call _fuel.fail('binary inline exit requires two registers'); return; end
+              second = recordcell(item,7); bank2 = banknumber(cellbank(second)); index2 = inlineindex(second)
+              if cellkind(second) <> 'R' then call _fuel.fail('binary inline exit requires two registers')
             end
-            else if item.operands() <> 6 | (actionkind = 2 & bank <> 0) then call _fuel.fail('invalid unary inline exit register')
+            else if recordfields(item) <> 6 | (actionkind = 2 & bank <> 0) then call _fuel.fail('invalid unary inline exit register')
           end
           call body.number(actionkind); call body.number(context); call body.number(source)
           call body.number(bank); call body.number(index); call body.number(bank2); call body.number(index2); call body.number(literal,8)
         end
-        when item.kind() = '.inlinedprivate' then do
-          kind = 25; first = item.operand(1); second = item.operand(3)
-          call body.number(_procids[item.procedure()]); call body.number(provider(textfield(item,2)))
-          call body.number(first.index()); call body.number(second.index()); call body.number(_procowned[item.procedure()])
+        when recordtype = 17 then do
+          kind = 25; first = recordcell(item,1); second = recordcell(item,3)
+          call body.number(_procids[recordprocedure(item)]); call body.number(provider(textfield(item,2)))
+          call body.number(cellscalar(first)); call body.number(cellscalar(second)); call body.number(_procowned[recordprocedure(item)])
         end
         otherwise iterate
       end
@@ -749,15 +766,15 @@ binding: class
     arg bank = .string
     return wordpos(bank,'r g a') - 1
   ordinarymeta: method = .void
-    arg item = .llrxasrecords..record, at = .int
-    signature = ''; field = .llrxasrecords..operand; i = .int; id = .int; kind = -1
+    arg item = .int, at = .int
+    signature = ''; field = .int; i = .int; id = .int; kind = -1
     body = .buffer(reference _fuel); name = .string; option = .string
-    do i = 1 to item.operands(); field = item.operand(i); signature = signature || field.kind(); end
+    do i = 1 to recordfields(item); field = recordcell(item,i); signature = signature || cellkind(field); end
     select
       when signature = 'S' then do; kind = 10; call body.number(string(textfield(item,1))); end
       when signature = 'SSSR' then do
         kind = 8; do i = 1 to 3; call body.number(string(textfield(item,i))); end
-        field = item.operand(4); call body.number(reg(field,item.procedure()),8)
+        field = recordcell(item,4); call body.number(reg(field,recordprocedure(item)),8)
       end
       when signature = 'SSSS' then do
         kind = 9; do i = 1 to 4; call body.number(string(textfield(item,i))); end
@@ -794,23 +811,23 @@ binding: class
         do i = 1 to 5; call body.number(string(textfield(item,i))); end
       end
       when signature = 'SSS' | signature = 'SSB' then do
-        option = textfield(item,2); call body.number(string(textfield(item,1))); field = item.operand(3)
+        option = textfield(item,2); call body.number(string(textfield(item,1))); field = recordcell(item,3)
         select
           when option = '.inline' then do
-            kind = 16; if field.kind() <> 'S' then call _fuel.fail('inline metadata requires a string')
+            kind = 16; if cellkind(field) <> 'S' then call _fuel.fail('inline metadata requires a string')
             call body.number(literal(field))
           end
           when option = '.autoload' then do
-            kind = 22; if field.kind() <> 'S' | portableid(field.text()) = 0 then call _fuel.fail('invalid autoload artifact stem')
+            kind = 22; if cellkind(field) <> 'S' | portableid(celltext(field)) = 0 then call _fuel.fail('invalid autoload artifact stem')
             call body.number(literal(field))
           end
           when wordpos(option,'.provider .provider.required .provider.optional') > 0 then do
-            kind = 20; if field.kind() <> 'S' | portableid(field.text()) = 0 then call _fuel.fail('invalid provider ID')
+            kind = 20; if cellkind(field) <> 'S' | portableid(celltext(field)) = 0 then call _fuel.fail('invalid provider ID')
             call body.number(literal(field)); call body.number(option <> '.provider.optional')
           end
           when wordpos(option,'.task1 .task2 .task3') > 0 then do
             kind = 19
-            if field.kind() <> 'B' | <blen>(field.bytes()) <> 162 then call _fuel.fail('task metadata requires an 80-byte binary placeholder')
+            if cellkind(field) <> 'B' | <blen>(cellbytes(field)) <> 162 then call _fuel.fail('task metadata requires an 80-byte binary placeholder')
             call body.number(literal(field)); call body.number(right(option,1) as .int)
           end
           otherwise call _fuel.fail('unknown callable metadata option: ' || option)
@@ -850,13 +867,50 @@ binding: class
     end
     call out.patch(12,count)
     return out.bytes()
+  /* These helpers read scalar IDs through the one receiving-owner view.
+   * No record/operand object or typed payload vector is returned per access. */
+  recordcount: method = .int
+    return _view.count(_view.root(),1)
+  recordat: method = .int
+    arg ordinal = .int
+    return _view.child(_view.root(),1,ordinal)
+  recordstart: method = .int
+    arg row = .int
+    return _view.start(row)
+  recordmnemonic: method = .string
+    arg row = .int
+    return _view.payload(_view.valueindex(row,1)) as .string
+  recordprocedure: method = .int
+    arg row = .int
+    return _view.scalar(_view.valueindex(row,2))
+  recordfields: method = .int
+    arg row = .int
+    return _view.fields(row) - 2
+  recordcell: method = .int
+    arg row = .int, ordinal = .int
+    return _view.valueindex(row,ordinal + 2)
+  cellkind: method = .string
+    arg cell = .int
+    return llrxasrecords..operandkind(_view.celltag(cell))
+  cellbank: method = .string
+    arg cell = .int
+    return llrxasrecords..operandbank(_view.celltag(cell))
+  cellscalar: method = .int
+    arg cell = .int
+    return _view.scalar(cell)
+  cellbytes: method = .binary
+    arg cell = .int
+    return _view.payload(cell)
+  celltext: method = .string
+    arg cell = .int
+    return _view.payload(cell) as .string
 
 /* A bounded ACPH construction queue. Members are case ordinals. Child nodes
  * are resolved by integer IDs, so long keys never consume the native stack. */
 addcase: procedure = .void
-  arg target = reference .jumptable, field = .llrxasrecords..operand, codeaddress = .int
+  arg target = reference .jumptable, kind = .string, scalar = .int, payload = .binary, codeaddress = .int
   table = dereference target
-  call table.add(field,codeaddress)
+  call table.add(kind,scalar,payload,codeaddress)
   return
 usetable: procedure = .void
   arg target = reference .jumptable, mode = .string
@@ -926,15 +980,15 @@ jumptable: class
     else _mode = mode
     return
   add: method = .void
-    arg field = .llrxasrecords..operand, codeaddress = .int
-    owner = dereference _fuel; kind = field.kind(); bytes = .binary
+    arg kind = .string, scalar = .int, payload = .binary, codeaddress = .int
+    owner = dereference _fuel; bytes = .binary
     if _keykind <> '' & _keykind <> kind then do; call owner.fail('mixed jump table key types'); return; end
     _keykind = kind
-    if owner.take(<blen>(field.bytes()) + 16,<blen>(field.bytes()) + 40) = 0 then return
+    if owner.take(<blen>(payload) + 16,<blen>(payload) + 40) = 0 then return
     select
-      when kind = 'I' then do; call binresize bytes,8; <at..i64>(0) bytes = field.index(); end
-      when kind = 'B' then bytes = x2bin(substr(field.text(),3))
-      when kind = 'S' then bytes = field.bytes()
+      when kind = 'I' then do; call binresize bytes,8; <at..i64>(0) bytes = scalar; end
+      when kind = 'B' then bytes = x2bin(substr(payload as .string,3))
+      when kind = 'S' then bytes = payload
       otherwise do; call owner.fail('invalid jump table key kind'); return; end
     end
     _keys[_keys[0] + 1] = bytes; _targets[_targets[0] + 1] = codeaddress

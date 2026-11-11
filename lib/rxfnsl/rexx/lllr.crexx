@@ -221,6 +221,30 @@ tables: class
     _canonical = 0; _count = 0; _merged = 0; _conflictstate = 0; _conflictsymbol = -1
     _leftaction = 0; _rightaction = 0
     return
+  /** Generation-only table construction from an explicitly specialised CFG.
+   * The canonical source graph and its table owner are not replaced. */
+  recording: factory
+    arg cfg = .llcfg..productions, ?limits = .lllimits..policy
+    if ?limits = 0 then limits = .lllimits..policy.artifact(cfg.nonterminals() - 1)
+    _limits = limits; _cfg = cfg; _status = 0; _error = ''; _built = 0; _requested = 'lr1'
+    _canonical = 0; _count = 0; _merged = 0; _conflictstate = 0; _conflictsymbol = -1
+    _leftaction = 0; _rightaction = 0
+    if cfg.recordderived() = 0 then do; _status = 3; _error = 'LL_RECORD_CFG: derived layout required'; _built = 1; end
+    return
+  /** A generated sibling retains the ordinary sparse-image validator. */
+  recordloaded: factory
+    arg cfg = .llcfg..productions, image = .binary, ?directory = .binary
+    _cfg = cfg; _limits = .lllimits..policy.artifact(cfg.nonterminals() - 1)
+    _built = 1; _requested = 'lr1'; _merged = 0; _count = 0
+    _status = 3; _error = 'LL_RECORD_TABLE: invalid generated table'
+    if cfg.recordderived() = 0 | cfg.status() <> 0 then return
+    checked = .imagecheck
+    if ?directory then checked = .imagecheck(image,reference _cfg,directory)
+    else checked = .imagecheck(image,reference _cfg)
+    if checked.status() <> 0 then do; _status = checked.status(); _error = checked.error(); return; end
+    _count = checked.count(); _canonical = _count; _symbols = checked.symbols()
+    _imageindex = checked.index(); _image = image; _trusted = 1; _status = 0; _error = ''
+    return
   /** Load a generated image, validating dimensions, targets and grammar identity.
    * @param identity Common-grammar signature plus the selected root. */
   loaded: factory
@@ -282,10 +306,25 @@ tables: class
     return checked.index()
 
   image: method = .binary
+    arg ?budget_ref = reference .llprepared..budget
+    budget_value = .llprepared..budget(0); local_budget = reference budget_value
+    if ?budget_ref then do
+      if <refvalid>(budget_ref) = 0 then do; call llprepared..reject(3,'expired LR export budget'); return ''x as .binary; end
+      local_budget = budget_ref
+    end
+    budget = dereference local_budget
     symbol = .int; value = .int
     out = .binary
     if status() <> 0 then return out
-    if <blen>(_image) <> 0 then return _image
+    if <blen>(_image) <> 0 then do
+      if ?budget_ref then do
+        if budget.take(<blen>(_image)) = 0 then do; call llprepared..reject(4,budget.error()); return out; end
+      end
+      return _image
+    end
+    if ?budget_ref then do
+      if budget.take(12) = 0 then do; call llprepared..reject(4,budget.error()); return out; end
+    end
     call binresize out,12
     <at..i32>(0) out = 1279414833; <at..i32>(4) out = _count; <at..i32>(8) out = _symbols
     offset = 12
@@ -295,6 +334,9 @@ tables: class
         if _merged then value = _mergedactions[key]
         else value = _actions[key]
         if value <> 0 then do
+          if ?budget_ref then do
+            if budget.take(8) = 0 then do; call llprepared..reject(4,budget.error()); return ''x as .binary; end
+          end
           call binresize out,offset + 8
           <at..i32>(offset) out = key
           <at..i32>(offset + 4) out = value; offset = offset + 8
@@ -304,6 +346,9 @@ tables: class
         value = _trans[(state - 1) * _symbols + symbol]
         if _merged then value = _mergedtrans[(state - 1) * _symbols + symbol]
         if value <> 0 then do
+          if ?budget_ref then do
+            if budget.take(8) = 0 then do; call llprepared..reject(4,budget.error()); return ''x as .binary; end
+          end
           call binresize out,offset + 8
           <at..i32>(offset) out = -((state - 1) * _symbols + symbol)
           <at..i32>(offset + 4) out = value; offset = offset + 8
@@ -700,6 +745,8 @@ parser: class
   _recordlimit = .int
   _recordbytes = .int
   _recordready = .int
+  _recordentries = .int
+  _recordrejection = .int
   *: factory
     arg compiled = .tables, input = .llcore..stream, fuel = 1000000
     _borrowed = 0
@@ -707,7 +754,7 @@ parser: class
     _tables = compiled; _input = input; _tree = .llcore..tree.from_source(input.source())
     _status = 0; _root = 0; _work = 0; _ran = 0; _fuel = fuel; _error = ''; _offset = 0
     _state = 0; _position = 0; _expected = ''
-    _recordready = 0
+    _recordready = 0; _recordentries = 0; _recordrejection = 0
     return
   /** Borrow prepared tables at a stable, unchanged location in this worker.
    * The caller keeps the owner alive until its last reader ends. Copies of a
@@ -718,7 +765,7 @@ parser: class
     _input = input; _tree = .llcore..tree.from_source(input.source())
     _status = 0; _root = 0; _work = 0; _ran = 0; _fuel = fuel; _error = ''; _offset = 0
     _state = 0; _position = 0; _expected = ''
-    _recordready = 0
+    _recordready = 0; _recordentries = 0; _recordrejection = 0
     if tablesalive(_owner) = 0 then do
       _status = 3; _error = 'LL_BORROW_OWNER: parser requires live initialized tables'
     end
@@ -728,7 +775,7 @@ parser: class
   recording: factory
     arg compiled = reference .tables, input = .llcore..stream, plan_ref = reference .llrecords..plan, ownerid = .int, fuel = 1000000, entries = 1000000
     _borrowed = 1; _owner = compiled; _input = input; _recording = 1
-    _recordready = 0
+    _recordready = 0; _recordentries = 0; _recordrejection = 0
     _recordplan = plan_ref; _recordlimit = entries; _fuel = fuel
     if tablesalive(compiled) = 0 | <refvalid>(plan_ref) = 0 then do
       _status = 3; _error = 'LL_RECORD_OWNER: live LR tables and plan required'; return
@@ -741,10 +788,18 @@ parser: class
     if fuel < 1 | entries < 1 then do; _status = 2; _error = 'LL_RESOURCE_LIMIT: positive record parsing limits required'; end
     return
   run: method = .int
+    entriesused = _recordentries
+    status = runbody(entriesused)
+    _recordentries = entriesused
+    return status
+  /** One scalar report boundary; the engine keeps its hot local entry count. */
+  runbody: method = .int
+    arg expose entriesused = .int
     ownerref = reference _tables
     if _borrowed then do
       ownerref = _owner
       if tablesalive(ownerref) = 0 then do
+        _recordrejection = 0
         _status = 3; _error = 'LL_BORROW_OWNER: parser requires live initialized tables'; return _status
       end
     end
@@ -792,7 +847,7 @@ parser: class
       action = tables.lookup(states[top],symbol,0)
       if action = 999999 then do
         if _recording then do
-          if amounts[top] <> 1 then do; _status = 3; _error = 'LL_RECORD_ROOT: mapping must produce exactly one root'; return _status; end
+          if amounts[top] <> 1 then do; _recordrejection = 1; _status = 3; _error = 'LL_RECORD_ROOT: mapping must produce exactly one root'; return _status; end
           resultroot = linkrows[fronts[top]]
           needed = rowkinds[0] * 5 + fieldcounts[0] * 2 + valuechildren[0] * 3
           _work = _work + needed
@@ -883,7 +938,7 @@ parser: class
                 if fieldmode = 1 & selector = 0 then scan = -1
                 if fieldmode = 3 then do
                   if (operandrole < 3 & amount <> 2) | (operandrole = 3 & amount <> 1) then do
-                    _status = 3; _error = 'LL_RECORD_OPERAND: mapping requires one operand'; _offset = start; return _status
+                    _recordrejection = 1; _status = 3; _error = 'LL_RECORD_OPERAND: mapping requires one operand'; _offset = start; return _status
                   end
                   scan = -2
                 end
@@ -902,7 +957,7 @@ parser: class
                     if capids[current] <> selector then iterate
                     valuestart = capstarts[current]; valuefinish = capfinishes[current]
                     if fieldmode = 2 then do
-                      if capamounts[current] <> 1 then do; _status = 3; _error = 'LL_RECORD_CAPTURE: capture must produce one record'; _offset = valuestart; return _status; end
+                      if capamounts[current] <> 1 then do; _recordrejection = 1; _status = 3; _error = 'LL_RECORD_CAPTURE: capture must produce one record'; _offset = valuestart; return _status; end
                       childrow = linkrows[capfronts[current]]
                     end
                   end
@@ -913,7 +968,7 @@ parser: class
                 end
                 _work = _work + 1
                 if (cardinality = 1 & matches <> 1) | (cardinality = 2 & matches > 1) | (cardinality = 4 & matches < 1) then do
-                  _status = 3; _error = 'LL_RECORD_CARDINALITY: field contract at byte ' || start; _offset = start; return _status
+                  _recordrejection = 1; _status = 3; _error = 'LL_RECORD_CARDINALITY: field contract at byte ' || start; _offset = start; return _status
                 end
                 fieldcounts[slot] = matches
               end
@@ -1021,6 +1076,10 @@ parser: class
     return _expected
   contexts: method = .binary
     return _contexts
+  usedentries: method = .int
+    return _recordentries
+  recordrejected: method = .int
+    return _status = 1 | _recordrejection
   tree: method = .llcore..tree
     return _tree
   records: method = .llrecords..result

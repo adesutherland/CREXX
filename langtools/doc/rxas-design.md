@@ -439,20 +439,41 @@ complete, `1` is invalid and `2` is a resource refusal. Failed modules expose no
 partial records. The existing `reader.parse` remains the strict typed-target
 adapter; ordinary optimizer callers retain their existing profile and closure.
 
-The physical reader lazily prepares one shared `llrecords.plan` from the existing
-grammar and semantic mappings on its first `records` request. Preparation success
-or failure is cached for that reader; AST-only callers do not prepare this plan.
-Its LR request reduces directly to immutable
-numeric semantic records, without constructing a derivation tree or AST.
-`llrxasprojection.layout` resolves RXAS kind and field names once with the plan;
-each request traverses numeric rows, ordered child occurrences and
-original text spans. It does not search a field schema by name for each record,
-copy the semantic output owner per lookup or introduce a second parser.
-The projection preserves source declaration order, same-line label/case spans,
-literal decoding and TRACE raw-code rules before the existing physical binder.
-A stale, invalid or nonapplicable shared plan refuses the request without an
-AST fallback. Shared parser policy bounds remain separate from the unchanged
-physical construction caps.
+Maintained RXAS generation explicitly selects the private compact RECORD
+sibling. The physical reader lazily prepares canonical and compact
+`llrecords.plan` values under one cumulative existing preparation allowance;
+success or failure is cached, and AST-only callers do not prepare them. The
+same LR engine reduces directly to immutable numeric semantic records, without
+a derivation tree or AST. Rejected syntax/record semantics obtain the canonical
+diagnostic from the same tokens and remaining `parse.work`/`tree.entries`;
+resource/owner/configuration failure never retries or publishes fallback success.
+Parser bytes are reported usage, not a new parser byte cap.
+
+`llrxasprojection.layout` resolves kinds/field selectors once. One normalizer
+then traverses numeric rows/spans through an anchored checked reader, decodes
+R/I/S/P/L once and writes a typed flat `llrecords` store. F/D/C/B retain raw
+spelling until the existing binder selects interpretation/promotion. Each
+physical row has mnemonic/procedure headers and operand cells; the final
+Module owns one ordered item range. Tags are private RXAS policy, not VM/ISA or
+serialized metadata IDs. Source declaration order, same-line label/case spans,
+literal bits and TRACE raw-code rules retain their existing semantics.
+
+The internal `reader.flatrecords` returns an owned flat module; assembly borrows
+one receiving-owner reader and numeric row/cell IDs through the four existing
+binder passes, until complete owned RXBIN publication. It constructs no record/
+operand facade per field. Public `reader.records` instead performs explicit
+boxed compatibility publication through the existing builder, cumulatively
+charging overlapping flat/boxed storage under the same physical allowance.
+The flat temporary then ends; old module/record/operand getters remain unchanged
+and acquire no lazy construction or quota failures. Stale, invalid or
+nonapplicable plans refuse without an AST fallback. Shared parser policy bounds
+remain separate from unchanged preparation and physical-construction caps.
+
+The compact/flat path is functionally qualified against the independent generic,
+public compatibility and fixed OFF assembler panels. It has not established a
+material elapsed-time improvement or closed the native assembler gap. Validation,
+owned publication and checked-access calls remain costs; logical construction
+bytes can exceed the former boxed route. This is not a zero-copy or RSS claim.
 
 Construction uses the explicit work/logical-byte caps with no larger retry.
 The prepared grammar and lexer/parser policies retain their separate named

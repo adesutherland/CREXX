@@ -111,7 +111,9 @@ main: procedure = .int expose checks failures
   call check(ordinarybad.parse() = 0,'schema conflict does not change recognition')
   badast = ordinarybad.ast()
   call check(badast.status() <> 0 & pos('LL_AST_SCHEMA:',badast.error()) > 0,'ordinary AST retains same schema refusal')
+  call typedcells()
   call semanticrecipes()
+  call compactrecords()
   say 'LL_RECORDS|checks=' || checks || '|failures=' || failures
   return failures
 
@@ -126,6 +128,186 @@ readrecords: procedure = .llrecords..result
   derivation = request.tree()
   call check((derivation is .llcore..tree) = 0,'selected route constructs no derivation tree')
   return request.records()
+
+/* Independent flat target for source a 007b (six bytes): Number2..5,
+ * Empty2..2, then Module0..6 with two children and one skipped field.
+ * Number carries max signed64 plus original text; Module carries min signed64
+ * and opaque 00FF41. Cell IDs follow the five authored append operations. */
+typedcells: procedure = .void
+  maximum = 9223372036854775807; minimum = -9223372036854775807 - 1
+  expected = '00FF41'x as .binary
+  owned = makecells()
+  call check(owned.status() = 0 & owned.rows() = 3 & owned.root() = 3 & owned.cells() = 5,'owned typed-cell hand target after creator ends')
+  if owned.status() <> 0 then return
+  view = .llrecords..reader(reference owned)
+  call check(view.valid() & view.root() = 3 & view.rows() = 3 & view.fields(3) = 4,'anchored primitive reader')
+  call check(view.kind(1) = 201 & view.start(1) = 2 & view.finish(1) = 5 & owned.text(1,1) == '007','scalar cell retains exact source spelling and span')
+  call check(view.celltag(1) = 11 & view.scalar(1) = maximum & view.celltag(4) = 22 & view.scalar(4) = minimum,'full signed64 scalar cells without narrowing')
+  call check(view.count(3,1) = 2 & view.child(3,1,1) = 1 & view.child(3,1,2) = 2 & view.valueindex(3,1,2) = 3 & view.count(3,4) = 0,'contiguous repeated range and skipped field')
+  call check(view.fieldstart(3,1,2) = 2 & view.fieldfinish(3,1,2) = 2 & view.start(2) = 2 & view.finish(2) = 2,'empty child and occurrence spans')
+  payload = view.payload(5); same = 0
+  assembler bineq same,payload,expected
+  call check(same & view.celltag(5) = 23 & view.payloadextent(5) = 3 & view.payloadextent(1) = 0,'owned opaque bytes preserve NUL and non-UTF8')
+  call check(view.kind(0) = 0 & view.fields(4) = 0 & view.count(3,0) = 0 & view.valueindex(3,1,3) = 0 & view.child(3,4) = 0 & view.fieldstart(3,9) = 0 & view.celltag(0) = 0 & view.scalar(6) = 0 & view.payloadextent(6) = 0 & view.valid(),'invalid scalar/range reads return sentinels without poisoning owner')
+
+  exactwork = makecells(owned.usedwork())
+  shortwork = makecells(owned.usedwork() - 1)
+  exactbytes = makecells(1000000,owned.usedbytes())
+  shortbytes = makecells(1000000,owned.usedbytes() - 1)
+  call check(exactwork.status() = 0 & exactwork.usedwork() = owned.usedwork() & shortwork.status() = 2 & shortwork.rows() = 0 & shortwork.root() = 0,'writer exact and one-short work frontier is atomic')
+  call check(exactbytes.status() = 0 & exactbytes.usedbytes() = owned.usedbytes() & shortbytes.status() = 2 & shortbytes.rows() = 0 & shortbytes.root() = 0,'writer exact and one-short byte frontier is atomic')
+  seeded = makecells(1000000,67108864,7,11)
+  call check(seeded.status() = 0 & seeded.usedwork() = owned.usedwork() + 7 & seeded.usedbytes() = owned.usedbytes() + 11,'carried construction usage is cumulative')
+  again = makecells()
+  call check(again.status() = 0 & view.scalar(4) = minimum & view.payloadextent(5) = 3,'failure then valid reuse preserves the earlier owned result')
+
+  unmade = .llrecords..result
+  unready = .llrecords..reader(reference unmade)
+  call check(unready.valid() = 0,'typed default is not a constructed result owner')
+  current = owned; following = .llrecords..reader(reference current)
+  anchored = current; stable = .llrecords..reader(reference anchored)
+  call check(anchored.identity() = owned.identity(),'owned value copy retains immutable content identity')
+  current = makecells()
+  call check(following.valid() = 0 & stable.valid() & stable.scalar(1) = maximum,'replaced receiver is refused while an explicit copied owner stays anchored')
+  fresh = .llrecords..reader(reference current); current = unmade
+  call check(fresh.valid() = 0,'typed-default replacement invalidates an existing reader')
+  expired = expiredcells(); expiredcopy = expired
+  call check(expired.valid() = 0 & expiredcopy.valid() = 0,'reader copies do not extend the creator owner lifetime')
+  rejected = 0; observedrows = .int
+  do
+    observedrows = expired.rows()
+  on signal as problem
+    rejected = pos('LL_RECORD_OWNER',problem.message()) = 1
+  end
+  call check(rejected & view.valid(),'expired read signals the owned-record contract and preserves other owners')
+  call writerrefusals()
+  return
+
+makecells: procedure = .llrecords..result
+  arg work = 1000000, bytes = 67108864, usedwork = 0, usedbytes = 0
+  draft = .llrecords..writer('a 007b' as .binary,work,bytes,usedwork,usedbytes)
+  number = draft.row(201,2,5,1)
+  cell = draft.value(number,1,11,9223372036854775807,,0,2,5)
+  empty = draft.row(202,2,2,0)
+  root = draft.row(200,0,6,4)
+  cell = draft.value(root,1,21,0,,number,2,5)
+  cell = draft.value(root,1,21,0,,empty,2,2)
+  cell = draft.value(root,2,22,-9223372036854775807 - 1,,0,2,5)
+  cell = draft.value(root,3,23,0,'00FF41'x as .binary,0,0,1)
+  return draft.finish(root)
+
+expiredcells: procedure = .llrecords..reader
+  owner = makecells()
+  return .llrecords..reader(reference owner)
+
+writerrefusals: procedure = .void
+  draft = .llrecords..writer('a 007b' as .binary)
+  root = draft.row(200,0,6,2)
+  cell = draft.value(root,2,1)
+  cell = draft.value(root,1,1)
+  refused = draft.finish(root)
+  call check(refused.status() = 1 & refused.rows() = 0 & refused.root() = 0 & pos('LL_RECORD_ORDER',refused.error()) = 1,'noncontiguous field order refuses without partial publication')
+  draft = .llrecords..writer('a 007b' as .binary)
+  root = draft.row(200,0,6,1)
+  cell = draft.value(root,1,1,0,,root)
+  refused = draft.finish(root)
+  call check(refused.status() = 1 & refused.rows() = 0 & pos('LL_RECORD_CHILD',refused.error()) = 1,'forward or self child is refused before publication')
+  draft = .llrecords..writer('a 007b' as .binary)
+  root = draft.row(200,0,6,1)
+  cell = draft.value(root,1,1,0,,0,0,7)
+  refused = draft.finish(root)
+  call check(refused.status() = 1 & refused.rows() = 0 & pos('LL_RECORD_SPAN',refused.error()) = 1,'cell span outside the original source is refused')
+  draft = .llrecords..writer('a 007b' as .binary)
+  root = draft.row(200,0,6,0)
+  held = draft.finish(root); refused = draft.finish(root)
+  call check(held.status() = 0 & held.rows() = 1 & held.kind(held.root()) = 200 & refused.status() = 1 & refused.rows() = 0 & pos('LL_RECORD_LIFECYCLE',refused.error()) = 1,'one-shot finish does not mutate the prior owned result')
+  return
+
+/* The existing a 007b hand target also constrains the generated sibling:
+ * named secret stays hidden; Empty2..2 and Number2..6 survive, with text2..5.
+ * This helper constructs the bundle once, before any source request. */
+compactrecords: procedure = .void
+  original = recipelanguage(1); frozen = original.frozenimage()
+  sibling = original.recordimage(reference frozen)
+  language = lllanguage..compiledrecords(frozen,sibling)
+  canonical = language.recordplan()
+  plan = language.compactrecordplan(1000000 - canonical.usedwork(),67108864 - canonical.usedbytes())
+  call check(canonical.status() = 0 & plan.status() = 0,'canonical and compact plans share the existing preparation allowance')
+  if canonical.status() <> 0 | plan.status() <> 0 then return
+  source = 'a 007b' as .binary
+  request = .lllanguage..request.borrowed(reference language,source)
+  call check(request.lex() = 0,'compact source lexes')
+  status = request.parse_compact_records(request.tokens(),reference plan,reference canonical)
+  held = request.records(); kind = plan.kindid('Probe')
+  root = held.root(); valuefield = plan.fieldid(kind,'value'); gapfield = plan.fieldid(kind,'gap')
+  value = held.child(root,valuefield); gap = held.child(root,gapfield)
+  spelling = plan.fieldid(plan.kindid('Number'),'spelling')
+  call check(status = 0 & held.rows() = 3 & held.kind(root) = kind & held.start(root) = 0 & held.finish(root) = 6,'compact exact three-row source target')
+  call check(held.kind(value) = plan.kindid('Number') & held.text(value,spelling) == '007' & held.start(value) = 2 & held.finish(value) = 6 & held.fieldstart(value,spelling) = 2 & held.fieldfinish(value,spelling) = 5,'compact transparent/group recipe retains value and text spans')
+  call check(held.kind(gap) = plan.kindid('Empty') & held.start(gap) = 2 & held.finish(gap) = 2 & held.count(root,plan.fieldid(kind,'leaked')) = 0,'compact epsilon and private capture barrier')
+  derivation = request.tree()
+  call check((derivation is .llcore..tree) = 0,'compact selected route constructs no derivation tree')
+  unchanged = language.frozenimage(); same = 0
+  assembler bineq same,unchanged,frozen
+  ordinary = .lllanguage..request.borrowed(reference language,source)
+  ordinarystatus = ordinary.parse(); ast = ordinary.ast(); astroot = ast.root()
+  call check(same & ordinarystatus = 0 & ast.status() = 0 & astroot.child('value').finish() = 6,'sibling does not alter canonical artifact or ordinary AST route')
+
+  wrong = .lllanguage..request.borrowed(reference language,source)
+  call check(wrong.lex() = 0,'wrong-profile source lexes')
+  status = wrong.parse_compact_records(wrong.tokens(),reference canonical,reference plan)
+  refused = wrong.records()
+  call check(status = 3 & refused.rows() = 0 & pos('LL_RECORD_OWNER',wrong.error()) = 1,'profile epochs reject swapped plans before parsing')
+  call compactrejection(reference language,reference plan,reference canonical,'a 007;' as .binary,5)
+  call compactrejection(reference language,reference plan,reference canonical,'a =' as .binary,-1)
+  tiny = .lllimits..policy(); ok = tiny.set('parse.work',1)
+  limited = .lllanguage..request.borrowed(reference language,source,tiny)
+  call check(limited.lex() = 0,'compact resource witness lexes')
+  status = limited.parse_compact_records(limited.tokens(),reference plan,reference canonical)
+  refused = limited.records()
+  call check(status = 2 & refused.rows() = 0 & refused.root() = 0 & pos('LL_RESOURCE_LIMIT',limited.error()) > 0 & pos('canonical record diagnostic',limited.error()) = 0,'compact resource refusal never retries for a diagnostic')
+  call check(held.text(value,spelling) == '007','later owner/diagnostic/resource failures preserve earlier owned records')
+
+  corrupt = sibling; <at..u32>(4) corrupt = 2
+  absent = .lllanguage..definition
+  rejected = 0
+  do
+    absent = lllanguage..compiledrecords(frozen,corrupt)
+  on signal as problem
+    rejected = problem.name() == 'INVALID_ARGUMENTS' & pos('invalid compact sibling header',problem.message()) > 0
+  end
+  call check(rejected,'version-corrupt sibling is rejected before owner publication')
+  other = makelanguage(); otherfrozen = other.frozenimage(); rejected = 0
+  do
+    absent = lllanguage..compiledrecords(otherfrozen,sibling)
+  on signal as problem
+    rejected = problem.name() == 'INVALID_ARGUMENTS' & pos('LL_RECORD_OWNER',problem.message()) > 0
+  end
+  call check(rejected & held.text(value,spelling) == '007','canonical/sibling pairing is exact and preserves last good records')
+  return
+
+compactrejection: procedure = .void
+  arg owner = reference .lllanguage..definition, plan = reference .llrecords..plan, canonical = reference .llrecords..plan, source = .binary, expectedoffset = .int
+  language = dereference owner
+  baseline = .lllanguage..request.borrowed(owner,source)
+  replay = .lllanguage..request.borrowed(owner,source)
+  call check(baseline.lex() = 0 & replay.lex() = 0,'rejection witness shares lexed source')
+  policy = .lllimits..policy()
+  direct = language.borrowedcompactrecordparser(replay.tokens(),plan,policy.limit('parse.work'),policy.limit('tree.entries'))
+  firststatus = direct.run(); first = direct.records()
+  wanted = 1; if expectedoffset < 0 then wanted = 3
+  call check(firststatus = wanted & direct.recordrejected() & direct.usedentries() > 0 & direct.usedentries() <= policy.limit('tree.entries'),'compact rejection exposes truthful consumed entry usage')
+  expected = baseline.parse_records(baseline.tokens(),canonical)
+  actual = replay.parse_compact_records(replay.tokens(),plan,canonical)
+  original = baseline.records(); refused = replay.records()
+  call check(expected = wanted & actual = expected & replay.offset() = baseline.offset() & replay.error() == baseline.error() & refused.rows() = 0 & refused.root() = 0,'canonical rejection replay preserves authored diagnostic and atomic result')
+  call check(refused.usedwork() = first.usedwork() + original.usedwork() & refused.usedbytes() = first.usedbytes() + original.usedbytes(),'diagnostic replay aggregates work and reported bytes without a new byte cap')
+  if expectedoffset >= 0 then call check(replay.offset() = expectedoffset,'syntax rejection retains the independent offending-byte offset')
+  else do
+    ordinary = .lllanguage..request.borrowed(owner,source)
+    call check(ordinary.parse() = 0,'semantic rejection witness is valid grammar input')
+  end
+  return
 
 /* Hand target for a 007b: Probe0..6 contains Empty2..2 and Number2..6.
  * Number's spelling still selects bytes2..5. The unmapped private rule must
@@ -156,6 +338,7 @@ semanticrecipes: procedure = .void
   return
 
 recipelanguage: procedure = .lllanguage..definition
+  arg packed = 0
   graph = .llcore..grammar('contextfree')
   a = graph.add(1,1,0,'open',1); b = graph.add(1,2,0,'close',2)
   number = graph.add(1,3,0,'number',3)
@@ -173,6 +356,7 @@ recipelanguage: procedure = .lllanguage..definition
   root = graph.add(5,body,0,'probe',16)
   tables = .lllr..tables(graph,root,'lr1')
   call check(tables.status() = 0,'independent semantic-recipe LR construction')
+  if packed then tables = .lllr..tables.loaded(graph,root,tables.image(),graph.signature() || '|root=' || root)
   language = .lllanguage..definition(makedfa(),tables,'utf8')
   call language.token(1,'open'); call language.token(2,'close')
   call language.token(3,'number'); call language.token(4,'equals'); call language.token(5,'semi')
