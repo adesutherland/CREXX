@@ -21,11 +21,13 @@
   "sides": [
     {
       "id": "union",
+      "controller": "human",
       "home": "union-home",
       "objective": "Activate the Kestrel monitor by the end of day eight."
     },
     {
       "id": "league",
+      "controller": "ai",
       "home": "league-home",
       "objective": "Keep the Kestrel monitor inactive through the end of day eight."
     }
