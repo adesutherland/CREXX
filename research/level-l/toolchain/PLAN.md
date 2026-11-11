@@ -49,6 +49,56 @@ improvement, not incremental shared-library gains alone. That is a reconsiderati
 threshold, not a newly commissioned benchmark or optimization campaign. Shared
 repairs may help a future lightweight linker, but that benefit is unmeasured.
 
+## Reviewed disposition — compaction and materialisation value
+
+**Review done; partial rollback recommended, not yet approved.** The selected
+functional qualification of GRCM below remains valid. Its combined early
+comparison concealed cancellation: compact grammar execution saves parser work,
+while the new flat route adds physical normalisation and binding cost. No further
+product optimization, allowance increase, parser/index/cache or API extension is
+selected. Current product APIs remain present until a rollback is authorized.
+
+Matched profiling-off Release controls separate canonical/compact parsing from
+prior boxed/current flat IO on the same full-metadata input and shared core.
+Prior IO rebuilt against that core is a component control, not an exact
+parent-commit binary. The compact/prior-boxed control demonstrates a useful
+grammar benefit without the flat-route penalty. All controls preserve exact
+RXBIN and independent handwritten/runtime targets under unchanged owning caps;
+each reports its own actual usage. Native optimization-OFF RXAS on the same
+source remains substantially cheaper. Native whole-command and repeated L
+service measurements have different boundaries and are reported separately.
+
+The shared compact engine retains sparse lookups, semantic stack vectors,
+capture-chain field scans and owned record publication. Native Lemon instead
+uses compiled table/action code and passes decoded token fields directly to
+assembly construction. The new normalizer and binder also cross checked-reader
+call chains repeatedly, validating lifetime/type/identity before scalar access;
+typed writer staging and publication remain additional work. Emission and phase
+evidence support this cost account, not an exclusive CPU-share or deep-copy/RSS
+claim. Fewer reductions or facade objects alone establish no saving.
+
+**Recommendation:** retain generated compaction, its canonical tree/AST route,
+profile ownership and budget-sharing diagnostic replay. Restore the prior boxed
+physical normalizer and binder, with only compact-parser selection/plans wired
+through it. Remove the newly added typed writer/reader/flat APIs and their
+consumer path rather than retaining an unused parallel representation. Preserve
+the independently qualified shared semantic records, comments and LR kernel.
+This is a proposal for a separately authorized partial rollback and affected
+qualification, not a product change made by this review. No further probes or
+performance mechanisms follow from the diagnosis.
+
+| Stable criterion | Observable outcome / current status |
+|---|---|
+| **GRCMR-AC01 — causal separation** | Same-core canonical/compact and boxed/flat controls distinguish parser benefit from materialisation cost, with exact output and unchanged caps. **Done for the selected local Release controls.** |
+| **GRCMR-AC02 — native and emitted account** | Source, representative RXAS and phase evidence identify retained recognition, capture/span, publication and checked-access work alongside the native path; counts are not CPU shares and copy/RSS attribution remains open. **Done within that boundary.** |
+| **GRCMR-AC03 — disposition** | Retain compaction and restore prior boxed materialisation; remove the added typed/flat API path. Useful functionality, cost and attribution limits remain explicit. **Recommendation done; implementation requires user disposition.** |
+
+| Stable step | Status, dependencies and boundary |
+|---|---|
+| **GRCMR-STEP01 — done** | Reviewed source/emission and bounded differential controls; AC01–02. |
+| **GRCMR-STEP02 — done** | Coordinator completed selected profiling-off Release/native controls with exact output and explicit attribution limits; depends STEP01, AC01–02. |
+| **GRCMR-STEP03 — done** | Recommendation is complete and temporary probes are removed. Product rollback remains pending user disposition; no optimization is selected by this review; depends STEP02, AC03. |
+
 <a id="current-proposal--shared-grammar-compaction-and-record-materialisation"></a>
 <a id="current-action--shared-grammar-compaction-and-record-materialisation"></a>
 
