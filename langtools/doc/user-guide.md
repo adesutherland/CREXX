@@ -1158,6 +1158,16 @@ You can also skip a line comment with an ordinary lexical rule, such as
 `comments` declarations so they all agree which text is already inside a string
 or comment.
 
+Comment coordination prepares private execution data once for each processor
+from its admitted policy snapshot. Default quote protection is shared;
+custom shields share work only when their existing DFA images are byte-for-byte
+identical. Different shields keep independent protected spans. Candidate
+filtering and protected-span advancement preserve longest-opening selection,
+nested/unclosed behavior, original byte positions and optional trivia capture.
+This is request-local work, not a cache across documents or mutable policy
+overrides. Preparation and scanning use the existing work allowance; exhaustion
+remains a resource refusal without an automatic larger retry.
+
 ## Parser rules and operators
 
 ### Parser headers

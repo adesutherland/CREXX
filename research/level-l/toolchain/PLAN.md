@@ -49,9 +49,86 @@ improvement, not incremental shared-library gains alone. That is a reconsiderati
 threshold, not a newly commissioned benchmark or optimization campaign. Shared
 repairs may help a future lightweight linker, but that benefit is unmeasured.
 
-## Current action — remaining optimization-OFF RXAS cost gap
+## Current action — shared comment-coordination repair
 
-**Done — bounded diagnosis, with the next repair unselected.** Explain the remaining research-assembler
+**Done — qualified local shared-comment increment.** Repair repeated shared
+comment-policy dispatch and identical shielding
+work through prepared policy data, delimiter-byte candidate filtering, exact
+shield reuse and advancement across proved protected spans. Keep one generic
+comment owner and existing APIs; add no RXAS-private parser or language feature.
+The completed RXGAP diagnosis below supplies the causal evidence, rather than a
+claim that the entire comment interval can be removed.
+
+**Design checkpoint:** edit shared `llcomments` preparation/coordination;
+observable duty is identical masked bytes, comment/trivia observations,
+diagnostics and downstream RXAS output. The weakest shared facts are admitted
+policy data, exact shield identity and proved source intervals. Review request
+ownership, mutable/override snapshot boundaries, allowance accounting and the finite
+independent controls before product logic. Preserve rule priority/longest match,
+distinct custom shields, nested/unclosed behavior and exact source coordinates.
+Independent masks and the existing local/cross-module/numeric handwritten RXAS
+targets define required results; captured native output is comparison evidence.
+
+**Reviewed contract:** each processor prepares owned immutable descriptors and
+dispatch data once after existing policy validation. Default shielding shares
+one group; custom groups require exact existing DFA-image byte equality.
+Shield ends are source/request-local. Advance to the earliest end only when
+every group protects the current position; otherwise check candidate openers
+in original order with strict longest matching. The selected comment-body
+masker is unchanged. Preparation/copy/compare work uses the same `scan.work`
+allowance; a checked shared DFA image-extent query prepays existing export.
+There is no global/service cache, weak factory reference or new wire format.
+
+All existing construction, parser/scan and preparation allowances remain
+unchanged, including the assembler's default 1M-work/64MiB caps. Account actual
+work truthfully with no larger retry, reset or fallback. The coordinator freezes
+a fresh ordinary profiling-off Release baseline and obtains the matched
+candidate comparison **before full affected QA**, after minimum focused
+correctness. Keep the VM/provider closure, source/TRACE policy, hand/G/native
+inputs and output obligations matched; separate startup, preparation and
+repeated service work. Report measurements in conversation, without timing tables.
+
+Reuse a finite shared-mask/quotation/trivia/mutation/limit panel and selected
+hand/RXAS consumers; batch fixes and freeze once before the affected panel.
+No broader compiler/platform/sanitizer campaign, native change, startup/LR
+tuning or legacy optimizer is selected. Update enduring owning docs and make
+one reviewed local commit after the selected checks; delete temporary probes
+and output. Existing completed milestones retain their qualification boundary.
+
+Matched local Release controls show lower repeated-service cost for the
+selected handwritten/generated inputs, with exact binary output, default caps
+and assembler-result work/bytes unchanged. The generated-input command also
+improves; the small hand command remains within process-timing noise. These
+bounded observations do not establish a general speed claim, remove startup
+cost or close the native-assembler gap.
+
+| Stable criterion | Observable outcome / current status |
+|---|---|
+| **COMMENT-AC01 — one shared prepared mechanism** | Reviewed generic policy preparation, candidate dispatch, exact shield reuse and protected-span advancement remove repeated work without a private RXAS path or duplicate recognition owner. Request ownership and policy snapshot/mutation boundaries are explicit before edits. **Done for the selected local implementation and qualification.** |
+| **COMMENT-AC02 — exact comment observations** | Independent expected masks, source/trivia ranges, priority/longest matching, quoted text, distinct shields and nested/unclosed diagnostics are preserved. Mutable and request-override policies retain their authority. **Done for the finite independent/shared-consumer panel.** |
+| **COMMENT-AC03 — unchanged bounded lifecycle** | Existing allowances and default caps remain unchanged; work accounting, exhaustion, failed preparation and subsequent valid reuse are truthful, without partial success or a larger retry/reset. **Done; preparation retains the supplied limit and reports a genuine required-work overshoot.** |
+| **COMMENT-AC04 — early matched Release evidence** | A fresh unchanged baseline and coherent candidate use the same profiling-off Release VM/providers, source metadata, hand/G/native inputs and independent correctness checks before full affected QA. Lifecycle and attribution limits remain explicit. **Done for the selected local matched Release service controls; no general speed claim.** |
+| **COMMENT-AC05 — finite affected qualification** | Selected independent shared-comment controls and existing hand/RXAS consumers pass on frozen coherent inputs. Exact output and necessary emitted work remain correct; no wider matrix is inferred. **Done for the selected shared-comment/library and full fixed RXAS consumer panel.** |
+| **COMMENT-AC06 — coherent delivery** | Source/design review, lasting API/behavior docs, selected QA and cleanup support one reviewed local commit. No timing/log archive, publication or legacy-optimizer completion is claimed. **Done for the selected local qualification, reviewed owning docs and coherent authorized commit scope.** |
+
+| Stable step | Status, dependencies and boundary |
+|---|---|
+| **COMMENT-STEP01 — done** | Approved contract, exact shared ownership/preparation/dispatch design and finite independent controls have peer/coordinator review; the fresh baseline is frozen before product builds; AC01–06. |
+| **COMMENT-STEP02 — done** | Coherent shared source and independent masks have review, with warning-free focused correctness and first representative RXAS output under unchanged allowances; full qualification remains in STEP04; depends STEP01, AC01–03. |
+| **COMMENT-STEP03 — done** | Early matched profiling-off Release baseline/candidate evidence precedes full affected QA and preserves exact output/accounting; depends STEP02, AC04. |
+| **COMMENT-STEP04 — done** | The finite affected panel and owning-doc review qualify the coherent local increment; temporary output is removed and authorized paths form one reviewed local commit; depends STEP03, AC01–06. |
+
+Qualification is local macOS ARM64: selected normal Debug component and RXAS
+checks on the switch VM, plus matched ordinary profiling-off Release service
+and command observations. No native change or new sanitizer/platform campaign
+is included. Startup attribution, LR tuning, legacy-equivalent optimization,
+production replacement and release remain separate open work.
+
+<a id="current-action--remaining-optimization-off-rxas-cost-gap"></a>
+
+## Completed diagnosis — remaining optimization-OFF RXAS cost gap
+
+**Done — bounded diagnosis; the approved follow-up is above.** Explain the remaining research-assembler
 gap after the completed shared parse-to-record increment. Use the same
 handwritten and real G-generated inputs, native `rxas -n` control, exact output
 checks and ordinary profiling-off Release VM/provider/source-metadata policy.
@@ -68,9 +145,10 @@ owner, actual repetition/copy/state dimensions and published duty before naming
 the next largest unnecessary L work. Phase ceilings, overlapping inclusive
 totals and call counts do not establish CPU shares or a repair by themselves.
 
-This is a nonrepresentative local diagnosis, with no broad QA, new corpus/mode
-matrix, production performance claim, legacy optimizer or new implementation
-selected. Completed PRREC and M1 qualification remains below. Report bounded
+This completed nonrepresentative local diagnosis selected no broad QA, new
+corpus/mode matrix, production performance claim, legacy optimizer or
+implementation. COMMENT above owns the now-approved shared repair. Completed
+PRREC and M1 qualification remains below. Report bounded
 measurements in conversation; delete temporary probes/output and retain only
 lasting conclusions and an evidence-backed next proposal in this plan.
 
@@ -84,7 +162,7 @@ source text. The smaller hand input retains relatively more direct LR cost.
 The LR census shows mostly unary/transparent normalized reductions relative to
 shifts and mapped records; it establishes normal-form overhead, not path explosion.
 
-The next **proposed**, unapproved boundary is shared prepared-comment
+The diagnosed repair boundary, now approved under COMMENT above, is shared prepared-comment
 coordination: immutable policy preparation, a delimiter-byte candidate filter,
 reuse of exactly identical shielding and advancement across proved protected
 quote ranges. Preserve mutable/override policy admission, rule priority and
@@ -104,8 +182,8 @@ native canonical disassembly and independent hand/G execution remain correct.
 |---|---|
 | **RXGAP-AC01 — matched unchanged controls** | Hand/G/native controls retain exact output, default caps and truthful accounting under the same profiling-off Release configuration; startup and repeated-service lifecycles are labelled. **Done for the selected local controls.** |
 | **RXGAP-AC02 — remaining-phase breakdown** | Startup/preparation, lex/token copy, direct LR records, physical conversion, binding/encoding and publication have bounded, nonoverlapping observations or explicit attribution gaps; temporary instrumentation cost stays separate. **Done with the startup subphase attribution gap explicit.** |
-| **RXGAP-AC03 — source-causal candidate** | Observer/census and source evidence identify the next largest unnecessary shared L work, its owning function/rule, repetition/copy dimensions and required semantics. Timing rank or counts alone do not select a repair. **Done: duplicated shared comment coordination is the next generated-input candidate; no implementation is selected.** |
-| **RXGAP-AC04 — bounded disposition** | Report the causal account, uncertainty and next proposal, remove probes/scratch and record only durable conclusions. No implementation, cap increase, broad qualification or legacy-optimization work is performed. **Done for the selected local diagnosis; temporary probes, images and output removed.** |
+| **RXGAP-AC03 — source-causal candidate** | Observer/census and source evidence identify the next largest unnecessary shared L work, its owning function/rule, repetition/copy dimensions and required semantics. Timing rank or counts alone do not select a repair. **Done: duplicated shared comment coordination is the generated-input candidate; the diagnosis did not implement it, and COMMENT above owns the approved repair.** |
+| **RXGAP-AC04 — bounded disposition** | Report the causal account, uncertainty and next proposal, remove probes/scratch and record only durable conclusions. The diagnosis performs no implementation, cap increase, broad qualification or legacy-optimization work. **Done for the selected local diagnosis; temporary probes, images and output removed.** |
 
 | Stable step | Status, dependencies and boundary |
 |---|---|

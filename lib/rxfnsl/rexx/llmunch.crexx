@@ -107,6 +107,16 @@ automaton: class
   /** Immutable packed byte extent; zero denotes a mutable builder. */
   packed: method = .int
     return <blen>(_image)
+  /** Exact image() byte extent for a validated automaton, without exporting it.
+   * Zero denotes a prior error or nonrepresentable dimensions. This preflight
+   * does not replace verify(); callers reserve before the encoding authority. */
+  imageextent: method = .int
+    if _error <> '' then return 0
+    if <blen>(_image) > 0 then return <blen>(_image)
+    if _states < 1 | _classes < 1 | _classes > 256 then return 0
+    width = 4 * (_classes + 1)
+    if _states > (9223372036854775807 - 1040) <idiv> width then return 0
+    return 1040 + _states * width
   image: method = .binary
     i = .int
     out = .binary

@@ -32,6 +32,14 @@ policywork: procedure = .int
   end
   return 1
 
+/* Exact synchronous comparison of owned cache fields, without payload copies
+ * or weak references surviving the call. */
+sameimage: procedure = .int
+  arg expose first = .binary, expose second = .binary
+  equal = 0
+  assembler bineq equal,first,second
+  return equal
+
 /* One ambiguity check serves mutable rules and prepared hydration. */
 policyerror: procedure = .string
   arg names_ref = reference .string[], opening_ref = reference .binary[], custom_ref = reference .int[], shield_ref = reference .llmunch..automaton[]
@@ -212,6 +220,33 @@ rules: class
     return _shield[entry].kind(state) <> 0
   error: method = .string
     return _error
+
+  /** Internal cache preflight: inspect a delimiter's owned byte extent without
+   * materializing it. The existing public getters remain the value owners. */
+  markerextent: method = .int
+    arg entry = .int, closing = 0
+    if entry < 1 | entry > size() then return 0
+    if <blen>(_packed) > 0 then return <at..u32>(32 + (entry - 1) * 72 + 20 + closing * 8) _packed
+    if closing then return <blen>(_close[entry])
+    return <blen>(_open[entry])
+  /** Internal bounded canonical export for one validated outside DFA. */
+  shieldextent: method = .int
+    arg entry = .int
+    if entry < 1 | entry > size() then return 0
+    if custom(entry) = 0 then return 0
+    if <blen>(_packed) > 0 then return <at..u32>(32 + (entry - 1) * 72 + 68) _packed
+    return _shield[entry].imageextent()
+  shieldimage: method = .binary
+    arg entry = .int
+    empty = .binary
+    if entry < 1 | entry > size() then return empty
+    if custom(entry) = 0 then return empty
+    if <blen>(_packed) > 0 then do
+      at = 32 + (entry - 1) * 72
+      first = <at..u32>(at + 64) _packed; extent = <at..u32>(at + 68) _packed
+      return llprepared..packedbytes(reference _packed,first,extent)
+    end
+    return _shield[entry].image()
 
   /** A snapshot preserves whether public validation already froze the rules. */
   image: method = .binary
@@ -468,6 +503,21 @@ processor: class
   _ran = .int
   _capture = .int
   _regions = .regions
+  _groupcount = .int
+  _openers = .binary[]
+  _closers = .binary[]
+  _openlengths = .int[]
+  _closelengths = .int[]
+  _formcodes = .int[]
+  _keepflags = .int[]
+  _policygroups = .int[]
+  _openerheads = .int[]
+  _openernext = .int[]
+  _groupcustom = .int[]
+  _groupimages = .binary[]
+  _groupstarts = .binary
+  _startunion = .binary
+  _groupextents = .int[]
   *: factory
     arg input = .binary, policies = .rules, fuel = 10000000, capture = 0
     _input = input; _masked = input; _rules = policies; _fuel = fuel
@@ -484,6 +534,100 @@ processor: class
     _work = _work + 1
     if _work > _fuel then do
       _status = 2; _offset = at; _error = lllimits..describe('scan.work',_fuel,_work); return 0
+    end
+    return 1
+  /** Reserve new cache construction/copy work before allocation or traversal.
+   * This shares the existing request fuel; it is not another retry allowance. */
+  spend: method = .int
+    arg count = .int, width = 1, at = 0
+    if _status <> 0 then return 0
+    if count < 0 | width < 0 then do
+      _status = 2; _offset = at; _error = lllimits..describe('scan.work',_fuel,0); return 0
+    end
+    if width = 0 then return 1
+    if count > (_fuel - _work) <idiv> width then do
+      required = 0
+      if count <= (9223372036854775807 - _work) <idiv> width then required = _work + count * width
+      _status = 2; _offset = at; _error = lllimits..describe('scan.work',_fuel,required); return 0
+    end
+    _work = _work + count * width
+    return 1
+  /** Freeze a local descriptor snapshot after the copied rule owner validates.
+   * No reference to a factory or caller variable survives in this cache. */
+  preparecache: method = .int
+    count = _rules.size()
+    byte = .int
+    if count = 0 then return 1
+    /* Byte zero-fill and scalar-vector initialization have explicit frontiers.
+     * The twelve per-policy cells also cover the later active-end vector. */
+    if spend(count,256) = 0 then return 0
+    if spend(512) = 0 then return 0
+    if spend(count,12) = 0 then return 0
+    call binresize _groupstarts,count * 256
+    call binresize _startunion,256
+    do byte = 1 to 256; _openerheads[byte] = 0; end
+    entry = .int; group = .int; candidate = .int; defaultgroup = 0
+    openingbytes = .int; closingbytes = .int; extent = .int; target = .int
+    form = .string; image = .binary
+    do entry = 1 to count
+      openingbytes = _rules.markerextent(entry); closingbytes = _rules.markerextent(entry,1)
+      /* One owned getter result plus its retained cache placement. */
+      if spend(openingbytes,2) = 0 then return 0
+      if spend(closingbytes,2) = 0 then return 0
+      if spend(6) = 0 then return 0
+      _openers[entry] = _rules.opening(entry); _closers[entry] = _rules.closing(entry)
+      _openlengths[entry] = openingbytes; _closelengths[entry] = closingbytes
+      form = _rules.form(entry); _formcodes[entry] = wordpos(form,'line block nested'); _keepflags[entry] = _rules.keep(entry)
+      if _rules.custom(entry) = 0 then do
+        if defaultgroup = 0 then do
+          _groupcount = _groupcount + 1; defaultgroup = _groupcount; _groupcustom[defaultgroup] = 0
+        end
+        _policygroups[entry] = defaultgroup
+        iterate
+      end
+      extent = _rules.shieldextent(entry)
+      if extent < 1040 then do
+        _status = 3; _error = 'LL_COMMENT_CONTRACT: invalid outside image extent'; return 0
+      end
+      /* Existing DFA encoding/export owns both passes; no second codec. */
+      if spend(extent,2) = 0 then return 0
+      image = _rules.shieldimage(entry)
+      if <blen>(image) <> extent then do
+        _status = 3; _error = 'LL_COMMENT_CONTRACT: outside image extent changed'; return 0
+      end
+      group = 0
+      do candidate = 1 to _groupcount
+        if _groupcustom[candidate] = 0 then iterate
+        if _groupextents[candidate] <> extent then iterate
+        if spend(extent) = 0 then return 0
+        if sameimage(image,_groupimages[candidate]) then do; group = candidate; leave; end
+      end
+      if group = 0 then do
+        if spend(extent) = 0 then return 0
+        _groupcount = _groupcount + 1; group = _groupcount
+        _groupcustom[group] = 1; _groupimages[group] = image; _groupextents[group] = extent
+      end
+      _policygroups[entry] = group
+    end
+    do group = 1 to _groupcount
+      if _groupcustom[group] = 0 then do
+        <at..u8>((group - 1) * 256 + 34) _groupstarts = 1
+        <at..u8>((group - 1) * 256 + 39) _groupstarts = 1
+        <at..u8>(34) _startunion = 1; <at..u8>(39) _startunion = 1
+      end
+      else do byte = 0 to 255
+        if spend(1) = 0 then return 0
+        target = llmunch..frozenstep(reference _groupimages[group],0,1,byte)
+        if target > 0 then do
+          <at..u8>((group - 1) * 256 + byte) _groupstarts = 1
+          <at..u8>(byte) _startunion = 1
+        end
+      end
+    end
+    /* Prepending in reverse preserves declaration priority within each byte. */
+    do entry = count to 1 by -1
+      byte = <at..u8>(0) _openers[entry]
+      _openernext[entry] = _openerheads[byte + 1]; _openerheads[byte + 1] = entry
     end
     return 1
   matches: method = .int
@@ -507,14 +651,16 @@ processor: class
     arg entry = .int, at = .int
     next = .int
     extent = <blen>(_input)
-    if _rules.custom(entry) then do
+    if _groupcustom[entry] then do
+      /* One scoped borrow for the whole walk, never an image getter per byte. */
+      image_ref = reference _groupimages[entry]
       state = 1; next = at; best = at
       do while next < extent & _status = 0
         if tick(next) = 0 then return at
-        state = _rules.step(entry,state,<at..u8>(next) _input)
+        state = llmunch..frozenstep(image_ref,0,state,<at..u8>(next) _input)
         if state = 0 then leave
         next = next + 1
-        if _rules.accepting(entry,state) then best = next
+        if llmunch..frozenkind(image_ref,0,state) <> 0 then best = next
       end
       return best
     end
@@ -545,31 +691,55 @@ processor: class
       _status = 3; _error = _rules.error(); return _status
     end
     if _rules.size() = 0 then return 0
+    if preparecache() = 0 then return _status
     ends = .int[]; at = 0; extent = <blen>(_input)
-    selected = .int; entry = .int; depth = .int; take = .int; form = .string
+    selected = .int; entry = .int; depth = .int; take = .int; formcode = .int; keep = .int
+    group = .int; byte = .int; starting = .int; couldstart = .int; protected = .int; protectedend = .int
     opener = .binary; closer = .binary
+    do group = 1 to _groupcount; ends[group] = 0; end
     do while at < extent & _status = 0
-      selected = 0; longest = 0
-      do entry = 1 to _rules.size() while _status = 0
-        if tick(at) = 0 then leave
-        if at >= ends[entry] then ends[entry] = shieldend(entry,at)
+      /* The ordinary-byte path uses scalar counters and direct dispatch reads. */
+      _work = _work + 1
+      if _work > _fuel then do
+        _status = 2; _offset = at; _error = lllimits..describe('scan.work',_fuel,_work); return _status
+      end
+      byte = <at..u8>(at) _input
+      entry = _openerheads[byte + 1]; starting = <at..u8>(byte) _startunion
+      if entry = 0 & starting = 0 then do; at = at + 1; iterate; end
+      protected = 0; protectedend = extent
+      do group = 1 to _groupcount
+        if tick(at) = 0 then return _status
+        if at >= ends[group] then do
+          couldstart = <at..u8>((group - 1) * 256 + byte) _groupstarts
+          if couldstart then ends[group] = shieldend(group,at)
+        end
         if _status <> 0 then return _status
-        if at < ends[entry] then iterate
-        opener = _rules.opening(entry)
-        if <blen>(opener) > longest then do
-          if matches(at,opener) then do
-            selected = entry; longest = <blen>(opener)
+        if at < ends[group] then do
+          protected = protected + 1; protectedend = min(protectedend,ends[group])
+        end
+      end
+      /* Only unanimous protection permits skipping. Different outside
+       * patterns cannot hide another policy's visible opener. */
+      if protected = _groupcount then do; at = protectedend; iterate; end
+      selected = 0; longest = 0
+      do while entry <> 0 & _status = 0
+        if tick(at) = 0 then leave
+        group = _policygroups[entry]
+        if at >= ends[group] & _openlengths[entry] > longest then do
+          if matches(at,_openers[entry]) then do
+            selected = entry; longest = _openlengths[entry]
           end
         end
+        entry = _openernext[entry]
       end
       if _status <> 0 then return _status
       if selected = 0 then do
         at = at + 1; iterate
       end
-      opener = _rules.opening(selected); closer = _rules.closing(selected); form = _rules.form(selected)
+      opener = _openers[selected]; closer = _closers[selected]; formcode = _formcodes[selected]; keep = _keepflags[selected]
       origin = at; depth = 1
-      call mask(at,at + longest,_rules.keep(selected)); at = at + longest
-      if form = 'line' then do
+      call mask(at,at + longest,keep); at = at + longest
+      if formcode = 1 then do
         do while at < extent & _status = 0
           c = <at..u8>(at) _input
           if c = 10 | c = 13 then leave
@@ -581,18 +751,18 @@ processor: class
       do while at < extent & depth > 0 & _status = 0
         take = 1
         if matches(at,closer) then do
-          depth = depth - 1; take = <blen>(closer)
+          depth = depth - 1; take = _closelengths[selected]
         end
-        else if form = 'nested' then do
+        else if formcode = 3 then do
           if matches(at,opener) then do
-            depth = depth + 1; take = <blen>(opener)
+            depth = depth + 1; take = _openlengths[selected]
           end
         end
-        call mask(at,at + take,_rules.keep(selected)); at = at + take
+        call mask(at,at + take,keep); at = at + take
       end
       if _status = 0 & depth > 0 then do
         _status = 1; _offset = origin; _openingend = origin + longest
-        _error = 'LL_COMMENT: unclosed ' || form || ' comment ' || _rules.name(selected) || '; opening bytes [' || origin || ',' || _openingend || ')'
+        _error = 'LL_COMMENT: unclosed ' || word('line block nested',formcode) || ' comment ' || _rules.name(selected) || '; opening bytes [' || origin || ',' || _openingend || ')'
       end
       if _capture > 0 & _status < 2 then call recordregion(selected,origin,at,depth = 0)
     end

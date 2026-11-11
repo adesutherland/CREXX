@@ -120,10 +120,10 @@ verdict and selects no new VM mechanism or broad campaign. The plan's future-onl
 LDP-FUTURE-01 retains hydration buffer-lifetime measurement as an opportunity,
 not additional implementation or qualification.
 
-**LEVEL-L-RXAS-COST-01 — next avoidable cost identified; repair unselected.** The
-[authoritative toolchain plan](../research/level-l/toolchain/PLAN.md#current-action--remaining-optimization-off-rxas-cost-gap)
-owns the bounded RXGAP diagnosis, completed PRREC-AC01–06/STEP01–04 and preserved
-RXCOST criteria.
+**LEVEL-L-RXAS-COST-01 — shared comment repair locally qualified.** The
+[authoritative toolchain plan](../research/level-l/toolchain/PLAN.md#current-action--shared-comment-coordination-repair)
+owns completed COMMENT-AC01–06/STEP01–04, the RXGAP diagnosis and preserved
+PRREC/RXCOST criteria.
 The selected hypothesis was that a physical-record consumer could avoid
 unneeded derivation/projected-tree and AST construction through the existing
 shared LR engine. The implemented generic immutable reduction plan and flat
@@ -133,31 +133,37 @@ layout, atomic lifecycle and unchanged default 1M-work/64MiB allowances. Existin
 tree/AST consumers retain their ordinary path. No private RXAS parser, native
 frontend, new ISA/VM or serialized format is introduced.
 
-The bounded matched profiling-off Release controls use the same VM/provider
-closure, source/TRACE policy, handwritten/generated inputs and caps. Command
-and repeated-service cost is lower with exact binary and accounting identity;
-this does not close the native-assembler gap or establish CPU shares. Independent
-generic, fixed M1/hand, existing AST/typed-consumer, installed-command/library and
-package controls qualify the selected local increment. Startup/loading and
-profiler catalogue-refresh perturbation remain separate.
+Independent generic, fixed M1/hand, existing AST/typed-consumer,
+installed-command/library and package controls qualify the shared-record
+increment. Matched profiling-off Release observations retain exact binary and
+accounting identity; startup/loading and profiler catalogue-refresh perturbation
+remain separate.
 
-Remaining-gap phase/census evidence identifies duplicated shared comment
-coordination as the leading avoidable generated-input candidate. The source
-preparation pass repeatedly probes policies and their identical quoted-string
-shields even when there are no actual comments. Proposed shared work is
-immutable policy preparation, delimiter-byte filtering, exact shield reuse and
-skipping proved protected quote ranges. Preserve custom/override rules, ordering,
-nested/unclosed comments, exact masking/trivia spans and resource refusal.
-The evidence does not establish that the whole comment interval is removable.
-Direct LR cost is largely unary/transparent normal-form reduction overhead,
-not observed path explosion; the hand input gives it relatively more weight.
+Remaining-gap phase/census evidence selected duplicated shared comment
+coordination for repair. Each processor now prepares private immutable
+descriptors and delimiter-byte candidates after policy validation. Default
+shields share a group; custom shields require exact image-byte equality.
+Protected-span advancement stops at the earliest end only while every group
+protects the source position. Existing custom/override rules, ordering,
+nested/unclosed comments, masking/trivia spans and resource refusal remain
+qualified. Preparation uses the same scan allowance; no global cache, wire
+format or native change is introduced. The full comment interval is not claimed
+removable.
+The direct LR census is dominated by unary/transparent normalized reductions,
+not observed path explosion; it does not partition CPU time. The hand input
+gives the direct LR phase relatively more weight.
 Help excludes service/grammar preparation, but loading/linking/runtime
 preparation/module initialization/teardown remain an unpartitioned startup cost.
 
-Disposition: shared-record implementation locally qualified on macOS ARM64;
-remaining-gap diagnosis reported and temporary diagnostics removed. No
-comment-coordination implementation is approved. Shared field-name indexing
-and immutable LR-production dispatch remain unselected;
+The matched Release controls show lower repeated-service cost on the selected
+handwritten/generated inputs with exact output and assembler work/bytes
+unchanged. Generated-input command cost is lower; the small hand command stays
+within process noise. Independent comment/library and the fixed RXAS consumer
+panel qualify the selected local increment, without a general speed claim.
+
+Disposition: shared-record and shared-comment implementations locally qualified
+on macOS ARM64, with the native gap and startup attribution still open. Shared
+field-name indexing and immutable LR-production dispatch remain unselected;
 legacy-equivalent optimization has not started. This is a nonrepresentative
 single-tool increment with no corresponding RexxCPS workload. The Level L
 research exception applies; no production replacement, broader platform or

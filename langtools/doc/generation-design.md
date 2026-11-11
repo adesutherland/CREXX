@@ -60,6 +60,35 @@ consumption, and separate mutable builders/drafts, annotations and IR for
 construction or analysis. Rewrites publish a new tree. Immutability and packed
 storage are distinct; selecting one does not imply the other.
 
+## Request-local comment execution
+
+`llcomments.processor` validates its owned policy snapshot, then prepares private
+immutable rule descriptors and byte-dispatch data once for that request. This
+runtime execution data is separate from LFP1/LDP1 loading and is not serialized;
+the existing comment rows, shielding images and validation authority stay
+unchanged. Default quote shielding shares one group. Custom shields share a
+group only after exact equality of their existing canonical DFA-image bytes,
+not a guessed equivalence of patterns or matching prefixes. The private equality
+helper borrows the two owned binaries read-only for that synchronous call.
+
+Group end positions belong to the current source. A protected-span jump uses
+the earliest end only while every group protects that position. Otherwise the
+processor checks candidate openers in authored order with strict longest
+selection, then uses the existing comment-body masker and trivia owner.
+Different custom shields, incomplete matches, nested/unclosed diagnostics,
+newline masking and source coordinates retain their contracts. Mutable/request
+override policies start from their own snapshot; there is no global cache or
+weak reference into a constructor/another request.
+
+Descriptor copies, vector preparation, image export and equality work are
+charged to the same `scan.work` allowance before the corresponding work.
+`llmunch.automaton.imageextent()` preflights the size of its existing `image()`
+export after normal validation, so reservation precedes copying. It returns
+zero for a prior error or invalid/nonrepresentable dimensions and does not
+replace `verify()`, change the image format or add an admission rule.
+Exhaustion publishes no successful partial scan and
+does not reset fuel or retry with a larger allowance.
+
 ## Tree-free semantic records
 
 An LR definition can prepare a shared `llrecords.plan` from its existing
