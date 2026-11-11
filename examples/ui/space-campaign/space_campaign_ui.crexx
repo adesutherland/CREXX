@@ -1,0 +1,228 @@
+/* Semantic first-prospect console. Only this trusted coordinator owns the
+ * referee; policies receive serialized role projections, never that object. */
+options levelg
+namespace space_campaign_ui expose make_space_campaign_session space_campaign_feature
+import rxfnsb
+import rxjson
+import ui
+import ui_contract
+import space_campaign
+
+hostile_contact: procedure = .int
+  arg input = .string
+  side = jsonget(input, "side")
+  do index = 1 to jsoncount(input, "contacts")
+    contact_side = jsonget(input, "contacts[" || index || "].side")
+    if contact_side \= "" & contact_side \= side then return 1
+  end
+  return 0
+
+league_policy: procedure = .string
+  arg briefing = .string
+  if jsonget(briefing, "side") \= "2" then return ""
+  do index = 1 to jsoncount(briefing, "ships")
+    if jsonget(briefing, "ships[" || index || "].id") = "union-carrier" then
+      return "intercept the reported carrier"
+  end
+  return "advance to Kestrel and delay the monitor"
+
+captain_policy: procedure = .string
+  arg input = .string
+  role = jsonget(input, "role")
+  ship = jsonget(input, "ship")
+  order = jsonget(input, "order")
+  system = jsonget(input, "system") as .int
+  zone = jsonget(input, "zone") as .int
+  tick = jsonget(input, "tick") as .int
+  ammo = jsonget(input, "ammo") as .int
+  posture = "scan"
+  if role = "escort" then posture = "screen"
+  if pos("hold", order) > 0 then return "hold " || posture || " 0"
+  if role = "carrier" | role = "escort" then do
+    if system = 1 then do
+      if zone < 3 then return "outward " || posture || " 0"
+      return "jump " || posture || " 2"
+    end
+    if system = 2 then do
+      if zone > 1 then return "inward " || posture || " 0"
+      return "hold " || posture || " 0"
+    end
+  end
+  if role = "scout" then do
+    home = 1
+    if jsonget(input, "side") = "2" then home = 3
+    if system = home then do
+      if jsonget(input, "packet_target") as .int > 0 then do
+        if zone < 3 then return "outward scan 0"
+        return "jump scan 2"
+      end
+      if ship = "league-scout" & tick < 12 then do
+        if zone < 3 then return "outward scan 0"
+        return "jump scan 2"
+      end
+      return "hold scan 0"
+    end
+    if system = 2 then do
+      if hostile_contact(input) | tick >= 12 | left(order, 6) = "return" then do
+        if zone < 3 then return "outward scan 0"
+        return "jump scan " || home
+      end
+    end
+  end
+  if role = "raider" then do
+    if system = 3 then do
+      if zone < 3 then return "outward scan 0"
+      return "jump scan 2"
+    end
+    if system = 2 then do
+      if hostile_contact(input) & ammo > 0 then return "hold engage 0"
+      if zone > 1 then return "inward scan 0"
+      if ammo > 0 then return "hold engage 0"
+    end
+  end
+  return "hold scan 0"
+
+staff_summary: procedure = .string
+  arg briefing = .string
+  count = jsoncount(briefing, "ships")
+  latest = 0
+  hostile = 0
+  do index = 1 to count
+    path = "ships[" || index || "]"
+    observed = jsonget(briefing, path || ".observed_tick") as .int
+    if observed > latest then latest = observed
+    if left(jsonget(briefing, path || ".id"), 6) = "league" then hostile = hostile + 1
+  end
+  return "Known contacts: " || hostile || ". Newest observation tick: " || latest || ". Orders and reports can be stale."
+
+make_space_campaign_session: procedure = .uisession
+  arg id = .string, caps = .uicapabilities
+  session = .uisession(id, caps)
+  rc = session.add_component("root", .space_campaign_feature())
+  do index = 1 to 6
+    action = word("next day carrier_advance carrier_hold escort_advance escort_hold", index)
+    event = "campaign." || action || ".requested"
+    rc = session.register_event(event)
+    rc = session.register_command(.uicommand("campaign." || action, action, "root", event, ""))
+  end
+  rc = session.register_command(.uicommand("campaign.quit", "quit", "root", "ui.close.requested", "q"))
+  return session
+
+space_campaign_feature: class implements .uicomponent
+  _game = .campaign
+  _notice = .string
+  _league_order_sent = .int
+
+  *: factory
+    _game = .campaign(1)
+    _league_order_sent = 0
+    _notice = "Issue orders, then advance time. Each step is six hours."
+    return
+
+  briefing: method = .string
+    return _game.staff_input(1)
+
+  tick: method = .int
+    return _game.tick()
+
+  advance_one: method = .void
+    rc = .int
+    ship = .int
+    inputs = .string[]
+    if _game.outcome() \= "" then return
+    if \_league_order_sent then do
+      order = league_policy(_game.staff_input(2))
+      if order \= "" then do
+        rc = _game.issue_order(2, 4, order, 0)
+        if rc = 1 then _league_order_sent = 1
+      end
+    end
+    call _game.prepare_tick()
+    do ship = 1 to 5
+      inputs[ship] = _game.captain_input(ship)
+    end
+    do ship = 1 to 5
+      input = inputs[ship]
+      if jsonget(input, "jump_left") as .int > 0 then iterate
+      if jsonget(input, "damage") as .int >= 2 then iterate
+      choice = captain_policy(input)
+      rc = _game.action(ship, word(choice, 1), word(choice, 2), word(choice, 3) as .int)
+    end
+    call _game.resolve_tick()
+    _notice = "Time advanced to tick " || _game.tick() || "."
+    if _game.outcome() \= "" then _notice = "Campaign ended: " || _game.outcome() || " wins."
+    return
+
+  update: method = .uieffects
+    arg event = .uimessage
+    name = event.name()
+    if name = "campaign.next.requested" then call advance_one()
+    else if name = "campaign.day.requested" then do step = 1 to 4
+      call advance_one()
+    end
+    else if name = "campaign.carrier_advance.requested" then do
+      if _game.issue_order(1, 1, "advance to Kestrel", 3) = 1 then _notice = "Carrier order accepted; check dispatch status below."
+      else _notice = "Carrier order could not be accepted. Check scout availability."
+    end
+    else if name = "campaign.carrier_hold.requested" then do
+      if _game.issue_order(1, 1, "hold position", 3) = 1 then _notice = "Carrier hold order accepted; check dispatch status below."
+      else _notice = "Carrier order could not be accepted. Check scout availability."
+    end
+    else if name = "campaign.escort_advance.requested" then do
+      if _game.issue_order(1, 2, "advance and protect carrier", 3) = 1 then _notice = "Escort order accepted; check dispatch status below."
+      else _notice = "Escort order could not be accepted. Check scout availability."
+    end
+    else if name = "campaign.escort_hold.requested" then do
+      if _game.issue_order(1, 2, "hold position", 3) = 1 then _notice = "Escort hold order accepted; check dispatch status below."
+      else _notice = "Escort order could not be accepted. Check scout availability."
+    end
+    effects = .uieffects()
+    if name = "ui.close.requested" then call effects.add(.uimessage("ui.close", .uipayload(), event.target(), "effect"))
+    return effects
+
+  view: method = .uiview
+    index = .int
+    path = .string
+    label = .string
+    key = .string
+    briefing = _game.staff_input(1)
+    result = .uiview_impl("The First Prospect")
+    call result.add_label("clock", "Day " || (_game.tick() / 4) || " (tick " || _game.tick() || " of 32)")
+    call result.add_label("objective", "Union: activate the Kestrel monitor by day eight.", "below", "clock")
+    call result.add_label("summary", staff_summary(briefing), "below", "objective")
+    call result.add_label("systems", "Aster [home] -- Kestrel [prospect] -- Vey [League home]", "below", "summary")
+    count = jsoncount(briefing, "ships")
+    anchor = "systems"
+    do index = 1 to count
+      path = "ships[" || index || "]"
+      id = jsonget(briefing, path || ".id")
+      system = jsonget(briefing, path || ".system")
+      zone = jsonget(briefing, path || ".zone")
+      observed = jsonget(briefing, path || ".observed_tick")
+      dispatched = jsonget(briefing, path || ".dispatched_tick")
+      received = jsonget(briefing, path || ".received_tick")
+      label = id || " at system " || system || ", zone " || zone || " (seen t" || observed || ", sent t" || dispatched || ", received t" || received || ")"
+      key = "ship" || index
+      call result.add_label(key, label, "below", anchor)
+      anchor = key
+    end
+    count = jsoncount(briefing, "sent_orders")
+    first_order = count - 4
+    if first_order < 1 then first_order = 1
+    do index = first_order to count
+      path = "sent_orders[" || index || "]"
+      label = "Order " || jsonget(briefing, path || ".id") || " to " || jsonget(briefing, path || ".target")
+      label = label || ": " || jsonget(briefing, path || ".status") || " (sent t" || jsonget(briefing, path || ".sent_tick") || ")"
+      key = "order" || index
+      call result.add_label(key, label, "below", anchor)
+      anchor = key
+    end
+    call result.add_label("notice", _notice, "below", anchor)
+    call result.add_button("carrier-advance", "Carrier advance", "campaign.carrier_advance", "c", "below", "notice")
+    call result.add_button("carrier-hold", "Carrier hold", "campaign.carrier_hold", "h", "right", "carrier-advance")
+    call result.add_button("escort-advance", "Escort advance", "campaign.escort_advance", "e", "below", "carrier-advance")
+    call result.add_button("escort-hold", "Escort hold", "campaign.escort_hold", "s", "right", "escort-advance")
+    call result.add_button("next", "Next 6 hours", "campaign.next", "n", "below", "escort-advance")
+    call result.add_button("day", "Next day", "campaign.day", "d", "right", "next")
+    call result.add_button("quit", "Quit", "campaign.quit", "q", "below", "next")
+    return result

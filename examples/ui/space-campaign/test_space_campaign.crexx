@@ -1,0 +1,178 @@
+/* Independent first-prospect referee expectations, including hidden state. */
+options levelg
+namespace space_campaign_test
+import rxfnsb
+import rxjson
+import space_campaign
+
+step = .int
+quiet = .campaign(1)
+alternate = .campaign(2)
+call check(quiet.staff_input(1) = alternate.staff_input(1), "hidden raider zone changed Union staff input")
+call check(quiet.captain_input(1) = alternate.captain_input(1), "hidden raider zone changed carrier input")
+call check(pos("league-raider", quiet.staff_input(1)) = 0, "enemy position leaked at start")
+before = quiet.truth()
+call check(quiet.action(1, "jump", "scan", 3) = -1, "non-route jump admitted")
+call check(quiet.action(1, "jump", "scan", 2) = -1, "jump admitted inside gravity well")
+call check(quiet.action(1, "hold", "engage", 0) = -1, "unarmed carrier engage admitted")
+call check(quiet.action(1, "hold", "screen", 0) = -1, "non-escort screen admitted")
+call check(quiet.action(4, "hold", "engage", 0) = 1, "valid raider action rejected")
+call check(quiet.issue_order(1, 4, "betray League", 3) = -1, "enemy order admitted")
+call check(quiet.issue_order(1, 3, "return", 0) = -1, "remote order without courier admitted")
+call check(quiet.truth() = before, "refused actions changed truth")
+
+forward = .campaign(2)
+reverse = .campaign(2)
+scout_snapshot = forward.captain_input(5)
+call check(forward.action(4, "hold", "quiet", 0) = 1, "raider quiet action")
+call check(forward.captain_input(5) \= scout_snapshot, "later captain live view would depend on action order")
+call check(forward.action(5, "hold", "scan", 0) = 1, "scout scan action")
+call check(reverse.action(5, "hold", "scan", 0) = 1, "reverse scout action")
+call check(reverse.action(4, "hold", "quiet", 0) = 1, "reverse raider action")
+call forward.advance()
+call reverse.advance()
+call check(forward.truth() = reverse.truth(), "same-tick action admission order changed resolution")
+
+message = .campaign(1)
+call check(message.issue_order(1, 1, "hold for inspection", 0) = 1, "local order rejected")
+call check(jsonget(message.captain_input(1), "order") = "deliver monitor to Kestrel", "local order arrived before next tick")
+call message.advance()
+call check(jsonget(message.captain_input(1), "order") = "hold for inspection", "local order missed next tick")
+
+routing = .campaign(1)
+call check(routing.action(1, "outward", "scan", 0) = 1, "routing setup departure")
+call routing.advance()
+call routing.advance()
+call check(routing.action(1, "jump", "scan", 2) = 1, "routing setup jump")
+call routing.advance()
+call check(routing.issue_order(1, 1, "turn back", 0) = 1, "actual transit leaked through order admission")
+call check(pos('"system":1', routing.staff_input(1)) > 0, "routing changed stale briefing")
+call routing.advance()
+call check(jsonget(routing.staff_input(1), "sent_orders[1].status") = "unconfirmed", "unreachable radio order vanished")
+
+remote = .campaign(1)
+call check(remote.action(1, "outward", "scan", 0) = 1, "remote carrier departure")
+call remote.advance()
+call remote.advance()
+call check(remote.action(1, "jump", "scan", 2) = 1, "remote carrier jump")
+do step = 3 to 11
+  call remote.advance()
+end
+call check(remote.action(3, "jump", "scan", 1) = 1, "report courier return")
+do step = 12 to 21
+  call remote.advance()
+end
+call check(pos('"id":"union-carrier","system":2', remote.staff_input(1)) > 0, "courier missed remote carrier position")
+call check(remote.issue_order(1, 1, "hold remote site", 3) = 1, "remote courier order refused")
+call check(jsonget(remote.staff_input(1), "sent_orders[1].status") = "pending courier dispatch", "remote order dispatch state")
+call check(remote.action(3, "jump", "scan", 2) = 1, "order courier outbound")
+do step = 22 to 30
+  call remote.advance()
+end
+call check(jsonget(remote.captain_input(1), "order") = "deliver monitor to Kestrel", "remote order arrived early")
+call remote.advance()
+call check(jsonget(remote.captain_input(1), "order") = "hold remote site", "remote order missed courier delivery")
+call check(jsonget(remote.staff_input(1), "sent_orders[1].status") = "aboard courier", "remote acknowledgement leaked to staff")
+
+carrier = .campaign(1)
+call check(carrier.action(1, "outward", "scan", 0) = 1, "carrier cannot move outward")
+call carrier.advance()
+call carrier.advance()
+call check(jsonget(carrier.captain_input(1), "zone") = "3", "outer zone after two moves")
+call check(carrier.action(1, "jump", "scan", 2) = 1, "carrier jump rejected")
+call carrier.advance()
+call check(jsonget(carrier.captain_input(1), "jump_left") = "8", "jump starts with eight ticks")
+call check(carrier.action(1, "hold", "scan", 0) = -1, "mid-jump retask admitted")
+do step = 1 to 7
+  call carrier.advance()
+end
+call check(jsonget(carrier.captain_input(1), "jump_left") = "1", "jump transit duration")
+call carrier.advance()
+call check(jsonget(carrier.captain_input(1), "system") = "2", "jump arrives at Kestrel")
+call check(jsonget(carrier.captain_input(1), "fuel") = "1", "jump consumed one charge")
+call check(pos('"system":1', carrier.staff_input(1)) > 0, "headquarters lost initial known position")
+call check(pos('"id":"union-carrier","system":2', carrier.staff_input(1)) = 0, "remote carrier arrival leaked to headquarters")
+call check(carrier.action(1, "inward", "scan", 0) = 1, "carrier inward action rejected")
+call carrier.advance()
+call carrier.advance()
+call check(jsonget(carrier.captain_input(1), "zone") = "1", "carrier reached inner site")
+call check(carrier.action(1, "hold", "scan", 0) = 1, "carrier hold action rejected")
+do step = 1 to 8
+  call carrier.advance()
+end
+call check(carrier.monitor_active() = 1 & carrier.assembly() = 8, "monitor did not activate after eight ticks")
+call check(carrier.outcome() = "union", "Union victory not recorded")
+
+report = .campaign(3)
+call check(report.action(4, "jump", "scan", 2) = 1, "raider jump rejected")
+call report.advance()
+do step = 1 to 8
+  call report.advance()
+end
+call check(pos("league-raider", report.captain_input(3)) > 0, "scout missed same-zone raider")
+call check(pos("league-raider", report.staff_input(1)) = 0, "scout contact leaked before courier return")
+call check(report.action(3, "jump", "scan", 1) = 1, "scout courier jump rejected")
+call report.advance()
+do step = 1 to 8
+  call report.advance()
+end
+call check(pos("league-raider", report.staff_input(1)) = 0, "report arrived before courier radio delivery")
+call report.advance()
+call check(pos("league-raider", report.staff_input(1)) > 0, "courier report not delivered")
+call check(jsonget(report.staff_input(1), "ships[4].observed_tick") = "9", "report observation time")
+call check(jsonget(report.staff_input(1), "ships[4].dispatched_tick") = "10", "report dispatch time")
+call check(jsonget(report.staff_input(1), "ships[4].received_tick") = "19", "report receipt time")
+
+battle = .campaign(3)
+call check(battle.action(1, "outward", "scan", 0) = 1, "battle carrier departure")
+call check(battle.action(2, "outward", "screen", 0) = 1, "battle escort departure")
+call check(battle.action(4, "jump", "scan", 2) = 1, "battle raider departure")
+call battle.advance()
+call battle.advance()
+call check(battle.action(1, "jump", "scan", 2) = 1, "battle carrier jump")
+call check(battle.action(2, "jump", "screen", 2) = 1, "battle escort jump")
+do step = 3 to 10
+  call battle.advance()
+end
+call check(battle.action(4, "hold", "engage", 0) = 1, "raider engage order")
+call battle.advance()
+call check(jsonget(battle.truth(), "ships[1].damage") = "0", "carrier hit despite screen")
+call check(jsonget(battle.truth(), "ships[2].damage") = "1", "screening escort missed first hit")
+call check(jsonget(battle.truth(), "ships[4].ammo") = "2", "attack did not spend ammunition")
+
+deadline = .campaign(1)
+do step = 1 to 32
+  call deadline.advance()
+end
+call check(deadline.outcome() = "league", "deadline did not award League")
+before = deadline.truth()
+call check(deadline.action(1, "outward", "scan", 0) = -1, "postgame action admitted")
+call check(deadline.issue_order(1, 1, "advance", 0) = -1, "postgame order admitted")
+call deadline.advance()
+call check(deadline.truth() = before, "postgame advance changed truth")
+
+last = .campaign(1)
+call check(last.action(1, "outward", "scan", 0) = 1, "last-tick carrier departure")
+call last.advance()
+call last.advance()
+call check(last.action(1, "jump", "scan", 2) = 1, "last-tick carrier jump")
+do step = 3 to 11
+  call last.advance()
+end
+call check(last.action(1, "inward", "scan", 0) = 1, "last-tick carrier inward")
+do step = 12 to 24
+  call last.advance()
+end
+call check(last.action(1, "hold", "scan", 0) = 1, "last-tick carrier hold")
+do step = 25 to 32
+  call last.advance()
+end
+call check(last.outcome() = "union", "last-tick monitor activation lost to deadline")
+say "PASS: space campaign referee, fog and monitor deadline"
+exit 0
+
+check: procedure = .void
+  arg ok = .int, description = .string
+  if ok then return
+  say "FAIL:" description
+  exit 1

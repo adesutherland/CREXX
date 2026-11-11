@@ -1,0 +1,53 @@
+options levelg
+namespace space_campaign_ui_test
+import rxfnsb
+import ui
+import ui_contract
+import space_campaign_ui
+
+session = make_space_campaign_session("campaign-test", .uicapabilities())
+call check(session.command_count() = 7, "semantic commands")
+call check(pos("union-carrier", label(session, "ship1")) > 0, "initial Union briefing")
+call check(pos("league-raider", label(session, "ship4")) = 0, "enemy state leaked")
+call check(session.invoke("campaign.carrier_hold") = 0, "carrier hold command")
+call check(session.pump() = 1, "carrier hold processed")
+call check(pos("accepted", label(session, "notice")) > 0, "order acceptance notice")
+call check(pos("pending radio", label(session, "order1")) > 0, "order pending state")
+call check(session.invoke("campaign.next") = 0, "next tick command")
+call check(session.pump() = 1, "next tick processed")
+call check(pos("tick 1 of 32", label(session, "clock")) > 0, "clock advanced")
+call check(pos("zone 1", label(session, "ship1")) > 0, "new hold order applied before movement")
+call check(pos("delivered", label(session, "order1")) > 0, "order delivery recorded")
+call check(session.invoke("campaign.day") = 0, "next day command")
+call check(session.pump() = 1, "next day processed")
+call check(pos("tick 5 of 32", label(session, "clock")) > 0, "four ticks advanced")
+
+remote = make_space_campaign_session("campaign-remote-test", .uicapabilities())
+do step = 1 to 21
+  call check(remote.invoke("campaign.next") = 0, "remote journey command")
+  call check(remote.pump() = 1, "remote journey step")
+end
+call check(pos("system 2", label(remote, "ship1")) > 0, "carrier remote report reached headquarters")
+call check(pos("system 1", label(remote, "ship3")) > 0, "scout returned home with report")
+call check(remote.invoke("campaign.carrier_hold") = 0, "remote carrier order command")
+call check(remote.pump() = 1, "remote carrier order processed")
+call check(pos("pending courier dispatch", label(remote, "order1")) > 0, "remote order queued for scout")
+call check(remote.invoke("campaign.next") = 0, "courier dispatch step")
+call check(remote.pump() = 1, "courier dispatch processed")
+call check(pos("aboard courier", label(remote, "order1")) > 0, "courier loaded remote order")
+say "PASS: space campaign session"
+exit 0
+
+label: procedure = .string
+  arg session = .uisession, id = .string
+  view = session.view()
+  do index = 1 to view.count()
+    if view.node_id(index) = id then return view.node_text(index)
+  end
+  return ""
+
+check: procedure = .void
+  arg ok = .int, description = .string
+  if ok then return
+  say "FAIL:" description
+  exit 1

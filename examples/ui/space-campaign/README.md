@@ -1,8 +1,8 @@
 # Space Campaign
 
-This directory is the home for a two-sided space campaign UI example. It is a
-development scaffold, not yet a runnable game. The bounded
-[`first-prospect.json`](first-prospect.json) fixture gives the first playable
+This directory is the home for a two-sided space campaign UI example. It now
+has a runnable ANSI rules prototype with deterministic ship policies. The
+bounded [`first-prospect.json`](first-prospect.json) fixture gives the first playable
 increment a concrete starting position. The [UI plan](../../../lib/ui/PLAN.md)
 owns the shared UI contracts and their qualification; this example owns its
 game rules and scenario.
@@ -83,6 +83,56 @@ both staff assistants, and ship captains on both sides. Calls occur when a new
 order, observation, or staff review presents a decision, rather than on every
 time increment.
 
+### Physical rules for the first implementation
+
+These are game rules for this bounded scenario, not a claim about real space
+travel. Values may change after playtesting. The referee implements the
+following transition order and information limits.
+
+1. One simulation tick is six hours; day eight ends after tick 32. At each tick,
+   due messages are delivered, every captain receives a snapshot of its own
+   local view, all chosen actions are admitted, then movement and jump arrivals,
+   simultaneous encounters, construction, and outgoing reports resolve. The
+   UI can advance one tick or one day.
+2. Every system has an outer jump zone, a patrol zone, and an inner installation
+   zone. A ready ship moves one adjacent zone per tick; a damaged ship takes two
+   ticks. Ships cannot jump or exchange messages during a jump.
+3. A jump begins only in an outer zone, follows a listed route, consumes one
+   catalyst charge, and ends in the destination's outer zone. The fixture's
+   listed routes take eight ticks. Ships initially carry two charges; a
+   disabled ship cannot jump. Refuelling at a home installation takes one tick.
+4. In-system radio delivers a message at the next tick. Interstellar messages
+   travel aboard a scout-courier; they become available by radio on the tick
+   after its arrival. An accepted order can remain pending or unconfirmed;
+   acceptance alone is not delivery. Reports retain observation, dispatch,
+   and receipt ticks. Taking a scout home with reports removes it from frontier
+   observation.
+5. An active scan detects a ship in the same or adjacent zone, but identifies it
+   only in the same zone. Quiet running detects only ships in the same zone and
+   does not transmit. Encounters occur only when hostile ships share a zone.
+6. Captains may hold, move, jump, scan, run quiet, screen, engage, or evade,
+   subject to their delivered orders and ship state. The carrier and scouts
+   are unarmed, the escort starts with two ammunition charges, and the raider
+   with three. An engaging ship fires one shot per tick at a hostile ship in
+   its zone, spending one charge. Target priority is carrier, then ship ID;
+   a screening escort in the same zone takes the carrier's hit. Hits from the
+   same encounter resolve simultaneously, each adding one damage step:
+   ready, damaged, disabled, destroyed. A disabled ship cannot move or screen.
+   Evade is a non-firing posture; a captain can retreat by moving outward.
+   Model prose never assigns damage directly.
+7. The carrier must reach Kestrel's inner zone and remain there for eight ticks
+   to activate the monitor. An unopposed raider attack interrupts assembly and
+   removes four ticks of progress. Activation ends this bounded scenario with
+   a Union win; the jump approach and cargo remain exposed until then.
+
+Hand-played referee timelines anchor the first balance pass:
+
+| Path | Important ticks | Outcome |
+| --- | --- | --- |
+| Unopposed carrier | Outer at 2, jump starts 3, Kestrel arrival 11, inner at 13, assembly complete at 21. | Union |
+| No Union departure | The monitor is still inactive at tick 32. | League |
+| Screened arrival | The raider reaches Kestrel first; the escort and carrier arrive together at tick 11. One raider shot damages the screening escort and leaves the carrier intact. | Campaign continues |
+
 The first playable should establish these observable behaviours:
 
 1. Orders reach a ship only after their stated transit time. A captain can
@@ -108,7 +158,7 @@ The first playable should establish these observable behaviours:
    Later GTK and browser views can add a system-and-route graph without changing
    the game model. Every host receives only the active side's projected view.
 
-The eventual Level G feature will own game state, side-specific knowledge,
+The Level G referee owns game state, side-specific knowledge,
 orders, time advancement, outcomes, and view projection. The shared UI will
 route commands and project its graph and controls. Labelled scene rectangles
 can represent systems and scene edges can represent jump routes; ship and
@@ -120,11 +170,53 @@ patterns; application-owned effects and packaging can follow the
 [`app-effects`](../app-effects/) examples when needed. No UI core change is
 required for this scaffold.
 
-The fixture is authoritative engine/test input containing both sides' ship
-positions. It must never be served raw as a browser or package view asset;
+The fixture records the intended starting scenario; the current factory mirrors
+its five ships and three systems directly. A scenario loader remains open. The
+fixture must never be served raw as a browser or package view asset;
 every host receives only the active side's projected knowledge. It is not a
 public file format. Its two-day jump-route values are provisional ship transit
-times, not an order or report delivery rule. Distances, message transit, ship
-abilities, combat, repair, ammunition, refuelling, and victory balance remain
-to be set by a playable rules increment. The broader multi-system campaign
-and host qualification remain open after this first slice.
+times, not an order or report delivery rule. Detailed flight paths, repairs,
+and victory balance remain for later playtesting. The broader multi-system
+campaign and host qualification remain open after this first slice.
+
+## Run the current prototype
+
+Build `example_ui_space_campaign_ansi` from the existing UI CMake tree, then
+run the same bytecode chain as the other ANSI examples:
+
+```sh
+cmake --build cmake-build-ui --target example_ui_space_campaign_ansi
+cmake-build-ui/bin/rxvm \
+  cmake-build-ui/examples/ui/space-campaign/space_campaign_ansi \
+  cmake-build-ui/examples/ui/space-campaign/space_campaign_ui \
+  cmake-build-ui/examples/ui/space-campaign/space_campaign \
+  cmake-build-ui/bin/ui_ansi cmake-build-ui/bin/ui_dialogs \
+  cmake-build-ui/bin/ui_terminal_view cmake-build-ui/bin/ui_local_resources \
+  cmake-build-ui/bin/ui_contract cmake-build-ui/bin/ui_catalog \
+  cmake-build-ui/bin/ui cmake-build-ui/bin/library
+```
+
+The console shows only the Union briefing. Carrier and escort buttons send
+broad orders, using the Union scout as courier when headquarters knows a ship
+is remote. The order list distinguishes pending, unconfirmed, aboard courier,
+and acknowledged delivery. Ship and League decisions currently use bounded,
+deterministic policies fed only by their role inputs; the displayed summary is
+also deterministic. Model-backed decisions and replayable model transcripts
+are not yet connected.
+
+## Implementation sequence
+
+This README is the owning game-example plan; the UI plan continues to own the
+shared host and scene contracts. The numbered behaviours above are the first
+playable's acceptance conditions. The development sequence is:
+
+| Step | Deliverable | Status |
+| --- | --- | --- |
+| SC-STEP01 | Fix and hand-play the bounded rules, including the engagement table and at least two distinct campaign outcomes. | done |
+| SC-STEP02 | Build the Level G referee, event queue, role-specific knowledge and replay; check valid and invalid actions and hidden-state isolation. | in progress: referee and knowledge implemented; full replay open |
+| SC-STEP03 | Add one ANSI session for orders, dated reports and staff status; check a real terminal journey and cleanup. | done for fixed order choices |
+| SC-STEP04 | Connect model-backed opposing commander, both advisers and both sides' captains through game-owned correlated effects; check success, stale, failure and cancellation. | todo |
+| SC-STEP05 | Add game-specific GTK and browser projections and qualify their selected delivery routes after the first playable is stable. | todo |
+
+SC-STEP01–04 together constitute the first playable. The larger discovery,
+mining and multi-system campaign remains open beyond it.

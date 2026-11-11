@@ -1,0 +1,511 @@
+/* Authoritative bounded referee for The First Prospect. No UI or model owns
+ * game truth; callers receive only explicit side/ship projections. */
+options levelg
+namespace space_campaign expose campaign
+import rxfnsb
+import rxjson
+
+campaign: class
+  _tick = .int
+  _assembly = .int
+  _active = .int
+  _prepared = .int
+  _id = .string[]
+  _role = .string[]
+  _side = .int[]
+  _system = .int[]
+  _zone = .int[]
+  _jump_to = .int[]
+  _jump_left = .int[]
+  _fuel = .int[]
+  _ammo = .int[]
+  _damage = .int[]
+  _move_wait = .int[]
+  _order = .string[]
+  _course = .string[]
+  _posture = .string[]
+  _target_system = .int[]
+  _packet_target = .int[]
+  _packet_order = .string[]
+  _local_order = .string[]
+  _local_order_tick = .int[]
+  _local_record = .int[]
+  _pending_record = .int[]
+  _packet_record = .int[]
+  _ack_record = .int[]
+  _order_count = .int
+  _order_side = .int[]
+  _order_target = .int[]
+  _order_text = .string[]
+  _order_sent_tick = .int[]
+  _order_delivery_tick = .int[]
+  _order_status = .string[]
+  _home_system = .int[]
+  _known_system = .int[]
+  _known_zone = .int[]
+  _known_tick = .int[]
+  _known_receipt_tick = .int[]
+  _known_dispatch_tick = .int[]
+  _known_fuel = .int[]
+  _known_ammo = .int[]
+  _known_damage = .int[]
+  _cache_system = .int[]
+  _cache_zone = .int[]
+  _cache_tick = .int[]
+  _cache_dispatch_tick = .int[]
+  _cache_fuel = .int[]
+  _cache_ammo = .int[]
+  _cache_damage = .int[]
+
+  *: factory
+    arg raider_start_zone = .int
+    ship = .int
+    side = .int
+    slot = .int
+    if raider_start_zone < 1 | raider_start_zone > 3 then raider_start_zone = 1
+    _tick = 0
+    _assembly = 0
+    _active = 0
+    _prepared = 0
+    _order_count = 0
+    _home_system[1] = 1
+    _home_system[2] = 3
+    _id[1] = "union-carrier"
+    _id[2] = "union-escort"
+    _id[3] = "union-scout"
+    _id[4] = "league-raider"
+    _id[5] = "league-scout"
+    _role[1] = "carrier"
+    _role[2] = "escort"
+    _role[3] = "scout"
+    _role[4] = "raider"
+    _role[5] = "scout"
+    _side[1] = 1
+    _side[2] = 1
+    _side[3] = 1
+    _side[4] = 2
+    _side[5] = 2
+    _system[1] = 1
+    _system[2] = 1
+    _system[3] = 2
+    _system[4] = 3
+    _system[5] = 3
+    _zone[1] = 1
+    _zone[2] = 1
+    _zone[3] = 3
+    _zone[4] = raider_start_zone
+    _zone[5] = 1
+    do ship = 1 to 5
+      _jump_to[ship] = 0
+      _jump_left[ship] = 0
+      _fuel[ship] = 2
+      _ammo[ship] = 0
+      _damage[ship] = 0
+      _move_wait[ship] = 0
+      _course[ship] = "hold"
+      _posture[ship] = "scan"
+      _target_system[ship] = 0
+      _packet_target[ship] = 0
+      _packet_order[ship] = ""
+      _local_order[ship] = ""
+      _local_order_tick[ship] = -1
+      _local_record[ship] = 0
+      _pending_record[ship] = 0
+      _packet_record[ship] = 0
+      _ack_record[ship] = 0
+    end
+    _ammo[2] = 2
+    _ammo[4] = 3
+    _order[1] = "deliver monitor to Kestrel"
+    _order[2] = "protect carrier"
+    _order[3] = "survey Kestrel and return with reports"
+    _order[4] = "delay monitor assembly"
+    _order[5] = "survey Kestrel"
+    do side = 1 to 2
+      do ship = 1 to 5
+        slot = (side - 1) * 5 + ship
+        _known_system[slot] = 0
+        _known_zone[slot] = 0
+        _known_tick[slot] = -1
+        _known_receipt_tick[slot] = -1
+        _known_dispatch_tick[slot] = -1
+        _known_fuel[slot] = -1
+        _known_ammo[slot] = -1
+        _known_damage[slot] = -1
+      end
+    end
+    do slot = 1 to 25
+      _cache_system[slot] = 0
+      _cache_zone[slot] = 0
+      _cache_tick[slot] = -1
+      _cache_dispatch_tick[slot] = -1
+      _cache_fuel[slot] = -1
+      _cache_ammo[slot] = -1
+      _cache_damage[slot] = -1
+    end
+    do ship = 1 to 5
+      slot = (_side[ship] - 1) * 5 + ship
+      _known_system[slot] = _system[ship]
+      _known_zone[slot] = _zone[ship]
+      _known_tick[slot] = 0
+      _known_receipt_tick[slot] = 0
+      _known_dispatch_tick[slot] = 0
+      _known_fuel[slot] = _fuel[ship]
+      _known_ammo[slot] = _ammo[ship]
+      _known_damage[slot] = _damage[ship]
+    end
+    return
+
+  tick: method = .int
+    return _tick
+
+  assembly: method = .int
+    return _assembly
+
+  monitor_active: method = .int
+    return _active
+
+  outcome: method = .string
+    if _active then return "union"
+    if _tick >= 32 & \_prepared then return "league"
+    return ""
+
+  /* Test/referee inspection only. Never give this record to an agent or host. */
+  truth: method = .string
+    result = '{"tick":' || _tick || ',"assembly":' || _assembly || ',"active":' || _active || ',"ships":['
+    do ship = 1 to 5
+      if ship > 1 then result = result || ','
+      result = result || '{"id":' || jsonquote(_id[ship]) || ',"system":' || _system[ship]
+      result = result || ',"zone":' || _zone[ship] || ',"jump_left":' || _jump_left[ship]
+      result = result || ',"fuel":' || _fuel[ship] || ',"ammo":' || _ammo[ship]
+      result = result || ',"damage":' || _damage[ship] || '}'
+    end
+    return result || ']}'
+
+  /* Headquarters sees only its initial positions and delivered updates. */
+  staff_input: method = .string
+    arg side = .int
+    if side < 1 | side > 2 then return ""
+    result = '{"tick":' || _tick || ',"side":' || side || ',"ships":['
+    first = 1
+    do ship = 1 to 5
+      slot = (side - 1) * 5 + ship
+      if _known_tick[slot] < 0 then iterate
+      if \first then result = result || ','
+      first = 0
+      result = result || '{"id":' || jsonquote(_id[ship]) || ',"system":' || _known_system[slot]
+      result = result || ',"zone":' || _known_zone[slot] || ',"observed_tick":' || _known_tick[slot]
+      result = result || ',"received_tick":' || _known_receipt_tick[slot]
+      result = result || ',"dispatched_tick":' || _known_dispatch_tick[slot]
+      result = result || ',"report_id":' || jsonquote(_id[ship] || "-" || _known_tick[slot])
+      if _side[ship] = side then do
+        result = result || ',"fuel":' || _known_fuel[slot] || ',"ammo":' || _known_ammo[slot]
+        result = result || ',"damage":' || _known_damage[slot]
+      end
+      result = result || '}'
+    end
+    result = result || '],"sent_orders":['
+    first = 1
+    do index = 1 to _order_count
+      if _order_side[index] \= side then iterate
+      if \first then result = result || ','
+      first = 0
+      result = result || '{"id":' || index || ',"target":' || jsonquote(_id[_order_target[index]])
+      result = result || ',"text":' || jsonquote(_order_text[index]) || ',"sent_tick":' || _order_sent_tick[index]
+      result = result || ',"status":' || jsonquote(_order_status[index])
+      if _order_status[index] = "delivered" then result = result || ',"delivered_tick":' || _order_delivery_tick[index]
+      result = result || '}'
+    end
+    return result || ']}'
+
+  /* A captain receives its own truth and only currently detectable contacts. */
+  captain_input: method = .string
+    arg ship = .int
+    if ship < 1 | ship > 5 then return ""
+    result = '{"tick":' || _tick || ',"ship":' || jsonquote(_id[ship])
+    result = result || ',"role":' || jsonquote(_role[ship]) || ',"side":' || _side[ship]
+    result = result || ',"order":' || jsonquote(_order[ship]) || ',"system":' || _system[ship]
+    result = result || ',"zone":' || _zone[ship] || ',"jump_left":' || _jump_left[ship]
+    result = result || ',"fuel":' || _fuel[ship] || ',"ammo":' || _ammo[ship]
+    if _role[ship] = "scout" then result = result || ',"packet_target":' || _packet_target[ship]
+    result = result || ',"damage":' || _damage[ship] || ',"contacts":['
+    first = 1
+    if _jump_left[ship] = 0 & _damage[ship] < 3 then do other = 1 to 5
+      if other = ship | _jump_left[other] > 0 | _damage[other] >= 3 then iterate
+      if _system[other] \= _system[ship] then iterate
+      distance = _zone[other] - _zone[ship]
+      if distance < 0 then distance = 0 - distance
+      if distance > 1 | (distance = 1 & _posture[ship] \= "scan") then iterate
+      if distance = 1 & _posture[other] = "quiet" then iterate
+      if \first then result = result || ','
+      first = 0
+      if distance = 0 then result = result || '{"id":' || jsonquote(_id[other]) || ',"side":' || _side[other] || ',"zone":' || _zone[other] || '}'
+      else result = result || '{"id":"unknown","adjacent":true}'
+    end
+    return result || ']}'
+
+  /* A courier at headquarters may carry one remote order at a time. */
+  issue_order: method = .int
+    arg side = .int, target = .int, order = .string, courier = .int
+    record = .int
+    if outcome() \= "" then return -1
+    if side < 1 | side > 2 | target < 1 | target > 5 then return -1
+    if _side[target] \= side | order = "" | length(order) > 160 then return -1
+    if _order_count >= 64 then return -1
+    slot = (side - 1) * 5 + target
+    local_route = _known_system[slot] = _home_system[side]
+    if local_route then do
+      if _local_record[target] > 0 then return -1
+    end
+    else do
+      if courier < 1 | courier > 5 then return -1
+      if _side[courier] \= side | _role[courier] \= "scout" then return -1
+      slot = (side - 1) * 5 + courier
+      if _known_system[slot] \= _home_system[side] | _known_damage[slot] >= 2 then return -1
+      if _pending_record[courier] > 0 | _packet_record[courier] > 0 then return -1
+    end
+    _order_count = _order_count + 1
+    record = _order_count
+    _order_side[record] = side
+    _order_target[record] = target
+    _order_text[record] = order
+    _order_sent_tick[record] = _tick
+    _order_delivery_tick[record] = -1
+    if local_route then do
+      _order_status[record] = "pending radio"
+      _local_order[target] = order
+      _local_order_tick[target] = _tick + 1
+      _local_record[target] = record
+    end
+    else do
+      _order_status[record] = "pending courier dispatch"
+      _pending_record[courier] = record
+    end
+    return 1
+
+  /* A model proposes a bounded course and posture; the referee admits it. */
+  action: method = .int
+    arg ship = .int, course = .string, posture = .string, destination = .int
+    if outcome() \= "" then return -1
+    if ship < 1 | ship > 5 then return -1
+    if _damage[ship] >= 2 | _jump_left[ship] > 0 then return -1
+    if course \= "hold" & course \= "inward" & course \= "outward" & course \= "jump" then return -1
+    if posture \= "scan" & posture \= "quiet" & posture \= "screen" & posture \= "engage" & posture \= "evade" then return -1
+    if course = "jump" then do
+      if _zone[ship] \= 3 | _fuel[ship] < 1 then return -1
+      if destination < 1 | destination > 3 | destination = _system[ship] then return -1
+      if _system[ship] = 2 & (destination = 1 | destination = 3) then nop
+      else if destination = 2 & (_system[ship] = 1 | _system[ship] = 3) then nop
+      else return -1
+    end
+    if posture = "screen" & _role[ship] \= "escort" then return -1
+    if posture = "engage" & _ammo[ship] < 1 then return -1
+    if course \= "jump" & destination \= 0 then return -1
+    _course[ship] = course
+    _posture[ship] = posture
+    _target_system[ship] = destination
+    return 1
+
+  /* Deliver due radio and courier packets before every captain observes. */
+  prepare_tick: method = .void
+    courier = .int
+    side = .int
+    ship = .int
+    cache = .int
+    slot = .int
+    target = .int
+    record = .int
+    if _tick >= 32 | _active | _prepared then return
+    _tick = _tick + 1
+    _prepared = 1
+    do ship = 1 to 5
+      if _local_order_tick[ship] = _tick then do
+        record = _local_record[ship]
+        if _system[ship] = _home_system[_side[ship]] & _jump_left[ship] = 0 & _damage[ship] < 3 then do
+          _order[ship] = _local_order[ship]
+          _order_status[record] = "delivered"
+          _order_delivery_tick[record] = _tick
+        end
+        else _order_status[record] = "unconfirmed"
+        _local_order[ship] = ""
+        _local_order_tick[ship] = -1
+        _local_record[ship] = 0
+      end
+    end
+    do courier = 1 to 5
+      if _role[courier] \= "scout" | _jump_left[courier] > 0 | _damage[courier] >= 2 then iterate
+      side = _side[courier]
+      if _system[courier] = _home_system[side] then do
+        record = _ack_record[courier]
+        if record > 0 then do
+          _order_status[record] = "delivered"
+          _ack_record[courier] = 0
+        end
+        record = _pending_record[courier]
+        if record > 0 & _packet_record[courier] = 0 then do
+          _packet_target[courier] = _order_target[record]
+          _packet_order[courier] = _order_text[record]
+          _packet_record[courier] = record
+          _pending_record[courier] = 0
+          _order_status[record] = "aboard courier"
+        end
+        do ship = 1 to 5
+          cache = (courier - 1) * 5 + ship
+          slot = (side - 1) * 5 + ship
+          if _cache_tick[cache] > _known_tick[slot] then do
+            _known_system[slot] = _cache_system[cache]
+            _known_zone[slot] = _cache_zone[cache]
+            _known_tick[slot] = _cache_tick[cache]
+            _known_receipt_tick[slot] = _tick
+            _known_dispatch_tick[slot] = _cache_dispatch_tick[cache]
+            _known_fuel[slot] = _cache_fuel[cache]
+            _known_ammo[slot] = _cache_ammo[cache]
+            _known_damage[slot] = _cache_damage[cache]
+          end
+        end
+      end
+      target = _packet_target[courier]
+      if target > 0 & _system[target] = _system[courier] & _jump_left[target] = 0 & _damage[target] < 3 then do
+        _order[target] = _packet_order[courier]
+        record = _packet_record[courier]
+        _order_delivery_tick[record] = _tick
+        _ack_record[courier] = record
+        _packet_record[courier] = 0
+        _packet_target[courier] = 0
+        _packet_order[courier] = ""
+      end
+    end
+    return
+
+  /* Resolve all selected actions after the shared observation boundary. */
+  resolve_tick: method = .void
+    courier = .int
+    side = .int
+    ship = .int
+    cache = .int
+    slot = .int
+    target = .int
+    other = .int
+    screen = .int
+    carrier_hit = .int
+    incoming = .int[]
+    if \_prepared then return
+    _prepared = 0
+    do ship = 1 to 5
+      if _damage[ship] >= 2 then iterate
+      if _jump_left[ship] > 0 then do
+        _jump_left[ship] = _jump_left[ship] - 1
+        if _jump_left[ship] = 0 then do
+          _system[ship] = _jump_to[ship]
+          _zone[ship] = 3
+          _jump_to[ship] = 0
+          _course[ship] = "hold"
+        end
+        iterate
+      end
+      if _course[ship] = "jump" then do
+        if _zone[ship] = 3 & _fuel[ship] > 0 then do
+          if _role[ship] = "scout" & _target_system[ship] = _home_system[_side[ship]] then do cache = 1 to 5
+            slot = (ship - 1) * 5 + cache
+            if _cache_tick[slot] >= 0 then _cache_dispatch_tick[slot] = _tick
+          end
+          _fuel[ship] = _fuel[ship] - 1
+          _jump_to[ship] = _target_system[ship]
+          _jump_left[ship] = 8
+        end
+      end
+      else if _course[ship] = "inward" | _course[ship] = "outward" then do
+        if _damage[ship] = 1 & _move_wait[ship] = 0 then _move_wait[ship] = 1
+        else do
+          _move_wait[ship] = 0
+          if _course[ship] = "inward" & _zone[ship] > 1 then _zone[ship] = _zone[ship] - 1
+          if _course[ship] = "outward" & _zone[ship] < 3 then _zone[ship] = _zone[ship] + 1
+        end
+      end
+      if _system[ship] = _home_system[_side[ship]] & _zone[ship] = 1 & _course[ship] = "hold" then _fuel[ship] = 2
+    end
+    do ship = 1 to 5
+      incoming[ship] = 0
+    end
+    do ship = 1 to 5
+      if _posture[ship] \= "engage" | _ammo[ship] < 1 | _damage[ship] >= 2 | _jump_left[ship] > 0 then iterate
+      target = 0
+      do other = 1 to 5
+        if _side[other] = _side[ship] | _damage[other] >= 3 | _jump_left[other] > 0 then iterate
+        if _system[other] \= _system[ship] | _zone[other] \= _zone[ship] then iterate
+        if target = 0 then target = other
+        if _role[other] = "carrier" then target = other
+      end
+      if target = 0 then iterate
+      if _role[target] = "carrier" then do screen = 1 to 5
+        if _role[screen] = "escort" & _side[screen] = _side[target] & _posture[screen] = "screen" & _damage[screen] < 2 & _jump_left[screen] = 0 then do
+          if _system[screen] = _system[target] & _zone[screen] = _zone[target] then target = screen
+        end
+      end
+      incoming[target] = incoming[target] + 1
+      _ammo[ship] = _ammo[ship] - 1
+    end
+    carrier_hit = 0
+    do ship = 1 to 5
+      if incoming[ship] = 0 then iterate
+      _damage[ship] = _damage[ship] + incoming[ship]
+      if _damage[ship] > 3 then _damage[ship] = 3
+      if ship = 1 then carrier_hit = 1
+    end
+    if carrier_hit & _system[1] = 2 & _zone[1] = 1 then do
+      _assembly = _assembly - 4
+      if _assembly < 0 then _assembly = 0
+    end
+    if _system[1] = 2 & _zone[1] = 1 & _jump_left[1] = 0 & _damage[1] < 2 & _course[1] = "hold" & \carrier_hit then do
+      _assembly = _assembly + 1
+      if _assembly >= 8 then _active = 1
+    end
+    do ship = 1 to 5
+      if _jump_left[ship] > 0 | _damage[ship] >= 3 then iterate
+      side = _side[ship]
+      if _system[ship] = _home_system[side] & _posture[ship] \= "quiet" then do
+        slot = (side - 1) * 5 + ship
+        _known_system[slot] = _system[ship]
+        _known_zone[slot] = _zone[ship]
+        _known_tick[slot] = _tick
+        _known_receipt_tick[slot] = _tick
+        _known_dispatch_tick[slot] = _tick
+        _known_fuel[slot] = _fuel[ship]
+        _known_ammo[slot] = _ammo[ship]
+        _known_damage[slot] = _damage[ship]
+      end
+      do courier = 1 to 5
+        if _role[courier] \= "scout" | _side[courier] \= side | _jump_left[courier] > 0 | _damage[courier] >= 2 then iterate
+        if _system[courier] \= _system[ship] then iterate
+        if _posture[ship] = "quiet" & courier \= ship then iterate
+        cache = (courier - 1) * 5 + ship
+        _cache_system[cache] = _system[ship]
+        _cache_zone[cache] = _zone[ship]
+        _cache_tick[cache] = _tick
+        _cache_dispatch_tick[cache] = _tick
+        _cache_fuel[cache] = _fuel[ship]
+        _cache_ammo[cache] = _ammo[ship]
+        _cache_damage[cache] = _damage[ship]
+      end
+    end
+    do courier = 1 to 5
+      if _role[courier] \= "scout" | _jump_left[courier] > 0 | _damage[courier] >= 3 then iterate
+      do other = 1 to 5
+        if _side[other] = _side[courier] | _jump_left[other] > 0 | _damage[other] >= 3 then iterate
+        if _system[other] \= _system[courier] | _zone[other] \= _zone[courier] then iterate
+        cache = (courier - 1) * 5 + other
+        _cache_system[cache] = _system[other]
+        _cache_zone[cache] = _zone[other]
+        _cache_tick[cache] = _tick
+        _cache_dispatch_tick[cache] = _tick
+        _cache_fuel[cache] = -1
+        _cache_ammo[cache] = -1
+        _cache_damage[cache] = _damage[other]
+      end
+    end
+    return
+
+  advance: method = .void
+    call prepare_tick()
+    call resolve_tick()
+    return
