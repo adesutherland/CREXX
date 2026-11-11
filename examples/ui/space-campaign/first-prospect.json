@@ -1,0 +1,44 @@
+{
+  "id": "first-prospect",
+  "title": "The First Prospect",
+  "start_day": 0,
+  "end_day": 8,
+  "systems": [
+    { "id": "union-home", "name": "Aster", "role": "established-home" },
+    { "id": "prospect", "name": "Kestrel", "role": "surveyed-frontier" },
+    { "id": "league-home", "name": "Vey", "role": "established-home" }
+  ],
+  "jump_routes": [
+    { "from": "union-home", "to": "prospect", "transit_days": 2 },
+    { "from": "league-home", "to": "prospect", "transit_days": 2 }
+  ],
+  "site": {
+    "system": "prospect",
+    "resource": "jump-catalyst",
+    "survey_status": "confirmed",
+    "monitor_status": "not-delivered"
+  },
+  "sides": [
+    {
+      "id": "union",
+      "home": "union-home",
+      "objective": "Activate the Kestrel monitor by the end of day eight."
+    },
+    {
+      "id": "league",
+      "home": "league-home",
+      "objective": "Keep the Kestrel monitor inactive through the end of day eight."
+    }
+  ],
+  "ships": [
+    { "id": "union-carrier", "side": "union", "role": "heavy-carrier", "system": "union-home", "cargo": "monitor-sections" },
+    { "id": "union-escort", "side": "union", "role": "escort", "system": "union-home" },
+    { "id": "union-scout", "side": "union", "role": "scout-courier", "system": "prospect" },
+    { "id": "league-raider", "side": "league", "role": "raider", "system": "league-home" },
+    { "id": "league-scout", "side": "league", "role": "scout-courier", "system": "league-home" }
+  ],
+  "initial_briefings": [
+    { "side": "union", "text": "Kestrel's deposit is confirmed. The monitor sections are loaded at Aster. No current League ship position is confirmed." },
+    { "side": "league", "text": "Kestrel's deposit is confirmed. The Union is preparing to fortify it. The carrier's departure time is unknown." }
+  ]
+}
