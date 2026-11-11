@@ -78,6 +78,9 @@ main: procedure = .int expose checks failures
   call check(status = 2 & refused.rows() = 0 & refused.root() = 0,'record entry refusal has no records')
   shortplan = language.recordplan(1)
   call check(shortplan.status() = 2,'explicit preparation work limit')
+  exactplan = language.recordplan(plan.usedwork())
+  shortplan = language.recordplan(plan.usedwork() - 1)
+  call check(exactplan.status() = 0 & exactplan.usedwork() = plan.usedwork() & shortplan.status() = 2,'exact and one-short complete preparation work boundary')
   shortplan = language.recordplan(,1)
   call check(shortplan.status() = 2,'explicit preparation byte limit')
   again = readrecords(reference language,reference plan,source)
@@ -108,6 +111,7 @@ main: procedure = .int expose checks failures
   call check(ordinarybad.parse() = 0,'schema conflict does not change recognition')
   badast = ordinarybad.ast()
   call check(badast.status() <> 0 & pos('LL_AST_SCHEMA:',badast.error()) > 0,'ordinary AST retains same schema refusal')
+  call semanticrecipes()
   say 'LL_RECORDS|checks=' || checks || '|failures=' || failures
   return failures
 
@@ -122,6 +126,63 @@ readrecords: procedure = .llrecords..result
   derivation = request.tree()
   call check((derivation is .llcore..tree) = 0,'selected route constructs no derivation tree')
   return request.records()
+
+/* Hand target for a 007b: Probe0..6 contains Empty2..2 and Number2..6.
+ * Number's spelling still selects bytes2..5. The unmapped private rule must
+ * hide its inner secret capture, while unnamed choices carry the value and
+ * the group extends its span. None of these duties follows from unary count. */
+semanticrecipes: procedure = .void
+  language = recipelanguage(); plan = language.recordplan()
+  call check(plan.status() = 0,'semantic-recipe plan: ' || plan.error())
+  if plan.status() <> 0 then return
+  source = 'a 007b' as .binary
+  records = readrecords(reference language,reference plan,source)
+  if records.status() <> 0 then return
+  root = records.root(); kind = plan.kindid('Probe')
+  valuefield = plan.fieldid(kind,'value'); gapfield = plan.fieldid(kind,'gap')
+  leakedfield = plan.fieldid(kind,'leaked')
+  value = records.child(root,valuefield); gap = records.child(root,gapfield)
+  spelling = plan.fieldid(plan.kindid('Number'),'spelling')
+  call check(records.rows() = 3 & records.kind(root) = kind & records.start(root) = 0 & records.finish(root) = 6,'mapped root and exact three-row hand target')
+  call check(records.count(root,valuefield) = 1 & records.kind(value) = plan.kindid('Number') & records.text(value,spelling) == '007','transparent unary choices retain the captured mapped value')
+  call check(records.start(value) = 2 & records.finish(value) = 6 & records.fieldstart(value,spelling) = 2 & records.fieldfinish(value,spelling) = 5,'group covers the value without changing its token-text span')
+  call check(records.count(root,gapfield) = 1 & records.kind(gap) = plan.kindid('Empty') & records.start(gap) = 2 & records.finish(gap) = 2,'epsilon anchor uses the next token after trivia')
+  call check(records.text(gap,plan.fieldid(plan.kindid('Empty'),'spelling')) == '' & records.count(root,leakedfield) = 0,'empty text and private named capture barrier')
+  ordinary = .lllanguage..request.borrowed(reference language,source)
+  call check(ordinary.parse() = 0,'semantic-recipe ordinary recognition')
+  ast = ordinary.ast(); astroot = ast.root()
+  call check(ast.status() = 0 & astroot.kind() == 'Probe' & astroot.count('leaked') = 0,'ordinary AST retains the private capture barrier')
+  call check(astroot.child('value').text('spelling') == '007' & astroot.child('value').start() = 2 & astroot.child('value').finish() = 6 & astroot.child('gap').start() = 2 & astroot.child('gap').finish() = 2,'ordinary AST matches independent group and epsilon spans')
+  return
+
+recipelanguage: procedure = .lllanguage..definition
+  graph = .llcore..grammar('contextfree')
+  a = graph.add(1,1,0,'open',1); b = graph.add(1,2,0,'close',2)
+  number = graph.add(1,3,0,'number',3)
+  equals = graph.add(1,4,0,'equals',4); semi = graph.add(1,5,0,'semi',5)
+  secret = graph.add(5,a,0,'@field.secret',6)
+  hidden = graph.add(5,secret,0,'private',7)
+  body = graph.add(2,number,b,'number.close',8)
+  group = graph.add(4,body,equals,'group',9)
+  transparent = graph.add(4,group,semi,'transparent',10)
+  value = graph.add(5,transparent,0,'@field.value',11)
+  empty = graph.add(6,0,0,'empty',12)
+  gap = graph.add(5,empty,0,'@field.gap',13)
+  prefix = graph.add(2,hidden,gap,'prefix',14)
+  body = graph.add(2,prefix,value,'body',15)
+  root = graph.add(5,body,0,'probe',16)
+  tables = .lllr..tables(graph,root,'lr1')
+  call check(tables.status() = 0,'independent semantic-recipe LR construction')
+  language = .lllanguage..definition(makedfa(),tables,'utf8')
+  call language.token(1,'open'); call language.token(2,'close')
+  call language.token(3,'number'); call language.token(4,'equals'); call language.token(5,'semi')
+  ok = language.astmap('number','Number'); ok = language.astfield('number','spelling','','text','one')
+  ok = language.astmap('empty','Empty'); ok = language.astfield('empty','spelling','','text','one')
+  ok = language.astmap('probe','Probe')
+  ok = language.astfield('probe','value','value','capture','one')
+  ok = language.astfield('probe','gap','gap','capture','one')
+  ok = language.astfield('probe','leaked','secret','capture','optional')
+  return language
 
 /* a=number?; and b=number?; share an ordered Entry contract but select their
  * names through different captures. The Number mapping belongs to a token. */

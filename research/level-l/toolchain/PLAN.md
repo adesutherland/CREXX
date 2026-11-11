@@ -49,11 +49,85 @@ improvement, not incremental shared-library gains alone. That is a reconsiderati
 threshold, not a newly commissioned benchmark or optimization campaign. Shared
 repairs may help a future lightweight linker, but that benefit is unmeasured.
 
-## Current action — shared LR reduction-cost diagnosis and proposal
+<a id="current-action--shared-lr-kernel-implementation"></a>
 
-**Done — bounded diagnosis and reviewed proposal; implementation unapproved.** This is a
-bounded diagnosis and shared Level L proposal, with no product implementation
-approved. The existing hand/G/native controls use the same profiling-off
+## Completed increment — shared LR kernel implementation
+
+**Done — selected local implementation and qualification for one reviewed local
+commit.** One owning `lllr.tables.lookup` is called directly by the hot LR
+engine; scalar lookahead is cached until shift, with reduction source-anchor
+reads only for epsilon; and recording mode reuses exact prepared identity slots.
+Public `action`/`target` wrappers, packed/mutable/merged lookup behavior,
+recognition, ordinary derivation-tree/AST APIs and diagnostics remain intact.
+
+**Design checkpoint:** edit the common LR/table owner and existing internal
+record plan; observable duty is identical actions, source spans, captures,
+record/tree results and downstream RXBIN. The weakest shared facts are checked
+table rows and the admitted grammar/mapping recipe. The prepared identity flag
+requires one RHS, no mapping, no named/capture barrier and no group-span rewrite;
+it is internal derived plan data, not user META, a new ISA operation or an
+LFP/LDP format change. Preserve operator barriers, child order, owner/snapshot
+checks and complete failure/reuse. Review the source owner's exact contract
+before product logic, rather than treating every unary reduction as identity.
+
+**Reviewed resource contract:** after existing validation and descriptor
+construction, prepay one final production-classification pass with
+`take(productions,0)`. The identity bit uses the spare word at `+12` in each
+existing internal 16-byte production row, and is set only for one RHS with
+named/capture/mapping/group fields all zero in its referenced nonterminal
+descriptor. Preparation usage therefore increases truthfully; default caps,
+program length/storage and parser logical-work/entry frontiers stay unchanged.
+Runtime recording mode uses that fact to omit redundant reset/merge/vector
+stores while retaining the same LR steps and ordinary-tree path. Preserve the
+existing validation order; this is not a new serialized or user-authored fact.
+
+The single owning method replaces the former private packed lookup helper.
+There is no query cache, new index/execution view, image copy, native change,
+private RXAS parser or unrelated startup/legacy optimization. Existing
+default caps, including assembler 1M-work/64MiB, and named parser/preparation
+allowances stay unchanged. Preparation/classification and runtime work remain
+truthfully charged; no larger retry, hidden fallback or allowance reset.
+
+The fresh unchanged baseline and matched ordinary profiling-off Release
+baseline/candidate controls use the same VM/providers, source/TRACE policy,
+hand/G/native inputs and independent exact output checks. The comparison
+followed minimum focused correctness/source/emission review **before full
+affected QA**. The finite generic LR/record/AST/borrowed/prepared/table-profile
+panel and full fixed M1 hand/G/native/error/limit/reuse consumers pass on the
+frozen source. No installation, platform, sanitizer or broader compiler campaign
+is inferred: the delivery/native boundaries do not change.
+
+Coherent source/emission and owning-doc reviews support the selected local
+macOS ARM64 qualification and authorized commit scope. Exact RXBIN and assembly
+accounting are retained under unchanged caps; preparation reports its additional
+classification work. The measured benefit is modest and input/lifecycle-specific,
+with no general speed guarantee. Raw measurements stay in conversation and
+scratch is removed at closeout. Native-gap closure, publication and
+legacy-equivalent optimization remain separate work.
+
+| Stable criterion | Observable outcome / current status |
+|---|---|
+| **LRK-AC01 — one compatible lookup owner** | The engine calls the single owning lookup directly, removing the nested packed helper while retaining public wrappers, table profiles, bounds, misses and diagnostic semantics. **Done for the selected packed/mutable/merged and wide-integer controls.** |
+| **LRK-AC02 — exact scalar and identity behavior** | Lookahead refreshes on shift; reduction input anchors are queried only for epsilon. Recording-only reuse requires the exact prepared one-RHS/no-mapping/no-barrier/no-group-rewrite fact. Spans, captures, ordering and ordinary tree/AST behavior remain identical. **Done for the finite independent semantic-record, AST and affected consumer controls.** |
+| **LRK-AC03 — unchanged bounded lifecycle** | Default/named allowances remain unchanged, preparation/classification is truthfully charged, and owner/mutation, exhaustion, failure and valid reuse retain their contracts without partial success, larger retry or new cache/index storage. **Done for selected core lifecycle and exact/one-short complete-preparation controls; runtime assembly accounting is unchanged.** |
+| **LRK-AC04 — early matched Release evidence** | Fresh baseline/candidate controls on the same profiling-off Release VM/providers/metadata policy preserve hand/G/native outputs and expose the actual bounded cost change before full affected QA. **Done for selected local matched Release service/command controls, with exact RXBIN and accounting; no native-gap or general speed claim.** |
+| **LRK-AC05 — finite affected qualification** | Selected generic record/AST/borrowed/prepared/table-profile controls and the fixed M1 hand/G/native/error/limit/reuse panel pass on frozen coherent inputs. No wider delivery/platform/SAN qualification is inferred. **Done for the selected local core and full fixed RXAS panel.** |
+| **LRK-AC06 — coherent local delivery** | Source/emission review, enduring API/behavior docs, selected QA and cleanup cover one reviewed local commit. Rejected query caching and unselected indexing do not re-enter the block. **Done for selected local qualification, reviewed owning docs and the coherent authorized commit scope.** |
+
+| Stable step | Status, dependencies and boundary |
+|---|---|
+| **LRK-STEP01 — done** | Exact shared source/resource contract and finite independent controls have coordinator/peer review; the fresh unchanged baseline is frozen before product logic; AC01–06. |
+| **LRK-STEP02 — done** | Coherent three-part source, independent semantic targets and first assembler output have review, with warning-free core checks including the complete preparation-work frontier; depends STEP01, AC01–03. |
+| **LRK-STEP03 — done** | Early matched profiling-off Release service/command comparisons preserve exact output/accounting before full affected QA, with local lifecycle limits explicit; depends STEP02, AC04. |
+| **LRK-STEP04 — done** | The full fixed M1 consumer panel and final owning-doc/source review qualify the coherent local increment; temporary output is removed at closeout and authorized paths form one reviewed local commit; depends STEP03, AC01–06. |
+
+<a id="current-action--shared-lr-reduction-cost-diagnosis-and-proposal"></a>
+
+## Completed diagnosis — shared LR reduction-cost diagnosis and proposal
+
+**Done — bounded diagnosis and reviewed proposal; LRK above owns the approved
+implementation.** The diagnosis itself made no product change. Its existing
+hand/G/native controls use the same profiling-off
 Release VM/providers/source metadata and unchanged default 1M-work/64MiB and
 parser/preparation allowances. Canonical records, full assembled binaries,
 assembler accounting and independent runtime results match. Completed COMMENT,
@@ -70,7 +144,7 @@ not eligibility. This is normal-form/control overhead, not observed path
 explosion. Owned-result construction and wrapper copies remain a separate cost
 with real ownership duties; the proposal does not remove them.
 
-**One coherent proposed kernel — implementation requires user selection:**
+**Reviewed kernel — implementation now approved under LRK above:**
 
 1. Give `lllr.tables.lookup(state,symbol,transition)` the single owning lookup
    algorithm and call it directly from the LR engine. Retain public `action`
@@ -102,7 +176,7 @@ Derived hybrid dense/sparse row dispatch remains an unproven future hypothesis;
 its density rule does not help the selected populated goto rows. It is not a
 required follow-up, selected repair or reason for more prototypes here.
 
-If the kernel is selected later, use finite generic LR/record/AST,
+The implementation closure selected under LRK uses finite generic LR/record/AST,
 borrowed/prepared and packed/mutable/merged table-profile controls, plus the
 existing fixed M1 hand/G/native/error/limit/reuse panel. Preserve published tree
 and result lifecycle contracts. After minimum correctness, obtain a fresh
@@ -117,14 +191,14 @@ remove scratch and retain this condensed proposal rather than another report.
 | **LRDIAG-AC01 — matched unchanged controls** | Hand/G/native controls retain exact output and independent results under the same profiling-off Release VM/providers/metadata policy and unchanged allowances. **Done for the selected local controls.** |
 | **LRDIAG-AC02 — causal reduction account** | Lookup, LR control, semantic stack, captures and result publication have reconciled source/count/dimension evidence, bounded observations and explicit attribution gaps; counts are not presented as CPU shares. **Done with replay/phase limits explicit.** |
 | **LRDIAG-AC03 — bounded diagnostic controls** | Reviewed temporary probes/ablations retain matched output checks and truthful semantic/overhead limits without a product change, new corpus or larger allowance. **Done for the selected scratch controls.** |
-| **LRDIAG-AC04 — coherent reviewed proposal** | A concise shared Level L proposal here identifies the responsible owner, necessary semantics, resource/lifecycle contract and finite closure checks. Raw diagnostics are removed; implementation remains unapproved. **Done for the selected reviewed diagnosis/proposal and local documentation closeout.** |
+| **LRDIAG-AC04 — coherent reviewed proposal** | A concise shared Level L proposal here identifies the responsible owner, necessary semantics, resource/lifecycle contract and finite closure checks. The diagnosis removes raw diagnostics and performs no product implementation; LRK above owns the approved follow-up. **Done for the selected reviewed diagnosis/proposal and local documentation closeout.** |
 
 | Stable step | Status, dependencies and boundary |
 |---|---|
 | **LRDIAG-STEP01 — done** | Existing controls, Release configuration and source-causal probes have coordinator/peer review; AC01–03. |
 | **LRDIAG-STEP02 — done** | Bounded observations/censuses reconcile lookup/control/stack/capture/publication dimensions without CPU-share inference; depends STEP01, AC01–02. |
 | **LRDIAG-STEP03 — done** | Reviewed scratch controls distinguish material causes and preserve exact records/output/accounting; no more prototypes; depends STEP02, AC02–03. |
-| **LRDIAG-STEP04 — done** | Bounded proposal/document review, coordinator report and scratch removal close the diagnosis for one reviewed local documentation commit; implementation and wider qualification are not selected; depends STEP02–03, AC04. |
+| **LRDIAG-STEP04 — done** | Bounded proposal/document review, coordinator report and scratch removal close the diagnosis for one reviewed local documentation commit; LRK above owns the separately approved implementation; depends STEP02–03, AC04. |
 
 <a id="current-action--shared-comment-coordination-repair"></a>
 

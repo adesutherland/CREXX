@@ -100,12 +100,32 @@ one kind to have the same ordered field names, text-versus-child shape and
 cardinalities; different
 rules may select those fields from different captures.
 
+The shared LR engine calls the table owner's single lookup directly, retaining
+public action/target wrappers and packed/mutable/merged behavior. No separate
+execution view or query-result cache is created. Lookahead scalars are reused
+until a shift; reduction start anchors are queried only for epsilon rules,
+and nonempty reductions keep their child-derived spans.
+
 The recording route discards transparent grammar wrappers during reductions.
 It retains compact semantic record and operand rows, source spans and temporary
 capture frontiers, without constructing a derivation tree, named tree view or
 AST arena. Final field occurrences occupy contiguous indexed ranges, so reading
 the nth item of a module list does not traverse its preceding items. The ordinary
 derivation and AST APIs keep their separate output route.
+
+After existing validation and semantic-descriptor preparation, one prepaid
+production pass classifies identity recipes. A flag occupies the spare word at
+`+12` in the existing internal 16-byte production row: RHS count must be one,
+and the referenced descriptor's named, capture, mapping and group words must
+all be zero. Recording mode may then retain the current semantic slot without
+reset/merge/vector stores, while LR pop/goto/push and the ordinary tree path
+remain unchanged. The flag is derived internal plan data, not user metadata,
+an ISA instruction or a serialized LFP1/LDP1 field.
+
+Classification prepays one work unit per production with no additional row or
+program storage. Preparation usage can therefore increase truthfully under the
+same allowance; parser logical work/entry frontiers and program length do not
+change. Existing validation order and failure publication are preserved.
 
 Preparation has an explicit separate default allowance of 1M work and 64 MiB
 logical bytes. Immutable artifact dimensions supply omitted grammar policy;

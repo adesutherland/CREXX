@@ -120,9 +120,9 @@ verdict and selects no new VM mechanism or broad campaign. The plan's future-onl
 LDP-FUTURE-01 retains hydration buffer-lifetime measurement as an opportunity,
 not additional implementation or qualification.
 
-**LEVEL-L-RXAS-COST-01 — modest LR-kernel proposal reviewed, unselected.** The
-[authoritative toolchain plan](../research/level-l/toolchain/PLAN.md#current-action--shared-lr-reduction-cost-diagnosis-and-proposal)
-owns LRDIAG and the completed COMMENT/PRREC/RXGAP/RXCOST criteria. Shared records
+**LEVEL-L-RXAS-COST-01 — three-part LR kernel locally qualified.** The
+[authoritative toolchain plan](../research/level-l/toolchain/PLAN.md#current-action--shared-lr-kernel-implementation)
+owns LRK and the completed LRDIAG/COMMENT/PRREC/RXGAP/RXCOST criteria. Shared records
 avoid derivation/AST construction for physical RXAS; request-local comment
 preparation shares exact shields and filters opener candidates. Those repairs
 retain grammar/source/metadata identity, atomic lifecycle and unchanged
@@ -131,13 +131,19 @@ allowances, with selected local generic/library/fixed RXAS qualification.
 The remaining LR account distinguishes lookup/call-window work, repeated
 lookahead reads, semantic-stack/capture operations and owned-result publishing.
 The exact identity-reuse intersection is narrower than unary reductions;
-counts and replay loops do not establish CPU shares. The reviewed modest
-proposal combines one owning table lookup/direct engine call, scalar lookahead
+counts and replay loops do not establish CPU shares. The implemented modest
+block combines one owning table lookup/direct engine call, scalar lookahead
 caching with epsilon-only source-anchor reads, and exact identity-slot reuse in record
 mode. Public action/target wrappers, ordinary tree/AST behavior, diagnostics,
-ownership and limits remain duties. Scratch controls preserve exact records,
-RXBIN, accounting and hand/G/native results; their modest whole-assembly gain
-is diagnostic evidence, not product implementation or a general speed claim.
+ownership and limits remain duties. Selected product controls preserve exact
+records, RXBIN, assembly accounting and hand/G/native results under unchanged
+caps. Fresh matched profiling-off Release service/command observations preceded
+the full affected panel and show a modest input/lifecycle-specific benefit,
+not a general speed guarantee or native-gap closure.
+The prepared internal identity flag has the exact one-RHS/no-mapping/no-barrier/
+no-group-rewrite predicate. Its final classification pass is prepaid under the
+existing allowance; preparation usage may increase, with no added row storage,
+user metadata, ISA or LFP/LDP change.
 
 Last-query caching is rejected for limited reuse and insufficient marginal
 benefit against storage/accounting complexity. Auxiliary probe cache/counter
@@ -145,11 +151,12 @@ storage was diagnostic and unaccounted, not product resource qualification.
 Hybrid dense/sparse row dispatch
 is an unproven future hypothesis, with no selected follow-up or further
 prototype work. The plan records the finite core/table-profile/fixed-consumer
-closure that a later selected implementation would need; no automatic new
+closure and early matched Release comparison for this block; no automatic new
 installation, platform or sanitizer campaign is commissioned.
 
-Disposition: the shared-record/comment increments remain locally qualified on
-macOS ARM64; the three-part LR proposal awaits user selection. The native gap,
+Disposition: the shared-record, comment and three-part LR increments are locally
+qualified on macOS ARM64 for their selected generic/library/fixed RXAS controls.
+Query caching and new indexing remain excluded. The native gap,
 owned publication/copy cost and startup attribution remain open. Help excludes
 service/grammar preparation, while loading/linking/runtime preparation/module
 initialization/teardown remain unpartitioned; profiler bookkeeping is separate.

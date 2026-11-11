@@ -1516,6 +1516,12 @@ queries during reductions and expected-token trials instead of value-returning
 they add no public mutable-table reference getters. Scanner/parser owning and
 borrowed factories feed the same recognition loops.
 
+The LR engine calls one internal owning table lookup directly for packed,
+mutable and merged profiles. Public `action` and `target` queries retain their
+existing behavior. Scalar lookahead is retained until a shift; during reductions
+the input start anchor is read only for epsilon, while nonempty rules use child spans.
+These are shared execution details, not a new parsing mode or query cache.
+
 Definition wrappers require an anchored, live definition receiver: child weak
 references point to its retained DFA/LR fields, never method locals, temporary
 definition values or self-references into a subsequently copied wrapper.
@@ -1611,6 +1617,14 @@ as numeric reduction/capture recipes. It constructs no derivation tree,
 projected tree or application AST. Existing `parse_tokens`, `tree`, `projection`
 and `ast` behavior remains on the ordinary tree path; direct records do not
 silently select another backend or reconstruct a tree.
+
+An internal prepared identity flag permits slot reuse only for a one-RHS
+reduction with no mapping, named/capture barrier or group-span rewrite. It does
+not apply to every unary reduction or remove LR state transitions, captures or
+ordinary tree construction. No user annotation, META record or new image format
+is involved. The final classification pass uses the existing preparation
+allowance, so reported preparation work can increase while default caps and
+runtime logical entry/work bounds remain unchanged.
 
 Cache `plan.kindid(name)` and `plan.fieldid(kind,name)` once before traversal.
 IDs/field ordinals are local to that plan. The owned result exposes:

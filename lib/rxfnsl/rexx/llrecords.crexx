@@ -56,7 +56,7 @@ plan: class
     fieldmode = .int[]; fieldselector = .int[]; fieldcard = .int[]; fieldoperand = .int[]
     i = .int; j = .int; k = .int; c = .int; canonical = .int; selector = .int
     name = .string; rule = .string; kind = .string; mode = .string; card = .string
-    slot = .int; ordinal = .int; code = .int; at = .int; fieldbase = .int; ntbase = .int; mapbase = .int
+    slot = .int; ordinal = .int; code = .int; at = .int; fieldbase = .int; ntbase = .int; mapbase = .int; ntrow = .int
     do i = 1 to mappings; mapcount[i] = 0; end
     do i = 1 to mappings
       rule = lower(contract.rule(i)); kind = contract.kind(i)
@@ -147,6 +147,18 @@ plan: class
         if rules[j] == rule then do; <at..u32>(at + 8) _program = j; leave; end
       end
       <at..u32>(at + 12) _program = rule == 'group'
+    end
+    /* The final production word is an internal identity-slot flag, not an
+     * image-format field. Classify only after all semantic descriptors exist;
+     * named/capture barriers and group span rewrites must retain their path. */
+    if take(productions,0) = 0 then return
+    do i = 1 to productions
+      at = 32 + (i - 1) * 16
+      if <at..u32>(at + 4) _program <> 1 then iterate
+      ntrow = <at..u32>(at + 8) _program
+      if <at..u32>(ntrow) _program <> 0 | <at..u32>(ntrow + 4) _program <> 0 then iterate
+      if <at..u32>(ntrow + 8) _program <> 0 | <at..u32>(ntrow + 12) _program <> 0 then iterate
+      <at..u32>(at + 12) _program = 1
     end
     slot = 0
     do i = 1 to mappings
