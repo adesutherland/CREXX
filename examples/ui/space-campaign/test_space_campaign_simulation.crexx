@@ -14,7 +14,9 @@ call check(held.tick() = 1, "tick did not advance")
 call check(jsonget(held.human_briefing(), "ships[1].zone") = "1", "captain moved before receiving hold order")
 call check(jsonget(held.human_briefing(), "sent_orders[1].status") = "delivered", "local order receipt missing")
 call other.step()
-call check(jsonget(other.human_briefing(), "ships[1].zone") = "2", "unheld carrier did not move")
+call check(jsonget(other.human_briefing(), "ships[1].zone") = "1", "unheld carrier movement leaked before radio")
+call other.step()
+call check(jsonget(other.human_briefing(), "ships[1].zone") = "2", "unheld carrier report did not arrive")
 do step = 2 to 32
   call held.step()
 end

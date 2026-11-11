@@ -106,6 +106,10 @@ campaign_simulation: class
     arg target = .int, order = .string
     return _game.issue_order(1, target, order, 3)
 
+  issue_human_message: method = .int
+    arg target = .int, message = .string
+    return _game.issue_message(1, target, message, 3)
+
   /* Every policy receives one role projection captured before any action. */
   step: method = .void
     rc = .int

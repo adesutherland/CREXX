@@ -19,7 +19,7 @@ add_custom_command(OUTPUT "${_simulation}"
                 -i "${CMAKE_CURRENT_BINARY_DIR}" -i "${CMAKE_BINARY_DIR}/bin"
                 -o space_campaign_simulation "${CMAKE_CURRENT_SOURCE_DIR}/space_campaign_simulation.crexx"
         COMMAND $<TARGET_FILE:rxas> -o space_campaign_simulation space_campaign_simulation
-        DEPENDS rxc rxas compiler_exit_bin example_ui_space_campaign
+        DEPENDS rxc rxas compiler_exit_bin example_ui_space_campaign "${_campaign}"
                 "${CMAKE_CURRENT_SOURCE_DIR}/space_campaign_simulation.crexx"
         BYPRODUCTS "${CMAKE_CURRENT_BINARY_DIR}/space_campaign_simulation.rxas"
         WORKING_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}" VERBATIM)
@@ -31,7 +31,7 @@ add_custom_command(OUTPUT "${_campaign_ui}"
                 -i "${CMAKE_CURRENT_BINARY_DIR}" -i "${CMAKE_BINARY_DIR}/bin"
                 -o space_campaign_ui "${CMAKE_CURRENT_SOURCE_DIR}/space_campaign_ui.crexx"
         COMMAND $<TARGET_FILE:rxas> -o space_campaign_ui space_campaign_ui
-        DEPENDS rxc rxas compiler_exit_bin example_ui_space_campaign_simulation ui ui_contract
+        DEPENDS rxc rxas compiler_exit_bin example_ui_space_campaign_simulation "${_simulation}" ui ui_contract
                 "${CMAKE_CURRENT_SOURCE_DIR}/space_campaign_ui.crexx"
         BYPRODUCTS "${CMAKE_CURRENT_BINARY_DIR}/space_campaign_ui.rxas"
         WORKING_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}" VERBATIM)
@@ -44,7 +44,7 @@ if(UNIX)
                     -i "${CMAKE_CURRENT_BINARY_DIR}" -i "${CMAKE_BINARY_DIR}/bin"
                     -o space_campaign_ansi "${CMAKE_CURRENT_SOURCE_DIR}/space_campaign_ansi.crexx"
             COMMAND $<TARGET_FILE:rxas> -o space_campaign_ansi space_campaign_ansi
-            DEPENDS rxc rxas compiler_exit_bin example_ui_space_campaign_ui ui_ansi
+            DEPENDS rxc rxas compiler_exit_bin example_ui_space_campaign_ui "${_campaign_ui}" ui_ansi
                     "${CMAKE_CURRENT_SOURCE_DIR}/space_campaign_ansi.crexx"
             BYPRODUCTS "${CMAKE_CURRENT_BINARY_DIR}/space_campaign_ansi.rxas"
             WORKING_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}" VERBATIM)
@@ -58,7 +58,7 @@ if(BUILD_TESTING)
             SOURCE ${CMAKE_CURRENT_SOURCE_DIR}/test_space_campaign.crexx
             TARGET_GROUP example_ui_space_campaign_tests
             IMPORT_PATHS ${CMAKE_CURRENT_BINARY_DIR} ${CMAKE_BINARY_DIR}/bin
-            DEPENDS example_ui_space_campaign
+            DEPENDS example_ui_space_campaign "${_campaign}"
             RUNTIME_ARGS ${_campaign} ${CMAKE_BINARY_DIR}/bin/library
             TEST_LABELS "examples;ui;game;campaign"
             REQUIRED_OUTPUT_REGEX "PASS: space campaign referee, fog and monitor deadline"
@@ -68,7 +68,7 @@ if(BUILD_TESTING)
             SOURCE ${CMAKE_CURRENT_SOURCE_DIR}/test_space_campaign_simulation.crexx
             TARGET_GROUP example_ui_space_campaign_tests
             IMPORT_PATHS ${CMAKE_CURRENT_BINARY_DIR} ${CMAKE_BINARY_DIR}/bin
-            DEPENDS example_ui_space_campaign_simulation
+            DEPENDS example_ui_space_campaign_simulation "${_simulation}" "${_campaign}"
             RUNTIME_ARGS ${_simulation} ${_campaign} ${CMAKE_BINARY_DIR}/bin/library
             TEST_LABELS "examples;game;campaign"
             REQUIRED_OUTPUT_REGEX "PASS: space campaign simulation"
@@ -78,7 +78,7 @@ if(BUILD_TESTING)
             SOURCE ${CMAKE_CURRENT_SOURCE_DIR}/test_space_campaign_ui.crexx
             TARGET_GROUP example_ui_space_campaign_tests
             IMPORT_PATHS ${CMAKE_CURRENT_BINARY_DIR} ${CMAKE_BINARY_DIR}/bin
-            DEPENDS example_ui_space_campaign_ui ui_contract ui
+            DEPENDS example_ui_space_campaign_ui "${_campaign_ui}" "${_simulation}" "${_campaign}" ui_contract ui
             RUNTIME_ARGS ${_campaign_ui} ${_simulation} ${_campaign}
                     ${CMAKE_BINARY_DIR}/bin/ui_contract
                     ${CMAKE_BINARY_DIR}/bin/ui_catalog

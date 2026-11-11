@@ -55,6 +55,25 @@ call check(jsoncount(message.captain_input(1), "messages") = 2, "received radio 
 call check(jsonget(message.captain_input(1), "messages[2].sent_tick") = "0", "radio message send time")
 call check(jsonget(message.captain_input(1), "messages[2].received_tick") = "1", "radio message receipt time")
 
+plain = .campaign(1)
+call check(plain.issue_message(1, 2, "Report your fuel", 0) = 1, "plain HQ message rejected")
+call check(jsoncount(plain.captain_input(2), "messages") = 1, "plain message arrived early")
+call plain.advance()
+call check(jsonget(plain.captain_input(2), "messages[2].kind") = "message", "plain message kind lost")
+call check(jsonget(plain.captain_input(2), "messages[2].text") = "Report your fuel", "plain message text lost")
+call check(jsonget(plain.captain_input(2), "order") = "protect carrier", "plain message changed mission order")
+call check(jsonget(plain.staff_input(1), "sent_messages[1].status") = "delivered", "plain message delivery not shown to HQ")
+
+local_report = .campaign(1)
+call check(local_report.action(1, "outward", "scan", 0) = 1, "local report movement")
+call local_report.advance()
+call check(jsonget(local_report.staff_input(1), "ships[1].zone") = "1", "home ship movement leaked before radio receipt")
+call check(jsoncount(local_report.staff_input(1), "received_reports") = 0, "home ship report arrived early")
+call local_report.advance()
+call check(jsonget(local_report.staff_input(1), "ships[1].zone") = "2", "home ship radio report missing")
+call check(jsonget(local_report.staff_input(1), "received_reports[1].observed_tick") = "1", "home report observation time")
+call check(jsonget(local_report.staff_input(1), "received_reports[1].received_tick") = "2", "home report receipt time")
+
 routing = .campaign(1)
 call check(routing.action(1, "outward", "scan", 0) = 1, "routing setup departure")
 call routing.advance()
@@ -90,6 +109,30 @@ call remote.advance()
 call check(jsonget(remote.captain_input(1), "order") = "hold remote site", "remote order missed courier delivery")
 call check(jsonget(remote.captain_input(1), "messages[2].text") = "hold remote site", "courier order missing from ship inbox")
 call check(jsonget(remote.staff_input(1), "sent_orders[1].status") = "aboard courier", "remote acknowledgement leaked to staff")
+
+note = .campaign(1)
+call check(note.action(1, "outward", "scan", 0) = 1, "message carrier departure")
+call note.advance()
+call note.advance()
+call check(note.action(1, "jump", "scan", 2) = 1, "message carrier jump")
+do step = 3 to 11
+  call note.advance()
+end
+call check(note.action(3, "jump", "scan", 1) = 1, "message scout report return")
+do step = 12 to 21
+  call note.advance()
+end
+call check(note.issue_message(1, 1, "Report your fuel", 3) = 1, "remote plain message rejected")
+call check(jsonget(note.staff_input(1), "sent_messages[1].status") = "pending courier dispatch", "remote plain message status")
+call check(note.action(3, "jump", "scan", 2) = 1, "plain message scout outbound")
+call note.advance()
+call check(pos("Carry message to union-carrier", note.captain_input(3)) > 0, "courier did not receive carry assignment")
+do step = 23 to 31
+  call note.advance()
+end
+call check(jsonget(note.captain_input(1), "messages[2].kind") = "message", "carried plain message not delivered")
+call check(jsonget(note.captain_input(1), "messages[2].text") = "Report your fuel", "carried plain message text")
+call check(jsonget(note.captain_input(1), "order") = "deliver monitor to Kestrel", "carried plain message became an order")
 
 carrier = .campaign(1)
 call check(carrier.action(1, "outward", "scan", 0) = 1, "carrier cannot move outward")
@@ -134,8 +177,13 @@ do step = 1 to 8
   call report.advance()
 end
 call check(pos("league-raider", report.staff_input(1)) = 0, "report arrived before courier radio delivery")
+call check(pos('"subject":"league-raider"', report.staff_input(1)) = 0, "HQ message arrived before courier")
 call report.advance()
 call check(pos("league-raider", report.staff_input(1)) > 0, "courier report not delivered")
+call check(pos('"subject":"league-raider"', report.staff_input(1)) > 0, "received HQ report missing enemy subject")
+call check(pos('"from":"union-scout"', report.staff_input(1)) > 0, "HQ report did not name its courier")
+call check(pos('"text":"league-raider observed at system 2, zone 3"', report.staff_input(1)) > 0, "HQ report text does not match observation")
+call check(pos('"from":"union-scout"', report.staff_input(2)) = 0, "Union report leaked to League HQ")
 call check(jsonget(report.staff_input(1), "ships[4].observed_tick") = "9", "report observation time")
 call check(jsonget(report.staff_input(1), "ships[4].dispatched_tick") = "10", "report dispatch time")
 call check(jsonget(report.staff_input(1), "ships[4].received_tick") = "19", "report receipt time")

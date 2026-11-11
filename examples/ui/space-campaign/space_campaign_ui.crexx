@@ -24,8 +24,8 @@ make_space_campaign_session: procedure = .uisession
   arg id = .string, caps = .uicapabilities
   session = .uisession(id, caps)
   rc = session.add_component("root", .space_campaign_feature())
-  do index = 1 to 6
-    action = word("next day carrier_advance carrier_hold escort_advance escort_hold", index)
+  do index = 1 to 10
+    action = word("next day carrier_advance carrier_hold escort_advance escort_hold carrier_message escort_message report_earlier report_later", index)
     event = "campaign." || action || ".requested"
     rc = session.register_event(event)
     rc = session.register_command(.uicommand("campaign." || action, action, "root", event, ""))
@@ -36,10 +36,16 @@ make_space_campaign_session: procedure = .uisession
 space_campaign_feature: class implements .uicomponent
   _simulation = .campaign_simulation
   _notice = .string
+  _message_draft = .string
+  _message_valid = .int
+  _report_index = .int
 
   *: factory
     _simulation = .campaign_simulation(1)
     _notice = "Issue orders, then advance time. Each step is six hours."
+    _message_draft = "Proceed with caution near Kestrel"
+    _message_valid = 1
+    _report_index = 0
     return
 
   briefing: method = .string
@@ -57,8 +63,23 @@ space_campaign_feature: class implements .uicomponent
 
   update: method = .uieffects
     arg event = .uimessage
+    count = .int
+    selected = .int
     name = event.name()
-    if name = "campaign.next.requested" then call advance_one()
+    if name = "widget.value.changed" | name = "widget.value.committed" then do
+      if event.body().text("node") = "message.text" then do
+        draft = event.body().text("value")
+        if draft \= "" & length(draft) <= 160 & pos('0A'x, draft) = 0 & pos('0D'x, draft) = 0 then do
+          _message_draft = draft
+          _message_valid = 1
+        end
+        else do
+          _message_valid = 0
+          _notice = "Message must be one nonempty line of at most 160 characters."
+        end
+      end
+    end
+    else if name = "campaign.next.requested" then call advance_one()
     else if name = "campaign.day.requested" then do step = 1 to 4
       call advance_one()
     end
@@ -77,6 +98,30 @@ space_campaign_feature: class implements .uicomponent
     else if name = "campaign.escort_hold.requested" then do
       if _simulation.issue_human_order(2, "hold position") = 1 then _notice = "Escort hold order accepted; check dispatch status below."
       else _notice = "Escort order could not be accepted. Check scout availability."
+    end
+    else if name = "campaign.carrier_message.requested" then do
+      if \_message_valid then _notice = "Correct the message draft before sending."
+      else if _simulation.issue_human_message(1, _message_draft) = 1 then _notice = "Carrier message accepted; check dispatch status below."
+      else _notice = "Carrier message could not be accepted. Check scout availability."
+    end
+    else if name = "campaign.escort_message.requested" then do
+      if \_message_valid then _notice = "Correct the message draft before sending."
+      else if _simulation.issue_human_message(2, _message_draft) = 1 then _notice = "Escort message accepted; check dispatch status below."
+      else _notice = "Escort message could not be accepted. Check scout availability."
+    end
+    else if name = "campaign.report_earlier.requested" then do
+      count = jsoncount(_simulation.human_briefing(), "received_reports")
+      selected = _report_index
+      if selected < 1 | selected > count then selected = count
+      if selected > 1 then _report_index = selected - 1
+      else _notice = "No earlier report has reached headquarters."
+    end
+    else if name = "campaign.report_later.requested" then do
+      count = jsoncount(_simulation.human_briefing(), "received_reports")
+      selected = _report_index
+      if selected < 1 | selected > count then selected = count
+      if selected < count then _report_index = selected + 1
+      else _notice = "No later report has reached headquarters."
     end
     effects = .uieffects()
     if name = "ui.close.requested" then call effects.add(.uimessage("ui.close", .uipayload(), event.target(), "effect"))
@@ -109,22 +154,47 @@ space_campaign_feature: class implements .uicomponent
       anchor = key
     end
     count = jsoncount(briefing, "sent_orders")
-    first_order = count - 4
-    if first_order < 1 then first_order = 1
-    do index = first_order to count
+    if count > 0 then do
+      index = count
       path = "sent_orders[" || index || "]"
-      label = "Order " || jsonget(briefing, path || ".id") || " to " || jsonget(briefing, path || ".target")
+      label = "Latest of " || count || " orders: " || jsonget(briefing, path || ".target")
       label = label || ": " || jsonget(briefing, path || ".status") || " (sent t" || jsonget(briefing, path || ".sent_tick") || ")"
-      key = "order" || index
-      call result.add_label(key, label, "below", anchor)
-      anchor = key
+      call result.add_label("order1", label, "below", anchor)
+      anchor = "order1"
+    end
+    count = jsoncount(briefing, "sent_messages")
+    if count > 0 then do
+      index = count
+      path = "sent_messages[" || index || "]"
+      label = "Message " || jsonget(briefing, path || ".id") || " to " || jsonget(briefing, path || ".target")
+      label = label || ": " || jsonget(briefing, path || ".status")
+      call result.add_label("message1", label, "below", anchor)
+      anchor = "message1"
+    end
+    count = jsoncount(briefing, "received_reports")
+    selected = _report_index
+    if selected < 1 | selected > count then selected = count
+    call result.add_label("reports-heading", "Reports received at HQ: " || count || " (showing " || selected || ")", "below", anchor)
+    anchor = "reports-heading"
+    if selected > 0 then do
+      path = "received_reports[" || selected || "]"
+      label = jsonget(briefing, path || ".from") || " reports " || jsonget(briefing, path || ".text")
+      label = label || " (seen t" || jsonget(briefing, path || ".observed_tick") || ", received t" || jsonget(briefing, path || ".received_tick") || ")"
+      call result.add_label("report", label, "below", anchor)
+      anchor = "report"
     end
     call result.add_label("notice", _notice, "below", anchor)
-    call result.add_button("carrier-advance", "Carrier advance", "campaign.carrier_advance", "c", "below", "notice")
+    call result.add_button("next", "Next 6 hours", "campaign.next", "n", "below", "notice")
+    call result.add_button("day", "Next day", "campaign.day", "d", "right", "next")
+    call result.add_button("report-earlier", "Earlier report", "campaign.report_earlier", "[", "below", "next")
+    call result.add_button("report-later", "Later report", "campaign.report_later", "]", "right", "report-earlier")
+    call result.add_label("message-label", "Message to ship", "below", "report-earlier")
+    call result.add_input("message.text", _message_draft, "right", "message-label")
+    call result.add_button("carrier-message", "Message carrier", "campaign.carrier_message", "", "below", "message-label")
+    call result.add_button("escort-message", "Message escort", "campaign.escort_message", "", "right", "carrier-message")
+    call result.add_button("carrier-advance", "Carrier advance", "campaign.carrier_advance", "c", "below", "carrier-message")
     call result.add_button("carrier-hold", "Carrier hold", "campaign.carrier_hold", "h", "right", "carrier-advance")
     call result.add_button("escort-advance", "Escort advance", "campaign.escort_advance", "e", "below", "carrier-advance")
     call result.add_button("escort-hold", "Escort hold", "campaign.escort_hold", "s", "right", "escort-advance")
-    call result.add_button("next", "Next 6 hours", "campaign.next", "n", "below", "escort-advance")
-    call result.add_button("day", "Next day", "campaign.day", "d", "right", "next")
-    call result.add_button("quit", "Quit", "campaign.quit", "q", "below", "next")
+    call result.add_button("quit", "Quit", "campaign.quit", "q", "below", "escort-advance")
     return result

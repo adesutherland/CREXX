@@ -26,6 +26,20 @@ def main():
         terminal.expect(b"union-carrier")
         terminal.send(b"n")
         terminal.expect(b"tick 1 of 32")
+        terminal.send(b"\t\t\t\t")
+        terminal.expect(b"> Proceed with caution near Kestrel")
+        terminal.send(b"Route may be contested")
+        terminal.expect(b"> Route may be contested")
+        terminal.send(b"\r\t\r")
+        terminal.expect(b"to union-carrier: pending radio")
+        for tick in (5, 9, 13, 17, 21):
+            terminal.send(b"d")
+            terminal.expect(f"tick {tick} of 32".encode())
+        terminal.expect(b"[ Quit ]")
+        frame = terminal.output.rsplit(b"\x1b[2J", 1)[-1]
+        assert b"Reports received at HQ: " in frame
+        assert b"Reports received at HQ: 0" not in frame, "courier reports not shown"
+        assert b"[ Next 6 hours ]" in frame and b"[ Quit ]" in frame, "controls clipped after reports"
         terminal.send(b"q")
         terminal.finish()
         print("PASS: space campaign ANSI terminal and cleanup")

@@ -35,6 +35,7 @@ campaign: class
   _ack_record = .int[]
   _order_count = .int
   _order_side = .int[]
+  _order_kind = .string[]
   _order_target = .int[]
   _order_text = .string[]
   _order_sent_tick = .int[]
@@ -56,6 +57,21 @@ campaign: class
   _cache_fuel = .int[]
   _cache_ammo = .int[]
   _cache_damage = .int[]
+  _hq_report_count = .int
+  _hq_report_side = .int[]
+  _hq_report_from = .string[]
+  _hq_report_subject = .string[]
+  _hq_report_text = .string[]
+  _hq_report_system = .int[]
+  _hq_report_zone = .int[]
+  _hq_report_observed = .int[]
+  _hq_report_dispatched = .int[]
+  _hq_report_received = .int[]
+  _home_pending_tick = .int[]
+  _home_pending_zone = .int[]
+  _home_pending_fuel = .int[]
+  _home_pending_ammo = .int[]
+  _home_pending_damage = .int[]
   _message_count = .int
   _message_ship = .int[]
   _message_kind = .string[]
@@ -84,6 +100,7 @@ campaign: class
     _order_count = 0
     _message_count = 0
     _decision_count = 0
+    _hq_report_count = 0
     _home_system[1] = 1
     _home_system[2] = 3
     _id[1] = "union-carrier"
@@ -129,6 +146,7 @@ campaign: class
       _pending_record[ship] = 0
       _packet_record[ship] = 0
       _ack_record[ship] = 0
+      _home_pending_tick[ship] = -1
     end
     _ammo[2] = 2
     _ammo[4] = 3
@@ -223,6 +241,7 @@ campaign: class
   /* Headquarters sees only its initial positions and delivered updates. */
   staff_input: method = .string
     arg side = .int
+    index = .int
     if side < 1 | side > 2 then return ""
     result = '{"tick":' || _tick || ',"side":' || side || ',"ships":['
     first = 1
@@ -245,7 +264,7 @@ campaign: class
     result = result || '],"sent_orders":['
     first = 1
     do index = 1 to _order_count
-      if _order_side[index] \= side then iterate
+      if _order_side[index] \= side | _order_kind[index] \= "order" then iterate
       if \first then result = result || ','
       first = 0
       result = result || '{"id":' || index || ',"target":' || jsonquote(_id[_order_target[index]])
@@ -253,6 +272,30 @@ campaign: class
       result = result || ',"status":' || jsonquote(_order_status[index])
       if _order_status[index] = "delivered" then result = result || ',"delivered_tick":' || _order_delivery_tick[index]
       result = result || '}'
+    end
+    result = result || '],"sent_messages":['
+    first = 1
+    do index = 1 to _order_count
+      if _order_side[index] \= side | _order_kind[index] \= "message" then iterate
+      if \first then result = result || ','
+      first = 0
+      result = result || '{"id":' || index || ',"target":' || jsonquote(_id[_order_target[index]])
+      result = result || ',"text":' || jsonquote(_order_text[index]) || ',"sent_tick":' || _order_sent_tick[index]
+      result = result || ',"status":' || jsonquote(_order_status[index]) || '}'
+    end
+    result = result || '],"received_reports":['
+    first = 1
+    do index = 1 to _hq_report_count
+      if _hq_report_side[index] \= side then iterate
+      if \first then result = result || ','
+      first = 0
+      result = result || '{"id":' || index || ',"from":' || jsonquote(_hq_report_from[index])
+      result = result || ',"subject":' || jsonquote(_hq_report_subject[index])
+      result = result || ',"text":' || jsonquote(_hq_report_text[index])
+      result = result || ',"system":' || _hq_report_system[index] || ',"zone":' || _hq_report_zone[index]
+      result = result || ',"observed_tick":' || _hq_report_observed[index]
+      result = result || ',"dispatched_tick":' || _hq_report_dispatched[index]
+      result = result || ',"received_tick":' || _hq_report_received[index] || '}'
     end
     return result || ']}'
 
@@ -303,12 +346,21 @@ campaign: class
     end
     return result || ']}'
 
-  /* A courier at headquarters may carry one remote order at a time. */
+  /* HQ orders and plain messages use the same bounded delivery rules. */
   issue_order: method = .int
     arg side = .int, target = .int, order = .string, courier = .int
+    return issue_packet(side, target, order, courier, "order")
+
+  issue_message: method = .int
+    arg side = .int, target = .int, message = .string, courier = .int
+    return issue_packet(side, target, message, courier, "message")
+
+  issue_packet: method = .int
+    arg side = .int, target = .int, order = .string, courier = .int, kind = .string
     record = .int
     if outcome() \= "" then return -1
     if side < 1 | side > 2 | target < 1 | target > 5 then return -1
+    if kind \= "order" & kind \= "message" then return -1
     if _side[target] \= side | order = "" | length(order) > 160 then return -1
     if _order_count >= 64 then return -1
     slot = (side - 1) * 5 + target
@@ -326,6 +378,7 @@ campaign: class
     _order_count = _order_count + 1
     record = _order_count
     _order_side[record] = side
+    _order_kind[record] = kind
     _order_target[record] = target
     _order_text[record] = order
     _order_sent_tick[record] = _tick
@@ -393,16 +446,43 @@ campaign: class
       if _local_order_tick[ship] = _tick then do
         record = _local_record[ship]
         if _system[ship] = _home_system[_side[ship]] & _jump_left[ship] = 0 & _damage[ship] < 3 then do
-          _order[ship] = _local_order[ship]
+          if _order_kind[record] = "order" then _order[ship] = _local_order[ship]
           _order_status[record] = "delivered"
           _order_delivery_tick[record] = _tick
-          call receive_message(ship, "order", "headquarters", _local_order[ship], _order_sent_tick[record])
+          call receive_message(ship, _order_kind[record], "headquarters", _local_order[ship], _order_sent_tick[record])
         end
         else _order_status[record] = "unconfirmed"
         _local_order[ship] = ""
         _local_order_tick[ship] = -1
         _local_record[ship] = 0
       end
+    end
+    do ship = 1 to 5
+      if _home_pending_tick[ship] < 0 then iterate
+      side = _side[ship]
+      slot = (side - 1) * 5 + ship
+      if _home_pending_tick[ship] > _known_tick[slot] then do
+        _hq_report_count = _hq_report_count + 1
+        record = _hq_report_count
+        _hq_report_side[record] = side
+        _hq_report_from[record] = _id[ship]
+        _hq_report_subject[record] = _id[ship]
+        _hq_report_text[record] = _id[ship] || " reports at system " || _home_system[side] || ", zone " || _home_pending_zone[ship]
+        _hq_report_system[record] = _home_system[side]
+        _hq_report_zone[record] = _home_pending_zone[ship]
+        _hq_report_observed[record] = _home_pending_tick[ship]
+        _hq_report_dispatched[record] = _home_pending_tick[ship]
+        _hq_report_received[record] = _tick
+        _known_system[slot] = _home_system[side]
+        _known_zone[slot] = _home_pending_zone[ship]
+        _known_tick[slot] = _home_pending_tick[ship]
+        _known_dispatch_tick[slot] = _home_pending_tick[ship]
+        _known_receipt_tick[slot] = _tick
+        _known_fuel[slot] = _home_pending_fuel[ship]
+        _known_ammo[slot] = _home_pending_ammo[ship]
+        _known_damage[slot] = _home_pending_damage[ship]
+      end
+      _home_pending_tick[ship] = -1
     end
     do courier = 1 to 5
       if _role[courier] \= "scout" | _jump_left[courier] > 0 | _damage[courier] >= 2 then iterate
@@ -420,11 +500,23 @@ campaign: class
           _packet_record[courier] = record
           _pending_record[courier] = 0
           _order_status[record] = "aboard courier"
+          call receive_message(courier, "courier_assignment", "headquarters", "Carry " || _order_kind[record] || " to " || _id[_order_target[record]] || ": " || _order_text[record], _order_sent_tick[record])
         end
         do ship = 1 to 5
           cache = (courier - 1) * 5 + ship
           slot = (side - 1) * 5 + ship
           if _cache_tick[cache] > _known_tick[slot] then do
+            _hq_report_count = _hq_report_count + 1
+            record = _hq_report_count
+            _hq_report_side[record] = side
+            _hq_report_from[record] = _id[courier]
+            _hq_report_subject[record] = _id[ship]
+            _hq_report_text[record] = _id[ship] || " observed at system " || _cache_system[cache] || ", zone " || _cache_zone[cache]
+            _hq_report_system[record] = _cache_system[cache]
+            _hq_report_zone[record] = _cache_zone[cache]
+            _hq_report_observed[record] = _cache_tick[cache]
+            _hq_report_dispatched[record] = _cache_dispatch_tick[cache]
+            _hq_report_received[record] = _tick
             _known_system[slot] = _cache_system[cache]
             _known_zone[slot] = _cache_zone[cache]
             _known_tick[slot] = _cache_tick[cache]
@@ -438,10 +530,10 @@ campaign: class
       end
       target = _packet_target[courier]
       if target > 0 & _system[target] = _system[courier] & _jump_left[target] = 0 & _damage[target] < 3 then do
-        _order[target] = _packet_order[courier]
         record = _packet_record[courier]
+        if _order_kind[record] = "order" then _order[target] = _packet_order[courier]
         _order_delivery_tick[record] = _tick
-        call receive_message(target, "order", _id[courier], _packet_order[courier], _order_sent_tick[record])
+        call receive_message(target, _order_kind[record], _id[courier], _packet_order[courier], _order_sent_tick[record])
         _ack_record[courier] = record
         _packet_record[courier] = 0
         _packet_target[courier] = 0
@@ -538,14 +630,13 @@ campaign: class
       side = _side[ship]
       if _system[ship] = _home_system[side] & _posture[ship] \= "quiet" then do
         slot = (side - 1) * 5 + ship
-        _known_system[slot] = _system[ship]
-        _known_zone[slot] = _zone[ship]
-        _known_tick[slot] = _tick
-        _known_receipt_tick[slot] = _tick
-        _known_dispatch_tick[slot] = _tick
-        _known_fuel[slot] = _fuel[ship]
-        _known_ammo[slot] = _ammo[ship]
-        _known_damage[slot] = _damage[ship]
+        if _known_system[slot] \= _system[ship] | _known_zone[slot] \= _zone[ship] | _known_fuel[slot] \= _fuel[ship] | _known_ammo[slot] \= _ammo[ship] | _known_damage[slot] \= _damage[ship] then do
+          _home_pending_tick[ship] = _tick
+          _home_pending_zone[ship] = _zone[ship]
+          _home_pending_fuel[ship] = _fuel[ship]
+          _home_pending_ammo[ship] = _ammo[ship]
+          _home_pending_damage[ship] = _damage[ship]
+        end
       end
       do courier = 1 to 5
         if _role[courier] \= "scout" | _side[courier] \= side | _jump_left[courier] > 0 | _damage[courier] >= 2 then iterate
