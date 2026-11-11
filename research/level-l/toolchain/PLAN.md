@@ -49,7 +49,86 @@ improvement, not incremental shared-library gains alone. That is a reconsiderati
 threshold, not a newly commissioned benchmark or optimization campaign. Shared
 repairs may help a future lightweight linker, but that benefit is unmeasured.
 
-## Current action — shared comment-coordination repair
+## Current action — shared LR reduction-cost diagnosis and proposal
+
+**Done — bounded diagnosis and reviewed proposal; implementation unapproved.** This is a
+bounded diagnosis and shared Level L proposal, with no product implementation
+approved. The existing hand/G/native controls use the same profiling-off
+Release VM/providers/source metadata and unchanged default 1M-work/64MiB and
+parser/preparation allowances. Canonical records, full assembled binaries,
+assembler accounting and independent runtime results match. Completed COMMENT,
+PRREC and M1 qualification remains unchanged.
+
+**Causal findings:** lookup source and replay expose repeated owner-wrapper,
+packed-helper and call-window work. Replay includes verification and loop cost;
+it is not an exclusive CPU measurement. LR control repeatedly obtains lookahead
+between shifts and reads source anchors beyond the epsilon case that needs them.
+Semantic-stack/capture work includes
+many unary reductions, but only the intersection of transparent, unmapped,
+noncapture identity recipes permits direct slot reuse. Unary count alone is
+not eligibility. This is normal-form/control overhead, not observed path
+explosion. Owned-result construction and wrapper copies remain a separate cost
+with real ownership duties; the proposal does not remove them.
+
+**One coherent proposed kernel — implementation requires user selection:**
+
+1. Give `lllr.tables.lookup(state,symbol,transition)` the single owning lookup
+   algorithm and call it directly from the LR engine. Retain public `action`
+   and `target` wrappers, packed/mutable/merged behavior, bounds and misses;
+   remove the former private packed helper rather than duplicate its logic.
+   Add no execution view, image copy, persistent query cache or wire change.
+2. Cache scalar lookahead until a shift. Query the lookahead source anchor only
+   for epsilon reductions; nonempty reductions use their child spans. Preserve
+   every LR action/state transition, exact source offsets and diagnostics.
+3. In recording mode only, reuse the existing semantic slot for a one-RHS
+   reduction whose prepared recipe proves no mapping, no named/capture barrier
+   and no group-span rewrite. This identity fact is internal prepared data,
+   not a new ISA or user-authored metadata. Preserve operator barriers, spans,
+   child order, ownership and work accounting. Ordinary derivation-tree/AST
+   construction stays on its existing path; not every unary reduction qualifies.
+
+The combined scratch proof gives a modest LR and whole-assembly reduction on
+the selected inputs, with exact records/binaries/accounting and native/runtime
+controls. It does not close the remaining native gap or establish a general
+speed claim. [SQLite's Lemon documentation](https://www.sqlite.org/lemon.html)
+describes explicitly permitted semantic-value overwrite to avoid stack work;
+it is a technique precedent, not an L semantic or performance oracle.
+
+A last-query result cache is rejected: limited reuse, especially for goto,
+and small marginal benefit do not justify its storage/accounting/branch costs.
+Its auxiliary cache/counter storage was diagnostic and unaccounted, not product
+resource qualification; unchanged assembler usage does not qualify those arrays.
+Derived hybrid dense/sparse row dispatch remains an unproven future hypothesis;
+its density rule does not help the selected populated goto rows. It is not a
+required follow-up, selected repair or reason for more prototypes here.
+
+If the kernel is selected later, use finite generic LR/record/AST,
+borrowed/prepared and packed/mutable/merged table-profile controls, plus the
+existing fixed M1 hand/G/native/error/limit/reuse panel. Preserve published tree
+and result lifecycle contracts. After minimum correctness, obtain a fresh
+matched Release comparison before full affected QA. No automatic installation,
+new platform or sanitizer campaign follows: this proposal changes no delivery
+boundary or native owner. No private RXAS parser, ISA/format change, startup
+repair or legacy optimizer is proposed. Raw measurements stay in conversation;
+remove scratch and retain this condensed proposal rather than another report.
+
+| Stable criterion | Observable outcome / current status |
+|---|---|
+| **LRDIAG-AC01 — matched unchanged controls** | Hand/G/native controls retain exact output and independent results under the same profiling-off Release VM/providers/metadata policy and unchanged allowances. **Done for the selected local controls.** |
+| **LRDIAG-AC02 — causal reduction account** | Lookup, LR control, semantic stack, captures and result publication have reconciled source/count/dimension evidence, bounded observations and explicit attribution gaps; counts are not presented as CPU shares. **Done with replay/phase limits explicit.** |
+| **LRDIAG-AC03 — bounded diagnostic controls** | Reviewed temporary probes/ablations retain matched output checks and truthful semantic/overhead limits without a product change, new corpus or larger allowance. **Done for the selected scratch controls.** |
+| **LRDIAG-AC04 — coherent reviewed proposal** | A concise shared Level L proposal here identifies the responsible owner, necessary semantics, resource/lifecycle contract and finite closure checks. Raw diagnostics are removed; implementation remains unapproved. **Done for the selected reviewed diagnosis/proposal and local documentation closeout.** |
+
+| Stable step | Status, dependencies and boundary |
+|---|---|
+| **LRDIAG-STEP01 — done** | Existing controls, Release configuration and source-causal probes have coordinator/peer review; AC01–03. |
+| **LRDIAG-STEP02 — done** | Bounded observations/censuses reconcile lookup/control/stack/capture/publication dimensions without CPU-share inference; depends STEP01, AC01–02. |
+| **LRDIAG-STEP03 — done** | Reviewed scratch controls distinguish material causes and preserve exact records/output/accounting; no more prototypes; depends STEP02, AC02–03. |
+| **LRDIAG-STEP04 — done** | Bounded proposal/document review, coordinator report and scratch removal close the diagnosis for one reviewed local documentation commit; implementation and wider qualification are not selected; depends STEP02–03, AC04. |
+
+<a id="current-action--shared-comment-coordination-repair"></a>
+
+## Completed increment — shared comment-coordination repair
 
 **Done — qualified local shared-comment increment.** Repair repeated shared
 comment-policy dispatch and identical shielding

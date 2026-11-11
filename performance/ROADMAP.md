@@ -120,55 +120,44 @@ verdict and selects no new VM mechanism or broad campaign. The plan's future-onl
 LDP-FUTURE-01 retains hydration buffer-lifetime measurement as an opportunity,
 not additional implementation or qualification.
 
-**LEVEL-L-RXAS-COST-01 — shared comment repair locally qualified.** The
-[authoritative toolchain plan](../research/level-l/toolchain/PLAN.md#current-action--shared-comment-coordination-repair)
-owns completed COMMENT-AC01–06/STEP01–04, the RXGAP diagnosis and preserved
-PRREC/RXCOST criteria.
-The selected hypothesis was that a physical-record consumer could avoid
-unneeded derivation/projected-tree and AST construction through the existing
-shared LR engine. The implemented generic immutable reduction plan and flat
-owned result preserve existing mapping/grammar authority; the RXAS adapter
-caches numeric selectors and retains source/spans, literals, metadata, physical
-layout, atomic lifecycle and unchanged default 1M-work/64MiB allowances. Existing
-tree/AST consumers retain their ordinary path. No private RXAS parser, native
-frontend, new ISA/VM or serialized format is introduced.
+**LEVEL-L-RXAS-COST-01 — modest LR-kernel proposal reviewed, unselected.** The
+[authoritative toolchain plan](../research/level-l/toolchain/PLAN.md#current-action--shared-lr-reduction-cost-diagnosis-and-proposal)
+owns LRDIAG and the completed COMMENT/PRREC/RXGAP/RXCOST criteria. Shared records
+avoid derivation/AST construction for physical RXAS; request-local comment
+preparation shares exact shields and filters opener candidates. Those repairs
+retain grammar/source/metadata identity, atomic lifecycle and unchanged
+allowances, with selected local generic/library/fixed RXAS qualification.
 
-Independent generic, fixed M1/hand, existing AST/typed-consumer,
-installed-command/library and package controls qualify the shared-record
-increment. Matched profiling-off Release observations retain exact binary and
-accounting identity; startup/loading and profiler catalogue-refresh perturbation
-remain separate.
+The remaining LR account distinguishes lookup/call-window work, repeated
+lookahead reads, semantic-stack/capture operations and owned-result publishing.
+The exact identity-reuse intersection is narrower than unary reductions;
+counts and replay loops do not establish CPU shares. The reviewed modest
+proposal combines one owning table lookup/direct engine call, scalar lookahead
+caching with epsilon-only source-anchor reads, and exact identity-slot reuse in record
+mode. Public action/target wrappers, ordinary tree/AST behavior, diagnostics,
+ownership and limits remain duties. Scratch controls preserve exact records,
+RXBIN, accounting and hand/G/native results; their modest whole-assembly gain
+is diagnostic evidence, not product implementation or a general speed claim.
 
-Remaining-gap phase/census evidence selected duplicated shared comment
-coordination for repair. Each processor now prepares private immutable
-descriptors and delimiter-byte candidates after policy validation. Default
-shields share a group; custom shields require exact image-byte equality.
-Protected-span advancement stops at the earliest end only while every group
-protects the source position. Existing custom/override rules, ordering,
-nested/unclosed comments, masking/trivia spans and resource refusal remain
-qualified. Preparation uses the same scan allowance; no global cache, wire
-format or native change is introduced. The full comment interval is not claimed
-removable.
-The direct LR census is dominated by unary/transparent normalized reductions,
-not observed path explosion; it does not partition CPU time. The hand input
-gives the direct LR phase relatively more weight.
-Help excludes service/grammar preparation, but loading/linking/runtime
-preparation/module initialization/teardown remain an unpartitioned startup cost.
+Last-query caching is rejected for limited reuse and insufficient marginal
+benefit against storage/accounting complexity. Auxiliary probe cache/counter
+storage was diagnostic and unaccounted, not product resource qualification.
+Hybrid dense/sparse row dispatch
+is an unproven future hypothesis, with no selected follow-up or further
+prototype work. The plan records the finite core/table-profile/fixed-consumer
+closure that a later selected implementation would need; no automatic new
+installation, platform or sanitizer campaign is commissioned.
 
-The matched Release controls show lower repeated-service cost on the selected
-handwritten/generated inputs with exact output and assembler work/bytes
-unchanged. Generated-input command cost is lower; the small hand command stays
-within process noise. Independent comment/library and the fixed RXAS consumer
-panel qualify the selected local increment, without a general speed claim.
-
-Disposition: shared-record and shared-comment implementations locally qualified
-on macOS ARM64, with the native gap and startup attribution still open. Shared
-field-name indexing and immutable LR-production dispatch remain unselected;
-legacy-equivalent optimization has not started. This is a nonrepresentative
-single-tool increment with no corresponding RexxCPS workload. The Level L
-research exception applies; no production replacement, broader platform or
-performance campaign is selected. Measurements belong in conversation, with
-scratch deleted and no timing tables/logs retained here.
+Disposition: the shared-record/comment increments remain locally qualified on
+macOS ARM64; the three-part LR proposal awaits user selection. The native gap,
+owned publication/copy cost and startup attribution remain open. Help excludes
+service/grammar preparation, while loading/linking/runtime preparation/module
+initialization/teardown remain unpartitioned; profiler bookkeeping is separate.
+Legacy-equivalent optimization has not started. This is a nonrepresentative
+single-tool investigation with no corresponding RexxCPS workload. The Level L
+research exception applies; no production replacement or broader performance
+campaign is selected. Report measurements in conversation and delete scratch;
+retain no timing/count-result tables or logs here.
 
 **LIR-SCHEMA-READ-01 — implemented and locally qualified: bounded startup repairs.** The
 [generic Level L plan](../research/level-l/PLAN.md#current-action-ir-schema-reads)
