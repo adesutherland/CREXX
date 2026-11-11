@@ -21,6 +21,19 @@ call check(quiet.issue_order(1, 4, "betray League", 3) = -1, "enemy order admitt
 call check(quiet.issue_order(1, 3, "return", 0) = -1, "remote order without courier admitted")
 call check(quiet.truth() = before, "refused actions changed truth")
 
+ledger = .campaign(1)
+call check(jsoncount(ledger.captain_input(1), "messages") = 1, "initial mission absent from carrier inbox")
+call check(jsonget(ledger.captain_input(1), "messages[1].text") = "deliver monitor to Kestrel", "carrier mission text")
+call check(jsoncount(ledger.captain_input(1), "diary") = 0, "initial carrier diary not empty")
+call check(jsonget(ledger.captain_input(1), "fuel") = "2" & jsonget(ledger.captain_input(1), "damage") = "0", "current ship status absent")
+before = ledger.captain_input(1)
+call check(ledger.action_reasoned(1, "outward", "scan", 0, "") = -1, "empty captain rationale admitted")
+call check(ledger.captain_input(1) = before, "refused decision changed carrier log")
+call check(ledger.action_reasoned(1, "outward", "scan", 0, "Leaving Aster to carry the monitor") = 1, "reasoned decision rejected")
+call check(jsonget(ledger.captain_input(1), "diary[1].reason") = "Leaving Aster to carry the monitor", "captain reason not logged")
+call check(jsoncount(ledger.captain_input(2), "diary") = 0, "carrier diary leaked to escort")
+call check(jsonget(ledger.captain_input(2), "messages[1].text") = "protect carrier", "escort inbox contains another ship's mission")
+
 forward = .campaign(2)
 reverse = .campaign(2)
 scout_snapshot = forward.captain_input(5)
@@ -38,6 +51,9 @@ call check(message.issue_order(1, 1, "hold for inspection", 0) = 1, "local order
 call check(jsonget(message.captain_input(1), "order") = "deliver monitor to Kestrel", "local order arrived before next tick")
 call message.advance()
 call check(jsonget(message.captain_input(1), "order") = "hold for inspection", "local order missed next tick")
+call check(jsoncount(message.captain_input(1), "messages") = 2, "received radio order missing from inbox")
+call check(jsonget(message.captain_input(1), "messages[2].sent_tick") = "0", "radio message send time")
+call check(jsonget(message.captain_input(1), "messages[2].received_tick") = "1", "radio message receipt time")
 
 routing = .campaign(1)
 call check(routing.action(1, "outward", "scan", 0) = 1, "routing setup departure")
@@ -72,6 +88,7 @@ end
 call check(jsonget(remote.captain_input(1), "order") = "deliver monitor to Kestrel", "remote order arrived early")
 call remote.advance()
 call check(jsonget(remote.captain_input(1), "order") = "hold remote site", "remote order missed courier delivery")
+call check(jsonget(remote.captain_input(1), "messages[2].text") = "hold remote site", "courier order missing from ship inbox")
 call check(jsonget(remote.staff_input(1), "sent_orders[1].status") = "aboard courier", "remote acknowledgement leaked to staff")
 
 carrier = .campaign(1)

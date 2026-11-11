@@ -1,0 +1,32 @@
+/* The whole tick runs without ui, ui_contract, or an ANSI host. */
+options levelg
+namespace space_campaign_simulation_test
+import rxjson
+import space_campaign_simulation
+
+held = .campaign_simulation(1)
+other = .campaign_simulation(2)
+call check(held.human_briefing() = other.human_briefing(), "hidden raider zone reached simulation briefing")
+call check(held.issue_human_order(1, "hold position") = 1, "human order rejected")
+call check(jsonget(held.human_briefing(), "sent_orders[1].status") = "pending radio", "order should be pending")
+call held.step()
+call check(held.tick() = 1, "tick did not advance")
+call check(jsonget(held.human_briefing(), "ships[1].zone") = "1", "captain moved before receiving hold order")
+call check(jsonget(held.human_briefing(), "sent_orders[1].status") = "delivered", "local order receipt missing")
+call other.step()
+call check(jsonget(other.human_briefing(), "ships[1].zone") = "2", "unheld carrier did not move")
+do step = 2 to 32
+  call held.step()
+end
+call check(held.outcome() = "league", "held campaign missed deadline")
+before = held.human_briefing()
+call held.step()
+call check(held.human_briefing() = before, "postgame tick changed briefing")
+say "PASS: space campaign simulation"
+exit 0
+
+check: procedure = .void
+  arg ok = .int, description = .string
+  if ok then return
+  say "FAIL:" description
+  exit 1

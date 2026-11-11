@@ -13,13 +13,25 @@ add_custom_command(OUTPUT "${_campaign}"
         WORKING_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}" VERBATIM)
 add_custom_target(example_ui_space_campaign DEPENDS "${_campaign}")
 
+set(_simulation "${CMAKE_CURRENT_BINARY_DIR}/space_campaign_simulation.rxbin")
+add_custom_command(OUTPUT "${_simulation}"
+        COMMAND $<TARGET_FILE:rxc> --no-exe-import
+                -i "${CMAKE_CURRENT_BINARY_DIR}" -i "${CMAKE_BINARY_DIR}/bin"
+                -o space_campaign_simulation "${CMAKE_CURRENT_SOURCE_DIR}/space_campaign_simulation.crexx"
+        COMMAND $<TARGET_FILE:rxas> -o space_campaign_simulation space_campaign_simulation
+        DEPENDS rxc rxas compiler_exit_bin example_ui_space_campaign
+                "${CMAKE_CURRENT_SOURCE_DIR}/space_campaign_simulation.crexx"
+        BYPRODUCTS "${CMAKE_CURRENT_BINARY_DIR}/space_campaign_simulation.rxas"
+        WORKING_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}" VERBATIM)
+add_custom_target(example_ui_space_campaign_simulation DEPENDS "${_simulation}")
+
 set(_campaign_ui "${CMAKE_CURRENT_BINARY_DIR}/space_campaign_ui.rxbin")
 add_custom_command(OUTPUT "${_campaign_ui}"
         COMMAND $<TARGET_FILE:rxc> --no-exe-import
                 -i "${CMAKE_CURRENT_BINARY_DIR}" -i "${CMAKE_BINARY_DIR}/bin"
                 -o space_campaign_ui "${CMAKE_CURRENT_SOURCE_DIR}/space_campaign_ui.crexx"
         COMMAND $<TARGET_FILE:rxas> -o space_campaign_ui space_campaign_ui
-        DEPENDS rxc rxas compiler_exit_bin example_ui_space_campaign ui ui_contract
+        DEPENDS rxc rxas compiler_exit_bin example_ui_space_campaign_simulation ui ui_contract
                 "${CMAKE_CURRENT_SOURCE_DIR}/space_campaign_ui.crexx"
         BYPRODUCTS "${CMAKE_CURRENT_BINARY_DIR}/space_campaign_ui.rxas"
         WORKING_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}" VERBATIM)
@@ -52,12 +64,22 @@ if(BUILD_TESTING)
             REQUIRED_OUTPUT_REGEX "PASS: space campaign referee, fog and monitor deadline"
             FORBIDDEN_OUTPUT_REGEX "FAIL:|PANIC:")
     crexx_add_rexx_opt_matrix(
+            NAME ui_space_campaign_simulation RUNNER rxvm
+            SOURCE ${CMAKE_CURRENT_SOURCE_DIR}/test_space_campaign_simulation.crexx
+            TARGET_GROUP example_ui_space_campaign_tests
+            IMPORT_PATHS ${CMAKE_CURRENT_BINARY_DIR} ${CMAKE_BINARY_DIR}/bin
+            DEPENDS example_ui_space_campaign_simulation
+            RUNTIME_ARGS ${_simulation} ${_campaign} ${CMAKE_BINARY_DIR}/bin/library
+            TEST_LABELS "examples;game;campaign"
+            REQUIRED_OUTPUT_REGEX "PASS: space campaign simulation"
+            FORBIDDEN_OUTPUT_REGEX "FAIL:|PANIC:")
+    crexx_add_rexx_opt_matrix(
             NAME ui_space_campaign_session RUNNER rxvm
             SOURCE ${CMAKE_CURRENT_SOURCE_DIR}/test_space_campaign_ui.crexx
             TARGET_GROUP example_ui_space_campaign_tests
             IMPORT_PATHS ${CMAKE_CURRENT_BINARY_DIR} ${CMAKE_BINARY_DIR}/bin
             DEPENDS example_ui_space_campaign_ui ui_contract ui
-            RUNTIME_ARGS ${_campaign_ui} ${_campaign}
+            RUNTIME_ARGS ${_campaign_ui} ${_simulation} ${_campaign}
                     ${CMAKE_BINARY_DIR}/bin/ui_contract
                     ${CMAKE_BINARY_DIR}/bin/ui_catalog
                     ${CMAKE_BINARY_DIR}/bin/ui

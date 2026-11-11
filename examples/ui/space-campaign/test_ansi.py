@@ -16,7 +16,7 @@ def main():
     example = build / "examples/ui/space-campaign"
     binary = build / "bin"
     modules = [example / name for name in
-               ("space_campaign_ansi", "space_campaign_ui", "space_campaign")]
+               ("space_campaign_ansi", "space_campaign_ui", "space_campaign_simulation", "space_campaign")]
     modules += [binary / name for name in
                 ("ui_ansi", "ui_dialogs", "ui_terminal_view",
                  "ui_local_resources", "ui_contract", "ui_catalog", "ui", "library")]

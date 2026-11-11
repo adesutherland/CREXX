@@ -1,0 +1,135 @@
+/* Game-owned turn coordinator. No UI types or host dependencies enter here. */
+options levelg
+namespace space_campaign_simulation expose campaign_simulation
+import rxfnsb
+import rxjson
+import space_campaign
+
+hostile_contact: procedure = .int
+  arg input = .string
+  side = jsonget(input, "side")
+  do index = 1 to jsoncount(input, "contacts")
+    contact_side = jsonget(input, "contacts[" || index || "].side")
+    if contact_side \= "" & contact_side \= side then return 1
+  end
+  return 0
+
+league_policy: procedure = .string
+  arg briefing = .string
+  if jsonget(briefing, "side") \= "2" then return ""
+  do index = 1 to jsoncount(briefing, "ships")
+    if jsonget(briefing, "ships[" || index || "].id") = "union-carrier" then
+      return "intercept the reported carrier"
+  end
+  return "advance to Kestrel and delay the monitor"
+
+decision: procedure = .string
+  arg course = .string, posture = .string, destination = .int, reason = .string
+  return '{"course":' || jsonquote(course) || ',"posture":' || jsonquote(posture) || ',"destination":' || destination || ',"reason":' || jsonquote(reason) || '}'
+
+captain_policy: procedure = .string
+  arg input = .string
+  role = jsonget(input, "role")
+  ship = jsonget(input, "ship")
+  order = jsonget(input, "order")
+  system = jsonget(input, "system") as .int
+  zone = jsonget(input, "zone") as .int
+  tick = jsonget(input, "tick") as .int
+  ammo = jsonget(input, "ammo") as .int
+  posture = "scan"
+  if role = "escort" then posture = "screen"
+  if pos("hold", order) > 0 then return decision("hold", posture, 0, "Following delivered hold order: " || order)
+  if role = "carrier" | role = "escort" then do
+    if system = 1 then do
+      if zone < 3 then return decision("outward", posture, 0, "Moving to Aster outer zone for Kestrel mission")
+      return decision("jump", posture, 2, "Taking the Aster to Kestrel route under delivered mission")
+    end
+    if system = 2 then do
+      if zone > 1 then return decision("inward", posture, 0, "Approaching the Kestrel installation")
+      return decision("hold", posture, 0, "Holding the Kestrel installation under delivered mission")
+    end
+  end
+  if role = "scout" then do
+    home = 1
+    if jsonget(input, "side") = "2" then home = 3
+    if system = home then do
+      if jsonget(input, "packet_target") as .int > 0 then do
+        if zone < 3 then return decision("outward", "scan", 0, "Carrying a loaded headquarters packet to the jump zone")
+        return decision("jump", "scan", 2, "Taking a loaded headquarters packet to Kestrel")
+      end
+      if ship = "league-scout" & tick < 12 then do
+        if zone < 3 then return decision("outward", "scan", 0, "Starting the League survey mission")
+        return decision("jump", "scan", 2, "Surveying Kestrel under the initial League order")
+      end
+      return decision("hold", "scan", 0, "Waiting at headquarters for a courier assignment")
+    end
+    if system = 2 then do
+      if hostile_contact(input) | tick >= 12 | left(order, 6) = "return" then do
+        if zone < 3 then return decision("outward", "scan", 0, "Returning observations toward the home jump route")
+        return decision("jump", "scan", home, "Carrying Kestrel observations back to headquarters")
+      end
+    end
+  end
+  if role = "raider" then do
+    if system = 3 then do
+      if zone < 3 then return decision("outward", "scan", 0, "Moving toward the Kestrel raiding route")
+      return decision("jump", "scan", 2, "Taking the Vey to Kestrel route under raiding order")
+    end
+    if system = 2 then do
+      if hostile_contact(input) & ammo > 0 then return decision("hold", "engage", 0, "Engaging an identified hostile contact in this zone")
+      if zone > 1 then return decision("inward", "scan", 0, "Approaching the Kestrel installation to delay assembly")
+      if ammo > 0 then return decision("hold", "engage", 0, "Guarding the inner zone against monitor assembly")
+    end
+  end
+  return decision("hold", "scan", 0, "No safe movement is available under the delivered mission")
+
+campaign_simulation: class
+  _game = .campaign
+  _league_order_sent = .int
+
+  *: factory
+    arg raider_start_zone = .int
+    _game = .campaign(raider_start_zone)
+    _league_order_sent = 0
+    return
+
+  tick: method = .int
+    return _game.tick()
+
+  outcome: method = .string
+    return _game.outcome()
+
+  human_briefing: method = .string
+    return _game.staff_input(1)
+
+  issue_human_order: method = .int
+    arg target = .int, order = .string
+    return _game.issue_order(1, target, order, 3)
+
+  /* Every policy receives one role projection captured before any action. */
+  step: method = .void
+    rc = .int
+    ship = .int
+    inputs = .string[]
+    if _game.outcome() \= "" then return
+    call _game.prepare_tick()
+    if \_league_order_sent then do
+      order = league_policy(_game.staff_input(2))
+      if order \= "" then do
+        rc = _game.issue_order(2, 4, order, 0)
+        if rc = 1 then _league_order_sent = 1
+      end
+    end
+    do ship = 1 to 5
+      inputs[ship] = _game.captain_input(ship)
+    end
+    do ship = 1 to 5
+      input = inputs[ship]
+      if jsonget(input, "jump_left") as .int > 0 then iterate
+      if jsonget(input, "damage") as .int >= 2 then iterate
+      choice = captain_policy(input)
+      rc = _game.action_reasoned(ship, jsonget(choice, "course"), jsonget(choice, "posture"), jsonget(choice, "destination") as .int, jsonget(choice, "reason"))
+      if rc < 0 then rc = _game.action_reasoned(ship, "hold", "scan", 0, "Proposed action was refused by the referee; holding")
+    end
+    call _game.resolve_tick()
+    return

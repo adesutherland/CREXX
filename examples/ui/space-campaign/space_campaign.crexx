@@ -56,6 +56,20 @@ campaign: class
   _cache_fuel = .int[]
   _cache_ammo = .int[]
   _cache_damage = .int[]
+  _message_count = .int
+  _message_ship = .int[]
+  _message_kind = .string[]
+  _message_from = .string[]
+  _message_text = .string[]
+  _message_sent = .int[]
+  _message_received = .int[]
+  _decision_count = .int
+  _decision_ship = .int[]
+  _decision_tick = .int[]
+  _decision_course = .string[]
+  _decision_posture = .string[]
+  _decision_destination = .int[]
+  _decision_reason = .string[]
 
   *: factory
     arg raider_start_zone = .int
@@ -68,6 +82,8 @@ campaign: class
     _active = 0
     _prepared = 0
     _order_count = 0
+    _message_count = 0
+    _decision_count = 0
     _home_system[1] = 1
     _home_system[2] = 3
     _id[1] = "union-carrier"
@@ -121,6 +137,15 @@ campaign: class
     _order[3] = "survey Kestrel and return with reports"
     _order[4] = "delay monitor assembly"
     _order[5] = "survey Kestrel"
+    do ship = 1 to 5
+      _message_count = _message_count + 1
+      _message_ship[_message_count] = ship
+      _message_kind[_message_count] = "mission"
+      _message_from[_message_count] = "headquarters"
+      _message_text[_message_count] = _order[ship]
+      _message_sent[_message_count] = 0
+      _message_received[_message_count] = 0
+    end
     do side = 1 to 2
       do ship = 1 to 5
         slot = (side - 1) * 5 + ship
@@ -169,6 +194,19 @@ campaign: class
     if _active then return "union"
     if _tick >= 32 & \_prepared then return "league"
     return ""
+
+  /* Trusted delivery path; only received records enter a captain's inbox. */
+  receive_message: method = .void
+    arg recipient = .int, kind = .string, sender = .string, body = .string, sent_tick = .int
+    if recipient < 1 | recipient > 5 then return
+    _message_count = _message_count + 1
+    _message_ship[_message_count] = recipient
+    _message_kind[_message_count] = kind
+    _message_from[_message_count] = sender
+    _message_text[_message_count] = body
+    _message_sent[_message_count] = sent_tick
+    _message_received[_message_count] = _tick
+    return
 
   /* Test/referee inspection only. Never give this record to an agent or host. */
   truth: method = .string
@@ -221,6 +259,7 @@ campaign: class
   /* A captain receives its own truth and only currently detectable contacts. */
   captain_input: method = .string
     arg ship = .int
+    index = .int
     if ship < 1 | ship > 5 then return ""
     result = '{"tick":' || _tick || ',"ship":' || jsonquote(_id[ship])
     result = result || ',"role":' || jsonquote(_role[ship]) || ',"side":' || _side[ship]
@@ -241,6 +280,26 @@ campaign: class
       first = 0
       if distance = 0 then result = result || '{"id":' || jsonquote(_id[other]) || ',"side":' || _side[other] || ',"zone":' || _zone[other] || '}'
       else result = result || '{"id":"unknown","adjacent":true}'
+    end
+    result = result || '],"messages":['
+    first = 1
+    do index = 1 to _message_count
+      if _message_ship[index] \= ship then iterate
+      if \first then result = result || ','
+      first = 0
+      result = result || '{"id":' || index || ',"kind":' || jsonquote(_message_kind[index])
+      result = result || ',"from":' || jsonquote(_message_from[index]) || ',"text":' || jsonquote(_message_text[index])
+      result = result || ',"sent_tick":' || _message_sent[index] || ',"received_tick":' || _message_received[index] || '}'
+    end
+    result = result || '],"diary":['
+    first = 1
+    do index = 1 to _decision_count
+      if _decision_ship[index] \= ship then iterate
+      if \first then result = result || ','
+      first = 0
+      result = result || '{"tick":' || _decision_tick[index] || ',"course":' || jsonquote(_decision_course[index])
+      result = result || ',"posture":' || jsonquote(_decision_posture[index]) || ',"destination":' || _decision_destination[index]
+      result = result || ',"reason":' || jsonquote(_decision_reason[index]) || '}'
     end
     return result || ']}'
 
@@ -286,6 +345,10 @@ campaign: class
   /* A model proposes a bounded course and posture; the referee admits it. */
   action: method = .int
     arg ship = .int, course = .string, posture = .string, destination = .int
+    return action_reasoned(ship, course, posture, destination, "manual action; no rationale supplied")
+
+  action_reasoned: method = .int
+    arg ship = .int, course = .string, posture = .string, destination = .int, reason = .string
     if outcome() \= "" then return -1
     if ship < 1 | ship > 5 then return -1
     if _damage[ship] >= 2 | _jump_left[ship] > 0 then return -1
@@ -301,9 +364,17 @@ campaign: class
     if posture = "screen" & _role[ship] \= "escort" then return -1
     if posture = "engage" & _ammo[ship] < 1 then return -1
     if course \= "jump" & destination \= 0 then return -1
+    if reason = "" | length(reason) > 240 then return -1
     _course[ship] = course
     _posture[ship] = posture
     _target_system[ship] = destination
+    _decision_count = _decision_count + 1
+    _decision_ship[_decision_count] = ship
+    _decision_tick[_decision_count] = _tick
+    _decision_course[_decision_count] = course
+    _decision_posture[_decision_count] = posture
+    _decision_destination[_decision_count] = destination
+    _decision_reason[_decision_count] = reason
     return 1
 
   /* Deliver due radio and courier packets before every captain observes. */
@@ -325,6 +396,7 @@ campaign: class
           _order[ship] = _local_order[ship]
           _order_status[record] = "delivered"
           _order_delivery_tick[record] = _tick
+          call receive_message(ship, "order", "headquarters", _local_order[ship], _order_sent_tick[record])
         end
         else _order_status[record] = "unconfirmed"
         _local_order[ship] = ""
@@ -369,6 +441,7 @@ campaign: class
         _order[target] = _packet_order[courier]
         record = _packet_record[courier]
         _order_delivery_tick[record] = _tick
+        call receive_message(target, "order", _id[courier], _packet_order[courier], _order_sent_tick[record])
         _ack_record[courier] = record
         _packet_record[courier] = 0
         _packet_target[courier] = 0
