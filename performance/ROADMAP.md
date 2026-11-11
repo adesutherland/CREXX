@@ -120,9 +120,9 @@ verdict and selects no new VM mechanism or broad campaign. The plan's future-onl
 LDP-FUTURE-01 retains hydration buffer-lifetime measurement as an opportunity,
 not additional implementation or qualification.
 
-**LEVEL-L-RXAS-COST-01 — startup/generated scaling diagnosis complete; no repair selected.** The
-[authoritative toolchain plan](../research/level-l/toolchain/PLAN.md#current-action--startup-and-generated-rxas-scaling-diagnosis)
-owns RXSG and the completed LRK/LRDIAG/COMMENT/PRREC/RXGAP/RXCOST criteria. Shared records
+**LEVEL-L-RXAS-COST-01 — compaction/materialisation proposal; implementation unapproved.** The
+[authoritative toolchain plan](../research/level-l/toolchain/PLAN.md#current-proposal--shared-grammar-compaction-and-record-materialisation)
+owns proposed GRCM and completed RXSG/LRK/LRDIAG/COMMENT/PRREC/RXGAP/RXCOST criteria. Shared records
 avoid derivation/AST construction for physical RXAS; request-local comment
 preparation shares exact shields and filters opener candidates. Those repairs
 retain grammar/source/metadata identity, atomic lifecycle and unchanged
@@ -176,6 +176,11 @@ published raw-tree identities. The separate flat-record/physical/owned-publicati
 caller materialization boundary remains unproved. No repair, cache/index or API
 change follows; grammar, source metadata, owned APIs and unchanged caps remain
 binding. The native gap and detailed startup/copy attribution remain open.
+GRCM proposes one coherent generated RECORD-only sibling plus existing-owner
+typed flat access/publication block, explicitly retaining canonical tree/AST
+routes and budget-sharing authored diagnostics. Its private typed/versioned
+artifact and access contract await user selection; early matched full-metadata
+Release evidence would precede full affected QA. No material saving is promised.
 Legacy-equivalent optimization has not started. This is a nonrepresentative
 single-tool investigation with no corresponding RexxCPS workload. The Level L
 research exception applies; no production replacement or broader performance
