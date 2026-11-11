@@ -185,8 +185,6 @@ boxedchecks: procedure = .llrxasrecords..module
   item = held.record(5); value = item.operand(1)
   call check(item.mnemonic() == 'ret' & item.operands() = 1 & value.kind() == 'R' & value.bank() == 'r' & value.index() = 0,'boxed final instruction without a final newline')
   work = held.usedwork(); bytes = held.usedbytes(); limits = .lllimits..policy()
-  flat = frontend.flatrecords(source,name,artifact)
-  call check(flat.status() = 0 & work > flat.usedwork() & bytes > flat.usedbytes(),'compatibility publication continues rather than resets flat usage')
   exactwork = frontend.records(source,name,artifact,limits,1000000,67108864,work)
   shortwork = frontend.records(source,name,artifact,limits,1000000,67108864,work - 1)
   exactbytes = frontend.records(source,name,artifact,limits,1000000,bytes,1000000)

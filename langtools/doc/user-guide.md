@@ -1618,6 +1618,14 @@ projected tree or application AST. Existing `parse_tokens`, `tree`, `projection`
 and `ast` behavior remains on the ordinary tree path; direct records do not
 silently select another backend or reconstruct a tree.
 
+A semantic recipe describes useful output: the record kind, fields selected
+from captures, child order, source spans and cardinalities. Preparation translates
+those declarations to numeric descriptors. At a reduction, the shared LR engine
+reads the descriptors and constructs those records. It does not execute the
+submitted program or interpret its RXAS instructions, and it builds no control-flow
+graph or optimizer analysis. Physical literal decoding and instruction binding
+belong to the consumer after parsing.
+
 An internal prepared identity flag permits slot reuse only for a one-RHS
 reduction with no mapping, named/capture barrier or group-span rewrite. It does
 not apply to every unary reduction or remove LR state transitions, captures or
@@ -1658,6 +1666,13 @@ The private generated sibling and profile epochs must match that exact owner;
 ordinary `recordplan`, parsing, raw-tree and AST routes remain canonical.
 Generation performs the table work, never a source request.
 
+The generated grammar module supplies frozen data and loader code; the shared
+compiled LR runtime supplies the hot parsing loop. Numeric semantic-recipe
+execution is an additional record-construction layer, separate from LR table
+lookup. Grammar-specific generated B actions could replace that layer for static
+grammars while preserving the generic route for dynamic grammars; that alternative
+is not implemented by the compact profile.
+
 On syntax or record-semantic rejection, the request discards failed compact
 scratch and obtains the canonical diagnostic from the same tokens with the
 remaining `parse.work`/`tree.entries`. Low-level LR `usedentries()` reports the
@@ -1665,44 +1680,6 @@ charged entry count; reported bytes do not introduce a parser byte cap. Limits,
 owner/configuration failures and successful input never replay. Replay cannot
 reset allowances or publish fallback success; canonical acceptance reports a
 compact inconsistency. Check request/result status before reading records.
-
-### Typed flat cells and scoped reads
-
-`llrecords.writer(source,work=1000000,bytes=67108864,usedwork=0,usedbytes=0)`
-constructs the same row/field/occurrence model with optional full-width `.int`
-scalars, opaque numeric tags and owned binary payloads. Tags have no language
-meaning in this generic owner; source text spans and child rows retain their
-existing meaning. Carried usage joins the same construction allowance.
-
-| Writer method | Contract |
-|---|---|
-| `row(kind,first,last,width)` | Append a positive-kind row with an original half-open source span and fixed field width. |
-| `value(row,field,tag,scalar=0,?payload,child=0,first=-1,last=-1)` | Append an occurrence to the latest row, in nondecreasing field order. Repeats are contiguous, skipped fields are empty, and a child must be an earlier row. Omitted spans use the child span when present, otherwise the row span. |
-| `preflight(work,bytes)` | Check byte headroom and charge work; retained storage is charged by append/publication before allocation or copy. |
-| `finish(root)` | Publish one complete owned result once. Invalid/limited construction returns a failed result with no root/rows; another finish cannot change an earlier result. |
-| `status()`, `error()`, `usedwork()`, `usedbytes()` | Observe construction status and cumulative logical usage. |
-
-The owned result adds `fields(row)`, `cells()`, `identity()`, `celltag(cell)`,
-`scalar(cell)`, `payload(cell)` and `payloadextent(cell)`. Payloads are owned
-values; embedded NUL and arbitrary bytes are preserved. Existing result fields
-and methods remain compatible, including results without typed cells.
-
-After receiving a constructed result into a stable variable, create
-`view = .llrecords..reader(reference owned)`. Its row/span/count/child methods
-and `valueindex(row,field,occurrence=1)` give checked O(1) scalar/range access;
-`celltag`, `scalar`, `payload` and `payloadextent` read a selected cell. No
-interior array or escaping reference is returned. A reader borrows its receiver
-and checks its immutable identity; copying the reader does not extend that
-receiver's life. An explicit owned result copy can anchor its own new reader.
-An absent, expired, failed or replaced owner makes `valid()` false; other reads
-signal `ERROR` with `LL_RECORD_OWNER`. Invalid indices on a valid owner return
-zero/empty without poisoning it. Ordinary owned result copies preserve content
-identity. These lifetime rules do not establish an absence of value-copy cost.
-
-Primitive cells avoid per-field facade construction, but construction still
-validates and appends vectors and publishes an owned snapshot. Checked reads
-retain ordinary call and ownership checks. These APIs promise their documented
-values, bounds and lifetimes, not a speed or memory saving for every consumer.
 
 ### Comment capture
 
@@ -1944,6 +1921,19 @@ The AST owns its source and nodes, so the request can be released after
 construction. `request.ast()` rejects failed parses and ambiguous forests. A
 recovery reader handles its damaged records separately; an AST request does not
 silently turn damaged input into a clean program.
+
+AST construction uses the shared `llast.project` schema-driven projector:
+mapping, capture and cardinality declarations determine its output. Each explicit
+`request.ast()` call constructs a new owned tree; the request does not cache that
+AST. Retain the returned tree for subsequent passes. Walking, rewriting and
+lowering then use ordinary compiled B algorithms over that tree, rather than
+the LR record-recipe loop. Node reads still perform their ownership and named
+field checks. Generated typed annotation facades are real generated B code that
+delegates storage and algorithms to shared owners. These distinctions identify
+possible costs; no AST consumer profile or performance conclusion follows here.
+The shared AST representation and manipulation APIs remain the architecture;
+grammar-specific construction actions could feed those same APIs without
+redesigning them or generating code for every generic operation.
 
 | Tree method | Result |
 |---|---|

@@ -120,8 +120,8 @@ verdict and selects no new VM mechanism or broad campaign. The plan's future-onl
 LDP-FUTURE-01 retains hydration buffer-lifetime measurement as an opportunity,
 not additional implementation or qualification.
 
-**LEVEL-L-RXAS-COST-01 — compaction qualified; partial rollback recommended.** The
-[authoritative toolchain plan](../research/level-l/toolchain/PLAN.md#current-action--shared-grammar-compaction-and-record-materialisation)
+**LEVEL-L-RXAS-COST-01 — compaction and restored boxed route locally qualified.** The
+[authoritative toolchain plan](../research/level-l/toolchain/PLAN.md#current-action--partial-materialisation-rollback)
 owns approved GRCM and completed RXSG/LRK/LRDIAG/COMMENT/PRREC/RXGAP/RXCOST criteria. Shared records
 avoid derivation/AST construction for physical RXAS; request-local comment
 preparation shares exact shields and filters opener candidates. Those repairs
@@ -175,15 +175,12 @@ The earlier diagnosis left compaction/materialisation unselected; GRCM owns the
 subsequent approved implementation. Captures, spans, barriers, published raw-tree
 identities and owned APIs remain duties. The native gap and detailed startup/
 copy attribution remain open; no cache/index follows.
-GRCM selects one coherent generated RECORD-only sibling plus existing-owner
-typed flat access/publication block, explicitly retaining canonical tree/AST
-routes and budget-sharing authored diagnostics. Its private typed/versioned
-artifact/access architecture and finite affected qualification are complete.
-Early matched full-metadata Release evidence preceded the full affected panel;
-it did not establish a material elapsed-time improvement. Compact tables reduce
-the LR inventory, while owned publication, validation and checked-access call
-costs remain; logical construction bytes increase on retained inputs. The native
-gap remains open.
+GRCM retains its generated RECORD-only sibling, canonical tree/AST routes and
+budget-sharing authored diagnostics. The original combined materialisation trial
+passed its finite functional controls but did not establish a net elapsed-time
+improvement. The approved partial rollback removes that trial's typed/flat APIs
+and consumer path while keeping shared semantic records and compact generation.
+The native gap remains open.
 
 The bounded value review in the same plan separates canonical/compact parsing
 from prior boxed/current flat IO on one shared core. Exact-output Release
@@ -194,14 +191,17 @@ control, not an exact parent-commit binary. Native OFF assembly on the same
 source remains cheaper; native whole-command and repeated L service costs have
 different boundaries.
 
-Recommendation, pending user disposition: retain compaction and canonical
-diagnostic/tree/AST contracts, restore prior boxed normalisation/binding, and
-remove the new typed writer/reader/flat API path. Current APIs remain unchanged
-until that partial rollback is authorized. Repeated checked-access call chains,
-writer staging and owned publication explain retained work, without proving
-exclusive CPU shares or deep-copy/RSS savings. Independently qualified semantic
-records, comment and LR-kernel repairs remain. No further optimization or probe
-campaign is selected by this review.
+Approved disposition: retain compaction and canonical diagnostic/tree/AST
+contracts, restore prior boxed normalisation/binding, and remove the new typed
+writer/reader/flat API path. The plan owns the completed implementation and finite
+local build-tree/image qualification. Repeated checked-access call chains, writer staging and
+owned publication explained the trial's retained work, without proving exclusive
+CPU shares or deep-copy/RSS savings. Independently qualified semantic records,
+comment and LR-kernel repairs remain. The runtime numeric semantic recipes describe
+records/fields/captures/spans; they do not execute RXAS or run an optimizer.
+Grammar-specific generated B semantic actions remain an unselected architecture
+option, with the generic route retained for dynamic grammars. No further
+optimization or probe campaign is selected by this rollback.
 Legacy-equivalent optimization has not started. This is a nonrepresentative
 single-tool investigation with no corresponding RexxCPS workload. The Level L
 research exception applies; no production replacement or broader performance

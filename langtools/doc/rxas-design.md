@@ -449,31 +449,38 @@ diagnostic from the same tokens and remaining `parse.work`/`tree.entries`;
 resource/owner/configuration failure never retries or publishes fallback success.
 Parser bytes are reported usage, not a new parser byte cap.
 
-`llrxasprojection.layout` resolves kinds/field selectors once. One normalizer
-then traverses numeric rows/spans through an anchored checked reader, decodes
-R/I/S/P/L once and writes a typed flat `llrecords` store. F/D/C/B retain raw
-spelling until the existing binder selects interpretation/promotion. Each
-physical row has mnemonic/procedure headers and operand cells; the final
-Module owns one ordered item range. Tags are private RXAS policy, not VM/ISA or
-serialized metadata IDs. Source declaration order, same-line label/case spans,
-literal bits and TRACE raw-code rules retain their existing semantics.
+`llrxasprojection.layout` resolves kinds/field selectors once. The physical
+normalizer reads the owned semantic result's numeric rows, ordered occurrences
+and exact text spans, then builds the existing owned `module`, `record` and
+`operand` values. R/I/S/P/L are decoded for physical use; F/D/C/B keep their raw
+spelling until the binder selects interpretation/promotion. The same boxed
+route serves public `reader.records` and the assembler's existing binder passes.
+There is no intervening typed-cell store or separate flat-to-boxed publication.
+Source declaration order, same-line label/case spans, literal bits and TRACE
+raw-code rules retain their existing semantics. Stale, invalid or nonapplicable
+plans refuse without an AST fallback. Parser policy bounds remain separate from
+unchanged preparation and physical-construction caps.
 
-The internal `reader.flatrecords` returns an owned flat module; assembly borrows
-one receiving-owner reader and numeric row/cell IDs through the four existing
-binder passes, until complete owned RXBIN publication. It constructs no record/
-operand facade per field. Public `reader.records` instead performs explicit
-boxed compatibility publication through the existing builder, cumulatively
-charging overlapping flat/boxed storage under the same physical allowance.
-The flat temporary then ends; old module/record/operand getters remain unchanged
-and acquire no lazy construction or quota failures. Stale, invalid or
-nonapplicable plans refuse without an AST fallback. Shared parser policy bounds
-remain separate from unchanged preparation and physical-construction caps.
+For example, the current shared grammar contains this semantic declaration:
 
-The compact/flat path is functionally qualified against the independent generic,
-public compatibility and fixed OFF assembler panels. It has not established a
-material elapsed-time improvement or closed the native assembler gap. Validation,
-owned publication and checked-access calls remain costs; logical construction
-bytes can exceed the former boxed route. This is not a zero-copy or RSS claim.
+```text
+label.record: rule = label as name then tree Label(name = text(name))
+```
+
+For `finish:`, the label token supplies the `name` capture and its original byte
+span. The prepared recipe tells the generic LR reduction engine to produce a
+`Label` semantic row whose text is still `finish:`. The physical normalizer
+subsequently removes the colon and produces the symbolic label operand; the
+binder resolves its instruction address later. The recipe describes records,
+fields and spans, not RXAS instruction execution or operand binding. No input
+program, control-flow analysis or optimizer is run while applying it. Native
+Lemon performs corresponding construction through generated compiled C actions.
+
+The retained compact parser and restored boxed materialiser preserve the
+independent generic, public API and fixed OFF assembler targets. Their functional
+qualification is separate from cost evidence. The native assembler gap remains
+open; owned publication and value access are real work, with no zero-copy or
+process-memory guarantee.
 
 Construction uses the explicit work/logical-byte caps with no larger retry.
 The prepared grammar and lexer/parser policies retain their separate named

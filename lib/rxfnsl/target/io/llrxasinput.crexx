@@ -66,14 +66,6 @@ reader: class
    * assembler binder resolves symbols, promotion, ranges and opcodes once. */
   records: method = .llrxasrecords..module
     arg source = .binary, logicalModule = .string, artifact = .string, ?limits = .lllimits..policy, entries = 1000000, bytes = 67108864, work = 1000000
-    flat = .llrxasrecords..flatmodule
-    if ?limits then flat = flatrecords(source,logicalModule,artifact,limits,entries,bytes,work)
-    else flat = flatrecords(source,logicalModule,artifact,,entries,bytes,work)
-    return flat.boxed(source,entries,bytes,work)
-  /** Internal assembly route: the same physical normalizer publishes only
-   * primitive cells. Compatibility objects are constructed only by records(). */
-  flatrecords: method = .llrxasrecords..flatmodule
-    arg source = .binary, logicalModule = .string, artifact = .string, ?limits = .lllimits..policy, entries = 1000000, bytes = 67108864, work = 1000000
     call preparerecords
     if ?limits then return physicalparse(reference _language,reference _recordplan,reference _canonicalplan,reference _projection,source,logicalModule,artifact,limits,entries,bytes,work)
     return physicalparse(reference _language,reference _recordplan,reference _canonicalplan,reference _projection,source,logicalModule,artifact,,entries,bytes,work)
@@ -317,12 +309,12 @@ reader: class
 
 /** The one prepared grammar also feeds a physical stream. Source declaration
  * ordinals never stand in for physical addresses or imply a returning body. */
-physicalparse: procedure = .llrxasrecords..flatmodule
+physicalparse: procedure = .llrxasrecords..module
   arg language = reference .lllanguage..definition, planref = reference .llrecords..plan, canonicalref = reference .llrecords..plan, projectionref = reference .llrxasprojection..layout, source = .binary, name = .string, artifact = .string, ?limits = .lllimits..policy, entries = 1000000, bytes = 67108864, work = 1000000
-  builder = .llrxasrecords..flatbuilder(name,artifact,source,entries,bytes,work)
+  builder = .llrxasrecords..builder(name,artifact,source,entries,bytes,work)
   definition = dereference language; prepared = dereference planref; projection = dereference projectionref
-  item = .int; field = .int; value = .int
-  recordtag = .int; i = .int; j = .int; first = .int; last = .int; bound = .int
+  item = .int; field = .int; value = .llrxasrecords..operand
+  fields = .object[]; i = .int; j = .int; first = .int; last = .int; bound = .int
   values = .int; status = .int; ignored = .int; message = .string
   kindid = .int; fieldkind = .int; recordindex = .int; fieldindex = .int; fieldcount = .int; items = .int
   failureOffset = 0; procedureid = 0; context = 0; started = 0
@@ -354,163 +346,150 @@ physicalparse: procedure = .llrxasrecords..flatmodule
     end
     syntax = request.records()
     if syntax.status() <> 0 then do; call builder.fail(1,syntax.error(),request.offset()); return builder.finish(); end
-    view = .llrecords..reader(reference syntax)
-    root = view.root(); items = projection.slot(view.kind(root),1)
-    do recordindex = 1 to view.count(root,items)
-      item = view.child(root,items,recordindex); kindid = view.kind(item); kind = projection.kind(kindid)
-      failureOffset = view.start(item); bound = view.finish(item) - view.start(item)
+    root = syntax.root(); items = projection.slot(syntax.kind(root),1)
+    do recordindex = 1 to syntax.count(root,items)
+      item = syntax.child(root,items,recordindex); kindid = syntax.kind(item); kind = projection.kind(kindid)
+      failureOffset = syntax.start(item); bound = syntax.finish(item) - syntax.start(item)
       call builder.position(failureOffset)
       if builder.preflight(1,0) = 0 then return builder.finish()
-      recordkind = ''; recordtag = 0; rawcodes = ''
+      call objectarraydrop fields
+      recordkind = ''; rawcodes = ''
       select
         when kind = 'Blank' then iterate
         when kind = 'Globals' then do
-          if started | lower(view.text(item,projection.slot(kindid,1))) <> '.globals' then do; call builder.fail(1,'LL_RXAS_SYNTAX: expected header .globals',view.start(item)); return builder.finish(); end
-          call builder.begin(1,'',procedureid,view.start(item),view.finish(item),1)
-          value = physicalput('Integer',view.text(item,projection.slot(kindid,2)),reference builder,bound,1)
-          call builder.globals(value); recordkind = 'globals'
+          if started | lower(syntax.text(item,projection.slot(kindid,1))) <> '.globals' then do; call builder.fail(1,'LL_RXAS_SYNTAX: expected header .globals',syntax.start(item)); return builder.finish(); end
+          value = physicalvalue('Integer',syntax.text(item,projection.slot(kindid,2)),reference builder,bound)
+          fields[1] = value as .object; call builder.globals(value.index()); recordkind = 'globals'
         end
         when kind = 'Procedure' | kind = 'ExposedProcedure' | kind = 'ExposedEntryProcedure' then do
-          if lower(view.text(item,projection.slot(kindid,2))) <> '.locals' then do; call builder.fail(1,'LL_RXAS_SYNTAX: procedure requires .locals',view.start(item)); return builder.finish(); end
+          if lower(syntax.text(item,projection.slot(kindid,2))) <> '.locals' then do; call builder.fail(1,'LL_RXAS_SYNTAX: procedure requires .locals',syntax.start(item)); return builder.finish(); end
           procedureid = procedureid + 1; started = 1; context = 2; exposed = ''; entrycontract = ''; entrykind = 0
-          call builder.begin(2,'',procedureid,view.start(item),view.finish(item),4)
-          ignored = physicalput('Function',view.text(item,projection.slot(kindid,1)),reference builder,bound,1)
-          ignored = physicalput('Integer',view.text(item,projection.slot(kindid,3)),reference builder,bound,2)
+          fields[1] = physicalvalue('Function',syntax.text(item,projection.slot(kindid,1)),reference builder,bound) as .object
+          fields[2] = physicalvalue('Integer',syntax.text(item,projection.slot(kindid,3)),reference builder,bound) as .object
           if kind <> 'Procedure' then do
-            option = lower(view.text(item,projection.slot(kindid,4)))
-            if kind = 'ExposedProcedure' & option = '.entry' then entrycontract = lower(view.text(item,projection.slot(kindid,5)))
+            option = lower(syntax.text(item,projection.slot(kindid,4)))
+            if kind = 'ExposedProcedure' & option = '.entry' then entrycontract = lower(syntax.text(item,projection.slot(kindid,5)))
             else do
-              if option <> '.expose' then do; call builder.fail(1,'LL_RXAS_SYNTAX: expected .expose before .entry',view.start(item)); return builder.finish(); end
-              exposed = fold(view.text(item,projection.slot(kindid,5)))
+              if option <> '.expose' then do; call builder.fail(1,'LL_RXAS_SYNTAX: expected .expose before .entry',syntax.start(item)); return builder.finish(); end
+              exposed = fold(syntax.text(item,projection.slot(kindid,5)))
             end
           end
           if kind = 'ExposedEntryProcedure' then do
-            if lower(view.text(item,projection.slot(kindid,6))) <> '.entry' then do; call builder.fail(1,'LL_RXAS_SYNTAX: expected .entry',view.start(item)); return builder.finish(); end
-            entrycontract = lower(view.text(item,projection.slot(kindid,7)))
+            if lower(syntax.text(item,projection.slot(kindid,6))) <> '.entry' then do; call builder.fail(1,'LL_RXAS_SYNTAX: expected .entry',syntax.start(item)); return builder.finish(); end
+            entrycontract = lower(syntax.text(item,projection.slot(kindid,7)))
           end
           if entrycontract <> '' then do
-            if entrycontract <> 'program-default' then do; call builder.fail(1,'LL_RXAS_SYNTAX: unknown entry contract',view.start(item)); return builder.finish(); end
+            if entrycontract <> 'program-default' then do; call builder.fail(1,'LL_RXAS_SYNTAX: unknown entry contract',syntax.start(item)); return builder.finish(); end
             entrykind = 1
           end
-          call builder.put(3,'L','',0,exposed as .binary)
-          call builder.put(4,'I','',entrykind)
+          fields[3] = .llrxasrecords..operand('L',,0,exposed as .binary) as .object
+          fields[4] = .llrxasrecords..operand('I',,entrykind) as .object
           recordkind = 'procedure'
         end
         when kind = 'Import' then do
-          if lower(view.text(item,projection.slot(kindid,2))) <> '.expose' then do; call builder.fail(1,'LL_RXAS_SYNTAX: import requires .expose',view.start(item)); return builder.finish(); end
+          if lower(syntax.text(item,projection.slot(kindid,2))) <> '.expose' then do; call builder.fail(1,'LL_RXAS_SYNTAX: import requires .expose',syntax.start(item)); return builder.finish(); end
           procedureid = procedureid + 1; started = 1; context = 1
-          call builder.begin(3,'',procedureid,view.start(item),view.finish(item),2)
-          ignored = physicalput('Function',view.text(item,projection.slot(kindid,1)),reference builder,bound,1)
-          ignored = physicalput('Symbol',view.text(item,projection.slot(kindid,3)),reference builder,bound,2)
+          fields[1] = physicalvalue('Function',syntax.text(item,projection.slot(kindid,1)),reference builder,bound) as .object
+          fields[2] = physicalvalue('Symbol',syntax.text(item,projection.slot(kindid,3)),reference builder,bound) as .object
           recordkind = 'import'
         end
         when kind = 'GlobalExpose' then do
-          if started | lower(view.text(item,projection.slot(kindid,2))) <> '.expose' | lower(left(view.text(item,projection.slot(kindid,1)),1)) <> 'g' then do; call builder.fail(1,'LL_RXAS_SYNTAX: only header globals may be exposed',view.start(item)); return builder.finish(); end
-          call builder.begin(4,'',procedureid,view.start(item),view.finish(item),2)
-          ignored = physicalput('Register',view.text(item,projection.slot(kindid,1)),reference builder,bound,1)
-          ignored = physicalput('Symbol',view.text(item,projection.slot(kindid,3)),reference builder,bound,2)
+          if started | lower(syntax.text(item,projection.slot(kindid,2))) <> '.expose' | lower(left(syntax.text(item,projection.slot(kindid,1)),1)) <> 'g' then do; call builder.fail(1,'LL_RXAS_SYNTAX: only header globals may be exposed',syntax.start(item)); return builder.finish(); end
+          fields[1] = physicalvalue('Register',syntax.text(item,projection.slot(kindid,1)),reference builder,bound) as .object
+          fields[2] = physicalvalue('Symbol',syntax.text(item,projection.slot(kindid,3)),reference builder,bound) as .object
           recordkind = 'globalexpose'
         end
         when kind = 'Instruction' then do
-          if context <> 2 then do; call builder.fail(1,'LL_RXAS_SYNTAX: instruction requires a local procedure',view.start(item)); return builder.finish(); end
-          values = projection.slot(kindid,2); fieldcount = view.count(item,values); j = 0
-          call builder.begin(5,fold(view.text(item,projection.slot(kindid,1))),procedureid,view.start(item),view.finish(item),fieldcount)
+          if context <> 2 then do; call builder.fail(1,'LL_RXAS_SYNTAX: instruction requires a local procedure',syntax.start(item)); return builder.finish(); end
+          values = projection.slot(kindid,2); fieldcount = syntax.count(item,values); j = 0
           do fieldindex = 1 to fieldcount
-            field = view.child(item,values,fieldindex); fieldkind = view.kind(field); j = j + 1
-            ignored = physicalput(projection.kind(fieldkind),view.text(field,projection.slot(fieldkind,1)),reference builder,view.finish(field) - view.start(field),j)
+            field = syntax.child(item,values,fieldindex); fieldkind = syntax.kind(field); j = j + 1
+            fields[j] = physicalvalue(projection.kind(fieldkind),syntax.text(field,projection.slot(fieldkind,1)),reference builder,syntax.finish(field) - syntax.start(field)) as .object
           end
           recordkind = 'instruction'
         end
         when kind = 'Label' then do
-          if context <> 2 then do; call builder.fail(1,'LL_RXAS_SYNTAX: label requires a local procedure',view.start(item)); return builder.finish(); end
-          raw = view.text(item,projection.slot(kindid,1)); raw = left(raw,length(raw) - 1)
-          call builder.begin(6,'',procedureid,view.start(item),view.finish(item),1)
-          ignored = physicalput('Symbol',raw,reference builder,bound,1)
-          labelend = view.finish(item); labelprocedure = procedureid; recordkind = 'label'
+          if context <> 2 then do; call builder.fail(1,'LL_RXAS_SYNTAX: label requires a local procedure',syntax.start(item)); return builder.finish(); end
+          raw = syntax.text(item,projection.slot(kindid,1)); raw = left(raw,length(raw) - 1)
+          fields[1] = physicalvalue('Symbol',raw,reference builder,bound) as .object
+          labelend = syntax.finish(item); labelprocedure = procedureid; recordkind = 'label'
         end
         when kind = 'Metadata' then do
-          if lower(view.text(item,projection.slot(kindid,1))) <> '.meta' then do; call builder.fail(1,'LL_RXAS_SYNTAX: expected .meta',view.start(item)); return builder.finish(); end
-          call builder.begin(7,'',procedureid,view.start(item),view.finish(item),1 + view.count(item,projection.slot(kindid,3)))
-          ignored = physicalput('String',view.text(item,projection.slot(kindid,2)),reference builder,bound,1)
-          values = projection.slot(kindid,3); fieldcount = view.count(item,values); j = 1
+          if lower(syntax.text(item,projection.slot(kindid,1))) <> '.meta' then do; call builder.fail(1,'LL_RXAS_SYNTAX: expected .meta',syntax.start(item)); return builder.finish(); end
+          fields[1] = physicalvalue('String',syntax.text(item,projection.slot(kindid,2)),reference builder,bound) as .object
+          values = projection.slot(kindid,3); fieldcount = syntax.count(item,values); j = 1
           do fieldindex = 1 to fieldcount
-            field = view.child(item,values,fieldindex); fieldkind = view.kind(field); j = j + 1
-            ignored = physicalput(projection.kind(fieldkind),view.text(field,projection.slot(fieldkind,1)),reference builder,view.finish(field) - view.start(field),j)
+            field = syntax.child(item,values,fieldindex); fieldkind = syntax.kind(field); j = j + 1
+            fields[j] = physicalvalue(projection.kind(fieldkind),syntax.text(field,projection.slot(fieldkind,1)),reference builder,syntax.finish(field) - syntax.start(field)) as .object
           end
-          message = physicalshape(builder.signature(),builder.marker(),context)
-          if message <> '' then do; call builder.fail(1,message,view.start(item)); return builder.finish(); end
+          message = physicalmetadata(fields,context)
+          if message <> '' then do; call builder.fail(1,message,syntax.start(item)); return builder.finish(); end
           recordkind = '.meta'
         end
         when kind = 'Constant' then do
-          if started | lower(view.text(item,projection.slot(kindid,1))) <> '.const' then do; call builder.fail(1,'LL_RXAS_SYNTAX: .const requires the module header',view.start(item)); return builder.finish(); end
-          call builder.begin(8,'',procedureid,view.start(item),view.finish(item),3)
-          ignored = physicalput('Symbol',view.text(item,projection.slot(kindid,2)),reference builder,bound,1)
-          ignored = physicalput('Symbol',view.text(item,projection.slot(kindid,3)),reference builder,bound,2)
-          field = view.child(item,projection.slot(kindid,4)); fieldkind = view.kind(field)
-          if projection.kind(fieldkind) <> 'String' & projection.kind(fieldkind) <> 'Binary' then do; call builder.fail(1,'LL_RXAS_SYNTAX: .const requires a string or binary literal',view.start(item)); return builder.finish(); end
-          ignored = physicalput(projection.kind(fieldkind),view.text(field,projection.slot(fieldkind,1)),reference builder,view.finish(field) - view.start(field),3)
+          if started | lower(syntax.text(item,projection.slot(kindid,1))) <> '.const' then do; call builder.fail(1,'LL_RXAS_SYNTAX: .const requires the module header',syntax.start(item)); return builder.finish(); end
+          fields[1] = physicalvalue('Symbol',syntax.text(item,projection.slot(kindid,2)),reference builder,bound) as .object
+          fields[2] = physicalvalue('Symbol',syntax.text(item,projection.slot(kindid,3)),reference builder,bound) as .object
+          field = syntax.child(item,projection.slot(kindid,4)); fieldkind = syntax.kind(field)
+          if projection.kind(fieldkind) <> 'String' & projection.kind(fieldkind) <> 'Binary' then do; call builder.fail(1,'LL_RXAS_SYNTAX: .const requires a string or binary literal',syntax.start(item)); return builder.finish(); end
+          fields[3] = physicalvalue(projection.kind(fieldkind),syntax.text(field,projection.slot(fieldkind,1)),reference builder,syntax.finish(field) - syntax.start(field)) as .object
           recordkind = '.const'
         end
         when kind = 'JumpTable' | kind = 'JumpTableMode' then do
-          if context <> 2 | lower(view.text(item,projection.slot(kindid,1))) <> '.jtable' then do; call builder.fail(1,'LL_RXAS_SYNTAX: .jtable requires a local procedure',view.start(item)); return builder.finish(); end
-          call builder.begin(9,'',procedureid,view.start(item),view.finish(item),2)
-          ignored = physicalput('Symbol',view.text(item,projection.slot(kindid,2)),reference builder,bound,1)
-          raw = 'auto'; if kind = 'JumpTableMode' then raw = view.text(item,projection.slot(kindid,3))
-          ignored = physicalput('Symbol',raw,reference builder,bound,2)
+          if context <> 2 | lower(syntax.text(item,projection.slot(kindid,1))) <> '.jtable' then do; call builder.fail(1,'LL_RXAS_SYNTAX: .jtable requires a local procedure',syntax.start(item)); return builder.finish(); end
+          fields[1] = physicalvalue('Symbol',syntax.text(item,projection.slot(kindid,2)),reference builder,bound) as .object
+          raw = 'auto'; if kind = 'JumpTableMode' then raw = syntax.text(item,projection.slot(kindid,3))
+          fields[2] = physicalvalue('Symbol',raw,reference builder,bound) as .object
           recordkind = '.jtable'
         end
         when kind = 'JumpCase' then do
-          if context <> 2 | lower(view.text(item,projection.slot(kindid,1))) <> '.jcase' | labelend < 0 | labelprocedure <> procedureid then do; call builder.fail(1,'LL_RXAS_SYNTAX: .jcase requires a same-line label',view.start(item)); return builder.finish(); end
-          if builder.preflight(view.start(item) - labelend,0) = 0 then return builder.finish()
-          do i = labelend to view.start(item) - 1
-            if <at..u8>(i) source = 10 | <at..u8>(i) source = 13 then do; call builder.fail(1,'LL_RXAS_SYNTAX: .jcase requires a same-line label',view.start(item)); return builder.finish(); end
+          if context <> 2 | lower(syntax.text(item,projection.slot(kindid,1))) <> '.jcase' | labelend < 0 | labelprocedure <> procedureid then do; call builder.fail(1,'LL_RXAS_SYNTAX: .jcase requires a same-line label',syntax.start(item)); return builder.finish(); end
+          if builder.preflight(syntax.start(item) - labelend,0) = 0 then return builder.finish()
+          do i = labelend to syntax.start(item) - 1
+            if <at..u8>(i) source = 10 | <at..u8>(i) source = 13 then do; call builder.fail(1,'LL_RXAS_SYNTAX: .jcase requires a same-line label',syntax.start(item)); return builder.finish(); end
           end
-          call builder.begin(10,'',procedureid,view.start(item),view.finish(item),2)
-          ignored = physicalput('Symbol',view.text(item,projection.slot(kindid,2)),reference builder,bound,1)
-          field = view.child(item,projection.slot(kindid,3)); fieldkind = view.kind(field); ignored = physicalput(projection.kind(fieldkind),view.text(field,projection.slot(fieldkind,1)),reference builder,view.finish(field) - view.start(field),2)
+          fields[1] = physicalvalue('Symbol',syntax.text(item,projection.slot(kindid,2)),reference builder,bound) as .object
+          field = syntax.child(item,projection.slot(kindid,3)); fieldkind = syntax.kind(field); fields[2] = physicalvalue(projection.kind(fieldkind),syntax.text(field,projection.slot(fieldkind,1)),reference builder,syntax.finish(field) - syntax.start(field)) as .object
           recordkind = '.jcase'
         end
         otherwise do
-          if context <> 2 then do; call builder.fail(1,'LL_RXAS_SYNTAX: executable metadata requires a local procedure',view.start(item)); return builder.finish(); end
+          if context <> 2 then do; call builder.fail(1,'LL_RXAS_SYNTAX: executable metadata requires a local procedure',syntax.start(item)); return builder.finish(); end
           select
-            when kind = 'SourceStep' then do; recordtag = 11; recordkind = '.srcstep'; types = 'I I I S I I I S'; end
+            when kind = 'SourceStep' then do; recordkind = '.srcstep'; types = 'I I I S I I I S'; end
             when kind = 'TraceEvent' then do
-              message = tracesourceerror(view.text(item,projection.slot(kindid,4)))
-              if message <> '' then do; call builder.fail(1,message,view.start(item)); return builder.finish(); end
-              recordtag = 12; recordkind = '.traceevent'; types = 'S I S S S I I I I S S'; rawcodes = '1 3 4 5'
+              message = tracesourceerror(syntax.text(item,projection.slot(kindid,4)))
+              if message <> '' then do; call builder.fail(1,message,syntax.start(item)); return builder.finish(); end
+              recordkind = '.traceevent'; types = 'S I S S S I I I I S S'; rawcodes = '1 3 4 5'
             end
-            when kind = 'InlineFrame' then do; recordtag = 13; recordkind = '.inlineframe'; types = 'I I S S I'; end
-            when kind = 'InlineMap' then do; recordtag = 14; recordkind = lower(view.text(item,projection.slot(kindid,1))); types = 'L L I'; end
-            when kind = 'InlineRegion' then do; recordtag = 15; recordkind = '.inlineregion'; types = 'I I'; end
-            when kind = 'InlineExit' then do; recordtag = 16; recordkind = '.inlineexit'; types = 'I L L I S'; end
-            when kind = 'PrivateBinding' then do; recordtag = 17; recordkind = '.inlinedprivate'; types = 'R S R'; end
-            otherwise do; call builder.fail(1,'LL_RXAS_SYNTAX: unknown physical source record',view.start(item)); return builder.finish(); end
+            when kind = 'InlineFrame' then do; recordkind = '.inlineframe'; types = 'I I S S I'; end
+            when kind = 'InlineMap' then do; recordkind = lower(syntax.text(item,projection.slot(kindid,1))); types = 'L L I'; end
+            when kind = 'InlineRegion' then do; recordkind = '.inlineregion'; types = 'I I'; end
+            when kind = 'InlineExit' then do; recordkind = '.inlineexit'; types = 'I L L I S'; end
+            when kind = 'PrivateBinding' then do; recordkind = '.inlinedprivate'; types = 'R S R'; end
+            otherwise do; call builder.fail(1,'LL_RXAS_SYNTAX: unknown physical source record',syntax.start(item)); return builder.finish(); end
           end
-          if lower(view.text(item,projection.slot(kindid,1))) <> recordkind | (kind = 'InlineMap' & recordkind <> '.inlinemap' & recordkind <> '.inlinerange') then do; call builder.fail(1,'LL_RXAS_SYNTAX: unexpected metadata directive',view.start(item)); return builder.finish(); end
-          if recordkind = '.inlinerange' then recordtag = 18
-          fieldcount = words(types)
-          if kind = 'InlineExit' then fieldcount = fieldcount + view.count(item,projection.slot(kindid,7))
-          call builder.begin(recordtag,'',procedureid,view.start(item),view.finish(item),fieldcount)
+          if lower(syntax.text(item,projection.slot(kindid,1))) <> recordkind | (kind = 'InlineMap' & recordkind <> '.inlinemap' & recordkind <> '.inlinerange') then do; call builder.fail(1,'LL_RXAS_SYNTAX: unexpected metadata directive',syntax.start(item)); return builder.finish(); end
           do j = 1 to words(types)
-            raw = view.text(item,projection.slot(kindid,j + 1)); spelling = word(types,j)
+            raw = syntax.text(item,projection.slot(kindid,j + 1)); spelling = word(types,j)
             select spelling
               when 'I' then spelling = 'Integer'
               when 'R' then spelling = 'Register'
               when 'L' then spelling = 'Symbol'
               otherwise spelling = 'String'
             end
-            ignored = physicalput(spelling,raw,reference builder,bound,j,wordpos(j as .string,rawcodes) > 0)
+            fields[j] = physicalvalue(spelling,raw,reference builder,bound,wordpos(j as .string,rawcodes) > 0) as .object
           end
           if kind = 'InlineExit' then do
-            values = projection.slot(kindid,7); fieldcount = view.count(item,values); j = 5
+            values = projection.slot(kindid,7); fieldcount = syntax.count(item,values); j = 5
             do fieldindex = 1 to fieldcount
-              field = view.child(item,values,fieldindex); fieldkind = view.kind(field); j = j + 1
-              ignored = physicalput(projection.kind(fieldkind),view.text(field,projection.slot(fieldkind,1)),reference builder,view.finish(field) - view.start(field),j)
+              field = syntax.child(item,values,fieldindex); fieldkind = syntax.kind(field); j = j + 1
+              fields[j] = physicalvalue(projection.kind(fieldkind),syntax.text(field,projection.slot(fieldkind,1)),reference builder,syntax.finish(field) - syntax.start(field)) as .object
             end
           end
         end
       end
-      call builder.commit()
+      spelling = ''; if kind = 'Instruction' then spelling = fold(syntax.text(item,projection.slot(kindid,1)))
+      call builder.append(recordkind,spelling,procedureid,syntax.start(item),syntax.finish(item),fields)
       if builder.error() <> '' then return builder.finish()
     end
     return builder.finish()
@@ -527,46 +506,45 @@ tracesourceerror: procedure = .string
   if token = '"K"' then return 'K source retired; materialize register/use R'
   return ''
 
-physicalput: procedure = .int
-  arg kind = .string, raw = .string, owner = reference .llrxasrecords..flatbuilder, bound = .int, ordinal = .int, rawcode = 0
-  builder = dereference owner; bits = .binary; count = .int; scalar = .int
-  if bound < 0 | bound > 3074457345618258602 then do; call builder.fail(2,'LL_RESOURCE_LIMIT: physical operand spelling',-1); return 0; end
-  if builder.preflight(bound * 3,0) = 0 then return 0
-  bits = raw as .binary; scalar = 0
+physicalvalue: procedure = .llrxasrecords..operand
+  arg kind = .string, raw = .string, owner = reference .llrxasrecords..builder, bound = .int, rawcode = 0
+  builder = dereference owner; bits = .binary; count = .int
+  if bound < 0 | bound > 3074457345618258602 then do; call builder.fail(2,'LL_RESOURCE_LIMIT: physical operand spelling',-1); return .llrxasrecords..operand(''); end
+  if builder.preflight(bound * 3,0) = 0 then return .llrxasrecords..operand('')
+  bits = raw as .binary
   select
-    when kind = 'Register' then do
-      scalar = number(substr(raw,2)); call builder.put(ordinal,'R',lower(left(raw,1)),scalar)
-    end
-    when kind = 'Integer' then do
-      scalar = number(raw); call builder.put(ordinal,'I','',scalar)
-    end
-    when kind = 'Function' then call builder.put(ordinal,'P','',0,procname(raw) as .binary)
-    when kind = 'Symbol' then call builder.put(ordinal,'L','',0,fold(raw) as .binary)
-    when kind = 'Directive' then call builder.put(ordinal,'K','',0,lower(raw) as .binary)
+    when kind = 'Register' then return .llrxasrecords..operand('R',lower(left(raw,1)),number(substr(raw,2)))
+    when kind = 'Integer' then return .llrxasrecords..operand('I',,number(raw))
+    when kind = 'Function' then return .llrxasrecords..operand('P',,0,procname(raw) as .binary)
+    when kind = 'Symbol' then return .llrxasrecords..operand('L',,0,fold(raw) as .binary)
+    when kind = 'Directive' then return .llrxasrecords..operand('K',,0,lower(raw) as .binary)
     when kind = 'String' then do
-      if <blen>(bits) < 2 | <blen>(bits) > bound then do; call builder.fail(1,'LL_RXAS_LITERAL: token outside parsed byte span',-1); return 0; end
+      if <blen>(bits) < 2 | <blen>(bits) > bound then do; call builder.fail(1,'LL_RXAS_LITERAL: token outside parsed byte span',-1); return .llrxasrecords..operand(''); end
       if rawcode then do
         count = <blen>(bits) - 2
-        if count > 1 then do; call builder.fail(1,'LL_RXAS_SYNTAX: TRACE code must be empty or one raw byte',-1); return 0; end
-        if builder.preflight(0,count) = 0 then return 0
-        call builder.put(ordinal,'S','',0,binsubstr(bits,2,count))
+        if count > 1 then do; call builder.fail(1,'LL_RXAS_SYNTAX: TRACE code must be empty or one raw byte',-1); return .llrxasrecords..operand(''); end
+        if builder.preflight(0,count) = 0 then return .llrxasrecords..operand('')
+        return .llrxasrecords..operand('S',,0,binsubstr(bits,2,count))
       end
-      else do
-        count = llrxasrecords..stringlength(bits)
-        if builder.preflight(0,count) = 0 then return 0
-        call builder.put(ordinal,'S','',0,llrxasrecords..stringbytes(bits,count))
-      end
+      count = llrxasrecords..stringlength(bits)
+      if builder.preflight(0,count) = 0 then return .llrxasrecords..operand('')
+      return .llrxasrecords..operand('S',,0,llrxasrecords..stringbytes(bits,count))
     end
-    when kind = 'Float' then call builder.put(ordinal,'F','',0,bits)
-    when kind = 'Decimal' then call builder.put(ordinal,'D','',0,bits)
-    when kind = 'Character' then call builder.put(ordinal,'C','',0,bits)
-    when kind = 'Binary' then call builder.put(ordinal,'B','',0,bits)
-    otherwise call builder.fail(1,'LL_RXAS_OPERAND: unknown source operand',-1)
+    when kind = 'Float' then return .llrxasrecords..operand('F',,0,bits)
+    when kind = 'Decimal' then return .llrxasrecords..operand('D',,0,bits)
+    when kind = 'Character' then return .llrxasrecords..operand('C',,0,bits)
+    when kind = 'Binary' then return .llrxasrecords..operand('B',,0,bits)
+    otherwise do; call builder.fail(1,'LL_RXAS_OPERAND: unknown source operand',-1); return .llrxasrecords..operand(''); end
   end
-  return scalar
+  return .llrxasrecords..operand('')
 
-physicalshape: procedure = .string
-  arg signature = .string, marker = .string, context = .int
+physicalmetadata: procedure = .string
+  arg fields = .object[], context = .int
+  value = .llrxasrecords..operand; signature = ''; marker = ''; i = .int
+  do i = 1 to fields[0]
+    value = fields[i] as .llrxasrecords..operand; signature = signature || value.kind()
+    if value.kind() = 'K' then marker = value.text()
+  end
   if signature = 'SSSPS' | signature = 'SSS' | signature = 'SSB' then return ''
   if context = 1 then return 'LL_RXAS_SYNTAX: import metadata requires callable or opaque transport'
   if signature = 'SSSK' & (marker = '.class' | marker = '.interface') then return ''

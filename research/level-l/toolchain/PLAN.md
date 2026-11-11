@@ -49,14 +49,55 @@ improvement, not incremental shared-library gains alone. That is a reconsiderati
 threshold, not a newly commissioned benchmark or optimization campaign. Shared
 repairs may help a future lightweight linker, but that benefit is unmeasured.
 
+<a id="current-action--partial-materialisation-rollback"></a>
+
+## Completed increment — retain compaction, restore boxed materialisation
+
+**Done — selected local build-tree/image qualification.** Retain the generated compact RECORD
+profile, canonical tree/AST route, exact profile ownership and budget-sharing
+canonical rejection diagnostics. Restore the prior physical boxed normalizer,
+record/operand owners and assembler binder. Wire only the existing canonical/
+compact plan preparation and compact parse selection through that restored
+normalizer. Remove the newly introduced typed-cell writer/reader/result extras,
+flat modules/builders and assembly consumer path; retain the original shared
+semantic-record plan/result API. No unused parallel representation remains.
+
+The source scope is `llrecords`, `llrxasrecords`, `llrxasinput` and
+`llrxasassemble`, plus affected fixtures and owning documentation. Keep source
+syntax, literal/metadata bits, physical order/aliases, errors, owned lifetimes,
+atomic publication and independent handwritten/native targets unchanged. Keep
+the existing 1M-work/64MiB and named parser/preparation allowances; there is no
+new cache, parser, optimizer, native change or further performance mechanism.
+
+Reuse the qualified compact grammar and earlier valid controls. Coordinator
+qualification covers the restored semantic/physical owners, compact diagnostics
+and refusal/reuse, representative emitted code, fixed OFF assembler and existing
+build-tree/image consumer closure. No modules, import inventories or installation
+rules change, so no new install campaign is selected. A bounded matched Release
+check confirms the selected route;
+do not repeat the attribution campaign or turn its historical controls into
+product oracles. Broader platform, sanitizer and initiative gates stay separate.
+
+| Stable criterion | Observable outcome / current status |
+|---|---|
+| **GRCR-AC01 — one retained route** | Shared semantic records and compact execution remain; prior boxed materialisation/binding return and newly retired typed/flat APIs have no declarations, consumers or documentation. **Done.** |
+| **GRCR-AC02 — semantics and bounds** | Existing hand/native/full-metadata output, spans/order, diagnostics, ownership and atomic limit/reuse targets pass with unchanged caps. **Done for the selected local controls.** |
+| **GRCR-AC03 — coherent delivery** | Source/emission review, finite affected generic/OFF/build-tree/image closure, bounded Release confirmation and owning docs qualify one authorized local increment. Generic AST architecture is retained; broader qualification stays separate. **Done.** |
+
+| Stable step | Status, dependencies and boundary |
+|---|---|
+| **GRCR-STEP01 — done** | Approved partial-rollback scope and independent targets are recorded before product logic; AC01–03. |
+| **GRCR-STEP02 — done** | Restored the four owning sources, retained only compact selection/plans plumbing, updated affected fixtures/docs and reviewed coherent source/emission; depends STEP01, AC01–02. |
+| **GRCR-STEP03 — done** | Coordinator completed selected checks and Release confirmation for the local increment; task scratch removal and the authorized scoped commit are coordinator closeout; depends STEP02, AC01–03. |
+
 ## Reviewed disposition — compaction and materialisation value
 
-**Review done; partial rollback recommended, not yet approved.** The selected
+**Review done; partial rollback approved in the increment above.** The selected
 functional qualification of GRCM below remains valid. Its combined early
 comparison concealed cancellation: compact grammar execution saves parser work,
 while the new flat route adds physical normalisation and binding cost. No further
 product optimization, allowance increase, parser/index/cache or API extension is
-selected. Current product APIs remain present until a rollback is authorized.
+selected by the review itself; the increment above owns the approved source change.
 
 Matched profiling-off Release controls separate canonical/compact parsing from
 prior boxed/current flat IO on the same full-metadata input and shared core.
@@ -83,30 +124,30 @@ physical normalizer and binder, with only compact-parser selection/plans wired
 through it. Remove the newly added typed writer/reader/flat APIs and their
 consumer path rather than retaining an unused parallel representation. Preserve
 the independently qualified shared semantic records, comments and LR kernel.
-This is a proposal for a separately authorized partial rollback and affected
-qualification, not a product change made by this review. No further probes or
+The increment above owns the authorized partial rollback and affected
+qualification. No product change was made by this review. No further probes or
 performance mechanisms follow from the diagnosis.
 
 | Stable criterion | Observable outcome / current status |
 |---|---|
 | **GRCMR-AC01 — causal separation** | Same-core canonical/compact and boxed/flat controls distinguish parser benefit from materialisation cost, with exact output and unchanged caps. **Done for the selected local Release controls.** |
 | **GRCMR-AC02 — native and emitted account** | Source, representative RXAS and phase evidence identify retained recognition, capture/span, publication and checked-access work alongside the native path; counts are not CPU shares and copy/RSS attribution remains open. **Done within that boundary.** |
-| **GRCMR-AC03 — disposition** | Retain compaction and restore prior boxed materialisation; remove the added typed/flat API path. Useful functionality, cost and attribution limits remain explicit. **Recommendation done; implementation requires user disposition.** |
+| **GRCMR-AC03 — disposition** | Retain compaction and restore prior boxed materialisation; remove the added typed/flat API path. Useful functionality, cost and attribution limits remain explicit. **Review done; approved implementation belongs to GRCR above.** |
 
 | Stable step | Status, dependencies and boundary |
 |---|---|
 | **GRCMR-STEP01 — done** | Reviewed source/emission and bounded differential controls; AC01–02. |
 | **GRCMR-STEP02 — done** | Coordinator completed selected profiling-off Release/native controls with exact output and explicit attribution limits; depends STEP01, AC01–02. |
-| **GRCMR-STEP03 — done** | Recommendation is complete and temporary probes are removed. Product rollback remains pending user disposition; no optimization is selected by this review; depends STEP02, AC03. |
+| **GRCMR-STEP03 — done** | Recommendation is complete and temporary probes are removed. The approved rollback has its own increment above; no further optimization is selected by this review; depends STEP02, AC03. |
 
 <a id="current-proposal--shared-grammar-compaction-and-record-materialisation"></a>
 <a id="current-action--shared-grammar-compaction-and-record-materialisation"></a>
 
-## Completed shared grammar compaction and record materialisation
+## Qualified shared compact record generation
 
-**Done — selected local implementation and finite qualification.**
-Grammar compaction and record materialisation form one coherent shared L
-block, with the same handwritten/native/full-metadata controls and allowances.
+**Compact generation retained; typed materialisation withdrawn by GRCR above.**
+The original combined increment received selected local functional qualification
+with the same handwritten/native/full-metadata controls and allowances.
 The accepted small hand case remains a control, not a tuning target; startup is
 separate. The early matched Release comparison did not establish a material
 elapsed-time gain. Completed increments/diagnosis below remain qualified;
@@ -148,22 +189,15 @@ Generator CLI `--records canonical|compact` appends the selector after the exist
 `llgenerate.request` workers argument; canonical remains the default. Only RXAS
 grammar generation opts in; missing/invalid/repeated selectors are usage errors.
 
-**One record owner:** extend existing `llrecords` rows/fields/occurrences with
-full `.int` scalar cells and opaque numeric tags/owned bytes, retaining source
-spans and text/child behavior. Add O(1) immutable checked row/range access through
-an anchored, identity-checked reader created after its receiver is stable, with
-no escaping interior references or second arena. RXAS defines physical tags,
-decodes once into one typed flat store and keeps F/D/C/B raw slices until the
-binder selects their interpretation. Four binder passes borrow that anchored
-store only until a complete owned RXBIN is published.
-
-The internal service consumes flat records. Existing public `reader.records()`
-explicitly projects with the existing boxed builder before publication, charges
-overlapping scratch cumulatively under the same physical cap, then drops the
-flat temporary. Old module/record/operand/getter APIs retain owned behavior;
-there is no lazy getter construction, new getter quota failure or dual persistent
-representation. Flat storage is bounded by rows/fields/occurrences/source/payload;
-normalisation charges semantic-cell and source/decoded-byte work before growth.
+**Semantic/physical boundary:** the existing `llrecords.plan` describes useful
+record kinds, fields, captures, cardinalities and original source spans. The
+shared LR engine executes its numeric descriptors at reductions; it does not
+execute submitted RXAS instructions or perform CFG optimization. The owned
+semantic result feeds the prior physical boxed normalizer and binder. Scalar
+literal decoding, bank/opcode selection, symbol binding and RXBIN construction
+remain their separate duties. No typed-cell writer/reader or parallel flat
+physical owner is retained. Grammar-specific generated B semantic actions are
+an unselected architecture alternative, not a requirement or a new task here.
 
 **Cost/qualification boundary:** keep 1M-work/64MiB and named parser/preparation
 caps unchanged; actual compact usage/frontiers may change truthfully, while
@@ -175,27 +209,24 @@ New bundle/recipe validation and owner/mutation/refusal lifetimes
 need independent controls; references alone prove no deep-copy or speed saving.
 Review exact artifact/access signatures and validation before product logic.
 
-After minimum coherent source/oracle correctness, compare both components
-together on frozen profiling-off Release VM/providers/full source metadata and
-existing hand/G/native inputs, before broader affected QA. Exact RXBIN and
-runtime targets remain gates; phase/call/row counts explain rather than prove
-CPU shares. Reuse finite records/AST/borrowed/prepared and fixed M1 panels,
-adding only typed-cell/range/lifetime/frontier and bundle/recipe risk witnesses.
-Review the result before full affected checks and one authorized local commit;
+Exact RXBIN and independent runtime targets remain gates. The selected generic
+records/AST/borrowed/prepared and fixed M1 qualification covers compact bundle,
+recipe, diagnostic and ownership/refusal risks. Phase/call/row counts explain
+rather than prove CPU shares. GRCR above owns the finite rollback qualification;
 no new opcode matrix, automatic platform/SAN campaign or timing archive follows.
 
 **Qualified limits:** compact execution reduces the admitted layout and LR state
 inventory, but both canonical and compact prepared artifacts remain present.
-Typed materialisation removes per-field facade construction from assembly;
-validation, owned snapshot publication and checked-access call overhead remain
-real work. Accounted construction bytes increase on the retained inputs. Neither
-change establishes a cheaper hot path, zero-copy publication, lower RSS or a
-closed native RXAS gap. Further cost attribution or tuning is a separate task.
+Capture/field scans and owned publication remain real work. Retaining compact
+parsing with boxed materialisation does not establish zero-copy publication,
+lower RSS or a closed native RXAS gap. The materialisation experiment's combined
+functional qualification did not establish a net speed gain; GRCR implements the
+reviewed partial rollback. Further cost attribution or tuning is a separate task.
 
 | Stable criterion | Observable outcome / current status |
 |---|---|
 | **GRCM-AC01 — shared compact execution** | The explicit versioned generated RECORD sibling has bounded recipes, checked owner/format admission and the same LR engine, with canonical grammar/tree/AST behavior retained. **Done.** |
-| **GRCM-AC02 — one owned materialisation route** | Typed flat cells and anchored checked access preserve values/spans/order and owned lifetimes; public boxed publication remains explicit, compatible and budgeted, without a duplicate persistent owner. **Done, including the independent public compatibility target.** |
+| **GRCM-AC02 — one owned materialisation route** | The original typed/flat trial passed its selected functional controls but is withdrawn; GRCR restores the prior boxed route and removes those APIs. Shared semantic-record ownership remains qualified. **Superseded by GRCR.** |
 | **GRCM-AC03 — diagnostics and bounded failure** | Authored diagnostics use budget-sharing canonical rejection replay only; resource limits never retry. Same caps, truthful preparation/runtime usage, owner expiry/replacement, invalid ranges, atomic refusal/last-good preservation and valid reuse are verified. **Done.** |
 | **GRCM-AC04 — complete source/output identity** | Capture/barrier/group/nullable/recursive cases, raw-tree compatibility, full RXAS syntax/metadata and handwritten/native runtime targets retain exact required results; no optimization or parser-policy substitution occurs. **Done for the selected generic and fixed M1 panels.** |
 | **GRCM-AC05 — early matched Release evidence** | Before full QA, a fresh matched full-metadata baseline/candidate comparison of the complete block reports generation/preparation and service/process costs separately, exact output and actual bounded gain or loss, without a promised saving or startup/native-gap claim. **Done; no material elapsed-time improvement established.** |

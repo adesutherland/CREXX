@@ -145,15 +145,21 @@ selects no fallback. The plan is derived at runtime from the existing prepared
 sections: LFP1/LDP1 formats, grammar semantics and existing validators are
 unchanged.
 
-Typed physical consumers use the same `llrecords` row/field/occurrence owner,
-with optional full-width scalar cells, opaque tags and owned binary payloads.
-Ordered latest-row appends make each field's occurrence range contiguous.
-Construction and owned publication reserve source, rows, fields, cells and
-payload storage before growth; the publication snapshot includes a second
-source extent. These are logical construction bounds, not every getter/VM copy
-or process RSS. A scoped reader checks a live receiving owner and immutable
-content identity, returning primitive values or explicit owned payloads, never
-mutable arrays. It must be bound after the owned result reaches that receiver.
+The semantic recipe is the grammar's output declaration: which record kind and
+fields to construct, which captures supply them, and what source spans and
+cardinalities to retain. The generic LR engine executes the prepared numeric
+descriptors at reduction time; it does not execute the parsed program or its
+RXAS instructions, or run a CFG optimizer. Native Lemon uses generated compiled
+C reduction actions instead. These are different execution mechanisms for
+constructing useful output, not different meanings of the input grammar.
+
+Numeric recipe execution is an implementation choice, not a requirement of
+shared Level L. A static generator could emit grammar-specific B semantic
+actions while retaining the generic runtime route for dynamically constructed
+grammars. That need not duplicate the LR recognition algorithm. Whether generated
+actions, their call/inlining shape and code size improve the complete consumer
+requires a separately selected design and comparison; this rollback does not
+implement or select that alternative.
 
 ## Generated compact RECORD profile
 
@@ -164,6 +170,25 @@ directory. It is embedded in the existing generated grammar module and loaded
 by `compiledrecords`; no input request rebuilds LR tables. Canonical LFP/LDP
 exports and ordinary CFG/raw-tree/AST behavior remain unchanged. These are
 generated-data contracts, not a new external prepared-image interchange route.
+
+The emitted grammar-definition factory loads frozen lexer/LR/mapping constants
+through the shared definition loader. It does
+not currently emit a grammar-specific hot parsing loop or per-production B
+semantic actions. The shared B runtime, compiled to RXBIN, performs table-driven
+LR recognition; its record mode additionally reads numeric semantic recipes to
+construct the declared output. Native Lemon is also table-driven, but its
+reduction actions are generated compiled C code. No input request constructs
+the grammar or LR tables.
+
+Ordinary LR tree/AST consumers retain the canonical recognizer and separate
+derivation/projection APIs. This compact record profile is one selected route,
+not a claim that every Level L tool or AST transformation interprets its input
+program. Generated semantic action specialization remains the unselected option
+described above. This does not describe every generated artifact: typed
+annotation facades already contain generated B accessor/construction code and
+delegate their storage algorithms to generic owners. AST construction uses its
+separate schema projector; later walks, rewrites and lowering are ordinary B
+algorithms over the resulting tree, not the LR record-recipe loop.
 
 Compaction splices unobserved token and anonymous single-use sequence/choice
 helpers, retaining semantic, named, capture, group, nullable, recursive and
