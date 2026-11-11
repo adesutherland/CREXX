@@ -49,6 +49,68 @@ improvement, not incremental shared-library gains alone. That is a reconsiderati
 threshold, not a newly commissioned benchmark or optimization campaign. Shared
 repairs may help a future lightweight linker, but that benefit is unmeasured.
 
+<a id="current-action--startup-and-generated-rxas-scaling-diagnosis"></a>
+
+## Completed diagnosis — startup and generated RXAS scaling
+
+**Done — selected local diagnosis; no product repair selected.** The accepted
+small hand case remains a correctness/control input, not a tuning target.
+Completed LRK/COMMENT/PRREC/M1 qualification remains intact.
+
+**Method limits:** existing hand/G/native OFF controls use one profiling-off
+Release VM/provider closure, retained source/TRACE policy and unchanged 1M-work/
+64MiB and named parser/preparation allowances, without larger retries. Startup,
+service preparation and repeated assembly are distinct; stripping is a labelled
+diagnostic. Reviewed temporary phase/count hooks and native samples separate
+lexing, direct records, physical conversion, binding/encoding and output.
+Nested timers, probe/profiler perturbation and controller floors limit attribution;
+counts, phase ranks and static bounds are not CPU shares or removable savings.
+
+**Startup:** no material accidental mistake was identified, not absence proof.
+Load/decode/link of the large retained-debug closure dominates; source/TRACE
+metadata increases that work with the same code/procedure inventory. The packed
+command already strips its own source/TRACE, so it is a different mode. Help
+does not construct the service; first preparation, module initialization, entry
+and teardown do not explain the main delay. No native repair is selected.
+
+**Generated scaling:** same-workload metadata doses keep executable instructions
+and input bytes fixed while tokens/records increase. Each dose's probed RXBIN/
+accounting matches its own uninstrumented control; canonical native/L disassembly
+and independent runtime targets pass. Cost is volume-dependent, not demonstrated
+nonlinearity from unlike hand/G inputs or a general complexity proof. Direct
+records is the largest measured stage; ownership/publication remains separate,
+and no control-flow analysis/proof solve explains this OFF path.
+
+**Causal mechanism:** `llfront`/`llcfg` give token atoms, captures, binary sequences
+and left-associated choices/list clauses separate nonterminals. Rich SRCSTEP
+records induce linear helper reductions even tree-free; shift/reduction and
+action/goto lookup counts reconcile exactly. Native Lemon expresses the terminals
+directly. This is normal-form amplification, not reparse, explosion or a defect.
+Future compaction must preserve captures, spans, barriers and published raw-tree
+expansion identities; removable benefit is unproved.
+
+**Unselected options:** shared lowering compaction and investigating repeated
+materialization across flat records, physical conversion, owned publication and
+caller receives require a later decision. Deep-copy/avoidable-call cost is not
+proved. Exact grammar, metadata, owned APIs and caps remain duties. No cache/index,
+private parser, ISA/format change, optimizer/inliner, broader QA, delivery/platform
+or sanitizer work is selected. The native gap remains open. Raw observations
+stay in conversation; probes/generated output are removed, with no result archive.
+
+| Stable criterion | Observable outcome / current status |
+|---|---|
+| **RXSG-AC01 — bounded startup account** | Matched Release startup controls separate service preparation from load/module lifecycle and determine whether a material accidental source cost is demonstrated; any remaining attribution gap is explicit. The accepted hand case is not retuned. **Done for the selected retained-debug/stripped startup controls, with no material accidental mistake identified.** |
+| **RXSG-AC02 — generated scaling and identity** | A bounded same-workload size series and matched native OFF/service controls establish actual admitted growth, phase dimensions and exact output/runtime behavior under unchanged allowances and truthful usage. **Done for the finite metadata-dose controls and each dose's exact uninstrumented/probed identity and independent runtime results.** |
+| **RXSG-AC03 — source-causal priority** | Reconciled phase/count/native-sample or reviewed scratch-ablation evidence identifies the next material shared owner, repetition/copy/growth mechanism, required semantics and uncertainty without CPU-share inference or an implementation claim. **Done with exactly reconciled linear grammar-lowering amplification; removable benefit and the separate materialization boundary remain unproved, with no repair selected.** |
+| **RXSG-AC04 — reviewed disposition and cleanup** | A compact proposal or no-change disposition records the evidence boundary and next decision here and in the existing roadmap entry; probes/raw output are removed and no product repair or broader qualification is inferred. **Done for reviewed findings and the selected local diagnostic closeout.** |
+
+| Stable step | Status, dependencies and boundary |
+|---|---|
+| **RXSG-STEP01 — done** | The bounded method, matched inputs/metadata/provider closure, independent controls and temporary probe boundaries have coordinator/peer review before diagnostic edits; AC01–04. |
+| **RXSG-STEP02 — done** | Startup and controlled generated metadata-dose observations preserve exact per-dose output/accounting and independent runtime targets under unchanged allowances; depends STEP01, AC01–02. |
+| **RXSG-STEP03 — done** | Source/phase/count findings and the no-repair/future-investigation disposition have independent review, with complexity/CPU/copy uncertainty explicit; depends STEP02, AC03. |
+| **RXSG-STEP04 — done** | Reviewed enduring conclusions, coordinator report and scratch removal at closeout cover only this local diagnosis and authorized documentation commit; depends STEP02–03, AC04. |
+
 <a id="current-action--shared-lr-kernel-implementation"></a>
 
 ## Completed increment — shared LR kernel implementation

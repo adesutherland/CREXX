@@ -120,9 +120,9 @@ verdict and selects no new VM mechanism or broad campaign. The plan's future-onl
 LDP-FUTURE-01 retains hydration buffer-lifetime measurement as an opportunity,
 not additional implementation or qualification.
 
-**LEVEL-L-RXAS-COST-01 — three-part LR kernel locally qualified.** The
-[authoritative toolchain plan](../research/level-l/toolchain/PLAN.md#current-action--shared-lr-kernel-implementation)
-owns LRK and the completed LRDIAG/COMMENT/PRREC/RXGAP/RXCOST criteria. Shared records
+**LEVEL-L-RXAS-COST-01 — startup/generated scaling diagnosis complete; no repair selected.** The
+[authoritative toolchain plan](../research/level-l/toolchain/PLAN.md#current-action--startup-and-generated-rxas-scaling-diagnosis)
+owns RXSG and the completed LRK/LRDIAG/COMMENT/PRREC/RXGAP/RXCOST criteria. Shared records
 avoid derivation/AST construction for physical RXAS; request-local comment
 preparation shares exact shields and filters opener candidates. Those repairs
 retain grammar/source/metadata identity, atomic lifecycle and unchanged
@@ -156,10 +156,26 @@ installation, platform or sanitizer campaign is commissioned.
 
 Disposition: the shared-record, comment and three-part LR increments are locally
 qualified on macOS ARM64 for their selected generic/library/fixed RXAS controls.
-Query caching and new indexing remain excluded. The native gap,
-owned publication/copy cost and startup attribution remain open. Help excludes
-service/grammar preparation, while loading/linking/runtime preparation/module
-initialization/teardown remain unpartitioned; profiler bookkeeping is separate.
+The accepted small hand case remains a control, not a tuning target. RXSG found
+no material accidental startup mistake, without absence proof: retained-debug
+closure/metadata load/decode/link dominates, while preparation/init/teardown do
+not explain the main delay. The packed command already strips its own source/
+TRACE, a different mode. The plan owns detailed method limits and findings.
+
+Same-code/same-byte metadata doses show token/record-volume cost; each dose's
+probed output/accounting matches its plain control, with canonical native/L
+disassembly and runtime targets passing. Direct records is the largest measured
+assembly stage, but counts/phase ranks are not CPU shares or general complexity
+proof. The main source cause is `llfront`/`llcfg` normal form: separate token,
+capture, binary-sequence and left-choice/list nonterminals induce linear helper
+reductions even tree-free, with exactly reconciled lookup counts. Native Lemon
+expresses the terminals directly; no removable benefit is established.
+
+Shared compaction is unselected and must preserve captures, spans, barriers and
+published raw-tree identities. The separate flat-record/physical/owned-publication/
+caller materialization boundary remains unproved. No repair, cache/index or API
+change follows; grammar, source metadata, owned APIs and unchanged caps remain
+binding. The native gap and detailed startup/copy attribution remain open.
 Legacy-equivalent optimization has not started. This is a nonrepresentative
 single-tool investigation with no corresponding RexxCPS workload. The Level L
 research exception applies; no production replacement or broader performance
