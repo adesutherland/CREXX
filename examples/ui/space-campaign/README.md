@@ -261,6 +261,15 @@ The first playable should establish these observable behaviours:
     what each headquarters knew through received reports. It does not refer to
     the game referee in the narrative. This offline path uses Sol medium; the
     asynchronous live observer in criterion 15 remains separate.
+22. A headless model session configures provider, model, reasoning level and
+    call budget separately for the opposing commander and selected captains.
+    The game opens a tick after delivery, gives each effect only its role
+    projection and a correlation ID, admits at most one timely proposal per
+    effect, and records prompt identity, response, admission and resolved tick.
+    Routine ship action stays deterministic between new orders, arrivals,
+    contacts, damage and ammunition thresholds. Failed, stale, duplicate and
+    cancelled effects cannot change an already resolved tick. A complete
+    recorded session replays to the same observer outcome without a model call.
 
 The Level G referee owns game state, side-specific knowledge, orders, time
 advancement, and outcomes. A UI-free simulation coordinator owns the tick
@@ -316,9 +325,10 @@ to Union HQ, including local status radio and scout-carried reports, with the
 observation and receipt times. Ship and League decisions currently use bounded,
 deterministic policies fed only by their role inputs in the UI-free simulation;
 the displayed summary is also deterministic. The separate headless playtest
-can use a local LLM for the Union player and adviser. Model-backed captains,
-the opposing commander, asynchronous inference and replayable model decisions
-are not yet connected to the game session.
+can use a local LLM for the Union player and adviser. A separate headless
+session now connects a model-backed League commander and selected captains
+through correlated effects and replay. The ANSI host still uses deterministic
+policies; its staff advisers and UI effect path are not yet model-backed.
 The deterministic captain policy reacts to a delivered `hold` order but does
 not yet interpret other free-text retasking, so a playtest player's accepted
 order should not be mistaken for execution.
@@ -359,6 +369,46 @@ This is the foundation for promotions and transfers. Later
 campaign balance may give each side a limited number of exceptional officers
 whose model reasoning budget or decision opportunities differ; the capability
 and scarcity rules remain to be designed and tested.
+
+## Model-backed controlled session
+
+The [model configuration](model_session.json) selects provider, model,
+reasoning level, output limit, call budget and timeout for the League commander
+and selected captains. `openai` uses the [Responses API](https://developers.openai.com/api/reference/resources/responses/methods/create)
+and `OPENAI_API_KEY`; its `reasoning` field sets model effort.
+`ollama` uses `OLLAMA_URL` (default `http://127.0.0.1:11434`); `deterministic`
+spends no model calls. The Ollama adapter does not currently map the `reasoning`
+field to a local model option. Change the captain `ships` list and per-ship `max_calls`
+to control which decisions use a model. The committed example uses Sol for the
+League commander and Luna for the League raider and Union escort. Provider
+credentials stay in the process environment, outside the session record.
+
+```sh
+python3 examples/ui/space-campaign/model_session.py \
+  --build cmake-build-ui --output /tmp/prospect-model-session.jsonl
+python3 examples/ui/space-campaign/model_session.py \
+  --build cmake-build-ui --replay /tmp/prospect-model-session.jsonl \
+  --output /tmp/prospect-model-replay.jsonl
+cmp /tmp/prospect-model-session.jsonl /tmp/prospect-model-replay.jsonl
+```
+
+The headless runner sends the same two Union opening orders in each controlled
+game. After each delivery phase, the UI-free simulation freezes a League
+briefing and each captain's own projection under correlation tickets. The
+runner calls configured providers concurrently only for a new delivered
+message, arrival, contact, damage or ammunition threshold, or for a League
+opening order or newly received HQ report. The game admits each timely proposal
+once; rejected, cancelled, duplicate or late proposals cannot mutate a
+resolved tick. Other ship turns use the existing deterministic policy. A failed
+captain effect uses that policy with explicit `fallback` provenance; a failed
+League order makes no new order. The JSONL records prompt and projection hashes,
+raw responses, admissions and each closed tick's observer-witness hash. Replay
+checks those identities and hashes without provider calls. The file is a
+trusted observer record and must not be supplied to an active role.
+
+This is the first headless model-effect slice of SC-STEP04. The ANSI UI,
+staff-adviser effects, general standing-order interpretation and full
+asynchronous UI session lifecycle remain open for that step.
 
 For a witnessed local-model session, first build
 `example_ui_space_campaign_playtest`, then run:
@@ -475,7 +525,7 @@ playable's acceptance conditions. The development sequence is:
 | SC-STEP01 | Fix and hand-play the bounded rules, including the engagement table and at least two distinct campaign outcomes. | done |
 | SC-STEP02 | Build the Level G referee, UI-free tick coordinator, per-ship inbox and reasoned diary, courier packets and received HQ reports, event queue, role-specific knowledge and replay; check valid and invalid actions and hidden-state isolation. | in progress: referee, HQ and captain packets, received-report display and reasoned diary implemented; full replay open |
 | SC-STEP03 | Add one ANSI session for orders, dated reports and staff status; check a real terminal journey and cleanup. | done for fixed order choices |
-| SC-STEP04 | Connect model-backed opposing commander, both ranked staff advisers and both sides' captains through game-owned correlated effects; invoke captains on delivered orders, arrivals, contacts, damage and ammunition thresholds, with recorded proposals, admission and effects. Check success, stale, failure and cancellation. | todo |
+| SC-STEP04 | Connect model-backed opposing commander, both ranked staff advisers and both sides' captains through game-owned correlated effects; invoke captains on delivered orders, arrivals, contacts, damage and ammunition thresholds, with recorded proposals, admission and effects. Check success, stale, failure and cancellation. Serves criterion 22. | in progress: first headless commander and selected-captain provider/replay slice; full staff, UI effect and lifecycle qualification remain open |
 | SC-STEP05 | Add game-specific GTK and browser projections and qualify their selected delivery routes after the first playable is stable. | todo |
 | SC-STEP06 | Define the captain/staff action skill, add explicit store/relay/deliver packet operations and sealed projection, then run a witnessed headless LLM-player scenario. Serves criteria 10-12. | done for the local playtest path |
 | SC-STEP07 | Add a standard readable playtest transcript with a separate referee witness, and verify that witness state never enters role prompts. Serves criterion 12. | done for the local playtest path |

@@ -115,6 +115,12 @@ if(BUILD_TESTING)
                 COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test_campaign_chronicle.py)
         set_tests_properties(ui_space_campaign_chronicle PROPERTIES TIMEOUT 10
                 LABELS "examples;game;campaign")
+        add_test(NAME ui_space_campaign_model_session
+                COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test_model_session.py)
+        set_tests_properties(ui_space_campaign_model_session PROPERTIES TIMEOUT 20
+                LABELS "examples;game;campaign"
+                ENVIRONMENT "SPACE_CAMPAIGN_TEST_BUILD=${CMAKE_BINARY_DIR}"
+                CREXX_PREP_TARGETS "example_ui_space_campaign_playtest;rxvm")
         add_test(NAME ui_space_campaign_ansi_pty
                 COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test_ansi.py
                         --build ${CMAKE_BINARY_DIR} --source ${CMAKE_SOURCE_DIR})

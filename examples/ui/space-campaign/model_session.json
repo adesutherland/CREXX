@@ -1,0 +1,22 @@
+{
+  "version": "SC-MODELS-1",
+  "roles": {
+    "league_commander": {
+      "provider": "openai",
+      "model": "gpt-6-sol",
+      "reasoning": "low",
+      "max_output_tokens": 600,
+      "max_calls": 2,
+      "timeout_seconds": 90
+    },
+    "captain": {
+      "provider": "openai",
+      "model": "gpt-6-luna",
+      "reasoning": "low",
+      "max_output_tokens": 450,
+      "max_calls": 2,
+      "timeout_seconds": 60,
+      "ships": ["league-raider", "union-escort"]
+    }
+  }
+}

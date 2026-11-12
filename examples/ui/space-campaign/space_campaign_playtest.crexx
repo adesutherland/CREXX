@@ -6,6 +6,9 @@ import rxjson
 import space_campaign_simulation
 
 game = .campaign_simulation(1)
+target = .int
+body = .string
+ticket = .int
 service_cursor = 0
 witness = game.referee_witness(service_cursor)
 say "WITNESS " || witness
@@ -28,9 +31,34 @@ do forever
       else accepted = game.issue_human_message(target, body)
     end
   end
+  else if kind = "open_model_tick" then accepted = game.begin_model_tick()
+  else if kind = "league_order" then do
+    ticket = jsonget(request, "ticket") as .int
+    target = jsonget(request, "target") as .int
+    body = jsonget(request, "text")
+    accepted = game.submit_league_order(ticket, target, body)
+  end
+  else if kind = "captain_action" then do
+    ticket = jsonget(request, "ticket") as .int
+    ship = jsonget(request, "ship") as .int
+    course = jsonget(request, "course")
+    posture = jsonget(request, "posture")
+    destination = jsonget(request, "destination") as .int
+    reason = jsonget(request, "reason")
+    accepted = game.submit_captain_action(ticket, ship, course, posture, destination, reason)
+  end
+  else if kind = "cancel_effect" then accepted = game.cancel_model_effect(jsonget(request, "ticket") as .int)
+  else if kind = "commit_model_tick" then do
+    accepted = game.finish_model_tick()
+    if accepted = 1 then do
+      witness = game.referee_witness(service_cursor)
+      say "WITNESS " || witness
+      service_cursor = jsonget(witness, "service_cursor") as .int
+    end
+  end
   else if kind = "advance" then do
     count = jsonget(request, "ticks") as .int
-    if count >= 1 & count <= 8 & game.outcome() = "" then do
+    if count >= 1 & count <= 8 & game.outcome() = "" & \game.model_tick_open() then do
       accepted = 1
       do step = 1 to count
         call game.step()
@@ -41,5 +69,7 @@ do forever
       end
     end
   end
-  say 'STATE {"accepted":' || accepted || ',"briefing":' || game.human_briefing() || ',"outcome":' || jsonquote(game.outcome()) || '}'
+  effect_view = '{"tick":' || game.tick() || ',"effects":[]}'
+  if kind = "open_model_tick" & accepted = 1 then effect_view = game.model_effects()
+  say 'STATE {"accepted":' || accepted || ',"briefing":' || game.human_briefing() || ',"outcome":' || jsonquote(game.outcome()) || ',"model_effects":' || effect_view || '}'
 end
