@@ -23,6 +23,8 @@ import llannotation
 import llflow
 import llir
 import lllanguage
+import lllrgen
+import llrecords
 
 /** Compile one specification without file I/O or output side effects. The
  * returned Level L output owns its bytes; failed requests expose no artifact.
@@ -51,12 +53,16 @@ request: class
   _lexcache = .lexicalcapsule
   _recordmode = .string
   _recordbundle = .binary
+  _recordactions = .string
+  _actionprogram = .binary
+  _actionmanifest = .binary[]
   *: factory
-    arg source = .binary, format = 'rxas', filename = '<source>', limits = .lllimits..policy(), rxl = 0, bytes = 67108864, ?lexical = .binary, workers = 0, records = 'canonical'
+    arg source = .binary, format = 'rxas', filename = '<source>', limits = .lllimits..policy(), rxl = 0, bytes = 67108864, ?lexical = .binary, workers = 0, records = 'canonical', recordactions = 'generic'
     _source = source; _format = format; _filename = filename; _limits = limits; _rxl = rxl; _bytes = bytes; _ready = 0
     _lexicalenabled = ?lexical; _reused = 0
     _workers = workers; _workersused = 0
     _recordmode = records
+    _recordactions = recordactions
     if ?lexical then _candidate = lexical
     return
   run: method = .void
@@ -69,6 +75,12 @@ request: class
     end
     else if (_recordmode == 'canonical' | _recordmode == 'compact') = 0 then do
       call fail('LL_USAGE: record profile must be canonical or compact'); _status = 2
+    end
+    else if (_recordactions == 'generic' | _recordactions == 'generated') = 0 then do
+      call fail('LL_USAGE: record actions must be generic or generated'); _status = 2
+    end
+    else if _recordactions == 'generated' & format == 'graph' then do
+      call fail('LL_USAGE: generated record actions require a language artifact'); _status = 2
     end
     else if _recordmode == 'compact' & format == 'graph' then do
       call fail('LL_USAGE: compact records require a generated language artifact'); _status = 2
@@ -133,6 +145,9 @@ request: class
       if doc.run() = 4 then call fail(filename || ': ' || doc.error())
       else call fail(filename || ': LL_GRAMMAR: ' || doc.error())
       return 1
+    end
+    if _recordactions == 'generated' & (doc.root() < 1 | doc.backend() <> 'lr1' | doc.regiontoken() >= 0) then do
+      call fail('LL_RECORD_ACTIONS: generated actions require a static nonregional LR1 parser'); return 1
     end
     if _recordmode == 'compact' & (doc.root() = 0 | doc.backend() <> 'lr1' | doc.regiontoken() >= 0) then do
       call fail('LL_RECORD_COMPACT: generated nonregional LR1 parser required'); return 1
@@ -309,6 +324,9 @@ request: class
       end
     end
     call line('import lllanguage')
+    if _recordactions == 'generated' then do
+      call line('import rxfnsb'); call line('import llcore'); call line('import lllr'); call line('import llrecords'); call line('import lllimits')
+    end
     do d = 1 to doc.declarations()
       if doc.declarationtype(d) = 'properties' then do
         call line('import llannotation'); call line('import llast'); leave
@@ -324,9 +342,15 @@ request: class
       call line("  constant FROZEN_LANGUAGE = '" || bin2x(prepared_image) || "'x as .binary")
       if _recordmode == 'compact' then do
         call line("  constant FROZEN_RECORDS = '" || bin2x(_recordbundle) || "'x as .binary")
-        call line('  return lllanguage..compiledrecords(FROZEN_LANGUAGE,FROZEN_RECORDS)')
+        if _recordactions == 'generated' then call line('  return lllanguage..compiledactions(FROZEN_LANGUAGE,FROZEN_RECORDS,.record_actions(),1,67108864)')
+        else call line('  return lllanguage..compiledrecords(FROZEN_LANGUAGE,FROZEN_RECORDS)')
+      end
+      else if _recordactions == 'generated' then do
+        call line('  empty = .binary')
+        call line('  return lllanguage..compiledactions(FROZEN_LANGUAGE,empty,.record_actions(),0,67108864)')
       end
       else call line('  return lllanguage..compiled(FROZEN_LANGUAGE)')
+      if _recordactions == 'generated' then call actionfragments(doc)
       call servicesource(doc)
       return 0
     end
@@ -461,6 +485,7 @@ request: class
         recordsource = lllanguage..compiled(canonical)
         _recordbundle = recordsource.recordimage(reference canonical,1000000,67108864,limits)
       end
+      if _recordactions == 'generated' then call prepareactions(reference canonical,limits)
       return canonical
     on signal as problem
       call fail(problem.message())
@@ -470,7 +495,13 @@ request: class
 
   assemblyclasses: method = .void
     arg doc_ref = reference .llfront..document
+    full = .string
     doc = dereference doc_ref
+    if _recordactions == 'generated' then do
+      full = lower(doc.module()) || '.record_actions'
+      call line('.meta ' || asmquote(full) || '="b" ".unknown" .class')
+      call line('.meta ' || asmquote(full) || '="lllr.recordengine" .implements')
+    end
     do d = 1 to doc.declarations()
       if doc.declarationtype(d) <> 'properties' then iterate
       full = lower(doc.module()) || '.' || lower(doc.declarationname(d))
@@ -485,20 +516,67 @@ request: class
     doc = dereference doc_ref; image = dereference image_ref
     call assemblyclasses(doc_ref)
     call line('.globals=0')
-    if _recordmode == 'compact' then call line('language() .locals=10 .expose=' || doc.module() || '.language')
+    if _recordactions == 'generated' then call line('language() .locals=12 .expose=' || doc.module() || '.language')
+    else if _recordmode == 'compact' then call line('language() .locals=10 .expose=' || doc.module() || '.language')
     else call line('language() .locals=8 .expose=' || doc.module() || '.language')
     call line('  .meta ' || asmquote(doc.module() || '.language') || '="b" ".lllanguage..definition" language() ""')
-    call asmload(7,'0x' || bin2x(image),256)
-    if _recordmode == 'compact' then do
+    if _recordactions == 'generated' then do
+      call asmcall(4,lower(doc.module()) || '.record_actions.§factory',0)
+      call line('  copy r9,r4'); call line('  settp r9,256')
+      call asmload(7,'0x' || bin2x(image),256)
+      if _recordmode == 'compact' then call asmload(8,'0x' || bin2x(_recordbundle),256)
+      else do; call line('  load r0,0'); call line('  bresize r8,r0'); call line('  settp r8,256'); end
+      call asmload(10,(_recordmode == 'compact') as .string,256)
+      call asmload(11,'67108864',256)
+      call asmcall(4,'lllanguage.compiledactions',5)
+    end
+    else if _recordmode == 'compact' then do
+      call asmload(7,'0x' || bin2x(image),256)
       call asmload(8,'0x' || bin2x(_recordbundle),256)
       call asmload(9,'67108864',256)
       call asmcall(4,'lllanguage.compiledrecords',3)
     end
-    else call asmcall(4,'lllanguage.compiled',1)
+    else do; call asmload(7,'0x' || bin2x(image),256); call asmcall(4,'lllanguage.compiled',1); end
     call line('  ret r4')
-    if _recordmode == 'compact' then call asmimport('lllanguage.compiledrecords')
+    if _recordactions == 'generated' then call asmimport('lllanguage.compiledactions')
+    else if _recordmode == 'compact' then call asmimport('lllanguage.compiledrecords')
     else call asmimport('lllanguage.compiled')
+    if _recordactions == 'generated' then call actionfragments(doc)
     call serviceassembly(doc)
+    return
+  /** Prepare the same admitted semantic plan used by generic records. Code
+   * emission is generation-only; no plan compiler executes in a source parse.
+   * Explicit program transfer uses the remainder of this preparation owner. */
+  prepareactions: method = .void
+    arg canonical_ref = reference .binary, limits = .lllimits..policy
+    canonical = dereference canonical_ref
+    owner = .lllanguage..definition
+    plan = .llrecords..plan
+    profile = _recordmode == 'compact'
+    if profile then owner = lllanguage..compiledrecords(canonical,_recordbundle)
+    else owner = lllanguage..compiled(canonical)
+    if profile then plan = owner.compactrecordplan(1000000,67108864,limits)
+    else plan = owner.recordplan(1000000,67108864,limits)
+    if plan.status() <> 0 then do; call fail(plan.error()); return; end
+    extent = plan.programsize()
+    remainingwork = 1000000 - plan.usedwork(); remainingbytes = 67108864 - plan.usedbytes()
+    if extent > remainingwork | extent > remainingbytes then do; call fail('LL_RESOURCE_LIMIT: generated action program transfer'); return; end
+    _actionprogram = plan.program()
+    _actionmanifest = lllanguage..recordmanifest(canonical_ref,reference _recordbundle,profile,remainingbytes - extent)
+    return
+  /** One tool-only fragment publication, bounded by the remaining ordinary
+   * output owner. Generated consumers import only existing runtime owners. */
+  actionfragments: method = .void
+    arg doc = .llfront..document
+    writer_ref = reference _writer; writer = dereference writer_ref
+    remaining = _bytes - writer.bytes()
+    if remaining < 1 then do; call fail('LL_RESOURCE_LIMIT: generated action output'); return; end
+    emitter = .lllrgen..emission(_format,doc.module(),_actionprogram,_actionmanifest,1,remaining)
+    call emitter.run()
+    if emitter.error() <> '' then do; call fail(emitter.error()); return; end
+    fragments = .string[]
+    fragments = emitter.lines()
+    do i = 1 to fragments[0]; call line(fragments[i]); end
     return
   quoted: method = .string
     arg text = .string

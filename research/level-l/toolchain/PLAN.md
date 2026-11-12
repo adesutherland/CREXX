@@ -132,7 +132,7 @@ after the frozen AST reaches its stable owner; the contract reports status/error
 usage and kind IDs, and `at(node,kindID)` binds a view with `text(ordinal)`,
 `node()` and `valid()`. Views anchor the storage reference/content identity/
 generation independently of the contract's lifetime. Opt-in `--ast-text-views`
-(default off) emits `module..ast_textviews(reference tree,work,bytes)` and
+(default off) emits `.module..ast_textviews(reference tree,work,bytes)` and
 `entry_view.get_name()` / `number_view.get_spelling()` facades over one selected
 node binding. Tool-only `llastviewgen` emits those fragments from primitive
 schema bytes/kind/field arrays, with no generated-runtime helper import.
@@ -179,7 +179,7 @@ selected in advance; the research performance exception and finite QA remain.
 | Stable step | Status, dependencies and boundary |
 |---|---|
 | **GAV-STEP01 — done** | Approval and coordinator/peer review cover the exact selector/binding/emitter and frozen-view contracts, source ownership, independent hand shapes, code-size/bootstrap bounds and emitted-code ceiling before product logic; AC01–06. |
-| **GAV-STEP02 — active** | Frozen-owner ordinal-text runtime and its direct unit have selected local checks; generated facades and inclusive comparison remain open. Preserve that coherent API in a minimum-green checkpoint while the parser emitter continues, then complete generated parser/view integration and the joint early Release comparison and STOP before wider QA; depends STEP01, AC01–05. |
+| **GAV-STEP02 — active** | Ordinal-text runtime/direct unit are locally qualified in their checkpoint. Generated parser actions pass minimum local controls in both B/RXAS formats; full static hand/G and early Release evidence remain open. AST facade/CLI integration is pending. Complete the generated-view checkpoint and joint early Release comparison and STOP before wider QA; depends STEP01, AC01–05. |
 | **GAV-STEP03 — todo** | Only after accepting the checkpoint, complete finite affected checks and opt-in delivery, reconcile docs, remove scratch and commit accepted closeout; depends STEP02, AC01–06. |
 
 <a id="current-action--partial-materialisation-rollback"></a>

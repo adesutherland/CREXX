@@ -3828,7 +3828,7 @@ Messages identify the original grammar file and source location.
 
 ```text
 rxlang specification.crexx [--rxas|--graph] [--records canonical|compact]
-       [--limit name=count]
+       [--record-actions generic|generated] [--limit name=count]
        [--lexer-in PATH] [--lexer-out NEWPATH] [--lexer-workers 0|1|2|4|8]
 rxlang --limits
 ```
@@ -3861,6 +3861,13 @@ the canonical grammar, raw-tree or AST interfaces. Compact construction must
 succeed under the existing generation limits; input requests never rebuild LR
 tables or silently choose another profile. Missing or unknown selector values
 and repeated selectors are usage errors.
+
+`--record-actions` selects RECORD semantic execution for static nonregional LR
+grammars. The default `generic` reads prepared numeric recipes. `generated`
+emits executable actions for the selected canonical or compact RECORD profile;
+ordinary tree/AST construction and manipulation stay generic. This selector
+appears at most once and requires exactly `generic` or `generated`. It does not
+change lexical matching or permit input requests to rebuild parser tables.
 
 `--lexer-workers` selects cold DFA construction: 0 is serial (the command's
 default), while 1, 2, 4 and 8 use that many local worker shards. An explicit
@@ -4174,7 +4181,10 @@ end
 
 Here source is `.binary`. Formats are `rxas`, `crexx` and `graph`; optional
 arguments are `limits=.lllimits..policy()`, `rxl=0`, `bytes=67108864`, and a
-trailing optional `lexical=.binary` followed by `workers=0` (0, 1, 2, 4 or 8).
+trailing optional `lexical=.binary` followed by `workers=0` (0, 1, 2, 4 or 8),
+`records='canonical'` (`canonical` or `compact`) and
+`recordactions='generic'` (`generic` or `generated`). These selectors have the
+same meaning as `--records` and `--record-actions`.
 Set `rxl=1` for a short-form specification whose OPTIONS header is optional;
 the command selects this automatically for `.rxl` filenames. `filename` supplies
 the logical source name for diagnostics and does not open a file.

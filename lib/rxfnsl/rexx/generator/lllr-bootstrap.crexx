@@ -1,0 +1,41 @@
+/* cREXX License (MIT). Build-only receiving driver for the shared LR emitter. */
+options levelb
+import rxfnsb
+import lllrgen
+
+main: procedure = .int
+  arg argv = .string[]
+  if argv[0] <> 2 then do; say 'usage: lllr-bootstrap TEMPLATE OUTPUT'; return 2; end
+  /* OUTPUT is private CMake staging, not the published source. Preflight the
+   * template before touching it; the caller publishes only an exit-zero run. */
+  markers = 0; line = .string; i = .int; status = .int
+  readable = lines(argv[1])
+  if readable < 0 then do; say 'LL_KERNEL_TEMPLATE: cannot read template'; return 2; end
+  do while readable > 0
+    line = linein(argv[1]); markers = markers + countstr('@LLLR_KERNEL_BODY@',line)
+    readable = lines(argv[1])
+  end
+  call lineout argv[1]
+  if readable < 0 | markers <> 1 then do; say 'LL_KERNEL_TEMPLATE: exactly one body marker required'; return 2; end
+  empty = .binary; manifest = .binary[]
+  emitter = .lllrgen..emission('crexx','lllr',empty,manifest,0,67108864)
+  call emitter.run()
+  if emitter.error() <> '' then do; say emitter.error(); return 2; end
+  bodylines = .string[]
+  bodylines = emitter.lines()
+  do while lines(argv[1]) > 0
+    line = linein(argv[1])
+    if pos('@LLLR_KERNEL_BODY@',line) > 0 then do
+      do i = 1 to bodylines[0]
+        status = lineout(argv[2],bodylines[i])
+        if status <> 0 then do; say 'LL_KERNEL_OUTPUT: cannot write staged source'; return 2; end
+      end
+    end
+    else do
+      status = lineout(argv[2],line)
+      if status <> 0 then do; say 'LL_KERNEL_OUTPUT: cannot write staged source'; return 2; end
+    end
+  end
+  call lineout argv[1]
+  call lineout argv[2]
+  return 0

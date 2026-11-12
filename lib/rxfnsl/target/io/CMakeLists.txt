@@ -21,15 +21,23 @@ set_property(CACHE CREXX_RXAS_GRAMMAR_LEXER_WORKERS PROPERTY STRINGS 0 1 2 4 8)
 if(NOT CREXX_RXAS_GRAMMAR_LEXER_WORKERS MATCHES "^(0|1|2|4|8)$")
   message(FATAL_ERROR "CREXX_RXAS_GRAMMAR_LEXER_WORKERS must be 0, 1, 2, 4 or 8")
 endif()
+set(CREXX_RXAS_GRAMMAR_RECORD_ACTIONS "generic" CACHE STRING
+  "RXAS RECORD semantic execution: generic recipes or generated inline actions")
+set_property(CACHE CREXX_RXAS_GRAMMAR_RECORD_ACTIONS PROPERTY STRINGS generic generated)
+if(NOT CREXX_RXAS_GRAMMAR_RECORD_ACTIONS STREQUAL "generic" AND
+    NOT CREXX_RXAS_GRAMMAR_RECORD_ACTIONS STREQUAL "generated")
+  message(FATAL_ERROR "CREXX_RXAS_GRAMMAR_RECORD_ACTIONS must be generic or generated")
+endif()
 
 # The prepared L grammar is build input; no parsing request invokes a tool.
 set(_grammar "${CMAKE_CURRENT_BINARY_DIR}/llrxasgrammar.rxas")
 set(_grammar_stamp "${_grammar}.generation.stamp")
 set(_records_profile compact)
 set(_records_profile_file "${_grammar}.records-profile")
-# The output profile is a build dependency, not part of lexical semantics.
-# Make must also rebuild when the same generator switches record profiles.
-file(GENERATE OUTPUT "${_records_profile_file}" CONTENT "${_records_profile}\n")
+# Record profile/actions affect output freshness, not lexical semantics. Make
+# must also rebuild when the same generator switches these selections.
+file(GENERATE OUTPUT "${_records_profile_file}"
+  CONTENT "${_records_profile}\n${CREXX_RXAS_GRAMMAR_RECORD_ACTIONS}\n")
 set(_generator_identity "${CMAKE_BINARY_DIR}/langtools/bootstrap/source/generator.identity")
 # Full Unicode RXAS uses the maintained Classic grammar's finite DFA allowance.
 # Keep this build profile local and reuse the canonical output-owned lexer cache.
@@ -39,6 +47,7 @@ set(_generate_args
   -DLEVEL_L=$<TARGET_FILE:rxlang>
   -DSPEC=${CMAKE_CURRENT_SOURCE_DIR}/rxas.rxl -DOUTPUT=${_grammar} -DFORMAT=rxas
   -DRECORDS=${_records_profile}
+  -DRECORD_ACTIONS=${CREXX_RXAS_GRAMMAR_RECORD_ACTIONS}
   -DGENERATOR_LIMITS=dfa.states=16384 -DREUSE_LEXER=ON
   -DLEXER_WORKERS=${CREXX_RXAS_GRAMMAR_LEXER_WORKERS}
   -DGENERATOR_IDENTITY=${_generator_identity})

@@ -1,5 +1,5 @@
 # Selector usage errors must precede source I/O or generation. The deliberately
-# absent source keeps these three argument controls independent of a grammar.
+# absent source keeps these argument controls independent of a grammar.
 cmake_minimum_required(VERSION 3.24)
 function(reject expected)
   execute_process(COMMAND "${LEVEL_L}" records-selector-unused.rxl ${ARGN}
@@ -15,4 +15,7 @@ endfunction()
 reject("LL_USAGE: --records requires canonical or compact" --records)
 reject("LL_USAGE: record profile must be canonical or compact" --records invalid)
 reject("LL_USAGE: repeated --records" --records compact --records canonical)
+reject("LL_USAGE: --record-actions requires generic or generated" --record-actions)
+reject("LL_USAGE: record actions must be generic or generated" --record-actions invalid)
+reject("LL_USAGE: repeated --record-actions" --record-actions generated --record-actions generic)
 message(STATUS "RECORDS_SELECTOR|PASS")

@@ -153,13 +153,32 @@ RXAS instructions, or run a CFG optimizer. Native Lemon uses generated compiled
 C reduction actions instead. These are different execution mechanisms for
 constructing useful output, not different meanings of the input grammar.
 
-Numeric recipe execution is an implementation choice, not a requirement of
-shared Level L. A static generator could emit grammar-specific B semantic
-actions while retaining the generic runtime route for dynamically constructed
-grammars. That need not duplicate the LR recognition algorithm. Whether generated
-actions, their call/inlining shape and code size improve the complete consumer
-requires a separately selected design and comparison; this rollback does not
-implement or select that alternative.
+Numeric recipe execution is the default, not a requirement of shared Level L.
+`--record-actions generated` selects executable semantic actions for static
+nonregional LR RECORD consumers, in either canonical or compact profile. The
+dynamic-grammar route remains generic. Selection is explicit; unsupported
+generation or resource refusal does not silently choose another executor.
+
+The private primitive `lllrgen` emitter owns one finite LR control program and
+its B/RXAS lowerings. Native B bootstraps that `rxfnsb`-only tool and a receiving
+build driver before the L core. The driver replaces the single kernel marker
+in the maintained `lllr` template using private staging; CMake publishes only
+successful output. The same program supplies the generic core body and static
+grammar bodies. Generated copies are build artifacts, not separately maintained
+recognition algorithms, and user generation never invokes a source compiler.
+Only the generator tool carries `lllrgen`; generated modules import existing
+runtime owners. No prepared format, RXBIN, VM or ISA change is involved.
+
+Static actions use literal mapping/field/cardinality choices. A mapped reduction
+scans its capture frontier once into reusable selector buckets, then emits fields
+in declaration and encounter order. Identity, named/capture barriers, group spans,
+epsilon anchors, cardinality errors and atomic result publication remain duties.
+The generated whole-parse engine has no per-field or per-reduction callback.
+Generation, code size, loading, preparation and inclusive consumer costs require
+separate measurement; specialization alone establishes no saving.
+The static executor still owns one prepared plan/program snapshot per request
+for production/control metadata; specialized field actions do not remove that
+cost or the ordinary owned result publication.
 
 ## Generated compact RECORD profile
 
@@ -172,19 +191,16 @@ exports and ordinary CFG/raw-tree/AST behavior remain unchanged. These are
 generated-data contracts, not a new external prepared-image interchange route.
 
 The emitted grammar-definition factory loads frozen lexer/LR/mapping constants
-through the shared definition loader. It does
-not currently emit a grammar-specific hot parsing loop or per-production B
-semantic actions. The shared B runtime, compiled to RXBIN, performs table-driven
-LR recognition; its record mode additionally reads numeric semantic recipes to
-construct the declared output. Native Lemon is also table-driven, but its
-reduction actions are generated compiled C code. No input request constructs
-the grammar or LR tables.
+through the shared definition loader. With default generic actions, the shared
+B runtime performs table-driven LR recognition and reads numeric semantic recipes.
+Generated actions instead execute the specialized body described above. Native
+Lemon is also table-driven, with generated compiled C reduction actions. No input
+request constructs the grammar or LR tables.
 
 Ordinary LR tree/AST consumers retain the canonical recognizer and separate
 derivation/projection APIs. This compact record profile is one selected route,
 not a claim that every Level L tool or AST transformation interprets its input
-program. Generated semantic action specialization remains the unselected option
-described above. This does not describe every generated artifact: typed
+program. This does not describe every generated artifact: typed
 annotation facades already contain generated B accessor/construction code and
 delegate their storage algorithms to generic owners. AST construction uses its
 separate schema projector; later walks, rewrites and lowering are ordinary B
@@ -205,6 +221,23 @@ released. Replay shares remaining `parse.work` and `tree.entries`, using the
 parser's scalar `usedentries()` result; bytes are aggregated reports, not a
 parser byte cap. Resource/owner/configuration failures never replay, and replay
 never publishes fallback success. Canonical acceptance is a compact inconsistency.
+
+`compiledactions(canonical,bundle,engine,profile,bytes)` uses those same loaders
+and binds one stateless `lllr.recordengine` for canonical profile zero or compact
+profile one. Its four-part exact manifest contains the existing grammar/CFG/AST
+record key, selected LR image and directory, and compact derived layout or the
+canonical marker. It excludes unrelated lexer bytes. `recordmanifest` is the
+cold generation convenience over these prevalidated artifacts; checked external
+data loading remains separate. Compact loading and exact extent/BINEQ pairing
+share one preparation byte budget.
+
+Execution borrows the request's actual anchored token stream, including any
+consumer-supplied synthetic tokens. One whole-parse call fills a caller-owned
+`recordreport`; a scoped result-slot link publishes the existing semantic result
+once. The request retains that report and exports owned records only when asked,
+without caching an extracted copy of its vectors. Parser work and entry limits
+remain binding; reported parser bytes are not a new quota. Canonical rejection
+replay releases the failed report and uses the remaining existing allowances.
 
 The sibling supplements rather than replaces the canonical prepared artifact,
 so a smaller execution layout does not imply a smaller generated module or

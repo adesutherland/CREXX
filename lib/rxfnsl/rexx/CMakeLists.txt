@@ -5,6 +5,57 @@ if(CREXX_LEVEL_L_NOOPT)
   list(APPEND _ll_flags -n)
 endif()
 
+# A primitive tool-only emitter precedes the Level L core it generates. Never
+# add it or its receiving build driver to the runtime module inventory below.
+set(_ll_kernel_root "${CMAKE_CURRENT_BINARY_DIR}/generator")
+set(_ll_kernel_module "${_ll_kernel_root}/lllrgen.rxbin")
+set(_ll_kernel_driver "${_ll_kernel_root}/lllr-bootstrap-linked.rxbin")
+set(_ll_kernel_source "${_ll_kernel_root}/lllr.crexx")
+set(_ll_kernel_stamp "${_ll_kernel_source}.generation.qa-output")
+set(_ll_kernel_prepare "${CMAKE_CURRENT_SOURCE_DIR}/generator/prepare-lllr.cmake")
+crexx_add_import_root(lllrgen_base_imports
+  DIRECTORY "${_ll_kernel_root}/base-imports" OUTPUT_VARIABLE _ll_kernel_base_imports
+  FILES "${CMAKE_BINARY_DIR}/bin/library.rxbin" DEPENDS library)
+crexx_add_fixture_command(OUTPUT "${_ll_kernel_module}"
+  COMMAND ${CMAKE_COMMAND} -E make_directory "${_ll_kernel_root}"
+  COMMAND $<TARGET_FILE:rxc> ${_ll_flags} -x --no-exe-import
+    -i "${_ll_kernel_root}/base-imports" -o "${_ll_kernel_root}/lllrgen"
+    "${CMAKE_CURRENT_SOURCE_DIR}/generator/lllrgen.crexx"
+  COMMAND $<TARGET_FILE:rxas> ${_ll_flags} "${_ll_kernel_root}/lllrgen"
+  DEPENDS rxc rxas lllrgen_base_imports ${_ll_kernel_base_imports}
+    "${CMAKE_CURRENT_SOURCE_DIR}/generator/lllrgen.crexx" VERBATIM)
+add_custom_target(lllrgen DEPENDS "${_ll_kernel_module}")
+set_property(TARGET lllrgen PROPERTY CREXX_BYTECODE_IMAGE "${_ll_kernel_module}")
+crexx_add_import_root(lllr_bootstrap_imports
+  DIRECTORY "${_ll_kernel_root}/driver-imports" OUTPUT_VARIABLE _ll_kernel_driver_imports
+  FILES "${CMAKE_BINARY_DIR}/bin/library.rxbin" "${_ll_kernel_module}"
+  DEPENDS library lllrgen)
+crexx_add_fixture_command(OUTPUT "${_ll_kernel_driver}"
+  COMMAND $<TARGET_FILE:rxc> ${_ll_flags} -x --no-exe-import
+    -i "${_ll_kernel_root}/driver-imports" -o "${_ll_kernel_root}/lllr-bootstrap"
+    "${CMAKE_CURRENT_SOURCE_DIR}/generator/lllr-bootstrap.crexx"
+  COMMAND $<TARGET_FILE:rxas> ${_ll_flags} "${_ll_kernel_root}/lllr-bootstrap"
+  COMMAND $<TARGET_FILE:rxlink> -s -o "${_ll_kernel_root}/lllr-bootstrap-linked"
+    "${_ll_kernel_root}/lllr-bootstrap" "${_ll_kernel_module}"
+    "${CMAKE_BINARY_DIR}/bin/library.rxbin"
+  DEPENDS rxc rxas rxlink lllr_bootstrap_imports ${_ll_kernel_driver_imports}
+    "${CMAKE_CURRENT_SOURCE_DIR}/generator/lllr-bootstrap.crexx" VERBATIM)
+set(_ll_kernel_prepare_args -DVM=$<TARGET_FILE:rxbvm> -DDRIVER=${_ll_kernel_driver}
+  -DTEMPLATE=${CMAKE_CURRENT_SOURCE_DIR}/lllr.crexx -DOUTPUT=${_ll_kernel_source})
+crexx_add_fixture_command(OUTPUT "${_ll_kernel_stamp}" BYPRODUCTS "${_ll_kernel_source}"
+  COMMAND ${CMAKE_COMMAND} ${_ll_kernel_prepare_args} -P "${_ll_kernel_prepare}"
+  COMMAND ${CMAKE_COMMAND} -E touch "${_ll_kernel_stamp}"
+  DEPENDS rxbvm "${_ll_kernel_driver}" "${CMAKE_CURRENT_SOURCE_DIR}/lllr.crexx" "${_ll_kernel_prepare}"
+  VERBATIM)
+if(CMAKE_GENERATOR MATCHES "^Ninja")
+  add_custom_target(lllr_kernel_source DEPENDS "${_ll_kernel_stamp}")
+else()
+  add_custom_target(lllr_kernel_source
+    COMMAND ${CMAKE_COMMAND} ${_ll_kernel_prepare_args} -DONLY_IF_MISSING=ON
+      -P "${_ll_kernel_prepare}"
+    DEPENDS "${_ll_kernel_stamp}" VERBATIM)
+endif()
+
 set(RXFNSL_REXX_MODULES
   lllimits llprepared lludata llproperties llir llirservices
   llcore llcheck llcap llcfg lllr llmunch llproject llstage llcharset
@@ -20,6 +71,7 @@ foreach(_module IN LISTS RXFNSL_REXX_MODULES)
     DEPENDS "${CMAKE_CURRENT_BINARY_DIR}/${_module}.rxbin")
   list(APPEND RXFNSL_REXX_TARGETS rxfnsl_${_module})
 endforeach()
+add_dependencies(rxfnsl_lllr lllr_kernel_source)
 
 set(_rxfnsl_import_root "${CMAKE_CURRENT_BINARY_DIR}/imports")
 crexx_add_import_root(rxfnsl_imports
@@ -75,6 +127,9 @@ foreach(_binfile IN LISTS RXFNSL_REXX_BINS)
   endif()
 
   set(_module_source "${CMAKE_CURRENT_SOURCE_DIR}/${_basename}.crexx")
+  if(_basename STREQUAL "lllr")
+    set(_module_source "${_ll_kernel_source}")
+  endif()
   if(_basename STREQUAL "lludata")
     set(_module_source "${_ll_data_source}")
   endif()

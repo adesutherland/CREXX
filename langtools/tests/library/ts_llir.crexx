@@ -561,12 +561,15 @@ corrupt: procedure = .string
 emission: procedure = .int
   out = .llir..writer(); call out.line('main:'); call out.indent(); call out.line('say "hello"',7); call out.dedent()
   part = out.section(); call part.write('tail'); section = part.finish(); call out.append(reference section)
+  failures = check(out.bytes() = 24,'writer exposes exact retained extent before output publication')
   result = out.finish()
   expected = 'main:' || '0a'x || '  say "hello"' || '0a'x || 'tail'
-  failures = check(result.text() = expected & result.origin(2) = 7,'chunk output, indentation, section and origin')
+  failures = failures + check(result.text() = expected & result.origin(2) = 7,'chunk output, indentation, section and origin')
   sink = .rejectsink()
   failures = failures + check(pos('test sink failure',result.stream(sink)) > 0,'sink failure reported')
-  out = .llir..writer(3); call out.write('four'); result = out.finish()
+  out = .llir..writer(3); call out.write('four')
+  failures = failures + check(out.bytes() = 0,'refused write retains no logical bytes before output publication')
+  result = out.finish()
   failures = failures + check(pos('LL_RESOURCE_LIMIT',result.error()) > 0 & result.bytes() = 0 & result.text() = '','emitter limit publishes no partial output')
   out = .llir..writer(); call out.indent(); result = out.finish()
   failures = failures + check(pos('unclosed',result.error()) > 0,'unbalanced indentation')

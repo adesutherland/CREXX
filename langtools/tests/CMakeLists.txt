@@ -57,6 +57,47 @@ crexx_add_import_root(langtools_ast_test_imports
   DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/ast-imports" OUTPUT_VARIABLE _ast_imports
   FILES "${CMAKE_BINARY_DIR}/bin/library.rxbin" "${CMAKE_BINARY_DIR}/bin/rxfnsl.rxbin"
   DEPENDS library rxfnsl)
+
+# One static RECORD executor over the unchanged maintained AST grammar. This
+# is an independent semantic/binding oracle, not another backend/mode matrix.
+set(_actions_dir "${CMAKE_CURRENT_BINARY_DIR}/record-actions")
+set(_actions_spec "${CMAKE_CURRENT_SOURCE_DIR}/ast-fixture.rxl")
+add_custom_command(OUTPUT "${_actions_dir}/ast_fixture.rxbin"
+  BYPRODUCTS "${_actions_dir}/ast_fixture.rxas"
+  COMMAND ${CMAKE_COMMAND} -DLEVEL_L=$<TARGET_FILE:rxlang>
+    -DSPEC=${_actions_spec} -DOUTPUT=${_actions_dir}/ast_fixture.rxas -DFORMAT=rxas
+    -DRECORDS=compact -DRECORD_ACTIONS=generated
+    -P "${CMAKE_CURRENT_SOURCE_DIR}/../cmake/generate.cmake"
+  COMMAND $<TARGET_FILE:rxas> "${_actions_dir}/ast_fixture"
+  DEPENDS rxlang rxas "${_actions_spec}" "${CMAKE_CURRENT_LIST_FILE}"
+    "${CMAKE_CURRENT_SOURCE_DIR}/../cmake/generate.cmake" VERBATIM)
+add_custom_target(levell_record_actions_grammar
+  DEPENDS "${_actions_dir}/ast_fixture.rxbin")
+crexx_add_import_root(levell_record_actions_imports
+  DIRECTORY "${_actions_dir}/imports" OUTPUT_VARIABLE _actions_imports
+  FILES "${CMAKE_BINARY_DIR}/bin/library.rxbin" "${CMAKE_BINARY_DIR}/bin/rxfnsl.rxbin"
+    "${_actions_dir}/ast_fixture.rxbin"
+  DEPENDS library rxfnsl levell_record_actions_grammar)
+add_custom_command(OUTPUT "${_actions_dir}/probe-linked.rxbin"
+  COMMAND $<TARGET_FILE:rxc> -x --no-exe-import -i "${_actions_dir}/imports"
+    -o "${_actions_dir}/probe" "${CMAKE_CURRENT_SOURCE_DIR}/record-actions-probe.crexx"
+  COMMAND $<TARGET_FILE:rxas> "${_actions_dir}/probe"
+  COMMAND $<TARGET_FILE:rxlink> -s -o "${_actions_dir}/probe-linked"
+    "${_actions_dir}/probe" "${_actions_dir}/ast_fixture.rxbin"
+    "${CMAKE_BINARY_DIR}/bin/rxfnsl.rxbin" "${CMAKE_BINARY_DIR}/bin/library.rxbin"
+  DEPENDS rxc rxas rxlink levell_record_actions_imports ${_actions_imports}
+    "${CMAKE_CURRENT_SOURCE_DIR}/record-actions-probe.crexx" VERBATIM)
+add_custom_target(levell_record_actions_probe
+  DEPENDS "${_actions_dir}/probe-linked.rxbin")
+add_dependencies(testlangtools levell_record_actions_probe)
+if(TARGET rxbvm)
+  add_test(NAME levell_record_actions_rxbvm
+    COMMAND $<TARGET_FILE:rxbvm> "${_actions_dir}/probe-linked.rxbin")
+  set_tests_properties(levell_record_actions_rxbvm PROPERTIES
+    FAIL_REGULAR_EXPRESSION "FAIL[|]|PANIC:" TIMEOUT 120 LABELS "library;level-l")
+  crexx_register_test_prep_targets(TESTS levell_record_actions_rxbvm
+    TARGETS levell_record_actions_probe rxbvm)
+endif()
 # Keep generated mappings under normal CI on every general parser backend.
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/ast-fixture.rxl")
 file(READ "${CMAKE_CURRENT_SOURCE_DIR}/ast-fixture.rxl" _ast_spec)
