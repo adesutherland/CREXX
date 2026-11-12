@@ -2,8 +2,9 @@
 import unittest
 from contextlib import redirect_stdout
 from io import StringIO
+import re
 
-from historical_review import ReviewError, extract_evidence, review_campaign
+from historical_review import ReviewError, _reduce_notes, extract_evidence, review_campaign
 from playtest_llm import emit
 
 
@@ -11,8 +12,11 @@ LOG = """The First Prospect — witnessed playtest
 Referee t0: assembly 0/8; union-carrier Aster/inner fuel:2 ammo:0 damage:0; union-escort Aster/inner fuel:2 ammo:2 damage:0; union-scout Aster/inner fuel:2 ammo:0 damage:0; league-raider Vey/inner fuel:2 ammo:3 damage:0; league-scout Vey/inner fuel:2 ammo:0 damage:0
 Union briefing t0: union-carrier system 1/zone 1 (seen t0); reports received: 0
 Referee t1: assembly 0/8; union-carrier Kestrel/outer fuel:1 ammo:0 damage:0; union-escort Kestrel/outer fuel:1 ammo:2 damage:0; union-scout Aster/inner fuel:2 ammo:0 damage:0; league-raider Kestrel/outer fuel:1 ammo:3 damage:0; league-scout Vey/inner fuel:2 ammo:0 damage:0
+  union-escort: hold/scan — Holding under the delivered screening order
+  Proposed order: {'target': 'union-escort', 'text': 'Hold at Kestrel'}
 Union briefing t1: union-carrier system 1/zone 1 (seen t0); reports received: 0
 Referee t2: assembly 8/8; union-carrier Kestrel/inner fuel:1 ammo:0 damage:1; union-escort Kestrel/inner fuel:1 ammo:2 damage:0; union-scout Aster/inner fuel:2 ammo:0 damage:0; league-raider Kestrel/inner fuel:1 ammo:0 damage:0; league-scout Vey/inner fuel:2 ammo:0 damage:0
+  union-escort: hold/scan — Holding under the delivered screening order
 Union briefing t2: union-carrier system 2/zone 3 (seen t1); reports received: 1
 End t2: union; 1 reports reached Union HQ
 """
@@ -34,14 +38,20 @@ class HistoricalReviewTests(unittest.TestCase):
         self.assertEqual(evidence.outcome, "ongoing")
         self.assertEqual(len(prompts), 2)
         for prompt in prompts:
-            self.assertIn("Referee t1:", prompt)
-            self.assertNotIn("Referee t2:", prompt)
+            self.assertIn("t1 (referee", prompt)
+            self.assertNotIn("t2 (referee", prompt)
             self.assertNotIn("End t2:", prompt)
 
     def test_terminal_review_requires_contiguous_witness_and_matching_outcome(self):
         evidence = extract_evidence(LOG)
         self.assertEqual((evidence.cutoff, evidence.outcome), (2, "union"))
         self.assertTrue(any("Union monitor activated" in anchor for anchor in evidence.anchors))
+        self.assertEqual(len(evidence.tick_notes), 3)
+        self.assertIn("union-carrier arrived in Kestrel", evidence.tick_notes[1])
+        self.assertIn("Hold at Kestrel", evidence.tick_notes[1])
+        self.assertIn("Holding under the delivered screening order", evidence.tick_notes[1])
+        self.assertNotIn("Holding under the delivered screening order", evidence.tick_notes[2])
+        self.assertNotIn("fuel:", evidence.tick_notes[1])
         with self.assertRaises(ReviewError):
             extract_evidence(LOG.replace("Referee t1:", "Referee t3:"))
         with self.assertRaises(ReviewError):
@@ -68,6 +78,13 @@ class HistoricalReviewTests(unittest.TestCase):
             review_campaign(LOG, wrong_outcome)
         self.assertEqual(len(attempts), 2)
 
+        def wrong_side(prompt):
+            return {"title": "False attribution", "outcome": "union",
+                    "account": "The League achieved the full assembly of 8/8 [t2], although Union ships had reached Kestrel [t1]. This unsupported attribution contradicts the referee's Union monitor result."}
+
+        with self.assertRaises(ReviewError):
+            review_campaign(LOG, wrong_side)
+
         def future_tick(prompt):
             return {"title": "Future account", "outcome": "ongoing",
                     "account": "The carrier reached Kestrel [t1]. This account wrongly cites a future terminal operation [t2], which is not part of the interim source available to the observer."}
@@ -81,6 +98,55 @@ class HistoricalReviewTests(unittest.TestCase):
 
         with self.assertRaises(ReviewError):
             review_campaign(LOG, future_line, as_of_tick=1)
+
+    def test_long_tick_ledger_uses_bounded_chapter_passes(self):
+        ships = ("union-carrier Aster/inner fuel:2 ammo:0 damage:0; "
+                 "union-escort Aster/inner fuel:2 ammo:2 damage:0; "
+                 "union-scout Aster/inner fuel:2 ammo:0 damage:0; "
+                 "league-raider Vey/inner fuel:2 ammo:3 damage:0; "
+                 "league-scout Vey/inner fuel:2 ammo:0 damage:0")
+        log = "The First Prospect — witnessed playtest\n" + "".join(
+            f"Referee t{tick}: assembly 0/8; {ships}\n"
+            f"  union-scout: outward/scan — moving at t{tick}\n"
+            for tick in range(26))
+        prompts = []
+
+        def model(prompt):
+            prompts.append(prompt)
+            if prompt.startswith("Summarize this bounded historian chapter"):
+                first = re.search(r"<notes>\n(?:Chapter )?t(\d+)", prompt).group(1)
+                return {"account": f"This interval records scout movement [t{first}]. "
+                        "The archive remains the authority for individual decisions."}
+            if "first historian wrote" in prompt:
+                return {"title": "Revision", "outcome": "ongoing", "issues": [],
+                        "account": "The scout continued its patrol [t0]. The witness records a series of tick decisions rather than a completed campaign. The condensed chapters are interpretive and do not establish a final victory."}
+            return {"title": "Draft", "outcome": "ongoing",
+                    "account": "The scout continued its patrol [t0]. The witness records an extended sequence of decisions without a terminal result. The source-linked tick notes remain available to check this compressed account."}
+
+        evidence, _, _ = review_campaign(log, model, as_of_tick=21,
+                                         note_budget=1200, prompt_char_limit=12000)
+        self.assertEqual(len(evidence.tick_notes), 22)
+        self.assertGreater(len(prompts), 2)
+        self.assertTrue(any(prompt.startswith("Summarize this bounded historian chapter") for prompt in prompts))
+        self.assertNotIn("fuel:", prompts[-1])
+        self.assertNotIn("Referee t21:", prompts[-1])
+        self.assertTrue(all("t22 (referee" not in prompt for prompt in prompts))
+        self.assertTrue(all(len(prompt) <= 12000 for prompt in prompts))
+
+    def test_busy_single_tick_splits_before_chapter_reduction(self):
+        note = "t0 (referee L2): " + "; ".join(
+            f"L{line} [t0] ship action {line}" for line in range(2, 130))
+        prompts = []
+
+        def chapter(prompt):
+            prompts.append(prompt)
+            return {"account": "This source period contains many simultaneous actions [t0]."}
+
+        result = _reduce_notes((note,), chapter, 1200)
+        self.assertTrue(result.startswith("Chapter t0-t0"))
+        self.assertGreater(len(prompts), 1)
+        self.assertTrue(all(len(prompt.split("<notes>\n", 1)[1].split("\n</notes>", 1)[0])
+                            <= 1200 for prompt in prompts))
 
 
 if __name__ == "__main__":

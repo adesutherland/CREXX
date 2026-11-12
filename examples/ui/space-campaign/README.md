@@ -206,6 +206,18 @@ The first playable should establish these observable behaviours:
     can also stop at a specified tick for an offline observer's interim study;
     full-state interim history is never supplied to active player or ship
     agents. Invalid or incomplete evidence and model failures are explicit.
+14. The historian first builds source-linked notes for each tick from changes,
+    decisions and delivered information, omitting repeated ship rosters. It
+    synthesizes those notes in a separate pass and uses bounded chapter
+    summaries when the notes exceed a model context budget. Every compression
+    retains its source period; the complete transcript remains the reviewable
+    authority. No observer summary enters an active role prompt.
+15. A historian observer can receive an immutable record only after a tick
+    closes. It runs on its own queue and may lag without delaying or changing
+    simulation resolution. Replayed tick IDs are idempotent; gaps remain
+    explicit. At campaign end, final synthesis waits for the observer to catch
+    up to the terminal tick. Historian drafts and hidden referee facts never
+    enter the player, staff or captain information projections.
 
 The Level G referee owns game state, side-specific knowledge, orders, time
 advancement, and outcomes. A UI-free simulation coordinator owns the tick
@@ -321,6 +333,24 @@ model prose is an interpretation and its factual claims still need review.
 The command checks contiguous referee ticks and all five ships at each tick.
 The harness escapes model-origin text onto one line so it cannot pose as a
 report or referee event. A separately edited transcript is not authenticated.
+For longer campaigns, the historian first makes source-linked notes by tick
+from state changes, delivered information and active decisions. Repeated ship
+rosters do not enter the model prompt. If those notes exceed the context budget,
+bounded chapter summaries reduce them before the campaign draft and revision.
+The complete transcript and the per-tick notes remain available for review;
+chapter and final prose remain model interpretations. The model call is a
+replaceable function, so a more capable historian agent can use the same
+evidence interface later. The local command currently caps source notes at
+10,000 characters and each complete model prompt at 20,000 characters;
+provider token limits still depend on its tokenizer and model configuration.
+
+The intended live route publishes a closed-tick observer record after the
+referee resolves that tick. A separate historian worker can write the tick
+note and periodically draft chapter histories while the next ticks run. Its
+queue is durable and ordered; a slow or failed historian does not block orders,
+captains or the referee. The final history waits for notes through the terminal
+tick, then performs its source-critical synthesis. That worker is not yet wired
+into the game runtime; the current command replays a completed transcript.
 
 ## Implementation sequence
 
@@ -338,6 +368,8 @@ playable's acceptance conditions. The development sequence is:
 | SC-STEP06 | Define the captain/staff action skill, add explicit store/relay/deliver packet operations and sealed projection, then run a witnessed headless LLM-player scenario. Serves criteria 10-12. | done for the local playtest path |
 | SC-STEP07 | Add a standard readable playtest transcript with a separate referee witness, and verify that witness state never enters role prompts. Serves criterion 12. | done for the local playtest path |
 | SC-STEP08 | Add an evidence-bounded retrospective historian function and local-LLM revision pass, exercise it on a complete campaign log, and check cutoff, outcome and role-isolation boundaries. Serves criterion 13. | in progress: local endgame and interim review paths work; model prose still needs factual review |
+| SC-STEP09 | Add per-tick source notes and bounded chapter reduction before campaign synthesis; check coverage and cutoff on long records. Serves criterion 14. | in progress: local tick notes, bounded prompts and synthetic long-record checks done; real long-campaign chapter quality open |
+| SC-STEP10 | Connect a separate historian worker to closed-tick records with ordered replay, idempotent catch-up and a terminal synthesis barrier. Serves criterion 15. | todo |
 
 SC-STEP01–04 together constitute the first playable. The larger discovery,
 mining and multi-system campaign remains open beyond it.
