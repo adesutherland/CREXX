@@ -10,6 +10,7 @@ import sys
 import urllib.request
 
 from playtest_llm import GameDriver
+from model_transcript import ModelTranscript
 
 
 HERE = Path(__file__).resolve().parent
@@ -164,14 +165,16 @@ def expect_replay(recorded, cursor, expected, label):
         raise SessionError(f"replay {label} diverged")
 
 
-def run(build, config, sink, final_tick=32, replay=None):
+def run(build, config, sink, final_tick=32, replay=None, transcript=None):
     config = validate_config(config)
     recorded = None if replay is None else [json.loads(line) for line in replay.splitlines()]
     cursor = 0
     counts = {}
     summary = {"requested": 0, "admitted": 0, "failed": 0, "baseline": 0, "fallback": 0}
     driver = GameDriver(build)
+    observer = None if transcript is None else ModelTranscript(transcript)
     try:
+        opening_witness = driver.witness[0] if observer is not None else None
         session = {"event": "session", "config": config, "opening_orders": OPENING_ORDERS}
         if recorded is not None:
             expect_replay(recorded, 0, json.loads(canonical(session)), "session")
@@ -180,6 +183,8 @@ def run(build, config, sink, final_tick=32, replay=None):
         for target, order in OPENING_ORDERS:
             if driver.command(type="order", target=target, text=order)["accepted"] != 1:
                 raise SessionError("opening Union order was rejected")
+        if observer is not None:
+            observer.start(config, driver.state["briefing"], opening_witness, OPENING_ORDERS)
         while not driver.state["outcome"] and driver.state["briefing"]["tick"] < final_tick:
             opened = driver.command(type="open_model_tick")
             if opened["accepted"] != 1:
@@ -270,11 +275,15 @@ def run(build, config, sink, final_tick=32, replay=None):
                                "effect_admissions": witness["effect_admissions"]},
                               f"witness at t{tick}")
                 cursor += 1
+            if observer is not None:
+                observer.tick(tick, chosen, results, driver.state["briefing"], witness)
         result = {"tick": driver.state["briefing"]["tick"], "outcome": driver.state["outcome"], **summary}
         write_event(sink, "end", **result)
         if recorded is not None and (cursor >= len(recorded) or recorded[cursor] != {"event": "end", **result}
                                      or cursor + 1 != len(recorded)):
             raise SessionError("replay terminal summary diverged")
+        if observer is not None:
+            observer.end(result)
         return result
     finally:
         driver.close()
@@ -293,8 +302,7 @@ def main():
     config = json.loads(args.config.read_text(encoding="utf-8"))
     replay = None if args.replay is None else args.replay.read_text(encoding="utf-8")
     with args.output.open("w", encoding="utf-8") as sink:
-        result = run(args.build.resolve(), config, sink, args.final_tick, replay)
-    print(canonical(result))
+        run(args.build.resolve(), config, sink, args.final_tick, replay, transcript=sys.stdout)
 
 
 if __name__ == "__main__":

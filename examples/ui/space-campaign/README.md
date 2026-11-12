@@ -270,6 +270,8 @@ The first playable should establish these observable behaviours:
     contacts, damage and ammunition thresholds. Failed, stale, duplicate and
     cancelled effects cannot change an already resolved tick. A complete
     recorded session replays to the same observer outcome without a model call.
+    Standard output is a readable transcript of role inputs and admissions,
+    Union headquarters knowledge and a separately labelled referee witness.
 
 The Level G referee owns game state, side-specific knowledge, orders, time
 advancement, and outcomes. A UI-free simulation coordinator owns the tick
@@ -392,7 +394,15 @@ python3 examples/ui/space-campaign/model_session.py \
 cmp /tmp/prospect-model-session.jsonl /tmp/prospect-model-replay.jsonl
 ```
 
-The headless runner sends the same two Union opening orders in each controlled
+The headless runner prints a readable, per-tick transcript on standard output:
+each configured model's role input, response and admission, the Union HQ's
+received information, and a separately labelled full referee witness. The
+referee section is an observer output after resolution and is never used to
+construct a role prompt. `--output` writes the machine-readable replay record;
+it is not the readable transcript. A replay prints the same transcript without
+provider calls, so the two standard outputs can be compared.
+
+The runner sends the same two Union opening orders in each controlled
 game. After each delivery phase, the UI-free simulation freezes a League
 briefing and each captain's own projection under correlation tickets. The
 runner calls configured providers concurrently only for a new delivered
@@ -525,7 +535,7 @@ playable's acceptance conditions. The development sequence is:
 | SC-STEP01 | Fix and hand-play the bounded rules, including the engagement table and at least two distinct campaign outcomes. | done |
 | SC-STEP02 | Build the Level G referee, UI-free tick coordinator, per-ship inbox and reasoned diary, courier packets and received HQ reports, event queue, role-specific knowledge and replay; check valid and invalid actions and hidden-state isolation. | in progress: referee, HQ and captain packets, received-report display and reasoned diary implemented; full replay open |
 | SC-STEP03 | Add one ANSI session for orders, dated reports and staff status; check a real terminal journey and cleanup. | done for fixed order choices |
-| SC-STEP04 | Connect model-backed opposing commander, both ranked staff advisers and both sides' captains through game-owned correlated effects; invoke captains on delivered orders, arrivals, contacts, damage and ammunition thresholds, with recorded proposals, admission and effects. Check success, stale, failure and cancellation. Serves criterion 22. | in progress: first headless commander and selected-captain provider/replay slice; full staff, UI effect and lifecycle qualification remain open |
+| SC-STEP04 | Connect model-backed opposing commander, both ranked staff advisers and both sides' captains through game-owned correlated effects; invoke captains on delivered orders, arrivals, contacts, damage and ammunition thresholds, with recorded proposals, admission and effects. Check success, stale, failure and cancellation. Serves criterion 22. | in progress: first headless commander and selected-captain provider/replay slice with standard readable transcript; full staff, UI effect and lifecycle qualification remain open |
 | SC-STEP05 | Add game-specific GTK and browser projections and qualify their selected delivery routes after the first playable is stable. | todo |
 | SC-STEP06 | Define the captain/staff action skill, add explicit store/relay/deliver packet operations and sealed projection, then run a witnessed headless LLM-player scenario. Serves criteria 10-12. | done for the local playtest path |
 | SC-STEP07 | Add a standard readable playtest transcript with a separate referee witness, and verify that witness state never enters role prompts. Serves criterion 12. | done for the local playtest path |

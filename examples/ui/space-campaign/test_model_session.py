@@ -38,14 +38,22 @@ class ModelSessionTests(TestCase):
     def test_config_and_recorded_replay(self):
         self.assertEqual(validate_config(config())["roles"]["captain"]["max_calls"], 1)
         live = StringIO()
+        live_transcript = StringIO()
         with patch("model_session.call_provider", side_effect=fixture_provider):
-            result = run(BUILD, config(), live, final_tick=3)
+            result = run(BUILD, config(), live, final_tick=3, transcript=live_transcript)
         self.assertGreaterEqual(result["requested"], 2)
         self.assertGreaterEqual(result["admitted"], 2)
         replay = StringIO()
+        replay_transcript = StringIO()
         with patch("model_session.call_provider", side_effect=AssertionError("replay called a provider")):
-            self.assertEqual(run(BUILD, config(), replay, final_tick=3, replay=live.getvalue()), result)
+            self.assertEqual(run(BUILD, config(), replay, final_tick=3,
+                                 replay=live.getvalue(), transcript=replay_transcript), result)
         self.assertEqual(replay.getvalue(), live.getvalue())
+        self.assertEqual(replay_transcript.getvalue(), live_transcript.getvalue())
+        self.assertIn("Union HQ (received information only):", live_transcript.getvalue())
+        self.assertIn("Referee (full state after t1; observer only):", live_transcript.getvalue())
+        self.assertIn("league_commander", live_transcript.getvalue())
+        self.assertIn("Referee admission: accepted", live_transcript.getvalue())
         altered = [json.loads(line) for line in live.getvalue().splitlines()]
         next(row for row in altered if row["event"] == "requests" and row["items"])["items"][0]["prompt_hash"] = "wrong"
         with self.assertRaisesRegex(SessionError, "requests at t1 diverged"):
@@ -105,10 +113,12 @@ class ModelSessionTests(TestCase):
             driver.close()
 
         broken = StringIO()
+        failed_transcript = StringIO()
         with patch("model_session.call_provider", side_effect=RuntimeError("fixture provider failed")):
-            result = run(BUILD, config(), broken, final_tick=2)
+            result = run(BUILD, config(), broken, final_tick=2, transcript=failed_transcript)
         self.assertGreater(result["failed"], 0)
         self.assertGreater(result["fallback"], 0)
+        self.assertIn("Referee admission: cancelled after model failure", failed_transcript.getvalue())
         replay = StringIO()
         with patch("model_session.call_provider", side_effect=AssertionError("replay called a provider")):
             self.assertEqual(run(BUILD, config(), replay, final_tick=2, replay=broken.getvalue()), result)
