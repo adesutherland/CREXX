@@ -281,6 +281,8 @@ The first playable should establish these observable behaviours:
     recorded session replays to the same observer outcome without a model call.
     Standard output is a readable transcript of role inputs and admissions,
     Union headquarters knowledge and a separately labelled referee witness.
+    The same replay can emit the structured historian sidecar, including every
+    closed tick and each report when it becomes visible to Union HQ.
     Orders that request reports must respect the same-system radio and
     interstellar courier rule; an off-system captain cannot radio HQ directly.
 
@@ -403,8 +405,11 @@ python3 examples/ui/space-campaign/model_session.py \
   --build cmake-build-ui --output /tmp/prospect-model-session.jsonl
 python3 examples/ui/space-campaign/model_session.py \
   --build cmake-build-ui --replay /tmp/prospect-model-session.jsonl \
-  --output /tmp/prospect-model-replay.jsonl
+  --output /tmp/prospect-model-replay.jsonl \
+  --events-out /tmp/prospect-model-events.jsonl
 cmp /tmp/prospect-model-session.jsonl /tmp/prospect-model-replay.jsonl
+python3 examples/ui/space-campaign/campaign_chronicle.py prepare \
+  --events /tmp/prospect-model-events.jsonl --output /tmp/prospect-model-packet.json
 ```
 
 The headless runner prints a readable, per-tick transcript on standard output:
@@ -554,7 +559,7 @@ playable's acceptance conditions. The development sequence is:
 | SC-STEP01 | Fix and hand-play the bounded rules, including the engagement table and at least two distinct campaign outcomes. | done |
 | SC-STEP02 | Build the Level G referee, UI-free tick coordinator, per-ship inbox and reasoned diary, courier packets and received HQ reports, event queue, role-specific knowledge and replay; check valid and invalid actions and hidden-state isolation. | in progress: referee, HQ and captain packets, received-report display and reasoned diary implemented; full replay open |
 | SC-STEP03 | Add one ANSI session for orders, dated reports and staff status; check a real terminal journey and cleanup. | done for fixed order choices |
-| SC-STEP04 | Connect model-backed opposing commander, both ranked staff advisers and both sides' captains through game-owned correlated effects; require captains on delivered orders, system arrival, new contacts, damage, ammunition exhaustion and every same-zone battle tick, regardless of routine call budget. Validate an explicit observed firing target, stop on missing/failed required effects, and teach the commander the radio/courier boundary. Record proposals, admission and effects; check success, stale, failure and cancellation. Serves criterion 22. | in progress: headless commander/captain provider and replay slice; full staff, UI effect and lifecycle qualification remain open |
+| SC-STEP04 | Connect model-backed opposing commander, both ranked staff advisers and both sides' captains through game-owned correlated effects; require captains on delivered orders, system arrival, new contacts, damage, ammunition exhaustion and every same-zone battle tick, regardless of routine call budget. Validate an explicit observed firing target, stop on missing/failed required effects, and teach the commander the radio/courier boundary. Record proposals, admission and effects; check success, stale, failure, cancellation and the same-session historian sidecar. Serves criterion 22. | in progress: headless commander/captain provider and replay slice; full staff, UI effect and lifecycle qualification remain open |
 | SC-STEP05 | Add game-specific GTK and browser projections and qualify their selected delivery routes after the first playable is stable. | todo |
 | SC-STEP06 | Define the captain/staff action skill, add explicit store/relay/deliver packet operations and sealed projection, then run a witnessed headless LLM-player scenario. Serves criteria 10-12. | done for the local playtest path |
 | SC-STEP07 | Add a standard readable playtest transcript with a separate referee witness, and verify that witness state never enters role prompts. Serves criterion 12. | done for the local playtest path |

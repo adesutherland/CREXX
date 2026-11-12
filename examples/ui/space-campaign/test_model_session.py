@@ -7,6 +7,7 @@ from pathlib import Path
 from unittest import TestCase, main
 from unittest.mock import patch
 
+from campaign_chronicle import load_chronicle
 from model_session import SessionError, prompt_for, proposal_command, run, validate_config
 from playtest_llm import GameDriver
 
@@ -41,17 +42,23 @@ class ModelSessionTests(TestCase):
         self.assertEqual(validate_config(config())["roles"]["captain"]["max_calls"], 0)
         live = StringIO()
         live_transcript = StringIO()
+        live_events = StringIO()
         with patch("model_session.call_provider", side_effect=fixture_provider):
-            result = run(BUILD, config(), live, final_tick=3, transcript=live_transcript)
+            result = run(BUILD, config(), live, final_tick=3,
+                         transcript=live_transcript, events_sink=live_events)
         self.assertGreaterEqual(result["requested"], 2)
         self.assertGreaterEqual(result["admitted"], 2)
         replay = StringIO()
         replay_transcript = StringIO()
+        replay_events = StringIO()
         with patch("model_session.call_provider", side_effect=AssertionError("replay called a provider")):
             self.assertEqual(run(BUILD, config(), replay, final_tick=3,
-                                 replay=live.getvalue(), transcript=replay_transcript), result)
+                                 replay=live.getvalue(), transcript=replay_transcript,
+                                 events_sink=replay_events), result)
         self.assertEqual(replay.getvalue(), live.getvalue())
         self.assertEqual(replay_transcript.getvalue(), live_transcript.getvalue())
+        self.assertEqual(replay_events.getvalue(), live_events.getvalue())
+        self.assertEqual(load_chronicle(live_events.getvalue()).last_tick, 3)
         self.assertIn("Union HQ (received information only):", live_transcript.getvalue())
         self.assertIn("Referee (full state after t1; observer only):", live_transcript.getvalue())
         self.assertIn("league_commander", live_transcript.getvalue())
@@ -126,6 +133,7 @@ class ModelSessionTests(TestCase):
 
     def test_required_target_and_provider_rules(self):
         effect = {"role": "captain", "ship": "league-raider", "ticket": 124,
+                  "trigger": "battle",
                   "input": {"side": 2, "contacts": [{"id": "union-escort", "side": 1, "zone": 3}]}}
         raw = {"course": "hold", "posture": "engage", "destination": 0,
                "target": "union-escort", "reason": "Defend the outer approach"}
@@ -144,6 +152,7 @@ class ModelSessionTests(TestCase):
         commander = {"role": "league_commander", "trigger": "opening_order", "input": {"tick": 1}}
         self.assertIn("scout-courier", prompt_for(commander))
         self.assertIn("radio alone cannot reach Vey HQ", prompt_for(commander))
+        self.assertIn("jump is legal only when the input says zone=3", prompt_for(effect))
         tiers = config()
         tiers["roles"]["captain"]["ships"] = ["league-raider"]
         with patch("model_session.call_provider", side_effect=fixture_provider):

@@ -24,7 +24,7 @@ class ModelTranscript:
 
     def start(self, config, briefing, witness, opening_orders):
         self.line("The First Prospect — witnessed model session")
-        self.line("Union player: fixed opening orders; League commander and selected captains: configured models")
+        self.line("Union player: fixed opening orders; League commander and captains: configured models")
         self.line("Model tiers: " + ", ".join(
             f"{role}={tier['provider']}/{tier.get('model', 'deterministic')}"
             for role, tier in config["roles"].items()))

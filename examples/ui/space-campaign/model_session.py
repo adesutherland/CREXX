@@ -19,7 +19,9 @@ SHIP_NUMBERS = {"union-carrier": 1, "union-escort": 2, "union-scout": 3,
 OPENING_ORDERS = ((1, "Prepare for immediate jump toward Kestrel"),
                   (2, "Protect the carrier on the Kestrel route"))
 RULES = ("The First Prospect: Aster is system 1, Kestrel 2, Vey 3. A jump needs "
-         "an outer-zone ship with fuel and takes eight six-hour ticks. Orders and "
+         "an outer-zone ship with fuel and takes eight six-hour ticks. Zone 1 is "
+         "inner, zone 2 patrol, zone 3 outer. An outward course moves one zone "
+         "per tick; a jump is legal only when the input says zone=3. Orders and "
          "reports arrive only through the recorded route. Radio reaches ships and "
          "headquarters in the same system on the next tick; a scout-courier must "
          "carry interstellar reports. Never order an off-system ship to radio HQ. "
@@ -188,7 +190,7 @@ def expect_replay(recorded, cursor, expected, label):
         raise SessionError(f"replay {label} diverged")
 
 
-def run(build, config, sink, final_tick=32, replay=None, transcript=None):
+def run(build, config, sink, final_tick=32, replay=None, transcript=None, events_sink=None):
     config = validate_config(config)
     recorded = None if replay is None else [json.loads(line) for line in replay.splitlines()]
     cursor = 0
@@ -196,13 +198,18 @@ def run(build, config, sink, final_tick=32, replay=None, transcript=None):
     summary = {"requested": 0, "admitted": 0, "failed": 0, "baseline": 0, "fallback": 0}
     driver = GameDriver(build)
     observer = None if transcript is None else ModelTranscript(transcript)
+    seen_reports = set()
     try:
-        opening_witness = driver.witness[0] if observer is not None else None
+        opening_witness = driver.witness[0] if observer is not None or events_sink is not None else None
         session = {"event": "session", "config": config, "opening_orders": OPENING_ORDERS}
         if recorded is not None:
             expect_replay(recorded, 0, json.loads(canonical(session)), "session")
             cursor = 1
         write_event(sink, "session", config=config, opening_orders=OPENING_ORDERS)
+        if events_sink is not None:
+            write_event(events_sink, "session", model="configured model session",
+                        objective="Union activates Kestrel monitor", final_tick=final_tick)
+            write_event(events_sink, "referee_tick", witness=opening_witness)
         for target, order in OPENING_ORDERS:
             if driver.command(type="order", target=target, text=order)["accepted"] != 1:
                 raise SessionError("opening Union order was rejected")
@@ -307,8 +314,20 @@ def run(build, config, sink, final_tick=32, replay=None, transcript=None):
                 cursor += 1
             if observer is not None:
                 observer.tick(tick, chosen, results, driver.state["briefing"], witness)
+            if events_sink is not None:
+                write_event(events_sink, "referee_tick", witness=witness)
+                briefing = driver.state["briefing"]
+                for report in briefing["received_reports"]:
+                    if report["id"] not in seen_reports:
+                        write_event(events_sink, "visible_report", tick=tick, report=report)
+                        seen_reports.add(report["id"])
         result = {"tick": driver.state["briefing"]["tick"], "outcome": driver.state["outcome"], **summary}
         write_event(sink, "end", **result)
+        if events_sink is not None:
+            briefing = driver.state["briefing"]
+            write_event(events_sink, "end", tick=result["tick"], outcome=result["outcome"],
+                        received_reports=briefing["received_reports"],
+                        received_messages=briefing["received_messages"])
         if recorded is not None and (cursor >= len(recorded) or recorded[cursor] != {"event": "end", **result}
                                      or cursor + 1 != len(recorded)):
             raise SessionError("replay terminal summary diverged")
@@ -325,6 +344,8 @@ def main():
     parser.add_argument("--config", default=HERE / "model_session.json", type=Path)
     parser.add_argument("--output", required=True, type=Path)
     parser.add_argument("--replay", type=Path)
+    parser.add_argument("--events-out", type=Path,
+                        help="write the same-session structured historian witness")
     parser.add_argument("--final-tick", type=int, default=32)
     args = parser.parse_args()
     if not 1 <= args.final_tick <= 32:
@@ -332,7 +353,12 @@ def main():
     config = json.loads(args.config.read_text(encoding="utf-8"))
     replay = None if args.replay is None else args.replay.read_text(encoding="utf-8")
     with args.output.open("w", encoding="utf-8") as sink:
-        run(args.build.resolve(), config, sink, args.final_tick, replay, transcript=sys.stdout)
+        if args.events_out is None:
+            run(args.build.resolve(), config, sink, args.final_tick, replay, transcript=sys.stdout)
+        else:
+            with args.events_out.open("w", encoding="utf-8") as events_sink:
+                run(args.build.resolve(), config, sink, args.final_tick, replay,
+                    transcript=sys.stdout, events_sink=events_sink)
 
 
 if __name__ == "__main__":
