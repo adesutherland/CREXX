@@ -43,6 +43,7 @@ class HistoricalReviewTests(unittest.TestCase):
         self.assertEqual(evidence.outcome, "ongoing")
         self.assertEqual(len(prompts), 2)
         for prompt in prompts:
+            self.assertIn("never mention the referee in the title or account", prompt)
             self.assertIn("t1 (referee", prompt)
             self.assertNotIn("t2 (referee", prompt)
             self.assertNotIn("End t2:", prompt)
@@ -123,6 +124,20 @@ class HistoricalReviewTests(unittest.TestCase):
 
         with self.assertRaises(ReviewError):
             review_campaign(LOG, future_line, as_of_tick=1)
+
+    def test_historian_narrative_does_not_name_the_referee(self):
+        attempts = []
+
+        def mechanical_account(prompt):
+            attempts.append(prompt)
+            return {"title": "The Kestrel operation", "outcome": "union",
+                    "account": "The referee recorded the carrier reaching Kestrel [t1]. "
+                               "Its assembly later reached eight, and the monitor activated [t2]. "
+                               "Headquarters had only an older position report during the approach."}
+
+        with self.assertRaisesRegex(ReviewError, "referee in narrative prose"):
+            review_campaign(LOG, mechanical_account)
+        self.assertEqual(len(attempts), 2)
 
     def test_long_tick_ledger_uses_bounded_chapter_passes(self):
         ships = ("union-carrier Aster/inner fuel:2 ammo:0 damage:0; "

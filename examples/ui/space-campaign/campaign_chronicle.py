@@ -399,7 +399,11 @@ def prepare_packet(chronicle):
                 "Return one episode response per needs_review packet with a bounded summary, exact [tN] "
                 "citations and structured claims. Trace consequential order deliveries, shots, damage, "
                 "report timing and outcome. Put unsupported interpretations in uncertainties. "
-                "Final prose must distinguish referee hindsight from HQ knowledge."
+                "Write episode summaries and the final account in the voice of a later military "
+                "historian. Describe events directly; use received orders and reports to establish "
+                "what each headquarters knew and when. Do not mention the referee in narrative prose. "
+                "The full event record and side-visible logs are two views of the same campaign, "
+                "not independent corroboration. Keep technical source discussion in uncertainties."
             ),
             "response_contract": (
                 "JSON object: source_checksum; episodes array containing each needs_review ID once, "
@@ -422,6 +426,11 @@ def _check_tick_citations(value, first, last, label):
     references = TICK_CITATION.findall(value)
     if not references or any(not reference.isdigit() or not first <= int(reference) <= last for reference in references):
         raise ChronicleError(f"{label} needs exact in-period [tN] citations")
+
+
+def _check_historical_voice(value, label):
+    if re.search(r"\breferee\b", value, re.IGNORECASE):
+        raise ChronicleError(f"{label} refers to the referee in narrative prose")
 
 
 def _check_claim(claim, chronicle, first, last):
@@ -499,6 +508,7 @@ def audit_response(chronicle, response):
         if not isinstance(summary, str) or len(summary) > 1200:
             raise ChronicleError(f"{answer['id']} summary exceeds its budget")
         _check_tick_citations(summary, episode["first_tick"], episode["last_tick"], answer["id"])
+        _check_historical_voice(summary, answer["id"])
         claims = answer.get("claims")
         if not isinstance(claims, list) or not claims:
             raise ChronicleError(f"{answer['id']} has no checked claims")
@@ -507,10 +517,12 @@ def audit_response(chronicle, response):
     final = response.get("final")
     if not isinstance(final, dict) or final.get("outcome") != chronicle.outcome or not isinstance(final.get("title"), str) or not final["title"].strip():
         raise ChronicleError("final historian result disagrees with the campaign")
+    _check_historical_voice(final["title"], "final title")
     account = final.get("account")
     if not isinstance(account, str) or len(account.strip()) < 300 or len(account) > 3500:
         raise ChronicleError("final account is missing or exceeds its budget")
     _check_tick_citations(account, 0, chronicle.last_tick, "final account")
+    _check_historical_voice(account, "final account")
     if len(set(map(int, TICK_CITATION.findall(account)))) < 2:
         raise ChronicleError("final account cites fewer than two ticks")
     final_claims = final.get("claims")

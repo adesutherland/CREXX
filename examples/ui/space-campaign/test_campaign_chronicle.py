@@ -86,7 +86,7 @@ class ChronicleTests(unittest.TestCase):
         self.assertEqual(source_record(chronicle, "S6")["event"]["target"], "union-carrier")
         self.assertEqual(source_record(chronicle, "T1")["truth"]["assembly"], 8)
         self.assertEqual(source_record(chronicle, "O1.1@t1")["order"]["status"], "delivered")
-        account = ("The Union carrier reached Kestrel, and the referee recorded its monitor active at the close "
+        account = ("The Union carrier reached Kestrel, and the monitor was active at the close "
                    "of the campaign [t1]. The League raider's recorded shot identified the carrier as its target; "
                    "the ensuing damage record links to that shot [t1]. The headquarters report had been observed "
                    "and sent at the initial tick, with receipt recorded one tick later [t0] [t1]. The source "
@@ -108,6 +108,14 @@ class ChronicleTests(unittest.TestCase):
                               "uncertainties": []}}
         audited = audit_response(chronicle, response)
         self.assertEqual(len(audited["final_refs"]), 4)
+        response["episodes"][0]["summary"] = "The referee recorded an order and a shot [t1]."
+        with self.assertRaisesRegex(ChronicleError, "referee in narrative prose"):
+            audit_response(chronicle, response)
+        response["episodes"][0]["summary"] = "The order arrived and a shot followed [t1]."
+        response["final"]["account"] = account.replace("the monitor was active", "the referee found the monitor active")
+        with self.assertRaisesRegex(ChronicleError, "referee in narrative prose"):
+            audit_response(chronicle, response)
+        response["final"]["account"] = account
         response["final"]["claims"][2]["status"] = "aboard courier"
         with self.assertRaisesRegex(ChronicleError, "disagrees with claimed status"):
             audit_response(chronicle, response)

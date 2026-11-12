@@ -256,8 +256,11 @@ The first playable should establish these observable behaviours:
     a terminal packet. It may inspect cited source events to challenge a tick
     digest, marks unsupported claims uncertain, and returns claim-to-source
     references. A machine audit rejects missing, future or mismatched citations
-    and known delivery or outcome contradictions. This offline path uses Sol
-    medium; the asynchronous live observer in criterion 15 remains separate.
+    and known delivery or outcome contradictions. Its narrative uses the voice
+    of a later military historian and distinguishes reconstructed events from
+    what each headquarters knew through received reports. It does not refer to
+    the game referee in the narrative. This offline path uses Sol medium; the
+    asynchronous live observer in criterion 15 remains separate.
 
 The Level G referee owns game state, side-specific knowledge, orders, time
 advancement, and outcomes. A UI-free simulation coordinator owns the tick
@@ -442,6 +445,16 @@ and outcome before rendering the report. It cannot prove every nuance of free
 prose, so the historian must inspect raw events where interpretation matters
 and list unsupported or ambiguous points as uncertainties. A separately
 edited sidecar is not authenticated by its checksum.
+
+Write the account as a later military history: name ships and officers, state
+the sequence directly, and use received reports and orders to describe what a
+headquarters knew at the time. The complete service and state record supports
+retrospective reconstruction; it is available for citations and source-critical
+notes, but the narrative should not say that the *referee* saw, knew or recorded
+an event. The service record and side-visible reports are two views generated
+from the same campaign, not independent corroboration. When they differ because
+news was delayed, give the observation, dispatch and receipt times rather than
+implying that headquarters knew the later event.
 
 The intended live route publishes a closed-tick observer record after the
 referee resolves that tick. A separate historian worker can write the tick
