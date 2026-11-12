@@ -1,0 +1,63 @@
+# The Three Claims: player briefing
+
+You command the Union from Aster. The League, commanded by an AI opponent from
+Vey, is seeking the same jump-catalyst deposits. Between the two home systems
+lie Kestrel, Nadir and Hallow. Their true yields and hazards are unknown at the
+start. You know the League's broad strength, but not where it has sent its
+ships.
+
+Your aim is to find productive sites, establish mines, carry catalyst home and
+preserve enough ships to hold what you have gained. You can also guard a route,
+raid a rival operation or withdraw a squadron whose task has become too risky.
+The difficult choice is often where to commit your limited forces before the
+latest reports arrive.
+
+## Your command
+
+You have two squadrons. Each has a combat flagship with a commodore, a
+transport carrying a mining rig, and a scout that can survey or carry sealed
+orders and reports. You have two rigs and one kit for a fixed defence monitor.
+The monitor is powerful at its site but cannot jump on its own. Fuel,
+ammunition, cargo space, damage and refit time limit repeated operations.
+
+Headquarters may order a squadron to **hold, survey, mine, defend, raid, haul,
+reinforce or withdraw**. A commodore can give local orders to captains. A scout
+needs two uninterrupted ticks in a site's inner zone to learn its yield and
+hazard; a transport needs three to establish a rig. An uncontested mine adds
+material to local stock each tick. A transport carries at most six units per
+trip. Assembling the defence monitor takes four uninterrupted ticks.
+
+## Distance and information
+
+Each tick is six hours. Direct jumps from Aster to Kestrel, Nadir and Hallow
+take 4, 6 and 8 ticks; from Vey they take 8, 6 and 4. A jump between frontier
+systems takes 4 ticks. Ships must reach a system's outer zone to jump, spend a
+fuel charge, and cannot communicate during the jump.
+
+Radio works within a system, with a one-tick delay. Across systems, a scout
+must physically carry the message. Your board distinguishes a ship's **last
+report** from the staff's **estimate** of where it may now be. Your staff
+adviser sees the same received information you do. Enemy movements, the effect
+of orders not yet delivered, and reports still in transit are not available to
+either of you.
+
+An opening choice is whether to survey several sites quickly or concentrate
+both squadrons for protection. Later reports may justify reinforcing a mine,
+changing a transport's task, sending a courier or recalling a vulnerable
+force. An order sent today may reach its squadron after the situation has
+changed.
+
+## The current playtest
+
+The present prototype stops at **100 ticks (25 days)** so different strategies
+can be compared in a repeatable test. This is a playtest cutoff, **not a fixed
+limit for the intended game**. A test stopped earlier is unfinished.
+
+At the 100-tick test cutoff, each side receives 5 points for every unit
+delivered home, 1 point for each tick of active mining work and 2 points for
+each surviving mobile ship. The higher test score wins that run; equal scores
+draw. These are the prototype's comparison rules. Longer campaign play and its
+final ending conditions remain to be designed.
+
+The current interface is an ANSI console witness. The planned player interface
+is a website. Local launch instructions are in the [development README](README.md#the-three-claims-local-witness).
