@@ -48,9 +48,31 @@ class ModelSessionTests(TestCase):
         self.assertEqual(replay.getvalue(), live.getvalue())
         altered = [json.loads(line) for line in live.getvalue().splitlines()]
         next(row for row in altered if row["event"] == "requests" and row["items"])["items"][0]["prompt_hash"] = "wrong"
-        with self.assertRaisesRegex(SessionError, "prompt or ticket diverged"):
+        with self.assertRaisesRegex(SessionError, "requests at t1 diverged"):
             run(BUILD, config(), StringIO(), final_tick=3,
                 replay="\n".join(json.dumps(row) for row in altered))
+        altered = [json.loads(line) for line in live.getvalue().splitlines()]
+        next(row for row in altered if row["event"] == "tick")["effect_admissions"] = []
+        with self.assertRaisesRegex(SessionError, "witness at t1 diverged"):
+            run(BUILD, config(), StringIO(), final_tick=3,
+                replay="\n".join(json.dumps(row) for row in altered))
+        altered = [json.loads(line) for line in live.getvalue().splitlines()]
+        altered[0]["opening_orders"] = []
+        with self.assertRaisesRegex(SessionError, "session diverged"):
+            run(BUILD, config(), StringIO(), final_tick=3,
+                replay="\n".join(json.dumps(row) for row in altered))
+
+    def test_no_order_is_a_decision_not_an_admission(self):
+        tiers = config()
+        tiers["roles"]["captain"]["provider"] = "deterministic"
+        record = StringIO()
+        with patch("model_session.call_provider", return_value='{"target":"none","text":"","reason":"Wait for reports"}'):
+            result = run(BUILD, tiers, record, final_tick=2)
+        self.assertEqual((result["requested"], result["admitted"], result["failed"]), (1, 0, 0))
+        rows = [json.loads(line) for line in record.getvalue().splitlines()]
+        self.assertEqual(next(row for row in rows if row["event"] == "results")["items"][0]["accepted"], 0)
+        self.assertFalse([item for row in rows if row["event"] == "requests" and row["tick"] == 2
+                          for item in row["items"] if item["role"] == "league_commander"])
 
     def test_stale_duplicate_cancelled_and_failed_effects(self):
         driver = GameDriver(BUILD)

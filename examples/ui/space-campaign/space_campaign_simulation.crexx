@@ -97,7 +97,7 @@ contact_signature: procedure = .string
 
 campaign_simulation: class
   _game = .campaign
-  _league_order_sent = .int
+  _league_opening_handled = .int
   _model_open = .int
   _model_league_input = .string
   _model_league_trigger = .string
@@ -120,7 +120,7 @@ campaign_simulation: class
   *: factory
     arg raider_start_zone = .int
     _game = .campaign(raider_start_zone)
-    _league_order_sent = 0
+    _league_opening_handled = 0
     _model_open = 0
     _model_league_used = 0
     _effect_admissions = ""
@@ -193,7 +193,7 @@ campaign_simulation: class
     _model_league_input = _game.staff_input(2)
     _model_league_trigger = ""
     reports = jsoncount(_model_league_input, "received_reports")
-    if \_league_order_sent then _model_league_trigger = "opening_order"
+    if \_league_opening_handled then _model_league_trigger = "opening_order"
     else if reports > _previous_reports then _model_league_trigger = "received_report"
     _previous_reports = reports
     do ship = 1 to 5
@@ -262,7 +262,7 @@ campaign_simulation: class
     _model_league_used = 1
     rc = 0
     if order \= "" then rc = _game.issue_order(2, target, order, 5)
-    if rc = 1 then _league_order_sent = 1
+    if rc = 1 | (rc = 0 & order = "") then _league_opening_handled = 1
     call append_effect_admission(ticket, rc, "model")
     return rc
 
@@ -299,11 +299,11 @@ campaign_simulation: class
   finish_model_tick: method = .int
     rc = .int
     if \_model_open then return -1
-    if \_model_league_used & \_league_order_sent then do
+    if \_model_league_used & \_league_opening_handled then do
       order = league_policy(_model_league_input)
       if order \= "" then do
         rc = _game.issue_order(2, 4, order, 5)
-        if rc = 1 then _league_order_sent = 1
+        if rc = 1 then _league_opening_handled = 1
       end
     end
     do ship = 1 to 5
@@ -331,11 +331,11 @@ campaign_simulation: class
       _model_origin[ship] = "baseline"
     end
     call _game.prepare_tick()
-    if \_league_order_sent then do
+    if \_league_opening_handled then do
       order = league_policy(_game.staff_input(2))
       if order \= "" then do
         rc = _game.issue_order(2, 4, order, 0)
-        if rc = 1 then _league_order_sent = 1
+        if rc = 1 then _league_opening_handled = 1
       end
     end
     do ship = 1 to 5

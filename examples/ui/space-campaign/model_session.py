@@ -159,6 +159,11 @@ def write_event(sink, event, **fields):
     sink.flush()
 
 
+def expect_replay(recorded, cursor, expected, label):
+    if cursor >= len(recorded) or recorded[cursor] != expected:
+        raise SessionError(f"replay {label} diverged")
+
+
 def run(build, config, sink, final_tick=32, replay=None):
     config = validate_config(config)
     recorded = None if replay is None else [json.loads(line) for line in replay.splitlines()]
@@ -167,9 +172,9 @@ def run(build, config, sink, final_tick=32, replay=None):
     summary = {"requested": 0, "admitted": 0, "failed": 0, "baseline": 0, "fallback": 0}
     driver = GameDriver(build)
     try:
+        session = {"event": "session", "config": config, "opening_orders": OPENING_ORDERS}
         if recorded is not None:
-            if not recorded or recorded[0].get("event") != "session" or recorded[0]["config"] != config:
-                raise SessionError("replay config differs from recorded session")
+            expect_replay(recorded, 0, json.loads(canonical(session)), "session")
             cursor = 1
         write_event(sink, "session", config=config, opening_orders=OPENING_ORDERS)
         for target, order in OPENING_ORDERS:
@@ -193,9 +198,12 @@ def run(build, config, sink, final_tick=32, replay=None):
                         for effect, tier, prompt in chosen]
             write_event(sink, "requests", tick=tick, items=requests)
             if recorded is not None:
-                if recorded[cursor].get("event") != "requests" or recorded[cursor]["items"] != requests:
-                    raise SessionError(f"replay prompt or ticket diverged at t{tick}")
+                expect_replay(recorded, cursor,
+                              {"event": "requests", "tick": tick, "items": requests},
+                              f"requests at t{tick}")
                 cursor += 1
+                if cursor >= len(recorded):
+                    raise SessionError(f"replay results missing at t{tick}")
                 previous_results = recorded[cursor]
                 if previous_results.get("event") != "results" or previous_results.get("tick") != tick:
                     raise SessionError(f"replay result is missing at t{tick}")
@@ -231,7 +239,7 @@ def run(build, config, sink, final_tick=32, replay=None):
                     result["accepted"] = driver.command(**command)["accepted"]
                     if result["accepted"] < 0:
                         summary["failed"] += 1
-                    else:
+                    elif result["accepted"] == 1:
                         summary["admitted"] += 1
                 except (ValueError, KeyError, TypeError) as error:
                     result["status"] = "error" if result["status"] == "ok" else result["status"]
@@ -241,8 +249,10 @@ def run(build, config, sink, final_tick=32, replay=None):
                 results.append(result)
                 summary["requested"] += 1
             write_event(sink, "results", tick=tick, items=results)
-            if recorded is not None and previous_results["items"] != results:
-                raise SessionError(f"replay admission diverged at t{tick}")
+            if recorded is not None:
+                expect_replay(recorded, cursor - 1,
+                              {"event": "results", "tick": tick, "items": results},
+                              f"admissions at t{tick}")
             committed = driver.command(type="commit_model_tick")
             if committed["accepted"] != 1 or len(driver.witness) != 1:
                 raise SessionError(f"model tick t{tick} did not commit")
@@ -254,9 +264,11 @@ def run(build, config, sink, final_tick=32, replay=None):
             write_event(sink, "tick", tick=tick, witness_hash=stamp,
                         outcome=committed["outcome"], effect_admissions=witness["effect_admissions"])
             if recorded is not None:
-                expected = recorded[cursor]
-                if expected.get("event") != "tick" or expected.get("witness_hash") != stamp:
-                    raise SessionError(f"replay witness diverged at t{tick}")
+                expect_replay(recorded, cursor,
+                              {"event": "tick", "tick": tick, "witness_hash": stamp,
+                               "outcome": committed["outcome"],
+                               "effect_admissions": witness["effect_admissions"]},
+                              f"witness at t{tick}")
                 cursor += 1
         result = {"tick": driver.state["briefing"]["tick"], "outcome": driver.state["outcome"], **summary}
         write_event(sink, "end", **result)
