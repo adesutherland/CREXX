@@ -386,6 +386,11 @@ replaceable function, so a more capable historian agent can use the same
 evidence interface later. The local command currently caps source notes at
 10,000 characters and each complete model prompt at 20,000 characters;
 provider token limits still depend on its tokenizer and model configuration.
+For current witnessed reviews, use a GPT-6 Sol medium historian agent on the
+complete source-linked tick record and check its account against the referee
+transcript. The local historian remains an experimental comparison until its
+factual quality is revisited. This agent handoff is manual; it is not the
+asynchronous game worker described below.
 
 The intended live route publishes a closed-tick observer record after the
 referee resolves that tick. A separate historian worker can write the tick
