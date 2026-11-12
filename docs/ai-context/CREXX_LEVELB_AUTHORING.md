@@ -585,6 +585,24 @@ such as `SETATTRS array,0` for array clearing until the language has a typed
 array-clear surface, but record broader array-access needs as language/runtime
 backlog items instead of baking large hand-written RXAS into classlib code.
 
+### Review BIF calls in hot system code
+
+Treat a BIF call in a hot loop or frequently called helper of a Level B system
+program as a review red flag. For a known fixed case, prefer equivalent direct
+scalar comparisons, integer operations or simple primitive loops. For example,
+membership in a fixed set of exact status values may use explicit comparisons
+instead of repeated general `wordpos` calls. Inspect the generated RXAS and
+profile the caller; do not assume the research toolchain removes that cost.
+Manual source cleanup is the current route when the simpler form is proved
+equivalent.
+
+Preserve the BIF wherever its full semantics are required, including word,
+Unicode, conversion, argument and error behavior. Profile both execution
+frequency and repeated algorithm work: a cheap helper called excessively may
+expose repeated graph/proof traversal, while a frequently called BIF may also
+have avoidable per-call work. Call counts alone do not establish CPU cost, and
+replacing a BIF does not resolve an independently repeated analysis.
+
 ### `address crexx` is the standard command-environment pattern
 
 When Level B code needs command-environment behavior, copy the repo pattern

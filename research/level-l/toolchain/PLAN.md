@@ -239,6 +239,23 @@ whole-compiler, platform, sanitizer, release or later numeric-level qualificatio
 | **FAST-STEP02 — done** | Initial coherent implementation/source-emission review, minimum meaningful checks and the early Release checkpoint precede broader QA; depends STEP01, serves AC01–04 without closing final family qualification. |
 | **FAST-STEP03 — done** | Selected fixed family/hand/physical/delivery checks and affected repairs are locally qualified; contracts/limits are reconciled and the reviewed block is ready for coordinator-owned final preparation, scratch cleanup and commit. Wider gates remain open; depends STEP02, AC01–05. |
 
+### Follow-up after the current build checks
+
+**LFAST-BIF-01 — todo; starts AFTER the current 63-module, two-generation
+Release build and generated-program checks complete.** The shared Level L
+owners will audit the demonstrated hot `wordpos` status checks and other hot
+BIF callers, following the [Level B authoring principle](../../../docs/ai-context/CREXX_LEVELB_AUTHORING.md#review-bif-calls-in-hot-system-code).
+Select manual source simplifications for known fixed cases while preserving
+required BIF semantics, status/error behavior and owner/lifecycle contracts.
+Review repeated work in the shared scalar-projection/proof owner separately;
+distinguish call frequency, work repeated within one query and reconstruction
+across changed epochs before selecting a repair. Validate selected edits through
+affected correctness/RXAS checks and the same frozen Release consumer inputs.
+Current build sources, images and running jobs remain unchanged; this todo
+records the later action and starts no implementation now. It belongs to the
+existing [LEVEL-L-RXAS-COST-01 activity](../../../performance/ROADMAP.md), without
+a second performance plan or a new qualification campaign.
+
 <a id="current-action--off-baseline-and-optimization-capability-assessment"></a>
 
 ## Completed assessment — OFF baseline and existing optimization capabilities
