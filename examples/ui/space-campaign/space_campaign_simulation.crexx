@@ -95,6 +95,11 @@ contact_signature: procedure = .string
   end
   return signature
 
+add_trigger: procedure = .string
+  arg triggers = .string, event = .string
+  if triggers = "" then return event
+  return triggers || "," || event
+
 campaign_simulation: class
   _game = .campaign
   _league_opening_handled = .int
@@ -210,11 +215,15 @@ campaign_simulation: class
       jump_left = jsonget(input, "jump_left") as .int
       damage = jsonget(input, "damage") as .int
       ammo = jsonget(input, "ammo") as .int
-      if messages > _previous_messages[ship] then _model_trigger[ship] = "message_delivery"
-      else if system \= _previous_system[ship] | (_previous_jump[ship] > 0 & jump_left = 0) then _model_trigger[ship] = "arrival"
-      else if damage > _previous_damage[ship] then _model_trigger[ship] = "damage"
-      else if ammo = 0 & _previous_ammo[ship] > 0 then _model_trigger[ship] = "ammo_threshold"
-      else if contacts \= _previous_contacts[ship] & contacts \= "" then _model_trigger[ship] = "contact"
+      if jump_left = 0 & damage < 2 then do
+        if messages > _previous_messages[ship] then _model_trigger[ship] = add_trigger(_model_trigger[ship], "message_delivery")
+        if system \= _previous_system[ship] | (_previous_jump[ship] > 0 & jump_left = 0) then
+          _model_trigger[ship] = add_trigger(_model_trigger[ship], "arrival")
+        if damage > _previous_damage[ship] then _model_trigger[ship] = add_trigger(_model_trigger[ship], "damage")
+        if ammo = 0 & _previous_ammo[ship] > 0 then _model_trigger[ship] = add_trigger(_model_trigger[ship], "ammo_threshold")
+        if contacts \= _previous_contacts[ship] & contacts \= "" then _model_trigger[ship] = add_trigger(_model_trigger[ship], "contact")
+        if hostile_contact(input) then _model_trigger[ship] = add_trigger(_model_trigger[ship], "battle")
+      end
       _previous_messages[ship] = messages
       _previous_contacts[ship] = contacts
       _previous_system[ship] = system
@@ -241,6 +250,7 @@ campaign_simulation: class
       result = result || '{"ticket":' || _game.tick() * 10 + ship
       result = result || ',"role":"captain","ship":' || jsonquote(jsonget(_model_input[ship], "ship"))
       result = result || ',"trigger":' || jsonquote(_model_trigger[ship])
+      result = result || ',"required":true'
       result = result || ',"input":' || _model_input[ship] || '}'
     end
     return result || ']}'
@@ -267,11 +277,12 @@ campaign_simulation: class
     return rc
 
   submit_captain_action: method = .int
-    arg ticket = .int, ship = .int, course = .string, posture = .string, destination = .int, reason = .string
+    arg ticket = .int, ship = .int, course = .string, posture = .string, destination = .int, target = .int, reason = .string
     if \_model_open | ship < 1 | ship > 5 then return -1
     if ticket \= _game.tick() * 10 + ship | _model_trigger[ship] = "" | _model_used[ship] then return -1
     _model_used[ship] = 1
-    rc = _game.action_reasoned(ship, course, posture, destination, reason)
+    if posture = "engage" & target = 0 then rc = -1
+    else rc = _game.action_targeted(ship, course, posture, destination, target, reason)
     if rc = 1 then do
       _model_accepted[ship] = 1
       _model_origin[ship] = "model"
@@ -298,7 +309,11 @@ campaign_simulation: class
 
   finish_model_tick: method = .int
     rc = .int
+    ship = .int
     if \_model_open then return -1
+    do ship = 1 to 5
+      if _model_trigger[ship] \= "" & \_model_accepted[ship] then return -1
+    end
     if \_model_league_used & \_league_opening_handled then do
       order = league_policy(_model_league_input)
       if order \= "" then do

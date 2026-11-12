@@ -20,7 +20,9 @@ OPENING_ORDERS = ((1, "Prepare for immediate jump toward Kestrel"),
                   (2, "Protect the carrier on the Kestrel route"))
 RULES = ("The First Prospect: Aster is system 1, Kestrel 2, Vey 3. A jump needs "
          "an outer-zone ship with fuel and takes eight six-hour ticks. Orders and "
-         "reports arrive only through the recorded radio or courier route. "
+         "reports arrive only through the recorded route. Radio reaches ships and "
+         "headquarters in the same system on the next tick; a scout-courier must "
+         "carry interstellar reports. Never order an off-system ship to radio HQ. "
          "A captain knows only its own status, delivered messages, diary and local "
          "contacts. Headquarters knows only its briefing. Do not infer a current "
          "position from an old report. Return one JSON object and no other text.")
@@ -65,13 +67,18 @@ def prompt_for(effect):
                        "prevent activation of the Kestrel monitor by tick 32. You may issue "
                        "one order to league-raider or league-scout, or none. Return JSON with "
                        "target (ship ID or 'none'), text (at most 160 characters), and reason. "
-                       "A pending order is not delivered. Think from the League briefing only.")
+                       "A pending order is not delivered. If reporting is required at Kestrel, "
+                       "direct the ship to use a scout-courier; radio alone cannot reach Vey HQ. "
+                       "Think from the League briefing only.")
     elif role == "captain":
         instruction = ("You command the named ship. Follow delivered standing orders, protect "
                        "your ship when damage warrants, and conserve finite ammunition unless "
                        "the mission justifies expenditure. Return JSON with course (hold, "
                        "inward, outward, jump), posture (scan, quiet, screen, engage, evade), "
-                       "destination (0 except jump), and reason (1-240 characters). "
+                       "destination (0 except jump), target (an identified hostile ship ID in "
+                       "your same-zone contacts when engaging, otherwise 'none'), and reason "
+                       "(1-240 characters). A named target that moves away will not be "
+                       "silently replaced by a newly arriving enemy. "
                        "The game will reject physically invalid actions. Your diary and messages "
                        "are your own record; do not use other ships' private knowledge.")
     else:
@@ -134,23 +141,39 @@ def proposal_command(effect, raw):
         else:
             target = SHIP_NUMBERS[target]
         return {"type": "league_order", "ticket": effect["ticket"], "target": target, "text": text}
-    fields = ("course", "posture", "destination", "reason")
+    fields = ("course", "posture", "destination", "target", "reason")
     if any(field not in value for field in fields) or type(value["destination"]) is not int or not isinstance(value["reason"], str):
         raise SessionError("captain response lacks a typed action")
     if len(value["reason"]) < 1 or len(value["reason"]) > 240:
         raise SessionError("captain reason exceeds its bound")
+    target = value["target"]
+    if value["posture"] == "engage":
+        if not isinstance(target, str) or target not in SHIP_NUMBERS or not any(
+                contact.get("id") == target and contact.get("side") not in (None, effect["input"]["side"])
+                for contact in effect["input"]["contacts"]):
+            raise SessionError("captain firing target is not an identified hostile contact")
+        target = SHIP_NUMBERS[target]
+    elif target == "none":
+        target = 0
+    else:
+        raise SessionError("non-firing captain action names a target")
     return {"type": "captain_action", "ticket": effect["ticket"],
-            "ship": SHIP_NUMBERS[effect["ship"]], **{field: value[field] for field in fields}}
+            "ship": SHIP_NUMBERS[effect["ship"]], "target": target,
+            **{field: value[field] for field in fields if field != "target"}}
 
 
 def selected_tier(effect, config, counts):
     tier = config["roles"][effect["role"]]
     identity = effect.get("ship", effect["role"])
+    required = effect.get("required", False)
     if tier["provider"] == "deterministic" or (effect["role"] == "captain" and identity not in tier["ships"]):
+        if required:
+            raise SessionError(f"required captain decision has no model for {identity} at t{effect['input']['tick']}")
         return None
-    if counts.get(identity, 0) >= tier["max_calls"]:
+    if not required and counts.get(identity, 0) >= tier["max_calls"]:
         return None
-    counts[identity] = counts.get(identity, 0) + 1
+    if not required:
+        counts[identity] = counts.get(identity, 0) + 1
     return tier
 
 
@@ -258,6 +281,13 @@ def run(build, config, sink, final_tick=32, replay=None, transcript=None):
                 expect_replay(recorded, cursor - 1,
                               {"event": "results", "tick": tick, "items": results},
                               f"admissions at t{tick}")
+            result_by_ticket = {item["ticket"]: item for item in results}
+            required_failed = [effect["ship"] for effect, _, _ in chosen
+                               if effect.get("required") and
+                               (result_by_ticket[effect["ticket"]].get("proposal") is None or
+                                result_by_ticket[effect["ticket"]]["accepted"] != 1)]
+            if required_failed:
+                raise SessionError(f"required captain decision failed at t{tick}: {', '.join(required_failed)}")
             committed = driver.command(type="commit_model_tick")
             if committed["accepted"] != 1 or len(driver.witness) != 1:
                 raise SessionError(f"model tick t{tick} did not commit")

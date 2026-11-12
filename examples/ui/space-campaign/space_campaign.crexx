@@ -38,6 +38,7 @@ campaign: class
   _course = .string[]
   _posture = .string[]
   _target_system = .int[]
+  _attack_target = .int[]
   _packet_target = .int[]
   _packet_order = .string[]
   _local_order = .string[]
@@ -231,6 +232,7 @@ campaign: class
       _course[ship] = "hold"
       _posture[ship] = "scan"
       _target_system[ship] = 0
+      _attack_target[ship] = 0
       _packet_target[ship] = 0
       _packet_order[ship] = ""
       _local_order[ship] = ""
@@ -724,6 +726,11 @@ campaign: class
 
   action_reasoned: method = .int
     arg ship = .int, course = .string, posture = .string, destination = .int, reason = .string
+    return action_targeted(ship, course, posture, destination, 0, reason)
+
+  /* A named firing target must be an identified same-zone contact at decision time. */
+  action_targeted: method = .int
+    arg ship = .int, course = .string, posture = .string, destination = .int, target = .int, reason = .string
     if outcome() \= "" then return -1
     if ship < 1 | ship > 5 then return -1
     if _damage[ship] >= 2 | _jump_left[ship] > 0 then return -1
@@ -738,11 +745,17 @@ campaign: class
     end
     if posture = "screen" & _role[ship] \= "escort" then return -1
     if posture = "engage" & _ammo[ship] < 1 then return -1
+    if target < 0 | target > 5 then return -1
+    if target > 0 then do
+      if posture \= "engage" | _side[target] = _side[ship] | _damage[target] >= 3 | _jump_left[target] > 0 then return -1
+      if _system[target] \= _system[ship] | _zone[target] \= _zone[ship] then return -1
+    end
     if course \= "jump" & destination \= 0 then return -1
     if reason = "" | length(reason) > 240 then return -1
     _course[ship] = course
     _posture[ship] = posture
     _target_system[ship] = destination
+    _attack_target[ship] = target
     _decision_count = _decision_count + 1
     _decision_ship[_decision_count] = ship
     _decision_tick[_decision_count] = _tick
@@ -1075,7 +1088,13 @@ campaign: class
     do ship = 1 to 5
       if _posture[ship] \= "engage" | _ammo[ship] < 1 | _damage[ship] >= 2 | _jump_left[ship] > 0 then iterate
       target = 0
-      do other = 1 to 5
+      if _attack_target[ship] > 0 then do
+        other = _attack_target[ship]
+        if _side[other] \= _side[ship] & _damage[other] < 3 & _jump_left[other] = 0 then do
+          if _system[other] = _system[ship] & _zone[other] = _zone[ship] then target = other
+        end
+      end
+      else do other = 1 to 5
         if _side[other] = _side[ship] | _damage[other] >= 3 | _jump_left[other] > 0 then iterate
         if _system[other] \= _system[ship] | _zone[other] \= _zone[ship] then iterate
         if target = 0 then target = other

@@ -32,8 +32,11 @@ reaches them.
 
 The present deterministic policy interprets only delivered `hold` text. SO1 is
 the contract for the future model-backed path and is not yet parsed or enforced
-by the referee. Model calls should be prompted on a delivered order, arrival,
-new contact, damage, or ammunition threshold; otherwise the ship may continue
-its existing plan under a recorded baseline policy. The full observer record
-can show both sides' orders and decisions after the tick closes. Active roles
+by the referee. In a model session, delivered orders, system arrivals, new
+contacts, damage, ammunition exhaustion and every identified same-zone battle
+tick require an active captain's decision regardless of the routine call budget.
+Missing or failed required decisions stop the tick. Between those events, the ship may
+continue its plan under a recorded baseline policy. An order to report from
+another system must allow courier carriage; radio alone cannot reach HQ. The
+full observer record can show both sides' orders and decisions after the tick closes. Active roles
 must receive only their own filtered journals.

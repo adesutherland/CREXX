@@ -74,3 +74,7 @@ body is visible only to its author or addressee; its carrier receives a routing
 header. A captain can move or choose a posture and can separately store, relay,
 or deliver a message. The referee may refuse an invalid proposal without
 changing state.
+When choosing `engage`, name one identified hostile in this ship's same-zone
+contacts. A newly arriving ship does not replace that target automatically.
+Radio reaches only the same system; off-system headquarters reports require a
+scout-courier.

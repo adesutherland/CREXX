@@ -7,6 +7,7 @@ import space_campaign_simulation
 
 game = .campaign_simulation(1)
 target = .int
+target_text = .string
 body = .string
 ticket = .int
 service_cursor = 0
@@ -44,8 +45,12 @@ do forever
     course = jsonget(request, "course")
     posture = jsonget(request, "posture")
     destination = jsonget(request, "destination") as .int
+    target_text = jsonget(request, "target")
     reason = jsonget(request, "reason")
-    accepted = game.submit_captain_action(ticket, ship, course, posture, destination, reason)
+    if target_text \= "" then do
+      target = target_text as .int
+      accepted = game.submit_captain_action(ticket, ship, course, posture, destination, target, reason)
+    end
   end
   else if kind = "cancel_effect" then accepted = game.cancel_model_effect(jsonget(request, "ticket") as .int)
   else if kind = "commit_model_tick" then do

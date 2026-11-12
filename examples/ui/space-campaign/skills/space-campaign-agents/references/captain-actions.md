@@ -1,21 +1,25 @@
-# Captain action contract, version 1
+# Captain action contract, version 2
 
 The referee assigns the acting ship. A model never supplies a different ship
 identity. Choose one `course` and one `posture` per decision tick, with a short
 `reason` (1 to 240 characters):
 
 ```json
-{"course":"outward","posture":"screen","destination":0,"reason":"Stay with the carrier while moving toward the jump zone"}
+{"course":"outward","posture":"screen","destination":0,"target":"none","reason":"Stay with the carrier while moving toward the jump zone"}
 ```
 
 | Field | Allowed values | Effect |
 | --- | --- | --- |
 | `course` | `hold`, `inward`, `outward`, `jump` | In-system movement is one zone per tick, two if damaged. `jump` needs the outer zone, fuel and a listed route. |
-| `posture` | `scan`, `quiet`, `screen`, `engage`, `evade` | Scan detects adjacent ships; quiet limits detection and radio; screen requires an escort; engage needs ammunition and fires at a hostile ship in the same zone. |
+| `posture` | `scan`, `quiet`, `screen`, `engage`, `evade` | Scan detects adjacent ships; quiet limits detection and radio; screen requires an escort; engage needs ammunition. |
 | `destination` | `0` except for `jump`; `1` Aster, `2` Kestrel, `3` Vey for jump | Route validation belongs to the referee. |
+| `target` | An identified hostile ship ID in same-zone contacts for `engage`; `none` otherwise | A named target is checked when the decision is admitted. If it moves away before firing resolves, the ship does not switch to a newly arriving target. A screen may still intercept a shot aimed at a carrier. |
 
 No course or posture can be changed during a jump or while disabled. Damage,
 encounters, construction and message arrival are resolved by the referee.
+Radio is same-system only. A report intended for headquarters in another system
+must travel aboard a scout-courier; ordering a ship to radio remote HQ cannot
+make the report arrive.
 
 Packet operations are separate from the course decision. They are admitted
 only for the acting ship. `target` is a friendly ship number or `0` for that

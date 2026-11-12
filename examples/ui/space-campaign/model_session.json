@@ -16,7 +16,7 @@
       "max_output_tokens": 450,
       "max_calls": 2,
       "timeout_seconds": 60,
-      "ships": ["league-raider", "union-escort"]
+      "ships": ["union-carrier", "union-escort", "union-scout", "league-raider", "league-scout"]
     }
   }
 }
