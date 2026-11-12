@@ -24,6 +24,8 @@ class GameDriver:
         )
         os.close(slave)
         self.buffer = b""
+        self.witness = []
+        self._pending_witness = []
         self.state = self._read_state()
 
     def _read_state(self):
@@ -31,7 +33,12 @@ class GameDriver:
             while b"\n" in self.buffer:
                 line, self.buffer = self.buffer.split(b"\n", 1)
                 line = line.decode("utf-8", "replace").strip("\r")
+                if line.startswith("WITNESS "):
+                    self._pending_witness.append(json.loads(line[8:]))
+                    continue
                 if line.startswith("STATE "):
+                    self.witness = self._pending_witness
+                    self._pending_witness = []
                     return json.loads(line[6:])
                 if line:
                     raise RuntimeError(f"unexpected referee output: {line}")
@@ -76,19 +83,95 @@ def generate(model, prompt, url):
     return raw, json.loads(raw)
 
 
+JSONL_OUTPUT = False
+
+
 def emit(event, **fields):
-    print(json.dumps({"event": event, **fields}, ensure_ascii=False), flush=True)
+    if JSONL_OUTPUT:
+        print(json.dumps({"event": event, **fields}, ensure_ascii=False), flush=True)
+        return
+    if event == "session":
+        print(f"The First Prospect — witnessed playtest ({fields['model']})")
+    elif event == "referee_tick":
+        witness = fields["witness"]
+        truth = witness["truth"]
+        names = {1: "Aster", 2: "Kestrel", 3: "Vey"}
+        zones = {1: "inner", 2: "patrol", 3: "outer"}
+        ships = []
+        for ship in truth["ships"]:
+            position = f"{names[ship['system']]}/{zones[ship['zone']]}"
+            if ship["jump_left"]:
+                position += f" jump:{ship['jump_left']}"
+            ships.append(f"{ship['id']} {position} fuel:{ship['fuel']} ammo:{ship['ammo']} damage:{ship['damage']}")
+        print(f"Referee t{truth['tick']}: assembly {truth['assembly']}/8; " + "; ".join(ships))
+        for decision in witness["decisions"]:
+            print(f"  {decision['ship']}: {decision['course']}/{decision['posture']} — {decision['reason']}")
+    elif event == "visible_briefing":
+        briefing = fields["briefing"]
+        ships = ", ".join(f"{ship['id']} system {ship['system']}/zone {ship['zone']} (seen t{ship['observed_tick']})"
+                          for ship in briefing["ships"])
+        print(f"Union briefing t{fields['tick']}: {ships}; reports received: {len(briefing['received_reports'])}")
+        for order in briefing["sent_orders"]:
+            print(f"  HQ order {order['id']} to {order['target']}: {order['status']} (sent t{order['sent_tick']})")
+    elif event == "visible_report":
+        report = fields["report"]
+        print(f"  Received report: {report['text']} (seen t{report['observed_tick']}, "
+              f"sent t{report['dispatched_tick']}, received t{report['received_tick']})")
+    elif event == "staff_response":
+        reply = json.loads(fields["raw"])
+        print(f"Staff t{fields['tick']}: {reply.get('summary', '')} Advice: {reply.get('advice', '')}")
+        if reply.get("task_answer"):
+            print(f"  Task answer: {reply['task_answer']}")
+    elif event == "player_response":
+        reply = json.loads(fields["raw"])
+        print(f"Player t{fields['tick']}: {reply.get('reason', '')}" if isinstance(reply, dict)
+              else f"Player t{fields['tick']}: {reply}")
+        if isinstance(reply, dict):
+            for kind in ("orders", "messages"):
+                proposals = reply.get(kind)
+                if isinstance(proposals, list):
+                    for proposal in proposals:
+                        print(f"  Proposed {kind[:-1]}: {proposal}")
+    elif event == "staff_task":
+        print(f"  Player asks staff at t{fields['tick']}: {fields['task']}")
+    elif event == "admission":
+        kind = fields["kind"]
+        status = "refused"
+        if fields["accepted"] == 1:
+            records = fields["sent_orders"] if kind == "order" else fields["sent_messages"]
+            status = records[-1]["status"] if records else "accepted"
+        print(f"  Referee admission t{fields['tick']}: {kind} to {fields['proposal']['target']} — {status}")
+    elif event == "model_error":
+        print(f"  Model response issue at t{fields['tick']}: {fields['reason']}")
+    elif event == "end":
+        print(f"End t{fields['tick']}: {fields['outcome'] or 'unfinished'}; "
+              f"{len(fields['received_reports'])} reports reached Union HQ")
 
 
-def smoke(driver):
+def smoke(driver, build):
     initial = driver.state["briefing"]
     assert initial["tick"] == 0 and initial["side"] == 1
     assert all(ship["id"] != "league-raider" for ship in initial["ships"])
+    assert "truth" not in driver.state and "decisions" not in driver.state
+    assert driver.witness[0]["truth"]["ships"][3]["id"] == "league-raider"
     assert driver.command(type="order", target=4, text="betray League")["accepted"] == -1
     assert driver.command(type="order", target=1, text="hold for inspection")["accepted"] == 1
     state = driver.command(type="advance", ticks=1)
+    assert len(driver.witness) == 1 and driver.witness[0]["truth"]["tick"] == 1
     assert state["briefing"]["tick"] == 1
     assert state["briefing"]["sent_orders"][0]["status"] == "delivered"
+    fresh = GameDriver(build)
+    try:
+        while fresh.state["briefing"]["tick"] < 24:
+            ticks = min(8, 24 - fresh.state["briefing"]["tick"])
+            fresh.command(type="advance", ticks=ticks)
+        state = fresh.command(type="advance", ticks=8)
+        assert state["outcome"] == "union" and state["briefing"]["tick"] == 25
+        assert len(fresh.witness) == 1 and fresh.witness[0]["truth"]["tick"] == 25
+        assert fresh.command(type="advance", ticks=8)["accepted"] == -1
+        assert not fresh.witness
+    finally:
+        fresh.close()
     print("PASS: space campaign playtest protocol and filtered briefing")
 
 
@@ -99,14 +182,27 @@ def play(driver, model, url, final_tick):
     if final_tick not in checkpoints:
         checkpoints.append(final_tick)
     pending_staff_task = ""
+    seen_reports = set()
     emit("session", model=model, objective="Union activates Kestrel monitor", final_tick=final_tick)
+    for witness in driver.witness:
+        emit("referee_tick", witness=witness)
+
+    def advance(ticks):
+        driver.command(type="advance", ticks=ticks)
+        for witness in driver.witness:
+            emit("referee_tick", witness=witness)
+
     for index, checkpoint in enumerate(checkpoints):
         current = driver.state["briefing"]["tick"]
         while current < checkpoint and not driver.state["outcome"]:
-            driver.command(type="advance", ticks=min(8, checkpoint - current))
+            advance(min(8, checkpoint - current))
             current = driver.state["briefing"]["tick"]
         briefing = driver.state["briefing"]
         emit("visible_briefing", tick=briefing["tick"], briefing=briefing)
+        for report in briefing["received_reports"]:
+            if report["id"] not in seen_reports:
+                emit("visible_report", tick=briefing["tick"], report=report)
+                seen_reports.add(report["id"])
         if driver.state["outcome"] or briefing["tick"] >= final_tick:
             break
         staff_prompt = (skill + "\nRole: Union staff adviser. You see only this briefing. "
@@ -177,26 +273,29 @@ def play(driver, model, url, final_tick):
             target_tick = checkpoints[index + 1]
             while driver.state["briefing"]["tick"] < target_tick and not driver.state["outcome"]:
                 step = min(8, target_tick - driver.state["briefing"]["tick"])
-                driver.command(type="advance", ticks=step)
+                advance(step)
     briefing = driver.state["briefing"]
     emit("end", tick=briefing["tick"], outcome=driver.state["outcome"],
          received_reports=briefing["received_reports"], received_messages=briefing["received_messages"])
 
 
 def main():
+    global JSONL_OUTPUT
     parser = argparse.ArgumentParser()
     parser.add_argument("--build", type=pathlib.Path, required=True)
     parser.add_argument("--model", default="gemma4:latest")
     parser.add_argument("--ollama-url", default="http://127.0.0.1:11434")
     parser.add_argument("--final-tick", type=int, default=22)
     parser.add_argument("--smoke", action="store_true")
+    parser.add_argument("--jsonl", action="store_true", help="emit full structured events and prompts")
     args = parser.parse_args()
+    JSONL_OUTPUT = args.jsonl
     if args.final_tick < 1 or args.final_tick > 32:
         parser.error("--final-tick must be between 1 and 32")
     driver = GameDriver(args.build.resolve())
     try:
         if args.smoke:
-            smoke(driver)
+            smoke(driver, args.build.resolve())
         else:
             play(driver, args.model, args.ollama_url, args.final_tick)
     finally:

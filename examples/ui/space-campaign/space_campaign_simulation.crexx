@@ -93,6 +93,26 @@ campaign_simulation: class
     _league_order_sent = 0
     return
 
+  /* Trusted playtest witness only. Role inputs use staff_input/captain_input. */
+  referee_witness: method = .string
+    result = '{"truth":' || _game.truth() || ',"decisions":['
+    first = 1
+    do ship = 1 to 5
+      input = _game.captain_input(ship)
+      do index = 1 to jsoncount(input, "diary")
+        path = "diary[" || index || "]"
+        if jsonget(input, path || ".tick") as .int \= _game.tick() then iterate
+        if \first then result = result || ','
+        first = 0
+        result = result || '{"ship":' || jsonquote(jsonget(input, "ship"))
+        result = result || ',"course":' || jsonquote(jsonget(input, path || ".course"))
+        result = result || ',"posture":' || jsonquote(jsonget(input, path || ".posture"))
+        result = result || ',"destination":' || jsonget(input, path || ".destination")
+        result = result || ',"reason":' || jsonquote(jsonget(input, path || ".reason")) || '}'
+      end
+    end
+    return result || ']}'
+
   tick: method = .int
     return _game.tick()
 

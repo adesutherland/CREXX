@@ -190,7 +190,11 @@ The first playable should establish these observable behaviours:
     and adviser using only the Union briefing. The player can assign a question
     to its staff for the next review. The harness records prompts, advice,
     proposed orders, admission and visible results in a readable short-session
-    transcript. A run demonstrates one delayed order and one delivered report;
+    transcript. Standard output includes a separately labelled referee witness
+    for each resolved tick, showing true ship state and accepted decisions;
+    that witness never enters player or adviser prompts. Machine-readable JSON
+    lines remain available for inspection. A run demonstrates one delayed order
+    and one delivered report;
     failures of the model or its local provider are reported, not replaced with
     invented model decisions. This harness is a test path, not the asynchronous
     model effect required for the first playable.
@@ -281,11 +285,13 @@ python3 examples/ui/space-campaign/playtest_llm.py \
   --build cmake-build-ui --model gemma4:latest --final-tick 32
 ```
 
-The harness uses the local Ollama HTTP service. It prints JSON lines for the
-exact role prompts, model responses, proposed orders, referee admission, staff
-tasks and received Union reports. Its cREXX line protocol exposes only
-`human_briefing()`; the Python process never receives `truth()` or the raw
-scenario fixture. `--smoke` exercises the bridge without a model. A refused
+The harness uses the local Ollama HTTP service. Standard output is a readable
+transcript of the Union briefing, staff and player responses, admitted orders,
+and a separately labelled referee witness for every tick. `--jsonl` retains
+exact role prompts and structured events for tools. The cREXX bridge keeps the
+Union briefing and referee witness in separate records; only the briefing is
+used to construct model prompts. The witness is for the human playtest observer,
+never a role input. `--smoke` exercises the bridge without a model. A refused
 proposal is visible in the transcript and does not become an order. The
 harness is a test path, not the later asynchronous game effect.
 
@@ -303,6 +309,7 @@ playable's acceptance conditions. The development sequence is:
 | SC-STEP04 | Connect model-backed opposing commander, both advisers and both sides' captains through game-owned correlated effects; check success, stale, failure and cancellation. | todo |
 | SC-STEP05 | Add game-specific GTK and browser projections and qualify their selected delivery routes after the first playable is stable. | todo |
 | SC-STEP06 | Define the captain/staff action skill, add explicit store/relay/deliver packet operations and sealed projection, then run a witnessed headless LLM-player scenario. Serves criteria 10-12. | done for the local playtest path |
+| SC-STEP07 | Add a standard readable playtest transcript with a separate referee witness, and verify that witness state never enters role prompts. Serves criterion 12. | done for the local playtest path |
 
 SC-STEP01–04 together constitute the first playable. The larger discovery,
 mining and multi-system campaign remains open beyond it.

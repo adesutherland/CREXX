@@ -1,4 +1,4 @@
-/* Line protocol for a separate player process. Only the Union briefing exits. */
+/* Trusted playtest line protocol. STATE is role-filtered; WITNESS is observer-only. */
 options levelg
 namespace space_campaign_playtest
 import rxfnsb
@@ -6,6 +6,7 @@ import rxjson
 import space_campaign_simulation
 
 game = .campaign_simulation(1)
+say "WITNESS " || game.referee_witness()
 say 'STATE {"accepted":0,"briefing":' || game.human_briefing() || ',"outcome":' || jsonquote(game.outcome()) || '}'
 do forever
   request = linein()
@@ -26,10 +27,12 @@ do forever
   end
   else if kind = "advance" then do
     count = jsonget(request, "ticks") as .int
-    if count >= 1 & count <= 8 then do
+    if count >= 1 & count <= 8 & game.outcome() = "" then do
       accepted = 1
       do step = 1 to count
         call game.step()
+        say "WITNESS " || game.referee_witness()
+        if game.outcome() \= "" then leave
       end
     end
   end
