@@ -59,5 +59,11 @@ each surviving mobile ship. The higher test score wins that run; equal scores
 draw. These are the prototype's comparison rules. Longer campaign play and its
 final ending conditions remain to be designed.
 
-The current interface is an ANSI console witness. The planned player interface
+The current interface is a terminal command desk. The planned player interface
 is a website. Local launch instructions are in the [development README](README.md#the-three-claims-local-witness).
+
+In a human command session, the terminal shows your side's board and staff
+advice at each headquarters decision window. Enter an order such as
+`1 survey Kestrel; 2 survey Nadir`, then give your reason. Enter `?` followed
+by a question to consult staff, press Enter to keep current orders, type
+`help` for the command form, or `quit` to leave the test unfinished.

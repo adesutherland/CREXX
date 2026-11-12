@@ -97,6 +97,10 @@ class SessionError(ValueError):
     pass
 
 
+class HumanQuit(Exception):
+    """The terminal player deliberately ended an unfinished session."""
+
+
 def canonical(value):
     return json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
 
@@ -533,7 +537,8 @@ def validate_config(config):
     if config.get("version") != SCHEMA or not set(ROLES) <= set(config.get("roles", {})):
         raise SessionError("config requires SC-FRONTIER-1 and six role tiers")
     for name, tier in config["roles"].items():
-        if tier.get("provider") not in ("openai", "ollama", "scripted"):
+        if tier.get("provider") not in (("openai", "ollama", "scripted", "human") if name == "union_player"
+                                      else ("openai", "ollama", "scripted")):
             raise SessionError(f"invalid provider for {name}")
         if not isinstance(tier.get("model"), str) or not tier["model"]:
             raise SessionError(f"missing model for {name}")
@@ -715,11 +720,43 @@ def scripted_reply(role, view, context):
             "target": 0, "report": "", "reason": "Scripted protocol action following delivered mission."}
 
 
+def parse_human_choice(text, reason=""):
+    """Convert a terminal HQ choice into the ordinary validated player reply."""
+    choice = text.strip()
+    if not choice or choice.casefold() == "pass":
+        return {"question": "", "orders": [], "reason": "Retain current orders pending further news."}
+    if choice.startswith("?"):
+        question = choice[1:].strip()
+        if not question:
+            raise SessionError("Type a question after ?")
+        return {"question": question, "orders": [], "reason": "Ask the staff before deciding."}
+    pieces = [piece.strip().split() for piece in choice.split(";")]
+    if not 1 <= len(pieces) <= 2 or any(len(piece) != 3 for piece in pieces):
+        raise SessionError("Enter up to two orders: 1 survey Kestrel; 2 survey Nadir")
+    names = {name.casefold(): number for number, name in SYSTEMS.items()}
+    orders = []
+    for squadron, mission, site in pieces:
+        try:
+            assignment = int(squadron)
+        except ValueError as error:
+            raise SessionError("Start each order with a squadron number.") from error
+        destination = names.get(site.casefold())
+        if destination is None:
+            try:
+                destination = int(site)
+            except ValueError as error:
+                raise SessionError("Name a known system: Aster, Kestrel, Nadir or Hallow.") from error
+        orders.append({"squadron": assignment, "mission": mission.casefold(), "site": destination})
+    return {"question": "", "orders": orders, "reason": reason.strip()}
+
+
 class Session:
     def __init__(self, driver, config, record, observer=None, output=None, provider=None, pause=False,
-                 staff_detail="concise", prompt_style="operational-1"):
+                 staff_detail="concise", prompt_style="operational-1", input_stream=None):
         self.driver, self.config, self.record = driver, validate_config(config), record
         self.observer, self.output, self.pause = observer, output or sys.stdout, pause
+        self.input = input_stream or sys.stdin
+        self.human = self.config["roles"]["union_player"]["provider"] == "human"
         self.provider = provider
         self.staff_detail = staff_detail
         if prompt_style not in ("legacy", "operational-1"):
@@ -737,6 +774,40 @@ class Session:
 
     def show(self, text):
         print(text, file=self.output, flush=True)
+
+    def human_reply(self):
+        self.show("Order desk: '1 survey Kestrel; 2 survey Nadir', '? question', Enter to keep orders, help, or quit.")
+        while True:
+            self.output.write("Your choice> ")
+            self.output.flush()
+            choice = self.input.readline()
+            if not choice:
+                raise HumanQuit()
+            choice = choice.strip()
+            if choice.casefold() == "quit":
+                raise HumanQuit()
+            if choice.casefold() == "help":
+                self.show("Use squadron 1 or 2, one mission, and a system; separate two orders with ';'.")
+                self.show("Missions: hold, survey, mine, defend, raid, haul, reinforce, withdraw. Example: 1 mine Kestrel")
+                self.show("Ask staff with '? ...'. Press Enter to keep existing orders. Type quit to stop.")
+                continue
+            try:
+                decision = parse_human_choice(choice)
+            except SessionError as error:
+                self.show(str(error))
+                continue
+            if decision["orders"]:
+                while True:
+                    self.output.write("Reason for these orders> ")
+                    self.output.flush()
+                    reason = self.input.readline()
+                    if not reason or reason.strip().casefold() == "quit":
+                        raise HumanQuit()
+                    if 1 <= len(reason.strip()) <= 240:
+                        decision["reason"] = reason.strip()
+                        break
+                    self.show("Give a reason of 1–240 characters for the command diary.")
+            return canonical(decision)
 
     def view(self, role, identity):
         side = identity if role == "staff" else (1 if identity <= (2 if role == "commander" else 6) else 2)
@@ -782,6 +853,8 @@ class Session:
                    **({"recipient": f"hq-{side}"} if role.endswith(("player", "staff")) else {}))
 
         def fetch():
+            if tier["provider"] == "human":
+                return self.human_reply()
             if tier["provider"] == "scripted":
                 return canonical(scripted_reply(role, view, context or {}))
             if self.provider is not None:
@@ -879,7 +952,7 @@ class Session:
         self.last_hq[side] = (tick, reports)
         if side == 1:
             self.show(player_board(view, side))
-            if self.pause:
+            if self.pause and not self.human:
                 input("Decision window — press Enter to continue: ")
         advice = self.model(staff_role, side, view, required=required)
         if side == 1:
@@ -936,7 +1009,10 @@ class Session:
                             "contact_mapping": getattr(self.driver, "_contact_mapping", None),
                             **({"prompt_style": self.prompt_style} if self.prompt_style != "legacy" else {})})
         self.audit("session", schema=SCHEMA, scenario="three-claims", limit_tick=limit_tick)
-        self.show(f"The Three Claims — {'scripted protocol exercise' if all(t['provider'] == 'scripted' for t in self.config['roles'].values()) else 'live AI player-view witness'}; cutoff t{limit_tick}")
+        mode = ("human command" if self.human else
+                "scripted protocol exercise" if all(t['provider'] == 'scripted' for t in self.config['roles'].values())
+                else "live AI player-view witness")
+        self.show(f"The Three Claims — {mode}; playtest cutoff t{limit_tick}")
         opening = copy.deepcopy(self.driver.witness)
         # The initial truth is retained privately, then opening orders and their
         # diaries precede the single t0 closure in the historian stream.
@@ -1129,12 +1205,15 @@ def main():
     parser.add_argument("--events-out", type=Path, required=True, help="separate observer-only truth/history sidecar")
     parser.add_argument("--replay", type=Path, help="replay decisions without provider calls")
     parser.add_argument("--pause-at-decisions", action="store_true")
+    parser.add_argument("--human", action="store_true", help="take Union headquarters orders in this terminal")
     parser.add_argument("--staff-detail", choices=("concise", "expanded"), default="concise",
                         help="display additional role-visible staff assumptions and alternatives")
     parser.add_argument("--smoke", action="store_true", help="explicit scripted protocol exercise; no model qualification")
     args = parser.parse_args()
-    if args.pause_at_decisions and not sys.stdin.isatty():
+    if args.pause_at_decisions and not sys.stdin.isatty() and not args.replay:
         parser.error("decision pauses require an interactive terminal")
+    if args.human and args.replay:
+        parser.error("a replay uses its recorded human decisions; omit --human")
     paths = [args.output.resolve(), args.events_out.resolve()]
     if args.replay:
         paths.append(args.replay.resolve())
@@ -1150,7 +1229,13 @@ def main():
         config = replay_header["config"]
     else:
         config = default_config("scripted" if args.smoke else args.provider, args.model, args.reasoning)
+    if args.human:
+        config["roles"]["union_player"] = {"provider": "human", "model": "terminal-player",
+                                            "reasoning": "none", "max_output_tokens": 1600,
+                                            "timeout_seconds": 180, "max_calls": 1000}
     validate_config(config)
+    if config["roles"]["union_player"]["provider"] == "human" and not replay and not sys.stdin.isatty():
+        parser.error("human command requires an interactive terminal")
     driver = None
     try:
         driver = GameDriver(args.build.resolve(), variant, contact_seed=replay_header.get("contact_seed"))
@@ -1158,6 +1243,9 @@ def main():
             Session(driver, config, Record(record_sink, replay), observer=observer,
                     pause=args.pause_at_decisions, staff_detail=args.staff_detail,
                     prompt_style=replay_header.get("prompt_style", "legacy") if replay else "operational-1").run(final_tick, variant)
+    except HumanQuit:
+        print("Session left unfinished by player.")
+        return 0
     except (SessionError, ValueError, OSError, TimeoutError) as error:
         print("Session stopped: " + line(error), file=sys.stderr)
         return 1

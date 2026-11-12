@@ -485,6 +485,33 @@ class FrontierSessionTest(unittest.TestCase):
         self.assertIn("terse ship report", captain)
         self.assertNotIn("\nLANGUAGE:", game.prompt_for("union_staff", briefing(), 1, [], style=False))
 
+    def test_terminal_player_orders_use_validation_diary_and_replay(self):
+        self.assertEqual(game.parse_human_choice("? Where is Vale? ")["question"], "Where is Vale?")
+        self.assertEqual(game.parse_human_choice("pass")["orders"], [])
+        with self.assertRaises(game.SessionError):
+            game.parse_human_choice("1 survey Unknown", "Survey the lead.")
+        config = game.default_config("scripted", "fixture-model")
+        config["roles"]["union_player"].update(provider="human", model="terminal-player", reasoning="none")
+        driver, record, observer = Driver(), StringIO(), StringIO()
+        session = game.Session(driver, config, game.Record(record), observer=observer,
+                               output=StringIO(), input_stream=StringIO(
+                                   "1 survey Kestrel; 2 survey Nadir\nCompare the sites before mining.\n"))
+        session.headquarters(game.assessed_view(session.view("staff", 1), 1))
+        self.assertEqual([(order["squadron"], order["mission"], order["destination"])
+                          for order in driver.orders], [(1, "survey", 2), (2, "survey", 3)])
+        diaries = [json.loads(row) for row in observer.getvalue().splitlines()
+                   if json.loads(row)["event"] == "diary"]
+        self.assertTrue(any(row["role"] == "union_player" and
+                            row["reason"] == "Compare the sites before mining." for row in diaries))
+        replay_driver, replay_record, replay_observer = Driver(), StringIO(), StringIO()
+        replay = game.Record(replay_record, record.getvalue())
+        replay_session = game.Session(replay_driver, config, replay, observer=replay_observer,
+                                      output=StringIO(), input_stream=StringIO())
+        replay_session.headquarters(game.assessed_view(replay_session.view("staff", 1), 1))
+        replay.finish()
+        self.assertEqual(record.getvalue(), replay_record.getvalue())
+        self.assertEqual(observer.getvalue(), replay_observer.getvalue())
+
     def test_invalid_batch_clarifies_same_view_before_any_admission_and_replays(self):
         view = commander_view()
         invalid = {"orders": [{"ship": 2, "mission": "mine", "site": 2},

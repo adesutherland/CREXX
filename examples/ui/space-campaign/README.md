@@ -761,7 +761,20 @@ into the game runtime; the current command replays a completed transcript.
 The expanded Level G campaign has its own referee and does not replace The
 First Prospect. Build `example_ui_space_campaign_frontier_playtest` and
 `ui_space_campaign_frontier_noopt_artifact` in the UI build tree. From this
-directory, a deterministic protocol exercise is:
+directory, a human Union command session with an AI League and AI ship officers is:
+
+```sh
+python3 frontier_session.py --build ../../../cmake-build-ui --human \
+  --final-tick 100 --output /tmp/three-claims-private-record.jsonl \
+  --events-out /tmp/three-claims-private-observer.jsonl
+```
+
+At a decision window, enter up to two orders such as `1 survey Kestrel; 2 survey Nadir`,
+then a short reason for the command diary. Enter `?` followed by a question to
+ask staff, press Enter to retain existing orders, or type `help` or `quit`.
+The same order validation and replay record apply to human and model proposals.
+The game advances between decision windows, opening another when new reports
+arrive or a periodic headquarters review is due. A deterministic protocol exercise is:
 
 ```sh
 python3 frontier_session.py --build ../../../cmake-build-ui --smoke \
@@ -770,7 +783,7 @@ python3 frontier_session.py --build ../../../cmake-build-ui --smoke \
 ```
 
 Standard output is the Union player's live, side-filtered board, staff dialogue
-and order desk. `--pause-at-decisions` pauses at Union decision windows when
+and order desk. In AI-player witness mode, `--pause-at-decisions` pauses at Union decision windows when
 run in a terminal; `--staff-detail expanded` shows additional side-visible
 assumptions and alternatives. A `SC-FRONTIER-1` JSON `--config` sets the six
 player/staff/commodore/captain model tiers and may override `commander:ID` or
@@ -861,7 +874,7 @@ playable's acceptance conditions. The development sequence is:
 | SC-STEP13 | Extend the trusted event record with causal links and report times, add a structured playtest sidecar, deterministic quiet-span digests and bounded episode packets, then audit Sol medium claims against a complete replay. Serves criteria 19-21. | done for the offline replay; broader milestone QA remains open |
 | SC-STEP14 | Build mobile squadron command and the captain–commodore–HQ report/order chain over the existing referee packet route. Prove flagship movement, jump blackout, damage, delivery timing, role isolation and late/failed packets. Serves criteria 23-24. | done for the First Prospect development slice; model-driven command and multiple squadrons remain open |
 | SC-STEP15 | Build The Three Claims as an independent Level G 100-tick test referee with three frontier opportunities, two squadrons per side, physical courier allocation, survey, mining, transport, fixed monitors, finite resources and terminal test score. Compare two legal deployments and preserve First Prospect as a regression. Serves criteria 23-25 and 30. | done for the local development slice; broader milestone QA remains open |
-| SC-STEP16 | Add the human/LLM player decision loop, side-filtered staff summaries and disposition dashboard around material report arrivals; show the filtered route map, source age, staff-assessed position ranges and feasible order arrival, let commanders retask, reinforce or withdraw, and record every accepted choice with its contemporary evidence and reasoning. Serves criteria 24-29. | in progress: expanded console board, dated assessments, model tiers and same-decision staff exchange implemented; human gameplay review remains open |
+| SC-STEP16 | Add the human/LLM player decision loop, side-filtered staff summaries and disposition dashboard around material report arrivals; show the filtered route map, source age, staff-assessed position ranges and feasible order arrival, let commanders retask, reinforce or withdraw, and record every accepted choice with its contemporary evidence and reasoning. Include a terminal human headquarters input using the same validation, diary and replay path as the model player. Serves criteria 24-29. | in progress: expanded console board, dated assessments, model tiers, same-decision staff exchange and terminal input implemented; human gameplay review remains open |
 | SC-STEP17 | Run a live player-view witnessed expanded scenario through tick 100 or a labelled earlier cutoff, with optional decision pauses, replay and source-audited history; compare contemporary war diaries with later reconstruction, then conduct a human playtest of the board, staff dialogue, intelligence assessments and decision quality and tune the bounded rules. Broader host and campaign QA stay open until the agreed milestone. Serves criteria 25-30. | in progress: full scripted test window and labelled 50-tick live-model cutoff, exact replay and bounded historian preparation exercised; human gameplay review and later tuning remain open |
 | SC-STEP18 | Perform a complete information-boundary source review across referee, bridge, model inputs, board, diaries, replay and historian; repair leaks and prove hidden-state invariance, side separation, courier sealing, failed/late packet behavior and witness exclusion with focused negative checks. For website delivery, retain the hosted-authority gate. Serves criterion 31 and the isolation parts of criteria 23-29. | done for the local console slice; hosted website authority and broader qualification remain open |
 | SC-STEP19 | Add a mandatory post-synthesis historian prose review, with exact-source packets and a bounded correction loop; reject the cited but wrong Vigilant patrol/outer-zone sentence and retain clear failure when a reviewer cannot verify every paragraph. Give historian, officer and staff prompts a shared operational style and exercise it on the interim history. Serves criteria 17 and 21. | in progress |
