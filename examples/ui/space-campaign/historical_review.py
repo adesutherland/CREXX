@@ -88,10 +88,12 @@ def _anchors(lines):
     previous_ship = {}
     previous_order = {}
     latest_truth = {}
+    latest_referee_line = None
     tick = 0
     for number, line in enumerate(lines, 1):
         referee = REFEREE.match(line)
         if referee:
+            latest_referee_line = number
             tick, assembly = map(int, referee.groups())
             if previous_assembly is None or assembly != previous_assembly:
                 yield f"L{number} [t{tick}] assembly {assembly}/8" + (
@@ -168,7 +170,7 @@ def _anchors(lines):
             for name in ("union-carrier", "union-escort", "union-scout", "league-raider", "league-scout"):
                 if name in latest_truth:
                     system, zone, ammo, damage, _, fuel = latest_truth[name]
-                    yield (f"L{number} [t{final_tick}] final {name}: {system}/{zone}, "
+                    yield (f"L{latest_referee_line} [t{final_tick}] final {name}: {system}/{zone}, "
                            f"fuel {fuel}, ammunition {ammo}, damage {damage}")
 
 
