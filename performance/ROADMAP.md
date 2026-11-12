@@ -120,8 +120,8 @@ verdict and selects no new VM mechanism or broad campaign. The plan's future-onl
 LDP-FUTURE-01 retains hydration buffer-lifetime measurement as an opportunity,
 not additional implementation or qualification.
 
-**LEVEL-L-RXAS-COST-01 — compaction and restored boxed route locally qualified.** The
-[authoritative toolchain plan](../research/level-l/toolchain/PLAN.md#current-action--partial-materialisation-rollback)
+**LEVEL-L-RXAS-COST-01 — boxed baseline qualified; generated actions/views proposed.** The
+[authoritative toolchain plan](../research/level-l/toolchain/PLAN.md#current-proposal--generated-actions-and-typed-text-views)
 owns approved GRCM and completed RXSG/LRK/LRDIAG/COMMENT/PRREC/RXGAP/RXCOST criteria. Shared records
 avoid derivation/AST construction for physical RXAS; request-local comment
 preparation shares exact shields and filters opener candidates. Those repairs
@@ -202,6 +202,20 @@ records/fields/captures/spans; they do not execute RXAS or run an optimizer.
 Grammar-specific generated B semantic actions remain an unselected architecture
 option, with the generic route retained for dynamic grammars. No further
 optimization or probe campaign is selected by this rollback.
+
+The next proposal, **GAV** in that plan, uses one finite shared kernel emitter
+for generic core and static B/RXAS parsing bodies with inline generated RECORD
+actions, not per-reduction callbacks or renamed recipe tables. A separate
+frozen-AST text-view consumer retains generic AST construction/manipulation.
+Native B bootstraps the primitive emitter before L core. The generator tool
+carries it; no user-generation compiler service, generated-consumer/SDK runtime
+closure expansion or format change is planned.
+Public selector/binding and bootstrap/code-size gates precede implementation.
+The same caps and handwritten targets bind both components; early inclusive
+Release evidence must separate their actual consumers and cold/binding costs.
+A neutral/regressing component is dropped or split, not hidden by another gain.
+This is proposal-only, not implementation or a new probe campaign.
+
 Legacy-equivalent optimization has not started. This is a nonrepresentative
 single-tool investigation with no corresponding RexxCPS workload. The Level L
 research exception applies; no production replacement or broader performance

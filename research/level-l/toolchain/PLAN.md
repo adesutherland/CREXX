@@ -49,6 +49,94 @@ improvement, not incremental shared-library gains alone. That is a reconsiderati
 threshold, not a newly commissioned benchmark or optimization campaign. Shared
 repairs may help a future lightweight linker, but that benefit is unmeasured.
 
+<a id="current-proposal--generated-actions-and-typed-text-views"></a>
+
+## Proposed increment — generated RECORD actions and typed text views
+
+**Proposal only; not implemented.** Generate actual grammar-specific semantic
+code for static nonregional LR RECORD consumers, plus typed text reads over an
+existing frozen AST. Retain generic dynamic-grammar APIs, canonical tree/AST
+construction, generic walking/rewriting/lowering, boxed RXAS materialisation,
+current formats, allowances and handwritten targets. Direct generated AST
+construction, numeric leaf parsing/caches and native/VM/ISA changes are deferred.
+
+**One algorithm owner, generated hot code:** a finite shared LR-kernel emitter
+produces the generic core body and static grammar bodies with inline actions.
+The resulting runtime copies are generated artifacts, not independently
+maintained LR algorithms. Both B-text and RXAS output contain executable actions;
+no runtime recipe-table relabelling or per-field/per-reduction callbacks count
+as this capability. A primitive array/byte/string emitter helper imports only
+`rxfnsb`, is bootstrapped by native B before L core, and is reused by `llgenerate`.
+It stays out of the core runtime module inventory and emitted grammar imports;
+only the generator tool carries it. User generation never invokes `rxc`.
+This is larger generator/build work: finite emission primitives and fixed control
+structure, not a new general B/IR compiler or another parser implementation.
+
+Generate one action body per LHS semantic shape, using existing production
+arity/control metadata. Literal selectors, field modes and cardinalities become
+code; field outputs retain declaration order and contiguous occurrence ranges.
+Where captures are needed, one mapped-reduction scan builds wanted-selector
+buckets in request-owned stamped/head/tail and occurrence scratch, then field
+code consumes those buckets in encounter order. Work is O(C+F+output), not F*C
+capture rescanning. Reuse bounded scratch; do not distribute alternatives or
+replicate complete field bodies for every production. Code/output size is bounded
+by the grammar, distinct action descriptions and existing generation limits.
+
+The generated kernel keeps required provenance, epsilon/identity/group/named
+barriers and error ordering. One local work/entry ledger plus a reported logical
+byte counter precharges stack peaks on actual shifts and zero-RHS pushes, all
+index scratch and output publication before growth. Parser limits remain
+`parse.work`/`tree.entries`; bytes are report-only, not a new parser quota.
+Existing preparation/physical owners retain 64MiB. Caps remain unchanged;
+truthful generated usage/frontiers may differ. Compact rejection uses the canonical diagnostic
+replay with remaining work/entries, never on limits or as fallback success.
+No extra token/source snapshot or escaping temporary reference is introduced.
+
+**Separate typed-leaf consumer:** use the maintained `ast-probe` frozen-AST walk
+with mixed `Entry.name` and `Number.spelling` text fields. Bind one contract per
+frozen AST/schema and one view per selected node; generated getters use literal
+field offsets and required owner/kind/bounds checks, returning owned text without
+name searches or per-field objects. Child/list operations and AST construction
+remain generic. Preserve names, original numeric spelling and exact source spans;
+there is no implicit Number-to-int conversion or fabricated repeated-read reuse.
+Preparation and selected-node binding are part of its measured cost.
+
+**Approval gates:** the proposed upfront selector is `--record-actions generic|generated` alongside the existing record profile, with generic retained.
+Exact public binding/result signatures and the private emitter contract require
+coordinator/peer approval before logic. Bind generated code once to the exact
+prepared grammar/table/schema/profile. No LFP/LDP/LRC/RCF/RXBIN change is planned;
+any required format change returns to explicit user decision. Per-reduction
+provider callbacks are not recommended: their frame/selection cost could cancel
+savings. A separately maintained kernel/template or hidden frontend is excluded.
+
+After minimum coherent correctness and representative emitted-code review,
+STOP for an early matched profiling-off Release comparison before wider QA.
+On the same full-metadata hand/G RXAS pipeline, compare the frozen qualified
+`9b86d8f8f` baseline, the new shared-emitter generic-recipe kernel, and that
+emitter's generated inline actions, isolating kernel extraction from action gain.
+For ASTs, compare named and bound reads on the same built tree, then the actual
+whole consumer including contract/bind/owned-return costs. Keep these effects
+independent; do not invent a combined RXAS/AST mode matrix.
+Report generation/compilation, artifact/load/preparation, first and repeated
+service costs separately. Drop or split a neutral/negative component rather than
+hide cancellation or retain unused machinery. No speed or native-gap claim is
+selected in advance; the research performance exception and finite QA remain.
+
+| Stable criterion | Observable outcome / current status |
+|---|---|
+| **GAV-AC01 — generated code, one owner** | One finite kernel emitter serves generic core and static B/RXAS bodies; actions execute as code without per-field/reduction frames, hidden native compilation or a second maintained LR loop. Bootstrap/dependency and code-size bounds are reviewed. **Proposed.** |
+| **GAV-AC02 — semantic compatibility** | Existing RECORD values, ordering, captures/cardinalities, spans/provenance and canonical diagnostic replay match independent targets. Generic dynamic parsing, canonical tree/AST construction and manipulation remain available unchanged. **Proposed.** |
+| **GAV-AC03 — typed text access** | One frozen-owner contract and one bound view per selected node read the selected mixed-kind text fields at literal offsets, with exact values/spans and stale/wrong-owner/kind/bounds refusal; no numeric conversion, field object or new AST store. **Proposed.** |
+| **GAV-AC04 — bounded lifecycle** | Same caps govern preparation, shifts/epsilon, capture indexing and publication; invalid binding, expiry, limits, atomic last-good preservation and valid reuse pass, with truthful usage and no hidden retry/copy. **Proposed.** |
+| **GAV-AC05 — early inclusive evidence** | Before wider QA, unchanged-input Release controls report both components' separate end-to-end and cold costs, exact output and emitted shape. Neutral/regressing components stop or split; no cancellation establishes acceptance. **Proposed.** |
+| **GAV-AC06 — finite delivery** | After accepting that checkpoint, affected generic/RECORD/AST and fixed RXAS hand/native controls, owning docs and the existing opt-in tool/library delivery closure qualify one scoped commit; broader QA remains separate. **Proposed.** |
+
+| Stable step | Status, dependencies and boundary |
+|---|---|
+| **GAV-STEP01 — proposed** | Agree selector/binding/emitter and frozen-view contracts, source ownership, independent hand shapes, code-size/bootstrap bounds and emitted-code ceiling before product logic; AC01–06. |
+| **GAV-STEP02 — proposed** | If approved, implement one coherent block, check minimum semantics/lifetimes/resources and representative B/RXAS, then make the early Release comparison and STOP for disposition before wider QA; depends STEP01, AC01–05. |
+| **GAV-STEP03 — proposed** | Only after accepting the checkpoint, complete finite affected checks and opt-in delivery, reconcile docs, remove scratch and commit accepted scope; depends STEP02, AC01–06. |
+
 <a id="current-action--partial-materialisation-rollback"></a>
 
 ## Completed increment — retain compaction, restore boxed materialisation
