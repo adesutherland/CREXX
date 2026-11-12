@@ -1972,6 +1972,33 @@ containing `LL_AST_FIELD`. An expired or replaced tree raises an `ERROR` signal 
 `LL_AST_OWNER`; `valid()` lets you check a handle first. Use `count()` or the returned handle's
 `valid()` when an optional child may be absent.
 
+### Bind ordinal text views
+
+`views = tree.textviews(reference expectedSchema,work=1000000,bytes=67108864)`
+prepares one text-access contract after the frozen tree has reached its stable
+owning variable. Check `status()` (`0` complete, `2` resource refusal, `3` contract
+failure), `error()`, `usedwork()` and `usedbytes()`. The expected existing AST
+schema must match ordered kinds, field names, text-versus-child shape and
+cardinalities; capture selectors may differ. Preparation owns its kind metadata
+and uses the explicit work/logical-byte allowance independently of parsing.
+
+Cache `kind = views.kindid('Entry')`, then bind one selected node with
+`value = views.at(node,kind)`. `value.text(1)` reads the first declared field;
+for the maintained AST fixture this is `Entry.name`, while `Number.spelling`
+is also ordinal one. Text stays text, including spelling such as `007`; no
+numeric conversion is implied. Mixed nodes are supported, but reading a child
+field or invalid ordinal as text signals `LL_AST_FIELD`. A wrong kind signals
+`LL_AST_KIND`; foreign, expired or replaced owners signal `LL_AST_OWNER`.
+
+The small view retains the same weak AST owner and snapshot/generation, not the
+preparation contract. `valid()` checks that binding; `node()` returns the existing
+generic node for spans, children and manipulation. Releasing the contract is
+safe; releasing or replacing the owning tree is not. Getters perform one checked
+ordinal operation and return ordinary owned strings, without copying the AST
+source or node arrays or allocating a field object. They introduce no getter
+quota or quota mutation. Actual call/inlining and bind-inclusive cost require
+consumer measurement; no speed or zero-copy string guarantee follows from this API.
+
 ### Calculate facts about a tree
 
 An **analysis** calculates information about a tree without changing it. For

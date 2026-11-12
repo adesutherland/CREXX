@@ -133,7 +133,7 @@ main: procedure = .int
   root = input.add(5,'pair',0,1,capture,0)
   shared = .llast..tree(input,root,sharedschema)
   failures = failures + check(pos('LL_AST_SHARED',shared.error()) > 0 & shared.root().valid() = 0,'shared children refused')
-  failures = failures + lists() + projectionmemo()
+  failures = failures + lists() + projectionmemo() + textviewchecks()
   say 'ast_failures=' || failures
   return failures
 
@@ -149,6 +149,102 @@ temporary: procedure = .llast..node
   root = source.add(1,'leaf',0,1,0,0)
   tree = .llast..tree(source,root,contract)
   return tree.root()
+
+/* Hand target: UTF-8 source é=007; has Entry0..7, name é and Number3..6.
+ * Its second Entry field is a child, never a scalar text field. */
+textviewchecks: procedure = .int
+  failures = 0; ignored = .string; caught = .int
+  expected = viewshape(); tree = viewtree()
+  views = tree.textviews(reference expected)
+  failures = failures + check(views.status() = 0,'frozen text-view preparation: ' || views.error())
+  if views.status() <> 0 then return failures
+  entrykind = views.kindid('Entry'); numberkind = views.kindid('NUMBER')
+  entry = views.at(tree.root(),entrykind)
+  number = views.at(tree.root().child('value'),numberkind)
+  failures = failures + check(entry.valid() & number.valid() & entry.text(1) == 'é' & number.text(1) == '007','mixed-kind literal ordinal getters retain raw text')
+  failures = failures + check(entry.node().start() = 0 & entry.node().finish() = 7 & number.node().start() = 3 & number.node().finish() = 6,'bound view retains generic node and original byte spans')
+  failures = failures + check(entry.node().count('value') = 1 & entry.node().child('value').kind() == 'Number','child operations retain generic AST API')
+  heldtext = number.text(1); copiedview = number
+  failures = failures + check(copiedview.valid() & copiedview.text(1) == '007','view value copies retain the same small borrowed binding')
+  independent = viewwithoutcontract(reference tree)
+  failures = failures + check(independent.valid() & independent.text(1) == 'é','bound view does not retain its preparation contract')
+  work = views.usedwork(); bytes = views.usedbytes()
+  exactwork = tree.textviews(reference expected,work)
+  shortwork = tree.textviews(reference expected,work - 1)
+  exactbytes = tree.textviews(reference expected,1000000,bytes)
+  shortbytes = tree.textviews(reference expected,1000000,bytes - 1)
+  failures = failures + check(exactwork.status() = 0 & exactwork.usedwork() = work & shortwork.status() = 2 & shortwork.kindid('Entry') = 0,'exact and one-short text-view work preparation')
+  failures = failures + check(exactbytes.status() = 0 & exactbytes.usedbytes() = bytes & shortbytes.status() = 2 & shortbytes.kindid('Entry') = 0,'exact and one-short text-view bytes preparation')
+  wrong = viewshape(1); refused = tree.textviews(reference wrong)
+  failures = failures + check(refused.status() = 3 & pos('LL_AST_VIEW_CONTRACT',refused.error()) = 1 & number.text(1) == '007','ordered schema refusal preserves the existing view')
+  caught = 0
+  do
+    ignored = entry.text(2)
+  on signal as problem
+    caught = pos('LL_AST_FIELD',problem.message()) = 1
+  end
+  failures = failures + check(caught,'mixed-kind child field cannot be read as text')
+  caught = 0
+  do
+    ignored = number.text(0)
+  on signal as problem
+    caught = pos('LL_AST_FIELD',problem.message()) = 1
+  end
+  failures = failures + check(caught,'invalid ordinal is signalled')
+  caught = 0; rejectedview = .llast..textview()
+  do
+    rejectedview = views.at(tree.root(),numberkind)
+  on signal as problem
+    caught = pos('LL_AST_KIND',problem.message()) = 1
+  end
+  failures = failures + check(caught & views.status() = 0,'wrong-kind bind refuses without poisoning contract')
+  other = viewtree(); caught = 0
+  do
+    rejectedview = views.at(other.root(),entrykind)
+  on signal as problem
+    caught = pos('LL_AST_OWNER',problem.message()) = 1
+  end
+  failures = failures + check(caught,'equal foreign tree is a different receiving owner')
+  expected = viewshape()
+  failures = failures + check(number.valid(),'expected schema receiver is not a retained dependency')
+  tree = viewtree()
+  failures = failures + check(number.valid() = 0 & copiedview.valid() = 0 & heldtext == '007','replaced tree invalidates views and preserves returned owned text')
+  expired = expiredview(); caught = 0
+  do
+    ignored = expired.text(1)
+  on signal as problem
+    caught = pos('LL_AST_OWNER',problem.message()) = 1
+  end
+  failures = failures + check(expired.valid() = 0 & caught,'expired view owner is refused')
+  fresh = tree.textviews(reference expected); finalview = fresh.at(tree.root(),fresh.kindid('Entry'))
+  failures = failures + check(finalview.valid() & finalview.text(1) == 'é','valid reuse after refusals')
+  return failures
+
+viewshape: procedure = .llast..schema
+  arg wrong = 0
+  shape = .llast..schema()
+  ok = shape.mapping('number','Number'); ok = shape.field('number','spelling','','text','one')
+  ok = shape.mapping('entry','Entry')
+  fieldname = 'name'; if wrong then fieldname = 'other'
+  ok = shape.field('entry',fieldname,'different.capture','text','one')
+  ok = shape.field('entry','value','different.value','capture','optional')
+  return shape
+
+viewtree: procedure = .llast..tree
+  shape = viewshape(); arena = .llast..storage('é=007;' as .binary,shape)
+  number = arena.add(1,3,6); ok = arena.settext(number,'spelling','007')
+  entry = arena.add(2,0,7); ok = arena.settext(entry,'name','é'); ok = arena.append(entry,'value',number)
+  ok = arena.freeze(entry)
+  return .llast..tree.loaded(arena)
+
+viewwithoutcontract: procedure = .llast..textview
+  arg owner = reference .llast..tree
+  tree = dereference owner; shape = viewshape(); views = tree.textviews(reference shape)
+  return views.at(tree.root(),views.kindid('Entry'))
+
+expiredview: procedure = .llast..textview
+  tree = viewtree(); shape = viewshape(); views = tree.textviews(reference shape)
+  return views.at(tree.root().child('value'),views.kindid('Number'))
 
 /* Repeated exact queries include misses, ring eviction and long-key prefixes. */
 projectionmemo: procedure = .int

@@ -179,7 +179,7 @@ selected in advance; the research performance exception and finite QA remain.
 | Stable step | Status, dependencies and boundary |
 |---|---|
 | **GAV-STEP01 — done** | Approval and coordinator/peer review cover the exact selector/binding/emitter and frozen-view contracts, source ownership, independent hand shapes, code-size/bootstrap bounds and emitted-code ceiling before product logic; AC01–06. |
-| **GAV-STEP02 — active** | Implement the approved coherent block with minimum-green parser and AST commit checkpoints, check semantics/lifetimes/resources and representative B/RXAS, then make the joint early Release comparison and STOP for disposition before wider QA; depends STEP01, AC01–05. |
+| **GAV-STEP02 — active** | Frozen-owner ordinal-text runtime and its direct unit have selected local checks; generated facades and inclusive comparison remain open. Preserve that coherent API in a minimum-green checkpoint while the parser emitter continues, then complete generated parser/view integration and the joint early Release comparison and STOP before wider QA; depends STEP01, AC01–05. |
 | **GAV-STEP03 — todo** | Only after accepting the checkpoint, complete finite affected checks and opt-in delivery, reconcile docs, remove scratch and commit accepted closeout; depends STEP02, AC01–06. |
 
 <a id="current-action--partial-materialisation-rollback"></a>

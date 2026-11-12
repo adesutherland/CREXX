@@ -1,6 +1,6 @@
 /* cREXX License (MIT). Application trees, field contracts and checked walks. */
 options levelb
-namespace llast expose schema storage tree node walk rewrite lowering draft analysis facts children damage
+namespace llast expose schema storage tree node walk rewrite lowering draft analysis facts children damage textviews textview
 import rxfnsb
 import llcore
 import lltree
@@ -192,6 +192,40 @@ schema: class
   fields: method = .int
     if <blen>(_packed) > 0 then return _declarationcount
     return _field[0]
+  /** Internal preparation bound for kind/name/mode/cardinality copies. Packed
+   * lengths require no owned text; mutable UTF-8 uses four bytes per scalar. */
+  viewbytes: method = .int
+    arg cap = .int
+    total = 0; size = .int; at = .int; i = .int; part = .int
+    if cap < 0 then return -1
+    if <blen>(_packed) > 0 then do
+      do i = 1 to _mappingcount
+        size = <at..u32>(32 + (i - 1) * 24 + 12) _packed
+        if size > cap - total then return -1
+        total = total + size
+      end
+      do i = 1 to _declarationcount
+        at = _fieldrows + (i - 1) * 40
+        do part = 12 to 36 by 8
+          if part = 20 then iterate
+          size = <at..u32>(at + part) _packed
+          if size > cap - total then return -1
+          total = total + size
+        end
+      end
+      return total
+    end
+    do i = 1 to _kind[0]
+      size = length(_kind[i])
+      if size > (cap - total) <idiv> 4 then return -1
+      total = total + size * 4
+    end
+    do i = 1 to _field[0]
+      size = length(_field[i]) + length(_mode[i]) + length(_card[i])
+      if size > (cap - total) <idiv> 4 then return -1
+      total = total + size * 4
+    end
+    return total
   rule: method = .string
     arg i = .int
     if <blen>(_packed) > 0 then do
@@ -552,6 +586,30 @@ storage: class
   /** Immutable content identity; references separately identify the owner. */
   identity: method = .int
     return _identity
+  /** Internal frozen-result admission for ordinal text bindings. */
+  viewready: method = .int
+    return _frozen = 1 & _error = '' & _root > 0
+  viewvalid: method = .int
+    arg identity = .int, generation = .int, id = .int, first = .int, width = .int
+    if _frozen <> 1 | _error <> '' | _identity <> identity | _generation <> generation then return 0
+    if id < 1 | id > _rule[0] then return 0
+    return _first[id] = first & _last[id] - first + 1 = width
+  /** One checked owning read. Only settext marks _set=1, after checking text
+   * mode; freeze validates every required text field. Child slots remain zero.
+   * Thus the existing marker safely guards mixed-kind ordinal text access. */
+  viewtext: method = .string
+    arg identity = .int, generation = .int, id = .int, first = .int, width = .int, ordinal = .int
+    if _frozen <> 1 | _error <> '' | _identity <> identity | _generation <> generation then do
+      call badfield('LL_AST_OWNER: text view snapshot has expired or been replaced'); return ''
+    end
+    if id < 1 | id > _rule[0] then do; call badfield('LL_AST_OWNER: text view node is invalid'); return ''; end
+    if _first[id] <> first | _last[id] - first + 1 <> width then do
+      call badfield('LL_AST_OWNER: text view layout differs'); return ''
+    end
+    if ordinal < 1 | ordinal > width then do; call badfield('LL_AST_FIELD: text view ordinal outside node'); return ''; end
+    slot = first + ordinal - 1
+    if _set[slot] <> 1 then do; call badfield('LL_AST_FIELD: text view ordinal is not a text field'); return ''; end
+    return _text[slot]
   fail: method = .void
     arg message = .string
     if _error = '' then _error = message
@@ -1268,6 +1326,168 @@ tree: class
   contract: method = .llast..schema
     store_ref = reference _store; store = dereference store_ref
     return store.schema()
+  /** Bind generated text access only after this owning tree has reached its
+   * stable receiver. Preparation has its own unchanged explicit allowances. */
+  textviews: method = .llast..textviews
+    arg expected = reference .llast..schema, work = 1000000, bytes = 67108864
+    result = .llast..textviews()
+    call result.prepare(reference _store,expected,work,bytes)
+    return result
+
+/** Prepared ordered-schema contract for one frozen AST owner. This contains
+ * only independent kind metadata and a borrowed arena reference, never a copy
+ * of the source/node arrays. Preparation is one-shot, including refusals. */
+textviews: class
+  _owner = reference .llast..storage
+  _identity = .int
+  _generation = .int
+  _kinds = .int[]
+  _names = .string[]
+  _status = .int
+  _error = .string
+  _work = .int
+  _bytes = .int
+  _worklimit = .int
+  _bytelimit = .int
+  _attempted = .int
+  *: factory
+    _status = 3; _error = 'LL_AST_VIEW_CONTRACT: not prepared'; _attempted = 0
+    _work = 0; _bytes = 0; _identity = 0; _generation = 0
+    return
+  /** Internal generated-facade refusal before its expected-schema copy. */
+  failed: factory
+    arg status = .int, message = .string, work = 0, bytes = 0
+    _status = status; _error = message; _work = work; _bytes = bytes
+    _attempted = 1; _identity = 0; _generation = 0
+    return
+  prepare: method = .void
+    arg owner = reference .llast..storage, expected = reference .llast..schema, work = 1000000, bytes = 67108864
+    if _attempted then do; call badfield('LL_AST_VIEW_FROZEN: contract preparation is one-shot'); return; end
+    _attempted = 1; _worklimit = work; _bytelimit = bytes
+    _status = 0; _error = ''
+    if work < 1 | bytes < 1 then do; call fail(2,'LL_RESOURCE_LIMIT: positive text-view preparation allowances required'); return; end
+    if <refvalid>(owner) = 0 | <refvalid>(expected) = 0 then do; call fail(3,'LL_AST_OWNER: text-view preparation requires live owners'); return; end
+    input = dereference owner; shape = dereference expected
+    if initialized(input) = 0 | initialized(shape) = 0 then do; call fail(3,'LL_AST_OWNER: constructed text-view owners required'); return; end
+    if (input is .llast..storage) = 0 | (shape is .llast..schema) = 0 then do; call fail(3,'LL_AST_OWNER: text-view owner types differ'); return; end
+    if input.viewready() = 0 then do; call fail(3,'LL_AST_VIEW_CONTRACT: frozen complete AST required'); return; end
+    schema_ref = input.contract(); actual = dereference schema_ref
+    mappings = shape.size(); fields = shape.fields()
+    if mappings < 1 | mappings <> actual.size() | fields <> actual.fields() then do; call fail(3,'LL_AST_VIEW_CONTRACT: schema dimensions differ'); return; end
+    if mappings > (_bytelimit - _bytes) <idiv> 64 | mappings > (_worklimit - _work) <idiv> 8 then do
+      call fail(2,'LL_RESOURCE_LIMIT: text-view schema metadata'); return
+    end
+    if fields > (_worklimit - _work - mappings * 8) <idiv> 8 then do; call fail(2,'LL_RESOURCE_LIMIT: text-view field metadata'); return; end
+    if take(mappings * 8 + fields * 8,128 + mappings * 64) = 0 then return
+    capacity = min(_worklimit - _work,_bytelimit - _bytes) <idiv> 4
+    firstbytes = actual.viewbytes(capacity)
+    if firstbytes < 0 then do; call fail(2,'LL_RESOURCE_LIMIT: text-view schema text'); return; end
+    secondbytes = shape.viewbytes(capacity - firstbytes)
+    if secondbytes < 0 then do; call fail(2,'LL_RESOURCE_LIMIT: text-view expected text'); return; end
+    count = firstbytes + secondbytes
+    if take(count * 4,count * 4) = 0 then return
+    if shape.frozenfieldcount(1) < 0 then do
+      remaining = _worklimit - _work
+      if mappings > remaining <idiv> mappings then do; call fail(2,'LL_RESOURCE_LIMIT: text-view mutable schema validation'); return; end
+      square = mappings * mappings; width = fields * 2 + 1
+      if width > remaining <idiv> square then do; call fail(2,'LL_RESOURCE_LIMIT: text-view mutable field validation'); return; end
+      if take(square * width,0) = 0 then return
+    end
+    if shape.check() = 0 then do; call fail(3,shape.error()); return; end
+    seen = .rxfnsb..stem(); i = .int; kind = .string; wanted = .string; found = .string; id = .int
+    do i = 1 to mappings
+      kind = lower(actual.kind(i)); wanted = lower(shape.kind(i))
+      if kind \== wanted then do; call fail(3,'LL_AST_VIEW_CONTRACT: ordered kind differs'); return; end
+      found = seen.get(kind)
+      if found == '' then do
+        id = i; call seen.set(kind,id as .string); _names[i] = kind
+      end
+      else id = found as .int
+      _kinds[i] = id
+    end
+    do i = 1 to fields
+      if actual.owner(i) <> shape.owner(i) | actual.name(i) \== shape.name(i) | (actual.mode(i) == 'text') <> (shape.mode(i) == 'text') | actual.card(i) \== shape.card(i) then do
+        call fail(3,'LL_AST_VIEW_CONTRACT: ordered field differs'); return
+      end
+    end
+    _owner = owner; _identity = input.identity(); _generation = input.generation()
+    return
+  fail: method = .void
+    arg status = .int, message = .string
+    if _status = 0 then do; _status = status; _error = message; end
+    return
+  take: method = .int
+    arg work = .int, bytes = .int
+    if _status <> 0 then return 0
+    if work < 0 | bytes < 0 | work > _worklimit - _work | bytes > _bytelimit - _bytes then do
+      call fail(2,'LL_RESOURCE_LIMIT: text-view preparation'); return 0
+    end
+    _work = _work + work; _bytes = _bytes + bytes
+    return 1
+  status: method = .int
+    return _status
+  error: method = .string
+    return _error
+  usedwork: method = .int
+    return _work
+  usedbytes: method = .int
+    return _bytes
+  kindid: method = .int
+    arg name = .string
+    if _status <> 0 then return 0
+    folded = lower(name)
+    do i = 1 to _names[0]
+      if _kinds[i] <> i then iterate
+      if _names[i] == folded then return i
+    end
+    return 0
+  at: method = .llast..textview
+    arg node = .llast..node, kind = .int
+    if _status <> 0 then do; call badfield(_error); return .llast..textview(); end
+    if <refvalid>(_owner) = 0 then do; call badfield('LL_AST_OWNER: text-view contract owner has expired'); return .llast..textview(); end
+    input = dereference _owner
+    if initialized(input) = 0 then do; call badfield('LL_AST_OWNER: text-view contract owner is uninitialized'); return .llast..textview(); end
+    if (input is .llast..storage) = 0 then do; call badfield('LL_AST_OWNER: text-view contract owner type differs'); return .llast..textview(); end
+    if initialized(node) = 0 then do; call badfield('LL_AST_OWNER: constructed node required'); return .llast..textview(); end
+    if (node is .llast..node) = 0 then do; call badfield('LL_AST_OWNER: text-view node type differs'); return .llast..textview(); end
+    if node.belongs(_owner) = 0 then do; call badfield('LL_AST_OWNER: text-view node belongs to another tree'); return .llast..textview(); end
+    id = node.id(); first = input.firstfield(id); width = input.lastfield(id) - first + 1
+    if input.viewvalid(_identity,_generation,id,first,width) = 0 then do; call badfield('LL_AST_OWNER: text-view contract snapshot differs'); return .llast..textview(); end
+    rule = input.rule(id)
+    if rule < 1 | rule > _kinds[0] then do; call badfield('LL_AST_KIND: text-view mapping is invalid'); return .llast..textview(); end
+    if kind < 1 | _kinds[rule] <> kind then do; call badfield('LL_AST_KIND: text-view kind differs'); return .llast..textview(); end
+    return .llast..textview(_owner,_identity,_generation,id,first,width)
+
+/** One small node binding. Copies retain the same weak owner; no contract or
+ * arena lifetime is extended. Reads return ordinary owned text values. */
+textview: class
+  _owner = reference .llast..storage
+  _identity = .int
+  _generation = .int
+  _id = .int
+  _first = .int
+  _width = .int
+  *: factory
+    arg ?owner = reference .llast..storage, identity = 0, generation = 0, id = 0, first = 0, width = 0
+    if ?owner then _owner = owner
+    _identity = identity; _generation = generation; _id = id; _first = first; _width = width
+    return
+  valid: method = .int
+    if <refvalid>(_owner) = 0 then return 0
+    input = dereference _owner
+    if initialized(input) = 0 then return 0
+    if (input is .llast..storage) = 0 then return 0
+    return input.viewvalid(_identity,_generation,_id,_first,_width)
+  text: method = .string
+    arg ordinal = .int
+    if <refvalid>(_owner) = 0 then do; call badfield('LL_AST_OWNER: text view owner has expired'); return ''; end
+    input = dereference _owner
+    if initialized(input) = 0 then do; call badfield('LL_AST_OWNER: text view owner is uninitialized'); return ''; end
+    if (input is .llast..storage) = 0 then do; call badfield('LL_AST_OWNER: text view owner type differs'); return ''; end
+    return input.viewtext(_identity,_generation,_id,_first,_width,ordinal)
+  node: method = .llast..node
+    if valid() = 0 then call badfield('LL_AST_OWNER: text view snapshot has expired or been replaced')
+    return .llast..node(_owner,_id)
 
 /** A mutable replacement under construction, confined to its owning pass.
  * @param owner Pass-owned arena; expired drafts are invalid references.
