@@ -111,6 +111,10 @@ if(BUILD_TESTING)
                 COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test_historical_review.py)
         set_tests_properties(ui_space_campaign_history_review PROPERTIES TIMEOUT 10
                 LABELS "examples;game;campaign")
+        add_test(NAME ui_space_campaign_chronicle
+                COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test_campaign_chronicle.py)
+        set_tests_properties(ui_space_campaign_chronicle PROPERTIES TIMEOUT 10
+                LABELS "examples;game;campaign")
         add_test(NAME ui_space_campaign_ansi_pty
                 COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test_ansi.py
                         --build ${CMAKE_BINARY_DIR} --source ${CMAKE_SOURCE_DIR})

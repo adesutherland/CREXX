@@ -55,7 +55,11 @@ campaign: class
   _order_text = .string[]
   _order_sent_tick = .int[]
   _order_delivery_tick = .int[]
+  _order_issue_event = .int[]
+  _order_delivery_event = .int[]
   _order_status = .string[]
+  _current_order_event = .int[]
+  _decision_event = .int[]
   _home_system = .int[]
   _known_system = .int[]
   _known_zone = .int[]
@@ -124,6 +128,13 @@ campaign: class
   _service_officer = .string[]
   _service_kind = .string[]
   _service_text = .string[]
+  _service_parent = .int[]
+  _service_target = .string[]
+  _service_observed = .int[]
+  _service_sent = .int[]
+  _service_received = .int[]
+  _service_report_system = .int[]
+  _service_report_zone = .int[]
 
   *: factory
     arg raider_start_zone = .int
@@ -266,6 +277,17 @@ campaign: class
       _service_officer[_service_count] = _captain_id[ship]
       _service_kind[_service_count] = "mission"
       _service_text[_service_count] = _order[ship]
+      _current_order_event[ship] = _service_count
+      _decision_event[ship] = 0
+    end
+    do slot = 1 to _service_count
+      _service_parent[slot] = 0
+      _service_target[slot] = ""
+      _service_observed[slot] = 0
+      _service_sent[slot] = -1
+      _service_received[slot] = -1
+      _service_report_system[slot] = 0
+      _service_report_zone[slot] = 0
     end
     do ship = 1 to 5
       _message_count = _message_count + 1
@@ -349,6 +371,13 @@ campaign: class
     _service_officer[_service_count] = officer
     _service_kind[_service_count] = kind
     _service_text[_service_count] = detail
+    _service_parent[_service_count] = 0
+    _service_target[_service_count] = ""
+    _service_observed[_service_count] = _tick
+    _service_sent[_service_count] = -1
+    _service_received[_service_count] = -1
+    _service_report_system[_service_count] = 0
+    _service_report_zone[_service_count] = 0
     return
 
   service_history_for_ship: method = .string
@@ -396,7 +425,14 @@ campaign: class
       else result = result || jsonquote(_id[_service_ship[index]])
       result = result || ',"officer_id":' || jsonquote(_service_officer[index])
       result = result || ',"kind":' || jsonquote(_service_kind[index])
-      result = result || ',"text":' || jsonquote(_service_text[index]) || '}'
+      result = result || ',"text":' || jsonquote(_service_text[index])
+      result = result || ',"parent_id":' || _service_parent[index]
+      result = result || ',"target":' || jsonquote(_service_target[index])
+      result = result || ',"observed_tick":' || _service_observed[index]
+      result = result || ',"sent_tick":' || _service_sent[index]
+      result = result || ',"received_tick":' || _service_received[index]
+      result = result || ',"reported_system":' || _service_report_system[index]
+      result = result || ',"reported_zone":' || _service_report_zone[index] || '}'
     end
     return result || ']'
 
@@ -418,6 +454,9 @@ campaign: class
       result = result || ',"target_name":' || jsonquote(_name[target])
       result = result || ',"text":' || jsonquote(_order_text[index])
       result = result || ',"sent_tick":' || _order_sent_tick[index]
+      result = result || ',"issue_event_id":' || _order_issue_event[index]
+      result = result || ',"delivery_event_id":' || _order_delivery_event[index]
+      if _order_delivery_event[index] > 0 then result = result || ',"actual_delivery_tick":' || _order_delivery_tick[index]
       result = result || ',"status":' || jsonquote(_order_status[index])
       if _order_status[index] = "delivered" then result = result || ',"delivered_tick":' || _order_delivery_tick[index]
       result = result || '}'
@@ -438,6 +477,8 @@ campaign: class
     _message_sent[_message_count] = sent_tick
     _message_received[_message_count] = _tick
     call record_service(recipient, _captain_id[recipient], "received_" || kind, "From " || sender || ": " || body)
+    _service_sent[_service_count] = sent_tick
+    _service_received[_service_count] = _tick
     return
 
   /* Test/referee inspection only. Never give this record to an agent or host. */
@@ -658,6 +699,8 @@ campaign: class
     _order_text[record] = order
     _order_sent_tick[record] = _tick
     _order_delivery_tick[record] = -1
+    _order_issue_event[record] = 0
+    _order_delivery_event[record] = 0
     if local_route then do
       _order_status[record] = "pending radio"
       _local_order[target] = order
@@ -669,6 +712,9 @@ campaign: class
       _pending_record[courier] = record
     end
     call record_service(0, _commander_id[side], kind || "_issued", "#" || _order_public_id[record] || " to " || _id[target] || ": " || order)
+    _order_issue_event[record] = _service_count
+    _service_target[_service_count] = _id[target]
+    _service_sent[_service_count] = _tick
     return 1
 
   /* A model proposes a bounded course and posture; the referee admits it. */
@@ -705,6 +751,8 @@ campaign: class
     _decision_destination[_decision_count] = destination
     _decision_reason[_decision_count] = reason
     call record_service(ship, _captain_id[ship], "decision", course || "/" || posture || " — " || reason)
+    _service_parent[_service_count] = _current_order_event[ship]
+    _decision_event[ship] = _service_count
     return 1
 
   /* Message text stays with the referee until the addressed role receives it. */
@@ -783,6 +831,8 @@ campaign: class
     _decision_posture[_decision_count] = "packet"
     _decision_destination[_decision_count] = packet
     _decision_reason[_decision_count] = reason
+    call record_service(ship, _captain_id[ship], "decision", course || " packet " || packet || " — " || reason)
+    _service_parent[_service_count] = _current_order_event[ship]
     return
 
   /* Deliver due radio and courier packets before every captain observes. */
@@ -833,6 +883,10 @@ campaign: class
           _order_status[record] = "delivered"
           _order_delivery_tick[record] = _tick
           call receive_message(ship, _order_kind[record], "headquarters", _local_order[ship], _order_sent_tick[record])
+          _service_parent[_service_count] = _order_issue_event[record]
+          _service_target[_service_count] = _id[ship]
+          _order_delivery_event[record] = _service_count
+          if _order_kind[record] = "order" then _current_order_event[ship] = _service_count
         end
         else _order_status[record] = "unconfirmed"
         _local_order[ship] = ""
@@ -866,6 +920,13 @@ campaign: class
         _known_fuel[slot] = _home_pending_fuel[ship]
         _known_ammo[slot] = _home_pending_ammo[ship]
         _known_damage[slot] = _home_pending_damage[ship]
+        call record_service(0, _commander_id[side], "report_received", _hq_report_text[record])
+        _service_target[_service_count] = _id[ship]
+        _service_observed[_service_count] = _hq_report_observed[record]
+        _service_sent[_service_count] = _hq_report_dispatched[record]
+        _service_received[_service_count] = _tick
+        _service_report_system[_service_count] = _hq_report_system[record]
+        _service_report_zone[_service_count] = _hq_report_zone[record]
       end
       _home_pending_tick[ship] = -1
     end
@@ -886,6 +947,8 @@ campaign: class
           _pending_record[courier] = 0
           _order_status[record] = "aboard courier"
           call receive_message(courier, "courier_assignment", "headquarters", "Carry sealed " || _order_kind[record] || " to " || _id[_order_target[record]], _order_sent_tick[record])
+          _service_parent[_service_count] = _order_issue_event[record]
+          _service_target[_service_count] = _id[_order_target[record]]
         end
         do ship = 1 to 5
           cache = (courier - 1) * 5 + ship
@@ -912,6 +975,13 @@ campaign: class
             _known_fuel[slot] = _cache_fuel[cache]
             _known_ammo[slot] = _cache_ammo[cache]
             _known_damage[slot] = _cache_damage[cache]
+            call record_service(0, _commander_id[side], "report_received", _hq_report_text[record])
+            _service_target[_service_count] = _id[ship]
+            _service_observed[_service_count] = _hq_report_observed[record]
+            _service_sent[_service_count] = _hq_report_dispatched[record]
+            _service_received[_service_count] = _tick
+            _service_report_system[_service_count] = _hq_report_system[record]
+            _service_report_zone[_service_count] = _hq_report_zone[record]
           end
         end
       end
@@ -921,6 +991,10 @@ campaign: class
         if _order_kind[record] = "order" then _order[target] = _packet_order[courier]
         _order_delivery_tick[record] = _tick
         call receive_message(target, _order_kind[record], _id[courier], _packet_order[courier], _order_sent_tick[record])
+        _service_parent[_service_count] = _order_issue_event[record]
+        _service_target[_service_count] = _id[target]
+        _order_delivery_event[record] = _service_count
+        if _order_kind[record] = "order" then _current_order_event[target] = _service_count
         _ack_record[courier] = record
         _packet_record[courier] = 0
         _packet_target[courier] = 0
@@ -940,7 +1014,9 @@ campaign: class
     other = .int
     screen = .int
     carrier_hit = .int
+    carrier_damage_event = .int
     incoming = .int[]
+    incoming_fire = .int[]
     prior_system = .int[]
     prior_zone = .int[]
     prior_jump = .int[]
@@ -949,6 +1025,7 @@ campaign: class
     prior_damage = .int[]
     if \_prepared then return
     prior_assembly = _assembly
+    carrier_damage_event = 0
     do ship = 1 to 5
       prior_system[ship] = _system[ship]
       prior_zone[ship] = _zone[ship]
@@ -993,6 +1070,7 @@ campaign: class
     end
     do ship = 1 to 5
       incoming[ship] = 0
+      incoming_fire[ship] = 0
     end
     do ship = 1 to 5
       if _posture[ship] \= "engage" | _ammo[ship] < 1 | _damage[ship] >= 2 | _jump_left[ship] > 0 then iterate
@@ -1011,6 +1089,11 @@ campaign: class
       end
       incoming[target] = incoming[target] + 1
       _ammo[ship] = _ammo[ship] - 1
+      call record_service(ship, _captain_id[ship], "fire", "Fired at " || _id[target] || "; ammunition " || prior_ammo[ship] || " to " || _ammo[ship])
+      _service_parent[_service_count] = _decision_event[ship]
+      _service_target[_service_count] = _id[target]
+      if incoming[target] = 1 then incoming_fire[target] = _service_count
+      else incoming_fire[target] = 0
     end
     carrier_hit = 0
     do ship = 1 to 5
@@ -1076,15 +1159,18 @@ campaign: class
         call record_service(ship, _captain_id[ship], "arrival", "Arrived in system " || _system[ship] || ", outer zone")
       else if prior_zone[ship] \= _zone[ship] then
         call record_service(ship, _captain_id[ship], "movement", "Moved from zone " || prior_zone[ship] || " to " || _zone[ship])
-      if prior_ammo[ship] > _ammo[ship] then
-        call record_service(ship, _captain_id[ship], "fire", "Ammunition " || prior_ammo[ship] || " to " || _ammo[ship])
-      if prior_damage[ship] < _damage[ship] then
+      if prior_damage[ship] < _damage[ship] then do
         call record_service(ship, _captain_id[ship], "damage", "Damage " || prior_damage[ship] || " to " || _damage[ship])
+        _service_parent[_service_count] = incoming_fire[ship]
+        if ship = 1 then carrier_damage_event = _service_count
+      end
       if prior_fuel[ship] \= _fuel[ship] then
         call record_service(ship, _captain_id[ship], "fuel", "Fuel " || prior_fuel[ship] || " to " || _fuel[ship])
     end
-    if _assembly < prior_assembly then
+    if _assembly < prior_assembly then do
       call record_service(1, _captain_id[1], "assembly_setback", "Monitor assembly " || prior_assembly || " to " || _assembly)
+      _service_parent[_service_count] = carrier_damage_event
+    end
     if _active then call record_service(1, _captain_id[1], "monitor_activation", "Kestrel monitor activated")
     return
 

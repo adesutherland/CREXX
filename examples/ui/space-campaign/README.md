@@ -241,6 +241,23 @@ The first playable should establish these observable behaviours:
     Promotions, transfers and scarce high-capability officers are later game
     decisions. Their capability differences must be explicit and balanced,
     rather than a hidden advantage or access to referee truth.
+19. The trusted witness exposes monotonically numbered service events with
+    explicit links for issued and received orders, accepted captain decisions,
+    shots and damage when causality is unambiguous. It records a shot's actual
+    target and report observation, dispatch and receipt times. These global
+    event IDs stay out of role projections; absent or ambiguous links remain
+    explicit instead of being inferred as certain.
+20. A structured historian input validates contiguous ticks, service-event
+    IDs and parent links, order and report timing, and the terminal result.
+    It makes deterministic source-linked tick digests and combines uneventful
+    transit or repeated holds into bounded quiet periods without losing any
+    tick or material event. The source witness remains available for audit.
+21. A historian agent receives bounded episode packets at material changes and
+    a terminal packet. It may inspect cited source events to challenge a tick
+    digest, marks unsupported claims uncertain, and returns claim-to-source
+    references. A machine audit rejects missing, future or mismatched citations
+    and known delivery or outcome contradictions. This offline path uses Sol
+    medium; the asynchronous live observer in criterion 15 remains separate.
 
 The Level G referee owns game state, side-specific knowledge, orders, time
 advancement, and outcomes. A UI-free simulation coordinator owns the tick
@@ -392,6 +409,40 @@ transcript. The local historian remains an experimental comparison until its
 factual quality is revisited. This agent handoff is manual; it is not the
 asynchronous game worker described below.
 
+The structured offline route writes a JSONL sidecar from the **same** playthrough
+as the readable transcript, then prepares bounded episode packets:
+
+```sh
+python3 examples/ui/space-campaign/playtest_llm.py \
+  --build cmake-build-ui --model gemma4:latest --final-tick 32 \
+  --events-out /tmp/prospect-events.jsonl > /tmp/prospect-transcript.txt
+python3 examples/ui/space-campaign/campaign_chronicle.py prepare \
+  --events /tmp/prospect-events.jsonl --output /tmp/prospect-packet.json
+# Inspect a cited event when an episode's digest needs source review.
+python3 examples/ui/space-campaign/campaign_chronicle.py show \
+  --events /tmp/prospect-events.jsonl --ref S97
+# A Sol medium historian reviews the packet and cited JSONL source, then writes prospect-response.json.
+python3 examples/ui/space-campaign/campaign_chronicle.py audit \
+  --events /tmp/prospect-events.jsonl --response /tmp/prospect-response.json \
+  --output /tmp/prospect-history.md
+```
+
+Only the historian receives the sidecar: it contains trusted referee truth and
+role prompts. `S` references identify service events, `T` a tick's referee
+state, `O` an order status, and `J` a JSONL source line. Service parents link
+an order's issue and receipt, a captain's decision, a targeted shot, damage,
+and a construction setback. Reports state the observed position and separate
+observation, dispatch and receipt ticks; displayed reports must match a
+referee receipt. A missing parent on a possible
+multi-shot hit is flagged for review. The packet keeps every tick covered,
+compresses quiet runs, and requests one historian summary per material episode
+and one final account. The historian returns structured claims with source IDs
+and exact values; the audit checks those IDs, times, positions, order statuses
+and outcome before rendering the report. It cannot prove every nuance of free
+prose, so the historian must inspect raw events where interpretation matters
+and list unsupported or ambiguous points as uncertainties. A separately
+edited sidecar is not authenticated by its checksum.
+
 The intended live route publishes a closed-tick observer record after the
 referee resolves that tick. A separate historian worker can write the tick
 note and periodically draft chapter histories while the next ticks run. Its
@@ -420,6 +471,7 @@ playable's acceptance conditions. The development sequence is:
 | SC-STEP10 | Connect a separate historian worker to closed-tick records with ordered replay, idempotent catch-up and a terminal synthesis barrier. Serves criterion 15. | todo |
 | SC-STEP11 | Add named vessels, captains, commodore-named formations and ranked advisers to the fixture and role projections; define the standing-order record and make both sides' baseline order and captain-action provenance visible to the trusted observer. Serves criteria 16-17. | in progress |
 | SC-STEP12 | Give officers stable IDs and separate officer and hull histories in role-filtered projections; keep promotion, transfer and scarce star-officer capability budgets open for later design. Serves criterion 18. | in progress |
+| SC-STEP13 | Extend the trusted event record with causal links and report times, add a structured playtest sidecar, deterministic quiet-span digests and bounded episode packets, then audit Sol medium claims against a complete replay. Serves criteria 19-21. | done for the offline replay; broader milestone QA remains open |
 
 SC-STEP01–04 together constitute the first playable. The larger discovery,
 mining and multi-system campaign remains open beyond it.

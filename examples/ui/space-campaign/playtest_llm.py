@@ -86,6 +86,7 @@ def generate(model, prompt, url):
 
 
 JSONL_OUTPUT = False
+EVENT_SINK = None
 ORDER_STATUS_OUTPUT = {}
 
 
@@ -104,13 +105,18 @@ class Tee:
 
 
 def emit(event, **fields):
+    record = {"event": event, **fields}
+    if EVENT_SINK is not None:
+        EVENT_SINK.write(json.dumps(record, ensure_ascii=False) + "\n")
+        EVENT_SINK.flush()
+
     def single_line(value):
         separators = "\r\n\v\f\x1c\x1d\x1e\x85\u2028\u2029"
         return str(value).replace("\\", "\\\\").translate(
             {ord(separator): "\\n" for separator in separators})
 
     if JSONL_OUTPUT:
-        print(json.dumps({"event": event, **fields}, ensure_ascii=False), flush=True)
+        print(json.dumps(record, ensure_ascii=False), flush=True)
         return
     if event == "session":
         print(f"The First Prospect — witnessed playtest ({single_line(fields['model'])})")
@@ -250,6 +256,15 @@ def smoke(driver, build):
                and event["officer_id"] == "officer-001"
                for event in driver.witness[0]["service"])
     assert len({event["id"] for event in driver.witness[0]["service"]}) == len(driver.witness[0]["service"])
+    issued = next(event for event in driver.witness[0]["service"]
+                  if event["kind"] == "order_issued" and event["officer_id"] == "officer-001")
+    received = next(event for event in driver.witness[0]["service"]
+                    if event["kind"] == "received_order" and event["ship"] == "union-carrier")
+    decision = next(event for event in driver.witness[0]["service"]
+                    if event["kind"] == "decision" and event["ship"] == "union-carrier")
+    assert received["parent_id"] == issued["id"] and decision["parent_id"] == received["id"]
+    assert received["sent_tick"] == 0 and received["received_tick"] == 1
+    assert "parent_id" not in json.dumps(state["briefing"])
     assert state["briefing"]["tick"] == 1
     assert state["briefing"]["sent_orders"][0]["status"] == "delivered"
     fresh = GameDriver(build)
@@ -264,6 +279,25 @@ def smoke(driver, build):
         assert not fresh.witness
     finally:
         fresh.close()
+    combat = GameDriver(build)
+    try:
+        assert combat.command(type="order", target=2, text="Hold at Aster")["accepted"] == 1
+        service = []
+        while combat.state["briefing"]["tick"] < 21:
+            combat.command(type="advance", ticks=min(8, 21 - combat.state["briefing"]["tick"]))
+            service.extend(event for witness in combat.witness for event in witness["service"])
+        by_id = {event["id"]: event for event in service}
+        shot = next(event for event in service if event["kind"] == "fire" and event["tick"] == 15)
+        damage = next(event for event in service if event["kind"] == "damage" and event["tick"] == 15)
+        setback = next(event for event in service if event["kind"] == "assembly_setback")
+        assert shot["target"] == "union-carrier" and by_id[shot["parent_id"]]["kind"] == "decision"
+        assert damage["parent_id"] == shot["id"] and setback["parent_id"] == damage["id"]
+        report = next(event for event in service if event["kind"] == "report_received"
+                      and event["target"] == "union-carrier" and event["observed_tick"] == 11)
+        assert (report["reported_system"], report["reported_zone"]) == (2, 3)
+        assert (report["sent_tick"], report["received_tick"]) == (12, 21)
+    finally:
+        combat.close()
     print("PASS: space campaign playtest protocol and filtered briefing")
 
 
@@ -377,7 +411,7 @@ def play(driver, model, url, final_tick):
 
 
 def main():
-    global JSONL_OUTPUT
+    global JSONL_OUTPUT, EVENT_SINK
     parser = argparse.ArgumentParser()
     parser.add_argument("--build", type=pathlib.Path, required=True)
     parser.add_argument("--model", default="gemma4:latest")
@@ -385,6 +419,8 @@ def main():
     parser.add_argument("--final-tick", type=int, default=32)
     parser.add_argument("--smoke", action="store_true")
     parser.add_argument("--jsonl", action="store_true", help="emit full structured events and prompts")
+    parser.add_argument("--events-out", type=pathlib.Path,
+                        help="write structured witness events alongside the readable playtest")
     parser.add_argument("--history", action="store_true", help="write a postgame historian review after the outcome")
     parser.add_argument("--history-out", type=pathlib.Path, help="Markdown destination for --history")
     args = parser.parse_args()
@@ -395,6 +431,8 @@ def main():
         parser.error("--history-out requires --history")
     if args.final_tick < 1 or args.final_tick > 32:
         parser.error("--final-tick must be between 1 and 32")
+    if args.events_out:
+        EVENT_SINK = args.events_out.open("w", encoding="utf-8")
     driver = GameDriver(args.build.resolve())
     try:
         if args.smoke:
@@ -416,6 +454,9 @@ def main():
             play(driver, args.model, args.ollama_url, args.final_tick)
     finally:
         driver.close()
+        if EVENT_SINK is not None:
+            EVENT_SINK.close()
+            EVENT_SINK = None
 
 
 if __name__ == "__main__":
