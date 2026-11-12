@@ -25,6 +25,8 @@ import json
 from pathlib import Path
 import re
 
+from frontier_style import HISTORY_STYLE
+
 
 SCHEMA = "SC-FRONTIER-1"
 HORIZON = 100
@@ -529,12 +531,11 @@ def prepare_packet(chronicle):
                 "nonempty claims and uncertainties. Stage 2: summarize each chapter from its reviewed "
                 "episodes (<=1600 chars), retaining source citations and exact claims, then synthesize the "
                 "later military history from those bounded chapters. Use synthesize to audit reviews and "
-                "make the final input. State what happened separately from what a named HQ/officer believed; "
-                "a received report is a contemporary assertion, not proof of its contents. Explain stale "
-                "reports with all three times. Diaries without assumptions/alternatives are gaps, not a "
-                "license to invent reasoning. Full state and role records share one campaign source, "
-                "not independent corroboration. Describe ships/officers directly in narrative; reserve "
-                "technical source discussion for uncertainties. Never give this observer packet to an active role."
+                "make the final input. State actual movements and each headquarters' dated information "
+                "separately. Give observation, dispatch and receipt ticks when a report delay affects a "
+                "decision. Do not invent officer reasoning where the diary is silent. "
+                "Full state and role records share one campaign source. " + HISTORY_STYLE +
+                "Never give this observer packet to an active role."
             ),
             "response_contract": {
                 "reviews": "{source_checksum, episodes:[{id,summary,claims,uncertainties}], chapters:[{id,summary,claims,uncertainties}]}",
@@ -656,6 +657,7 @@ def synthesis_packet(chronicle, reviews):
               "chapters": checked["chapters"],
               "contract": "Write a source-critical later military history using the reviewed chapter summaries. "
                           "Inspect cited raw sources when necessary. Keep actual events, reports and diary judgments distinct. "
+                          + HISTORY_STYLE +
                           "Return source_checksum and final:{title,outcome,account (300..18000 chars with exact [source] "
                           "citations),claims,uncertainties}. Cite exact outcome, actual events, received-report chronology "
                           "and each side's contemporary diary where present. A cutoff stays unfinished. "

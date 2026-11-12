@@ -235,7 +235,10 @@ The first playable should establish these observable behaviours:
     admission or refusal, resolved effect and report timing. Physical legality
     remains referee-owned; a doctrine preference never creates ammunition or
     reveals an unseen enemy. Observer records include both sides, while each
-    role's journal remains restricted to its information.
+    role's journal remains restricted to its information. Officer orders,
+    captain reports and staff advice use the shared operational language guide:
+    unit, action, place, observation time, purpose and material constraint.
+    They state useful uncertainty next to a decision and omit ritual caveats.
 18. Officers have stable IDs independent of name, rank and assignment. A ship's
     history stays with that hull; an officer's experience and service history
     follows the officer. A captain input contains only its own officer record
@@ -263,7 +266,16 @@ The first playable should establish these observable behaviours:
     of a later military historian and distinguishes reconstructed events from
     what each headquarters knew through received reports. It does not refer to
     the game referee in the narrative. This offline path uses Sol medium; the
-    asynchronous live observer in criterion 15 remains separate.
+    asynchronous live observer in criterion 15 remains separate. Before an
+    account is released, a separate prose review must compare every narrative
+    paragraph's concrete locations, zones, times, quantities, actors and report
+    chronology with its cited exact sources. The review revises contradictions
+    and checks the changed text again. A missing, inconclusive or still failing
+    review blocks display. A mechanically valid citation alone does not establish that
+    the sentence describes its source correctly. The final history gives a
+    gentler human account of difficult decisions: what headquarters or a named commander knew,
+    the recorded alternative, the course chosen and its consequence, without
+    inventing private feelings or dialogue.
 22. A headless model session configures provider, model, reasoning level and
     routine call budget separately for the opposing commander and captains.
     The game opens a tick after delivery, gives each effect only its role
@@ -777,8 +789,40 @@ The observer sidecar feeds `frontier_chronicle.py prepare`, `synthesize` and
 `audit`. Its bounded per-role status summaries include a hash of the full
 private projection and exact recent receipt fields; the full input remains in
 the private replay record. The historian checks source chronology and exact
-claims before rendering a retrospective, while keeping contemporary reports
-separate from later knowledge.
+claims before rendering a retrospective candidate, while keeping contemporary
+reports separate from later knowledge. `frontier_history_prose.py` reviews that
+candidate before display: it checks named ship zones directly,
+passes every cited paragraph with its exact sources to an independent reviewer,
+revises disputed paragraphs and rechecks them. It withholds output after three
+failed passes or an incomplete review. The paragraph reviewer remains a model
+judgment; the direct zone check covers the previously observed patrol/outer error.
+
+`frontier_style.py` is the shared language guide for historian, player orders,
+commodores, captains and staff. It draws its operational sentence shape from
+[Moltke's campaign history](https://www.gutenberg.org/cache/epub/36209/pg36209-images.html)
+and his [1870–71 correspondence](https://www.loc.gov/item/war11000042/),
+adapted to this fictional fleet. Staff estimates and ship reports stay concise:
+formation, movement, report date, condition and recommendation. Orders give
+mission, destination and constraint. The history is warmer, following the
+officers' difficult choices and their consequences. Generic lines about what
+an order does or does not prove are removed; uncertainty appears through the
+actual report delay and its effect on command.
+
+After `frontier_chronicle.py audit` has rendered a cited candidate, review it
+from this directory:
+
+```sh
+python3 frontier_history_prose.py \
+  --events /path/to/private-observer.jsonl \
+  --history /path/to/candidate-history.md \
+  --output /path/to/approved-history.md \
+  --review-out /path/to/private-prose-review.json \
+  --provider openai --model gpt-6.1-sol --reasoning medium
+```
+
+The candidate and review receipt are trusted observer artifacts. Only the
+approved output is presented as a history. An interrupted or disputed review
+produces no approved file; its source and candidate remain available to retry.
 
 The private replay record currently retains complete prompts and role inputs.
 Its size grows with long inboxes and diaries; campaigns longer than this bounded
@@ -811,6 +855,7 @@ playable's acceptance conditions. The development sequence is:
 | SC-STEP16 | Add the human/LLM player decision loop, side-filtered staff summaries and disposition dashboard around material report arrivals; show the filtered route map, source age, staff-assessed position ranges and feasible order arrival, let commanders retask, reinforce or withdraw, and record every accepted choice with its contemporary evidence and reasoning. Serves criteria 24-29. | in progress: expanded console board, dated assessments, model tiers and same-decision staff exchange implemented; human gameplay review remains open |
 | SC-STEP17 | Run a live player-view witnessed expanded scenario through tick 100 or a labelled earlier cutoff, with optional decision pauses, replay and source-audited history; compare contemporary war diaries with later reconstruction, then conduct a human playtest of the board, staff dialogue, intelligence assessments and decision quality and tune the bounded rules. Broader host and campaign QA stay open until the agreed milestone. Serves criteria 25-30. | in progress: full scripted season and labelled 50-tick live-model cutoff, exact replay and bounded historian preparation exercised; human gameplay review and later tuning remain open |
 | SC-STEP18 | Perform a complete information-boundary source review across referee, bridge, model inputs, board, diaries, replay and historian; repair leaks and prove hidden-state invariance, side separation, courier sealing, failed/late packet behavior and witness exclusion with focused negative checks. For website delivery, retain the hosted-authority gate. Serves criterion 31 and the isolation parts of criteria 23-29. | done for the local console slice; hosted website authority and broader qualification remain open |
+| SC-STEP19 | Add a mandatory post-synthesis historian prose review, with exact-source packets and a bounded correction loop; reject the cited but wrong Vigilant patrol/outer-zone sentence and retain clear failure when a reviewer cannot verify every paragraph. Give historian, officer and staff prompts a shared operational style and exercise it on the interim history. Serves criteria 17 and 21. | in progress |
 
 SC-STEP01–04 together constitute the first playable. The larger discovery,
 mining and multi-system campaign is scoped by criteria 23-26 and remains open.

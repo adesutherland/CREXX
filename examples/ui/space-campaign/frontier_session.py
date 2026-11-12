@@ -18,6 +18,8 @@ import subprocess
 import sys
 import tempfile
 
+from frontier_style import CAPTAIN_STYLE, ORDER_STYLE, STAFF_STYLE
+
 
 SYSTEMS = {1: "Aster", 2: "Kestrel", 3: "Nadir", 4: "Hallow", 5: "Vey"}
 ZONES = {1: "inner", 2: "patrol", 3: "outer"}
@@ -545,17 +547,19 @@ def validate_config(config):
     return config
 
 
-def prompt_for(role, view, side, memory, context=None):
+def prompt_for(role, view, side, memory, context=None, style=True):
     validate_projection(view, role, side)
     reject_observer_fields(memory)
     reject_observer_fields(context or {})
     if role.endswith("staff"):
+        language = STAFF_STYLE
         instruction = (
             "You are this side's general staff adviser. Use only received evidence. Answer the "
             "player's question in this decision window, distinguish report from inference and "
             "state courier timing assumptions. Return {summary,advice,answer,assumptions:[],alternatives:[]}. "
             "Do not issue orders.")
     elif role.endswith("player"):
+        language = ORDER_STYLE
         instruction = (
             "You command this side through HQ. Seek sustained mining and home deliveries while "
             "preserving forces. Retask, reinforce or withdraw when contemporary evidence warrants. "
@@ -567,6 +571,7 @@ def prompt_for(role, view, side, memory, context=None):
             "Except hold/withdraw, mission sites must be frontier systems 2..4; never order a mission to enemy home. "
             "Choose only own squadrons; a sent remote order needs a scout courier.")
     elif role == "commander":
+        language = ORDER_STYLE
         instruction = (
             "You are the mobile squadron commodore. Your availability follows your flagship. "
             "Follow delivered HQ intent using your own messages, never HQ's private briefing. "
@@ -580,6 +585,7 @@ def prompt_for(role, view, side, memory, context=None):
             "A summary must cite a report ID actually present in your received messages; "
             "do not invent one or report direct to remote HQ without a courier.")
     elif role == "captain":
+        language = CAPTAIN_STYLE
         instruction = (
             "You captain only the named hull. Follow delivered mission, protect the hull and "
             "conserve finite resources. Return {course,posture,destination:integer,target:integer,"
@@ -598,6 +604,7 @@ def prompt_for(role, view, side, memory, context=None):
     else:
         raise SessionError("unknown prompt role")
     return (RULES + "\nROLE: " + role + f"; side={side}. " + instruction
+            + ("\nLANGUAGE: " + language if style else "")
             + "\nAUTHORIZED INPUT: " + canonical(view)
             + "\nOWN PRIOR DECISIONS: " + canonical(memory[-6:])
             + "\nSAME-DECISION CONTEXT: " + canonical(context or {}))
@@ -710,11 +717,14 @@ def scripted_reply(role, view, context):
 
 class Session:
     def __init__(self, driver, config, record, observer=None, output=None, provider=None, pause=False,
-                 staff_detail="concise"):
+                 staff_detail="concise", prompt_style="operational-1"):
         self.driver, self.config, self.record = driver, validate_config(config), record
         self.observer, self.output, self.pause = observer, output or sys.stdout, pause
         self.provider = provider
         self.staff_detail = staff_detail
+        if prompt_style not in ("legacy", "operational-1"):
+            raise SessionError("unknown role prompt style")
+        self.prompt_style = prompt_style
         self.player_gateway = PlayerGateway(driver, 1)
         self.memory, self.previous, self.seen_reports, self.last_hq = {}, {}, set(), {}
         self.sequence = 0
@@ -757,7 +767,8 @@ class Session:
         key = f"{role}:{identity}"
         tier = self.config["roles"].get(key, self.config["roles"][role])
         history = self.memory.setdefault(key, [])
-        prompt = prompt_for(role, view, side, history, context)
+        prompt = prompt_for(role, view, side, history, context,
+                            style=self.prompt_style == "operational-1")
         self.sequence += 1
         view_id = f"V{self.sequence}"
         refs = [report_ref(side, report["id"]) for report in view.get("received_reports", [])]
@@ -922,7 +933,8 @@ class Session:
         self.record.append({"event": "session", "schema": SCHEMA, "scenario": "three-claims",
                             "limit_tick": limit_tick, "variant": variant, "config": self.config,
                             "contact_seed": getattr(self.driver, "_contact_seed", None),
-                            "contact_mapping": getattr(self.driver, "_contact_mapping", None)})
+                            "contact_mapping": getattr(self.driver, "_contact_mapping", None),
+                            **({"prompt_style": self.prompt_style} if self.prompt_style != "legacy" else {})})
         self.audit("session", schema=SCHEMA, scenario="three-claims", limit_tick=limit_tick)
         self.show(f"The Three Claims — {'scripted protocol exercise' if all(t['provider'] == 'scripted' for t in self.config['roles'].values()) else 'live AI player-view witness'}; cutoff t{limit_tick}")
         opening = copy.deepcopy(self.driver.witness)
@@ -1144,7 +1156,8 @@ def main():
         driver = GameDriver(args.build.resolve(), variant, contact_seed=replay_header.get("contact_seed"))
         with args.output.open("w") as record_sink, args.events_out.open("w") as observer:
             Session(driver, config, Record(record_sink, replay), observer=observer,
-                    pause=args.pause_at_decisions, staff_detail=args.staff_detail).run(final_tick, variant)
+                    pause=args.pause_at_decisions, staff_detail=args.staff_detail,
+                    prompt_style=replay_header.get("prompt_style", "legacy") if replay else "operational-1").run(final_tick, variant)
     except (SessionError, ValueError, OSError, TimeoutError) as error:
         print("Session stopped: " + line(error), file=sys.stderr)
         return 1

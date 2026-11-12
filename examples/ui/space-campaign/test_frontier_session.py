@@ -471,6 +471,20 @@ class FrontierSessionTest(unittest.TestCase):
             self.assertIn("hold/survey/mine/deploy/defend/raid/haul/withdraw/reinforce", prompt)
             self.assertIn("deploy=mine", prompt)
 
+    def test_operational_language_reaches_roles_without_changing_legacy_prompts(self):
+        staff = game.prompt_for("union_staff", briefing(), 1, [])
+        player = game.prompt_for("union_player", briefing(), 1, [])
+        commander = game.prompt_for("commander", commander_view(), 1, [])
+        captain = game.prompt_for("captain", {"tick": 0, "side": 1, "ship": 1,
+                                               "role": "flagship",
+                                               "system": 1, "zone": 1,
+                                               "contacts": [], "messages": []}, 1, [])
+        self.assertIn("Situation, Estimate and Recommendation", staff)
+        self.assertIn("command intent and constraint", player)
+        self.assertIn("command intent and constraint", commander)
+        self.assertIn("terse ship report", captain)
+        self.assertNotIn("\nLANGUAGE:", game.prompt_for("union_staff", briefing(), 1, [], style=False))
+
     def test_invalid_batch_clarifies_same_view_before_any_admission_and_replays(self):
         view = commander_view()
         invalid = {"orders": [{"ship": 2, "mission": "mine", "site": 2},
