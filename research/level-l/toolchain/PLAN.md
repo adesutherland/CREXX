@@ -239,6 +239,27 @@ whole-compiler, platform, sanitizer, release or later numeric-level qualificatio
 | **FAST-STEP02 — done** | Initial coherent implementation/source-emission review, minimum meaningful checks and the early Release checkpoint precede broader QA; depends STEP01, serves AC01–04 without closing final family qualification. |
 | **FAST-STEP03 — done** | Selected fixed family/hand/physical/delivery checks and affected repairs are locally qualified; contracts/limits are reconciled and the reviewed block is ready for coordinator-owned final preparation, scratch cleanup and commit. Wider gates remain open; depends STEP02, AC01–05. |
 
+<a id="lfast-projection-01"></a>
+
+**LFAST-PROJECTION-01 — known cost limit; repair not started or selected.**
+Independent source review and a partial `llrxasinline` assembly profile identify
+PHI-input recursion on the `typedcopies` → `uses` → call-unsafe presence-proof
+route as the dominant observed projection work. Shared scalar `project` resets
+its active cycle mark without reusing completed PHI/COPY subgraphs; reconvergent
+paths can therefore grow exponentially even in a graph of linear size. The L
+adapter's eager expansion across inventoried registers amplifies queries that
+native call-range handling retains compactly. This does not attribute all live
+memory or predict completion of other modules; the frozen build experiment and
+completed local functional acceptance are unchanged.
+
+The proposed shared-owner closure is one projection in
+`O(V_reachable + E_reachable)` while preserving cycle/provisional-dependency
+taint and unknown results; naive completed-result caching is unsafe. Qualify a
+graph-shape witness through public metrics, existing cyclic/counted-call,
+hand-target, exact-owner and refusal controls, and the same frozen Release
+consumer inputs. The [persistent API account](../../../langtools/doc/ir-design.md)
+owns the shared contract; this record selects no source repair now.
+
 ### Follow-up after the current build checks
 
 **LFAST-BIF-01 — todo; starts AFTER the current 63-module, two-generation

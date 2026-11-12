@@ -163,6 +163,16 @@ presence/active-tree/any predicates supply guarded effects without a target
 catalogue or private abstract-cell solver. A false guard skips an update;
 uncertain execution or target aliasing retains old plus UNKNOWN.
 
+**Known cost limit — LFAST-PROJECTION-01.** Scalar projection detects active
+cycles but does not reuse completed PHI/COPY subgraphs. Reconvergent paths can
+cause exponentially many visits in a graph of linear size; the cumulative
+allowance supplies no linear-work guarantee. Any future reuse must preserve
+resolving-cache, provisional-phi and projection-cycle taint, including unknown
+guard results. A naive completed-result cache is unsafe. The
+[authoritative follow-up](../../research/level-l/toolchain/PLAN.md#lfast-projection-01)
+owns the unselected repair proposal and closure checks; current behavior and
+functional qualification remain unchanged.
+
 The initial storage/component translation retains native recursive descent,
 with an explicit 1024-depth refusal and charged scratch high-water. Storage
 support and COPY/PHI proof traversals are generation-marked and bounded. Public
