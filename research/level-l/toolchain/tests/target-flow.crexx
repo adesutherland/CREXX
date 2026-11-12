@@ -1636,6 +1636,73 @@ cleanupcontract: procedure = .int
   failures = failures + check(limited.status() = 'limit' & preserved.identity() = source.identity(),'optional limited cleanup retains exact validated input')
   return failures
 
+/* The branch names its immediate successor. Only CONTROL may delete it;
+ * only ASSIGN may shrink the two unused locals. Every variant returns 0. */
+capabilityshape: procedure = .int
+  arg owner = reference .lltarget..module, branch = .int, locals = .int
+  i = .int; instructions = ''; target = dereference owner
+  item = .lltarget..record; value = .lltarget..operand
+  if target.valid() = 0 then return 0
+  if target.procedures() <> 1 then return 0
+  if target.procedure(1).locals() <> locals then return 0
+  do i = 1 to target.records()
+    item = target.record(i)
+    if item.kind() <> 'instruction' then iterate
+    instructions = instructions || item.mnemonic() || ' '
+    if item.mnemonic() = 'br' then do
+      value = item.operand(1)
+      if value.kind() <> 'L' | value.text() \== 'next' then return 0
+    end
+    if item.mnemonic() = 'ret' then do
+      value = item.operand(1)
+      if value.kind() <> 'I' | value.index() <> 0 then return 0
+    end
+  end
+  if branch then return instructions == 'br ret '
+  return instructions == 'ret '
+
+cleanupcapabilities: procedure = .int
+  ignored = .int; i = .int; failures = .int
+  refused = .lltargetcleanup..result
+  draft = .lltarget..draft('cleanup.capabilities','fixture:cleanup.capabilities',0)
+  at = draft.synthetic('independent branch and frame capability targets')
+  body = draft.procedure('main',2,at,'',1)
+  ignored = one(body,'br',.lltarget..operand.symbol('next'),at)
+  ignored = label(body,'next',at)
+  ignored = one(body,'ret',.lltarget..operand.integer(0),at)
+  source = draft.finish(); failures = check(source.valid(),'capability hand source validates')
+  if source.valid() = 0 then return failures
+  affected = .string[]; affected[1] = 'main'
+  ordinary = lltargetcleanup..cleanup(reference source,affected)
+  target = ordinary.result()
+  failures = failures + check(ordinary.status() = 'changed' & capabilityshape(reference target,0,0),'default cleanup reaches RET0 with no unused frame')
+  analysis = lltargetcleanup..cleanup(reference source,affected,1000000,67108864,1000000,,0,'current','none')
+  target = analysis.result()
+  failures = failures + check(analysis.status() = 'keep' & analysis.message() = 'cleanup.analysis.only' & analysis.usedwork() > 0 & target.identity() = source.identity(),'none pays initial facts and keeps the exact original owner')
+  control = lltargetcleanup..cleanup(reference source,affected,1000000,67108864,1000000,,0,'current','control')
+  target = control.result()
+  failures = failures + check(control.status() = 'changed' & capabilityshape(reference target,0,2),'control removes BR to the next operation without frame assignment')
+  assigned = lltargetcleanup..cleanup(reference source,affected,1000000,67108864,1000000,,0,'current','assign')
+  target = assigned.result()
+  failures = failures + check(assigned.status() = 'changed' & capabilityshape(reference target,1,0),'assign shrinks unused locals without hidden BR cleanup')
+  dead = lltargetcleanup..cleanup(reference source,affected,1000000,67108864,1000000,,0,'current','dead')
+  target = dead.result()
+  failures = failures + check(dead.status() = 'keep' & target.identity() = source.identity() & capabilityshape(reference target,1,2),'dead-only preserves live branch control and frame layout')
+  invalid = .string[]; invalid[1] = 'bogus'; invalid[2] = 'dead dead'; invalid[3] = 'all none'
+  do i = 1 to invalid[0]
+    refused = lltargetcleanup..cleanup(reference source,affected,1000000,67108864,1000000,,0,'current',invalid[i])
+    target = refused.result()
+    failures = failures + check(refused.status() = 'invalid' & refused.message() = 'cleanup.capabilities.invalid' & target.identity() = source.identity(),'invalid capability list refuses atomically: ' || invalid[i])
+  end
+  missing = .string[]; missing[1] = 'missing'
+  refused = lltargetcleanup..cleanup(reference source,missing,1000000,67108864,1000000,,0,'current','none')
+  target = refused.result()
+  failures = failures + check(refused.status() = 'invalid' & pos('cleanup.affected.procedure.invalid',refused.message()) > 0 & target.identity() = source.identity(),'analysis-only cannot bypass affected-procedure admission: status=' || refused.status() || '|message=' || refused.message() || '|source.identity=' || source.identity() || '|target.identity=' || target.identity())
+  explicitall = lltargetcleanup..cleanup(reference source,affected,1000000,67108864,1000000,,0,'current','all')
+  target = explicitall.result()
+  failures = failures + check(explicitall.status() = ordinary.status() & explicitall.usedwork() = ordinary.usedwork() & explicitall.usedbytes() = ordinary.usedbytes() & capabilityshape(reference target,0,0),'explicit all preserves default output and accounting after refusal')
+  return failures
+
 /** A dead integer overwrite shares a cell with live float/status components.
  * The hand target drops only the first ICOPY; raw return still observes the
  * float and public status. No scalar type grants absence of another field. */
@@ -2011,6 +2078,7 @@ main: procedure = .int
   failures = failures + callhookreturn(0) + callhookreturn(1) + callhookreturn(2) + callresultorigins() + aliaslimit() + indexedbudget() + unknownmeet(0) + unknownmeet(1) + contextnamespace() + summaryrevisit() + summaryworklist(0) + summaryworklist(1) + privatecertificate(0) + privatecertificate(1) + ownedreturn(0) + ownedreturn(1) + ownedreturn(2) + fullresetcount() + idempotentjoins() + sinkbudget()
   failures = failures + unknownvaluewrite() + projectedentry()
   failures = failures + cleanupcontract(0) + cleanupcontract(1) + cleanupcontract(2) + cleanupcontract(3)
+  failures = failures + cleanupcapabilities()
   failures = failures + componentcleanup()
   failures = failures + cleanupprotocol(0) + cleanupprotocol(1) + cleanupprotocol(2) + cleanupprotocol(3)
   if failures = 0 then say 'TARGET_FLOW|failures=0'

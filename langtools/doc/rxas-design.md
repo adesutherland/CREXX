@@ -1243,7 +1243,8 @@ requiring its runtime length to be constant. Distinct placement is valid when
 optional lifetime sharing is unproved.
 
 `lltargetcleanup..cleanup(reference owner,affected,work=1000000,bytes=67108864,
-entries=1000000,?observer=reference .llgraphobserve..session,parent=0,engine='current')` runs
+entries=1000000,?observer=reference .llgraphobserve..session,parent=0,engine='current',
+capabilities='all')` runs
 optional bounded cleanup after construction on a validated
 exact target module. `affected` is a `.string[]` of procedure names. It rebuilds
 the affected canonical profile/CFG/flow premises after dependent rewrite batches;
@@ -1251,6 +1252,31 @@ callee facts from before cloning never authorize caller omission. The owned
 result exposes `status()` (`changed`, `keep`, `unknown`, `invalid` or `limit`),
 `message()`, `result()`, `usedwork()` and `usedbytes()`. On optional refusal or
 failure, `result()` is the original validated module; no partial edit escapes.
+The trailing `capabilities` selector supports bounded capability assessment;
+existing argument positions, defaults and the full `all` schedule/accounting
+are unchanged. Accept `all` or `none` alone, or a space-separated subset of
+`values control dead copies assign`. Unknown names, duplicates and mixed
+`all`/`none` lists are invalid before edits. Other token-list spellings pay a
+bounded admission scan from the same work allowance. The groups select existing
+mechanisms, not numeric levels or mutually exclusive effects:
+
+- `values`: permutations, ordinary component forwarding and aliases, including
+  their existing revisit.
+- `control`: pruning, predicate branches and unconditional branches to the next
+  live operation at every existing visit.
+- `dead`: dead-value cleanup at every visit; this can also discard instructions
+  proved point-unreachable.
+- `copies`: whole-COPY coalescing and late forwarding.
+- `assign`: final register/frame assignment.
+
+`none` still performs initial facts and affected-procedure admission, then
+returns `keep` with `cleanup.analysis.only` and the original owner. It is an
+analysis-only control, distinct from `llrxasopt` engine `none`, which bypasses
+cleanup. Required ownership, quietness, cold/LP1, liveness and binding premises,
+dependent rebuilds, effective-signature validation and empty-map coherence
+remain in force. Disabling a group does not turn off shared initial analysis
+or prove the isolated cost of its underlying kernel. No pass flags or numeric
+optimization levels are added to the text-optimizer CLI.
 `engine` accepts `current` (the preferred default) or `ssa`; invalid values are
 rejected. SSA selection uses its persistent provider for the requested point
 facts and never retries the retained producer after refusal. Stages with no

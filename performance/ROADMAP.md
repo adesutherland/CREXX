@@ -120,7 +120,7 @@ verdict and selects no new VM mechanism or broad campaign. The plan's future-onl
 LDP-FUTURE-01 retains hydration buffer-lifetime measurement as an opportunity,
 not additional implementation or qualification.
 
-**LEVEL-L-RXAS-COST-01 — restore boxed baseline; assess existing optimization next.** The
+**LEVEL-L-RXAS-COST-01 — OFF baseline restored; existing capabilities assessed.** The
 [authoritative toolchain plan](../research/level-l/toolchain/PLAN.md#current-action--off-baseline-and-optimization-capability-assessment)
 owns the approved restoration/assessment and completed GRCM/GRCR and
 RXSG/LRK/LRDIAG/COMMENT/PRREC/RXGAP/RXCOST criteria. Shared records
@@ -210,13 +210,20 @@ unused machinery or claims a general impossibility; the
 owns reopening conditions. Both experiment surfaces return to the qualified
 compact/boxed baseline; generic AST construction/manipulation remain.
 
-The active block first qualifies and commits the restored OFF assembler, then
-assesses existing `none|current|ssa` capabilities and dependency-respecting
-groups before proposing levels. Defaults stay unchanged; a declared large finite
-job allowance may assess completion, with a separate hang guard and no automatic
-retry. Optimizer preparation/analysis/rendering cost, emitted-program runtime,
-independent hand shapes and negative/refusal results remain separate. No new
-optimizer, public levels/defaults, corpus matrix or broader campaign is selected.
+The restored OFF baseline and finite existing-capability assessment are locally
+qualified. All selected transformations retain independent runtime outputs;
+current/SSA give the same hand/G output, without a lower elapsed-time case for
+SSA. Real-G initial analysis has substantial cost, so masks do not establish a
+cheap tier. Output remains staging-heavy relative to the hand target. Sieve is
+admitted, but current keeps it and SSA only renumbers registers; no material L
+runtime gain is established, while the external native control is faster on
+that selected workload. Structural counts do not explain exclusive CPU cost.
+Keep OFF as the assembler baseline, current as the preferred optional cleanup
+default and SSA explicit; no numeric-level mapping is selected. The
+[durable decision](DECISIONS.md#level-l-optcap-01--off-baseline-and-explicit-costly-cleanup)
+recommends a future bounded local stage before rich analysis, without
+implementing it or commissioning mask tuning. Defaults, hand targets and the
+wider qualification boundary remain unchanged.
 
 Legacy-equivalent optimization has not started. This is a nonrepresentative
 single-tool investigation with no corresponding RexxCPS workload. The Level L

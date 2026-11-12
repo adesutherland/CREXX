@@ -48,6 +48,35 @@ benefit hypothesis that repays preparation, generation, binding, ownership,
 resource and maintenance costs. Another run or accessor microbenchmark over
 the same consumer is insufficient. No follow-on specialization is selected.
 
+## LEVEL-L-OPTCAP-01 — OFF baseline and explicit costly cleanup
+
+The restored compact/boxed OFF assembler is the baseline. The finite
+[capability assessment](../research/level-l/toolchain/PLAN.md#current-action--off-baseline-and-optimization-capability-assessment)
+retains current as the preferred existing optional cleanup default and SSA as
+an explicit alternative; it selects no numeric optimization mapping or default
+change. The diagnostic selector gates overlapping mechanisms while preserving
+required analyses, rebuilds, ownership and metadata consistency.
+
+Selected full/partial jobs complete at their explicit large finite profile and
+preserve independent hand/compiler/runtime outputs. Current and SSA produce
+the same selected hand/G output; lower charged SSA work does not establish
+lower elapsed time. Initial fact preparation itself has substantial real-G cost, so
+turning edits off does not create a cheap stage. Dead removal matters to the
+selected instruction reduction and assignment affects frames, but useful full
+cleanup still leaves staging above the independent hand target. These are
+bounded observations, not exclusive CPU attribution or general optimizer proof.
+
+The admitted unchanged Sieve workload gains no material L runtime benefit:
+current keeps its code and SSA only renumbers registers. Its faster external
+native control motivates a future fast bounded native-equivalent local stage
+before rich analysis, not another mask-tuning campaign. Exact local semantic
+scope, independent targets, preparation cost and inclusive benefit must be
+selected before that implementation; no new algorithm is authorized here.
+Keep optimizer cost separate from program runtime, charged bytes separate from
+RSS, and structural counts separate from speed. Legacy-equivalent coverage,
+public numeric levels and wider compiler/platform/release qualification remain
+open. Raw diagnostic outputs are not retained.
+
 ## Consolidated Programme Decisions
 
 These are durable selection boundaries from the completed programmes, not

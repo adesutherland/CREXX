@@ -82,6 +82,27 @@ the maintained hand-target panel supplies full correctness. This consumer has
 no timing threshold or CTest performance gate. Delete generated images/output
 after reporting the selected comparison.
 
+`tests/performance/levell_rxas_optimise.crexx` is the manual existing-capability
+consumer, built with target `levell_rxas_optimise`. Its retained-metadata image is
+`BUILD/research/level-l/toolchain/levell-rxas-optimise-linked.rxbin`; invoke the
+ordinary profiling-off Release VM with the same filesystem-provider closure:
+`VM IMAGE [FILESYSTEM_PROVIDER...] -a INPUT OUTPUT ENGINE CAPABILITIES SELECTION [REPEATS]`.
+The five required arguments select `none|current|ssa`, the cleanup capability
+tokens and `all|main`; repeats default to one and are bounded to 1–32. One reader
+and parsed original owner serve independent cleanup requests. Read, reader
+preparation, parse/selection, cleanup, rendering and publication are separate
+intervals. Parse and cleanup include their owned-result receive and validity
+check; rendering includes its output receive. Scalar usage and static shape
+scans run outside those clocks. Engine `none` requires capabilities `all` and
+only parses/renders; current/SSA capabilities `none` still perform initial
+facts/admission. The fixed diagnostic profile is 1e12 cleanup/render work,
+268435456 logical bytes per owner, 1M entries and 5M input-preparation work;
+it does not change ordinary 1M-work/64MiB defaults. The plan's external hang guard
+is separate, with no automatic retry. Refusal stops repeats and preserves prior
+published output. This driver does not execute its output: independent runtime
+oracles and timings remain external, and instruction/frame/category counts are
+not speed or CPU-share evidence. It adds no CTest timing gate.
+
 `tools/run_lifecycle.crexx` is also Level B cREXX. It keeps lifecycle phases
 outside the steady-state aggregate and emits one CSV row per runtime, phase and
 sequence. The final phase is named `load_first_result` because the public CLIs

@@ -51,92 +51,98 @@ repairs may help a future lightweight linker, but that benefit is unmeasured.
 
 <a id="current-action--off-baseline-and-optimization-capability-assessment"></a>
 
-## Active approved block — restore OFF baseline, assess existing optimization
+## Completed assessment — OFF baseline and existing optimization capabilities
 
-**Approved — OFF baseline locally qualified; assessment awaits its commit/release.**
-Drop both GAV experiments and restore the qualified `9b86d8f8f` source/build/API
-baseline, preserving compact RECORD generation, boxed RXAS materialisation,
-shared LR/comment repairs, generic AST construction/manipulation and the original
-unrelated work. Remove experiment-only helpers, selectors, tests and claims;
-retain the existing independent hand targets. No native, codec, ISA or format
-change is included. This is a surgical reviewed restoration, not a reset of the
-worktree or a claim that `9b86d8f8f` is newly qualified without affected checks.
+**Done — selected local research qualification and finite diagnostic assessment.**
+Both GAV experiments are withdrawn. The restored compact-RECORD/boxed-RXAS
+baseline retains shared LR/comment repairs, generic AST construction/manipulation,
+existing hand targets and unrelated work. Selected core/record/AST/selector/IO,
+fixed OFF and installed-consumer checks qualify the baseline; this is not full
+compiler, platform or release qualification. No native/codec/ISA/format changes
+or new optimizer algorithms are included.
 
-First establish the restored optimization-OFF `llrxas` as a usable local
-baseline. Then assess existing supported optimization capabilities for cost,
-completion and output quality before proposing numeric levels. The public text
-optimizer exposes `none|current|ssa`, procedure selection and explicit caps;
-there are no public pass masks or numeric levels. `none` includes parsing,
-validation and rendering and is distinct from raw OFF assembly. Encode compared
-text outputs through the same OFF assembler; ordinary native optimization is a
-separate external legacy control. Keep compiler optimization and prepared
-inlining choices fixed and named rather than crediting them to target cleanup.
+The optional text optimizer retains `none|current|ssa`, procedure selection and
+explicit caps; its CLI has no pass-mask or numeric-level flags. Engine `none`
+parses/validates/renders without analysis, distinct from raw OFF assembly.
+Compared text outputs use the same OFF assembler; ordinary native optimization
+is an external legacy control. Compiler optimization and prepared inlining remain
+fixed, separately named choices.
 
-Use the maintained easy/loop/modification hand panel and existing local/cross/
-numeric compiler targets, plus a bounded existing runtime workload where needed.
-A coarse capability group must respect its prerequisite analyses and rebuilds;
-do not introduce a new algorithm, public level contract or independent optimizer.
-The reviewed cleanup-only seam appends `capabilities='all'`: `all` or `none`
+The cleanup-only assessment seam appends `capabilities='all'`: `all` or `none`
 alone, or a space-separated subset of `values control dead copies assign`,
-rejecting duplicates, unknown names and mixed `all`/`none`. No CLI level or
-`llrxasopt` pass flag is added. `none` runs existing initial facts/admission and
-keeps the original owner: analysis-only, distinct from service engine `none`.
-The groups are mechanisms, not exclusive opcode/effect families:
+rejecting duplicates, unknown names and mixed `all`/`none`. Here `none` performs
+existing initial facts/admission and keeps the original owner: analysis-only.
+Groups are overlapping mechanisms, not exclusive opcode/effect families:
 
 - `values`: permutations, ordinary forwarding and aliases, including revisits.
-- `control`: pruning and branch cleanup at every visit, including BR-to-next
-  deletion in `emptymaps`; its signature validation and map coherence remain
-  mandatory through internal `emptymaps(branchcleanup=1)`.
-- `dead`: every dead-value visit; it may also remove point-unreachable code.
-- `copies`: coalescing and late forwarding; `assign`: final assignment.
+- `control`: pruning/branches at every visit and BR-to-next deletion in
+  `emptymaps`; signature validation and map coherence remain mandatory.
+- `dead`: all dead-value visits, including eligible point-unreachable code.
+- `copies`: coalescing/late forwarding; `assign`: final assignment.
 
-Validation, required rebuilds, ownership/quiet/cold/LP1 guards never turn off.
-Liveness remains required for dead/copies, assignment-binding facts for
-copies/assign. Default `all` preserves the existing schedule/output/accounting.
-Start with full current/SSA on easy-1, loop-8, modify-8 and frozen local-G
-(eight jobs); current control/dead on easy-1 and values/copies/assign on loop-8
-(five singleton witnesses); and five current full-minus-one local-G jobs.
-At most three targeted hand interactions may
-explain actual dependency effects, not form a subset matrix. Partial policies
-retain semantic/invariant oracles but need not reach the full hand shape.
-Reuse the unchanged local/cross/numeric guards for final selected combinations.
+Validation, rebuilds and ownership/quiet/cold/LP1 guards never turn off.
+Liveness remains required for dead/copies and assignment bindings for
+copies/assign. Default `all` retains the original schedule/output/accounting;
+the ordinary 1M-work/64MiB panel remains unchanged. The owning
+[RXAS contract](../../../langtools/doc/rxas-design.md#shared-typed-target-analysis)
+describes the selector and prerequisite boundaries.
 
-Defaults remain unchanged: ordinary cleanup 1M work/64MiB, separately bounded
-input preparation and rendering. The explicit assessment **job** tuple is
-1,000,000,000,000 work, 268435456 bytes, 1M entries and 5M input-preparation
-work for every compared engine/policy. This large finite counter allowance
-observes completion; it is not a default increase or automatic retry. A separate
-1200-second wall-clock hang/cancellation guard bounds an attempted job; a
-timeout/limit is reported as incomplete, never useful cleanup. Parser policies,
-logical charged bytes, process RSS and wall time remain distinct observations.
+The finite screen uses full current/SSA on easy-1, loop-8, modify-8 and frozen
+local-G; current control/dead on easy-1 and values/copies/assign on loop-8;
+and five current full-minus-one local-G policies. Two local-G controls separate
+engine `none` from current capabilities `none`. Two full Sieve jobs retain the
+unchanged source and repetition/checksum oracle, without a subset matrix.
+Partial policies retain semantic/invariant oracles rather than the full hand
+shape. Existing seven-case and local/cross/numeric targets remain independent;
+no extra interaction jobs or corpus/mode matrix are needed for the disposition.
 
-Keep profiling off for Release comparisons, the same VM/providers/full-metadata
-policy and frozen source inputs. Report service preparation, first/repeated
-optimization, rendering/publication and complete command cost separately from
-execution of the generated program. Instruction/frame/call/copy/context/branch
-shape and artifact size complement runtime; they do not prove speed. Tiny hands
-are correctness/quality controls, not further tuning targets. Use existing B
-measurement tools; add only a bounded public-service B timing consumer where
-existing drivers cannot expose the duty. Reuse Sieve for runtime only if its
-unchanged emitted profile is admitted; otherwise report that gap without input
-workarounds. Assessment source/harness edits wait for the baseline commit and
-coordinator release.
-No raw measurements/logs, broad QA, new corpus or optimizer implementation is
-commissioned. Propose levels only after the finite evidence is reviewed.
+The explicit diagnostic profile is 1,000,000,000,000 work, 268435456 logical
+bytes per owner, 1M entries and 5M input-preparation work. Defaults are unchanged;
+there is no reset, retry or fallback. The separate 1200-second process guard is
+hang protection, not another work quota. Parser policies, logical charged bytes,
+physical RSS and wall time remain distinct. The fixed jobs complete without
+limit/timeout and their emitted images retain the independent runtime outputs.
+
+Profiling-off Release uses the same VM/providers, retained metadata and frozen
+inputs. B clocks separate preparation, parse/selection, inclusive cleanup result
+receive/validity, render/output receive and publication from executing the
+emitted program. Post-clock instruction/frame/call/copy/context/branch categories
+are structural observations, not speed or CPU shares. Repeated full-engine cells
+and single-completion partial cells form a bounded diagnostic screen, not a
+formal statistical verdict; tiny hands remain correctness controls.
+
+**Disposition:** full current and SSA produce the same selected hand/G output;
+lower SSA charged work does not establish lower elapsed time. Initial analysis
+itself has substantial real-G cost, so toggling edits does not expose a cheap tier.
+The real-G dead-removal ablation retains instructions; most other ablations
+preserve emitted shape apart from assignment's frame effect. Useful full cleanup
+still leaves substantial staging relative to the independent hand loop. Sieve
+is admitted, but current keeps it and SSA only renumbers registers; the matched
+runtime comparison finds no material L gain. The external native control is
+faster on that selected workload, without proving an exclusive opcode cause or
+generalizing the result. Native and L instruction/frame tradeoffs differ.
+
+Keep `llrxas` OFF as the baseline, `current` as the preferred existing optional
+cleanup default and SSA as an explicit alternative. No numeric mapping is
+established. The next proposed boundary is a fast, bounded native-equivalent
+local stage before rich analysis, rather than more mask tuning; it needs a
+separately selected contract and is not implemented here. Legacy-equivalent
+optimization and numeric-level delivery remain open. Retain no raw result tables
+or logs; coordinator closeout removes scratch and commits only the reviewed scope.
 
 | Stable criterion | Observable outcome / current status |
 |---|---|
-| **OPTCAP-AC01 — restored baseline** | Experiment-only product/build/API/test surfaces are removed; retained compact/boxed/generic APIs and unrelated work survive. Affected source/emission and minimum functional controls qualify one local baseline commit. **Done for selected local research OFF qualification.** |
-| **OPTCAP-AC02 — genuine OFF** | Frozen hand/G/native comparisons preserve authored instructions/registers/metadata and independent runtime results through `llrxas` without analysis/optimization. Its service and command boundaries are explicit. **Done for the selected core/record/AST/selector/IO, fixed OFF and installed-consumer controls; no wider qualification is inferred.** |
-| **OPTCAP-AC03 — capabilities and completion** | Existing engines and any reviewed dependency-respecting diagnostic groups report changed/keep/refusal/limit/timeout, exact selected caps and useful output shape on the fixed controls. No new algorithm/default/level is implied. **Todo.** |
-| **OPTCAP-AC04 — separate costs and benefit** | A bounded profiling-off Release assessment distinguishes optimizer/build cost from emitted-program runtime, retains independent outputs/hand targets and reports structural residuals plus negative/noisy outcomes. **Todo.** |
-| **OPTCAP-AC05 — reviewed disposition** | Recommend measured capability groupings/possible levels and remaining gaps, with no automatic implementation; reconcile owning docs, delete scratch and commit only the reviewed local scope. **Todo.** |
+| **OPTCAP-AC01 — restored baseline** | Experiment-only surfaces are removed; retained APIs and unrelated work survive source/emission review and affected baseline checks. **Done for selected local research OFF qualification.** |
+| **OPTCAP-AC02 — genuine OFF** | Frozen hand/G/native controls preserve authored instructions/registers/metadata and independent runtime results without analysis/optimization. **Done for the selected core/IO/fixed OFF/installed controls.** |
+| **OPTCAP-AC03 — capabilities and completion** | Fixed engine/group jobs report exact caps, completion and useful/retained shape, with semantic/invariant oracles and no new algorithm/default/level. **Done for the finite diagnostic screen and unchanged ordinary hand panel.** |
+| **OPTCAP-AC04 — separate costs and benefit** | Profiling-off Release separates optimizer cost from emitted-program runtime, preserves independent outputs and reports structural residuals and negative/noisy findings. **Done within the stated local diagnostic boundary.** |
+| **OPTCAP-AC05 — reviewed disposition** | Recommend capability boundaries and remaining gaps without automatic implementation; owning docs and reviewed local-commit scope are reconciled. **Done; coordinator owns final scratch removal and commit.** |
 
 | Stable step | Status, dependencies and boundary |
 |---|---|
-| **OPTCAP-STEP01 — done** | Explicit experiment paths and claims are withdrawn, retained API/build closure has review, and selected OFF/core/hand/installed checks pass for the local baseline commit. Assessment edits await that commit and coordinator release; AC01–02. |
-| **OPTCAP-STEP02 — todo** | Freeze the finite inputs, exact diagnostic job caps/group interface and clocks; perform the coarse existing-capability/completion/output/runtime assessment without changing defaults; depends STEP01, AC03–04. |
-| **OPTCAP-STEP03 — todo** | Review the bounded findings and level proposal, retain limitations, remove scratch and commit the accepted documentation/harness scope; broader optimizer work needs its own selected contract; depends STEP02, AC05. |
+| **OPTCAP-STEP01 — done** | Explicit experiment surfaces are withdrawn and the reviewed OFF/core/hand/installed baseline is committed before assessment; AC01–02. |
+| **OPTCAP-STEP02 — done** | The reviewed selector/driver and finite capability/completion/output/runtime assessment pass selected checks without changing defaults; depends STEP01, AC03–04. |
+| **OPTCAP-STEP03 — done** | Findings, limitations and the future-only local-stage proposal are reviewed for local closeout; coordinator removes scratch and commits. No wider optimizer work is commissioned; depends STEP02, AC05. |
 
 <a id="current-proposal--generated-actions-and-typed-text-views"></a>
 <a id="current-action--generated-actions-and-typed-text-views"></a>

@@ -35,6 +35,23 @@ if(BUILD_TESTING AND TARGET rxbvm)
     VERBATIM)
   add_custom_target(ordinary_optimization_confidence
     DEPENDS "${_optconf_driver}-linked.rxbin")
+  # Manual capability/cost assessment. Keep the ordinary 1M confidence panel
+  # unchanged; this target neither runs jobs nor installs a timing gate.
+  set(_optcap_driver "${CMAKE_CURRENT_BINARY_DIR}/levell-rxas-optimise")
+  set(_optcap_source "${CMAKE_SOURCE_DIR}/tests/performance/levell_rxas_optimise.crexx")
+  crexx_add_fixture_command(OUTPUT "${_optcap_driver}-linked.rxbin"
+    BYPRODUCTS "${_optcap_driver}.rxbin" "${_optcap_driver}.rxas"
+    COMMAND $<TARGET_FILE:rxc> -x --no-exe-import
+      -i "${CMAKE_CURRENT_BINARY_DIR}/optimization-imports"
+      -o "${_optcap_driver}" "${_optcap_source}"
+    COMMAND $<TARGET_FILE:rxas> "${_optcap_driver}"
+    COMMAND $<TARGET_FILE:rxlink> -o "${_optcap_driver}-linked"
+      "${_optcap_driver}.rxbin" ${_optconf_images}
+    DEPENDS rxc rxas rxlink ordinary_optimization_imports ${_optconf_imports}
+      "${_optcap_source}"
+    VERBATIM)
+  add_custom_target(levell_rxas_optimise
+    DEPENDS "${_optcap_driver}-linked.rxbin")
   # Explicit assessment: known capability misses retain a strict failure
   # result, without making this an always-failing default regression.
   add_custom_target(assess_ordinary_optimization_confidence
