@@ -1,0 +1,493 @@
+/* cREXX License (MIT). Native-family Level L RXAS optimization. */
+options levelb
+namespace llrxaslegacy expose optimise
+import rxfnsb
+import llrxascatalog
+import llrxasmachine
+import llrxaslegacyproof
+
+/** Optimize one received numeric queue. The source, literals and final code
+ * layout remain owned by the binding service. There is one cumulative
+ * optimizer allowance, including every epoch and declined proof query.
+ * @param stream Stable resolved physical queue, already sealed.
+ * @return Scalar completion; no queue/source snapshot is returned. */
+optimise: procedure = .llrxasmachine..result
+  arg expose stream = .llrxasmachine..stream
+  worker = .runner(reference stream)
+  ignored = worker.run()
+  return stream.completion()
+
+/* The mechanical matcher consumes the same declarative patterns as native
+ * RXAS. Only its algorithm is B: no native optimizer service is invoked. */
+runner: class
+  _stream = reference .llrxasmachine..stream
+  _catalog = .llrxascatalog..catalog
+  _program = .binary
+  _base = .int
+  _rules = .int
+  _first = .int[]
+  _count = .int[]
+  _startop = .int[]
+  _outputsig = .string[]
+  _window = .int[]
+  _windowcount = .int
+  _present = .int[]
+  _capturetype = .int[]
+  _capturebank = .int[]
+  _capturevalue = .int[]
+  _literalbank = .int[]
+  _literalvalue = .int[]
+  _literalcount = .int
+  _matched = .int[]
+  _matchedstep = .int[]
+  _matchedcount = .int
+  _procedure = .int
+  _br = .int
+  _brt = .int
+  _brf = .int
+  _brtf = .int
+  _ready = .int
+  *: factory
+    arg stream = reference .llrxasmachine..stream
+    _stream = stream
+    return
+  prepare: method = .int
+    i = .int; first = .int; count = .int; at = .int; steps = .int; extent = .int; op = .int
+    if _ready | <refvalid>(_stream) = 0 then return 0
+    source = dereference _stream
+    if initialized(source) = 0 then return 0
+    if (source is .llrxasmachine..stream) = 0 then return 0
+    if source.valid() = 0 | source.status() <> 'ok' then return source.fail('invalid','LL_RXAS_LEGACY: requires a sealed live stream')
+    _catalog = .llrxascatalog..catalog(); extent = _catalog.localprogramextent()
+    if source.spend(extent + _catalog.count() + 512,extent + _catalog.count() * 8 + 8192) = 0 then return 0
+    _program = _catalog.localprogram(); _rules = <at..u32>(0) _program
+    steps = <at..u32>(4) _program; _base = 8 + _rules * 8
+    if extent <> _base + steps * 256 | _rules < 1 then return source.fail('invalid','LL_RXAS_LEGACY: local pattern extent')
+    do i = 1 to _catalog.count(); _present[i] = 0; end
+    do i = 1 to _rules
+      at = 8 + (i - 1) * 8; first = <at..u32>(at) _program; count = <at..u32>(at + 4) _program
+      if count < 1 | first > steps - count then return source.fail('invalid','LL_RXAS_LEGACY: local pattern range')
+      _first[i] = first; _count[i] = count; _startop[i] = <at..i32>(_base + first * 256 + 8) _program
+    end
+    if source.spend(steps,steps * 48) = 0 then return 0
+    do i = 0 to steps - 1
+      at = pattern(i,1); op = <at..i32>(at + 4) _program; _outputsig[i + 1] = ''
+      if (<at..u32>(at) _program) <> 0 then _outputsig[i + 1] = source.signature(op)
+    end
+    do i = 1 to 12; _capturetype[i] = 0; _capturebank[i] = 0; _capturevalue[i] = 0; end
+    _br = _catalog.find('br','L'); _brt = _catalog.find('brt','LR')
+    _brf = _catalog.find('brf','LR'); _brtf = _catalog.find('brtf','LLR')
+    _ready = 1
+    return 1
+  pattern: method = .int
+    arg step = .int, side = 0
+    return _base + step * 256 + 4 + side * 84
+  resetcaptures: method = .void
+    do i = 1 to 12; _capturetype[i] = 0; end
+    _literalcount = 0; _matchedcount = 0
+    return
+  hasregister: method = .int
+    arg bank = .int, value = .int, range = 0
+    i = .int
+    do i = 1 to 12
+      if _capturetype[i] <> 82 | _capturebank[i] <> bank then iterate
+      if (range = 0 & _capturevalue[i] = value) | (range & _capturevalue[i] > value) then return 1
+    end
+    do i = 1 to _literalcount
+      if _literalbank[i] <> bank then iterate
+      if (range = 0 & _literalvalue[i] = value) | (range & _literalvalue[i] > value) then return 1
+    end
+    return 0
+  matchpattern: method = .int
+    arg row = .int, step = .int, bind = 0
+    i = .int; at = .int; kind = .int; op = .int; count = .int; type = .int; slot = .int
+    bank = .int; value = .int; expected = .string; actual = .string
+    source = dereference _stream
+    if source.protected(row) then return 0
+    at = pattern(step); kind = <at..u32>(at) _program; op = <at..i32>(at + 4) _program; count = <at..u32>(at + 8) _program
+    if kind <> 2 | source.kind(row) <> 'instruction' | source.opcode(row) <> op | source.arity(row) <> count then return 0
+    if source.spend(count + 1) = 0 then return 0
+    do i = 1 to count
+      type = <at..u32>(at + 12 + (i - 1) * 8) _program; slot = <at..u32>(at + 16 + (i - 1) * 8) _program
+      actual = source.fieldtype(row,i); bank = source.bank(row,i); value = source.value(row,i)
+      select
+        when type = 82 | type = 71 | type = 65 then do
+          if actual <> 'R' then return 0
+          if bank <> wordpos(d2c(type) as .string,'R G A') - 1 | value <> slot then return 0
+          if bind then do
+            _literalcount = _literalcount + 1; _literalbank[_literalcount] = bank; _literalvalue[_literalcount] = value
+          end
+        end
+        otherwise do
+          if slot > 11 then return source.fail('invalid','LL_RXAS_LEGACY: capture index')
+          slot = slot + 1
+          expected = ''
+          if type = 114 then expected = 'R'
+          else if type = 105 then expected = 'I'
+          else if type = 98 | type = 108 then expected = 'L'
+          if expected = '' then return source.fail('invalid','LL_RXAS_LEGACY: unsupported pattern operand')
+          if actual <> expected then return 0
+          if _capturetype[slot] <> 0 then do
+            if _capturetype[slot] <> c2d(expected) | _capturevalue[slot] <> value then return 0
+            if actual = 'R' & _capturebank[slot] <> bank then return 0
+          end
+          else if bind then do
+            _capturetype[slot] = c2d(expected); _capturebank[slot] = bank; _capturevalue[slot] = value
+          end
+        end
+      end
+    end
+    return 1
+  relevant: method = .int
+    arg row = .int
+    i = .int; implicit = .int; bank = .int; number = .int; op = .int
+    source = dereference _stream; kind = source.kind(row)
+    if source.protected(row) then return 1
+    if wordpos(kind,'.inlineframe .inlinemap .inlineregion .inlinerange .inlineexit') > 0 then return 1
+    if kind = '.traceevent' then do
+      if source.literalbyte(source.value(row,3)) = 82 then do
+        number = source.literalbyte(source.value(row,5)); bank = -1
+        if number = 114 | number = 82 then bank = 0
+        else if number = 103 | number = 71 then bank = 1
+        else if number = 97 | number = 65 then bank = 2
+        if bank >= 0 then return hasregister(bank,source.value(row,6))
+      end
+    end
+    do i = 1 to source.arity(row)
+      if source.fieldtype(row,i) <> 'R' then iterate
+      if hasregister(source.bank(row,i),source.value(row,i)) then return 1
+    end
+    if kind <> 'instruction' then return 0
+    op = source.opcode(row)
+    if source.corefact(op,1) <> 0 then return 1
+    implicit = source.corefact(op,2)
+    select
+      when implicit = 0 then return 0
+      when implicit = 1 | implicit = 2 then do
+        do i = 1 to 1 + (implicit = 1)
+          if source.fieldtype(row,i) <> 'I' then iterate
+          if source.decodeindex(_procedure,source.value(row,i),bank,number) = 0 then return 1
+          if hasregister(bank,number) then return 1
+        end
+        return 0
+      end
+      when implicit >= 3 & implicit <= 5 then return hasregister(0,implicit - 3)
+      when implicit = 6 then do
+        if source.fieldtype(row,2) <> 'I' then return 1
+        return hasregister(2,source.value(row,2))
+      end
+      when implicit = 7 then do
+        if source.fieldtype(row,3) <> 'R' then return 1
+        return hasregister(source.bank(row,3),source.value(row,3),1)
+      end
+      otherwise nop
+    end
+    return 1
+  barrier: method = .int
+    arg row = .int
+    source = dereference _stream; kind = source.kind(row)
+    if source.protected(row) | wordpos(kind,'label .inlineregion .inlinerange .inlineexit') > 0 then return 1
+    if kind <> 'instruction' then return 0
+    op = source.opcode(row)
+    if source.corefact(op,0) <> 0 | source.corefact(op,4) <> 0 then return 1
+    do i = 1 to source.arity(row)
+      if wordpos(source.fieldtype(row,i),'L P') > 0 then return 1
+    end
+    return 0
+  output: method = .int
+    arg step = .int, side = .int, expose banks = .int[], expose values = .int[]
+    i = .int; type = .int; slot = .int; count = .int; at = .int; ignored = .int
+    source = dereference _stream; at = pattern(step,side)
+    assembler setattrs banks,0; assembler setattrs values,0
+    if (<at..u32>(at) _program) = 0 then return -1
+    if (<at..u32>(at) _program) <> 2 then do; ignored = source.fail('invalid','LL_RXAS_LEGACY: local output kind'); return -2; end
+    count = <at..u32>(at + 8) _program
+    do i = 1 to count
+      type = <at..u32>(at + 12 + (i - 1) * 8) _program; slot = <at..u32>(at + 16 + (i - 1) * 8) _program
+      if type = 82 | type = 71 | type = 65 then do
+        banks[i] = wordpos(d2c(type) as .string,'R G A') - 1; values[i] = slot
+      end
+      else do
+        slot = slot + 1
+        if slot > 12 | _capturetype[slot] = 0 then do; ignored = source.fail('invalid','LL_RXAS_LEGACY: unbound output'); return -2; end
+        banks[i] = _capturebank[slot]; values[i] = _capturevalue[slot]
+      end
+    end
+    return <at..i32>(at + 4) _program
+  applyrule: method = .int
+    arg rule = .int, start = .int
+    position = .int; step = .int; stop = .int; flag = .int; row = .int; found = .int; i = .int; op = .int; priorop = .int; ignored = .int
+    fields = 0; banks = .int[]; values = .int[]; signature = .string
+    source = dereference _stream
+    if source.spend(13) = 0 then return 0
+    call resetcaptures(); step = _first[rule]; stop = step + _count[rule]
+    if matchpattern(_window[start],step,1) = 0 then return 0
+    _matchedcount = 1; _matched[1] = _window[start]; _matchedstep[1] = step; step = step + 1
+    position = start + 1
+    do while step < stop
+      found = 0; flag = <at..u32>(_base + step * 256) _program
+      do while position <= _windowcount
+        row = _window[position]; position = position + 1
+        if source.spend(1) = 0 then return 0
+        if matchpattern(row,step) then do
+          ignored = matchpattern(row,step,1); _matchedcount = _matchedcount + 1
+          _matched[_matchedcount] = row; _matchedstep[_matchedcount] = step; found = 1; leave
+        end
+        if flag = 1 | flag = 2 then do; if relevant(row) then return 0; end
+        if wordpos(source.kind(row),'instruction label') > 0 then do
+          if flag = 1 then return 0
+          if flag = 2 then do; if barrier(row) then return 0; end
+        end
+      end
+      if found = 0 then return 0
+      step = step + 1
+    end
+    /* Current shared rules have no secondary outputs. Validate that property
+     * before reserving or changing the queue, instead of silently ignoring it. */
+    do i = 1 to _matchedcount
+      step = _matchedstep[i]
+      if (<at..u32>(pattern(step,2)) _program) <> 0 then return source.fail('invalid','LL_RXAS_LEGACY: local secondary output')
+      fields = fields + <at..u32>(pattern(step,1) + 8) _program
+      op = output(step,1,banks,values)
+      if op < -1 then return 0
+      if op >= 0 then do
+        if length(_outputsig[step + 1]) <> values[0] then return source.fail('invalid','LL_RXAS_LEGACY: local output signature')
+      end
+    end
+    if source.begincommit(_procedure,0,fields,0,_matchedcount) = 0 then return 0
+    do i = 1 to _matchedcount
+      row = _matched[i]; step = _matchedstep[i]; op = output(step,1,banks,values)
+      priorop = source.opcode(row) + 1; _present[priorop] = _present[priorop] - 1
+      if op = -1 then call source.applyremove(row)
+      else do
+        _present[op + 1] = _present[op + 1] + 1
+        signature = _outputsig[step + 1]; call source.applyreplace(row,op,signature,banks,values)
+      end
+    end
+    ignored = source.endcommit(_procedure)
+    call source.counter('local.accepted')
+    call source.recordevent('local.' || rule,_matched[1])
+    return 1
+  compactwindow: method = .void
+    i = .int; count = 0; row = .int
+    source = dereference _stream
+    if source.spend(_windowcount) = 0 then return
+    do i = 1 to _windowcount
+      row = _window[i]
+      if source.alive(row) then do; count = count + 1; _window[count] = row; end
+    end
+    _windowcount = count
+    return
+  local: method = .int
+    arg procedureid = .int
+    row = .int; next = .int; i = .int; rule = .int; changed = .int; op = .int; start = .int
+    source = dereference _stream; _procedure = procedureid; _windowcount = 0
+    if source.spend(_catalog.count()) = 0 then return 0
+    do i = 1 to _catalog.count(); _present[i] = 0; end
+    row = source.firstrow(procedureid)
+    do while row > 0
+      next = source.nextrow(row); i = source.procedureid(row)
+      if i > 0 then do
+        if source.proclocals(i) >= 0 & source.leader(i) <> source.leader(procedureid) then leave
+      end
+      if source.alive(row) & wordpos(source.kind(row),'procedure import globals .jtable .jcase') = 0 then do
+        if source.spend(1) = 0 then return 0
+        if _windowcount >= _catalog.localqueuebound() then do
+          if source.spend(_windowcount) = 0 then return 0
+          rowop = source.opcode(_window[1])
+          if rowop >= 0 then _present[rowop + 1] = _present[rowop + 1] - 1
+          do i = 2 to _windowcount; _window[i - 1] = _window[i]; end
+          _windowcount = _windowcount - 1
+        end
+        _windowcount = _windowcount + 1; _window[_windowcount] = row
+        if source.kind(row) = 'instruction' then do; op = source.opcode(row) + 1; _present[op] = _present[op] + 1; end
+        do until changed = 0
+          changed = 0
+          if source.spend(_rules) = 0 then return 0
+          do rule = 1 to _rules
+            op = _startop[rule]
+            if op < 0 then iterate
+            if _present[op + 1] = 0 then iterate
+            if source.spend(_windowcount) = 0 then return 0
+            do start = 1 to _windowcount
+              if source.opcode(_window[start]) <> op then iterate
+              if applyrule(rule,start) then do
+                changed = 1; call compactwindow(); leave
+              end
+              if source.status() <> 'ok' then return 0
+            end
+          end
+        end
+      end
+      row = next
+    end
+    return source.status() = 'ok'
+  /** M00 deletes executable and address-bound diagnostic rows only. Cold
+   * boundaries and unrelated declarations remain physical source records. */
+  unreachable: method = .int
+    arg epoch_ref = reference .llrxasmachine..epoch, edits_ref = reference .llrxasmachine..edits
+    i = .int; row = .int; block = .int; ignored = .int
+    epoch = dereference epoch_ref; plans = dereference edits_ref; source = dereference _stream
+    index_ref = epoch.indexref(); graph = dereference index_ref
+    do i = 1 to epoch.rows()
+      if source.spend(1) = 0 then return 0
+      row = epoch.row(i); block = epoch.block(row)
+      if block < 1 then iterate
+      if graph.reachable(block) then iterate
+      kind = source.kind(row)
+      if kind = 'instruction' then do
+        if source.protected(row) then iterate
+      end
+      else if wordpos(kind,'.traceevent .srcstep .inlineframe .inlinemap') = 0 then iterate
+      ignored = plans.remove(row)
+    end
+    return plans.changed()
+  /** K05 uses only the frozen control graph and original operands. All
+   * compatible source edits and fresh fallthrough labels commit together. */
+  threads: method = .int
+    arg epoch_ref = reference .llrxasmachine..epoch, edits_ref = reference .llrxasmachine..edits
+    i = .int; j = .int; row = .int; op = .int; label = .int; target = .int; targetop = .int
+    block = .int; continuation = .int; next = .int; ordinal = .int; ignored = .int
+    banks = .int[]; values = .int[]; falllabels = .int[]; replacement = .int; sig = .string
+    epoch = dereference epoch_ref; plans = dereference edits_ref; source = dereference _stream
+    if source.spend(epoch.rows(),epoch.rows() * 8 + 192) = 0 then return 0
+    do i = 1 to epoch.rows(); falllabels[i] = 0; end
+    do i = 1 to epoch.rows()
+      if source.spend(1) = 0 then return 0
+      row = epoch.row(i)
+      if source.kind(row) <> 'instruction' | source.protected(row) then iterate
+      op = source.opcode(row)
+      if op <> _br & op <> _brt & op <> _brf then iterate
+      if source.corefact(op,5) <> 0 then iterate
+      label = source.labelrow(source.value(row,1)); if label = 0 then iterate
+      block = epoch.block(label); if block = 0 then iterate
+      target = epoch.firstinstruction(block)
+      if target = 0 | target = row then iterate
+      targetop = source.opcode(target)
+      if source.corefact(targetop,5) <> 0 then iterate
+      if op = _br then do
+        if targetop <> _brt & targetop <> _brf & targetop <> _brtf then iterate
+      end
+      else do
+        if targetop <> _brt & targetop <> _brf then iterate
+        if source.bank(row,2) <> source.bank(target,2) | source.value(row,2) <> source.value(target,2) then iterate
+        if op = targetop & source.value(row,1) = source.value(target,1) then iterate
+      end
+      continuation = 0
+      if (op = _br & targetop <> _brtf) | (op <> _br & op <> targetop) then do
+        ordinal = epoch.ordinal(target); continuation = falllabels[ordinal]
+        if continuation = 0 then do
+          continuation = source.newlabel(); if continuation = 0 then return 0
+          next = source.nextrow(target)
+          ignored = plans.insertlabel(next,target,continuation)
+          if ignored = 0 then return 0
+          falllabels[ordinal] = continuation
+        end
+      end
+      assembler setattrs banks,0; assembler setattrs values,0
+      if op = _br then do
+        replacement = _brtf; sig = 'LLR'; banks[1] = 0; banks[2] = 0
+        if targetop = _brtf then do
+          values[1] = source.value(target,1); values[2] = source.value(target,2)
+          banks[3] = source.bank(target,3); values[3] = source.value(target,3)
+        end
+        else do
+          values[1] = source.value(target,1); values[2] = continuation
+          if targetop = _brf then do; values[1] = continuation; values[2] = source.value(target,1); end
+          banks[3] = source.bank(target,2); values[3] = source.value(target,2)
+        end
+      end
+      else do
+        replacement = op; sig = 'LR'; banks[1] = 0; values[1] = source.value(target,1)
+        if op <> targetop then values[1] = continuation
+        banks[2] = source.bank(row,2); values[2] = source.value(row,2)
+      end
+      ignored = plans.replace(row,replacement,sig,banks,values)
+    end
+    return plans.changed()
+  /** Final native label backpatch threading changes symbolic destinations,
+   * including table uses, but never moves an observed LP1 range endpoint. */
+  backpatch: method = .int
+    label = .int; selected = .int; row = .int; target = .int; n = .int; i = .int; stamp = .int
+    seen = .int[]; source = dereference _stream; n = source.labels()
+    if source.spend(n,n * 8) = 0 then return 0
+    do i = 1 to n; seen[i] = 0; end
+    do label = 1 to n
+      if source.knownlabel(label) = 0 then iterate
+      if source.observedlabel(label) then iterate
+      selected = label; stamp = label; seen[selected] = stamp
+      do forever
+        if source.spend(1) = 0 then return 0
+        row = source.labelrow(selected)
+        do while row > 0
+          if source.alive(row) & source.kind(row) = 'instruction' then leave
+          row = source.nextrow(row)
+        end
+        if row = 0 then leave
+        if source.opcode(row) <> _br then leave
+        target = source.value(row,1)
+        if source.knownlabel(target) = 0 | source.observedlabel(selected) then leave
+        if seen[target] = stamp then do; selected = label; leave; end
+        if source.labelrow(target) = source.labelrow(selected) then leave
+        seen[target] = stamp; selected = target
+      end
+      if selected <> label then ignored = source.redirectlabel(label,selected)
+    end
+    return source.status() = 'ok'
+  run: method = .int
+    entry = .int; procedureid = .int; i = .int; row = .int; before = .int; iteration = .int; changed = .int
+    admitted = .int; registers = .int; words = .int; ignored = .int
+    epoch = .llrxasmachine..epoch; plans = .llrxasmachine..edits; proof = .llrxaslegacyproof..session
+    if prepare() = 0 then return 0
+    source = dereference _stream
+    do entry = 1 to source.entries()
+      procedureid = source.entryprocedure(entry); _procedure = procedureid
+      epoch = .llrxasmachine..epoch(_stream,procedureid)
+      if epoch.prepare(0) = 0 then return 0
+      if local(procedureid) = 0 then return 0
+      before = 0; row = source.firstrow(procedureid)
+      do while row > 0
+        i = source.procedureid(row)
+        if i > 0 then do
+          if source.proclocals(i) >= 0 & source.leader(i) <> source.leader(procedureid) then leave
+        end
+        if source.alive(row) & source.kind(row) = 'instruction' then before = before + 1
+        row = source.nextrow(row)
+      end
+      iteration = 0
+      do forever
+        epoch = .llrxasmachine..epoch(_stream,procedureid)
+        if epoch.prepare() = 0 then return 0
+        if epoch.complete() = 0 then do; call source.counter('skipped.incomplete-control'); leave; end
+        plans = .llrxasmachine..edits(reference epoch)
+        if plans.prepare() = 0 then return 0
+        changed = unreachable(reference epoch,reference plans)
+        if source.status() <> 'ok' then return 0
+        if changed = 0 then do
+          registers = epoch.registers(); admitted = 1
+          if registers > 0 then do
+            if epoch.codeblocks() > 262144 <idiv> registers then admitted = 0
+            if epoch.indirect() then do
+              words = (registers * 7 + 63) <idiv> 64
+              if words > 0 then do; if epoch.rows() > 1000000 <idiv> words then admitted = 0; end
+            end
+          end
+          if admitted = 0 then call source.counter('skipped.native-semantic-bound')
+          proof = .llrxaslegacyproof..session(reference epoch)
+          if source.observing() then ignored = proof.observe(source.observerref(),source.observerscope())
+          if proof.prepare() = 0 then return 0
+          if admitted then changed = proof.permutations(reference plans)
+          if changed = 0 then changed = proof.semantic(reference plans)
+          if source.status() <> 'ok' then return 0
+          if changed = 0 then changed = threads(reference epoch,reference plans)
+        end
+        if source.status() <> 'ok' then return 0
+        if changed = 0 then leave
+        changed = plans.commit()
+        if source.status() <> 'ok' then return 0
+        if changed = 0 then leave
+        iteration = iteration + 1
+        if iteration > before + 1 then leave
+      end
+    end
+    return backpatch()

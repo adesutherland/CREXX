@@ -1,6 +1,5 @@
 /* cREXX License (MIT). Installed library consumer with an explicit provider. */
 options levelb
-import rxfnsb
 import llrxasassemble
 
 main: procedure = .int
@@ -27,6 +26,38 @@ main: procedure = .int
   output = repeated.output(); image = output.chunk(1); same = 0
   assembler bineq same,firstimage,image
   if same = 0 | firstoutput.bytes() <> output.bytes() then do; say 'FAIL|earlier owned result changed'; return 1; end
+  if repeated.optimizationwork() <> 0 | repeated.optimizationbytes() <> 0 | repeated.assemblywork() <> repeated.usedwork() | repeated.assemblybytes() <> repeated.usedbytes() then do
+    say 'FAIL|OFF constructs no optimization ledger'; return 1
+  end
+  fast = assembler_service.assemble(source as .binary,'installed-service.rxas','installed:service',,,,1)
+  if fast.status() <> 'ok' then do; say 'FAIL|fast assembly: ' || fast.diagnostic(); return 1; end
+  fastoutput = fast.output(); fastimage = fastoutput.chunk(1); optwork = fast.optimizationwork()
+  if optwork < 2 | fast.optimizationbytes() < 1 | fast.usedwork() <> fast.assemblywork() + optwork | fast.usedbytes() <> fast.assemblybytes() + fast.optimizationbytes() then do
+    say 'FAIL|separate fast and assembly usage'; return 1
+  end
+  fastexact = assembler_service.assemble(source as .binary,'installed-service.rxas','installed:service',,,,1,optwork)
+  if fastexact.status() <> 'ok' | fastexact.optimizationwork() <> optwork then do; say 'FAIL|exact fast work'; return 1; end
+  fastshort = assembler_service.assemble(source as .binary,'installed-service.rxas','installed:service',,,,1,optwork - 1)
+  if fastshort.status() <> 'limit' | fastshort.output().bytes() <> 0 then do; say 'FAIL|one-short fast work publishes no image'; return 1; end
+  fastbytes = assembler_service.assemble(source as .binary,'installed-service.rxas','installed:service',,,,1,,1)
+  if fastbytes.status() <> 'limit' | fastbytes.output().bytes() <> 0 then do; say 'FAIL|fast bytes publish no image'; return 1; end
+  invalidlevel = assembler_service.assemble(source as .binary,'installed-service.rxas','installed:service',,,,2)
+  if invalidlevel.status() <> 'invalid' | invalidlevel.output().bytes() <> 0 then do; say 'FAIL|invalid assembly level'; return 1; end
+  fastinvalid = assembler_service.assemble(malformed as .binary,'invalid.rxas','installed:invalid',,,,1)
+  if fastinvalid.status() <> 'invalid' | fastinvalid.output().bytes() <> 0 then do; say 'FAIL|fast validates before optional deletion'; return 1; end
+  deadframe = 'main() .locals=0' || nl || 'ret 0' || nl || '.inlineframe 1 1 "invalid.rxas" "main" 0' || nl || 'say "unreachable"' || nl || 'ret 0' || nl
+  refusedframe = assembler_service.assemble(deadframe as .binary,'invalid-frame.rxas','installed:invalid-frame',,,,1)
+  if refusedframe.status() <> 'invalid' | refusedframe.output().bytes() <> 0 | refusedframe.optimizationwork() < 1 then do
+    say 'FAIL|dead-code frame cycle cannot disappear before source admission'; return 1
+  end
+  fastagain = assembler_service.assemble(source as .binary,'installed-service.rxas','installed:service',,,,1)
+  if fastagain.status() <> 'ok' then do; say 'FAIL|fast valid reuse'; return 1; end
+  output = fastagain.output(); image = output.chunk(1)
+  assembler bineq same,fastimage,image
+  if same = 0 | fastoutput.bytes() <> output.bytes() then do; say 'FAIL|earlier fast result changed'; return 1; end
+  oldimage = firstoutput.chunk(1)
+  assembler bineq same,firstimage,oldimage
+  if same = 0 then do; say 'FAIL|earlier OFF owner changed after fast requests'; return 1; end
   path = files[1]; mode = 'wb'; handle = 0; status = 0
   assembler fopen handle,path,mode
   if handle = 0 then return 1
@@ -40,4 +71,5 @@ main: procedure = .int
   assembler fclose closed,handle
   if status <> 0 | closed <> 0 then return 1
   say 'RXAS_OFF_SERVICE_INSTALLED|PASS'
+  say 'RXAS_FAST_SERVICE_INSTALLED|PASS'
   return 0

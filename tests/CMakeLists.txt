@@ -122,6 +122,17 @@ crexx_add_rxas_optimizer_check(semantic_batch_flow semantic_batch_flow.rxas sema
 crexx_add_rxas_optimizer_check(joined_key_private_local joined_key_private_local.rxas joined_key_private_local RXAS_FLAGS -d)
 crexx_add_rxas_optimizer_check(joined_key_private_local_noopt joined_key_private_local.rxas joined_key_private_local_noopt RXAS_FLAGS -n)
 crexx_add_rxas_optimizer_check(joined_key_fixed_point_private_local joined_key_fixed_point_private_local.rxas joined_key_fixed_point_private_local RXAS_FLAGS -d)
+# Shared handwritten oracle also qualifies the Level L fast adapter. Native
+# regression registration is independent of the optional Level L build profile.
+add_test(NAME rxas_optimizer_alias_frame
+    COMMAND ${CMAKE_COMMAND} "-DRXAS=$<TARGET_FILE:rxas>" "-DRXDAS=$<TARGET_FILE:rxdas>"
+      "-DVM=${CREXX_RXVM_EXECUTABLE}"
+      "-DSOURCE=${CMAKE_SOURCE_DIR}/langtools/rxas/tests/fast-alias-frame.rxas"
+      "-DWORKING_DIRECTORY=${CMAKE_CURRENT_BINARY_DIR}/rxas_optimizer"
+      -DCASE=fast_alias_frame -P "${RXAS_OPTIMIZER_DIR}/check_optimizer.cmake")
+set_tests_properties(rxas_optimizer_alias_frame PROPERTIES
+    TIMEOUT 60 LABELS "rxas;optimizer;runtime;regression")
+crexx_register_test_prep_targets(TESTS rxas_optimizer_alias_frame TARGETS rxas rxdas rxvm)
 crexx_add_rxas_optimizer_check(string_literal_reuse string_literal_reuse.rxas string_literal_reuse RXAS_FLAGS -d)
 crexx_add_rxas_optimizer_check(string_literal_reuse_noopt string_literal_reuse.rxas string_literal_reuse_noopt RXAS_FLAGS -n)
 crexx_add_rxas_optimizer_check(local_single_use_copy local_single_use_copy.rxas local_single_use_copy RXAS_FLAGS -d)

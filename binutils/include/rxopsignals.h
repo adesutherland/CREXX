@@ -665,3 +665,10 @@ RXOP_SIGNAL(RESERVED_661, RXSC_UNKNOWN)
 RXOP_SIGNAL(RESERVED_662, RXSC_UNKNOWN)
 RXOP_SIGNAL(RESERVED_663, RXSC_UNKNOWN)
 RXOP_SIGNAL(RESERVED_664, RXSC_UNKNOWN)
+
+/* Exceptional continuation override, using a zero-based label operand.
+ * BCTP is INC followed by BR: an ignored overflow skips the write, then BR
+ * still selects its target. Other instructions retain lexical skip. */
+#ifdef RXOP_IGNORED_SUCCESSOR
+RXOP_IGNORED_SUCCESSOR(BCTP_ID_REG, 0)
+#endif

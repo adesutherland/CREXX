@@ -2502,6 +2502,13 @@ crexx_add_vm_test(NAME rxasstresstests PREP_TARGETS run_tests_stress RXVM_ARGS t
 # Focused deterministic coverage for remaining RXAS instruction families
 crexx_add_rxas_vm_binary(tests_instruction_gaps "remaining deterministic instruction gaps")
 crexx_add_vm_test(NAME rxasinstructiongaptests PREP_TARGETS run_tests_instruction_gaps RXVM_ARGS tests_instruction_gaps PASS_REGULAR_EXPRESSION "PASS: RXAS Instruction Gap Coverage")
+crexx_add_rxas_vm_binary(tests_bctp_signal_continuation "BCTP ignored and directed overflow continuation")
+crexx_add_vm_test(NAME rxasbctpsignalcontinuation
+        PREP_TARGETS run_tests_bctp_signal_continuation
+        RXVM_ARGS tests_bctp_signal_continuation
+        PASS_REGULAR_EXPRESSION "PASS: BCTP signal continuation")
+set_tests_properties(rxasbctpsignalcontinuation PROPERTIES
+        FAIL_REGULAR_EXPRESSION "FAIL:|PANIC:" LABELS "rxas;vm;signal;regression" TIMEOUT 30)
 crexx_add_rxas_vm_binary(tests_wide_operands "arbitrary operand pipeline")
 crexx_add_vm_test(NAME rxaswideoperandtests PREP_TARGETS run_tests_wide_operands RXVM_ARGS tests_wide_operands PASS_REGULAR_EXPRESSION "PASS: Arbitrary Operand Pipeline")
 

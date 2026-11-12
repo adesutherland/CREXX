@@ -904,6 +904,21 @@ persistent: class
   _valuephiinputs = .int
   _guarddepth = .int
   _guarduncertain = .int
+  _attribute_countdomain = .int[]
+  _attribute_effect = .int[]
+  _attribute_slot = .int[]
+  _pathhead = .int[]
+  _pathnext = .int[]
+  _pathowner = .int[]
+  _pathcount = .int[]
+  _patheffect = .int[]
+  _pathslot = .int[]
+  _pathstorage = .int[]
+  _proofactive = .int
+  _integerhead = .int[]
+  _integernext = .int[]
+  _integertoken = .int[]
+  _integerscalar = .int[]
   *: factory
     arg owner = reference .llirgraph..index, profile = 'persistent', work = 1000000, bytes = 67108864
     i = .int
@@ -914,8 +929,8 @@ persistent: class
     index = dereference owner
     if index.status() <> 'ok' then do; _status = 'invalid'; _message = 'LL_IR_PERSISTENT: index'; return; end
     _indexid = index.identity(); _revision = index.revision(); _schema = index.schemaid()
-    if work < 2048 | bytes < 16384 + 768 + 128 + 24 then do; _status = 'limit'; _message = 'LL_RESOURCE_LIMIT: persistent cache inventory'; return; end
-    _work = 2048; _bytes = 16384 + 768 + 128 + 24
+    if work < 2048 | bytes < 16384 + 888 + 128 + 24 then do; _status = 'limit'; _message = 'LL_RESOURCE_LIMIT: persistent cache inventory'; return; end
+    _work = 2048; _bytes = 16384 + 888 + 128 + 24
     do i = 1 to 1024; _sheads[i] = 0; _vheads[i] = 0; end
     return
   fail: method = .int
@@ -943,10 +958,24 @@ persistent: class
     if building() = 0 then return 0
     index = dereference _owner
     if functionid < 1 | functionid > index.functions() | (external <> 0 & external <> 1) then return fail('invalid','LL_IR_PERSISTENT: location')
-    if _sk[0] > 0 then return fail('invalid','LL_IR_PERSISTENT: locations precede states')
+    if _sk[0] > 0 | _tk[0] <> _lfunction[0] then return fail('invalid','LL_IR_PERSISTENT: locations precede states/sites')
     if reserve(1,64) = 0 then return 0
     id = _lfunction[0] + 1; _lfunction[id] = functionid; _lexternal[id] = external
     _tk[id] = 1; _tr[id] = id; _tl[id] = id; _tj[id] = 0; _tstart[id] = 0; _tcount[id] = 0
+    return id
+  /** A dynamic mapping site is a distinct opaque storage identity, not a
+   * fresh BASE. It cannot establish local isolation or entry ownership.
+   * @param location Declared location whose function owns this site.
+   * @param origin Adapter source identity for diagnostics only.
+   * @return Write-once SITE storage ID, or zero on refusal.
+   */
+  site: method = .int
+    arg location = .int, origin = 0
+    if building() = 0 then return 0
+    if location < 1 | location > _lfunction[0] | origin < 0 then return fail('invalid','LL_IR_PERSISTENT: storage site')
+    if reserve(1,48) = 0 then return 0
+    id = _tk[0] + 1; _tk[id] = 2; _tr[id] = id; _tl[id] = location; _tj[id] = origin
+    _tstart[id] = 0; _tcount[id] = 0
     return id
   newstate: method = .int
     arg kind = .int, parent = .int, block = .int, functionid = .int, origin = .int, arity = 0
@@ -995,10 +1024,13 @@ persistent: class
     at = _sstart[state] + ordinal - 1
     if _sinput[at] <> 0 & _sinput[at] <> input then return fail('invalid','LL_IR_PERSISTENT: incoming already bound')
     _sinput[at] = input; _sedge[at] = edge; _sguard[at] = guard; return 1
+  /** Mapping modes preserve their original order. The appended dynamic mode
+   * invalidates only a dynamically selected parent mapping, retaining exact
+   * BASE identities and phis proved to select one BASE. */
   map: method = .int
     arg state = .int, target = .int, kind = .string, sourceState = 0, sourceLoc = 0, storage = 0, guard = 0
     if building() = 0 then return 0
-    k = wordpos(kind,'base set copy unknown')
+    k = wordpos(kind,'base set copy unknown dynamic')
     if state < 1 | state > _sk[0] | target < 1 | target > _lfunction[0] | k = 0 then return fail('invalid','LL_IR_PERSISTENT: map')
     if _sk[state] <> 2 | _sf[state] <> _lfunction[target] then return fail('invalid','LL_IR_PERSISTENT: map target')
     if sourceState = 0 then sourceState = _sp[state]
@@ -1013,6 +1045,31 @@ persistent: class
     if reserve(1,56) = 0 then return 0
     n = _mn[0] + 1; _mn[n] = _mhead[state]; _mhead[state] = n
     _mt[n] = target; _mk[n] = k; _ms[n] = sourceState; _ml[n] = sourceLoc; _mv[n] = storage; _mg[n] = guard
+    return 1
+  /** Map to one immutable attribute-path descriptor. Resolution is demanded
+   * through the ordinary storage cache after freeze; declaring the mapping
+   * neither resolves its owner nor asserts that the slot is in range.
+   * @param state Destination transfer state.
+   * @param target Destination mapping location.
+   * @param sourceState State in which the owner is captured.
+   * @param sourceLoc Owner mapping location.
+   * @param countDomain Owner's attribute-count component domain.
+   * @param referenceValue Captured reference-topology effect value.
+   * @param slot Positive attribute slot.
+   * @param guard Optional ordinary persistent predicate.
+   * @return One on admitted descriptor, zero on refusal.
+   */
+  mapattribute: method = .int
+    arg state = .int, target = .int, sourceState = .int, sourceLoc = .int, countDomain = .int, referenceValue = .int, slot = .int, guard = 0
+    if building() = 0 then return 0
+    if state < 1 | state > _sk[0] | sourceState < 1 | sourceState > _sk[0] | target < 1 | target > _lfunction[0] | sourceLoc < 1 | sourceLoc > _lfunction[0] then return fail('invalid','LL_IR_PERSISTENT: attribute mapping')
+    if _sk[state] <> 2 | _sf[state] <> _sf[sourceState] | _sf[state] <> _lfunction[target] | _sf[state] <> _lfunction[sourceLoc] then return fail('invalid','LL_IR_PERSISTENT: foreign attribute mapping')
+    if countDomain < 1 | referenceValue < 1 | referenceValue > _vk[0] | slot < 1 | guard < 0 then return fail('invalid','LL_IR_PERSISTENT: attribute descriptor')
+    if reserve(2,80) = 0 then return 0
+    path = _attribute_slot[0] + 1
+    _attribute_countdomain[path] = countDomain; _attribute_effect[path] = referenceValue; _attribute_slot[path] = slot
+    n = _mn[0] + 1; _mn[n] = _mhead[state]; _mhead[state] = n
+    _mt[n] = target; _mk[n] = 6; _ms[n] = sourceState; _ml[n] = sourceLoc; _mv[n] = path; _mg[n] = guard
     return 1
   write: method = .int
     arg state = .int, targetState = .int, targetLoc = .int, domain = .int, value = .int, may = 0, guard = 0
@@ -1056,12 +1113,21 @@ persistent: class
       if sourceState < 1 | sourceState > _sk[0] | sourceLoc < 1 | sourceLoc > _lfunction[0] | sourceDomain < 1 then return fail('invalid','LL_IR_PERSISTENT: value source')
     end
     return makevalue(k,domain,token,sourceState,sourceLoc,sourceDomain,origin,presence,truth)
+  /** Build a lazy predicate in this same value owner. The appended NOT is a
+   * three-valued complement: unknown remains unknown, including cyclic or
+   * refused source projections. It does not resolve the source at creation.
+   * @param kind presence, active-tree, any, or not.
+   * @param source Exact-owner source value; ANY uses the optional inputs.
+   * @param inputs Existing predicate input values for ANY.
+   * @return Predicate value ID, or zero on refusal.
+   */
   predicate: method = .int
     arg kind = .string, source = .int, ?inputs = .int[]
     if building() = 0 then return 0
-    k = wordpos(kind,'presence active-tree any')
+    k = wordpos(kind,'presence active-tree any not')
     if k = 0 | source < 0 | source > _vk[0] then return fail('invalid','LL_IR_PERSISTENT: predicate')
-    id = makevalue(k + 8,0); if id = 0 then return 0
+    valuekind = k + 8; if k = 4 then valuekind = 14
+    id = makevalue(valuekind,0); if id = 0 then return 0
     _vsource[id] = source
     if k = 3 & ?inputs then do
       if reserve(inputs[0],inputs[0] * 8) = 0 then return 0
@@ -1072,6 +1138,85 @@ persistent: class
       end
     end
     return id
+  /** Optional scalar meaning for an adapter-owned constant token. Existing
+   * opaque constants need no registration and retain their old behavior.
+   * @param token Positive exact-owner opaque literal token.
+   * @param scalar Its signed64 integer value, with no text conversion.
+   * @return One on admitted/idempotent registration, zero on refusal.
+   */
+  integerconstant: method = .int
+    arg token = .int, scalar = .int
+    if building() = 0 then return 0
+    if token < 1 then return fail('invalid','LL_IR_PERSISTENT: integer token')
+    if _integerhead[0] = 0 then do; if growintegers() = 0 then return 0; end
+    at = (nativepair(token,0) <and> (_integerhead[0] - 1)) + 1; link = _integerhead[at]
+    do while link > 0
+      if reserve(1) = 0 then return 0
+      if _integertoken[link] = token then do
+        if _integerscalar[link] = scalar then return 1
+        return fail('invalid','LL_IR_PERSISTENT: conflicting integer token')
+      end
+      link = _integernext[link]
+    end
+    if _integertoken[0] * 2 >= _integerhead[0] then do
+      if growintegers() = 0 then return 0
+      at = (nativepair(token,0) <and> (_integerhead[0] - 1)) + 1
+    end
+    if reserve(1,24) = 0 then return 0
+    id = _integertoken[0] + 1; _integertoken[id] = token; _integerscalar[id] = scalar
+    _integernext[id] = _integerhead[at]; _integerhead[at] = id
+    return 1
+  growintegers: method = .int
+    if _integerhead[0] > 288230376151711743 then return fail('limit','LL_RESOURCE_LIMIT: persistent integer index')
+    size = max(16,_integerhead[0] * 2)
+    if _integertoken[0] > 9223372036854775807 - size then return fail('limit','LL_RESOURCE_LIMIT: persistent integer index')
+    if reserve(size + _integertoken[0],size * 16) = 0 then return 0
+    heads = .int[]; i = .int; at = .int
+    do i = 1 to size; heads[i] = 0; end
+    do i = 1 to _integertoken[0]
+      at = (nativepair(_integertoken[i],0) <and> (size - 1)) + 1
+      _integernext[i] = heads[at]; heads[at] = i
+    end
+    do i = 1 to size; _integerhead[i] = heads[i]; end
+    return 1
+  lookupinteger: method = .int
+    arg token = .int, expose scalar = .int
+    scalar = 0
+    if token < 1 | _integerhead[0] = 0 then return 0
+    at = (nativepair(token,0) <and> (_integerhead[0] - 1)) + 1; link = _integerhead[at]
+    do while link > 0
+      if reserve(1) = 0 then return 0
+      if _integertoken[link] = token then do; scalar = _integerscalar[link]; return 1; end
+      link = _integernext[link]
+    end
+    return 0
+  /** Deferred count threshold. Negative, unregistered, absent, mixed or
+   * unknown constants produce UNKNOWN2; no count or arithmetic is invented.
+   * @param source Captured component ValueId.
+   * @param threshold Nonnegative signed64 lower bound.
+   * @return Predicate ValueId whose truth is0/1 only for a known nonnegative
+   * registered integer, or zero when descriptor construction is refused.
+   */
+  nonnegativeatleast: method = .int
+    arg source = .int, threshold = .int
+    if building() = 0 then return 0
+    if source < 1 | source > _vk[0] | threshold < 0 then return fail('invalid','LL_IR_PERSISTENT: integer threshold')
+    id = makevalue(12,0,threshold); if id = 0 then return 0
+    _vsource[id] = source
+    return id
+  /** Deferred storage-root guard. False0 means one exact local BASE; true1
+   * means an external BASE; SITE/path/mixed/unknown mappings stay UNKNOWN2.
+   * This is not an escape/lifetime theorem. Adapters retain those guards.
+   * @param state Exact source checkpoint.
+   * @param location Declared location in the same function.
+   * @return Deferred predicate ValueId, or zero on construction refusal.
+   */
+  nonlocalbase: method = .int
+    arg state = .int, location = .int
+    if building() = 0 then return 0
+    if state < 1 | state > _sk[0] | location < 1 | location > _lfunction[0] then return fail('invalid','LL_IR_PERSISTENT: local-base guard')
+    if _sf[state] <> _lfunction[location] then return fail('invalid','LL_IR_PERSISTENT: foreign local-base guard')
+    return makevalue(13,0,0,state,location)
   freeze: method = .int
     if building() = 0 then return 0
     i = .int
@@ -1171,6 +1316,43 @@ persistent: class
     _tstart[id] = _tinput[0] + 1; _tcount[id] = count
     do i = 1 to count; _tinput[_tinput[0] + 1] = id; end
     _storagephis = _storagephis + 1; return id
+  pathbucket: method = .int
+    arg owner = .int, count = .int, effect = .int, slot = .int, capacity = .int
+    return (nativepair(nativepair(owner,count),nativepair(effect,slot)) <and> (capacity - 1)) + 1
+  /** One cold rehash buffer; ordinary mapping histories pay no path storage. */
+  growpaths: method = .int
+    if _pathhead[0] > 288230376151711743 then return fail('limit','LL_RESOURCE_LIMIT: persistent path index')
+    heads = .int[]; size = max(16,_pathhead[0] * 2)
+    if _pathstorage[0] > 9223372036854775807 - size then return fail('limit','LL_RESOURCE_LIMIT: persistent path index')
+    if reserve(size + _pathstorage[0],size * 16) = 0 then return 0
+    i = .int; at = .int
+    do i = 1 to size; heads[i] = 0; end
+    do i = 1 to _pathstorage[0]
+      at = pathbucket(_pathowner[i],_pathcount[i],_patheffect[i],_pathslot[i],size)
+      _pathnext[i] = heads[at]; heads[at] = i
+    end
+    do i = 1 to size; _pathhead[i] = heads[i]; end
+    return 1
+  internpath: method = .int
+    arg owner = .int, count = .int, effect = .int, slot = .int
+    if owner = 0 | count = 0 | effect = 0 | slot < 1 then return 0
+    if _pathhead[0] = 0 then do; if growpaths() = 0 then return 0; end
+    at = pathbucket(owner,count,effect,slot,_pathhead[0]); link = _pathhead[at]
+    do while link > 0
+      if reserve(1) = 0 then return 0
+      if _pathowner[link] = owner & _pathcount[link] = count & _patheffect[link] = effect & _pathslot[link] = slot then return _pathstorage[link]
+      link = _pathnext[link]
+    end
+    if _pathstorage[0] * 2 >= _pathhead[0] then do
+      if growpaths() = 0 then return 0
+      at = pathbucket(owner,count,effect,slot,_pathhead[0])
+    end
+    if reserve(2,96) = 0 then return 0
+    path = _pathstorage[0] + 1; id = _tk[0] + 1
+    _pathowner[path] = owner; _pathcount[path] = count; _patheffect[path] = effect; _pathslot[path] = slot
+    _pathstorage[path] = id; _pathnext[path] = _pathhead[at]; _pathhead[at] = path
+    _tk[id] = 4; _tr[id] = id; _tl[id] = _tl[owner]; _tj[id] = path; _tstart[id] = 0; _tcount[id] = 0
+    return id
   /** Native storage cache: acyclic joins elide phis; recursive joins publish
    * a provisional identity before following the backedge. */
   resolvestorage: method = .int
@@ -1205,6 +1387,17 @@ persistent: class
               when _mk[update] = 1 then result = location
               when _mk[update] = 2 then result = _mv[update]
               when _mk[update] = 3 then result = resolvestorage(_ms[update],_ml[update])
+              when _mk[update] = 5 then do
+                result = resolvestorage(_sp[state],location)
+                if storagewalk(result,2) then result = 0
+              end
+              when _mk[update] = 6 then do
+                path = _mv[update]
+                owner = resolvestorage(_ms[update],_ml[update])
+                count = resolvecomponent(_ms[update],owner,_attribute_countdomain[path])
+                effect = proofwalk(_attribute_effect[path],0,2)
+                result = internpath(owner,count,effect,_attribute_slot[path])
+              end
               otherwise result = 0
             end
             leave
@@ -1502,7 +1695,7 @@ persistent: class
     return 2
   projectbody: method = .int
     arg value = .int, mode = .int
-    i = .int; answer = .int; part = .int
+    i = .int; answer = .int; part = .int; scalar = .int
     kind = _vk[value]
     if kind = 6 then return project(resolvesource(value),mode)
     if kind = 8 then do
@@ -1520,7 +1713,22 @@ persistent: class
     end
     if kind >= 9 then do
       answer = 2
-      if kind = 11 then do
+      if kind = 14 then do
+        part = project(_vsource[value],2)
+        if part = 0 then answer = 1
+        else if part = 1 then answer = 0
+      end
+      else if kind = 12 then do
+        token = project(_vsource[value],3)
+        if lookupinteger(token,scalar) then do
+          if scalar >= 0 then answer = scalar >= _vt[value]
+        end
+      end
+      else if kind = 13 then do
+        storage = resolvestorage(_vs[value],_vl[value]); base = storagewalk(storage,1)
+        if base > 0 then answer = _lexternal[_tl[base]]
+      end
+      else if kind = 11 then do
         answer = 0
         do i = 1 to _vcount[value]
           part = project(_vinput[_vstart[value] + i - 1],2)
@@ -1560,6 +1768,27 @@ persistent: class
    *1is target-directed reduction;2is one unique non-UNKNOWN leaf. Source
    * resolution uses separate storage scratch and may grow the value arena. */
   proofwalk: method = .int
+    arg value = .int, target = .int, mode = .int
+    marks = .int[]; frontier = .int[]; generation = .int
+    nested = _proofactive
+    /* Resolving a COPY source may demand an attribute path, whose captured
+     * reference-effect leaf uses this same walk. Only that nested route owns
+     * a paid scratch snapshot; ordinary queries retain the reused vectors. */
+    if nested then do
+      if _proofqueue[0] > 9223372036854775807 - _proofmarks[0] then return fail('limit','LL_RESOURCE_LIMIT: persistent proof scratch')
+      count = _proofmarks[0] + _proofqueue[0]
+      if count > 576460752303423487 then return fail('limit','LL_RESOURCE_LIMIT: persistent proof scratch')
+      if reserve(count * 2,count * 16) = 0 then return 0
+      marks = _proofmarks; frontier = _proofqueue; generation = _proofgeneration
+    end
+    _proofactive = 1
+    result = proofwalkbody(value,target,mode)
+    _proofactive = nested
+    if nested then do
+      _proofmarks = marks; _proofqueue = frontier; _proofgeneration = generation
+    end
+    return result
+  proofwalkbody: method = .int
     arg value = .int, target = .int, mode = .int
     i = .int
     if proofspace() = 0 then return 0
@@ -1641,6 +1870,16 @@ persistent: class
       if leaf > 0 then result = leaf = proofwalk(right,0,2)
     end
     return publish(result)
+  /** Select one non-UNKNOWN leaf through the existing COPY/PHI proof walk.
+   * A cycle without a leaf or genuinely differing leaves returns zero.
+   * @param value Exact-owner component/effect value ID.
+   * @return Unique leaf ID, or zero when it is not proved.
+   */
+  uniquevalue: method = .int
+    arg value = .int
+    if query() = 0 then return 0
+    if value < 1 | value > _vk[0] then return fail('invalid','LL_IR_PERSISTENT: unique value')
+    return publish(proofwalk(value,0,2))
   source: method = .int
     arg value = .int
     if query() = 0 then return 0
@@ -1676,7 +1915,7 @@ persistent: class
     if value < 1 | value > _vk[0] then do; ignored = fail('invalid','LL_IR_PERSISTENT: value view'); return ''; end
     value = vcanonical(value)
     if publish(value) = 0 then return ''
-    return word('unknown entry absent constant write copy derived phi presence active-tree any',_vk[value])
+    return word('unknown entry absent constant write copy derived phi presence active-tree any integer-atleast nonlocal-base not',_vk[value])
   valuetoken: method = .int
     arg value = .int
     value = canonical(value); if value = 0 then return 0
@@ -1710,7 +1949,33 @@ persistent: class
     if _status <> 'ok' then return ''
     if storage = 0 then return 'unknown'
     if publish(storage) = 0 then return ''
-    return word('base site phi',_tk[storage])
+    return word('base site phi attribute',_tk[storage])
+  /** Attribute tuple fields are opaque IDs in this exact persistent owner.
+   * Non-attribute storage returns zero; no tuple query resolves new facts. */
+  pathfield: method = .int
+    arg storage = .int, field = .int
+    if query() = 0 then return 0
+    if storage < 0 | storage > _tk[0] | field < 1 | field > 4 then return fail('invalid','LL_IR_PERSISTENT: attribute field')
+    storage = tcanonical(storage)
+    if storage = 0 then return 0
+    if _tk[storage] <> 4 then return 0
+    path = _tj[storage]
+    if field = 1 then return _pathowner[path]
+    if field = 2 then return _pathcount[path]
+    if field = 3 then return _patheffect[path]
+    return _pathslot[path]
+  pathowner: method = .int
+    arg storage = .int
+    return pathfield(storage,1)
+  pathcount: method = .int
+    arg storage = .int
+    return pathfield(storage,2)
+  patheffect: method = .int
+    arg storage = .int
+    return pathfield(storage,3)
+  pathslot: method = .int
+    arg storage = .int
+    return pathfield(storage,4)
   storagelocation: method = .int
     arg storage = .int
     if query() = 0 then return 0
@@ -1725,6 +1990,20 @@ persistent: class
     if query() = 0 then return 0
     if storage < 0 | storage > _tk[0] then return fail('invalid','LL_IR_PERSISTENT: unique-base storage')
     return publish(storagewalk(storage,1))
+  /** Checked exact identity/equal-BASE-phi relation. Opaque dynamic sites
+   * remain distinct; this grants no ownership, lifetime or uniqueness fact. */
+  storageequivalent: method = .int
+    arg left = .int, right = .int
+    if query() = 0 then return 0
+    if left < 0 | right < 0 | left > _tk[0] | right > _tk[0] then return fail('invalid','LL_IR_PERSISTENT: storage equivalence')
+    return publish(samebase(left,right))
+  /** Checked MAY alias relation used by scoped updates. Unknown storage
+   * aliases every storage; unrelated exact local bases do not alias. */
+  storagealiases: method = .int
+    arg left = .int, right = .int
+    if query() = 0 then return 0
+    if left < 0 | right < 0 | left > _tk[0] | right > _tk[0] then return fail('invalid','LL_IR_PERSISTENT: storage aliases')
+    return publish(mayalias(left,right))
   metrics: method = .int
     arg name = .string
     /* Held aggregates are inspection metadata, including a partial/refused
@@ -1741,6 +2020,8 @@ persistent: class
       when name = 'storage.cache' then return _storagecache
       when name = 'value.cache' then return _valuecache
       when name = 'storage.phis' then return _storagephis
+      when name = 'storage.paths' then return _pathstorage[0]
+      when name = 'integer.tokens' then return _integertoken[0]
       when name = 'value.phis' then return _valuephis
       when name = 'cache.buckets' then return _sheads[0] + _vheads[0]
       when name = 'depth.highwater' then return _highdepth

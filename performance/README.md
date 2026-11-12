@@ -70,9 +70,10 @@ the bounded RXAS diagnosis used zsh `TIMEFMT='%*E'` for that control. Do not
 interpret a ratio dominated by controller overhead as an assembler-kernel ratio.
 
 `tests/performance/levell_rxas_assemble.crexx` is a manual public-service
-consumer for the research OFF assembler. Compile it once, then relink the same
+consumer for the research assembler. Compile it once, then relink the same
 object against baseline and candidate images. It accepts input/output paths and
-an optional repeat count (default 3, maximum 32), checks successful RXBIN 007
+optional `REPEATS [LEVEL [OPTWORK [OPTBYTES]]]` (defaults 3, 0, 1M, 64MiB;
+maximum 32 repeats), checks successful RXBIN 007
 output and atomic publication, and reports file-read, service-factory,
 per-request assembly and publication microseconds with logical work/bytes.
 The first assembly includes any lazy preparation; later requests reuse the one
@@ -81,6 +82,10 @@ profiling-off VM, native providers, source/TRACE policy and 1M-work/64MiB caps;
 the maintained hand-target panel supplies full correctness. This consumer has
 no timing threshold or CTest performance gate. Delete generated images/output
 after reporting the selected comparison.
+Level 0 retains the original five-argument service call and output rows. Level 1
+adds a separate cap/usage row for its optimizer owner; assembly caps stay 1M/
+64MiB. These counters do not isolate optimizer CPU time, and subtraction of
+unmatched service samples is not an optimizer phase clock.
 
 `tests/performance/levell_rxas_optimise.crexx` is the manual existing-capability
 consumer, built with target `levell_rxas_optimise`. Its retained-metadata image is

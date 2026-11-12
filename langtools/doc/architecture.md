@@ -340,10 +340,22 @@ same-start procedures and fallthrough without optional analysis. It selects
 symbols/constants/metadata/layout/fixups in Level L and passes only resolved
 cells and existing RXC7/RXD7 records through the private `rxllbincodec` binding
 to common `rxbin`. The `llrxas` command packs this closure, including its native
-providers; ordinary invocation needs no native assembler. Optimization is OFF:
+providers; ordinary invocation needs no native assembler. Optimization defaults to OFF:
 no cleanup, point flow, assignment or register renaming runs. The existing typed
 and text consumers do not acquire the codec provider. See the
 [physical assembler contract](rxas-design.md#assemble-physical-rxas-with-optimization-off).
+OFF remains the default. Explicit level 1 uses the separate assembler image's
+`llrxasmachine`/`llrxaslegacy`/`llrxaslegacyproof` composition: one symbolic
+resolved queue, bounded native-family edits and demand-driven existing shared
+graph/persistent facts precede the binder's final layout. Its optimizer allowance
+is separate from physical assembly; the typed-reader/text-optimizer image and
+native codec contract remain independent.
+Selected local macOS ARM64 family, physical, runtime, resource/lifecycle and
+installed-consumer checks qualify this explicit level. The maintained generated
+G input and Sieve refuse at the 1M optimizer cap; an explicit larger request
+does not guarantee completion. Construction cost remains
+distinct from emitted-program runtime; no general native-gap, platform or
+release qualification follows.
 The target-I/O image's `llrxasopt` service composes those owners with existing target
 cleanup and assignment. The optional `llrxasopt` command adds file input and
 atomic publication, with no optimizer of its own. Input preparation has a separate

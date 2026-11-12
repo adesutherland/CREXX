@@ -62,6 +62,48 @@ done:
     RESETSIGNAL
 }
 
+/* Original-module admission shares the ordinary resolved codec owner. This
+ * is not an assembler, optimizer, image writer or second metadata policy. */
+PROCEDURE(validate_records) {
+    rxbin_resolved_module input;
+    const rxpa_native_payload_ops *ops = NULL;
+    size_t reserved = 0u;
+    rxinteger cap;
+    int status = 1;
+    const char *error = "RXBIN private validation expects eleven distinct typed arguments";
+    memset(&input,0,sizeof(input));
+    if (NUM_ARGS != 11 || !ARG9 || !ARG(10) || ARG9 == ARG(10)) goto done;
+    input.name = GETNATIVEPAYLOAD(ARG0,&input.name_size,&ops,NULL);
+    if (ops || !input.name || !input.name_size) goto done;
+    --input.name_size;
+    cap = GETINT(ARG8);
+    if (cap < 1 || (uint64_t)cap > SIZE_MAX) {
+        status = 2; error = "RXBIN_LIMIT: byte cap is unavailable"; goto done;
+    }
+    input.output_limit = (size_t)cap;
+    if (GETINT(ARG1) < 0 || GETINT(ARG1) > INT_MAX ||
+        !head_id(GETINT(ARG2),&input.procedure_head) ||
+        !head_id(GETINT(ARG3),&input.exposure_head) ||
+        !head_id(GETINT(ARG4),&input.metadata_head)) goto done;
+    input.globals = (int32_t)GETINT(ARG1);
+    input.cells = GETNATIVEPAYLOAD(ARG5,&input.cells_size,&ops,NULL);
+    if (ops) goto done;
+    input.constants = GETNATIVEPAYLOAD(ARG6,&input.constants_size,&ops,NULL);
+    if (ops) goto done;
+    input.metadata = GETNATIVEPAYLOAD(ARG7,&input.metadata_size,&ops,NULL);
+    if (ops) goto done;
+    status = rxbin_validate_resolved_module(&input,&reserved);
+    error = status ? rxbin_last_error() : "";
+done:
+    /* Materialized owners have been released and all input borrows ended. */
+    if (NUM_ARGS == 11 && ARG9 && ARG(10) && ARG9 != ARG(10)) {
+        SETSTRING(ARG9,error ? error : "RXBIN validation failed");
+        SETINT(ARG(10),(rxinteger)reserved);
+    }
+    RETURNINT(status);
+    RESETSIGNAL
+}
+
 /* Generic binary64 field encoding. The L grammar/binder owns admissible
  * literal syntax and promotions. This primitive accepts the established
  * strtod IEEE range behavior (including subnormal/underflow/overflow), unlike
@@ -104,6 +146,8 @@ done:
 LOADFUNCS
     ADDPROC(encode_records, "llbincodec.encode", "b", ".int",
             "name=.binary,globals=.int,procedures=.int,exposures=.int,metadatahead=.int,cells=.binary,constants=.binary,metadata=.binary,bytes=.int,expose image=.binary,expose error=.string,expose reservedbytes=.int");
+    ADDPROC(validate_records,"llbincodec.validate","b",".int",
+            "name=.binary,globals=.int,procedures=.int,exposures=.int,metadatahead=.int,cells=.binary,constants=.binary,metadata=.binary,bytes=.int,expose error=.string,expose reservedbytes=.int");
     ADDPROC(encode_f64, "llbincodec.f64", "b", ".int",
             "text=.binary,expose bits=.binary,expose error=.string");
 ENDLOADFUNCS

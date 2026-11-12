@@ -298,6 +298,18 @@ int rxop_normal_fallthrough(int opcode) {
     return effects.flow == FLOW_COND && rxop_normal_target_count(opcode) == 1;
 }
 
+int rxop_ignored_successor_operand(int opcode) {
+    if (opcode < 0 || opcode >= OP_MAX_INSTRUCTIONS) return -2;
+    switch (opcode) {
+#define RXOP_SIGNAL(NAME, CONTRACT)
+#define RXOP_IGNORED_SUCCESSOR(NAME, OPERAND) case OP_##NAME: return OPERAND;
+#include "rxopsignals.h"
+#undef RXOP_IGNORED_SUCCESSOR
+#undef RXOP_SIGNAL
+        default: return -1;
+    }
+}
+
 RxOpBindingAction rxop_binding_action(int opcode) {
     RxOpEffects effects = rxop_effects(opcode);
     switch (opcode) {

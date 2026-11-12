@@ -3257,24 +3257,38 @@ static int rxbin007_head_offset(const rxbin007_pool_read *pool,
     return 1;
 }
 
-int rxbin_encode_resolved_module(const rxbin_resolved_module *input,
-                                rxbin_byte_buffer *output,
-                                size_t *reserved_bytes) {
+/* One synchronous materialization owner for validation and ordinary writing.
+ * The module borrows the supplied name and this owner's pool/cell allocations;
+ * it must never be passed to free_module(). */
+typedef struct rxbin007_resolved_view {
+    rxbin007_pool_read *pools;
+    uint32_t pool_count;
+    bin_code *instructions;
+    module_file module;
+    size_t native_size;
+} rxbin007_resolved_view;
+
+static void rxbin007_free_resolved_view(rxbin007_resolved_view *view) {
+    if (!view) return;
+    free(view->instructions);
+    rxbin007_free_pool_reads(view->pools,view->pool_count);
+    memset(view,0,sizeof(*view));
+}
+
+static int rxbin007_materialize_resolved(
+        const rxbin_resolved_module *input, rxbin007_resolved_view *view,
+        size_t *reserved_bytes) {
     rxbin007_section_view constants, metadata;
     rxbin007_pool_read *pools = NULL;
     uint32_t pool_count = 0u, maximum_records, id;
-    module_file module, *modules[1];
+    module_file module;
     bin_code *instructions = NULL;
     size_t words, at, total, native_size = 0u;
     int status = 1;
 
     rxbin007_clear_error();
+    memset(view,0,sizeof(*view));
     if (reserved_bytes) *reserved_bytes = 0u;
-    if (!output) {
-        rxbin007_set_error("RXBIN resolved output owner is null");
-        return 1;
-    }
-    rxbin_byte_buffer_init(output);
     if (!input || !input->name || input->name_size > 16u * 1024u * 1024u ||
         memchr(input->name, 0, input->name_size) ||
         input->name[input->name_size] != 0 || input->globals < 0 ||
@@ -3360,21 +3374,68 @@ int rxbin_encode_resolved_module(const rxbin_resolved_module *input,
                               RXBIN007_REF_EXPOSE, &module.header.expose_head) ||
         !rxbin007_head_offset(&pools[0], input->metadata_head,
                               RXBIN007_REF_METADATA, &module.header.meta_head)) goto done;
-    modules[0] = &module;
-    status = rxbin007_encode_modules(modules, 1u, NULL, NULL, output,
-                                     input->output_limit - native_size);
-    if (!status && reserved_bytes) *reserved_bytes = native_size + output->size;
-    if (status && rxbin_last_error() && !strncmp(rxbin_last_error(), "RXBIN_LIMIT:", 12u)) status = 2;
+    view->pools = pools; view->pool_count = pool_count;
+    view->instructions = instructions; view->module = module;
+    view->native_size = native_size;
+    pools = NULL; pool_count = 0u; instructions = NULL;
+    status = 0;
 done:
     free(instructions);
     rxbin007_free_pool_reads(pools, pool_count);
     if (status) {
-        rxbin_byte_buffer_free(output);
         if (status == 2 && reserved_bytes && input) *reserved_bytes = input->output_limit;
         if (!rxbin007_error[0]) rxbin007_set_error(status == 2
             ? "RXBIN_LIMIT: resolved materialization exceeds the explicit byte limit"
             : "RXBIN resolved module has invalid records, IDs or physical cells");
     }
+    return status;
+}
+
+int rxbin_validate_resolved_module(const rxbin_resolved_module *input,
+                                  size_t *reserved_bytes) {
+    rxbin007_resolved_view view;
+    int status = rxbin007_materialize_resolved(input,&view,reserved_bytes);
+    if (!status && !rxbin_inline_validate_metadata(&view.module)) status = 1;
+    if (status && rxbin_last_error() &&
+        !strncmp(rxbin_last_error(),"RXBIN_LIMIT:",12u)) status = 2;
+    if (status == 2 && reserved_bytes && input)
+        *reserved_bytes = input->output_limit;
+    rxbin007_free_resolved_view(&view);
+    return status;
+}
+
+int rxbin_encode_resolved_module(const rxbin_resolved_module *input,
+                                rxbin_byte_buffer *output,
+                                size_t *reserved_bytes) {
+    rxbin007_resolved_view view;
+    module_file *modules[1];
+    int status;
+    if (!output) {
+        rxbin007_clear_error();
+        if (reserved_bytes) *reserved_bytes = 0u;
+        rxbin007_set_error("RXBIN resolved output owner is null");
+        return 1;
+    }
+    rxbin_byte_buffer_init(output);
+    status = rxbin007_materialize_resolved(input,&view,reserved_bytes);
+    if (!status) {
+        modules[0] = &view.module;
+        status = rxbin007_encode_modules(modules,1u,NULL,NULL,output,
+                                        input->output_limit - view.native_size);
+        if (!status && reserved_bytes)
+            *reserved_bytes = view.native_size + output->size;
+    }
+    if (status && rxbin_last_error() &&
+        !strncmp(rxbin_last_error(),"RXBIN_LIMIT:",12u)) status = 2;
+    if (status) {
+        rxbin_byte_buffer_free(output);
+        if (status == 2 && reserved_bytes && input)
+            *reserved_bytes = input->output_limit;
+        if (!rxbin007_error[0]) rxbin007_set_error(status == 2
+            ? "RXBIN_LIMIT: resolved materialization exceeds the explicit byte limit"
+            : "RXBIN resolved module has invalid records, IDs or physical cells");
+    }
+    rxbin007_free_resolved_view(&view);
     return status;
 }
 

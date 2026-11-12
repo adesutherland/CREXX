@@ -120,14 +120,39 @@ verdict and selects no new VM mechanism or broad campaign. The plan's future-onl
 LDP-FUTURE-01 retains hydration buffer-lifetime measurement as an opportunity,
 not additional implementation or qualification.
 
-**LEVEL-L-RXAS-COST-01 — OFF baseline restored; existing capabilities assessed.** The
-[authoritative toolchain plan](../research/level-l/toolchain/PLAN.md#current-action--off-baseline-and-optimization-capability-assessment)
-owns the approved restoration/assessment and completed GRCM/GRCR and
+**LEVEL-L-RXAS-COST-01 — OFF and explicit fast level locally qualified.** The
+[authoritative toolchain plan](../research/level-l/toolchain/PLAN.md#current-action--fast-legacy-equivalent-rxas-level-1)
+owns the full native-family Level L fast path, separate optimizer caps,
+early practical checkpoint and selected local family/physical/runtime/delivery
+qualification. The final image refuses both the maintained generated G input
+and Sieve at the ordinary 1M optimizer cap. A separate explicit 2M manual
+performance request admits Sieve; G still refuses. Only the comparison QA
+aggregate selects 2M in maintained tests; defaults stay at 1M/64MiB, with no
+automatic scaling or retry. Assembly cost and emitted-program runtime remain
+separate, without a general speed or native-gap claim. Unused canonical pool entries may
+remain. No performance completion, wider release/platform qualification or
+numeric mapping of the expensive optional current/SSA strategies is implied. The
+completed restoration/assessment retains GRCM/GRCR and
 RXSG/LRK/LRDIAG/COMMENT/PRREC/RXGAP/RXCOST criteria. Shared records
 avoid derivation/AST construction for physical RXAS; request-local comment
 preparation shares exact shields and filters opener candidates. Those repairs
 retain grammar/source/metadata identity, atomic lifecycle and unchanged
 allowances, with selected local generic/library/fixed RXAS qualification.
+
+The native H01 all-alias common-delta/frame-rebasing repair and VM BCTP
+ignored-overflow continuation repair are locally qualified by independent
+structural/runtime regressions. Physical frame differences, G/A meanings and
+signal-handler override duties remain binding. Neither ordinary defect was an
+instrumented sanitizer finding.
+
+Native counted-call bounds still require raw ENTRY alias/reference effect
+nodes in `assembler/rxas_flow_ssa.c`. The maintained exact-count comparison
+cases show a missed optimization when agreeing facts prove no escape despite
+a coarse effect advance; native output remains correct. Level L uses the
+shared captured-count/local-BASE and absence facts for those cases, retaining
+the aliased-count negative. A future native precision repair would need that
+same semantic proof and existing positive/negative closure; no native repair
+is selected by this finding.
 
 The remaining LR account distinguishes lookup/call-window work, repeated
 lookahead reads, semantic-stack/capture operations and owned-result publishing.
@@ -219,10 +244,11 @@ admitted, but current keeps it and SSA only renumbers registers; no material L
 runtime gain is established, while the external native control is faster on
 that selected workload. Structural counts do not explain exclusive CPU cost.
 Keep OFF as the assembler baseline, current as the preferred optional cleanup
-default and SSA explicit; no numeric-level mapping is selected. The
+default and SSA explicit; no numeric-level mapping of those engines is selected. The
 [durable decision](DECISIONS.md#level-l-optcap-01--off-baseline-and-explicit-costly-cleanup)
-recommends a future bounded local stage before rich analysis, without
-implementing it or commissioning mask tuning. Defaults, hand targets and the
+recommends a bounded legacy-equivalent stage before rich analysis; the active
+FAST contract above now owns that approved implementation and qualification,
+without commissioning mask tuning. Ordinary defaults, hand targets and the
 wider qualification boundary remain unchanged.
 
 Legacy-equivalent optimization has not started. This is a nonrepresentative

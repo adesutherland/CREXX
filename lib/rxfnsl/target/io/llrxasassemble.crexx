@@ -7,11 +7,14 @@ import lllimits
 import llrxasinput
 import llrxasrecords
 import llrxascatalog
+import llrxasmachine
+import llrxaslegacy
 import llbincodec
 
-/** Complete binary result. No failure has a publishable replacement. Work and
- * logical byte reservations cover this request's physical reader and binder;
- * the existing native graph/codec has its own checked structural limits. */
+/** Complete binary result. No failure has a publishable replacement. Assembly
+ * and optional optimization retain separate bounded owners. Total usage sums
+ * their logical construction reservations, not CPU time or process RSS; the
+ * existing native graph/codec has its own checked structural limits. */
 result: class
   _status = .string
   _message = .string
@@ -19,10 +22,13 @@ result: class
   _work = .int
   _bytes = .int
   _output = .llir..output
+  _optwork = .int
+  _optbytes = .int
   *: factory
-    arg status = .string, message = .string, offset = .int, work = .int, bytes = .int, ?image = .binary
+    arg status = .string, message = .string, offset = .int, work = .int, bytes = .int, ?image = .binary, optwork = 0, optbytes = 0
     chunks = .binary[]; origins = .int[]
     _status = status; _message = message; _offset = offset; _work = work; _bytes = bytes
+    _optwork = optwork; _optbytes = optbytes
     if status = 'ok' & ?image then do; chunks[1] = image; origins[1] = 0; end
     extent = 0; if status = 'ok' & ?image then extent = <blen>(image)
     _output = .llir..output(chunks,origins,extent,message)
@@ -36,9 +42,17 @@ result: class
   erroroffset: method = .int
     return _offset
   usedwork: method = .int
-    return _work
+    return _work + _optwork
   usedbytes: method = .int
+    return _bytes + _optbytes
+  assemblywork: method = .int
+    return _work
+  assemblybytes: method = .int
     return _bytes
+  optimizationwork: method = .int
+    return _optwork
+  optimizationbytes: method = .int
+    return _optbytes
   output: method = .llir..output
     return _output
 
@@ -226,15 +240,18 @@ key: procedure = .string
   return bytes as .string
 
 /** A reusable prepared syntax owner. Every assembly owns fresh symbols, pool,
- * fixups and output; optimization OFF never constructs a target/control graph. */
+ * fixups and output. Level 0 constructs no optimizer owner and retains its
+ * original physical allowance; level 1 has a separate explicit allowance. */
 service: class
   _reader = .llrxasinput..reader
   *: factory
     _reader = .llrxasinput..reader()
     return
   assemble: method = .llrxasassemble..result
-    arg source = .binary, name = .string, artifact = .string, work = 1000000, bytes = 67108864, ?limits = .lllimits..policy
+    arg source = .binary, name = .string, artifact = .string, work = 1000000, bytes = 67108864, ?limits = .lllimits..policy, level = 0, optwork = 1000000, optbytes = 67108864
     physical = .llrxasrecords..module
+    if level <> 0 & level <> 1 then return .result('invalid','optimization level must be 0 or 1',0,0,0)
+    if level = 1 & (optwork < 1 | optbytes < 1) then return .result('limit','positive optimization allowances required',0,0,0)
     readerref = reference _reader; reader = dereference readerref
     if ?limits then physical = reader.records(source,name,artifact,limits,1000000,bytes,work)
     else physical = reader.records(source,name,artifact,,1000000,bytes,work)
@@ -242,7 +259,7 @@ service: class
       status = 'invalid'; if physical.status() = 2 then status = 'limit'
       return .result(status,physical.error(),physical.offset(),physical.usedwork(),physical.usedbytes())
     end
-    request = .binding(physical,work,bytes)
+    request = .binding(physical,work,bytes,level,optwork,optbytes)
     return request.assemble()
 
 /* Physical binding has one source inventory and one emission pass. Shared
@@ -274,9 +291,27 @@ binding: class
   _exposuretail = .int
   _metadatatail = .int
   _cells = .buffer
+  _level = .int
+  _optworklimit = .int
+  _optbytelimit = .int
+  _machine = .llrxasmachine..stream
+  _rowids = .int[]
+  _poolprocedures = .int[]
+  _metacapture = .int
+  _formatrow = .int
+  _metasource = .int
+  _metakinds = .int[]
+  _metabodies = .binary[]
+  _metafirst = .int[]
+  _metalast = .int[]
+  _metanext = .int[]
+  _rowaddress = .int[]
+  _fastready = .int
+  _admission = .allowance
   *: factory
-    arg source = .llrxasrecords..module, work = .int, bytes = .int
+    arg source = .llrxasrecords..module, work = .int, bytes = .int, level = 0, optwork = 1000000, optbytes = 67108864
     _source = source; _fuel = .allowance(work,bytes,source.usedwork(),source.usedbytes())
+    _level = level; _optworklimit = optwork; _optbytelimit = optbytes
     _catalog = .llrxascatalog..catalog()
     _procedurehead = -1; _exposurehead = -1; _metadatahead = -1
     _proceduretail = -1; _exposuretail = -1; _metadatatail = -1
@@ -315,6 +350,19 @@ binding: class
     return
   chained: method = .int
     arg kind = .int, body = .binary, codeaddress = .int
+    if _metacapture then do
+      machine_ref = reference _machine; machine = dereference machine_ref
+      if machine.spend(<blen>(body) + 1,<blen>(body) + 96) = 0 then do
+        call _fuel.fail(machine.message(),machine.status()); return -1
+      end
+      slot = _metakinds[0] + 1
+      _metakinds[slot] = kind; _metabodies[slot] = body
+      _metanext[slot] = 0
+      if _metafirst[_metasource] = 0 then _metafirst[_metasource] = slot
+      else _metanext[_metalast[_metasource]] = slot
+      _metalast[_metasource] = slot
+      return slot - 1
+    end
     out = .buffer(reference _fuel)
     call out.number(_metadatatail); call out.number(-1); call out.number(codeaddress,8); call out.append(body)
     id = add(kind,out.bytes())
@@ -373,7 +421,9 @@ binding: class
           id = exposure(5,global,field.text())
         end
         when item.kind() = 'label' then do
-          field = item.operand(1); call _symbols.put('l|' || field.text(),codeaddress + 1)
+          field = item.operand(1)
+          if _level = 1 then call _symbols.put('l|' || field.text(),i + 1)
+          else call _symbols.put('l|' || field.text(),codeaddress + 1)
         end
         when item.kind() = 'instruction' then do; codeaddress = codeaddress + item.operands() + 1; code[item.procedure()] = 1; end
         when item.kind() = '.const' then do
@@ -414,7 +464,25 @@ binding: class
       if index >= _source.globals() then call _fuel.fail('global register outside declared module')
       return locals + index
     end
-    base = locals + _source.globals()
+    return argumentcoordinate(index,procedureid)
+  coordinate: method = .int
+    arg bank = .int, index = .int, procedureid = .int
+    locals = _proclocals[procedureid]
+    if bank < 0 | bank > 2 then do; call _fuel.fail('invalid register bank'); return 0; end
+    if index < 0 then do; call _fuel.fail('register index must be nonnegative'); return 0; end
+    if bank = 0 then do
+      if index >= locals then call _fuel.fail('local register outside declared frame')
+      return index
+    end
+    if bank = 1 then do
+      if index >= _source.globals() then call _fuel.fail('global register outside declared module')
+      return locals + index
+    end
+    return argumentcoordinate(index,procedureid)
+  /** One checked A-bank overflow owner for boxed and numeric input shapes. */
+  argumentcoordinate: method = .int
+    arg index = .int, procedureid = .int
+    base = _proclocals[procedureid] + _source.globals()
     if index > 9223372036854775807 - base then return -9223372036854775808 + (index - (9223372036854775807 - base) - 1)
     return base + index
   lookup: method = .int
@@ -476,6 +544,7 @@ binding: class
     /* Bind interior borrowers only after this request is received by its live
      * owner; copying a factory result must not preserve references to locals. */
     _symbols = .symbols(reference _fuel); _leaves = .symbols(reference _fuel); _cells = .buffer(reference _fuel)
+    if _level = 1 then return fastassemble()
     do
     call inventory()
     call instructions()
@@ -498,6 +567,7 @@ binding: class
     end
     return .result(_fuel.status(),_fuel.error(),_fuel.offset(),_fuel.usedwork(),_fuel.usedbytes())
   instructions: method = .void
+    arg emit = 1
     item = .llrxasrecords..record; field = .llrxasrecords..operand; table = .jumptable
     signature = .string; wanted = .string; actual = .string; name = .string; label = .string
     opcode = .int; found = .int; tableid = .int; position = .int; mode = .string; value = .int; i = .int; j = .int; candidate = .int; bytes = .binary
@@ -557,6 +627,7 @@ binding: class
       if opcode < 0 then do; call _fuel.fail('unknown instruction/operand signature: ' || item.mnemonic() || '/' || signature); return; end
       _opcodes[i] = opcode; _signatures[i] = signature
     end
+    if emit = 0 then return
     do i = 1 to _tables[0]
       bytes = finishtable(reference _tables[i]); id = leaf(1,bytes); ignored = tableconstant(reference _tables[i],id)
     end
@@ -573,6 +644,8 @@ binding: class
           value = tableconstant(reference _tables[_instructiontables[i]])
           call _cells.number(value,8); iterate
         end
+        /* Keep the original OFF dispatch direct. Shared constructors below
+         * also serve numeric ingestion; no per-operand wrapper is needed. */
         select
           when actual = 'R' then value = reg(field,item.procedure())
           when actual = 'I' then value = field.index()
@@ -609,6 +682,39 @@ binding: class
       end
     end
     return
+  /** The single constructor/alias/literal interpretation, shared by both
+   * assembly routes. Level 1 labels are stable source IDs until final layout. */
+  resolvevalue: method = .int
+    arg field = .llrxasrecords..operand, actual = .string, procedureid = .int
+    bytes = .binary; name = .string; found = .int; tableid = .int; value = 0
+    select
+      when actual = 'R' then value = reg(field,procedureid)
+      when actual = 'I' then value = field.index()
+      when actual = 'C' then do
+        bytes = llrxasrecords..stringbytes(field.bytes(),llrxasrecords..stringlength(field.bytes()))
+        if <blen>(bytes) <> 1 then call _fuel.fail('character operand must decode to one byte')
+        else value = <at..u8>(0) bytes
+      end
+      when actual = 'P' then do
+        name = field.text()
+        if left(name,1) = '@' then value = qualified(name)
+        else value = lookup('p|' || name)
+      end
+      when actual = 'L' then value = lookup('l|' || field.text())
+      otherwise do
+        if field.kind() = 'L' then do
+          found = _symbols.lookup('a|' || field.text())
+          if found then value = found - 1
+          else do
+            tableid = lookup(tablekey(procedureid,field.text())) + 1
+            if tableid <= 0 then return -1
+            value = tableconstant(reference _tables[tableid])
+          end
+        end
+        else value = literal(field,actual = 'D' & field.kind() = 'F')
+      end
+    end
+    return value
   qualified: method = .int
     arg name = .string
     split = pos('::',name)
@@ -652,13 +758,504 @@ binding: class
     value = field.index()
     if field.kind() <> 'R' | value < 0 | value > 4294967295 then call _fuel.fail('inline exit register index outside checked u32 range')
     return value
+  /** Only sparse edited metadata fields need an owned operand. Unchanged
+   * metadata continues through the original formatter and raw source owner. */
+  overrideoperand: method = .llrxasrecords..operand
+    arg ordinal = .int
+    machine_ref = reference _machine; machine = dereference machine_ref
+    kind = machine.overridetype(_formatrow,ordinal); bank = machine.overridebank(_formatrow,ordinal)
+    value = machine.overridevalue(_formatrow,ordinal); bytes = .binary
+    item = .llrxasrecords..record; field = .llrxasrecords..operand
+    if kind = 'I' then return .llrxasrecords..operand('I','',value)
+    if kind = 'R' then do
+      if bank < 0 | bank > 2 | value < 0 then do; call _fuel.fail('invalid optimized metadata register'); return .llrxasrecords..operand('I'); end
+      return .llrxasrecords..operand('R',word('r g a',bank + 1),value)
+    end
+    if kind = 'L' then do
+      if value < 1 | value > _source.records() then do; call _fuel.fail('invalid optimized metadata label'); return .llrxasrecords..operand('L'); end
+      item = _source.record(value); field = item.operand(1)
+      if item.kind() <> 'label' then call _fuel.fail('optimized metadata label is not a declaration')
+      return .llrxasrecords..operand('L','',0,field.bytes())
+    end
+    if kind = 'S' then do
+      if value < 0 | value >= _kind[0] then do; call _fuel.fail('optimized metadata literal outside pool'); return .llrxasrecords..operand('S'); end
+      if _kind[value + 1] <> 0 then do; call _fuel.fail('optimized metadata literal is not text'); return .llrxasrecords..operand('S'); end
+      payload_ref = reference _payload[value + 1]; payload = dereference payload_ref
+      size = <at..i64>(0) payload
+      /* patchedmetadata prepaid the decoded owned snapshot before this copy. */
+      return .llrxasrecords..operand('S','',0,binsubstr(payload,17,size))
+    end
+    call _fuel.fail('unsupported optimized metadata field kind')
+    return .llrxasrecords..operand('I')
+
+  /** Cold publication of an actually edited metadata row. The input-field
+   * vector and completed record use the existing physical record layout;
+   * charge both owned snapshots and the separate vector before creating them.
+   * Ordinary getters and every level-0 record remain untouched. */
+  patchedmetadata: method = .llrxasrecords..record
+    arg item = .llrxasrecords..record
+    machine_ref = reference _machine; machine = dereference machine_ref
+    field = .llrxasrecords..operand; fields = .object[]
+    i = .int; extent = .int; kind = .string; id = .int
+    count = item.operands(); payloadbytes = 0
+    size = 80 + <blen>(item.kind() as .binary) + <blen>(item.mnemonic() as .binary) + count * 48
+    if machine.spend(count + 1) = 0 then do; call _fuel.fail(machine.message(),machine.status()); return item; end
+    do i = 1 to count
+      field = item.operand(i); extent = <blen>(field.bytes())
+      if machine.fieldchanged(_formatrow,i) then do
+        kind = machine.overridetype(_formatrow,i); id = machine.overridevalue(_formatrow,i); extent = 0
+        if kind = 'S' then do
+          if id < 0 | id >= _kind[0] then do; call _fuel.fail('optimized metadata literal outside pool'); return item; end
+          if _kind[id + 1] <> 0 then do; call _fuel.fail('optimized metadata literal is not text'); return item; end
+          bits_ref = reference _payload[id + 1]; bits = dereference bits_ref
+          extent = <at..i64>(0) bits
+        end
+        if kind = 'L' then do
+          if id < 1 | id > _source.records() then do; call _fuel.fail('optimized metadata label outside source'); return item; end
+          labelitem = _source.record(id); labelfield = labelitem.operand(1); extent = <blen>(labelfield.bytes())
+        end
+      end
+      payloadbytes = payloadbytes + extent; size = size + extent
+    end
+    if machine.spend(count * 2 + payloadbytes * 2,size * 2 + count * 8) = 0 then do
+      call _fuel.fail(machine.message(),machine.status()); return item
+    end
+    do i = 1 to count
+      field = item.operand(i)
+      if machine.fieldchanged(_formatrow,i) then field = overrideoperand(i)
+      fields[i] = field as .object
+    end
+    if _fuel.status() <> 'ok' then return item
+    return .llrxasrecords..record(item.kind(),item.mnemonic(),item.procedure(),item.start(),item.finish(),fields)
+
+  fastfailure: method = .llrxasassemble..result
+    if _fastready = 0 then return .result(_fuel.status(),_fuel.error(),_fuel.offset(),_fuel.usedwork(),_fuel.usedbytes())
+    machine_ref = reference _machine; machine = dereference machine_ref
+    if wordpos(machine.status(),'invalid limit') > 0 then return .result(machine.status(),machine.message(),0,_fuel.usedwork(),_fuel.usedbytes(),,machine.usedwork(),machine.usedbytes())
+    return .result(_fuel.status(),_fuel.error(),_fuel.offset(),_fuel.usedwork(),_fuel.usedbytes(),,machine.usedwork(),machine.usedbytes())
+
+  fastassemble: method = .llrxasassemble..result
+    image = .binary; error = .string; reserved = .int; status = .int; state = .string
+    do
+      _machine = .llrxasmachine..stream(reference _source,_optworklimit,_optbytelimit); _fastready = 1
+      machine_ref = reference _machine; machine = dereference machine_ref
+      if machine.prepare() = 0 then return fastfailure()
+      call inventory()
+      call instructions(0)
+      if _fuel.status() <> 'ok' then return fastfailure()
+      call resolvedrows()
+      if _fuel.status() <> 'ok' | machine.status() <> 'building' then return fastfailure()
+      _metacapture = 1; call metadata(); _metacapture = 0
+      if _fuel.status() <> 'ok' | machine.status() <> 'building' then return fastfailure()
+      if admitoriginal() = 0 then return fastfailure()
+      if machine.pool(reference _kind,reference _payload) = 0 then return fastfailure()
+      if machine.seal() = 0 then return fastfailure()
+      call fastcoordinates()
+      if machine.status() <> 'ok' then return fastfailure()
+      optimized = llrxaslegacy..optimise(machine)
+      ignored = machine.releasepool()
+      if wordpos(optimized.status(),'changed keep') = 0 then do
+        ignored = machine.fail(optimized.status(),optimized.message()); return fastfailure()
+      end
+      call fastlayout()
+      call fasttables()
+      call fastinstructions()
+      call fastmetadata()
+      if _fuel.status() <> 'ok' | machine.status() <> 'ok' then return fastfailure()
+      constants = section(0); metadatasection = section(1); cells = _cells.bytes()
+      if _fuel.status() <> 'ok' then return fastfailure()
+      namebytes = (_source.name() as .binary) || '00'x
+      if _fuel.take(1) = 0 then return fastfailure()
+      status = llbincodec..encode(namebytes,_source.globals(),_procedurehead,_exposurehead,_metadatahead,cells,constants,metadatasection,_fuel.remainingbytes(),image,error,reserved)
+      if _fuel.take(0,reserved) = 0 then return fastfailure()
+      if status <> 0 then do
+        state = 'invalid'; if status = 2 then state = 'limit'
+        return .result(state,error,_fuel.offset(),_fuel.usedwork(),_fuel.usedbytes(),,machine.usedwork(),machine.usedbytes())
+      end
+      return .result('ok','',0,_fuel.usedwork(),_fuel.usedbytes(),image,machine.usedwork(),machine.usedbytes())
+    on signal as problem
+      call _fuel.fail('LL_RXAS_FAST: ' || problem.name() || ': ' || problem.message())
+    end
+    return fastfailure()
+
+  /** Decode once into primitive logical coordinates. Literal and declaration
+   * IDs remain canonical, while labels/tables have no physical address yet. */
+  resolvedrows: method = .void
+    machine_ref = reference _machine; machine = dereference machine_ref
+    source_ref = reference _source; source = dereference source_ref
+    item = .llrxasrecords..record; field = .llrxasrecords..operand; table = .jumptable
+    banks = .int[]; values = .int[]; labels = .int[]
+    i = .int; j = .int; id = .int; value = .int; bank = .int; capacity = 0; count = .int; entry = .int; ignored = .int
+    opcode = .int; signature = .string; actual = .string; kind = .string
+    if machine.spend(source.records() * 3,source.records() * 24) = 0 then return
+    do i = 1 to source.records(); _rowids[i] = 0; _metafirst[i] = 0; _metalast[i] = 0; end
+    /* All local/import PROC nodes already exist. Later literal pool growth
+     * creates no new declaration, so its entries need no inverse slots. */
+    if machine.spend(_kind[0] + _procids[0],_kind[0] * 8) = 0 then return
+    do i = 1 to _kind[0]; _poolprocedures[i] = 0; end
+    do i = 1 to _procids[0]; _poolprocedures[_procids[i] + 1] = i; end
+    do i = 1 to source.records()
+      if _fuel.status() <> 'ok' | machine.status() <> 'building' then return
+      item = source.record(i); kind = item.kind(); opcode = -1; signature = ''
+      assembler setattrs banks,0; assembler setattrs values,0
+      if kind = 'instruction' then do
+        opcode = _opcodes[i]; signature = _signatures[i]; count = item.operands()
+        if count > capacity then do
+          if machine.spend((count - capacity) * 2,(count - capacity) * 16) = 0 then return
+          capacity = count
+        end
+        do j = 1 to count
+          field = item.operand(j); actual = substr(signature,j,1); bank = 0
+          if _tablepositions[i] = j then do; bank = 1; value = _instructiontables[i]; end
+          else do
+            value = resolvevalue(field,actual,item.procedure())
+            if actual = 'R' then do; bank = banknumber(field.bank()); value = field.index(); end
+            if actual = 'P' then do
+              if left(field.text(),1) = '@' then bank = 1
+              else value = _poolprocedures[value + 1]
+            end
+          end
+          banks[j] = bank; values[j] = value
+        end
+        if item.mnemonic() = 'chanopen' | item.mnemonic() = 'chanstart' | item.mnemonic() = 'chanwait' then do
+          first = item.operand(1); second = item.operand(2)
+          if first.bank() = second.bank() & first.index() = second.index() then call _fuel.fail('channel output registers must be distinct')
+        end
+      end
+      if kind = 'label' then do
+        if capacity < 1 then do; if machine.spend(2,16) = 0 then return; capacity = 1; end
+        signature = 'L'; banks[1] = 0; values[1] = i
+      end
+      if wordpos(kind,'.meta .srcstep .traceevent .inlineframe .inlinemap .inlineregion .inlinerange .inlineexit .inlinedprivate') > 0 then do
+        count = item.operands()
+        if count > capacity then do
+          if machine.spend((count - capacity) * 2,(count - capacity) * 16) = 0 then return
+          capacity = count
+        end
+        do j = 1 to count
+          field = item.operand(j); actual = field.kind(); signature = signature || actual; bank = 0
+          select
+            when actual = 'R' then do
+              /* A private provider G coordinate is not this module's G bank. */
+              if kind <> '.inlinedprivate' | j <> 3 then value = reg(field,item.procedure())
+              bank = banknumber(field.bank()); value = field.index()
+            end
+            when actual = 'K' then value = string(field.text())
+            otherwise do
+              value = resolvevalue(field,actual,item.procedure())
+              if actual = 'P' then do
+                if left(field.text(),1) = '@' then bank = 1
+                else value = _poolprocedures[value + 1]
+              end
+            end
+          end
+          banks[j] = bank; values[j] = value
+        end
+      end
+      if _fuel.status() <> 'ok' then return
+      id = machine.row(i,kind,item.procedure(),opcode,signature,banks,values); _rowids[i] = id
+      if kind = 'procedure' | kind = 'import' then do
+        entry = 0; if kind = 'procedure' then do; field = item.operand(4); entry = field.index(); end
+        ignored = machine.procedure(item.procedure(),id,_proclocals[item.procedure()],max(0,_procowned[item.procedure()]),entry)
+      end
+    end
+    do i = 1 to _tables[0]
+      table = _tables[i]; call table.normalize(); _tables[i] = table
+      count = table.cases()
+      if machine.spend(count + 1,count * 8) = 0 then return
+      assembler setattrs labels,0
+      call table.targets(labels)
+      ignored = machine.table(i,labels)
+    end
+    return
+
+  /** Admit source metadata before an optional edit can erase it. This is an
+   * original-address view of the same resolved rows, not an OFF output image.
+   * Temporary table/metadata IDs exist only in these private codec seeds. */
+  admitoriginal: method = .int
+    machine_ref = reference _machine; machine = dereference machine_ref
+    completed = 0
+    if machine.spend(1,512) = 0 then return 0
+    _admission = .allowance(machine.remainingwork(),machine.remainingbytes())
+    /* No parent spending occurs inside originalview. Its child precharges
+     * each growth against this exact remaining allowance, then settles once
+     * even on a refused frontier or signal; there is no independent retry. */
+    do
+      if _admission.status() = 'ok' then completed = originalview()
+    on signal as problem
+      call _admission.fail('LL_RXAS_SOURCE_ADMISSION: ' || problem.name() || ': ' || problem.message())
+    end
+    if machine.spend(_admission.usedwork(),_admission.usedbytes()) = 0 then return 0
+    if _admission.status() <> 'ok' then do
+      ignored = machine.fail(_admission.status(),'LL_RXAS_SOURCE_ADMISSION: ' || _admission.error())
+      return 0
+    end
+    return completed
+  originalview: method = .int
+    machine_ref = reference _machine; machine = dereference machine_ref
+    row = .int; ordinal = .int; original = .int; slot = .int; id = .int; kind = .int
+    bank = .int; value = .int; procedureid = .int; actual = .string; start = .int
+    body = .buffer; head = .int; prior = .int; next = .int; beginlabel = .int; endlabel = .int
+    tabledata = .binary[]; payload = .binary; constants = .binary; metadata = .binary; cells = .binary
+    namebytes = .binary; error = .string; reserved = .int; status = .int; state = .string
+    constantout = .buffer(reference _admission); metadataout = .buffer(reference _admission); cellout = .buffer(reference _admission)
+    if _admission.take(_tables[0],_tables[0] * 8) = 0 then return 0
+    do id = 1 to _tables[0]
+      payload = originaltable(reference _tables[id],reference _admission,reference _address)
+      if _admission.status() <> 'ok' then return 0
+      if _admission.take(<blen>(payload),<blen>(payload)) = 0 then return 0
+      tabledata[id] = payload
+    end
+    call constantout.append('RXC7' as .binary); call constantout.number(1); call constantout.number(1)
+    call constantout.number(_kind[0] + _tables[0])
+    do id = 1 to _kind[0]
+      call admitentry(reference constantout,id - 1,_kind[id],_payload[id])
+      if _admission.status() <> 'ok' then return 0
+    end
+    do id = 1 to _tables[0]
+      /* Literal B nodes have the ordinary two-length-field pool envelope. */
+      body = .buffer(reference _admission); payload = tabledata[id]
+      call body.number(<blen>(payload),8); call body.number(<blen>(payload),8); call body.append(payload)
+      call admitentry(reference constantout,_kind[0] + id - 1,1,body.bytes())
+      if _admission.status() <> 'ok' then return 0
+    end
+    start = _kind[0] + _tables[0]; head = -1
+    if _metakinds[0] > 0 then head = start
+    call metadataout.append('RXD7' as .binary); call metadataout.number(1); call metadataout.number(1)
+    call metadataout.number(_metakinds[0])
+    do original = 1 to _source.records()
+      if _admission.take(1) = 0 then return 0
+      slot = _metafirst[original]
+      do while slot > 0
+        if _admission.take(<blen>(_metabodies[slot]) + 1,<blen>(_metabodies[slot])) = 0 then return 0
+        payload = _metabodies[slot]; kind = _metakinds[slot]
+        if wordpos(kind as .string,'24 28 29') > 0 then do
+          beginlabel = <at..i64>(0) payload; endlabel = <at..i64>(8) payload
+          <at..i64>(0) payload = _address[beginlabel]; <at..i64>(8) payload = _address[endlabel]
+        end
+        body = .buffer(reference _admission)
+        prior = -1; next = -1
+        if slot > 1 then prior = start + slot - 2
+        if slot < _metakinds[0] then next = start + slot
+        call body.number(prior); call body.number(next); call body.number(_address[original],8); call body.append(payload)
+        call admitentry(reference metadataout,start + slot - 1,kind,body.bytes())
+        if _admission.status() <> 'ok' then return 0
+        slot = _metanext[slot]
+      end
+    end
+    row = machine.firstrow()
+    do while row > 0
+      if _admission.take(1) = 0 then return 0
+      if machine.kind(row) = 'instruction' then do
+        procedureid = machine.procedureid(row)
+        call cellout.number(machine.opcode(row)); call cellout.number(machine.arity(row))
+        do ordinal = 1 to machine.arity(row)
+          actual = machine.fieldtype(row,ordinal); bank = machine.bank(row,ordinal); value = machine.value(row,ordinal)
+          select
+            when actual = 'R' then value = coordinate(bank,value,procedureid)
+            when actual = 'L' then value = _address[value]
+            when actual = 'P' then do; if bank = 0 then value = _procids[value]; end
+            when actual = 'B' then do; if bank = 1 then value = _kind[0] + value - 1; end
+            otherwise nop
+          end
+          call cellout.number(value,8)
+        end
+      end
+      row = machine.nextrow(row)
+    end
+    constants = constantout.bytes(); metadata = metadataout.bytes(); cells = cellout.bytes()
+    if _admission.status() <> 'ok' | _fuel.status() <> 'ok' then return 0
+    if _admission.take(<blen>(_source.name() as .binary) + 1,<blen>(_source.name() as .binary) + 1) = 0 then return 0
+    namebytes = (_source.name() as .binary) || '00'x
+    if _admission.take(1) = 0 then return 0
+    status = llbincodec..validate(namebytes,_source.globals(),_procedurehead,_exposurehead,head,cells,constants,metadata,_admission.remainingbytes(),error,reserved)
+    if _admission.take(0,reserved) = 0 then return 0
+    if status <> 0 then do
+      state = 'invalid'; if status = 2 then state = 'limit'
+      call _admission.fail(error,state); return 0
+    end
+    return 1
+  /** Existing RXC7/RXD7 record envelope, also used by the original-view seed.
+   * The common codec remains the only RXBIN serializer and metadata validator. */
+  admitentry: method = .void
+    arg target = reference .buffer, id = .int, kind = .int, payload = .binary
+    out = dereference target
+    call out.number(0); call out.number(id); call out.number(kind); call out.number(0)
+    call out.number(<blen>(payload),8); call out.append(payload)
+    padding = (8 - <blen>(payload) <mod> 8) <mod> 8
+    do j = 1 to padding; call out.append('00'x as .binary); end
+    return
+
+  /** Only the sealed stream knows every physical alias's original frame.
+   * Opaque packed selectors pin that entry group's optional frame growth. */
+  fastcoordinates: method = .void
+    machine_ref = reference _machine; machine = dereference machine_ref
+    row = .int; ordinal = .int; bank = .int; index = .int; procedureid = .int
+    minimum = .int; unequal = .int; implicit = .int; kind = .string; ignored = .int
+    row = machine.firstrow()
+    do while row > 0
+      if machine.spend(1) = 0 then return
+      procedureid = machine.procedureid(row); kind = machine.kind(row)
+      if procedureid > 0 then do
+        unequal = machine.sameentrylayout(procedureid) = 0; minimum = machine.minlocals(procedureid)
+        if kind <> '.inlinedprivate' then do ordinal = 1 to machine.arity(row)
+          if machine.spend(1) = 0 then return
+          if unequal & machine.fieldtype(row,ordinal) = 'R' & machine.bank(row,ordinal) = 0 then do
+            if machine.value(row,ordinal) >= minimum then ignored = machine.pinframe(procedureid)
+          end
+          if kind = 'instruction' then do
+            if machine.fieldtype(row,ordinal) = 'I' & _catalog.relocation(machine.opcode(row),ordinal) = 7 then do
+              if machine.decodeindex(procedureid,machine.value(row,ordinal),bank,index) = 0 then ignored = machine.pinframe(procedureid)
+            end
+          end
+        end
+        if unequal & kind = 'instruction' then do
+          implicit = _catalog.implicit(machine.opcode(row))
+          if implicit >= 3 & implicit <= 5 then do
+            if implicit - 3 >= minimum then ignored = machine.pinframe(procedureid)
+          end
+        end
+        if unequal & kind = '.traceevent' then do
+          if machine.literalbyte(machine.value(row,3)) = 82 then do
+            bank = machine.literalbyte(machine.value(row,5)); index = machine.value(row,6)
+            if (bank = 114 | bank = 82) & index >= 0 & index >= minimum then ignored = machine.pinframe(procedureid)
+          end
+        end
+      end
+      row = machine.nextrow(row)
+    end
+    return
+
+  fastlayout: method = .void
+    machine_ref = reference _machine; machine = dereference machine_ref
+    row = .int; original = .int; pc = 0; i = .int; locals = .int; owned = .int; header = .int
+    if machine.spend(machine.rows() * 2,machine.rows() * 8) = 0 then return
+    do row = 1 to machine.rows(); _rowaddress[row] = -1; end
+    row = machine.firstrow()
+    do while row > 0
+      _rowaddress[row] = pc; original = machine.original(row)
+      if original > 0 then do; if _rowids[original] = row then _address[original] = pc; end
+      if machine.alive(row) & machine.kind(row) = 'instruction' then pc = pc + machine.arity(row) + 1
+      row = machine.nextrow(row)
+    end
+    do i = 1 to machine.procedures()
+      locals = machine.proclocals(i); owned = machine.procowned(i); header = _procrecord[i]
+      if locals < -1 | locals > 2147483647 | owned < 0 | owned > max(0,locals) then do; call _fuel.fail('optimized procedure frame exceeds physical range'); return; end
+      _proclocals[i] = locals; _procowned[i] = owned
+      call patch(_procids[i],4,locals)
+      if locals < 0 then call patch(_procids[i],8,-1,8)
+      else call patch(_procids[i],8,_address[header],8)
+    end
+    return
+
+  labeladdress: method = .int
+    arg label = .int
+    machine_ref = reference _machine; machine = dereference machine_ref
+    row = machine.labelrow(label)
+    if row < 1 | row > _rowaddress[0] then do; call _fuel.fail('optimized label has no final anchor'); return 0; end
+    if _rowaddress[row] < 0 | machine.alive(row) = 0 then do; call _fuel.fail('optimized label anchor was removed'); return 0; end
+    return _rowaddress[row]
+
+  fasttables: method = .void
+    machine_ref = reference _machine; machine = dereference machine_ref
+    labels = .int[]; i = .int; j = .int; value = .int; table = .jumptable; bytes = .binary
+    do i = 1 to _tables[0]
+      if _fuel.status() <> 'ok' then return
+      table = _tables[i]
+      if machine.spend(table.cases() + 1,table.cases() * 8) = 0 then return
+      assembler setattrs labels,0; call table.targets(labels)
+      do j = 1 to labels[0]; labels[j] = labeladdress(labels[j]); end
+      call table.relocate(labels); _tables[i] = table
+      bytes = finishtable(reference _tables[i]); value = leaf(1,bytes)
+      ignored = tableconstant(reference _tables[i],value)
+    end
+    return
+
+  fastinstructions: method = .void
+    machine_ref = reference _machine; machine = dereference machine_ref
+    row = .int; i = .int; value = .int; bank = .int; procedureid = .int; actual = .string
+    implicitbank = .int; implicitindex = .int
+    row = machine.firstrow()
+    do while row > 0
+      if _fuel.status() <> 'ok' | machine.status() <> 'ok' then return
+      if machine.alive(row) & machine.kind(row) = 'instruction' then do
+        procedureid = machine.procedureid(row)
+        call _cells.number(machine.opcode(row)); call _cells.number(machine.arity(row))
+        do i = 1 to machine.arity(row)
+          actual = machine.fieldtype(row,i); bank = machine.bank(row,i); value = machine.value(row,i)
+          select
+            when actual = 'R' then value = coordinate(bank,value,procedureid)
+            when actual = 'I' then do
+              if _catalog.relocation(machine.opcode(row),i) = 7 then do
+                if machine.decodeindex(procedureid,value,implicitbank,implicitindex) then value = coordinate(implicitbank,implicitindex,procedureid)
+              end
+            end
+            when actual = 'L' then value = labeladdress(value)
+            when actual = 'P' then do; if bank = 0 then value = _procids[value]; end
+            when actual = 'B' then do; if bank = 1 then value = tableconstant(reference _tables[value]); end
+            otherwise nop
+          end
+          call _cells.number(value,8)
+        end
+      end
+      row = machine.nextrow(row)
+    end
+    return
+
+  fastmetadata: method = .void
+    machine_ref = reference _machine; machine = dereference machine_ref
+    row = .int; original = .int; at = .int; j = .int; changed = .int; slot = .int
+    payload = .binary; begin = .int; finish = .int; item = .llrxasrecords..record; field = .llrxasrecords..operand
+    row = machine.firstrow()
+    do while row > 0
+      if _fuel.status() <> 'ok' | machine.status() <> 'ok' then return
+      original = machine.original(row)
+      if machine.alive(row) & original > 0 then do
+        if _rowids[original] = row & _metafirst[original] > 0 then do
+          item = _source.record(original); changed = 0
+          if machine.spend(item.operands() + 1) = 0 then return
+          do j = 1 to item.operands(); if machine.fieldchanged(row,j) then changed = 1; end
+          if changed then do; _formatrow = row; call metadata(original); _formatrow = 0; end
+          else do
+            slot = _metafirst[original]
+            do while slot > 0
+              if machine.spend(<blen>(_metabodies[slot]) + 1,<blen>(_metabodies[slot])) = 0 then return
+              payload = _metabodies[slot]
+              if wordpos(_metakinds[slot] as .string,'24 28 29') > 0 then do
+                begin = labeladdress(<at..i64>(0) payload); finish = labeladdress(<at..i64>(8) payload)
+                if begin >= finish then do; call _fuel.fail('optimized inline range must remain nonempty'); return; end
+                <at..i64>(0) payload = begin; <at..i64>(8) payload = finish
+              end
+              if _metakinds[slot] = 8 then do
+                field = item.operand(4)
+                <at..i64>(12) payload = reg(field,item.procedure())
+              end
+              if _metakinds[slot] = 25 then <at..u32>(16) payload = _procowned[item.procedure()]
+              at = chained(_metakinds[slot],payload,_address[original])
+              slot = _metanext[slot]
+            end
+          end
+        end
+      end
+      row = machine.nextrow(row)
+    end
+    return
   metadata: method = .void
+    arg only = 0
     item = .llrxasrecords..record; field = .llrxasrecords..operand; first = .llrxasrecords..operand; second = .llrxasrecords..operand
     out = .buffer; body = .buffer; kind = .int; id = .int; at = .int; n = .int; j = .int
     begin = .int; finish = .int; action = .string; bank = .int; index = .int; source = .int; literal = .int
-    do i = 1 to _source.records()
+    firstrecord = 1; lastrecord = _source.records()
+    if only > 0 then do; firstrecord = only; lastrecord = only; end
+    do i = firstrecord to lastrecord
       if _fuel.status() <> 'ok' then return
-      item = _source.record(i); call _fuel.at(item.start()); at = _address[i]; kind = -1
+      _metasource = i
+      item = _source.record(i)
+      if _formatrow > 0 then do
+        item = patchedmetadata(item)
+        if _fuel.status() <> 'ok' then return
+      end
+      call _fuel.at(item.start()); at = _address[i]; kind = -1
       if _fuel.take(1) = 0 then return
       body = .buffer(reference _fuel)
       select
@@ -692,7 +1289,18 @@ binding: class
         when item.kind() = '.inlinemap' | item.kind() = '.inlinerange' then do
           kind = 24; if item.kind() = '.inlinerange' then kind = 28
           begin = lookup('l|' || textfield(item,1)); finish = lookup('l|' || textfield(item,2))
-          if begin >= finish then do; call _fuel.fail('inline address range must be nonempty'); return; end
+          if _level = 1 then do
+            if _metacapture then do
+              if _fuel.status() <> 'ok' then return
+              if _address[begin] >= _address[finish] then do; call _fuel.fail('inline address range must be nonempty'); return; end
+              range_machine_ref = reference _machine; range_machine = dereference range_machine_ref
+              if range_machine.anchor(_rowids[i],begin,finish) = 0 then do; call _fuel.fail(range_machine.message(),range_machine.status()); return; end
+            end
+            else do; begin = labeladdress(begin); finish = labeladdress(finish); end
+          end
+          if _level = 0 | _metacapture = 0 then do
+            if begin >= finish then do; call _fuel.fail('inline address range must be nonempty'); return; end
+          end
           call body.number(begin,8); call body.number(finish,8); call body.number(inlineinteger(item,3,1))
         end
         when item.kind() = '.inlineregion' then do
@@ -701,7 +1309,18 @@ binding: class
         end
         when item.kind() = '.inlineexit' then do
           kind = 29; begin = lookup('l|' || textfield(item,2)); finish = lookup('l|' || textfield(item,3))
-          if begin >= finish then do; call _fuel.fail('inline exit range must be nonempty'); return; end
+          if _level = 1 then do
+            if _metacapture then do
+              if _fuel.status() <> 'ok' then return
+              if _address[begin] >= _address[finish] then do; call _fuel.fail('inline exit range must be nonempty'); return; end
+              exit_machine_ref = reference _machine; exit_machine = dereference exit_machine_ref
+              if exit_machine.anchor(_rowids[i],begin,finish) = 0 then do; call _fuel.fail(exit_machine.message(),exit_machine.status()); return; end
+            end
+            else do; begin = labeladdress(begin); finish = labeladdress(finish); end
+          end
+          if _level = 0 | _metacapture = 0 then do
+            if begin >= finish then do; call _fuel.fail('inline exit range must be nonempty'); return; end
+          end
           call body.number(begin,8); call body.number(finish,8); call body.number(inlineinteger(item,1,1)); call body.number(inlineinteger(item,4))
           action = textfield(item,5); first = item.operand(6)
           actionkind = wordpos(action,'digits fuzz form case standard'); source = 0; literal = 0
@@ -757,7 +1376,8 @@ binding: class
       when signature = 'S' then do; kind = 10; call body.number(string(textfield(item,1))); end
       when signature = 'SSSR' then do
         kind = 8; do i = 1 to 3; call body.number(string(textfield(item,i))); end
-        field = item.operand(4); call body.number(reg(field,item.procedure()),8)
+        field = item.operand(4)
+        call body.number(reg(field,item.procedure()),8)
       end
       when signature = 'SSSS' then do
         kind = 9; do i = 1 to 4; call body.number(string(textfield(item,i))); end
@@ -873,6 +1493,23 @@ tableconstant: procedure = .int
   if ?value then return table.poolid(value)
   return table.poolid()
 
+/** Synchronous original-address rendering. Restore symbolic targets and the
+ * assembly owner before optimization or final rendering; no table is cloned. */
+originaltable: procedure = .binary
+  arg target = reference .jumptable, funding = reference .allowance, addresses = reference .int[]
+  table = dereference target; owner = dereference funding; points = dereference addresses
+  labels = .int[]; positions = .int[]; bytes = .binary; i = .int
+  previous = table.funding(funding)
+  if owner.take(table.cases() * 2,table.cases() * 16) = 0 then return ''x as .binary
+  call table.targets(labels)
+  do i = 1 to labels[0]
+    if labels[i] < 1 | labels[i] > points[0] then do; call owner.fail('original jump table has no source label'); return ''x as .binary; end
+    positions[i] = points[labels[i]]
+  end
+  call table.relocate(positions); bytes = table.finish(); call table.relocate(labels)
+  ignored = table.funding(previous)
+  return bytes
+
 members: class
   _items = .int[]
   *: factory
@@ -906,6 +1543,7 @@ jumptable: class
   _symbol = .int[]
   _slotbase = .int[]
   _slotsused = .int
+  _normalized = .int
   *: factory
     arg fuel = reference .allowance, algorithm = .string
     _fuel = fuel; _algorithm = algorithm; _poolid = -1; _duplicates = .symbols(fuel)
@@ -916,6 +1554,11 @@ jumptable: class
     arg ?value = .int
     if ?value then _poolid = value
     return _poolid
+  funding: method = reference .allowance
+    arg ?owner = reference .allowance
+    prior = _fuel
+    if ?owner then _fuel = owner
+    return prior
   use: method = .void
     arg mode = .string
     owner = dereference _fuel
@@ -939,7 +1582,26 @@ jumptable: class
     end
     _keys[_keys[0] + 1] = bytes; _targets[_targets[0] + 1] = codeaddress
     return
+  cases: method = .int
+    return _targets[0]
+  targets: method = .void
+    arg expose result = .int[]
+    do i = 1 to _targets[0]; result[i] = _targets[i]; end
+    return
+  relocate: method = .void
+    arg expose targets = .int[]
+    i = .int
+    owner = dereference _fuel
+    if targets[0] <> _targets[0] then do; call owner.fail('jump table relocation dimensions'); return; end
+    do i = 1 to targets[0]
+      if targets[i] < 0 then do; call owner.fail('jump table target has no final address'); return; end
+    end
+    if owner.take(targets[0],targets[0] * 8) = 0 then return
+    do i = 1 to targets[0]; _targets[i] = targets[i]; end
+    return
   normalize: method = .void
+    if _normalized then return
+    _normalized = 1
     owner = dereference _fuel; bytes = .binary; text = .string; number = .float; bits = .int
     if _keys[0] = 0 then do; call owner.fail('jump table has no cases'); return; end
     expected = _mode
@@ -1043,6 +1705,15 @@ jumptable: class
     node = .int; maximum = .int; best = .int; column = .int; unique = .int; candidate = .int
     largest = .int; different = .int; c = .int; slots = .int; prime = .int; found = .int
     p = .int; collision = .int; slot = .int
+    if _nodegroups[0] > 0 then do
+      /* Admission and final layout share this renderer; old derived nodes
+       * cannot participate in a later render of the same normalized keys. */
+      assembler setattrs _nodegroups,0; assembler setattrs _nodecolumns,0
+      assembler setattrs _nodeslots,0; assembler setattrs _nodeprimes,0
+      assembler setattrs _nodeoffsets,0; assembler setattrs _child,0
+      assembler setattrs _leaf,0; assembler setattrs _symbol,0; assembler setattrs _slotbase,0
+      _slotsused = 0
+    end
     if owner.take(_keys[0] + 1,_keys[0] * 32 + 64) = 0 then return ''x as .binary
     group = .members()
     do i = 1 to _keys[0]; call group.add(i); end

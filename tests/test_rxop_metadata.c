@@ -756,6 +756,10 @@ static void check_callback_execution_contracts(void) {
     };
     static const int exits[] = { OP_EXIT, OP_EXIT_REG, OP_EXIT_INT };
     size_t member;
+    check(rxop_ignored_successor_operand(OP_BCTP_ID_REG) == 0 &&
+              rxop_ignored_successor_operand(OP_INC_REG) == -1,
+          "fused INC/BR ignored failure selects its label; ordinary INC skips lexically",
+          &op_table[OP_BCTP_ID_REG]);
     for (opcode = 0; opcode < OP_MAX_INSTRUCTIONS; opcode++) {
         size_t operand;
         size_t count = rxop_format_operand_count(op_table[opcode].format);

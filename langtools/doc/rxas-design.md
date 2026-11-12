@@ -7,15 +7,16 @@ and RXAS rendering, and `llrxasinline` for a producer-declared prepared entry/ex
 convention. A compiler, code generator or another tooling program can
 use it independently of the research Classic compiler.
 
-The broader Level L RXAS services also include the optional typed-target and
-text-I/O images described below. This descriptive name does not claim a
-standalone Level L/B assembler or linker.
+The `rxfnsl-rxas` image alone supplies instruction construction and rendering.
+The broader services include the optional typed-target and text-I/O images
+described below. The separate `llrxasassemble` service and `llrxas` command
+provide a research Level L assembler; linking remains owned by the native linker.
 
 The general IR, graph analysis and semantic proof services have their own
 [IR guide](ir-design.md). Source-language evaluation rules belong to their
 frontend. RXAS encoding, instruction execution and runtime algorithms retain
 their existing owners. This package adds no opcode, load-file format, runtime
-interpreter, source-language feature or assembler replacement.
+interpreter, source-language feature or default native-tool replacement.
 
 ## Build, import and link
 
@@ -382,6 +383,15 @@ The named query surface is:
 | `policyeffect(op)`, `policysource(op)`, `policysourceoperand(op)`, `policyname(op)` | Typed structural-policy or pending-delivery transfer, selected by `signalproperties`. `BPOFF` clears a pending BREAKPOINT bit and retains its typed name/effect; it does not remove an installed handler or establish IGNORE. |
 | `unbounded(op)` | Native indirect-write/branch or asynchronous-entry flags require conservative frame handling. |
 
+Operand presence and component projections are separate contracts. The actual
+read/write bits are columns 9/10 (`reads`/`writes`); columns 13/14/31 describe
+component types and precise successful write/clear projections. A nonzero
+component mask alone does not establish an operand access: a string destination
+can have a STRING projection without being read. Gate explicit component reads
+with `reads`, and writes/clears with `writes`, before constructing value histories
+or uses. Binding recipes, failure continuations, callbacks and conservative
+may-effects retain their separate contracts.
+
 Numeric enums and masks are those in `binutils/include/rxdefs.h`; this package
 does not assign another numbering. A proven value kill, a component write and
 a failure-visible write answer different questions. Missing or UNKNOWN signal
@@ -413,14 +423,18 @@ if assembled.status() = 'ok' then output = assembled.output()
 else say assembled.diagnostic()
 ```
 
-`service.assemble(source,name,artifact,work=1000000,bytes=67108864,?limits)`
+`service.assemble(source,name,artifact,work=1000000,bytes=67108864,?limits,
+level=0,optwork=1000000,optbytes=67108864)`
 requires explicit stable logical source and artifact identities. A result owns
 `status` (`ok`, `invalid` or `limit`), `diagnostic`, `usedwork`, `usedbytes` and
 an `llir.output`. Only `ok` supplies publishable binary output. Independent or
 failed later calls cannot mutate an earlier result. The command publishes that
 output through `llfileoutput`; failures preserve the previous destination.
+`assemblywork/assemblybytes` and `optimizationwork/optimizationbytes` report the
+separate owners; the existing totals sum them. These are cumulative logical
+reservations, not CPU clocks or RSS.
 
-Optimization is OFF. No cleanup, point analysis, assignment, register renaming
+The default level is 0 (OFF). No cleanup, point analysis, assignment, register renaming
 or inliner is constructed. This route preserves physical same-start procedure
 aliases, fallthrough, ordered instructions, registers, forward fixups, exact
 literals and all supported metadata. It does not convert the source to the
@@ -431,6 +445,60 @@ its old native pool offset has no portable source spelling. Existing RXBIN 007
 `K` binary records keep their codec compatibility. No shadow native-offset pool
 or new syntax is introduced by the research assembler.
 
+Explicit level 1 selects `llrxaslegacy` over the shared private
+`llrxasmachine.stream`. The binder resolves and validates the complete authored
+source once, including operands and metadata that an optional edit might remove.
+The stream borrows that immutable physical owner and canonical literal pool;
+it stores numeric rows/operands and symbolic label/procedure/table IDs. Native
+local/CFG bounds and semantic-family proof duties apply. Candidate discovery
+precedes procedure-only shared graph/persistent facts, and exact epoch/revision
+checks guard sparse atomic edits. This route does not use the strict typed
+target adapter or invoke native optimization. The owning
+[toolchain plan](../../research/level-l/toolchain/PLAN.md#current-action--fast-legacy-equivalent-rxas-level-1)
+records the selected local macOS ARM64 qualification: fixed family/physical,
+independent runtime, limit/reuse and installed command/library consumers. This
+does not establish whole-compiler, other-platform, sanitizer or release coverage.
+
+Before optional deletion, one bounded original-address view of those resolved
+cells and cached metadata is admitted by private `llbincodec.validate`. This
+shares the common codec's resolved materialization and existing inline-metadata
+validator. It produces no RXBIN image or semantic graph, and prevents unreachable
+bad frame metadata from disappearing before admission. Its temporary seed IDs,
+buffers and native pool/cell reservations debit the same optimizer owner;
+level 0 never invokes it. Existing final encoding semantics and the public
+RXBIN/ISA are unchanged.
+
+Final code addresses, jump tables, procedure frames and metadata come from the
+same binder after optimization. Register bank/index coordinates survive until
+that final packing, including admitted new-private-local growth across physical
+entry aliases. Unequal entry extents grow by a common delta, preserving their
+differences and original G/A interpretations; only actual ambiguous coordinates
+or private-suffix obligations prevent that growth. LP1 stays opaque;
+source/TRACE/private/cold observations retain
+their published optimized duties. Pool borrows end before final pool growth.
+Level 1 may retain unused canonical literal-pool entries after removing their
+instruction or TRACE users; it does not compact that pool.
+Each level-1 request has one separate `optwork/optbytes` allowance across all
+procedures and epochs; failure publishes no partial image, retries no cap and
+does not fall back to OFF. Level 0 constructs no optimizer owner and retains its
+existing assembly accounting. The costly `llrxasopt` current/SSA strategies
+remain independent explicit choices, not numeric quality levels.
+The maintained generated G input and Sieve refuse without an image at the
+ordinary 1M optimizer-work cap. Larger requests require explicit allowances:
+the manual Sieve performance request completes at 2M, while G still refuses.
+Only the maintained multi-procedure comparison QA aggregate selects 2M work;
+the manual performance request changes no QA or service default. There is no
+automatic scaling, retry or completion guarantee. Assembly cost and program
+runtime are distinct; no general speed or native-gap closure is claimed.
+
+Counted calls may use a captured nonnegative integer to bound their argument
+window when its storage is an exact local BASE and alias/reference facts prove
+no possible escape before capture. Agreeing COPY/PHI facts can supply that
+absence; the proof does not require a raw entry-node identity. Unknown,
+negative or aliased counts retain the conservative referenced-local window.
+The maintained exact-count comparison cases therefore permit stronger branch
+fusion than native's coarse entry-effect gate without changing call semantics.
+
 `llrxasinput..reader.records(source,module,artifact,?limits,entries=1000000,
 bytes=67108864,work=1000000)` reuses the prepared grammar and returns an immutable
 `llrxasrecords.module`. Its source declaration ordinals and spans describe
@@ -438,6 +506,8 @@ authored physical records, never inferred control-flow facts. Status `0` is
 complete, `1` is invalid and `2` is a resource refusal. Failed modules expose no
 partial records. The existing `reader.parse` remains the strict typed-target
 adapter; ordinary optimizer callers retain their existing profile and closure.
+`module.identity()` is a fresh content identity, preserved by ordinary value
+copies; scoped private borrowers also validate their exact receiving owner.
 
 Maintained RXAS generation explicitly selects the private compact RECORD
 sibling. The physical reader lazily prepares canonical and compact

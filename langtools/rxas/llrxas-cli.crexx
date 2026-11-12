@@ -9,11 +9,16 @@ main: procedure = .int
   arg argv = .string[]
   sourcefile = ''; destination = ''; work = 1000000; bytes = 67108864
   workoption = 0; bytesoption = 0; i = 1
+  level = 0; leveloption = 0; optwork = 1000000; optbytes = 67108864
+  optworkoption = 0; optbytesoption = 0
   do while i <= argv[0]
     option = argv[i]
     if option = '-h' | option = '--help' then do; call usage(); return 0; end
-    if option = '-n' then nop
-    else if option = '-o' | option = '--work' | option = '--bytes' then do
+    if option = '-n' then do
+      if leveloption then do; say 'LL_RXAS_OPTIONS: repeated optimization level'; return 2; end
+      leveloption = 1; level = 0
+    end
+    else if option = '-o' | option = '--work' | option = '--bytes' | option = '--opt-level' | option = '--opt-work' | option = '--opt-bytes' then do
       if i = argv[0] then do; say 'LL_RXAS_OPTIONS: missing value for ' || option; return 2; end
       i = i + 1
       select option
@@ -31,6 +36,23 @@ main: procedure = .int
           bytesoption = 1; bytes = positivework(argv[i])
           if bytes < 1 then do; say 'LL_RXAS_OPTIONS: --bytes requires a positive decimal integer'; return 2; end
         end
+        when '--opt-level' then do
+          if leveloption then do; say 'LL_RXAS_OPTIONS: repeated optimization level'; return 2; end
+          leveloption = 1
+          if argv[i] == '0' then level = 0
+          else if argv[i] == '1' then level = 1
+          else do; say 'LL_RXAS_OPTIONS: --opt-level requires 0 or 1'; return 2; end
+        end
+        when '--opt-work' then do
+          if optworkoption then do; say 'LL_RXAS_OPTIONS: repeated --opt-work'; return 2; end
+          optworkoption = 1; optwork = positivework(argv[i])
+          if optwork < 1 then do; say 'LL_RXAS_OPTIONS: --opt-work requires a positive decimal integer'; return 2; end
+        end
+        when '--opt-bytes' then do
+          if optbytesoption then do; say 'LL_RXAS_OPTIONS: repeated --opt-bytes'; return 2; end
+          optbytesoption = 1; optbytes = positivework(argv[i])
+          if optbytes < 1 then do; say 'LL_RXAS_OPTIONS: --opt-bytes requires a positive decimal integer'; return 2; end
+        end
       end
     end
     else if left(option,1) = '-' | sourcefile <> '' then do; call usage(); return 2; end
@@ -41,8 +63,9 @@ main: procedure = .int
   do
     source = readbinary(sourcefile); name = basename(sourcefile)
     assembler_service = .llrxasassemble..service()
-    assembled = assembler_service.assemble(source,name,'llrxas:' || name,work,bytes)
+    assembled = assembler_service.assemble(source,name,'llrxas:' || name,work,bytes,,level,optwork,optbytes)
     say 'LL_RXAS: ' || name || ': ' || assembled.status() || '|work=' || assembled.usedwork() || '|bytes=' || assembled.usedbytes()
+    say 'LL_RXAS_STAGE: level=' || level || '|assembly.work=' || assembled.assemblywork() || '|assembly.bytes=' || assembled.assemblybytes() || '|optimization.work=' || assembled.optimizationwork() || '|optimization.bytes=' || assembled.optimizationbytes()
     if assembled.status() <> 'ok' then do
       say name || ': ' || llsource..diagnostic(source,assembled.erroroffset(),'LL_RXAS',assembled.diagnostic())
       return 1
@@ -56,8 +79,9 @@ main: procedure = .int
   return 0
 
 usage: procedure = .void
-  say 'Usage: llrxas [-n] [--work N] [--bytes N] -o output.rxbin input.rxas'
-  say 'Research RXAS assembly; optimization is OFF.'
+  say 'Usage: llrxas [-n | --opt-level 0|1] [--work N] [--bytes N] [--opt-work N] [--opt-bytes N] -o output.rxbin input.rxas'
+  say 'Research RXAS: 0 is optimization OFF (default); 1 is fast legacy-equivalent optimization.'
+  say 'Current/SSA analysis strategies remain separate explicit llrxasopt choices.'
   return
 
 /** Parse a positive decimal cap without a lossy numeric conversion. */

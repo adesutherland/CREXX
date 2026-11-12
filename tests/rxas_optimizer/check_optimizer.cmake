@@ -10,10 +10,16 @@ file(MAKE_DIRECTORY "${WORKING_DIRECTORY}/${CASE}")
 get_filename_component(_stem "${SOURCE}" NAME_WE)
 set(_output_base "${WORKING_DIRECTORY}/${CASE}/${_stem}")
 set(_rxbin "${_output_base}.rxbin")
+set(_assembler_destination "${_output_base}")
+# Native RXAS owns a stem argument; the Level L command owns an exact filename.
+# This changes only the harness invocation, never either assembler's interface.
+if(RXAS_OUTPUT_IS_FILE)
+    set(_assembler_destination "${_rxbin}")
+endif()
 set(_disassembly "${WORKING_DIRECTORY}/${CASE}/${_stem}.rxas")
 
 execute_process(
-        COMMAND "${RXAS}" ${RXAS_FLAGS} -o "${_output_base}" "${SOURCE}"
+        COMMAND "${RXAS}" ${RXAS_FLAGS} -o "${_assembler_destination}" "${SOURCE}"
         WORKING_DIRECTORY "${WORKING_DIRECTORY}/${CASE}"
         RESULT_VARIABLE _rxas_rc
         OUTPUT_VARIABLE _rxas_out
@@ -28,8 +34,12 @@ if(NOT _rxas_rc EQUAL 0)
             "stderr:\n${_rxas_err}")
 endif()
 
+set(_rxdas_flags)
+if(CASE STREQUAL "fast_alias_frame")
+    list(APPEND _rxdas_flags -p)
+endif()
 execute_process(
-        COMMAND "${RXDAS}" -o "${_disassembly}" "${_rxbin}"
+        COMMAND "${RXDAS}" ${_rxdas_flags} -o "${_disassembly}" "${_rxbin}"
         WORKING_DIRECTORY "${WORKING_DIRECTORY}/${CASE}"
         RESULT_VARIABLE _rxdas_rc
         OUTPUT_VARIABLE _rxdas_out
@@ -78,6 +88,9 @@ function(_count REGEX EXPECTED DESCRIPTION)
 endfunction()
 
 function(_require_debug REGEX DESCRIPTION)
+    if(DEFINED CHECK_NATIVE_DEBUG AND NOT CHECK_NATIVE_DEBUG)
+        return()
+    endif()
     if(NOT _rxas_err MATCHES "${REGEX}")
         message(FATAL_ERROR
                 "Expected ${DESCRIPTION}: ${REGEX}\n"
@@ -167,7 +180,12 @@ elseif(CASE STREQUAL "compare_branch")
     _count("${_line_prefix}ieq[ \t]+r5,r1,3[3489]${_line_suffix}" 4 "compares retained for deprecated trim or observable call windows")
     _require("${_line_prefix}ieq[ \t]+r5,r1,40${_line_suffix}" "compare observed through a LINKed call-window register")
     foreach(_value IN ITEMS 41 42 43)
-        _require("${_line_prefix}ieq[ \t]+r5,r1,${_value}${_line_suffix}" "unproved counted window retains its possible Boolean observation")
+        if(EXPECT_EXACT_CALL_CAPTURE AND NOT _value EQUAL 42)
+            _require("${_line_prefix}beq[ \t]+[^,\n]+,r1,${_value}${_line_suffix}" "exact private count snapshot excludes the Boolean from the argument window")
+            _forbid("${_line_prefix}ieq[ \t]+r5,r1,${_value}${_line_suffix}" "comparison whose Boolean lies outside the exact counted window")
+        else()
+            _require("${_line_prefix}ieq[ \t]+r5,r1,${_value}${_line_suffix}" "unproved counted window retains its possible Boolean observation")
+        endif()
     endforeach()
     foreach(_procedure IN ITEMS case_call_count_exact_window case_call_count_argument_alias case_call_count_result_alias)
         _require_debug("compare-branch-proof procedure=${_procedure}[^\n]*reason=call-window-observed" "count capture remains unproved for ${_procedure}")
@@ -179,7 +197,12 @@ elseif(CASE STREQUAL "compare_branch")
     foreach(_cmp IN ITEMS ine ilt ilte igte)
         _forbid("${_line_prefix}${_cmp}[ \t]+" "unfused compare ${_cmp}")
     endforeach()
-    _count("${_line_prefix}brt[ \t]+" 16 "conditional branches that still read an observed, unsafe or deferred boolean")
+    set(_retained_brt 16)
+    if(EXPECT_EXACT_CALL_CAPTURE)
+        # The two additional BEQs replace the corresponding Boolean branches.
+        set(_retained_brt 14)
+    endif()
+    _count("${_line_prefix}brt[ \t]+" ${_retained_brt} "conditional branches that still read an observed, unsafe or deferred boolean")
     _forbid("${_line_prefix}brf[ \t]+" "unfused conditional branch brf")
     _count("${_line_prefix}\\.traceevent[^\n]*\"O\"" 5 "retained unrelated or still-live operation trace events")
     foreach(_deleted IN ITEMS result-delete multi-delete-a multi-delete-b mixed-delete in-place-result-delete)
@@ -188,6 +211,8 @@ elseif(CASE STREQUAL "compare_branch")
     foreach(_retained IN ITEMS unrelated-keep mixed-unrelated-keep-a mixed-unrelated-keep-b late-result-keep live-result-keep)
         _require("${_retained}" "retained TRACE event ${_retained}")
     endforeach()
+    _require("case_ieq_brt_unrelated_trace\\(\\)[^\n]*\n[ \t\n]*\\.traceevent[^\n]*\"unrelated-keep\"[^\n]*\n[ \t\n]*beq[ \t]+[^,\n]+,r1,r2" "unrelated TRACE executes before the fused branch at the original branch site")
+    _require("case_ieq_brt_mixed_trace\\(\\)[^\n]*\n[ \t\n]*\\.traceevent[^\n]*\"mixed-unrelated-keep-a\"[^\n]*\n[ \t\n]*\\.traceevent[^\n]*\"mixed-unrelated-keep-b\"[^\n]*\n[ \t\n]*beq[ \t]+[^,\n]+,r1,r2" "both unrelated TRACE events execute in order before the fused branch")
     _require_debug("compare-branch-proof[^\n]*reason=trace-observed" "TRACE-observed compare-fusion rejection")
     _require_debug("compare-branch-proof[^\n]*reason=call-window-observed" "call-window compare-fusion rejection")
     _require_debug("compare-branch-proof[^\n]*reason=destination-observable" "aliased or overlapping destination rejection")
@@ -232,6 +257,21 @@ elseif(CASE STREQUAL "joined_key_private_local_noopt")
     _require("${_line_prefix}stemget[ 	]+r4,r0,r3${_line_suffix}" "unoptimised repeated consumer")
     _require("seed-key" "unoptimised seed TRACE")
     _require("repeated-key" "unoptimised repeated-key TRACE")
+elseif(CASE STREQUAL "fast_alias_frame")
+    _require("PROC[ \t]+@[^\n]*first_entry\\(\\)[ \t]+\\(locals=11\\)" "earlier alias pool frame grown by common delta3")
+    _require("PROC[ \t]+@[^\n]*second_entry\\(\\)[ \t]+\\(locals=13\\)" "tail alias pool frame grown by the same delta3")
+    _count("${_line_prefix}concat[ \t]+r10,\"Key\\.\",r1${_line_suffix}" 1 "one fresh cache cell owned by both alias frames")
+    _require("\\.traceevent[^\n]*\"r\"[ \t]+10[^\n]*seed-key" "seed TRACE retargeted to the new cell")
+    _forbid("\\.traceevent[^\n]*repeated-key" "eliminated repeated-key TRACE")
+    if(NOT DEFINED VM OR "${VM}" STREQUAL "")
+        message(FATAL_ERROR "fast_alias_frame requires its ordinary VM runtime oracle")
+    endif()
+    execute_process(COMMAND "${VM}" --no-autoload "${_rxbin}"
+        RESULT_VARIABLE _runtime_status OUTPUT_VARIABLE _runtime_out ERROR_VARIABLE _runtime_err)
+    string(REPLACE "\r\n" "\n" _runtime_out "${_runtime_out}")
+    if(NOT _runtime_status STREQUAL "0" OR NOT _runtime_out STREQUAL "ARG:7:value\nG:8:value\n")
+        _optimizer_fail("Alias frame runtime failed (${_runtime_status})\n${_runtime_out}\n${_runtime_err}")
+    endif()
 elseif(CASE STREQUAL "joined_key_fixed_point_private_local")
     _require("joined_key_fixed_point_private_local\\(\\)[ \t]+\\.locals=9" "one RXAS-provisioned private local across optimizer epochs")
     _count("${_line_prefix}concat[ \t]+r8,\"Key\\.\",r1${_line_suffix}" 1 "single retained private-local key materialisation")

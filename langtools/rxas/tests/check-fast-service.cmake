@@ -1,0 +1,42 @@
+cmake_minimum_required(VERSION 3.24)
+foreach(_required IN ITEMS VM CLIENT PROVIDER COMMAND_FILE WORK)
+  if(NOT DEFINED ${_required} OR "${${_required}}" STREQUAL "")
+    message(FATAL_ERROR "Missing ${_required}")
+  endif()
+endforeach()
+file(MAKE_DIRECTORY "${WORK}")
+set(_image "${WORK}/service.rxbin")
+execute_process(COMMAND "${VM}" --no-autoload "${CLIENT}" "${PROVIDER}" -a "${_image}"
+  RESULT_VARIABLE _status OUTPUT_VARIABLE _out ERROR_VARIABLE _err)
+string(REPLACE "\r\n" "\n" _out "${_out}")
+if(NOT _status STREQUAL "0" OR NOT _out STREQUAL "RXAS_OFF_SERVICE_INSTALLED|PASS\nRXAS_FAST_SERVICE_INSTALLED|PASS\n")
+  message(FATAL_ERROR "Public assembly service failed (${_status})\n${_out}\n${_err}")
+endif()
+execute_process(COMMAND "${VM}" --no-autoload "${_image}"
+  RESULT_VARIABLE _status OUTPUT_VARIABLE _out ERROR_VARIABLE _err)
+string(REPLACE "\r\n" "\n" _out "${_out}")
+if(NOT _status STREQUAL "0" OR NOT _out STREQUAL "42\n")
+  message(FATAL_ERROR "Independent service output failed (${_status})\n${_out}\n${_err}")
+endif()
+
+# Invalid selectors must be diagnosed before nonexistent input is opened, and
+# every refusal must preserve the already published destination.
+set(_destination "${WORK}/last-good.rxbin")
+file(WRITE "${_destination}" "last-good")
+foreach(_options IN ITEMS "--opt-level;2" "--opt-level;1;-n" "--opt-work;0" "--opt-bytes;0")
+  execute_process(COMMAND "${COMMAND_FILE}" ${_options} -o "${_destination}" "${WORK}/missing.rxas"
+    RESULT_VARIABLE _status OUTPUT_VARIABLE _out ERROR_VARIABLE _err)
+  file(READ "${_destination}" _retained)
+  if(NOT _status STREQUAL "2" OR NOT _out MATCHES "LL_RXAS_OPTIONS:" OR NOT _retained STREQUAL "last-good")
+    message(FATAL_ERROR "Invalid options did not refuse atomically: ${_options}\n${_status}\n${_out}\n${_err}")
+  endif()
+endforeach()
+set(_source "${WORK}/source.rxas")
+file(WRITE "${_source}" "main() .locals=1\nload r0,42\nitos r0\nsay r0\nret 0\n")
+execute_process(COMMAND "${COMMAND_FILE}" --opt-level 1 --opt-work 1 -o "${_destination}" "${_source}"
+  RESULT_VARIABLE _status OUTPUT_VARIABLE _out ERROR_VARIABLE _err)
+file(READ "${_destination}" _retained)
+if(NOT _status STREQUAL "1" OR NOT _out MATCHES ": limit[|]" OR NOT _retained STREQUAL "last-good")
+  message(FATAL_ERROR "CLI optimizer refusal did not preserve last-good output\n${_status}\n${_out}\n${_err}")
+endif()
+message(STATUS "RXAS_FAST_SERVICE|PASS")

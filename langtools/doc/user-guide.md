@@ -3170,7 +3170,7 @@ The core `rxfnsl.rxbin` image supplies parsing, trees, `llir` and
 | Prepare compiler-owned inline entry/exit mechanics | `llrxasinline` | `rxfnsl-rxas.rxbin` | `rxfnsl_rxas` |
 | Construct and analyse typed RXAS, normalize or clean it up | `lltarget`, `lltargettransfer`, `lltargetcfg`, `lltargetflow`, `llrxasssa`, `lltargetcleanup` | `rxfnsl-target.rxbin` | `rxfnsl_target` |
 | Read or render ordinary RXAS text | `llrxasinput`, `llrxasoutput` | `rxfnsl-target-io.rxbin` | `rxfnsl_target_io` |
-| Assemble public RXAS to RXBIN 007 with optimization OFF | `llrxasassemble` | `rxfnsl-rxas-assemble.rxbin` | `rxfnsl_rxas_assemble` |
+| Assemble public RXAS to RXBIN 007, OFF or explicit fast optimization | `llrxasassemble` | `rxfnsl-rxas-assemble.rxbin` | `rxfnsl_rxas_assemble` |
 | Run admitted IR with host-defined operations | `llirexecute` | `rxfnsl-execute.rxbin` | `rxfnsl_execute` |
 
 Analysis depends on core; execution depends on core and analysis. The RXAS
@@ -3219,12 +3219,32 @@ rxvm application.rxbin
 is required and used exactly. The command accepts the current public RXAS
 syntax, preserving physical procedure aliases/fallthrough, registers,
 instructions, literal bits and metadata. No native assembler, optimizer,
-point-flow analysis or register assignment runs when it assembles a file.
+point-flow analysis or register assignment runs on that default route.
 The native toolchain bootstraps the research implementation.
+
+`--opt-level 0|1` explicitly selects OFF or the fast shared Level L optimizer;
+`-n` is an alias for 0. Repeated/conflicting level selectors are errors.
+Level 1 preserves physical source admission and uses symbolic resolved records
+before final layout; it does not delegate to native RXAS. Its local/CFG/semantic
+families follow the native-default contract and bounds. Selected local family,
+physical, runtime, limit/reuse and installed-consumer checks are qualified;
+remaining limits and wider scope belong to the
+[toolchain plan](../../research/level-l/toolchain/PLAN.md#current-action--fast-legacy-equivalent-rxas-level-1).
+The maintained generated G input and Sieve refuse at the ordinary 1M
+optimizer-work allowance. Sieve's manual performance request explicitly uses
+2M; G still refuses at that cap. Increase allowances only explicitly for the
+request; no automatic scaling, retry or completion guarantee applies. Assembly
+cost and emitted-program runtime remain distinct, without a general speed claim.
+The separate text optimizer's `current|ssa` engines retain their explicit names;
+they are not implied higher numeric levels.
 
 `--work N` and `--bytes N` select positive decimal construction caps, defaulting
 to 1,000,000 work units and 64MiB logical bytes. A larger authored input may
 need an explicit larger cap; a refusal never retries with another allowance.
+`--opt-work N` and `--opt-bytes N` separately bound a complete level-1 optimizer
+request, also defaulting to 1M/64MiB. They do not raise or consume the assembly
+owner's cap, and no optimizer owner runs at level 0. Command diagnostics report
+both owners and their summed totals; an optimizer refusal has no OFF fallback.
 Grammar/parser policy and the common codec's format/graph checks remain separate.
 Reported logical work and bytes are not whole-process CPU or memory measurements.
 Invalid input, limits and publication failure return nonzero and preserve an
@@ -3236,9 +3256,10 @@ and link the selected assembler image plus its documented dependency closure.
 The installed library client can select the installed `bin/providers`
 directory with the VM's `--provider-path`; the packed `llrxas` command already
 contains its providers.
-This is the research milestone's OFF route. Legacy-equivalent optimization,
-advanced optimization, new platforms and production replacement are separate
-work in the [toolchain plan](../../research/level-l/toolchain/PLAN.md#current-action--research-rxas-milestone-1-optimization-off).
+The research [OFF milestone](../../research/level-l/toolchain/PLAN.md#current-action--research-rxas-milestone-1-optimization-off)
+and the completed selected local [level-1 increment](../../research/level-l/toolchain/PLAN.md#current-action--fast-legacy-equivalent-rxas-level-1)
+have distinct qualification scopes. Advanced optimization, new platforms and
+production replacement remain separate future work.
 
 <a id="rxas-cleanup-and-analysis-strategies"></a>
 

@@ -6,7 +6,9 @@ main() .locals=4
     brt joined,r0
     load r0,0
 joined:
-    load r3,0
+    * SAY_REG observes the string component and remains a host callback point.
+    * Its explicit empty string emits one blank line before the PASS marker.
+    load r3,""
     say r3
     brt success,r0
     say "FAIL: lost live bool"

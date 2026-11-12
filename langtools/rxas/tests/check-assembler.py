@@ -261,10 +261,12 @@ def main():
             generated = work / 'installed-service-output.rxbin'
             report = run([tool('rxbvm'), '--no-autoload', linked, provider,
                           '-a', generated])
-            assert report.stdout.replace(b'\r\n', b'\n') == b'RXAS_OFF_SERVICE_INSTALLED|PASS\n', report.stdout
+            assert report.stdout.replace(b'\r\n', b'\n') == (
+                b'RXAS_OFF_SERVICE_INSTALLED|PASS\nRXAS_FAST_SERVICE_INSTALLED|PASS\n'), report.stdout
             assert generated.read_bytes()[:8] == b'cReXx007'
             execute('installed-service-output', [generated], b'42\n', library=runtime[0])
             print('RXAS_OFF_SERVICE_INSTALLED|PASS')
+            print('RXAS_FAST_SERVICE_INSTALLED|PASS')
             return
 
         if args.installed:

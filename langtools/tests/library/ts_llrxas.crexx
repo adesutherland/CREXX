@@ -29,6 +29,7 @@ main: procedure = .int
   failures = failures + check(catalog.contextwrites(numericop) = 1 & catalog.contextwrites(stringop) = 0 & catalog.contextreads(loadop) = 0,'context masks distinguish numeric setup from ordinary instructions')
   addop = catalog.find('iadd','RRR')
   failures = failures + check(catalog.signalstate(addop) = 1 & catalog.signalphase(addop) = 1 & catalog.signalnames(addop) = 'OVERFLOW_UNDERFLOW','checked integer addition signals before writing')
+  failures = failures + check(catalog.ignoredsuccessor(catalog.find('bctp','LR')) = 0 & catalog.ignoredsuccessor(catalog.find('inc','R')) = -1,'fused ignored-signal branch and ordinary lexical skip keep distinct continuations')
   sayop = catalog.find('say','R')
   failures = failures + check(catalog.signalstate(sayop) = 2,'native unknown host signal stays unknown')
 

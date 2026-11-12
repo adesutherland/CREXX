@@ -2216,6 +2216,11 @@ builder: class
   error: method = .string
     store_ref = reference _store; store = dereference store_ref
     return store.error()
+  /** Current cumulative logical arena reservation, for a caller's bounded
+   * construction/publication handoff; not capacity or process memory. */
+  bytes: method = .int
+    store_ref = reference _store; store = dereference store_ref
+    return store.bytes()
 
 /** Immutable published graph; returning handles does not copy record buffers. */
 module: class

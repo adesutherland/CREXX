@@ -10,14 +10,23 @@ import llfileoutput
 
 main: procedure = .int
   arg argv = .string[]
-  if argv[0] < 2 | argv[0] > 3 then do; call usage(); return 2; end
+  if argv[0] < 2 | argv[0] > 6 then do; call usage(); return 2; end
   repeats = 3
-  if argv[0] = 3 then do
+  level = 0; optwork = 1000000; optbytes = 67108864
+  if argv[0] >= 3 then do
     if argv[3] == '' | length(argv[3]) > 2 then do; call usage(); return 2; end
     if verify(argv[3],'0123456789') <> 0 then do; call usage(); return 2; end
     repeats = argv[3] as .int
   end
   if repeats < 1 | repeats > 32 then do; call usage(); return 2; end
+  if argv[0] >= 4 then do
+    if argv[4] == '0' then level = 0
+    else if argv[4] == '1' then level = 1
+    else do; call usage(); return 2; end
+  end
+  if argv[0] >= 5 then optwork = positivecap(argv[5])
+  if argv[0] >= 6 then optbytes = positivecap(argv[6])
+  if optwork < 1 | optbytes < 1 then do; call usage(); return 2; end
   sourcefile = argv[1]; destination = argv[2]
   if sourcefile == '' | destination == '' then do; call usage(); return 2; end
   source = .binary; sourcebytes = .int; name = .string
@@ -38,9 +47,11 @@ main: procedure = .int
     ended = time('us'); prepare_us = ended - started
     if prepare_us < 0 then prepare_us = prepare_us + 86400000000
     say 'RXAS_SERVICE_PREP|input_bytes=' || sourcebytes || '|read_us=' || read_us || '|prepare_us=' || prepare_us || '|repeats=' || repeats || '|work_cap=1000000|byte_cap=67108864'
+    if level = 1 then say 'RXAS_SERVICE_LEVEL|level=1|opt_work_cap=' || optwork || '|opt_byte_cap=' || optbytes
     do iteration = 1 to repeats
       started = time('us')
-      assembled = assembler_service.assemble(source,name,'rxas-service:' || name,1000000,67108864)
+      if level = 0 then assembled = assembler_service.assemble(source,name,'rxas-service:' || name,1000000,67108864)
+      else assembled = assembler_service.assemble(source,name,'rxas-service:' || name,1000000,67108864,,1,optwork,optbytes)
       ended = time('us'); assembly_us = ended - started
       if assembly_us < 0 then assembly_us = assembly_us + 86400000000
       if assembled.status() <> 'ok' then do
@@ -63,6 +74,7 @@ main: procedure = .int
       if publish_us < 0 then publish_us = publish_us + 86400000000
       if message <> '' then do; say 'FAIL|publication|' || message; return 1; end
       say 'RXAS_SERVICE_SAMPLE|iteration=' || iteration || '|assemble_us=' || assembly_us || '|publish_us=' || publish_us || '|work=' || assembled.usedwork() || '|bytes=' || assembled.usedbytes() || '|output_bytes=' || output.bytes()
+      if level = 1 then say 'RXAS_SERVICE_STAGE|iteration=' || iteration || '|assembly_work=' || assembled.assemblywork() || '|assembly_bytes=' || assembled.assemblybytes() || '|optimization_work=' || assembled.optimizationwork() || '|optimization_bytes=' || assembled.optimizationbytes()
     end
   on signal as problem
     say 'FAIL|' || problem.name() || '|' || problem.message()
@@ -72,8 +84,20 @@ main: procedure = .int
   return 0
 
 usage: procedure = .void
-  say 'Usage: levell_rxas_assemble input.rxas output.rxbin [repeats=3, maximum 32]'
+  say 'Usage: levell_rxas_assemble input.rxas output.rxbin [repeats=3 [level=0 [optwork=1000000 [optbytes=67108864]]]]'
+  say 'Repetitions are 1..32; levels are 0/1. Work counters are logical accounting, not phase clocks.'
   return
+
+positivecap: procedure = .int
+  arg text = .string
+  value = 0
+  do i = 1 to length(text)
+    digit = pos(substr(text,i,1),'0123456789') - 1
+    if digit < 0 then return 0
+    if value > (9223372036854775807 - digit) <idiv> 10 then return 0
+    value = value * 10 + digit
+  end
+  return value
 
 /** Stable logical source identity, independent of baseline/candidate paths. */
 basename: procedure = .string

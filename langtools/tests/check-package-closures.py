@@ -173,12 +173,17 @@ def main():
     assembler_private = sdk / 'target/io/assembler-linked/rxfnsl-rxas-assemble.rxbin'
     if assembler_private.is_file():
         inputs, selectors, output = control(sdk / 'target/io/assembler.ctl')
-        assert selectors == {'llrxasassemble'} == {path.stem for path in inputs}
+        assembler_members = {'llrxasmachine', 'llrxaslegacyproof', 'llrxaslegacy',
+                             'llrxasassemble'}
+        assert selectors == assembler_members == {path.stem for path in inputs}
+        assert all(path.parent == sdk / 'target/io' for path in inputs)
         assert output == sdk / 'target/io/assembler-linked/rxfnsl-rxas-assemble'
         assert digest(assembler_private) == digest(assembler_image), 'stale published assembler image'
-        source_imports([ROOT / 'lib/rxfnsl/target/io/llrxasassemble.crexx'],
-                       core | {'rxfnsb', 'llrxas', 'llrxascatalog', 'llrxasinput',
-                               'llrxasrecords', 'llbincodec'})
+        source_imports([ROOT / 'lib/rxfnsl/target/io' / (name + '.crexx')
+                        for name in assembler_members],
+                       core | ANALYSIS | assembler_members |
+                       {'rxfnsb', 'llrxas', 'llrxascatalog', 'llrxasinput',
+                        'llrxasrecords', 'llbincodec'})
         imports(sdk / 'target/io/assembler-imports', [base, core_image, analysis_image,
                 build / 'bin/rxfnsl-rxas.rxbin', build / 'bin/rxfnsl-target.rxbin',
                 build / 'bin/rxfnsl-target-io.rxbin',

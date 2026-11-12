@@ -3,6 +3,15 @@ options levelb
 namespace llrxasrecords expose operand record module builder stringlength stringbytes
 import rxfnsb
 
+/* Content identities qualify the physical snapshot across ordinary copies. */
+identities: initialiser expose physical_serial
+  physical_serial = 0
+  return
+nextidentity: procedure = .int expose physical_serial
+  if physical_serial = 9223372036854775807 then assembler signal "ERROR","LL_RXAS_OWNER: physical identities exhausted"
+  physical_serial = physical_serial + 1
+  return physical_serial
+
 /** A source operand. Registers have bank/index coordinates, never invented
  * analysis slots. F/D/C/B retain their literal spelling for the single binder. */
 operand: class
@@ -73,10 +82,12 @@ module: class
   _offset = .int
   _work = .int
   _bytes = .int
+  _identity = .int
   *: factory
     arg name = .string, artifact = .string, source = .binary, records = .llrxasrecords..record[], globals = .int, status = .int, message = .string, offset = .int, work = .int, bytes = .int
     _name = name; _artifact = artifact; _source = source; _globals = globals
     _status = status; _message = message; _offset = offset; _work = work; _bytes = bytes
+    _identity = nextidentity()
     if status = 0 then _records = records
     return
   valid: method = .int
@@ -105,6 +116,9 @@ module: class
     return _work
   usedbytes: method = .int
     return _bytes
+  /** Fresh physical content identity; an ordinary value copy preserves it. */
+  identity: method = .int
+    return _identity
 
 /** One request's bounded construction owner. Parser policies remain separate;
  * charged logical storage is not a process RSS or callback CPU measurement. */

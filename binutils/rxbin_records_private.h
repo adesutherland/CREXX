@@ -34,4 +34,11 @@ int rxbin_encode_resolved_module(const rxbin_resolved_module *input,
                                 rxbin_byte_buffer *output,
                                 size_t *reserved_bytes);
 
+/* Admit the original resolved module's metadata before optional edits can
+ * remove it. Reuses the exact materializer and ordinary metadata validator;
+ * emits no image and constructs no semantic graph. Status/borrow/limit rules
+ * are the same as above; reserved_bytes reports the admitted native pool/cells. */
+int rxbin_validate_resolved_module(const rxbin_resolved_module *input,
+                                  size_t *reserved_bytes);
+
 #endif

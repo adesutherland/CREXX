@@ -126,6 +126,45 @@ if(BUILD_TESTING AND TARGET rxbvm)
   crexx_register_test_prep_targets(TESTS llrxas_off_panel_rxbvm
     TARGETS ${_assembler_panel_prep})
 
+  # Minimum service/frontier control is reusable before the early Release
+  # checkpoint. The eight curated family groups are the later finite panel.
+  set(_fast_service "${CMAKE_CURRENT_BINARY_DIR}/assembly-service")
+  crexx_add_fixture_command(OUTPUT "${_fast_service}-linked.rxbin"
+    BYPRODUCTS "${_fast_service}.rxas" "${_fast_service}.rxbin"
+    COMMAND $<TARGET_FILE:rxc> -x --no-exe-import
+      -i "${CMAKE_CURRENT_BINARY_DIR}/assembler-imports" -o "${_fast_service}"
+      "${CMAKE_CURRENT_SOURCE_DIR}/tests/assembler-installed.crexx"
+    COMMAND $<TARGET_FILE:rxas> "${_fast_service}"
+    COMMAND $<TARGET_FILE:rxlink> -o "${_fast_service}-linked"
+      "${_fast_service}.rxbin" ${_assembler_images}
+    DEPENDS rxc rxas rxlink llrxas_command_imports ${_assembler_imports}
+      "${CMAKE_CURRENT_SOURCE_DIR}/tests/assembler-installed.crexx" VERBATIM)
+  add_custom_target(llrxas_assembly_service DEPENDS "${_fast_service}-linked.rxbin")
+  add_test(NAME llrxas_fast_service_rxbvm COMMAND ${CMAKE_COMMAND}
+    "-DVM=$<TARGET_FILE:rxbvm>" "-DCLIENT=${_fast_service}-linked.rxbin"
+    "-DPROVIDER=${CMAKE_BINARY_DIR}/bin/providers/rxllbincodec.rxplugin"
+    "-DCOMMAND_FILE=$<TARGET_FILE:llrxas>"
+    "-DWORK=${CMAKE_CURRENT_BINARY_DIR}/checks/fast-service"
+    -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/check-fast-service.cmake")
+  set_tests_properties(llrxas_fast_service_rxbvm PROPERTIES
+    TIMEOUT 300 RUN_SERIAL TRUE LABELS "level-l;research;rxas;fast;component")
+  crexx_register_test_prep_targets(TESTS llrxas_fast_service_rxbvm
+    TARGETS llrxas_assembly_service llrxas rxbvm)
+  foreach(_fast_group IN ITEMS local control storage components comparison mapping guards joined)
+    set(_fast_test "llrxas_fast_${_fast_group}_rxbvm")
+    add_test(NAME "${_fast_test}" COMMAND ${CMAKE_COMMAND}
+      "-DRXAS=$<TARGET_FILE:llrxas>" "-DRXDAS=$<TARGET_FILE:rxdas>"
+      "-DRXLINK=$<TARGET_FILE:rxlink>" "-DVM=$<TARGET_FILE:rxbvm>"
+      "-DLIBRARY=${CMAKE_BINARY_DIR}/bin/library.rxbin"
+      "-DSOURCE_ROOT=${CMAKE_SOURCE_DIR}/tests/rxas_optimizer"
+      "-DWORK=${CMAKE_CURRENT_BINARY_DIR}/checks/fast/${_fast_group}"
+      "-DGROUP=${_fast_group}" -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/check-fast-families.cmake")
+    set_tests_properties("${_fast_test}" PROPERTIES
+      TIMEOUT 600 RUN_SERIAL TRUE LABELS "level-l;research;rxas;fast;component")
+    crexx_register_test_prep_targets(TESTS "${_fast_test}"
+      TARGETS llrxas rxdas rxlink rxbvm library)
+  endforeach()
+
   add_test(NAME llrxas_off_installed_rxbvm COMMAND ${CMAKE_COMMAND}
     "-DCOMMAND_BUILD=${CMAKE_CURRENT_BINARY_DIR}" "-DCOMMAND_FILE=$<TARGET_FILE:llrxas>"
     "-DCONFIG=$<CONFIG>" "-DPYTHON=${Python3_EXECUTABLE}"

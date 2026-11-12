@@ -1,6 +1,7 @@
 /* cREXX License (MIT). Build-time SDK view of the owning native metadata. */
 #include "rxdefs.h"
 #include "rxvmentry.h"
+#include "../assembler/rxas_local_rules.h"
 
 #include <ctype.h>
 #include <stdio.h>
@@ -24,6 +25,56 @@ static void quoted(FILE *out, const char *text) {
         if (*text == '\'') fputc('\'', out);
     }
     fputc('\'', out);
+}
+
+/* The native table is declarative input, not an optimizer service. Resolve
+ * its finite patterns against the same opcode/format authority at build time. */
+static int local_pattern_opcode(const instruction_pattern *pattern) {
+    int opcode;
+    size_t operand;
+    size_t count;
+    if (pattern->inst_type != OP_CODE) return -1;
+    count = pattern_operand_count(pattern);
+    for (opcode = 0; opcode < OP_MAX_INSTRUCTIONS; ++opcode) {
+        const OpInfo *op = &op_table[opcode];
+        size_t i = 0;
+        if (rxop_format_operand_count(op->format) != count) continue;
+        while (pattern->instruction[i] && op->mnemonic[i] &&
+               op->mnemonic[i] != '_' &&
+               toupper((unsigned char)pattern->instruction[i]) ==
+                       toupper((unsigned char)op->mnemonic[i])) ++i;
+        if (pattern->instruction[i] ||
+            (op->mnemonic[i] && op->mnemonic[i] != '_')) continue;
+        for (operand = 0; operand < count; ++operand) {
+            operand_pattern field = pattern_operand(pattern, operand);
+            OperandType wanted;
+            switch (field.type) {
+                case 'r': case 'R': case 'G': case 'A': wanted = OP_REG; break;
+                case 'i': wanted = OP_INT; break;
+                case 'l': case 'b': wanted = OP_ID; break;
+                default: return -1;
+            }
+            if (rxop_format_operand_type(op->format, operand) != wanted) break;
+        }
+        if (operand == count) return opcode;
+    }
+    return -1;
+}
+
+static int local_patterns_valid(void) {
+    size_t step;
+    for (step = 0; step < sizeof(rules) / sizeof(rules[0]); ++step) {
+        const instruction_pattern *patterns[3] = {
+                &rules[step].in, &rules[step].out, &rules[step].out2};
+        size_t i;
+        if (rules[step].flag == END_OF_RULE) continue;
+        for (i = 0; i < 3; ++i) {
+            if (pattern_operand_count(patterns[i]) > 9) return 0;
+            if (patterns[i]->inst_type == OP_CODE &&
+                local_pattern_opcode(patterns[i]) < 0) return 0;
+        }
+    }
+    return 1;
 }
 
 typedef struct { int code; const char *name; const char *response; } EntrySignal;
@@ -195,7 +246,8 @@ static const Query queries[] = {
     {"integerbranchleft", 123, 1}, {"integerbranchright", 124, 1},
     {"flagrule", 125, 0}, {"flagtarget", 126, 1}, {"flagsource", 127, 1},
     {"flagliteral", 128, 1}, {"flagmaskoperand", 129, 1}, {"flagmaskfixed", 130, 1},
-    {"executioncontinuations", 131, 1}
+    {"executioncontinuations", 131, 1},
+    {"executionstate", 132, 1}, {"executionphase", 133, 1}
 };
 
 static int compare_lookup(const void *a, const void *b) {
@@ -211,6 +263,78 @@ static void hex_file(FILE *out, FILE *input) {
 static void hex_u32(FILE *out, uint32_t value) {
     unsigned int i;
     for (i = 0; i < 4; ++i) fprintf(out, "%02X", (value >> (i * 8)) & 255u);
+}
+
+static size_t local_rule_count(void) {
+    size_t step;
+    size_t count = 0;
+    for (step = 0; step + 1 < sizeof(rules) / sizeof(rules[0]); ++step)
+        if (rules[step].flag == END_OF_RULE) ++count;
+    return count;
+}
+
+static size_t local_step_count(void) {
+    size_t step;
+    size_t count = 0;
+    for (step = 0; step < sizeof(rules) / sizeof(rules[0]); ++step)
+        if (rules[step].flag != END_OF_RULE) ++count;
+    return count;
+}
+
+static void hex_local_pattern(FILE *out, const instruction_pattern *pattern) {
+    size_t operand;
+    size_t count = pattern_operand_count(pattern);
+    hex_u32(out, (uint32_t)pattern->inst_type);
+    hex_u32(out, (uint32_t)local_pattern_opcode(pattern));
+    hex_u32(out, (uint32_t)count);
+    for (operand = 0; operand < 9; ++operand) {
+        operand_pattern field = {0, 0};
+        if (operand < count) field = pattern_operand(pattern, operand);
+        hex_u32(out, (unsigned char)field.type);
+        hex_u32(out, (uint32_t)field.number);
+    }
+}
+
+/* Private in-memory pattern data: rule ranges followed by 256-byte steps.
+ * Existing catalogue/image formats are unchanged. Both matchers consume the
+ * one declarative rule owner, with independent native and B algorithms. */
+static void hex_local_program(FILE *out) {
+    size_t step;
+    size_t first = 0;
+    size_t count = 0;
+    hex_u32(out, (uint32_t)local_rule_count());
+    hex_u32(out, (uint32_t)local_step_count());
+    for (step = 0; step + 1 < sizeof(rules) / sizeof(rules[0]); ++step) {
+        if (rules[step].flag == END_OF_RULE) {
+            hex_u32(out, (uint32_t)first);
+            hex_u32(out, (uint32_t)count);
+            first += count;
+            count = 0;
+        }
+        else ++count;
+    }
+    for (step = 0; step < sizeof(rules) / sizeof(rules[0]); ++step) {
+        if (rules[step].flag == END_OF_RULE) continue;
+        hex_u32(out, (uint32_t)rules[step].flag);
+        hex_local_pattern(out, &rules[step].in);
+        hex_local_pattern(out, &rules[step].out);
+        hex_local_pattern(out, &rules[step].out2);
+    }
+}
+
+static void hex_branch_fusions(FILE *out) {
+    int opcode;
+    for (opcode = 0; opcode < OP_MAX_INSTRUCTIONS; ++opcode) {
+        int branch;
+        for (branch = 0; branch < 2; ++branch) {
+            RxOpCompareBranchFusion fusion;
+            int found = rxop_compare_branch_fusion(
+                    opcode, branch ? OP_BRF_ID_REG : OP_BRT_ID_REG, &fusion);
+            hex_u32(out, found ? (uint32_t)fusion.fused_opcode : UINT32_MAX);
+            hex_u32(out, found ? (uint32_t)fusion.left_source_operand + 1u : 0u);
+            hex_u32(out, found ? (uint32_t)fusion.right_source_operand + 1u : 0u);
+        }
+    }
 }
 
 static int replace_output(const char *temporary, const char *output) {
@@ -249,6 +373,10 @@ int main(int argc, char **argv) {
         fputs("invalid VM default-entry inventory\n", stderr);
         return 1;
     }
+    if (!local_patterns_valid()) {
+        fputs("invalid native local RXAS rule inventory\n", stderr);
+        return 1;
+    }
     path_size = strlen(argv[1]) + sizeof(".rows.tmp");
     temporary = malloc(path_size);
     rows_path = malloc(path_size);
@@ -271,7 +399,7 @@ int main(int argc, char **argv) {
     if (!keys) { perror(keys_path); goto cleanup; }
     fputs("/* cREXX License (MIT). Generated; native rxop metadata is the owner. */\n"
           "options levelb\nnamespace llrxascatalog expose catalog\nimport rxfnsb\n\n"
-          "rxas_catalog_constants: procedure expose LL_RXAS_ROWS LL_RXAS_ROWINDEX LL_RXAS_ABIINDEX LL_RXAS_KEYS LL_RXAS_KEYINDEX\n"
+          "rxas_catalog_constants: procedure expose LL_RXAS_ROWS LL_RXAS_ROWINDEX LL_RXAS_ABIINDEX LL_RXAS_KEYS LL_RXAS_KEYINDEX LL_RXAS_LOCAL LL_RXAS_FUSION\n"
           "  /* Exact binary constants share read-only module-pool operands. */\n", out);
     for (opcode = 0; opcode < OP_MAX_INSTRUCTIONS; ++opcode) {
         const OpInfo *op = &op_table[opcode];
@@ -419,10 +547,11 @@ int main(int argc, char **argv) {
                     rxop_frame_control_entry_value_name(rxop_call_frame_control_entry(opcode,
                             (RxOpFrameControlEntryField)i)));
         }
-        fprintf(rows, " %s %u %u %u %u %s %u %u %u %u %u %u\n", rxop_frame_control_state_name(frame_control.state), frame_control.mask,
+        fprintf(rows, " %s %u %u %u %u %s %u %u %u %u %u %u %d %d\n", rxop_frame_control_state_name(frame_control.state), frame_control.mask,
                 (unsigned int)integer_branch.relation, integer_branch.left_operand, integer_branch.right_operand,
                 rxop_flag_rule_name(flag.rule), flag.target_operand, flag.source_operand,
-                flag.literal_operand, flag.mask_operand, flag.mask, execution.continuations);
+                flag.literal_operand, flag.mask_operand, flag.mask, execution.continuations,
+                (int)execution.state, (int)execution.phase);
         row_size[opcode] = (uint32_t)ftell(rows) - row_start[opcode];
     }
     /* Store each native immutable contract once. The opcode row holds only
@@ -470,10 +599,25 @@ int main(int argc, char **argv) {
         hex_u32(out, key_start[entry]); hex_u32(out, key_size[entry]);
         hex_u32(out, (uint32_t)lookup[entry].opcode);
     }
+    fputs("'x as .binary\n  constant LL_RXAS_LOCAL = '", out);
+    hex_local_program(out);
+    fputs("'x as .binary\n  constant LL_RXAS_FUSION = '", out);
+    hex_branch_fusions(out);
     fputs("'x as .binary\n  return\n\ncatalog: class\n  *: factory\n    return\n", out);
     fprintf(out, "  count: method = .int\n    return %d\n", OP_MAX_INSTRUCTIONS);
     fputs("  fingerprint: method = .string\n    return ", out); quoted(out, LL_RXAS_CATALOG_FINGERPRINT);
     fputs("\n  version: method = .string\n    return 'llrxas.catalog.v1'\n"
+          "  /* Preflight before the one owned descriptor slice per opcode. */\n"
+          "  rowextent: method = .int\n    arg opcode = .int\n"
+          "    if opcode < 0 | opcode >= count() then return 0\n"
+          "    return <at..u32>(opcode * 8 + 4) LL_RXAS_ROWINDEX\n"
+          "  row: method = .string\n    arg opcode = .int\n"
+          "    if opcode < 0 | opcode >= count() then return ''\n"
+          "    start = <at..u32>(opcode * 8) LL_RXAS_ROWINDEX\n"
+          "    size = <at..u32>(opcode * 8 + 4) LL_RXAS_ROWINDEX\n"
+          "    slice = .binary\n    assembler bresize slice,size\n"
+          "    assembler bcopy slice,LL_RXAS_ROWS,start\n"
+          "    return slice as .string\n"
           "  field: method = .string\n    arg opcode = .int, column = .int\n"
           "    if opcode < 0 | opcode >= count() then return ''\n"
           "    start = <at..u32>(opcode * 8) LL_RXAS_ROWINDEX\n"
@@ -689,6 +833,10 @@ int main(int argc, char **argv) {
             fprintf(out, "    if opcode < 0 | opcode >= count() then return %u\n", RXOP_CALLBACK_UNKNOWN);
         if (!strcmp(query->name, "executioncontinuations"))
             fprintf(out, "    if opcode < 0 | opcode >= count() then return %u\n", (unsigned int)RXOP_SIGNAL_CONT_ALL);
+        if (!strcmp(query->name, "executionstate"))
+            fprintf(out, "    if opcode < 0 | opcode >= count() then return %u\n", (unsigned int)RXOP_SIGNAL_STATE_UNKNOWN);
+        if (!strcmp(query->name, "executionphase"))
+            fprintf(out, "    if opcode < 0 | opcode >= count() then return %u\n", (unsigned int)RXOP_SIGNAL_PHASE_UNKNOWN);
         if (!strcmp(query->name, "callcausestate") || !strcmp(query->name, "callframestate") ||
                 !strcmp(query->name, "callbackvaluesurface") ||
                 !strcmp(query->name, "callframecontrolstate") || !strcmp(query->name, "framecontrolstate") ||
@@ -765,6 +913,34 @@ int main(int argc, char **argv) {
           "  framepluginownership: method = .string\n    return ", out);
     quoted(out, rxop_frame_plugin_ownership_name(rxop_frame_plugin_ownership()));
     fputc('\n', out);
+    fprintf(out,
+            "  localqueuebound: method = .int\n    return %u\n"
+            "  localqueueextra: method = .int\n    return %u\n"
+            "  localprogramextent: method = .int\n    return %lu\n"
+            "  localprogram: method = .binary\n    return LL_RXAS_LOCAL\n"
+            "  /* Fusion operand ordinals are one-based, like other SDK reads. */\n"
+            "  comparebranch: method = .int\n"
+            "    arg opcode = .int, branch = .int, column = 0\n"
+            "    if opcode < 0 | opcode >= count() | column < 0 | column > 2 then return -1\n"
+            "    selected = .int\n"
+            "    if branch = %d then selected = 0\n"
+            "    else if branch = %d then selected = 1\n"
+            "    else return -1\n"
+            "    return <at..i32>(opcode * 24 + selected * 12 + column * 4) LL_RXAS_FUSION\n",
+            (unsigned int)OPTIMISER_TARGET_MAX_QUEUE_SIZE,
+            (unsigned int)OPTIMISER_QUEUE_EXTRA_BUFFER_SIZE,
+            (unsigned long)(8 + local_rule_count() * 8 + local_step_count() * 256),
+            OP_BRT_ID_REG, OP_BRF_ID_REG);
+    fputs("  /* Zero-based label operand; -1 is lexical ignored-signal skip. */\n"
+          "  ignoredsuccessor: method = .int\n"
+          "    arg opcode = .int\n"
+          "    if opcode < 0 | opcode >= count() then return -2\n",out);
+    for (opcode = 0; opcode < OP_MAX_INSTRUCTIONS; opcode++) {
+        int ignored_operand = rxop_ignored_successor_operand(opcode);
+        if (ignored_operand >= 0)
+            fprintf(out,"    if opcode = %d then return %d\n",opcode,ignored_operand);
+    }
+    fputs("    return -1\n",out);
     program_default_queries(out);
     write_failed = write_failed || ferror(out) || ferror(rows) || ferror(keys);
     if (close_catalog_data(rows, rows_path)) write_failed = 1;

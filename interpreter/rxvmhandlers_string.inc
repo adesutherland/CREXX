@@ -1072,13 +1072,18 @@ RXVM_HANDLER(BCTNM_ID_REG_REG, VM_ADVANCE(3);
 
 RXVM_HANDLER(BCTP_ID_REG, VM_ADVANCE(2);
             DEBUG("TRACE - BCTP R%d,R%d\n", (int)REG_IDX(1), (int)REG_IDX(2));
-            if (!rxinteger_checked_add(op2RI, 1, &op2R->int_value)) {
-                SET_SIGNAL(RXSIGNAL_OVERFLOW_UNDERFLOW);
+            {
+                rxinteger result;
+                if (!rxinteger_checked_add(op2RI, 1, &result)) {
+                    SET_SIGNAL(RXSIGNAL_OVERFLOW_UNDERFLOW);
+                }
+                else {
+                    op2R->int_value = result;
+                }
             }
-            else {
-                VM_SELECT_INDEX(REG_IDX(1), RXVM_TRANSITION_BRANCH);
-
-            }
+            /* INC failure skips its write; the following fused BR still runs.
+             * A selected signal handler may override this continuation. */
+            VM_SELECT_INDEX(REG_IDX(1), RXVM_TRANSITION_BRANCH);
         DISPATCH;
  /* ------------------------------------------------------------------------------------
  *  FndBlnk REG_REG_REG  return first blank after op2[op3]          pej 27 August 2021

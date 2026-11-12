@@ -7,7 +7,7 @@ import llirssa
 import llirssair
 
 main: procedure = .int
-  failures = orderedjoins() + guardedjoin() + cycles() + symbolicjoins() + straightchain() + roots() + typedslots() + refusal()
+  failures = orderedjoins() + guardedjoin() + cycles() + symbolicjoins() + straightchain() + roots() + typedslots() + attributepaths() + refusal()
   say 'failures=' || failures
   return failures
 
@@ -418,6 +418,91 @@ bounded: procedure = .llirssa..graph
   if wordpos(ssa.status(),'invalid limit') > 0 then return ssa
   reducer = .handfacts(); ignored = ssa.solve(reducer)
   return ssa
+
+/** Attribute paths are exact opaque tuples, never owned BASE storage. These
+ * expectations follow independently from two owners, two counts, two effect
+ * leaves and two slots; the same tuple must survive different mapping sites.
+ * The first query deliberately resolves a path inside an outer COPY proof. */
+attributepaths: procedure = .int
+  schema = .llir..schema(); contract = schema.finish()
+  draft = .llir..builder(contract); origin = draft.synthetic('attribute identity hand target')
+  fn = draft.function('paths',contract.voidtype()); entry = fn.block('entry'); call entry.returnvoid(origin)
+  source = draft.finish(); index = .llirgraph..index(reference source)
+  failures = check(index.status() = 'ok','attribute tuple topology verifies')
+  if index.status() <> 'ok' then return failures
+  native = .llirssa..persistent(reference index,'fixture.native.attributes')
+  owner = native.location(fn.id()); otherowner = native.location(fn.id())
+  first = native.location(fn.id()); second = native.location(fn.id()); effect = native.location(fn.id()); external = native.location(fn.id(),1)
+  siteid = native.site(owner,73)
+  initial = native.entry(fn.id()); seed = native.transfer(initial,entry.id())
+  countone = native.value('constant',9,401); counttwo = native.value('constant',9,402)
+  effectone = native.value('write',10,0,0,0,0,1); effecttwo = native.value('write',10,0,0,0,0,2)
+  number = native.value('constant',1,711)
+  ignored = native.integerconstant(401,1); ignored = native.integerconstant(402,2)
+  ignored = native.integerconstant(711,11); ignored = native.integerconstant(403,-1)
+  negative = native.value('constant',1,403); opaque = native.value('constant',1,999)
+  call native.write(seed,initial,owner,9,countone); call native.write(seed,initial,otherowner,9,countone)
+  call native.write(seed,initial,effect,10,effectone)
+  a = native.transfer(seed,entry.id()); call native.mapattribute(a,first,seed,owner,9,effectone,1)
+  b = native.transfer(seed,entry.id()); call native.mapattribute(b,second,seed,owner,9,effectone,1)
+  c = native.transfer(seed,entry.id()); call native.mapattribute(c,second,seed,otherowner,9,effectone,1)
+  d = native.transfer(seed,entry.id()); call native.mapattribute(d,second,seed,owner,9,effectone,2)
+  counted = native.transfer(seed,entry.id()); call native.write(counted,seed,owner,9,counttwo)
+  e = native.transfer(counted,entry.id()); call native.mapattribute(e,second,counted,owner,9,effectone,1)
+  f = native.transfer(seed,entry.id()); call native.mapattribute(f,second,seed,owner,9,effecttwo,1)
+  changed = native.transfer(seed,entry.id()); call native.write(changed,seed,effect,10,effecttwo)
+  cyclic = native.join(entry.id(),2); back = native.transfer(cyclic,entry.id())
+  call native.incoming(cyclic,1,seed); call native.incoming(cyclic,2,back)
+  repeated = native.value('copy',10,0,cyclic,effect,10)
+  g = native.transfer(cyclic,entry.id()); call native.mapattribute(g,second,cyclic,owner,9,repeated,1)
+  mixed = native.join(entry.id(),2); call native.incoming(mixed,1,seed); call native.incoming(mixed,2,changed)
+  differing = native.value('copy',10,0,mixed,effect,10)
+  h = native.transfer(mixed,entry.id()); call native.mapattribute(h,second,mixed,owner,9,differing,1)
+  mappedsite = native.transfer(seed,entry.id()); call native.map(mappedsite,second,'set',0,0,siteid)
+  dynamicbase = native.transfer(seed,entry.id()); call native.map(dynamicbase,owner,'dynamic')
+  dynamicsite = native.transfer(mappedsite,entry.id()); call native.map(dynamicsite,second,'dynamic')
+  dynamicpath = native.transfer(a,entry.id()); call native.map(dynamicpath,first,'dynamic')
+  written = native.transfer(a,entry.id()); call native.write(written,a,first,1,number)
+  captured = native.value('copy',1,0,written,first,1)
+  equalbound = native.nonnegativeatleast(captured,11); higherbound = native.nonnegativeatleast(captured,12)
+  negativebound = native.nonnegativeatleast(negative,0); opaquebound = native.nonnegativeatleast(opaque,0)
+  unequalbound = native.predicate('not',equalbound); lowerbound = native.predicate('not',higherbound); unknownbound = native.predicate('not',opaquebound)
+  localguard = native.nonlocalbase(seed,owner); externalguard = native.nonlocalbase(seed,external)
+  siteguard = native.nonlocalbase(mappedsite,second); pathguard = native.nonlocalbase(a,first)
+  skipped = native.transfer(written,entry.id()); call native.clobber(skipped,written,first,1,higherbound,'target')
+  affected = native.transfer(written,entry.id()); call native.clobber(affected,written,first,1,equalbound,'target')
+  counts = native.join(entry.id(),2); call native.incoming(counts,1,seed); call native.incoming(counts,2,counted)
+  countcapture = native.value('copy',9,0,counts,owner,9); mixedbound = native.nonnegativeatleast(countcapture,0)
+  failures = failures + check(native.freeze(),'attribute histories freeze without point resolution')
+  if native.status() <> 'ok' then do; say native.message(); return failures; end
+  failures = failures + check(native.equivalent(captured,number),'nested source/path/effect proof retains its outer traversal')
+  path = native.storage(a,first); same = native.storage(b,second)
+  failures = failures + check(path > 0 & path = same & native.storagekind(path) = 'attribute','same exact tuple shares one path across mapping sites')
+  failures = failures + check(native.pathowner(path) = owner & native.pathcount(path) = countone & native.patheffect(path) = effectone & native.pathslot(path) = 1,'tuple projection retains exact owner/count/effect/slot identities')
+  cpath = native.storage(c,second); dpath = native.storage(d,second); epath = native.storage(e,second); fpath = native.storage(f,second)
+  failures = failures + check(cpath > 0 & dpath > 0 & epath > 0 & fpath > 0 & cpath <> path & dpath <> path & epath <> path & fpath <> path,'each different tuple coordinate creates a distinct exact path')
+  failures = failures + check(native.uniquevalue(repeated) = effectone & native.storage(g,second) = path,'cyclic effect phi with one real leaf preserves exact path')
+  failures = failures + check(native.uniquevalue(differing) = 0 & native.storage(h,second) = 0 & native.valid(),'mixed reference-effect leaves yield unknown without poisoning valid facts')
+  failures = failures + check(native.storage(mappedsite,second) = siteid & native.storagekind(siteid) = 'site' & native.uniquebase(siteid) = 0 & native.uniquebase(path) = 0,'dynamic sites and attribute paths grant no owned-base proof')
+  failures = failures + check(native.storage(dynamicbase,owner) = owner & native.storage(dynamicsite,second) = 0 & native.storage(dynamicpath,first) = 0,'dynamic mapping invalidation retains BASE but loses SITE and attribute identities')
+  failures = failures + check(native.storageequivalent(path,same) & native.storageequivalent(owner,otherowner) = 0 & native.storagealiases(owner,otherowner) = 0 & native.storagealiases(0,owner),'checked identity and MAY aliases preserve exact and unknown storage duties')
+  failures = failures + check(native.truth(equalbound) = 1 & native.truth(higherbound) = 0 & native.truth(negativebound) = 2 & native.truth(opaquebound) = 2 & native.truth(mixedbound) = 2,'late integer thresholds resolve exact nonnegative tokens without interpreting opaque, mixed or invalid counts')
+  failures = failures + check(native.truth(unequalbound) = 0 & native.truth(lowerbound) = 1 & native.truth(unknownbound) = 2,'three-valued complement preserves true, false and unknown incoming guards')
+  failures = failures + check(native.truth(localguard) = 0 & native.truth(externalguard) = 1 & native.truth(siteguard) = 2 & native.truth(pathguard) = 2,'late local-base guard distinguishes exact local/external roots from dynamic identities')
+  skippedvalue = native.component(skipped,native.storage(skipped,first),1); affectedvalue = native.component(affected,native.storage(affected,first),1)
+  failures = failures + check(native.constant(skippedvalue) = 711 & native.constant(affectedvalue) = 0,'one existing guarded target clobber consumes late count facts at the original source checkpoint')
+  conflicting = .llirssa..persistent(reference index,'fixture.native.integer.conflict')
+  accepted = conflicting.integerconstant(1,1); repeatedinteger = conflicting.integerconstant(1,1); refusedinteger = conflicting.integerconstant(1,2)
+  failures = failures + check(accepted & repeatedinteger & refusedinteger = 0 & conflicting.status() = 'invalid' & native.valid(),'integer registration is idempotent and conflicting meaning preserves the independent owner')
+  heldwork = native.usedwork(); heldbytes = native.usedbytes(); paths = native.metrics('storage.paths')
+  failures = failures + check(paths = 5 & native.usedwork() = heldwork & native.usedbytes() = heldbytes,'passive path inventory is charged only by actual tuple construction')
+  limited = native; ignored = limited.tighten(0,0); refused = limited.storage(a,first)
+  failures = failures + check(ignored & refused = 0 & limited.status() = 'limit' & native.valid(),'query refusal preserves a prior complete path owner')
+  foreign = index
+  failures = failures + check(native.matches(reference foreign) = 0,'attribute result rejects a copied topology owner')
+  index = .llirgraph..index(reference source)
+  failures = failures + check(native.storage(a,first) = 0 & native.status() = 'invalid','replaced topology prevents path cache publication')
+  return failures
 
 refusal: procedure = .int
   schema = .llir..schema(); contract = schema.finish()

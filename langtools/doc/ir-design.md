@@ -133,6 +133,10 @@ Resolving-cache, provisional-phi or projection-cycle dependencies make a guard
 unknown, including public truth projection and nested guards. Previously cached
 conservative joins may retain extra inputs; this is not a narrowing fixed point.
 
+`predicate('not',source)` complements known false/true and preserves unknown.
+It reuses the existing predicate/value arena and captured source; its appended
+internal kind does not renumber older predicates or change their arguments.
+
 Storage caches use primitive numeric `(state,location)` keys. Component caches
 use `(state,canonical-storage,domain)`. The two hash tables start with 1024
 buckets each and grow at the native half-full threshold. Hashing retains the
@@ -166,8 +170,31 @@ queries and publication validate the exact frozen index; private numeric cache
 primitives do not repeatedly validate its module/profile. `tighten` only lowers
 the same numeric allowance and grants no validity lease. Failed/stale owners
 publish no usable IDs or projections. Logical bytes do not describe VM capacity
-or RSS. The bounded kernel does not intern native attribute paths or interpret
-numeric/effect/handler metadata; those remain explicit adapter obligations.
+or RSS. The bounded kernel does not interpret target numeric/effect/handler
+metadata; those remain explicit adapter obligations.
+
+`site(location,origin)` constructs the existing dynamic SITE storage kind after
+all locations are declared and before states need it; SITE never grants BASE
+ownership. `mapattribute(state,target,sourceState,sourceLoc,countDomain,
+referenceValue,slot,guard=0)` lazily interns the exact tuple of owner storage,
+attribute-count value, unique reference-effect leaf and slot. Same tuples share
+one descriptor; genuinely mixed effects remain unknown. `storagekind`,
+`pathowner/pathcount/patheffect/pathslot` expose only checked resolved identities.
+`map(...,'dynamic')` invalidates SITE/path mappings while retaining exact BASE
+and agreeing-BASE phi identities. Old map-mode ordinals/calls are unchanged.
+`storageequivalent/storagealiases` owner-check the existing same-base/may-alias
+walks rather than adding another resolver.
+
+Optional construction-only `integerconstant(token,scalar)` registers signed64
+meaning for an opaque constant token; unregistered constants keep their old
+behavior and conflicting registration refuses. `nonnegativeatleast(value,
+threshold)` creates a late predicate with exact truth only for a known registered
+nonnegative integer. `nonlocalbase(state,location)` distinguishes exact local
+and external BASE, keeping SITE/path/mixed roots unknown. These predicates reuse
+the existing guarded-effect and projection arenas for scoped counted-call
+clobbers; neither asserts escape/lifetime facts nor creates a frame-wide havoc
+or solver. All construction, interning, nested proof scratch and queries spend
+the same owner allowance before growth and preserve stale-owner refusal.
 
 `llirssair.persistentanalysis` is an actual typed core-IR consumer: private slot
 BASE locations, STORE deltas, lazy LOAD captures and reachable ordinary CFG
@@ -813,7 +840,7 @@ supports `functions`, `function(id)`, `blocks`, `operations`, `operation(id)`, `
 
 | Owner | Methods |
 |---|---|
-| Builder | `function(name,resulttype)`, `source(name,bytes)`, `synthetic(description)`, `finish()`, `error()`. |
+| Builder | `function(name,resulttype)`, `source(name,bytes)`, `synthetic(description)`, `bytes()`, `finish()`, `error()`. |
 | Function | `argument(type,optional=0)` before creating blocks; `exportas(name)`; `block(name)`; `slot(name,type)`. The first block is the entry. |
 | Block | `constant`, `constantbytes`, `readarg(ordinal,origin,fallback)`, `hasarg(ordinal,origin)`, `load(slot,origin)`, `store(slot,value,origin)`. |
 | Block | `binary(descriptor,left,right,origin)` for two inputs, one result and no attributes; `operation(descriptor,origin)` for a named draft. |
@@ -821,6 +848,11 @@ supports `functions`, `function(id)`, `blocks`, `operations`, `operation(id)`, `
 | Operation draft | `input(name,value)`, `attribute(name,bits)`, `attributeconstant(name,source,id)`, `finish()`. Every declared field must be supplied once. |
 | Operation view | `name`, `inputs`, `input`, `results`, `result`, `namedresult`, `attribute`, `origin`, `next`, `blockid`, `successors`, `successor`, `schema`. |
 | Value handle | `type`, `isconstant`, `bytes` for literal constants. |
+
+`builder.bytes()` reads the current arena's admitted logical row/pool extent,
+the quantity retained by `module.bytes()` after finish. It does not construct
+an owned snapshot, spend another allowance or report VM capacity/RSS. A
+composing owner can use it to reserve finish publication before construction.
 
 Shared construction owners can explicitly attach an already constructed
 constant with `opdraft.attributeconstant(name,source,id)`. `source` is a live

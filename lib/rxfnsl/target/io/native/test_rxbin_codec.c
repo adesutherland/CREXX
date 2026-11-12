@@ -48,6 +48,8 @@ int main(void) {
     seed.metadata = metadata; seed.metadata_size = sizeof(metadata);
     seed.output_limit = 1024u * 1024u;
     rxbin_byte_buffer_init(&original); rxbin_byte_buffer_init(&output);
+    check(rxbin_validate_resolved_module(&seed,&reserved) == 0 && reserved > 0u,
+          "original resolved metadata admits without constructing an output image");
     status = rxbin_encode_resolved_module(&seed, &original, &reserved);
     exact = reserved;
     check(status == 0 && original.size > 0u && reserved >= original.size, "complete seed owns RXBIN output");
@@ -77,6 +79,8 @@ int main(void) {
         seed.output_limit = 1024u * 1024u;
     }
     seed.procedure_head = 99u;
+    check(rxbin_validate_resolved_module(&seed,&reserved) == 1,
+          "validation shares checked head-ID materialization");
     check(rxbin_encode_resolved_module(&seed, &output, &reserved) == 1 && output.size == 0u,
           "bad head ID has no partial output");
     seed.procedure_head = 0u; u32(cells + 4u, 2u);
@@ -86,12 +90,16 @@ int main(void) {
     check(rxbin_encode_resolved_module(&seed, &output, &reserved) == 1 && output.size == 0u,
           "truncated metadata envelope has no partial output");
     u32(metadata + 12u, 0u); seed.output_limit = 1u;
+    check(rxbin_validate_resolved_module(&seed,&reserved) == 2 && reserved == 1u,
+          "validation refuses its explicit byte limit without a fallback image");
     check(rxbin_encode_resolved_module(&seed, &output, &reserved) == 2 && output.size == 0u,
           "explicit byte limit has no partial output");
     seed.output_limit = 1024u * 1024u; seed.name = "bad\0name"; seed.name_size = 8u;
     check(rxbin_encode_resolved_module(&seed, &output, &reserved) == 1 && output.size == 0u,
           "logical module identity rejects embedded NUL");
     seed.name = "codec-owner"; seed.name_size = strlen(seed.name);
+    check(rxbin_validate_resolved_module(&seed,&reserved) == 0 && reserved > 0u,
+          "fresh validation succeeds after malformed and limited requests");
     /* Valid graph construction followed by an unresolved task relocation.
      * This reaches the writer's owned-graph failure cleanup, not a parser. */
     memcpy(task_constants, constants, sizeof(constants));

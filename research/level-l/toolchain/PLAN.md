@@ -49,6 +49,196 @@ improvement, not incremental shared-library gains alone. That is a reconsiderati
 threshold, not a newly commissioned benchmark or optimization campaign. Shared
 repairs may help a future lightweight linker, but that benefit is unmeasured.
 
+<a id="current-action--fast-legacy-equivalent-rxas-level-1"></a>
+
+## Completed local increment — fast legacy-equivalent RXAS level 1
+
+**Done — selected local research qualification; reviewed commit prepared.** One
+shared Level L fast path covers the complete current native-default operational
+family set and native bounds. The qualified OFF baseline, handwritten targets,
+physical grammar, source/metadata duties and ordinary allowances remain.
+Current/SSA remain the separate,
+explicitly selected costly text-optimizer strategies, not fictitious higher
+numeric-quality levels. No native optimizer delegation, new ISA/RXBIN format,
+private solver/framework or general inliner is included.
+
+**Public boundary:** append `level=0,optwork=1000000,optbytes=67108864` after
+existing `?limits` in `llrxasassemble.service.assemble`. Old calls and default
+level 0 retain their exact route/output/assembly accounting and construct no
+optimizer owner. CLI `--opt-level 0|1` selects the route; `-n` aliases 0, with
+invalid/repeated/conflicting explicit selectors rejected before source I/O.
+`--work/--bytes` retain the physical assembly cap; new `--opt-work/--opt-bytes`
+explicitly bound one optimizer request across the complete module and every
+epoch, without per-procedure reset, retry or OFF fallback. Both defaults are
+1M work/64MiB. Report `assemblywork/assemblybytes/optimizationwork/optimizationbytes`
+and summed `usedwork/usedbytes`; level 0 optimizer usage is zero. Append result
+storage/API fields without reordering surviving fields. Parser policies,
+charged logical storage, codec structural limits and process RSS stay distinct.
+
+**OFF cost boundary:** retain the original direct operand dispatch and cheap
+scalar/metadata getters, rather than forcing per-operand/per-field optimizer
+helpers onto level 0. Small R/G checks may be repeated at the two private input
+shapes in this one binder; literal/metadata decoding and checked A-overflow
+packing retain one owner. The ordinary allowance remains pure. Original-view
+admission uses one scoped child bounded by the optimizer's remaining allowance,
+with no interleaved parent spending; settle actual deltas, including failure or
+signal, before returning. There is no reset/retry or extra cap. Sparse edited
+metadata receives one prepaid cold level-1 snapshot before the same formatter,
+not optimizer references in ordinary getters. Prepare inverse PROC IDs once
+only on level 1. Preserve OFF binary/accounting and verify practical cost in
+the same early matched checkpoint; code-size/call counts alone are not CPU proof.
+
+**One physical adapter and compact shared owner:** the binder retains declaration,
+exact catalogue/signature, alias, literal/promotion and metadata validation.
+Resolve every authored operand before optional deletion; do not hide invalid
+source by removing its instruction. Feed that single resolver's canonical facts
+once to shared `llrxasmachine.stream`, borrowing the anchored immutable physical
+module with a fresh internal identity preserved by copies. Its receiving
+`prepare`, primitive row/procedure/literal ingestion and `seal` retain stable
+source-record/procedure/label IDs, logical R/G/A bank/index coordinates, signed
+scalar values and canonical literal-pool references, never premature PCs.
+Metadata retains original row identity/order/spans rather than another boxed
+hierarchy. No duplicate constructor, parser, payload decoder or per-read whole
+owner copy is added. The final binder alone computes addresses, packs A/G after
+frame growth, finishes jump tables/fixups and emits metadata/unchanged RXBIN data.
+Before optional deletion, a bounded original-address/metadata view from those
+same canonical facts crosses one new private codec `validate` frontier. It
+reuses existing resolved materialization and `rxbin_inline_validate_metadata`,
+without serializing/discarding an OFF image or duplicating metadata graph rules
+in L. Extra admission construction/work/storage belongs to the optimizer owner;
+level 0's route/accounting and existing encode ordering/cleanup remain unchanged.
+This necessary private provider ABI addition changes no public RXBIN/ISA.
+PROC aliases/fallthrough acquire no invented RET; H01 frame growth covers every
+same-entry declaration. For unequal alias extents, choose the fresh local at
+the original maximum and grow every frame by one common delta sufficient for
+the original minimum to own it, retaining their differences. Actual ambiguous
+R/packed-selector or borrowed-private-suffix duties pin only that group's growth;
+unequal headers alone do not veto unrelated edits. Final packing preserves the
+authored physical G/A interpretation through each entry, not an invented uniform
+argument meaning. Jump-table case targets remain symbolic until layout.
+Opaque LP1 payloads remain opaque, not optimization proof premises.
+
+**Related owning repairs — locally qualified:** BCTP retains the fused `INC; BR`
+continuation: overflow preserves the destination integer and selects the branch
+successor before signal dispatch; a selected handler may override it. Native CFG,
+catalogue and L topology share that continuation. The permanent inherited-ignore/
+SIGBR regression and focused Debug/Release VM checks cover the repair.
+Native H01 in `assembler/rxas_flow.c` now plans a fresh cell and common-delta
+growth for every same-entry frame, with actual coordinate admission and packed
+rebasing. The shared unequal-alias hand checks distinct argument/global results,
+all headers and the new private cell. Both repairs follow independent semantics,
+not defective native parity; neither ordinary finding was an instrumented
+sanitizer finding. They add no RXBIN format.
+
+`llrxaslegacy.optimise(expose stream)` returns scalar changed/keep/invalid/limit,
+reason and usage, with no owned queue copy. Shared compact epoch/edits objects
+bind exact stream identity/revision and existing generic graph/index/persistent
+kernels. Candidate census precedes procedure-only facts. Primitive core loops
+and scoped buffers replace per-field boxed facades/callbacks. Sparse batches
+validate complete epoch/row/conflict/metadata duties before scheduler commit;
+unknown facts retain the actual edit, while invalid/quota failure publishes no
+image or fallback success. All preparation, scans, staging, child spending and
+publication debit the same explicit optimizer owner before growth. Retain native
+queue/pass/iteration bounds, optimized TRACE ordering and source provenance,
+private/cold/LP1 protection and normal/error behavior.
+
+K03 requires the narrow shared `llirssa.persistent` ATTRIBUTE_PATH extension:
+canonical owner-storage, attribute-count value, unique reference-effect leaf and
+slot determine the interned descriptor. Charge interning/equality/provenance
+and reject genuinely mixed effects/stale epochs atomically; do not add a shadow
+path solver. Expose the existing kind-2 `llirssa.site(location,origin)` constructor
+needed by this same adapter. Canonical pool arrays bind once for synchronous
+read-only access; final table/metadata pool growth waits until those borrows end.
+The same persistent owner adds conditional invalidation of dynamic SITE/
+ATTRIBUTE mappings while preserving exact BASE and agreeing-BASE phi identities;
+value clobber alone does not supply that mapping duty. Existing map calls remain
+compatible, without another solver or frame-wide havoc.
+Append the dynamic map-mode name without changing old mode ordinals or clobber
+arguments; owner-checked `storageequivalent`/`storagealiases` reuse the existing
+same-base/may-alias walks for the lightweight adapter's alias census.
+Counted-call clobbers add only the native duty's missing weak facts in that same
+owner: construction-only `integerconstant(token,scalar)` registers optional
+integer projections without changing opaque old constants; conflicting reuse
+is invalid. `nonnegativeatleast(value,threshold)` is exact only for a registered
+nonnegative integer, otherwise unknown. `nonlocalbase(state,location)` recognizes
+exact local/external BASE and agreeing BASE phi identities, keeping SITE/path/
+mixed cases unknown. Existing predicate/storage walks and guarded clobbers
+combine these facts with alias/reference effects; unknown call counts open only
+the native-referenced local range. No new solver or window arena is included.
+One existing shared-kernel hand target and maintained counted-call consumers
+qualify this construction/query addition in the same batched source boundary.
+The same predicate owner appends `predicate('not',source)` as internal kind14:
+false/true complement, unknown unchanged, with old names/kinds/argument positions
+stable. Captured attribute-count bounds can then exclude the impossible LINKATTR1
+failure edge; this adds no solver or destination enumeration. One assertion in
+the existing weak-fact hand covers the guard.
+The existing `llir.builder` adds only a pure `bytes()` arena-ledger query so its
+consumer can reserve the owned finish snapshot before construction. It creates
+no arena/schema/algorithm and changes no existing call or ordinary allowance;
+one assertion in the existing builder fixture covers the new accessor.
+The compact native-like adapter reuses that owner instead of the rich
+`lltarget`/`llrxasssa` route; core, binding and semantic proof have separate
+shared implementation owners.
+
+Finite coverage reuses eight maintained native fixture groups: local/fixed-
+register/copy rules; CFG threading/reachability/label cycles; M01–05 storage,
+constant/NULL/copy and entry-alias cases; M06/X01 component placement; K04
+compare/branch; K01–03 mapping/attribute paths; M08 successful guards; and
+H01/H02 joined-key/string reuse and their changed-value counterexamples.
+Use independent structural/runtime oracles, not native log labels. Add only the
+distinct alias-entry frame-growth/rebasing hand target and focused shared path-
+kernel/lifetime/resource controls, reusing the existing typed-IR adapter check.
+The fixed M1 local/cross/numeric/physical/metadata panel, OFF identity and
+invalid/limit/last-good/reuse controls remain; no opcode/mode grid is selected.
+One dead-code invalid authored frame graph in the existing service fixture
+proves that M00 cannot hide a source-admission error.
+The existing jump-table hash-edge runtime case covers original-view and final
+table rendering, including ACPH scratch reuse. Existing LP1 provider/caller
+fixtures retain opaque payload identity and numeric normal/cold restoration.
+Only the existing multi-procedure `compare_branch` structural aggregate requests
+an explicit 2M optimizer-work allowance for its complete rewrite epochs. Other
+fixtures and the ordinary 1M default remain unchanged; bytes stay at 64MiB.
+This is one module-wide request, without per-procedure reset or automatic cap
+escalation if it still refuses. The separate manual Sieve performance request
+also explicitly selects 2M work; it does not change a maintained QA default.
+
+After the smallest shared-kernel/service correctness and representative RXAS
+review, report matched profiling-off Release OFF/1/native construction cost and
+emitted-program runtime **before** the full affected panel. Keep the same frozen
+hand/G/Sieve inputs, VM/providers and full-metadata policy; separate startup,
+preparation, stage work and publication, without inferring speed from counts.
+Assess practical cost candidly before expanding QA; no gain is promised. Reuse
+valid prepared inputs through one coherent dependency build. Complete the finite
+family/hand and opt-in installed command/fresh-library closure, then reconcile
+owning docs, delete scratch and commit the coherent block. Pure B/L/shared-kernel
+work does not commission native/platform/sanitizer or whole-compiler matrices.
+The selected local early checkpoint is complete and OFF identity/accounting
+holds. On the final qualified image, both Sieve and the maintained generated G
+input refuse cleanly at the unchanged default optimizer cap. The explicit 2M
+manual request admits Sieve; G still refuses at that cap. Larger jobs require
+explicit allowances, with no automatic scaling, retry or completion guarantee.
+Assembly cost and emitted-program runtime remain separate. Performance
+observations apply only to the exact qualified image and explicit request
+profile, without a general speed claim. There is no OFF fallback. Unused canonical literal-pool
+entries may remain. The selected family, physical and installed-consumer checks
+are complete locally, including independent structural/runtime targets, quotas,
+last-good reuse and the affected native/shared-kernel regressions. This is not
+whole-compiler, platform, sanitizer, release or later numeric-level qualification.
+
+| Stable criterion | Observable outcome / current status |
+|---|---|
+| **FAST-AC01 — complete shared coverage** | One shared fast owner implements all 24 enabled operational families in the current native-default registry with native bounds, lightweight adapters and necessary same-owner ATTRIBUTE_PATH support. The two existing observer/flow-dump descriptors are separate diagnostics; no new dump feature or local-only/delegated-C equivalence claim is included. **Done for selected local qualification.** |
+| **FAST-AC02 — physical/API compatibility** | Levels 0/1 and explicit optimizer caps have the reviewed API/CLI contract. Source/TRACE/LP1, literals, labels/tables, aliases/fallthrough and final A/G layout retain their duties; level 0 output/accounting stays exact. **Done for selected local qualification.** |
+| **FAST-AC03 — independent correctness and bounds** | Eight family-risk groups, handwritten positive/negative/frame-growth targets and shared-kernel/adapter checks pass, with exact-owner lifecycle, atomic cap refusal, last-good output and valid reuse. **Done for selected local qualification.** |
+| **FAST-AC04 — early practical evidence** | Before broader selected QA, matched Release construction and actual runtime compare OFF/1/native on unchanged inputs, with separate stage/cold/structural costs and honest adverse/noisy outcomes. **Done for the selected local checkpoint, including default-cap refusal.** |
+| **FAST-AC05 — opt-in delivery and closeout** | Selected installed command/library consumers work without native assembler/optimizer runtime delegation; package closure/docs match the accepted scope. **Done for selected local delivery; final preparation/cleanup and reviewed local commit are coordinator-owned.** Wider compiler/platform/release and later numeric levels remain open. |
+
+| Stable step | Status, dependencies and boundary |
+|---|---|
+| **FAST-STEP01 — done** | Coordinator/shared-owner agreement covers complete scope, compact physical protocol, persistent-path addition, public levels/caps, source ownership and finite hand/QA contracts before logic; AC01–05. |
+| **FAST-STEP02 — done** | Initial coherent implementation/source-emission review, minimum meaningful checks and the early Release checkpoint precede broader QA; depends STEP01, serves AC01–04 without closing final family qualification. |
+| **FAST-STEP03 — done** | Selected fixed family/hand/physical/delivery checks and affected repairs are locally qualified; contracts/limits are reconciled and the reviewed block is ready for coordinator-owned final preparation, scratch cleanup and commit. Wider gates remain open; depends STEP02, AC01–05. |
+
 <a id="current-action--off-baseline-and-optimization-capability-assessment"></a>
 
 ## Completed assessment — OFF baseline and existing optimization capabilities

@@ -82,6 +82,8 @@ typedef struct flow_graph {
     size_t block_count;
     size_t resolved_indirect_branches;
     size_t private_locals_planned;
+    size_t private_local_base;
+    int private_local_delta;
     int complete_control_flow;
 } flow_graph;
 
@@ -1950,6 +1952,103 @@ static Assembler_Token *flow_new_numbered_token(
     return token;
 }
 
+/* A shared entry may have different declared frame sizes. Preserve those
+ * differences by extending every alias by one common delta. Fresh cache
+ * cells start at the largest old frame and must be owned by the smallest
+ * new frame. Only actual ambiguous encoded coordinates prevent growth. */
+static int flow_private_local_layout(
+        const flow_graph *graph, size_t count, int check_coordinates,
+        size_t *base_out, int *delta_out) {
+    const Assembler_Context *context;
+    const proc_constant *active;
+    const proc_constant *entry;
+    size_t offset, visits, record, operand, minimum, maximum, delta;
+    int next;
+    if (!graph || !(context = graph->context) || !base_out || !delta_out ||
+        context->current_locals < 0 || context->proc_tail < 0 ||
+        !context->binary.const_pool)
+        return 0;
+    offset = (size_t)context->proc_tail;
+    if (offset > context->binary.const_size ||
+        context->binary.const_size - offset < sizeof(*active)) return 0;
+    active = (const proc_constant *)(context->binary.const_pool + offset);
+    if (active->base.type != PROC_CONST ||
+        active->locals != context->current_locals) return 0;
+    if (!count) {
+        *base_out = (size_t)context->current_locals;
+        *delta_out = 0;
+        return 1;
+    }
+    if (context->current_has_private) return 0;
+    minimum = maximum = (size_t)active->locals;
+    next = context->proc_head;
+    visits = 0;
+    while (next >= 0) {
+        offset = (size_t)next;
+        if (++visits > context->binary.const_size / sizeof(*entry) + 1 ||
+            offset > context->binary.const_size ||
+            context->binary.const_size - offset < sizeof(*entry)) return 0;
+        entry = (const proc_constant *)(context->binary.const_pool + offset);
+        if (entry->base.type != PROC_CONST) return 0;
+        if (entry->start == active->start && entry->locals >= 0) {
+            if ((size_t)entry->locals < minimum) minimum = (size_t)entry->locals;
+            if ((size_t)entry->locals > maximum) maximum = (size_t)entry->locals;
+        }
+        next = entry->next;
+    }
+    if (count > (size_t)INT_MAX - (maximum - minimum)) return 0;
+    delta = maximum - minimum + count;
+    if (maximum > (size_t)INT_MAX - delta) return 0;
+    if (check_coordinates) {
+        for (record = 0; record < graph->item_count; ++record) {
+            const instruction_queue *item = &graph->items[record];
+            const OpInfo *op = 0;
+            RxOpEffects effects;
+            if (item->instrType == EMPTY ||
+                item->instrType == INLINED_PRIVATE_META) continue;
+            if (item->instrType == OP_CODE) {
+                op = rxas_flow_resolve_opcode(graph->context, item);
+                if (!op) return 0;
+                effects = rxop_effects(op->opcode);
+                if (effects.implicit >= RXOP_IMPLICIT_LOCAL_R0_READ_WRITE &&
+                    effects.implicit <= RXOP_IMPLICIT_LOCAL_R2_READ_WRITE &&
+                    (size_t)(effects.implicit - RXOP_IMPLICIT_LOCAL_R0_READ_WRITE) >= minimum)
+                    return 0;
+            }
+            for (operand = 0; operand < (item->instrType == OP_CODE
+                    ? item->operandCount : 10u); ++operand) {
+                Assembler_Token *token = rxas_queue_operand(item, operand);
+                if (!token) continue;
+                if (token->token_type == RREG &&
+                    (token->token_value.integer < 0 ||
+                     (uint64_t)token->token_value.integer >= minimum))
+                    return 0;
+                if (op && rxop_operand_relocation(op->opcode, operand) ==
+                        RXOP_RELOC_LOCAL_INDEX) {
+                    if (token->token_type != INT ||
+                        token->token_value.integer < 0 ||
+                        (minimum != maximum &&
+                         (uint64_t)token->token_value.integer >= minimum) ||
+                        token->token_value.integer > RXINTEGER_MAX - (rxinteger)delta ||
+                        (uint64_t)token->token_value.integer > SIZE_MAX - delta)
+                        return 0;
+                }
+            }
+            if (item->instrType == TRACE_EVENT &&
+                flow_token_is_string(item->operand2Token,"R") &&
+                item->operand4Token && item->operand4Token->token_type == STRING &&
+                tolower((unsigned char)item->operand4Token->token_value.string[0]) == 'r' &&
+                item->operand5Token && item->operand5Token->token_type == INT &&
+                item->operand5Token->token_value.integer >= 0 &&
+                (uint64_t)item->operand5Token->token_value.integer >= minimum)
+                return 0;
+        }
+    }
+    *base_out = maximum;
+    *delta_out = (int)delta;
+    return 1;
+}
+
 static int flow_joined_seed_rewrite_matches(
         const flow_graph *graph, const RxasFlowProofService *proof,
         unsigned long epoch, const RxasFlowJoinedKeyReusePlan *plan,
@@ -2331,9 +2430,9 @@ static size_t flow_reuse_joined_keys(
         }
     }
 
-    if (!selection_count || graph->context->current_locals < 0 ||
-        private_group_count >
-                (size_t)(INT_MAX - graph->context->current_locals)) {
+    if (!selection_count ||
+        !flow_private_local_layout(graph,private_group_count,1,
+                &graph->private_local_base,&graph->private_local_delta)) {
         if (selection_count) stats->rejected_effect += selection_count;
         free(claimed);
         free(groups);
@@ -2366,7 +2465,7 @@ static size_t flow_reuse_joined_keys(
             groups[index].trace_number_token = 0;
             continue;
         }
-        local_number = (size_t)graph->context->current_locals +
+        local_number = graph->private_local_base +
                 private_group_index++;
         groups[index].cache_token = flow_new_numbered_token(
                 graph, rxas_queue_operand(seed, 0),
@@ -4239,25 +4338,71 @@ static proc_constant *flow_private_local_procedure(flow_graph *graph) {
 }
 
 static int flow_private_locals_can_commit(flow_graph *graph) {
-    proc_constant *procedure;
+    size_t base;
+    int delta;
     if (!graph || !graph->private_locals_planned) return 1;
-    if (graph->context->current_has_private) return 0;
-    procedure = flow_private_local_procedure(graph);
-    return procedure && graph->context->current_locals >= 0 &&
-           procedure->locals == graph->context->current_locals &&
-           graph->private_locals_planned <=
-                   (size_t)(INT_MAX - graph->context->current_locals);
+    return flow_private_local_layout(graph,graph->private_locals_planned,0,
+                    &base,&delta) &&
+           base == graph->private_local_base &&
+           delta == graph->private_local_delta;
+}
+
+/* The shared relocation catalogue identifies physical indexed operands.
+ * Rebase only their nonlocal original coordinates, in the existing sparse
+ * transaction after proof consumers have finished using the old epoch. */
+static int flow_prepare_private_local_rebase(flow_graph *graph) {
+    size_t record, operand;
+    if (!graph || !graph->private_locals_planned) return 1;
+    for (record = 0; record < graph->item_count; ++record) {
+        instruction_queue *item = &graph->items[record];
+        const OpInfo *op;
+        if (item->instrType != OP_CODE) continue;
+        op = rxas_flow_resolve_opcode(graph->context,item);
+        if (!op) return 0;
+        for (operand = 0; operand < item->operandCount; ++operand) {
+            Assembler_Token *token;
+            Assembler_Token *replacement;
+            if (rxop_operand_relocation(op->opcode,operand) !=
+                    RXOP_RELOC_LOCAL_INDEX) continue;
+            token = rxas_queue_operand(item,operand);
+            if (!token || token->token_type != INT ||
+                token->token_value.integer < 0) return 0;
+            if (token->token_value.integer < graph->context->current_locals)
+                continue;
+            if (token->token_value.integer >
+                    RXINTEGER_MAX - graph->private_local_delta) return 0;
+            item = flow_edit_record(graph,record);
+            if (!item) return 0;
+            replacement = flow_new_numbered_token(graph,token,INT,
+                    token->token_subtype,
+                    (size_t)(token->token_value.integer +
+                             graph->private_local_delta));
+            if (!replacement) return 0;
+            flow_set_operand(item,operand,replacement);
+        }
+    }
+    return 1;
 }
 
 static void flow_commit_private_locals(flow_graph *graph) {
     proc_constant *procedure;
-    int new_count;
+    size_t start;
+    int next;
     if (!graph || !graph->private_locals_planned) return;
     procedure = flow_private_local_procedure(graph);
-    new_count = graph->context->current_locals +
-            (int)graph->private_locals_planned;
-    procedure->locals = new_count;
-    graph->context->current_locals = new_count;
+    start = procedure->start;
+    /* The complete chain and all prospective sums were validated before the
+     * atomic queue commit. No pool allocation occurs between these stages. */
+    next = graph->context->proc_head;
+    while (next >= 0) {
+        procedure = (proc_constant *)(graph->context->binary.const_pool +
+                                     (size_t)next);
+        if (procedure->start == start && procedure->locals >= 0)
+            procedure->locals += graph->private_local_delta;
+        next = procedure->next;
+    }
+    graph->context->current_locals += graph->private_local_delta;
+    graph->context->current_owned_locals = graph->context->current_locals;
 }
 
 /* D0.4 keeps proof facts immutable while compatible semantic consumers edit a
@@ -4272,6 +4417,7 @@ static size_t flow_apply_semantic_epoch(
     RxasFlowQueueBatchMetrics metrics;
     instruction_queue *original_items;
     size_t planned;
+    int private_ready;
 
     if (!flow_has_semantic_candidates(census)) return 0;
     memset(&batch, 0, sizeof(batch));
@@ -4331,6 +4477,9 @@ static size_t flow_apply_semantic_epoch(
         planned += flow_remove_redundant_conversions(
                 graph, stats, session);
 
+    private_ready = !planned ||
+            (flow_private_locals_can_commit(graph) &&
+             flow_prepare_private_local_rebase(graph));
     if (!rxas_flow_procedure_rebind_queue_records(
                 graph->procedure, graph->epoch,
                 original_items, graph->item_count)) {
@@ -4340,7 +4489,7 @@ static size_t flow_apply_semantic_epoch(
         return 0;
     }
     graph->queue_batch = 0;
-    if (planned && flow_private_locals_can_commit(graph) &&
+    if (planned && private_ready &&
         rxas_flow_queue_batch_commit(&batch, &metrics) &&
         metrics.records_changed) {
         flow_commit_private_locals(graph);

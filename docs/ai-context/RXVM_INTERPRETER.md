@@ -1549,6 +1549,13 @@ and validity metadata. Checked `INC`/`DEC` forms and both `SETNUMFUZ` forms
 validate into temporary state and signal before mutating the observed integer
 or numeric context.
 
+`BCTP` preserves the fused `INC; BR` continuation: overflow leaves the prior
+integer unchanged, records the signal at the BCTP source and selects the branch
+target before delivery. IGNORE (including an inherited policy) continues at that
+target; a selected branch/call handler retains its ordinary control authority.
+This does not make the failed increment successful or change other counted-loop
+instructions' continuation contracts.
+
 The `xtos` family of scalar-to-string conversions is allowed to mutate the
 destination value to materialize its string representation. This is acceptable
 for linked values, including object attributes, as representation

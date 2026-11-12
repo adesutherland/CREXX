@@ -968,6 +968,9 @@ int rxop_effect_branch_target_operand(const RxOpEffects *effects, size_t operand
  * indirect control. Exceptional label references are not normal successors. */
 int rxop_normal_successors(int opcode);
 int rxop_normal_fallthrough(int opcode);
+/* Ignored-signal continuation: zero-based label operand, -1 lexical skip,
+ * -2 unavailable opcode. This does not choose a handler or alter signal phase. */
+int rxop_ignored_successor_operand(int opcode);
 RxOpBindingAction rxop_binding_action(int opcode);
 unsigned int rxop_activation_effects(int opcode);
 RxOpCloneCategory rxop_clone_category(int opcode);

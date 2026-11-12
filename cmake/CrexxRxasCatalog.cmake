@@ -9,6 +9,8 @@ set(_crexx_catalog_inputs
   "${CMAKE_SOURCE_DIR}/binutils/include/rxflags.h"
   "${CMAKE_SOURCE_DIR}/binutils/rxopmeta.c"
   "${CMAKE_SOURCE_DIR}/binutils/include/opdata.c"
+  "${CMAKE_SOURCE_DIR}/assembler/rxas_local_rules.h"
+  "${CMAKE_SOURCE_DIR}/assembler/rxas_queue_kind.h"
   "${CMAKE_SOURCE_DIR}/interpreter/rxvmentry.h"
   "${CMAKE_SOURCE_DIR}/interpreter/rxsignal.h"
   "${CMAKE_SOURCE_DIR}/interpreter/rxvalue.h")

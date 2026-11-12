@@ -843,6 +843,12 @@ integer setter and therefore clear reference/native payload components;
 `STRLEN` preserves other destination components. These entries describe the
 existing handlers and do not change VM or RXBIN semantics.
 
+The `INC; BR` fusion to `BCTP` retains both operations' continuation duty.
+Increment overflow preserves the integer; ignored overflow still takes the
+branch, while an installed handler may select its own destination. The VM owns
+that delivery/continuation contract, so assembler cleanup need not disable this
+fusion or reproduce the former fall-through defect.
+
 `RxOpEffects` uses the following guarantees:
 
 - `state` is `CLASSIFIED`, `CONSERVATIVE`, `RESERVED`, or `INTERNAL`.
@@ -1471,6 +1477,15 @@ reference or alias exposure, relevant call-window observation, unowned TRACE
 event, irreducible/no-common loop, stale epoch or exhausted capability rejects
 the candidate.
 
+Private cache growth preserves every procedure header sharing the physical
+entry. For unequal original local extents, the fresh cell starts at their
+maximum and every header grows by one common delta sufficient for the minimum
+to own it. Their differences remain intact. Actual ambiguous raw R, TRACE,
+fixed-register or packed-selector uses and declared private suffixes prevent
+that optional growth; unequal headers alone are not a whole-procedure veto.
+The final assembler packs G/A coordinates and admitted implicit local selectors
+against the resulting layout, preserving their original entry-relative meaning.
+
 Accepted candidates sharing one seed are planned against the same immutable
 epoch and receive one new private local. The seed CONCAT, its exact TRACE event
 and direct proved seed uses are retargeted to that local; later equivalent
@@ -1737,7 +1752,7 @@ recursive read-before-kill solver and its keyhole rules have been removed.
 
 `test_rxop_metadata` is generated from `op_table` and both complete sidecars so
 instructions cannot be added without mechanically aligned effect and signal
-entries. The signal sidecar records the integer fused branches as
+entries. The signal sidecar records the integer fused comparison/branch forms as
 non-signalling, decimal literal load as plugin-signalling and decimal copy as
 total/non-signalling, while one- and two-register integer-to-float conversion
 and float comparison are also non-signalling in the current VM handlers. The

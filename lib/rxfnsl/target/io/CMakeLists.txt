@@ -141,24 +141,36 @@ crexx_add_import_root(llrxasassemble_imports
   FILES ${_imports} "${_publish_image}"
     "${CMAKE_BINARY_DIR}/bin/providers/rxllbincodec.rxplugin"
   DEPENDS rxfnsl_target_io rxfnsl_target_io_imports llrxbin_codec)
-set(_assembler_module "${CMAKE_CURRENT_BINARY_DIR}/llrxasassemble")
-crexx_add_fixture_command(OUTPUT "${_assembler_module}.rxbin"
-  BYPRODUCTS "${_assembler_module}.rxas"
-  COMMAND $<TARGET_FILE:rxc> ${_flags} -x --no-exe-import
-    -i "${CMAKE_CURRENT_BINARY_DIR}/assembler-imports" -o "${_assembler_module}"
-    "${CMAKE_CURRENT_SOURCE_DIR}/llrxasassemble.crexx"
-  COMMAND $<TARGET_FILE:rxas> ${_flags} "${_assembler_module}"
-  DEPENDS rxc rxas llrxasassemble_imports ${_assembler_imports}
-    "${CMAKE_CURRENT_SOURCE_DIR}/llrxasassemble.crexx" VERBATIM)
+set(_assembler_modules llrxasmachine llrxaslegacyproof llrxaslegacy llrxasassemble)
+set(_assembler_bins)
+foreach(_module IN LISTS _assembler_modules)
+  set(_stem "${CMAKE_CURRENT_BINARY_DIR}/${_module}")
+  crexx_add_fixture_command(OUTPUT "${_stem}.rxbin"
+    BYPRODUCTS "${_stem}.rxas"
+    COMMAND $<TARGET_FILE:rxc> ${_flags} -x --no-exe-import
+      -i "${CMAKE_CURRENT_BINARY_DIR}/assembler-imports;${CMAKE_CURRENT_BINARY_DIR}"
+      -o "${_stem}" "${CMAKE_CURRENT_SOURCE_DIR}/${_module}.crexx"
+    COMMAND $<TARGET_FILE:rxas> ${_flags} "${_stem}"
+    DEPENDS rxc rxas llrxasassemble_imports ${_assembler_imports} ${_assembler_bins}
+      "${CMAKE_CURRENT_SOURCE_DIR}/${_module}.crexx" VERBATIM)
+  list(APPEND _assembler_bins "${_stem}.rxbin")
+endforeach()
 set(_assembler_control "${CMAKE_CURRENT_BINARY_DIR}/assembler.ctl")
 set(_assembler_link "${CMAKE_CURRENT_BINARY_DIR}/assembler-linked/rxfnsl-rxas-assemble.rxbin")
 set(_assembler_publish "${CMAKE_BINARY_DIR}/bin/rxfnsl-rxas-assemble.rxbin")
-file(GENERATE OUTPUT "${_assembler_control}" CONTENT
-  "INPUT ${_assembler_module}.rxbin\nINCLUDE llrxasassemble\nPRESERVE INLINE\nOUTPUT ${CMAKE_CURRENT_BINARY_DIR}/assembler-linked/rxfnsl-rxas-assemble\n")
+set(_assembler_control_text "")
+foreach(_module IN LISTS _assembler_modules)
+  string(APPEND _assembler_control_text "INPUT ${CMAKE_CURRENT_BINARY_DIR}/${_module}.rxbin\n")
+endforeach()
+foreach(_module IN LISTS _assembler_modules)
+  string(APPEND _assembler_control_text "INCLUDE ${_module}\n")
+endforeach()
+string(APPEND _assembler_control_text "PRESERVE INLINE\nOUTPUT ${CMAKE_CURRENT_BINARY_DIR}/assembler-linked/rxfnsl-rxas-assemble\n")
+file(GENERATE OUTPUT "${_assembler_control}" CONTENT "${_assembler_control_text}")
 crexx_add_fixture_command(OUTPUT "${_assembler_link}"
   COMMAND ${CMAKE_COMMAND} -E make_directory "${CMAKE_CURRENT_BINARY_DIR}/assembler-linked"
   COMMAND $<TARGET_FILE:rxlink> -c "${_assembler_control}"
-  DEPENDS rxlink "${_assembler_module}.rxbin" "${_assembler_control}" VERBATIM)
+  DEPENDS rxlink ${_assembler_bins} "${_assembler_control}" VERBATIM)
 add_custom_command(OUTPUT "${_assembler_publish}"
   COMMAND ${CMAKE_COMMAND} -E make_directory "${CMAKE_CURRENT_BINARY_DIR}/publish"
   COMMAND ${CMAKE_COMMAND} -E copy "${_assembler_link}" "${CMAKE_CURRENT_BINARY_DIR}/publish/assembler.rxbin.tmp"

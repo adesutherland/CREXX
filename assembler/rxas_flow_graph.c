@@ -658,10 +658,17 @@ static int flow_graph_add_instruction_edges(
     if (instruction->signal.state != RXOP_SIGNAL_STATE_NONE) {
         size_t first_exception_edge = procedure->metrics.edges;
         size_t edge_id;
-        if ((continuations & RXOP_SIGNAL_CONT_SKIP) &&
-            !flow_graph_add_edge(procedure, block_id, next_block,
-                                 RXAS_FLOW_EDGE_SIGNAL_SKIP))
-            return 0;
+        if (continuations & RXOP_SIGNAL_CONT_SKIP) {
+            int ignored_operand = rxop_ignored_successor_operand(op->opcode);
+            if (ignored_operand >= 0) {
+                if (!flow_graph_add_label_edge(procedure,block_id,
+                        rxas_queue_operand(item,(size_t)ignored_operand),
+                        RXAS_FLOW_EDGE_SIGNAL_SKIP,0,0,0)) return 0;
+            }
+            else if (!flow_graph_add_edge(procedure,block_id,next_block,
+                                           RXAS_FLOW_EDGE_SIGNAL_SKIP))
+                return 0;
+        }
         if ((continuations & RXOP_SIGNAL_CONT_HANDLER) &&
             !flow_graph_add_edge(procedure, block_id,
                                  procedure->handler_root,
