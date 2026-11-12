@@ -243,6 +243,26 @@ The sibling supplements rather than replaces the canonical prepared artifact,
 so a smaller execution layout does not imply a smaller generated module or
 cheaper loading. Runtime and preparation costs require consumer measurements.
 
+## Generated AST text views
+
+The independent `--ast-text-views` flag defaults off. A tool-only `rxfnsb`
+helper, `llastviewgen`, receives the existing FAST schema bytes plus primitive
+kind/field/ordinal arrays. It owns both B/RXAS facade layouts. Its single owned
+fragment separates an RXAS class/attribute declaration prefix from callable
+bodies; generation publishes those declarations before procedure bodies, without
+maintaining another layout in `llgenerate`. The generator tool carries this
+helper; generated modules import the existing `llast` owner, not the emitter.
+
+The emitted `ast_textviews` factory binds the exact frozen AST schema after the
+tree reaches a stable receiver. Schema copying and the runtime contract debit
+one supplied preparation allowance. Cached kind IDs and one view per selected
+node support literal-ordinal text getters for mixed kinds such as `Entry.name`
+and `Number.spelling`. They retain original strings, owned-return behavior and
+the required owner/kind/field checks. Child/list reads, walks, rewrites, lowering
+and AST construction remain generic. No second AST store, numeric parsing cache,
+per-field binding object or getter quota is introduced. Bind-inclusive consumer
+cost and generated code size remain measurement obligations.
+
 ## Prepared definitions (LDP1)
 
 The checked SDK data route is `definition.image()` followed by

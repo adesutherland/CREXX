@@ -25,13 +25,16 @@ import llir
 import lllanguage
 import lllrgen
 import llrecords
+import llprepared
+import llastviewgen
 
 /** Compile one specification without file I/O or output side effects. The
  * returned Level L output owns its bytes; failed requests expose no artifact.
  * format is crexx, rxas or graph. Limits are supplied explicitly by the host.
  * @param lexical Optional advisory owned capsule; omission avoids key/capsule work.
  * An empty supplied binary requests a cold capsule. Cache misses remain cold.
- * @param workers 0 serial, or 1/2/4/8 actual lexer worker shards. */
+ * @param workers 0 serial, or 1/2/4/8 actual lexer worker shards.
+ * @param asttextviews Opt in to frozen-AST ordinal text facades; default off. */
 request: class
   _writer = .llir..writer
   _output = .llir..output
@@ -56,13 +59,18 @@ request: class
   _recordactions = .string
   _actionprogram = .binary
   _actionmanifest = .binary[]
+  _asttextviews = .int
+  _viewlines = .string[]
+  _viewdeclarations = .int
+  _viewkinds = .string[]
   *: factory
-    arg source = .binary, format = 'rxas', filename = '<source>', limits = .lllimits..policy(), rxl = 0, bytes = 67108864, ?lexical = .binary, workers = 0, records = 'canonical', recordactions = 'generic'
+    arg source = .binary, format = 'rxas', filename = '<source>', limits = .lllimits..policy(), rxl = 0, bytes = 67108864, ?lexical = .binary, workers = 0, records = 'canonical', recordactions = 'generic', asttextviews = 0
     _source = source; _format = format; _filename = filename; _limits = limits; _rxl = rxl; _bytes = bytes; _ready = 0
     _lexicalenabled = ?lexical; _reused = 0
     _workers = workers; _workersused = 0
     _recordmode = records
     _recordactions = recordactions
+    _asttextviews = asttextviews
     if ?lexical then _candidate = lexical
     return
   run: method = .void
@@ -78,6 +86,12 @@ request: class
     end
     else if (_recordactions == 'generic' | _recordactions == 'generated') = 0 then do
       call fail('LL_USAGE: record actions must be generic or generated'); _status = 2
+    end
+    else if _asttextviews <> 0 & _asttextviews <> 1 then do
+      call fail('LL_USAGE: AST text views must be zero or one'); _status = 2
+    end
+    else if _asttextviews & format == 'graph' then do
+      call fail('LL_USAGE: AST text views require a language artifact'); _status = 2
     end
     else if _recordactions == 'generated' & format == 'graph' then do
       call fail('LL_USAGE: generated record actions require a language artifact'); _status = 2
@@ -298,6 +312,10 @@ request: class
     else if _recordmode == 'compact' then do
       call fail('LL_RECORD_COMPACT: generated nonregional LR1 profile required'); return 1
     end
+    if _asttextviews then do
+      call prepareviews(doc)
+      if _error <> '' then return 1
+    end
     if format = 'rxas' then do
       if packedprofile then call compiledassembly(reference doc,reference prepared_image)
       else call assembly(doc,table,dfa,shields,policies)
@@ -305,6 +323,12 @@ request: class
     end
     call line('options levelb')
     exposed = 'language'
+    if _asttextviews then do
+      exposed = exposed || ' ast_textviews'
+      do i = 1 to _viewkinds[0]
+        exposed = exposed || ' ' || lower(_viewkinds[i]) || '_view'
+      end
+    end
     do d = 1 to doc.declarations()
       if doc.declarationtype(d) = 'flow' then exposed = exposed || ' ' || doc.declarationname(d)
       if doc.declarationtype(d) = 'properties' then exposed = exposed || ' ' || doc.declarationname(d) || ' ' || doc.declarationname(d) || '_entry'
@@ -324,17 +348,18 @@ request: class
       end
     end
     call line('import lllanguage')
+    if _asttextviews then call line('import llast')
     if _recordactions == 'generated' then do
       call line('import rxfnsb'); call line('import llcore'); call line('import lllr'); call line('import llrecords'); call line('import lllimits')
     end
     do d = 1 to doc.declarations()
       if doc.declarationtype(d) = 'properties' then do
-        call line('import llannotation'); call line('import llast'); leave
+        call line('import llannotation'); if _asttextviews = 0 then call line('import llast'); leave
       end
     end
     do d = 1 to doc.declarations()
       if doc.declarationtype(d) = 'flow' then do
-        call line('import llflow'); call line('import llast'); leave
+        call line('import llflow'); if _asttextviews = 0 then call line('import llast'); leave
       end
     end
     call line('language: procedure = .lllanguage..definition')
@@ -351,6 +376,7 @@ request: class
       end
       else call line('  return lllanguage..compiled(FROZEN_LANGUAGE)')
       if _recordactions == 'generated' then call actionfragments(doc)
+      if _asttextviews then call viewfragments(0)
       call servicesource(doc)
       return 0
     end
@@ -419,6 +445,7 @@ request: class
       if policies.custom(entry) then call emitdata('shielddata' || entry,shields[entry])
     end
     if doc.root() > 0 & doc.backend() = 'lr1' then call emitdata('parserdata',table.image())
+    if _asttextviews then call viewfragments(0)
     call servicesource(doc)
     return 0
 
@@ -497,6 +524,7 @@ request: class
     arg doc_ref = reference .llfront..document
     full = .string
     doc = dereference doc_ref
+    if _asttextviews then call viewfragments(1)
     if _recordactions == 'generated' then do
       full = lower(doc.module()) || '.record_actions'
       call line('.meta ' || asmquote(full) || '="b" ".unknown" .class')
@@ -542,7 +570,66 @@ request: class
     else if _recordmode == 'compact' then call asmimport('lllanguage.compiledrecords')
     else call asmimport('lllanguage.compiled')
     if _recordactions == 'generated' then call actionfragments(doc)
+    if _asttextviews then call viewfragments(0)
     call serviceassembly(doc)
+    return
+  /** Gather one primitive text-field model and existing FAST schema. The
+   * finite helper owns all B/RXAS private layout; its lines are received once.
+   * Model scratch, schema export and pending output share the remaining
+   * ordinary generation byte allowance. */
+  prepareviews: method = .void
+    arg doc = .llfront..document
+    writer_ref = reference _writer; writer = dereference writer_ref
+    remaining = _bytes - writer.bytes()
+    if remaining < 1 then do; call fail('LL_RESOURCE_LIMIT: AST text-view generation'); return; end
+    shape = doc.astschema(); budget = .llprepared..budget(remaining)
+    maps = shape.size(); fields = shape.fields()
+    /* Logical model envelope: per-map vectors/kind cells plus duplicate-kind
+     * stem bookkeeping. This is a construction bound, not an RSS/CPU meter. */
+    if budget.take(maps,64) = 0 | budget.take(fields,64) = 0 then do; call fail(budget.error()); return; end
+    namesize = shape.viewbytes(budget.remaining())
+    if namesize < 0 then do; call fail('LL_RESOURCE_LIMIT: AST text-view model names'); return; end
+    if budget.take(namesize,4) = 0 then do; call fail(budget.error()); return; end
+    image = .binary
+    do
+      image = shape.frozenimage(reference budget)
+    on signal as problem
+      call fail(problem.message()); return
+    end
+    if budget.error() <> '' then do; call fail(budget.error()); return; end
+    kinds = .string[]; owners = .int[]; names = .string[]; ordinals = .int[]
+    selected = .int[]; localordinals = .int[]; kindindices = .int[]
+    i = .int; owner = .int; index = .int; name = .string; key = .string
+    do i = 1 to fields
+      owner = shape.owner(i)
+      if shape.mode(i) == 'text' then selected[owner] = 1
+    end
+    seen = .rxfnsb..stem()
+    do i = 1 to maps
+      if selected[i] = 0 then iterate
+      name = shape.kind(i); key = lower(name)
+      if seen.get(key) <> '' then iterate
+      index = kinds[0] + 1; kinds[index] = name; kindindices[i] = index
+      call seen.set(key,'1')
+    end
+    do i = 1 to fields
+      owner = shape.owner(i); localordinals[owner] = localordinals[owner] + 1
+      if kindindices[owner] = 0 | shape.mode(i) \== 'text' then iterate
+      index = names[0] + 1; names[index] = shape.name(i)
+      owners[index] = kindindices[owner]; ordinals[index] = localordinals[owner]
+    end
+    emitter = .llastviewgen..request(_format,doc.module(),image,kinds,owners,names,ordinals,budget.remaining())
+    call emitter.run()
+    if emitter.status() <> 0 then do; call fail(emitter.error()); return; end
+    _viewlines = emitter.lines(); _viewdeclarations = emitter.declarationcount(); _viewkinds = kinds
+    return
+  /** Publish the sole prepared fragment in two physical locations: global
+   * declarations before any RXAS procedure, then its methods exactly once. */
+  viewfragments: method = .void
+    arg declarations = .int
+    first = 1; last = _viewdeclarations
+    if declarations = 0 then do; first = _viewdeclarations + 1; last = _viewlines[0]; end
+    do i = first to last; call line(_viewlines[i]); end
     return
   /** Prepare the same admitted semantic plan used by generic records. Code
    * emission is generation-only; no plan compiler executes in a source parse.
@@ -880,6 +967,7 @@ request: class
     call asmimport('lllanguage.definition.astfield')
     call asmimport('llstage.rules.§factory')
     call asmimport('llstage.rules.add')
+    if _asttextviews then call viewfragments(0)
     call serviceassembly(doc)
     return
   asmoperators: method = .void

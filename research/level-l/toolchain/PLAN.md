@@ -54,7 +54,8 @@ repairs may help a future lightweight linker, but that benefit is unmeasured.
 
 ## Active approved increment — generated RECORD actions and typed text views
 
-**Approved — contracts reviewed; implementation active, not yet qualified.** Generate actual grammar-specific semantic
+**Approved — minimum local checks and early comparisons complete; HOLD for the
+user's retain/split/revert decision before broader QA.** Generate actual grammar-specific semantic
 code for static nonregional LR RECORD consumers, plus typed text reads over an
 existing frozen AST. Retain generic dynamic-grammar APIs, canonical tree/AST
 construction, generic walking/rewriting/lowering, boxed RXAS materialisation,
@@ -173,13 +174,13 @@ selected in advance; the research performance exception and finite QA remain.
 | **GAV-AC02 — semantic compatibility** | Existing RECORD values, ordering, captures/cardinalities, spans/provenance and canonical diagnostic replay match independent targets. Generic dynamic parsing, canonical tree/AST construction and manipulation remain available unchanged. **Todo.** |
 | **GAV-AC03 — typed text access** | One frozen-owner contract and one bound view per selected node read the selected mixed-kind text fields at literal offsets, with exact values/spans and stale/wrong-owner/kind/bounds refusal; no numeric conversion, field object or new AST store. **Todo.** |
 | **GAV-AC04 — bounded lifecycle** | Same caps govern preparation, shifts/epsilon, capture indexing and publication; invalid binding, expiry, limits, atomic last-good preservation and valid reuse pass, with truthful usage and no hidden retry/copy. **Todo.** |
-| **GAV-AC05 — early inclusive evidence** | Before wider QA, unchanged-input Release controls report both components' separate end-to-end and cold costs, exact output and emitted shape. Neutral/regressing components stop or split; no cancellation establishes acceptance. **Todo.** |
+| **GAV-AC05 — early inclusive evidence** | Before wider QA, unchanged-input Release controls report both components' separate end-to-end and cold costs, exact output and emitted shape. Neutral/regressing components stop or split; no cancellation establishes acceptance. **Selected comparisons complete; retain/split/revert decision pending.** |
 | **GAV-AC06 — finite delivery** | After accepting that checkpoint, affected generic/RECORD/AST and fixed RXAS hand/native controls, owning docs and the existing opt-in tool/library delivery closure qualify the accepted scope, with self-contained parser and AST commit checkpoints; broader QA remains separate. **Todo.** |
 
 | Stable step | Status, dependencies and boundary |
 |---|---|
 | **GAV-STEP01 — done** | Approval and coordinator/peer review cover the exact selector/binding/emitter and frozen-view contracts, source ownership, independent hand shapes, code-size/bootstrap bounds and emitted-code ceiling before product logic; AC01–06. |
-| **GAV-STEP02 — active** | Ordinal-text runtime/direct unit are locally qualified in their checkpoint. Generated parser actions pass minimum local controls in both B/RXAS formats; full static hand/G and early Release evidence remain open. AST facade/CLI integration is pending. Complete the generated-view checkpoint and joint early Release comparison and STOP before wider QA; depends STEP01, AC01–05. |
+| **GAV-STEP02 — HOLD** | Ordinal-text runtime/direct unit and parser/AST minimum local checks pass. Selected static hand/G outputs are byte-identical, and the matched Release comparisons are complete: generated RXAS actions show only a modest selected benefit, while the bind-inclusive AST consumer is slower. Await the user's retain/split/revert decision before broader QA; no pre-verdict tuning or harness changes. Other acceptance criteria remain open; depends STEP01, AC01–05. |
 | **GAV-STEP03 — todo** | Only after accepting the checkpoint, complete finite affected checks and opt-in delivery, reconcile docs, remove scratch and commit accepted closeout; depends STEP02, AC01–06. |
 
 <a id="current-action--partial-materialisation-rollback"></a>

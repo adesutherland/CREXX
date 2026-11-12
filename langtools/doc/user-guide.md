@@ -1999,6 +1999,29 @@ source or node arrays or allocating a field object. They introduce no getter
 quota or quota mutation. Actual call/inlining and bind-inclusive cost require
 consumer measurement; no speed or zero-copy string guarantee follows from this API.
 
+With `--ast-text-views`, a generated module also exports the
+`.MODULE..ast_textviews(reference tree,work=1000000,bytes=67108864)` factory and
+one `KIND_view` class for each distinct text-bearing kind. For the maintained
+AST fixture:
+
+```rexx
+access = .ast_fixture..ast_textviews(reference tree)
+if access.status() <> 0 then say access.error()
+else do
+  entry = access.entry(tree.root().child('items',1))
+  say entry.get_name()
+end
+```
+
+Prepare that factory once for each independent consumer, then bind one view per
+selected node. `number(node).get_spelling()` similarly reads the original Number
+text; `node()` returns the generic handle for other fields and operations. The
+facade reports `status`, `error`, `usedwork` and `usedbytes`; expected-schema
+copying and contract preparation share its supplied allowances. Generated
+getters use literal ordinals, with no numeric conversion or per-field object.
+Generic AST construction and manipulation remain available. Measure preparation,
+binding and owned text returns together before drawing a performance conclusion.
+
 ### Calculate facts about a tree
 
 An **analysis** calculates information about a tree without changing it. For
@@ -3828,7 +3851,7 @@ Messages identify the original grammar file and source location.
 
 ```text
 rxlang specification.crexx [--rxas|--graph] [--records canonical|compact]
-       [--record-actions generic|generated] [--limit name=count]
+       [--record-actions generic|generated] [--ast-text-views] [--limit name=count]
        [--lexer-in PATH] [--lexer-out NEWPATH] [--lexer-workers 0|1|2|4|8]
 rxlang --limits
 ```
@@ -3868,6 +3891,11 @@ emits executable actions for the selected canonical or compact RECORD profile;
 ordinary tree/AST construction and manipulation stay generic. This selector
 appears at most once and requires exactly `generic` or `generated`. It does not
 change lexical matching or permit input requests to rebuild parser tables.
+
+`--ast-text-views` opts into generated text-view facades for the declared AST
+schema. It defaults off, takes no value and appears at most once. This option
+is independent of RECORD actions; AST construction and child/list operations
+retain their generic APIs.
 
 `--lexer-workers` selects cold DFA construction: 0 is serial (the command's
 default), while 1, 2, 4 and 8 use that many local worker shards. An explicit
@@ -4183,8 +4211,9 @@ Here source is `.binary`. Formats are `rxas`, `crexx` and `graph`; optional
 arguments are `limits=.lllimits..policy()`, `rxl=0`, `bytes=67108864`, and a
 trailing optional `lexical=.binary` followed by `workers=0` (0, 1, 2, 4 or 8),
 `records='canonical'` (`canonical` or `compact`) and
-`recordactions='generic'` (`generic` or `generated`). These selectors have the
-same meaning as `--records` and `--record-actions`.
+`recordactions='generic'` (`generic` or `generated`), followed by
+`asttextviews=0`. These selectors have the same meaning as `--records`,
+`--record-actions` and `--ast-text-views`.
 Set `rxl=1` for a short-form specification whose OPTIONS header is optional;
 the command selects this automatically for `.rxl` filenames. `filename` supplies
 the logical source name for diagnostics and does not open a file.

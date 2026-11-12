@@ -110,12 +110,20 @@ foreach(_backend ll1 lr1 packrat earley)
   endif()
   string(REPLACE "backend lr1" "${_ast_backend}" _ast_text "${_ast_spec}")
   file(GENERATE OUTPUT "${_ast_dir}/grammar.rxl" CONTENT "${_ast_text}")
+  set(_ast_text_views OFF)
+  if(_backend STREQUAL "lr1")
+    set(_ast_text_views ON)
+  endif()
+  set(_ast_view_profile "${_ast_dir}/ast-text-views.profile")
+  file(GENERATE OUTPUT "${_ast_view_profile}" CONTENT "${_ast_text_views}\n")
   add_custom_command(OUTPUT "${_ast_dir}/ast_fixture.rxbin"
     COMMAND ${CMAKE_COMMAND} -DLEVEL_L=$<TARGET_FILE:rxlang>
       -DSPEC=${_ast_dir}/grammar.rxl -DOUTPUT=${_ast_dir}/ast_fixture.rxas -DFORMAT=rxas
+      -DAST_TEXT_VIEWS=${_ast_text_views}
       -P "${CMAKE_CURRENT_SOURCE_DIR}/../cmake/generate.cmake"
     COMMAND $<TARGET_FILE:rxas> "${_ast_dir}/ast_fixture"
-    DEPENDS rxlang rxas "${_ast_dir}/grammar.rxl" "${CMAKE_CURRENT_SOURCE_DIR}/../cmake/generate.cmake"
+    DEPENDS rxlang rxas "${_ast_dir}/grammar.rxl" "${_ast_view_profile}"
+      "${CMAKE_CURRENT_SOURCE_DIR}/../cmake/generate.cmake"
     VERBATIM)
   crexx_add_import_root(levell_ast_${_backend}_imports
     DIRECTORY "${_ast_dir}/grammar-imports" OUTPUT_VARIABLE _ast_grammar_imports
@@ -150,6 +158,22 @@ foreach(_backend ll1 lr1 packrat earley)
   endforeach()
 endforeach()
 
+# Manual bind-inclusive comparison; it is neither an ALL dependency nor a
+# CTest timing gate. Reuse the one selected maintained LR AST grammar above.
+set(_ast_views_dir "${CMAKE_CURRENT_BINARY_DIR}/ast-lr1")
+add_custom_command(OUTPUT "${_ast_views_dir}/textviews-linked.rxbin"
+  COMMAND $<TARGET_FILE:rxc> -x --no-exe-import
+    -i "${CMAKE_CURRENT_BINARY_DIR}/ast-imports;${_ast_views_dir}/grammar-imports"
+    -o "${_ast_views_dir}/textviews" "${CMAKE_SOURCE_DIR}/tests/performance/levell_ast_textviews.crexx"
+  COMMAND $<TARGET_FILE:rxas> "${_ast_views_dir}/textviews"
+  COMMAND $<TARGET_FILE:rxlink> -o "${_ast_views_dir}/textviews-linked"
+    "${_ast_views_dir}/textviews" "${_ast_views_dir}/ast_fixture.rxbin"
+    "${CMAKE_BINARY_DIR}/bin/rxfnsl.rxbin" "${CMAKE_BINARY_DIR}/bin/library.rxbin"
+  DEPENDS rxc rxas rxlink langtools_ast_test_imports ${_ast_imports}
+    levell_ast_lr1_imports "${_ast_views_dir}/ast_fixture.rxbin"
+    "${CMAKE_SOURCE_DIR}/tests/performance/levell_ast_textviews.crexx" VERBATIM)
+add_custom_target(levell_ast_textviews
+  DEPENDS "${_ast_views_dir}/textviews-linked.rxbin")
 
 # Compile the properties/flow lesson on each general backend. Tests execute
 # prelinked consumers; no CTest launches a compiler or nested matrix.

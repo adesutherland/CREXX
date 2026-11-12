@@ -1,0 +1,291 @@
+/* cREXX License (MIT). Finite typed AST text-view facade emission only. */
+options levelb
+namespace llastviewgen expose request
+import rxfnsb
+
+/* Only emitted identifiers use this finite alphabet. Semantic kind spelling
+ * stays in quoted constants; unsupported facade names are explicit refusals. */
+identifier: procedure = .int
+  arg name = .string
+  if name == '' then return 0
+  if verify(left(name,1),'abcdefghijklmnopqrstuvwxyz_') > 0 then return 0
+  return verify(name,'abcdefghijklmnopqrstuvwxyz_0123456789') = 0
+
+/** Tool-only primitive model. schemaImage is the existing admitted FAST AST
+ * section, not a language/lexer image. fieldKinds indexes the ordered kinds.
+ * Output is atomic; run() never invokes a compiler or a Level L service.
+ * Generated preparation reserves three logical FAST snapshots before the
+ * literal load: that local value, schema.compiled's packed copy and its owned
+ * factory return. Runtime contract metadata has its separate remaining debit. */
+request: class
+  _format = .string
+  _module = .string
+  _schema = .binary
+  _kinds = .string[]
+  _owners = .int[]
+  _names = .string[]
+  _ordinals = .int[]
+  _lines = .string[]
+  _limit = .int
+  _used = .int
+  _status = .int
+  _error = .string
+  _ran = .int
+  _declarations = .int
+  *: factory
+    arg format = .string, module = .string, schemaImage = .binary, kinds = .string[], fieldKinds = .int[], fieldNames = .string[], fieldOrdinals = .int[], bytes = 67108864
+    _limit = bytes
+    _status = 0; _error = ''; _ran = 0; _used = 0; _declarations = 0
+    if bytes < 1 then do; _status = 2; _error = 'LL_RESOURCE_LIMIT: positive AST facade byte allowance required'; return; end
+    size = <blen>(schemaImage)
+    if size > bytes then do; _status = 2; _error = 'LL_RESOURCE_LIMIT: AST facade schema image'; return; end
+    if fieldKinds[0] <> fieldNames[0] | fieldOrdinals[0] <> fieldNames[0] then do
+      _status = 1; _error = 'LL_AST_VIEW_GENERATE: inconsistent field model'; return
+    end
+    remaining = bytes - size
+    if remaining < 128 then do; _status = 2; _error = 'LL_RESOURCE_LIMIT: AST facade model header'; return; end
+    remaining = remaining - 128
+    if kinds[0] > remaining <idiv> 16 then do
+      _status = 2; _error = 'LL_RESOURCE_LIMIT: AST facade model dimensions'; return
+    end
+    remaining = remaining - kinds[0] * 16
+    if fieldNames[0] > remaining <idiv> 32 then do; _status = 2; _error = 'LL_RESOURCE_LIMIT: AST facade field model'; return; end
+    remaining = remaining - fieldNames[0] * 32
+    count = length(format) + length(module); i = .int
+    if count > remaining <idiv> 4 then do; _status = 2; _error = 'LL_RESOURCE_LIMIT: AST facade model names'; return; end
+    remaining = remaining - count * 4
+    do i = 1 to kinds[0]
+      count = length(kinds[i])
+      if count > remaining <idiv> 4 then do; _status = 2; _error = 'LL_RESOURCE_LIMIT: AST facade kind names'; return; end
+      remaining = remaining - count * 4
+    end
+    do i = 1 to fieldNames[0]
+      count = length(fieldNames[i])
+      if count > remaining <idiv> 4 then do; _status = 2; _error = 'LL_RESOURCE_LIMIT: AST facade field names'; return; end
+      remaining = remaining - count * 4
+    end
+    _format = format; _module = lower(module)
+    _schema = schemaImage; _kinds = kinds; _owners = fieldKinds; _names = fieldNames; _ordinals = fieldOrdinals
+    _used = bytes - remaining
+    return
+  run: method = .int
+    if _ran then return _status
+    _ran = 1
+    if _status <> 0 then return _status
+    if _format \== 'crexx' & _format \== 'rxas' then do; call fail(1,'LL_AST_VIEW_GENERATE: expected crexx or rxas format'); return _status; end
+    extent = <blen>(_schema)
+    if extent < 32 then do; call fail(1,'LL_AST_VIEW_GENERATE: frozen AST section required'); return _status; end
+    if <at..u32>(0) _schema <> 1414742342 | <at..u32>(4) _schema <> 1 then do; call fail(1,'LL_AST_VIEW_GENERATE: expected existing FAST schema section'); return _status; end
+    if _kinds[0] < 1 | _owners[0] <> _names[0] | _ordinals[0] <> _names[0] then do; call fail(1,'LL_AST_VIEW_GENERATE: inconsistent field model'); return _status; end
+    seen = .rxfnsb..stem(); i = .int; name = .string; key = .string
+    do i = 1 to _kinds[0]
+      name = lower(_kinds[i])
+      if identifier(name) = 0 | wordpos(name,'status error usedwork usedbytes') > 0 then do; call fail(1,'LL_AST_VIEW_GENERATE: unsupported facade kind name'); return _status; end
+      key = 'k.' || name
+      if seen.get(key) <> '' then do; call fail(1,'LL_AST_VIEW_GENERATE: duplicate facade kind'); return _status; end
+      call seen.set(key,'1')
+    end
+    do i = 1 to _names[0]
+      name = lower(_names[i])
+      if _owners[i] < 1 | _owners[i] > _kinds[0] | _ordinals[i] < 1 | identifier(name) = 0 then do; call fail(1,'LL_AST_VIEW_GENERATE: invalid facade field'); return _status; end
+      key = 'f.' || _owners[i] || '.' || name
+      if seen.get(key) <> '' then do; call fail(1,'LL_AST_VIEW_GENERATE: duplicate facade field'); return _status; end
+      call seen.set(key,'1')
+    end
+    if _format == 'crexx' then call source()
+    else call assembly()
+    return _status
+  fail: method = .void
+    arg status = .int, message = .string
+    if _status = 0 then do; _status = status; _error = message; end
+    return
+  line: method = .void
+    arg value = .string
+    if _status <> 0 then return
+    size = <blen>(value as .binary) + 1
+    if size > _limit - _used then do; call fail(2,'LL_RESOURCE_LIMIT: AST facade output'); return; end
+    _used = _used + size; _lines[_lines[0] + 1] = value
+    return
+  status: method = .int
+    return _status
+  error: method = .string
+    return _error
+  usedbytes: method = .int
+    return _used
+  lines: method = .string[]
+    if _status = 0 then return _lines
+    empty = .string[]; return empty
+  /** Global RXAS metadata occupies this contiguous prefix of lines(). Emit it
+   * before any procedure. B output has no separate declaration prefix.
+   * @return Zero on failure or for B, otherwise the global prefix extent. */
+  declarationcount: method = .int
+    if _status <> 0 then return 0
+    return _declarations
+  imports: method = .string[]
+    result = .string[]
+    if _format == 'crexx' then result[1] = 'llast'
+    return result
+  quoted: method = .string
+    arg value = .string
+    return "'" || changestr("'",value,"''") || "'"
+  asmquote: method = .string
+    arg value = .string
+    escaped = changestr('\',value,'\\')
+    escaped = changestr('"',escaped,'\"')
+    do byte = 0 to 31
+      escaped = changestr(d2c(byte),escaped,'\x' || right(d2x(byte),2,'0'))
+    end
+    return '"' || escaped || '"'
+  kindmember: method = .string
+    arg index = .int
+    /* Native B assigns attributes alphabetically. Keep both output formats
+     * identical even when the model has more than nine selected kinds. */
+    return '_kind_' || right(index as .string,20,'0')
+  source: method = .void
+    extent = <blen>(_schema); prefixwork = extent * 3 + 1; prefixbytes = extent * 3 + 128
+    i = .int; j = .int; name = .string
+    call line('ast_textviews: class')
+    call line('  _data = .llast..textviews')
+    do i = 1 to _kinds[0]; call line('  ' || kindmember(i) || ' = .int'); end
+    call line('  _prepbytes = .int'); call line('  _prepwork = .int')
+    call line('  *: factory')
+    call line('    arg owner = reference .llast..tree, work = 1000000, bytes = 67108864')
+    call line('    _prepwork = 0; _prepbytes = 0')
+    call line('    if <refvalid>(owner) = 0 then do')
+    call line("      _data = .llast..textviews.failed(3,'LL_AST_OWNER: generated views require a live AST'); return; end")
+    call line('    if work <= ' || prefixwork || ' | bytes <= ' || prefixbytes || ' then do')
+    call line("      _data = .llast..textviews.failed(2,'LL_RESOURCE_LIMIT: generated text-view schema'); return; end")
+    call line('    _prepwork = ' || prefixwork || '; _prepbytes = ' || prefixbytes)
+    call line("    schema_image = '" || bin2x(_schema) || "'x as .binary")
+    call line('    expected = .llast..schema.compiled(reference schema_image,0,' || extent || ')')
+    call line('    tree = dereference owner')
+    call line('    _data = tree.textviews(reference expected,work - _prepwork,bytes - _prepbytes)')
+    do i = 1 to _kinds[0]; call line('    ' || kindmember(i) || ' = _data.kindid(' || quoted(_kinds[i]) || ')'); end
+    call line('    return')
+    call line('  status: method = .int'); call line('    return _data.status()')
+    call line('  error: method = .string'); call line('    return _data.error()')
+    call line('  usedwork: method = .int'); call line('    return _prepwork + _data.usedwork()')
+    call line('  usedbytes: method = .int'); call line('    return _prepbytes + _data.usedbytes()')
+    do i = 1 to _kinds[0]
+      name = lower(_kinds[i])
+      call line('  ' || name || ': method = .' || name || '_view')
+      call line('    arg node = .llast..node')
+      call line('    return .' || name || '_view(_data.at(node,' || kindmember(i) || '))')
+    end
+    do i = 1 to _kinds[0]
+      name = lower(_kinds[i])
+      call line(name || '_view: class'); call line('  _view = .llast..textview')
+      call line('  *: factory'); call line('    arg view = .llast..textview'); call line('    _view = view'); call line('    return')
+      call line('  node: method = .llast..node'); call line('    return _view.node()')
+      do j = 1 to _names[0]
+        if _owners[j] <> i then iterate
+        call line('  get_' || lower(_names[j]) || ': method = .string')
+        call line('    return _view.text(' || _ordinals[j] || ')')
+      end
+    end
+    return
+  header: method = .void
+    arg full = .string, type = .string, args = .string
+    call line('§' || full || '() .locals=32 .expose=' || full)
+    call line('  .meta ' || asmquote(full) || '="b" ' || asmquote(type) || ' §' || full || '() ' || asmquote(args))
+    return
+  load: method = .void
+    arg slot = .int, literal = .string, flags = 256
+    call line('  load r' || slot || ',' || literal); call line('  settp r' || slot || ',' || flags)
+    return
+  callcode: method = .void
+    arg result = .int, symbol = .string, count = .int
+    call line('  load r6,' || count); call line('  call r' || result || ',§' || symbol || '(),r6')
+    return
+  member: method = .void
+    arg index = .int, value = .int, scalar = 0
+    call line('  linkattr1 r5,r0,' || index)
+    operation = 'copy'; if scalar then operation = 'icopy'
+    call line('  ' || operation || ' r5,r' || value); call line('  unlink r5')
+    return
+  receiver: method = .void
+    arg object = .int
+    call line('  link r5,r' || object); call line('  settp r5,256'); call line('  swap r7,r5')
+    return
+  restore: method = .void
+    call line('  swap r5,r7'); call line('  unlink r5')
+    return
+  wrap: method = .void
+    arg full = .string, value = .int
+    call line('  setattrs r0,2'); call line('  setobjtype r0,' || asmquote(full))
+    call member(1,value); call line('  ret r0')
+    return
+  assembly: method = .void
+    extent = <blen>(_schema); prefixwork = extent * 3 + 1; prefixbytes = extent * 3 + 128
+    full = _module || '.ast_textviews'; name = .string; type = .string; symbol = .string
+    i = .int; j = .int; operation = .int; index = .int
+    call line('.meta ' || asmquote(full) || '="b" ".unknown" .class')
+    call line('.meta ' || asmquote(full || '._data') || '="b" ".llast..textviews" .attr 1')
+    call line('.meta ' || asmquote(full || '._prepbytes') || '="b" ".int" .attr ' || (_kinds[0] + 2))
+    call line('.meta ' || asmquote(full || '._prepwork') || '="b" ".int" .attr ' || (_kinds[0] + 3))
+    do i = 1 to _kinds[0]
+      call line('.meta ' || asmquote(full || '.' || kindmember(i)) || '="b" ".int" .attr ' || (i + 1))
+      name = _module || '.' || lower(_kinds[i]) || '_view'
+      call line('.meta ' || asmquote(name) || '="b" ".unknown" .class')
+      call line('.meta ' || asmquote(name || '._view') || '="b" ".llast..textview" .attr 1')
+    end
+    _declarations = _lines[0]
+    call header(full || '.§factory','.' || _module || '..ast_textviews','owner=reference .llast..tree,?work=.int,?bytes=.int')
+    call line('  setattrs r0,' || (_kinds[0] + 4)); call line('  setobjtype r0,' || asmquote(full))
+    call line('  load r2,0'); call line('  load r3,0')
+    call line('  brtpandt astv.work,a2,256'); call line('  load a2,1000000'); call line('astv.work:')
+    call line('  brtpandt astv.bytes,a3,256'); call line('  load a3,67108864'); call line('astv.bytes:')
+    call line('  refvalid r20,a1'); call line('  brf astv.owner,r20')
+    call line('  ilte r20,a2,' || prefixwork); call line('  brt astv.limit,r20')
+    call line('  ilte r20,a3,' || prefixbytes); call line('  brt astv.limit,r20')
+    call line('  load r2,' || prefixwork); call line('  load r3,' || prefixbytes)
+    call line('  load r16,0x' || bin2x(_schema)); call line('  mkref r7,r16'); call line('  settp r7,256')
+    call load(8,'0'); call load(9,extent as .string)
+    call callcode(15,'llast.schema.§factory.compiled',3)
+    call line('  linkref r17,a1'); call receiver(17)
+    call line('  mkref r8,r15'); call line('  settp r8,256')
+    call line('  isub r9,a2,r2'); call line('  settp r9,256')
+    call line('  isub r10,a3,r3'); call line('  settp r10,256')
+    call callcode(1,'llast.tree.textviews',4); call restore(); call line('  unlink r17'); call line('  br astv.store')
+    call line('astv.owner:'); call load(7,'3'); call load(8,asmquote('LL_AST_OWNER: generated views require a live AST'),768)
+    call line('  br astv.failed')
+    call line('astv.limit:'); call load(7,'2'); call load(8,asmquote('LL_RESOURCE_LIMIT: generated text-view schema'),768)
+    call line('astv.failed:'); call load(9,'0'); call load(10,'0'); call callcode(1,'llast.textviews.§factory.failed',4)
+    call line('astv.store:'); call member(1,1); call member(_kinds[0] + 3,2,1); call member(_kinds[0] + 2,3,1)
+    do i = 1 to _kinds[0]
+      call receiver(1); call load(8,asmquote(_kinds[i]),768); call callcode(4,'llast.textviews.kindid',2); call restore()
+      call member(i + 1,4,1)
+    end
+    call line('  ret r0')
+    do operation = 1 to 4
+      symbol = word('status error usedwork usedbytes',operation); type = '.int'; if operation = 2 then type = '.string'
+      call header(full || '.' || symbol,type,'')
+      call line('  linkattr1 r1,a1,1'); call receiver(1); call callcode(0,'llast.textviews.' || symbol,1); call restore(); call line('  unlink r1')
+      if operation > 2 then do
+        index = _kinds[0] + 3; if operation = 4 then index = _kinds[0] + 2
+        call line('  linkattr1 r5,a1,' || index); call line('  iadd r0,r0,r5'); call line('  unlink r5')
+      end
+      call line('  ret r0')
+    end
+    do i = 1 to _kinds[0]
+      name = lower(_kinds[i])
+      call header(full || '.' || name,'.' || _module || '..' || name || '_view','node=.llast..node')
+      call line('  linkattr1 r1,a1,1'); call receiver(1); call line('  copy r8,a2'); call line('  settp r8,256')
+      call line('  linkattr1 r4,a1,' || (i + 1)); call line('  icopy r9,r4'); call line('  unlink r4'); call line('  settp r9,256')
+      call callcode(2,'llast.textviews.at',3); call restore(); call line('  unlink r1'); call wrap(_module || '.' || name || '_view',2)
+      call header(_module || '.' || name || '_view.§factory','.' || _module || '..' || name || '_view','view=.llast..textview')
+      call line('  copy r2,a1'); call wrap(_module || '.' || name || '_view',2)
+      call header(_module || '.' || name || '_view.node','.llast..node','')
+      call line('  linkattr1 r1,a1,1'); call receiver(1); call callcode(0,'llast.textview.node',1); call restore(); call line('  unlink r1'); call line('  ret r0')
+      do j = 1 to _names[0]
+        if _owners[j] <> i then iterate
+        call header(_module || '.' || name || '_view.get_' || lower(_names[j]),'.string','')
+        call line('  linkattr1 r1,a1,1'); call receiver(1); call load(8,_ordinals[j] as .string)
+        call callcode(0,'llast.textview.text',2); call restore(); call line('  unlink r1'); call line('  ret r0')
+      end
+    end
+    symbols = 'llast.schema.§factory.compiled llast.tree.textviews llast.textviews.§factory.failed llast.textviews.kindid llast.textviews.status llast.textviews.error llast.textviews.usedwork llast.textviews.usedbytes llast.textviews.at llast.textview.node llast.textview.text'
+    do i = 1 to words(symbols)
+      symbol = word(symbols,i); call line('§' || symbol || '() .expose=' || symbol)
+    end
+    return

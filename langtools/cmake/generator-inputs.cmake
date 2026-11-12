@@ -11,6 +11,7 @@ set(LL_GENERATOR_STAMP_SOURCES
   langtools/cmake/generator-inputs.cmake
   langtools/cmake/prepare-generator.cmake
   langtools/grammar/levell.levell
+  langtools/rexx/llastviewgen.crexx
   langtools/rexx/llfront.crexx
   langtools/rexx/llgenerate.crexx
   langtools/rxlang.crexx
