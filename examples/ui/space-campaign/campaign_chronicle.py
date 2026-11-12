@@ -12,6 +12,8 @@ import re
 SHIP_IDS = {"union-carrier", "union-escort", "union-scout", "league-raider", "league-scout"}
 MATERIAL_KINDS = {
     "mission", "order_issued", "message_issued", "received_order", "received_message",
+    "received_command_order", "received_command_message", "captain_report_received",
+    "commander_summary_issued", "commander_summary_received", "squadron_order_issued",
     "received_ship_message", "received_courier_assignment", "jump_departure", "arrival",
     "movement", "fire", "damage", "assembly_setback", "monitor_activation",
     "report_received",
@@ -109,7 +111,11 @@ def load_chronicle(text):
                 if key in current_order_keys:
                     raise ChronicleError(f"J{line_number} repeats order {key}")
                 current_order_keys.add(key)
-                identity = (order.get("target"), order.get("text"), order.get("sent_tick"), order.get("issue_event_id"))
+                recipient_role = order.get("recipient_role", "captain")
+                if recipient_role not in ("captain", "commander"):
+                    raise ChronicleError(f"order {key} has an invalid recipient role")
+                identity = (order.get("target"), order.get("text"), order.get("sent_tick"),
+                            order.get("issue_event_id"), recipient_role)
                 if key in order_identity and order_identity[key] != identity:
                     raise ChronicleError(f"order {key} changed after issue")
                 order_identity[key] = identity
@@ -160,11 +166,10 @@ def load_chronicle(text):
                 raise ChronicleError(f"S{event_id} report position disagrees with referee truth at observation")
     for key, order in orders.items():
         _check_order(key, order, services)
-    union_formation = next((formation for formation in last_truth.get("formations", [])
-                            if formation.get("id") == "union-squadron"), None)
-    union_commander = None if union_formation is None else union_formation.get("commander", {}).get("id")
-    if not union_commander:
-        raise ChronicleError("referee truth lacks the Union commander")
+    union_headquarters = next((headquarters.get("id") for headquarters in last_truth.get("headquarters", [])
+                               if headquarters.get("side") == 1), None)
+    if not union_headquarters:
+        raise ChronicleError("referee truth lacks Union headquarters")
     displayed_ids = set()
     matched_receipts = set()
     for line_number, display_tick, report in visible_reports:
@@ -185,7 +190,7 @@ def load_chronicle(text):
             raise ChronicleError(f"J{line_number} has no Union sender at dispatch")
         candidates = [event_id for event_id, service in services.items()
                       if event_id not in matched_receipts and service["kind"] == "report_received"
-                      and service["officer_id"] == union_commander
+                      and service["officer_id"] == union_headquarters
                       and service["target"] == report.get("subject")
                       and service["text"] == report.get("text")
                       and service["observed_tick"] == observed
@@ -220,6 +225,9 @@ def _check_service(event_id, event, services):
         raise ChronicleError(f"S{event_id} assembly link disagrees with carrier damage")
     if kind == "received_order" and (parent is None or parent["kind"] != "order_issued" or parent["target"] != event["ship"]):
         raise ChronicleError(f"S{event_id} order receipt lacks its issue event")
+    if kind == "received_command_order" and (parent is None or parent["kind"] != "order_issued"
+                                              or event["ship"] is not None or event["target"] != event["officer_id"]):
+        raise ChronicleError(f"S{event_id} command receipt lacks its issue event")
     if kind.endswith("_issued") and sent != tick:
         raise ChronicleError(f"S{event_id} issue time disagrees with its tick")
     if kind.startswith("received_") and (sent < 0 or received != tick or sent > received):
@@ -242,7 +250,13 @@ def _check_order(key, order, services):
         raise ChronicleError(f"order {side}.{public_id} disagrees with its issue event")
     if delivery_id:
         delivered = services.get(delivery_id)
-        if delivered is None or delivered["kind"] != "received_order" or delivered["parent_id"] != issue_id or delivered["ship"] != order["target"] or delivered["tick"] != order.get("actual_delivery_tick"):
+        recipient_role = order.get("recipient_role", "captain")
+        expected_kind = "received_command_order" if recipient_role == "commander" else "received_order"
+        valid_recipient = (delivered is not None and
+                           (delivered["ship"] is None and delivered["target"] == delivered["officer_id"]
+                            if recipient_role == "commander" else delivered["ship"] == order["target"]))
+        if (delivered is None or delivered["kind"] != expected_kind or delivered["parent_id"] != issue_id
+                or not valid_recipient or delivered["tick"] != order.get("actual_delivery_tick")):
             raise ChronicleError(f"order {side}.{public_id} has an invalid delivery link")
         if delivered["tick"] > tick:
             raise ChronicleError(f"order {side}.{public_id} claims future delivery")

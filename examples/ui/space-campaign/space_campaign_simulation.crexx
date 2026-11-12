@@ -178,6 +178,45 @@ campaign_simulation: class
   human_briefing: method = .string
     return _game.staff_input(1)
 
+  squadron_briefing: method = .string
+    arg side = .int
+    return _game.commander_input(side)
+
+  issue_headquarters_order: method = .int
+    arg side = .int, body = .string, courier = .int
+    if _model_open then return -1
+    return _game.issue_commander_order(side, body, courier)
+
+  send_captain_report: method = .int
+    arg ship = .int, body = .string, observed_tick = .int, reason = .string
+    if _model_open then return -1
+    return _game.captain_report(ship, body, observed_tick, reason)
+
+  issue_squadron_order: method = .int
+    arg side = .int, target = .int, body = .string, reason = .string
+    if _model_open then return -1
+    return _game.commander_order(side, target, body, reason)
+
+  prepare_squadron_summary: method = .int
+    arg side = .int, report = .int, body = .string, reason = .string
+    if _model_open then return -1
+    return _game.commander_summary(side, report, body, reason)
+
+  relay_squadron_packet: method = .int
+    arg side = .int, packet = .int, courier = .int, reason = .string
+    if _model_open then return -1
+    return _game.commander_relay(side, packet, courier, reason)
+
+  deliver_squadron_packet: method = .int
+    arg side = .int, packet = .int, reason = .string
+    if _model_open then return -1
+    return _game.commander_deliver(side, packet, reason)
+
+  deliver_courier_packet: method = .int
+    arg ship = .int, packet = .int, reason = .string
+    if _model_open then return -1
+    return _game.deliver_message(ship, packet, reason)
+
   issue_human_order: method = .int
     arg target = .int, order = .string
     if _model_open then return -1

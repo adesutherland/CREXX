@@ -285,6 +285,82 @@ The first playable should establish these observable behaviours:
     closed tick and each report when it becomes visible to Union HQ.
     Orders that request reports must respect the same-system radio and
     interstellar courier rule; an off-system captain cannot radio HQ directly.
+23. The expanded campaign offers three frontier opportunities with different,
+    initially incomplete value or risk information and only two deployable
+    squadrons per side. Each squadron has a named commander aboard a specified
+    flagship; that officer's position and communication availability follow
+    the ship through movement, jump transit, damage and loss. Headquarters and
+    squadron commanders have separate role projections, histories and orders.
+    A detached ship does not inherit its commander's private information.
+24. Captains send dated contact, damage and mission reports to their travelling
+    squadron commander; a commander may issue local orders and dispatch a
+    source-linked summary or request to headquarters. Same-system radio and
+    interstellar couriers carry these packets through the existing delayed
+    route. Headquarters sees only received reports, with observation, dispatch
+    and receipt times and the reporting squadron. Missing, stale, conflicting
+    and lost reports stay distinguishable; no role receives referee truth.
+25. A bounded multi-opportunity scenario gives each side a finite initial
+    allocation of fighting ships and courier capacity. The player can assign
+    squadrons, reinforce one opportunity, redirect ships or withdraw from an
+    overmatched one after receiving reports. Travel, fuel, ammunition and
+    commissioning or repair limits make those choices consequential. The
+    campaign lasts long enough for at least two report–order cycles; its score
+    values sustained site work and delivered material so preserving a force or
+    abandoning a site can be rational. The winning calculation and every
+    resource change are deterministic and visible in the trusted witness.
+26. A witnessed playable session presents the player with new reports from at
+    least two squadrons after opening orders, shows when a response can arrive,
+    and accepts at least two consequential post-opening allocation, reinforcement
+    or withdrawal choices before the deadline. An optional live player-view
+    witness shows the exact filtered board at each decision, the AI player's
+    questions, the staff replies in the same decision window, proposed orders
+    and visible acknowledgements in chronological order; it can pause for the
+    human observer. The complete referee witness remains in a separate audit
+    record and never appears in that view. The opposing AI and both staff
+    roles receive only their own side's delivered information. Compare a
+    different legal choice from the same recorded state and demonstrate a
+    materially different deployment or result. Replay reproduces the session;
+    a source-audited military history distinguishes events from what either
+    headquarters knew. Human playtesting, rather than an automated assertion,
+    determines whether those choices are enjoyable.
+27. The player has a side-filtered disposition dashboard with a small system
+    and jump-route map. It shows each known opportunity, the player's
+    squadrons, the attached commander and flagship, last reported position and
+    observation time, pending or acknowledged orders, courier availability and
+    feasible order route. Enemy symbols appear only where a received report
+    supports them, labelled with source and age; they never move using hidden
+    truth. A report selection opens its observation, dispatch and receipt
+    times and uncertainty. ANSI provides a navigable semantic equivalent;
+    GTK/browser may draw the graph from the same filtered projection. Compare
+    the dashboard with each side's briefing and test hidden-state invariance,
+    stale contacts, pending orders and a courier lost in transit.
+28. Both sides begin with a bounded intelligence estimate of the other's known
+    hull classes, broad force strength, established bases, routes and rough
+    reinforcement capacity. It does not supply current assignments, exact
+    ammunition, fuel, damage or hidden positions. The HQ staff keeps reported
+    observations separate from assessed positions derived from those reports,
+    known travel limits, friendly orders and stated assumptions. Each assessment
+    has an as-of tick, source references, plausible locations or arrival range,
+    confidence and competing explanations where warranted. New or conflicting
+    evidence revises the assessment without rewriting old reports. The map and
+    advice label this as staff inference; changing unseen referee state cannot
+    change either side's assessment before information arrives.
+29. At each material player, staff, captain or commodore decision, append an
+    immutable, role-visible war-diary entry: officer and assignment, decision
+    tick, current orders, cited reports with their observation and receipt
+    times, the staff assessment available then, assumptions and alternatives,
+    chosen action and reason. Later information creates a new entry that may
+    correct an earlier belief; it never silently rewrites one. Routine transit
+    ticks need no prose entry. The later historian can compare both sides'
+    contemporary diaries with delivered messages and the complete event record,
+    identifying reasonable judgments, stale intelligence and hindsight without
+    exposing that record to active roles. Replay and role-isolation checks cover
+    the entries and their cited sources.
+
+Staff discussion beyond direct advice is a playtest variable. The live witness
+can show a concise staff response or a longer, side-visible exchange without
+changing the underlying evidence or decisions. Compare those presentations with
+human observers before making routine chatter part of the player experience.
 
 The Level G referee owns game state, side-specific knowledge, orders, time
 advancement, and outcomes. A UI-free simulation coordinator owns the tick
@@ -462,6 +538,25 @@ never a role input. `--smoke` exercises the bridge without a model. A refused
 proposal is visible in the transcript and does not become an order. The
 harness is a test path, not the later asynchronous game effect.
 
+For a live **player-view** witness of the current First Prospect fixture, use:
+
+```sh
+python3 -u examples/ui/space-campaign/playtest_llm.py \
+  --build cmake-build-ui --provider openai --model gpt-6.1-sol \
+  --reasoning medium --player-view \
+  --events-out /tmp/prospect-events.jsonl
+```
+
+The OpenAI provider uses `OPENAI_API_KEY`; the default remains local Ollama.
+The console prints each side-filtered disposition board, newly received
+reports, staff advice, any player question and its same-decision staff answer,
+the final order and its visible admission as they happen. The complete observer
+record goes only to the separate JSONL file for later audit. Add
+`--pause-at-decisions` in an interactive terminal to advance each decision
+window by pressing Enter. This is a console preview of the witness sequence;
+the multi-squadron board and material-event pacing in criteria 26-28 remain
+open.
+
 At a completed outcome, `--history --history-out /tmp/kestrel-history.md`
 uses the complete readable referee witness for a later historian draft and a
 source-critical revision. The [historical review command](historical_review.py)
@@ -569,6 +664,10 @@ playable's acceptance conditions. The development sequence is:
 | SC-STEP11 | Add named vessels, captains, commodore-named formations and ranked advisers to the fixture and role projections; define the standing-order record and make both sides' baseline order and captain-action provenance visible to the trusted observer. Serves criteria 16-17. | in progress |
 | SC-STEP12 | Give officers stable IDs and separate officer and hull histories in role-filtered projections; keep promotion, transfer and scarce star-officer capability budgets open for later design. Serves criterion 18. | in progress |
 | SC-STEP13 | Extend the trusted event record with causal links and report times, add a structured playtest sidecar, deterministic quiet-span digests and bounded episode packets, then audit Sol medium claims against a complete replay. Serves criteria 19-21. | done for the offline replay; broader milestone QA remains open |
+| SC-STEP14 | Build mobile squadron command and the captain–commodore–HQ report/order chain over the existing referee packet route. Prove flagship movement, jump blackout, damage, delivery timing, role isolation and late/failed packets. Serves criteria 23-24. | done for the First Prospect development slice; model-driven command and multiple squadrons remain open |
+| SC-STEP15 | Generalise the bounded fixture to three frontier opportunities, two squadrons per side and a longer campaign with force/courier allocation, site work and score. Compare at least two legal strategic deployments and preserve the original First Prospect as a regression. Serves criteria 23 and 25. | todo |
+| SC-STEP16 | Add the human/LLM player decision loop, side-filtered staff summaries and disposition dashboard around material report arrivals; show the filtered route map, source age, staff-assessed position ranges and feasible order arrival, let commanders retask, reinforce or withdraw, and record every accepted choice with its contemporary evidence and reasoning. Serves criteria 24-29. | in progress: live First Prospect player-view stream and same-decision staff question; expanded board, assessments and meaningful retasking remain open |
+| SC-STEP17 | Run a live player-view witnessed expanded scenario with optional decision pauses, replay and source-audited history; compare contemporary war diaries with later reconstruction, then conduct a human playtest of the board, staff dialogue, intelligence assessments and decision quality and tune the bounded rules. Broader host and campaign QA stay open until the agreed milestone. Serves criteria 25-29. | todo |
 
 SC-STEP01–04 together constitute the first playable. The larger discovery,
-mining and multi-system campaign remains open beyond it.
+mining and multi-system campaign is scoped by criteria 23-26 and remains open.

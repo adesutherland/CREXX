@@ -23,14 +23,14 @@
       "id": "union",
       "controller": "human",
       "home": "union-home",
-      "formation": { "id": "union-squadron", "name": "Vale Squadron", "commander": { "id": "officer-001", "rank": "Commodore", "name": "Mara Vale" }, "adviser": { "id": "officer-002", "rank": "Commander", "name": "Iona Reed", "post": "Operations Officer" } },
+      "formation": { "id": "union-squadron", "name": "Vale Squadron", "flagship": "union-escort", "commander": { "id": "officer-001", "rank": "Commodore", "name": "Mara Vale" }, "adviser": { "id": "officer-002", "rank": "Commander", "name": "Iona Reed", "post": "Operations Officer" } },
       "objective": "Activate the Kestrel monitor by the end of day eight."
     },
     {
       "id": "league",
       "controller": "ai",
       "home": "league-home",
-      "formation": { "id": "league-squadron", "name": "Voss Squadron", "commander": { "id": "officer-006", "rank": "Commodore", "name": "Cassian Voss" }, "adviser": { "id": "officer-007", "rank": "Commander", "name": "Sera Hald", "post": "Operations Officer" } },
+      "formation": { "id": "league-squadron", "name": "Voss Squadron", "flagship": "league-raider", "commander": { "id": "officer-006", "rank": "Commodore", "name": "Cassian Voss" }, "adviser": { "id": "officer-007", "rank": "Commander", "name": "Sera Hald", "post": "Operations Officer" } },
       "objective": "Keep the Kestrel monitor inactive through the end of day eight."
     }
   ],

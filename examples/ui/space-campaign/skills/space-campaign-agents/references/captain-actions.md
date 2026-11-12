@@ -30,6 +30,7 @@ characters. Each operation needs a short `reason`.
 {"type":"store_message","target":0,"body":"Raider sighted at Kestrel outer zone","sealed":1,"reason":"Carry a dated warning home"}
 {"type":"relay_message","packet":401,"next_ship":5,"reason":"Scout can carry it to headquarters"}
 {"type":"deliver_message","packet":401,"reason":"Reached the addressed system"}
+{"type":"captain_report","body":"Contact at Kestrel outer","observed_tick":11,"reason":"Inform the travelling commodore"}
 ```
 
 `store_message` creates a packet in the actor's hold and returns its ID. Each
@@ -50,3 +51,14 @@ never sees a sealed body unless it is also the author or addressee. Reading
 the packet header is not receiving the message. Do not repeat a pending
 transfer or assume delivery without a received record. An unacknowledged
 attempt leaves the packet stored with its holder without revealing why.
+
+`captain_report` authors a sealed packet addressed to this side's commodore
+aboard the formation flagship and attempts next-tick radio delivery. Its
+`observed_tick` is when the captain made the observation, no later than the
+current tick. Acceptance returns the author's packet ID even if delivery later
+fails; the packet remains stored for another attempt. The captain does not
+receive the commodore's private officer history or orders merely by serving
+aboard the flagship. A scout carrying a sealed commodore summary may relay or
+deliver it by its packet ID but may read only its routing header.
+The current model effect adapter does not yet submit `captain_report`; the
+coordinator API and focused command test exercise this operation.

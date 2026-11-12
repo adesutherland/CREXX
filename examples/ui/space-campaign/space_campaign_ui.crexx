@@ -142,7 +142,7 @@ space_campaign_feature: class implements .uicomponent
     command = command || " " || jsonget(briefing, "formation.adviser.name")
     call result.add_label("command", command, "below", "objective")
     call result.add_label("summary", staff_summary(briefing), "below", "command")
-    call result.add_label("systems", "Aster [home] -- Kestrel [prospect] -- Vey [League home]", "below", "summary")
+    call result.add_label("systems", "HQ disposition (last received information): Aster [home] -- Kestrel [prospect] -- Vey [League home]", "below", "summary")
     count = jsoncount(briefing, "ships")
     anchor = "systems"
     do index = 1 to count
@@ -155,7 +155,8 @@ space_campaign_feature: class implements .uicomponent
       dispatched = jsonget(briefing, path || ".dispatched_tick")
       received = jsonget(briefing, path || ".received_tick")
       label = name || " (" || id || ") at system " || system || ", zone " || zone
-      label = label || " (seen t" || observed || ", sent t" || dispatched || ", received t" || received || ")"
+      age = _simulation.tick() - (observed as .int)
+      label = label || " (seen t" || observed || ", age " || age || " ticks, sent t" || dispatched || ", received t" || received || ")"
       key = "ship" || index
       call result.add_label(key, label, "below", anchor)
       anchor = key
@@ -186,7 +187,9 @@ space_campaign_feature: class implements .uicomponent
     if selected > 0 then do
       path = "received_reports[" || selected || "]"
       label = jsonget(briefing, path || ".from") || " reports " || jsonget(briefing, path || ".text")
-      label = label || " (seen t" || jsonget(briefing, path || ".observed_tick") || ", received t" || jsonget(briefing, path || ".received_tick") || ")"
+      label = label || " (seen t" || jsonget(briefing, path || ".observed_tick")
+      label = label || ", sent t" || jsonget(briefing, path || ".dispatched_tick")
+      label = label || ", received t" || jsonget(briefing, path || ".received_tick") || ")"
       call result.add_label("report", label, "below", anchor)
       anchor = "report"
     end

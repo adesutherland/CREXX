@@ -76,6 +76,16 @@ if(BUILD_TESTING)
             REQUIRED_OUTPUT_REGEX "PASS: space campaign referee, fog and monitor deadline"
             FORBIDDEN_OUTPUT_REGEX "FAIL:|PANIC:")
     crexx_add_rexx_opt_matrix(
+            NAME ui_space_campaign_command RUNNER rxvm
+            SOURCE ${CMAKE_CURRENT_SOURCE_DIR}/test_space_campaign_command.crexx
+            TARGET_GROUP example_ui_space_campaign_tests
+            IMPORT_PATHS ${CMAKE_CURRENT_BINARY_DIR} ${CMAKE_BINARY_DIR}/bin
+            DEPENDS example_ui_space_campaign "${_campaign}"
+            RUNTIME_ARGS ${_campaign} ${CMAKE_BINARY_DIR}/bin/library
+            TEST_LABELS "examples;game;campaign"
+            REQUIRED_OUTPUT_REGEX "PASS: mobile squadron command and delayed report chain"
+            FORBIDDEN_OUTPUT_REGEX "FAIL:|PANIC:")
+    crexx_add_rexx_opt_matrix(
             NAME ui_space_campaign_simulation RUNNER rxvm
             SOURCE ${CMAKE_CURRENT_SOURCE_DIR}/test_space_campaign_simulation.crexx
             TARGET_GROUP example_ui_space_campaign_tests
@@ -107,6 +117,10 @@ if(BUILD_TESTING)
         set_tests_properties(ui_space_campaign_playtest_protocol PROPERTIES TIMEOUT 30
                 LABELS "examples;game;campaign"
                 CREXX_PREP_TARGETS "example_ui_space_campaign_playtest;rxvm")
+        add_test(NAME ui_space_campaign_player_view
+                COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test_player_view.py)
+        set_tests_properties(ui_space_campaign_player_view PROPERTIES TIMEOUT 10
+                LABELS "examples;game;campaign")
         add_test(NAME ui_space_campaign_history_review
                 COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test_historical_review.py)
         set_tests_properties(ui_space_campaign_history_review PROPERTIES TIMEOUT 10

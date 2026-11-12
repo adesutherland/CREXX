@@ -75,6 +75,11 @@ class GameDriver:
 
 
 def generate(model, prompt, url):
+    if MODEL_PROVIDER == "openai":
+        from model_session import openai_response
+        raw = openai_response({"model": model, "reasoning": MODEL_REASONING,
+                               "max_output_tokens": 1500, "timeout_seconds": 180}, prompt)
+        return raw, json.loads(raw)
     payload = json.dumps({"model": model, "prompt": prompt, "format": "json",
                           "stream": False, "options": {"temperature": 0.3, "num_predict": 400}}).encode()
     request = urllib.request.Request(url.rstrip("/") + "/api/generate", payload,
@@ -88,6 +93,36 @@ def generate(model, prompt, url):
 JSONL_OUTPUT = False
 EVENT_SINK = None
 ORDER_STATUS_OUTPUT = {}
+PLAYER_VIEW_OUTPUT = False
+MODEL_PROVIDER = "ollama"
+MODEL_REASONING = "medium"
+
+
+def player_board(briefing):
+    """Render only the side's received disposition; never consult the witness."""
+    systems = {1: "Aster", 2: "Kestrel", 3: "Vey"}
+    zones = {1: "inner", 2: "patrol", 3: "outer"}
+    tick = briefing["tick"]
+    rows = [f"UNION DISPOSITION — t{tick} (each tick is six hours)",
+            "  Route: Aster ⇄ Kestrel ⇄ Vey",
+            "  Positions below are last reports, not current tracking."]
+    friendly = {"union-carrier", "union-escort", "union-scout"}
+    for ship in briefing["ships"]:
+        seen = ship["observed_tick"]
+        received = ship.get("received_tick", seen)
+        position = f"{systems.get(ship['system'], 'system ' + str(ship['system']))}/{zones.get(ship['zone'], 'zone ' + str(ship['zone']))}"
+        label = "Friendly" if ship["id"] in friendly else "Contact"
+        row = (f"  {label} {ship.get('name', ship['id'])}: last reported {position} "
+               f"at t{seen}; received t{received}; age {tick - seen} ticks")
+        if ship["id"] in friendly:
+            row += f"; last fuel {ship['fuel']}, ammo {ship['ammo']}, damage {ship['damage']}"
+        rows.append(row)
+    for order in briefing["sent_orders"]:
+        rows.append(f"  Order #{order['id']} to {order['target']}: {order['status']} "
+                    f"(sent t{order['sent_tick']})")
+    if not briefing["received_reports"]:
+        rows.append("  No reports have reached headquarters.")
+    return "\n".join(rows)
 
 
 class Tee:
@@ -117,6 +152,8 @@ def emit(event, **fields):
 
     if JSONL_OUTPUT:
         print(json.dumps(record, ensure_ascii=False), flush=True)
+        return
+    if PLAYER_VIEW_OUTPUT and event == "referee_tick":
         return
     if event == "session":
         print(f"The First Prospect — witnessed playtest ({single_line(fields['model'])})")
@@ -167,17 +204,21 @@ def emit(event, **fields):
                   f"{single_line(event_record['kind'])} — {single_line(event_record['text'])}")
     elif event == "visible_briefing":
         briefing = fields["briefing"]
-        ships = ", ".join(f"{ship['id']} system {ship['system']}/zone {ship['zone']} (seen t{ship['observed_tick']})"
-                          for ship in briefing["ships"])
-        print(f"Union briefing t{fields['tick']}: {ships}; reports received: {len(briefing['received_reports'])}")
+        if PLAYER_VIEW_OUTPUT:
+            print(player_board(briefing))
+        else:
+            ships = ", ".join(f"{ship['id']} system {ship['system']}/zone {ship['zone']} (seen t{ship['observed_tick']})"
+                              for ship in briefing["ships"])
+            print(f"Union briefing t{fields['tick']}: {ships}; reports received: {len(briefing['received_reports'])}")
         formation = briefing["formation"]
         adviser = formation["adviser"]
         print(f"  Command: {single_line(formation['name'])}; "
               f"{single_line(formation['commander']['rank'])} "
               f"{single_line(formation['commander']['name'])}; staff "
               f"{single_line(adviser['rank'])} {single_line(adviser['name'])}")
-        for order in briefing["sent_orders"]:
-            print(f"  HQ order {order['id']} to {order['target']}: {order['status']} (sent t{order['sent_tick']})")
+        if not PLAYER_VIEW_OUTPUT:
+            for order in briefing["sent_orders"]:
+                print(f"  HQ order {order['id']} to {order['target']}: {order['status']} (sent t{order['sent_tick']})")
     elif event == "visible_report":
         report = fields["report"]
         print(f"  Received report: {single_line(report['text'])} (seen t{report['observed_tick']}, "
@@ -193,9 +234,8 @@ def emit(event, **fields):
             print(f"  Task answer: {single_line(reply['task_answer'])}")
     elif event == "player_response":
         reply = json.loads(fields["raw"])
-        commander = fields["commander"]
-        heading = (f"Player t{fields['tick']} — {single_line(commander['rank'])} "
-                   f"{single_line(commander['name'])} ({single_line(commander['id'])}): ")
+        headquarters = fields["headquarters"]
+        heading = f"Player t{fields['tick']} — Union HQ ({single_line(headquarters['id'])}): "
         print(heading + single_line(reply.get('reason', '')) if isinstance(reply, dict)
               else heading + single_line(reply))
         if isinstance(reply, dict):
@@ -212,13 +252,16 @@ def emit(event, **fields):
         if fields["accepted"] == 1:
             records = fields["sent_orders"] if kind == "order" else fields["sent_messages"]
             status = records[-1]["status"] if records else "accepted"
-        print(f"  Referee admission t{fields['tick']}: {kind} to "
+        prefix = "  Order desk" if PLAYER_VIEW_OUTPUT else "  Referee admission"
+        print(f"{prefix} t{fields['tick']}: {kind} to "
               f"{single_line(fields['proposal']['target'])} — {status}")
     elif event == "model_error":
         print(f"  Model response issue at t{fields['tick']}: {single_line(fields['reason'])}")
     elif event == "end":
         print(f"End t{fields['tick']}: {fields['outcome'] or 'unfinished'}; "
               f"{len(fields['received_reports'])} reports reached Union HQ")
+    if PLAYER_VIEW_OUTPUT:
+        sys.stdout.flush()
 
 
 def smoke(driver, build):
@@ -253,11 +296,11 @@ def smoke(driver, build):
     assert any(event["officer_id"] == "officer-003"
                for event in driver.witness[0]["service"])
     assert any(event["kind"] == "order_issued" and event["tick"] == 0
-               and event["officer_id"] == "officer-001"
+               and event["officer_id"] == "headquarters-union"
                for event in driver.witness[0]["service"])
     assert len({event["id"] for event in driver.witness[0]["service"]}) == len(driver.witness[0]["service"])
     issued = next(event for event in driver.witness[0]["service"]
-                  if event["kind"] == "order_issued" and event["officer_id"] == "officer-001")
+                  if event["kind"] == "order_issued" and event["officer_id"] == "headquarters-union")
     received = next(event for event in driver.witness[0]["service"]
                     if event["kind"] == "received_order" and event["ship"] == "union-carrier")
     decision = next(event for event in driver.witness[0]["service"]
@@ -301,14 +344,13 @@ def smoke(driver, build):
     print("PASS: space campaign playtest protocol and filtered briefing")
 
 
-def play(driver, model, url, final_tick):
+def play(driver, model, url, final_tick, pause_at_decisions=False):
     ORDER_STATUS_OUTPUT.clear()
     skill_path = pathlib.Path(__file__).parent / "skills/space-campaign-agents/SKILL.md"
     skill = skill_path.read_text(encoding="utf-8")
     checkpoints = [tick for tick in (0, 8, 16, 21) if tick <= final_tick]
     if final_tick not in checkpoints:
         checkpoints.append(final_tick)
-    pending_staff_task = ""
     seen_reports = set()
     emit("session", model=model, objective="Union activates Kestrel monitor", final_tick=final_tick)
     for witness in driver.witness:
@@ -332,41 +374,67 @@ def play(driver, model, url, final_tick):
                 seen_reports.add(report["id"])
         if driver.state["outcome"] or briefing["tick"] >= final_tick:
             break
+        if pause_at_decisions:
+            input("Press Enter to watch this decision... ")
         officer = briefing["formation"]["adviser"]
-        commander = briefing["formation"]["commander"]
-        staff_prompt = (skill + "\nRole: Union staff adviser " + officer["rank"] + " " + officer["name"] +
-                        ". You see only this briefing. "
-                        "Return exactly the adviser JSON shape. When a staff task is present, answer it "
-                        "specifically in task_answer using only the briefing and public rules. "
-                        "An old report is not a current position.\nStaff task: " + json.dumps(pending_staff_task)
-                        + "\nBriefing: " + json.dumps(briefing))
-        emit("staff_prompt", tick=briefing["tick"], prompt=staff_prompt)
-        staff_raw, advice = generate(model, staff_prompt, url)
-        if not isinstance(advice, dict):
-            raise ValueError(f"staff response is not an object: {staff_raw}")
-        if pending_staff_task and not advice.get("task_answer"):
-            emit("model_error", tick=briefing["tick"], reason="staff omitted task answer; requesting correction")
-            correction = (staff_prompt + "\nYour previous JSON omitted task_answer. "
-                          "Return the full adviser JSON with a specific task_answer. Previous: " + staff_raw)
-            emit("staff_prompt", tick=briefing["tick"], prompt=correction)
-            staff_raw, advice = generate(model, correction, url)
-        if pending_staff_task and not advice.get("task_answer"):
-            emit("model_error", tick=briefing["tick"], reason="staff task remained unanswered")
-        pending_staff_task = ""
-        if not isinstance(advice.get("summary"), str) or not isinstance(advice.get("advice"), str):
-            raise ValueError(f"staff JSON lacks summary/advice: {staff_raw}")
-        emit("staff_response", tick=briefing["tick"], raw=staff_raw, officer=officer)
-        player_prompt = (skill + "\nRole: Union player acting as " + commander["rank"] + " " +
-                         commander["name"] + ". You see only this briefing and your adviser's "
-                         "recommendation. Return JSON with reason, orders, and messages keys. "
-                         "Use empty arrays for no actions. You may ask your staff one question with "
-                         "staff_task; on the first review, ask about courier timing. "
-                         + ("This is the final staff review; leave staff_task empty. " if index + 1 == len(checkpoints) - 1 else "") +
-                         "Aster is System 1 and Kestrel is System 2.\nBriefing: "
-                         + json.dumps(briefing) + "\nAdviser: " + json.dumps(advice))
+        headquarters = briefing.get("headquarters", {"id": "headquarters-union"})
+        board = player_board(briefing)
+
+        def ask_staff(task):
+            prompt = (skill + "\nRole: Union staff adviser " + officer["rank"] + " " + officer["name"] +
+                      ". You see only this briefing. Return exactly the adviser JSON shape. "
+                      "If there is a staff task, answer it specifically in task_answer using only "
+                      "the briefing and public rules. Read the disposition board before writing: "
+                      "copy its last-reported ship locations exactly and do not substitute a "
+                      "plausible route or current position. An old report is not current tracking.\n"
+                      "Disposition board:\n" + board + "\nStaff task: " + json.dumps(task)
+                      + "\nBriefing JSON: " + json.dumps(briefing))
+            emit("staff_prompt", tick=briefing["tick"], prompt=prompt)
+            raw, reply = generate(model, prompt, url)
+            if not isinstance(reply, dict):
+                raise ValueError(f"staff response is not an object: {raw}")
+            if task and not reply.get("task_answer"):
+                emit("model_error", tick=briefing["tick"], reason="staff omitted task answer; requesting correction")
+                correction = (prompt + "\nYour previous JSON omitted task_answer. "
+                              "Return the full adviser JSON with a specific task_answer. Previous: " + raw)
+                emit("staff_prompt", tick=briefing["tick"], prompt=correction)
+                raw, reply = generate(model, correction, url)
+            if not isinstance(reply, dict) or not isinstance(reply.get("summary"), str) or not isinstance(reply.get("advice"), str):
+                raise ValueError(f"staff JSON lacks summary/advice: {raw}")
+            if task and not isinstance(reply.get("task_answer"), str):
+                raise ValueError(f"staff left question unanswered: {raw}")
+            if task and not reply["task_answer"].strip():
+                raise ValueError(f"staff left question unanswered: {raw}")
+            emit("staff_response", tick=briefing["tick"], raw=raw, officer=officer)
+            return reply
+
+        advice = ask_staff("")
+        player_prompt = (skill + "\nRole: Union player at headquarters " + headquarters["id"] +
+                         ". You see only this briefing and your adviser's recommendation. "
+                         "Return JSON with reason, orders, messages, and staff_task. "
+                         "You may ask one staff question now. If asking, put the question in "
+                         "staff_task and leave orders/messages empty; you will receive the answer "
+                         "before making this decision. On the first review, ask about courier timing. "
+                         "Otherwise leave staff_task empty and decide now. "
+                         "Use the board as the location authority; check staff claims against it. "
+                         "Aster is System 1 and Kestrel is System 2.\nDisposition board:\n" + board
+                         + "\nBriefing JSON: " + json.dumps(briefing) + "\nAdviser: " + json.dumps(advice))
         emit("player_prompt", tick=briefing["tick"], prompt=player_prompt)
         player_raw, choice = generate(model, player_prompt, url)
-        emit("player_response", tick=briefing["tick"], raw=player_raw, commander=commander)
+        staff_task = choice.get("staff_task", "") if isinstance(choice, dict) else ""
+        if staff_task:
+            if not isinstance(staff_task, str) or len(staff_task) > 160:
+                raise ValueError("invalid player staff question")
+            emit("staff_task", tick=briefing["tick"], task=staff_task)
+            answer = ask_staff(staff_task)
+            player_prompt = (player_prompt + "\nYou asked: " + json.dumps(staff_task) +
+                             "\nStaff follow-up: " + json.dumps(answer) +
+                             "\nDecide now. Return reason, orders and messages; leave staff_task empty.")
+            emit("player_prompt", tick=briefing["tick"], prompt=player_prompt)
+            player_raw, choice = generate(model, player_prompt, url)
+            if not isinstance(choice, dict) or choice.get("staff_task"):
+                raise ValueError("player did not make a final decision after staff reply")
+        emit("player_response", tick=briefing["tick"], raw=player_raw, headquarters=headquarters)
         if not isinstance(choice, dict) or not isinstance(choice.get("orders"), list) or not isinstance(choice.get("messages", []), list):
             emit("model_error", tick=briefing["tick"], reason="invalid player action arrays; no action submitted")
             continue
@@ -374,15 +442,6 @@ def play(driver, model, url, final_tick):
         if len(choice["orders"]) > 3 or len(messages) > 1:
             emit("model_error", tick=briefing["tick"], reason="player exceeded review action limit; no action submitted")
             continue
-        staff_task = choice.get("staff_task", "")
-        if isinstance(staff_task, str) and len(staff_task) <= 160:
-            if staff_task and index + 1 < len(checkpoints) - 1:
-                pending_staff_task = staff_task
-                emit("staff_task", tick=briefing["tick"], task=staff_task)
-            elif staff_task:
-                emit("model_error", tick=briefing["tick"], reason="no later staff review; task refused")
-        elif staff_task:
-            emit("model_error", tick=briefing["tick"], reason="invalid staff task; task refused")
         target_ids = {"union-carrier": 1, "union-escort": 2, "union-scout": 3}
         for kind, entries in (("order", choice["orders"]), ("message", messages)):
             for entry in entries:
@@ -411,20 +470,36 @@ def play(driver, model, url, final_tick):
 
 
 def main():
-    global JSONL_OUTPUT, EVENT_SINK
+    global JSONL_OUTPUT, EVENT_SINK, PLAYER_VIEW_OUTPUT, MODEL_PROVIDER, MODEL_REASONING
     parser = argparse.ArgumentParser()
     parser.add_argument("--build", type=pathlib.Path, required=True)
     parser.add_argument("--model", default="gemma4:latest")
+    parser.add_argument("--provider", choices=("ollama", "openai"), default="ollama")
+    parser.add_argument("--reasoning", choices=("none", "low", "medium", "high", "xhigh", "max"),
+                        default="medium", help="OpenAI model reasoning level")
     parser.add_argument("--ollama-url", default="http://127.0.0.1:11434")
     parser.add_argument("--final-tick", type=int, default=32)
     parser.add_argument("--smoke", action="store_true")
     parser.add_argument("--jsonl", action="store_true", help="emit full structured events and prompts")
+    parser.add_argument("--player-view", action="store_true",
+                        help="stream only the board, staff dialogue and actions visible to the Union player")
+    parser.add_argument("--pause-at-decisions", action="store_true",
+                        help="wait for Enter at each player decision in --player-view")
     parser.add_argument("--events-out", type=pathlib.Path,
                         help="write structured witness events alongside the readable playtest")
     parser.add_argument("--history", action="store_true", help="write a postgame historian review after the outcome")
     parser.add_argument("--history-out", type=pathlib.Path, help="Markdown destination for --history")
     args = parser.parse_args()
     JSONL_OUTPUT = args.jsonl
+    PLAYER_VIEW_OUTPUT = args.player_view
+    MODEL_PROVIDER = args.provider
+    MODEL_REASONING = args.reasoning
+    if args.player_view and (args.smoke or args.jsonl or args.history):
+        parser.error("--player-view requires the live playtest without --smoke, --jsonl or --history")
+    if args.player_view and not args.events_out:
+        parser.error("--player-view requires --events-out for the separate complete audit record")
+    if args.pause_at_decisions and (not args.player_view or not sys.stdin.isatty()):
+        parser.error("--pause-at-decisions requires --player-view and an interactive terminal")
     if args.history and (args.smoke or args.jsonl):
         parser.error("--history requires the completed readable playtest path")
     if args.history_out and not args.history:
@@ -451,7 +526,8 @@ def main():
             else:
                 print(history)
         else:
-            play(driver, args.model, args.ollama_url, args.final_tick)
+            play(driver, args.model, args.ollama_url, args.final_tick,
+                 pause_at_decisions=args.pause_at_decisions)
     finally:
         driver.close()
         if EVENT_SINK is not None:

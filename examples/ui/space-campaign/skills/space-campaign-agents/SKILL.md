@@ -42,7 +42,7 @@ The adviser receives exactly the Union briefing and returns JSON:
 The player receives the same briefing plus the adviser's text. Return JSON:
 
 ```json
-{"reason":"why these orders matter","orders":[{"target":"union-carrier","text":"deliver monitor to Kestrel"}],"messages":[],"staff_task":"Assess courier timing at the next review"}
+{"reason":"why these orders matter","orders":[{"target":"union-carrier","text":"deliver monitor to Kestrel"}],"messages":[],"staff_task":""}
 ```
 
 Targets are `1` or `union-carrier`, `2` or `union-escort`, and `3` or
@@ -51,10 +51,12 @@ message per review. `messages` have the same `{target,text}` shape as orders;
 they inform a captain without replacing its mission. Use only the order route
 that the referee admits; an accepted order may be pending or unconfirmed.
 Empty arrays are allowed when no change is warranted. `staff_task` is an
-optional question of at most 160 characters. The staff receives it with its
-next Union briefing; it does not grant new information. On the initial review,
-give the carrier and escort one clear order each and ask the staff one concrete
-question. Do not write captain actions as player orders.
+optional question of at most 160 characters. When asking, leave `orders` and
+`messages` empty; the staff answers from the **same** briefing before this
+decision resumes. The answer does not grant new information. Your next response
+must contain the final orders with an empty `staff_task`. On the initial review,
+ask the staff one concrete courier-timing question, then give the carrier and
+escort one clear order each. Do not write captain actions as player orders.
 
 In the current headless playtest, captains use deterministic baseline missions.
 A delivered order containing `hold` makes them hold; other order text is
@@ -64,6 +66,12 @@ For model-backed captains, read [standing orders](references/standing-orders.md)
 with the [captain actions](references/captain-actions.md) contract. Treat
 `reserve` and `withdraw` as commander preferences to explain, while the
 referee owns physical legality. Report only what this ship observed or received.
+
+The commodore travels aboard the formation's `flagship`; headquarters has a
+separate identity and history. For the mobile command packet contract, read
+[squadron command](references/squadron-command.md). These referee operations
+are available to the simulation coordinator; the current model session does
+not yet invoke a commodore model through them.
 
 ## Captain
 

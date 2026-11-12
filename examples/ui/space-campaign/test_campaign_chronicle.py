@@ -10,8 +10,9 @@ import playtest_llm
 
 
 def service(event_id, tick, kind, ship=None, parent_id=0, target="", observed_tick=None,
-            sent_tick=-1, received_tick=-1, reported_system=0, reported_zone=0):
-    return {"id": event_id, "tick": tick, "ship": ship, "officer_id": "officer-001",
+            sent_tick=-1, received_tick=-1, reported_system=0, reported_zone=0,
+            officer_id="officer-001"):
+    return {"id": event_id, "tick": tick, "ship": ship, "officer_id": officer_id,
             "kind": kind, "text": kind, "parent_id": parent_id, "target": target,
             "observed_tick": tick if observed_tick is None else observed_tick,
             "sent_tick": sent_tick, "received_tick": received_tick,
@@ -20,6 +21,8 @@ def service(event_id, tick, kind, ship=None, parent_id=0, target="", observed_ti
 
 def truth(tick, assembly, active):
     return {"tick": tick, "assembly": assembly, "active": active,
+            "headquarters": [{"side": 1, "id": "headquarters-union"},
+                             {"side": 2, "id": "headquarters-league"}],
             "formations": [{"id": "union-squadron", "commander": {"id": "officer-001"}}], "ships": [
         {"id": ship_id, "name": ship_id, "system": 2 if tick else 1, "zone": 1,
          "formation_id": "union-squadron" if ship_id.startswith("union-") else "league-squadron",
@@ -37,7 +40,8 @@ def sample_records():
              service(6, 1, "fire", "league-raider", 5, "union-carrier"),
              service(7, 1, "damage", "union-carrier", 6),
              service(8, 1, "report_received", target="union-carrier", observed_tick=0,
-                     sent_tick=0, received_tick=1, reported_system=1, reported_zone=1)]
+                     sent_tick=0, received_tick=1, reported_system=1, reported_zone=1,
+                     officer_id="headquarters-union")]
     order = {"side": 1, "id": 1, "target": "union-carrier", "target_name": "UCS Resolute",
              "text": "Hold", "sent_tick": 0, "issue_event_id": 3, "delivery_event_id": 4,
              "actual_delivery_tick": 1, "status": "delivered", "delivered_tick": 1}
@@ -138,6 +142,16 @@ class ChronicleTests(unittest.TestCase):
                 change(rows)
                 with self.assertRaisesRegex(ChronicleError, message):
                     load_chronicle(encoded(rows))
+
+    def test_mobile_command_delivery_is_not_a_captain_receipt(self):
+        rows = sample_records()
+        receipt = rows[2]["witness"]["service"][1]
+        receipt.update(kind="received_command_order", ship=None, target="officer-001")
+        rows[2]["witness"]["orders"][0]["recipient_role"] = "commander"
+        self.assertEqual(load_chronicle(encoded(rows)).orders[1, 1, 1]["recipient_role"], "commander")
+        receipt["ship"] = "union-carrier"
+        with self.assertRaisesRegex(ChronicleError, "command receipt"):
+            load_chronicle(encoded(rows))
 
     def test_busy_tick_packets_stay_bounded_and_cover_every_report(self):
         rows = sample_records()
