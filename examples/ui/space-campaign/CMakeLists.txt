@@ -37,6 +37,30 @@ add_custom_command(OUTPUT "${_playtest}"
         WORKING_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}" VERBATIM)
 add_custom_target(example_ui_space_campaign_playtest DEPENDS "${_playtest}")
 
+set(_frontier "${CMAKE_CURRENT_BINARY_DIR}/space_campaign_frontier.rxbin")
+add_custom_command(OUTPUT "${_frontier}"
+        COMMAND $<TARGET_FILE:rxc> --no-exe-import
+                -i "${CMAKE_BINARY_DIR}/bin" -o space_campaign_frontier
+                "${CMAKE_CURRENT_SOURCE_DIR}/space_campaign_frontier.crexx"
+        COMMAND $<TARGET_FILE:rxas> -o space_campaign_frontier space_campaign_frontier
+        DEPENDS rxc rxas compiler_exit_bin
+                "${CMAKE_CURRENT_SOURCE_DIR}/space_campaign_frontier.crexx"
+        BYPRODUCTS "${CMAKE_CURRENT_BINARY_DIR}/space_campaign_frontier.rxas"
+        WORKING_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}" VERBATIM)
+add_custom_target(example_ui_space_campaign_frontier DEPENDS "${_frontier}")
+
+set(_frontier_playtest "${CMAKE_CURRENT_BINARY_DIR}/space_campaign_frontier_playtest.rxbin")
+add_custom_command(OUTPUT "${_frontier_playtest}"
+        COMMAND $<TARGET_FILE:rxc> --no-exe-import
+                -i "${CMAKE_CURRENT_BINARY_DIR}" -i "${CMAKE_BINARY_DIR}/bin"
+                -o space_campaign_frontier_playtest "${CMAKE_CURRENT_SOURCE_DIR}/space_campaign_frontier_playtest.crexx"
+        COMMAND $<TARGET_FILE:rxas> -o space_campaign_frontier_playtest space_campaign_frontier_playtest
+        DEPENDS rxc rxas compiler_exit_bin example_ui_space_campaign_frontier "${_frontier}"
+                "${CMAKE_CURRENT_SOURCE_DIR}/space_campaign_frontier_playtest.crexx"
+        BYPRODUCTS "${CMAKE_CURRENT_BINARY_DIR}/space_campaign_frontier_playtest.rxas"
+        WORKING_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}" VERBATIM)
+add_custom_target(example_ui_space_campaign_frontier_playtest DEPENDS "${_frontier_playtest}")
+
 set(_campaign_ui "${CMAKE_CURRENT_BINARY_DIR}/space_campaign_ui.rxbin")
 add_custom_command(OUTPUT "${_campaign_ui}"
         COMMAND $<TARGET_FILE:rxc> --no-exe-import
@@ -65,6 +89,16 @@ endif()
 
 if(BUILD_TESTING)
     add_custom_target(example_ui_space_campaign_tests)
+    crexx_add_rexx_opt_matrix(
+            NAME ui_space_campaign_frontier RUNNER rxvm
+            SOURCE ${CMAKE_CURRENT_SOURCE_DIR}/test_space_campaign_frontier.crexx
+            TARGET_GROUP example_ui_space_campaign_tests
+            IMPORT_PATHS ${CMAKE_CURRENT_BINARY_DIR} ${CMAKE_BINARY_DIR}/bin
+            DEPENDS example_ui_space_campaign_frontier "${_frontier}"
+            RUNTIME_ARGS ${_frontier} ${CMAKE_BINARY_DIR}/bin/library
+            TEST_LABELS "examples;ui;game;campaign"
+            REQUIRED_OUTPUT_REGEX "PASS: three claims frontier campaign"
+            FORBIDDEN_OUTPUT_REGEX "FAIL:|PANIC:")
     crexx_add_rexx_opt_matrix(
             NAME ui_space_campaign RUNNER rxvm
             SOURCE ${CMAKE_CURRENT_SOURCE_DIR}/test_space_campaign.crexx
@@ -120,6 +154,16 @@ if(BUILD_TESTING)
         add_test(NAME ui_space_campaign_player_view
                 COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test_player_view.py)
         set_tests_properties(ui_space_campaign_player_view PROPERTIES TIMEOUT 10
+                LABELS "examples;game;campaign")
+        add_test(NAME ui_space_campaign_frontier_session
+                COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test_frontier_session.py)
+        set_tests_properties(ui_space_campaign_frontier_session PROPERTIES TIMEOUT 120
+                LABELS "examples;game;campaign"
+                ENVIRONMENT "SPACE_CAMPAIGN_TEST_BUILD=${CMAKE_BINARY_DIR}"
+                CREXX_PREP_TARGETS "example_ui_space_campaign_frontier_playtest;rxvm")
+        add_test(NAME ui_space_campaign_frontier_chronicle
+                COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test_frontier_chronicle.py)
+        set_tests_properties(ui_space_campaign_frontier_chronicle PROPERTIES TIMEOUT 15
                 LABELS "examples;game;campaign")
         add_test(NAME ui_space_campaign_history_review
                 COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test_historical_review.py)

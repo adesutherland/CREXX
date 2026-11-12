@@ -1,0 +1,1197 @@
+/* The Three Claims: independent, bounded 100-tick campaign referee.
+ * Roles receive their own observations and delivered packets, never truth(). */
+options levelg
+namespace space_campaign_frontier expose frontier_campaign
+import rxfnsb
+import rxjson
+
+frontier_campaign: class
+  _tick = .int
+  _prepared = .int
+  _contacts_configured = .int
+  _contact_handle = .int[]
+  _known_enemy = .string[]
+  _enemy_tick = .int[]
+  _enemy_received = .int[]
+  _system = .int[]
+  _zone = .int[]
+  _jump = .int[]
+  _jump_to = .int[]
+  _fuel = .int[]
+  _ammo = .int[]
+  _damage = .int[]
+  _cargo = .int[]
+  _endurance = .int[]
+  _wait = .int[]
+  _refit = .int[]
+  _returning = .int[]
+  _rig = .int[]
+  _kit = .int[]
+  _side = .int[]
+  _squadron = .int[]
+  _name = .string[]
+  _role = .string[]
+  _captain_id = .string[]
+  _captain_name = .string[]
+  _mission = .string[]
+  _destination = .int[]
+  _course = .string[]
+  _posture = .string[]
+  _action_destination = .int[]
+  _target = .int[]
+  _override = .int[]
+  _courier_destination = .int[]
+  _courier_pause = .int[]
+  _squad_name = .string[]
+  _commander = .string[]
+  _squad_mission = .string[]
+  _squad_destination = .int[]
+  _hq_destination = .int[]
+  _yield = .int[]
+  _hazard = .int[]
+  _survey_progress = .int[]
+  _raid_progress = .int[]
+  _survey_known = .int[]
+  _site_known = .int[]
+  _site_observed = .int[]
+  _setup = .int[]
+  _mine = .int[]
+  _stock = .int[]
+  _monitor_progress = .int[]
+  _monitor_active = .int[]
+  _monitor_damage = .int[]
+  _monitor_ammo = .int[]
+  _work = .int[]
+  _site_work = .int[]
+  _delivered = .int[]
+  _reserve_fuel = .int[]
+  _reserve_ammo = .int[]
+  _reserve_repair = .int[]
+  _reserve_refit = .int[]
+  _known = .string[]
+  _known_tick = .int[]
+  _known_received = .int[]
+  _last_report = .string[]
+  _packet_count = .int
+  _packet_role_count = .int[]
+  _inbox_count = .int[]
+  _p_id = .int[]
+  _p_from = .int[]
+  _p_to = .int[]
+  _p_holder = .int[]
+  _p_next_holder = .int[]
+  _p_kind = .string[]
+  _p_body = .string[]
+  _p_reason = .string[]
+  _p_mission = .string[]
+  _p_destination = .int[]
+  _p_route = .int[]
+  _p_observation = .string[]
+  _p_observed = .int[]
+  _p_sent = .int[]
+  _p_received = .int[]
+  _p_due = .int[]
+  _p_source = .int[]
+  _p_inbox = .int[]
+  _p_status = .string[]
+  _p_author_status = .string[]
+  _p_event = .int[]
+  _p_receipt = .int[]
+  _event_count = .int
+  _e_tick = .int[]
+  _e_role = .int[]
+  _e_side = .int[]
+  _e_squadron = .int[]
+  _e_ship = .int[]
+  _e_kind = .string[]
+  _e_text = .string[]
+  _e_reason = .string[]
+  _e_parent = .int[]
+  _e_target = .int[]
+  _e_observed = .int[]
+  _e_sent = .int[]
+  _e_received = .int[]
+  _e_packet = .int[]
+  _e_source = .int[]
+  _e_system = .int[]
+  _e_zone = .int[]
+
+  *: factory
+    arg variant = .int
+    side = .int; site = .int; slot = .int; ship = .int; squad = .int; offset = .int; role = .int; home_system = .int
+    _tick = 0
+    _prepared = 0
+    _contacts_configured = 0
+    _packet_count = 0
+    _event_count = 0
+    _yield[2] = 2; _yield[3] = 3; _yield[4] = 1
+    _hazard[2] = 0; _hazard[3] = 2; _hazard[4] = 1
+    if variant = 1 then do
+      _yield[2] = 1; _yield[4] = 2
+    end
+    _squad_name[1] = "Vale Squadron"; _squad_name[2] = "Arden Squadron"
+    _squad_name[3] = "Voss Squadron"; _squad_name[4] = "Sen Squadron"
+    _commander[1] = "Mara Vale"; _commander[2] = "Tomas Arden"
+    _commander[3] = "Cassian Voss"; _commander[4] = "Rhea Sen"
+    do side = 1 to 2
+      _work[side] = 0; _delivered[side] = 0
+      _reserve_fuel[side] = 24; _reserve_ammo[side] = 24
+      _reserve_repair[side] = 6; _reserve_refit[side] = 8
+      do site = 2 to 4
+        slot = (side - 1) * 5 + site
+        _setup[slot] = 0; _mine[slot] = 0; _stock[slot] = 0; _site_work[slot] = 0
+        _monitor_progress[slot] = 0; _monitor_active[slot] = 0
+        _monitor_damage[slot] = 0; _monitor_ammo[slot] = 6
+      end
+    end
+    do squad = 1 to 4
+      _squad_mission[squad] = "hold"
+      side = 1
+      if squad > 2 then side = 2
+      home_system = 1
+      if side = 2 then home_system = 5
+      _squad_destination[squad] = home_system
+      _hq_destination[squad] = home_system
+      do offset = 1 to 3
+        ship = (squad - 1) * 3 + offset
+        _side[ship] = side; _squadron[ship] = squad
+        _system[ship] = home_system; _zone[ship] = 1
+        _jump[ship] = 0; _jump_to[ship] = 0; _fuel[ship] = 4
+        _damage[ship] = 0; _cargo[ship] = 0; _endurance[ship] = 40
+        _wait[ship] = 0; _refit[ship] = 0; _returning[ship] = 0
+        _rig[ship] = 0; _kit[ship] = 0; _ammo[ship] = 0
+        _mission[ship] = "hold"; _destination[ship] = home_system
+        _course[ship] = "hold"; _posture[ship] = "scan"
+        _action_destination[ship] = 0; _target[ship] = 0; _override[ship] = 0
+        _courier_destination[ship] = 0; _courier_pause[ship] = 0; _survey_progress[ship] = 0; _raid_progress[ship] = 0
+        _last_report[ship] = ""
+        if offset = 1 then do
+          _role[ship] = "flagship"; _ammo[ship] = 6
+        end
+        else if offset = 2 then do
+          _role[ship] = "transport"; _rig[ship] = 1
+          if squad = 1 | squad = 3 then _kit[ship] = 1
+        end
+        else _role[ship] = "scout"
+        _name[ship] = _squad_name[squad] || " " || _role[ship]
+      end
+    end
+    _name[1] = "UCS Vigilant"; _name[2] = "UCS Resolute"; _name[3] = "UCS Farwatch"
+    _name[4] = "UCS Bastion"; _name[5] = "UCS Wayfarer"; _name[6] = "UCS Swift"
+    _name[7] = "LCS Talon"; _name[8] = "LCS Reliant"; _name[9] = "LCS Shade"
+    _name[10] = "LCS Spear"; _name[11] = "LCS Venture"; _name[12] = "LCS Whisper"
+    _captain_name[1] = "Edrin Pike"; _captain_name[2] = "Nera Holt"; _captain_name[3] = "Anika Sol"
+    _captain_name[4] = "Orin Hale"; _captain_name[5] = "Leah March"; _captain_name[6] = "Sian Orr"
+    _captain_name[7] = "Rusk Thane"; _captain_name[8] = "Dara Kesh"; _captain_name[9] = "Lira Venn"
+    _captain_name[10] = "Arik Dain"; _captain_name[11] = "Mira Rost"; _captain_name[12] = "Jalen Tse"
+    do ship = 1 to 12
+      _captain_id[ship] = "captain-" || ship
+    end
+    do role = 1 to 18
+      do slot = 1 to 18
+        _known_enemy[(role - 1) * 18 + slot] = ""
+        _enemy_tick[(role - 1) * 18 + slot] = -1
+        _enemy_received[(role - 1) * 18 + slot] = -1
+      end
+      _packet_role_count[role] = 0; _inbox_count[role] = 0
+      do ship = 1 to 12
+        slot = (role - 1) * 12 + ship
+        _known[slot] = ""; _known_tick[slot] = -1; _known_received[slot] = -1
+        if role <= 2 & _side[ship] = role then do
+          _known[slot] = '{"id":' || ship || ',"ship":' || ship || ',"name":' || jsonquote(_name[ship]) || ',"side":' || _side[ship] || ',"role":' || jsonquote(_role[ship]) || ',"squadron":' || _squadron[ship]
+          _known[slot] = _known[slot] || ',"captain":{"id":' || jsonquote(_captain_id[ship]) || ',"name":' || jsonquote(_captain_name[ship]) || ',"rank":"Captain"}'
+          _known[slot] = _known[slot] || ',"system":' || _system[ship] || ',"zone":1,"jump_left":0,"fuel":4,"ammo":' || _ammo[ship] || ',"damage":0,"cargo":0,"mission":"hold","destination":' || _destination[ship] || '}'
+          _known_tick[slot] = 0; _known_received[slot] = 0
+        end
+      end
+      do site = 2 to 4
+        slot = (role - 1) * 5 + site
+        _site_known[slot] = 0; _site_observed[slot] = -1
+      end
+    end
+    do ship = 1 to 12
+      do site = 2 to 4
+        _survey_known[(ship - 1) * 5 + site] = 0
+      end
+    end
+    return
+
+  configure_contacts: method = .int
+    arg mapping_json = .string
+    side = .int; index = .int; target = .int; handle = .int; other = .int
+    values = .int[]; present = .int[]
+    if _contacts_configured | _tick \= 0 | _event_count \= 0 then return -1
+    do side = 1 to 2
+      if jsoncount(mapping_json, "side" || side) \= 18 then return -1
+      do target = 1 to 18
+        present[(side - 1) * 18 + target] = 0
+      end
+      do index = 1 to 18
+        path = "side" || side || "[" || index || "]"
+        target_text = jsonget(mapping_json, path || ".target")
+        handle_text = jsonget(mapping_json, path || ".handle")
+        if \datatype(target_text, "W") | \datatype(handle_text, "W") then return -1
+        target = target_text as .int; handle = handle_text as .int
+        if target < 1 | target > 18 | handle < 1000 | handle > 2147483646 then return -1
+        if present[(side - 1) * 18 + target] then return -1
+        do other = 1 to 18
+          if present[(side - 1) * 18 + other] & values[(side - 1) * 18 + other] = handle then return -1
+        end
+        present[(side - 1) * 18 + target] = 1
+        values[(side - 1) * 18 + target] = handle
+      end
+    end
+    do index = 1 to 36
+      _contact_handle[index] = values[index]
+    end
+    _contacts_configured = 1
+    return 1
+
+  decode_contact: method = .int
+    arg side = .int, handle = .int
+    if \_contacts_configured | handle < 1000 then return 0
+    do target = 1 to 18
+      if _contact_handle[(side - 1) * 18 + target] = handle then return target
+    end
+    return 0
+
+  home: method = .int
+    arg side = .int
+    if side = 1 then return 1
+    return 5
+
+  system_name: method = .string
+    arg system = .int
+    if system = 1 then return "Aster"
+    if system = 2 then return "Kestrel"
+    if system = 3 then return "Nadir"
+    if system = 4 then return "Hallow"
+    if system = 5 then return "Vey"
+    return "Transit"
+
+  route_ticks: method = .int
+    arg origin = .int, destination = .int
+    if origin < 1 | origin > 5 | destination < 1 | destination > 5 | origin = destination then return 0
+    if (origin = 1 & destination = 5) | (origin = 5 & destination = 1) then return 0
+    if origin = 1 then return destination * 2
+    if destination = 1 then return origin * 2
+    if origin = 5 then return (6 - destination) * 2
+    if destination = 5 then return (6 - origin) * 2
+    return 4
+
+  tick: method = .int
+    return _tick
+
+  score: method = .int
+    arg side = .int
+    if side < 1 | side > 2 then return 0
+    result = _delivered[side] * 5 + _work[side]
+    do ship = 1 to 12
+      if _side[ship] = side & _damage[ship] < 3 then result = result + 2
+    end
+    return result
+
+  outcome: method = .string
+    if _tick < 100 | _prepared then return ""
+    if score(1) > score(2) then return "union"
+    if score(2) > score(1) then return "league"
+    return "draw"
+
+  role_side: method = .int
+    arg role = .int
+    if role <= 2 then return role
+    if role <= 6 then do
+      if role <= 4 then return 1
+      return 2
+    end
+    return _side[role - 6]
+
+  role_ship: method = .int
+    arg role = .int
+    if role <= 2 then return 0
+    if role <= 6 then return (role - 3) * 3 + 1
+    return role - 6
+
+  role_system: method = .int
+    arg role = .int
+    if role <= 2 then return home(role)
+    return _system[role_ship(role)]
+
+  available: method = .int
+    arg role = .int
+    if role <= 2 then return 1
+    ship = role_ship(role)
+    return _damage[ship] < 2 & _jump[ship] = 0 & _posture[ship] \= "quiet"
+
+  event: method = .void
+    arg role = .int, ship = .int, kind = .string, text = .string, reason = .string, parent = .int, target = .int
+    _event_count = _event_count + 1
+    index = _event_count
+    _e_tick[index] = _tick; _e_role[index] = role
+    _e_side[index] = role_side(role); _e_ship[index] = ship
+    _e_squadron[index] = 0
+    if ship > 0 & ship <= 12 then _e_squadron[index] = _squadron[ship]
+    else if role > 2 & role <= 6 then _e_squadron[index] = role - 2
+    _e_kind[index] = kind; _e_text[index] = text; _e_reason[index] = reason
+    _e_parent[index] = parent; _e_target[index] = target
+    _e_observed[index] = _tick; _e_sent[index] = -1; _e_received[index] = -1
+    _e_packet[index] = 0; _e_source[index] = 0
+    _e_system[index] = role_system(role); _e_zone[index] = 0
+    if ship > 0 & ship <= 12 then do
+      _e_system[index] = _system[ship]; _e_zone[index] = _zone[ship]
+    end
+    return
+
+  diary: method = .string
+    arg role = .int
+    result = '['; first = 1
+    do index = 1 to _event_count
+      if _e_role[index] \= role then iterate
+      if \first then result = result || ','
+      first = 0
+      result = result || '{"tick":' || _e_tick[index] || ',"kind":' || jsonquote(_e_kind[index])
+      result = result || ',"text":' || jsonquote(_e_text[index]) || ',"reason":' || jsonquote(_e_reason[index]) || '}'
+    end
+    return result || ']'
+
+  ship_record: method = .string
+    arg ship = .int
+    result = '{"id":' || ship || ',"ship":' || ship || ',"name":' || jsonquote(_name[ship])
+    result = result || ',"captain":{"id":' || jsonquote(_captain_id[ship]) || ',"name":' || jsonquote(_captain_name[ship]) || ',"rank":"Captain"}'
+    result = result || ',"role":' || jsonquote(_role[ship]) || ',"side":' || _side[ship] || ',"squadron":' || _squadron[ship]
+    result = result || ',"system":' || _system[ship] || ',"zone":' || _zone[ship] || ',"jump_left":' || _jump[ship]
+    result = result || ',"fuel":' || _fuel[ship] || ',"ammo":' || _ammo[ship] || ',"damage":' || _damage[ship]
+    result = result || ',"cargo":' || _cargo[ship] || ',"endurance":' || _endurance[ship]
+    result = result || ',"mission":' || jsonquote(_mission[ship]) || ',"destination":' || _destination[ship]
+    return result || '}'
+
+  contacts: method = .string
+    arg ship = .int
+    other = .int; target = .int; slot = .int; site = .int; side = .int; distance = .int; contact_id = .int
+    count = .int; pass = .int; index = .int; selected = .int; smallest = .int
+    records = .string[]; keys = .int[]; used = .int[]
+    if _jump[ship] > 0 | _damage[ship] >= 3 then return '[]'
+    count = 0
+    do other = 1 to 12
+      if other = ship | _damage[other] >= 3 | _jump[other] > 0 | _system[other] \= _system[ship] then iterate
+      distance = abs(_zone[other] - _zone[ship])
+      if distance > 1 | (distance = 1 & (_posture[ship] \= "scan" | _posture[other] = "quiet")) then iterate
+      contact_id = other
+      if _side[other] \= _side[ship] then contact_id = _contact_handle[(_side[ship] - 1) * 18 + other]
+      count = count + 1; used[count] = 0
+      if distance = 0 then do
+        keys[count] = contact_id
+        records[count] = '{"id":' || contact_id || ',"kind":"mobile","side":' || _side[other] || ',"system":' || _system[other] || ',"zone":' || _zone[other] || ',"damage":' || _damage[other] || '}'
+      end
+      else do
+        keys[count] = 0; records[count] = '{"id":0,"adjacent":true}'
+      end
+    end
+    do target = 13 to 18
+      slot = monitor_slot(target); site = slot; side = 1
+      if slot > 5 then do
+        site = slot - 5; side = 2
+      end
+      if \_monitor_active[slot] | _monitor_damage[slot] >= 3 | _system[ship] \= site then iterate
+      if _zone[ship] > 2 | (_zone[ship] = 2 & _posture[ship] \= "scan") then iterate
+      contact_id = target
+      if side \= _side[ship] then contact_id = _contact_handle[(_side[ship] - 1) * 18 + target]
+      count = count + 1; used[count] = 0
+      if _zone[ship] = 1 then do
+        keys[count] = contact_id
+        records[count] = '{"id":' || contact_id || ',"kind":"monitor","side":' || side || ',"system":' || site || ',"zone":1,"damage":' || _monitor_damage[slot] || '}'
+      end
+      else do
+        keys[count] = 0; records[count] = '{"id":0,"adjacent":true}'
+      end
+    end
+    /* Anonymous records are identical; identified records follow public handle
+     * order. Neither mobile roster order nor hidden assignments reach a role. */
+    result = '['
+    do pass = 1 to count
+      selected = 0; smallest = 2147483647
+      do index = 1 to count
+        if used[index] | keys[index] >= smallest then iterate
+        selected = index; smallest = keys[index]
+      end
+      used[selected] = 1
+      if pass > 1 then result = result || ','
+      result = result || records[selected]
+    end
+    return result || ']'
+
+  site_record: method = .string
+    arg role = .int, site = .int
+    if site < 2 | site > 4 then return '{}'
+    slot = (role - 1) * 5 + site
+    result = '{"system":' || site || ',"name":' || jsonquote(system_name(site)) || ',"estimate":"unconfirmed catalyst lead"'
+    result = result || ',"observed_tick":' || _site_observed[slot]
+    if _site_known[slot] then result = result || ',"yield":' || _yield[site] || ',"hazard":' || _hazard[site]
+    return result || '}'
+
+  local_site: method = .string
+    arg ship = .int
+    site = _system[ship]
+    if site < 2 | site > 4 | _zone[ship] \= 1 | _jump[ship] > 0 then return '{}'
+    slot = (_side[ship] - 1) * 5 + site
+    return '{"system":' || site || ',"mine":' || _mine[slot] || ',"stock":' || _stock[slot] || ',"monitor_active":' || _monitor_active[slot] || ',"monitor_damage":' || _monitor_damage[slot] || '}'
+
+  observation: method = .string
+    arg ship = .int
+    record = ship_record(ship)
+    result = left(record, length(record) - 1)
+    result = result || ',"contacts":' || contacts(ship) || ',"site":' || site_record(ship + 6, _system[ship]) || ',"local_site":' || local_site(ship)
+    return result || '}'
+
+  packet_record: method = .string
+    arg record = .int
+    result = '{"id":' || _p_inbox[record] || ',"from":' || _p_from[record] || ',"kind":' || jsonquote(_p_kind[record])
+    squad = 0
+    if _p_from[record] > 2 & _p_from[record] <= 6 then squad = _p_from[record] - 2
+    else if _p_from[record] > 6 then squad = _squadron[_p_from[record] - 6]
+    result = result || ',"squadron":' || squad || ',"text":' || jsonquote(_p_body[record])
+    result = result || ',"mission":' || jsonquote(_p_mission[record]) || ',"destination":' || _p_destination[record]
+    result = result || ',"observed_tick":' || _p_observed[record] || ',"dispatched_tick":' || _p_sent[record]
+    result = result || ',"sent_tick":' || _p_sent[record] || ',"received_tick":' || _p_received[record]
+    result = result || ',"source_report_id":' || _p_source[record] || ',"observation":' || _p_observation[record]
+    return result || '}'
+
+  inbox: method = .string
+    arg role = .int, reports_only = .int
+    result = '['; first = 1
+    do record = 1 to _packet_count
+      if _p_to[record] \= role | _p_status[record] \= "delivered" then iterate
+      if reports_only & _p_kind[record] \= "summary" then iterate
+      if \first then result = result || ','
+      first = 0
+      result = result || packet_record(record)
+    end
+    return result || ']'
+
+  routes: method = .string
+    origin = .int; destination = .int; ticks = .int; first = .int
+    result = '['; first = 1
+    do origin = 1 to 5
+      do destination = origin + 1 to 5
+        ticks = route_ticks(origin, destination)
+        if ticks = 0 then iterate
+        if \first then result = result || ','
+        first = 0
+        result = result || '{"from":' || origin || ',"to":' || destination || ',"ticks":' || ticks || '}'
+      end
+    end
+    return result || ']'
+
+  staff_input: method = .string
+    arg side = .int
+    site = .int; ship = .int; slot = .int; squad = .int; record = .int; first = .int; visible_score = .int; previous_handle = .int; pass = .int; smallest = .int; selected = .int; target = .int; handle = .int
+    known_record = .string
+    if side < 1 | side > 2 then return ""
+    result = '{"scenario":"three-claims","tick":' || _tick || ',"horizon":100,"side":' || side
+    visible_score = _delivered[side] * 5
+    if outcome() \= "" then visible_score = score(side)
+    result = result || ',"outcome":' || jsonquote(outcome()) || ',"score":' || visible_score
+    result = result || ',"score_basis":"delivered material subtotal until terminal review"'
+    result = result || ',"resources":{"fuel":' || _reserve_fuel[side] || ',"ammo":' || _reserve_ammo[side]
+    result = result || ',"repair":' || _reserve_repair[side] || ',"refit":' || _reserve_refit[side] || '}'
+    result = result || ',"baseline_enemy_intelligence":{"as_of_tick":0,"squadrons":2,"mobile_hulls":6,"flagships":2,"transports":2,"scouts":2,"home_system":' || home(3 - side) || ',"reserve_estimate":"limited fuel, ammunition and repair; two-tick home refit","current_assignments":"unknown"}'
+    result = result || ',"routes":' || routes() || ',"sites":['
+    do site = 2 to 4
+      if site > 2 then result = result || ','
+      result = result || site_record(side, site)
+    end
+    result = result || '],"ships":['; first = 1
+    do ship = 1 to 12
+      slot = (side - 1) * 12 + ship
+      if _known_tick[slot] < 0 then iterate
+      if \first then result = result || ','
+      first = 0
+      known_record = _known[slot]
+      result = result || left(known_record, length(known_record) - 1) || ',"observed_tick":' || _known_tick[slot] || ',"received_tick":' || _known_received[slot] || '}'
+    end
+    previous_handle = 0
+    do pass = 1 to 18
+      smallest = 2147483647; selected = 0
+      do target = 1 to 18
+        slot = (side - 1) * 18 + target
+        handle = _contact_handle[(side - 1) * 18 + target]
+        if _known_enemy[slot] = "" | handle <= previous_handle | handle >= smallest then iterate
+        smallest = handle; selected = slot
+      end
+      if selected = 0 then leave
+      if \first then result = result || ','
+      first = 0
+      known_record = _known_enemy[selected]
+      result = result || left(known_record, length(known_record) - 1) || ',"observed_tick":' || _enemy_tick[selected] || ',"received_tick":' || _enemy_received[selected] || '}'
+      previous_handle = smallest
+    end
+    result = result || '],"squadrons":['; first = 1
+    do squad = 1 to 4
+      ship = (squad - 1) * 3 + 1
+      if _side[ship] \= side then iterate
+      if \first then result = result || ','
+      first = 0
+      slot = (side - 1) * 12 + ship
+      result = result || '{"id":' || squad || ',"name":' || jsonquote(_squad_name[squad]) || ',"side":' || side
+      result = result || ',"flagship":' || ship || ',"commander":{"id":' || jsonquote("commodore-" || squad) || ',"name":' || jsonquote(_commander[squad]) || '}'
+      result = result || ',"mission":' || jsonquote(jsonget(_known[slot], "mission")) || ',"destination":' || _hq_destination[squad]
+      result = result || ',"system":' || jsonget(_known[slot], "system") || ',"zone":' || jsonget(_known[slot], "zone")
+      result = result || ',"observed_tick":' || _known_tick[slot] || ',"received_tick":' || _known_received[slot] || '}'
+    end
+    result = result || '],"received_reports":' || inbox(side, 1) || ',"sent_orders":['; first = 1
+    do record = 1 to _packet_count
+      if _p_from[record] \= side | _p_kind[record] \= "hq_order" then iterate
+      if \first then result = result || ','
+      first = 0
+      result = result || '{"id":' || _p_id[record] || ',"squadron":' || _p_to[record] - 2
+      result = result || ',"mission":' || jsonquote(_p_mission[record]) || ',"destination":' || _p_destination[record]
+      result = result || ',"text":' || jsonquote(_p_body[record]) || ',"reason":' || jsonquote(_p_reason[record])
+      result = result || ',"sent_tick":' || _p_sent[record] || ',"status":' || jsonquote(_p_author_status[record]) || '}'
+    end
+    return result || '],"diary":' || diary(side) || '}'
+
+  commander_input: method = .string
+    arg squad = .int
+    if squad < 1 | squad > 4 then return ""
+    ship = (squad - 1) * 3 + 1
+    result = '{"tick":' || _tick || ',"side":' || _side[ship] || ',"squadron":' || squad
+    result = result || ',"commander":{"id":' || jsonquote("commodore-" || squad) || ',"name":' || jsonquote(_commander[squad]) || '}'
+    result = result || ',"flagship":' || ship || ',"system":' || _system[ship] || ',"zone":' || _zone[ship]
+    result = result || ',"jump_left":' || _jump[ship] || ',"damage":' || _damage[ship] || ',"available":' || available(squad + 2)
+    result = result || ',"mission":' || jsonquote(_squad_mission[squad]) || ',"destination":' || _squad_destination[squad]
+    return result || ',"messages":' || inbox(squad + 2, 0) || ',"diary":' || diary(squad + 2) || '}'
+
+  captain_input: method = .string
+    arg ship = .int
+    if ship < 1 | ship > 12 then return ""
+    record = ship_record(ship)
+    result = '{"tick":' || _tick || ',' || substr(record, 2, length(record) - 2)
+    result = result || ',"contacts":' || contacts(ship) || ',"site":' || site_record(ship + 6, _system[ship]) || ',"local_site":' || local_site(ship)
+    result = result || ',"courier_destination":' || _courier_destination[ship] || ',"held_packets":['; first = 1
+    do packet = 1 to _packet_count
+      if _p_holder[packet] \= ship | _p_status[packet] = "delivered" | _p_status[packet] = "lost" then iterate
+      if \first then result = result || ','
+      first = 0
+      result = result || '{"from":' || _p_from[packet] || ',"to":' || _p_to[packet] || ',"destination":' || _p_route[packet] || ',"sealed":true}'
+    end
+    return result || '],"messages":' || inbox(ship + 6, 0) || ',"diary":' || diary(ship + 6) || '}'
+
+  canonical_mission: method = .string
+    arg mission = .string
+    if mission = "establish" | mission = "deploy" then return "mine"
+    if mission = "guard" then return "defend"
+    if mission = "redirect" then return "reinforce"
+    if mission = "hold" | mission = "survey" | mission = "mine" | mission = "defend" | mission = "haul" | mission = "withdraw" | mission = "reinforce" | mission = "raid" then return mission
+    return ""
+
+  new_packet: method = .int
+    arg sender = .int, recipient = .int, kind = .string, body = .string, reason = .string, mission = .string, destination = .int, route = .int, observation_text = .string, observed = .int, source = .int
+    if \_contacts_configured | (_tick >= 100 & \_prepared) then return -1
+    if body = "" | length(body) > 160 | reason = "" | length(reason) > 240 then return -1
+    if _packet_role_count[sender] >= 128 then return -1
+    _packet_count = _packet_count + 1
+    record = _packet_count
+    _packet_role_count[sender] = _packet_role_count[sender] + 1
+    _p_id[record] = _packet_role_count[sender]
+    _p_from[record] = sender; _p_to[record] = recipient; _p_kind[record] = kind
+    _p_body[record] = body; _p_reason[record] = reason; _p_mission[record] = mission
+    _p_destination[record] = destination; _p_route[record] = route
+    _p_observation[record] = observation_text; _p_observed[record] = observed
+    _p_sent[record] = _tick; _p_received[record] = -1; _p_inbox[record] = 0
+    _p_holder[record] = role_ship(sender); _p_next_holder[record] = 0
+    _p_due[record] = _tick + 1; _p_source[record] = source
+    _p_status[record] = "radio"; _p_author_status[record] = "pending radio"
+    _p_receipt[record] = 0
+    call event(sender, role_ship(sender), "packet_issued", body, reason, 0, recipient)
+    _p_event[record] = _event_count
+    _e_packet[_event_count] = _p_id[record]; _e_source[_event_count] = source
+    _e_sent[_event_count] = _tick; _e_observed[_event_count] = observed
+    return record
+
+  issue_order: method = .int
+    arg side = .int, squad = .int, mission = .string, destination = .int, reason = .string
+    if side < 1 | side > 2 | squad < 1 | squad > 4 then return -1
+    ship = (squad - 1) * 3 + 1
+    if _side[ship] \= side then return -1
+    order = canonical_mission(mission)
+    if order = "withdraw" then destination = home(side)
+    if order = "" | destination < 1 | destination > 5 | destination = home(3 - side) then return -1
+    if order \= "hold" & order \= "withdraw" & (destination < 2 | destination > 4) then return -1
+    route = _hq_destination[squad]
+    record = new_packet(side, squad + 2, "hq_order", mission || " " || system_name(destination), reason, order, destination, route, '{}', _tick, 0)
+    if record < 0 then return -1
+    _hq_destination[squad] = destination
+    _e_kind[_p_event[record]] = "issued_order"
+    return _p_id[record]
+
+  commander_order: method = .int
+    arg squad = .int, ship = .int, mission = .string, destination = .int, reason = .string
+    if squad < 1 | squad > 4 | ship < 1 | ship > 12 then return -1
+    if _squadron[ship] \= squad | \available(squad + 2) then return -1
+    order = canonical_mission(mission)
+    if order = "withdraw" then destination = home(_side[ship])
+    if order = "" | destination < 1 | destination > 5 | destination = home(3 - _side[ship]) then return -1
+    if order \= "hold" & order \= "withdraw" & (destination < 2 | destination > 4) then return -1
+    record = new_packet(squad + 2, ship + 6, "captain_order", mission || " " || system_name(destination), reason, order, destination, _system[(squad - 1) * 3 + 1], '{}', _tick, 0)
+    if record < 0 then return -1
+    return _p_id[record]
+
+  captain_report: method = .int
+    arg ship = .int, body = .string, reason = .string
+    if ship < 1 | ship > 12 then return -1
+    if \available(ship + 6) then return -1
+    squad = _squadron[ship]
+    route = _destination[ship]
+    record = new_packet(ship + 6, squad + 2, "captain_report", body, reason, "", 0, route, observation(ship), _tick, 0)
+    if record < 0 then return -1
+    return _p_id[record]
+
+  commander_summary: method = .int
+    arg squad = .int, source_id = .int, body = .string, reason = .string
+    record = .int; source = .int; side = .int
+    if squad < 1 | squad > 4 | \available(squad + 2) then return -1
+    source = 0
+    do record = 1 to _packet_count
+      if _p_to[record] = squad + 2 & _p_inbox[record] = source_id & _p_kind[record] = "captain_report" & _p_status[record] = "delivered" then source = record
+    end
+    if source = 0 then return -1
+    side = role_side(squad + 2)
+    record = new_packet(squad + 2, side, "summary", body, reason, "", 0, home(side), _p_observation[source], _p_observed[source], source_id)
+    if record < 0 then return -1
+    _e_parent[_p_event[record]] = _p_receipt[source]
+    return _p_id[record]
+
+  captain_action: method = .int
+    arg ship = .int, course = .string, posture = .string, destination = .int, target = .int, reason = .string
+    if \_contacts_configured | ship < 1 | ship > 12 | outcome() \= "" then return -1
+    if \available(ship + 6) & _posture[ship] \= "quiet" then return -1
+    if _damage[ship] >= 2 | _jump[ship] > 0 then return -1
+    if course \= "hold" & course \= "inward" & course \= "outward" & course \= "jump" then return -1
+    if posture \= "scan" & posture \= "quiet" & posture \= "engage" & posture \= "evade" & posture \= "screen" then return -1
+    if posture = "screen" & _role[ship] \= "flagship" then return -1
+    if reason = "" | length(reason) > 240 then return -1
+    if course = "jump" then do
+      if _zone[ship] \= 3 | _fuel[ship] < 1 | route_ticks(_system[ship], destination) = 0 then return -1
+    end
+    else if destination \= 0 then return -1
+    if target < 0 then return -1
+    if posture = "engage" then do
+      if _ammo[ship] < 1 | target = 0 | \observed_target(ship, target) then return -1
+      target = decode_contact(_side[ship], target)
+      if target = 0 | \legal_target(ship, target) then return -1
+    end
+    else if target \= 0 then return -1
+    _course[ship] = course; _posture[ship] = posture
+    _action_destination[ship] = destination; _target[ship] = target; _override[ship] = 1
+    call event(ship + 6, ship, "captain_decision", course || "/" || posture, reason, 0, target)
+    return 1
+
+  learn: method = .void
+    arg role = .int, data = .string, observed = .int
+    ship = .int; slot = .int; site = .int; index = .int; other = .int; contact_id = .int
+    path = .string
+    ship = jsonget(data, "ship") as .int
+    if ship >= 1 & ship <= 12 then do
+      slot = (role - 1) * 12 + ship
+      if observed >= _known_tick[slot] then do
+        _known[slot] = data; _known_tick[slot] = observed; _known_received[slot] = _tick
+      end
+    end
+    site = 0
+    if jsonget(data, "site.system") \= "" then site = jsonget(data, "site.system") as .int
+    if site >= 2 & site <= 4 & jsonget(data, "site.yield") \= "" then do
+      slot = (role - 1) * 5 + site
+      _site_known[slot] = 1; _site_observed[slot] = observed
+    end
+    do index = 1 to jsoncount(data, "contacts")
+      path = "contacts[" || index || "]"
+      contact_id = jsonget(data, path || ".id") as .int
+      if contact_id = 0 then iterate
+      if jsonget(data, path || ".side") as .int = role_side(role) then iterate
+      other = decode_contact(role_side(role), contact_id)
+      if other = 0 then iterate
+      slot = (role - 1) * 18 + other
+      if observed < _enemy_tick[slot] then iterate
+      _known_enemy[slot] = '{"id":' || contact_id || ',"kind":' || jsonquote(jsonget(data, path || ".kind")) || ',"side":' || jsonget(data, path || ".side")
+      _known_enemy[slot] = _known_enemy[slot] || ',"system":' || jsonget(data, path || ".system") || ',"zone":' || jsonget(data, path || ".zone") || ',"damage":' || jsonget(data, path || ".damage") || '}'
+      _enemy_tick[slot] = observed; _enemy_received[slot] = _tick
+    end
+    return
+
+  deliver_packet: method = .void
+    arg record = .int
+    recipient = .int; squad = .int; ship = .int; rc = .int
+    kind = .string
+    recipient = _p_to[record]
+    _p_status[record] = "delivered"; _p_received[record] = _tick
+    _inbox_count[recipient] = _inbox_count[recipient] + 1
+    _p_inbox[record] = _inbox_count[recipient]
+    kind = "report_received"
+    if _p_kind[record] = "hq_order" | _p_kind[record] = "captain_order" then kind = "order_received"
+    call event(recipient, role_ship(recipient), kind, _p_body[record], "Received packet", _p_event[record], _p_from[record])
+    _p_receipt[record] = _event_count
+    _e_packet[_event_count] = _p_inbox[record]; _e_source[_event_count] = _p_source[record]
+    _e_observed[_event_count] = _p_observed[record]; _e_sent[_event_count] = _p_sent[record]; _e_received[_event_count] = _tick
+    if _p_from[record] <= 2 & role_system(recipient) = home(_p_from[record]) then _p_author_status[record] = "delivered"
+    if _p_observation[record] \= '{}' then call learn(recipient, _p_observation[record], _p_observed[record])
+    if _p_kind[record] = "hq_order" then do
+      squad = recipient - 2
+      _squad_mission[squad] = _p_mission[record]; _squad_destination[squad] = _p_destination[record]
+      do ship = (squad - 1) * 3 + 1 to squad * 3
+        rc = commander_order(squad, ship, _p_mission[record], _p_destination[record], "Execute delivered headquarters mission")
+      end
+    end
+    else if _p_kind[record] = "captain_order" then do
+      ship = recipient - 6
+      _mission[ship] = _p_mission[record]; _destination[ship] = _p_destination[record]
+      _returning[ship] = 0
+    end
+    else if _p_kind[record] = "captain_report" then do
+      squad = recipient - 2
+      rc = commander_summary(squad, _p_inbox[record], _p_body[record], "Forward received captain report to headquarters")
+    end
+    return
+
+  prepare_tick: method = .int
+    limit = .int; record = .int; holder = .int; courier = .int; origin_system = .int; origin_available = .int; held = .int; other = .int
+    if \_contacts_configured | _prepared | _tick >= 100 then return -1
+    _tick = _tick + 1; _prepared = 1
+    limit = _packet_count
+    do record = 1 to limit
+      if _p_status[record] = "delivered" | _p_status[record] = "lost" then iterate
+      holder = _p_holder[record]
+      if holder > 0 & _damage[holder] >= 3 then do
+        _p_status[record] = "lost"
+        call event(0, holder, "packet_lost", "Packet lost with its carrying hull", "Physical packet loss", _p_event[record], _p_to[record])
+        _e_side[_event_count] = role_side(_p_from[record])
+        iterate
+      end
+      if _p_status[record] = "relay" & _p_due[record] <= _tick then do
+        courier = _p_next_holder[record]
+        if available(courier + 6) & _system[courier] = role_system(_p_from[record]) then do
+          _p_holder[record] = courier; _courier_destination[courier] = _p_route[record]
+          _p_author_status[record] = "dispatched"
+          call event(courier + 6, courier, "packet_loaded", "Loaded sealed packet for system " || _p_route[record], "Courier assignment", _p_event[record], _p_to[record])
+        end
+        _p_status[record] = "waiting"
+      end
+      if _p_status[record] = "radio" & _p_due[record] <= _tick then do
+        origin_system = role_system(_p_from[record])
+        origin_available = available(_p_from[record])
+        if holder > 0 then do
+          origin_system = _system[holder]; origin_available = available(holder + 6)
+        end
+        if origin_available & available(_p_to[record]) & origin_system = role_system(_p_to[record]) then do
+          call deliver_packet(record)
+          iterate
+        end
+        _p_status[record] = "waiting"
+      end
+      if _p_status[record] \= "waiting" then iterate
+      holder = _p_holder[record]
+      origin_system = role_system(_p_from[record]); origin_available = available(_p_from[record])
+      if holder > 0 then do
+        origin_system = _system[holder]; origin_available = available(holder + 6)
+      end
+      if \origin_available then iterate
+      if origin_system = _p_route[record] then do
+        _p_status[record] = "radio"; _p_due[record] = _tick + 1
+        iterate
+      end
+      /* The header chooses a route; hidden target state never chooses it. */
+      if holder > 0 & _role[holder] = "scout" then do
+        if _returning[holder] & _system[holder] = home(_side[holder]) then iterate
+        if _courier_destination[holder] = 0 | _courier_destination[holder] = _p_route[record] then _courier_destination[holder] = _p_route[record]
+        iterate
+      end
+      do courier = 3 to 12 by 3
+        if _side[courier] \= role_side(_p_from[record]) | \available(courier + 6) then iterate
+        if _system[courier] \= origin_system | _fuel[courier] < 2 | _returning[courier] then iterate
+        if origin_system >= 2 & origin_system <= 4 then do
+          if \_survey_known[(courier - 1) * 5 + origin_system] then iterate
+        end
+        if _courier_destination[courier] \= 0 & _courier_destination[courier] \= _p_route[record] then iterate
+        held = 0
+        do other = 1 to _packet_count
+          if _p_status[other] = "delivered" | _p_status[other] = "lost" then iterate
+          if _p_holder[other] = courier | (_p_status[other] = "relay" & _p_next_holder[other] = courier) then held = held + 1
+        end
+        if held >= 4 then iterate
+        _p_status[record] = "relay"; _p_next_holder[record] = courier; _p_due[record] = _tick + 1
+        leave
+      end
+    end
+    do courier = 3 to 12 by 3
+      held = 0
+      do record = 1 to _packet_count
+        if _p_holder[record] = courier & _p_status[record] \= "delivered" & _p_status[record] \= "lost" & _p_route[record] = _courier_destination[courier] then held = held + 1
+      end
+      if held = 0 & _courier_destination[courier] > 0 then do
+        _courier_destination[courier] = 0
+        if _system[courier] = home(_side[courier]) then do
+          _courier_pause[courier] = 2
+          _returning[courier] = 1
+        end
+      end
+    end
+    return 1
+
+  monitor_slot: method = .int
+    arg target = .int
+    if target < 13 | target > 18 then return 0
+    side = 1; site = target - 11
+    if target >= 16 then do
+      side = 2; site = target - 14
+    end
+    return (side - 1) * 5 + site
+
+  /* An opaque actor-side handle must be present in the current observation.
+   * Its trusted mapping is never serialized in any role projection or diary. */
+  observed_target: method = .int
+    arg ship = .int, target = .int
+    if target < 1000 then return 0
+    data = '{"contacts":' || contacts(ship) || '}'
+    do index = 1 to jsoncount(data, "contacts")
+      path = "contacts[" || index || "]"
+      if jsonget(data, path || ".id") as .int \= target then iterate
+      if jsonget(data, path || ".side") as .int = _side[ship] then return 0
+      return jsonget(data, path || ".system") as .int = _system[ship] & jsonget(data, path || ".zone") as .int = _zone[ship]
+    end
+    return 0
+
+  legal_target: method = .int
+    arg ship = .int, target = .int
+    if target >= 1 & target <= 12 then return _side[target] \= _side[ship] & _damage[target] < 3 & _jump[target] = 0 & _system[target] = _system[ship] & _zone[target] = _zone[ship]
+    slot = monitor_slot(target)
+    if slot = 0 then return 0
+    side = 1; site = slot
+    if slot > 5 then do
+      side = 2; site = slot - 5
+    end
+    return side \= _side[ship] & _monitor_active[slot] & _monitor_damage[slot] < 3 & _system[ship] = site & _zone[ship] = 1
+
+  navigate: method = .void
+    arg ship = .int, goal = .int
+    _course[ship] = "hold"; _action_destination[ship] = 0
+    if _system[ship] = goal then do
+      if _zone[ship] > 1 then _course[ship] = "inward"
+    end
+    else if _zone[ship] < 3 then _course[ship] = "outward"
+    else if _fuel[ship] > 0 & route_ticks(_system[ship], goal) > 0 then do
+      _course[ship] = "jump"; _action_destination[ship] = goal
+    end
+    return
+
+  automatic_action: method = .void
+    arg ship = .int
+    goal = _destination[ship]
+    _posture[ship] = "scan"; _target[ship] = 0
+    if _courier_pause[ship] > 0 then do
+      _courier_pause[ship] = _courier_pause[ship] - 1
+      _course[ship] = "hold"; _action_destination[ship] = 0
+      return
+    end
+    if _endurance[ship] <= 8 | _damage[ship] > 0 then _returning[ship] = 1
+    if _role[ship] = "transport" & _cargo[ship] > 0 then _returning[ship] = 1
+    if _returning[ship] then goal = home(_side[ship])
+    if _courier_destination[ship] > 0 then goal = _courier_destination[ship]
+    call navigate(ship, goal)
+    if _mission[ship] = "hold" & _courier_destination[ship] = 0 & \_returning[ship] then _course[ship] = "hold"
+    if _role[ship] = "flagship" & (_mission[ship] = "raid" | _mission[ship] = "defend" | _mission[ship] = "mine" | _mission[ship] = "reinforce") & _ammo[ship] > 0 & \_returning[ship] then do
+      do target = 1 to 18
+        if \legal_target(ship, target) then iterate
+        _posture[ship] = "engage"; _target[ship] = target
+        leave
+      end
+    end
+    return
+
+  contested: method = .int
+    arg side = .int, site = .int
+    do ship = 1 to 12
+      if _side[ship] \= side & _system[ship] = site & _zone[ship] = 1 & _jump[ship] = 0 & _damage[ship] < 2 & _role[ship] = "flagship" then return 1
+    end
+    return 0
+
+  resolve_tick: method = .int
+    ship = .int; slot = .int; target = .int; screen = .int; side = .int; site = .int; prior_zone = .int
+    if \_prepared then return -1
+    incoming = .int[]; monitor_incoming = .int[]
+    do ship = 1 to 12
+      if _damage[ship] < 2 & _jump[ship] = 0 & \_override[ship] then call automatic_action(ship)
+    end
+    do ship = 1 to 12
+      incoming[ship] = 0
+      if _damage[ship] >= 2 then iterate
+      if _jump[ship] > 0 then do
+        _jump[ship] = _jump[ship] - 1
+        if _jump[ship] = 0 then do
+          _system[ship] = _jump_to[ship]; _jump_to[ship] = 0; _zone[ship] = 3
+          call event(ship + 6, ship, "arrival", "Arrived at " || system_name(_system[ship]), "Completed physical jump", 0, 0)
+        end
+        iterate
+      end
+      _override[ship] = 0
+      if _course[ship] = "jump" then do
+        if _fuel[ship] > 0 & _zone[ship] = 3 then do
+          _fuel[ship] = _fuel[ship] - 1; _jump_to[ship] = _action_destination[ship]
+          _jump[ship] = route_ticks(_system[ship], _jump_to[ship])
+          call event(ship + 6, ship, "jump_departure", "Jump toward " || system_name(_jump_to[ship]), "Fuel charge consumed", 0, _jump_to[ship])
+        end
+      end
+      else if _course[ship] = "outward" | _course[ship] = "inward" then do
+        if _damage[ship] = 1 & _wait[ship] = 0 then _wait[ship] = 1
+        else do
+          prior_zone = _zone[ship]; _wait[ship] = 0
+          if _course[ship] = "outward" & _zone[ship] < 3 then _zone[ship] = _zone[ship] + 1
+          if _course[ship] = "inward" & _zone[ship] > 1 then _zone[ship] = _zone[ship] - 1
+          if _zone[ship] \= prior_zone then call event(ship + 6, ship, "movement", "Moved to zone " || _zone[ship], "Standing or admitted course", 0, 0)
+        end
+      end
+      if _system[ship] \= home(_side[ship]) then do
+        if _endurance[ship] > 0 then _endurance[ship] = _endurance[ship] - 1
+        else if _tick % 8 = 0 then incoming[ship] = incoming[ship] + 1
+      end
+    end
+    do slot = 1 to 10
+      monitor_incoming[slot] = 0
+    end
+    do ship = 1 to 12
+      if _damage[ship] >= 2 | _jump[ship] > 0 | _posture[ship] \= "engage" | _ammo[ship] < 1 then iterate
+      target = _target[ship]
+      if \legal_target(ship, target) then iterate
+      if target <= 12 & _role[target] = "transport" then do screen = 1 to 12
+        if _side[screen] = _side[target] & _role[screen] = "flagship" & _posture[screen] = "screen" & _damage[screen] < 2 & _jump[screen] = 0 & _system[screen] = _system[target] & _zone[screen] = _zone[target] then target = screen
+      end
+      _ammo[ship] = _ammo[ship] - 1
+      if target <= 12 then incoming[target] = incoming[target] + 1
+      else monitor_incoming[monitor_slot(target)] = monitor_incoming[monitor_slot(target)] + 1
+      call event(ship + 6, ship, "fire", "Fired one ammunition charge", "Identified hostile target", 0, target)
+    end
+    do side = 1 to 2
+      do site = 2 to 4
+        slot = (side - 1) * 5 + site
+        if \_monitor_active[slot] | _monitor_damage[slot] >= 2 | _monitor_ammo[slot] < 1 then iterate
+        do ship = 1 to 12
+          if _side[ship] = side | _system[ship] \= site | _zone[ship] \= 1 | _damage[ship] >= 3 | _jump[ship] > 0 then iterate
+          incoming[ship] = incoming[ship] + 1; _monitor_ammo[slot] = _monitor_ammo[slot] - 1
+          call event(0, 0, "fire", "Stationary monitor fired one charge", "Local site defence", 0, ship)
+          _e_side[_event_count] = side
+          _e_system[_event_count] = site; _e_zone[_event_count] = 1
+          leave
+        end
+      end
+    end
+    do ship = 1 to 12
+      if incoming[ship] = 0 then iterate
+      _damage[ship] = min(3, _damage[ship] + incoming[ship])
+      call event(ship + 6, ship, "damage", "Hull damage is now " || _damage[ship], "Simultaneous fire or exhausted endurance", 0, 0)
+    end
+    do slot = 1 to 10
+      if monitor_incoming[slot] > 0 then _monitor_damage[slot] = min(3, _monitor_damage[slot] + monitor_incoming[slot])
+    end
+    call work_sites()
+    call home_logistics()
+    call routine_reports()
+    _prepared = 0
+    return 1
+
+  work_sites: method = .void
+    ship = .int; slot = .int; side = .int; site = .int; enemy = .int
+    worked = .int[]
+    do slot = 1 to 10
+      worked[slot] = 0
+    end
+    do ship = 1 to 12
+      if _damage[ship] >= 2 | _jump[ship] > 0 | _zone[ship] \= 1 | _system[ship] < 2 | _system[ship] > 4 then do
+        _survey_progress[ship] = 0
+        iterate
+      end
+      side = _side[ship]; site = _system[ship]; slot = (side - 1) * 5 + site
+      if _course[ship] \= "hold" | contested(side, site) then do
+        _survey_progress[ship] = 0
+        if _role[ship] = "transport" then do
+          _setup[slot] = 0; _monitor_progress[slot] = 0
+        end
+        iterate
+      end
+      if _role[ship] = "scout" & _courier_destination[ship] = 0 then do
+        _survey_progress[ship] = _survey_progress[ship] + 1
+        if _survey_progress[ship] = 2 then do
+          _survey_known[(ship - 1) * 5 + site] = 1
+          _site_known[(ship + 5) * 5 + site] = 1; _site_observed[(ship + 5) * 5 + site] = _tick
+          call event(ship + 6, ship, "survey", "Survey found yield " || _yield[site] || " and hazard " || _hazard[site], "Two uninterrupted inner-zone survey ticks", 0, site)
+        end
+      end
+      if _role[ship] \= "transport" | _returning[ship] then iterate
+      if _mission[ship] \= "mine" & _mission[ship] \= "haul" & _mission[ship] \= "reinforce" then iterate
+      if \_mine[slot] & _rig[ship] > 0 then do
+        if worked[slot] then iterate
+        worked[slot] = 1
+        _setup[slot] = _setup[slot] + 1
+        if _setup[slot] >= 3 then do
+          _mine[slot] = 1; _rig[ship] = 0
+          call event(ship + 6, ship, "mine_setup", "Mining rig established at " || system_name(site), "Three uninterrupted setup ticks", 0, site)
+        end
+        iterate
+      end
+      if _kit[ship] > 0 & \_monitor_active[slot] then do
+        worked[slot] = 1
+        _monitor_progress[slot] = _monitor_progress[slot] + 1
+        if _monitor_progress[slot] >= 4 then do
+          _monitor_active[slot] = 1; _kit[ship] = 0
+          call event(ship + 6, ship, "monitor_deployed", "Stationary defence monitor assembled", "Four uninterrupted assembly ticks", 0, site)
+        end
+        iterate
+      end
+      if _stock[slot] > 0 & _cargo[ship] = 0 then do
+        _cargo[ship] = min(6, _stock[slot]); _stock[slot] = _stock[slot] - _cargo[ship]
+        _returning[ship] = 1
+        call event(ship + 6, ship, "cargo_loaded", "Loaded " || _cargo[ship] || " catalyst units", "Physical local stock transfer", 0, site)
+      end
+    end
+    do ship = 1 to 12
+      if _mission[ship] \= "raid" | _role[ship] \= "flagship" | _damage[ship] >= 2 | _jump[ship] > 0 | _zone[ship] \= 1 | _system[ship] < 2 | _system[ship] > 4 | _course[ship] \= "hold" then do
+        _raid_progress[ship] = 0
+        iterate
+      end
+      site = _system[ship]; enemy = 3 - _side[ship]; slot = (enemy - 1) * 5 + site
+      if contested(_side[ship], site) | (_monitor_active[slot] & _monitor_damage[slot] < 2) then do
+        _raid_progress[ship] = 0
+        iterate
+      end
+      _raid_progress[ship] = _raid_progress[ship] + 1
+      if _raid_progress[ship] = 3 & (_mine[slot] | _stock[slot] > 0) then do
+        _mine[slot] = 0; _stock[slot] = 0; _setup[slot] = 0; _monitor_progress[slot] = 0
+        call event(ship + 6, ship, "site_sabotage", "Destroyed unprotected rival rig and local stock", "Three uninterrupted inner-zone raid ticks", 0, site)
+      end
+    end
+    do side = 1 to 2
+      do site = 2 to 4
+        slot = (side - 1) * 5 + site
+        if \worked[slot] then do
+          _setup[slot] = 0; _monitor_progress[slot] = 0
+        end
+        if \_mine[slot] | contested(side, site) then iterate
+        _stock[slot] = _stock[slot] + _yield[site]; _work[side] = _work[side] + 1
+        _site_work[slot] = _site_work[slot] + 1
+        call event(0, 0, "mining", "Mine produced " || _yield[site] || " catalyst units", "Active uncontested site work", 0, site)
+        _e_side[_event_count] = side
+        _e_system[_event_count] = site; _e_zone[_event_count] = 1
+        if _hazard[site] > 0 & (\_monitor_active[slot] | _monitor_damage[slot] >= 2) & _site_work[slot] % (12 - _hazard[site] * 2) = 0 then do ship = 1 to 12
+          if _side[ship] = side & _system[ship] = site & _zone[ship] = 1 & _role[ship] = "transport" & _damage[ship] < 2 then do
+            _damage[ship] = _damage[ship] + 1
+            call event(ship + 6, ship, "damage", "Unprotected extraction hazard damaged the transport", "Surveyed site hazard", 0, site)
+          end
+        end
+      end
+    end
+    return
+
+  home_logistics: method = .void
+    ship = .int; side = .int
+    do ship = 1 to 12
+      side = _side[ship]
+      if _damage[ship] >= 3 | _jump[ship] > 0 | _system[ship] \= home(side) | _zone[ship] \= 1 | _course[ship] \= "hold" then iterate
+      if _cargo[ship] > 0 then do
+        _delivered[side] = _delivered[side] + _cargo[ship]
+        call event(ship + 6, ship, "material_delivered", "Delivered " || _cargo[ship] || " catalyst units at home", "Physical transport arrival and unloading", 0, 0)
+        _cargo[ship] = 0
+      end
+      if _fuel[ship] = 4 & (_role[ship] \= "flagship" | _ammo[ship] = 6) & _damage[ship] = 0 & _endurance[ship] = 40 then do
+        _returning[ship] = 0
+        iterate
+      end
+      _refit[ship] = _refit[ship] + 1
+      if _refit[ship] < 2 then iterate
+      _refit[ship] = 0
+      if _fuel[ship] < 4 & _reserve_fuel[side] > 0 then do
+        _fuel[ship] = _fuel[ship] + 1; _reserve_fuel[side] = _reserve_fuel[side] - 1
+      end
+      if _role[ship] = "flagship" & _ammo[ship] < 6 & _reserve_ammo[side] > 0 then do
+        _ammo[ship] = _ammo[ship] + 1; _reserve_ammo[side] = _reserve_ammo[side] - 1
+      end
+      if _damage[ship] > 0 & _reserve_repair[side] > 0 then do
+        _damage[ship] = _damage[ship] - 1; _reserve_repair[side] = _reserve_repair[side] - 1
+      end
+      if _endurance[ship] < 40 & _reserve_refit[side] > 0 then do
+        _endurance[ship] = 40; _reserve_refit[side] = _reserve_refit[side] - 1
+      end
+      call event(ship + 6, ship, "refit", "Completed bounded home refit step", "Finite home fuel, ammunition, repair and refit stocks", 0, 0)
+      if _damage[ship] = 0 & _fuel[ship] >= 2 & _cargo[ship] = 0 & _endurance[ship] > 8 then _returning[ship] = 0
+    end
+    return
+
+  routine_reports: method = .void
+    ship = .int; site = .int; rc = .int
+    do ship = 1 to 12
+      if \available(ship + 6) then iterate
+      site = _system[ship]
+      signature = site || "/" || _damage[ship] || "/" || _cargo[ship] || "/" || _rig[ship] || "/" || _kit[ship] || "/" || jsonget(site_record(ship + 6, site), "yield") || "/" || jsonget(local_site(ship), "mine") || "/" || jsonget(local_site(ship), "monitor_active") || "/" || contacts(ship)
+      if signature = _last_report[ship] & _tick % 12 \= 0 then iterate
+      _last_report[ship] = signature
+      rc = captain_report(ship, _name[ship] || " status at " || system_name(site) || ", damage " || _damage[ship] || ", cargo " || _cargo[ship], "Material local change or periodic status")
+    end
+    return
+
+  advance: method = .void
+    rc = prepare_tick()
+    if rc = 1 then rc = resolve_tick()
+    return
+
+  observer_event_count: method = .int
+    return _event_count
+
+  observer_events_since: method = .string
+    arg after_id = .int
+    index = .int; first = .int
+    result = '['; first = 1
+    do index = 1 to _event_count
+      if index <= after_id then iterate
+      if \first then result = result || ','
+      first = 0
+      officer = "headquarters-" || _e_role[index]
+      if _e_role[index] = 0 then officer = "site-unit"
+      if _e_role[index] > 2 & _e_role[index] <= 6 then officer = "commodore-" || _e_role[index] - 2
+      else if _e_role[index] > 6 then officer = "captain-" || _e_role[index] - 6
+      result = result || '{"id":' || index || ',"tick":' || _e_tick[index] || ',"kind":' || jsonquote(_e_kind[index])
+      result = result || ',"side":' || _e_side[index] || ',"squadron":' || _e_squadron[index] || ',"ship":' || _e_ship[index]
+      result = result || ',"officer_id":' || jsonquote(officer) || ',"parent_id":' || _e_parent[index] || ',"target":' || _e_target[index]
+      result = result || ',"text":' || jsonquote(_e_text[index]) || ',"reason":' || jsonquote(_e_reason[index])
+      result = result || ',"observed_tick":' || _e_observed[index] || ',"sent_tick":' || _e_sent[index] || ',"received_tick":' || _e_received[index]
+      result = result || ',"packet_id":' || _e_packet[index] || ',"source_report_id":' || _e_source[index]
+      result = result || ',"system":' || _e_system[index] || ',"zone":' || _e_zone[index] || '}'
+    end
+    return result || ']'
+
+  truth: method = .string
+    ship = .int; site = .int; side = .int; slot = .int; squad = .int
+    result = '{"scenario":"three-claims","tick":' || _tick || ',"horizon":100,"outcome":' || jsonquote(outcome())
+    result = result || ',"scores":[' || score(1) || ',' || score(2) || '],"delivered":[' || _delivered[1] || ',' || _delivered[2] || '],"work":[' || _work[1] || ',' || _work[2] || ']'
+    result = result || ',"ships":['
+    do ship = 1 to 12
+      if ship > 1 then result = result || ','
+      result = result || ship_record(ship)
+    end
+    result = result || '],"sites":['
+    do site = 2 to 4
+      if site > 2 then result = result || ','
+      result = result || '{"system":' || site || ',"name":' || jsonquote(system_name(site)) || ',"yield":' || _yield[site] || ',"hazard":' || _hazard[site]
+      result = result || ',"work":[' || _site_work[site] || ',' || _site_work[site + 5] || ']'
+      result = result || ',"stock":[' || _stock[site] || ',' || _stock[site + 5] || '],"mine":[' || _mine[site] || ',' || _mine[site + 5] || '],"monitor":['
+      do side = 1 to 2
+        if side > 1 then result = result || ','
+        slot = (side - 1) * 5 + site
+        result = result || '{"id":' || 11 + site + (side - 1) * 3 || ',"side":' || side || ',"damage":' || _monitor_damage[slot] || ',"ammo":' || _monitor_ammo[slot] || ',"active":' || _monitor_active[slot] || '}'
+      end
+      result = result || ']}'
+    end
+    result = result || '],"squadrons":['
+    do squad = 1 to 4
+      if squad > 1 then result = result || ','
+      ship = (squad - 1) * 3 + 1
+      result = result || '{"id":' || squad || ',"name":' || jsonquote(_squad_name[squad]) || ',"side":' || _side[ship] || ',"flagship":' || ship
+      result = result || ',"system":' || _system[ship] || ',"zone":' || _zone[ship] || ',"jump_left":' || _jump[ship]
+      result = result || ',"mission":' || jsonquote(_squad_mission[squad]) || ',"destination":' || _squad_destination[squad] || '}'
+    end
+    return result || ']}'

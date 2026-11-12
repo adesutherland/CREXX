@@ -356,6 +356,91 @@ The first playable should establish these observable behaviours:
     identifying reasonable judgments, stale intelligence and hindsight without
     exposing that record to active roles. Replay and role-isolation checks cover
     the entries and their cited sources.
+30. The expanded campaign has a deterministic 100-tick season (25 six-hour
+    days). A test or live witness may stop earlier and label its result
+    unfinished, retaining the exact decisions and evidence for replay. At tick
+    100 the published score decides Union, League or draw;
+    both sides see only their own received information until the terminal
+    review. A recorded run reproduces the same score, messages and decisions.
+31. Information isolation is a campaign acceptance gate. Review every role
+    projection and diary field, packet admission/transfer/receipt/loss path,
+    model prompt, board, error path, replay record and historian sidecar.
+    Active roles and the player receive only a side-and-role tagged projection
+    through an allowlisted interface; they cannot address the referee,
+    request its truth or observer events, choose a different role, or access
+    its process channel. The trusted host alone owns referee lifecycle and
+    action admission. Observer history uses a separate host-only channel and
+    is never part of a role response, model input or player session. The local
+    test bridge is a private host diagnostic, not a client endpoint. Paired hidden
+    scenario variants and changed unseen ship states must leave all unaffected
+    role inputs, assessments, prompts, decisions and visible errors identical
+    until information is observed or delivered. Negative tests cover forged
+    report IDs, cross-side orders, sealed couriers, lost packets, stale or
+    duplicated model effects and accidental witness text in a role prompt.
+    The website delivery must keep the authoritative referee and observer
+    stream on a hosted service; local browser assets cannot be claimed to
+    conceal enemy state from an inspecting human player. A source review and
+    these executable checks are both required before claiming the boundary.
+
+### The Three Claims: expanded campaign contract
+
+The independent expanded fixture uses five systems: Union home Aster (1),
+frontier Kestrel (2), Nadir (3) and Hallow (4), and League home Vey (5).
+Direct home-to-frontier jump times from Aster are 4, 6 and 8 ticks in that
+order; from Vey they are 8, 6 and 4. Frontier-to-frontier jumps take four
+ticks. There is no direct home-to-home route. A jump starts at the outer
+zone, consumes one fuel charge and blocks communication until arrival. Each
+system also has patrol and inner zones; movement, detection and simultaneous
+combat follow the First Prospect rules unless a rule below replaces them.
+
+Each side fields two named, independently commanded squadrons. Each has a
+combat flagship carrying its commodore, one transport carrying a mining rig,
+and one scout that can survey or carry sealed packets: twelve mobile hulls in
+all. A side has only two rigs and one deployable defence monitor, so it cannot
+establish every opportunity at once or defend both active sites equally. The
+monitor is a damageable, finite-ammunition stationary unit after assembly;
+its sections travel aboard a transport and it cannot jump under its own power.
+Home-system defences are established background obstacles. Fuel, ammunition,
+cargo space, damage and refit time constrain repeated operations. Routine
+piloting and loading may follow standing orders; the player chooses the force
+allocation, courier use and reaction to new information.
+
+A scout must spend two uninterrupted ticks surveying a frontier inner zone
+before its side learns that site's actual yield and hazard. All sides start
+with the same broad lead estimates and an approximate enemy order of battle,
+but no current enemy assignments or hidden site values. A transport takes
+three uninterrupted inner-zone ticks to deploy its rig. A working, uncontested
+mine adds the site's yield to local stock each tick. The transport can load up
+to six units, return physically to its own home system and deliver them there.
+Deploying the monitor takes four uninterrupted inner-zone ticks and commits
+the one available kit. Hostile naval presence can interrupt work or threaten
+the stock and infrastructure; a defence monitor can protect only its own site.
+The referee records actual yield, hazard, stock, damage and all cargo movement.
+
+Headquarters issues bounded squadron missions: hold, survey, mine, defend,
+raid, haul, reinforce or withdraw, naming a destination. `deploy` is an
+accepted alias for `mine`: a transport establishes and then operates its rig
+under that mission. A later order to a
+different site redirects the squadron. A mobile
+commodore can retask friendly captains locally. Same-system radio takes one
+tick; remote orders and reports need a physically available scout courier.
+Captains report observations to their own commodore; the commodore sends a
+source-linked summary to headquarters. Failed, lost or still-carried packets
+remain out of the addressee's knowledge. The player and opposing AI receive
+the same type of side-filtered board, broad baseline intelligence and staff
+assessment. Staff estimates are labelled inferences with source and as-of
+time, separate from last reported positions; material decisions enter each
+role's contemporary diary before the historian reviews the full record.
+
+At tick 100, each side scores five points per unit of material delivered to
+its home, one point per tick of active site work, and two points per surviving
+mobile hull. Higher score wins the season, with a draw on equal scores. There
+is no early terminal win. An earlier playtest cutoff is explicitly unfinished.
+The score and initial hidden site values are deterministic for a scenario
+variant, making an alternate-deployment comparison repeatable. A witnessed
+100-tick run must show at least two received squadron reports and at least two
+consequential post-opening mission choices before calling the campaign
+playable. Balancing and player enjoyment remain empirical playtest questions.
 
 Staff discussion beyond direct advice is a playtest variable. The live witness
 can show a concise staff response or a longer, side-visible exchange without
@@ -363,7 +448,14 @@ changing the underlying evidence or decisions. Compare those presentations with
 human observers before making routine chatter part of the player experience.
 
 The Level G referee owns game state, side-specific knowledge, orders, time
-advancement, and outcomes. A UI-free simulation coordinator owns the tick
+advancement, and outcomes. No player, staff officer, commodore or captain has
+a referee handle. The host owns it privately and admits commands through
+role-bound capabilities. Each role sees only a validated projection created
+for its identity; actor-facing errors cannot include hidden state. A historian
+may read closed-tick observer records through a separate host-only channel,
+never through a role capability. The website must run this authority on the
+server, with browser clients receiving only their authorized projections.
+A UI-free simulation coordinator owns the tick
 sequence: deliver due messages, snapshot each role's input, admit decisions,
 and resolve the tick. It offers the human side's briefing and order commands to
 the UI adapter. The shared UI routes commands and projects controls; it does
@@ -643,6 +735,56 @@ captains or the referee. The final history waits for notes through the terminal
 tick, then performs its source-critical synthesis. That worker is not yet wired
 into the game runtime; the current command replays a completed transcript.
 
+## The Three Claims local witness
+
+The expanded Level G campaign has its own referee and does not replace The
+First Prospect. Build `example_ui_space_campaign_frontier_playtest` and
+`ui_space_campaign_frontier_noopt_artifact` in the UI build tree. From this
+directory, a deterministic protocol exercise is:
+
+```sh
+python3 frontier_session.py --build ../../../cmake-build-ui --smoke \
+  --final-tick 100 --output /tmp/three-claims-record.jsonl \
+  --events-out /tmp/three-claims-observer.jsonl
+```
+
+Standard output is the Union player's live, side-filtered board, staff dialogue
+and order desk. `--pause-at-decisions` pauses at Union decision windows when
+run in a terminal; `--staff-detail expanded` shows additional side-visible
+assumptions and alternatives. A `SC-FRONTIER-1` JSON `--config` sets the six
+player/staff/commodore/captain model tiers and may override `commander:ID` or
+`captain:ID`. `--final-tick N` labels an earlier stop unfinished. `--replay`
+reads the private record, reuses its private contact seed and decisions, and
+requires no provider calls. The observer file and replay record contain
+private information for the trusted host and historian; they are not player
+artifacts. The bridge's raw process channel, observer file and contact mapping
+must remain on the host. A browser client receives only its bound role
+projection and admitted action result, never the bridge or its files.
+
+A malformed model proposal gets a neutral validation message and at most two
+clarification replies against the same frozen role input. The complete order
+batch is checked before its first command is sent. Rejected proposals remain
+marked as rejected in the private replay and contemporary diary. Provider
+failure or three invalid proposals leaves the tick unresolved. A later core
+admission refusal also stops because multi-command core admission has no
+rollback yet; that transaction boundary remains open for the hosted game.
+The documented `deploy` mission is an alias for `mine`; an unknown mission
+instead prompts clarification. Quiet posture blocks a same-tick radio report,
+so that conflicting captain proposal is clarified before either command is
+admitted.
+
+The observer sidecar feeds `frontier_chronicle.py prepare`, `synthesize` and
+`audit`. Its bounded per-role status summaries include a hash of the full
+private projection and exact recent receipt fields; the full input remains in
+the private replay record. The historian checks source chronology and exact
+claims before rendering a retrospective, while keeping contemporary reports
+separate from later knowledge.
+
+The private replay record currently retains complete prompts and role inputs.
+Its size grows with long inboxes and diaries; campaigns longer than this bounded
+season need indexed or compacted private history before the replay format is
+used as a general archive. Historian episode and chapter inputs remain bounded.
+
 ## Implementation sequence
 
 This README is the owning game-example plan; the UI plan continues to own the
@@ -665,9 +807,10 @@ playable's acceptance conditions. The development sequence is:
 | SC-STEP12 | Give officers stable IDs and separate officer and hull histories in role-filtered projections; keep promotion, transfer and scarce star-officer capability budgets open for later design. Serves criterion 18. | in progress |
 | SC-STEP13 | Extend the trusted event record with causal links and report times, add a structured playtest sidecar, deterministic quiet-span digests and bounded episode packets, then audit Sol medium claims against a complete replay. Serves criteria 19-21. | done for the offline replay; broader milestone QA remains open |
 | SC-STEP14 | Build mobile squadron command and the captain–commodore–HQ report/order chain over the existing referee packet route. Prove flagship movement, jump blackout, damage, delivery timing, role isolation and late/failed packets. Serves criteria 23-24. | done for the First Prospect development slice; model-driven command and multiple squadrons remain open |
-| SC-STEP15 | Generalise the bounded fixture to three frontier opportunities, two squadrons per side and a longer campaign with force/courier allocation, site work and score. Compare at least two legal strategic deployments and preserve the original First Prospect as a regression. Serves criteria 23 and 25. | todo |
-| SC-STEP16 | Add the human/LLM player decision loop, side-filtered staff summaries and disposition dashboard around material report arrivals; show the filtered route map, source age, staff-assessed position ranges and feasible order arrival, let commanders retask, reinforce or withdraw, and record every accepted choice with its contemporary evidence and reasoning. Serves criteria 24-29. | in progress: live First Prospect player-view stream and same-decision staff question; expanded board, assessments and meaningful retasking remain open |
-| SC-STEP17 | Run a live player-view witnessed expanded scenario with optional decision pauses, replay and source-audited history; compare contemporary war diaries with later reconstruction, then conduct a human playtest of the board, staff dialogue, intelligence assessments and decision quality and tune the bounded rules. Broader host and campaign QA stay open until the agreed milestone. Serves criteria 25-29. | todo |
+| SC-STEP15 | Build The Three Claims as an independent Level G 100-tick referee with three frontier opportunities, two squadrons per side, physical courier allocation, survey, mining, transport, fixed monitors, finite resources and terminal score. Compare two legal deployments and preserve First Prospect as a regression. Serves criteria 23-25 and 30. | done for the local development slice; broader milestone QA remains open |
+| SC-STEP16 | Add the human/LLM player decision loop, side-filtered staff summaries and disposition dashboard around material report arrivals; show the filtered route map, source age, staff-assessed position ranges and feasible order arrival, let commanders retask, reinforce or withdraw, and record every accepted choice with its contemporary evidence and reasoning. Serves criteria 24-29. | in progress: expanded console board, dated assessments, model tiers and same-decision staff exchange implemented; human gameplay review remains open |
+| SC-STEP17 | Run a live player-view witnessed expanded scenario through tick 100 or a labelled earlier cutoff, with optional decision pauses, replay and source-audited history; compare contemporary war diaries with later reconstruction, then conduct a human playtest of the board, staff dialogue, intelligence assessments and decision quality and tune the bounded rules. Broader host and campaign QA stay open until the agreed milestone. Serves criteria 25-30. | in progress: full scripted season and labelled 50-tick live-model cutoff, exact replay and bounded historian preparation exercised; human gameplay review and later tuning remain open |
+| SC-STEP18 | Perform a complete information-boundary source review across referee, bridge, model inputs, board, diaries, replay and historian; repair leaks and prove hidden-state invariance, side separation, courier sealing, failed/late packet behavior and witness exclusion with focused negative checks. For website delivery, retain the hosted-authority gate. Serves criterion 31 and the isolation parts of criteria 23-29. | done for the local console slice; hosted website authority and broader qualification remain open |
 
 SC-STEP01–04 together constitute the first playable. The larger discovery,
 mining and multi-system campaign is scoped by criteria 23-26 and remains open.
