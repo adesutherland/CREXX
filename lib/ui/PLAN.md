@@ -516,6 +516,15 @@ declaration lets a host check contract, capabilities, dependencies and assets
 before starting a trusted application session; host-specific artifacts and
 runtime loading remain implementation/delivery questions.
 
+For the ANSI application-service increment, the driver accepts one optional
+application executor before `run`, calls its nonblocking `start` and `poll` on
+the owner loop, retries a full-queue completion, and closes it before the UI
+session. The application advertises its capability only with that executor.
+This is the shared mechanism used by the Three Claims cREXX staff-model and
+live-clock effects; the game's interpretation and order admission stay in the
+game module. Focused close, queue and stale-completion checks precede claiming
+the game path playable.
+
 #### STEP12–13 application extension contract
 
 Use separate graph and tile-map Level G application modules over the existing

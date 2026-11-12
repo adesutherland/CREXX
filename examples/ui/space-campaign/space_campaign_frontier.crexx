@@ -449,7 +449,7 @@ frontier_campaign: class
     squad = 0
     if _p_from[record] > 2 & _p_from[record] <= 6 then squad = _p_from[record] - 2
     else if _p_from[record] > 6 then squad = _squadron[_p_from[record] - 6]
-    result = result || ',"squadron":' || squad || ',"text":' || jsonquote(_p_body[record])
+    result = result || ',"squadron":' || squad || ',"text":' || jsonquote(_p_body[record]) || ',"reason":' || jsonquote(_p_reason[record])
     result = result || ',"mission":' || jsonquote(_p_mission[record]) || ',"destination":' || _p_destination[record]
     result = result || ',"observed_tick":' || _p_observed[record] || ',"dispatched_tick":' || _p_sent[record]
     result = result || ',"sent_tick":' || _p_sent[record] || ',"received_tick":' || _p_received[record]
@@ -738,7 +738,7 @@ frontier_campaign: class
       squad = recipient - 2
       _squad_mission[squad] = _p_mission[record]; _squad_destination[squad] = _p_destination[record]
       do ship = (squad - 1) * 3 + 1 to squad * 3
-        rc = commander_order(squad, ship, _p_mission[record], _p_destination[record], "Execute delivered headquarters mission")
+        rc = commander_order(squad, ship, _p_mission[record], _p_destination[record], _p_reason[record])
       end
     end
     else if _p_kind[record] = "captain_order" then do

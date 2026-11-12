@@ -3,8 +3,9 @@
  * nested event loops or borrowed native handles escape a poll operation.
  */
 options levelg
-namespace ui_ansi expose ansidriver capabilities
+namespace ui_ansi expose ansidriver capabilities uiansiexecutor
 import rxfnsb
+import rxjson
 import rxconsole
 import rxfs
 import ui
@@ -25,6 +26,16 @@ capabilities: procedure = .uicapabilities
   end
   if (rxconsole..capabilities(0) <idiv> 16) <mod> 2 then call caps.enable("ui.paste")
   return caps
+
+/** Optional application executor. It never calls the UI session itself. */
+uiansiexecutor: interface
+  /** @return 1 if accepted, 0 if this effect is outside the executor */
+  start: method = .int
+    arg effect = .uimessage
+  /** @return one correlated completion, or an empty-name message */
+  poll: method = .uimessage
+  /** Cancel owned work and release resources before the session closes. */
+  close: method = .void
 
 /** Host/executor, deliberately containing no Text Inspector policy. */
 ansidriver: class implements .uidriver
@@ -47,6 +58,9 @@ ansidriver: class implements .uidriver
   _running = .int
   _error = .string
   _dirty = .int
+  _executor = .uiansiexecutor
+  _executor_enabled = .int
+  _deferred_completion = .uimessage
   *: factory
     _canvas = .uiterminal_canvas()
     _modal = 0
@@ -63,7 +77,17 @@ ansidriver: class implements .uidriver
     _running = 0
     _error = ""
     _dirty = 1
+    _executor_enabled = 0
+    _deferred_completion = .uimessage("", .uipayload())
     return
+
+  /** Install one app-owned effect executor before run starts. */
+  set_executor: method = .int
+    arg executor = .uiansiexecutor
+    if _running | _executor_enabled then return -1
+    _executor = executor
+    _executor_enabled = 1
+    return 0
 
   /** Own a session for this run. Session teardown follows terminal restoration.
    * @param session configured components, schemas and commands
@@ -84,10 +108,15 @@ ansidriver: class implements .uidriver
     _replace_edit = 1
     _error = ""
     _dirty = 1
+    _deferred_completion = .uimessage("", .uipayload())
     _resources = .uilocal_resources(_session.id())
     _handle = rxconsole..open(11)
     if _handle < 0 then do
       say "Cannot open an interactive terminal; rxconsole status" _handle
+      if _executor_enabled then do
+        call _executor.close()
+        _executor_enabled = 0
+      end
       call _session.close()
       return 1
     end
@@ -122,7 +151,12 @@ ansidriver: class implements .uidriver
       _handle = 0
       if rc < 0 & _error = "" then _error = "Terminal restoration failed"
     end
+    if _executor_enabled then do
+      call _executor.close()
+      _executor_enabled = 0
+    end
     call _session.close()
+    _running = 0
     if _error \= "" then do
       say _error
       return 1
@@ -151,6 +185,7 @@ ansidriver: class implements .uidriver
     return
 
   draw: method = .void
+    index = .int
     view = _session.view()
     if _modal then view = _dialog.view()
     do index = 1 to view.count()
@@ -167,10 +202,19 @@ ansidriver: class implements .uidriver
       end
     end
     frame = _canvas.render(view, _focus)
+    if \_modal & _focus \= "" & control_index(_focus) = 0 then _focus = ""
+    if _focus = "" then do
+      do index = 1 to view.count()
+        if wordpos(view.node_kind(index), "input button integer choice") > 0 & jsonget(view.node_properties(index), "focus") = "true" then do
+          _focus = view.node_id(index)
+          leave
+        end
+      end
+    end
     if _focus = "" then do
       _focus = _canvas.next_focus("", 1)
-      frame = _canvas.render(view, _focus)
     end
+    frame = _canvas.render(view, _focus)
     rc = rxconsole..write(_handle, frame)
     if rc < 0 then _error = "Console output failed: " || rc
     _dirty = 0
@@ -441,6 +485,18 @@ ansidriver: class implements .uidriver
 
   /** Drain bounded queued work; active dialogs remain deferred operations. */
   service: method = .void
+    if _executor_enabled then do
+      if _deferred_completion.name() = "" then _deferred_completion = _executor.poll()
+      if _deferred_completion.name() \= "" then do
+        admitted = _session.complete(_deferred_completion)
+        if admitted = 0 then do
+          _deferred_completion = .uimessage("", .uipayload())
+          _dirty = 1
+        end
+        else if admitted = -1 then _deferred_completion = .uimessage("", .uipayload())
+        /* A full queue retains this completion for the next owner turn. */
+      end
+    end
     if _modal then do
       outcome = _dialog.result()
       if outcome \= "" then do
@@ -537,6 +593,10 @@ ansidriver: class implements .uidriver
       if rc < 0 then _error = _session.fault()
       _running = 0
       return
+    end
+    if _executor_enabled then do
+      rc = _executor.start(effect)
+      if rc = 1 then return
     end
     call fail_effect(effect, "unsupported_effect", "No terminal executor for " || name)
     return

@@ -59,11 +59,21 @@ each surviving mobile ship. The higher test score wins that run; equal scores
 draw. These are the prototype's comparison rules. Longer campaign play and its
 final ending conditions remain to be designed.
 
-The current interface is a terminal command desk. The planned player interface
-is a website. Local launch instructions are in the [development README](README.md#the-three-claims-local-witness).
+The current playable interface is a coloured terminal headquarters. The
+planned interface is a website. [Launch instructions](README.md#play-the-three-claims-in-the-crexx-ansi-ui)
+are in the development README.
 
-In a human command session, the terminal shows your side's board and staff
-advice at each headquarters decision window. Enter an order such as
-`1 survey Kestrel; 2 survey Nadir`, then give your reason. Enter `?` followed
-by a question to consult staff, press Enter to keep current orders, type
-`help` for the command form, or `quit` to leave the test unfinished.
+The game opens paused. Type an instruction in ordinary language, such as
+“Send Vale Squadron to survey Kestrel; preserve return fuel and report before
+committing the mining rig.” Ask Major Ward to interpret it, then review the
+proposed mission and reason before dispatch. You can revise or discard the
+proposal. Orders and reports take time to travel; the board shows the latest
+order status and lets you page through reports that have reached headquarters.
+**Read files** shows the full instruction, staff advice, proposed order and
+selected received report on separate pages.
+
+Use **Next 6 hours** for one deliberate tick, **Next day** for four, or
+**Resume live** to let time pass. **Pause** stops the next tick so you can
+consider your orders; an officer decision already underway finishes the
+current tick. Buttons can be clicked with the mouse or reached with Tab and
+Enter. Quit leaves the current test unfinished.

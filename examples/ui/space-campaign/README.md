@@ -1,7 +1,7 @@
 # Space Campaign
 
-This directory is the home for a two-sided space campaign UI example. It now
-has a runnable ANSI rules prototype with deterministic ship policies. The
+This directory is the home for a two-sided space campaign UI example. It has
+a runnable Level G ANSI game with cREXX staff and officer model effects. The
 bounded [`first-prospect.json`](first-prospect.json) fixture gives the first playable
 increment a concrete starting position. The [UI plan](../../../lib/ui/PLAN.md)
 owns the shared UI contracts and their qualification; this example owns its
@@ -23,6 +23,17 @@ The intended campaign is not limited to 100 ticks. The Three Claims fixture
 uses a 100-tick cutoff and score so the current prototype can compare
 strategies reproducibly; longer play and final campaign-ending conditions
 remain open design work.
+
+The playable Three Claims path is a Level G cREXX application from terminal
+entry through UI, model effects and referee. The existing Python witness and
+history scripts are development tools, not its player interface or model host.
+The ANSI view uses the shared coloured terminal renderer, focus, keyboard and
+mouse controls. A player writes an instruction to the staff in free text. The
+staff sees only that side's briefing and returns advice plus a bounded proposed
+order; the player reviews it before the referee admits and dispatches it.
+The original wording and the staff's interpretation remain in the side's
+decision record. Nuanced intent travels in the order reason to the travelling
+commodore and onward in local captain orders.
 
 ## Information boundaries
 
@@ -400,6 +411,17 @@ The first playable should establish these observable behaviours:
     stream on a hosted service; local browser assets cannot be claimed to
     conceal enemy state from an inspecting human player. A source review and
     these executable checks are both required before claiming the boundary.
+32. The Three Claims terminal game runs entirely through Level G cREXX: the
+    shared ANSI UI session presents a coloured, mouse-usable side-filtered
+    board; the player types unrestricted staff instructions; an asynchronous
+    cREXX model effect interprets them into advice and a proposed order; and
+    the player can approve, revise or discard the proposal before admission.
+    The UI remains responsive while the model works. A failed, stale or
+    duplicated interpretation cannot dispatch an order. The same role-limited
+    effect route supplies opposing headquarters, commodores and captains at
+    their material decisions; no Python or shell process is in the playable
+    path. Exercise a live terminal journey, terminal close during inference,
+    invalid order clarification and delayed delivery of the approved intent.
 
 ### The Three Claims: expanded campaign contract
 
@@ -756,25 +778,32 @@ captains or the referee. The final history waits for notes through the terminal
 tick, then performs its source-critical synthesis. That worker is not yet wired
 into the game runtime; the current command replays a completed transcript.
 
-## The Three Claims local witness
+## Play The Three Claims in the cREXX ANSI UI
 
-The expanded Level G campaign has its own referee and does not replace The
-First Prospect. Build `example_ui_space_campaign_frontier_playtest` and
-`ui_space_campaign_frontier_noopt_artifact` in the UI build tree. From this
-directory, a human Union command session with an AI League and AI ship officers is:
+Build `example_ui_three_claims_game` in the UI build tree. The output is one
+linked RXBIN; the playable path invokes no Python or shell script:
 
 ```sh
-python3 frontier_session.py --build ../../../cmake-build-ui --human \
-  --final-tick 100 --output /tmp/three-claims-private-record.jsonl \
-  --events-out /tmp/three-claims-private-observer.jsonl
+SPACE_CAMPAIGN_PROVIDER=openai SPACE_CAMPAIGN_MODEL=gpt-4.1 TERM=xterm-256color \
+  cmake-build-ui/bin/rxvm cmake-build-ui/examples/ui/space-campaign/three_claims_game.rxbin
 ```
 
-At a decision window, enter up to two orders such as `1 survey Kestrel; 2 survey Nadir`,
-then a short reason for the command diary. Enter `?` followed by a question to
-ask staff, press Enter to retain existing orders, or type `help` or `quit`.
-The same order validation and replay record apply to human and model proposals.
-The game advances between decision windows, opening another when new reports
-arrive or a periodic headquarters review is due. A deterministic protocol exercise is:
+Run this command from the repository root in an interactive terminal. The
+default provider/model is Ollama `gemma4:latest`; the environment variables
+select another cREXX `.llm` driver and model. The model provider needs its
+normal key or local server. The terminal uses colour, mouse hit testing, focus
+and keyboard controls from the shared ANSI host. It starts paused. Type a
+free-text instruction to Major Ward, ask staff, review the proposed order,
+then dispatch or revise it. `Next 6 hours` advances one tick; `Next day`
+starts four tick turns; `Resume live` requests a tick every 1.5 seconds;
+`Pause` prevents the next tick, including when a timer completion is already
+due. Required officer decisions may take longer than the clock interval, and
+the current tick closes before a pause takes effect. Report navigation and the
+latest order status show only information received by Union headquarters.
+
+The earlier Python human command desk is superseded and is not the game
+launcher. The independent headless witness remains a development exercise;
+it is not the player interface. A deterministic protocol exercise is:
 
 ```sh
 python3 frontier_session.py --build ../../../cmake-build-ui --smoke \
@@ -878,6 +907,7 @@ playable's acceptance conditions. The development sequence is:
 | SC-STEP17 | Run a live player-view witnessed expanded scenario through tick 100 or a labelled earlier cutoff, with optional decision pauses, replay and source-audited history; compare contemporary war diaries with later reconstruction, then conduct a human playtest of the board, staff dialogue, intelligence assessments and decision quality and tune the bounded rules. Broader host and campaign QA stay open until the agreed milestone. Serves criteria 25-30. | in progress: full scripted test window and labelled 50-tick live-model cutoff, exact replay and bounded historian preparation exercised; human gameplay review and later tuning remain open |
 | SC-STEP18 | Perform a complete information-boundary source review across referee, bridge, model inputs, board, diaries, replay and historian; repair leaks and prove hidden-state invariance, side separation, courier sealing, failed/late packet behavior and witness exclusion with focused negative checks. For website delivery, retain the hosted-authority gate. Serves criterion 31 and the isolation parts of criteria 23-29. | done for the local console slice; hosted website authority and broader qualification remain open |
 | SC-STEP19 | Add a mandatory post-synthesis historian prose review, with exact-source packets and a bounded correction loop; reject the cited but wrong Vigilant patrol/outer-zone sentence and retain clear failure when a reviewer cannot verify every paragraph. Give historian, officer and staff prompts a shared operational style and exercise it on the interim history. Serves criteria 17 and 21. | in progress |
+| SC-STEP20 | Replace the Python human launcher with a Three Claims Level G ANSI session. Add the shared ANSI application-effect seam, a game-owned asynchronous cREXX LLM executor, free-text staff interpretation with player approval, and model decisions for the opposing headquarters and mobile officers. Verify colour/mouse controls, role-filtered prompts, invalid and late results, terminal closure and delayed approved orders. Serves criterion 32 and closes the live path of criteria 22-29. | in progress: linked cREXX game, staff proposal, pause/live clock, role effects and focused session checks work; full replay, witnessed long play, failed-provider closure and broader human acceptance open |
 
 SC-STEP01–04 together constitute the first playable. The larger discovery,
 mining and multi-system campaign is scoped by criteria 23-26 and remains open.

@@ -1,0 +1,170 @@
+/* Focused Level G session check: pause, staff proposal and delayed order. */
+options levelg
+namespace space_campaign_frontier_ui_test
+import rxfnsb
+import ui
+import ui_contract
+import space_campaign_frontier_ui
+
+caps = .uicapabilities()
+call caps.enable("campaign.llm")
+call caps.enable("campaign.clock")
+session = make_frontier_session("frontier-ui-test", caps)
+call check(pos("PAUSED", label(session, "clock")) > 0, "time did not start paused")
+call check(pos("unconfirmed catalyst lead", label(session, "site1")) > 0, "opening lead missing")
+call check(pos("LCS Talon", label(session, "squad1")) = 0, "hidden hostile hull shown")
+call check(session.invoke("campaign.resume") = 0, "resume not admitted")
+call check(session.pump() = 1, "resume not processed")
+clock_request = session.take_effect()
+call check(clock_request.name() = "campaign.clock.wait", "live clock effect missing")
+call check(session.invoke("campaign.pause") = 0, "pause not admitted")
+call check(session.pump() = 1, "pause not processed")
+call check(session.complete(.uimessage("campaign.clock.pulsed", .uipayload(), clock_request.target(), "event", clock_request.request_id(), clock_request.session_id())) = 0, "old clock completion refused")
+call check(session.pump() = 1, "old clock completion not processed")
+call check(pos("Tick 0", label(session, "clock")) > 0, "paused clock advanced time")
+
+call edit(session, "Send Vale Squadron to survey Kestrel, preserving fuel for return")
+call check(session.invoke("campaign.interpret") = 0, "staff consultation not admitted")
+call check(session.pump() = 1, "staff consultation not processed")
+request = session.take_effect()
+call check(request.name() = "campaign.staff.interpret", "model request missing")
+call check(pos("Player instruction", request.body().text("prompt")) > 0, "player instruction missing from prompt")
+call check(pos("baseline_enemy_intelligence", request.body().text("prompt")) > 0, "HQ briefing missing from prompt")
+call check(pos('"scores"', request.body().text("prompt")) = 0, "observer score leaked into prompt")
+body = .uipayload()
+call body.put_text("response", '{"advice":"Survey first","squadron":1,"mission":"survey","destination":2,"reason":"Preserve return fuel and report before using the rig"}')
+reply = .uimessage("campaign.staff.interpreted", body, request.target(), "event", request.request_id(), request.session_id())
+call check(session.complete(reply) = 0, "staff completion refused")
+call check(session.complete(reply) = -1, "duplicate staff completion admitted")
+call check(session.pump() = 1, "staff completion not processed")
+call check(pos("Proposed: survey", label(session, "proposal")) > 0, "proposal not shown")
+call check(session.invoke("campaign.approve") = 0, "approval not admitted")
+call check(session.pump() = 1, "approval not processed")
+view = session.view()
+call check(pos("Delivery remains pending", label(session, "notice")) > 0, "dispatch confused with delivery")
+call check(session.invoke("campaign.details") = 0, "staff file not admitted")
+call check(session.pump() = 1, "staff file not opened")
+call check(pos("Player's instruction", label(session, "detail-heading")) > 0, "instruction file missing")
+call check(pos("Send Vale Squadron", label(session, "detail1")) > 0, "full instruction not available in files")
+call check(session.invoke("campaign.details") = 0, "next file not admitted")
+call check(session.pump() = 1, "next file not opened")
+call check(pos("Survey first", label(session, "detail1")) > 0, "staff advice file missing")
+call check(session.invoke("campaign.board") = 0, "board return not admitted")
+call check(session.pump() = 1, "board return not processed")
+call check(pos("Orders dispatched: 1", label(session, "orders")) > 0, "dispatch status missing from board")
+
+stale = make_frontier_session("frontier-stale-test", caps)
+call edit(stale, "Survey Kestrel")
+call check(stale.invoke("campaign.interpret") = 0, "stale setup not admitted")
+call check(stale.pump() = 1, "stale setup not processed")
+old = stale.take_effect()
+call edit(stale, "Survey Hallow instead")
+body = .uipayload()
+call body.put_text("response", '{"advice":"Survey Kestrel","squadron":1,"mission":"survey","destination":2,"reason":"Original instruction"}')
+call check(stale.complete(.uimessage("campaign.staff.interpreted", body, old.target(), "event", old.request_id(), old.session_id())) = 0, "stale result completion refused")
+call check(stale.pump() = 1, "stale result not processed")
+call check(pos("superseded", label(stale, "notice")) > 0, "revised instruction did not reject old proposal")
+call check(stale.invoke("campaign.approve") = 0, "empty approval command not admitted")
+call check(stale.pump() = 1, "empty approval not processed")
+call check(pos("No current staff proposal", label(stale, "notice")) > 0, "stale proposal could dispatch")
+
+turn = make_frontier_session("frontier-role-test", caps)
+call check(turn.invoke("campaign.next") = 0, "tick start not admitted")
+call check(turn.pump() = 1, "tick start not processed")
+role_request = turn.take_effect()
+call check(role_request.name() = "campaign.role.decide", "League opening decision missing")
+call check(pos("League headquarters", role_request.body().text("prompt")) > 0, "wrong opening role")
+call check(pos('"side":2', role_request.body().text("prompt")) > 0, "League role lacks own side briefing")
+role_body = .uipayload()
+call role_body.put_text("response", '{"reason":"Open at the nearest claim","orders":[{"squadron":3,"mission":"survey","destination":4,"reason":"Survey Hallow before committing the rig"}]}')
+role_reply = .uimessage("campaign.role.decided", role_body, role_request.target(), "event", role_request.request_id(), role_request.session_id())
+call check(turn.complete(role_reply) = 0, "opening League response refused")
+call check(turn.complete(role_reply) = -1, "duplicate role decision admitted")
+call check(turn.pump() = 1, "opening League response not processed")
+role_request = turn.take_effect()
+call check(role_request.name() = "campaign.role.decide", "second League opening decision missing")
+call check(pos("League headquarters", role_request.body().text("prompt")) > 0, "wrong second opening role")
+role_body = .uipayload()
+call role_body.put_text("response", '{"reason":"Open second claim","orders":[{"squadron":4,"mission":"survey","destination":3,"reason":"Survey Nadir and report"}]}')
+call check(turn.complete(.uimessage("campaign.role.decided", role_body, role_request.target(), "event", role_request.request_id(), role_request.session_id())) = 0, "second League response refused")
+call check(turn.pump() = 1, "second League response not processed")
+role_request = turn.take_effect()
+call check(role_request.name() = "campaign.role.decide", "delivered order did not wake commodore")
+call check(pos("travelling commodore", role_request.body().text("prompt")) > 0, "commodore role prompt missing")
+call check(pos('"squadron":3', role_request.body().text("prompt")) > 0, "wrong commodore projection")
+role_body = .uipayload()
+call role_body.put_text("response", '{"orders":[]}')
+call check(turn.complete(.uimessage("campaign.role.decided", role_body, role_request.target(), "event", role_request.request_id(), role_request.session_id())) = 0, "commodore response refused")
+call check(turn.pump() = 1, "commodore response not processed")
+role_request = turn.take_effect()
+call check(role_request.name() = "campaign.role.decide", "second commodore decision missing")
+call check(pos('"squadron":4', role_request.body().text("prompt")) > 0, "wrong second commodore projection")
+role_body = .uipayload()
+call role_body.put_text("response", '{"orders":[]}')
+call check(turn.complete(.uimessage("campaign.role.decided", role_body, role_request.target(), "event", role_request.request_id(), role_request.session_id())) = 0, "second commodore response refused")
+call check(turn.pump() = 1, "second commodore response not processed")
+call check(pos("Tick 1", label(turn, "clock")) > 0, "model-mediated tick did not close")
+call check(pos("closed", label(turn, "notice")) > 0, "quiet ship status woke unnecessary captains")
+call check(turn.pending() = 0, "quiet tick left unnecessary model requests")
+call check(turn.invoke("campaign.next") = 0, "second tick not admitted")
+call check(turn.pump() = 1, "second tick not prepared")
+captains = 0
+do decisions = 1 to 20
+  if pos("closed", label(turn, "notice")) > 0 then leave
+  role_request = turn.take_effect()
+  call check(role_request.name() = "campaign.role.decide", "material officer decision missing")
+  prompt = role_request.body().text("prompt")
+  role_body = .uipayload()
+  if pos("travelling commodore", prompt) > 0 then
+    call role_body.put_text("response", '{"orders":[]}')
+  else do
+    call check(pos("ship's captain", prompt) > 0, "unknown officer role")
+    call check(pos("UCS Vigilant", prompt) = 0, "League captain saw a Union hull name")
+    captains = captains + 1
+    call role_body.put_text("response", '{"course":"hold","posture":"scan","destination":0,"target":0,"reason":"Observe the delivered order before manoeuvring","report":""}')
+  end
+  call check(turn.complete(.uimessage("campaign.role.decided", role_body, role_request.target(), "event", role_request.request_id(), role_request.session_id())) = 0, "officer response refused")
+  call check(turn.pump() = 1, "officer response not processed")
+end
+call check(pos("closed", label(turn, "notice")) > 0, "second tick did not close")
+call check(captains >= 3, "delivered League orders did not wake captains")
+
+failed = make_frontier_session("frontier-failure-test", caps)
+call check(failed.invoke("campaign.next") = 0, "failure setup not admitted")
+call check(failed.pump() = 1, "failure setup not processed")
+old = failed.take_effect()
+body = .uipayload()
+call body.put_text("code", "model_unavailable")
+call body.put_text("message", "provider failed")
+call check(failed.complete(.uimessage("ui.effect.failed", body, old.target(), "event", old.request_id(), old.session_id())) = 0, "model failure not admitted")
+call check(failed.pump() = 1, "model failure not processed")
+call check(pos("provider failed", label(failed, "notice")) > 0, "model failure not shown")
+call check(failed.invoke("campaign.next") = 0, "failed decision retry not admitted")
+call check(failed.pump() = 1, "failed decision retry not processed")
+call check(failed.take_effect().name() = "campaign.role.decide", "failed decision did not retry same role")
+
+say "PASS: three claims ANSI session, pause and staff order admission"
+exit 0
+
+edit: procedure = .void
+  arg session = .uisession, value = .string
+  body = .uipayload()
+  call body.put_text("node", "hq.instruction")
+  call body.put_text("value", value)
+  call check(session.post(.uimessage("widget.value.changed", body, "root")) = 0, "instruction edit not admitted")
+  call check(session.pump() = 1, "instruction edit not processed")
+  return
+
+label: procedure = .string
+  arg session = .uisession, id = .string
+  view = session.view()
+  do index = 1 to view.count()
+    if view.node_id(index) = id then return view.node_text(index)
+  end
+  return ""
+
+check: procedure = .void
+  arg valid = .int, message = .string
+  if valid then return
+  say "FAIL:" message
+  exit 1

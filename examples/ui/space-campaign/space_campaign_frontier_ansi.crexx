@@ -1,0 +1,21 @@
+/* Direct cREXX ANSI game entry: UI, staff model worker and referee. */
+options levelg
+namespace space_campaign_frontier_ansi
+import rxfnsb
+import ui_ansi
+import space_campaign_frontier_ui
+import space_campaign_frontier_effects
+
+provider = getenv("SPACE_CAMPAIGN_PROVIDER")
+model = getenv("SPACE_CAMPAIGN_MODEL")
+if provider = "" then provider = "ollama"
+if model = "" then model = "gemma4:latest"
+caps = ui_ansi..capabilities()
+call caps.enable("campaign.llm")
+call caps.enable("campaign.clock")
+session = make_frontier_session("ansi-three-claims", caps)
+driver = .ansidriver()
+executor = .frontier_model_executor(provider, model)
+rc = driver.set_executor(executor)
+if rc \= 0 then exit 1
+exit driver.run(session)

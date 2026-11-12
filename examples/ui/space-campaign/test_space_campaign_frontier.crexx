@@ -46,6 +46,8 @@ call check(jsonget(ordinary.captain_input(1), "mission") = "hold", "HQ command s
 call check(ordinary.resolve_tick() = 1, "open tick did not resolve")
 call ordinary.advance()
 call check(jsonget(ordinary.captain_input(1), "mission") = "mine", "captain missed commodore order")
+call check(jsonget(ordinary.commander_input(1), "messages[1].reason") = "Claim the nearer lead", "commodore missed headquarters intent")
+call check(jsonget(ordinary.captain_input(1), "messages[1].reason") = "Claim the nearer lead", "captain missed relayed headquarters intent")
 
 deploy = fixture(0)
 call check(deploy.commander_order(1, 2, "deploy", 2, "Deploy the rig after survey") > 0, "commodore deploy alias rejected")

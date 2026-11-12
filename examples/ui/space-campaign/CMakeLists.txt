@@ -49,6 +49,67 @@ add_custom_command(OUTPUT "${_frontier}"
         WORKING_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}" VERBATIM)
 add_custom_target(example_ui_space_campaign_frontier DEPENDS "${_frontier}")
 
+set(_frontier_ui "${CMAKE_CURRENT_BINARY_DIR}/space_campaign_frontier_ui.rxbin")
+add_custom_command(OUTPUT "${_frontier_ui}"
+        COMMAND $<TARGET_FILE:rxc> --no-exe-import
+                -i "${CMAKE_CURRENT_BINARY_DIR}" -i "${CMAKE_BINARY_DIR}/bin"
+                -o space_campaign_frontier_ui "${CMAKE_CURRENT_SOURCE_DIR}/space_campaign_frontier_ui.crexx"
+        COMMAND $<TARGET_FILE:rxas> -o space_campaign_frontier_ui space_campaign_frontier_ui
+        DEPENDS rxc rxas compiler_exit_bin example_ui_space_campaign_frontier "${_frontier}" ui ui_contract
+                "${CMAKE_CURRENT_SOURCE_DIR}/space_campaign_frontier_ui.crexx"
+        BYPRODUCTS "${CMAKE_CURRENT_BINARY_DIR}/space_campaign_frontier_ui.rxas"
+        WORKING_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}" VERBATIM)
+add_custom_target(example_ui_space_campaign_frontier_ui DEPENDS "${_frontier_ui}")
+
+if(UNIX)
+    set(_frontier_effects "${CMAKE_CURRENT_BINARY_DIR}/space_campaign_frontier_effects.rxbin")
+    add_custom_command(OUTPUT "${_frontier_effects}"
+            COMMAND $<TARGET_FILE:rxc> --no-exe-import
+                    -i "${CMAKE_CURRENT_BINARY_DIR}" -i "${CMAKE_BINARY_DIR}/bin"
+                    -o space_campaign_frontier_effects "${CMAKE_CURRENT_SOURCE_DIR}/space_campaign_frontier_effects.crexx"
+            COMMAND $<TARGET_FILE:rxas> -o space_campaign_frontier_effects space_campaign_frontier_effects
+            DEPENDS rxc rxas compiler_exit_bin ui_ansi rxfnsg
+                    "${CMAKE_CURRENT_SOURCE_DIR}/space_campaign_frontier_effects.crexx"
+            BYPRODUCTS "${CMAKE_CURRENT_BINARY_DIR}/space_campaign_frontier_effects.rxas"
+            WORKING_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}" VERBATIM)
+    add_custom_target(example_ui_space_campaign_frontier_effects DEPENDS "${_frontier_effects}")
+
+    set(_frontier_ansi "${CMAKE_CURRENT_BINARY_DIR}/space_campaign_frontier_ansi.rxbin")
+    add_custom_command(OUTPUT "${_frontier_ansi}"
+            COMMAND $<TARGET_FILE:rxc> --no-exe-import
+                    -i "${CMAKE_CURRENT_BINARY_DIR}" -i "${CMAKE_BINARY_DIR}/bin"
+                    -o space_campaign_frontier_ansi "${CMAKE_CURRENT_SOURCE_DIR}/space_campaign_frontier_ansi.crexx"
+            COMMAND $<TARGET_FILE:rxas> -o space_campaign_frontier_ansi space_campaign_frontier_ansi
+            DEPENDS rxc rxas compiler_exit_bin example_ui_space_campaign_frontier_ui example_ui_space_campaign_frontier_effects
+                    "${_frontier_ui}" "${_frontier_effects}" ui_ansi
+                    "${CMAKE_CURRENT_SOURCE_DIR}/space_campaign_frontier_ansi.crexx"
+            BYPRODUCTS "${CMAKE_CURRENT_BINARY_DIR}/space_campaign_frontier_ansi.rxas"
+            WORKING_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}" VERBATIM)
+    add_custom_target(example_ui_space_campaign_frontier_ansi DEPENDS "${_frontier_ansi}")
+
+    set(_frontier_game "${CMAKE_CURRENT_BINARY_DIR}/three_claims_game.rxbin")
+    set(_frontier_link_inputs
+            "${CMAKE_BINARY_DIR}/bin/ui_ansi.rxbin"
+            "${CMAKE_BINARY_DIR}/bin/ui_dialogs.rxbin"
+            "${CMAKE_BINARY_DIR}/bin/ui_terminal_view.rxbin"
+            "${CMAKE_BINARY_DIR}/bin/ui_local_resources.rxbin"
+            "${CMAKE_BINARY_DIR}/bin/ui_contract.rxbin"
+            "${CMAKE_BINARY_DIR}/bin/ui_catalog.rxbin"
+            "${CMAKE_BINARY_DIR}/bin/ui.rxbin"
+            "${CMAKE_BINARY_DIR}/bin/rxfnsg.rxbin"
+            "${CMAKE_BINARY_DIR}/bin/classlib.rxbin"
+            "${CMAKE_BINARY_DIR}/bin/library.rxbin")
+    add_custom_command(OUTPUT "${_frontier_game}"
+            COMMAND $<TARGET_FILE:rxlink> -o "${_frontier_game}"
+                    "${_frontier_ansi}" "${_frontier_ui}" "${_frontier_effects}" "${_frontier}"
+                    ${_frontier_link_inputs}
+            DEPENDS rxlink example_ui_space_campaign_frontier_ansi
+                    "${_frontier_ansi}" "${_frontier_ui}" "${_frontier_effects}" "${_frontier}" ${_frontier_link_inputs}
+                    ui_ansi ui_dialogs ui_terminal_view ui_local_resources ui_contract ui_catalog ui rxfnsg classlib library
+            VERBATIM)
+    add_custom_target(example_ui_three_claims_game DEPENDS "${_frontier_game}")
+endif()
+
 set(_frontier_playtest "${CMAKE_CURRENT_BINARY_DIR}/space_campaign_frontier_playtest.rxbin")
 add_custom_command(OUTPUT "${_frontier_playtest}"
         COMMAND $<TARGET_FILE:rxc> --no-exe-import
@@ -98,6 +159,21 @@ if(BUILD_TESTING)
             RUNTIME_ARGS ${_frontier} ${CMAKE_BINARY_DIR}/bin/library
             TEST_LABELS "examples;ui;game;campaign"
             REQUIRED_OUTPUT_REGEX "PASS: three claims frontier campaign"
+            FORBIDDEN_OUTPUT_REGEX "FAIL:|PANIC:")
+    crexx_add_rexx_opt_matrix(
+            NAME ui_space_campaign_frontier_session RUNNER rxvm
+            SOURCE ${CMAKE_CURRENT_SOURCE_DIR}/test_space_campaign_frontier_ui.crexx
+            TARGET_GROUP example_ui_space_campaign_tests
+            IMPORT_PATHS ${CMAKE_CURRENT_BINARY_DIR} ${CMAKE_BINARY_DIR}/bin
+            DEPENDS example_ui_space_campaign_frontier_ui "${_frontier_ui}" "${_frontier}" ui ui_contract
+            RUNTIME_ARGS ${_frontier_ui} ${_frontier}
+                    ${CMAKE_BINARY_DIR}/bin/ui_contract
+                    ${CMAKE_BINARY_DIR}/bin/ui_catalog
+                    ${CMAKE_BINARY_DIR}/bin/ui
+                    ${CMAKE_BINARY_DIR}/bin/classlib
+                    ${CMAKE_BINARY_DIR}/bin/library
+            TEST_LABELS "examples;ui;game;campaign"
+            REQUIRED_OUTPUT_REGEX "PASS: three claims ANSI session, pause and staff order admission"
             FORBIDDEN_OUTPUT_REGEX "FAIL:|PANIC:")
     crexx_add_rexx_opt_matrix(
             NAME ui_space_campaign RUNNER rxvm

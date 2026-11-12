@@ -1,0 +1,125 @@
+/* Game-owned cREXX inference worker. Only role-filtered prompts cross this seam. */
+options levelg
+namespace space_campaign_frontier_effects expose frontier_model_executor frontier_llm_work
+import rxfnsb
+import rxjson
+import rxfnsg
+import concurrency
+import ui_contract
+import ui_ansi
+
+frontier_llm_work: class implements .taskwork
+  _driver = .string
+  _model = .string
+  *: factory
+    arg driver = .string, model = .string
+    _driver = driver
+    _model = model
+    return
+  run: method = .channelvalue
+    arg request = .channelvalue, context = .taskcontext
+    if context.cancellation_requested() then return .channelvalue.string_value('{"ok":0,"error":"cancelled"}')
+    config = .llmconfig(_driver, _model)
+    call config.set_int("timeout", 30000)
+    client = .llm.open(config)
+    answer = client.generate(request.as_string())
+    status = client.status()
+    diagnostic = client.error()
+    call client.close()
+    if status \= 0 then return .channelvalue.string_value('{"ok":0,"error":' || jsonquote(left(diagnostic, 512)) || '}')
+    if length(answer) > 8192 then return .channelvalue.string_value('{"ok":0,"error":"model response exceeds limit"}')
+    return .channelvalue.string_value('{"ok":1,"text":' || jsonquote(answer) || '}')
+
+frontier_model_executor: class implements .uiansiexecutor
+  _pool = .taskpool
+  _scope = .taskscope
+  _task = .task
+  _effect = .uimessage
+  _pending = .uimessage
+  _busy = .int
+  _clock_busy = .int
+  _clock_effect = .uimessage
+  _clock_started = .int
+  _closed = .int
+  _driver = .string
+  _model = .string
+  *: factory
+    arg driver = .string, model = .string
+    _driver = driver
+    _model = model
+    _pool = .taskpool.local(1, 2)
+    _scope = .taskscope.collectall(_pool, -1)
+    _busy = 0
+    _clock_busy = 0
+    _closed = 0
+    _pending = .uimessage("", .uipayload())
+    return
+
+  start: method = .int
+    arg effect = .uimessage
+    if effect.name() = "campaign.clock.wait" then do
+      if _closed | _clock_busy then return 0
+      _clock_effect = effect
+      _clock_started = time("us")
+      _clock_busy = 1
+      return 1
+    end
+    if effect.name() \= "campaign.staff.interpret" & effect.name() \= "campaign.role.decide" then return 0
+    if _closed | _busy then do
+      body = .uipayload()
+      call body.put_text("code", "model_busy")
+      call body.put_text("message", "The staff is still preparing a reply")
+      _pending = .uimessage("ui.effect.failed", body, effect.target(), "event", effect.request_id(), effect.session_id())
+      return 1
+    end
+    _effect = effect
+    _task = _scope.submit(task .frontier_llm_work(_driver, _model), .channelvalue.string_value(effect.body().text("prompt")))
+    _busy = 1
+    return 1
+
+  poll: method = .uimessage
+    if _pending.name() \= "" then do
+      response = _pending
+      _pending = .uimessage("", .uipayload())
+      return response
+    end
+    if _clock_busy then do
+      elapsed = time("us") - _clock_started
+      if elapsed < 0 then elapsed = elapsed + 86400000000
+      if elapsed >= 1500000 then do
+        _clock_busy = 0
+        return .uimessage("campaign.clock.pulsed", .uipayload(), _clock_effect.target(), "event", _clock_effect.request_id(), _clock_effect.session_id())
+      end
+    end
+    if \_busy then return .uimessage("", .uipayload())
+    result = _task.wait(0)
+    if \result.available() then return .uimessage("", .uipayload())
+    _busy = 0
+    body = .uipayload()
+    name = "campaign.staff.interpreted"
+    if _effect.name() = "campaign.role.decide" then name = "campaign.role.decided"
+    if \result.succeeded() then do
+      name = "ui.effect.failed"
+      call body.put_text("code", "model_task_failed")
+      call body.put_text("message", left(result.message(), 512))
+    end
+    else do
+      wire = result.value().as_string()
+      if jsonget(wire, "ok") \= "1" then do
+        name = "ui.effect.failed"
+        call body.put_text("code", "model_failed")
+        call body.put_text("message", left(jsonget(wire, "error"), 512))
+      end
+      else call body.put_text("response", jsonget(wire, "text"))
+    end
+    return .uimessage(name, body, _effect.target(), "event", _effect.request_id(), _effect.session_id())
+
+  close: method = .void
+    if _closed then return
+    _closed = 1
+    if _busy then call _task.cancel(.channelvalue.string_value("terminal closed"))
+    call _scope.abort(.channelvalue.string_value("terminal closed"))
+    call _pool.close()
+    _busy = 0
+    _clock_busy = 0
+    return

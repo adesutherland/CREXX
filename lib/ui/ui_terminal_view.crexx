@@ -103,6 +103,7 @@ uiterminal_canvas: class
       do sibling = 1 to view.count()
         if view.node_row(sibling) = view.node_row(i) & view.node_column(sibling) > view.node_column(i) then available = min(available, widths[column])
       end
+      if kind = "input" & length(text) > available & available > 2 then text = "<" || right(text, available - 1)
       text = left(text, min(length(text), available))
       result = result || esc || "[" || (y + 1) || ";" || (x + 1) || "H"
       if view.node_id(i) = focus then result = result || esc || "[7m"

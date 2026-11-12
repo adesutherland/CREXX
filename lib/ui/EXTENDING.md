@@ -68,6 +68,16 @@ code drives the shape of the API.
 each host demonstrates deferred completion. Subscriptions/progress are exercised
 by session tests, not yet by a production worker or streaming-file executor.
 
+The ANSI host can take one optional `.uiansiexecutor` before `run`. Its
+`start(effect)` accepts application work without blocking the owner loop;
+`poll()` returns at most one correlated completion on an owner turn, or an
+empty-name message. The host retries a completion if the session queue is full
+and drops a stale/duplicate result. `close()` cancels physical work before
+session teardown. The application advertises its effect capability only when
+the executor is installed. The Three Claims terminal entry uses this seam for
+staff inference and its live-tick timer; the UI core does not inspect game
+orders or model prompts.
+
 For an application repository, register namespaced save, load, journal or other
 operations in that application's composition. Reuse the common request and
 outcome lifecycle; keep serialization, schema evolution, transactions, undo,
