@@ -171,6 +171,29 @@ The first playable should establish these observable behaviours:
    courier arrives and delivers it, with separate observation, dispatch, and
    receipt ticks. A pending or lost packet must not appear in the recipient's
    inbox or the player's received-report list.
+10. A captain can store a bounded message addressed to a friendly ship or its
+    headquarters, relay it through a friendly ship in the same system, and
+    explicitly deliver it when the holder reaches the addressee's system.
+    A relay and a delivery are attempted at the next tick. Admission does not
+    test a hidden recipient's current position or damage; an unacknowledged
+    attempt leaves the packet with its holder. A sealed packet exposes
+    sender, destination and timing to its holder, but only its author and
+    addressee can read its text. The referee, rather than cryptography, enforces
+    this boundary. Refused, pending and lost packets do not appear as received.
+11. The game publishes a small, versioned action contract for captain and staff
+    agents, including movement, posture and packet actions. Invalid proposals
+    leave state unchanged. A captain's own messages and packet handling enter
+    its dated diary; no role gets another role's private text or diary. Public
+    record IDs are scoped to their side, inbox, or packet author, so gaps
+    cannot reveal traffic from other roles.
+12. A headless playtest harness can let a separate LLM act as the Union player
+    and adviser using only the Union briefing. The player can assign a question
+    to its staff for the next review. The harness records prompts, advice,
+    proposed orders, admission and visible results in a readable short-session
+    transcript. A run demonstrates one delayed order and one delivered report;
+    failures of the model or its local provider are reported, not replaced with
+    invented model decisions. This harness is a test path, not the asynchronous
+    model effect required for the first playable.
 
 The Level G referee owns game state, side-specific knowledge, orders, time
 advancement, and outcomes. A UI-free simulation coordinator owns the tick
@@ -225,16 +248,46 @@ over the same route. The report reader can page through every report delivered
 to Union HQ, including local status radio and scout-carried reports, with the
 observation and receipt times. Ship and League decisions currently use bounded,
 deterministic policies fed only by their role inputs in the UI-free simulation;
-the displayed summary is also deterministic. Model-backed decisions and
-replayable model transcripts are not yet connected.
+the displayed summary is also deterministic. The separate headless playtest
+can use a local LLM for the Union player and adviser. Model-backed captains,
+the opposing commander, asynchronous inference and replayable model decisions
+are not yet connected to the game session.
+The deterministic captain policy reacts to a delivered `hold` order but does
+not yet interpret other free-text retasking, so a playtest player's accepted
+order should not be mistaken for execution.
 
 Each captain input now contains current ship status and local contacts, every
 message received by that ship, and its own dated decision diary with reasons.
 The generated ship message types are the initial mission, delivered headquarters
 orders and plain messages, and a scout's packet assignment. Pending packets do
 not appear in the destination captain's inbox. The current scout carries its
-latest observed facts home as structured reports. Captain-authored ship to ship
-messages and free-text reports can use the same delivery path later.
+latest observed facts home as structured reports. Captains can explicitly
+store, relay and deliver bounded messages to friendly ships or HQ. A sealed
+packet's text remains with the referee; a courier sees its routing header and
+the addressee sees the text only after delivery. The deterministic captain
+policies do not yet choose these packet operations.
+
+The [agent skill](skills/space-campaign-agents/SKILL.md) defines the public
+player, staff and captain action contract. The [captain action reference](skills/space-campaign-agents/references/captain-actions.md)
+gives the exact packet and movement proposal shapes. A ship order DSL can later
+compile standing orders into these proposals without changing the referee's
+admission checks.
+
+For a witnessed local-model session, first build
+`example_ui_space_campaign_playtest`, then run:
+
+```sh
+python3 examples/ui/space-campaign/playtest_llm.py \
+  --build cmake-build-ui --model gemma4:latest --final-tick 32
+```
+
+The harness uses the local Ollama HTTP service. It prints JSON lines for the
+exact role prompts, model responses, proposed orders, referee admission, staff
+tasks and received Union reports. Its cREXX line protocol exposes only
+`human_briefing()`; the Python process never receives `truth()` or the raw
+scenario fixture. `--smoke` exercises the bridge without a model. A refused
+proposal is visible in the transcript and does not become an order. The
+harness is a test path, not the later asynchronous game effect.
 
 ## Implementation sequence
 
@@ -245,10 +298,11 @@ playable's acceptance conditions. The development sequence is:
 | Step | Deliverable | Status |
 | --- | --- | --- |
 | SC-STEP01 | Fix and hand-play the bounded rules, including the engagement table and at least two distinct campaign outcomes. | done |
-| SC-STEP02 | Build the Level G referee, UI-free tick coordinator, per-ship inbox and reasoned diary, courier packets and received HQ reports, event queue, role-specific knowledge and replay; check valid and invalid actions and hidden-state isolation. | in progress: referee, HQ packets, received-report display and reasoned diary implemented; captain-authored messages and full replay open |
+| SC-STEP02 | Build the Level G referee, UI-free tick coordinator, per-ship inbox and reasoned diary, courier packets and received HQ reports, event queue, role-specific knowledge and replay; check valid and invalid actions and hidden-state isolation. | in progress: referee, HQ and captain packets, received-report display and reasoned diary implemented; full replay open |
 | SC-STEP03 | Add one ANSI session for orders, dated reports and staff status; check a real terminal journey and cleanup. | done for fixed order choices |
 | SC-STEP04 | Connect model-backed opposing commander, both advisers and both sides' captains through game-owned correlated effects; check success, stale, failure and cancellation. | todo |
 | SC-STEP05 | Add game-specific GTK and browser projections and qualify their selected delivery routes after the first playable is stable. | todo |
+| SC-STEP06 | Define the captain/staff action skill, add explicit store/relay/deliver packet operations and sealed projection, then run a witnessed headless LLM-player scenario. Serves criteria 10-12. | done for the local playtest path |
 
 SC-STEP01–04 together constitute the first playable. The larger discovery,
 mining and multi-system campaign remains open beyond it.

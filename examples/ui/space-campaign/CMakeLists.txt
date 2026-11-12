@@ -25,6 +25,18 @@ add_custom_command(OUTPUT "${_simulation}"
         WORKING_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}" VERBATIM)
 add_custom_target(example_ui_space_campaign_simulation DEPENDS "${_simulation}")
 
+set(_playtest "${CMAKE_CURRENT_BINARY_DIR}/space_campaign_playtest.rxbin")
+add_custom_command(OUTPUT "${_playtest}"
+        COMMAND $<TARGET_FILE:rxc> --no-exe-import
+                -i "${CMAKE_CURRENT_BINARY_DIR}" -i "${CMAKE_BINARY_DIR}/bin"
+                -o space_campaign_playtest "${CMAKE_CURRENT_SOURCE_DIR}/space_campaign_playtest.crexx"
+        COMMAND $<TARGET_FILE:rxas> -o space_campaign_playtest space_campaign_playtest
+        DEPENDS rxc rxas compiler_exit_bin example_ui_space_campaign_simulation "${_simulation}"
+                "${CMAKE_CURRENT_SOURCE_DIR}/space_campaign_playtest.crexx"
+        BYPRODUCTS "${CMAKE_CURRENT_BINARY_DIR}/space_campaign_playtest.rxas"
+        WORKING_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}" VERBATIM)
+add_custom_target(example_ui_space_campaign_playtest DEPENDS "${_playtest}")
+
 set(_campaign_ui "${CMAKE_CURRENT_BINARY_DIR}/space_campaign_ui.rxbin")
 add_custom_command(OUTPUT "${_campaign_ui}"
         COMMAND $<TARGET_FILE:rxc> --no-exe-import
@@ -89,6 +101,12 @@ if(BUILD_TESTING)
             FORBIDDEN_OUTPUT_REGEX "FAIL:|PANIC:")
     if(UNIX)
         find_package(Python3 COMPONENTS Interpreter REQUIRED)
+        add_test(NAME ui_space_campaign_playtest_protocol
+                COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/playtest_llm.py
+                        --build ${CMAKE_BINARY_DIR} --smoke)
+        set_tests_properties(ui_space_campaign_playtest_protocol PROPERTIES TIMEOUT 30
+                LABELS "examples;game;campaign"
+                CREXX_PREP_TARGETS "example_ui_space_campaign_playtest;rxvm")
         add_test(NAME ui_space_campaign_ansi_pty
                 COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test_ansi.py
                         --build ${CMAKE_BINARY_DIR} --source ${CMAKE_SOURCE_DIR})

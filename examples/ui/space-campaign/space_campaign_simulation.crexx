@@ -38,7 +38,7 @@ captain_policy: procedure = .string
   ammo = jsonget(input, "ammo") as .int
   posture = "scan"
   if role = "escort" then posture = "screen"
-  if pos("hold", order) > 0 then return decision("hold", posture, 0, "Following delivered hold order: " || order)
+  if pos("hold", lower(order)) > 0 then return decision("hold", posture, 0, "Following delivered hold order: " || order)
   if role = "carrier" | role = "escort" then do
     if system = 1 then do
       if zone < 3 then return decision("outward", posture, 0, "Moving to Aster outer zone for Kestrel mission")

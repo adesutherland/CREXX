@@ -1,0 +1,37 @@
+/* Line protocol for a separate player process. Only the Union briefing exits. */
+options levelg
+namespace space_campaign_playtest
+import rxfnsb
+import rxjson
+import space_campaign_simulation
+
+game = .campaign_simulation(1)
+say 'STATE {"accepted":0,"briefing":' || game.human_briefing() || ',"outcome":' || jsonquote(game.outcome()) || '}'
+do forever
+  request = linein()
+  if request = "" then exit 0
+  kind = jsonget(request, "type")
+  if kind = "quit" then do
+    say "BYE"
+    exit 0
+  end
+  accepted = -1
+  if kind = "order" | kind = "message" then do
+    target = jsonget(request, "target") as .int
+    body = jsonget(request, "text")
+    if target >= 1 & target <= 3 & body \= "" then do
+      if kind = "order" then accepted = game.issue_human_order(target, body)
+      else accepted = game.issue_human_message(target, body)
+    end
+  end
+  else if kind = "advance" then do
+    count = jsonget(request, "ticks") as .int
+    if count >= 1 & count <= 8 then do
+      accepted = 1
+      do step = 1 to count
+        call game.step()
+      end
+    end
+  end
+  say 'STATE {"accepted":' || accepted || ',"briefing":' || game.human_briefing() || ',"outcome":' || jsonquote(game.outcome()) || '}'
+end

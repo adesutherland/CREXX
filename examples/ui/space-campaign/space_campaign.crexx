@@ -34,6 +34,8 @@ campaign: class
   _packet_record = .int[]
   _ack_record = .int[]
   _order_count = .int
+  _order_side_count = .int[]
+  _order_public_id = .int[]
   _order_side = .int[]
   _order_kind = .string[]
   _order_target = .int[]
@@ -58,6 +60,8 @@ campaign: class
   _cache_ammo = .int[]
   _cache_damage = .int[]
   _hq_report_count = .int
+  _hq_report_side_count = .int[]
+  _hq_report_public_id = .int[]
   _hq_report_side = .int[]
   _hq_report_from = .string[]
   _hq_report_subject = .string[]
@@ -73,12 +77,27 @@ campaign: class
   _home_pending_ammo = .int[]
   _home_pending_damage = .int[]
   _message_count = .int
+  _message_ship_count = .int[]
+  _message_public_id = .int[]
   _message_ship = .int[]
   _message_kind = .string[]
   _message_from = .string[]
   _message_text = .string[]
   _message_sent = .int[]
   _message_received = .int[]
+  _mail_count = .int
+  _mail_sender_count = .int[]
+  _mail_public_id = .int[]
+  _mail_sender = .int[]
+  _mail_target = .int[]
+  _mail_holder = .int[]
+  _mail_body = .string[]
+  _mail_sealed = .int[]
+  _mail_sent = .int[]
+  _mail_status = .string[]
+  _mail_pending_to = .int[]
+  _mail_pending_tick = .int[]
+  _mail_received = .int[]
   _decision_count = .int
   _decision_ship = .int[]
   _decision_tick = .int[]
@@ -99,8 +118,13 @@ campaign: class
     _prepared = 0
     _order_count = 0
     _message_count = 0
+    _mail_count = 0
     _decision_count = 0
     _hq_report_count = 0
+    do side = 1 to 2
+      _order_side_count[side] = 0
+      _hq_report_side_count[side] = 0
+    end
     _home_system[1] = 1
     _home_system[2] = 3
     _id[1] = "union-carrier"
@@ -147,6 +171,8 @@ campaign: class
       _packet_record[ship] = 0
       _ack_record[ship] = 0
       _home_pending_tick[ship] = -1
+      _message_ship_count[ship] = 0
+      _mail_sender_count[ship] = 0
     end
     _ammo[2] = 2
     _ammo[4] = 3
@@ -157,6 +183,8 @@ campaign: class
     _order[5] = "survey Kestrel"
     do ship = 1 to 5
       _message_count = _message_count + 1
+      _message_ship_count[ship] = _message_ship_count[ship] + 1
+      _message_public_id[_message_count] = _message_ship_count[ship]
       _message_ship[_message_count] = ship
       _message_kind[_message_count] = "mission"
       _message_from[_message_count] = "headquarters"
@@ -218,6 +246,8 @@ campaign: class
     arg recipient = .int, kind = .string, sender = .string, body = .string, sent_tick = .int
     if recipient < 1 | recipient > 5 then return
     _message_count = _message_count + 1
+    _message_ship_count[recipient] = _message_ship_count[recipient] + 1
+    _message_public_id[_message_count] = _message_ship_count[recipient]
     _message_ship[_message_count] = recipient
     _message_kind[_message_count] = kind
     _message_from[_message_count] = sender
@@ -267,7 +297,7 @@ campaign: class
       if _order_side[index] \= side | _order_kind[index] \= "order" then iterate
       if \first then result = result || ','
       first = 0
-      result = result || '{"id":' || index || ',"target":' || jsonquote(_id[_order_target[index]])
+      result = result || '{"id":' || _order_public_id[index] || ',"target":' || jsonquote(_id[_order_target[index]])
       result = result || ',"text":' || jsonquote(_order_text[index]) || ',"sent_tick":' || _order_sent_tick[index]
       result = result || ',"status":' || jsonquote(_order_status[index])
       if _order_status[index] = "delivered" then result = result || ',"delivered_tick":' || _order_delivery_tick[index]
@@ -279,9 +309,20 @@ campaign: class
       if _order_side[index] \= side | _order_kind[index] \= "message" then iterate
       if \first then result = result || ','
       first = 0
-      result = result || '{"id":' || index || ',"target":' || jsonquote(_id[_order_target[index]])
+      result = result || '{"id":' || _order_public_id[index] || ',"target":' || jsonquote(_id[_order_target[index]])
       result = result || ',"text":' || jsonquote(_order_text[index]) || ',"sent_tick":' || _order_sent_tick[index]
       result = result || ',"status":' || jsonquote(_order_status[index]) || '}'
+    end
+    result = result || '],"received_messages":['
+    first = 1
+    do index = 1 to _mail_count
+      if _mail_target[index] \= 0 | _mail_status[index] \= "delivered" then iterate
+      if _side[_mail_sender[index]] \= side then iterate
+      if \first then result = result || ','
+      first = 0
+      result = result || '{"id":' || _mail_public_id[index] || ',"from":' || jsonquote(_id[_mail_sender[index]])
+      result = result || ',"text":' || jsonquote(_mail_body[index]) || ',"sealed":' || _mail_sealed[index]
+      result = result || ',"sent_tick":' || _mail_sent[index] || ',"received_tick":' || _mail_received[index] || '}'
     end
     result = result || '],"received_reports":['
     first = 1
@@ -289,7 +330,7 @@ campaign: class
       if _hq_report_side[index] \= side then iterate
       if \first then result = result || ','
       first = 0
-      result = result || '{"id":' || index || ',"from":' || jsonquote(_hq_report_from[index])
+      result = result || '{"id":' || _hq_report_public_id[index] || ',"from":' || jsonquote(_hq_report_from[index])
       result = result || ',"subject":' || jsonquote(_hq_report_subject[index])
       result = result || ',"text":' || jsonquote(_hq_report_text[index])
       result = result || ',"system":' || _hq_report_system[index] || ',"zone":' || _hq_report_zone[index]
@@ -330,9 +371,32 @@ campaign: class
       if _message_ship[index] \= ship then iterate
       if \first then result = result || ','
       first = 0
-      result = result || '{"id":' || index || ',"kind":' || jsonquote(_message_kind[index])
+      result = result || '{"id":' || _message_public_id[index] || ',"kind":' || jsonquote(_message_kind[index])
       result = result || ',"from":' || jsonquote(_message_from[index]) || ',"text":' || jsonquote(_message_text[index])
       result = result || ',"sent_tick":' || _message_sent[index] || ',"received_tick":' || _message_received[index] || '}'
+    end
+    result = result || '],"held_packets":['
+    first = 1
+    do index = 1 to _mail_count
+      if _mail_holder[index] \= ship | _mail_status[index] = "delivered" then iterate
+      if \first then result = result || ','
+      first = 0
+      result = result || '{"id":' || _mail_public_id[index] || ',"from":' || jsonquote(_id[_mail_sender[index]])
+      if _mail_target[index] = 0 then result = result || ',"to":"headquarters"'
+      else result = result || ',"to":' || jsonquote(_id[_mail_target[index]])
+      result = result || ',"sealed":' || _mail_sealed[index] || ',"sent_tick":' || _mail_sent[index]
+      result = result || ',"status":' || jsonquote(_mail_status[index])
+      if \_mail_sealed[index] | _mail_sender[index] = ship then result = result || ',"text":' || jsonquote(_mail_body[index])
+      result = result || '}'
+    end
+    result = result || '],"authored_messages":['
+    first = 1
+    do index = 1 to _mail_count
+      if _mail_sender[index] \= ship then iterate
+      if \first then result = result || ','
+      first = 0
+      result = result || '{"id":' || _mail_public_id[index] || ',"text":' || jsonquote(_mail_body[index])
+      result = result || ',"sent_tick":' || _mail_sent[index] || '}'
     end
     result = result || '],"diary":['
     first = 1
@@ -362,7 +426,7 @@ campaign: class
     if side < 1 | side > 2 | target < 1 | target > 5 then return -1
     if kind \= "order" & kind \= "message" then return -1
     if _side[target] \= side | order = "" | length(order) > 160 then return -1
-    if _order_count >= 64 then return -1
+    if _order_side_count[side] >= 32 then return -1
     slot = (side - 1) * 5 + target
     local_route = _known_system[slot] = _home_system[side]
     if local_route then do
@@ -376,7 +440,9 @@ campaign: class
       if _pending_record[courier] > 0 | _packet_record[courier] > 0 then return -1
     end
     _order_count = _order_count + 1
+    _order_side_count[side] = _order_side_count[side] + 1
     record = _order_count
+    _order_public_id[record] = _order_side_count[side]
     _order_side[record] = side
     _order_kind[record] = kind
     _order_target[record] = target
@@ -430,6 +496,84 @@ campaign: class
     _decision_reason[_decision_count] = reason
     return 1
 
+  /* Message text stays with the referee until the addressed role receives it. */
+  store_message: method = .int
+    arg ship = .int, target = .int, body = .string, sealed = .int, reason = .string
+    if outcome() \= "" | ship < 1 | ship > 5 then return -1
+    if target < 0 | target > 5 | target = ship then return -1
+    if target > 0 & _side[target] \= _side[ship] then return -1
+    if body = "" | length(body) > 160 | (sealed \= 0 & sealed \= 1) then return -1
+    if reason = "" | length(reason) > 240 | _mail_sender_count[ship] >= 16 then return -1
+    if _damage[ship] >= 3 then return -1
+    _mail_count = _mail_count + 1
+    _mail_sender_count[ship] = _mail_sender_count[ship] + 1
+    _mail_public_id[_mail_count] = ship * 100 + _mail_sender_count[ship]
+    _mail_sender[_mail_count] = ship
+    _mail_target[_mail_count] = target
+    _mail_holder[_mail_count] = ship
+    _mail_body[_mail_count] = body
+    _mail_sealed[_mail_count] = sealed
+    _mail_sent[_mail_count] = _tick
+    _mail_status[_mail_count] = "stored"
+    _mail_pending_to[_mail_count] = 0
+    _mail_pending_tick[_mail_count] = -1
+    _mail_received[_mail_count] = -1
+    call log_packet_action(ship, "store_message", _mail_public_id[_mail_count], reason)
+    return _mail_public_id[_mail_count]
+
+  mail_record: method = .int
+    arg ship = .int, packet = .int
+    if ship < 1 | ship > 5 | packet < 1 then return 0
+    do record = 1 to _mail_count
+      if _side[_mail_sender[record]] = _side[ship] & _mail_public_id[record] = packet then return record
+    end
+    return 0
+
+  relay_message: method = .int
+    arg ship = .int, packet = .int, next_ship = .int, reason = .string
+    if outcome() \= "" | ship < 1 | ship > 5 | next_ship < 1 | next_ship > 5 then return -1
+    record = mail_record(ship, packet)
+    if record = 0 | ship = next_ship then return -1
+    if _mail_holder[record] \= ship | _mail_status[record] \= "stored" then return -1
+    if _side[next_ship] \= _side[ship] | _mail_target[record] = next_ship then return -1
+    if _jump_left[ship] > 0 | _damage[ship] >= 2 | _posture[ship] = "quiet" then return -1
+    if reason = "" | length(reason) > 240 then return -1
+    _mail_status[record] = "relay pending"
+    _mail_pending_to[record] = next_ship
+    _mail_pending_tick[record] = _tick + 1
+    call log_packet_action(ship, "relay_message", packet, reason)
+    return 1
+
+  deliver_message: method = .int
+    arg ship = .int, packet = .int, reason = .string
+    if outcome() \= "" then return -1
+    record = mail_record(ship, packet)
+    if record = 0 then return -1
+    if _mail_holder[record] \= ship | _mail_status[record] \= "stored" then return -1
+    if _jump_left[ship] > 0 | _damage[ship] >= 2 | _posture[ship] = "quiet" then return -1
+    target = _mail_target[record]
+    if target = 0 then do
+      if _system[ship] \= _home_system[_side[ship]] then return -1
+    end
+    /* A ship recipient's hidden state is checked when radio resolves, not here. */
+    if reason = "" | length(reason) > 240 then return -1
+    _mail_status[record] = "delivery pending"
+    _mail_pending_to[record] = target
+    _mail_pending_tick[record] = _tick + 1
+    call log_packet_action(ship, "deliver_message", packet, reason)
+    return 1
+
+  log_packet_action: method = .void
+    arg ship = .int, course = .string, packet = .int, reason = .string
+    _decision_count = _decision_count + 1
+    _decision_ship[_decision_count] = ship
+    _decision_tick[_decision_count] = _tick
+    _decision_course[_decision_count] = course
+    _decision_posture[_decision_count] = "packet"
+    _decision_destination[_decision_count] = packet
+    _decision_reason[_decision_count] = reason
+    return
+
   /* Deliver due radio and courier packets before every captain observes. */
   prepare_tick: method = .void
     courier = .int
@@ -442,6 +586,34 @@ campaign: class
     if _tick >= 32 | _active | _prepared then return
     _tick = _tick + 1
     _prepared = 1
+    do record = 1 to _mail_count
+      if _mail_pending_tick[record] \= _tick then iterate
+      ship = _mail_holder[record]
+      target = _mail_pending_to[record]
+      if _jump_left[ship] > 0 | _damage[ship] >= 2 then do
+        _mail_status[record] = "stored"
+        _mail_pending_tick[record] = -1
+        _mail_pending_to[record] = 0
+        iterate
+      end
+      if _mail_status[record] = "relay pending" then do
+        if _jump_left[target] = 0 & _damage[target] < 2 & _system[target] = _system[ship] then _mail_holder[record] = target
+        _mail_status[record] = "stored"
+      end
+      else if _mail_status[record] = "delivery pending" then do
+        delivered = 0
+        if target = 0 then delivered = _system[ship] = _home_system[_side[ship]]
+        else delivered = _system[target] = _system[ship] & _jump_left[target] = 0 & _damage[target] < 3
+        if delivered then do
+          _mail_status[record] = "delivered"
+          _mail_received[record] = _tick
+          if target > 0 then call receive_message(target, "ship_message", _id[_mail_sender[record]], _mail_body[record], _mail_sent[record])
+        end
+        else _mail_status[record] = "stored"
+      end
+      _mail_pending_tick[record] = -1
+      _mail_pending_to[record] = 0
+    end
     do ship = 1 to 5
       if _local_order_tick[ship] = _tick then do
         record = _local_record[ship]
@@ -464,6 +636,8 @@ campaign: class
       if _home_pending_tick[ship] > _known_tick[slot] then do
         _hq_report_count = _hq_report_count + 1
         record = _hq_report_count
+        _hq_report_side_count[side] = _hq_report_side_count[side] + 1
+        _hq_report_public_id[record] = _hq_report_side_count[side]
         _hq_report_side[record] = side
         _hq_report_from[record] = _id[ship]
         _hq_report_subject[record] = _id[ship]
@@ -500,7 +674,7 @@ campaign: class
           _packet_record[courier] = record
           _pending_record[courier] = 0
           _order_status[record] = "aboard courier"
-          call receive_message(courier, "courier_assignment", "headquarters", "Carry " || _order_kind[record] || " to " || _id[_order_target[record]] || ": " || _order_text[record], _order_sent_tick[record])
+          call receive_message(courier, "courier_assignment", "headquarters", "Carry sealed " || _order_kind[record] || " to " || _id[_order_target[record]], _order_sent_tick[record])
         end
         do ship = 1 to 5
           cache = (courier - 1) * 5 + ship
@@ -508,6 +682,8 @@ campaign: class
           if _cache_tick[cache] > _known_tick[slot] then do
             _hq_report_count = _hq_report_count + 1
             record = _hq_report_count
+            _hq_report_side_count[side] = _hq_report_side_count[side] + 1
+            _hq_report_public_id[record] = _hq_report_side_count[side]
             _hq_report_side[record] = side
             _hq_report_from[record] = _id[courier]
             _hq_report_subject[record] = _id[ship]
