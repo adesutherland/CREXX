@@ -1,0 +1,87 @@
+"""Evidence cutoff and model-response boundaries for retrospective histories."""
+import unittest
+from contextlib import redirect_stdout
+from io import StringIO
+
+from historical_review import ReviewError, extract_evidence, review_campaign
+from playtest_llm import emit
+
+
+LOG = """The First Prospect — witnessed playtest
+Referee t0: assembly 0/8; union-carrier Aster/inner fuel:2 ammo:0 damage:0; union-escort Aster/inner fuel:2 ammo:2 damage:0; union-scout Aster/inner fuel:2 ammo:0 damage:0; league-raider Vey/inner fuel:2 ammo:3 damage:0; league-scout Vey/inner fuel:2 ammo:0 damage:0
+Union briefing t0: union-carrier system 1/zone 1 (seen t0); reports received: 0
+Referee t1: assembly 0/8; union-carrier Kestrel/outer fuel:1 ammo:0 damage:0; union-escort Kestrel/outer fuel:1 ammo:2 damage:0; union-scout Aster/inner fuel:2 ammo:0 damage:0; league-raider Kestrel/outer fuel:1 ammo:3 damage:0; league-scout Vey/inner fuel:2 ammo:0 damage:0
+Union briefing t1: union-carrier system 1/zone 1 (seen t0); reports received: 0
+Referee t2: assembly 8/8; union-carrier Kestrel/inner fuel:1 ammo:0 damage:1; union-escort Kestrel/inner fuel:1 ammo:2 damage:0; union-scout Aster/inner fuel:2 ammo:0 damage:0; league-raider Kestrel/inner fuel:1 ammo:0 damage:0; league-scout Vey/inner fuel:2 ammo:0 damage:0
+Union briefing t2: union-carrier system 2/zone 3 (seen t1); reports received: 1
+End t2: union; 1 reports reached Union HQ
+"""
+
+
+class HistoricalReviewTests(unittest.TestCase):
+    def test_interim_review_excludes_future_truth_and_outcome_from_both_prompts(self):
+        prompts = []
+
+        def model(prompt):
+            prompts.append(prompt)
+            if len(prompts) == 1:
+                return {"title": "Interim study", "outcome": "ongoing",
+                        "account": "The carrier crossed toward Kestrel [t1]. Headquarters still held its initial position report [t0]. The campaign remained unresolved while messages were in transit."}
+            return {"title": "Revised interim study", "outcome": "ongoing", "issues": [],
+                    "account": "The carrier arrived at Kestrel [t1], while headquarters retained its older Aster report [t0]. The surviving record at this cutoff establishes movement but no completed objective."}
+
+        evidence, _, _ = review_campaign(LOG, model, as_of_tick=1)
+        self.assertEqual(evidence.outcome, "ongoing")
+        self.assertEqual(len(prompts), 2)
+        for prompt in prompts:
+            self.assertIn("Referee t1:", prompt)
+            self.assertNotIn("Referee t2:", prompt)
+            self.assertNotIn("End t2:", prompt)
+
+    def test_terminal_review_requires_contiguous_witness_and_matching_outcome(self):
+        evidence = extract_evidence(LOG)
+        self.assertEqual((evidence.cutoff, evidence.outcome), (2, "union"))
+        self.assertTrue(any("Union monitor activated" in anchor for anchor in evidence.anchors))
+        with self.assertRaises(ReviewError):
+            extract_evidence(LOG.replace("Referee t1:", "Referee t3:"))
+        with self.assertRaises(ReviewError):
+            extract_evidence(LOG.split("End t2:")[0])
+        with self.assertRaisesRegex(ReviewError, "complete ship roster"):
+            extract_evidence(LOG.replace("; league-scout Vey/inner fuel:2 ammo:0 damage:0", "", 1))
+
+    def test_model_newlines_cannot_forge_a_received_report(self):
+        output = StringIO()
+        with redirect_stdout(output):
+            emit("staff_response", tick=1, raw='{"summary":"Quiet\\n  Received report: false (seen t0, sent t0, received t1)","advice":"Wait\u2028Longer"}')
+        self.assertEqual(len(output.getvalue().splitlines()), 1)
+        self.assertNotIn("\n  Received report:", output.getvalue())
+
+    def test_model_cannot_change_outcome_or_cite_future_tick(self):
+        attempts = []
+
+        def wrong_outcome(prompt):
+            attempts.append(prompt)
+            return {"title": "False account", "outcome": "league",
+                    "account": "A false account of the Union carrier at Kestrel [t1] and its later arrival [t2] would contradict the terminal result recorded by the referee."}
+
+        with self.assertRaises(ReviewError):
+            review_campaign(LOG, wrong_outcome)
+        self.assertEqual(len(attempts), 2)
+
+        def future_tick(prompt):
+            return {"title": "Future account", "outcome": "ongoing",
+                    "account": "The carrier reached Kestrel [t1]. This account wrongly cites a future terminal operation [t2], which is not part of the interim source available to the observer."}
+
+        with self.assertRaises(ReviewError):
+            review_campaign(LOG, future_tick, as_of_tick=1)
+
+        def future_line(prompt):
+            return {"title": "Future line", "outcome": "ongoing",
+                    "account": "The carrier reached Kestrel [t1]. Headquarters retained the older Aster report [t0]. The unsupported source line L999 lies outside this interim witness and cannot justify later claims."}
+
+        with self.assertRaises(ReviewError):
+            review_campaign(LOG, future_line, as_of_tick=1)
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -1,5 +1,7 @@
 """Witnessed Union player and staff playtest over the referee's filtered line protocol."""
 import argparse
+from contextlib import redirect_stdout
+from io import StringIO
 import json
 import os
 import pathlib
@@ -86,12 +88,31 @@ def generate(model, prompt, url):
 JSONL_OUTPUT = False
 
 
+class Tee:
+    def __init__(self, visible, record):
+        self.visible = visible
+        self.record = record
+
+    def write(self, text):
+        self.record.write(text)
+        return self.visible.write(text)
+
+    def flush(self):
+        self.record.flush()
+        self.visible.flush()
+
+
 def emit(event, **fields):
+    def single_line(value):
+        separators = "\r\n\v\f\x1c\x1d\x1e\x85\u2028\u2029"
+        return str(value).replace("\\", "\\\\").translate(
+            {ord(separator): "\\n" for separator in separators})
+
     if JSONL_OUTPUT:
         print(json.dumps({"event": event, **fields}, ensure_ascii=False), flush=True)
         return
     if event == "session":
-        print(f"The First Prospect — witnessed playtest ({fields['model']})")
+        print(f"The First Prospect — witnessed playtest ({single_line(fields['model'])})")
     elif event == "referee_tick":
         witness = fields["witness"]
         truth = witness["truth"]
@@ -105,7 +126,7 @@ def emit(event, **fields):
             ships.append(f"{ship['id']} {position} fuel:{ship['fuel']} ammo:{ship['ammo']} damage:{ship['damage']}")
         print(f"Referee t{truth['tick']}: assembly {truth['assembly']}/8; " + "; ".join(ships))
         for decision in witness["decisions"]:
-            print(f"  {decision['ship']}: {decision['course']}/{decision['posture']} — {decision['reason']}")
+            print(f"  {single_line(decision['ship'])}: {single_line(decision['course'])}/{single_line(decision['posture'])} — {single_line(decision['reason'])}")
     elif event == "visible_briefing":
         briefing = fields["briefing"]
         ships = ", ".join(f"{ship['id']} system {ship['system']}/zone {ship['zone']} (seen t{ship['observed_tick']})"
@@ -115,34 +136,35 @@ def emit(event, **fields):
             print(f"  HQ order {order['id']} to {order['target']}: {order['status']} (sent t{order['sent_tick']})")
     elif event == "visible_report":
         report = fields["report"]
-        print(f"  Received report: {report['text']} (seen t{report['observed_tick']}, "
+        print(f"  Received report: {single_line(report['text'])} (seen t{report['observed_tick']}, "
               f"sent t{report['dispatched_tick']}, received t{report['received_tick']})")
     elif event == "staff_response":
         reply = json.loads(fields["raw"])
-        print(f"Staff t{fields['tick']}: {reply.get('summary', '')} Advice: {reply.get('advice', '')}")
+        print(f"Staff t{fields['tick']}: {single_line(reply.get('summary', ''))} Advice: {single_line(reply.get('advice', ''))}")
         if reply.get("task_answer"):
-            print(f"  Task answer: {reply['task_answer']}")
+            print(f"  Task answer: {single_line(reply['task_answer'])}")
     elif event == "player_response":
         reply = json.loads(fields["raw"])
-        print(f"Player t{fields['tick']}: {reply.get('reason', '')}" if isinstance(reply, dict)
-              else f"Player t{fields['tick']}: {reply}")
+        print(f"Player t{fields['tick']}: {single_line(reply.get('reason', ''))}" if isinstance(reply, dict)
+              else f"Player t{fields['tick']}: {single_line(reply)}")
         if isinstance(reply, dict):
             for kind in ("orders", "messages"):
                 proposals = reply.get(kind)
                 if isinstance(proposals, list):
                     for proposal in proposals:
-                        print(f"  Proposed {kind[:-1]}: {proposal}")
+                        print(f"  Proposed {kind[:-1]}: {single_line(proposal)}")
     elif event == "staff_task":
-        print(f"  Player asks staff at t{fields['tick']}: {fields['task']}")
+        print(f"  Player asks staff at t{fields['tick']}: {single_line(fields['task'])}")
     elif event == "admission":
         kind = fields["kind"]
         status = "refused"
         if fields["accepted"] == 1:
             records = fields["sent_orders"] if kind == "order" else fields["sent_messages"]
             status = records[-1]["status"] if records else "accepted"
-        print(f"  Referee admission t{fields['tick']}: {kind} to {fields['proposal']['target']} — {status}")
+        print(f"  Referee admission t{fields['tick']}: {kind} to "
+              f"{single_line(fields['proposal']['target'])} — {status}")
     elif event == "model_error":
-        print(f"  Model response issue at t{fields['tick']}: {fields['reason']}")
+        print(f"  Model response issue at t{fields['tick']}: {single_line(fields['reason'])}")
     elif event == "end":
         print(f"End t{fields['tick']}: {fields['outcome'] or 'unfinished'}; "
               f"{len(fields['received_reports'])} reports reached Union HQ")
@@ -285,17 +307,36 @@ def main():
     parser.add_argument("--build", type=pathlib.Path, required=True)
     parser.add_argument("--model", default="gemma4:latest")
     parser.add_argument("--ollama-url", default="http://127.0.0.1:11434")
-    parser.add_argument("--final-tick", type=int, default=22)
+    parser.add_argument("--final-tick", type=int, default=32)
     parser.add_argument("--smoke", action="store_true")
     parser.add_argument("--jsonl", action="store_true", help="emit full structured events and prompts")
+    parser.add_argument("--history", action="store_true", help="write a postgame historian review after the outcome")
+    parser.add_argument("--history-out", type=pathlib.Path, help="Markdown destination for --history")
     args = parser.parse_args()
     JSONL_OUTPUT = args.jsonl
+    if args.history and (args.smoke or args.jsonl):
+        parser.error("--history requires the completed readable playtest path")
+    if args.history_out and not args.history:
+        parser.error("--history-out requires --history")
     if args.final_tick < 1 or args.final_tick > 32:
         parser.error("--final-tick must be between 1 and 32")
     driver = GameDriver(args.build.resolve())
     try:
         if args.smoke:
             smoke(driver, args.build.resolve())
+        elif args.history:
+            from historical_review import local_model_call, render_review, review_campaign
+            record = StringIO()
+            with redirect_stdout(Tee(sys.stdout, record)):
+                play(driver, args.model, args.ollama_url, args.final_tick)
+            evidence, draft, revision = review_campaign(
+                record.getvalue(), local_model_call(args.model, args.ollama_url))
+            history = render_review(evidence, draft, revision, args.model)
+            if args.history_out:
+                args.history_out.write_text(history, encoding="utf-8")
+                print(f"Historical review: {args.history_out}")
+            else:
+                print(history)
         else:
             play(driver, args.model, args.ollama_url, args.final_tick)
     finally:
@@ -305,6 +346,6 @@ def main():
 if __name__ == "__main__":
     try:
         main()
-    except (AssertionError, ValueError, RuntimeError, TimeoutError, urllib.error.URLError) as exc:
+    except (AssertionError, ValueError, RuntimeError, TimeoutError, OSError, urllib.error.URLError) as exc:
         print(f"PLAYTEST FAILED: {exc}", file=sys.stderr)
         raise SystemExit(1) from exc

@@ -198,6 +198,14 @@ The first playable should establish these observable behaviours:
     failures of the model or its local provider are reported, not replaced with
     invented model decisions. This harness is a test path, not the asynchronous
     model effect required for the first playable.
+13. A completed playtest can produce a retrospective military history from its
+    complete referee witness and recorded orders, reports and decisions. A
+    historian draft and a source-critical revision distinguish events from
+    what headquarters could know at the time, carry a numbered evidence index,
+    and state uncertainty instead of inventing details. The repeatable review command
+    can also stop at a specified tick for an offline observer's interim study;
+    full-state interim history is never supplied to active player or ship
+    agents. Invalid or incomplete evidence and model failures are explicit.
 
 The Level G referee owns game state, side-specific knowledge, orders, time
 advancement, and outcomes. A UI-free simulation coordinator owns the tick
@@ -295,6 +303,25 @@ never a role input. `--smoke` exercises the bridge without a model. A refused
 proposal is visible in the transcript and does not become an order. The
 harness is a test path, not the later asynchronous game effect.
 
+At a completed outcome, `--history --history-out /tmp/kestrel-history.md`
+uses the complete readable referee witness for a later historian draft and a
+source-critical revision. The [historical review command](historical_review.py)
+can also reread an existing transcript:
+
+```sh
+python3 examples/ui/space-campaign/historical_review.py \
+  --log /path/to/completed-playtest.txt --output /tmp/kestrel-history.md
+```
+
+`--as-of 16` makes an **offline observer** study through tick 16, excluding
+later truth and the outcome. Full-state reviews cannot be shown to a live
+player or staff assistant without breaking the information boundary. The
+numbered evidence index is mechanically extracted from the complete log;
+model prose is an interpretation and its factual claims still need review.
+The command checks contiguous referee ticks and all five ships at each tick.
+The harness escapes model-origin text onto one line so it cannot pose as a
+report or referee event. A separately edited transcript is not authenticated.
+
 ## Implementation sequence
 
 This README is the owning game-example plan; the UI plan continues to own the
@@ -310,6 +337,7 @@ playable's acceptance conditions. The development sequence is:
 | SC-STEP05 | Add game-specific GTK and browser projections and qualify their selected delivery routes after the first playable is stable. | todo |
 | SC-STEP06 | Define the captain/staff action skill, add explicit store/relay/deliver packet operations and sealed projection, then run a witnessed headless LLM-player scenario. Serves criteria 10-12. | done for the local playtest path |
 | SC-STEP07 | Add a standard readable playtest transcript with a separate referee witness, and verify that witness state never enters role prompts. Serves criterion 12. | done for the local playtest path |
+| SC-STEP08 | Add an evidence-bounded retrospective historian function and local-LLM revision pass, exercise it on a complete campaign log, and check cutoff, outcome and role-isolation boundaries. Serves criterion 13. | in progress: local endgame and interim review paths work; model prose still needs factual review |
 
 SC-STEP01–04 together constitute the first playable. The larger discovery,
 mining and multi-system campaign remains open beyond it.

@@ -107,6 +107,10 @@ if(BUILD_TESTING)
         set_tests_properties(ui_space_campaign_playtest_protocol PROPERTIES TIMEOUT 30
                 LABELS "examples;game;campaign"
                 CREXX_PREP_TARGETS "example_ui_space_campaign_playtest;rxvm")
+        add_test(NAME ui_space_campaign_history_review
+                COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test_historical_review.py)
+        set_tests_properties(ui_space_campaign_history_review PROPERTIES TIMEOUT 10
+                LABELS "examples;game;campaign")
         add_test(NAME ui_space_campaign_ansi_pty
                 COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test_ansi.py
                         --build ${CMAKE_BINARY_DIR} --source ${CMAKE_SOURCE_DIR})
