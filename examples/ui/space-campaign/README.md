@@ -218,6 +218,29 @@ The first playable should establish these observable behaviours:
     explicit. At campaign end, final synthesis waits for the observer to catch
     up to the terminal tick. Historian drafts and hidden referee facts never
     enter the player, staff or captain information projections.
+16. Each vessel has a stable game ID and a separate hull name and named captain.
+    Each side has a stable formation ID, displayed under its current commodore,
+    and a named staff adviser with an officer rank. Friendly names appear in
+    that side's briefing; an enemy name appears only after identity is known.
+    The trusted observer log retains both IDs and names without changing the
+    information available to active roles.
+17. A delivered standing order states mission, engagement discretion,
+    ammunition reserve, ship-preservation threshold and reporting triggers in
+    a bounded versioned form. A captain or commodore model proposes actions
+    only from its own projection when a material decision is due. The game
+    records the input identity, order version, proposed action and reason,
+    admission or refusal, resolved effect and report timing. Physical legality
+    remains referee-owned; a doctrine preference never creates ammunition or
+    reveals an unseen enemy. Observer records include both sides, while each
+    role's journal remains restricted to its information.
+18. Officers have stable IDs independent of name, rank and assignment. A ship's
+    history stays with that hull; an officer's experience and service history
+    follows the officer. A captain input contains only its own officer record
+    and assigned ship record, including dated decisions and relevant events;
+    a commander or adviser receives only their own side's authorised history.
+    Promotions, transfers and scarce high-capability officers are later game
+    decisions. Their capability differences must be explicit and balanced,
+    rather than a hidden advantage or access to referee truth.
 
 The Level G referee owns game state, side-specific knowledge, orders, time
 advancement, and outcomes. A UI-free simulation coordinator owns the tick
@@ -296,6 +319,26 @@ player, staff and captain action contract. The [captain action reference](skills
 gives the exact packet and movement proposal shapes. A ship order DSL can later
 compile standing orders into these proposals without changing the referee's
 admission checks.
+The [SO1 standing-order draft](skills/space-campaign-agents/references/standing-orders.md)
+now names mission, engagement discretion, ammunition reserve, withdrawal and
+reporting triggers within the present 160-character packet limit. It is a
+model-policy contract, not yet a referee-enforced doctrine. The fixture names
+each hull and captain, Vale and Voss Squadrons after their commodores, and a
+ranked operations officer for each staff. Stable IDs continue to own orders
+and replay. The trusted witness includes both sides' order status and baseline
+captain-action provenance; active briefings remain side or ship filtered.
+Every officer also has an opaque stable ID, independent of name or rank. The
+referee keeps separate dated hull and officer service events: assignment,
+delivered messages, accepted decisions, movement, jump, ammunition use, damage
+and monitor events. A captain receives
+only the current hull's record and that officer's own record. Headquarters
+receives its own commodore and adviser records, with no remote ship event until
+a report arrives. The observer witness uses a monotonic service-event cursor,
+so orders issued between witnessed ticks remain in the historical record.
+This is the foundation for promotions and transfers. Later
+campaign balance may give each side a limited number of exceptional officers
+whose model reasoning budget or decision opportunities differ; the capability
+and scarcity rules remain to be designed and tested.
 
 For a witnessed local-model session, first build
 `example_ui_space_campaign_playtest`, then run:
@@ -363,13 +406,15 @@ playable's acceptance conditions. The development sequence is:
 | SC-STEP01 | Fix and hand-play the bounded rules, including the engagement table and at least two distinct campaign outcomes. | done |
 | SC-STEP02 | Build the Level G referee, UI-free tick coordinator, per-ship inbox and reasoned diary, courier packets and received HQ reports, event queue, role-specific knowledge and replay; check valid and invalid actions and hidden-state isolation. | in progress: referee, HQ and captain packets, received-report display and reasoned diary implemented; full replay open |
 | SC-STEP03 | Add one ANSI session for orders, dated reports and staff status; check a real terminal journey and cleanup. | done for fixed order choices |
-| SC-STEP04 | Connect model-backed opposing commander, both advisers and both sides' captains through game-owned correlated effects; check success, stale, failure and cancellation. | todo |
+| SC-STEP04 | Connect model-backed opposing commander, both ranked staff advisers and both sides' captains through game-owned correlated effects; invoke captains on delivered orders, arrivals, contacts, damage and ammunition thresholds, with recorded proposals, admission and effects. Check success, stale, failure and cancellation. | todo |
 | SC-STEP05 | Add game-specific GTK and browser projections and qualify their selected delivery routes after the first playable is stable. | todo |
 | SC-STEP06 | Define the captain/staff action skill, add explicit store/relay/deliver packet operations and sealed projection, then run a witnessed headless LLM-player scenario. Serves criteria 10-12. | done for the local playtest path |
 | SC-STEP07 | Add a standard readable playtest transcript with a separate referee witness, and verify that witness state never enters role prompts. Serves criterion 12. | done for the local playtest path |
 | SC-STEP08 | Add an evidence-bounded retrospective historian function and local-LLM revision pass, exercise it on a complete campaign log, and check cutoff, outcome and role-isolation boundaries. Serves criterion 13. | in progress: local endgame and interim review paths work; model prose still needs factual review |
 | SC-STEP09 | Add per-tick source notes and bounded chapter reduction before campaign synthesis; check coverage and cutoff on long records. Serves criterion 14. | in progress: local tick notes, bounded prompts and synthetic long-record checks done; real long-campaign chapter quality open |
 | SC-STEP10 | Connect a separate historian worker to closed-tick records with ordered replay, idempotent catch-up and a terminal synthesis barrier. Serves criterion 15. | todo |
+| SC-STEP11 | Add named vessels, captains, commodore-named formations and ranked advisers to the fixture and role projections; define the standing-order record and make both sides' baseline order and captain-action provenance visible to the trusted observer. Serves criteria 16-17. | in progress |
+| SC-STEP12 | Give officers stable IDs and separate officer and hull histories in role-filtered projections; keep promotion, transfer and scarce star-officer capability budgets open for later design. Serves criterion 18. | in progress |
 
 SC-STEP01–04 together constitute the first playable. The larger discovery,
 mining and multi-system campaign remains open beyond it.

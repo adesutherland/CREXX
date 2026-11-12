@@ -16,6 +16,7 @@ END = re.compile(r"^End t(\d+): (union|league|unfinished);")
 CITATION = re.compile(r"\[t(\d+)\]")
 REPORT = re.compile(r"^  Received report: (.+) \(seen t(\d+), sent t(\d+), received t(\d+)\)$")
 ORDER_STATUS = re.compile(r"^  HQ order (\d+) to (\S+): (.+) \(sent t(\d+)\)$")
+SERVICE = re.compile(r"^  Service t(\d+): (\S+) aboard (\S+) (\S+) — (.+)$")
 SHIP = re.compile(r"^(\S+) (Aster|Kestrel|Vey)/(inner|patrol|outer)(?: jump:(\d+))? fuel:(\d+) ammo:(\d+) damage:(\d+)$")
 SHIP_IDS = {"union-carrier", "union-escort", "union-scout", "league-raider", "league-scout"}
 KNOWN = re.compile(r"(\S+) system (\d+)/zone (\d+) \(seen t(\d+)\)")
@@ -121,6 +122,18 @@ def _anchors(lines):
                     yield f"L{number} [t{tick}] {name} fuel {old[5]} -> {fuel}"
                 latest_truth[name] = system, zone, ammo, damage, jump_left, fuel
                 previous_ship[name] = latest_truth[name]
+        if line.startswith(("  Formation ", "  Vessel ")):
+            yield f"L{number} [t{tick}] {line.strip()}"
+        if line.startswith("  Observer order t"):
+            observed = re.match(r"  Observer order t(\d+):", line)
+            if observed:
+                yield f"L{number} [t{observed.group(1)}] {line.strip()}"
+        service = SERVICE.match(line)
+        if service and (service.group(4) in ("assignment", "mission", "arrival", "fire",
+                                              "damage", "assembly_setback", "monitor_activation")
+                        or service.group(4).startswith("received_")
+                        or service.group(4).endswith("_issued")):
+            yield f"L{number} [t{service.group(1)}] {line.strip()}"
         if line.startswith("Union briefing t"):
             tick = int(line.split(":", 1)[0].removeprefix("Union briefing t"))
             for known in KNOWN.finditer(line):

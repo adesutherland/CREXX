@@ -11,6 +11,9 @@ step = .int
 found = .int
 call check(session.command_count() = 11, "semantic commands")
 call check(pos("union-carrier", label(session, "ship1")) > 0, "initial Union briefing")
+call check(pos("UCS Resolute", label(session, "ship1")) > 0, "named carrier missing from UI")
+call check(pos("Vale Squadron", label(session, "command")) > 0, "formation name missing from UI")
+call check(pos("Commander Iona Reed", label(session, "command")) > 0, "staff officer missing from UI")
 call check(pos("league-raider", label(session, "ship4")) = 0, "enemy state leaked")
 call check(session.invoke("campaign.carrier_hold") = 0, "carrier hold command")
 call check(session.pump() = 1, "carrier hold processed")

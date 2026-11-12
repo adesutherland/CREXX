@@ -86,6 +86,7 @@ def generate(model, prompt, url):
 
 
 JSONL_OUTPUT = False
+ORDER_STATUS_OUTPUT = {}
 
 
 class Tee:
@@ -125,13 +126,50 @@ def emit(event, **fields):
                 position += f" jump:{ship['jump_left']}"
             ships.append(f"{ship['id']} {position} fuel:{ship['fuel']} ammo:{ship['ammo']} damage:{ship['damage']}")
         print(f"Referee t{truth['tick']}: assembly {truth['assembly']}/8; " + "; ".join(ships))
+        if truth["tick"] == 0:
+            for formation in truth["formations"]:
+                commander = formation["commander"]
+                adviser = formation["adviser"]
+                print(f"  Formation {single_line(formation['id'])}: {single_line(formation['name'])} — "
+                      f"{single_line(commander['rank'])} {single_line(commander['name'])} "
+                      f"({single_line(commander['id'])}); staff {single_line(adviser['rank'])} "
+                      f"{single_line(adviser['name'])} ({single_line(adviser['id'])})")
+            for ship in truth["ships"]:
+                captain = ship["captain"]
+                print(f"  Vessel {single_line(ship['id'])}: {single_line(ship['name'])} — "
+                      f"{single_line(captain['rank'])} {single_line(captain['name'])} "
+                      f"({single_line(captain['id'])}) "
+                      f"({single_line(ship['formation_id'])})")
         for decision in witness["decisions"]:
-            print(f"  {single_line(decision['ship'])}: {single_line(decision['course'])}/{single_line(decision['posture'])} — {single_line(decision['reason'])}")
+            print(f"  {single_line(decision['ship'])} ({single_line(decision['name'])}): "
+                  f"{single_line(decision['course'])}/{single_line(decision['posture'])} — "
+                  f"{single_line(decision['reason'])} [origin={single_line(decision['origin'])}]")
+        for order in witness["orders"]:
+            key = (order["side"], order["id"])
+            if ORDER_STATUS_OUTPUT.get(key) == order["status"]:
+                continue
+            ORDER_STATUS_OUTPUT[key] = order["status"]
+            side = "Union" if order["side"] == 1 else "League"
+            order_text = single_line(json.dumps(order["text"], ensure_ascii=False)).replace(";", "\\u003b")
+            print(f"  Observer order t{truth['tick']}: {side} #{order['id']} to "
+                  f"{single_line(order['target'])} ({single_line(order['target_name'])}) — "
+                  f"{single_line(order['status'])}; sent t{order['sent_tick']}; "
+                  f"text={order_text}")
+        for event_record in witness["service"]:
+            print(f"  Service t{event_record['tick']}: {single_line(event_record['officer_id'])} "
+                  f"aboard {single_line(event_record['ship'] or 'headquarters')} "
+                  f"{single_line(event_record['kind'])} — {single_line(event_record['text'])}")
     elif event == "visible_briefing":
         briefing = fields["briefing"]
         ships = ", ".join(f"{ship['id']} system {ship['system']}/zone {ship['zone']} (seen t{ship['observed_tick']})"
                           for ship in briefing["ships"])
         print(f"Union briefing t{fields['tick']}: {ships}; reports received: {len(briefing['received_reports'])}")
+        formation = briefing["formation"]
+        adviser = formation["adviser"]
+        print(f"  Command: {single_line(formation['name'])}; "
+              f"{single_line(formation['commander']['rank'])} "
+              f"{single_line(formation['commander']['name'])}; staff "
+              f"{single_line(adviser['rank'])} {single_line(adviser['name'])}")
         for order in briefing["sent_orders"]:
             print(f"  HQ order {order['id']} to {order['target']}: {order['status']} (sent t{order['sent_tick']})")
     elif event == "visible_report":
@@ -140,13 +178,20 @@ def emit(event, **fields):
               f"sent t{report['dispatched_tick']}, received t{report['received_tick']})")
     elif event == "staff_response":
         reply = json.loads(fields["raw"])
-        print(f"Staff t{fields['tick']}: {single_line(reply.get('summary', ''))} Advice: {single_line(reply.get('advice', ''))}")
+        officer = fields["officer"]
+        print(f"Staff t{fields['tick']} — {single_line(officer['rank'])} "
+              f"{single_line(officer['name'])} ({single_line(officer['id'])}): "
+              f"{single_line(reply.get('summary', ''))} "
+              f"Advice: {single_line(reply.get('advice', ''))}")
         if reply.get("task_answer"):
             print(f"  Task answer: {single_line(reply['task_answer'])}")
     elif event == "player_response":
         reply = json.loads(fields["raw"])
-        print(f"Player t{fields['tick']}: {single_line(reply.get('reason', ''))}" if isinstance(reply, dict)
-              else f"Player t{fields['tick']}: {single_line(reply)}")
+        commander = fields["commander"]
+        heading = (f"Player t{fields['tick']} — {single_line(commander['rank'])} "
+                   f"{single_line(commander['name'])} ({single_line(commander['id'])}): ")
+        print(heading + single_line(reply.get('reason', '')) if isinstance(reply, dict)
+              else heading + single_line(reply))
         if isinstance(reply, dict):
             for kind in ("orders", "messages"):
                 proposals = reply.get(kind)
@@ -172,14 +217,39 @@ def emit(event, **fields):
 
 def smoke(driver, build):
     initial = driver.state["briefing"]
+    scenario = json.loads((pathlib.Path(__file__).parent / "first-prospect.json").read_text(encoding="utf-8"))
+    scenario_ships = {ship["id"]: ship for ship in scenario["ships"]}
+    scenario_formations = {side["formation"]["id"]: side["formation"] for side in scenario["sides"]}
+    truth = driver.witness[0]["truth"]
+    for ship in truth["ships"]:
+        expected = scenario_ships[ship["id"]]
+        assert ship["name"] == expected["name"]
+        assert ship["captain"] == expected["captain"]
+        assert ship["formation_id"] == expected["formation"]
+    for formation in truth["formations"]:
+        assert formation == scenario_formations[formation["id"]]
+    assert initial["formation"]["name"] == "Vale Squadron"
+    assert initial["formation"]["adviser"]["rank"] == "Commander"
+    assert initial["formation"]["adviser"]["id"] == "officer-002"
+    assert initial["ships"][0]["name"] == "UCS Resolute"
     assert initial["tick"] == 0 and initial["side"] == 1
     assert all(ship["id"] != "league-raider" for ship in initial["ships"])
     assert "truth" not in driver.state and "decisions" not in driver.state
     assert driver.witness[0]["truth"]["ships"][3]["id"] == "league-raider"
+    assert driver.witness[0]["truth"]["ships"][3]["name"] == "LCS Talon"
     assert driver.command(type="order", target=4, text="betray League")["accepted"] == -1
     assert driver.command(type="order", target=1, text="hold for inspection")["accepted"] == 1
     state = driver.command(type="advance", ticks=1)
     assert len(driver.witness) == 1 and driver.witness[0]["truth"]["tick"] == 1
+    assert any(order["side"] == 2 and order["target_name"] == "LCS Talon"
+               for order in driver.witness[0]["orders"])
+    assert all(decision["origin"] == "baseline" for decision in driver.witness[0]["decisions"])
+    assert any(event["officer_id"] == "officer-003"
+               for event in driver.witness[0]["service"])
+    assert any(event["kind"] == "order_issued" and event["tick"] == 0
+               and event["officer_id"] == "officer-001"
+               for event in driver.witness[0]["service"])
+    assert len({event["id"] for event in driver.witness[0]["service"]}) == len(driver.witness[0]["service"])
     assert state["briefing"]["tick"] == 1
     assert state["briefing"]["sent_orders"][0]["status"] == "delivered"
     fresh = GameDriver(build)
@@ -198,6 +268,7 @@ def smoke(driver, build):
 
 
 def play(driver, model, url, final_tick):
+    ORDER_STATUS_OUTPUT.clear()
     skill_path = pathlib.Path(__file__).parent / "skills/space-campaign-agents/SKILL.md"
     skill = skill_path.read_text(encoding="utf-8")
     checkpoints = [tick for tick in (0, 8, 16, 21) if tick <= final_tick]
@@ -227,7 +298,10 @@ def play(driver, model, url, final_tick):
                 seen_reports.add(report["id"])
         if driver.state["outcome"] or briefing["tick"] >= final_tick:
             break
-        staff_prompt = (skill + "\nRole: Union staff adviser. You see only this briefing. "
+        officer = briefing["formation"]["adviser"]
+        commander = briefing["formation"]["commander"]
+        staff_prompt = (skill + "\nRole: Union staff adviser " + officer["rank"] + " " + officer["name"] +
+                        ". You see only this briefing. "
                         "Return exactly the adviser JSON shape. When a staff task is present, answer it "
                         "specifically in task_answer using only the briefing and public rules. "
                         "An old report is not a current position.\nStaff task: " + json.dumps(pending_staff_task)
@@ -247,8 +321,9 @@ def play(driver, model, url, final_tick):
         pending_staff_task = ""
         if not isinstance(advice.get("summary"), str) or not isinstance(advice.get("advice"), str):
             raise ValueError(f"staff JSON lacks summary/advice: {staff_raw}")
-        emit("staff_response", tick=briefing["tick"], raw=staff_raw)
-        player_prompt = (skill + "\nRole: Union player. You see only this briefing and your adviser's "
+        emit("staff_response", tick=briefing["tick"], raw=staff_raw, officer=officer)
+        player_prompt = (skill + "\nRole: Union player acting as " + commander["rank"] + " " +
+                         commander["name"] + ". You see only this briefing and your adviser's "
                          "recommendation. Return JSON with reason, orders, and messages keys. "
                          "Use empty arrays for no actions. You may ask your staff one question with "
                          "staff_task; on the first review, ask about courier timing. "
@@ -257,7 +332,7 @@ def play(driver, model, url, final_tick):
                          + json.dumps(briefing) + "\nAdviser: " + json.dumps(advice))
         emit("player_prompt", tick=briefing["tick"], prompt=player_prompt)
         player_raw, choice = generate(model, player_prompt, url)
-        emit("player_response", tick=briefing["tick"], raw=player_raw)
+        emit("player_response", tick=briefing["tick"], raw=player_raw, commander=commander)
         if not isinstance(choice, dict) or not isinstance(choice.get("orders"), list) or not isinstance(choice.get("messages", []), list):
             emit("model_error", tick=briefing["tick"], reason="invalid player action arrays; no action submitted")
             continue

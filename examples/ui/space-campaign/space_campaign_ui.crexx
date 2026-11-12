@@ -136,19 +136,26 @@ space_campaign_feature: class implements .uicomponent
     result = .uiview_impl("The First Prospect")
     call result.add_label("clock", "Day " || (_simulation.tick() / 4) || " (tick " || _simulation.tick() || " of 32)")
     call result.add_label("objective", "Union: activate the Kestrel monitor by day eight.", "below", "clock")
-    call result.add_label("summary", staff_summary(briefing), "below", "objective")
+    command = jsonget(briefing, "formation.name") || " — " || jsonget(briefing, "formation.commander.rank")
+    command = command || " " || jsonget(briefing, "formation.commander.name")
+    command = command || "; advised by " || jsonget(briefing, "formation.adviser.rank")
+    command = command || " " || jsonget(briefing, "formation.adviser.name")
+    call result.add_label("command", command, "below", "objective")
+    call result.add_label("summary", staff_summary(briefing), "below", "command")
     call result.add_label("systems", "Aster [home] -- Kestrel [prospect] -- Vey [League home]", "below", "summary")
     count = jsoncount(briefing, "ships")
     anchor = "systems"
     do index = 1 to count
       path = "ships[" || index || "]"
       id = jsonget(briefing, path || ".id")
+      name = jsonget(briefing, path || ".name")
       system = jsonget(briefing, path || ".system")
       zone = jsonget(briefing, path || ".zone")
       observed = jsonget(briefing, path || ".observed_tick")
       dispatched = jsonget(briefing, path || ".dispatched_tick")
       received = jsonget(briefing, path || ".received_tick")
-      label = id || " at system " || system || ", zone " || zone || " (seen t" || observed || ", sent t" || dispatched || ", received t" || received || ")"
+      label = name || " (" || id || ") at system " || system || ", zone " || zone
+      label = label || " (seen t" || observed || ", sent t" || dispatched || ", received t" || received || ")"
       key = "ship" || index
       call result.add_label(key, label, "below", anchor)
       anchor = key

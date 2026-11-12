@@ -95,7 +95,10 @@ campaign_simulation: class
 
   /* Trusted playtest witness only. Role inputs use staff_input/captain_input. */
   referee_witness: method = .string
-    result = '{"truth":' || _game.truth() || ',"decisions":['
+    arg after_service_id = .int
+    result = '{"truth":' || _game.truth() || ',"orders":' || _game.observer_orders()
+    result = result || ',"service":' || _game.observer_service_since(after_service_id)
+    result = result || ',"service_cursor":' || _game.observer_service_count() || ',"decisions":['
     first = 1
     do ship = 1 to 5
       input = _game.captain_input(ship)
@@ -105,6 +108,9 @@ campaign_simulation: class
         if \first then result = result || ','
         first = 0
         result = result || '{"ship":' || jsonquote(jsonget(input, "ship"))
+        result = result || ',"name":' || jsonquote(jsonget(input, "name"))
+        result = result || ',"captain":' || jsonquote(jsonget(input, "captain.rank") || " " || jsonget(input, "captain.name"))
+        result = result || ',"origin":"baseline"'
         result = result || ',"course":' || jsonquote(jsonget(input, path || ".course"))
         result = result || ',"posture":' || jsonquote(jsonget(input, path || ".posture"))
         result = result || ',"destination":' || jsonget(input, path || ".destination")

@@ -6,7 +6,10 @@ import rxjson
 import space_campaign_simulation
 
 game = .campaign_simulation(1)
-say "WITNESS " || game.referee_witness()
+service_cursor = 0
+witness = game.referee_witness(service_cursor)
+say "WITNESS " || witness
+service_cursor = jsonget(witness, "service_cursor") as .int
 say 'STATE {"accepted":0,"briefing":' || game.human_briefing() || ',"outcome":' || jsonquote(game.outcome()) || '}'
 do forever
   request = linein()
@@ -31,7 +34,9 @@ do forever
       accepted = 1
       do step = 1 to count
         call game.step()
-        say "WITNESS " || game.referee_witness()
+        witness = game.referee_witness(service_cursor)
+        say "WITNESS " || witness
+        service_cursor = jsonget(witness, "service_cursor") as .int
         if game.outcome() \= "" then leave
       end
     end

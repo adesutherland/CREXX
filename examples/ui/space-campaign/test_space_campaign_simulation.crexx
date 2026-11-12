@@ -1,6 +1,7 @@
 /* The whole tick runs without ui, ui_contract, or an ANSI host. */
 options levelg
 namespace space_campaign_simulation_test
+import rxfnsb
 import rxjson
 import space_campaign_simulation
 
@@ -11,6 +12,15 @@ call check(held.issue_human_order(1, "Hold position") = 1, "human order rejected
 call check(jsonget(held.human_briefing(), "sent_orders[1].status") = "pending radio", "order should be pending")
 call held.step()
 call check(held.tick() = 1, "tick did not advance")
+witness = held.referee_witness(0)
+cursor = jsonget(witness, "service_cursor") as .int
+call check(cursor > 0, "observer service cursor did not advance")
+call check(jsoncount(held.referee_witness(cursor), "service") = 0, "observer cursor replayed prior service events")
+call check(pos('"officer_id":"officer-001","kind":"order_issued"', witness) > 0, "t0 HQ order missing from next witness")
+call check(pos('"origin":"baseline"', held.referee_witness(0)) > 0, "captain policy provenance absent from witness")
+call check(pos('"side":2', held.referee_witness(0)) > 0, "League order absent from trusted witness")
+call check(pos('"target_name":"LCS Talon"', held.referee_witness(0)) > 0, "League order target name absent")
+call check(pos('"officer_id":"officer-003"', held.referee_witness(0)) > 0, "captain service event absent from witness")
 call check(jsonget(held.human_briefing(), "ships[1].zone") = "1", "captain moved before receiving hold order")
 call check(jsonget(held.human_briefing(), "sent_orders[1].status") = "delivered", "local order receipt missing")
 call other.step()

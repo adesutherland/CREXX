@@ -11,8 +11,21 @@ campaign: class
   _active = .int
   _prepared = .int
   _id = .string[]
+  _name = .string[]
+  _captain_id = .string[]
+  _captain_rank = .string[]
+  _captain_name = .string[]
   _role = .string[]
   _side = .int[]
+  _formation_id = .string[]
+  _formation_name = .string[]
+  _commander_id = .string[]
+  _commander_rank = .string[]
+  _commander_name = .string[]
+  _adviser_id = .string[]
+  _adviser_rank = .string[]
+  _adviser_name = .string[]
+  _adviser_post = .string[]
   _system = .int[]
   _zone = .int[]
   _jump_to = .int[]
@@ -105,6 +118,12 @@ campaign: class
   _decision_posture = .string[]
   _decision_destination = .int[]
   _decision_reason = .string[]
+  _service_count = .int
+  _service_tick = .int[]
+  _service_ship = .int[]
+  _service_officer = .string[]
+  _service_kind = .string[]
+  _service_text = .string[]
 
   *: factory
     arg raider_start_zone = .int
@@ -120,6 +139,7 @@ campaign: class
     _message_count = 0
     _mail_count = 0
     _decision_count = 0
+    _service_count = 0
     _hq_report_count = 0
     do side = 1 to 2
       _order_side_count[side] = 0
@@ -132,6 +152,44 @@ campaign: class
     _id[3] = "union-scout"
     _id[4] = "league-raider"
     _id[5] = "league-scout"
+    _name[1] = "UCS Resolute"
+    _name[2] = "UCS Vigilant"
+    _name[3] = "UCS Farwatch"
+    _name[4] = "LCS Talon"
+    _name[5] = "LCS Shade"
+    _captain_id[1] = "officer-003"
+    _captain_id[2] = "officer-004"
+    _captain_id[3] = "officer-005"
+    _captain_id[4] = "officer-008"
+    _captain_id[5] = "officer-009"
+    _captain_rank[1] = "Captain"
+    _captain_rank[2] = "Captain"
+    _captain_rank[3] = "Lieutenant"
+    _captain_rank[4] = "Captain"
+    _captain_rank[5] = "Lieutenant"
+    _captain_name[1] = "Nera Holt"
+    _captain_name[2] = "Edrin Pike"
+    _captain_name[3] = "Anika Sol"
+    _captain_name[4] = "Rusk Thane"
+    _captain_name[5] = "Lira Venn"
+    _formation_id[1] = "union-squadron"
+    _formation_id[2] = "league-squadron"
+    _formation_name[1] = "Vale Squadron"
+    _formation_name[2] = "Voss Squadron"
+    _commander_id[1] = "officer-001"
+    _commander_id[2] = "officer-006"
+    _commander_rank[1] = "Commodore"
+    _commander_rank[2] = "Commodore"
+    _commander_name[1] = "Mara Vale"
+    _commander_name[2] = "Cassian Voss"
+    _adviser_id[1] = "officer-002"
+    _adviser_id[2] = "officer-007"
+    _adviser_rank[1] = "Commander"
+    _adviser_rank[2] = "Commander"
+    _adviser_name[1] = "Iona Reed"
+    _adviser_name[2] = "Sera Hald"
+    _adviser_post[1] = "Operations Officer"
+    _adviser_post[2] = "Operations Officer"
     _role[1] = "carrier"
     _role[2] = "escort"
     _role[3] = "scout"
@@ -181,6 +239,34 @@ campaign: class
     _order[3] = "survey Kestrel and return with reports"
     _order[4] = "delay monitor assembly"
     _order[5] = "survey Kestrel"
+    do side = 1 to 2
+      _service_count = _service_count + 1
+      _service_tick[_service_count] = 0
+      _service_ship[_service_count] = 0
+      _service_officer[_service_count] = _commander_id[side]
+      _service_kind[_service_count] = "assignment"
+      _service_text[_service_count] = "Assumed command of " || _formation_name[side]
+      _service_count = _service_count + 1
+      _service_tick[_service_count] = 0
+      _service_ship[_service_count] = 0
+      _service_officer[_service_count] = _adviser_id[side]
+      _service_kind[_service_count] = "assignment"
+      _service_text[_service_count] = "Assigned as Operations Officer of " || _formation_name[side]
+    end
+    do ship = 1 to 5
+      _service_count = _service_count + 1
+      _service_tick[_service_count] = 0
+      _service_ship[_service_count] = ship
+      _service_officer[_service_count] = _captain_id[ship]
+      _service_kind[_service_count] = "assignment"
+      _service_text[_service_count] = "Took command of " || _name[ship]
+      _service_count = _service_count + 1
+      _service_tick[_service_count] = 0
+      _service_ship[_service_count] = ship
+      _service_officer[_service_count] = _captain_id[ship]
+      _service_kind[_service_count] = "mission"
+      _service_text[_service_count] = _order[ship]
+    end
     do ship = 1 to 5
       _message_count = _message_count + 1
       _message_ship_count[ship] = _message_ship_count[ship] + 1
@@ -241,6 +327,103 @@ campaign: class
     if _tick >= 32 & \_prepared then return "league"
     return ""
 
+  formation_record: method = .string
+    arg side = .int
+    if side < 1 | side > 2 then return ""
+    result = '{"id":' || jsonquote(_formation_id[side])
+    result = result || ',"name":' || jsonquote(_formation_name[side])
+    result = result || ',"commander":{"id":' || jsonquote(_commander_id[side])
+    result = result || ',"rank":' || jsonquote(_commander_rank[side])
+    result = result || ',"name":' || jsonquote(_commander_name[side]) || '}'
+    result = result || ',"adviser":{"id":' || jsonquote(_adviser_id[side])
+    result = result || ',"rank":' || jsonquote(_adviser_rank[side])
+    result = result || ',"name":' || jsonquote(_adviser_name[side])
+    return result || ',"post":' || jsonquote(_adviser_post[side]) || '}}'
+
+  /* Service events attach independently to a hull and to an officer ID. */
+  record_service: method = .void
+    arg ship = .int, officer = .string, kind = .string, detail = .string
+    _service_count = _service_count + 1
+    _service_tick[_service_count] = _tick
+    _service_ship[_service_count] = ship
+    _service_officer[_service_count] = officer
+    _service_kind[_service_count] = kind
+    _service_text[_service_count] = detail
+    return
+
+  service_history_for_ship: method = .string
+    arg ship = .int
+    result = '['
+    first = 1
+    do index = 1 to _service_count
+      if _service_ship[index] \= ship then iterate
+      if \first then result = result || ','
+      first = 0
+      result = result || '{"tick":' || _service_tick[index]
+      result = result || ',"officer_id":' || jsonquote(_service_officer[index])
+      result = result || ',"kind":' || jsonquote(_service_kind[index])
+      result = result || ',"text":' || jsonquote(_service_text[index]) || '}'
+    end
+    return result || ']'
+
+  service_history_for_officer: method = .string
+    arg officer = .string
+    result = '['
+    first = 1
+    do index = 1 to _service_count
+      if _service_officer[index] \= officer then iterate
+      if \first then result = result || ','
+      first = 0
+      result = result || '{"tick":' || _service_tick[index] || ',"ship":'
+      if _service_ship[index] = 0 then result = result || 'null'
+      else result = result || jsonquote(_id[_service_ship[index]])
+      result = result || ',"kind":' || jsonquote(_service_kind[index])
+      result = result || ',"text":' || jsonquote(_service_text[index]) || '}'
+    end
+    return result || ']'
+
+  /* Trusted observer only: stable event IDs support gap-free witness replay. */
+  observer_service_since: method = .string
+    arg after_id = .int
+    result = '['
+    first = 1
+    do index = 1 to _service_count
+      if index <= after_id then iterate
+      if \first then result = result || ','
+      first = 0
+      result = result || '{"id":' || index || ',"tick":' || _service_tick[index] || ',"ship":'
+      if _service_ship[index] = 0 then result = result || 'null'
+      else result = result || jsonquote(_id[_service_ship[index]])
+      result = result || ',"officer_id":' || jsonquote(_service_officer[index])
+      result = result || ',"kind":' || jsonquote(_service_kind[index])
+      result = result || ',"text":' || jsonquote(_service_text[index]) || '}'
+    end
+    return result || ']'
+
+  observer_service_count: method = .int
+    return _service_count
+
+  /* Trusted observer record. Never include both sides' orders in a role input. */
+  observer_orders: method = .string
+    result = '['
+    first = 1
+    do index = 1 to _order_count
+      if _order_kind[index] \= "order" then iterate
+      if \first then result = result || ','
+      first = 0
+      side = _order_side[index]
+      target = _order_target[index]
+      result = result || '{"side":' || side || ',"id":' || _order_public_id[index]
+      result = result || ',"target":' || jsonquote(_id[target])
+      result = result || ',"target_name":' || jsonquote(_name[target])
+      result = result || ',"text":' || jsonquote(_order_text[index])
+      result = result || ',"sent_tick":' || _order_sent_tick[index]
+      result = result || ',"status":' || jsonquote(_order_status[index])
+      if _order_status[index] = "delivered" then result = result || ',"delivered_tick":' || _order_delivery_tick[index]
+      result = result || '}'
+    end
+    return result || ']'
+
   /* Trusted delivery path; only received records enter a captain's inbox. */
   receive_message: method = .void
     arg recipient = .int, kind = .string, sender = .string, body = .string, sent_tick = .int
@@ -254,6 +437,7 @@ campaign: class
     _message_text[_message_count] = body
     _message_sent[_message_count] = sent_tick
     _message_received[_message_count] = _tick
+    call record_service(recipient, _captain_id[recipient], "received_" || kind, "From " || sender || ": " || body)
     return
 
   /* Test/referee inspection only. Never give this record to an agent or host. */
@@ -262,18 +446,27 @@ campaign: class
     do ship = 1 to 5
       if ship > 1 then result = result || ','
       result = result || '{"id":' || jsonquote(_id[ship]) || ',"system":' || _system[ship]
+      result = result || ',"name":' || jsonquote(_name[ship])
+      result = result || ',"captain":{"id":' || jsonquote(_captain_id[ship])
+      result = result || ',"rank":' || jsonquote(_captain_rank[ship])
+      result = result || ',"name":' || jsonquote(_captain_name[ship]) || '}'
+      result = result || ',"formation_id":' || jsonquote(_formation_id[_side[ship]])
       result = result || ',"zone":' || _zone[ship] || ',"jump_left":' || _jump_left[ship]
       result = result || ',"fuel":' || _fuel[ship] || ',"ammo":' || _ammo[ship]
       result = result || ',"damage":' || _damage[ship] || '}'
     end
-    return result || ']}'
+    return result || '],"formations":[' || formation_record(1) || ',' || formation_record(2) || ']}'
 
   /* Headquarters sees only its initial positions and delivered updates. */
   staff_input: method = .string
     arg side = .int
     index = .int
     if side < 1 | side > 2 then return ""
-    result = '{"tick":' || _tick || ',"side":' || side || ',"ships":['
+    result = '{"tick":' || _tick || ',"side":' || side
+    result = result || ',"formation":' || formation_record(side)
+    result = result || ',"commander_history":' || service_history_for_officer(_commander_id[side])
+    result = result || ',"adviser_history":' || service_history_for_officer(_adviser_id[side])
+    result = result || ',"ships":['
     first = 1
     do ship = 1 to 5
       slot = (side - 1) * 5 + ship
@@ -281,6 +474,12 @@ campaign: class
       if \first then result = result || ','
       first = 0
       result = result || '{"id":' || jsonquote(_id[ship]) || ',"system":' || _known_system[slot]
+      result = result || ',"name":' || jsonquote(_name[ship])
+      if _side[ship] = side then do
+        result = result || ',"captain":{"id":' || jsonquote(_captain_id[ship])
+        result = result || ',"rank":' || jsonquote(_captain_rank[ship])
+        result = result || ',"name":' || jsonquote(_captain_name[ship]) || '}'
+      end
       result = result || ',"zone":' || _known_zone[slot] || ',"observed_tick":' || _known_tick[slot]
       result = result || ',"received_tick":' || _known_receipt_tick[slot]
       result = result || ',"dispatched_tick":' || _known_dispatch_tick[slot]
@@ -346,7 +545,14 @@ campaign: class
     index = .int
     if ship < 1 | ship > 5 then return ""
     result = '{"tick":' || _tick || ',"ship":' || jsonquote(_id[ship])
+    result = result || ',"name":' || jsonquote(_name[ship])
+    result = result || ',"captain":{"id":' || jsonquote(_captain_id[ship])
+    result = result || ',"rank":' || jsonquote(_captain_rank[ship])
+    result = result || ',"name":' || jsonquote(_captain_name[ship]) || '}'
+    result = result || ',"formation":' || formation_record(_side[ship])
     result = result || ',"role":' || jsonquote(_role[ship]) || ',"side":' || _side[ship]
+    result = result || ',"ship_history":' || service_history_for_ship(ship)
+    result = result || ',"officer_history":' || service_history_for_officer(_captain_id[ship])
     result = result || ',"order":' || jsonquote(_order[ship]) || ',"system":' || _system[ship]
     result = result || ',"zone":' || _zone[ship] || ',"jump_left":' || _jump_left[ship]
     result = result || ',"fuel":' || _fuel[ship] || ',"ammo":' || _ammo[ship]
@@ -362,7 +568,10 @@ campaign: class
       if distance = 1 & _posture[other] = "quiet" then iterate
       if \first then result = result || ','
       first = 0
-      if distance = 0 then result = result || '{"id":' || jsonquote(_id[other]) || ',"side":' || _side[other] || ',"zone":' || _zone[other] || '}'
+      if distance = 0 then do
+        result = result || '{"id":' || jsonquote(_id[other]) || ',"name":' || jsonquote(_name[other])
+        result = result || ',"side":' || _side[other] || ',"zone":' || _zone[other] || '}'
+      end
       else result = result || '{"id":"unknown","adjacent":true}'
     end
     result = result || '],"messages":['
@@ -459,6 +668,7 @@ campaign: class
       _order_status[record] = "pending courier dispatch"
       _pending_record[courier] = record
     end
+    call record_service(0, _commander_id[side], kind || "_issued", "#" || _order_public_id[record] || " to " || _id[target] || ": " || order)
     return 1
 
   /* A model proposes a bounded course and posture; the referee admits it. */
@@ -494,6 +704,7 @@ campaign: class
     _decision_posture[_decision_count] = posture
     _decision_destination[_decision_count] = destination
     _decision_reason[_decision_count] = reason
+    call record_service(ship, _captain_id[ship], "decision", course || "/" || posture || " — " || reason)
     return 1
 
   /* Message text stays with the referee until the addressed role receives it. */
@@ -730,7 +941,22 @@ campaign: class
     screen = .int
     carrier_hit = .int
     incoming = .int[]
+    prior_system = .int[]
+    prior_zone = .int[]
+    prior_jump = .int[]
+    prior_fuel = .int[]
+    prior_ammo = .int[]
+    prior_damage = .int[]
     if \_prepared then return
+    prior_assembly = _assembly
+    do ship = 1 to 5
+      prior_system[ship] = _system[ship]
+      prior_zone[ship] = _zone[ship]
+      prior_jump[ship] = _jump_left[ship]
+      prior_fuel[ship] = _fuel[ship]
+      prior_ammo[ship] = _ammo[ship]
+      prior_damage[ship] = _damage[ship]
+    end
     _prepared = 0
     do ship = 1 to 5
       if _damage[ship] >= 2 then iterate
@@ -843,6 +1069,23 @@ campaign: class
         _cache_damage[cache] = _damage[other]
       end
     end
+    do ship = 1 to 5
+      if prior_jump[ship] = 0 & _jump_left[ship] > 0 then
+        call record_service(ship, _captain_id[ship], "jump_departure", "Jump from system " || prior_system[ship] || " toward system " || _jump_to[ship])
+      if prior_system[ship] \= _system[ship] then
+        call record_service(ship, _captain_id[ship], "arrival", "Arrived in system " || _system[ship] || ", outer zone")
+      else if prior_zone[ship] \= _zone[ship] then
+        call record_service(ship, _captain_id[ship], "movement", "Moved from zone " || prior_zone[ship] || " to " || _zone[ship])
+      if prior_ammo[ship] > _ammo[ship] then
+        call record_service(ship, _captain_id[ship], "fire", "Ammunition " || prior_ammo[ship] || " to " || _ammo[ship])
+      if prior_damage[ship] < _damage[ship] then
+        call record_service(ship, _captain_id[ship], "damage", "Damage " || prior_damage[ship] || " to " || _damage[ship])
+      if prior_fuel[ship] \= _fuel[ship] then
+        call record_service(ship, _captain_id[ship], "fuel", "Fuel " || prior_fuel[ship] || " to " || _fuel[ship])
+    end
+    if _assembly < prior_assembly then
+      call record_service(1, _captain_id[1], "assembly_setback", "Monitor assembly " || prior_assembly || " to " || _assembly)
+    if _active then call record_service(1, _captain_id[1], "monitor_activation", "Kestrel monitor activated")
     return
 
   advance: method = .void

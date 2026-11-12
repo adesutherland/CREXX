@@ -11,6 +11,14 @@ pending message as received. A report's `observed_tick` says when the event was
 seen; `received_tick` says when headquarters learned it. Orders take effect
 only after delivery. The `reason` field records why a captain chose an action;
 it never changes physics.
+Ship and formation names are display identities. Stable ship IDs remain the
+targets of orders, messages and decision records. The staff adviser is a
+ranked officer in the side's `formation.adviser` record, and the formation is
+named for its current commodore.
+Officer IDs remain fixed across future promotions and transfers. A captain's
+`ship_history` describes the assigned hull; `officer_history` describes that
+officer's own service. Read both when explaining a decision, but never infer
+another officer's experience or unseen events from them.
 
 ## Player and staff
 
@@ -52,6 +60,10 @@ In the current headless playtest, captains use deterministic baseline missions.
 A delivered order containing `hold` makes them hold; other order text is
 delivered to their inbox but is not yet interpreted as a new mission. Treat
 order admission, order delivery and captain action as distinct events.
+For model-backed captains, read [standing orders](references/standing-orders.md)
+with the [captain actions](references/captain-actions.md) contract. Treat
+`reserve` and `withdraw` as commander preferences to explain, while the
+referee owns physical legality. Report only what this ship observed or received.
 
 ## Captain
 
