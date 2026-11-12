@@ -67,27 +67,11 @@ set(_ll_spec "${CMAKE_CURRENT_SOURCE_DIR}/grammar/levell.levell")
 set(_ll_front "${CMAKE_CURRENT_SOURCE_DIR}/rexx/llfront.crexx")
 set(_ll_seed "${CMAKE_CURRENT_SOURCE_DIR}/bootstrap/seed-reader.inc")
 set(_ll_prepare "${CMAKE_CURRENT_SOURCE_DIR}/bootstrap/prepare-front.cmake")
-get_target_property(_ll_kernel_module lllrgen CREXX_BYTECODE_IMAGE)
-set(_ll_ast_root "${_ll_root}/helpers")
-set(_ll_ast_module "${_ll_ast_root}/llastviewgen.rxbin")
-crexx_add_import_root(llastviewgen_base_imports
-  DIRECTORY "${_ll_ast_root}/base-imports" OUTPUT_VARIABLE _ll_ast_imports
-  FILES "${CMAKE_BINARY_DIR}/bin/library.rxbin" DEPENDS library)
-crexx_add_fixture_command(OUTPUT "${_ll_ast_module}"
-  COMMAND ${CMAKE_COMMAND} -E make_directory "${_ll_ast_root}"
-  COMMAND $<TARGET_FILE:rxc> ${_ll_flags} -x --no-exe-import
-    -i "${_ll_ast_root}/base-imports" -o "${_ll_ast_root}/llastviewgen"
-    "${CMAKE_CURRENT_SOURCE_DIR}/rexx/llastviewgen.crexx"
-  COMMAND $<TARGET_FILE:rxas> ${_ll_flags} "${_ll_ast_root}/llastviewgen"
-  DEPENDS rxc rxas llastviewgen_base_imports ${_ll_ast_imports}
-    "${CMAKE_CURRENT_SOURCE_DIR}/rexx/llastviewgen.crexx" VERBATIM)
-add_custom_target(llastviewgen DEPENDS "${_ll_ast_module}")
 crexx_add_import_root(levell_base_imports
   DIRECTORY "${_ll_root}/imports"
   OUTPUT_VARIABLE _ll_imports
   FILES "${CMAKE_BINARY_DIR}/bin/library.rxbin" "${CMAKE_BINARY_DIR}/bin/rxfnsl.rxbin"
-    "${_ll_kernel_module}" "${_ll_ast_module}"
-  DEPENDS library rxfnsl lllrgen llastviewgen)
+  DEPENDS library rxfnsl)
 include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/GeneratorStamp.cmake")
 foreach(stage RANGE 0 2)
   set(dir "${_ll_root}/L${stage}")
@@ -174,9 +158,8 @@ foreach(stage RANGE 0 2)
     COMMAND $<TARGET_FILE:rxas> ${_ll_flags} "${dir}/rxlang"
     COMMAND $<TARGET_FILE:rxlink> -s -o "${dir}/rxlang-linked" "${dir}/rxlang"
       "${dir}/llgenerate" "${dir}/llfront" ${syntax} "${CMAKE_BINARY_DIR}/bin/rxfnsl" "${CMAKE_BINARY_DIR}/bin/library"
-      "${_ll_kernel_module}" "${_ll_ast_module}"
     DEPENDS rxc rxas rxlink levell_service_imports_${stage} ${_ll_service_import_files} levell_driver_imports_${stage}
-      ${_ll_driver_import_files} "${dir}/llfront.rxbin" ${syntax} ${_ll_imports} "${_ll_kernel_module}" "${_ll_ast_module}"
+      ${_ll_driver_import_files} "${dir}/llfront.rxbin" ${syntax} ${_ll_imports}
       "${CMAKE_CURRENT_SOURCE_DIR}/rxlang.crexx" VERBATIM)
 endforeach()
 add_custom_command(OUTPUT "${_ll_root}/verified.stamp"
@@ -188,7 +171,7 @@ add_custom_target(rxlang_bootstrap DEPENDS "${_ll_root}/verified.stamp")
 # The callable specification compiler is a tool library, separate from the SDK.
 set(_ll_control "${_ll_root}/library.ctl")
 file(GENERATE OUTPUT "${_ll_control}" CONTENT
-  "INPUT ${_ll_root}/L2/llfront.rxbin\nINPUT ${_ll_root}/L2/llsyntax.rxbin\nINPUT ${_ll_root}/L2/llgenerate.rxbin\nINPUT ${_ll_kernel_module}\nINPUT ${_ll_ast_module}\nINCLUDE llfront\nINCLUDE llsyntax\nINCLUDE llgenerate\nINCLUDE lllrgen\nINCLUDE llastviewgen\nPRESERVE INLINE\nOUTPUT ${CMAKE_BINARY_DIR}/bin/rxlanglib\n")
+  "INPUT ${_ll_root}/L2/llfront.rxbin\nINPUT ${_ll_root}/L2/llsyntax.rxbin\nINPUT ${_ll_root}/L2/llgenerate.rxbin\nINCLUDE llfront\nINCLUDE llsyntax\nINCLUDE llgenerate\nPRESERVE INLINE\nOUTPUT ${CMAKE_BINARY_DIR}/bin/rxlanglib\n")
 crexx_add_fixture_command(OUTPUT "${CMAKE_BINARY_DIR}/bin/rxlanglib.rxbin"
   COMMAND $<TARGET_FILE:rxlink> -c "${_ll_control}"
   DEPENDS rxlink "${_ll_root}/verified.stamp" "${_ll_control}" VERBATIM)

@@ -11,7 +11,6 @@ set(LL_GENERATOR_STAMP_SOURCES
   langtools/cmake/generator-inputs.cmake
   langtools/cmake/prepare-generator.cmake
   langtools/grammar/levell.levell
-  langtools/rexx/llastviewgen.crexx
   langtools/rexx/llfront.crexx
   langtools/rexx/llgenerate.crexx
   langtools/rxlang.crexx
@@ -20,9 +19,6 @@ set(LL_GENERATOR_STAMP_SOURCES
   lib/rxfnsb/unicode/data/unicode-17.0.0/SHA256SUMS
   lib/rxfnsb/unicode/data/unicode-17.0.0/UnicodeData.txt
   lib/rxfnsl/rexx/CMakeLists.txt
-  lib/rxfnsl/rexx/generator/lllr-bootstrap.crexx
-  lib/rxfnsl/rexx/generator/lllrgen.crexx
-  lib/rxfnsl/rexx/generator/prepare-lllr.cmake
   lib/rxfnsl/rexx/llannotation.crexx
   lib/rxfnsl/rexx/llast.crexx
   lib/rxfnsl/rexx/llcap.crexx

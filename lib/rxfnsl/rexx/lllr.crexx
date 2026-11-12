@@ -1,6 +1,6 @@
 /* cREXX License (MIT). Canonical LR(1) construction with explicit LALR merging. */
 options levelb
-namespace lllr expose items tables parser engine recordengine recordreport trial
+namespace lllr expose items tables parser engine
 import llcfg
 import llprepared
 import llcore
@@ -721,90 +721,6 @@ tables: class
   conflictsymbol: method = .int
     return _conflictsymbol
 
-/** Generated implementations are stateless: one whole-parse entry borrows the
- * three receiving owners and writes one caller-anchored report. No reduction
- * or field dispatch crosses this interface. key() is cold exact pairing data. */
-recordengine: interface
-  key: method = .binary[]
-  execute: method = .int
-    arg expose report = .lllr..recordreport, compiled = reference .lllr..tables, input_ref = reference .llcore..stream, plan_ref = reference .llrecords..plan, ownerid = .int, fuel = .int, entries = .int
-
-/** A receiving owner for exactly one generated execution. The result slot is
- * borrowed only for the duration of execute(); it is never returned by value
- * as part of another wrapper. Public records() retains ordinary owned export.
- * @note Construct this value at its stable receiving location before execute. */
-recordreport: class
-  _result = .llrecords..result
-  _entries = .int
-  _rejected = .int
-  _state = .int
-  _position = .int
-  _expected = .string
-  _contexts = .binary
-  _ready = .int
-  _claimed = .int
-  *: factory
-    _ready = 0; _claimed = 0
-    return
-  available: method = .int
-    return _claimed = 0 & _ready = 0
-  /** Internal scoped publication slot; the caller retains this report until
-   * the borrow ends. Claiming twice refuses before changing a completed result. */
-  resultslot: method = reference .llrecords..result
-    if _claimed | _ready then do
-      assembler signal 'ERROR','LL_RECORD_REPORT_FROZEN: execution report is one-shot'
-      absent = reference .llrecords..result
-      return absent
-    end
-    _claimed = 1
-    return reference _result
-  finish: method = .void
-    arg entries = .int, rejected = .int, state = .int, position = .int, expected = .string, contexts = .binary
-    if _ready | _claimed = 0 then do
-      assembler signal 'ERROR','LL_RECORD_REPORT_FROZEN: invalid report publication'
-      return
-    end
-    _entries = entries; _rejected = rejected; _state = state; _position = position
-    _expected = expected; _contexts = contexts; _ready = 1
-    return
-  records: method = .llrecords..result
-    if _ready then return _result
-    return .llrecords..result(3,'LL_RECORD_RESULT: no completed generated result',0,0,0)
-  status: method = .int
-    if _ready = 0 then return 3
-    slot = reference _result; data = dereference slot
-    return data.status()
-  error: method = .string
-    if _ready = 0 then return 'LL_RECORD_RESULT: no completed generated result'
-    slot = reference _result; data = dereference slot
-    return data.error()
-  offset: method = .int
-    if _ready = 0 then return 0
-    slot = reference _result; data = dereference slot
-    return data.offset()
-  work: method = .int
-    if _ready = 0 then return 0
-    slot = reference _result; data = dereference slot
-    return data.usedwork()
-  bytes: method = .int
-    if _ready = 0 then return 0
-    slot = reference _result; data = dereference slot
-    return data.usedbytes()
-  usedentries: method = .int
-    return _entries
-  recordrejected: method = .int
-    if _ready = 0 then return 0
-    slot = reference _result; data = dereference slot
-    return data.status() = 1 | _rejected
-  state: method = .int
-    return _state
-  position: method = .int
-    return _position
-  expected: method = .string
-    return _expected
-  contexts: method = .binary
-    return _contexts
-
 /** Run a previously constructed table, retaining a source-owned derivation tree. */
 parser: class
   _tables = .tables
@@ -879,7 +795,250 @@ parser: class
   /** One scalar report boundary; the engine keeps its hot local entry count. */
   runbody: method = .int
     arg expose entriesused = .int
-    assembler signal "ERROR","@LLLR_KERNEL_BODY@"
+    ownerref = reference _tables
+    if _borrowed then do
+      ownerref = _owner
+      if tablesalive(ownerref) = 0 then do
+        _recordrejection = 0
+        _status = 3; _error = 'LL_BORROW_OWNER: parser requires live initialized tables'; return _status
+      end
+    end
+    tables = dereference ownerref
+    if _ran then return _status
+    _ran = 1
+    if _status <> 0 then return _status
+    if tables.status() <> 0 | _input.error() <> '' then do
+      _status = 3; _error = tables.error() || _input.error(); return _status
+    end
+    states = .int[]; nodes = .int[]; states[1] = 1; top = 1; at = 0
+    /* These numeric vectors are the recording alternative to _tree. No
+     * grammar helper node or derivation edge is allocated in this mode. */
+    starts = .int[]; finishes = .int[]; fronts = .int[]; tails = .int[]; amounts = .int[]
+    capheads = .int[]; captails = .int[]; capcounts = .int[]
+    linkrows = .int[]; linknext = .int[]
+    capids = .int[]; capstarts = .int[]; capfinishes = .int[]; capfronts = .int[]; capamounts = .int[]; capnext = .int[]
+    rowkinds = .int[]; rowstarts = .int[]; rowfinishes = .int[]; rowfirst = .int[]; rowwidth = .int[]
+    fieldcounts = .int[]; fieldvalues = .int[]; valuechildren = .int[]; valuestarts = .int[]; valuefinishes = .int[]
+    entriesused = 0; maximumstack = 1; needed = .int
+    programbytes = .binary; program_ref = reference programbytes
+    if _recording then do
+      recordplan_ref = _recordplan; recordplan = dereference recordplan_ref
+      needed = recordplan.programsize()
+      _work = _work + needed
+      if _work > _fuel then do; _status = 2; _error = lllimits..describe('parse.work',_fuel,_work); return _status; end
+      entriesused = 1 + (needed + 7) <idiv> 8; _recordbytes = 80 + needed
+      if entriesused > _recordlimit then do; _status = 2; _error = lllimits..describe('tree.entries',_recordlimit,entriesused); return _status; end
+      programbytes = recordplan.program()
+    end
+    program = dereference program_ref
+    j = .int; count = .int; lhs = .int; ntrow = .int; mapping = .int; maprow = .int; recipe = .int; recipeend = .int; recipebase = .int
+    named = .int; captureid = .int; head = .int; tail = .int; amount = .int; caphead = .int; captail = .int; capcount = .int
+    row = .int; width = .int; slot = .int; fieldordinal = .int; fieldmode = .int; selector = .int; cardinality = .int; operandrole = .int
+    scan = .int; scanned = .int; current = .int; childrow = .int; valuestart = .int; valuefinish = .int; matches = .int
+    valueid = .int; frontier = .int; cap = .int; start = .int; finish = .int; resultroot = .int; copybytes = .int
+    action = .int; destination = .int; identityslot = .int
+    symbol = _input.symbol(at)
+    if symbol < 0 then symbol = 256
+    do forever
+      _work = _work + 1
+      if _work > _fuel then do
+        _status = 2; _error = lllimits..describe('parse.work',_fuel,_work); return _status
+      end
+      action = tables.lookup(states[top],symbol,0)
+      if action = 999999 then do
+        if _recording then do
+          if amounts[top] <> 1 then do; _recordrejection = 1; _status = 3; _error = 'LL_RECORD_ROOT: mapping must produce exactly one root'; return _status; end
+          resultroot = linkrows[fronts[top]]
+          needed = rowkinds[0] * 5 + fieldcounts[0] * 2 + valuechildren[0] * 3
+          _work = _work + needed
+          if _work > _fuel then do; _status = 2; _error = lllimits..describe('parse.work',_fuel,_work); return _status; end
+          copybytes = needed * 8
+          _recordbytes = _recordbytes + copybytes
+          _recordresult = .llrecords..result(0,'',0,_work,_recordbytes,_input.source(),resultroot,rowkinds,rowstarts,rowfinishes,rowfirst,rowwidth,fieldcounts,fieldvalues,valuechildren,valuestarts,valuefinishes)
+          _recordready = 1
+          _root = 0
+          return 0
+        end
+        _root = nodes[top]; return 0
+      end
+      if action > 0 then do
+        top = top + 1; states[top] = action
+        if _recording then do
+          if top > maximumstack then do
+            if entriesused >= _recordlimit then do; _status = 2; _error = lllimits..describe('tree.entries',_recordlimit,entriesused + 1); return _status; end
+            entriesused = entriesused + 1; _recordbytes = _recordbytes + 80; maximumstack = top
+          end
+          starts[top] = _input.start(at); finishes[top] = _input.finish(at + 1)
+          fronts[top] = 0; tails[top] = 0; amounts[top] = 0
+          capheads[top] = 0; captails[top] = 0; capcounts[top] = 0
+        end
+        else nodes[top] = _tree.add(1,'symbol.' || symbol,_input.start(at),_input.finish(at + 1),0,0)
+        at = at + 1
+        symbol = _input.symbol(at)
+        if symbol < 0 then symbol = 256
+      end
+      else if action < 0 then do
+        p = -action; node = 0; identityslot = 0
+        if _recording then do
+          ntrow = 32 + (p - 1) * 16
+          lhs = <at..u32>(ntrow) program; count = <at..u32>(ntrow + 4) program
+          identityslot = <at..u32>(ntrow + 12) program
+          ntrow = <at..u32>(ntrow + 8) program
+        end
+        else do; count = tables.productionlength(p); lhs = tables.productionlhs(p); end
+        if count = 0 then do; start = _input.start(at); finish = start; end
+        if _recording then do
+          if count > top - 1 then do; _status = 3; _error = 'LL_RECORD_STACK: invalid reduction extent'; return _status; end
+          /* Keep the same runtime frontier even when preparation proves that
+           * the unary pop/push leaves all eight semantic slot fields intact. */
+          _work = _work + count * 2 + 1
+          if _work > _fuel then do; _status = 2; _error = lllimits..describe('parse.work',_fuel,_work); return _status; end
+          if identityslot = 0 then do
+            head = 0; tail = 0; amount = 0; caphead = 0; captail = 0; capcount = 0
+            if count > 0 then do
+              start = starts[top - count + 1]; finish = finishes[top]
+              do j = top - count + 1 to top
+                if amounts[j] > 0 then do
+                  if tail > 0 then linknext[tail] = fronts[j]
+                  else head = fronts[j]
+                  tail = tails[j]; amount = amount + amounts[j]
+                end
+                if capcounts[j] > 0 then do
+                  if captail > 0 then capnext[captail] = capheads[j]
+                  else caphead = capheads[j]
+                  captail = captails[j]; capcount = capcount + capcounts[j]
+                end
+              end
+            end
+            named = <at..u32>(ntrow) program; captureid = <at..u32>(ntrow + 4) program
+            mapping = <at..u32>(ntrow + 8) program
+            if mapping > 0 then do
+              maprow = <at..u32>(20) program; maprow = maprow + (mapping - 1) * 16
+              width = <at..u32>(maprow + 4) program
+              needed = 1 + width
+              if needed > _recordlimit - entriesused then do; _status = 2; _error = lllimits..describe('tree.entries',_recordlimit,entriesused + needed); return _status; end
+              entriesused = entriesused + needed; _recordbytes = _recordbytes + 40 + width * 16
+              _work = _work + width + 1
+              if _work > _fuel then do; _status = 2; _error = lllimits..describe('parse.work',_fuel,_work); return _status; end
+              row = rowkinds[0] + 1; rowkinds[row] = <at..u32>(maprow) program
+              rowstarts[row] = start; rowfinishes[row] = finish; rowwidth[row] = width
+              rowfirst[row] = fieldcounts[0] + 1
+              do j = 1 to width
+                slot = fieldcounts[0] + 1; fieldcounts[slot] = 0; fieldvalues[slot] = 0
+              end
+              recipebase = <at..u32>(24) program
+              recipe = <at..u32>(maprow + 8) program; recipeend = <at..u32>(maprow + 12) program; recipeend = recipe + recipeend
+              do while recipe < recipeend
+                current = recipebase + recipe * 20; recipe = recipe + 1
+                fieldordinal = <at..u32>(current) program; fieldmode = <at..u32>(current + 4) program
+                selector = <at..u32>(current + 8) program; cardinality = <at..u32>(current + 12) program
+                operandrole = <at..u32>(current + 16) program
+                slot = rowfirst[row] + fieldordinal - 1; fieldvalues[slot] = valuechildren[0] + 1
+                matches = 0; scanned = 0; scan = caphead
+                if fieldmode = 1 & selector = 0 then scan = -1
+                if fieldmode = 3 then do
+                  if (operandrole < 3 & amount <> 2) | (operandrole = 3 & amount <> 1) then do
+                    _recordrejection = 1; _status = 3; _error = 'LL_RECORD_OPERAND: mapping requires one operand'; _offset = start; return _status
+                  end
+                  scan = -2
+                end
+                do while scan <> 0
+                  _work = _work + 1
+                  if _work > _fuel then do; _status = 2; _error = lllimits..describe('parse.work',_fuel,_work); return _status; end
+                  childrow = 0; valuestart = start; valuefinish = finish
+                  if scan = -1 then scan = 0
+                  else if scan = -2 then do
+                    frontier = head; if operandrole = 2 then frontier = linknext[frontier]
+                    childrow = linkrows[frontier]; valuestart = rowstarts[childrow]; valuefinish = rowfinishes[childrow]; scan = 0
+                  end
+                  else do
+                    current = scan; scanned = scanned + 1; scan = capnext[current]
+                    if scanned >= capcount then scan = 0
+                    if capids[current] <> selector then iterate
+                    valuestart = capstarts[current]; valuefinish = capfinishes[current]
+                    if fieldmode = 2 then do
+                      if capamounts[current] <> 1 then do; _recordrejection = 1; _status = 3; _error = 'LL_RECORD_CAPTURE: capture must produce one record'; _offset = valuestart; return _status; end
+                      childrow = linkrows[capfronts[current]]
+                    end
+                  end
+                  if entriesused >= _recordlimit then do; _status = 2; _error = lllimits..describe('tree.entries',_recordlimit,entriesused + 1); return _status; end
+                  entriesused = entriesused + 1; _recordbytes = _recordbytes + 24
+                  valueid = valuechildren[0] + 1; valuechildren[valueid] = childrow
+                  valuestarts[valueid] = valuestart; valuefinishes[valueid] = valuefinish; matches = matches + 1
+                end
+                _work = _work + 1
+                if (cardinality = 1 & matches <> 1) | (cardinality = 2 & matches > 1) | (cardinality = 4 & matches < 1) then do
+                  _recordrejection = 1; _status = 3; _error = 'LL_RECORD_CARDINALITY: field contract at byte ' || start; _offset = start; return _status
+                end
+                fieldcounts[slot] = matches
+              end
+              if entriesused >= _recordlimit then do; _status = 2; _error = lllimits..describe('tree.entries',_recordlimit,entriesused + 1); return _status; end
+              entriesused = entriesused + 1; _recordbytes = _recordbytes + 16
+              frontier = linkrows[0] + 1; linkrows[frontier] = row; linknext[frontier] = 0
+              head = frontier; tail = frontier; amount = 1
+            end
+            else if <at..u32>(ntrow + 12) program & amount = 1 then do
+              row = linkrows[head]; rowstarts[row] = start; rowfinishes[row] = finish
+            end
+            if named then do
+              caphead = 0; captail = 0; capcount = 0
+              if captureid > 0 then do
+                if entriesused >= _recordlimit then do; _status = 2; _error = lllimits..describe('tree.entries',_recordlimit,entriesused + 1); return _status; end
+                entriesused = entriesused + 1; _recordbytes = _recordbytes + 48
+                cap = capids[0] + 1; capids[cap] = captureid; capstarts[cap] = start; capfinishes[cap] = finish
+                capfronts[cap] = head; capamounts[cap] = amount; capnext[cap] = 0
+                caphead = cap; captail = cap; capcount = 1
+              end
+            end
+          end
+        end
+        else if count > 0 then do
+          node = nodes[top - count + 1]; start = _tree.start(node); finish = _tree.finish(node)
+          do i = top - count + 2 to top
+            right = nodes[i]; finish = _tree.finish(right)
+            node = _tree.add(2,'<production children>',start,finish,node,right)
+          end
+        end
+        if _recording = 0 then node = _tree.add(tables.symbolkind(lhs),tables.symbollabel(lhs),start,finish,node,0)
+        top = top - count
+        destination = tables.lookup(states[top],lhs,1)
+        if destination = 0 then do
+          _status = 3; _error = 'invalid LR reduction destination'; return _status
+        end
+        top = top + 1; states[top] = destination
+        if _recording then do
+          if identityslot = 0 then do
+            if top > maximumstack then do
+              if entriesused >= _recordlimit then do; _status = 2; _error = lllimits..describe('tree.entries',_recordlimit,entriesused + 1); return _status; end
+              entriesused = entriesused + 1; _recordbytes = _recordbytes + 80; maximumstack = top
+            end
+            starts[top] = start; finishes[top] = finish; fronts[top] = head; tails[top] = tail; amounts[top] = amount
+            capheads[top] = caphead; captails[top] = captail; capcounts[top] = capcount
+          end
+        end
+        else nodes[top] = node
+      end
+      else do
+        _status = 1; _offset = _input.start(at); expected = ''
+        _state = states[top]; _position = at
+        call binresize _contexts,tables.states()
+        do terminal = 0 to 256
+          admitted = accepts(states,top,terminal)
+          if admitted < 0 then do
+            if _status = 3 then return _status
+            _status = 2; _error = lllimits..describe('parse.work',_fuel,_work); return _status
+          end
+          if admitted then do
+            if expected <> '' then expected = expected || ', '
+            expected = expected || tables.terminalname(terminal)
+          end
+        end
+        _expected = expected
+        _error = 'unexpected input at byte ' || _input.start(at) || '; expected ' || expected
+        return _status
+      end
+    end
+    return _status
   /** Trial reductions on a private stack verify that a candidate can actually
    * shift (or accept EOF), rather than merely having a table entry. */
   accepts: method = .int
@@ -891,7 +1050,23 @@ parser: class
         _status = 3; _error = 'LL_BORROW_OWNER: parser requires live initialized tables'; return -1
       end
     end
-    return trial(ownerref,states,top,symbol,_work,_fuel,_contexts)
+    tables = dereference ownerref
+    do forever
+      _work = _work + 1
+      if _work > _fuel then return -1
+      action = tables.action(states[top],symbol)
+      if action > 0 then do
+        <at..u8>(states[top] - 1) _contexts = 1
+        return 1
+      end
+      if action = 0 then return 0
+      p = -action; top = top - tables.productionlength(p)
+      if top < 1 then return 0
+      target = tables.target(states[top],tables.productionlhs(p))
+      if target = 0 then return 0
+      top = top + 1; states[top] = target
+    end
+    return 0
 
   state: method = .int
     return _state
@@ -926,31 +1101,6 @@ tablesalive: procedure = .int
   if <refvalid>(owner) = 0 then return 0
   tables = dereference owner
   return initialized(tables)
-
-/** Existing error-only trial recognition shared by generic/generated kernels.
- * The private state stack is an ordinary owned argument. Work and context
- * observations remain in the calling parser's single resource owner.
- * @return 1 admitted, 0 absent, -1 exhausted, -2 expired table owner. */
-trial: procedure = .int
-  arg owner = reference .tables, states = .int[], top = .int, symbol = .int, expose work = .int, fuel = .int, expose contexts = .binary
-  if tablesalive(owner) = 0 then return -2
-  tables = dereference owner
-  do forever
-    work = work + 1
-    if work > fuel then return -1
-    action = tables.lookup(states[top],symbol,0)
-    if action > 0 then do
-      <at..u8>(states[top] - 1) contexts = 1
-      return 1
-    end
-    if action = 0 then return 0
-    p = -action; top = top - tables.productionlength(p)
-    if top < 1 then return 0
-    target = tables.lookup(states[top],tables.productionlhs(p),1)
-    if target = 0 then return 0
-    top = top + 1; states[top] = target
-  end
-  return 0
 
 /** LR admission is table construction performed by this plugin. */
 engine: class implements .llcap..backend

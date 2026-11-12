@@ -22,6 +22,32 @@ layout, not a representative compiler performance or peak-memory claim.
 Reopen packing/index choices when the paired C/G frontend/backend workload exists.
 Keep schema meaning and public handles independent of storage layout.
 
+## LEVEL-L-GAV-01 — withdraw generated actions and text views
+
+The user selected withdrawal of both GAV experiments and restoration of the
+qualified `9b86d8f8f` compact-RECORD/boxed-materialisation baseline. The
+[toolchain plan](../research/level-l/toolchain/PLAN.md#current-action--off-baseline-and-optimization-capability-assessment)
+owns the affected restoration, local qualification and subsequent assessment.
+
+The shared finite kernel emitter produced correct executable B/RXAS semantic
+actions in selected minimum controls without a second maintained LR algorithm.
+Matched profiling-off Release hand/G controls found only marginal inclusive
+parser benefit, with additional generation/bootstrap, code-size and material
+grammar-compilation cost. The separately measured frozen-AST ordinal views and
+generated facades preserved selected values/spans/lifetimes, but contract and
+node binding plus checked owned-text access made the actual inclusive consumer
+slower. Functional success and reduced table interpretation did not justify the
+added product complexity. Broader GAV delivery qualification was not selected.
+
+Remove the experiment-only runtime/generator APIs, helpers, selectors and claims;
+retain generic AST manipulation, shared semantic records and the earlier
+qualified compact/boxed, comment and LR repairs. This does not prove that all
+generated actions or typed views are unhelpful, nor attribute exclusive CPU or
+copy costs. Reopen only for a different demonstrated consumer with an inclusive
+benefit hypothesis that repays preparation, generation, binding, ownership,
+resource and maintenance costs. Another run or accessor microbenchmark over
+the same consumer is insufficient. No follow-on specialization is selected.
+
 ## Consolidated Programme Decisions
 
 These are durable selection boundaries from the completed programmes, not

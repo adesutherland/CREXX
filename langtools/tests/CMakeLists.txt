@@ -57,47 +57,6 @@ crexx_add_import_root(langtools_ast_test_imports
   DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/ast-imports" OUTPUT_VARIABLE _ast_imports
   FILES "${CMAKE_BINARY_DIR}/bin/library.rxbin" "${CMAKE_BINARY_DIR}/bin/rxfnsl.rxbin"
   DEPENDS library rxfnsl)
-
-# One static RECORD executor over the unchanged maintained AST grammar. This
-# is an independent semantic/binding oracle, not another backend/mode matrix.
-set(_actions_dir "${CMAKE_CURRENT_BINARY_DIR}/record-actions")
-set(_actions_spec "${CMAKE_CURRENT_SOURCE_DIR}/ast-fixture.rxl")
-add_custom_command(OUTPUT "${_actions_dir}/ast_fixture.rxbin"
-  BYPRODUCTS "${_actions_dir}/ast_fixture.rxas"
-  COMMAND ${CMAKE_COMMAND} -DLEVEL_L=$<TARGET_FILE:rxlang>
-    -DSPEC=${_actions_spec} -DOUTPUT=${_actions_dir}/ast_fixture.rxas -DFORMAT=rxas
-    -DRECORDS=compact -DRECORD_ACTIONS=generated
-    -P "${CMAKE_CURRENT_SOURCE_DIR}/../cmake/generate.cmake"
-  COMMAND $<TARGET_FILE:rxas> "${_actions_dir}/ast_fixture"
-  DEPENDS rxlang rxas "${_actions_spec}" "${CMAKE_CURRENT_LIST_FILE}"
-    "${CMAKE_CURRENT_SOURCE_DIR}/../cmake/generate.cmake" VERBATIM)
-add_custom_target(levell_record_actions_grammar
-  DEPENDS "${_actions_dir}/ast_fixture.rxbin")
-crexx_add_import_root(levell_record_actions_imports
-  DIRECTORY "${_actions_dir}/imports" OUTPUT_VARIABLE _actions_imports
-  FILES "${CMAKE_BINARY_DIR}/bin/library.rxbin" "${CMAKE_BINARY_DIR}/bin/rxfnsl.rxbin"
-    "${_actions_dir}/ast_fixture.rxbin"
-  DEPENDS library rxfnsl levell_record_actions_grammar)
-add_custom_command(OUTPUT "${_actions_dir}/probe-linked.rxbin"
-  COMMAND $<TARGET_FILE:rxc> -x --no-exe-import -i "${_actions_dir}/imports"
-    -o "${_actions_dir}/probe" "${CMAKE_CURRENT_SOURCE_DIR}/record-actions-probe.crexx"
-  COMMAND $<TARGET_FILE:rxas> "${_actions_dir}/probe"
-  COMMAND $<TARGET_FILE:rxlink> -s -o "${_actions_dir}/probe-linked"
-    "${_actions_dir}/probe" "${_actions_dir}/ast_fixture.rxbin"
-    "${CMAKE_BINARY_DIR}/bin/rxfnsl.rxbin" "${CMAKE_BINARY_DIR}/bin/library.rxbin"
-  DEPENDS rxc rxas rxlink levell_record_actions_imports ${_actions_imports}
-    "${CMAKE_CURRENT_SOURCE_DIR}/record-actions-probe.crexx" VERBATIM)
-add_custom_target(levell_record_actions_probe
-  DEPENDS "${_actions_dir}/probe-linked.rxbin")
-add_dependencies(testlangtools levell_record_actions_probe)
-if(TARGET rxbvm)
-  add_test(NAME levell_record_actions_rxbvm
-    COMMAND $<TARGET_FILE:rxbvm> "${_actions_dir}/probe-linked.rxbin")
-  set_tests_properties(levell_record_actions_rxbvm PROPERTIES
-    FAIL_REGULAR_EXPRESSION "FAIL[|]|PANIC:" TIMEOUT 120 LABELS "library;level-l")
-  crexx_register_test_prep_targets(TESTS levell_record_actions_rxbvm
-    TARGETS levell_record_actions_probe rxbvm)
-endif()
 # Keep generated mappings under normal CI on every general parser backend.
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/ast-fixture.rxl")
 file(READ "${CMAKE_CURRENT_SOURCE_DIR}/ast-fixture.rxl" _ast_spec)
@@ -110,20 +69,12 @@ foreach(_backend ll1 lr1 packrat earley)
   endif()
   string(REPLACE "backend lr1" "${_ast_backend}" _ast_text "${_ast_spec}")
   file(GENERATE OUTPUT "${_ast_dir}/grammar.rxl" CONTENT "${_ast_text}")
-  set(_ast_text_views OFF)
-  if(_backend STREQUAL "lr1")
-    set(_ast_text_views ON)
-  endif()
-  set(_ast_view_profile "${_ast_dir}/ast-text-views.profile")
-  file(GENERATE OUTPUT "${_ast_view_profile}" CONTENT "${_ast_text_views}\n")
   add_custom_command(OUTPUT "${_ast_dir}/ast_fixture.rxbin"
     COMMAND ${CMAKE_COMMAND} -DLEVEL_L=$<TARGET_FILE:rxlang>
       -DSPEC=${_ast_dir}/grammar.rxl -DOUTPUT=${_ast_dir}/ast_fixture.rxas -DFORMAT=rxas
-      -DAST_TEXT_VIEWS=${_ast_text_views}
       -P "${CMAKE_CURRENT_SOURCE_DIR}/../cmake/generate.cmake"
     COMMAND $<TARGET_FILE:rxas> "${_ast_dir}/ast_fixture"
-    DEPENDS rxlang rxas "${_ast_dir}/grammar.rxl" "${_ast_view_profile}"
-      "${CMAKE_CURRENT_SOURCE_DIR}/../cmake/generate.cmake"
+    DEPENDS rxlang rxas "${_ast_dir}/grammar.rxl" "${CMAKE_CURRENT_SOURCE_DIR}/../cmake/generate.cmake"
     VERBATIM)
   crexx_add_import_root(levell_ast_${_backend}_imports
     DIRECTORY "${_ast_dir}/grammar-imports" OUTPUT_VARIABLE _ast_grammar_imports
@@ -158,22 +109,6 @@ foreach(_backend ll1 lr1 packrat earley)
   endforeach()
 endforeach()
 
-# Manual bind-inclusive comparison; it is neither an ALL dependency nor a
-# CTest timing gate. Reuse the one selected maintained LR AST grammar above.
-set(_ast_views_dir "${CMAKE_CURRENT_BINARY_DIR}/ast-lr1")
-add_custom_command(OUTPUT "${_ast_views_dir}/textviews-linked.rxbin"
-  COMMAND $<TARGET_FILE:rxc> -x --no-exe-import
-    -i "${CMAKE_CURRENT_BINARY_DIR}/ast-imports;${_ast_views_dir}/grammar-imports"
-    -o "${_ast_views_dir}/textviews" "${CMAKE_SOURCE_DIR}/tests/performance/levell_ast_textviews.crexx"
-  COMMAND $<TARGET_FILE:rxas> "${_ast_views_dir}/textviews"
-  COMMAND $<TARGET_FILE:rxlink> -o "${_ast_views_dir}/textviews-linked"
-    "${_ast_views_dir}/textviews" "${_ast_views_dir}/ast_fixture.rxbin"
-    "${CMAKE_BINARY_DIR}/bin/rxfnsl.rxbin" "${CMAKE_BINARY_DIR}/bin/library.rxbin"
-  DEPENDS rxc rxas rxlink langtools_ast_test_imports ${_ast_imports}
-    levell_ast_lr1_imports "${_ast_views_dir}/ast_fixture.rxbin"
-    "${CMAKE_SOURCE_DIR}/tests/performance/levell_ast_textviews.crexx" VERBATIM)
-add_custom_target(levell_ast_textviews
-  DEPENDS "${_ast_views_dir}/textviews-linked.rxbin")
 
 # Compile the properties/flow lesson on each general backend. Tests execute
 # prelinked consumers; no CTest launches a compiler or nested matrix.

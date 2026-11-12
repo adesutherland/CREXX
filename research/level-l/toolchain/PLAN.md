@@ -49,139 +49,123 @@ improvement, not incremental shared-library gains alone. That is a reconsiderati
 threshold, not a newly commissioned benchmark or optimization campaign. Shared
 repairs may help a future lightweight linker, but that benefit is unmeasured.
 
-<a id="current-proposal--generated-actions-and-typed-text-views"></a>
-<a id="current-action--generated-actions-and-typed-text-views"></a>
+<a id="current-action--off-baseline-and-optimization-capability-assessment"></a>
 
-## Active approved increment — generated RECORD actions and typed text views
+## Active approved block — restore OFF baseline, assess existing optimization
 
-**Approved — minimum local checks and early comparisons complete; HOLD for the
-user's retain/split/revert decision before broader QA.** Generate actual grammar-specific semantic
-code for static nonregional LR RECORD consumers, plus typed text reads over an
-existing frozen AST. Retain generic dynamic-grammar APIs, canonical tree/AST
-construction, generic walking/rewriting/lowering, boxed RXAS materialisation,
-current formats, allowances and handwritten targets. Direct generated AST
-construction, numeric leaf parsing/caches and native/VM/ISA changes are deferred.
+**Approved — OFF baseline locally qualified; assessment awaits its commit/release.**
+Drop both GAV experiments and restore the qualified `9b86d8f8f` source/build/API
+baseline, preserving compact RECORD generation, boxed RXAS materialisation,
+shared LR/comment repairs, generic AST construction/manipulation and the original
+unrelated work. Remove experiment-only helpers, selectors, tests and claims;
+retain the existing independent hand targets. No native, codec, ISA or format
+change is included. This is a surgical reviewed restoration, not a reset of the
+worktree or a claim that `9b86d8f8f` is newly qualified without affected checks.
 
-**One algorithm owner, generated hot code:** a finite shared LR-kernel emitter
-produces the generic core body and static grammar bodies with inline actions.
-The private `lllrgen` emitter owns the finite primitive control program. Its
-resulting runtime copies are generated artifacts, not independently maintained
-LR algorithms. Both B-text and RXAS output contain executable actions;
-no runtime recipe-table relabelling or per-field/per-reduction callbacks count
-as this capability. A primitive array/byte/string emitter helper imports only
-`rxfnsb`, is bootstrapped by native B before L core, and is reused by `llgenerate`.
-It stays out of the core runtime module inventory and emitted grammar imports;
-only the generator tool carries it. User generation never invokes `rxc`.
-One top-level parser/report interface binds per parse; existing concrete
-borrowed-parser APIs remain, without per-reduction provider calls.
-`lllrgen.emission(format,module,program:binary,manifest:binary[],static=0,bytes)`
-is received before `run()`; it exposes owned lines, error and output usage.
-Its finite B/RXAS lowerings cover primitive scalar/array/binary access, known
-ABI calls and structured control. The native-B-only build driver
-`rexx/generator/lllr-bootstrap.crexx TEMPLATE OUTPUT` replaces exactly one
-`@LLLR_KERNEL_BODY@` marker and refuses marker/emission/I/O failure. Build the
-primitive module and driver before staging/compiling `lllr`; static mode emits
-a complete stateless RECORD engine, generic mode only the owning runbody.
-The reviewed `lllr.recordengine.key()->binary[]` carries the exact relevant
-grammar/CFG/AST, selected LR/directory and profile/layout manifest, excluding
-lexer bytes. `execute(expose report,reference tables,reference tokens,reference
-plan,ownerid,fuel,entries)->int` fills a caller-owned anchored `recordreport`.
-A result-slot reference is bound after receiving that report; publication assigns
-the existing result once, while finish sets only scalar usage/rejection/
-diagnostic state. The request retains the report, and public `records()` obtains
-its owned result only when asked; no returned-report/extracted-vector cache is
-added. The engine retains no references or request state.
-`lllanguage.compiledactions(canonical,bundle,
-engine,profile,bytes)` pairs that manifest by exact extent/BINEQ once within the
-existing preparation byte allowance and binds its profile epoch. The request
-anchors its actual received tokens, including RXAS's synthetic final newline;
-the generated executor borrows that owner. Existing concrete factories and
-canonical rejection replay remain available.
-This is larger generator/build work: finite emission primitives and fixed control
-structure, not a new general B/IR compiler or another parser implementation.
+First establish the restored optimization-OFF `llrxas` as a usable local
+baseline. Then assess existing supported optimization capabilities for cost,
+completion and output quality before proposing numeric levels. The public text
+optimizer exposes `none|current|ssa`, procedure selection and explicit caps;
+there are no public pass masks or numeric levels. `none` includes parsing,
+validation and rendering and is distinct from raw OFF assembly. Encode compared
+text outputs through the same OFF assembler; ordinary native optimization is a
+separate external legacy control. Keep compiler optimization and prepared
+inlining choices fixed and named rather than crediting them to target cleanup.
 
-Generate one action body per LHS semantic shape, using existing production
-arity/control metadata. Literal selectors, field modes and cardinalities become
-code; field outputs retain declaration order and contiguous occurrence ranges.
-Where captures are needed, one mapped-reduction scan builds wanted-selector
-buckets in request-owned stamped/head/tail and occurrence scratch, then field
-code consumes those buckets in encounter order. Work is O(C+F+output), not F*C
-capture rescanning. Reuse bounded scratch; do not distribute alternatives or
-replicate complete field bodies for every production. Code/output size is bounded
-by the grammar, distinct action descriptions and existing generation limits.
+Use the maintained easy/loop/modification hand panel and existing local/cross/
+numeric compiler targets, plus a bounded existing runtime workload where needed.
+A coarse capability group must respect its prerequisite analyses and rebuilds;
+do not introduce a new algorithm, public level contract or independent optimizer.
+The reviewed cleanup-only seam appends `capabilities='all'`: `all` or `none`
+alone, or a space-separated subset of `values control dead copies assign`,
+rejecting duplicates, unknown names and mixed `all`/`none`. No CLI level or
+`llrxasopt` pass flag is added. `none` runs existing initial facts/admission and
+keeps the original owner: analysis-only, distinct from service engine `none`.
+The groups are mechanisms, not exclusive opcode/effect families:
 
-The generated kernel keeps required provenance, epsilon/identity/group/named
-barriers and error ordering. One local work/entry ledger plus a reported logical
-byte counter precharges stack peaks on actual shifts and zero-RHS pushes, all
-index scratch and output publication before growth. Parser limits remain
-`parse.work`/`tree.entries`; bytes are report-only, not a new parser quota.
-Existing preparation/physical owners retain 64MiB. Caps remain unchanged;
-truthful generated usage/frontiers may differ. Compact rejection uses the canonical diagnostic
-replay with remaining work/entries, never on limits or as fallback success.
-No extra token/source snapshot or escaping temporary reference is introduced.
+- `values`: permutations, ordinary forwarding and aliases, including revisits.
+- `control`: pruning and branch cleanup at every visit, including BR-to-next
+  deletion in `emptymaps`; its signature validation and map coherence remain
+  mandatory through internal `emptymaps(branchcleanup=1)`.
+- `dead`: every dead-value visit; it may also remove point-unreachable code.
+- `copies`: coalescing and late forwarding; `assign`: final assignment.
 
-**Separate typed-leaf consumer:** use the maintained `ast-probe` frozen-AST walk
-with mixed `Entry.name` and `Number.spelling` text fields. Bind one contract per
-frozen AST/schema and one view per selected node; generated getters use literal
-field offsets and required owner/kind/bounds checks, returning owned text without
-name searches or per-field objects. Child/list operations and AST construction
-remain generic. Preserve names, original numeric spelling and exact source spans;
-there is no implicit Number-to-int conversion or fabricated repeated-read reuse.
-Preparation and selected-node binding are part of its measured cost.
-The reviewed API is `tree.textviews(reference expectedSchema,work=1M,bytes=64MiB)`
-after the frozen AST reaches its stable owner; the contract reports status/error,
-usage and kind IDs, and `at(node,kindID)` binds a view with `text(ordinal)`,
-`node()` and `valid()`. Views anchor the storage reference/content identity/
-generation independently of the contract's lifetime. Opt-in `--ast-text-views`
-(default off) emits `.module..ast_textviews(reference tree,work,bytes)` and
-`entry_view.get_name()` / `number_view.get_spelling()` facades over one selected
-node binding. Tool-only `llastviewgen` emits those fragments from primitive
-schema bytes/kind/field arrays, with no generated-runtime helper import.
+Validation, required rebuilds, ownership/quiet/cold/LP1 guards never turn off.
+Liveness remains required for dead/copies, assignment-binding facts for
+copies/assign. Default `all` preserves the existing schedule/output/accounting.
+Start with full current/SSA on easy-1, loop-8, modify-8 and frozen local-G
+(eight jobs); current control/dead on easy-1 and values/copies/assign on loop-8
+(five singleton witnesses); and five current full-minus-one local-G jobs.
+At most three targeted hand interactions may
+explain actual dependency effects, not form a subset matrix. Partial policies
+retain semantic/invariant oracles but need not reach the full hand shape.
+Reuse the unchanged local/cross/numeric guards for final selected combinations.
 
-**Contract checkpoint:** the approved upfront selector is `--record-actions generic|generated` alongside the existing record profile, with generic retained.
-Append `recordactions='generic'` after `records` in `llgenerate.request`; both
-canonical and compact static LR RECORD profiles admit generated actions. CLI
-enum/missing/repeated errors precede source I/O, and output freshness includes
-the selected action mode without changing lexical reuse semantics.
-Append `asttextviews=0` after `recordactions`; the independent boolean CLI flag
-has no value and rejects repeated occurrences before source I/O.
-Exact public binding/result signatures and the private emitter contract require
-coordinator/peer approval before logic. Bind generated code once to the exact
-prepared grammar/table/schema/profile. No LFP/LDP/LRC/RCF/RXBIN change is planned;
-any required format change returns to explicit user decision. Per-reduction
-provider callbacks are not recommended: their frame/selection cost could cancel
-savings. A separately maintained kernel/template or hidden frontend is excluded.
+Defaults remain unchanged: ordinary cleanup 1M work/64MiB, separately bounded
+input preparation and rendering. The explicit assessment **job** tuple is
+1,000,000,000,000 work, 268435456 bytes, 1M entries and 5M input-preparation
+work for every compared engine/policy. This large finite counter allowance
+observes completion; it is not a default increase or automatic retry. A separate
+1200-second wall-clock hang/cancellation guard bounds an attempted job; a
+timeout/limit is reported as incomplete, never useful cleanup. Parser policies,
+logical charged bytes, process RSS and wall time remain distinct observations.
 
-Keep parser and AST work independently reviewable: each receives a self-contained
-minimum-green commit checkpoint for rollback/cherry-pick, without splitting its
-implementation into tiny feature commits. After minimum coherent correctness
-and representative emitted-code review of both,
-STOP for an early matched profiling-off Release comparison before wider QA.
-On the same full-metadata hand/G RXAS pipeline, compare the frozen qualified
-`9b86d8f8f` baseline, the new shared-emitter generic-recipe kernel, and that
-emitter's generated inline actions, isolating kernel extraction from action gain.
-For ASTs, compare named and bound reads on the same built tree, then the actual
-whole consumer including contract/bind/owned-return costs. Keep these effects
-independent; do not invent a combined RXAS/AST mode matrix.
-Report generation/compilation, artifact/load/preparation, first and repeated
-service costs separately. Drop or split a neutral/negative component rather than
-hide cancellation or retain unused machinery. No speed or native-gap claim is
-selected in advance; the research performance exception and finite QA remain.
+Keep profiling off for Release comparisons, the same VM/providers/full-metadata
+policy and frozen source inputs. Report service preparation, first/repeated
+optimization, rendering/publication and complete command cost separately from
+execution of the generated program. Instruction/frame/call/copy/context/branch
+shape and artifact size complement runtime; they do not prove speed. Tiny hands
+are correctness/quality controls, not further tuning targets. Use existing B
+measurement tools; add only a bounded public-service B timing consumer where
+existing drivers cannot expose the duty. Reuse Sieve for runtime only if its
+unchanged emitted profile is admitted; otherwise report that gap without input
+workarounds. Assessment source/harness edits wait for the baseline commit and
+coordinator release.
+No raw measurements/logs, broad QA, new corpus or optimizer implementation is
+commissioned. Propose levels only after the finite evidence is reviewed.
 
 | Stable criterion | Observable outcome / current status |
 |---|---|
-| **GAV-AC01 — generated code, one owner** | One finite kernel emitter serves generic core and static B/RXAS bodies; actions execute as code without per-field/reduction frames, hidden native compilation or a second maintained LR loop. Bootstrap/dependency and code-size bounds are reviewed. **Todo.** |
-| **GAV-AC02 — semantic compatibility** | Existing RECORD values, ordering, captures/cardinalities, spans/provenance and canonical diagnostic replay match independent targets. Generic dynamic parsing, canonical tree/AST construction and manipulation remain available unchanged. **Todo.** |
-| **GAV-AC03 — typed text access** | One frozen-owner contract and one bound view per selected node read the selected mixed-kind text fields at literal offsets, with exact values/spans and stale/wrong-owner/kind/bounds refusal; no numeric conversion, field object or new AST store. **Todo.** |
-| **GAV-AC04 — bounded lifecycle** | Same caps govern preparation, shifts/epsilon, capture indexing and publication; invalid binding, expiry, limits, atomic last-good preservation and valid reuse pass, with truthful usage and no hidden retry/copy. **Todo.** |
-| **GAV-AC05 — early inclusive evidence** | Before wider QA, unchanged-input Release controls report both components' separate end-to-end and cold costs, exact output and emitted shape. Neutral/regressing components stop or split; no cancellation establishes acceptance. **Selected comparisons complete; retain/split/revert decision pending.** |
-| **GAV-AC06 — finite delivery** | After accepting that checkpoint, affected generic/RECORD/AST and fixed RXAS hand/native controls, owning docs and the existing opt-in tool/library delivery closure qualify the accepted scope, with self-contained parser and AST commit checkpoints; broader QA remains separate. **Todo.** |
+| **OPTCAP-AC01 — restored baseline** | Experiment-only product/build/API/test surfaces are removed; retained compact/boxed/generic APIs and unrelated work survive. Affected source/emission and minimum functional controls qualify one local baseline commit. **Done for selected local research OFF qualification.** |
+| **OPTCAP-AC02 — genuine OFF** | Frozen hand/G/native comparisons preserve authored instructions/registers/metadata and independent runtime results through `llrxas` without analysis/optimization. Its service and command boundaries are explicit. **Done for the selected core/record/AST/selector/IO, fixed OFF and installed-consumer controls; no wider qualification is inferred.** |
+| **OPTCAP-AC03 — capabilities and completion** | Existing engines and any reviewed dependency-respecting diagnostic groups report changed/keep/refusal/limit/timeout, exact selected caps and useful output shape on the fixed controls. No new algorithm/default/level is implied. **Todo.** |
+| **OPTCAP-AC04 — separate costs and benefit** | A bounded profiling-off Release assessment distinguishes optimizer/build cost from emitted-program runtime, retains independent outputs/hand targets and reports structural residuals plus negative/noisy outcomes. **Todo.** |
+| **OPTCAP-AC05 — reviewed disposition** | Recommend measured capability groupings/possible levels and remaining gaps, with no automatic implementation; reconcile owning docs, delete scratch and commit only the reviewed local scope. **Todo.** |
 
 | Stable step | Status, dependencies and boundary |
 |---|---|
-| **GAV-STEP01 — done** | Approval and coordinator/peer review cover the exact selector/binding/emitter and frozen-view contracts, source ownership, independent hand shapes, code-size/bootstrap bounds and emitted-code ceiling before product logic; AC01–06. |
-| **GAV-STEP02 — HOLD** | Ordinal-text runtime/direct unit and parser/AST minimum local checks pass. Selected static hand/G outputs are byte-identical, and the matched Release comparisons are complete: generated RXAS actions show only a modest selected benefit, while the bind-inclusive AST consumer is slower. Await the user's retain/split/revert decision before broader QA; no pre-verdict tuning or harness changes. Other acceptance criteria remain open; depends STEP01, AC01–05. |
-| **GAV-STEP03 — todo** | Only after accepting the checkpoint, complete finite affected checks and opt-in delivery, reconcile docs, remove scratch and commit accepted closeout; depends STEP02, AC01–06. |
+| **OPTCAP-STEP01 — done** | Explicit experiment paths and claims are withdrawn, retained API/build closure has review, and selected OFF/core/hand/installed checks pass for the local baseline commit. Assessment edits await that commit and coordinator release; AC01–02. |
+| **OPTCAP-STEP02 — todo** | Freeze the finite inputs, exact diagnostic job caps/group interface and clocks; perform the coarse existing-capability/completion/output/runtime assessment without changing defaults; depends STEP01, AC03–04. |
+| **OPTCAP-STEP03 — todo** | Review the bounded findings and level proposal, retain limitations, remove scratch and commit the accepted documentation/harness scope; broader optimizer work needs its own selected contract; depends STEP02, AC05. |
+
+<a id="current-proposal--generated-actions-and-typed-text-views"></a>
+<a id="current-action--generated-actions-and-typed-text-views"></a>
+
+## Withdrawn experiment — generated RECORD actions and typed text views
+
+The GAV trial produced executable B/RXAS inline semantic actions from one shared
+finite kernel emitter, retained generic parsing/AST behavior and passed selected
+minimum semantic/lifecycle controls. Its early matched hand/G comparison found
+only marginal end-to-end parser benefit against additional generator/bootstrap,
+code-size and grammar-compilation cost. Frozen-AST ordinal views and generated
+facades were correct in selected controls, but contract/node binding plus checked
+reads cost more in the actual inclusive consumer. These findings do not establish
+CPU shares or a general impossibility of specialization.
+
+The user selected withdrawal of **both** components and restoration of `9b86d8f8f`.
+The experiments' API signatures/selectors are not baseline capabilities. Retain
+the independent generic AST/record contracts and earlier qualified compact/boxed
+repairs. Reopen either idea only for a different demonstrated consumer with a
+credible inclusive benefit that repays generation, binding, lifetime, resource
+and maintenance costs; do not repeat the same trial or tune it by default.
+
+- **GAV-AC01–04:** selected minimum implementation/semantic/view/lifecycle evidence
+  was obtained; the capability is withdrawn, not fully accepted.
+- **GAV-AC05:** early inclusive evidence and the user disposition are complete.
+- **GAV-AC06:** wider delivery qualification was not undertaken; withdrawn.
+- **GAV-STEP01:** contract review complete. **GAV-STEP02:** minimum checks and early
+  comparison complete. **GAV-STEP03:** acceptance closeout superseded by OPTCAP
+  restoration; no broader GAV QA is commissioned.
 
 <a id="current-action--partial-materialisation-rollback"></a>
 

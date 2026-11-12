@@ -1972,56 +1972,6 @@ containing `LL_AST_FIELD`. An expired or replaced tree raises an `ERROR` signal 
 `LL_AST_OWNER`; `valid()` lets you check a handle first. Use `count()` or the returned handle's
 `valid()` when an optional child may be absent.
 
-### Bind ordinal text views
-
-`views = tree.textviews(reference expectedSchema,work=1000000,bytes=67108864)`
-prepares one text-access contract after the frozen tree has reached its stable
-owning variable. Check `status()` (`0` complete, `2` resource refusal, `3` contract
-failure), `error()`, `usedwork()` and `usedbytes()`. The expected existing AST
-schema must match ordered kinds, field names, text-versus-child shape and
-cardinalities; capture selectors may differ. Preparation owns its kind metadata
-and uses the explicit work/logical-byte allowance independently of parsing.
-
-Cache `kind = views.kindid('Entry')`, then bind one selected node with
-`value = views.at(node,kind)`. `value.text(1)` reads the first declared field;
-for the maintained AST fixture this is `Entry.name`, while `Number.spelling`
-is also ordinal one. Text stays text, including spelling such as `007`; no
-numeric conversion is implied. Mixed nodes are supported, but reading a child
-field or invalid ordinal as text signals `LL_AST_FIELD`. A wrong kind signals
-`LL_AST_KIND`; foreign, expired or replaced owners signal `LL_AST_OWNER`.
-
-The small view retains the same weak AST owner and snapshot/generation, not the
-preparation contract. `valid()` checks that binding; `node()` returns the existing
-generic node for spans, children and manipulation. Releasing the contract is
-safe; releasing or replacing the owning tree is not. Getters perform one checked
-ordinal operation and return ordinary owned strings, without copying the AST
-source or node arrays or allocating a field object. They introduce no getter
-quota or quota mutation. Actual call/inlining and bind-inclusive cost require
-consumer measurement; no speed or zero-copy string guarantee follows from this API.
-
-With `--ast-text-views`, a generated module also exports the
-`.MODULE..ast_textviews(reference tree,work=1000000,bytes=67108864)` factory and
-one `KIND_view` class for each distinct text-bearing kind. For the maintained
-AST fixture:
-
-```rexx
-access = .ast_fixture..ast_textviews(reference tree)
-if access.status() <> 0 then say access.error()
-else do
-  entry = access.entry(tree.root().child('items',1))
-  say entry.get_name()
-end
-```
-
-Prepare that factory once for each independent consumer, then bind one view per
-selected node. `number(node).get_spelling()` similarly reads the original Number
-text; `node()` returns the generic handle for other fields and operations. The
-facade reports `status`, `error`, `usedwork` and `usedbytes`; expected-schema
-copying and contract preparation share its supplied allowances. Generated
-getters use literal ordinals, with no numeric conversion or per-field object.
-Generic AST construction and manipulation remain available. Measure preparation,
-binding and owned text returns together before drawing a performance conclusion.
-
 ### Calculate facts about a tree
 
 An **analysis** calculates information about a tree without changing it. For
@@ -3851,7 +3801,7 @@ Messages identify the original grammar file and source location.
 
 ```text
 rxlang specification.crexx [--rxas|--graph] [--records canonical|compact]
-       [--record-actions generic|generated] [--ast-text-views] [--limit name=count]
+       [--limit name=count]
        [--lexer-in PATH] [--lexer-out NEWPATH] [--lexer-workers 0|1|2|4|8]
 rxlang --limits
 ```
@@ -3884,18 +3834,6 @@ the canonical grammar, raw-tree or AST interfaces. Compact construction must
 succeed under the existing generation limits; input requests never rebuild LR
 tables or silently choose another profile. Missing or unknown selector values
 and repeated selectors are usage errors.
-
-`--record-actions` selects RECORD semantic execution for static nonregional LR
-grammars. The default `generic` reads prepared numeric recipes. `generated`
-emits executable actions for the selected canonical or compact RECORD profile;
-ordinary tree/AST construction and manipulation stay generic. This selector
-appears at most once and requires exactly `generic` or `generated`. It does not
-change lexical matching or permit input requests to rebuild parser tables.
-
-`--ast-text-views` opts into generated text-view facades for the declared AST
-schema. It defaults off, takes no value and appears at most once. This option
-is independent of RECORD actions; AST construction and child/list operations
-retain their generic APIs.
 
 `--lexer-workers` selects cold DFA construction: 0 is serial (the command's
 default), while 1, 2, 4 and 8 use that many local worker shards. An explicit
@@ -4209,11 +4147,7 @@ end
 
 Here source is `.binary`. Formats are `rxas`, `crexx` and `graph`; optional
 arguments are `limits=.lllimits..policy()`, `rxl=0`, `bytes=67108864`, and a
-trailing optional `lexical=.binary` followed by `workers=0` (0, 1, 2, 4 or 8),
-`records='canonical'` (`canonical` or `compact`) and
-`recordactions='generic'` (`generic` or `generated`), followed by
-`asttextviews=0`. These selectors have the same meaning as `--records`,
-`--record-actions` and `--ast-text-views`.
+trailing optional `lexical=.binary` followed by `workers=0` (0, 1, 2, 4 or 8).
 Set `rxl=1` for a short-form specification whose OPTIONS header is optional;
 the command selects this automatically for `.rxl` filenames. `filename` supplies
 the logical source name for diagnostics and does not open a file.

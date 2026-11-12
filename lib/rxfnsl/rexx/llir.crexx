@@ -2393,11 +2393,6 @@ writer: class
   finish: method = .llir..output
     if _depth <> 0 & _error = '' then _error = 'LL_IR_EMITTER: unclosed indentation'
     return .llir..output(_chunks,_origins,_bytes,_error)
-  /** Bytes already admitted to this writer, without constructing an output
-   * snapshot. A refused append does not increase the retained byte count.
-   * @return Current exact output-byte ledger, including admitted newlines. */
-  bytes: method = .int
-    return _bytes
   error: method = .string
     return _error
 
