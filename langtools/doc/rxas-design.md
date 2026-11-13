@@ -459,6 +459,17 @@ records the selected local macOS ARM64 qualification: fixed family/physical,
 independent runtime, limit/reuse and installed command/library consumers. This
 does not establish whole-compiler, other-platform, sanitizer or release coverage.
 
+Reverse-use observations are prepared once per actually requested payload
+domain, independently of the domains needed by transfer/absence/lifetime facts.
+The cheap reachable direct-reference escape census remains at the existing
+use-family frontier before those consumers' isolation checks; it does not
+change earlier permutation/guard eligibility. Each requested domain retains
+all visible pointer coordinates, metadata/TRACE, call-window and boundary
+observations in their original order. Census and domain readiness belong to
+the exact immutable session and are published only after complete success.
+Existing call-window expansion, count/alias guards and reverse-use scans remain;
+this demand separation introduces no coarser alias rule or cached unknown fact.
+
 Before optional deletion, one bounded original-address view of those resolved
 cells and cached metadata is admitted by private `llbincodec.validate`. This
 shares the common codec's resolved materialization and existing inline-metadata
@@ -488,11 +499,11 @@ parent ledger: child queries transfer their cumulative delta after returning.
 Do not interpret a cancellation's parent work total as live proof progress or
 derive CPU cost per work unit from it. Normal completed queries and resource
 refusals settle their child spending under the same enclosing allowance.
-The maintained generated G input and Sieve refuse without an image at the
-ordinary 1M optimizer-work cap. Larger requests require explicit allowances:
-the manual Sieve performance request completes at 2M, while G still refuses.
+The ordinary 1M optimizer-work cap is a regression/resource screen, not a
+promise to admit every larger input. Larger requests may select explicit
+allowances; changes in analysis work can change which inputs fit a given cap.
 Only the maintained multi-procedure comparison QA aggregate selects 2M work;
-the manual performance request changes no QA or service default. There is no
+manual performance requests change no QA or service default. There is no
 automatic scaling, retry or completion guarantee. Assembly cost and program
 runtime are distinct; no general speed or native-gap closure is claimed.
 

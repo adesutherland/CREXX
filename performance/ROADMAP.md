@@ -130,9 +130,9 @@ investigation and practical acceptance remain open. The
 [authoritative toolchain plan](../research/level-l/toolchain/PLAN.md#current-action--fast-legacy-equivalent-rxas-level-1)
 owns the full native-family Level L fast path, separate optimizer caps,
 early practical checkpoint and selected local family/physical/runtime/delivery
-qualification. The final image refuses both the maintained generated G input
-and Sieve at the ordinary 1M optimizer cap. A separate explicit 2M manual
-performance request admits Sieve; G still refuses. Only the comparison QA
+qualification. The ordinary 1M optimizer cap is a regression/resource screen,
+not a promise to admit every larger input; qualified work reductions may change
+which inputs fit. Larger manual requests remain explicit. Only the comparison QA
 aggregate selects 2M in maintained tests; defaults stay at 1M/64MiB, with no
 automatic scaling or retry. Assembly cost and emitted-program runtime remain
 separate, without a general speed or native-gap claim. Unused canonical pool entries may

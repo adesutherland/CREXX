@@ -86,7 +86,7 @@ affected finite panel once. Pure L changes add no sanitizer/platform campaign.
 
 | Stable criterion | Observable acceptance / current status |
 |---|---|
-| **SCALE-AC01 — causal diagnosis** | Identify concrete source/site demand, graph/representation repetition and necessary semantic duty; distinguish unique nodes, visits, metered work, CPU, elapsed and RSS. PHI path amplification, accidental receiver copies and interrupted-child accounting are explained; the larger core's remaining persistent-resolution-depth refusal needs its own causal chain. **Open.** |
+| **SCALE-AC01 — causal diagnosis** | Identify concrete source/site demand, graph/representation repetition and necessary semantic duty; distinguish unique nodes, visits, metered work, CPU, elapsed and RSS. PHI path amplification, receiver copies, interrupted-child accounting, recursive component histories and transfer-mask/use-demand conflation have concrete causal explanations. **Met for the selected drivers; full-corpus findings remain open.** |
 | **SCALE-AC02 — shared repair and correctness** | Selected coherent repairs preserve general IR/RXAS consumers, independent graph/handwritten targets, cycle/provisional/alias semantics, exact-owner lifecycle and atomic refusal at unchanged ordinary allowances. First shared projection/borrow prototype passes the focused generic/IR graph, public service and eight finite family groups. Further repairs retain affected checks; lost precision or disabled families are explicit. **Open for the full increment.** |
 | **SCALE-AC03 — material practical comparison** | Profiling-off Release comparisons on unchanged frozen inputs show material inclusive elapsed improvement, with work/storage/quality and worst-module costs distinguished. Instrumented or microkernel results alone are insufficient. **Open.** |
 | **SCALE-AC04 — decisive self-application** | Native-built repaired implementation assembles its actual frozen candidate source closure to generation 1; that linked tool runs the independent G control and assembles the same corpus to generation 2; generation 2 links/runs correctly. Report whole-build and worst-module elapsed/CPU/RSS and output differences. Frozen old-source comparisons are a separate lane. **Open.** |
@@ -96,7 +96,7 @@ affected finite panel once. Pure L changes add no sanitizer/platform campaign.
 |---|---|
 | **SCALE-STEP01** | **Done for the first repair:** baseline and unrelated work preserved; initial causal model, shared projection contract and independent targets reviewed; serves AC01/05 without closing new depth attribution. |
 | **SCALE-STEP02** | **In progress:** first projection/borrow prototype has focused correctness and representative Release evidence; diagnose and repair the remaining core depth limit before full practical acceptance. Coherent reviews/commits preserve each useful candidate; depends STEP01, serves AC01–03/05. |
-| **SCALE-STEP03** | **Todo:** affected finite QA, complete frozen-corpus comparison and true candidate two-generation self-build; depends STEP02, serves AC02–04. |
+| **SCALE-STEP03** | **In progress:** affected finite QA passes for the three coherent repair blocks; complete frozen-corpus comparison and true candidate two-generation self-build remain. Depends STEP02, serves AC02–04. |
 | **SCALE-STEP04** | **Todo:** reconcile durable contracts and recommend selective product integration or rejection; depends STEP03, serves AC05 without implying wider qualification. |
 
 <a id="current-action--fast-legacy-equivalent-rxas-level-1"></a>
@@ -263,9 +263,9 @@ family/hand and opt-in installed command/fresh-library closure, then reconcile
 owning docs, delete scratch and commit the coherent block. Pure B/L/shared-kernel
 work does not commission native/platform/sanitizer or whole-compiler matrices.
 The selected local early checkpoint is complete and OFF identity/accounting
-holds. On the final qualified image, both Sieve and the maintained generated G
-input refuse cleanly at the unchanged default optimizer cap. The explicit 2M
-manual request admits Sieve; G still refuses at that cap. Larger jobs require
+holds. The unchanged default optimizer cap is a regression/resource screen,
+not a promise to admit every larger input; qualified work reductions may change
+which inputs fit. Larger jobs require
 explicit allowances, with no automatic scaling, retry or completion guarantee.
 Assembly cost and emitted-program runtime remain separate. Performance
 observations apply only to the exact qualified image and explicit request
@@ -328,10 +328,31 @@ storage/guard recursion bound stay unchanged; this is not a depth-cap increase.
 An independent deep mixed-state constant witness, existing alias/cycle/guard/
 refusal controls, public service, eight finite family groups and retained SSA
 confidence panel pass at unchanged ordinary allowances. Representative completed
-outputs remain byte-identical. The frozen Release core and complete
-self-application practical checks remain open. Separately assess the identified eager call-window/
+outputs remain byte-identical. The frozen Release core completes with the
+component barrier removed; complete self-application practical checks remain
+open. Separately assess the identified eager call-window/
 domain use census after the capability barrier is removed; do not infer that
 flattening recursion alone resolves the remaining dense-demand cost.
+
+**SCALE requested-domain use preparation — implemented, scoped checks complete.**
+Transfer-fact coverage is not a demand to construct reverse-use observations
+for every payload domain. Separate the existing reachable direct-reference
+escape census from component solving at the old use-family frontier; do not
+advance it into earlier permutation/guard decisions. Existing use-consuming
+families prepare that cheap census, then `selectuses` requests complete uses
+for its actual domain. Keep every original row, operand, metadata/TRACE, call
+coordinate and boundary observation for that domain, including observations
+through other pointer coordinates. Use the existing readiness scalar as a
+bitset: nine completed-domain bits and a separate bit for completed census.
+Set each bit only after complete success and retain append-only use IDs/indexes.
+Keep the transfer-fact mask, call-window guards/count query ordering, alias
+obligations, unknown incompleteness and owner/refusal semantics. Do not cache a
+first provisional UNKNOWN or add a range framework/solver. Validate output
+differences against existing positive/negative handwritten targets, then compare
+the same frozen Release core before complete self-application. Existing public
+service and eight family groups pass; frozen G, inline-support and core images
+remain byte-identical with materially reduced completed work/storage and elapsed.
+The actual-source two-generation closure remains the decisive open check.
 
 ### Follow-up after the current build checks
 

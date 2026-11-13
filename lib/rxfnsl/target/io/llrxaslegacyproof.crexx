@@ -84,6 +84,8 @@ session: class
   _observing = .int
   _scope = .string
   _reported = .int
+  /* Bits1..256 mark complete uses for domains1..9;512 marks the separate
+   * completed direct-reference escape census at the use-family frontier. */
   _usesready = .int
   _usevalue = .int[]
   _userow = .int[]
@@ -1245,27 +1247,51 @@ session: class
     do i = first to count; _vhead[i] = 0; _vmarks[i] = 0; _vqueue[i] = 0; end
     return 1
   read: method = .int
-    arg state = .int, selected = .int, mask = .int, rowid = .int, ordinal = 0, kind = 0
+    arg state = .int, selected = .int, mask = .int, rowid = .int, domain = .int, ordinal = 0, kind = 0
     if selected < 1 then return 1
+    bit = 2 ** (domain - 1)
+    if _wanted[domain] = 0 | (mask <and> bit) = 0 then return 1
     root = storage(state,_reglocation[selected])
-    bit = 1
-    do domain = 1 to 9
-      if _wanted[domain] & (mask <and> bit) <> 0 then do
-        value = 0; if root > 0 then value = component(state,root,domain)
-        if wordpos(_status,'invalid limit') > 0 then return 0
-        if charge(1,48) = 0 then return 0
-        id = _usevalue[0] + 1; _usevalue[id] = value; _userow[id] = rowid; _usereg[id] = selected
-        _useordinal[id] = ordinal; _usedomain[id] = domain; _usekind[id] = kind
+    value = 0; if root > 0 then value = component(state,root,domain)
+    if wordpos(_status,'invalid limit') > 0 then return 0
+    if charge(1,48) = 0 then return 0
+    id = _usevalue[0] + 1; _usevalue[id] = value; _userow[id] = rowid; _usereg[id] = selected
+    _useordinal[id] = ordinal; _usedomain[id] = domain; _usekind[id] = kind
+    return 1
+  /** Complete the old reachable direct-reference escape census before any
+   * use-consuming family tests isolation. Earlier permutation/guard decisions
+   * retain their original escape frontier. No point fact is requested here. */
+  prepareuses: method = .int
+    if (_usesready <and> 512) <> 0 then return _status = 'ok'
+    if histories() = 0 then return 0
+    held = dereference _epoch; machine = dereference _stream; graph = dereference _index
+    i = .int; j = .int; rowid = .int; state = .int; at = .int; selected = .int; mask = .int; semantics = .int
+    do i = 1 to held.rows()
+      if charge(1) = 0 then return 0
+      rowid = held.row(i); state = point(rowid); if state = 0 then iterate
+      if graph.reachable(held.block(rowid)) = 0 then iterate
+      if machine.kind(rowid) <> 'instruction' then iterate
+      at = descriptor(machine.opcode(rowid)); if at = 0 then return 0
+      semantics = _descriptors[at + 4]
+      do j = 1 to machine.arity(rowid)
+        selected = rowreg(rowid,j); if selected = 0 then iterate
+        mask = _descriptors[at + 24 + (j - 1) * 3]
+        if mask = 0 & (_descriptors[at + 61] <and> (2 ** (j - 1))) <> 0 then mask = 511
+        if (semantics <and> 64) <> 0 & mask <> 0 then _escape[selected] = 1
       end
-      bit = bit * 2
     end
+    if _status <> 'ok' then return 0
+    _usesready = _usesready <or> 512
     return 1
   /** Actual reads include implicit count windows and metadata observations.
    * A fallthrough boundary consumes its live frame; a real return does not
-   * manufacture an observation of unrelated owned locals. */
+   * manufacture an observation of unrelated owned locals. Each requested
+   * domain retains the original observation order and appends stable use IDs. */
   uses: method = .int
-    if _usesready then return _status = 'ok'
-    if histories() = 0 then return 0
+    arg domain = .int
+    bit = 2 ** (domain - 1)
+    if (_usesready <and> bit) <> 0 then return _status = 'ok'
+    if prepareuses() = 0 then return 0
     held = dereference _epoch; machine = dereference _stream; graph = dereference _index
     i = .int; j = .int; rowid = .int; at = .int; selected = .int; state = .int; ordinal = .int; mask = .int
     guard = .int; count = .int; visible = .int
@@ -1275,15 +1301,15 @@ session: class
       if graph.reachable(held.block(rowid)) = 0 then iterate
       if machine.kind(rowid) <> 'instruction' then do
         if _rowregister[i] > 0 then do
-          if read(state,_rowregister[i],_rowmask[i],rowid,0,1) = 0 then return 0
+          if read(state,_rowregister[i],_rowmask[i],rowid,domain,0,1) = 0 then return 0
         end
         else if _rowregister[i] < 0 then do
-          do selected = 1 to _regbank[0]; if read(state,selected,511,rowid,0,1) = 0 then return 0; end
+          do selected = 1 to _regbank[0]; if read(state,selected,511,rowid,domain,0,1) = 0 then return 0; end
         end
         do j = 1 to machine.arity(rowid)
           selected = rowreg(rowid,j)
           if selected > 0 & machine.kind(rowid) <> '.inlinedprivate' then do
-            if read(state,selected,511,rowid,0,1) = 0 then return 0
+            if read(state,selected,511,rowid,domain,0,1) = 0 then return 0
           end
         end
         iterate
@@ -1295,19 +1321,19 @@ session: class
         mask = _descriptors[at + 24 + (j - 1) * 3]
         readkind = 0
         if mask = 0 & (_descriptors[at + 61] <and> (2 ** (j - 1))) <> 0 then do; mask = 511; readkind = 2; end
-        if (semantics <and> 64) <> 0 & mask <> 0 then do; _escape[selected] = 1; mask = 511; end
-        if mask > 0 then do; if read(state,selected,mask,rowid,j,readkind) = 0 then return 0; end
+        if (semantics <and> 64) <> 0 & mask <> 0 then mask = 511
+        if mask > 0 then do; if read(state,selected,mask,rowid,domain,j,readkind) = 0 then return 0; end
       end
       implicit = _descriptors[at + 3]
       if implicit >= 3 & implicit <= 5 then do
         selected = reg(0,implicit - 3)
-        if selected > 0 then do; if read(state,selected,1,rowid,0) = 0 then return 0; end
+        if selected > 0 then do; if read(state,selected,1,rowid,domain,0) = 0 then return 0; end
       end
       if _descriptors[at + 55] then do
         ordinal = held.ordinal(rowid)
         do selected = 1 to _regbank[0]
           if _regbank[selected] <> 0 | _regnumber[selected] >= machine.minowned(_body) then do
-            if read(state,selected,511,rowid,0,2) = 0 then return 0
+            if read(state,selected,511,rowid,domain,0,2) = 0 then return 0
           end
           else if _callbase[ordinal] >= 0 & _regnumber[selected] > _callbase[ordinal] then do
             versionsref = reference _versions; versions = dereference versionsref
@@ -1317,7 +1343,7 @@ session: class
               if _literalvalue[count] < 0 then visible = 1
               else visible = visible | _literalvalue[count] >= _regnumber[selected] - _callbase[ordinal]
             end
-            if visible then do; if read(state,selected,511,rowid,0,2) = 0 then return 0; end
+            if visible then do; if read(state,selected,511,rowid,domain,0,2) = 0 then return 0; end
           end
         end
       end
@@ -1330,11 +1356,12 @@ session: class
       do selected = 1 to _regbank[0]
         visible = boundary = 'fallthrough' | boundary = 'unknown' | _regbank[selected] <> 0 | _escape[selected]
         if _regbank[selected] = 0 & _regnumber[selected] >= machine.minowned(_body) then visible = 1
-        if visible then do; if read(state,selected,511,held.edgerow(i),0,3) = 0 then return 0; end
+        if visible then do; if read(state,selected,511,held.edgerow(i),domain,0,3) = 0 then return 0; end
       end
     end
     if indexvalues() = 0 then return 0
-    _usesready = 1
+    if _status <> 'ok' then return 0
+    _usesready = _usesready <or> bit
     return 1
   /** Return every read reached through a PHI dependence. Unknown point
    * storage on the same physical coordinate is an explicit incomplete use. */
@@ -1342,7 +1369,7 @@ session: class
     arg value = .int, selected = .int, domain = .int
     _selectedcount = 0; _selectedcomplete = 1
     if value < 1 then return 0
-    if uses() = 0 then return 0
+    if uses(domain) = 0 then return 0
     if indexvalues() = 0 then return 0
     _generation = _generation + 1; _vmarks[value] = _generation
     head = 1; tail = 1; _vqueue[1] = value
@@ -1718,7 +1745,7 @@ session: class
   typedcopies: method = .int
     arg edits_ref = reference .llrxasmachine..edits
     if _candidate[15] = 0 then return 0
-    if uses() = 0 then return 0
+    if prepareuses() = 0 then return 0
     held = dereference _epoch; machine = dereference _stream; changed = 0
     do i = 1 to held.rows()
       rowid = held.row(i); if editable(rowid) = 0 then iterate
@@ -1742,7 +1769,7 @@ session: class
   producers: method = .int
     arg edits_ref = reference .llrxasmachine..edits
     if _candidate[16] = 0 then return 0
-    if uses() = 0 then return 0
+    if prepareuses() = 0 then return 0
     held = dereference _epoch; machine = dereference _stream; plans = dereference edits_ref
     changed = 0
     do i = 1 to held.rows() - 1
@@ -1778,7 +1805,7 @@ session: class
   comparebranches: method = .int
     arg edits_ref = reference .llrxasmachine..edits
     if _candidate[22] = 0 then return 0
-    if uses() = 0 then return 0
+    if prepareuses() = 0 then return 0
     held = dereference _epoch; machine = dereference _stream; plans = dereference edits_ref
     i = .int; j = .int; k = .int; compare = .int; branch = .int; fused = .int; left = .int; right = .int; count = .int; use = .int; ordinal = .int; at = .int
     banks = .int[]; values = .int[]; changed = 0
@@ -2063,7 +2090,7 @@ session: class
   placements: method = .int
     arg edits_ref = reference .llrxasmachine..edits
     if _candidate[17] = 0 then return 0
-    if uses() = 0 then return 0
+    if prepareuses() = 0 then return 0
     held = dereference _epoch; machine = dereference _stream; plans = dereference edits_ref
     i = .int; j = .int; copied = .int; derived = .int; source = .int; destination = .int; at = .int; copyat = .int; use = .int; valid = .int; stop = .int; ordinal = .int
     changed = 0
@@ -2202,7 +2229,7 @@ session: class
   joinedkeys: method = .int
     arg edits_ref = reference .llrxasmachine..edits
     if _candidate[24] < 2 then return 0
-    if uses() = 0 then return 0
+    if prepareuses() = 0 then return 0
     held = dereference _epoch; machine = dereference _stream; plans = dereference edits_ref
     i = .int; j = .int; k = .int; candidate = .int; seed = .int; destination = .int; source = .int; fresh = .int
     cached = .int; extent = .int
@@ -2309,7 +2336,7 @@ session: class
   stringliterals: method = .int
     arg edits_ref = reference .llrxasmachine..edits
     if _candidate[25] < 2 then return 0
-    if uses() = 0 then return 0
+    if prepareuses() = 0 then return 0
     held = dereference _epoch; machine = dereference _stream; plans = dereference edits_ref
     banks = .int[]; values = .int[]
     i = .int; j = .int; candidate = .int; seed = .int; source = .int; destination = .int
