@@ -128,7 +128,10 @@ validation or runtime behavior. Read only what the task needs:
 - `docs/ai-context/{RXAS_ASSEMBLER,RXLINK_LINKER,RXVM_INTERPRETER,RXPP_PREPROCESSOR,CREXX_LIBS,CREXX_ASAN_TESTING}.md`.
 
 For Level B `.rexx`/`.crexx` edits, start with the B authoring guide and copy
-referenced repository patterns. For ADDRESS, use the current environment
+referenced repository patterns. Follow its fixed-vocabulary rule: internal tag
+membership uses strict scalar comparisons or existing numeric codes, and ordinal
+decoding preserves explicit mappings/sentinels rather than general `WORDPOS`.
+Retain BIFs for genuine text/list processing. For ADDRESS, use the current environment
 object/function protocol and `rxvml_address_register_callback_environment` in
 the VM guide; the old command-only callback is retired. `:name` and `${name}`
 are compiler auto-expose anchors; the environment owns their command meaning.

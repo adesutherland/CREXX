@@ -90,7 +90,7 @@ edgeprofile: class
     if mutable() = 0 then return
     graph = dereference _owner
     if op < 1 | op > graph.operations() then do; call reject('invalid','LL_IR_EDGE_ID: operation outside owner'); return; end
-    if role = '' | wordpos(phase,'none before partial after unknown') = 0 | (complete <> 0 & complete <> 1) then do
+    if role = '' | (phase \== 'none' & phase \== 'before' & phase \== 'partial' & phase \== 'after' & phase \== 'unknown') | (complete <> 0 & complete <> 1) then do
       call reject('invalid','LL_IR_EDGE: invalid role, phase or completeness'); return
     end
     operation = graph.operation(op); store = dereference graph.storage(); block = store.get(3,op,2)

@@ -153,8 +153,8 @@ boundaries are recorded in that plan. Ordinary allowances and handwritten
 targets remain unchanged; native RXAS supplies a bounded scaling reference,
 not an infallible correctness oracle. Larger modules still require substantial
 per-module resident memory and seconds or minutes, with Darwin peak footprint
-distinct from RSS and logical bytes. General LB-COPY-01 and LFAST-BIF follow-ups
-remain future work; this is bounded macOS ARM64 research qualification. The
+distinct from RSS and logical bytes. General LB-COPY-01 remains future work;
+this is bounded macOS ARM64 research qualification. The
 [authoritative toolchain plan](../research/level-l/toolchain/PLAN.md#current-action--fast-legacy-equivalent-rxas-level-1)
 owns the full native-family Level L fast path, separate optimizer caps,
 early practical checkpoint and selected local family/physical/runtime/delivery
@@ -172,6 +172,22 @@ avoid derivation/AST construction for physical RXAS; request-local comment
 preparation shares exact shields and filters opener candidates. Those repairs
 retain grammar/source/metadata identity, atomic lifecycle and unchanged
 allowances, with selected local generic/library/fixed RXAS qualification.
+
+**LFAST-BIF-01 — selected closed-tag family locally qualified.** The
+[current COSTNEXT action](../research/level-l/toolchain/PLAN.md#current-action--bounded-cost-and-inliner-feasibility)
+owns the completed bounded profile, coherent source repair and finite affected
+qualification. Sixteen status sites plus 87 closed-tag sites across ten named
+owners use strict comparisons, existing numeric tags or exact ordinal dispatch,
+preserving semantics, binary output and all four public ledgers. Matched
+ordinary Release G/costly-input checks support retaining the source execution-cost
+repair; large resource costs remain, with RSS, Darwin peak footprint and logical
+bytes distinct. The prior SCALE complete self-build result was not rerun here.
+This is not a repository-wide BIF purge or a native compiler change. The
+[owning LFAST-BIF record](../research/level-l/toolchain/PLAN.md#lfast-bif-01)
+keeps the three dynamic policy-name searches explicit and owns the unselected
+LFAST-POLICY-INDEX-01 and LFAST-STATUS-CODE-01 options. COSTNEXT's bounded
+three-target old-inliner feasibility step is ready; wider inliner acceptance,
+aggregate getter/copy implementation and full integration remain separate.
 
 The native H01 all-alias common-delta/frame-rebasing repair and VM BCTP
 ignored-overflow continuation repair are locally qualified by independent

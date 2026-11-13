@@ -8,7 +8,7 @@ import llprepared
 
 admission: procedure = .string
   arg name = .string, form = .string, opening = .string, closing = .string, keep = .int
-  if name = '' | wordpos(form,'line block nested') = 0 | opening = '' | (keep <> 0 & keep <> 1) then return 'LL_COMMENT_CONTRACT: require a named line/block/nested form, nonempty opener and keep flag 0 or 1'
+  if name = '' | (form \== 'line' & form \== 'block' & form \== 'nested') | opening = '' | (keep <> 0 & keep <> 1) then return 'LL_COMMENT_CONTRACT: require a named line/block/nested form, nonempty opener and keep flag 0 or 1'
   if form <> 'line' & (closing = '' | opening == closing) then return 'LL_COMMENT_CONTRACT: block/nested delimiters must be nonempty and distinct'
   if form = 'line' & (closing <> '' | pos('0A'x,opening) > 0 | pos('0D'x,opening) > 0) then return 'LL_COMMENT_CONTRACT: line comments have one opener without CR/LF and no closer'
   return ''
@@ -577,7 +577,14 @@ processor: class
       if spend(6) = 0 then return 0
       _openers[entry] = _rules.opening(entry); _closers[entry] = _rules.closing(entry)
       _openlengths[entry] = openingbytes; _closelengths[entry] = closingbytes
-      form = _rules.form(entry); _formcodes[entry] = wordpos(form,'line block nested'); _keepflags[entry] = _rules.keep(entry)
+      form = _rules.form(entry)
+      select
+        when form == 'line' then _formcodes[entry] = 1
+        when form == 'block' then _formcodes[entry] = 2
+        when form == 'nested' then _formcodes[entry] = 3
+        otherwise _formcodes[entry] = 0
+      end
+      _keepflags[entry] = _rules.keep(entry)
       if _rules.custom(entry) = 0 then do
         if defaultgroup = 0 then do
           _groupcount = _groupcount + 1; defaultgroup = _groupcount; _groupcustom[defaultgroup] = 0

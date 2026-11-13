@@ -834,9 +834,11 @@ binding: class
     return .llrxasrecords..record(item.kind(),item.mnemonic(),item.procedure(),item.start(),item.finish(),fields)
 
   fastfailure: method = .llrxasassemble..result
+    state = .string
     if _fastready = 0 then return .result(_fuel.status(),_fuel.error(),_fuel.offset(),_fuel.usedwork(),_fuel.usedbytes())
     machine_ref = reference _machine; machine = dereference machine_ref
-    if wordpos(machine.status(),'invalid limit') > 0 then return .result(machine.status(),machine.message(),0,_fuel.usedwork(),_fuel.usedbytes(),,machine.usedwork(),machine.usedbytes())
+    state = machine.status()
+    if (state == 'invalid' | state == 'limit') then return .result(machine.status(),machine.message(),0,_fuel.usedwork(),_fuel.usedbytes(),,machine.usedwork(),machine.usedbytes())
     return .result(_fuel.status(),_fuel.error(),_fuel.offset(),_fuel.usedwork(),_fuel.usedbytes(),,machine.usedwork(),machine.usedbytes())
 
   fastassemble: method = .llrxasassemble..result
@@ -859,7 +861,8 @@ binding: class
       if machine.status() <> 'ok' then return fastfailure()
       optimized = llrxaslegacy..optimise(machine)
       ignored = machine.releasepool()
-      if wordpos(optimized.status(),'changed keep') = 0 then do
+      state = optimized.status()
+      if (state \== 'changed' & state \== 'keep') then do
         ignored = machine.fail(optimized.status(),optimized.message()); return fastfailure()
       end
       call fastlayout()
@@ -932,7 +935,7 @@ binding: class
         if capacity < 1 then do; if machine.spend(2,16) = 0 then return; capacity = 1; end
         signature = 'L'; banks[1] = 0; values[1] = i
       end
-      if wordpos(kind,'.meta .srcstep .traceevent .inlineframe .inlinemap .inlineregion .inlinerange .inlineexit .inlinedprivate') > 0 then do
+      if (kind == '.meta' | kind == '.srcstep' | kind == '.traceevent' | kind == '.inlineframe' | kind == '.inlinemap' | kind == '.inlineregion' | kind == '.inlinerange' | kind == '.inlineexit' | kind == '.inlinedprivate') then do
         count = item.operands()
         if count > capacity then do
           if machine.spend((count - capacity) * 2,(count - capacity) * 16) = 0 then return
@@ -1035,7 +1038,7 @@ binding: class
       do while slot > 0
         if _admission.take(<blen>(_metabodies[slot]) + 1,<blen>(_metabodies[slot])) = 0 then return 0
         payload = _metabodies[slot]; kind = _metakinds[slot]
-        if wordpos(kind as .string,'24 28 29') > 0 then do
+        if (kind = 24 | kind = 28 | kind = 29) then do
           beginlabel = <at..i64>(0) payload; endlabel = <at..i64>(8) payload
           <at..i64>(0) payload = _address[beginlabel]; <at..i64>(8) payload = _address[endlabel]
         end
@@ -1228,7 +1231,7 @@ binding: class
             do while slot > 0
               if machine.spend(<blen>(_metabodies[slot]) + 1,<blen>(_metabodies[slot])) = 0 then return
               payload = _metabodies[slot]
-              if wordpos(_metakinds[slot] as .string,'24 28 29') > 0 then do
+              if (_metakinds[slot] = 24 | _metakinds[slot] = 28 | _metakinds[slot] = 29) then do
                 begin = labeladdress(<at..i64>(0) payload); finish = labeladdress(<at..i64>(8) payload)
                 if begin >= finish then do; call _fuel.fail('optimized inline range must remain nonempty'); return; end
                 <at..i64>(0) payload = begin; <at..i64>(8) payload = finish
@@ -1249,6 +1252,7 @@ binding: class
     return
   metadata: method = .void
     arg only = 0
+    actionkind = .int
     item = .llrxasrecords..record; field = .llrxasrecords..operand; first = .llrxasrecords..operand; second = .llrxasrecords..operand
     out = .buffer; body = .buffer; kind = .int; id = .int; at = .int; n = .int; j = .int
     begin = .int; finish = .int; action = .string; bank = .int; index = .int; source = .int; literal = .int
@@ -1330,7 +1334,15 @@ binding: class
           end
           call body.number(begin,8); call body.number(finish,8); call body.number(inlineinteger(item,1,1)); call body.number(inlineinteger(item,4))
           action = textfield(item,5); first = item.operand(6)
-          actionkind = wordpos(action,'digits fuzz form case standard'); source = 0; literal = 0
+          select
+            when action == 'digits' then actionkind = 1
+            when action == 'fuzz' then actionkind = 2
+            when action == 'form' then actionkind = 3
+            when action == 'case' then actionkind = 4
+            when action == 'standard' then actionkind = 5
+            otherwise actionkind = 0
+          end
+          source = 0; literal = 0
           bank = 0; index = 0; bank2 = 0; index2 = 0; context = 0
           if actionkind > 0 then do
             context = 2 ** (actionkind - 1); actionkind = 1
@@ -1342,7 +1354,13 @@ binding: class
             end
           end
           else do
-            actionkind = wordpos(action,'endlife unlink swap link') + 1
+            select
+              when action == 'endlife' then actionkind = 2
+              when action == 'unlink' then actionkind = 3
+              when action == 'swap' then actionkind = 4
+              when action == 'link' then actionkind = 5
+              otherwise actionkind = 1
+            end
             if actionkind < 2 | first.kind() <> 'R' then call _fuel.fail('invalid inline exit action')
             bank = banknumber(first.bank()); index = inlineindex(first)
             if actionkind >= 4 then do
@@ -1373,7 +1391,14 @@ binding: class
     return <at..u8>(0) bytes
   banknumber: method = .int
     arg bank = .string
-    return wordpos(bank,'r g a') - 1
+    bankcode = .int
+    select
+      when bank == 'r' then bankcode = 0
+      when bank == 'g' then bankcode = 1
+      when bank == 'a' then bankcode = 2
+      otherwise bankcode = -1
+    end
+    return bankcode
   ordinarymeta: method = .void
     arg item = .llrxasrecords..record, at = .int
     signature = ''; field = .llrxasrecords..operand; i = .int; id = .int; kind = -1
@@ -1431,11 +1456,11 @@ binding: class
             kind = 22; if field.kind() <> 'S' | portableid(field.text()) = 0 then call _fuel.fail('invalid autoload artifact stem')
             call body.number(literal(field))
           end
-          when wordpos(option,'.provider .provider.required .provider.optional') > 0 then do
+          when (option == '.provider' | option == '.provider.required' | option == '.provider.optional') then do
             kind = 20; if field.kind() <> 'S' | portableid(field.text()) = 0 then call _fuel.fail('invalid provider ID')
             call body.number(literal(field)); call body.number(option <> '.provider.optional')
           end
-          when wordpos(option,'.task1 .task2 .task3') > 0 then do
+          when (option == '.task1' | option == '.task2' | option == '.task3') then do
             kind = 19
             if field.kind() <> 'B' | <blen>(field.bytes()) <> 162 then call _fuel.fail('task metadata requires an 80-byte binary placeholder')
             call body.number(literal(field)); call body.number(right(option,1) as .int)
@@ -1555,7 +1580,7 @@ jumptable: class
     arg fuel = reference .allowance, algorithm = .string
     _fuel = fuel; _algorithm = algorithm; _poolid = -1; _duplicates = .symbols(fuel)
     owner = dereference fuel
-    if wordpos(algorithm,'auto linear openhash open-hash acph') = 0 then call owner.fail('unknown jump table algorithm')
+    if (algorithm \== 'auto' & algorithm \== 'linear' & algorithm \== 'openhash' & algorithm \== 'open-hash' & algorithm \== 'acph') then call owner.fail('unknown jump table algorithm')
     return
   poolid: method = .int
     arg ?value = .int

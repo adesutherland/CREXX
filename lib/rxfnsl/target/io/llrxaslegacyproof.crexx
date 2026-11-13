@@ -325,7 +325,7 @@ session: class
     arg rowid = .int, ordinal = .int
     machine = dereference _stream
     kind = machine.fieldtype(rowid,ordinal)
-    if wordpos(kind,'I C F S D B') = 0 then return 0
+    if (kind \== 'I' & kind \== 'C' & kind \== 'F' & kind \== 'S' & kind \== 'D' & kind \== 'B') then return 0
     if kind = 'B' & machine.bank(rowid,ordinal) <> 0 then return 0
     return literal(kind,machine.value(rowid,ordinal))
   literalcode: method = .int
@@ -369,6 +369,7 @@ session: class
   /** One structural inventory admits actual coordinates and family demand.
    * Opcode families here select consumers; they never grant rewrite proof. */
   scan: method = .int
+    fieldtag = .string
     if _scanned then return _status = 'ok'
     if start() = 0 then return 0
     held = dereference _epoch; machine = dereference _stream; graph = dereference _index
@@ -410,7 +411,8 @@ session: class
       do j = 1 to machine.arity(rowid)
         if charge(1) = 0 then return 0
         if machine.fieldtype(rowid,j) = 'R' then do; admitted = rowreg(rowid,j,1); if admitted = 0 then return 0; end
-        if wordpos(machine.fieldtype(rowid,j),'I C F S D B') > 0 then do
+        fieldtag = machine.fieldtype(rowid,j)
+        if (fieldtag == 'I' | fieldtag == 'C' | fieldtag == 'F' | fieldtag == 'S' | fieldtag == 'D' | fieldtag == 'B') then do
           admitted = rowliteral(rowid,j)
           if admitted = 0 & (_status == 'invalid' | _status == 'limit') then return 0
         end
@@ -434,26 +436,29 @@ session: class
         _candidate[11] = _candidate[11] + 1
         call want(_descriptors[at + 9]); call want(_descriptors[at + 25])
       end
-      if name = 'load' & machine.arity(rowid) = 2 & wordpos(machine.fieldtype(rowid,2),'I F') > 0 then do
-        _candidate[12] = _candidate[12] + 1; call want(_descriptors[at + 25]); call want(192)
+      if name = 'load' & machine.arity(rowid) = 2 then do
+        fieldtag = machine.fieldtype(rowid,2)
+        if (fieldtag == 'I' | fieldtag == 'F') then do
+          _candidate[12] = _candidate[12] + 1; call want(_descriptors[at + 25]); call want(192)
+        end
       end
       if name = 'null' then do; _candidate[13] = _candidate[13] + 1; call want(511); end
-      if wordpos(name,'copy icopy fcopy scopy dcopy acopy bcopy') > 0 then _candidate[14] = _candidate[14] + 1
-      if wordpos(name,'icopy fcopy scopy') > 0 then do
+      if (name == 'copy' | name == 'icopy' | name == 'fcopy' | name == 'scopy' | name == 'dcopy' | name == 'acopy' | name == 'bcopy') then _candidate[14] = _candidate[14] + 1
+      if (name == 'icopy' | name == 'fcopy' | name == 'scopy') then do
         _candidate[15] = _candidate[15] + 1; call want(_descriptors[at + 25]); call want(192)
       end
-      if wordpos(name,'icopy fcopy') > 0 then do
+      if (name == 'icopy' | name == 'fcopy') then do
         _candidate[16] = _candidate[16] + 1; _candidate[17] = _candidate[17] + 1; call want(511)
       end
       if name = 'link' | name = 'linkattr1' then do; _candidate[21] = _candidate[21] + 1; call want(511); end
-      if wordpos(name,'ieq ine igt igte ilt ilte') > 0 then do; _candidate[22] = _candidate[22] + 1; call want(511); end
+      if (name == 'ieq' | name == 'ine' | name == 'igt' | name == 'igte' | name == 'ilt' | name == 'ilte') then do; _candidate[22] = _candidate[22] + 1; call want(511); end
       if name = 'concat' & machine.arity(rowid) = 3 & machine.fieldtype(rowid,2) = 'S' then do
         _candidate[24] = _candidate[24] + 1; call want(511)
       end
       if name = 'load' & machine.arity(rowid) = 2 & machine.fieldtype(rowid,2) = 'S' then do
         _candidate[25] = _candidate[25] + 1; call want(511)
       end
-      if wordpos(name,'assertinitialized asserttype ichkrng bcheckrange') > 0 then do
+      if (name == 'assertinitialized' | name == 'asserttype' | name == 'ichkrng' | name == 'bcheckrange') then do
         _candidate[26] = _candidate[26] + 1; call want(511)
         names = _signalnames[(at - 1) <idiv> 64 + 1]
         if charge(length(names) + 1,length(names) * 4) = 0 then return 0
@@ -666,13 +671,13 @@ session: class
         if siteid = 0 then return 0
         return versions.map(point,_reglocation[first],'set',0,0,siteid)
       end
-      when wordpos(name,'linkattr linkattr1 linkref metalinkpreg linkarg') > 0 then do
+      when (name == 'linkattr' | name == 'linkattr1' | name == 'linkref' | name == 'metalinkpreg' | name == 'linkarg') then do
         if first = 0 then return havoc(point,previous,1)
         siteid = versions.site(_reglocation[first],rowid)
         if siteid = 0 then return 0
         return versions.map(point,_reglocation[first],'set',0,0,siteid)
       end
-      when wordpos(name,'isetunlink iloadsetunlink isetunlinkn iloadsetunlinkn igetunlink') > 0 then do
+      when (name == 'isetunlink' | name == 'iloadsetunlink' | name == 'isetunlinkn' | name == 'iloadsetunlinkn' | name == 'igetunlink') then do
         recipe = translate(_bindingtext[(at - 1) <idiv> 64 + 1],' ',';')
         do i = 1 to words(recipe)
           step = translate(word(recipe,i),' ',':')
@@ -683,7 +688,7 @@ session: class
         end
         return 1
       end
-      when wordpos(name,'setlinkattr1 minlinkattr1 linksetattrslinkadd setlinkiload') > 0 then do
+      when (name == 'setlinkattr1' | name == 'minlinkattr1' | name == 'linksetattrslinkadd' | name == 'setlinkiload') then do
         if first = 0 then return havoc(point,previous,1,0)
         siteid = versions.site(_reglocation[first],rowid)
         if siteid = 0 then return 0
@@ -740,13 +745,13 @@ session: class
     end
     name = _mnemonics[(at - 1) <idiv> 64 + 1]
     semantics = _descriptors[at + 4]
-    if knowncall = 0 & (wordpos(name,'copy acopy null nulln') > 0 | (semantics <and> 11776) <> 0) then do
+    if knowncall = 0 & ((name == 'copy' | name == 'acopy' | name == 'null' | name == 'nulln') | (semantics <and> 11776) <> 0) then do
       if havoc(point,previous,1,1,1) = 0 then return 0
     end
-    if wordpos(name,'setlinkattr1 minlinkattr1 linksetattrslinkadd setlinkiload') > 0 then do
+    if (name == 'setlinkattr1' | name == 'minlinkattr1' | name == 'linksetattrslinkadd' | name == 'setlinkiload') then do
       if havoc(point,previous,1,1,1) = 0 then return 0
     end
-    mixed = _bindingtext[(at - 1) <idiv> 64 + 1] <> '' & wordpos(name,'link unlink unlinkn unlinkbr linkarg linkattr linkattr1 linkref metalinkpreg swap swapn load') = 0
+    mixed = _bindingtext[(at - 1) <idiv> 64 + 1] <> '' & (name \== 'link' & name \== 'unlink' & name \== 'unlinkn' & name \== 'unlinkbr' & name \== 'linkarg' & name \== 'linkattr' & name \== 'linkattr1' & name \== 'linkref' & name \== 'metalinkpreg' & name \== 'swap' & name \== 'swapn' & name \== 'load')
     mapsbefore = 0
     if mixed then do
       if charge(1) = 0 then return 0
@@ -771,7 +776,7 @@ session: class
       if name = 'igetunlink' & i = 2 then iterate
       writes = _descriptors[at + 25 + (i - 1) * 3]; clears = _descriptors[at + 26 + (i - 1) * 3]
       /* Mapping verbs change a pointer table, never its pointee. */
-      if wordpos(name,'link unlink unlinkn unlinkbr linkarg linkattr linkattr1 linkref metalinkpreg swap swapn') > 0 then iterate
+      if (name == 'link' | name == 'unlink' | name == 'unlinkn' | name == 'unlinkbr' | name == 'linkarg' | name == 'linkattr' | name == 'linkattr1' | name == 'linkref' | name == 'metalinkpreg' | name == 'swap' | name == 'swapn') then iterate
       if name = 'load' & machine.fieldtype(rowid,1) = 'R' & machine.fieldtype(rowid,2) = 'R' then iterate
       bit = 2 ** (i - 1)
       /* A missing projection on a genuine unknown writer is not an empty
@@ -790,7 +795,7 @@ session: class
         sourcecomponent = maskdomain(_descriptors[at + 9])
       end
       if i = 1 & _descriptors[at + 14] > 0 then token = rowliteral(rowid,_descriptors[at + 14])
-      absent = wordpos(name,'null nulln') > 0
+      absent = (name == 'null' | name == 'nulln')
       if absent then do; writes = 511; clears = 0; end
       if writepayload(rowid,previous,point,_reglocation[destination],writes,clears,source,sourcecomponent,token,_descriptors[at + 7],absent,(_descriptors[at + 4] <and> 6) <> 0,_descriptors[at + 15]) = 0 then return 0
     end
@@ -868,7 +873,7 @@ session: class
     sourceblock = held.edgefrom(edgeid); point = _blockexit[sourceblock]
     kind = held.edgekind(edgeid); rowid = held.edgeproducer(edgeid)
     operationid = 0; if rowid > 0 then operationid = held.operation(rowid)
-    if wordpos(kind,'normal branch') > 0 then return point
+    if (kind == 'normal' | kind == 'branch') then return point
     if operationid > 0 then do
       if held.edgecause(edgeid) = 'async' then point = _before[operationid]
       else do
@@ -945,6 +950,7 @@ session: class
   /** Topology is prepared by the epoch owner. Only demanded component
    * histories are declared here; storage/component queries remain lazy. */
   histories: method = .int
+    edgekind = .string
     if _histories then return _status = 'ok'
     if scan() = 0 then return 0
     held = dereference _epoch; machine = dereference _stream; graph = dereference _index
@@ -1047,7 +1053,8 @@ session: class
       if held.edgeto(edgeid) < 1 then iterate
       rowid = held.edgeproducer(edgeid)
       if rowid > 0 & held.edgecause(edgeid) <> 'async' then do
-        if wordpos(held.edgekind(edgeid),'skip handler unwind terminal') > 0 then _edgeguard[edgeid] = _failureguard[held.ordinal(rowid)]
+        edgekind = held.edgekind(edgeid)
+        if (edgekind == 'skip' | edgekind == 'handler' | edgekind == 'unwind' | edgekind == 'terminal') then _edgeguard[edgeid] = _failureguard[held.ordinal(rowid)]
       end
       if versions.limitremaining(machine.remainingwork(),machine.remainingbytes()) = 0 then do; ignored = settle(); return 0; end
       _edgeexit[edgeid] = edgepoint(edgeid)
@@ -1522,6 +1529,7 @@ session: class
    * procedure exceeds the optional component-state product bound. */
   localcopies: method = .int
     arg edits_ref = reference .llrxasmachine..edits
+    opname = .string
     if _candidate[15] = 0 then return 0
     held = dereference _epoch; machine = dereference _stream; plans = dereference edits_ref
     occurrences = .int[]; observed = .int[]
@@ -1562,7 +1570,8 @@ session: class
     do i = 1 to held.rows() - 1
       rowid = held.row(i); nextrow = held.row(i + 1)
       if editable(rowid) = 0 | editable(nextrow) = 0 then iterate
-      if wordpos(mnemonic(rowid),'icopy fcopy scopy') = 0 then iterate
+      opname = mnemonic(rowid)
+      if (opname \== 'icopy' & opname \== 'fcopy' & opname \== 'scopy') then iterate
       destination = rowreg(rowid,1); source = rowreg(rowid,2)
       if destination = 0 | source = 0 | destination = source then iterate
       if _regbank[destination] <> 0 | occurrences[destination] <> 2 | observed[destination] then iterate
@@ -1592,7 +1601,7 @@ session: class
     do i = 1 to held.rows()
       rowid = held.row(i); if editable(rowid) = 0 then iterate
       name = mnemonic(rowid)
-      if wordpos(name,'copy icopy fcopy scopy dcopy acopy bcopy') = 0 | machine.arity(rowid) <> 2 then iterate
+      if (name \== 'copy' & name \== 'icopy' & name \== 'fcopy' & name \== 'scopy' & name \== 'dcopy' & name \== 'acopy' & name \== 'bcopy') | machine.arity(rowid) <> 2 then iterate
       at = descriptor(machine.opcode(rowid)); if at = 0 then return 0
       if _descriptors[at + 18] = 0 then iterate
       left = rowreg(rowid,1); right = rowreg(rowid,2); if left = 0 | right = 0 then iterate
@@ -1602,13 +1611,15 @@ session: class
     return changed
   constants: method = .int
     arg edits_ref = reference .llrxasmachine..edits
+    fieldtag = .string
     if _candidate[12] = 0 then return 0
     if histories() = 0 then return 0
     held = dereference _epoch; machine = dereference _stream; changed = 0
     do i = 1 to held.rows()
       rowid = held.row(i); if editable(rowid) = 0 then iterate
       if mnemonic(rowid) <> 'load' | machine.arity(rowid) <> 2 then iterate
-      if wordpos(machine.fieldtype(rowid,2),'I F') = 0 then iterate
+      fieldtag = machine.fieldtype(rowid,2)
+      if (fieldtag \== 'I' & fieldtag \== 'F') then iterate
       at = descriptor(machine.opcode(rowid)); if at = 0 then return 0
       if _descriptors[at + 5] <> 0 | _descriptors[at + 16] <> 0 then iterate
       selected = rowreg(rowid,1); if selected = 0 then iterate
@@ -1751,7 +1762,7 @@ session: class
     held = dereference _epoch; machine = dereference _stream; changed = 0
     do i = 1 to held.rows()
       rowid = held.row(i); if editable(rowid) = 0 then iterate
-      name = mnemonic(rowid); if wordpos(name,'icopy fcopy scopy') = 0 then iterate
+      name = mnemonic(rowid); if (name \== 'icopy' & name \== 'fcopy' & name \== 'scopy') then iterate
       at = descriptor(machine.opcode(rowid)); if at = 0 then return 0
       if _descriptors[at + 5] <> 0 | _descriptors[at + 16] <> 0 then iterate
       domain = maskdomain(_descriptors[at + 25]); if domain = 0 then iterate
@@ -1940,7 +1951,7 @@ session: class
     do i = 1 to held.rows()
       rowid = held.row(i); if editable(rowid) = 0 then iterate
       name = mnemonic(rowid)
-      if wordpos(name,'assertinitialized asserttype ichkrng bcheckrange') = 0 then iterate
+      if (name \== 'assertinitialized' & name \== 'asserttype' & name \== 'ichkrng' & name \== 'bcheckrange') then iterate
       covered = 0; domain = 6
       if name = 'assertinitialized' | name = 'asserttype' then covered = typecovered(rowvalue(rowid,1,6),rowid,name = 'asserttype')
       else if name = 'ichkrng' then do
@@ -2010,7 +2021,7 @@ session: class
       if editable(second) = 0 | editable(copied) = 0 | editable(unlinked) = 0 then iterate
       name = mnemonic(second); if name <> 'link' & name <> 'linkattr1' then iterate
       copyname = mnemonic(copied)
-      if wordpos(copyname,'copy icopy fcopy scopy dcopy acopy bcopy') = 0 | mnemonic(unlinked) <> 'unlink' then iterate
+      if (copyname \== 'copy' & copyname \== 'icopy' & copyname \== 'fcopy' & copyname \== 'scopy' & copyname \== 'dcopy' & copyname \== 'acopy' & copyname \== 'bcopy') | mnemonic(unlinked) <> 'unlink' then iterate
       temporary = rowreg(second,1); destination = rowreg(copied,1)
       if temporary = 0 | destination = 0 | _regbank[temporary] <> 0 | _regbank[destination] <> 0 then iterate
       if rowreg(copied,2) <> temporary | rowreg(unlinked,1) <> temporary then iterate
@@ -2230,6 +2241,7 @@ session: class
    * was reused, and aliases grow through the model's one common delta. */
   joinedkeys: method = .int
     arg edits_ref = reference .llrxasmachine..edits
+    useop = .string
     if _candidate[24] < 2 then return 0
     if prepareuses() = 0 then return 0
     held = dereference _epoch; machine = dereference _stream; plans = dereference edits_ref
@@ -2268,7 +2280,8 @@ session: class
         do k = 1 to _selectedcount
           use = _selecteduses[k]
           if _usekind[use] = 0 then do
-            if wordpos(mnemonic(_userow[use]),'stemget stemset') > 0 then stem = 1
+            useop = mnemonic(_userow[use])
+            if (useop == 'stemget' | useop == 'stemset') then stem = 1
           end
         end
         if stem = 0 then iterate

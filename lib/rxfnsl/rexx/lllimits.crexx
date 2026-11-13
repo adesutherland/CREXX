@@ -28,7 +28,30 @@ policy: class
     return
   slot: method = .int
     arg name = .string
-    return wordpos(lower(name),names())
+    slotcode = .int
+    selected = lower(name)
+    select
+      when selected == 'lr.states' then slotcode = 1
+      when selected == 'source.bytes' then slotcode = 2
+      when selected == 'scan.work' then slotcode = 3
+      when selected == 'parse.work' then slotcode = 4
+      when selected == 'earley.cells' then slotcode = 5
+      when selected == 'tree.entries' then slotcode = 6
+      when selected == 'grammar.clauses' then slotcode = 7
+      when selected == 'spec.tokens' then slotcode = 8
+      when selected == 'cfg.productions' then slotcode = 9
+      when selected == 'nfa.states' then slotcode = 10
+      when selected == 'dfa.states' then slotcode = 11
+      when selected == 'lr.items' then slotcode = 12
+      when selected == 'lr.rhs' then slotcode = 13
+      when selected == 'recovery.errors' then slotcode = 14
+      when selected == 'recovery.declarations' then slotcode = 15
+      when selected == 'stage.rules' then slotcode = 16
+      when selected == 'grammar.repeat' then slotcode = 17
+      when selected == 'lexer.clauses' then slotcode = 18
+      otherwise slotcode = 0
+    end
+    return slotcode
   limit: method = .int
     arg name = .string
     which = slot(name)

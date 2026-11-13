@@ -596,6 +596,16 @@ profile the caller; do not assume the research toolchain removes that cost.
 Manual source cleanup is the current route when the simpler form is proved
 equivalent.
 
+For a closed internal vocabulary, use strict scalar `==` / `\==` comparisons
+for membership and explicit strict `select` branches for ordinal decoding;
+reuse an already-held numeric tag instead of converting it to text. Preserve
+the original ordinal numbers, unknown/sentinel results and case normalization.
+Capture a method-valued tag once at its original conditional frontier, after
+earlier owner, arity or protected-input guards. Do not add a helper call, cached
+mirror or new code family merely to replace the search. A dynamically assembled
+name set needs its own ownership/ordinal contract; it is not a closed enum.
+Keep genuine word/list text processing on the BIF that supplies its semantics.
+
 Preserve the BIF wherever its full semantics are required, including word,
 Unicode, conversion, argument and error behavior. Profile both execution
 frequency and repeated algorithm work: a cheap helper called excessively may

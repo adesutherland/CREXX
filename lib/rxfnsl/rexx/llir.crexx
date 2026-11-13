@@ -561,7 +561,7 @@ schema_data: class
     if which = 1 then _states[op] = text
     else if which = 2 then _failures[op] = text
     else if which = 3 then do
-      if wordpos(text,'unknown returns diverges transfer') = 0 then call fail('LL_IR_SCHEMA: invalid termination declaration')
+      if (text \== 'unknown' & text \== 'returns' & text \== 'diverges' & text \== 'transfer') then call fail('LL_IR_SCHEMA: invalid termination declaration')
       else _termination[op] = text
     end
     return
@@ -1905,7 +1905,16 @@ origin: class
   derive: method = .llir..origin
     arg kind = 'derived'
     call require(); store = dereference _owner
-    id = store.origin(store.get(9,_id,1),store.get(9,_id,2),store.get(9,_id,3),wordpos(kind,'exact composite derived synthetic recovered'),_id)
+    kindcode = .int
+    select
+      when kind == 'exact' then kindcode = 1
+      when kind == 'composite' then kindcode = 2
+      when kind == 'derived' then kindcode = 3
+      when kind == 'synthetic' then kindcode = 4
+      when kind == 'recovered' then kindcode = 5
+      otherwise kindcode = 0
+    end
+    id = store.origin(store.get(9,_id,1),store.get(9,_id,2),store.get(9,_id,3),kindcode,_id)
     return .llir..origin(_owner,id)
   first: method = .int
     call require(); store = dereference _owner
@@ -1957,7 +1966,16 @@ sourcefile: class
   origin: method = .llir..origin
     arg first = .int, last = .int, kind = 'exact'
     call require(); store = dereference _owner
-    id = store.origin(_id,first,last,wordpos(kind,'exact composite derived synthetic recovered'))
+    kindcode = .int
+    select
+      when kind == 'exact' then kindcode = 1
+      when kind == 'composite' then kindcode = 2
+      when kind == 'derived' then kindcode = 3
+      when kind == 'synthetic' then kindcode = 4
+      when kind == 'recovered' then kindcode = 5
+      otherwise kindcode = 0
+    end
+    id = store.origin(_id,first,last,kindcode)
     return .llir..origin(_owner,id)
   /** Construct provenance with every contributor owned by this exact arena.
    * @param first First byte, inclusive.
@@ -1980,7 +1998,16 @@ sourcefile: class
       end
       ids[i] = parent.id()
     end
-    id = store.contributingorigin(_id,first,last,wordpos(kind,'exact composite derived synthetic recovered'),ids)
+    kindcode = .int
+    select
+      when kind == 'exact' then kindcode = 1
+      when kind == 'composite' then kindcode = 2
+      when kind == 'derived' then kindcode = 3
+      when kind == 'synthetic' then kindcode = 4
+      when kind == 'recovered' then kindcode = 5
+      otherwise kindcode = 0
+    end
+    id = store.contributingorigin(_id,first,last,kindcode,ids)
     return .llir..origin(owner,id)
 
 /** Borrowed opview handle. A reference plus owner serial prevents stale reuse. */

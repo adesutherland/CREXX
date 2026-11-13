@@ -56,7 +56,7 @@ their actual effect rather than assume that benefit.
 
 ## Current action — bounded cost repair and old-inliner feasibility
 
-**Selected; step 1 in progress, step 2 todo.** Starting from the qualified
+**Step 1 done; step 2 ready.** Starting from the qualified
 `02e412287` baseline and its matching prepared compiler/import/VM assets, first
 diagnose one current costly assembler input with one ordinary control. Then
 assess the old inliner's existing simple-loop, root-tail and crossed targets.
@@ -74,6 +74,17 @@ operation that suffices; distinguish call counts, metered work, CPU, elapsed,
 RSS and footprint. Select at most one coherent material repair supported by
 that evidence, or record an evidenced negative candidate. Stop this performance
 block at that disposition rather than chain further tuning into it.
+
+**Step-1 outcome — locally qualified source execution-cost repair.** The
+closed-tag family below has independent source/emitted review and finite
+IR/index/SSA, stream/service, family, OFF-format failure/reuse, comment/UTF8/
+budget and resource-policy controls. OFF-format qualification excludes source
+consumers. Matched ordinary Release G and costly-input checks improve elapsed
+time while preserving each binary and all four public ledgers. This is a
+constant-factor source-cost result, not an emitted-program speed or wider
+resource claim; substantial per-module RSS and the separate Darwin peak
+footprint remain. The earlier SCALE full-corpus/two-generation gate qualifies
+the prior baseline and was not rerun for this bounded checkpoint.
 
 **Step 2 — bounded old-inliner feasibility.** After the first block's checkpoint,
 reuse [simple loop](tests/inliner2-loop.rxas),
@@ -102,15 +113,15 @@ owning contracts, without timing tables, log archives or new run reports.
 
 | Stable criterion | Observable acceptance / current status |
 |---|---|
-| **COSTNEXT-AC01 — current causal evidence** | One costly input and ordinary control establish the current hot source/rule/demand chain, including the LFAST-BIF audit, with stage costs and logical/process metrics distinguished. **In progress.** |
-| **COSTNEXT-AC02 — one bounded disposition** | At most one coherent shared/source repair has independent semantic/emitted review, affected correctness and a matched ordinary Release comparison; alternatively an evidenced negative candidate records why no repair is selected. No fee-only, cap, disabled-family or output-quality substitute. **Todo; depends AC01.** |
-| **COSTNEXT-AC03 — old-inliner feasibility** | The three existing targets retain independent semantic/shape oracles and unchanged allowances; preparation, normalization, expansion and cleanup costs support an explicit feasibility or continued-stop conclusion. No wider INL acceptance is inferred. **Todo; follows the step-1 disposition.** |
-| **COSTNEXT-AC04 — recoverable bounded closeout** | Keep selected edits and negative findings reviewable, update owning limits, preserve the qualified baseline/WIP and state any rebuild/reversal boundaries. Report selected checks and exclusions without claiming full corpus, platform, production or inliner qualification. **Todo.** |
+| **COSTNEXT-AC01 — current causal evidence** | One costly input and ordinary control establish the current hot source/rule/demand chain, including the LFAST-BIF audit, with stage costs and logical/process metrics distinguished. **Done for the bounded step-1 profile.** |
+| **COSTNEXT-AC02 — one bounded disposition** | At most one coherent shared/source repair has independent semantic/emitted review, affected correctness and a matched ordinary Release comparison; alternatively an evidenced negative candidate records why no repair is selected. No fee-only, cap, disabled-family or output-quality substitute. **Done: the closed-tag repair is locally qualified.** |
+| **COSTNEXT-AC03 — old-inliner feasibility** | The three existing targets retain independent semantic/shape oracles and unchanged allowances; preparation, normalization, expansion and cleanup costs support an explicit feasibility or continued-stop conclusion. No wider INL acceptance is inferred. **Ready; todo after the step-1 commit.** |
+| **COSTNEXT-AC04 — recoverable bounded closeout** | Keep selected edits and negative findings reviewable, update owning limits, preserve the qualified baseline/WIP and state any rebuild/reversal boundaries. Report selected checks and exclusions without claiming full corpus, platform, production or inliner qualification. **Open through step-2 closeout.** |
 
 | Stable step | Status and dependencies |
 |---|---|
-| **COSTNEXT-STEP01** | **In progress:** fresh two-input diagnosis/LFAST-BIF audit, one coherent measured repair or negative disposition, finite affected QA and checkpoint; serves AC01–02/04. |
-| **COSTNEXT-STEP02** | **Todo:** assess the three existing old-inliner hand targets and separated stage costs after STEP01; report feasibility without restarting the wider programme; serves AC03–04. |
+| **COSTNEXT-STEP01** | **Done:** fresh two-input diagnosis/LFAST-BIF audit, one coherent closed-tag repair, independent source/emitted review, matched Release comparison and finite affected QA; serves AC01–02/04 without closing AC04. |
+| **COSTNEXT-STEP02** | **Ready; todo after the step-1 commit:** assess the three existing old-inliner hand targets and separated stage costs; report feasibility without restarting the wider programme; serves AC03–04. |
 | **COSTNEXT-STEP03** | **Future; not commissioned:** the next aggregate getter/copy capability checkpoint remains [RXAS-AGGREGATE-COPY-01](../../../performance/ROADMAP.md#candidate-detail-and-deferred-ideas), separate from native [LB-COPY-01](../../../docs/ROADMAP.md#level-b-aggregate-copying-and-checked-borrows-proposal). Select its design/implementation and independent positive/retained-copy duties separately. Reserve complete actual-source two-generation qualification for that later checkpoint; it is not an exit criterion or implementation request for STEP01–02. |
 
 <a id="current-action--shared-scaling-investigation"></a>
@@ -520,13 +531,13 @@ The complete actual-source two-generation closure passes for the retained chain.
 
 <a id="lfast-bif-01"></a>
 
-**LFAST-BIF-01 — fixed-status repair selected; qualification todo.** The
+**LFAST-BIF-01 — done for the selected ten-owner closed-tag family.** The
 [bounded cost block](#current-action--bounded-cost-and-inliner-feasibility)
 identified repeated general `wordpos` calls at canonical internal status guards.
 The selected constant-factor repair follows the
 [Level B authoring principle](../../../docs/ai-context/CREXX_LEVELB_AUTHORING.md#review-bif-calls-in-hot-system-code).
-Change only six memberships in `llirssa.persistent`, three in
-`llrxasmachine.stream` and seven in `llrxaslegacyproof.session`. Their internal
+The initial checkpoint changed six memberships in `llirssa.persistent`, three
+in `llrxasmachine.stream` and seven in `llrxaslegacyproof.session`. Their internal
 status vocabulary is closed: `building`/`ok` admit work, `invalid`/`limit` are
 sticky failures, and propagated owner statuses are checked. Replace these
 memberships with parenthesized strict literal `==` / `\==` comparisons, retaining
@@ -535,7 +546,7 @@ a top-scope string at the old frontier; keep the existing second status/message
 reads only on the failure branch. Preserve all owner/stale checks, arithmetic,
 ledger settlement, query counts and refusal/publication behavior. Add no helper,
 cache, field, API, fee or native change. Graph-class status tests and kind/mode
-ordinal `wordpos` uses are outside this block; this is no asymptotic repair.
+ordinal `wordpos` uses were outside that checkpoint; this is no asymptotic repair.
 
 The independent reserve target is two direct tag comparisons followed by the
 same quota arithmetic/refusal. Review representative emitted RXAS for those
@@ -543,9 +554,40 @@ comparisons, no membership BIF/helper call and retained owner checks. Reuse
 existing persistent/stream/service success, limit, stale-owner and atomicity
 controls and relevant finite families. G and the costly input must preserve
 binary output and all four public ledgers in the matched Release comparison.
-Then stop this performance block at its disposition and proceed to the separate
-three-target feasibility step. This is the one selected repair under
-COSTNEXT-STEP01, within the existing
+The sixteen-site status checkpoint is qualified and retained as `b638c65de`;
+the qualified extension replaces the remaining 87 fixed-vocabulary sites in
+`llirssa` (17), `llrxasmachine` (14), `llrxaslegacyproof` (25), `llrxaslegacy` (8),
+`llrxasassemble` (11), `llrxasinput` (4), `llirgraph` (1), `llir` (4),
+`llcomments` (2) and `lllimits` (1). Boolean membership uses strict comparisons;
+ordinal decoding uses explicit strict `select`, preserving every original code,
+unknown zero and the existing minus/plus-one sentinels. Reuse held numeric tags
+where available. Stage method-valued inputs once at their original conditional
+frontier; preserve earlier owner, arity, protected and control gates. Keep all
+case normalization, public strings, fees and descriptor-family semantics. This
+adds no helper, cache, field, signature, integer-status migration or native edit.
+The independent targets are the original mapping truth tables and required
+read/owner/error sequence, with no membership BIF/helper at the selected sites.
+The two ordinal-return helpers assign one method-scope typed result and return
+it after `select`; this source form satisfies the bootstrap's return checker
+without an unreachable dummy return or a native compiler change.
+
+Three `_policywords` searches in the proof owner remain dynamic demanded-policy
+interning/lookups: their ordinals define version domains `100 + ordinal`.
+They are a separate future representation finding, not a closed vocabulary or
+a solved cost. This scope is not a repository-wide `wordpos` purge.
+**LFAST-POLICY-INDEX-01 — future; implementation unselected:** a proper exact-name
+index must preserve demanded policy discovery, dense first-seen ordinals,
+`100 + ordinal` domains, budgets and owner/lifecycle rules rather than adopt
+global enums. **LFAST-STATUS-CODE-01 — future; implementation unselected:** private
+named integer codes could retain the public status strings, but require a
+separate ownership/assignment design; no integer/string mirrors or new B enum
+syntax are selected. The current repair retains canonical string statuses.
+
+The bounded matched G/costly-input and affected finite checks pass. This
+performance block is complete; proceed to the separate three-target feasibility
+step. No additional profile, full-corpus, two-generation or sanitizer campaign
+was selected by this extension. It remains the one coherent closed-tag repair
+under COSTNEXT-STEP01, within the existing
 [LEVEL-L-RXAS-COST-01 activity](../../../performance/ROADMAP.md); no additional
 performance plan or broad qualification campaign is selected.
 

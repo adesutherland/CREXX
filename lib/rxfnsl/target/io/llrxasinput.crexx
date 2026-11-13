@@ -86,7 +86,7 @@ reader: class
       first = original.start(i); last = original.finish(i + 1)
       if original.symbol(i) = directive then do
         spelling = lower(binsubstr(source,first + 1,last - first) as .string)
-        if wordpos(spelling,'.globals .locals .expose .entry .meta .const .srcstep .traceevent .inlineframe .inlinemap .inlineregion .inlinerange .inlineexit .inlinedprivate') = 0 then return .parsed(source,logicalModule,1,'LL_RXAS_PROFILE: unsupported directive ' || spelling,first,,max(0,work),max(0,bytes))
+        if (spelling \== '.globals' & spelling \== '.locals' & spelling \== '.expose' & spelling \== '.entry' & spelling \== '.meta' & spelling \== '.const' & spelling \== '.srcstep' & spelling \== '.traceevent' & spelling \== '.inlineframe' & spelling \== '.inlinemap' & spelling \== '.inlineregion' & spelling \== '.inlinerange' & spelling \== '.inlineexit' & spelling \== '.inlinedprivate') then return .parsed(source,logicalModule,1,'LL_RXAS_PROFILE: unsupported directive ' || spelling,first,,max(0,work),max(0,bytes))
       end
       ok = tokens.append(original.symbol(i),first,last)
     end
@@ -218,7 +218,7 @@ reader: class
           names = 'kind modes source type bank value step clause flags symbol resolved'
           do j = 1 to 11
             raw = item.text(word(names,j))
-            if wordpos(j as .string,'1 3 4 5') > 0 then fields[j] = .lltarget..operand.string(rawcode(raw,reference draft,item.finish() - item.start())) as .object
+            if (j = 1 | j = 3 | j = 4 | j = 5) then fields[j] = .lltarget..operand.string(rawcode(raw,reference draft,item.finish() - item.start())) as .object
             else if j = 10 | j = 11 then fields[j] = .lltarget..operand.string(unquote(raw,reference draft,item.finish() - item.start())) as .object
             else if j = 6 then do
               codevalue = number(raw)
@@ -243,7 +243,7 @@ reader: class
         end
         when kind = 'InlineMap' then do
           directivekind = lower(item.text('directive'))
-          if active = 0 | wordpos(directivekind,'.inlinemap .inlinerange') = 0 then return .parsed(source,logicalModule,1,'LL_RXAS_BINDING: inline map requires a procedure',item.start(),,max(0,work),max(0,bytes))
+          if active = 0 | (directivekind \== '.inlinemap' & directivekind \== '.inlinerange') then return .parsed(source,logicalModule,1,'LL_RXAS_BINDING: inline map requires a procedure',item.start(),,max(0,work),max(0,bytes))
           fields[1] = .lltarget..operand.symbol(fold(item.text('first'))) as .object
           fields[2] = .lltarget..operand.symbol(fold(item.text('last'))) as .object
           fields[3] = .lltarget..operand.integer(number(item.text('frame'))) as .object
@@ -320,7 +320,7 @@ physicalparse: procedure = .llrxasrecords..module
   failureOffset = 0; procedureid = 0; context = 0; started = 0
   labelend = -1; labelprocedure = 0; raw = .string; kind = .string; spelling = .string
   option = .string; exposed = .string; entrycontract = .string; entrykind = .int
-  types = .string; recordkind = .string; rawcodes = .string
+  types = .string; recordkind = .string
   do
     if builder.error() <> '' then return builder.finish()
     if prepared.status() <> 0 then do
@@ -353,7 +353,7 @@ physicalparse: procedure = .llrxasrecords..module
       call builder.position(failureOffset)
       if builder.preflight(1,0) = 0 then return builder.finish()
       call objectarraydrop fields
-      recordkind = ''; rawcodes = ''
+      recordkind = ''
       select
         when kind = 'Blank' then iterate
         when kind = 'Globals' then do
@@ -459,7 +459,7 @@ physicalparse: procedure = .llrxasrecords..module
             when kind = 'TraceEvent' then do
               message = tracesourceerror(syntax.text(item,projection.slot(kindid,4)))
               if message <> '' then do; call builder.fail(1,message,syntax.start(item)); return builder.finish(); end
-              recordkind = '.traceevent'; types = 'S I S S S I I I I S S'; rawcodes = '1 3 4 5'
+              recordkind = '.traceevent'; types = 'S I S S S I I I I S S'
             end
             when kind = 'InlineFrame' then do; recordkind = '.inlineframe'; types = 'I I S S I'; end
             when kind = 'InlineMap' then do; recordkind = lower(syntax.text(item,projection.slot(kindid,1))); types = 'L L I'; end
@@ -477,7 +477,7 @@ physicalparse: procedure = .llrxasrecords..module
               when 'L' then spelling = 'Symbol'
               otherwise spelling = 'String'
             end
-            fields[j] = physicalvalue(spelling,raw,reference builder,bound,wordpos(j as .string,rawcodes) > 0) as .object
+            fields[j] = physicalvalue(spelling,raw,reference builder,bound,(kind == 'TraceEvent' & (j = 1 | j = 3 | j = 4 | j = 5))) as .object
           end
           if kind = 'InlineExit' then do
             values = projection.slot(kindid,7); fieldcount = syntax.count(item,values); j = 5

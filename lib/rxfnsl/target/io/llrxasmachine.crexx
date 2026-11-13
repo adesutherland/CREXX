@@ -210,9 +210,30 @@ stream: class
    * values are synchronous exposed scratch, never retained weak references. */
   row: method = .int
     arg original = .int, kind = .string, procedureid = .int, opcode = .int, signature = .string, expose banks = .int[], expose values = .int[]
+    fieldkind = .string
     i = .int; code = .int; at = .int; slot = .int; field = .int; count = .int
     if _sealed | valid() = 0 then return fail('invalid','LL_RXAS_MACHINE: append outside construction')
-    code = wordpos(kind,'instruction label procedure import globalexpose .const .meta .srcstep .traceevent .inlineframe .inlinemap .inlineregion .inlinerange .inlineexit .inlinedprivate .jtable .jcase globals')
+    select
+      when kind == 'instruction' then code = 1
+      when kind == 'label' then code = 2
+      when kind == 'procedure' then code = 3
+      when kind == 'import' then code = 4
+      when kind == 'globalexpose' then code = 5
+      when kind == '.const' then code = 6
+      when kind == '.meta' then code = 7
+      when kind == '.srcstep' then code = 8
+      when kind == '.traceevent' then code = 9
+      when kind == '.inlineframe' then code = 10
+      when kind == '.inlinemap' then code = 11
+      when kind == '.inlineregion' then code = 12
+      when kind == '.inlinerange' then code = 13
+      when kind == '.inlineexit' then code = 14
+      when kind == '.inlinedprivate' then code = 15
+      when kind == '.jtable' then code = 16
+      when kind == '.jcase' then code = 17
+      when kind == 'globals' then code = 18
+      otherwise code = 0
+    end
     if code = 0 then return fail('invalid','LL_RXAS_MACHINE: unknown physical record kind')
     count = length(signature)
     if count <> banks[0] | count <> values[0] then return fail('invalid','LL_RXAS_MACHINE: resolved field dimensions')
@@ -224,7 +245,20 @@ stream: class
     end
     if spend(count * 3 + 1,16) = 0 then return 0
     do i = 1 to count
-      field = wordpos(substr(signature,i,1),'R I L P S F D B C K')
+      fieldkind = substr(signature,i,1)
+      select
+        when fieldkind == 'R' then field = 1
+        when fieldkind == 'I' then field = 2
+        when fieldkind == 'L' then field = 3
+        when fieldkind == 'P' then field = 4
+        when fieldkind == 'S' then field = 5
+        when fieldkind == 'F' then field = 6
+        when fieldkind == 'D' then field = 7
+        when fieldkind == 'B' then field = 8
+        when fieldkind == 'C' then field = 9
+        when fieldkind == 'K' then field = 10
+        otherwise field = 0
+      end
       if field = 0 then return fail('invalid','LL_RXAS_MACHINE: unresolved field kind')
       if field = 1 & (banks[i] < 0 | banks[i] > 2 | values[i] < 0) then return fail('invalid','LL_RXAS_MACHINE: register coordinates')
     end
@@ -239,7 +273,20 @@ stream: class
     _last = _rowcount; _overhead[_rowcount] = 0; _anchorindex[_rowcount] = 0
     do i = 1 to count
       slot = _fieldcount * 24; _fieldcount = _fieldcount + 1
-      field = wordpos(substr(signature,i,1),'R I L P S F D B C K')
+      fieldkind = substr(signature,i,1)
+      select
+        when fieldkind == 'R' then field = 1
+        when fieldkind == 'I' then field = 2
+        when fieldkind == 'L' then field = 3
+        when fieldkind == 'P' then field = 4
+        when fieldkind == 'S' then field = 5
+        when fieldkind == 'F' then field = 6
+        when fieldkind == 'D' then field = 7
+        when fieldkind == 'B' then field = 8
+        when fieldkind == 'C' then field = 9
+        when fieldkind == 'K' then field = 10
+        otherwise field = 0
+      end
       <at..u32>(slot) _fields = field; <at..u32>(slot + 4) _fields = banks[i]
       <at..i64>(slot + 8) _fields = values[i]
     end
@@ -717,6 +764,7 @@ stream: class
     return
   applyreplace: method = .void
     arg row = .int, opcode = .int, signature = .string, expose banks = .int[], expose values = .int[]
+    field = .int; fieldkind = .string
     i = .int; at = .int; slot = .int; count = .int
     if _committing = 0 then do; call bad('LL_RXAS_MACHINE: mutation outside commit'); return; end
     count = length(signature); at = (row - 1) * 64
@@ -724,7 +772,21 @@ stream: class
     <at..u32>(at + 4) _rows = count
     do i = 1 to count
       slot = _fieldcount * 24; _fieldcount = _fieldcount + 1
-      <at..u32>(slot) _fields = wordpos(substr(signature,i,1),'R I L P S F D B C K')
+      fieldkind = substr(signature,i,1)
+      select
+        when fieldkind == 'R' then field = 1
+        when fieldkind == 'I' then field = 2
+        when fieldkind == 'L' then field = 3
+        when fieldkind == 'P' then field = 4
+        when fieldkind == 'S' then field = 5
+        when fieldkind == 'F' then field = 6
+        when fieldkind == 'D' then field = 7
+        when fieldkind == 'B' then field = 8
+        when fieldkind == 'C' then field = 9
+        when fieldkind == 'K' then field = 10
+        otherwise field = 0
+      end
+      <at..u32>(slot) _fields = field
       <at..u32>(slot + 4) _fields = banks[i]; <at..i64>(slot + 8) _fields = values[i]
     end
     _changes = _changes + 1
@@ -755,18 +817,45 @@ stream: class
     return id
   applyfield: method = .void
     arg row = .int, ordinal = .int, type = .string, bank = .int, value = .int
+    field = .int
     at = .int; slot = .int
     if _committing = 0 then do; call bad('LL_RXAS_MACHINE: mutation outside commit'); return; end
     if kind(row) = 'instruction' then do
       at = fieldoffset(row,ordinal)
-      <at..u32>(at) _fields = wordpos(type,'R I L P S F D B C K')
+      select
+        when type == 'R' then field = 1
+        when type == 'I' then field = 2
+        when type == 'L' then field = 3
+        when type == 'P' then field = 4
+        when type == 'S' then field = 5
+        when type == 'F' then field = 6
+        when type == 'D' then field = 7
+        when type == 'B' then field = 8
+        when type == 'C' then field = 9
+        when type == 'K' then field = 10
+        otherwise field = 0
+      end
+      <at..u32>(at) _fields = field
       <at..u32>(at + 4) _fields = bank; <at..i64>(at + 8) _fields = value
     end
     else do
       /* Later epochs read the current numeric cell. The sparse side record
        * separately tells the original metadata formatter what changed. */
       at = fieldoffset(row,ordinal)
-      <at..u32>(at) _fields = wordpos(type,'R I L P S F D B C K')
+      select
+        when type == 'R' then field = 1
+        when type == 'I' then field = 2
+        when type == 'L' then field = 3
+        when type == 'P' then field = 4
+        when type == 'S' then field = 5
+        when type == 'F' then field = 6
+        when type == 'D' then field = 7
+        when type == 'B' then field = 8
+        when type == 'C' then field = 9
+        when type == 'K' then field = 10
+        otherwise field = 0
+      end
+      <at..u32>(at) _fields = field
       <at..u32>(at + 4) _fields = bank; <at..i64>(at + 8) _fields = value
       slot = fieldchanged(row,ordinal)
       if slot = 0 then do
@@ -1256,6 +1345,7 @@ epoch: class
   /** Native private-root transport and LP1 cold rows are structural barriers,
    * not permission to invent a whole-frame point solve. */
   protect: method = .int
+    rowkind = .string; fieldbank = .string; actualbank = .int; expectedbank = .int
     i = .int; j = .int; k = .int; row = .int; op = .int; first = .int; last = .int; sourceid = .int
     locals = .int; owned = .int; binding = .int; external = .int; selected = .int
     source = dereference _stream; locals = source.proclocals(_procedure); owned = source.procowned(_procedure)
@@ -1302,7 +1392,8 @@ epoch: class
     item = .llrxasrecords..record; field = .llrxasrecords..operand
     do i = 1 to _rows[0]
       row = _rows[i]
-      if wordpos(source.kind(row),'.inlinerange .inlineexit') = 0 then iterate
+      rowkind = source.kind(row)
+      if (rowkind \== '.inlinerange' & rowkind \== '.inlineexit') then iterate
       first = ordinal(source.labelrow(source.anchorbegin(row))); last = ordinal(source.labelrow(source.anchorend(row)))
       if first < 1 | last <= first then return source.fail('invalid','LL_RXAS_MACHINE: cold range outside procedure')
       if source.spend(last - first) = 0 then return 0
@@ -1318,7 +1409,14 @@ epoch: class
           sourceid = _rows[k]; if source.kind(sourceid) <> 'instruction' then iterate
           do selected = 1 to source.arity(sourceid)
             if source.fieldtype(sourceid,selected) <> 'R' then iterate
-            if source.bank(sourceid,selected) = wordpos(field.bank(),'r g a') - 1 & source.value(sourceid,selected) = field.index() then call source.protect(sourceid)
+            actualbank = source.bank(sourceid,selected); fieldbank = field.bank()
+            select
+              when fieldbank == 'r' then expectedbank = 0
+              when fieldbank == 'g' then expectedbank = 1
+              when fieldbank == 'a' then expectedbank = 2
+              otherwise expectedbank = -1
+            end
+            if actualbank = expectedbank & source.value(sourceid,selected) = field.index() then call source.protect(sourceid)
           end
         end
       end
@@ -1362,6 +1460,7 @@ epoch: class
   /** Native-like natural blocks. Signalling operations are exact block ends;
    * source/TRACE rows preceding them belong to that same source point. */
   buildgraph: method = .int
+    rowkind = .string
     i = .int; j = .int; n = .int; row = .int; op = .int; target = .int; back = .int
     first = .int; current = .int; blockid = .int; following = .int; targets = .int
     phase = .string; continuation = .int; state = .int; flow = .int; registration = .int
@@ -1374,12 +1473,14 @@ epoch: class
     if source.spend(n * 4 + 32,n * 64 + 4096) = 0 then return 0
     do i = 1 to n
       row = _rows[i]
-      if wordpos(source.kind(row),'procedure import globals') = 0 then do; first = i; leave; end
+      rowkind = source.kind(row)
+      if (rowkind \== 'procedure' & rowkind \== 'import' & rowkind \== 'globals') then do; first = i; leave; end
     end
     if first > 0 then _leaders[first] = 1
     do i = 1 to n
       row = _rows[i]
-      if wordpos(source.kind(row),'label .inlineframe .inlinemap .inlineregion .inlinerange .inlineexit') > 0 then _leaders[i] = 1
+      rowkind = source.kind(row)
+      if (rowkind == 'label' | rowkind == '.inlineframe' | rowkind == '.inlinemap' | rowkind == '.inlineregion' | rowkind == '.inlinerange' | rowkind == '.inlineexit') then _leaders[i] = 1
       target = source.anchorbegin(row)
       if target > 0 then do
         target = targetordinal(target)
@@ -1413,7 +1514,8 @@ epoch: class
       if state <> 0 then do
         back = i
         do while back > first
-          if wordpos(source.kind(_rows[back - 1]),'instruction label procedure import') > 0 then leave
+          rowkind = source.kind(_rows[back - 1])
+          if (rowkind == 'instruction' | rowkind == 'label' | rowkind == 'procedure' | rowkind == 'import') then leave
           back = back - 1
         end
         _leaders[back] = 1
@@ -1644,13 +1746,13 @@ epoch: class
   edgecause: method = .string
     arg id = .int
     if _ekind[id] = 'async' then return 'async'
-    if wordpos(_ekind[id],'skip handler unwind terminal') > 0 & _erow[id] > 0 & _ephase[id] <> 'none' then return 'combined'
+    if (_ekind[id] == 'skip' | _ekind[id] == 'handler' | _ekind[id] == 'unwind' | _ekind[id] == 'terminal') & _erow[id] > 0 & _ephase[id] <> 'none' then return 'combined'
     return 'normal'
   edgeresponse: method = .string
     arg id = .int
     if _ekind[id] = 'skip' then return 'ignore'
-    if wordpos(_ekind[id],'unwind terminal') > 0 then return 'exit'
-    if wordpos(_ekind[id],'normal branch entry') > 0 then return 'none'
+    if (_ekind[id] == 'unwind' | _ekind[id] == 'terminal') then return 'exit'
+    if (_ekind[id] == 'normal' | _ekind[id] == 'branch' | _ekind[id] == 'entry') then return 'none'
     return 'unknown'
   edgecomplete: method = .int
     arg id = .int
