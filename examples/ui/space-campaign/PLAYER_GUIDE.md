@@ -36,7 +36,10 @@ fuel charge, and cannot communicate during the jump.
 
 Radio works within a system, with a one-tick delay. Across systems, a scout
 must physically carry the message. Your board distinguishes a ship's **last
-report** from the staff's **estimate** of where it may now be. Your staff
+confirmed position** from local home-station traffic and the staff's
+**assessment** of where it may now be. The station sees your own ships moving
+within Aster and records jump departures; this reaches headquarters one tick
+later. It cannot confirm arrival elsewhere. Your staff
 adviser sees the same received information you do. Enemy movements, the effect
 of orders not yet delivered, and reports still in transit are not available to
 either of you.

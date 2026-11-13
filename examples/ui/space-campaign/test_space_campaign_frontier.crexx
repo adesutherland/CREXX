@@ -61,6 +61,52 @@ known_messages = jsoncount(traffic.commander_input(1), "messages")
 call traffic.advance()
 call check(jsoncount(traffic.commander_input(1), "messages") = known_messages, "friendly movement generated another captain status report")
 
+deployment = fixture(0)
+call check(deployment.issue_order(1, 1, "survey", 2, "Survey Kestrel and preserve return fuel") > 0, "Vale deployment order rejected")
+call check(deployment.issue_order(1, 2, "survey", 3, "Survey Nadir and report the yield") > 0, "Arden deployment order rejected")
+do turn = 1 to 9
+  call deployment.advance()
+end
+union_briefing = deployment.staff_input(1)
+league_briefing = deployment.staff_input(2)
+call check(jsonget(deployment.truth(), "ships[1].system") = "2", "Vale flagship did not move under its delivered order")
+call check((jsonget(deployment.truth(), "ships[4].jump_left") as .int) > 0, "Arden flagship did not depart for Nadir")
+call check(pos("Could have arrived by t8", jsonget(union_briefing, "movement_assessments[1].assessment")) > 0, "Vale assessment froze at the opening position")
+call check(pos("In transit if following that order; earliest arrival t10", jsonget(union_briefing, "movement_assessments[4].assessment")) > 0, "Arden assessment ignored travel time")
+call check(jsonget(union_briefing, "movement_assessments[1].confidence") = "departure_projection", "unconfirmed Vale arrival claimed as fact")
+call check(deployment.issue_order(1, 1, "survey", 4, "Later redirection to Hallow") > 0, "later order rejected")
+call check(pos("assigns Kestrel", jsonget(deployment.staff_input(1), "movement_assessments[1].assessment")) > 0, "undelivered later order rewrote an earlier departure assessment")
+do ship = 1 to 6
+  path = "home_traffic[" || ship || "]"
+  call check(jsonget(union_briefing, path || ".status") = "departed", "Union home traffic missed a ship's departure")
+  call check(jsonget(union_briefing, path || ".observed_tick") = "4", "Union home traffic gave a wrong departure time")
+end
+call check(pos("UCS Vigilant", league_briefing) = 0, "Union home traffic leaked to League headquarters")
+call check(jsoncount(league_briefing, "home_traffic") = 6, "League home traffic included Union ships")
+deployment_hidden = fixture(1)
+call check(deployment_hidden.issue_order(1, 1, "survey", 2, "Survey Kestrel and preserve return fuel") > 0, "hidden-variant Vale order rejected")
+call check(deployment_hidden.issue_order(1, 2, "survey", 3, "Survey Nadir and report the yield") > 0, "hidden-variant Arden order rejected")
+do turn = 1 to 9
+  call deployment_hidden.advance()
+end
+call check(jsonget(union_briefing, "home_traffic") = jsonget(deployment_hidden.staff_input(1), "home_traffic"), "hidden yield changed home traffic")
+call check(jsonget(union_briefing, "movement_assessments") = jsonget(deployment_hidden.staff_input(1), "movement_assessments"), "hidden yield changed HQ movement assessment")
+
+held = fixture(0)
+call check(held.issue_order(1, 1, "survey", 2, "Depart for Kestrel") > 0, "held-fleet setup order rejected")
+do turn = 1 to 9
+  call check(held.prepare_tick() = 1, "held-fleet tick preparation failed")
+  if turn >= 2 then do ship = 1 to 3
+    call check(held.captain_action(ship, "hold", "scan", 0, 0, "Awaiting escort") = 1, "held-fleet captain action rejected")
+  end
+  call check(held.resolve_tick() = 1, "held-fleet tick resolution failed")
+end
+held_briefing = held.staff_input(1)
+call check(jsonget(held_briefing, "home_traffic[1].status") = "in_system", "held ship falsely shown as departed")
+call check(jsonget(held_briefing, "home_traffic[1].observed_tick") = "8", "held ship local observation was not delayed one tick")
+call check(jsonget(held_briefing, "movement_assessments[1].confidence") = "local_observation", "held ship treated as projected departure")
+call check(pos("Awaiting escort", held_briefing) = 0, "private captain decision leaked into HQ assessment")
+
 deploy = fixture(0)
 call check(deploy.commander_order(1, 2, "deploy", 2, "Deploy the rig after survey") > 0, "commodore deploy alias rejected")
 call check(jsonget(deploy.captain_input(2), "mission") = "hold", "deploy alias skipped radio delay")

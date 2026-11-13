@@ -71,6 +71,8 @@ frontier_campaign: class
   _known = .string[]
   _known_tick = .int[]
   _known_received = .int[]
+  _home_visible = .string[]
+  _home_pending = .string[]
   _last_report = .string[]
   _packet_count = .int
   _packet_role_count = .int[]
@@ -186,6 +188,8 @@ frontier_campaign: class
     _captain_name[10] = "Arik Dain"; _captain_name[11] = "Mira Rost"; _captain_name[12] = "Jalen Tse"
     do ship = 1 to 12
       _captain_id[ship] = "captain-" || ship
+      _home_visible[ship] = '{"ship":' || ship || ',"name":' || jsonquote(_name[ship]) || ',"status":"in_system","zone":1,"observed_tick":0,"received_tick":0}'
+      _home_pending[ship] = ""
     end
     do role = 1 to 18
       do slot = 1 to 18
@@ -495,6 +499,48 @@ frontier_campaign: class
     end
     return result || ']'
 
+  movement_assessment: method = .string
+    arg side = .int, ship = .int
+    if side < 1 | side > 2 | ship < 1 | ship > 12 then return '{}'
+    if _side[ship] \= side then return '{}'
+    slot = (side - 1) * 12 + ship
+    traffic = _home_visible[ship]
+    traffic_tick = jsonget(traffic, "observed_tick") as .int
+    order_id = 0; order_destination = 0; order_status = ""
+    do record = 1 to _packet_count
+      if _p_from[record] \= side | _p_to[record] \= _squadron[ship] + 2 | _p_kind[record] \= "hq_order" then iterate
+      if jsonget(traffic, "status") = "departed" & (_p_received[record] < 1 | _p_received[record] > traffic_tick) then iterate
+      order_id = _p_id[record]
+      order_destination = _p_destination[record]
+      order_status = _p_author_status[record]
+    end
+    confidence = "local_observation"
+    position = "Home station observed " || _name[ship] || " at " || system_name(home(side)) || " zone " || jsonget(traffic, "zone") || " at t" || traffic_tick || "."
+    if jsonget(traffic, "status") = "departed" then do
+      confidence = "departure_projection"
+      position = "Home station observed " || _name[ship] || " departing at t" || traffic_tick || "."
+      if order_id > 0 & order_destination \= home(side) then do
+        travel = route_ticks(home(side), order_destination)
+        position = position || " Order " || order_id || " assigns " || system_name(order_destination) || "."
+        if travel > 0 then do
+          arrival = traffic_tick + travel
+          if _tick < arrival then position = position || " In transit if following that order; earliest arrival t" || arrival || "."
+          else position = position || " Could have arrived by t" || arrival || " if following that order."
+        end
+        position = position || " Arrival unconfirmed."
+      end
+      else position = position || " Destination unconfirmed."
+    end
+    if _known_tick[slot] > traffic_tick then do
+      confidence = "received_report"
+      position = "Last ship report placed " || _name[ship] || " at " || system_name(jsonget(_known[slot], "system") as .int) || " zone " || jsonget(_known[slot], "zone") || " at t" || _known_tick[slot] || "; subsequent movement is unconfirmed."
+    end
+    result = '{"ship":' || ship || ',"name":' || jsonquote(_name[ship]) || ',"as_of_tick":' || _tick
+    result = result || ',"confidence":' || jsonquote(confidence) || ',"assessment":' || jsonquote(position)
+    result = result || ',"home_traffic_tick":' || traffic_tick || ',"last_report_tick":' || _known_tick[slot]
+    result = result || ',"order_id":' || order_id || ',"order_destination":' || order_destination || ',"order_status":' || jsonquote(order_status) || '}'
+    return result
+
   staff_input: method = .string
     arg side = .int
     site = .int; ship = .int; slot = .int; squad = .int; record = .int; first = .int; visible_score = .int; previous_handle = .int; pass = .int; smallest = .int; selected = .int; target = .int; handle = .int
@@ -537,6 +583,20 @@ frontier_campaign: class
       known_record = _known_enemy[selected]
       result = result || left(known_record, length(known_record) - 1) || ',"observed_tick":' || _enemy_tick[selected] || ',"received_tick":' || _enemy_received[selected] || '}'
       previous_handle = smallest
+    end
+    result = result || '],"home_traffic":['; first = 1
+    do ship = 1 to 12
+      if _side[ship] \= side then iterate
+      if \first then result = result || ','
+      first = 0
+      result = result || _home_visible[ship]
+    end
+    result = result || '],"movement_assessments":['; first = 1
+    do ship = 1 to 12
+      if _side[ship] \= side then iterate
+      if \first then result = result || ','
+      first = 0
+      result = result || movement_assessment(side, ship)
     end
     result = result || '],"squadrons":['; first = 1
     do squad = 1 to 4
@@ -801,9 +861,14 @@ frontier_campaign: class
     return
 
   prepare_tick: method = .int
-    limit = .int; record = .int; holder = .int; courier = .int; origin_system = .int; origin_available = .int; held = .int; other = .int
+    limit = .int; record = .int; holder = .int; courier = .int; origin_system = .int; origin_available = .int; held = .int; other = .int; local_ship = .int
     if \_contacts_configured | _prepared | _tick >= 100 then return -1
     _tick = _tick + 1; _prepared = 1
+    do local_ship = 1 to 12
+      if _home_pending[local_ship] = "" then iterate
+      _home_visible[local_ship] = _home_pending[local_ship]
+      _home_pending[local_ship] = ""
+    end
     limit = _packet_count
     do record = 1 to limit
       if _p_status[record] = "delivered" | _p_status[record] = "lost" then iterate
@@ -985,6 +1050,8 @@ frontier_campaign: class
           _fuel[ship] = _fuel[ship] - 1; _jump_to[ship] = _action_destination[ship]
           _jump[ship] = route_ticks(_system[ship], _jump_to[ship])
           call event(ship + 6, ship, "jump_departure", "Jump toward " || system_name(_jump_to[ship]), "Fuel charge consumed", 0, _jump_to[ship])
+          if _system[ship] = home(_side[ship]) then
+            _home_pending[ship] = '{"ship":' || ship || ',"name":' || jsonquote(_name[ship]) || ',"status":"departed","zone":3,"observed_tick":' || _tick || ',"received_tick":' || _tick + 1 || '}'
         end
       end
       else if _course[ship] = "outward" | _course[ship] = "inward" then do
@@ -1040,6 +1107,10 @@ frontier_campaign: class
     end
     call work_sites()
     call home_logistics()
+    do ship = 1 to 12
+      if _system[ship] \= home(_side[ship]) | _jump[ship] > 0 then iterate
+      _home_pending[ship] = '{"ship":' || ship || ',"name":' || jsonquote(_name[ship]) || ',"status":"in_system","zone":' || _zone[ship] || ',"observed_tick":' || _tick || ',"received_tick":' || _tick + 1 || '}'
+    end
     call routine_reports()
     _prepared = 0
     return 1

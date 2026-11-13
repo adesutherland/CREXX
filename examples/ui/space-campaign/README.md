@@ -439,9 +439,21 @@ The first playable should establish these observable behaviours:
     scheduled status interval, without treating ordinary friendly movement as
     new news. Repeated captain decisions are reserved for active same-zone
     hostile contacts; an unidentified adjacent contact first wakes the captain
-    when it appears.
-    Verify the invalid-draft and officer-retry cases in the session harness and
-    walk a live campaign through the first delivered Union order.
+    when it appears. Verify the invalid-draft and officer-retry cases in the
+    session harness and walk a live campaign through the first delivered Union
+    order.
+34. Union and League headquarters receive a dated local traffic account of
+    their own ships in their home system, including outward movement and jump
+    departure, after the normal one-tick local delay. It contains no remote
+    position, hidden ship state or enemy assignment. The board and staff
+    briefing distinguish this local evidence from the last delivered ship
+    report and a dispatched order. Headquarters gets an explicitly labelled
+    per-ship movement assessment derived only from those three sources and
+    public route times. A movement query must not turn a stale
+    opening report into a claim that a squadron remains at home; it states
+    what home traffic confirms, what was ordered, and what remains unconfirmed.
+    Check a two-squadron departure through tick 9 and the same-side/hidden-state
+    boundary in the referee and session harnesses.
 
 ### The Three Claims: expanded campaign contract
 
@@ -824,6 +836,12 @@ tick. Captain action refusals and help requests are resolved with the referee
 inside the same tick and never appear as headquarters intelligence. Orders
 and reports have separate dockets with multiple entries and full selected text,
 drawn only from information received by Union headquarters.
+The board shows a squadron's last confirmed location beside a count of ships
+seen at the home station or last seen departing it. Home traffic arrives one
+tick after observation and says nothing about a remote arrival. The staff
+briefing also carries per-ship movement assessments based on that traffic,
+dated reports, headquarters orders and public route times; each assessment
+labels local observation, received report or projection.
 Model briefings carry a bounded recent window and the total and first index of
 each message, report and diary list. A captain can request older message or
 diary pages from the referee within the same tactical turn. This keeps long
@@ -937,6 +955,7 @@ playable's acceptance conditions. The development sequence is:
 | SC-STEP19 | Add a mandatory post-synthesis historian prose review, with exact-source packets and a bounded correction loop; reject the cited but wrong Vigilant patrol/outer-zone sentence and retain clear failure when a reviewer cannot verify every paragraph. Give historian, officer and staff prompts a shared operational style and exercise it on the interim history. Serves criteria 17 and 21. | in progress |
 | SC-STEP20 | Replace the Python human launcher with a Three Claims Level G ANSI session. Add the shared ANSI application-effect seam, a game-owned asynchronous cREXX LLM executor, free-text staff interpretation with player approval, and model decisions for the opposing headquarters and mobile officers. Verify colour/mouse controls, role-filtered prompts, invalid and late results, terminal closure and delayed approved orders. Serves criterion 32 and closes the live path of criteria 22-29. | in progress: linked cREXX game, staff proposal, pause/live clock, role effects and focused session checks work; full replay, witnessed long play, failed-provider closure and broader human acceptance open |
 | SC-STEP21 | Repair the observed officer retry stall and refine the ANSI command desk after independent UI review: consult staff during a pending turn, distinguish advice from an order proposal, invalidate stale drafts, provide readable order/report dockets and complete text pages, and carry material captain reports through the model commodore's source-linked summary to HQ without friendly-contact report churn. Serve criterion 33; qualify with focused session cases and a live first-order journey. | in progress: focused referee/session checks and live first-order/staff journey pass; longer live reports, narrow-terminal layout and human acceptance remain open |
+| SC-STEP22 | Give headquarters one-tick-delayed home traffic for its own ships, derive a bounded movement assessment from visible orders, reports and route times, show local evidence on the board, and require staff and officers to treat old positions as dated. Serve criterion 34; reproduce the tick-9 deployment question and check role isolation. | in progress: local evidence and assessment implemented; human board review and full staff-assessment contract remain open |
 
 SC-STEP01–04 together constitute the first playable. The larger discovery,
 mining and multi-system campaign is scoped by criteria 23-26 and remains open.

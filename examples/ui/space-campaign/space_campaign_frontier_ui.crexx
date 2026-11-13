@@ -270,7 +270,8 @@ frontier_feature: class implements .uicomponent
       prompt = prompt || '{"reason":"operational judgment","orders":[{"squadron":3,"mission":"survey","destination":4,"reason":"intent and limits"}]}. '
       prompt = prompt || "Squadrons 3 and 4; at most one order in this decision; mission hold, survey, mine, defend, haul, withdraw, reinforce or raid; "
       prompt = prompt || "frontier destinations 2-4 (withdraw means home 5). At opening issue one order for the squadron not yet assigned. "
-      prompt = prompt || "Choose from what headquarters has received; do not use unseen enemy positions. Briefing: "
+      prompt = prompt || "Ships should move to execute delivered orders. Treat last reported positions as dated evidence and assess plausible movement from orders, elapsed ticks, routes and home traffic; do not assume they remain there. "
+      prompt = prompt || "Home traffic confirms only local presence or departure, not remote arrival; movement_assessments label observations, reports and projections by confidence. Choose from what headquarters has received; do not use unseen enemy positions. Briefing: "
     end
     else if _current_role < 200 then do
       squad = _current_role - 100
@@ -282,6 +283,7 @@ frontier_feature: class implements .uicomponent
       prompt = prompt || 'Unforwarded captain-report inbox IDs: ' || pending_summaries(squad) || '. For EACH listed ID, include one source-linked item in "summaries": '
       prompt = prompt || '{"source_report_id":ID,"text":"HQ summary up to 160 characters","reason":"assessment and significance"}. '
       prompt = prompt || "If the list is empty, use summaries:[]. HQ receives only the delivered summary, not this private deliberation. "
+      prompt = prompt || "Other captains should move to execute delivered orders. Treat their reports as dated; allow for movement since then, and seek confirmation when it matters. "
       prompt = prompt || "Preserve nuanced headquarters intent, conserve scarce ammunition and report through physical couriers. Local view: "
     end
     else do
@@ -292,7 +294,7 @@ frontier_feature: class implements .uicomponent
       prompt = prompt || "Course hold, inward, outward or jump; posture scan, quiet, screen, engage or evade. "
       prompt = prompt || _game.captain_help(ship, "actions") || " "
       prompt = prompt || "Only jump names a destination. Engage only a same-zone observed hostile contact by its opaque ID; otherwise target 0. "
-      prompt = prompt || "Conserve finite fuel and ammunition; follow delivered orders including their reasons. If unable to execute the mission, choose a legal safe action and report why to your commodore. Reports travel by physical courier off-system. "
+      prompt = prompt || "Conserve finite fuel and ammunition; follow delivered orders including their reasons. To reach another system, move outward to zone 3, then jump when the route and fuel permit; do not hold at home without a reason. If unable to execute the mission, choose a legal safe action and report why to your commodore. Reports travel by physical courier off-system. "
       prompt = prompt || 'Use the optional report only for a new threat, fulfilled or impossible order, material ship change or significant discovery; otherwise use an empty report. The report is at most 160 characters. Ask tactical help with {"help":"jump"}, "engage" or "orders"; request an older page with {"help":"messages","before":N} or {"help":"diary","before":N}, using the first index shown minus one. Ship view: '
     end
     prompt = prompt || role_input
@@ -646,7 +648,9 @@ frontier_feature: class implements .uicomponent
         prompt = prompt || "destination 1 to 4, with 1 only for hold or withdraw. Preserve the player's material qualifications in reason (at most 180 characters). "
         prompt = prompt || 'For a question or assessment without an order, return {"advice":"your answer"} with no squadron fields. '
         prompt = prompt || 'If the instruction needs clarification, return {"clarification":"one useful question"} instead. '
-        prompt = prompt || "Never infer hidden enemy positions. Briefing: " || model_input_window(_game.staff_input(1), 8)
+        prompt = prompt || "Never infer hidden enemy positions. Evidence rule: squadron and ship system/mission fields are the opening roster or last delivered report, dated observed_tick, not current positions. "
+        prompt = prompt || "Home_traffic is a one-tick-delayed station observation of each own ship at home or its jump departure; departure confirms it left home, not its arrival. "
+        prompt = prompt || "Sent_orders show dispatch or delivery, not execution; movement_assessments label observations, reports and projections by confidence. For movement questions, compare each hull's home_traffic, dated report and order. State an unknown cause as unknown; do not claim a ship is still home solely from an old report. Briefing: " || model_input_window(_game.staff_input(1), 8)
         prompt = prompt || " Player instruction: " || jsonquote(_instruction)
         body = .uipayload()
         call body.put_text("prompt", prompt)
@@ -1056,10 +1060,24 @@ frontier_feature: class implements .uicomponent
     end
     do squad = 1 to 2
       path = "squadrons[" || squad || "]"
-      label = jsonget(briefing, path || ".name") || " under " || jsonget(briefing, path || ".commander.name")
-      label = label || ": last report " || _game.system_name(jsonget(briefing, path || ".system") as .int)
-      label = label || " t" || jsonget(briefing, path || ".observed_tick")
-      label = label || "; mission " || jsonget(briefing, path || ".mission")
+      home_count = 0; departed_count = 0; home_tick = 0; departure_tick = 0
+      do traffic_index = 1 to jsoncount(briefing, "home_traffic")
+        traffic_path = "home_traffic[" || traffic_index || "]"
+        traffic_ship = jsonget(briefing, traffic_path || ".ship") as .int
+        if traffic_ship < (squad - 1) * 3 + 1 | traffic_ship > squad * 3 then iterate
+        if jsonget(briefing, traffic_path || ".status") = "in_system" then do
+          home_count = home_count + 1
+          home_tick = max(home_tick, jsonget(briefing, traffic_path || ".observed_tick") as .int)
+        end
+        else do
+          departed_count = departed_count + 1
+          departure_tick = max(departure_tick, jsonget(briefing, traffic_path || ".observed_tick") as .int)
+        end
+      end
+      label = jsonget(briefing, path || ".name") || ": last confirmed " || _game.system_name(jsonget(briefing, path || ".system") as .int) || " t" || jsonget(briefing, path || ".observed_tick")
+      label = label || "; local " || home_count || " home"
+      if home_count > 0 then label = label || " t" || home_tick
+      if departed_count > 0 then label = label || ", " || departed_count || " departed t" || departure_tick
       call result.add_label("squad" || squad, label, "below", anchor)
       anchor = "squad" || squad
     end
