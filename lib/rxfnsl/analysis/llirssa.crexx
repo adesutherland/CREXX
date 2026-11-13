@@ -939,11 +939,11 @@ persistent: class
     return
   fail: method = .int
     arg status = .string, message = .string
-    if wordpos(_status,'invalid limit') = 0 then do; _status = status; _message = message; end
+    if (_status \== 'invalid' & _status \== 'limit') then do; _status = status; _message = message; end
     return 0
   reserve: method = .int
     arg work = .int, bytes = 0
-    if wordpos(_status,'invalid limit') > 0 then return 0
+    if (_status == 'invalid' | _status == 'limit') then return 0
     if work < 0 | bytes < 0 | work > _worklimit - _work | bytes > _bytelimit - _bytes then return fail('limit','LL_RESOURCE_LIMIT: persistent work/bytes')
     _work = _work + work; _bytes = _bytes + bytes; return 1
   ownerlive: method = .int
@@ -951,12 +951,12 @@ persistent: class
     index = dereference _owner
     return index.matchesstamp(_indexid,_revision,_schema)
   require: method = .void
-    if ownerlive() = 0 | wordpos(_status,'invalid limit') > 0 then call bad('LL_IR_PERSISTENT: unavailable owner/result')
+    if ownerlive() = 0 | (_status == 'invalid' | _status == 'limit') then call bad('LL_IR_PERSISTENT: unavailable owner/result')
     return
   building: method = .int
     if ownerlive() = 0 then return fail('invalid','LL_IR_PERSISTENT: expired or replaced owner')
     if _frozen then return fail('invalid','LL_IR_PERSISTENT: frozen state inventory')
-    return wordpos(_status,'invalid limit') = 0
+    return (_status \== 'invalid' & _status \== 'limit')
   location: method = .int
     arg functionid = .int, external = 0
     if building() = 0 then return 0
@@ -2006,7 +2006,7 @@ persistent: class
   query: method = .int
     if ownerlive() = 0 then return fail('invalid','LL_IR_PERSISTENT: expired or replaced owner')
     if _frozen = 0 then return fail('invalid','LL_IR_PERSISTENT: state inventory is not frozen')
-    return wordpos(_status,'invalid limit') = 0
+    return (_status \== 'invalid' & _status \== 'limit')
   publish: method = .int
     arg result = .int
     if ownerlive() = 0 then return fail('invalid','LL_IR_PERSISTENT: owner changed during query')
@@ -2236,7 +2236,7 @@ persistent: class
     return _bytes
   tighten: method = .int
     arg work = .int, bytes = .int
-    if work < 0 | bytes < 0 | wordpos(_status,'invalid limit') > 0 then return 0
+    if work < 0 | bytes < 0 | (_status == 'invalid' | _status == 'limit') then return 0
     if work < _worklimit - _work then _worklimit = _work + work
     if bytes < _bytelimit - _bytes then _bytelimit = _bytes + bytes
     return 1

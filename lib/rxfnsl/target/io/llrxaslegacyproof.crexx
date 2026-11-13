@@ -125,7 +125,7 @@ session: class
     return 1
   fail: method = .int
     arg status = .string, message = .string
-    if wordpos(_status,'invalid limit') = 0 then do; _status = status; _message = message; end
+    if (_status \== 'invalid' & _status \== 'limit') then do; _status = status; _message = message; end
     if <refvalid>(_stream) then do
       machine = dereference _stream
       ignored = machine.fail(status,message)
@@ -133,7 +133,7 @@ session: class
     return 0
   charge: method = .int
     arg work = .int, bytes = 0
-    if wordpos(_status,'invalid limit') > 0 then return 0
+    if (_status == 'invalid' | _status == 'limit') then return 0
     if inputvalid() = 0 then return fail('invalid','LL_RXAS_LEGACY_PROOF: expired or replaced epoch')
     /* A parent allocation cannot overtake an unsettled child reservation. */
     if _versionsready then do; if settle() = 0 then return 0; end
@@ -412,7 +412,7 @@ session: class
         if machine.fieldtype(rowid,j) = 'R' then do; admitted = rowreg(rowid,j,1); if admitted = 0 then return 0; end
         if wordpos(machine.fieldtype(rowid,j),'I C F S D B') > 0 then do
           admitted = rowliteral(rowid,j)
-          if admitted = 0 & wordpos(_status,'invalid limit') > 0 then return 0
+          if admitted = 0 & (_status == 'invalid' | _status == 'limit') then return 0
         end
       end
       implicit = _descriptors[at + 3]
@@ -1085,6 +1085,7 @@ session: class
     _observing = recorder.interested('rxas.legacy',scope)
     return 1
   settle: method = .int
+    childstatus = .string
     if _versionsready = 0 then return 1
     versionsref = reference _versions; versions = dereference versionsref
     work = versions.usedwork(); bytes = versions.usedbytes()
@@ -1093,7 +1094,8 @@ session: class
     accepted = machine.spend(work - _versionwork,bytes - _versionbytes)
     _versionwork = work; _versionbytes = bytes
     if accepted = 0 then return fail(machine.status(),machine.message())
-    if wordpos(versions.status(),'invalid limit') > 0 then return fail(versions.status(),versions.message())
+    childstatus = versions.status()
+    if (childstatus == 'invalid' | childstatus == 'limit') then return fail(versions.status(),versions.message())
     return 1
   tighten: method = .int
     if _versionsready = 0 then return 0
@@ -1253,7 +1255,7 @@ session: class
     if _wanted[domain] = 0 | (mask <and> bit) = 0 then return 1
     root = storage(state,_reglocation[selected])
     value = 0; if root > 0 then value = component(state,root,domain)
-    if wordpos(_status,'invalid limit') > 0 then return 0
+    if (_status == 'invalid' | _status == 'limit') then return 0
     if charge(1,48) = 0 then return 0
     id = _usevalue[0] + 1; _usevalue[id] = value; _userow[id] = rowid; _usereg[id] = selected
     _useordinal[id] = ordinal; _usedomain[id] = domain; _usekind[id] = kind
@@ -2441,11 +2443,11 @@ session: class
     end
     return
   status: method = .string
-    if wordpos(_status,'invalid limit') > 0 then return _status
+    if (_status == 'invalid' | _status == 'limit') then return _status
     if inputvalid() = 0 then return 'invalid'
     return _status
   message: method = .string
-    if wordpos(_status,'invalid limit') > 0 then return _message
+    if (_status == 'invalid' | _status == 'limit') then return _message
     if inputvalid() = 0 then return 'LL_RXAS_LEGACY_PROOF: expired or replaced epoch'
     return _message
   valid: method = .int

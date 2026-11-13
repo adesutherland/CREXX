@@ -151,7 +151,7 @@ stream: class
     if (source is .llrxasrecords..module) = 0 then return 0
     return source.valid() & source.identity() = _sourceid
   valid: method = .int
-    return wordpos(_status,'building ok') > 0 & live()
+    return (_status == 'building' | _status == 'ok') & live()
   identity: method = .int
     return _identity
   revision: method = .int
@@ -162,11 +162,11 @@ stream: class
     return _message
   fail: method = .int
     arg status = .string, message = .string
-    if wordpos(_status,'invalid limit') = 0 then do; _status = status; _message = message; end
+    if (_status \== 'invalid' & _status \== 'limit') then do; _status = status; _message = message; end
     return 0
   spend: method = .int
     arg work = .int, bytes = 0
-    if wordpos(_status,'building ok') = 0 then return 0
+    if (_status \== 'building' & _status \== 'ok') then return 0
     if work < 0 | bytes < 0 | work > _worklimit - _work | bytes > _bytelimit - _bytes then return fail('limit','LL_RESOURCE_LIMIT: optimizer allowance')
     _work = _work + work; _bytes = _bytes + bytes
     return 1

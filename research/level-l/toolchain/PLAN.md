@@ -25,7 +25,8 @@ increment. The approved sparse-SSA increment below covers the shared algorithm
 and its two adapters, separately from assembler construction.
 The compiler-prepared inlining increment below selects one bounded compiler IR
 consumer and a mechanical linker adapter. Assembler/optimization-level selection
-remains separate; the general RXAS inliner stays stopped.
+remains separate; the general RXAS inliner implementation stays stopped, with
+only the bounded feasibility review selected below.
 
 The generic and target APIs have different owners and qualification boundaries.
 [IR design](../../../langtools/doc/ir-design.md) owns generic records, graph and
@@ -39,15 +40,78 @@ The **general RXAS inliner is stopped incomplete after a failed practical
 checkpoint**. Limited loop/root expansion and crossed runtime-correct fallback
 work; useful completed crossed cleanup at default 10M fails. A constrained
 hot-selector prototype retained its selected call, so a genuinely simple
-contract-only linker alternative was **not evaluated at that checkpoint**. Preserve closed research
-separately; do not restart inliner tuning or surgery through this baseline task.
+contract-only linker alternative was **not evaluated at that checkpoint**. Preserve
+closed research separately. The bounded review below assesses the current cost
+and useful shape of three existing targets; it does not select a full restart.
 The separately selected compiler-prepared approach below does not resume that
 implementation or reuse its proof/admission path. This is not a claim of
 mathematical impossibility.
 Reconsidering the general inliner requires an order-of-magnitude practical cost
 improvement, not incremental shared-library gains alone. That is a reconsideration
 threshold, not a newly commissioned benchmark or optimization campaign. Shared
-repairs may help a future lightweight linker, but that benefit is unmeasured.
+repairs may help a future lightweight linker; the bounded review must establish
+their actual effect rather than assume that benefit.
+
+<a id="current-action--bounded-cost-and-inliner-feasibility"></a>
+
+## Current action — bounded cost repair and old-inliner feasibility
+
+**Selected; step 1 in progress, step 2 todo.** Starting from the qualified
+`02e412287` baseline and its matching prepared compiler/import/VM assets, first
+diagnose one current costly assembler input with one ordinary control. Then
+assess the old inliner's existing simple-loop, root-tail and crossed targets.
+The completed five-repair SCALE increment below stays qualified and unchanged.
+Preserve the pre-existing inliner source/test WIP; it is neither part of the
+baseline result nor permission for incidental editing.
+
+**Step 1 — bounded performance block.** Take one fresh current profile, label
+this two-input diagnostic as non-representative, and separate preparation,
+graph/fact demand, repeated work, receiver/value copying and native lifecycle
+cost. Audit hot BIF callers under [LFAST-BIF-01](#lfast-bif-01), including fixed
+status membership, against their actual semantics and generated RXAS. Connect
+the hot site to its semantic duty and the weakest shared fact or direct scalar
+operation that suffices; distinguish call counts, metered work, CPU, elapsed,
+RSS and footprint. Select at most one coherent material repair supported by
+that evidence, or record an evidenced negative candidate. Stop this performance
+block at that disposition rather than chain further tuning into it.
+
+**Step 2 — bounded old-inliner feasibility.** After the first block's checkpoint,
+reuse [simple loop](tests/inliner2-loop.rxas),
+[root-tail](tests/inliner2-root-tail.rxas) and
+[crossed relay](tests/inliner2-crossed-relay.rxas), with their maintained
+independent handwritten targets. Separate preparation, normalization, expansion
+and optional cleanup costs; compare required calls/copies/frames and useful
+completed output against those targets under unchanged ordinary allowances.
+A valid expansion with refused optional cleanup remains distinct from useful
+completed cleanup. Report whether a practical path is now demonstrated or the
+old stop remains justified. This selects no wider inliner restart, private proof
+machinery, new semantic guards or weakening of published duties. All unmet
+INL/DEMAND/CP criteria and the full-restart decision gate remain open.
+
+Reuse current exact baselines and prepared dependencies. For a selected repair,
+review source and representative emitted RXAS early, then run only affected
+kernel/service checks, relevant finite family groups and these hand targets.
+An unchanged negative finding needs no product regression campaign. Steps 1–2
+commission neither a full 63-module/two-generation rerun nor a source-only
+sanitizer campaign. Ordinary allowances, public API/ISA and native value ABI
+remain unchanged. Native compiler or VM implementation is not selected; a
+fresh finding there retains its existing design/performance decision gates.
+If a concrete changed boundary requires wider integration proof, surface that
+need before expanding this bounded scope. Keep durable findings here and in
+owning contracts, without timing tables, log archives or new run reports.
+
+| Stable criterion | Observable acceptance / current status |
+|---|---|
+| **COSTNEXT-AC01 — current causal evidence** | One costly input and ordinary control establish the current hot source/rule/demand chain, including the LFAST-BIF audit, with stage costs and logical/process metrics distinguished. **In progress.** |
+| **COSTNEXT-AC02 — one bounded disposition** | At most one coherent shared/source repair has independent semantic/emitted review, affected correctness and a matched ordinary Release comparison; alternatively an evidenced negative candidate records why no repair is selected. No fee-only, cap, disabled-family or output-quality substitute. **Todo; depends AC01.** |
+| **COSTNEXT-AC03 — old-inliner feasibility** | The three existing targets retain independent semantic/shape oracles and unchanged allowances; preparation, normalization, expansion and cleanup costs support an explicit feasibility or continued-stop conclusion. No wider INL acceptance is inferred. **Todo; follows the step-1 disposition.** |
+| **COSTNEXT-AC04 — recoverable bounded closeout** | Keep selected edits and negative findings reviewable, update owning limits, preserve the qualified baseline/WIP and state any rebuild/reversal boundaries. Report selected checks and exclusions without claiming full corpus, platform, production or inliner qualification. **Todo.** |
+
+| Stable step | Status and dependencies |
+|---|---|
+| **COSTNEXT-STEP01** | **In progress:** fresh two-input diagnosis/LFAST-BIF audit, one coherent measured repair or negative disposition, finite affected QA and checkpoint; serves AC01–02/04. |
+| **COSTNEXT-STEP02** | **Todo:** assess the three existing old-inliner hand targets and separated stage costs after STEP01; report feasibility without restarting the wider programme; serves AC03–04. |
+| **COSTNEXT-STEP03** | **Future; not commissioned:** the next aggregate getter/copy capability checkpoint remains [RXAS-AGGREGATE-COPY-01](../../../performance/ROADMAP.md#candidate-detail-and-deferred-ideas), separate from native [LB-COPY-01](../../../docs/ROADMAP.md#level-b-aggregate-copying-and-checked-borrows-proposal). Select its design/implementation and independent positive/retained-copy duties separately. Reserve complete actual-source two-generation qualification for that later checkpoint; it is not an exit criterion or implementation request for STEP01–02. |
 
 <a id="current-action--shared-scaling-investigation"></a>
 
@@ -452,21 +516,38 @@ service and eight family groups pass; frozen G, inline-support and core images
 remain byte-identical with materially reduced completed work/storage and elapsed.
 The complete actual-source two-generation closure passes for the retained chain.
 
-### Future follow-up
+### Selected bounded follow-up
 
-**LFAST-BIF-01 — approved next follow-up; not started by this closeout.** The next
-separately executed shared Level L increment audits hot `wordpos` status checks
-and other hot BIF callers, following the
+<a id="lfast-bif-01"></a>
+
+**LFAST-BIF-01 — fixed-status repair selected; qualification todo.** The
+[bounded cost block](#current-action--bounded-cost-and-inliner-feasibility)
+identified repeated general `wordpos` calls at canonical internal status guards.
+The selected constant-factor repair follows the
 [Level B authoring principle](../../../docs/ai-context/CREXX_LEVELB_AUTHORING.md#review-bif-calls-in-hot-system-code).
-Select manual source simplifications for known fixed cases while preserving
-required BIF semantics, status/error behavior and owner/lifecycle contracts.
-Review repeated work in the shared scalar-projection/proof owner separately;
-distinguish call frequency, work repeated within one query and reconstruction
-across changed epochs before selecting a repair. Validate selected edits through
-affected correctness/RXAS checks and the same frozen Release consumer inputs.
-This todo records a later action and selects no implementation now. It belongs
-to the existing [LEVEL-L-RXAS-COST-01 activity](../../../performance/ROADMAP.md), without
-a second performance plan or a new qualification campaign.
+Change only six memberships in `llirssa.persistent`, three in
+`llrxasmachine.stream` and seven in `llrxaslegacyproof.session`. Their internal
+status vocabulary is closed: `building`/`ok` admit work, `invalid`/`limit` are
+sticky failures, and propagated owner statuses are checked. Replace these
+memberships with parenthesized strict literal `==` / `\==` comparisons, retaining
+`live`/`ownerlive` evaluation order. At `settle`, read the child status once into
+a top-scope string at the old frontier; keep the existing second status/message
+reads only on the failure branch. Preserve all owner/stale checks, arithmetic,
+ledger settlement, query counts and refusal/publication behavior. Add no helper,
+cache, field, API, fee or native change. Graph-class status tests and kind/mode
+ordinal `wordpos` uses are outside this block; this is no asymptotic repair.
+
+The independent reserve target is two direct tag comparisons followed by the
+same quota arithmetic/refusal. Review representative emitted RXAS for those
+comparisons, no membership BIF/helper call and retained owner checks. Reuse
+existing persistent/stream/service success, limit, stale-owner and atomicity
+controls and relevant finite families. G and the costly input must preserve
+binary output and all four public ledgers in the matched Release comparison.
+Then stop this performance block at its disposition and proceed to the separate
+three-target feasibility step. This is the one selected repair under
+COSTNEXT-STEP01, within the existing
+[LEVEL-L-RXAS-COST-01 activity](../../../performance/ROADMAP.md); no additional
+performance plan or broad qualification campaign is selected.
 
 <a id="current-action--off-baseline-and-optimization-capability-assessment"></a>
 
@@ -2291,7 +2372,9 @@ foundation completion does not certify the whole experimental checkout.
 
 ## Selected standalone inliner outcome
 
-Stopped/incomplete; no active tuning, withdrawal or qualification task. Approved
+Stopped/incomplete; only the
+[bounded three-target feasibility review](#current-action--bounded-cost-and-inliner-feasibility)
+is selected. No wider tuning, withdrawal or qualification task is active. Approved
 five exit duties, M1–M3 and still-unmet **INL-AC01–09, DEMAND-AC01–04,
 CP-AC01–04** remain explicit in the
 [closed research architecture](doc/inlining.md#unmet-standalone-acceptance--retained-ids).
@@ -2304,7 +2387,8 @@ not algorithm acceptance. CP04 does not evaluate a simple contract-only linker.
 The former IN2 steps are stopped research: STEP01–03 initial scalar service/witness
 controls completed locally; STEP04–06 wider call/duty/adapter/whole-outcome work
 remains incomplete. EFF/SIM/SDK selected capabilities do not close wider INL or
-CPU acceptance. No research experiment drives new baseline obligations.
+CPU acceptance. The newly selected bounded review changes none of those statuses
+or semantic duties. No research experiment drives new baseline obligations.
 
 The distinct [compiler-prepared increment](#current-action--compiler-prepared-inlining)
 selects normal and normalized inline forms from the existing G compiler IR,
