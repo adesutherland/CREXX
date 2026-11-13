@@ -7,7 +7,7 @@ import llirssa
 import llirssair
 
 main: procedure = .int
-  failures = orderedjoins() + guardedjoin() + cycles() + symbolicjoins() + straightchain() + roots() + typedslots() + attributepaths() + refusal()
+  failures = orderedjoins() + guardedjoin() + projections() + cycles() + symbolicjoins() + straightchain() + roots() + typedslots() + attributepaths() + refusal()
   say 'failures=' || failures
   return failures
 
@@ -198,6 +198,73 @@ guardedjoin: procedure = .int
   failures = failures + check(selectedstorage = x & native.constant(selectedvalue) = 11,'settled false incoming edge is omitted from correlated storage and component joins')
   failures = failures + check(missingstorage = 0 & native.constant(missingvalue) = 0 & native.presence(missingvalue) = 2,'all-false incoming edges establish unknown rather than absence')
   failures = failures + check(native.truth(cyclicguard) = 2 & native.status() = 'ok','provisional and cyclic captured guard provenance cannot publish false')
+  return failures
+
+/** Independent hand graphs: F(n)=PHI(F(n-1),F(n-2)) has only two distinct
+ * present/defined leaves, so each root visits at most n+1 values, including
+ * its COPY. The matching all-false ANY DAG demands both children and at most
+ * two calls per node. A=PHI(B,present), B=PHI(A,absent) has mixed presence
+ * from either root; absence is still a defined value. No captured output
+ * supplies these facts or bounds. */
+projections: procedure = .int
+  schema = .llir..schema(); contract = schema.finish()
+  draft = .llir..builder(contract); at = draft.synthetic('linear scalar projection hand graphs')
+  fn = draft.function('projections',contract.voidtype()); entry = fn.block('entry'); call entry.returnvoid(at)
+  source = draft.finish(); index = .llirgraph..index(reference source)
+  failures = check(index.status() = 'ok','projection hand topology verifies')
+  if index.status() <> 'ok' then return failures
+  native = .llirssa..persistent(reference index,'fixture.native.projections')
+  x = native.location(fn.id()); initial = native.entry(fn.id())
+  first = native.value('constant',1,11,0,0,0,0,1,1); second = native.value('constant',1,12,0,0,0,0,1,1)
+  absent = native.value('absent',1); falsevalue = native.value('constant',1,21,0,0,0,0,1,0)
+  states = .int[]; truths = .int[]; inputs = .int[]
+  states[1] = native.transfer(initial,entry.id()); states[2] = native.transfer(initial,entry.id())
+  call native.write(states[1],initial,x,1,first); call native.write(states[2],initial,x,1,second)
+  truths[1] = absent; truths[2] = falsevalue
+  layers = 24; smaller = 12
+  do i = 3 to layers
+    states[i] = native.join(entry.id(),2)
+    call native.incoming(states[i],1,states[i - 1]); call native.incoming(states[i],2,states[i - 2])
+    inputs[1] = truths[i - 1]; inputs[2] = truths[i - 2]
+    truths[i] = native.predicate('any',0,inputs)
+  end
+  small = native.value('copy',1,0,states[smaller],x,1); large = native.value('copy',1,0,states[layers],x,1)
+  active = native.predicate('active-tree',truths[layers]); threshold = native.nonnegativeatleast(truths[layers],0)
+  derived = native.value('derived',1,0,states[1],x,1,0,0,0)
+  empty = native.transfer(initial,entry.id()); call native.write(empty,initial,x,1,absent)
+  a = native.join(entry.id(),2); b = native.join(entry.id(),2)
+  call native.incoming(a,1,b); call native.incoming(a,2,states[1])
+  call native.incoming(b,1,a); call native.incoming(b,2,empty)
+  mixeda = native.value('copy',1,0,a,x,1); mixedb = native.value('copy',1,0,b,x,1)
+  failures = failures + check(native.freeze(),'projection hand inventory freezes')
+  if native.status() <> 'ok' then do; say native.message(); return failures; end
+  before = native.metrics('projection.visits'); smallpresence = native.presence(small)
+  smallvisits = native.metrics('projection.visits') - before
+  before = native.metrics('projection.visits'); largepresence = native.presence(large)
+  largevisits = native.metrics('projection.visits') - before
+  failures = failures + check(smallpresence = 1 & largepresence = 1 & smallvisits <= smaller + 1 & largevisits <= layers + 1 & largevisits > smallvisits,'reconvergent presence folds equal leaves once with linear public visits')
+  before = native.metrics('projection.visits'); available = native.availability(large)
+  failures = failures + check(available = 1 & native.metrics('projection.visits') - before <= layers + 1,'reconvergent availability folds equal defined leaves once')
+  before = native.metrics('projection.visits')
+  presentpredicate = native.presence(truths[layers]); availablepredicate = native.availability(truths[layers]); constantpredicate = native.constant(truths[layers])
+  failures = failures + check(presentpredicate = 1 & availablepredicate = 1 & constantpredicate = 0 & native.metrics('projection.visits') - before = 2,'predicate presence, availability and constant terminate without truth dependencies')
+  before = native.metrics('projection.visits'); smalltruth = native.truth(truths[smaller])
+  smallvisits = native.metrics('projection.visits') - before
+  before = native.metrics('projection.visits'); largetruth = native.truth(truths[layers])
+  largevisits = native.metrics('projection.visits') - before
+  failures = failures + check(smalltruth = 0 & largetruth = 0 & smallvisits <= smaller * 2 & largevisits <= layers * 2 & largevisits > smallvisits,'one truth generation reuses completed all-false ANY subgraphs with linear calls')
+  failures = failures + check(native.truth(active) = 0,'one value has distinct memo keys for present and false truth projections')
+  before = native.metrics('projection.visits'); boundedtruth = native.truth(threshold)
+  failures = failures + check(boundedtruth = 2 & native.metrics('projection.visits') - before = 2,'predicate constant projection skips its truth graph inside a guard')
+  failures = failures + check(native.presence(derived) = 0 & native.truth(derived) = 0 & native.availability(derived) = 1,'DERIVED retains stored scalar facts while availability follows its source')
+  failures = failures + check(native.presence(mixeda) = 2 & native.presence(mixedb) = 2 & native.availability(mixeda) = 1 & native.availability(mixedb) = 1,'both mixed-cycle roots fold all real leaves and defined absence')
+  failures = failures + check(native.truth(mixeda) = 2 & native.truth(mixedb) = 2 & native.truth(first) = 1 & native.status() = 'ok','demanded truth cycles taint each root and the next root starts fresh')
+  limited = native; ignored = limited.tighten(0,0)
+  failures = failures + check(ignored & limited.truth(active) = 2 & limited.status() = 'limit' & native.valid(),'projection refusal publishes unknown and preserves the prior complete owner')
+  foreign = index
+  failures = failures + check(native.matches(reference foreign) = 0,'projection facts reject a copied index owner')
+  index = .llirgraph..index(reference source)
+  failures = failures + check(native.presence(large) = 2 & native.status() = 'invalid','replaced owner refuses a formerly known projection')
   return failures
 
 /** The unchanged loop value is a trivial cyclic phi. A distinct cyclic term

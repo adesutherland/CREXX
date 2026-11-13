@@ -49,6 +49,56 @@ improvement, not incremental shared-library gains alone. That is a reconsiderati
 threshold, not a newly commissioned benchmark or optimization campaign. Shared
 repairs may help a future lightweight linker, but that benefit is unmeasured.
 
+<a id="current-action--shared-scaling-investigation"></a>
+
+## Selected increment — shared algorithm scaling investigation
+
+**In progress — Astra Ultra investigation and experimental implementation.**
+Preserve the committed `e5ca1f2f0` starting point (implementation `d59c3cb1e`),
+its prepared executable/providers and frozen input corpus, and unrelated dirty
+inliner work. Select fundamental shared-algorithm, demand or representation
+repairs before per-call tuning. Native RXAS is the bounded algorithm/scaling
+reference; independent handwritten and published semantic contracts remain the
+correctness oracles. The outcome must make powerful general Level L analyses
+practical rather than merely disabling expensive supported optimization.
+
+The first selected repair is LFAST-PROJECTION-01: scalar projection must traverse
+reconvergent value provenance without exponential path enumeration, retaining
+mode-specific joins, provisional/cyclic guard uncertainty, exact-owner checks
+and cumulative refusal. A query-local reachable-graph algorithm is preferred to
+an unsafe cross-query cache. Review counted-call demand/use representation and
+the remaining expensive-per-work-unit discrepancy independently; cancellation
+may expose only the last settled parent ledger, not spending inside a live child
+query. The same coherent first block removes repeated whole-stream receiver
+snapshots from pure label reads in anchor validation and label redirection:
+an explicitly borrowed self retains bounds/order/validation while avoiding
+cost proportional to anchor/redirection count times complete stream size.
+Generic
+kernel/adapter changes stay shared; new product VM/ISA/API contracts retain
+their explicit decision gates. The stopped general inliner stays stopped.
+
+Keep ordinary allowances and maintained handwritten targets unchanged. Early
+Release checks use the frozen G and self-assembly inputs with explicit large
+requests; no default change, fee-only reduction, hidden fallback, native optimizer
+delegation or output-quality reduction establishes a repair. Scope focused QA
+to changed graph/lifecycle/refusal and supported edit duties, then qualify the
+affected finite panel once. Pure L changes add no sanitizer/platform campaign.
+
+| Stable criterion | Observable acceptance / current status |
+|---|---|
+| **SCALE-AC01 — causal diagnosis** | Identify concrete source/site demand, graph/representation repetition and necessary semantic duty; distinguish unique nodes, visits, metered work, CPU, elapsed and RSS. PHI path amplification, accidental receiver copies and interrupted-child accounting are explained; the larger core's remaining persistent-resolution-depth refusal needs its own causal chain. **Open.** |
+| **SCALE-AC02 — shared repair and correctness** | Selected coherent repairs preserve general IR/RXAS consumers, independent graph/handwritten targets, cycle/provisional/alias semantics, exact-owner lifecycle and atomic refusal at unchanged ordinary allowances. First shared projection/borrow prototype passes the focused generic/IR graph, public service and eight finite family groups. Further repairs retain affected checks; lost precision or disabled families are explicit. **Open for the full increment.** |
+| **SCALE-AC03 — material practical comparison** | Profiling-off Release comparisons on unchanged frozen inputs show material inclusive elapsed improvement, with work/storage/quality and worst-module costs distinguished. Instrumented or microkernel results alone are insufficient. **Open.** |
+| **SCALE-AC04 — decisive self-application** | Native-built repaired implementation assembles its actual frozen candidate source closure to generation 1; that linked tool runs the independent G control and assembles the same corpus to generation 2; generation 2 links/runs correctly. Report whole-build and worst-module elapsed/CPU/RSS and output differences. Frozen old-source comparisons are a separate lane. **Open.** |
+| **SCALE-AC05 — recoverable integration decision** | Reviewed scoped commits, updated owning contracts/limits, selective adoption/reversal instructions and preserved baseline/unrelated work distinguish useful prototypes from qualified integration. No publication or replacement claim. **Open.** |
+
+| Stable step | Status and dependencies |
+|---|---|
+| **SCALE-STEP01** | **Done for the first repair:** baseline and unrelated work preserved; initial causal model, shared projection contract and independent targets reviewed; serves AC01/05 without closing new depth attribution. |
+| **SCALE-STEP02** | **In progress:** first projection/borrow prototype has focused correctness and representative Release evidence; diagnose and repair the remaining core depth limit before full practical acceptance. Coherent reviews/commits preserve each useful candidate; depends STEP01, serves AC01–03/05. |
+| **SCALE-STEP03** | **Todo:** affected finite QA, complete frozen-corpus comparison and true candidate two-generation self-build; depends STEP02, serves AC02–04. |
+| **SCALE-STEP04** | **Todo:** reconcile durable contracts and recommend selective product integration or rejection; depends STEP03, serves AC05 without implying wider qualification. |
+
 <a id="current-action--fast-legacy-equivalent-rxas-level-1"></a>
 
 ## Completed local increment — fast legacy-equivalent RXAS level 1
@@ -241,7 +291,7 @@ whole-compiler, platform, sanitizer, release or later numeric-level qualificatio
 
 <a id="lfast-projection-01"></a>
 
-**LFAST-PROJECTION-01 — known cost limit; repair not started or selected.**
+**LFAST-PROJECTION-01 — implemented; focused local qualification complete.**
 Independent source review and a partial `llrxasinline` assembly profile identify
 PHI-input recursion on the `typedcopies` → `uses` → call-unsafe presence-proof
 route as the dominant observed projection work. Shared scalar `project` resets
@@ -252,13 +302,17 @@ native call-range handling retains compactly. This does not attribute all live
 memory or predict completion of other modules; the frozen build experiment and
 completed local functional acceptance are unchanged.
 
-The proposed shared-owner closure is one projection in
-`O(V_reachable + E_reachable)` while preserving cycle/provisional-dependency
-taint and unknown results; naive completed-result caching is unsafe. Qualify a
-graph-shape witness through public metrics, existing cyclic/counted-call,
-hand-target, exact-owner and refusal controls, and the same frozen Release
-consumer inputs. The [persistent API account](../../../langtools/doc/ir-design.md)
-owns the shared contract; this record selects no source repair now.
+The shared owner now folds reachable presence/availability leaves once and uses
+query-local, mode-aware completed truth answers while preserving whole-guard
+cycle/provisional taint. Graph traversal is `O(V_reachable + E_reachable)`;
+scratch high-water growth, lazy resolution and nested proof snapshots remain
+separate costs. Independent reconvergent/mixed-cycle/mode/lifecycle/refusal and
+existing counted-call/hand targets qualify the component repair. Representative
+unchanged-input Release consumers show a material gain with identical completed
+outputs; the larger core still refuses at the retained resolution-depth bound.
+The [persistent API account](../../../langtools/doc/ir-design.md) owns the shared
+contract; the selected scaling increment above keeps complete consumer and
+two-generation practical acceptance open.
 
 ### Follow-up after the current build checks
 

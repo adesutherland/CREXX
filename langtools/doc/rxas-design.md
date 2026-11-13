@@ -483,6 +483,11 @@ procedures and epochs; failure publishes no partial image, retries no cap and
 does not fall back to OFF. Level 0 constructs no optimizer owner and retains its
 existing assembly accounting. The costly `llrxasopt` current/SSA strategies
 remain independent explicit choices, not numeric quality levels.
+Usage reported after an interrupted child proof can be only the last settled
+parent ledger: child queries transfer their cumulative delta after returning.
+Do not interpret a cancellation's parent work total as live proof progress or
+derive CPU cost per work unit from it. Normal completed queries and resource
+refusals settle their child spending under the same enclosing allowance.
 The maintained generated G input and Sieve refuse without an image at the
 ordinary 1M optimizer-work cap. Larger requests require explicit allowances:
 the manual Sieve performance request completes at 2M, while G still refuses.

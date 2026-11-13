@@ -882,7 +882,9 @@ persistent: class
   _walkmarks = .int[]
   _walkqueue = .int[]
   _walkgeneration = .int
-  _projecting = .int[]
+  _projectmarks = .int[]
+  _projectanswers = .int[]
+  _projectgeneration = .int
   _proofmarks = .int[]
   _proofqueue = .int[]
   _proofgeneration = .int
@@ -929,8 +931,8 @@ persistent: class
     index = dereference owner
     if index.status() <> 'ok' then do; _status = 'invalid'; _message = 'LL_IR_PERSISTENT: index'; return; end
     _indexid = index.identity(); _revision = index.revision(); _schema = index.schemaid()
-    if work < 2048 | bytes < 16384 + 888 + 128 + 24 then do; _status = 'limit'; _message = 'LL_RESOURCE_LIMIT: persistent cache inventory'; return; end
-    _work = 2048; _bytes = 16384 + 888 + 128 + 24
+    if work < 2048 | bytes < 16384 + 888 + 128 + 24 + 16 then do; _status = 'limit'; _message = 'LL_RESOURCE_LIMIT: persistent cache inventory'; return; end
+    _work = 2048; _bytes = 16384 + 888 + 128 + 24 + 16
     do i = 1 to 1024; _sheads[i] = 0; _vheads[i] = 0; end
     return
   fail: method = .int
@@ -1097,10 +1099,10 @@ persistent: class
     return 1
   makevalue: method = .int
     arg kind = .int, domain = .int, token = 0, sourceState = 0, sourceLoc = 0, sourceDomain = 0, origin = 0, presence = 2, truth = 2
-    if reserve(1,112) = 0 then return 0
+    if reserve(1,104) = 0 then return 0
     id = _vk[0] + 1; _vk[id] = kind; _vr[id] = id; _vd[id] = domain; _vt[id] = token
     _vs[id] = sourceState; _vl[id] = sourceLoc; _vc[id] = sourceDomain; _vo[id] = origin; _vp[id] = presence; _vtruth[id] = truth
-    _vsource[id] = 0; _vstart[id] = 0; _vcount[id] = 0; _projecting[id] = 0
+    _vsource[id] = 0; _vstart[id] = 0; _vcount[id] = 0
     return id
   value: method = .int
     arg kind = .string, domain = .int, token = 0, sourceState = 0, sourceLoc = 0, sourceDomain = 0, origin = 0, presence = 2, truth = 2
@@ -1661,30 +1663,60 @@ persistent: class
     arg guard = .int
     if guard = 0 then return 1
     outer = _guarddepth = 0
-    if outer then _guarduncertain = 0
+    if outer then do
+      _guarduncertain = 0
+      if projectbegin() = 0 then return 2
+    end
     _guarddepth = _guarddepth + 1
     result = project(guard,2)
     _guarddepth = _guarddepth - 1
     if _guarduncertain | result < 0 | result > 2 then result = 2
     if outer then _guarduncertain = 0
     return result
-  /** Scalar projections walk existing value provenance. Cycle-only paths do
-   * not invent a leaf. Modes1presence,2truth,3constant,4availability. */
+  /** One generation belongs to the outer guard, including source resolution
+   * and nested guards. Signed tags distinguish active from completed keys. */
+  projectbegin: method = .int
+    if _projectgeneration = 9223372036854775806 then do
+      if reserve(_projectmarks[0]) = 0 then return 0
+      do i = 1 to _projectmarks[0]; _projectmarks[i] = 0; end
+      _projectgeneration = 1
+    end
+    else _projectgeneration = _projectgeneration + 1
+    return 1
+  projectspace: method = .int
+    if _vk[0] > 2305843009213693951 then return fail('limit','LL_RESOURCE_LIMIT: persistent projection scratch')
+    count = _vk[0] * 4; old = _projectmarks[0]
+    if count > old then do
+      extra = count - old
+      if extra > 576460752303423487 then return fail('limit','LL_RESOURCE_LIMIT: persistent projection scratch')
+      if reserve(extra,extra * 16) = 0 then return 0
+      do i = old + 1 to count; _projectmarks[i] = 0; _projectanswers[i] = 0; end
+    end
+    return 1
+  /** Recursive guard projections reuse canonical(value,mode) only within one
+   * root query. Any demanded active cycle or provisional cache exposure taints
+   * that whole root, preventing completed-answer reads and publication.
+   * Modes1presence,2truth,3constant,4availability. */
   project: method = .int
     arg value = .int, mode = .int
     _projectionvisits = _projectionvisits + 1
+    if _guarduncertain then return projectionunknown(mode)
     if descend() = 0 then return projectionunknown(mode)
     value = vcanonical(value)
     result = projectionunknown(mode)
     if value > 0 then do
-      if _projecting[value] then do
-        result = -1
-        if _guarddepth > 0 then _guarduncertain = 1
-      end
-      else do
-        _projecting[value] = 1
-        result = projectbody(value,mode)
-        _projecting[value] = 0
+      if projectspace() then do
+        key = (value - 1) * 4 + mode
+        if _projectmarks[key] = _projectgeneration then _guarduncertain = 1
+        else if _projectmarks[key] = 0 - _projectgeneration then result = _projectanswers[key]
+        else do
+          _projectmarks[key] = _projectgeneration
+          result = projectbody(value,mode)
+          if _guarduncertain then result = projectionunknown(mode)
+          else if _status = 'ok' then do
+            _projectanswers[key] = result; _projectmarks[key] = 0 - _projectgeneration
+          end
+        end
       end
     end
     _depth = _depth - 1; return result
@@ -1712,6 +1744,8 @@ persistent: class
       return answer
     end
     if kind >= 9 then do
+      if mode = 1 | mode = 4 then return 1
+      if mode = 3 then return 0
       answer = 2
       if kind = 14 then do
         part = project(_vsource[value],2)
@@ -1746,8 +1780,6 @@ persistent: class
           else if active <> 1 & answer <> 0 then answer = 2
         end
       end
-      if mode = 1 | mode = 4 then return 1
-      if mode = 3 then return 0
       return answer
     end
     if mode = 1 then return _vp[value]
@@ -1760,13 +1792,15 @@ persistent: class
   proofspace: method = .int
     count = _vk[0]; old = _proofmarks[0]
     if count > old then do
+      if count - old > 576460752303423487 then return fail('limit','LL_RESOURCE_LIMIT: persistent proof scratch')
       if reserve(count - old,(count - old) * 16) = 0 then return 0
       do i = old + 1 to count; _proofmarks[i] = 0; _proofqueue[i] = 0; end
     end
     return 1
   /** Native generation-marked COPY/PHI walks visit a shared DAG node once.
-   *1is target-directed reduction;2is one unique non-UNKNOWN leaf. Source
-   * resolution uses separate storage scratch and may grow the value arena. */
+   *1is target-directed reduction;2is one unique non-UNKNOWN leaf;3is one
+   * constant token;4folds presence;5folds availability, following DERIVED too.
+   * Source resolution uses separate storage scratch and may grow the arena. */
   proofwalk: method = .int
     arg value = .int, target = .int, mode = .int
     marks = .int[]; frontier = .int[]; generation = .int
@@ -1790,7 +1824,7 @@ persistent: class
     return result
   proofwalkbody: method = .int
     arg value = .int, target = .int, mode = .int
-    i = .int
+    i = .int; part = .int
     if proofspace() = 0 then return 0
     _proofgeneration = _proofgeneration + 1
     if _proofgeneration = 9223372036854775807 then do
@@ -1799,22 +1833,45 @@ persistent: class
       _proofgeneration = 1
     end
     value = vcanonical(value); target = vcanonical(target)
-    if value = 0 then return 0
+    if value = 0 then do
+      if mode = 4 then return 2
+      if mode = 5 then return 3
+      return 0
+    end
     head = 1; tail = 1; leaf = 0; sawtarget = 0
+    if mode = 4 | mode = 5 then leaf = -1
     _proofqueue[1] = value; _proofmarks[value] = _proofgeneration
     do while head <= tail
       if reserve(1) = 0 then return 0
-      _proofvisits = _proofvisits + 1
+      if mode < 4 then _proofvisits = _proofvisits + 1
+      else _projectionvisits = _projectionvisits + 1
       value = vcanonical(_proofqueue[head]); head = head + 1
       if mode = 1 & value = target then do; sawtarget = 1; iterate; end
       kind = _vk[value]; count = 0; source = 0
-      if kind = 6 then do
-        source = resolvesource(value); if source = 0 then return 0
+      if kind = 6 | (mode = 5 & kind = 7) then do
+        source = resolvesource(value)
+        if source = 0 then do
+          if mode < 4 then return 0
+          part = 2; if mode = 5 then part = 3
+          if leaf = -1 then leaf = part
+          else if leaf <> part then leaf = 2
+          iterate
+        end
         if proofspace() = 0 then return 0
         count = 1
       end
       else if kind = 8 then count = _vcount[value]
       else do
+        if mode = 4 | mode = 5 then do
+          if kind >= 9 then part = 1
+          else if mode = 4 then part = _vp[value]
+          else if kind = 2 then part = 0
+          else if kind = 1 then part = 3
+          else part = 1
+          if leaf = -1 then leaf = part
+          else if leaf <> part then leaf = 2
+          iterate
+        end
         if mode = 1 | kind = 1 then return 0
         part = value
         if mode = 3 then do; if kind <> 4 then return 0; part = _vt[value]; if part = 0 then return 0; end
@@ -1825,12 +1882,23 @@ persistent: class
       do i = 1 to count
         child = source
         if kind = 8 then child = _vinput[_vstart[value] + i - 1]
-        child = vcanonical(child); if child = 0 then return 0
+        child = vcanonical(child)
+        if child = 0 then do
+          if mode < 4 then return 0
+          part = 2; if mode = 5 then part = 3
+          if leaf = -1 then leaf = part
+          else if leaf <> part then leaf = 2
+          iterate
+        end
         if _proofmarks[child] = _proofgeneration then iterate
         _proofmarks[child] = _proofgeneration; tail = tail + 1; _proofqueue[tail] = child
       end
     end
     if mode = 1 then return sawtarget
+    if leaf = -1 then do
+      if mode = 4 then return 2
+      if mode = 5 then return 3
+    end
     return leaf
   query: method = .int
     if ownerlive() = 0 then return fail('invalid','LL_IR_PERSISTENT: expired or replaced owner')
@@ -1892,7 +1960,8 @@ persistent: class
     if value < 1 | value > _vk[0] then do; ignored = fail('invalid','LL_IR_PERSISTENT: projection value'); return projectionunknown(mode); end
     if mode = 3 then result = proofwalk(value,0,3)
     else if mode = 2 then result = guardtruth(value)
-    else result = project(value,mode)
+    else if mode = 1 then result = proofwalk(value,0,4)
+    else result = proofwalk(value,0,5)
     if result < 0 then result = projectionunknown(mode)
     if ownerlive() = 0 then ignored = fail('invalid','LL_IR_PERSISTENT: owner changed during projection')
     if _status <> 'ok' then return projectionunknown(mode)

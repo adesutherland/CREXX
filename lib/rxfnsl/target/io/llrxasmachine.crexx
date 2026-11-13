@@ -315,8 +315,9 @@ stream: class
       row = nextrow(row)
     end
     if spend(_anchorrow[0]) = 0 then return 0
+    owner_ref = reference self; owner = dereference owner_ref
     do i = 1 to _anchorrow[0]
-      if labelrow(_anchorbegin[i]) = 0 | labelrow(_anchorend[i]) = 0 then return fail('invalid','LL_RXAS_MACHINE: unresolved metadata anchor')
+      if owner.labelrow(_anchorbegin[i]) = 0 | owner.labelrow(_anchorend[i]) = 0 then return fail('invalid','LL_RXAS_MACHINE: unresolved metadata anchor')
       _labelobserved[_anchorbegin[i]] = 1; _labelobserved[_anchorend[i]] = 1
     end
     do i = 1 to _procedures
@@ -563,8 +564,9 @@ stream: class
   redirectlabel: method = .int
     arg label = .int, target = .int
     if _sealed = 0 | valid() = 0 then return fail('invalid','LL_RXAS_MACHINE: label redirect owner')
-    if knownlabel(label) = 0 | knownlabel(target) = 0 then return fail('invalid','LL_RXAS_MACHINE: label redirect')
-    if observedlabel(label) | _labels[label] = _labels[target] then return 0
+    owner_ref = reference self; owner = dereference owner_ref
+    if owner.knownlabel(label) = 0 | owner.knownlabel(target) = 0 then return fail('invalid','LL_RXAS_MACHINE: label redirect')
+    if owner.observedlabel(label) | _labels[label] = _labels[target] then return 0
     if spend(1) = 0 then return 0
     _labels[label] = _labels[target]; _changes = _changes + 1; _revision = _revision + 1
     return 1

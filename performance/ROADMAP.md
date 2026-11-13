@@ -121,6 +121,12 @@ LDP-FUTURE-01 retains hydration buffer-lifetime measurement as an opportunity,
 not additional implementation or qualification.
 
 **LEVEL-L-RXAS-COST-01 — OFF and explicit fast level locally qualified.** The
+[selected shared-scaling investigation](../research/level-l/toolchain/PLAN.md#current-action--shared-scaling-investigation)
+now owns causal algorithm/representation repairs and the decisive complete
+two-generation self-assembly check. Preserve the committed starting point,
+ordinary allowances and independent handwritten targets; native RXAS supplies
+the bounded scaling reference, not an infallible correctness oracle. That
+investigation and practical acceptance remain open. The
 [authoritative toolchain plan](../research/level-l/toolchain/PLAN.md#current-action--fast-legacy-equivalent-rxas-level-1)
 owns the full native-family Level L fast path, separate optimizer caps,
 early practical checkpoint and selected local family/physical/runtime/delivery

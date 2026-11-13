@@ -163,15 +163,25 @@ presence/active-tree/any predicates supply guarded effects without a target
 catalogue or private abstract-cell solver. A false guard skips an update;
 uncertain execution or target aliasing retains old plus UNKNOWN.
 
-**Known cost limit — LFAST-PROJECTION-01.** Scalar projection detects active
-cycles but does not reuse completed PHI/COPY subgraphs. Reconvergent paths can
-cause exponentially many visits in a graph of linear size; the cumulative
-allowance supplies no linear-work guarantee. Any future reuse must preserve
-resolving-cache, provisional-phi and projection-cycle taint, including unknown
-guard results. A naive completed-result cache is unsafe. The
-[authoritative follow-up](../../research/level-l/toolchain/PLAN.md#lfast-projection-01)
-owns the unselected repair proposal and closure checks; current behavior and
-functional qualification remain unchanged.
+Presence and availability use the shared generation-marked reachable-leaf fold.
+Each canonical COPY/PHI value is visited once per fold; availability additionally
+follows DERIVED provenance. Equal leaves agree, conflicting availability is
+mixed, and a cycle without a real leaf proves no value. Predicates are themselves
+present and defined, so those projections do not evaluate their truth graph.
+Truth evaluation reuses completed `(canonical value, projection mode)` answers
+only within one outer guard query. Nested guards and lazy source resolution share
+that query generation. A demanded active cycle or provisional/resolving cache
+dependency taints the entire guard query as unknown and prevents reuse or
+publication of partial answers. No result cache survives the query.
+
+These traversals avoid exponential enumeration of reconvergent paths: their
+graph traversal is proportional to reachable values/edges (with four projection
+modes). Scratch high-water growth across the current value arena, lazy
+storage/component resolution, nested proof scratch snapshots and repeated adapter
+requests are separate charged costs; this is not a linear-time guarantee for
+every complete public query or optimization request. The
+[selected scaling increment](../../research/level-l/toolchain/PLAN.md#current-action--shared-scaling-investigation)
+owns LFAST-PROJECTION-01's consumer qualification and practical acceptance.
 
 The initial storage/component translation retains native recursive descent,
 with an explicit 1024-depth refusal and charged scratch high-water. Storage
