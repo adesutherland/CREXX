@@ -77,6 +77,33 @@ Generic
 kernel/adapter changes stay shared; new product VM/ISA/API contracts retain
 their explicit decision gates. The stopped general inliner stays stopped.
 
+**LFAST-RECEIVER-BORROW-01 — done for the selected local increment.**
+Fourteen pure module-name/global-count reads in seven `llrxasassemble` methods
+materialized the complete `_source` receiver under native bootstrap inlining.
+The request already owns that immutable module through its factory assignment;
+these scalar getters need only a lexical `reference _source` / `dereference`
+receiver at the original read frontier. Bind G-bank borrows only inside the
+existing G branch, and cold encoding borrows within their existing signal
+protection. Preserve getter/evaluation order, physical R/G/A coordinate and
+overflow arithmetic, original-view admission, validation, charges and all
+required record/result/materialization copies. No fields, cache, helper call,
+API, compiler or VM change is selected.
+
+Independent source/emitted review confirms the handwritten scalar-coordinate
+equations, disappearance of the fourteen complete-module receiver copies and
+retention of receiver initialization, scalar reads and call forms. The maintained
+OFF/FAST service, finite family/mapping/guard and G handwritten oracles pass,
+including the existing global-bound refusal/atomicity control. No new fixture
+matrix is required. The matched early profiling-off Release comparison supports
+retaining this narrow research repair, with unchanged consumer output and
+logical accounting. It does not establish full practical acceptance: the fresh
+complete actual-source corpus and two-generation gates remain open/in progress,
+as do the full SCALE and SLAB-AC04 criteria. The native bootstrap
+representation gap remains a future
+[LB-COPY-01](../../../docs/ROADMAP.md#level-b-aggregate-copying-and-checked-borrows-proposal)
+item; this source-level repair does not implement checked borrow syntax or a
+general receiver-lowering fix.
+
 Keep ordinary allowances and maintained handwritten targets unchanged. Early
 Release checks use the frozen G and self-assembly inputs with explicit large
 requests; no default change, fee-only reduction, hidden fallback, native optimizer

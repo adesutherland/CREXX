@@ -1059,6 +1059,19 @@ language/contract approval before implementation.
 | **LB-COPY-02** | Design checked read-only borrow parameters and receivers with explicit mutation, lifetime and escape restrictions. Select syntax and ownership guarantees before implementation; retain ordinary value parameters and explicit snapshots. | todo; language/contract approval required |
 | **LB-COPY-03** | Provide optional aggregate-copy diagnostics that connect source parameter, receiver and result boundaries to emitted RXAS copies, distinguishing necessary owned copies from avoidable receiver materialization. | todo |
 
+The native bootstrap marks an address-taken class attribute with
+`has_reference_target`; its inline receiver path excludes such attributes from
+live linking and can capture the complete receiver by value for a scalar getter.
+The selected
+[LFAST-RECEIVER-BORROW-01 repair](../research/level-l/toolchain/PLAN.md#current-action--shared-scaling-investigation)
+uses an existing lexical reference/dereference receiver for fourteen pure
+`llrxasassemble` name/global-count reads. It preserves the required factory-owned
+source and value-copy boundaries. Independent source/emitted review, selected
+affected-consumer qualification and the early Release comparison support this
+bounded research repair. Full actual-source self-application remains open.
+LB-COPY-01 remains a compiler representation-quality backlog item, with no native
+compiler edit or checked-borrow language approval.
+
 Keep compiler receiver lowering distinct from the deferred shared RXAS
 [`RXAS-AGGREGATE-COPY-01`](../performance/ROADMAP.md#candidate-detail-and-deferred-ideas)
 consumer. The latter should also recognize proved copy-update-writeback and

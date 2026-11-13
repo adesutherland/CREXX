@@ -386,7 +386,8 @@ binding: class
   inventory: method = .void
     item = .llrxasrecords..record; field = .llrxasrecords..operand; out = .buffer
     codeaddress = 0; id = .int; ordinal = .int; locals = .int; name = .string; exposed = .string; code = .int[]
-    if _source.globals() < 0 | _source.globals() > 2147483647 then do; call _fuel.fail('global count exceeds RXBIN physical range'); return; end
+    source_ref = reference _source; source = dereference source_ref
+    if source.globals() < 0 | source.globals() > 2147483647 then do; call _fuel.fail('global count exceeds RXBIN physical range'); return; end
     do i = 1 to _source.records()
       item = _source.record(i); call _fuel.at(item.start())
       if _fuel.take(1,80) = 0 then return
@@ -417,7 +418,7 @@ binding: class
         end
         when item.kind() = 'globalexpose' then do
           field = item.operand(1); global = field.index(); field = item.operand(2)
-          if global < 0 | global >= _source.globals() then do; call _fuel.fail('exposed global register outside module'); return; end
+          if global < 0 | global >= source.globals() then do; call _fuel.fail('exposed global register outside module'); return; end
           id = exposure(5,global,field.text())
         end
         when item.kind() = 'label' then do
@@ -461,7 +462,8 @@ binding: class
       return index
     end
     if field.bank() = 'g' then do
-      if index >= _source.globals() then call _fuel.fail('global register outside declared module')
+      source_ref = reference _source; source = dereference source_ref
+      if index >= source.globals() then call _fuel.fail('global register outside declared module')
       return locals + index
     end
     return argumentcoordinate(index,procedureid)
@@ -475,14 +477,16 @@ binding: class
       return index
     end
     if bank = 1 then do
-      if index >= _source.globals() then call _fuel.fail('global register outside declared module')
+      source_ref = reference _source; source = dereference source_ref
+      if index >= source.globals() then call _fuel.fail('global register outside declared module')
       return locals + index
     end
     return argumentcoordinate(index,procedureid)
   /** One checked A-bank overflow owner for boxed and numeric input shapes. */
   argumentcoordinate: method = .int
     arg index = .int, procedureid = .int
-    base = _proclocals[procedureid] + _source.globals()
+    source_ref = reference _source; source = dereference source_ref
+    base = _proclocals[procedureid] + source.globals()
     if index > 9223372036854775807 - base then return -9223372036854775808 + (index - (9223372036854775807 - base) - 1)
     return base + index
   lookup: method = .int
@@ -553,9 +557,10 @@ binding: class
     constants = section(0); metadatasection = section(1); cells = _cells.bytes()
     if _fuel.status() <> 'ok' then return .result(_fuel.status(),_fuel.error(),_fuel.offset(),_fuel.usedwork(),_fuel.usedbytes())
     image = .binary; error = .string; reserved = .int
-    namebytes = (_source.name() as .binary) || '00'x
+    source_ref = reference _source; source = dereference source_ref
+    namebytes = (source.name() as .binary) || '00'x
     if _fuel.take(1) = 0 then return .result(_fuel.status(),_fuel.error(),_fuel.offset(),_fuel.usedwork(),_fuel.usedbytes())
-    status = llbincodec..encode(namebytes,_source.globals(),_procedurehead,_exposurehead,_metadatahead,cells,constants,metadatasection,_fuel.remainingbytes(),image,error,reserved)
+    status = llbincodec..encode(namebytes,source.globals(),_procedurehead,_exposurehead,_metadatahead,cells,constants,metadatasection,_fuel.remainingbytes(),image,error,reserved)
     if _fuel.take(0,reserved) = 0 then return .result(_fuel.status(),_fuel.error(),_fuel.offset(),_fuel.usedwork(),_fuel.usedbytes())
     if status <> 0 then do
       state = 'invalid'; if status = 2 then state = 'limit'
@@ -864,9 +869,10 @@ binding: class
       if _fuel.status() <> 'ok' | machine.status() <> 'ok' then return fastfailure()
       constants = section(0); metadatasection = section(1); cells = _cells.bytes()
       if _fuel.status() <> 'ok' then return fastfailure()
-      namebytes = (_source.name() as .binary) || '00'x
+      source_ref = reference _source; source = dereference source_ref
+      namebytes = (source.name() as .binary) || '00'x
       if _fuel.take(1) = 0 then return fastfailure()
-      status = llbincodec..encode(namebytes,_source.globals(),_procedurehead,_exposurehead,_metadatahead,cells,constants,metadatasection,_fuel.remainingbytes(),image,error,reserved)
+      status = llbincodec..encode(namebytes,source.globals(),_procedurehead,_exposurehead,_metadatahead,cells,constants,metadatasection,_fuel.remainingbytes(),image,error,reserved)
       if _fuel.take(0,reserved) = 0 then return fastfailure()
       if status <> 0 then do
         state = 'invalid'; if status = 2 then state = 'limit'
@@ -1065,10 +1071,11 @@ binding: class
     end
     constants = constantout.bytes(); metadata = metadataout.bytes(); cells = cellout.bytes()
     if _admission.status() <> 'ok' | _fuel.status() <> 'ok' then return 0
-    if _admission.take(<blen>(_source.name() as .binary) + 1,<blen>(_source.name() as .binary) + 1) = 0 then return 0
-    namebytes = (_source.name() as .binary) || '00'x
+    source_ref = reference _source; source = dereference source_ref
+    if _admission.take(<blen>(source.name() as .binary) + 1,<blen>(source.name() as .binary) + 1) = 0 then return 0
+    namebytes = (source.name() as .binary) || '00'x
     if _admission.take(1) = 0 then return 0
-    status = llbincodec..validate(namebytes,_source.globals(),_procedurehead,_exposurehead,head,cells,constants,metadata,_admission.remainingbytes(),error,reserved)
+    status = llbincodec..validate(namebytes,source.globals(),_procedurehead,_exposurehead,head,cells,constants,metadata,_admission.remainingbytes(),error,reserved)
     if _admission.take(0,reserved) = 0 then return 0
     if status <> 0 then do
       state = 'invalid'; if status = 2 then state = 'limit'

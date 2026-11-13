@@ -434,6 +434,20 @@ output through `llfileoutput`; failures preserve the previous destination.
 separate owners; the existing totals sum them. These are cumulative logical
 reservations, not CPU clocks or RSS.
 
+The assembler request retains its factory-owned immutable source module.
+Module-name and global-count scalar reads use lexical borrowed receivers so
+native bootstrap inlining need not copy that complete module. G-bank checks
+bind the borrow only within the G branch; encoding/admission reads retain their
+original protected scope and evaluation order. Physical coordinate/overflow
+arithmetic, validation, logical charges and required record/result copies stay
+unchanged. This uses existing `reference`/`dereference`, without a cached scalar,
+new ownership contract or public API. The selected
+[receiver-borrow repair](../../research/level-l/toolchain/PLAN.md#current-action--shared-scaling-investigation)
+has independent source/emitted review and selected OFF/FAST service, finite
+family, G and global-bound refusal/atomicity qualification. The matched early
+Release comparison supports research retention; complete actual-source
+self-application and broader qualification remain separate open gates.
+
 The default level is 0 (OFF). No cleanup, point analysis, assignment, register renaming
 or inliner is constructed. This route preserves physical same-start procedure
 aliases, fallthrough, ordered instructions, registers, forward fixups, exact
