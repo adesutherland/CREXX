@@ -45,6 +45,8 @@ frontier_feature: class implements .uicomponent
   _revision = .int
   _request_revision = .int
   _staff_pending = .int
+  _staff_ticket = .int
+  _staff_attempt = .int
   _proposal_ready = .int
   _proposal_squad = .int
   _proposal_mission = .string
@@ -75,6 +77,7 @@ frontier_feature: class implements .uicomponent
     _revision = 0
     _request_revision = 0
     _staff_pending = 0
+    _staff_ticket = 0; _staff_attempt = 0
     _proposal_ready = 0
     _proposal_squad = 0
     _proposal_mission = ""
@@ -168,6 +171,8 @@ frontier_feature: class implements .uicomponent
     reason = .string
     reply = .string
     count = .int
+    body = .uipayload
+    rc = .int
     effects = .uieffects()
     name = event.name()
     if name = "widget.value.changed" | name = "widget.value.committed" then do
@@ -202,7 +207,14 @@ frontier_feature: class implements .uicomponent
         _clarification = ""
         _request_revision = _revision
         _instruction_at_request = _instruction
-        prompt = _campaign.staff_prompt(_instruction)
+        request = _campaign.staff_request(_instruction)
+        if request = "" then do
+          _notice = "The staff consultation is already pending."
+          return effects
+        end
+        _staff_ticket = jsonget(request, "ticket") as .int
+        _staff_attempt = jsonget(request, "attempt") as .int
+        prompt = jsonget(request, "prompt")
         body = .uipayload()
         call body.put_text("prompt", prompt)
         call effects.add(.uimessage("campaign.staff.interpret", body, event.target(), "effect"))
@@ -212,9 +224,28 @@ frontier_feature: class implements .uicomponent
     end
     else if name = "campaign.staff.interpreted" then do
       _staff_pending = 0
-      if _request_revision \= _revision then _notice = "Staff reply superseded by your revised instruction."
+      if _request_revision \= _revision then do
+        rc = _campaign.fail_staff(_staff_ticket, _staff_attempt)
+        _notice = "Staff reply superseded by your revised instruction."
+      end
       else do
         reply = event.body().text("response")
+        admission = _campaign.accept_staff(_staff_ticket, _staff_attempt, reply)
+        if jsonget(admission, "status") = "request" then do
+          _staff_attempt = jsonget(admission, "attempt") as .int
+          body = .uipayload()
+          call body.put_text("prompt", jsonget(admission, "prompt"))
+          call effects.add(.uimessage("campaign.staff.interpret", body, event.target(), "effect"))
+          _staff_pending = 1
+          _notice = "Major Ward is consulting the dated headquarters record."
+          return effects
+        end
+        if jsonget(admission, "status") \= "reply" then do
+          _notice = "That staff reply no longer belongs to the current consultation."
+          if jsonget(admission, "status") = "held" then _notice = jsonget(admission, "message")
+          return effects
+        end
+        reply = jsonget(admission, "response")
         clarification = jsonget(reply, "clarification")
         if clarification \= "" then do
           _clarification = left(clarification, 240)
@@ -258,6 +289,7 @@ frontier_feature: class implements .uicomponent
       end
       else do
         _staff_pending = 0
+        rc = _campaign.fail_staff(_staff_ticket, _staff_attempt)
         _notice = "Staff unavailable: " || left(event.body().text("message"), 200)
       end
     end

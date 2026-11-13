@@ -1,0 +1,510 @@
+/* Role-bound archives. Facts, institutional retention and officer knowledge
+ * have separate identities and times. Only the trusted campaign owns this
+ * object and the integer freeze handles; a model supplies only query filters. */
+options levelg
+namespace space_campaign_frontier_history expose frontier_history
+import rxfnsb
+import rxjson
+
+frontier_history: class
+  _entity_count = .int
+  _entity_kind = .string[]
+  _entity_id = .string[]
+  _entity_side = .int[]
+  _entity_name = .string[]
+  _entity_rank = .string[]
+  _entity_authority_tick = .int[]
+  _officer_entries = .int[]
+  _officer_assignments = .int[]
+  _officer_inputs = .int[]
+  _latest_learned = .int[]
+  _fact_count = .int
+  _fact_key = .string[]
+  _fact_scope = .string[]
+  _fact_subject = .string[]
+  _fact_kind = .string[]
+  _fact_occurred = .int[]
+  _fact_payload = .string[]
+  _fact_published = .int[]
+  _fact_sources = .string[]
+  _published_count = .int
+  _published_facts = .int[]
+  _grant_count = .int
+  _grant_officer = .int[]
+  _grant_fact = .int[]
+  _grant_id = .int[]
+  _grant_learned = .int[]
+  _grant_assignment = .string[]
+  _grant_sources = .string[]
+  _assignment_count = .int
+  _assignment_officer = .int[]
+  _assignment_id = .string[]
+  _assignment_post = .string[]
+  _assignment_hull = .string[]
+  _assignment_office = .string[]
+  _assignment_formation = .string[]
+  _assignment_start = .int[]
+  _assignment_end = .int[]
+  _snapshot_count = .int
+  _snapshot_officer = .int[]
+  _snapshot_tick = .int[]
+  _snapshot_max_id = .int[]
+  _snapshot_identity = .string[]
+  _snapshot_assignment = .string[]
+  _snapshot_assignments = .string[]
+  _snapshot_max_assignment = .int[]
+
+  *: factory
+    _entity_count = 0; _fact_count = 0; _grant_count = 0
+    _published_count = 0; _assignment_count = 0; _snapshot_count = 0
+    return
+
+  entity: method = .int
+    arg kind = .string, id = .string
+    do index = 1 to _entity_count
+      if _entity_kind[index] = kind & _entity_id[index] = id then return index
+    end
+    return 0
+
+  register_entity: method = .int
+    arg kind = .string, id = .string, side = .int, name = .string, rank = .string
+    index = .int
+    if id = "" | name = "" | side < 1 | side > 2 then return -1
+    do index = 1 to _entity_count
+      if _entity_id[index] = id then return -1
+    end
+    _entity_count = _entity_count + 1
+    index = _entity_count
+    _entity_kind[index] = kind; _entity_id[index] = id
+    _entity_side[index] = side; _entity_name[index] = name; _entity_rank[index] = rank
+    _entity_authority_tick[index] = 0
+    _officer_entries[index] = 0; _officer_assignments[index] = 0
+    _officer_inputs[index] = 0; _latest_learned[index] = 0
+    return 1
+
+  register_officer: method = .int
+    arg id = .string, side = .int, name = .string, rank = .string
+    return register_entity("officer", id, side, name, rank)
+
+  register_hull: method = .int
+    arg id = .string, side = .int, name = .string
+    return register_entity("hull", id, side, name, "")
+
+  register_office: method = .int
+    arg id = .string, side = .int, name = .string
+    return register_entity("office", id, side, name, "")
+
+  active_assignment: method = .int
+    arg officer = .int
+    do index = _assignment_count to 1 by -1
+      if _assignment_officer[index] = officer & _assignment_end[index] < 0 then return index
+    end
+    return 0
+
+  assignment_json: method = .string
+    arg index = .int, as_of_tick = .int
+    if index = 0 then return 'null'
+    result = '{"id":' || jsonquote(_assignment_id[index]) || ',"officer_id":' || jsonquote(_entity_id[_assignment_officer[index]])
+    result = result || ',"post_id":' || jsonquote(_assignment_post[index]) || ',"hull_id":' || jsonquote(_assignment_hull[index])
+    result = result || ',"office_id":' || jsonquote(_assignment_office[index]) || ',"formation_id":' || jsonquote(_assignment_formation[index])
+    result = result || ',"from_tick":' || _assignment_start[index] || ',"to_tick":'
+    if _assignment_end[index] < 0 | _assignment_end[index] > as_of_tick then result = result || 'null'
+    else result = result || _assignment_end[index]
+    return result || '}'
+
+  /* A private fact handle never enters a role projection. Repeating the same
+   * trusted key is idempotent; changing its immutable content is refused. */
+  record: method = .int
+    arg key = .string, scope = .string, subject = .string, kind = .string, occurred_tick = .int, payload = .string
+    if left(key, 9) = '_history:' then return -1
+    return record_internal(key, scope, subject, kind, occurred_tick, payload)
+
+  record_internal: method = .int
+    arg key = .string, scope = .string, subject = .string, kind = .string, occurred_tick = .int, payload = .string
+    index = .int
+    if key = "" | kind = "" | occurred_tick < 0 | jsonvalid(payload) \= 1 then return -1
+    if wordpos(scope, "officer hull office") = 0 | entity(scope, subject) = 0 then return -1
+    do index = 1 to _fact_count
+      if _fact_key[index] \= key then iterate
+      if _fact_scope[index] = scope & _fact_subject[index] = subject & _fact_kind[index] = kind & _fact_occurred[index] = occurred_tick & _fact_payload[index] = payload then return index
+      return -1
+    end
+    _fact_count = _fact_count + 1
+    index = _fact_count
+    _fact_key[index] = key; _fact_scope[index] = scope; _fact_subject[index] = subject
+    _fact_kind[index] = kind; _fact_occurred[index] = occurred_tick; _fact_payload[index] = payload
+    _fact_published[index] = -1; _fact_sources[index] = '[]'
+    return index
+
+  officer_grant: method = .int
+    arg officer = .int, fact = .int
+    do index = 1 to _grant_count
+      if _grant_officer[index] = officer & _grant_fact[index] = fact then return index
+    end
+    return 0
+
+  local_grant: method = .int
+    arg officer = .int, id = .int
+    do index = 1 to _grant_count
+      if _grant_officer[index] = officer & _grant_id[index] = id then return index
+    end
+    return 0
+
+  /* Acquisition is explicit. Remote knowledge enters only when the trusted
+   * referee supplies a delivery/witness grant, never by reading another log. */
+  can_learn: method = .int
+    arg officer = .int, fact = .int, learned_tick = .int, sources = .string
+    if officer < 1 | officer > _entity_count | fact < 1 | fact > _fact_count then return 0
+    if _entity_kind[officer] \= "officer" then return 0
+    if learned_tick < _fact_occurred[fact] | jsonvalid(sources) \= 1 then return 0
+    if jsontype(sources, "") \= "array" then return 0
+    subject = entity(_fact_scope[fact], _fact_subject[fact])
+    if _entity_side[subject] \= _entity_side[officer] then return 0
+    if _fact_scope[fact] = "officer" & subject \= officer then return 0
+    /* New acquisitions use the current chronological authority, never a
+     * later assignment disguised as a historical receipt. Replays of an
+     * already acquired fact are harmless and preserve the original record. */
+    previous = officer_grant(officer, fact)
+    if previous = 0 & learned_tick < _latest_learned[officer] then return 0
+    do index = 1 to jsoncount(sources, "")
+      source_text = jsonget(sources, index || "")
+      if \datatype(source_text, "W") then return 0
+      source = local_grant(officer, source_text as .int)
+      if source = 0 then return 0
+      if _grant_learned[source] > learned_tick then return 0
+    end
+    return 1
+
+  learn: method = .int
+    arg officer_id = .string, fact = .int, learned_tick = .int, sources = .string
+    officer = entity("officer", officer_id)
+    if \can_learn(officer, fact, learned_tick, sources) then return -1
+    previous = officer_grant(officer, fact)
+    if previous > 0 then return _grant_id[previous]
+    _grant_count = _grant_count + 1
+    index = _grant_count
+    _officer_entries[officer] = _officer_entries[officer] + 1
+    _grant_officer[index] = officer; _grant_fact[index] = fact
+    _grant_id[index] = _officer_entries[officer]; _grant_learned[index] = learned_tick
+    _grant_sources[index] = sources; _grant_assignment[index] = ""
+    assignment = active_assignment(officer)
+    if assignment > 0 then _grant_assignment[index] = _assignment_id[assignment]
+    _latest_learned[officer] = max(_latest_learned[officer], learned_tick)
+    return _grant_id[index]
+
+  archive_sources: method = .string
+    arg officer = .int, facts = .string
+    result = '['
+    do index = 1 to jsoncount(facts, "")
+      grant = officer_grant(officer, jsonget(facts, index || "") as .int)
+      if grant = 0 then return ""
+      if index > 1 then result = result || ','
+      result = result || _grant_id[grant]
+    end
+    return result || ']'
+
+  assigned_to: method = .int
+    arg assignment = .int, scope = .string, subject = .string
+    if assignment = 0 then return 0
+    if scope = "hull" then return _assignment_hull[assignment] = subject
+    if scope = "office" then return _assignment_office[assignment] = subject
+    return 0
+
+  /* Institutional authority advances with publication and assignment changes.
+   * An affected incumbent may already have newer personal knowledge, so all
+   * incumbent clocks are checked before an assignment or publication mutates. */
+  can_archive_at: method = .int
+    arg scope = .string, subject = .string, tick = .int
+    institution = entity(scope, subject)
+    if institution = 0 | scope = "officer" then return 0
+    if _entity_authority_tick[institution] > tick then return 0
+    do assignment = 1 to _assignment_count
+      if _assignment_end[assignment] >= 0 then iterate
+      if \assigned_to(assignment, scope, subject) then iterate
+      if _latest_learned[_assignment_officer[assignment]] > tick then return 0
+    end
+    return 1
+
+  /* Publication records when an institution itself acquired a fact. Archive
+   * source handles must already belong to that same authorised institution. */
+  publish: method = .int
+    arg fact = .int, learned_tick = .int, sources = .string
+    officers = .int[]
+    principal_sources = .string[]
+    if fact < 1 | fact > _fact_count then return -1
+    if _fact_scope[fact] = "officer" | learned_tick < _fact_occurred[fact] then return -1
+    if jsonvalid(sources) \= 1 then return -1
+    if jsontype(sources, "") \= "array" then return -1
+    if _fact_published[fact] >= 0 then do
+      if _fact_published[fact] = learned_tick & _fact_sources[fact] = sources then return 1
+      return -1
+    end
+    if \can_archive_at(_fact_scope[fact], _fact_subject[fact], learned_tick) then return -1
+    do index = 1 to jsoncount(sources, "")
+      source_text = jsonget(sources, index || "")
+      if \datatype(source_text, "W") then return -1
+      source = source_text as .int
+      if source < 1 | source > _fact_count then return -1
+      if _fact_scope[source] \= _fact_scope[fact] | _fact_subject[source] \= _fact_subject[fact] then return -1
+      if _fact_published[source] < 0 | _fact_published[source] > learned_tick then return -1
+    end
+    /* Prepare every principal grant before any archive/grant mutation. */
+    count = 0
+    do officer = 1 to _entity_count
+      if _entity_kind[officer] \= "officer" then iterate
+      assignment = active_assignment(officer)
+      if \assigned_to(assignment, _fact_scope[fact], _fact_subject[fact]) then iterate
+      local_sources = archive_sources(officer, sources)
+      if \can_learn(officer, fact, learned_tick, local_sources) then return -1
+      count = count + 1
+      officers[count] = officer; principal_sources[count] = local_sources
+    end
+    _published_count = _published_count + 1
+    _published_facts[_published_count] = fact
+    _fact_published[fact] = learned_tick; _fact_sources[fact] = sources
+    _entity_authority_tick[entity(_fact_scope[fact], _fact_subject[fact])] = learned_tick
+    do item = 1 to count
+      rc = learn(_entity_id[officers[item]], fact, learned_tick, principal_sources[item])
+    end
+    return 1
+
+  acquire_archive: method = .void
+    arg officer = .int, tick = .int
+    assignment = active_assignment(officer)
+    do publication = 1 to _published_count
+      fact = _published_facts[publication]
+      if _fact_published[fact] > tick then iterate
+      if \assigned_to(assignment, _fact_scope[fact], _fact_subject[fact]) then iterate
+      sources = archive_sources(officer, _fact_sources[fact])
+      rc = learn(_entity_id[officer], fact, tick, sources)
+    end
+    return
+
+  assignment_event: method = .void
+    arg assignment = .int, kind = .string, tick = .int
+    officer = _assignment_officer[assignment]
+    key = '_history:' || _assignment_id[assignment] || ':' || kind
+    payload = assignment_json(assignment, tick)
+    fact = record_internal(key, "officer", _entity_id[officer], kind, tick, payload)
+    rc = learn(_entity_id[officer], fact, tick, '[]')
+    grant = local_grant(officer, rc)
+    _grant_assignment[grant] = _assignment_id[assignment]
+    if _assignment_hull[assignment] \= "" then do
+      fact = record_internal(key || ':hull', "hull", _assignment_hull[assignment], kind, tick, payload)
+      rc = publish(fact, tick, '[]')
+      rc = learn(_entity_id[officer], fact, tick, '[]')
+      grant = local_grant(officer, rc)
+      _grant_assignment[grant] = _assignment_id[assignment]
+    end
+    if _assignment_office[assignment] \= "" then do
+      fact = record_internal(key || ':office', "office", _assignment_office[assignment], kind, tick, payload)
+      rc = publish(fact, tick, '[]')
+      rc = learn(_entity_id[officer], fact, tick, '[]')
+      grant = local_grant(officer, rc)
+      _grant_assignment[grant] = _assignment_id[assignment]
+    end
+    return
+
+  /* Trusted, atomic reassignment; a two-way transfer names both officers.
+   * Empty post/hull/office unassigns an officer. No promotion policy lives here. */
+  assign: method = .int
+    arg batch = .string, tick = .int
+    item = .int; officer = .int; subject = .int; assignment = .int; former = .int
+    officers = .int[]
+    posts = .string[]
+    hulls = .string[]
+    offices = .string[]
+    formations = .string[]
+    if tick < 0 | jsonvalid(batch) \= 1 then return -1
+    if jsontype(batch, "") \= "array" then return -1
+    count = jsoncount(batch, "")
+    if count < 1 then return -1
+    do item = 1 to count
+      path = item || ""
+      officers[item] = entity("officer", jsonget(batch, path || '.officer_id'))
+      officer = officers[item]
+      if officer = 0 then return -1
+      if _latest_learned[officer] > tick then return -1
+      former = active_assignment(officer)
+      if former > 0 then do
+        if _assignment_hull[former] \= "" then do
+          if \can_archive_at("hull", _assignment_hull[former], tick) then return -1
+        end
+        if _assignment_office[former] \= "" then do
+          if \can_archive_at("office", _assignment_office[former], tick) then return -1
+        end
+      end
+      posts[item] = jsonget(batch, path || '.post_id')
+      hulls[item] = jsonget(batch, path || '.hull_id')
+      offices[item] = jsonget(batch, path || '.office_id')
+      formations[item] = jsonget(batch, path || '.formation_id')
+      if posts[item] = "" & (hulls[item] \= "" | offices[item] \= "") then return -1
+      do previous = 1 to item - 1
+        if officers[previous] = officer then return -1
+        if posts[item] \= "" & posts[previous] = posts[item] then return -1
+      end
+      if hulls[item] \= "" then do
+        subject = entity("hull", hulls[item])
+        if subject = 0 then return -1
+        if _entity_side[subject] \= _entity_side[officer] then return -1
+        if \can_archive_at("hull", hulls[item], tick) then return -1
+      end
+      if offices[item] \= "" then do
+        subject = entity("office", offices[item])
+        if subject = 0 then return -1
+        if _entity_side[subject] \= _entity_side[officer] then return -1
+        if \can_archive_at("office", offices[item], tick) then return -1
+      end
+    end
+    /* An occupied post may move only as part of this same complete batch. */
+    do item = 1 to count
+      if posts[item] = "" then iterate
+      do assignment = 1 to _assignment_count
+        if _assignment_end[assignment] >= 0 | _assignment_post[assignment] \= posts[item] then iterate
+        found = 0
+        do other = 1 to count
+          if officers[other] = _assignment_officer[assignment] then found = 1
+        end
+        if \found then return -1
+      end
+    end
+    do item = 1 to count
+      assignment = active_assignment(officers[item])
+      if assignment = 0 then iterate
+      _assignment_end[assignment] = tick
+      call assignment_event(assignment, "assignment_ended", tick)
+    end
+    do item = 1 to count
+      if posts[item] = "" then iterate
+      officer = officers[item]
+      _officer_assignments[officer] = _officer_assignments[officer] + 1
+      _assignment_count = _assignment_count + 1
+      assignment = _assignment_count
+      _assignment_officer[assignment] = officer
+      _assignment_id[assignment] = _entity_id[officer] || ':assignment:' || _officer_assignments[officer]
+      _assignment_post[assignment] = posts[item]; _assignment_hull[assignment] = hulls[item]
+      _assignment_office[assignment] = offices[item]; _assignment_formation[assignment] = formations[item]
+      _assignment_start[assignment] = tick; _assignment_end[assignment] = -1
+      call acquire_archive(officer, tick)
+      call assignment_event(assignment, "assignment_started", tick)
+    end
+    return 1
+
+  /* Host-only handles are never accepted from model JSON or emitted in pages.
+   * The high-water mark excludes later acquisitions, even at the same tick. */
+  freeze: method = .int
+    arg officer_id = .string, tick = .int
+    officer = entity("officer", officer_id)
+    if officer = 0 | tick < 0 then return -1
+    _snapshot_count = _snapshot_count + 1
+    view_handle = _snapshot_count
+    _snapshot_officer[view_handle] = officer; _snapshot_tick[view_handle] = tick
+    _snapshot_max_id[view_handle] = _officer_entries[officer]
+    _snapshot_max_assignment[view_handle] = _assignment_count
+    _officer_inputs[officer] = _officer_inputs[officer] + 1
+    _snapshot_identity[view_handle] = officer_id || ':input:' || _officer_inputs[officer]
+    _snapshot_assignment[view_handle] = 'null'
+    result = '['; first = 1
+    do assignment = 1 to _assignment_count
+      if _assignment_officer[assignment] \= officer | _assignment_start[assignment] > tick then iterate
+      if \first then result = result || ','
+      first = 0
+      result = result || assignment_json(assignment, tick)
+      if _assignment_end[assignment] < 0 | _assignment_end[assignment] > tick then
+        _snapshot_assignment[view_handle] = assignment_json(assignment, tick)
+    end
+    _snapshot_assignments[view_handle] = result || ']'
+    return view_handle
+
+  valid_snapshot: method = .int
+    arg view_handle = .int
+    return view_handle >= 1 & view_handle <= _snapshot_count
+
+  subject_authorized: method = .int
+    arg view_handle = .int, subject = .string
+    if \valid_snapshot(view_handle) then return 0
+    if subject = "" then return 1
+    officer = _snapshot_officer[view_handle]
+    if _entity_id[officer] = subject then return 1
+    do assignment = 1 to _snapshot_max_assignment[view_handle]
+      if _assignment_officer[assignment] \= officer | _assignment_start[assignment] > _snapshot_tick[view_handle] then iterate
+      if _assignment_hull[assignment] = subject | _assignment_office[assignment] = subject then return 1
+    end
+    do grant = 1 to _grant_count
+      if _grant_officer[grant] \= officer | _grant_id[grant] > _snapshot_max_id[view_handle] then iterate
+      if _grant_learned[grant] > _snapshot_tick[view_handle] then iterate
+      if _fact_subject[_grant_fact[grant]] = subject then return 1
+    end
+    return 0
+
+  matches: method = .int
+    arg view_handle = .int, grant = .int, stream = .string, subject = .string, query = .string
+    if _grant_officer[grant] \= _snapshot_officer[view_handle] then return 0
+    if _grant_id[grant] > _snapshot_max_id[view_handle] | _grant_learned[grant] > _snapshot_tick[view_handle] then return 0
+    fact = _grant_fact[grant]
+    if subject \= "" & _fact_subject[fact] \= subject then return 0
+    if wordpos(stream, "officer hull office") > 0 & _fact_scope[fact] \= stream then return 0
+    if stream = "decisions" & pos("decision", _fact_kind[fact]) = 0 then return 0
+    if stream = "messages" then do
+      message_kind = 0
+      do part = 1 to 6
+        if pos(word("message packet report order confirmation receipt", part), _fact_kind[fact]) > 0 then message_kind = 1
+      end
+      if \message_kind then return 0
+    end
+    if stream = "service" & pos("assignment_", _fact_kind[fact]) \= 1 then return 0
+    if query \= "" & pos(translate(query), translate(_fact_kind[fact] || ' ' || _fact_payload[fact])) = 0 then return 0
+    return 1
+
+  grant_json: method = .string
+    arg grant = .int
+    fact = _grant_fact[grant]
+    result = '{"id":' || _grant_id[grant] || ',"officer_id":' || jsonquote(_entity_id[_grant_officer[grant]])
+    result = result || ',"assignment_id":' || jsonquote(_grant_assignment[grant]) || ',"scope":' || jsonquote(_fact_scope[fact])
+    result = result || ',"subject_id":' || jsonquote(_fact_subject[fact]) || ',"kind":' || jsonquote(_fact_kind[fact])
+    result = result || ',"occurred_tick":' || _fact_occurred[fact] || ',"learned_tick":' || _grant_learned[grant]
+    return result || ',"data":' || _fact_payload[fact] || ',"sources":' || _grant_sources[grant] || '}'
+
+  /* before is an exclusive role-local record ID; zero starts at the newest.
+   * Search examines only authorised exact records, and never searches truth. */
+  page: method = .string
+    arg view_handle = .int, stream = .string, subject = .string, before = .int, limit = .int, query = .string
+    selected = .int[]
+    if \valid_snapshot(view_handle) then return '{"error":"History unavailable."}'
+    if wordpos(stream, "all officer hull office messages decisions service") = 0 | \subject_authorized(view_handle, subject) then return '{"error":"History unavailable."}'
+    limit = max(1, min(20, limit))
+    count = 0; total = 0
+    do grant = 1 to _grant_count
+      if \matches(view_handle, grant, stream, subject, query) then iterate
+      total = total + 1
+      if before > 0 & _grant_id[grant] >= before then iterate
+      count = count + 1; selected[count] = grant
+    end
+    first = max(1, count - limit + 1)
+    result = '{"input_id":' || jsonquote(_snapshot_identity[view_handle]) || ',"as_of_tick":' || _snapshot_tick[view_handle]
+    result = result || ',"stream":' || jsonquote(stream) || ',"subject_id":' || jsonquote(subject) || ',"query":' || jsonquote(query) || ',"total":' || total || ',"entries":['
+    do item = first to count
+      if item > first then result = result || ','
+      result = result || grant_json(selected[item])
+    end
+    next_before = 0
+    if first > 1 then next_before = _grant_id[selected[first]]
+    return result || '],"next_before":' || next_before || '}'
+
+  entry: method = .string
+    arg view_handle = .int, stream = .string, subject = .string, id = .int
+    if \valid_snapshot(view_handle) then return '{"error":"History entry unavailable."}'
+    if wordpos(stream, "all officer hull office messages decisions service") = 0 | \subject_authorized(view_handle, subject) then return '{"error":"History entry unavailable."}'
+    grant = local_grant(_snapshot_officer[view_handle], id)
+    if grant = 0 then return '{"error":"History entry unavailable."}'
+    if \matches(view_handle, grant, stream, subject, "") then return '{"error":"History entry unavailable."}'
+    return grant_json(grant)
+
+  overview: method = .string
+    arg view_handle = .int, limit = .int
+    if \valid_snapshot(view_handle) then return '{"error":"History unavailable."}'
+    officer = _snapshot_officer[view_handle]
+    result = '{"schema":"SC-HISTORY-1","officer_id":' || jsonquote(_entity_id[officer]) || ',"side":' || _entity_side[officer]
+    result = result || ',"name":' || jsonquote(_entity_name[officer]) || ',"rank":' || jsonquote(_entity_rank[officer])
+    result = result || ',"assignment":' || _snapshot_assignment[view_handle] || ',"assignments":' || _snapshot_assignments[view_handle]
+    return result || ',"archive":' || page(view_handle, "all", "", 0, limit, "") || '}'

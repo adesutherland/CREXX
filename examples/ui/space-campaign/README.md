@@ -709,6 +709,45 @@ summary windows and paging bound presentation and inference, not retention.
 Stable dated assignments support this contract without introducing promotion
 or officer-allocation gameplay in this increment.
 
+SC-STEP24 is implemented as transport, then history subincrements. The referee
+owns immutable logical message versions, independent physical copies and
+append-only custody legs. A role-local handle addresses a held copy; its carrier
+vessel is distinct from the addressed officer. Vessel messages bind the issuing
+officer to the current assignment: peer inquiries/replies are allowed within a
+side, reports follow the command chain and only an authorised commodore issues
+subordinate orders. Explicit handover and delivery attempts resolve next tick;
+an unacknowledged attempt leaves custody unchanged without identifying a hidden
+cause. First-hand relinquishment is a witnessed dispatch; later interstellar
+departure is a separate physical event. Automatic receipts queue confirmations
+without a finite sender-record cap; unavailable carrier capacity leaves them
+pending. Confirmation traffic is idempotent and never confirms another
+confirmation. Trusted history ingress binds each learned event to its captured
+officer, hull and learned-at tick; role projections contain no global transport
+IDs or live remote status.
+Same-root order versions apply only when newer than the effective version.
+Independent orders use a monotonic issuing-command sequence for the addressed
+post. A late older order remains an actual receipt and gets confirmation, but
+cannot revert the mission or trigger another subordinate order set. A revised
+order must supersede the latest version; retransmission retains that version.
+
+The coordinator owns history for headquarters commanders, separate `staff-1/2`
+advisers (Major Selene Ward and Commander Sera Hald), commodores and captains.
+Captains inherit authorised operational hull archives; commodores hold formation
+office archives with flagship metadata. Peer correspondence and private decision
+reasons stay personal. Offices retain their own approved operational issues and
+receive remote operational records only on physical receipt. Ingestion merges
+captured service and transport streams by learned tick, with service before
+transport at equal ticks and stream ID as the final tie order. A whole ingest
+batch and its cursors publish from one isolated archive snapshot.
+
+Each role decision and staff consultation holds a private frozen history view.
+Model requests select authorised filters and role-local entry IDs; they cannot
+select an officer or view handle. Initial prompts carry an index, with exact
+record/text paging for older or large results. A consultation allows twelve
+history queries before it holds; another consultation can continue retrieval.
+Human browsing has its own view and explicit refresh, independent of the staff
+model's frozen cutoff. Original records remain retained across these windows.
+
 The fixture records the intended starting scenario; the current factory mirrors
 its five ships and three systems directly. A scenario loader remains open. The
 fixture must never be served raw as a browser or package view asset;
@@ -1122,7 +1161,7 @@ playable's acceptance conditions. The development sequence is:
 | SC-STEP21 | Repair the observed officer retry stall and refine the ANSI command desk after independent UI review: consult staff during a pending turn, distinguish advice from an order proposal, invalidate stale drafts, provide readable order/report dockets and complete text pages, and carry material captain reports through the model commodore's source-linked summary to HQ without friendly-contact report churn. Serve criterion 33; qualify with focused session cases and a live first-order journey. | in progress: focused referee/session checks and live first-order/staff journey pass; longer live reports, narrow-terminal layout and human acceptance remain open |
 | SC-STEP22 | Give headquarters one-tick-delayed home traffic for its own ships, derive a bounded movement assessment from visible orders, reports and route times, show local evidence on the board, and require staff and officers to treat old positions as dated. Serve criterion 34; reproduce the tick-9 deployment question and check role isolation. | in progress: local evidence and assessment implemented; human board review and full staff-assessment contract remain open |
 | SC-STEP23 | Phase 1: extract the UI-free coordinator and campaign journal from the ANSI component; freeze all post-delivery role inputs, stage complete decision envelopes and define atomic commit/recovery boundaries. Review the contract before code, then check order-independent completions, failed final members, stale results and interrupted commits. Serves criteria 29, 31 and 40; foundation for all following phases. | done for the local development slice; durable file recovery and full integration remain open in SC-STEP28 |
-| SC-STEP24 | Phase 2, after SC-STEP23: separate logical messages/versions, copies/attempts, custody legs and role knowledge; implement multi-messenger transport, physical return confirmations and complete authorised officer/hull history across dated assignments. Check sealing, unknown delivery/loss, duplicates, retransmission, chained custody and assignment/page isolation. Serves criteria 8-11, 18, 24 and 39-42. | todo |
+| SC-STEP24 | Phase 2, after SC-STEP23: separate logical messages/versions, copies/attempts, custody legs and role knowledge; implement multi-messenger transport, physical return confirmations and complete authorised officer/hull history across dated assignments. Check sealing, unknown delivery/loss, duplicates, retransmission, chained custody and assignment/page isolation. Serves criteria 8-11, 18, 24 and 39-42. | done for the local development slice; full campaign acceptance and durable recovery remain open in SC-STEP28 |
 | SC-STEP25 | Phase 3, after SC-STEP24: retain durable HQ intent and disclosure, replace automatic order fan-out with commodore decisions, add differentiated subordinate directives/standing plans and exact atomic multi-squadron proposal approval/revision. Check distinct ship duties, detached-role privacy, silence, invalid final members and duplicate approval. Serves criteria 17, 23-24, 35-36 and 40. | todo |
 | SC-STEP26 | Phase 4, after SC-STEP25: implement the persistent headquarters teletype conversation, proposal revision review and bounded full-text navigation through semantic UI commands. Check follow-ups, advice-only exchanges, consultation during pending turns, stale drafts and narrow ANSI controls. Serves criteria 32-33, 36-37 and 39. | todo |
 | SC-STEP27 | Phase 5, after SC-STEP26: add explicit report handling, source-preserving aggregation, critical/action-required alerts and conditional reporting expectations. Check deferral, delayed/conflicting news, alert acknowledgement/safe pause and uncertain absence of news. Serves criteria 24, 28-29, 33 and 38. | todo |
@@ -1130,7 +1169,11 @@ playable's acceptance conditions. The development sequence is:
 
 SC-STEP28 also owns the bounded linked-game resource screen at agreed acceptance.
 An admitted conservative emitted-code cost is the whole-referee receiver copy
-in the simple coordinator `tick()` getter. The campaign coordinator tracks it;
+in the simple coordinator `tick()` getter. The first inspected inline
+`queue_confirmation()` shape also copied that receiver before its
+`officer_role()` scan; an ordinary-call shape need not. Isolated archive ingestion
+also copies its retained history deliberately to preserve atomic publication.
+The campaign coordinator tracks these costs;
 the native compiler receiver/ownership emission owner owns any later repair.
 Closure checks inspect representative getter/caller RXAS and measure bounded
 linked-game behavior with growing histories. Required isolated candidate

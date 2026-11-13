@@ -1,12 +1,13 @@
 /* UI-free campaign decisions. Referee and private journal remain host-owned. */
 options levelg
-namespace space_campaign_frontier_coordinator expose frontier_coordinator restore_frontier_coordinator
+namespace space_campaign_frontier_coordinator expose frontier_coordinator restore_frontier_coordinator build_campaign_history ingest_campaign_history
 import rxfnsb
 import rxjson
 import rxid
 import _rxsysb
 import space_campaign_frontier
 import space_campaign_frontier_journal
+import space_campaign_frontier_history
 
 contact_map: procedure = .string
   handle = .int
@@ -85,15 +86,15 @@ model_input_window: procedure = .string
   first = 1
   do index = 1 to count
     name = members[index]
-    if wordpos(name, "messages diary received_reports sent_orders") > 0 then iterate
+    if wordpos(name, "messages diary received_reports sent_orders outbox") > 0 then iterate
     if \first then result = result || ','
     first = 0
     value = jsonget(source, name)
     if jsontype(source, name) = "string" then value = jsonquote(value)
     result = result || jsonquote(name) || ':' || value
   end
-  do index = 1 to 4
-    name = word("messages diary received_reports sent_orders", index)
+  do index = 1 to 5
+    name = word("messages diary received_reports sent_orders outbox", index)
     if jsontype(source, name) \= "array" then iterate
     if \first then result = result || ','
     first = 0
@@ -114,10 +115,177 @@ restore_frontier_coordinator: procedure = .frontier_coordinator
   if rc \= 1 then call raise "INVALID_STATE", "Campaign journal does not match replay", ""
   return result
 
+/* Initial authorised institutions. Commodores hold a formation office, not
+ * the captain's hull archive, so local captain mail still needs delivery. */
+build_campaign_history: procedure = .frontier_history
+  arg game = .frontier_campaign
+  side = .int; squad = .int; ship = .int; rc = .int; fact = .int
+  local = .string; officer = .string
+  archive = .frontier_history()
+  assignments = '['
+  do side = 1 to 2
+    officer = game.role_officer(side)
+    name = "Union headquarters"
+    if side = 2 then name = "League headquarters"
+    rc = archive.register_officer(officer, side, name, "Commander")
+    rc = archive.register_office("hq-" || side, side, name)
+    if side > 1 then assignments = assignments || ','
+    assignments = assignments || '{"officer_id":' || jsonquote(officer) || ',"post_id":"headquarters:' || side || '","office_id":"hq-' || side || '"}'
+    name = "Selene Ward"; rank = "Major"
+    if side = 2 then do
+      name = "Sera Hald"; rank = "Commander"
+    end
+    rc = archive.register_officer("staff-" || side, side, name, rank)
+    assignments = assignments || ',{"officer_id":"staff-' || side || '","post_id":"staff:' || side || '","office_id":"hq-' || side || '"}'
+  end
+  do squad = 1 to 4
+    local = game.commander_input(squad)
+    officer = game.role_officer(squad + 2)
+    side = jsonget(local, "side") as .int
+    rc = archive.register_officer(officer, side, jsonget(local, "commander.name"), "Commodore")
+    rc = archive.register_office("formation-" || squad, side, "Squadron " || squad || " command")
+    assignments = assignments || ',{"officer_id":' || jsonquote(officer) || ',"post_id":"commodore:' || squad || '","office_id":"formation-' || squad || '","formation_id":"squadron-' || squad || '"}'
+  end
+  do ship = 1 to 12
+    local = game.captain_input(ship)
+    officer = game.role_officer(ship + 6)
+    side = jsonget(local, "side") as .int
+    rc = archive.register_officer(officer, side, jsonget(local, "captain.name"), "Captain")
+    rc = archive.register_hull("hull-" || ship, side, jsonget(local, "name"))
+    assignments = assignments || ',{"officer_id":' || jsonquote(officer) || ',"post_id":"captain:' || ship || '","hull_id":"hull-' || ship || '","formation_id":"squadron-' || jsonget(local, "squadron") || '"}'
+  end
+  rc = archive.assign(assignments || ']', 0)
+  if rc \= 1 then call raise "INVALID_STATE", "Cannot establish campaign history assignments", ""
+  do ship = 1 to 12
+    fact = archive.record("initial:hull:" || ship, "hull", "hull-" || ship, "initial_status", 0, game.ship_record(ship))
+    rc = archive.publish(fact, 0, '[]')
+  end
+  do squad = 1 to 4
+    fact = archive.record("initial:formation:" || squad, "office", "formation-" || squad, "command_assignment", 0, '{"squadron":' || squad || ',"flagship":"hull-' || (squad - 1) * 3 + 1 || '"}')
+    rc = archive.publish(fact, 0, '[]')
+  end
+  return archive
+
+/* Private helpers consume only captured identities. No projection-time role
+ * lookup may reattribute a predecessor's event after reassignment. */
+learn_service_history: procedure = .void
+  arg expose archive = .frontier_history, event = .string
+  role_text = jsonget(event, "role")
+  if \datatype(role_text, "W") then return
+  role = role_text as .int
+  officer = jsonget(event, "officer_id")
+  if role < 1 | role > 18 | officer = "" then return
+  kind = jsonget(event, "kind")
+  if wordpos(kind, "packet_issued issued_order order_received report_received confirmation_received packet_loaded packet_lost captain_decision") > 0 then return
+  occurred = jsonget(event, "tick") as .int
+  hull = jsonget(event, "ship") as .int
+  data = '{"kind":' || jsonquote(kind) || ',"text":' || jsonquote(jsonget(event, "text")) || ',"system":' || jsonget(event, "system") || ',"zone":' || jsonget(event, "zone") || '}'
+  key = "service:" || jsonget(event, "id")
+  personal = left(data, length(data) - 1) || ',"reason":' || jsonquote(jsonget(event, "reason")) || '}'
+  fact = archive.record(key || ":personal", "officer", officer, kind, occurred, personal)
+  call history_admitted(archive.learn(officer, fact, occurred, '[]'))
+  if hull > 0 & wordpos(kind, "movement arrival jump_departure fire damage monitor_assembly monitor_activation") > 0 then do
+    fact = archive.record(key || ":hull", "hull", "hull-" || hull, kind, occurred, data)
+    call history_admitted(archive.publish(fact, occurred, '[]'))
+    if hull % 3 = 1 & wordpos(kind, "movement arrival jump_departure damage") > 0 then do
+      office = "formation-" || ((hull + 2) <idiv> 3)
+      fact = archive.record(key || ":command", "office", office, kind, occurred, data)
+      call history_admitted(archive.publish(fact, occurred, '[]'))
+    end
+  end
+  return
+
+learn_transport_history: procedure = .void
+  arg expose archive = .frontier_history, event = .string
+  officer = jsonget(event, "officer_id")
+  role = jsonget(event, "role") as .int
+  hull = jsonget(event, "hull") as .int
+  kind = jsonget(event, "kind")
+  occurred = jsonget(event, "occurred_tick") as .int
+  learned = jsonget(event, "learned_tick") as .int
+  data = jsonget(event, "data")
+  key = "transport:" || officer || ":" || jsonget(event, "local_id")
+  fact = archive.record(key || ":personal", "officer", officer, kind, occurred, data)
+  call history_admitted(archive.learn(officer, fact, learned, '[]'))
+  institutional = wordpos(jsonget(data, "kind"), "hq_order captain_report summary commander_report") > 0
+  if jsonget(data, "kind") = "confirmation" & jsonget(data, "institutional") = "1" then institutional = 1
+  received_command = kind = "message_received" & institutional & jsonget(data, "receipt_post") = (role || "")
+  issued_command = kind = "message_issued" & wordpos(jsonget(data, "kind"), "hq_order captain_order commander_report") > 0
+  if kind = "copy_handed_over" & role <= 2 & jsonget(data, "office_order_id") \= "" then issued_command = 1
+  if role <= 6 & (received_command | issued_command) then do
+    office = "hq-" || role
+    if role > 2 then office = "formation-" || (role - 2)
+    fact = archive.record(key || ":command", "office", office, kind, occurred, data)
+    call history_admitted(archive.publish(fact, learned, '[]'))
+  end
+  if hull > 0 & wordpos(kind, "copy_loaded copy_handed_over copy_departed copy_lost copy_delivered") > 0 then do
+    fact = archive.record(key || ":hull", "hull", "hull-" || hull, kind, occurred, data)
+    call history_admitted(archive.publish(fact, learned, '[]'))
+  end
+  hull_operation = jsonget(data, "kind") = "captain_order" | (jsonget(data, "kind") = "confirmation" & jsonget(data, "institutional") = "1")
+  received_hull_order = kind = "message_received" & hull_operation & jsonget(data, "receipt_post") = (role || "")
+  if role > 6 & hull > 0 & received_hull_order then do
+    fact = archive.record(key || ":hull-order", "hull", "hull-" || hull, kind, occurred, data)
+    call history_admitted(archive.publish(fact, learned, '[]'))
+  end
+  return
+
+history_admitted: procedure = .void
+  arg result = .int
+  if result < 0 then call raise "INVALID_STATE", "Campaign history boundary failed", ""
+  return
+
+/* Actual shared ingress used by coordinator and trusted import fixtures.
+ * Order is learned tick, then service before transport, then stream ID.
+ * Archive and both cursors publish together only after the complete merge. */
+ingest_campaign_history: procedure = .void
+  arg expose archive = .frontier_history, game = .frontier_campaign, expose service_cursor = .int, expose transport_cursor = .int
+  source = reference archive
+  candidate = snapshot source
+  service = game.observer_events_since(service_cursor)
+  transport = game.observer_transport_events_since(transport_cursor)
+  service_count = jsoncount(service, ""); transport_count = jsoncount(transport, "")
+  service_pos = 1; transport_pos = 1
+  next_service = service_cursor; next_transport = transport_cursor
+  do while service_pos <= service_count | transport_pos <= transport_count
+    service_tick = 2147483647; transport_tick = 2147483647
+    if service_pos <= service_count then service_tick = jsonget(service, service_pos || ".tick") as .int
+    if transport_pos <= transport_count then transport_tick = jsonget(transport, transport_pos || ".learned_tick") as .int
+    if service_tick <= transport_tick then do
+      call learn_service_history(candidate, jsonget(service, service_pos || ""))
+      next_service = jsonget(service, service_pos || ".id") as .int
+      service_pos = service_pos + 1
+    end
+    else do
+      call learn_transport_history(candidate, jsonget(transport, transport_pos || ""))
+      next_transport = jsonget(transport, transport_pos || ".id") as .int
+      transport_pos = transport_pos + 1
+    end
+  end
+  archive = candidate
+  service_cursor = next_service; transport_cursor = next_transport
+  return
+
 frontier_coordinator: class
   _game = .frontier_campaign
   _candidate = .frontier_campaign
   _journal = .frontier_journal
+  _history = .frontier_history
+  _history_candidate = .frontier_history
+  _history_candidate_service_cursor = .int
+  _history_candidate_transport_cursor = .int
+  _history_views = .int[]
+  _history_service_cursor = .int
+  _history_transport_cursor = .int
+  _staff_next_ticket = .int
+  _staff_ticket = .int
+  _staff_attempt = .int
+  _staff_queries = .int
+  _staff_pending = .int
+  _staff_history_view = .int
+  _human_history_view = .int
+  _staff_instruction = .string
+  _staff_briefing = .string
   _phase = .int
   _league_opening = .int
   _league_reports = .int
@@ -139,14 +307,15 @@ frontier_coordinator: class
   _answers = .string[]
   _errors = .string[]
   _last_replies = .string[]
-  _summary_sent = .int[]
-  _candidate_summary_sent = .int[]
+  _summary_sent = .string
+  _candidate_summary_sent = .string
   _candidate_actions = .string
   _prior_system = .int[]
   _prior_damage = .int[]
   _prior_ammo = .int[]
   _prior_messages = .int[]
   _prior_contacts = .int[]
+  _prior_officer = .string[]
 
   *: factory
     arg variant = .int, contacts = .string
@@ -156,14 +325,20 @@ frontier_coordinator: class
     rc = _game.configure_contacts(contacts)
     if rc \= 1 then call raise "INVALID_STATE", "Cannot establish private contact map", ""
     _journal = .frontier_journal()
+    _history = build_campaign_history(_game)
+    _history_service_cursor = 0; _history_transport_cursor = 0
+    _staff_next_ticket = 0; _staff_ticket = 0; _staff_attempt = 0; _staff_queries = 0; _staff_pending = 0; _staff_history_view = 0; _human_history_view = 0
+    _staff_instruction = ""; _staff_briefing = ""
     rc = _journal.append("init", '{"variant":' || variant || ',"contacts":' || contacts || '}')
     _phase = 0; _league_opening = 0; _league_reports = 0
     _count = 0; _next_ticket = 0; _role_error = ""; _notice = ""
+    _summary_sent = ""; _candidate_summary_sent = ""
     do squad = 1 to 4
       local = _game.commander_input(squad)
       _prior_system[100 + squad] = jsonget(local, "system") as .int
       _prior_damage[100 + squad] = jsonget(local, "damage") as .int
       _prior_messages[100 + squad] = jsoncount(local, "messages")
+      _prior_officer[100 + squad] = _game.role_officer(squad + 2)
     end
     do ship = 1 to 12
       local = _game.captain_input(ship)
@@ -172,6 +347,7 @@ frontier_coordinator: class
       _prior_ammo[200 + ship] = jsonget(local, "ammo") as .int
       _prior_messages[200 + ship] = jsoncount(local, "messages")
       _prior_contacts[200 + ship] = hostile_contacts(local)
+      _prior_officer[200 + ship] = _game.role_officer(ship + 6)
     end
     return
 
@@ -203,13 +379,18 @@ frontier_coordinator: class
       if ship > 1 then result = result || ','
       result = result || _game.captain_input(ship)
     end
-    return result || ']}'
+    return result || '],"transport":' || _game.observer_transport() || '}'
 
   dispatch_order: method = .int
     arg squad = .int, mission = .string, destination = .int, reason = .string
     if _phase \= 0 then return -1
-    result = _game.issue_order(1, squad, mission, destination, reason)
+    source = reference _game
+    _candidate = snapshot source
+    result = _candidate.issue_order(1, squad, mission, destination, reason)
     if result < 0 then return result
+    call prepare_history(_candidate)
+    _game = _candidate
+    call publish_history()
     data = '{"squadron":' || squad || ',"mission":' || jsonquote(mission) || ',"destination":' || destination || ',"reason":' || jsonquote(reason) || '}'
     rc = _journal.append("dispatch", data)
     return result
@@ -225,15 +406,212 @@ frontier_coordinator: class
     prompt = prompt || 'If the instruction needs clarification, return {"clarification":"one useful question"} instead. '
     prompt = prompt || "Never infer hidden enemy positions. Evidence rule: squadron and ship system/mission fields are the opening roster or last delivered report, dated observed_tick, not current positions. "
     prompt = prompt || "Home_traffic is a one-tick-delayed station observation of each own ship at home or its jump departure; departure confirms it left home, not its arrival. "
-    prompt = prompt || "Sent_orders show dispatch or delivery, not execution; movement_assessments label observations, reports and projections by confidence. For movement questions, compare each hull's home_traffic, dated report and order. State an unknown cause as unknown; do not claim a ship is still home solely from an old report. Briefing: " || model_input_window(_game.staff_input(1), 8)
+    prompt = prompt || "Sent_orders show dispatch or delivery, not execution; movement_assessments label observations, reports and projections by confidence. For movement questions, compare each hull's home_traffic, dated report and order. State an unknown cause as unknown; do not claim a ship is still home solely from an old report. Briefing: " || model_input_window(_staff_briefing, 8)
+    prompt = prompt || ' You may request a frozen authorised history page with {"history":{"stream":"messages","subject":"","before":0,"limit":6,"query":""}}, or an exact role-local entry with id. Never supply an officer, role or view handle. Large exact results use next_offset/offset text paging. '
     return prompt || " Player instruction: " || jsonquote(instruction)
+
+  staff_request: method = .string
+    arg instruction = .string
+    if _staff_pending then return ""
+    call sync_history()
+    _staff_next_ticket = _staff_next_ticket + 1
+    _staff_ticket = _staff_next_ticket; _staff_attempt = 1; _staff_queries = 0; _staff_pending = 1
+    _staff_instruction = instruction
+    _staff_history_view = _history.freeze("staff-1", _game.tick())
+    _staff_briefing = _game.staff_input(1)
+    _staff_briefing = left(_staff_briefing, length(_staff_briefing) - 1) || ',"history":' || history_index(_staff_history_view) || '}'
+    rc = _journal.append("staff_request", '{"text":' || jsonquote(instruction) || '}')
+    rc = _journal.append("staff_snapshot", '{"input":' || _staff_briefing || '}')
+    return '{"ticket":' || _staff_ticket || ',"attempt":1,"prompt":' || jsonquote(staff_prompt(instruction)) || '}'
+
+  accept_staff: method = .string
+    arg ticket = .int, attempt = .int, reply = .string
+    if \_staff_pending | ticket \= _staff_ticket | attempt \= _staff_attempt then return '{"status":"stale"}'
+    rc = _journal.append("staff_response", '{"ticket":' || ticket || ',"attempt":' || attempt || ',"text":' || jsonquote(reply) || '}')
+    if jsonvalid(reply) = 1 then do
+      if jsontype(reply, "history") = "object" then do
+        if _staff_queries >= 12 then do
+          _staff_pending = 0
+          return '{"status":"held","message":"Staff history consultation reached its query limit; start another consultation to continue."}'
+        end
+        _staff_queries = _staff_queries + 1
+        result = history_lookup(_staff_history_view, jsonget(reply, "history"))
+        rc = _journal.append("staff_history", '{"result":' || result || '}')
+        _staff_attempt = _staff_attempt + 1
+        prompt = staff_prompt(_staff_instruction) || " Result of your history request: " || result
+        return '{"status":"request","ticket":' || ticket || ',"attempt":' || _staff_attempt || ',"prompt":' || jsonquote(prompt) || '}'
+      end
+    end
+    source = reference _history
+    _history_candidate = snapshot source
+    officer = jsonget(_staff_briefing, "history.officer_id")
+    data = '{"instruction":' || jsonquote(_staff_instruction) || ',"response":' || jsonquote(reply) || ',"input_id":' || jsonquote(jsonget(_staff_briefing, "history.archive.input_id")) || '}'
+    fact = _history_candidate.record("staff:" || ticket, "officer", officer, "staff_exchange", _game.tick(), data)
+    call history_admitted(_history_candidate.learn(officer, fact, _game.tick(), '[]'))
+    public_reply = '{"advice":' || jsonquote(jsonget(reply, "advice")) || ',"clarification":' || jsonquote(jsonget(reply, "clarification"))
+    public_reply = public_reply || ',"squadron":' || jsonquote(jsonget(reply, "squadron")) || ',"mission":' || jsonquote(jsonget(reply, "mission")) || ',"destination":' || jsonquote(jsonget(reply, "destination")) || ',"reason":' || jsonquote(jsonget(reply, "reason")) || '}'
+    public_data = '{"instruction":' || jsonquote(_staff_instruction) || ',"reply":' || public_reply || '}'
+    human = _game.role_officer(1)
+    fact = _history_candidate.record("staff:" || ticket || ":commander", "officer", human, "staff_exchange", _game.tick(), public_data)
+    call history_admitted(_history_candidate.learn(human, fact, _game.tick(), '[]'))
+    _history = _history_candidate
+    _staff_pending = 0
+    return '{"status":"reply","response":' || jsonquote(public_reply) || '}'
+
+  fail_staff: method = .int
+    arg ticket = .int, attempt = .int
+    if \_staff_pending | ticket \= _staff_ticket | attempt \= _staff_attempt then return -1
+    _staff_pending = 0
+    rc = _journal.append("staff_failure", '{"ticket":' || ticket || ',"attempt":' || attempt || '}')
+    return 1
+
+  open_human_history: method = .void
+    if _human_history_view > 0 then return
+    call sync_history()
+    _human_history_view = _history.freeze(_game.role_officer(1), _game.tick())
+    rc = _journal.append("human_history_open", '{}')
+    return
+
+  human_history_page: method = .string
+    arg stream = .string, subject = .string, before = .int, limit = .int, query_text = .string
+    call open_human_history()
+    result = _history.page(_human_history_view, stream, subject, before, limit, query_text)
+    rc = _journal.append("human_history_page", '{"stream":' || jsonquote(stream) || ',"subject":' || jsonquote(subject) || ',"before":' || before || ',"limit":' || limit || ',"query":' || jsonquote(query_text) || ',"result":' || result || '}')
+    return result
+
+  human_history_refresh: method = .int
+    _human_history_view = 0
+    rc = _journal.append("human_history_refresh", '{}')
+    call open_human_history()
+    return 1
+
+  human_history_entry: method = .string
+    arg stream = .string, subject = .string, id = .int
+    call open_human_history()
+    result = _history.entry(_human_history_view, stream, subject, id)
+    rc = _journal.append("human_history_entry", '{"stream":' || jsonquote(stream) || ',"subject":' || jsonquote(subject) || ',"id":' || id || ',"result":' || result || '}')
+    return result
+
+  assign_officers: method = .int
+    arg batch = .string
+    if _phase \= 0 | _staff_pending then return -1
+    call sync_history()
+    source = reference _game
+    _candidate = snapshot source
+    if _candidate.reassign_roles(batch) \= 1 then return -1
+    archive_source = reference _history
+    _history_candidate = snapshot archive_source
+    if _history_candidate.assign(batch, _game.tick()) \= 1 then return -1
+    _game = _candidate; _history = _history_candidate
+    _staff_history_view = 0; _human_history_view = 0
+    rc = _journal.append("assign_officers", '{"batch":' || batch || '}')
+    return 1
+
+  role_principal: method = .int
+    arg role = .int
+    if role = 1 then return 2
+    if role < 200 then return role - 98
+    return role - 194
+
+  prepare_history: method = .void
+    arg game = .frontier_campaign
+    _history_candidate = _history
+    _history_candidate_service_cursor = _history_service_cursor
+    _history_candidate_transport_cursor = _history_transport_cursor
+    call ingest_campaign_history(_history_candidate, game, _history_candidate_service_cursor, _history_candidate_transport_cursor)
+    return
+
+  publish_history: method = .void
+    _history = _history_candidate
+    _history_service_cursor = _history_candidate_service_cursor
+    _history_transport_cursor = _history_candidate_transport_cursor
+    return
+
+  sync_history: method = .void
+    call prepare_history(_game)
+    call publish_history()
+    return
+
+  record_decisions: method = .void
+    do index = 1 to _count
+      if _answers[index] = "" then iterate
+      officer = jsonget(_inputs[index], "history.officer_id")
+      input_id = jsonget(_inputs[index], "history.archive.input_id")
+      data = '{"input_id":' || jsonquote(input_id) || ',"mission":' || jsonquote(jsonget(_inputs[index], "mission")) || ',"proposal":' || _answers[index] || '}'
+      fact = _history_candidate.record("decision:" || _tickets[index], "officer", officer, "officer_decision", _game.tick(), data)
+      rc = _history_candidate.learn(officer, fact, _game.tick(), '[]')
+      if rc < 0 then call raise "INVALID_STATE", "Campaign decision history admission failed", ""
+    end
+    return
+
+  /* Working inputs contain an index; exact retained entries are queried on
+   * the same private view. This avoids recursively embedding old full replies. */
+  history_index: method = .string
+    arg view = .int
+    source = _history.overview(view, 1)
+    result = '{"schema":"SC-HISTORY-1","officer_id":' || jsonquote(jsonget(source, "officer_id")) || ',"side":' || jsonget(source, "side")
+    result = result || ',"name":' || jsonquote(jsonget(source, "name")) || ',"rank":' || jsonquote(jsonget(source, "rank")) || ',"assignment":' || jsonget(source, "assignment") || ',"assignments":' || jsonget(source, "assignments")
+    result = result || ',"archive":{"input_id":' || jsonquote(jsonget(source, "archive.input_id")) || ',"as_of_tick":' || jsonget(source, "archive.as_of_tick") || ',"total":' || jsonget(source, "archive.total") || ',"entries":['
+    if jsoncount(source, "archive.entries") > 0 then do
+      entry = jsonget(source, "archive.entries[1]")
+      result = result || '{"id":' || jsonget(entry, "id") || ',"kind":' || jsonquote(jsonget(entry, "kind")) || ',"scope":' || jsonquote(jsonget(entry, "scope")) || ',"subject_id":' || jsonquote(jsonget(entry, "subject_id")) || '}'
+    end
+    return result || '],"next_before":' || jsonget(source, "archive.next_before") || '}}'
+
+  history_lookup: method = .string
+    arg view = .int, request = .string
+    members = .string[]
+    count = jsonmembers(request, "", members)
+    do index = 1 to count
+      if wordpos(members[index], "stream subject before limit query id offset") = 0 then return '{"error":"History unavailable."}'
+    end
+    stream = jsonget(request, "stream")
+    if stream = "" then stream = "all"
+    subject = jsonget(request, "subject"); query_text = jsonget(request, "query")
+    before = 0; limit = 6; id = 0; offset = 1
+    value = jsonget(request, "before")
+    if value \= "" then do
+      if \datatype(value, "W") then return '{"error":"History unavailable."}'
+      before = value as .int
+    end
+    value = jsonget(request, "limit")
+    if value \= "" then do
+      if \datatype(value, "W") then return '{"error":"History unavailable."}'
+      limit = value as .int
+    end
+    value = jsonget(request, "id")
+    if value \= "" then do
+      if \datatype(value, "W") then return '{"error":"History unavailable."}'
+      id = value as .int
+    end
+    value = jsonget(request, "offset")
+    if value \= "" then do
+      if \datatype(value, "W") then return '{"error":"History unavailable."}'
+      offset = value as .int
+      if offset < 1 then return '{"error":"History unavailable."}'
+    end
+    if id > 0 then result = _history.entry(view, stream, subject, id)
+    else result = _history.page(view, stream, subject, before, limit, query_text)
+    if length(result) <= 10000 & offset = 1 then return result
+    next_offset = 0
+    if offset + 4000 <= length(result) then next_offset = offset + 4000
+    return '{"schema":"SC-HISTORY-TEXT-1","offset":' || offset || ',"total_characters":' || length(result) || ',"text":' || jsonquote(substr(result, offset, 4000)) || ',"next_offset":' || next_offset || '}'
+
+  decision_history: method = .string
+    arg ticket = .int, request = .string
+    index = ticket_slot(ticket)
+    if index = 0 then return '{"error":"History unavailable."}'
+    return history_lookup(_history_views[index], request)
 
   add_role: method = .void
     arg role = .int, input = .string
+    if _game.role_officer(role_principal(role)) = "" then call raise "INVALID_STATE", "Required campaign post is vacant", ""
     _count = _count + 1
     _next_ticket = _next_ticket + 1
     _roles[_count] = role; _tickets[_count] = _next_ticket
     _attempts[_count] = 0; _pending[_count] = 0; _retries[_count] = 0; _helps[_count] = 0
+    _history_views[_count] = _history.freeze(_game.role_officer(role_principal(role)), _game.tick())
+    input = left(input, length(input) - 1) || ',"history":' || history_index(_history_views[_count]) || '}'
     _inputs[_count] = input; _answers[_count] = ""; _errors[_count] = ""; _last_replies[_count] = ""
     rc = _journal.append("snapshot", '{"ticket":' || _next_ticket || ',"role":' || role || ',"tick":' || _game.tick() || ',"input":' || input || '}')
     return
@@ -242,6 +620,7 @@ frontier_coordinator: class
     if _phase \= 0 | _game.outcome() \= "" then return -1
     rc = _journal.append("begin", '{}')
     _count = 0
+    call sync_history()
     if \_league_opening then do
       _phase = 1
       local = _game.staff_input(2)
@@ -255,8 +634,13 @@ frontier_coordinator: class
     squad = .int; ship = .int; role = .int
     local = .string
     system = .int; damage = .int; messages = .int
-    rc = _game.prepare_tick()
+    source = reference _game
+    _candidate = snapshot source
+    rc = _candidate.prepare_tick()
     if rc \= 1 then return -1
+    call prepare_history(_candidate)
+    _game = _candidate
+    call publish_history()
     _phase = 2; _count = 0
     /* Freeze every projection before trigger detection or any proposed action. */
     _frozen_inputs[1] = _game.staff_input(2)
@@ -275,8 +659,9 @@ frontier_coordinator: class
       system = jsonget(local, "system") as .int
       damage = jsonget(local, "damage") as .int
       messages = jsoncount(local, "messages")
-      if (jsonget(local, "available") as .int) & (system \= _prior_system[role] | damage \= _prior_damage[role] | messages > _prior_messages[role] | jsoncount(pending_summaries(squad), "") > 0) then call add_role(role, local)
+      if (jsonget(local, "available") as .int) & (system \= _prior_system[role] | damage \= _prior_damage[role] | messages > _prior_messages[role] | _game.role_officer(squad + 2) \= _prior_officer[role] | jsoncount(pending_summaries(squad), "") > 0) then call add_role(role, local)
       _prior_system[role] = system; _prior_damage[role] = damage; _prior_messages[role] = messages
+      _prior_officer[role] = _game.role_officer(squad + 2)
     end
     do ship = 1 to 12
       role = 200 + ship
@@ -288,10 +673,12 @@ frontier_coordinator: class
       contacts = hostile_contacts(local)
       material = system \= _prior_system[role] | damage \= _prior_damage[role] | ammo \= _prior_ammo[role]
       material = material | messages > _prior_messages[role] | contacts \= _prior_contacts[role]
+      material = material | _game.role_officer(ship + 6) \= _prior_officer[role]
       if battle_contacts(local) > 0 then material = 1
       if material & damage < 2 & (jsonget(local, "jump_left") as .int) = 0 then call add_role(role, local)
       _prior_system[role] = system; _prior_damage[role] = damage; _prior_ammo[role] = ammo
       _prior_messages[role] = messages; _prior_contacts[role] = contacts
+      _prior_officer[role] = _game.role_officer(ship + 6)
     end
     if _count = 0 then return commit_turn()
     return 1
@@ -363,6 +750,7 @@ frontier_coordinator: class
       prompt = prompt || "Conserve finite fuel and ammunition; follow delivered orders including their reasons. To reach another system, move outward to zone 3, then jump when the route and fuel permit; do not hold at home without a reason. If unable to execute the mission, choose a legal safe action and report why to your commodore. Reports travel by physical courier off-system. "
       prompt = prompt || 'Use the optional report only for a new threat, fulfilled or impossible order, material ship change or significant discovery; otherwise use an empty report. The report is at most 160 characters. Ask tactical help with {"help":"jump"}, "engage" or "orders"; request an older page with {"help":"messages","before":N} or {"help":"diary","before":N}, using the first index shown minus one. Ship view: '
     end
+    prompt = prompt || 'All roles may request an authorised frozen history page instead of a decision: {"history":{"stream":"messages","subject":"","before":0,"limit":6,"query":""}}. Streams all, officer, hull, office, messages, decisions, service; use an entry id for exact retrieval. Never supply a role, officer or view handle. History stays at this input cutoff. Large exact results return text pieces; repeat identical filters with next_offset as offset until it is zero. '
     prompt = prompt || role_input
     if _errors[slot] \= "" then prompt = prompt || " Referee response to your previous answer: " || _errors[slot] || " Previous answer: " || jsonquote(_last_replies[slot]) || ". Give a corrected legal action or ask for help."
     if length(prompt) > 32768 then do
@@ -434,9 +822,7 @@ frontier_coordinator: class
     _candidate_actions = '['
     _opening_first_squad = 0
     _failed_slot = 0
-    do item = 1 to 512
-      _candidate_summary_sent[item] = _summary_sent[item]
-    end
+    _candidate_summary_sent = _summary_sent
     do item = 1 to _count
       if _answers[item] = "" then iterate
       decision = apply_reply(item, _answers[item])
@@ -457,10 +843,11 @@ frontier_coordinator: class
       if _candidate.resolve_tick() \= 1 then return -2
     end
     /* Publish only a complete candidate; journal export occurs at command boundaries. */
+    call prepare_history(_candidate)
+    call record_decisions()
     _game = _candidate
-    do item = 1 to 512
-      _summary_sent[item] = _candidate_summary_sent[item]
-    end
+    call publish_history()
+    _summary_sent = _candidate_summary_sent
     rc = _journal.append("commit", '{"phase":' || _phase || ',"tick":' || _game.tick() || '}')
     if _phase = 1 then do
       _league_opening = 1; _phase = 0
@@ -491,8 +878,9 @@ frontier_coordinator: class
     do index = 1 to jsoncount(local, "messages")
       path = "messages[" || index || "]"
       if jsonget(local, path || ".kind") \= "captain_report" then iterate
+      if jsonget(local, path || ".id_scope") \= "post" | jsonget(local, path || ".receipt_post") \= (squad + 2 || "") then iterate
       source_id = jsonget(local, path || ".id") as .int
-      if source_id < 1 | source_id > 128 | _summary_sent[(squad - 1) * 128 + source_id] then iterate
+      if source_id < 1 | wordpos(squad || ":" || source_id, _summary_sent) > 0 then iterate
       if \first then result = result || ','
       first = 0
       result = result || source_id
@@ -521,6 +909,10 @@ frontier_coordinator: class
     if jsontype(reply, "") \= "object" then do
       _role_error = "Syntax error: the response must be a JSON object."
       return 0
+    end
+    if jsontype(reply, "history") = "object" then do
+      _role_error = history_lookup(_history_views[slot], jsonget(reply, "history"))
+      return 2
     end
     if _current_role = 1 | (_current_role >= 101 & _current_role <= 104) then do
       count = jsoncount(reply, "orders")
@@ -627,7 +1019,7 @@ frontier_coordinator: class
             _role_error = "That captain report cannot yet be dispatched to headquarters; retain it and reconsider the current ship state."
             return 0
           end
-          _candidate_summary_sent[(_current_role - 101) * 128 + source_id] = 1
+          _candidate_summary_sent = strip(_candidate_summary_sent || " " || _current_role - 100 || ":" || source_id)
         end
       end
       return 1
@@ -681,6 +1073,14 @@ frontier_coordinator: class
       kind = jsonget(record, path || ".kind")
       data = jsonget(record, path || ".data")
       select
+        when kind = "staff_request" then request_text = staff_request(jsonget(data, "text"))
+        when kind = "staff_response" then request_text = accept_staff(jsonget(data, "ticket") as .int, jsonget(data, "attempt") as .int, jsonget(data, "text"))
+        when kind = "staff_failure" then rc = fail_staff(jsonget(data, "ticket") as .int, jsonget(data, "attempt") as .int)
+        when kind = "human_history_open" then call open_human_history()
+        when kind = "human_history_refresh" then rc = human_history_refresh()
+        when kind = "human_history_page" then request_text = human_history_page(jsonget(data, "stream"), jsonget(data, "subject"), jsonget(data, "before") as .int, jsonget(data, "limit") as .int, jsonget(data, "query"))
+        when kind = "human_history_entry" then request_text = human_history_entry(jsonget(data, "stream"), jsonget(data, "subject"), jsonget(data, "id") as .int)
+        when kind = "assign_officers" then rc = assign_officers(jsonget(data, "batch"))
         when kind = "dispatch" then rc = dispatch_order(jsonget(data, "squadron") as .int, jsonget(data, "mission"), jsonget(data, "destination") as .int, jsonget(data, "reason"))
         when kind = "begin" then rc = begin_turn()
         when kind = "request" then request_text = request(jsonget(data, "ticket") as .int)

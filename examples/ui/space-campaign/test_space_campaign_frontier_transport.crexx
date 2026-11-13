@@ -1,0 +1,197 @@
+/* Independent physical custody/confirmation timeline and negative boundaries. */
+options levelg
+namespace space_campaign_frontier_transport_test
+import rxfnsb
+import rxjson
+import space_campaign_frontier
+
+turn = .int; index = .int
+path = .string
+source = reference .frontier_campaign
+hidden = .frontier_campaign
+game = fixture()
+private_text = "SEALED-TWO-MESSENGER-INQUIRY"
+payload = '{"text":' || jsonquote(private_text) || ',"reason":"Seek the assigned captain readiness"}'
+call check(game.vessel_message(1, "captain-2", "inquiry", 10, 2, payload) = -1, "wrong issuing officer admitted")
+call check(game.vessel_message(1, "captain-1", "order", 10, 2, payload) = -1, "captain bypassed command authority")
+call check(game.vessel_message(1, "captain-1", "report", 1, 1, payload) = -1, "captain report bypassed commodore")
+call check(game.vessel_message(1, "captain-1", "inquiry", 13, 2, payload) = -1, "cross-side addressed message admitted")
+call check(game.vessel_message(1, "captain-1", "inquiry", 10, 2, payload) = 1, "vessel inquiry refused")
+handle = held_for(game, 1, "captain-4")
+call check(handle > 0, "author has no held copy")
+call check(jsonget(game.captain_input(1), "outbox[1].authored_tick") = "0" & jsonget(game.captain_input(1), "outbox[1].dispatched_tick") = "-1", "authorship confused with dispatch")
+call check(game.transfer_copy(1, "captain-1", handle, 3) = 1, "first handover attempt refused")
+do turn = 1 to 15
+  call route_tick(game, turn)
+  if turn = 1 then do
+    call check(jsonget(game.observer_transport(), "copies[1].loaded_tick") = "1", "first copy not loaded at t1")
+    call check(jsonget(game.captain_input(1), "outbox[1].loaded_tick") = "1", "author missed witnessed handover")
+    call check(pos(private_text, game.captain_input(3)) = 0, "first messenger read sealed body")
+  end
+  if turn = 3 then call check(jsonget(game.observer_transport(), "copies[1].jump_departure_tick") = "3", "interstellar departure not distinct from loading")
+  if turn = 7 then do
+    handle = held_for(game, 3, "captain-4")
+    call check(game.transfer_copy(3, "captain-3", handle, 6) = 1, "second messenger handover refused")
+  end
+  if turn = 8 then do
+    call check(held_for(game, 3, "captain-4") = 0, "first messenger retained moving copy")
+    handle = held_for(game, 6, "captain-4")
+    call check(handle > 0 & pos(private_text, game.captain_input(6)) = 0, "second messenger missing or unsealed")
+    call check(game.deliver_copy(6, "captain-6", handle) = 1, "final addressed delivery request refused")
+    source = reference game
+    hidden = snapshot source
+    call check(hidden.captain_action(4, "hold", "quiet", 0, 0, "Do not receive radio") = 1, "paired hidden receiver setup refused")
+  end
+  if turn = 9 then do
+    call route_tick(hidden, turn)
+    call check(jsonget(game.observer_transport(), "messages[1].received_tick") = "9", "inquiry not delivered at t9")
+    call check(jsonget(hidden.observer_transport(), "messages[1].received_tick") = "-1", "quiet hidden receiver received packet")
+    call check(game.captain_input(1) = hidden.captain_input(1), "hidden remote delivery changed sender input")
+    call check(game.role_transport_events(7, 0) = hidden.role_transport_events(7, 0), "hidden delivery changed sender event IDs or knowledge")
+    call check(pos(private_text, game.captain_input(4)) > 0, "addressed captain did not receive content")
+    handle = held_for(game, 4, "captain-1")
+    call check(handle > 0, "receipt did not queue physical confirmation")
+    call check(game.transfer_copy(4, "captain-4", handle, 6) = 1, "return confirmation handover refused")
+  end
+  if turn = 14 then do
+    handle = held_for(game, 6, "captain-1")
+    call check(handle > 0, "returning messenger lost confirmation")
+    call check(game.deliver_copy(6, "captain-6", handle) = 1, "return confirmation delivery request refused")
+  end
+  if turn < 15 then call check(jsonget(game.captain_input(1), "outbox[1].confirmed_tick") = "-1", "sender learned remote delivery before returning evidence")
+end
+call check(jsonget(game.captain_input(1), "outbox[1].confirmed_tick") = "15", "return confirmation did not teach sender at t15")
+call check(jsonget(game.captain_input(1), "outbox[1].recipient_received_tick") = "9", "confirmed recipient receipt time lost")
+transport = game.observer_transport()
+handover_count = 0
+do index = 1 to jsoncount(transport, "legs")
+  path = "legs[" || index || "]"
+  if jsonget(transport, path || ".copy") \= "1" | jsonget(transport, path || ".kind") \= "handover" then iterate
+  handover_count = handover_count + 1
+  expected = 1
+  if handover_count = 2 then expected = 8
+  call check(jsonget(transport, path || ".occurred_tick") as .int = expected, "custody handover chronology changed")
+end
+call check(handover_count = 2, "two-messenger leg chain incomplete")
+
+/* A full carrier and an absent recipient give only an unacknowledged attempt. */
+full = fixture()
+do index = 1 to 4
+  call check(full.vessel_message(4, "captain-4", "inquiry", 12, 1, payload) > 0, "full-carrier setup refused")
+end
+call check(full.vessel_message(1, "captain-1", "inquiry", 10, 1, payload) > 0, "failed handover setup refused")
+handle = held_for(full, 1, "captain-4")
+call check(full.transfer_copy(1, "captain-1", handle, 4) = 1, "capacity admission revealed hidden cargo")
+call check(full.prepare_tick() = 1, "full-carrier attempt did not prepare")
+call check(held_for(full, 1, "captain-4") = handle, "failed handover changed custody")
+call check(jsoncount(full.captain_input(4), "held_packets") = 4, "fifth copy exceeded carrier capacity")
+call check(pos("handover_unacknowledged", full.role_transport_events(7, 0)) > 0, "failed transfer not recorded to witness")
+call check(full.resolve_tick() = 1, "full-carrier tick did not resolve")
+
+headquarters = fixture()
+call check(headquarters.issue_order(1, 1, "hold", 1, "Keep the home station") = 1, "HQ order path refused")
+call check(jsonget(headquarters.observer_transport(), "copies[1].holder") = "0", "HQ packet incorrectly began aboard a vessel")
+call hold_tick(headquarters)
+call check(jsonget(headquarters.staff_input(1), "sent_orders[1].confirmed_tick") = "-1", "local HQ order instantly acknowledged")
+call hold_tick(headquarters)
+call check(jsonget(headquarters.staff_input(1), "sent_orders[1].confirmed_tick") = "2", "local HQ confirmation missed normal radio delay")
+
+/* Retransmission is a new copy, not another logical order or inbox delivery. */
+duplicate = fixture()
+order_payload = '{"text":"Hold this station","reason":"Preserve the transport","mission":"hold","destination":1}'
+call check(duplicate.vessel_message(1, "commodore-1", "order", 8, 1, order_payload) = 1, "authorised vessel order refused")
+handle = held_for(duplicate, 1, "captain-2")
+call check(duplicate.deliver_copy(1, "captain-1", handle) = 1, "initial local order dispatch refused")
+call hold_tick(duplicate)
+message_count = jsoncount(duplicate.captain_input(2), "messages")
+handle = duplicate.retransmit_message(1, "commodore-1", 1)
+call check(handle > 0, "order retransmission refused")
+call check(duplicate.deliver_copy(1, "captain-1", handle) = 1, "duplicate copy dispatch refused")
+call hold_tick(duplicate)
+call check(jsoncount(duplicate.captain_input(2), "messages") = message_count, "duplicate copy created another operational inbox item")
+call check(jsonget(duplicate.observer_transport(), "messages[1].version") = "1", "retransmission revised logical message")
+call check(jsonget(duplicate.observer_transport(), "copies[1].message") = "1", "original copy identity changed")
+
+/* More than 128 receipts still commit and queue confirmations without loss. */
+capacity = fixture()
+do index = 1 to 130
+  call check(capacity.vessel_message(1, "captain-1", "inquiry", 10, 1, payload) = index, "sender history silently capped")
+end
+queued = jsonget(capacity.captain_input(1), "held_packets")
+do index = 1 to jsoncount(queued, "")
+  handle = jsonget(queued, index || ".handle") as .int
+  call check(capacity.deliver_copy(1, "captain-1", handle) = 1, "capacity dispatch refused")
+end
+call hold_tick(capacity)
+call check(jsoncount(capacity.captain_input(4), "messages") = 130, "receipt failed with confirmation queue pressure")
+call check(jsoncount(capacity.captain_input(4), "outbox") >= 130, "confirmation records silently dropped")
+call check(jsonget(capacity.captain_input(1), "outbox[130].confirmed_tick") = "-1", "local receipt instantly confirmed to sender")
+call hold_tick(capacity)
+call check(jsonget(capacity.captain_input(1), "outbox[130].confirmed_tick") = "2", "queued confirmation beyond former capacity did not arrive")
+transport = capacity.observer_transport()
+do index = 1 to jsoncount(transport, "messages")
+  path = "messages[" || index || "]"
+  if jsonget(transport, path || ".kind") = "confirmation" then call check(jsonget(transport, path || ".confirmation_message") = "0", "confirmation generated recursive acknowledgement")
+end
+
+say "PASS: three claims physical copies custody and confirmation"
+exit 0
+
+route_tick: procedure = .void
+  arg expose game = .frontier_campaign, turn = .int
+  ship = .int
+  call check(game.prepare_tick() = 1, "timeline tick did not prepare")
+  do ship = 1 to 12
+    local = game.captain_input(ship)
+    if jsonget(local, "jump_left") \= "0" then iterate
+    course = "hold"; destination = 0
+    if (ship = 3 | ship = 4 | ship = 6) & turn <= 2 then course = "outward"
+    if (ship = 3 | ship = 4 | ship = 6) & turn = 3 then do
+      course = "jump"; destination = 2
+    end
+    if ship = 6 & turn = 10 then do
+      course = "jump"; destination = 1
+    end
+    call check(game.captain_action(ship, course, "scan", destination, 0, "Independent transport timeline") = 1, "timeline action refused")
+  end
+  call check(game.resolve_tick() = 1, "timeline tick did not resolve")
+  return
+
+hold_tick: procedure = .void
+  arg expose game = .frontier_campaign
+  call check(game.prepare_tick() = 1, "local tick did not prepare")
+  do ship = 1 to 12
+    call check(game.captain_action(ship, "hold", "scan", 0, 0, "Keep local fixture still") = 1, "local hold refused")
+  end
+  call check(game.resolve_tick() = 1, "local tick did not resolve")
+  return
+
+held_for: procedure = .int
+  arg game = .frontier_campaign, ship = .int, recipient = .string
+  input = game.captain_input(ship)
+  do index = 1 to jsoncount(input, "held_packets")
+    path = "held_packets[" || index || "]"
+    if jsonget(input, path || ".to_officer") = recipient then return jsonget(input, path || ".handle") as .int
+  end
+  return 0
+
+fixture: procedure = .frontier_campaign
+  game = .frontier_campaign(0)
+  mapping = '{'
+  do side = 1 to 2
+    if side > 1 then mapping = mapping || ','
+    mapping = mapping || '"side' || side || '":['
+    do target = 1 to 18
+      if target > 1 then mapping = mapping || ','
+      mapping = mapping || '{"target":' || target || ',"handle":' || 1000 + side * 100 + target || '}'
+    end
+    mapping = mapping || ']'
+  end
+  call check(game.configure_contacts(mapping || '}') = 1, "transport fixture map refused")
+  return game
+
+check: procedure = .void
+  arg valid = .int, description = .string
+  if valid then return
+  say "FAIL:" description
+  exit 1

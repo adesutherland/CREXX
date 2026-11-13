@@ -26,9 +26,23 @@ frontier_control: class
   dispatch_order: method = .int
     arg squad = .int, mission = .string, destination = .int, reason = .string
     return _owner.dispatch_order(squad, mission, destination, reason)
-  staff_prompt: method = .string
+  staff_request: method = .string
     arg instruction = .string
-    return _owner.staff_prompt(instruction)
+    return _owner.staff_request(instruction)
+  accept_staff: method = .string
+    arg ticket = .int, attempt = .int, reply = .string
+    return _owner.accept_staff(ticket, attempt, reply)
+  fail_staff: method = .int
+    arg ticket = .int, attempt = .int
+    return _owner.fail_staff(ticket, attempt)
+  human_history_page: method = .string
+    arg stream = .string, subject = .string, before = .int, limit = .int, query_text = .string
+    return _owner.human_history_page(stream, subject, before, limit, query_text)
+  human_history_entry: method = .string
+    arg stream = .string, subject = .string, id = .int
+    return _owner.human_history_entry(stream, subject, id)
+  human_history_refresh: method = .int
+    return _owner.human_history_refresh()
   begin_turn: method = .int
     return _owner.begin_turn()
   next_request: method = .string

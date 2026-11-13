@@ -33,6 +33,10 @@ frontier_campaign: class
   _role = .string[]
   _captain_id = .string[]
   _captain_name = .string[]
+  _role_officer = .string[]
+  _officer_roster_id = .string[]
+  _officer_roster_name = .string[]
+  _officer_roster_side = .int[]
   _mission = .string[]
   _destination = .int[]
   _course = .string[]
@@ -75,14 +79,39 @@ frontier_campaign: class
   _home_pending = .string[]
   _last_report = .string[]
   _packet_count = .int
-  _packet_role_count = .int[]
+  _author_officers = .string[]
+  _author_count = .int[]
+  _inbox_officers = .string[]
   _inbox_count = .int[]
   _p_id = .int[]
   _p_from = .int[]
   _p_to = .int[]
-  _p_holder = .int[]
-  _p_next_holder = .int[]
+  _p_author_officer = .string[]
+  _p_recipient_officer = .string[]
+  _p_authored = .int[]
+  _p_issued = .int[]
+  _p_loaded_known = .int[]
+  _p_sent_known = .int[]
+  _p_confirmed = .int[]
+  _p_sender_receipt = .int[]
+  _p_office_loaded = .int[]
+  _p_office_sent = .int[]
+  _p_office_confirmed = .int[]
+  _p_office_status = .string[]
+  _p_office_order_id = .int[]
+  _office_order_count = .int[]
+  _p_confirmation = .int[]
+  _p_confirms = .int[]
+  _p_confirm_receipt = .int[]
+  _p_version = .int[]
+  _p_root = .int[]
+  _p_command_sequence = .int[]
+  _command_sequence = .int[]
+  _effective_order = .int[]
+  _p_return_route = .int[]
+  _p_copy_count = .int[]
   _p_kind = .string[]
+  _p_institutional = .int[]
   _p_body = .string[]
   _p_reason = .string[]
   _p_mission = .string[]
@@ -92,16 +121,60 @@ frontier_campaign: class
   _p_observed = .int[]
   _p_sent = .int[]
   _p_received = .int[]
-  _p_due = .int[]
   _p_source = .int[]
   _p_inbox = .int[]
+  _p_receipt_post = .int[]
+  _p_post_inbox = .int[]
+  _post_inbox_count = .int[]
   _p_status = .string[]
   _p_author_status = .string[]
   _p_event = .int[]
   _p_receipt = .int[]
+  _copy_count = .int
+  _copy_handle_count = .int[]
+  _c_message = .int[]
+  _c_number = .int[]
+  _c_holder = .int[]
+  _c_next = .int[]
+  _c_handle = .int[]
+  _c_due = .int[]
+  _c_requested = .int[]
+  _c_status = .string[]
+  _c_auto = .int[]
+  _c_loaded = .int[]
+  _c_dispatched = .int[]
+  _c_jump_dispatched = .int[]
+  _c_received = .int[]
+  _c_last_leg = .int[]
+  _leg_count = .int
+  _l_copy = .int[]
+  _l_previous = .int[]
+  _l_from = .int[]
+  _l_to = .int[]
+  _l_requested = .int[]
+  _l_tick = .int[]
+  _l_system = .int[]
+  _l_kind = .string[]
+  _l_result = .string[]
+  _knowledge_count = .int
+  _knowledge_officers = .string[]
+  _knowledge_officer_count = .int[]
+  _k_id = .int[]
+  _k_role = .int[]
+  _k_officer = .string[]
+  _k_hull = .int[]
+  _k_occurred = .int[]
+  _k_learned = .int[]
+  _k_kind = .string[]
+  _k_data = .string[]
+  _k_message = .int[]
+  _k_copy = .int[]
+  _k_leg = .int[]
   _event_count = .int
   _e_tick = .int[]
   _e_role = .int[]
+  _e_officer = .string[]
+  _e_message = .int[]
   _e_side = .int[]
   _e_squadron = .int[]
   _e_ship = .int[]
@@ -125,6 +198,7 @@ frontier_campaign: class
     _prepared = 0
     _contacts_configured = 0
     _packet_count = 0
+    _copy_count = 0; _leg_count = 0; _knowledge_count = 0
     _event_count = 0
     _yield[2] = 2; _yield[3] = 3; _yield[4] = 1
     _hazard[2] = 0; _hazard[3] = 2; _hazard[4] = 1
@@ -192,12 +266,26 @@ frontier_campaign: class
       _home_pending[ship] = ""
     end
     do role = 1 to 18
+      if role <= 2 then do
+        _role_officer[role] = "headquarters-" || role
+        _officer_roster_name[role] = "Headquarters " || role
+      end
+      else if role <= 6 then do
+        _role_officer[role] = "commodore-" || role - 2
+        _officer_roster_name[role] = _commander[role - 2]
+      end
+      else do
+        _role_officer[role] = _captain_id[role - 6]
+        _officer_roster_name[role] = _captain_name[role - 6]
+      end
+      _officer_roster_id[role] = _role_officer[role]
+      _officer_roster_side[role] = 1
+      if role = 2 | (role >= 5 & role <= 6) | role >= 13 then _officer_roster_side[role] = 2
       do slot = 1 to 18
         _known_enemy[(role - 1) * 18 + slot] = ""
         _enemy_tick[(role - 1) * 18 + slot] = -1
         _enemy_received[(role - 1) * 18 + slot] = -1
       end
-      _packet_role_count[role] = 0; _inbox_count[role] = 0
       do ship = 1 to 12
         slot = (role - 1) * 12 + ship
         _known[slot] = ""; _known_tick[slot] = -1; _known_received[slot] = -1
@@ -323,6 +411,8 @@ frontier_campaign: class
 
   available: method = .int
     arg role = .int
+    if role < 1 | role > 18 then return 0
+    if _role_officer[role] = "" then return 0
     if role <= 2 then return 1
     ship = role_ship(role)
     return _damage[ship] < 2 & _jump[ship] = 0 & _posture[ship] \= "quiet"
@@ -332,6 +422,8 @@ frontier_campaign: class
     _event_count = _event_count + 1
     index = _event_count
     _e_tick[index] = _tick; _e_role[index] = role
+    _e_officer[index] = role_officer(role)
+    _e_message[index] = 0
     _e_side[index] = role_side(role); _e_ship[index] = ship
     _e_squadron[index] = 0
     if ship > 0 & ship <= 12 then _e_squadron[index] = _squadron[ship]
@@ -348,13 +440,31 @@ frontier_campaign: class
 
   diary: method = .string
     arg role = .int
+    officer = role_officer(role)
+    if officer = "" then return '[]'
     result = '['; first = 1
     do index = 1 to _event_count
-      if _e_role[index] \= role then iterate
+      if _e_officer[index] \= officer then iterate
       if \first then result = result || ','
       first = 0
       result = result || '{"tick":' || _e_tick[index] || ',"kind":' || jsonquote(_e_kind[index])
+      result = result || ',"officer_id":' || jsonquote(_e_officer[index]) || ',"role_at_event":' || _e_role[index] || ',"hull_at_event":' || _e_ship[index]
       result = result || ',"text":' || jsonquote(_e_text[index]) || ',"reason":' || jsonquote(_e_reason[index]) || '}'
+    end
+    return result || ']'
+
+  post_diary: method = .string
+    arg role = .int
+    result = '['; first = 1
+    do index = 1 to _event_count
+      if _e_role[index] \= role | _e_message[index] = 0 then iterate
+      record = _e_message[index]
+      issued = _e_kind[index] = "issued_order" & _p_kind[record] = "hq_order" & _p_from[record] = role
+      received = _p_receipt_post[record] = role & wordpos(_e_kind[index], "order_received report_received confirmation_received") > 0
+      if \issued & \received then iterate
+      if \first then result = result || ','
+      first = 0
+      result = result || '{"tick":' || _e_tick[index] || ',"kind":' || jsonquote(_e_kind[index]) || ',"text":' || jsonquote(_e_text[index]) || ',"reason":' || jsonquote(_e_reason[index]) || '}'
     end
     return result || ']'
 
@@ -461,13 +571,20 @@ frontier_campaign: class
     return result || '}'
 
   packet_record: method = .string
-    arg record = .int
-    result = '{"id":' || _p_inbox[record] || ',"from":' || _p_from[record] || ',"kind":' || jsonquote(_p_kind[record])
+    arg record = .int, view_role = 0
+    id = _p_inbox[record]; id_scope = "officer"
+    if view_role > 0 & _p_receipt_post[record] = view_role then do
+      id = _p_post_inbox[record]; id_scope = "post"
+    end
+    result = '{"id":' || id || ',"id_scope":' || jsonquote(id_scope) || ',"receipt_post":' || _p_receipt_post[record] || ',"from":' || _p_from[record] || ',"kind":' || jsonquote(_p_kind[record])
     squad = 0
     if _p_from[record] > 2 & _p_from[record] <= 6 then squad = _p_from[record] - 2
     else if _p_from[record] > 6 then squad = _squadron[_p_from[record] - 6]
     result = result || ',"squadron":' || squad || ',"text":' || jsonquote(_p_body[record]) || ',"reason":' || jsonquote(_p_reason[record])
     result = result || ',"mission":' || jsonquote(_p_mission[record]) || ',"destination":' || _p_destination[record]
+    result = result || ',"author_officer":' || jsonquote(_p_author_officer[record]) || ',"recipient_officer":' || jsonquote(_p_recipient_officer[record])
+    result = result || ',"addressed_role":' || _p_to[record] || ',"institutional":' || _p_institutional[record]
+    result = result || ',"version":' || _p_version[record] || ',"authored_tick":' || _p_authored[record] || ',"issued_tick":' || _p_issued[record]
     result = result || ',"observed_tick":' || _p_observed[record] || ',"dispatched_tick":' || _p_sent[record]
     result = result || ',"sent_tick":' || _p_sent[record] || ',"received_tick":' || _p_received[record]
     result = result || ',"source_report_id":' || _p_source[record] || ',"observation":' || _p_observation[record]
@@ -477,13 +594,281 @@ frontier_campaign: class
     arg role = .int, reports_only = .int
     result = '['; first = 1
     do record = 1 to _packet_count
-      if _p_to[record] \= role | _p_status[record] \= "delivered" then iterate
-      if reports_only & _p_kind[record] \= "summary" then iterate
+      if _p_status[record] \= "delivered" then iterate
+      if reports_only & _p_receipt_post[record] \= role then iterate
+      if _p_receipt_post[record] > 0 then do
+        if _p_receipt_post[record] \= role then iterate
+      end
+      else if _p_recipient_officer[record] \= role_officer(role) then iterate
+      if reports_only & wordpos(_p_kind[record], "summary commander_report") = 0 then iterate
       if \first then result = result || ','
       first = 0
-      result = result || packet_record(record)
+      result = result || packet_record(record, role)
     end
     return result || ']'
+
+  role_officer: method = .string
+    arg role = .int
+    if role < 1 | role > 18 then return ""
+    return _role_officer[role]
+
+  officer_role: method = .int
+    arg officer = .string
+    if officer = "" then return 0
+    do role = 1 to 18
+      if role_officer(role) = officer then return role
+    end
+    return 0
+
+  /* Trusted assignment representation; gameplay for selecting/transferring
+   * officers is separate. The history owner records the same atomic batch. */
+  reassign_roles: method = .int
+    arg batch = .string
+    index = .int; role = .int; item = .int; roster = .int; source = .int; destination = .int
+    destinations = .int[]; officers = .string[]; next = .string[]
+    if jsonvalid(batch) \= 1 | jsontype(batch, "") \= "array" then return -1
+    count = jsoncount(batch, "")
+    if count < 1 | count > 18 then return -1
+    do item = 1 to count
+      path = item || ""
+      officers[item] = jsonget(batch, path || ".officer_id")
+      roster = 0
+      do index = 1 to 18
+        if _officer_roster_id[index] = officers[item] then roster = index
+      end
+      if roster = 0 then return -1
+      post = jsonget(batch, path || ".post_id")
+      destination = 0
+      if post \= "" then do
+        post_words = translate(post, " ", ":")
+        number = word(post_words, 2)
+        if words(post_words) \= 2 | \datatype(number, "W") then return -1
+        number_value = number as .int
+        kind = word(post_words, 1)
+        if kind = "captain" & number_value >= 1 & number_value <= 12 then do
+          destination = number_value + 6
+          if jsonget(batch, path || ".hull_id") \= "hull-" || number_value | jsonget(batch, path || ".office_id") \= "" then return -1
+        end
+        else if kind = "commodore" & number_value >= 1 & number_value <= 4 then do
+          destination = number_value + 2
+          if jsonget(batch, path || ".office_id") \= "formation-" || number_value | jsonget(batch, path || ".hull_id") \= "" then return -1
+        end
+        else if kind = "headquarters" & number_value >= 1 & number_value <= 2 then do
+          destination = number_value
+          if jsonget(batch, path || ".office_id") \= "hq-" || number_value | jsonget(batch, path || ".hull_id") \= "" then return -1
+        end
+        else return -1
+        if role_side(destination) \= _officer_roster_side[roster] then return -1
+      end
+      else if jsonget(batch, path || ".hull_id") \= "" | jsonget(batch, path || ".office_id") \= "" then return -1
+      destinations[item] = destination
+      do index = 1 to item - 1
+        if officers[index] = officers[item] then return -1
+        if destination > 0 & destinations[index] = destination then return -1
+      end
+    end
+    do item = 1 to count
+      destination = destinations[item]
+      if destination = 0 | _role_officer[destination] = "" then iterate
+      found = 0
+      do index = 1 to count
+        if officers[index] = _role_officer[destination] then found = 1
+      end
+      if \found then return -1
+    end
+    do role = 1 to 18
+      next[role] = _role_officer[role]
+      do item = 1 to count
+        if next[role] = officers[item] then next[role] = ""
+      end
+    end
+    do item = 1 to count
+      if destinations[item] > 0 then next[destinations[item]] = officers[item]
+    end
+    /* The playable coordinator requires every physical post to stay staffed.
+     * The standalone history archive may represent vacancies for later play. */
+    do role = 1 to 18
+      if next[role] = "" then return -1
+    end
+    do role = 1 to 18
+      _role_officer[role] = next[role]
+      if role > 6 then do
+        _captain_id[role - 6] = next[role]; _captain_name[role - 6] = ""
+      end
+      else if role > 2 then _commander[role - 2] = ""
+      do roster = 1 to 18
+        if _officer_roster_id[roster] \= next[role] then iterate
+        if role > 6 then do
+          _captain_id[role - 6] = next[role]; _captain_name[role - 6] = _officer_roster_name[roster]
+        end
+        else if role > 2 then _commander[role - 2] = _officer_roster_name[roster]
+      end
+    end
+    return 1
+
+  vessel_role: method = .int
+    arg ship = .int, officer = .string
+    if ship < 1 | ship > 12 then return 0
+    if officer = _captain_id[ship] then return ship + 6
+    squad = _squadron[ship]
+    if ship = (squad - 1) * 3 + 1 & officer = role_officer(squad + 2) then return squad + 2
+    return 0
+
+  /* Each knowledge ID belongs to the captured officer, never a global stream. */
+  transport_knowledge: method = .void
+    arg role = .int, kind = .string, data = .string, occurred = .int, message = .int, copy = .int, leg = .int
+    index = .int
+    officer = role_officer(role)
+    if officer = "" then return
+    principal = 0
+    do index = 1 to _knowledge_officers[0]
+      if _knowledge_officers[index] = officer then principal = index
+    end
+    if principal = 0 then do
+      principal = _knowledge_officers[0] + 1
+      _knowledge_officers[principal] = officer
+      _knowledge_officer_count[principal] = 0
+    end
+    _knowledge_officer_count[principal] = _knowledge_officer_count[principal] + 1
+    _knowledge_count = _knowledge_count + 1
+    index = _knowledge_count
+    _k_id[index] = _knowledge_officer_count[principal]; _k_role[index] = role
+    _k_officer[index] = officer; _k_hull[index] = role_ship(role)
+    _k_occurred[index] = occurred; _k_learned[index] = _tick
+    _k_kind[index] = kind; _k_data[index] = data
+    _k_message[index] = message; _k_copy[index] = copy; _k_leg[index] = leg
+    return
+
+  /* Trusted history ingress. Its projection is also safe for the bound officer. */
+  role_transport_events: method = .string
+    arg role = .int, after_id = .int
+    result = '['; first = 1
+    do index = 1 to _knowledge_count
+      if _k_officer[index] \= role_officer(role) | _k_id[index] <= after_id then iterate
+      if \first then result = result || ','
+      first = 0
+      result = result || '{"id":' || _k_id[index] || ',"officer_id":' || jsonquote(_k_officer[index]) || ',"role":' || _k_role[index] || ',"hull":' || _k_hull[index]
+      result = result || ',"occurred_tick":' || _k_occurred[index] || ',"learned_tick":' || _k_learned[index] || ',"kind":' || jsonquote(_k_kind[index]) || ',"data":' || _k_data[index] || '}'
+    end
+    return result || ']'
+
+  outbox: method = .string
+    arg role = .int
+    result = '['; first = 1
+    do record = 1 to _packet_count
+      if _p_author_officer[record] \= role_officer(role) then iterate
+      if \first then result = result || ','
+      first = 0
+      result = result || '{"id":' || _p_id[record] || ',"kind":' || jsonquote(_p_kind[record]) || ',"to_officer":' || jsonquote(_p_recipient_officer[record])
+      result = result || ',"text":' || jsonquote(_p_body[record]) || ',"reason":' || jsonquote(_p_reason[record]) || ',"version":' || _p_version[record]
+      result = result || ',"authored_tick":' || _p_authored[record] || ',"issued_tick":' || _p_issued[record] || ',"loaded_tick":' || _p_loaded_known[record]
+      result = result || ',"dispatched_tick":' || _p_sent_known[record] || ',"confirmed_tick":' || _p_confirmed[record] || ',"recipient_received_tick":' || _p_sender_receipt[record]
+      result = result || ',"status":' || jsonquote(_p_author_status[record]) || '}'
+    end
+    return result || ']'
+
+  held_copies: method = .string
+    arg ship = .int
+    result = '['; first = 1
+    do copy = 1 to _copy_count
+      if _c_holder[copy] \= ship | wordpos(_c_status[copy], "delivered lost") > 0 then iterate
+      if \first then result = result || ','
+      first = 0
+      record = _c_message[copy]
+      result = result || '{"handle":' || _c_handle[copy] || ',"from_officer":' || jsonquote(_p_author_officer[record]) || ',"to_officer":' || jsonquote(_p_recipient_officer[record])
+      result = result || ',"destination":' || _p_route[record] || ',"sealed":true}'
+    end
+    return result || ']'
+
+  held_copy: method = .int
+    arg ship = .int, handle = .int
+    do copy = 1 to _copy_count
+      if _c_holder[copy] = ship & _c_handle[copy] = handle & wordpos(_c_status[copy], "delivered lost") = 0 then return copy
+    end
+    return 0
+
+  append_leg: method = .int
+    arg copy = .int, kind = .string, from_ship = .int, to_ship = .int, requested = .int, result = .string
+    _leg_count = _leg_count + 1
+    leg = _leg_count
+    _l_copy[leg] = copy; _l_previous[leg] = _c_last_leg[copy]
+    _l_from[leg] = from_ship; _l_to[leg] = to_ship
+    _l_requested[leg] = requested; _l_tick[leg] = _tick
+    _l_system[leg] = 0
+    if from_ship > 0 then _l_system[leg] = _system[from_ship]
+    else _l_system[leg] = role_system(_p_from[_c_message[copy]])
+    _l_kind[leg] = kind; _l_result[leg] = result
+    _c_last_leg[copy] = leg
+    return leg
+
+  new_copy: method = .int
+    arg record = .int, holder = .int, automatic = .int
+    _copy_count = _copy_count + 1
+    copy = _copy_count
+    _p_copy_count[record] = _p_copy_count[record] + 1
+    _c_message[copy] = record; _c_number[copy] = _p_copy_count[record]
+    _c_holder[copy] = holder; _c_next[copy] = 0; _c_auto[copy] = automatic
+    _c_handle[copy] = 0
+    if holder > 0 then do
+      _copy_handle_count[holder] = _copy_handle_count[holder] + 1
+      _c_handle[copy] = _copy_handle_count[holder]
+    end
+    _c_loaded[copy] = -1; _c_dispatched[copy] = -1; _c_jump_dispatched[copy] = -1; _c_received[copy] = -1
+    _c_last_leg[copy] = 0; _c_requested[copy] = _tick; _c_due[copy] = _tick + 1
+    _c_status[copy] = "held"
+    if automatic then do
+      _c_status[copy] = "waiting"
+      actor = officer_role(_p_author_officer[record])
+      origin_system = 0
+      if actor > 0 then origin_system = role_system(actor)
+      if holder > 0 then origin_system = _system[holder]
+      if origin_system = _p_route[record] then do
+        _c_status[copy] = "radio"
+        call mark_dispatch(copy, actor)
+      end
+    end
+    return copy
+
+  mark_dispatch: method = .void
+    arg copy = .int, witness = .int
+    record = _c_message[copy]
+    if _c_dispatched[copy] < 0 then _c_dispatched[copy] = _tick
+    if _p_sent[record] < 0 then _p_sent[record] = _tick
+    if witness > 0 then do
+      if role_officer(witness) = _p_author_officer[record] then do
+        if _p_sent_known[record] < 0 then _p_sent_known[record] = _tick
+        if _p_confirmed[record] < 0 then _p_author_status[record] = "dispatched"
+      end
+      if _p_kind[record] = "hq_order" & witness = _p_from[record] then do
+        if _p_office_sent[record] < 0 then _p_office_sent[record] = _tick
+        if _p_office_confirmed[record] < 0 then _p_office_status[record] = "dispatched"
+      end
+    end
+    return
+
+  transfer_copy: method = .int
+    arg ship = .int, officer = .string, handle = .int, next_ship = .int
+    actor = vessel_role(ship, officer)
+    if actor = 0 | next_ship < 1 | next_ship > 12 then return -1
+    if \available(actor) | next_ship = ship | _side[next_ship] \= _side[ship] then return -1
+    copy = held_copy(ship, handle)
+    if copy = 0 then return -1
+    if wordpos(_c_status[copy], "relay radio") > 0 then return -1
+    _c_status[copy] = "relay"; _c_next[copy] = next_ship
+    _c_requested[copy] = _tick; _c_due[copy] = _tick + 1
+    return 1
+
+  deliver_copy: method = .int
+    arg ship = .int, officer = .string, handle = .int
+    actor = vessel_role(ship, officer)
+    if actor = 0 then return -1
+    if \available(actor) then return -1
+    copy = held_copy(ship, handle)
+    if copy = 0 then return -1
+    if wordpos(_c_status[copy], "relay radio") > 0 then return -1
+    _c_status[copy] = "radio"; _c_requested[copy] = _tick; _c_due[copy] = _tick + 1
+    call mark_dispatch(copy, actor)
+    return 1
 
   routes: method = .string
     origin = .int; destination = .int; ticks = .int; first = .int
@@ -509,10 +894,10 @@ frontier_campaign: class
     order_id = 0; order_destination = 0; order_status = ""
     do record = 1 to _packet_count
       if _p_from[record] \= side | _p_to[record] \= _squadron[ship] + 2 | _p_kind[record] \= "hq_order" then iterate
-      if jsonget(traffic, "status") = "departed" & (_p_received[record] < 1 | _p_received[record] > traffic_tick) then iterate
-      order_id = _p_id[record]
+      if jsonget(traffic, "status") = "departed" & _p_issued[record] > traffic_tick then iterate
+      order_id = _p_office_order_id[record]
       order_destination = _p_destination[record]
-      order_status = _p_author_status[record]
+      order_status = _p_office_status[record]
     end
     confidence = "local_observation"
     position = "Home station observed " || _name[ship] || " at " || system_name(home(side)) || " zone " || jsonget(traffic, "zone") || " at t" || traffic_tick || "."
@@ -606,7 +991,7 @@ frontier_campaign: class
       first = 0
       slot = (side - 1) * 12 + ship
       result = result || '{"id":' || squad || ',"name":' || jsonquote(_squad_name[squad]) || ',"side":' || side
-      result = result || ',"flagship":' || ship || ',"commander":{"id":' || jsonquote("commodore-" || squad) || ',"name":' || jsonquote(_commander[squad]) || '}'
+      result = result || ',"flagship":' || ship || ',"commander":{"id":' || jsonquote(role_officer(squad + 2)) || ',"name":' || jsonquote(_commander[squad]) || '}'
       result = result || ',"mission":' || jsonquote(jsonget(_known[slot], "mission")) || ',"destination":' || _hq_destination[squad]
       result = result || ',"system":' || jsonget(_known[slot], "system") || ',"zone":' || jsonget(_known[slot], "zone")
       result = result || ',"observed_tick":' || _known_tick[slot] || ',"received_tick":' || _known_received[slot] || '}'
@@ -616,23 +1001,24 @@ frontier_campaign: class
       if _p_from[record] \= side | _p_kind[record] \= "hq_order" then iterate
       if \first then result = result || ','
       first = 0
-      result = result || '{"id":' || _p_id[record] || ',"squadron":' || _p_to[record] - 2
+      result = result || '{"id":' || _p_office_order_id[record] || ',"id_scope":"office","author_officer":' || jsonquote(_p_author_officer[record]) || ',"squadron":' || _p_to[record] - 2
       result = result || ',"mission":' || jsonquote(_p_mission[record]) || ',"destination":' || _p_destination[record]
       result = result || ',"text":' || jsonquote(_p_body[record]) || ',"reason":' || jsonquote(_p_reason[record])
-      result = result || ',"sent_tick":' || _p_sent[record] || ',"status":' || jsonquote(_p_author_status[record]) || '}'
+      result = result || ',"authored_tick":' || _p_authored[record] || ',"issued_tick":' || _p_issued[record] || ',"loaded_tick":' || _p_office_loaded[record]
+      result = result || ',"sent_tick":' || _p_office_sent[record] || ',"confirmed_tick":' || _p_office_confirmed[record] || ',"status":' || jsonquote(_p_office_status[record]) || '}'
     end
-    return result || '],"diary":' || diary(side) || '}'
+    return result || '],"diary":' || post_diary(side) || '}'
 
   commander_input: method = .string
     arg squad = .int
     if squad < 1 | squad > 4 then return ""
     ship = (squad - 1) * 3 + 1
     result = '{"tick":' || _tick || ',"side":' || _side[ship] || ',"squadron":' || squad
-    result = result || ',"commander":{"id":' || jsonquote("commodore-" || squad) || ',"name":' || jsonquote(_commander[squad]) || '}'
+    result = result || ',"commander":{"id":' || jsonquote(role_officer(squad + 2)) || ',"name":' || jsonquote(_commander[squad]) || '}'
     result = result || ',"flagship":' || ship || ',"system":' || _system[ship] || ',"zone":' || _zone[ship]
     result = result || ',"jump_left":' || _jump[ship] || ',"damage":' || _damage[ship] || ',"available":' || available(squad + 2)
     result = result || ',"mission":' || jsonquote(_squad_mission[squad]) || ',"destination":' || _squad_destination[squad]
-    return result || ',"messages":' || inbox(squad + 2, 0) || ',"diary":' || diary(squad + 2) || '}'
+    return result || ',"messages":' || inbox(squad + 2, 0) || ',"outbox":' || outbox(squad + 2) || ',"diary":' || diary(squad + 2) || '}'
 
   captain_input: method = .string
     arg ship = .int
@@ -640,14 +1026,8 @@ frontier_campaign: class
     record = ship_record(ship)
     result = '{"tick":' || _tick || ',' || substr(record, 2, length(record) - 2)
     result = result || ',"contacts":' || contacts(ship) || ',"site":' || site_record(ship + 6, _system[ship]) || ',"local_site":' || local_site(ship)
-    result = result || ',"courier_destination":' || _courier_destination[ship] || ',"held_packets":['; first = 1
-    do packet = 1 to _packet_count
-      if _p_holder[packet] \= ship | _p_status[packet] = "delivered" | _p_status[packet] = "lost" then iterate
-      if \first then result = result || ','
-      first = 0
-      result = result || '{"from":' || _p_from[packet] || ',"to":' || _p_to[packet] || ',"destination":' || _p_route[packet] || ',"sealed":true}'
-    end
-    return result || '],"messages":' || inbox(ship + 6, 0) || ',"diary":' || diary(ship + 6) || '}'
+    result = result || ',"courier_destination":' || _courier_destination[ship] || ',"held_packets":' || held_copies(ship)
+    return result || ',"messages":' || inbox(ship + 6, 0) || ',"outbox":' || outbox(ship + 6) || ',"diary":' || diary(ship + 6) || '}'
 
   canonical_mission: method = .string
     arg mission = .string
@@ -658,44 +1038,84 @@ frontier_campaign: class
     return ""
 
   new_packet: method = .int
-    arg sender = .int, recipient = .int, kind = .string, body = .string, reason = .string, mission = .string, destination = .int, route = .int, observation_text = .string, observed = .int, source = .int
+    arg sender = .int, recipient = .int, kind = .string, body = .string, reason = .string, mission = .string, destination = .int, route = .int, observation_text = .string, observed = .int, source = .int, manual = 0, author_officer = "", recipient_officer = ""
     if \_contacts_configured | (_tick >= 100 & \_prepared) then return -1
     if body = "" | length(body) > 160 | reason = "" | length(reason) > 240 then return -1
-    if _packet_role_count[sender] >= 128 then return -1
+    if sender < 1 | sender > 18 | recipient < 1 | recipient > 18 | route < 1 | route > 5 then return -1
     _packet_count = _packet_count + 1
     record = _packet_count
-    _packet_role_count[sender] = _packet_role_count[sender] + 1
-    _p_id[record] = _packet_role_count[sender]
     _p_from[record] = sender; _p_to[record] = recipient; _p_kind[record] = kind
+    _p_institutional[record] = wordpos(kind, "hq_order captain_order captain_report summary commander_report") > 0
+    _p_author_officer[record] = role_officer(sender); _p_recipient_officer[record] = role_officer(recipient)
+    if author_officer \= "" then _p_author_officer[record] = author_officer
+    if recipient_officer \= "" then _p_recipient_officer[record] = recipient_officer
+    principal = 0
+    do index = 1 to _author_officers[0]
+      if _author_officers[index] = _p_author_officer[record] then principal = index
+    end
+    if principal = 0 then do
+      principal = _author_officers[0] + 1
+      _author_officers[principal] = _p_author_officer[record]; _author_count[principal] = 0
+    end
+    _author_count[principal] = _author_count[principal] + 1
+    _p_id[record] = _author_count[principal]
+    _p_authored[record] = _tick; _p_issued[record] = _tick
+    _p_loaded_known[record] = -1; _p_sent_known[record] = -1; _p_confirmed[record] = -1; _p_sender_receipt[record] = -1
+    _p_office_loaded[record] = -1; _p_office_sent[record] = -1; _p_office_confirmed[record] = -1; _p_office_status[record] = "issued"
+    _p_office_order_id[record] = 0
+    if sender <= 2 & kind = "hq_order" then do
+      _office_order_count[sender] = _office_order_count[sender] + 1
+      _p_office_order_id[record] = _office_order_count[sender]
+    end
+    _p_confirmation[record] = 0; _p_confirms[record] = 0; _p_confirm_receipt[record] = -1
+    _p_version[record] = 1; _p_root[record] = record; _p_copy_count[record] = 0
+    _p_command_sequence[record] = 0
+    if kind = "hq_order" | kind = "captain_order" then do
+      _command_sequence[recipient] = _command_sequence[recipient] + 1
+      _p_command_sequence[record] = _command_sequence[recipient]
+    end
+    _p_return_route[record] = role_system(sender)
     _p_body[record] = body; _p_reason[record] = reason; _p_mission[record] = mission
     _p_destination[record] = destination; _p_route[record] = route
     _p_observation[record] = observation_text; _p_observed[record] = observed
-    _p_sent[record] = _tick; _p_received[record] = -1; _p_inbox[record] = 0
-    _p_holder[record] = role_ship(sender); _p_next_holder[record] = 0
-    _p_due[record] = _tick + 1; _p_source[record] = source
-    _p_status[record] = "radio"; _p_author_status[record] = "pending radio"
+    _p_sent[record] = -1; _p_received[record] = -1; _p_inbox[record] = 0
+    _p_receipt_post[record] = 0; _p_post_inbox[record] = 0
+    _p_source[record] = source
+    _p_status[record] = "issued"; _p_author_status[record] = "issued"
     _p_receipt[record] = 0
     call event(sender, role_ship(sender), "packet_issued", body, reason, 0, recipient)
     _p_event[record] = _event_count
+    _e_message[_event_count] = record
     _e_packet[_event_count] = _p_id[record]; _e_source[_event_count] = source
-    _e_sent[_event_count] = _tick; _e_observed[_event_count] = observed
+    _e_observed[_event_count] = observed
+    copy = new_copy(record, role_ship(sender), \manual)
+    call transport_knowledge(sender, "message_issued", '{"message_id":' || _p_id[record] || ',"kind":' || jsonquote(kind) || ',"to_officer":' || jsonquote(_p_recipient_officer[record]) || ',"text":' || jsonquote(body) || ',"reason":' || jsonquote(reason) || '}', _tick, record, copy, 0)
     return record
 
   issue_order: method = .int
-    arg side = .int, squad = .int, mission = .string, destination = .int, reason = .string
+    arg side = .int, squad = .int, mission = .string, destination = .int, reason = .string, supersedes = 0
     if side < 1 | side > 2 | squad < 1 | squad > 4 then return -1
+    if role_officer(side) = "" then return -1
     ship = (squad - 1) * 3 + 1
     if _side[ship] \= side then return -1
     order = canonical_mission(mission)
     if order = "withdraw" then destination = home(side)
     if order = "" | destination < 1 | destination > 5 | destination = home(3 - side) then return -1
     if order \= "hold" & order \= "withdraw" & (destination < 2 | destination > 4) then return -1
+    previous = 0
+    if supersedes > 0 then do
+      previous = office_revision_source(side, supersedes, squad + 2)
+      if previous = 0 then return -1
+    end
     route = _hq_destination[squad]
     record = new_packet(side, squad + 2, "hq_order", mission || " " || system_name(destination), reason, order, destination, route, '{}', _tick, 0)
     if record < 0 then return -1
+    if previous > 0 then do
+      _p_root[record] = _p_root[previous]; _p_version[record] = _p_version[previous] + 1
+    end
     _hq_destination[squad] = destination
     _e_kind[_p_event[record]] = "issued_order"
-    return _p_id[record]
+    return _p_office_order_id[record]
 
   commander_order: method = .int
     arg squad = .int, ship = .int, mission = .string, destination = .int, reason = .string
@@ -725,7 +1145,7 @@ frontier_campaign: class
     if squad < 1 | squad > 4 | \available(squad + 2) then return -1
     source = 0
     do record = 1 to _packet_count
-      if _p_to[record] = squad + 2 & _p_inbox[record] = source_id & _p_kind[record] = "captain_report" & _p_status[record] = "delivered" then source = record
+      if _p_receipt_post[record] = squad + 2 & _p_post_inbox[record] = source_id & _p_kind[record] = "captain_report" & _p_status[record] = "delivered" then source = record
     end
     if source = 0 then return -1
     side = role_side(squad + 2)
@@ -741,6 +1161,177 @@ frontier_campaign: class
     if topic = "engage" then return "Engage requires ammunition and a hostile contact observed in this ship's present system and zone. Use the contact's opaque id; quiet, scan, screen or evade uses target 0. Ammunition " || _ammo[ship] || "."
     if topic = "orders" then return "Delivered mission and messages are in your ship view. A later headquarters intention is unavailable until a packet arrives. If unable, choose a legal safe action and report the reason through your commander."
     return "Courses: hold, inward, outward, jump. Postures: scan, quiet, screen (flagship only), engage, evade. For non-jump set destination 0; for non-engage set target 0. Ask help for jump, engage, orders, messages or diary."
+
+  authored_message: method = .int
+    arg officer = .string, id = .int
+    do record = 1 to _packet_count
+      if _p_author_officer[record] = officer & _p_id[record] = id then return record
+    end
+    return 0
+
+  revision_source: method = .int
+    arg officer = .string, id = .int, kind = .string, recipient = .string
+    source = authored_message(officer, id)
+    if source = 0 then return 0
+    if _p_kind[source] \= kind | _p_recipient_officer[source] \= recipient then return 0
+    do record = 1 to _packet_count
+      if _p_root[record] = _p_root[source] & _p_version[record] > _p_version[source] then return 0
+    end
+    return source
+
+  office_revision_source: method = .int
+    arg side = .int, id = .int, recipient = .int
+    record = .int
+    source = 0
+    do record = 1 to _packet_count
+      if _p_kind[record] = "hq_order" & _p_from[record] = side & _p_office_order_id[record] = id & _p_to[record] = recipient then source = record
+    end
+    if source = 0 then return 0
+    do record = 1 to _packet_count
+      if _p_root[record] = _p_root[source] & _p_version[record] > _p_version[source] then return 0
+    end
+    return source
+
+  effective_order: method = .int
+    arg record = .int, recipient = .int
+    /* Receipt at a former post cannot command the officer's new hull. */
+    if recipient \= _p_to[record] then return 0
+    previous = _effective_order[recipient]
+    if previous = 0 then return 1
+    if _p_root[previous] = _p_root[record] then return _p_version[record] > _p_version[previous]
+    return _p_command_sequence[record] > _p_command_sequence[previous]
+
+  /* Explicit vessel traffic starts held. Only delivery to the named officer
+   * grants content; a handover to another hull grants only a sealed header. */
+  vessel_message: method = .int
+    arg ship = .int, officer = .string, kind = .string, recipient = .int, route = .int, payload = .string
+    record = .int
+    actor = vessel_role(ship, officer)
+    if actor = 0 | recipient < 1 | recipient > 18 then return -1
+    if \available(actor) | role_side(recipient) \= _side[ship] | route < 1 | route > 5 then return -1
+    if jsonvalid(payload) \= 1 | jsontype(payload, "") \= "object" then return -1
+    body = jsonget(payload, "text"); reason = jsonget(payload, "reason")
+    if jsontype(payload, "text") \= "string" | jsontype(payload, "reason") \= "string" then return -1
+    if body = "" | length(body) > 160 | reason = "" | length(reason) > 240 then return -1
+    packet_kind = kind; mission = ""; destination = 0; reply_for = 0; supersedes = 0
+    if kind = "order" then do
+      if actor > 6 | actor <= 2 then return -1
+      if recipient < 7 | recipient > 18 then return -1
+      if _squadron[recipient - 6] \= actor - 2 then return -1
+      mission = canonical_mission(jsonget(payload, "mission"))
+      destination_text = jsonget(payload, "destination")
+      if \datatype(destination_text, "W") then return -1
+      destination = destination_text as .int
+      if mission = "withdraw" then destination = home(_side[ship])
+      if mission = "" | destination < 1 | destination > 5 | destination = home(3 - _side[ship]) then return -1
+      if mission \= "hold" & mission \= "withdraw" & (destination < 2 | destination > 4) then return -1
+      packet_kind = "captain_order"
+      prior_text = jsonget(payload, "supersedes")
+      if prior_text \= "" then do
+        if \datatype(prior_text, "W") then return -1
+        supersedes = revision_source(officer, prior_text as .int, "captain_order", role_officer(recipient))
+        if supersedes = 0 then return -1
+      end
+    end
+    else if kind = "report" then do
+      if actor > 6 then do
+        if recipient \= _squadron[ship] + 2 then return -1
+        packet_kind = "captain_report"
+      end
+      else do
+        if recipient \= _side[ship] then return -1
+        packet_kind = "commander_report"
+      end
+    end
+    else if kind = "reply" then do
+      source_text = jsonget(payload, "reply_to")
+      if \datatype(source_text, "W") then return -1
+      source_id = source_text as .int
+      reply_scope = jsonget(payload, "reply_scope")
+      if reply_scope \= "officer" & reply_scope \= "post" then return -1
+      do record = 1 to _packet_count
+        if _p_status[record] \= "delivered" then iterate
+        if reply_scope = "post" then do
+          if _p_receipt_post[record] = actor & _p_post_inbox[record] = source_id then reply_for = record
+        end
+        else if _p_receipt_post[record] = 0 & _p_recipient_officer[record] = officer & _p_inbox[record] = source_id then reply_for = record
+      end
+      if reply_for = 0 then return -1
+      if _p_author_officer[reply_for] \= role_officer(recipient) then return -1
+    end
+    else if kind \= "inquiry" then return -1
+    observation_text = '{}'
+    if kind = "report" then observation_text = observation(ship)
+    record = new_packet(actor, recipient, packet_kind, body, reason, mission, destination, route, observation_text, _tick, 0, 1)
+    if record < 0 then return -1
+    if supersedes > 0 then do
+      _p_root[record] = _p_root[supersedes]
+      _p_version[record] = _p_version[supersedes] + 1
+    end
+    if reply_for > 0 then do
+      _p_confirms[record] = reply_for; _p_confirm_receipt[record] = _p_received[reply_for]
+    end
+    return _p_id[record]
+
+  retransmit_message: method = .int
+    arg ship = .int, officer = .string, id = .int
+    actor = vessel_role(ship, officer)
+    if actor = 0 then return -1
+    if \available(actor) then return -1
+    record = authored_message(officer, id)
+    if record = 0 then return -1
+    copy = new_copy(record, ship, 0)
+    call transport_knowledge(actor, "message_retransmitted", '{"message_id":' || id || ',"copy_number":' || _c_number[copy] || '}', _tick, record, copy, 0)
+    return _c_handle[copy]
+
+  /* Complete transport state is host-only, separate from role knowledge. */
+  observer_transport: method = .string
+    result = '{"messages":['
+    do record = 1 to _packet_count
+      if record > 1 then result = result || ','
+      result = result || '{"id":' || record || ',"author_id":' || _p_id[record] || ',"office_order_id":' || _p_office_order_id[record] || ',"root":' || _p_root[record] || ',"version":' || _p_version[record]
+      result = result || ',"author_officer":' || jsonquote(_p_author_officer[record]) || ',"recipient_officer":' || jsonquote(_p_recipient_officer[record]) || ',"kind":' || jsonquote(_p_kind[record])
+      result = result || ',"authored_tick":' || _p_authored[record] || ',"issued_tick":' || _p_issued[record] || ',"command_sequence":' || _p_command_sequence[record] || ',"dispatched_tick":' || _p_sent[record] || ',"received_tick":' || _p_received[record]
+      result = result || ',"confirms_message":' || _p_confirms[record] || ',"confirmation_message":' || _p_confirmation[record] || ',"sender_learned_tick":' || _p_confirmed[record] || '}'
+    end
+    result = result || '],"copies":['
+    do copy = 1 to _copy_count
+      if copy > 1 then result = result || ','
+      result = result || '{"id":' || copy || ',"message":' || _c_message[copy] || ',"number":' || _c_number[copy] || ',"holder":' || _c_holder[copy] || ',"state":' || jsonquote(_c_status[copy])
+      result = result || ',"loaded_tick":' || _c_loaded[copy] || ',"dispatched_tick":' || _c_dispatched[copy] || ',"jump_departure_tick":' || _c_jump_dispatched[copy] || ',"received_tick":' || _c_received[copy] || ',"last_leg":' || _c_last_leg[copy] || '}'
+    end
+    result = result || '],"legs":['
+    do leg = 1 to _leg_count
+      if leg > 1 then result = result || ','
+      result = result || '{"id":' || leg || ',"copy":' || _l_copy[leg] || ',"previous":' || _l_previous[leg] || ',"from_hull":' || _l_from[leg] || ',"to_hull":' || _l_to[leg]
+      result = result || ',"requested_tick":' || _l_requested[leg] || ',"occurred_tick":' || _l_tick[leg] || ',"system":' || _l_system[leg] || ',"kind":' || jsonquote(_l_kind[leg]) || ',"result":' || jsonquote(_l_result[leg]) || '}'
+    end
+    result = result || '],"knowledge":['
+    do index = 1 to _knowledge_count
+      if index > 1 then result = result || ','
+      result = result || '{"id":' || index || ',"local_id":' || _k_id[index] || ',"officer_id":' || jsonquote(_k_officer[index]) || ',"role":' || _k_role[index] || ',"hull":' || _k_hull[index]
+      result = result || ',"occurred_tick":' || _k_occurred[index] || ',"learned_tick":' || _k_learned[index] || ',"kind":' || jsonquote(_k_kind[index]) || ',"data":' || _k_data[index]
+      result = result || ',"message_id":' || _k_message[index] || ',"copy_id":' || _k_copy[index] || ',"leg_id":' || _k_leg[index] || '}'
+    end
+    return result || ']}'
+
+  observer_transport_event_count: method = .int
+    return _knowledge_count
+
+  /* Global cursor for trusted history ingestion; identity is captured at event
+   * creation, so a later assignment never changes the learned principal. */
+  observer_transport_events_since: method = .string
+    arg after_id = .int
+    result = '['; first = 1
+    do index = 1 to _knowledge_count
+      if index <= after_id then iterate
+      if \first then result = result || ','
+      first = 0
+      result = result || '{"id":' || index || ',"local_id":' || _k_id[index] || ',"officer_id":' || jsonquote(_k_officer[index]) || ',"role":' || _k_role[index] || ',"hull":' || _k_hull[index]
+      result = result || ',"occurred_tick":' || _k_occurred[index] || ',"learned_tick":' || _k_learned[index] || ',"kind":' || jsonquote(_k_kind[index]) || ',"data":' || _k_data[index]
+      result = result || ',"message_id":' || _k_message[index] || ',"copy_id":' || _k_copy[index] || ',"leg_id":' || _k_leg[index] || '}'
+    end
+    return result || ']'
 
   role_history_page: method = .string
     arg role = .int, kind = .string, before = .int
@@ -761,6 +1352,7 @@ frontier_campaign: class
   captain_action_error: method = .string
     arg ship = .int, course = .string, posture = .string, destination = .int, target = .int, reason = .string
     if \_contacts_configured | ship < 1 | ship > 12 | outcome() \= "" then return "Ship or campaign unavailable."
+    if role_officer(ship + 6) = "" then return "No captain is assigned to this ship."
     if \available(ship + 6) & _posture[ship] \= "quiet" then return "Ship unavailable for a new action while in transit."
     if _damage[ship] >= 2 then return "Ship too damaged to manoeuvre or engage."
     if _jump[ship] > 0 then return "Ship is still in jump transit."
@@ -817,7 +1409,6 @@ frontier_campaign: class
       report = jsonget(actions, path || ".report")
       if report \= "" then do
         if jsontype(actions, path || ".report") \= "string" | length(report) > 160 | jsonget(actions, path || ".posture") = "quiet" then return -1
-        if _packet_role_count[ship + 6] >= 128 then return -1
         observations[ship] = observation(ship)
       end
     end
@@ -871,22 +1462,80 @@ frontier_campaign: class
     end
     return
 
+  queue_confirmation: method = .void
+    arg original = .int
+    sender = officer_role(_p_recipient_officer[original])
+    if sender = 0 then return
+    confirmation = _p_confirmation[original]
+    if confirmation = 0 then do
+      confirmation = new_packet(sender, _p_from[original], "confirmation", "Receipt recorded", "Physical receipt confirmation", "", 0, _p_return_route[original], '{}', _p_received[original], 0, 0, _p_recipient_officer[original], _p_author_officer[original])
+      _p_confirms[confirmation] = original
+      _p_confirm_receipt[confirmation] = _p_received[original]
+      _p_institutional[confirmation] = _p_institutional[original]
+      _p_confirmation[original] = confirmation
+    end
+    else copy = new_copy(confirmation, role_ship(sender), 1)
+    return
+
   deliver_packet: method = .void
     arg record = .int
     recipient = .int; squad = .int; ship = .int; rc = .int
     kind = .string
-    recipient = _p_to[record]
+    recipient = officer_role(_p_recipient_officer[record])
+    if recipient = 0 then return
+    if _p_status[record] = "delivered" then do
+      call transport_knowledge(recipient, "duplicate_received", '{"inbox_id":' || _p_inbox[record] || '}', _tick, record, 0, 0)
+      if _p_kind[record] \= "confirmation" then call queue_confirmation(record)
+      return
+    end
     _p_status[record] = "delivered"; _p_received[record] = _tick
-    _inbox_count[recipient] = _inbox_count[recipient] + 1
-    _p_inbox[record] = _inbox_count[recipient]
+    principal = 0
+    do index = 1 to _inbox_officers[0]
+      if _inbox_officers[index] = _p_recipient_officer[record] then principal = index
+    end
+    if principal = 0 then do
+      principal = _inbox_officers[0] + 1
+      _inbox_officers[principal] = _p_recipient_officer[record]; _inbox_count[principal] = 0
+    end
+    _inbox_count[principal] = _inbox_count[principal] + 1
+    _p_inbox[record] = _inbox_count[principal]
+    if _p_institutional[record] & recipient = _p_to[record] then do
+      _p_receipt_post[record] = recipient
+      _post_inbox_count[recipient] = _post_inbox_count[recipient] + 1
+      _p_post_inbox[record] = _post_inbox_count[recipient]
+    end
     kind = "report_received"
     if _p_kind[record] = "hq_order" | _p_kind[record] = "captain_order" then kind = "order_received"
+    if _p_kind[record] = "confirmation" then kind = "confirmation_received"
     call event(recipient, role_ship(recipient), kind, _p_body[record], "Received packet", _p_event[record], _p_from[record])
     _p_receipt[record] = _event_count
+    _e_message[_event_count] = record
     _e_packet[_event_count] = _p_inbox[record]; _e_source[_event_count] = _p_source[record]
+    if _p_receipt_post[record] > 0 then _e_packet[_event_count] = _p_post_inbox[record]
     _e_observed[_event_count] = _p_observed[record]; _e_sent[_event_count] = _p_sent[record]; _e_received[_event_count] = _tick
-    if _p_from[record] <= 2 & role_system(recipient) = home(_p_from[record]) then _p_author_status[record] = "delivered"
-    if _p_observation[record] \= '{}' then call learn(recipient, _p_observation[record], _p_observed[record])
+    call transport_knowledge(recipient, "message_received", packet_record(record, recipient), _tick, record, 0, 0)
+    if _p_confirms[record] > 0 then do
+      original = _p_confirms[record]
+      if _p_author_officer[original] = _p_recipient_officer[record] & _p_confirmed[original] < 0 then do
+        _p_confirmed[original] = _tick
+        _p_sender_receipt[original] = _p_confirm_receipt[record]
+        _p_author_status[original] = "confirmed"
+        if _p_kind[original] = "hq_order" & recipient = _p_from[original] then do
+          _p_office_confirmed[original] = _tick
+          _p_office_status[original] = "confirmed"
+        end
+        call transport_knowledge(recipient, "receipt_confirmed", '{"message_id":' || _p_id[original] || ',"recipient_received_tick":' || _p_confirm_receipt[record] || '}', _p_confirm_receipt[record], original, 0, 0)
+      end
+    end
+    if _p_observation[record] \= '{}' & _p_receipt_post[record] = recipient then call learn(recipient, _p_observation[record], _p_observed[record])
+    if _p_kind[record] = "hq_order" | _p_kind[record] = "captain_order" then do
+      if \effective_order(record, recipient) then do
+        call transport_knowledge(recipient, "superseded_order_received", '{"inbox_id":' || _p_inbox[record] || ',"version":' || _p_version[record] || '}', _tick, record, 0, 0)
+        call queue_confirmation(record)
+        return
+      end
+      _effective_order[recipient] = record
+    end
     if _p_kind[record] = "hq_order" then do
       squad = recipient - 2
       _squad_mission[squad] = _p_mission[record]; _squad_destination[squad] = _p_destination[record]
@@ -901,12 +1550,63 @@ frontier_campaign: class
     end
     else if _p_kind[record] = "captain_report" then do
       squad = recipient - 2
-      rc = commander_summary(squad, _p_inbox[record], _p_body[record], "Forward received captain report to headquarters")
+      rc = commander_summary(squad, _p_post_inbox[record], _p_body[record], "Forward received captain report to headquarters")
     end
+    if _p_kind[record] \= "confirmation" then call queue_confirmation(record)
+    return
+
+  carrier_count: method = .int
+    arg ship = .int, ignore_copy = 0
+    held = 0
+    do copy = 1 to _copy_count
+      if copy = ignore_copy then iterate
+      if wordpos(_c_status[copy], "delivered lost") > 0 then iterate
+      if _c_holder[copy] = ship | (_c_status[copy] = "relay" & _c_next[copy] = ship) then held = held + 1
+    end
+    return held
+
+  holder_role: method = .int
+    arg copy = .int
+    if _c_holder[copy] > 0 then return _c_holder[copy] + 6
+    return _p_from[_c_message[copy]]
+
+  handover_copy: method = .void
+    arg copy = .int, courier = .int
+    record = _c_message[copy]
+    from_ship = _c_holder[copy]
+    from_role = holder_role(copy)
+    old_handle = _c_handle[copy]
+    leg = append_leg(copy, "handover", from_ship, courier, _c_requested[copy], "transferred")
+    _c_holder[copy] = courier
+    _copy_handle_count[courier] = _copy_handle_count[courier] + 1
+    _c_handle[copy] = _copy_handle_count[courier]
+    if _c_loaded[copy] < 0 then _c_loaded[copy] = _tick
+    author = officer_role(_p_author_officer[record])
+    if author > 0 then do
+      if role_ship(author) = from_ship then do
+        if _p_loaded_known[record] < 0 then _p_loaded_known[record] = _tick
+        if _p_sent_known[record] < 0 then _p_sent_known[record] = _tick
+        if _p_confirmed[record] < 0 then _p_author_status[record] = "dispatched"
+        call transport_knowledge(author, "message_loaded", '{"message_id":' || _p_id[record] || ',"to_hull":' || courier || '}', _tick, record, copy, leg)
+      end
+    end
+    if _p_kind[record] = "hq_order" & from_role = _p_from[record] then do
+      if _p_office_loaded[record] < 0 then _p_office_loaded[record] = _tick
+      if _p_office_sent[record] < 0 then _p_office_sent[record] = _tick
+      if _p_office_confirmed[record] < 0 then _p_office_status[record] = "dispatched"
+    end
+    call mark_dispatch(copy, 0)
+    header = '{"from_officer":' || jsonquote(_p_author_officer[record]) || ',"to_officer":' || jsonquote(_p_recipient_officer[record]) || ',"destination":' || _p_route[record]
+    from_data = header || ',"handle":' || old_handle || ',"to_hull":' || courier
+    if _p_kind[record] = "hq_order" & from_role = _p_from[record] then from_data = from_data || ',"office_order_id":' || _p_office_order_id[record]
+    call transport_knowledge(from_role, "copy_handed_over", from_data || '}', _tick, record, copy, leg)
+    call transport_knowledge(courier + 6, "copy_loaded", header || ',"handle":' || _c_handle[copy] || ',"from_hull":' || from_ship || '}', _tick, record, copy, leg)
+    _courier_destination[courier] = _p_route[record]
+    call event(courier + 6, courier, "packet_loaded", "Loaded sealed packet for system " || _p_route[record], "Courier assignment", _p_event[record], _p_to[record])
     return
 
   prepare_tick: method = .int
-    limit = .int; record = .int; holder = .int; courier = .int; origin_system = .int; origin_available = .int; held = .int; other = .int; local_ship = .int
+    copy = .int; record = .int; holder = .int; courier = .int; origin_system = .int; origin_available = .int; recipient = .int; leg = .int
     if \_contacts_configured | _prepared | _tick >= 100 then return -1
     _tick = _tick + 1; _prepared = 1
     do local_ship = 1 to 12
@@ -914,53 +1614,71 @@ frontier_campaign: class
       _home_visible[local_ship] = _home_pending[local_ship]
       _home_pending[local_ship] = ""
     end
-    limit = _packet_count
-    do record = 1 to limit
-      if _p_status[record] = "delivered" | _p_status[record] = "lost" then iterate
-      holder = _p_holder[record]
-      if holder > 0 & _damage[holder] >= 3 then do
-        _p_status[record] = "lost"
-        call event(0, holder, "packet_lost", "Packet lost with its carrying hull", "Physical packet loss", _p_event[record], _p_to[record])
-        _e_side[_event_count] = role_side(_p_from[record])
-        iterate
-      end
-      if _p_status[record] = "relay" & _p_due[record] <= _tick then do
-        courier = _p_next_holder[record]
-        if available(courier + 6) & _system[courier] = role_system(_p_from[record]) then do
-          _p_holder[record] = courier; _courier_destination[courier] = _p_route[record]
-          _p_author_status[record] = "dispatched"
-          call event(courier + 6, courier, "packet_loaded", "Loaded sealed packet for system " || _p_route[record], "Courier assignment", _p_event[record], _p_to[record])
-        end
-        _p_status[record] = "waiting"
-      end
-      if _p_status[record] = "radio" & _p_due[record] <= _tick then do
-        origin_system = role_system(_p_from[record])
-        origin_available = available(_p_from[record])
-        if holder > 0 then do
-          origin_system = _system[holder]; origin_available = available(holder + 6)
-        end
-        if origin_available & available(_p_to[record]) & origin_system = role_system(_p_to[record]) then do
-          call deliver_packet(record)
+    /* Newly queued confirmations cannot resolve in this same delivery phase. */
+    limit = _copy_count
+    do copy = 1 to limit
+      if wordpos(_c_status[copy], "delivered lost") > 0 then iterate
+      record = _c_message[copy]; holder = _c_holder[copy]
+      if holder > 0 then do
+        if _damage[holder] >= 3 then do
+          leg = append_leg(copy, "loss", holder, 0, _tick, "lost")
+          _c_status[copy] = "lost"
+          call event(0, holder, "packet_lost", "Packet lost with its carrying hull", "Physical packet loss", _p_event[record], _p_to[record])
+          _e_side[_event_count] = role_side(_p_from[record])
+          call transport_knowledge(holder + 6, "copy_lost", '{"handle":' || _c_handle[copy] || '}', _tick, record, copy, leg)
           iterate
         end
-        _p_status[record] = "waiting"
       end
-      if _p_status[record] \= "waiting" then iterate
-      holder = _p_holder[record]
-      origin_system = role_system(_p_from[record]); origin_available = available(_p_from[record])
-      if holder > 0 then do
-        origin_system = _system[holder]; origin_available = available(holder + 6)
+      origin_role = holder_role(copy)
+      if origin_role = 0 then iterate
+      origin_system = role_system(origin_role); origin_available = available(origin_role)
+      if _c_status[copy] = "relay" & _c_due[copy] <= _tick then do
+        courier = _c_next[copy]
+        if origin_available & available(courier + 6) & _system[courier] = origin_system & carrier_count(courier, copy) < 4 then do
+          call handover_copy(copy, courier)
+        end
+        else do
+          leg = append_leg(copy, "handover", holder, courier, _c_requested[copy], "unacknowledged")
+          call transport_knowledge(holder_role(copy), "handover_unacknowledged", '{"handle":' || _c_handle[copy] || '}', _tick, record, copy, leg)
+        end
+        _c_next[copy] = 0
+        _c_status[copy] = "held"
+        if _c_auto[copy] then _c_status[copy] = "waiting"
+        iterate
       end
+      if _c_status[copy] = "radio" & _c_due[copy] <= _tick then do
+        recipient = officer_role(_p_recipient_officer[record])
+        delivered = 0
+        if recipient > 0 then do
+          if origin_available & available(recipient) & origin_system = role_system(recipient) then delivered = 1
+        end
+        if delivered then do
+          leg = append_leg(copy, "delivery", holder, role_ship(recipient), _c_requested[copy], "delivered")
+          _c_status[copy] = "delivered"; _c_received[copy] = _tick
+          call transport_knowledge(holder_role(copy), "copy_delivered", '{"handle":' || _c_handle[copy] || ',"to_officer":' || jsonquote(_p_recipient_officer[record]) || '}', _tick, record, copy, leg)
+          call deliver_packet(record)
+        end
+        else do
+          leg = append_leg(copy, "delivery", holder, 0, _c_requested[copy], "unacknowledged")
+          call transport_knowledge(holder_role(copy), "delivery_unacknowledged", '{"handle":' || _c_handle[copy] || '}', _tick, record, copy, leg)
+          _c_status[copy] = "held"
+          if _c_auto[copy] then _c_status[copy] = "waiting"
+        end
+        iterate
+      end
+      if _c_status[copy] \= "waiting" then iterate
       if \origin_available then iterate
       if origin_system = _p_route[record] then do
-        _p_status[record] = "radio"; _p_due[record] = _tick + 1
+        _c_status[copy] = "radio"; _c_requested[copy] = _tick; _c_due[copy] = _tick + 1
+        call mark_dispatch(copy, holder_role(copy))
         iterate
       end
-      /* The header chooses a route; hidden target state never chooses it. */
-      if holder > 0 & _role[holder] = "scout" then do
-        if _returning[holder] & _system[holder] = home(_side[holder]) then iterate
-        if _courier_destination[holder] = 0 | _courier_destination[holder] = _p_route[record] then _courier_destination[holder] = _p_route[record]
-        iterate
+      if holder > 0 then do
+        if _role[holder] = "scout" then do
+          if _returning[holder] & _system[holder] = home(_side[holder]) then iterate
+          if _courier_destination[holder] = 0 | _courier_destination[holder] = _p_route[record] then _courier_destination[holder] = _p_route[record]
+          iterate
+        end
       end
       do courier = 3 to 12 by 3
         if _side[courier] \= role_side(_p_from[record]) | \available(courier + 6) then iterate
@@ -969,26 +1687,20 @@ frontier_campaign: class
           if \_survey_known[(courier - 1) * 5 + origin_system] then iterate
         end
         if _courier_destination[courier] \= 0 & _courier_destination[courier] \= _p_route[record] then iterate
-        held = 0
-        do other = 1 to _packet_count
-          if _p_status[other] = "delivered" | _p_status[other] = "lost" then iterate
-          if _p_holder[other] = courier | (_p_status[other] = "relay" & _p_next_holder[other] = courier) then held = held + 1
-        end
-        if held >= 4 then iterate
-        _p_status[record] = "relay"; _p_next_holder[record] = courier; _p_due[record] = _tick + 1
+        if carrier_count(courier) >= 4 then iterate
+        _c_status[copy] = "relay"; _c_next[copy] = courier; _c_requested[copy] = _tick; _c_due[copy] = _tick + 1
         leave
       end
     end
     do courier = 3 to 12 by 3
       held = 0
-      do record = 1 to _packet_count
-        if _p_holder[record] = courier & _p_status[record] \= "delivered" & _p_status[record] \= "lost" & _p_route[record] = _courier_destination[courier] then held = held + 1
+      do copy = 1 to _copy_count
+        if _c_holder[copy] = courier & wordpos(_c_status[copy], "delivered lost") = 0 & _p_route[_c_message[copy]] = _courier_destination[courier] then held = held + 1
       end
       if held = 0 & _courier_destination[courier] > 0 then do
         _courier_destination[courier] = 0
         if _system[courier] = home(_side[courier]) then do
-          _courier_pause[courier] = 2
-          _returning[courier] = 1
+          _courier_pause[courier] = 2; _returning[courier] = 1
         end
       end
     end
@@ -1095,6 +1807,12 @@ frontier_campaign: class
           _fuel[ship] = _fuel[ship] - 1; _jump_to[ship] = _action_destination[ship]
           _jump[ship] = route_ticks(_system[ship], _jump_to[ship])
           call event(ship + 6, ship, "jump_departure", "Jump toward " || system_name(_jump_to[ship]), "Fuel charge consumed", 0, _jump_to[ship])
+          do copy = 1 to _copy_count
+            if _c_holder[copy] \= ship | wordpos(_c_status[copy], "delivered lost") > 0 then iterate
+            if _c_jump_dispatched[copy] < 0 then _c_jump_dispatched[copy] = _tick
+            leg = append_leg(copy, "jump_departure", ship, ship, _tick, "in_transit")
+            call transport_knowledge(ship + 6, "copy_departed", '{"handle":' || _c_handle[copy] || ',"destination":' || _jump_to[ship] || '}', _tick, _c_message[copy], copy, leg)
+          end
           if _system[ship] = home(_side[ship]) then
             _home_pending[ship] = '{"ship":' || ship || ',"name":' || jsonquote(_name[ship]) || ',"status":"departed","zone":3,"observed_tick":' || _tick || ',"received_tick":' || _tick + 1 || '}'
         end
@@ -1317,13 +2035,11 @@ frontier_campaign: class
       if index <= after_id then iterate
       if \first then result = result || ','
       first = 0
-      officer = "headquarters-" || _e_role[index]
-      if _e_role[index] = 0 then officer = "site-unit"
-      if _e_role[index] > 2 & _e_role[index] <= 6 then officer = "commodore-" || _e_role[index] - 2
-      else if _e_role[index] > 6 then officer = "captain-" || _e_role[index] - 6
+      officer = _e_officer[index]
+      if officer = "" then officer = "site-unit"
       result = result || '{"id":' || index || ',"tick":' || _e_tick[index] || ',"kind":' || jsonquote(_e_kind[index])
       result = result || ',"side":' || _e_side[index] || ',"squadron":' || _e_squadron[index] || ',"ship":' || _e_ship[index]
-      result = result || ',"officer_id":' || jsonquote(officer) || ',"parent_id":' || _e_parent[index] || ',"target":' || _e_target[index]
+      result = result || ',"officer_id":' || jsonquote(officer) || ',"role":' || _e_role[index] || ',"parent_id":' || _e_parent[index] || ',"target":' || _e_target[index]
       result = result || ',"text":' || jsonquote(_e_text[index]) || ',"reason":' || jsonquote(_e_reason[index])
       result = result || ',"observed_tick":' || _e_observed[index] || ',"sent_tick":' || _e_sent[index] || ',"received_tick":' || _e_received[index]
       result = result || ',"packet_id":' || _e_packet[index] || ',"source_report_id":' || _e_source[index]
