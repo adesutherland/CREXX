@@ -3230,11 +3230,16 @@ families follow the native-default contract and bounds. Selected local family,
 physical, runtime, limit/reuse and installed-consumer checks are qualified;
 remaining limits and wider scope belong to the
 [toolchain plan](../../research/level-l/toolchain/PLAN.md#current-action--fast-legacy-equivalent-rxas-level-1).
-The maintained generated G input and Sieve refuse at the ordinary 1M
-optimizer-work allowance. Sieve's manual performance request explicitly uses
-2M; G still refuses at that cap. Increase allowances only explicitly for the
-request; no automatic scaling, retry or completion guarantee applies. Assembly
-cost and emitted-program runtime remain distinct, without a general speed claim.
+Larger authored inputs can require explicit larger optimizer requests than the
+ordinary 1M work allowance. There is no automatic scaling, retry or completion
+guarantee. Assembly cost and emitted-program runtime remain distinct, without a
+general speed claim.
+The selected shared-scaling repairs pass complete frozen-corpus and actual-source
+two-generation self-assembly on macOS ARM64 with `rxbvm`, including independent G
+execution and generation binary/accounting identity. This is local research
+qualification; large modules still take seconds or minutes and substantial
+per-module memory. It does not select production replacement, native compiler
+receiver fixes, completion of the general inliner or wider platform assurance.
 The separate text optimizer's `current|ssa` engines retain their explicit names;
 they are not implied higher numeric levels.
 

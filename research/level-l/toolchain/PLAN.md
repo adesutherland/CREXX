@@ -53,28 +53,51 @@ repairs may help a future lightweight linker, but that benefit is unmeasured.
 
 ## Selected increment — shared algorithm scaling investigation
 
-**In progress — Astra Ultra investigation and experimental implementation.**
-Preserve the committed `e5ca1f2f0` starting point (implementation `d59c3cb1e`),
-its prepared executable/providers and frozen input corpus, and unrelated dirty
-inliner work. Select fundamental shared-algorithm, demand or representation
-repairs before per-call tuning. Native RXAS is the bounded algorithm/scaling
-reference; independent handwritten and published semantic contracts remain the
-correctness oracles. The outcome must make powerful general Level L analyses
-practical rather than merely disabling expensive supported optimization.
+**Done — selected local macOS ARM64 research qualification.**
+The retained repairs address shared-algorithm, demand and representation costs
+without disabling supported optimization. Independent handwritten and published
+semantic contracts remain the correctness oracles; native RXAS supplies a
+bounded algorithm/scaling reference. The complete frozen old-source corpus and
+the actual repaired-source corpus pass their independent G controls. Both
+actual-source generations assemble all 63 modules, link and run correctly;
+every generation-one/two module image and public result/accounting ledger agrees.
+Ordinary defaults and the module inventory are unchanged; large research jobs
+continue to request explicit larger allowances.
 
-The first selected repair is LFAST-PROJECTION-01: scalar projection must traverse
+Retain the chronological repair chain through source `067597687`: `d4f6b42c4`
+(projection/stream borrowing), `9647c7031` (component continuations),
+`02616c1c0` (requested-domain uses), `5e45176c2` (native slab unlink) and
+`067597687` (source scalar borrowing). The preserved comparison baseline is
+`e5ca1f2f0` (implementation `d59c3cb1e`); unrelated inliner work remains outside
+this qualified scope. Selective adoption or reversal requires dependency review:
+the private persistent layouts in the first two commits require their owning
+CMake import metadata and dependent bytecode to be rebuilt together. The native
+slab repair requires the matching rebuilt VM/core. Do not mix old/new owners,
+embedded field ordinals or VM objects, or discard unrelated work to recover a
+baseline.
+
+The qualified profile is ordinary profiling-off Release with the concrete
+`rxbvm` on macOS ARM64, plus the selected functional and native Debug/Apple ASan
+component checks. Larger modules still take seconds or minutes and substantial
+per-module peak RSS; Darwin peak footprint is a separate, larger resource
+observation, not logical bytes or aggregate concurrent-build RAM. No material
+generation-two speedup was observed in this profile. These limits remain visible
+despite successful self-application. Production replacement, general inliner completion, native
+compiler receiver fixes, other-platform/Linux qualification and LSan assurance
+are outside this closeout; Apple LSan is unsupported.
+
+LFAST-PROJECTION-01 makes scalar projection traverse
 reconvergent value provenance without exponential path enumeration, retaining
 mode-specific joins, provisional/cyclic guard uncertainty, exact-owner checks
-and cumulative refusal. A query-local reachable-graph algorithm is preferred to
-an unsafe cross-query cache. Review counted-call demand/use representation and
-the remaining expensive-per-work-unit discrepancy independently; cancellation
+and cumulative refusal. Query-local reachable-graph reuse preserves the
+uncertainty contract without a cross-query cache. Counted-call demand/use
+representation and native lifecycle costs have separate owners; cancellation
 may expose only the last settled parent ledger, not spending inside a live child
 query. The same coherent first block removes repeated whole-stream receiver
 snapshots from pure label reads in anchor validation and label redirection:
 an explicitly borrowed self retains bounds/order/validation while avoiding
 cost proportional to anchor/redirection count times complete stream size.
-Generic
-kernel/adapter changes stay shared; new product VM/ISA/API contracts retain
+Generic kernel/adapter changes stay shared; new product VM/ISA/API contracts retain
 their explicit decision gates. The stopped general inliner stays stopped.
 
 **LFAST-RECEIVER-BORROW-01 — done for the selected local increment.**
@@ -96,22 +119,22 @@ OFF/FAST service, finite family/mapping/guard and G handwritten oracles pass,
 including the existing global-bound refusal/atomicity control. No new fixture
 matrix is required. The matched early profiling-off Release comparison supports
 retaining this narrow research repair, with unchanged consumer output and
-logical accounting. It does not establish full practical acceptance: the fresh
-complete actual-source corpus and two-generation gates remain open/in progress,
-as do the full SCALE and SLAB-AC04 criteria. The native bootstrap
+logical accounting. The complete actual-source corpus and two-generation gates
+now qualify the retained combination within the local research profile above.
+The native bootstrap
 representation gap remains a future
 [LB-COPY-01](../../../docs/ROADMAP.md#level-b-aggregate-copying-and-checked-borrows-proposal)
 item; this source-level repair does not implement checked borrow syntax or a
 general receiver-lowering fix.
 
-Keep ordinary allowances and maintained handwritten targets unchanged. Early
-Release checks use the frozen G and self-assembly inputs with explicit large
-requests; no default change, fee-only reduction, hidden fallback, native optimizer
-delegation or output-quality reduction establishes a repair. Scope focused QA
-to changed graph/lifecycle/refusal and supported edit duties, then qualify the
-affected finite panel once. Pure L changes add no sanitizer/platform campaign.
+Ordinary allowances and maintained handwritten targets remain unchanged. The
+early Release comparisons and complete self-application use the frozen inputs
+and explicit large requests; no fee-only reduction, hidden fallback, native
+optimizer delegation or output-quality reduction establishes this qualification.
+Affected graph/lifecycle/refusal, edit and native-memory duties retain their
+selected checks. Pure L changes add no sanitizer/platform campaign.
 
-**VM-SLAB-UNLINK-01 — accepted research candidate; native QA/full gates open.**
+**VM-SLAB-UNLINK-01 — retained; selected local research gates complete.**
 Post-result teardown exposed repeated predecessor scans in the worker-owned
 and per-class available slab lists. Arbitrary slab return must unlink in
 constant time. Retaining singly linked lists with a special teardown order
@@ -145,10 +168,11 @@ counts, including three slots at 16 KiB. No value ABI, public API or ISA changes
    including post-result cleanup, are complete. Adrian accepted retaining the
    candidate for this research investigation; this is not a broad production
    performance qualification.
-4. **SLAB-AC04 — open:** focused native Debug and maintained Apple ASan memory
+4. **SLAB-AC04 — done:** focused native Debug and maintained Apple ASan memory
    checks are complete for the selected affected component scope. The existing
    complete 63-module frozen-corpus and actual-source two-generation gates
-   remain in progress on the repaired native VM closure. Existing
+   pass on the matching repaired native VM closure, including linked independent
+   G execution and generation image/accounting identity. Existing
    native-memory/SAN rules remain binding; Apple LSan is unsupported, and this
    increment establishes no release/platform or broad sanitizer-clean claim.
 
@@ -157,25 +181,26 @@ counts, including three slots at 16 KiB. No value ABI, public API or ISA changes
 2. **SLAB-STEP02 — done:** minimum affected Release correctness and the early
    Release comparison are complete, with Adrian's retention verdict accepted;
    serves AC02–03.
-3. **SLAB-STEP03 — in progress:** focused native Debug and maintained Apple ASan
+3. **SLAB-STEP03 — done:** focused native Debug and maintained Apple ASan
    affected-component QA are complete. The existing complete frozen-corpus and
-   actual-source two-generation checks remain in progress on the fixed VM lane;
-   reconcile the candidate afterwards. Serves AC04.
+   actual-source two-generation checks are complete on the fixed VM lane.
+   Retain the qualified research repair with the resource/platform boundaries
+   above. Serves AC04.
 
 | Stable criterion | Observable acceptance / current status |
 |---|---|
-| **SCALE-AC01 — causal diagnosis** | Identify concrete source/site demand, graph/representation repetition and necessary semantic duty; distinguish unique nodes, visits, metered work, CPU, elapsed and RSS. PHI path amplification, receiver copies, interrupted-child accounting, recursive component histories and transfer-mask/use-demand conflation have concrete causal explanations. **Met for the selected drivers; full-corpus findings remain open.** |
-| **SCALE-AC02 — shared repair and correctness** | Selected coherent repairs preserve general IR/RXAS consumers, independent graph/handwritten targets, cycle/provisional/alias semantics, exact-owner lifecycle and atomic refusal at unchanged ordinary allowances. First shared projection/borrow prototype passes the focused generic/IR graph, public service and eight finite family groups. Further repairs retain affected checks; lost precision or disabled families are explicit. **Open for the full increment.** |
-| **SCALE-AC03 — material practical comparison** | Profiling-off Release comparisons on unchanged frozen inputs show material inclusive elapsed improvement, with work/storage/quality and worst-module costs distinguished. Instrumented or microkernel results alone are insufficient. **Open.** |
-| **SCALE-AC04 — decisive self-application** | Native-built repaired implementation assembles its actual frozen candidate source closure to generation 1; that linked tool runs the independent G control and assembles the same corpus to generation 2; generation 2 links/runs correctly. Report whole-build and worst-module elapsed/CPU/RSS and output differences. Frozen old-source comparisons are a separate lane. **Open.** |
-| **SCALE-AC05 — recoverable integration decision** | Reviewed scoped commits, updated owning contracts/limits, selective adoption/reversal instructions and preserved baseline/unrelated work distinguish useful prototypes from qualified integration. No publication or replacement claim. **Open.** |
+| **SCALE-AC01 — causal diagnosis** | Identify concrete source/site demand, graph/representation repetition and necessary semantic duty; distinguish unique nodes, visits, metered work, CPU, elapsed and RSS. PHI path amplification, receiver copies, interrupted-child accounting, recursive component histories, transfer-mask/use-demand conflation and native slab predecessor scans have concrete causal explanations. **Done for the selected increment; remaining resource costs are explicit above.** |
+| **SCALE-AC02 — shared repair and correctness** | Selected coherent repairs preserve general IR/RXAS consumers, independent graph/handwritten targets, cycle/provisional/alias semantics, exact-owner lifecycle and atomic refusal at unchanged ordinary allowances. The affected graph/adapter, public service, eight family groups, bounds/atomicity and native component checks pass; any lost precision or disabled family must remain explicit. **Done for the selected local profile.** |
+| **SCALE-AC03 — material practical comparison** | Profiling-off Release comparisons on unchanged frozen inputs show material inclusive elapsed improvement, with work/storage/quality and worst-module costs distinguished. Instrumented or microkernel results alone are insufficient. **Done for the matched consumer and complete corpus/self-application lanes; substantial larger-module time and memory costs remain.** |
+| **SCALE-AC04 — decisive self-application** | Native-built repaired implementation assembles its actual frozen candidate source closure to generation 1; that linked tool runs the independent G control and assembles the same corpus to generation 2; generation 2 links/runs correctly. Report whole-build and worst-module elapsed/CPU/RSS and output differences. Frozen old-source comparisons are a separate lane. **Done: both actual generations and the separate frozen lane complete, with independent G execution and identical generation module images/public ledgers.** |
+| **SCALE-AC05 — recoverable integration decision** | Reviewed scoped commits, updated owning contracts/limits, selective adoption/reversal instructions and preserved baseline/unrelated work distinguish useful prototypes from qualified integration. No publication or replacement claim. **Done with this durable closeout commit; the qualified chain and rebuild/reversal boundaries are recorded above.** |
 
 | Stable step | Status and dependencies |
 |---|---|
-| **SCALE-STEP01** | **Done for the first repair:** baseline and unrelated work preserved; initial causal model, shared projection contract and independent targets reviewed; serves AC01/05 without closing new depth attribution. |
-| **SCALE-STEP02** | **Done for the three shared repairs:** projection/borrow, component continuations and requested-domain use preparation are committed with affected QA passed. The core component-depth defect is repaired; the native slab-unlink candidate is accepted for research retention under its focused gates above. Full practical comparison and self-application remain open in STEP03. Depends STEP01, serves AC01–03/05 without closing unverified criteria. |
-| **SCALE-STEP03** | **In progress:** affected finite QA passes for the three coherent repair blocks; complete frozen-corpus comparison and true candidate two-generation self-build remain. Depends STEP02, serves AC02–04. |
-| **SCALE-STEP04** | **Todo:** reconcile durable contracts and recommend selective product integration or rejection; depends STEP03, serves AC05 without implying wider qualification. |
+| **SCALE-STEP01** | **Done:** baseline and unrelated work preserved; causal models, shared contracts and independent targets reviewed; serves AC01/05. |
+| **SCALE-STEP02** | **Done:** all five coherent repairs are reviewed and committed, with affected QA and the early Release comparisons complete. Retain the scoped implementations; depends STEP01, serves AC01–03/05. |
+| **SCALE-STEP03** | **Done:** affected finite QA, the complete frozen-corpus lane and actual-source two-generation self-application pass on the fixed VM closure. Depends STEP02, serves AC02–04. |
+| **SCALE-STEP04** | **Done with this durable closeout commit:** retain the five scoped repairs, reconcile owning contracts/resource limits and record recovery boundaries. Depends STEP03, serves AC05 without wider production/platform qualification. |
 
 <a id="current-action--fast-legacy-equivalent-rxas-level-1"></a>
 
@@ -369,84 +394,78 @@ whole-compiler, platform, sanitizer, release or later numeric-level qualificatio
 
 <a id="lfast-projection-01"></a>
 
-**LFAST-PROJECTION-01 — implemented; focused local qualification complete.**
-Independent source review and a partial `llrxasinline` assembly profile identify
+**LFAST-PROJECTION-01 — retained; selected local qualification complete.**
+Independent source review and bounded assembly diagnostics identified
 PHI-input recursion on the `typedcopies` → `uses` → call-unsafe presence-proof
-route as the dominant observed projection work. Shared scalar `project` resets
-its active cycle mark without reusing completed PHI/COPY subgraphs; reconvergent
-paths can therefore grow exponentially even in a graph of linear size. The L
-adapter's eager expansion across inventoried registers amplifies queries that
-native call-range handling retains compactly. This does not attribute all live
-memory or predict completion of other modules; the frozen build experiment and
-completed local functional acceptance are unchanged.
+route as the dominant observed projection work. The old scalar traversal reset
+its active cycle mark without reusing completed PHI/COPY subgraphs, enumerating
+reconvergent paths exponentially in a graph of linear size. Eager adapter
+expansion across inventoried registers amplified queries that native call-range
+handling retained compactly. This diagnosis does not attribute all resident
+memory or establish an exclusive CPU share.
 
 The shared owner now folds reachable presence/availability leaves once and uses
 query-local, mode-aware completed truth answers while preserving whole-guard
 cycle/provisional taint. Graph traversal is `O(V_reachable + E_reachable)`;
 scratch high-water growth, lazy resolution and nested proof snapshots remain
 separate costs. Independent reconvergent/mixed-cycle/mode/lifecycle/refusal and
-existing counted-call/hand targets qualify the component repair. Representative
-unchanged-input Release consumers show a material gain with identical completed
-outputs; the larger core still refuses at the retained resolution-depth bound.
+existing counted-call/hand targets qualify the component repair. The complete
+frozen and actual-source two-generation lanes qualify the retained combination;
+the subsequent continuation repair removes the component-history depth barrier.
 The [persistent API account](../../../langtools/doc/ir-design.md) owns the shared
-contract; the selected scaling increment above keeps complete consumer and
-two-generation practical acceptance open.
+contract and its remaining storage/truth depth and charged-cost boundaries.
 
 **SCALE component-continuation repair — implemented, scoped checks complete.**
 The bounded owner trace isolates the core refusal to component-history
 traversal through TRANSFER/JOIN dependencies, including changing storage-PHI
-coordinates. Replace that recursive traversal with a shared depth-first
-continuation engine, preserving exact triple-cache lookup/rechecks, provisional
+coordinates. A shared depth-first continuation engine replaces that recursion,
+preserving exact triple-cache lookup/rechecks, provisional
 JOIN/MAY publication, child ordering and same-ordinal storage correlation.
 One reusable, charged integer arena retains suspended transfer, MAY and JOIN
 frames; nested guard/source queries append above the caller's saved cursor
-without copying its arena. Restore the cursor on normal/refused exits and
-publish no failed result. Ordinary work/storage limits and the remaining
+without copying its arena. Normal/refused exits restore the cursor and publish
+no failed result. Ordinary work/storage limits and the remaining
 storage/guard recursion bound stay unchanged; this is not a depth-cap increase.
 An independent deep mixed-state constant witness, existing alias/cycle/guard/
 refusal controls, public service, eight finite family groups and retained SSA
 confidence panel pass at unchanged ordinary allowances. Representative completed
-outputs remain byte-identical. The frozen Release core completes with the
-component barrier removed; complete self-application practical checks remain
-open. Separately assess the identified eager call-window/
-domain use census after the capability barrier is removed; do not infer that
-flattening recursion alone resolves the remaining dense-demand cost.
+outputs remain byte-identical. The frozen Release core and complete actual-source
+self-application pass with the component barrier removed. Requested-domain use
+preparation below addresses the separate transfer-mask/use-demand conflation;
+call-window expansion and repeated reverse-use scans remain real costs.
 
 **SCALE requested-domain use preparation — implemented, scoped checks complete.**
 Transfer-fact coverage is not a demand to construct reverse-use observations
-for every payload domain. Separate the existing reachable direct-reference
-escape census from component solving at the old use-family frontier; do not
-advance it into earlier permutation/guard decisions. Existing use-consuming
+for every payload domain. The reachable direct-reference escape census is
+separate from component solving at the old use-family frontier, preserving
+earlier permutation/guard decisions. Existing use-consuming
 families prepare that cheap census, then `selectuses` requests complete uses
-for its actual domain. Keep every original row, operand, metadata/TRACE, call
+for its actual domain, retaining every original row, operand, metadata/TRACE, call
 coordinate and boundary observation for that domain, including observations
-through other pointer coordinates. Use the existing readiness scalar as a
+through other pointer coordinates. The existing readiness scalar is a
 bitset: nine completed-domain bits and a separate bit for completed census.
-Set each bit only after complete success and retain append-only use IDs/indexes.
-Keep the transfer-fact mask, call-window guards/count query ordering, alias
-obligations, unknown incompleteness and owner/refusal semantics. Do not cache a
-first provisional UNKNOWN or add a range framework/solver. Validate output
-differences against existing positive/negative handwritten targets, then compare
-the same frozen Release core before complete self-application. Existing public
+Each bit is published only after complete success, with append-only use IDs/indexes.
+The transfer-fact mask, call-window guards/count query ordering, alias obligations,
+unknown incompleteness and owner/refusal semantics are preserved. No provisional
+UNKNOWN cache or new range framework/solver is introduced. Existing public
 service and eight family groups pass; frozen G, inline-support and core images
 remain byte-identical with materially reduced completed work/storage and elapsed.
-The actual-source two-generation closure remains the decisive open check.
+The complete actual-source two-generation closure passes for the retained chain.
 
-### Follow-up after the current build checks
+### Future follow-up
 
-**LFAST-BIF-01 — todo; starts AFTER the current 63-module, two-generation
-Release build and generated-program checks complete.** The shared Level L
-owners will audit the demonstrated hot `wordpos` status checks and other hot
-BIF callers, following the [Level B authoring principle](../../../docs/ai-context/CREXX_LEVELB_AUTHORING.md#review-bif-calls-in-hot-system-code).
+**LFAST-BIF-01 — approved next follow-up; not started by this closeout.** The next
+separately executed shared Level L increment audits hot `wordpos` status checks
+and other hot BIF callers, following the
+[Level B authoring principle](../../../docs/ai-context/CREXX_LEVELB_AUTHORING.md#review-bif-calls-in-hot-system-code).
 Select manual source simplifications for known fixed cases while preserving
 required BIF semantics, status/error behavior and owner/lifecycle contracts.
 Review repeated work in the shared scalar-projection/proof owner separately;
 distinguish call frequency, work repeated within one query and reconstruction
 across changed epochs before selecting a repair. Validate selected edits through
 affected correctness/RXAS checks and the same frozen Release consumer inputs.
-Current build sources, images and running jobs remain unchanged; this todo
-records the later action and starts no implementation now. It belongs to the
-existing [LEVEL-L-RXAS-COST-01 activity](../../../performance/ROADMAP.md), without
+This todo records a later action and selects no implementation now. It belongs
+to the existing [LEVEL-L-RXAS-COST-01 activity](../../../performance/ROADMAP.md), without
 a second performance plan or a new qualification campaign.
 
 <a id="current-action--off-baseline-and-optimization-capability-assessment"></a>

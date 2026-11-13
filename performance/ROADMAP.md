@@ -120,7 +120,7 @@ verdict and selects no new VM mechanism or broad campaign. The plan's future-onl
 LDP-FUTURE-01 retains hydration buffer-lifetime measurement as an opportunity,
 not additional implementation or qualification.
 
-**VM-SLAB-UNLINK-01 — accepted research candidate, 13 November 2026.**
+**VM-SLAB-UNLINK-01 — retained; selected local research qualification complete.**
 The [shared scaling plan](../research/level-l/toolchain/PLAN.md#current-action--shared-scaling-investigation)
 owns the contract, stable acceptance criteria and sequence. The native worker's
 owned and available slab predecessor scans make repeated non-LIFO return
@@ -136,19 +136,25 @@ Independent source review, the maintained Release allocator unit and the first
 ordinary Release end-to-end comparison on unchanged frozen inputs are complete.
 Adrian accepted retaining the candidate and proceeding with focused native QA.
 Focused native Debug and maintained Apple ASan affected-component QA are
-complete. The existing complete 63-module frozen-corpus and actual-source
-two-generation gates remain in progress on the fixed VM lane. Apple LSan is
+complete. The complete 63-module frozen-corpus and actual-source two-generation
+gates pass on the matching fixed VM lane, with independent G execution and
+generation image/accounting identity. Apple LSan is
 unsupported. This acceptance is scoped to the research investigation; it is not
 a broad production performance, general throughput, platform, release or
 sanitizer-clean claim.
 
 **LEVEL-L-RXAS-COST-01 — OFF and explicit fast level locally qualified.** The
 [selected shared-scaling investigation](../research/level-l/toolchain/PLAN.md#current-action--shared-scaling-investigation)
-now owns causal algorithm/representation repairs and the decisive complete
-two-generation self-assembly check. Preserve the committed starting point,
-ordinary allowances and independent handwritten targets; native RXAS supplies
-the bounded scaling reference, not an infallible correctness oracle. That
-investigation and practical acceptance remain open. The
+qualifies the retained projection/borrowing, component-continuation, requested-use
+and slab-unlink repairs, including complete frozen-corpus and actual-source
+two-generation self-assembly with independent G controls. The chronological
+five-commit chain, preserved baseline and required metadata/bytecode/VM rebuild
+boundaries are recorded in that plan. Ordinary allowances and handwritten
+targets remain unchanged; native RXAS supplies a bounded scaling reference,
+not an infallible correctness oracle. Larger modules still require substantial
+per-module resident memory and seconds or minutes, with Darwin peak footprint
+distinct from RSS and logical bytes. General LB-COPY-01 and LFAST-BIF follow-ups
+remain future work; this is bounded macOS ARM64 research qualification. The
 [authoritative toolchain plan](../research/level-l/toolchain/PLAN.md#current-action--fast-legacy-equivalent-rxas-level-1)
 owns the full native-family Level L fast path, separate optimizer caps,
 early practical checkpoint and selected local family/physical/runtime/delivery

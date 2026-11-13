@@ -445,8 +445,13 @@ new ownership contract or public API. The selected
 [receiver-borrow repair](../../research/level-l/toolchain/PLAN.md#current-action--shared-scaling-investigation)
 has independent source/emitted review and selected OFF/FAST service, finite
 family, G and global-bound refusal/atomicity qualification. The matched early
-Release comparison supports research retention; complete actual-source
-self-application and broader qualification remain separate open gates.
+Release comparison and complete frozen/actual-source self-application qualify
+the retained research combination on macOS ARM64 with `rxbvm`. Both actual-source
+generations cover the complete module corpus, link/run the independent G control
+and agree in binary output and public accounting. This does not select production
+replacement, complete the general inliner or qualify other platforms. Larger
+modules retain substantial elapsed and per-module RSS costs; Darwin peak
+footprint and logical bytes remain separate resource measures.
 
 The default level is 0 (OFF). No cleanup, point analysis, assignment, register renaming
 or inliner is constructed. This route preserves physical same-start procedure

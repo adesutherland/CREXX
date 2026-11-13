@@ -1068,7 +1068,8 @@ uses an existing lexical reference/dereference receiver for fourteen pure
 `llrxasassemble` name/global-count reads. It preserves the required factory-owned
 source and value-copy boundaries. Independent source/emitted review, selected
 affected-consumer qualification and the early Release comparison support this
-bounded research repair. Full actual-source self-application remains open.
+bounded research repair. Complete actual-source two-generation self-application
+is qualified for the selected local macOS ARM64 research profile.
 LB-COPY-01 remains a compiler representation-quality backlog item, with no native
 compiler edit or checked-borrow language approval.
 
