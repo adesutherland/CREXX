@@ -436,6 +436,19 @@ frontier_campaign: class
     slot = (_side[ship] - 1) * 5 + site
     return '{"system":' || site || ',"mine":' || _mine[slot] || ',"stock":' || _stock[slot] || ',"monitor_active":' || _monitor_active[slot] || ',"monitor_damage":' || _monitor_damage[slot] || '}'
 
+  hostile_signature: method = .string
+    arg ship = .int
+    local = '{"contacts":' || contacts(ship) || '}'
+    result = ""
+    do index = 1 to jsoncount(local, "contacts")
+      path = "contacts[" || index || "]"
+      contact_side = jsonget(local, path || ".side")
+      if contact_side = "" then iterate
+      if (contact_side as .int) = _side[ship] then iterate
+      result = result || "/" || jsonget(local, path || ".id") || "/" || jsonget(local, path || ".system") || "/" || jsonget(local, path || ".zone") || "/" || jsonget(local, path || ".damage")
+    end
+    return result
+
   observation: method = .string
     arg ship = .int
     record = ship_record(ship)
@@ -661,26 +674,61 @@ frontier_campaign: class
     _e_parent[_p_event[record]] = _p_receipt[source]
     return _p_id[record]
 
+  captain_help: method = .string
+    arg ship = .int, topic = .string
+    if ship < 1 | ship > 12 then return "No such ship in this role."
+    if topic = "jump" then return "Jump requires outer zone 3, one fuel unit and a direct route. Move outward one zone per tick before jumping. Current zone " || _zone[ship] || ", fuel " || _fuel[ship] || "."
+    if topic = "engage" then return "Engage requires ammunition and a hostile contact observed in this ship's present system and zone. Use the contact's opaque id; quiet, scan, screen or evade uses target 0. Ammunition " || _ammo[ship] || "."
+    if topic = "orders" then return "Delivered mission and messages are in your ship view. A later headquarters intention is unavailable until a packet arrives. If unable, choose a legal safe action and report the reason through your commander."
+    return "Courses: hold, inward, outward, jump. Postures: scan, quiet, screen (flagship only), engage, evade. For non-jump set destination 0; for non-engage set target 0. Ask help for jump, engage, orders, messages or diary."
+
+  role_history_page: method = .string
+    arg role = .int, kind = .string, before = .int
+    if role < 3 | role > 18 then return '{"error":"History unavailable for this role."}'
+    if kind = "messages" then source = inbox(role, 0)
+    else if kind = "diary" then source = diary(role)
+    else return '{"error":"Choose messages or diary."}'
+    count = jsoncount(source, "")
+    if before < 1 | before > count then before = count
+    first = max(1, before - 5)
+    result = '{"kind":' || jsonquote(kind) || ',"total":' || count || ',"first":' || first || ',"last":' || before || ',"entries":['
+    do index = first to before
+      if index > first then result = result || ','
+      result = result || jsonget(source, index || "")
+    end
+    return result || '],"next_before":' || max(0, first - 1) || '}'
+
+  captain_action_error: method = .string
+    arg ship = .int, course = .string, posture = .string, destination = .int, target = .int, reason = .string
+    if \_contacts_configured | ship < 1 | ship > 12 | outcome() \= "" then return "Ship or campaign unavailable."
+    if \available(ship + 6) & _posture[ship] \= "quiet" then return "Ship unavailable for a new action while in transit."
+    if _damage[ship] >= 2 then return "Ship too damaged to manoeuvre or engage."
+    if _jump[ship] > 0 then return "Ship is still in jump transit."
+    if course \= "hold" & course \= "inward" & course \= "outward" & course \= "jump" then return "Course must be hold, inward, outward or jump."
+    if posture \= "scan" & posture \= "quiet" & posture \= "engage" & posture \= "evade" & posture \= "screen" then return "Posture must be scan, quiet, engage, evade or screen."
+    if posture = "screen" & _role[ship] \= "flagship" then return "Only a flagship can screen another ship."
+    if reason = "" | length(reason) > 240 then return "Give a decision reason of 1 to 240 characters."
+    if course = "jump" then do
+      if _zone[ship] \= 3 then return "Unable to jump: too close to the system. Move outward to zone 3 first; current zone " || _zone[ship] || "."
+      if _fuel[ship] < 1 then return "Unable to jump: no fuel remains."
+      if route_ticks(_system[ship], destination) = 0 then return "Unable to jump: no direct route to that destination."
+    end
+    else if destination \= 0 then return "Set destination 0 unless course is jump."
+    if target < 0 then return "Target must be 0 or an observed contact id."
+    if posture = "engage" then do
+      if _ammo[ship] < 1 then return "Unable to engage: no ammunition remains."
+      if target = 0 then return "Engage needs an observed hostile contact id."
+      if \observed_target(ship, target) then return "Target is not on this captain's observed contact list."
+      actual = decode_contact(_side[ship], target)
+      if actual = 0 | \legal_target(ship, actual) then return "Observed target is not currently in the same engagement zone."
+    end
+    else if target \= 0 then return "Set target 0 unless posture is engage."
+    return ""
+
   captain_action: method = .int
     arg ship = .int, course = .string, posture = .string, destination = .int, target = .int, reason = .string
-    if \_contacts_configured | ship < 1 | ship > 12 | outcome() \= "" then return -1
-    if \available(ship + 6) & _posture[ship] \= "quiet" then return -1
-    if _damage[ship] >= 2 | _jump[ship] > 0 then return -1
-    if course \= "hold" & course \= "inward" & course \= "outward" & course \= "jump" then return -1
-    if posture \= "scan" & posture \= "quiet" & posture \= "engage" & posture \= "evade" & posture \= "screen" then return -1
-    if posture = "screen" & _role[ship] \= "flagship" then return -1
-    if reason = "" | length(reason) > 240 then return -1
-    if course = "jump" then do
-      if _zone[ship] \= 3 | _fuel[ship] < 1 | route_ticks(_system[ship], destination) = 0 then return -1
-    end
-    else if destination \= 0 then return -1
-    if target < 0 then return -1
-    if posture = "engage" then do
-      if _ammo[ship] < 1 | target = 0 | \observed_target(ship, target) then return -1
-      target = decode_contact(_side[ship], target)
-      if target = 0 | \legal_target(ship, target) then return -1
-    end
-    else if target \= 0 then return -1
+    if captain_action_error(ship, course, posture, destination, target, reason) \= "" then return -1
+    if posture = "engage" then target = decode_contact(_side[ship], target)
     _course[ship] = course; _posture[ship] = posture
     _action_destination[ship] = destination; _target[ship] = target; _override[ship] = 1
     call event(ship + 6, ship, "captain_decision", course || "/" || posture, reason, 0, target)
@@ -1127,10 +1175,13 @@ frontier_campaign: class
     do ship = 1 to 12
       if \available(ship + 6) then iterate
       site = _system[ship]
-      signature = site || "/" || _damage[ship] || "/" || _cargo[ship] || "/" || _rig[ship] || "/" || _kit[ship] || "/" || jsonget(site_record(ship + 6, site), "yield") || "/" || jsonget(local_site(ship), "mine") || "/" || jsonget(local_site(ship), "monitor_active") || "/" || contacts(ship)
+      hostile = hostile_signature(ship)
+      signature = site || "/" || _damage[ship] || "/" || _cargo[ship] || "/" || _rig[ship] || "/" || _kit[ship] || "/" || jsonget(site_record(ship + 6, site), "yield") || "/" || jsonget(local_site(ship), "mine") || "/" || jsonget(local_site(ship), "monitor_active") || "/" || hostile
       if signature = _last_report[ship] & _tick % 12 \= 0 then iterate
       _last_report[ship] = signature
-      rc = captain_report(ship, _name[ship] || " status at " || system_name(site) || ", damage " || _damage[ship] || ", cargo " || _cargo[ship], "Material local change or periodic status")
+      body = _name[ship] || " status at " || system_name(site) || ", damage " || _damage[ship] || ", cargo " || _cargo[ship]
+      if hostile \= "" then body = body || "; hostile contact observed"
+      rc = captain_report(ship, body, "Material local change or periodic status")
     end
     return
 

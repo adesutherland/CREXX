@@ -65,15 +65,19 @@ are in the development README.
 
 The game opens paused. Type an instruction in ordinary language, such as
 “Send Vale Squadron to survey Kestrel; preserve return fuel and report before
-committing the mining rig.” Ask Major Ward to interpret it, then review the
-proposed mission and reason before dispatch. You can revise or discard the
-proposal. Orders and reports take time to travel; the board shows the latest
-order status and lets you page through reports that have reached headquarters.
-**Read files** shows the full instruction, staff advice, proposed order and
-selected received report on separate pages.
+committing the mining rig.” Ask Major Ward at any time, including while an
+officer turn is resolving. A question can receive advice without creating an
+order. For an instruction, review the proposed mission and reason before you
+**Dispatch order** or **Discard proposal**. Editing the instruction cancels
+the previous proposal. **Staff desk** gives the instruction field more width
+and shows wrapped advice and proposal text beside those controls; its full
+files show the complete instruction, advice and proposal. Orders
+and reports take time to travel. **View orders** and **View reports** show
+several entries and a full selected item, with earlier and later navigation.
 
 Use **Next 6 hours** for one deliberate tick, **Next day** for four, or
 **Resume live** to let time pass. **Pause** stops the next tick so you can
 consider your orders; an officer decision already underway finishes the
-current tick. Buttons can be clicked with the mouse or reached with Tab and
-Enter. Quit leaves the current test unfinished.
+current tick. Captain questions and referee refusals are resolved within that
+tick; they do not travel to headquarters. Buttons can be clicked with the mouse
+or reached with Tab and Enter. Quit leaves the current test unfinished.

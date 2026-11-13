@@ -26,6 +26,8 @@ call check(jsonget(ordinary.captain_input(1), "captain.name") = "Edrin Pike", "n
 call check(jsonget(ordinary.captain_input(1), "name") = "UCS Vigilant", "distinct hull name absent")
 call check(jsoncount(ordinary.staff_input(1), "ships") = 6, "opening briefing includes hidden enemy hull state")
 call check(jsonget(ordinary.staff_input(1), "sites[1].yield") = "", "opening briefing exposes unreceived yield")
+call check(pos("too close to the system", ordinary.captain_action_error(1, "jump", "scan", 2, 0, "Depart now")) > 0, "referee did not explain illegal inner-zone jump")
+call check(pos("Current zone 1", ordinary.captain_help(1, "jump")) > 0, "captain help omitted own zone")
 before = ordinary.staff_input(1)
 call check(ordinary.captain_action(1, "hold", "engage", 0, 7, "Guess an unseen enemy") = -1, "blind enemy target admitted")
 call check(alternate.captain_action(1, "hold", "engage", 0, 7, "Guess an unseen enemy") = -1, "hidden variant changed blind enemy refusal")
@@ -48,6 +50,16 @@ call ordinary.advance()
 call check(jsonget(ordinary.captain_input(1), "mission") = "mine", "captain missed commodore order")
 call check(jsonget(ordinary.commander_input(1), "messages[1].reason") = "Claim the nearer lead", "commodore missed headquarters intent")
 call check(jsonget(ordinary.captain_input(1), "messages[1].reason") = "Claim the nearer lead", "captain missed relayed headquarters intent")
+call check(jsonget(ordinary.role_history_page(7, "messages", 0), "entries[1].reason") = "Claim the nearer lead", "captain could not retrieve its earlier messages")
+
+traffic = fixture(0)
+call check(traffic.issue_order(1, 1, "survey", 2, "Move Vale toward Kestrel") > 0, "movement-report setup order rejected")
+do turn = 1 to 3
+  call traffic.advance()
+end
+known_messages = jsoncount(traffic.commander_input(1), "messages")
+call traffic.advance()
+call check(jsoncount(traffic.commander_input(1), "messages") = known_messages, "friendly movement generated another captain status report")
 
 deploy = fixture(0)
 call check(deploy.commander_order(1, 2, "deploy", 2, "Deploy the rig after survey") > 0, "commodore deploy alias rejected")

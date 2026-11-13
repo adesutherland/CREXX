@@ -422,6 +422,26 @@ The first playable should establish these observable behaviours:
     their material decisions; no Python or shell process is in the playable
     path. Exercise a live terminal journey, terminal close during inference,
     invalid order clarification and delayed delivery of the approved intent.
+33. In the terminal game, a player can consult Major Ward at any point without
+    advancing a tick, including while an officer decision is pending. Advice
+    and clarification need not create an order. A revised or invalid draft
+    cannot dispatch an earlier proposal. Malformed captain output receives a
+    clear syntax response. A rejected captain action receives a bounded,
+    captain-only reason or action help from the referee and is retried
+    within that tactical turn; an unresolved decision holds the tick without
+    exposing the exchange to headquarters. The player
+    can inspect more than one sent order and received report, including full
+    intent, source and timing, through width-bounded pages with visible controls.
+    When a commodore receives a captain report, the commodore model considers
+    it and sends a source-linked summary to headquarters by the physical route;
+    headquarters sees the summary only on delivery. Routine captain reports
+    follow material own-state or identified hostile-contact changes, plus the
+    scheduled status interval, without treating ordinary friendly movement as
+    new news. Repeated captain decisions are reserved for active same-zone
+    hostile contacts; an unidentified adjacent contact first wakes the captain
+    when it appears.
+    Verify the invalid-draft and officer-retry cases in the session harness and
+    walk a live campaign through the first delivered Union order.
 
 ### The Three Claims: expanded campaign contract
 
@@ -798,8 +818,16 @@ then dispatch or revise it. `Next 6 hours` advances one tick; `Next day`
 starts four tick turns; `Resume live` requests a tick every 1.5 seconds;
 `Pause` prevents the next tick, including when a timer completion is already
 due. Required officer decisions may take longer than the clock interval, and
-the current tick closes before a pause takes effect. Report navigation and the
-latest order status show only information received by Union headquarters.
+the current tick closes before a pause takes effect. `Ask staff` works during
+an officer turn and can return advice without an order; it never advances the
+tick. Captain action refusals and help requests are resolved with the referee
+inside the same tick and never appear as headquarters intelligence. Orders
+and reports have separate dockets with multiple entries and full selected text,
+drawn only from information received by Union headquarters.
+Model briefings carry a bounded recent window and the total and first index of
+each message, report and diary list. A captain can request older message or
+diary pages from the referee within the same tactical turn. This keeps long
+campaign prompts bounded without discarding the ship's earlier record.
 
 The earlier Python human command desk is superseded and is not the game
 launcher. The independent headless witness remains a development exercise;
@@ -908,6 +936,7 @@ playable's acceptance conditions. The development sequence is:
 | SC-STEP18 | Perform a complete information-boundary source review across referee, bridge, model inputs, board, diaries, replay and historian; repair leaks and prove hidden-state invariance, side separation, courier sealing, failed/late packet behavior and witness exclusion with focused negative checks. For website delivery, retain the hosted-authority gate. Serves criterion 31 and the isolation parts of criteria 23-29. | done for the local console slice; hosted website authority and broader qualification remain open |
 | SC-STEP19 | Add a mandatory post-synthesis historian prose review, with exact-source packets and a bounded correction loop; reject the cited but wrong Vigilant patrol/outer-zone sentence and retain clear failure when a reviewer cannot verify every paragraph. Give historian, officer and staff prompts a shared operational style and exercise it on the interim history. Serves criteria 17 and 21. | in progress |
 | SC-STEP20 | Replace the Python human launcher with a Three Claims Level G ANSI session. Add the shared ANSI application-effect seam, a game-owned asynchronous cREXX LLM executor, free-text staff interpretation with player approval, and model decisions for the opposing headquarters and mobile officers. Verify colour/mouse controls, role-filtered prompts, invalid and late results, terminal closure and delayed approved orders. Serves criterion 32 and closes the live path of criteria 22-29. | in progress: linked cREXX game, staff proposal, pause/live clock, role effects and focused session checks work; full replay, witnessed long play, failed-provider closure and broader human acceptance open |
+| SC-STEP21 | Repair the observed officer retry stall and refine the ANSI command desk after independent UI review: consult staff during a pending turn, distinguish advice from an order proposal, invalidate stale drafts, provide readable order/report dockets and complete text pages, and carry material captain reports through the model commodore's source-linked summary to HQ without friendly-contact report churn. Serve criterion 33; qualify with focused session cases and a live first-order journey. | in progress: focused referee/session checks and live first-order/staff journey pass; longer live reports, narrow-terminal layout and human acceptance remain open |
 
 SC-STEP01–04 together constitute the first playable. The larger discovery,
 mining and multi-system campaign is scoped by criteria 23-26 and remains open.

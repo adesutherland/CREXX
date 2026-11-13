@@ -33,10 +33,13 @@ frontier_llm_work: class implements .taskwork
 frontier_model_executor: class implements .uiansiexecutor
   _pool = .taskpool
   _scope = .taskscope
-  _task = .task
-  _effect = .uimessage
+  _staff_task = .task
+  _role_task = .task
+  _staff_effect = .uimessage
+  _role_effect = .uimessage
   _pending = .uimessage
-  _busy = .int
+  _staff_busy = .int
+  _role_busy = .int
   _clock_busy = .int
   _clock_effect = .uimessage
   _clock_started = .int
@@ -47,9 +50,10 @@ frontier_model_executor: class implements .uiansiexecutor
     arg driver = .string, model = .string
     _driver = driver
     _model = model
-    _pool = .taskpool.local(1, 2)
+    _pool = .taskpool.local(2, 4)
     _scope = .taskscope.collectall(_pool, -1)
-    _busy = 0
+    _staff_busy = 0
+    _role_busy = 0
     _clock_busy = 0
     _closed = 0
     _pending = .uimessage("", .uipayload())
@@ -65,19 +69,29 @@ frontier_model_executor: class implements .uiansiexecutor
       return 1
     end
     if effect.name() \= "campaign.staff.interpret" & effect.name() \= "campaign.role.decide" then return 0
-    if _closed | _busy then do
+    if _closed | (effect.name() = "campaign.staff.interpret" & _staff_busy) | (effect.name() = "campaign.role.decide" & _role_busy) then do
       body = .uipayload()
-      call body.put_text("code", "model_busy")
-      call body.put_text("message", "The staff is still preparing a reply")
+      code = "staff_model_busy"
+      if effect.name() = "campaign.role.decide" then code = "role_model_busy"
+      call body.put_text("code", code)
+      call body.put_text("message", "This model role is still preparing a reply")
       _pending = .uimessage("ui.effect.failed", body, effect.target(), "event", effect.request_id(), effect.session_id())
       return 1
     end
-    _effect = effect
-    _task = _scope.submit(task .frontier_llm_work(_driver, _model), .channelvalue.string_value(effect.body().text("prompt")))
-    _busy = 1
+    if effect.name() = "campaign.staff.interpret" then do
+      _staff_effect = effect
+      _staff_task = _scope.submit(task .frontier_llm_work(_driver, _model), .channelvalue.string_value(effect.body().text("prompt")))
+      _staff_busy = 1
+    end
+    else do
+      _role_effect = effect
+      _role_task = _scope.submit(task .frontier_llm_work(_driver, _model), .channelvalue.string_value(effect.body().text("prompt")))
+      _role_busy = 1
+    end
     return 1
 
   poll: method = .uimessage
+    result = .completion
     if _pending.name() \= "" then do
       response = _pending
       _pending = .uimessage("", .uipayload())
@@ -91,35 +105,53 @@ frontier_model_executor: class implements .uiansiexecutor
         return .uimessage("campaign.clock.pulsed", .uipayload(), _clock_effect.target(), "event", _clock_effect.request_id(), _clock_effect.session_id())
       end
     end
-    if \_busy then return .uimessage("", .uipayload())
-    result = _task.wait(0)
+    if _staff_busy then do
+      result = _staff_task.wait(0)
+      if result.available() then do
+        _staff_busy = 0
+        return completion(_staff_effect, result)
+      end
+    end
+    if \_role_busy then return .uimessage("", .uipayload())
+    result = _role_task.wait(0)
     if \result.available() then return .uimessage("", .uipayload())
-    _busy = 0
+    _role_busy = 0
+    return completion(_role_effect, result)
+
+  completion: method = .uimessage
+    arg effect = .uimessage, result = .completion
     body = .uipayload()
+    code = .string
     name = "campaign.staff.interpreted"
-    if _effect.name() = "campaign.role.decide" then name = "campaign.role.decided"
+    if effect.name() = "campaign.role.decide" then name = "campaign.role.decided"
     if \result.succeeded() then do
       name = "ui.effect.failed"
-      call body.put_text("code", "model_task_failed")
+      code = "staff_model_task_failed"
+      if effect.name() = "campaign.role.decide" then code = "role_model_task_failed"
+      call body.put_text("code", code)
       call body.put_text("message", left(result.message(), 512))
     end
     else do
       wire = result.value().as_string()
       if jsonget(wire, "ok") \= "1" then do
         name = "ui.effect.failed"
-        call body.put_text("code", "model_failed")
+        code = "staff_model_failed"
+        if effect.name() = "campaign.role.decide" then code = "role_model_failed"
+        call body.put_text("code", code)
         call body.put_text("message", left(jsonget(wire, "error"), 512))
       end
       else call body.put_text("response", jsonget(wire, "text"))
     end
-    return .uimessage(name, body, _effect.target(), "event", _effect.request_id(), _effect.session_id())
+    return .uimessage(name, body, effect.target(), "event", effect.request_id(), effect.session_id())
 
   close: method = .void
     if _closed then return
     _closed = 1
-    if _busy then call _task.cancel(.channelvalue.string_value("terminal closed"))
+    if _staff_busy then call _staff_task.cancel(.channelvalue.string_value("terminal closed"))
+    if _role_busy then call _role_task.cancel(.channelvalue.string_value("terminal closed"))
     call _scope.abort(.channelvalue.string_value("terminal closed"))
     call _pool.close()
-    _busy = 0
+    _staff_busy = 0
+    _role_busy = 0
     _clock_busy = 0
     return

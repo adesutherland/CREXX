@@ -7,6 +7,8 @@ import ui_contract
 import space_campaign_frontier_ui
 
 caps = .uicapabilities()
+decisions = .int
+prompt = .string
 call caps.enable("campaign.llm")
 call caps.enable("campaign.clock")
 session = make_frontier_session("frontier-ui-test", caps)
@@ -38,6 +40,14 @@ call check(session.complete(reply) = 0, "staff completion refused")
 call check(session.complete(reply) = -1, "duplicate staff completion admitted")
 call check(session.pump() = 1, "staff completion not processed")
 call check(pos("Proposed: survey", label(session, "proposal")) > 0, "proposal not shown")
+do index = 1 to 3
+  call check(session.invoke("campaign.details") = 0, "proposal file navigation refused")
+  call check(session.pump() = 1, "proposal file navigation failed")
+end
+call check(pos("Proposed order", label(session, "detail-heading")) > 0, "proposal file missing")
+call check(row(session, "detail-dispatch") \= row(session, "quit"), "proposal dispatch overlapped Quit")
+call check(session.invoke("campaign.board") = 0, "proposal board return refused")
+call check(session.pump() = 1, "proposal board return failed")
 call check(session.invoke("campaign.approve") = 0, "approval not admitted")
 call check(session.pump() = 1, "approval not processed")
 view = session.view()
@@ -52,6 +62,76 @@ call check(pos("Survey first", label(session, "detail1")) > 0, "staff advice fil
 call check(session.invoke("campaign.board") = 0, "board return not admitted")
 call check(session.pump() = 1, "board return not processed")
 call check(pos("Orders dispatched: 1", label(session, "orders")) > 0, "dispatch status missing from board")
+call edit(session, "Send Arden Squadron to survey Nadir and report the yield")
+call check(session.invoke("campaign.interpret") = 0, "second staff request not admitted")
+call check(session.pump() = 1, "second staff request not processed")
+request = session.take_effect()
+body = .uipayload()
+call body.put_text("response", '{"advice":"Use the second squadron to compare the claims. Retain a return fuel margin and request a dated yield report before committing the transport to a mining site.","squadron":2,"mission":"survey","destination":3,"reason":"Survey Nadir and report the yield"}')
+call check(session.complete(.uimessage("campaign.staff.interpreted", body, request.target(), "event", request.request_id(), request.session_id())) = 0, "second staff answer refused")
+call check(session.pump() = 1, "second staff answer not processed")
+call check(session.invoke("campaign.staffdesk") = 0, "staff desk not admitted")
+call check(session.pump() = 1, "staff desk not opened")
+call check(pos("compare the claims", label(session, "staff-advice1")) > 0, "staff desk omitted advice")
+call check(label(session, "staff-advice2") \= "", "staff desk did not wrap long advice")
+call check(pos("survey squadron 2", label(session, "staff-proposal1")) > 0, "staff desk omitted full proposal")
+call check(label(session, "staff-dispatch") = "Dispatch order", "staff desk lacks dispatch control")
+call check(session.invoke("campaign.approve") = 0, "second order not admitted")
+call check(session.pump() = 1, "second order not processed")
+call check(session.invoke("campaign.orders") = 0, "orders docket not admitted")
+call check(session.pump() = 1, "orders docket not shown")
+call check(pos("Order 1", label(session, "docket1")) > 0, "first order vanished from docket")
+call check(pos("Order 2", label(session, "docket2")) > 0, "second order missing from docket")
+call check(row(session, "detail-later") \= row(session, "detail-board"), "order navigation overlapped board return")
+call check(pos("Arden", label(session, "detail1")) > 0 | pos("squadron 2", label(session, "detail1")) > 0, "selected order detail missing")
+call check(session.invoke("campaign.order_earlier") = 0, "earlier order command refused")
+call check(session.pump() = 1, "earlier order not selected")
+call check(pos("squadron 1", label(session, "detail1")) > 0, "earlier order detail missing")
+
+invalid = make_frontier_session("frontier-invalid-draft-test", caps)
+call edit(invalid, "Survey Kestrel")
+call check(invalid.invoke("campaign.interpret") = 0, "invalid draft setup not admitted")
+call check(invalid.pump() = 1, "invalid draft setup not processed")
+request = invalid.take_effect()
+body = .uipayload()
+call body.put_text("response", '{"advice":"Survey first","squadron":1,"mission":"survey","destination":2,"reason":"Check Kestrel"}')
+call check(invalid.complete(.uimessage("campaign.staff.interpreted", body, request.target(), "event", request.request_id(), request.session_id())) = 0, "invalid draft setup reply refused")
+call check(invalid.pump() = 1, "invalid draft setup reply not processed")
+call edit(invalid, copies("x", 513))
+call check(pos("No proposed order", label(invalid, "proposal")) > 0, "invalid edit retained old proposal")
+call check(invalid.invoke("campaign.approve") = 0, "invalid approval command refused")
+call check(invalid.pump() = 1, "invalid approval command not processed")
+call check(pos("No current staff proposal", label(invalid, "notice")) > 0, "invalid edit dispatched old proposal")
+call edit(invalid, "What is the current situation?")
+call check(invalid.invoke("campaign.interpret") = 0, "advice request not admitted")
+call check(invalid.pump() = 1, "advice request not processed")
+request = invalid.take_effect()
+body = .uipayload()
+call body.put_text("response", '{"advice":"No courier reports have arrived; the three leads remain unconfirmed."}')
+call check(invalid.complete(.uimessage("campaign.staff.interpreted", body, request.target(), "event", request.request_id(), request.session_id())) = 0, "advice-only answer refused")
+call check(invalid.pump() = 1, "advice-only answer not processed")
+call check(pos("no order was proposed", label(invalid, "notice")) > 0, "advice-only answer treated as error")
+call edit(invalid, "Should Arden sail immediately?")
+call check(invalid.invoke("campaign.interpret") = 0, "clarification request not admitted")
+call check(invalid.pump() = 1, "clarification request not processed")
+request = invalid.take_effect()
+body = .uipayload()
+call body.put_text("response", '{"clarification":"Which system should Arden survey first, and is preserving its return fuel more important than reaching a disputed lead before the League?"}')
+call check(invalid.complete(.uimessage("campaign.staff.interpreted", body, request.target(), "event", request.request_id(), request.session_id())) = 0, "clarification answer refused")
+call check(invalid.pump() = 1, "clarification answer not processed")
+call check(invalid.invoke("campaign.staffdesk") = 0, "clarification desk not admitted")
+call check(invalid.pump() = 1, "clarification desk not opened")
+call check(pos("CLARIFICATION", label(invalid, "staff-advice-heading")) > 0, "clarification not distinguished from old advice")
+call check(pos("Which system", label(invalid, "staff-advice1")) > 0, "clarification question not shown")
+call check(label(invalid, "staff-advice2") \= "", "long clarification question was truncated")
+call edit(invalid, copies("abcdefghijklmnopqrstuv ", 21) || "FINAL WORD")
+call check(invalid.invoke("campaign.details") = 0, "long instruction file not admitted")
+call check(invalid.pump() = 1, "long instruction file not opened")
+call check(label(invalid, "detail-more") = "More text", "long instruction silently truncated")
+call check(invalid.invoke("campaign.text_more") = 0, "more text command refused")
+call check(invalid.pump() = 1, "more text command not processed")
+call check(pos("FINAL WORD", details(invalid)) > 0, "last words of instruction inaccessible")
+call check(label(invalid, "detail-start") = "Start text", "long text has no return navigation")
 
 stale = make_frontier_session("frontier-stale-test", caps)
 call edit(stale, "Survey Kestrel")
@@ -75,6 +155,17 @@ role_request = turn.take_effect()
 call check(role_request.name() = "campaign.role.decide", "League opening decision missing")
 call check(pos("League headquarters", role_request.body().text("prompt")) > 0, "wrong opening role")
 call check(pos('"side":2', role_request.body().text("prompt")) > 0, "League role lacks own side briefing")
+call edit(turn, "What has headquarters learned so far?")
+call check(turn.invoke("campaign.interpret") = 0, "staff unavailable during officer turn")
+call check(turn.pump() = 1, "mid-turn staff request not processed")
+staff_request = turn.take_effect()
+call check(staff_request.name() = "campaign.staff.interpret", "mid-turn staff effect missing")
+body = .uipayload()
+call body.put_text("response", '{"advice":"No new reports have arrived since opening."}')
+call check(turn.complete(.uimessage("campaign.staff.interpreted", body, staff_request.target(), "event", staff_request.request_id(), staff_request.session_id())) = 0, "mid-turn staff reply refused")
+call check(turn.pump() = 1, "mid-turn staff reply not processed")
+call check(pos("Tick 0", label(turn, "clock")) > 0, "staff discussion advanced the tick")
+call check(pos("no order was proposed", label(turn, "notice")) > 0, "mid-turn staff advice missing")
 role_body = .uipayload()
 call role_body.put_text("response", '{"reason":"Open at the nearest claim","orders":[{"squadron":3,"mission":"survey","destination":4,"reason":"Survey Hallow before committing the rig"}]}')
 role_reply = .uimessage("campaign.role.decided", role_body, role_request.target(), "event", role_request.request_id(), role_request.session_id())
@@ -109,32 +200,66 @@ call check(turn.pending() = 0, "quiet tick left unnecessary model requests")
 call check(turn.invoke("campaign.next") = 0, "second tick not admitted")
 call check(turn.pump() = 1, "second tick not prepared")
 captains = 0
-do decisions = 1 to 20
+retry_stage = 0
+summaries = 0
+do decisions = 1 to 25
   if pos("closed", label(turn, "notice")) > 0 then leave
   role_request = turn.take_effect()
-  call check(role_request.name() = "campaign.role.decide", "material officer decision missing")
+  call check(role_request.name() = "campaign.role.decide", "material officer decision missing: " || role_request.name() || " / " || label(turn, "notice"))
   prompt = role_request.body().text("prompt")
   role_body = .uipayload()
-  if pos("travelling commodore", prompt) > 0 then
-    call role_body.put_text("response", '{"orders":[]}')
+  if pos("travelling commodore", prompt) > 0 then do
+    commander_json = commander_response(prompt)
+    summaries = summaries + jsoncount(commander_json, "summaries")
+    call role_body.put_text("response", commander_json)
+  end
   else do
     call check(pos("ship's captain", prompt) > 0, "unknown officer role")
     call check(pos("UCS Vigilant", prompt) = 0, "League captain saw a Union hull name")
-    captains = captains + 1
-    call role_body.put_text("response", '{"course":"hold","posture":"scan","destination":0,"target":0,"reason":"Observe the delivered order before manoeuvring","report":""}')
+    call check(pos("otherwise use an empty report", prompt) > 0, "captain briefing invites routine reports")
+    if retry_stage = 0 then do
+      retry_stage = 1
+      call role_body.put_text("response", '{course')
+    end
+    else if retry_stage = 1 then do
+      call check(pos("Syntax error: return one valid JSON object", prompt) > 0, "referee did not identify captain syntax error")
+      call check(pos("Tick 2", label(turn, "clock")) > 0, "captain syntax correction advanced tick")
+      retry_stage = 2
+      call role_body.put_text("response", '{"course":"jump","posture":"scan","destination":2,"target":0,"reason":"Jump immediately","report":""}')
+    end
+    else if retry_stage = 2 then do
+      call check(pos("too close to the system", prompt) > 0, "referee unable reason not given privately to captain")
+      call check(pos("Tick 2", label(turn, "clock")) > 0, "captain clarification advanced tick")
+      retry_stage = 3
+      call role_body.put_text("response", '{"help":"jump"}')
+    end
+    else do
+      if retry_stage = 3 then do
+        call check(pos("Jump requires outer zone 3", prompt) > 0, "captain help answer missing")
+        retry_stage = 4
+        call role_body.put_text("response", '{"course":"hold","posture":"scan","destination":0,"target":0,"reason":"Observe the delivered order before manoeuvring","report":"Captain sighted the assigned route; conserving fuel pending survey."}')
+      end
+      else call role_body.put_text("response", '{"course":"hold","posture":"scan","destination":0,"target":0,"reason":"Observe the delivered order before manoeuvring","report":""}')
+      captains = captains + 1
+    end
   end
   call check(turn.complete(.uimessage("campaign.role.decided", role_body, role_request.target(), "event", role_request.request_id(), role_request.session_id())) = 0, "officer response refused")
   call check(turn.pump() = 1, "officer response not processed")
 end
 call check(pos("closed", label(turn, "notice")) > 0, "second tick did not close")
 call check(captains >= 3, "delivered League orders did not wake captains")
+call check(retry_stage = 4, "captain did not resolve with referee in same tick")
+summaries = summaries + advance_day(turn, 6)
+summaries = summaries + advance_day(turn, 10)
+summaries = summaries + advance_day(turn, 14)
+call check(summaries > 0, "commodore never sent a source-linked report to headquarters")
 
 failed = make_frontier_session("frontier-failure-test", caps)
 call check(failed.invoke("campaign.next") = 0, "failure setup not admitted")
 call check(failed.pump() = 1, "failure setup not processed")
 old = failed.take_effect()
 body = .uipayload()
-call body.put_text("code", "model_unavailable")
+call body.put_text("code", "role_model_unavailable")
 call body.put_text("message", "provider failed")
 call check(failed.complete(.uimessage("ui.effect.failed", body, old.target(), "event", old.request_id(), old.session_id())) = 0, "model failure not admitted")
 call check(failed.pump() = 1, "model failure not processed")
@@ -155,6 +280,53 @@ edit: procedure = .void
   call check(session.pump() = 1, "instruction edit not processed")
   return
 
+advance_day: procedure = .int
+  arg session = .uisession, target = .int
+  summaries = 0
+  call check(session.invoke("campaign.day") = 0, "four-tick advance not admitted")
+  call check(session.pump() = 1, "four-tick advance not processed")
+  do decision = 1 to 120
+    if pos("Tick " || target, label(session, "clock")) > 0 & session.pending() = 0 then leave
+    request = session.take_effect()
+    call check(request.name() = "campaign.role.decide", "four-tick advance left an unexpected effect")
+    answer = .uipayload()
+    if pos("ship's captain", request.body().text("prompt")) > 0 then
+      call answer.put_text("response", '{"course":"hold","posture":"scan","destination":0,"target":0,"reason":"Observe and preserve the ship","report":""}')
+    else do
+      prompt = request.body().text("prompt")
+      response = '{"orders":[]}'
+      if pos("travelling commodore", prompt) > 0 then do
+        response = commander_response(prompt)
+        summaries = summaries + jsoncount(response, "summaries")
+      end
+      call answer.put_text("response", response)
+    end
+    call check(session.complete(.uimessage("campaign.role.decided", answer, request.target(), "event", request.request_id(), request.session_id())) = 0, "four-tick officer response refused")
+    call check(session.pump() = 1, "four-tick officer response not processed")
+    call check(pos("briefing exceeds", label(session, "notice")) = 0, "role prompt exceeded the model limit")
+  end
+  call check(pos("Tick " || target, label(session, "clock")) > 0, "Next day did not stop after four ticks")
+  call check(pos("PAUSED", label(session, "clock")) > 0, "Next day continued in live mode")
+  call check(session.pending() = 0, "Next day left an unwanted timer or officer request")
+  return summaries
+
+commander_response: procedure = .string
+  arg prompt = .string
+  marker = "Unforwarded captain-report inbox IDs: ["
+  marker_at = pos(marker, prompt)
+  if marker_at = 0 then return '{"orders":[],"summaries":[]}'
+  first_id = marker_at + length(marker)
+  after_id = pos("]", prompt, first_id)
+  ids = substr(prompt, first_id, after_id - first_id)
+  if ids = "" then return '{"orders":[],"summaries":[]}'
+  ids = translate(ids, " ", ",")
+  response = '{"orders":[],"summaries":['
+  do report_index = 1 to words(ids)
+    if report_index > 1 then response = response || ','
+    response = response || '{"source_report_id":' || word(ids, report_index) || ',"text":"Captain report forwarded to headquarters","reason":"Source-linked operational update"}'
+  end
+  return response || ']}'
+
 label: procedure = .string
   arg session = .uisession, id = .string
   view = session.view()
@@ -162,6 +334,22 @@ label: procedure = .string
     if view.node_id(index) = id then return view.node_text(index)
   end
   return ""
+
+row: procedure = .int
+  arg session = .uisession, id = .string
+  view = session.view()
+  do index = 1 to view.count()
+    if view.node_id(index) = id then return view.node_row(index)
+  end
+  return -1
+
+details: procedure = .string
+  arg session = .uisession
+  result = ""
+  do index = 1 to 9
+    result = result || label(session, "detail" || index)
+  end
+  return result
 
 check: procedure = .void
   arg valid = .int, message = .string
