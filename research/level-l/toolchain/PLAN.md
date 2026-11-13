@@ -26,7 +26,7 @@ and its two adapters, separately from assembler construction.
 The compiler-prepared inlining increment below selects one bounded compiler IR
 consumer and a mechanical linker adapter. Assembler/optimization-level selection
 remains separate; the general RXAS inliner implementation stays stopped, with
-only the bounded feasibility review selected below.
+the completed bounded feasibility review below selecting no full restart.
 
 The generic and target APIs have different owners and qualification boundaries.
 [IR design](../../../langtools/doc/ir-design.md) owns generic records, graph and
@@ -41,25 +41,27 @@ checkpoint**. Limited loop/root expansion and crossed runtime-correct fallback
 work; useful completed crossed cleanup at default 10M fails. A constrained
 hot-selector prototype retained its selected call, so a genuinely simple
 contract-only linker alternative was **not evaluated at that checkpoint**. Preserve
-closed research separately. The bounded review below assesses the current cost
-and useful shape of three existing targets; it does not select a full restart.
+closed research separately. The completed bounded review below assesses the
+current cost and useful shape of three existing targets and supports the
+continued stop; it does not select a full restart.
 The separately selected compiler-prepared approach below does not resume that
 implementation or reuse its proof/admission path. This is not a claim of
 mathematical impossibility.
 Reconsidering the general inliner requires an order-of-magnitude practical cost
 improvement, not incremental shared-library gains alone. That is a reconsideration
 threshold, not a newly commissioned benchmark or optimization campaign. Shared
-repairs may help a future lightweight linker; the bounded review must establish
-their actual effect rather than assume that benefit.
+repairs may help a future lightweight linker; this bounded assessment does not
+establish that future design.
 
 <a id="current-action--bounded-cost-and-inliner-feasibility"></a>
 
-## Current action — bounded cost repair and old-inliner feasibility
+## Completed action — bounded cost repair and old-inliner feasibility
 
-**Step 1 done; step 2 ready.** Starting from the qualified
-`02e412287` baseline and its matching prepared compiler/import/VM assets, first
-diagnose one current costly assembler input with one ordinary control. Then
-assess the old inliner's existing simple-loop, root-tail and crossed targets.
+**Done — selected bounded research assessment; the general inliner stays stopped.**
+Starting from the qualified `02e412287` baseline and matching prepared
+compiler/import/VM assets, the two blocks qualify one coherent assembler
+execution-cost repair and assess the old inliner's existing simple-loop,
+root-tail and crossed targets.
 The completed five-repair SCALE increment below stays qualified and unchanged.
 Preserve the pre-existing inliner source/test WIP; it is neither part of the
 baseline result nor permission for incidental editing.
@@ -99,6 +101,30 @@ old stop remains justified. This selects no wider inliner restart, private proof
 machinery, new semantic guards or weakening of published duties. All unmet
 INL/DEMAND/CP criteria and the full-restart decision gate remain open.
 
+**Step-2 outcome — bounded feasibility complete; continued stop.** Original,
+handwritten and generated runtime oracles pass on the fixed Release VM with
+native assembly optimization disabled. Loop instructions/registers match the
+hand target after inline-label alpha-renaming; only empty labels and diagnostic
+maps differ. Root-tail cleanup completes but retains redundant `SETNUMDGTS`,
+copies and constant-selector branches: restoration requests may-write facts,
+not preservation, and later cleanup keeps redundant setters. The hand target
+is valid; published semantics demand no additional context restoration.
+
+Crossed retains valid expanded fallback, with the child call kept by its
+no-normal-return check. The first COMPONENTS candidate fails in `target.cfg`
+label validation during draft finish/module preparation. Failed-draft counters
+report remaining child caps, not completed measured work or RAM. The observer
+does not distinguish five label guards; exact subguard, exclusive normalization/
+expansion CPU and refused-child actual work remain unknown. Construction and
+cleanup are separated sufficiently for this bounded decision, not a complete
+diagnosis or useful crossed-cleanup acceptance. No further trace/test is selected.
+
+Retain reviewed checkpoints `b638c65de` and `68196aaed`; adoption/reversal refreshes
+affected import metadata and native-inlined callers together. The isolated
+assessment image used unchanged inliner WIP; all eight WIP paths remain outside
+baseline qualification. No inliner source was repaired; the full-corpus/two-generation
+gate was not rerun at this head. Stage 3 remains uncommissioned.
+
 Reuse current exact baselines and prepared dependencies. For a selected repair,
 review source and representative emitted RXAS early, then run only affected
 kernel/service checks, relevant finite family groups and these hand targets.
@@ -115,13 +141,13 @@ owning contracts, without timing tables, log archives or new run reports.
 |---|---|
 | **COSTNEXT-AC01 — current causal evidence** | One costly input and ordinary control establish the current hot source/rule/demand chain, including the LFAST-BIF audit, with stage costs and logical/process metrics distinguished. **Done for the bounded step-1 profile.** |
 | **COSTNEXT-AC02 — one bounded disposition** | At most one coherent shared/source repair has independent semantic/emitted review, affected correctness and a matched ordinary Release comparison; alternatively an evidenced negative candidate records why no repair is selected. No fee-only, cap, disabled-family or output-quality substitute. **Done: the closed-tag repair is locally qualified.** |
-| **COSTNEXT-AC03 — old-inliner feasibility** | The three existing targets retain independent semantic/shape oracles and unchanged allowances; preparation, normalization, expansion and cleanup costs support an explicit feasibility or continued-stop conclusion. No wider INL acceptance is inferred. **Ready; todo after the step-1 commit.** |
-| **COSTNEXT-AC04 — recoverable bounded closeout** | Keep selected edits and negative findings reviewable, update owning limits, preserve the qualified baseline/WIP and state any rebuild/reversal boundaries. Report selected checks and exclusions without claiming full corpus, platform, production or inliner qualification. **Open through step-2 closeout.** |
+| **COSTNEXT-AC03 — old-inliner feasibility** | The three existing targets retain independent semantic/shape oracles and unchanged allowances; preparation, normalization, expansion and cleanup costs support an explicit feasibility or continued-stop conclusion. No wider INL acceptance is inferred. **Done for the bounded assessment: continue the general-inliner stop, with unresolved subphase attribution explicit.** |
+| **COSTNEXT-AC04 — recoverable bounded closeout** | Keep selected edits and negative findings reviewable, update owning limits, preserve the qualified baseline/WIP and state any rebuild/reversal boundaries. Report selected checks and exclusions without claiming full corpus, platform, production or inliner qualification. **Done for this bounded closeout; reviewed checkpoints, recovery boundaries and remaining limits are recorded above.** |
 
 | Stable step | Status and dependencies |
 |---|---|
-| **COSTNEXT-STEP01** | **Done:** fresh two-input diagnosis/LFAST-BIF audit, one coherent closed-tag repair, independent source/emitted review, matched Release comparison and finite affected QA; serves AC01–02/04 without closing AC04. |
-| **COSTNEXT-STEP02** | **Ready; todo after the step-1 commit:** assess the three existing old-inliner hand targets and separated stage costs; report feasibility without restarting the wider programme; serves AC03–04. |
+| **COSTNEXT-STEP01** | **Done:** fresh two-input diagnosis/LFAST-BIF audit, one coherent closed-tag repair, independent source/emitted review, matched Release comparison and finite affected QA; serves AC01–02/04. |
+| **COSTNEXT-STEP02** | **Done:** the three existing old-inliner targets pass their runtime oracles; the loop matches the executable hand target, while root staging and crossed cleanup refusal support continued stop. Construction/cleanup boundaries and remaining attribution limits are explicit; serves AC03–04 without restarting the wider programme. |
 | **COSTNEXT-STEP03** | **Future; not commissioned:** the next aggregate getter/copy capability checkpoint remains [RXAS-AGGREGATE-COPY-01](../../../performance/ROADMAP.md#candidate-detail-and-deferred-ideas), separate from native [LB-COPY-01](../../../docs/ROADMAP.md#level-b-aggregate-copying-and-checked-borrows-proposal). Select its design/implementation and independent positive/retained-copy duties separately. Reserve complete actual-source two-generation qualification for that later checkpoint; it is not an exit criterion or implementation request for STEP01–02. |
 
 <a id="current-action--shared-scaling-investigation"></a>
@@ -584,10 +610,10 @@ separate ownership/assignment design; no integer/string mirrors or new B enum
 syntax are selected. The current repair retains canonical string statuses.
 
 The bounded matched G/costly-input and affected finite checks pass. This
-performance block is complete; proceed to the separate three-target feasibility
-step. No additional profile, full-corpus, two-generation or sanitizer campaign
-was selected by this extension. It remains the one coherent closed-tag repair
-under COSTNEXT-STEP01, within the existing
+performance block and the separate three-target feasibility assessment above
+are complete. No additional profile, full-corpus, two-generation or sanitizer
+campaign was selected by this extension. It remains the one coherent closed-tag
+repair under COSTNEXT-STEP01, within the existing
 [LEVEL-L-RXAS-COST-01 activity](../../../performance/ROADMAP.md); no additional
 performance plan or broad qualification campaign is selected.
 
@@ -2414,10 +2440,10 @@ foundation completion does not certify the whole experimental checkout.
 
 ## Selected standalone inliner outcome
 
-Stopped/incomplete; only the
+Stopped/incomplete; the completed
 [bounded three-target feasibility review](#current-action--bounded-cost-and-inliner-feasibility)
-is selected. No wider tuning, withdrawal or qualification task is active. Approved
-five exit duties, M1–M3 and still-unmet **INL-AC01–09, DEMAND-AC01–04,
+supports continued stop. No wider tuning, withdrawal or qualification task is
+active. Approved five exit duties, M1–M3 and still-unmet **INL-AC01–09, DEMAND-AC01–04,
 CP-AC01–04** remain explicit in the
 [closed research architecture](doc/inlining.md#unmet-standalone-acceptance--retained-ids).
 Finite completed scalar controls are not whole-outcome acceptance, and stopping
@@ -2429,7 +2455,7 @@ not algorithm acceptance. CP04 does not evaluate a simple contract-only linker.
 The former IN2 steps are stopped research: STEP01–03 initial scalar service/witness
 controls completed locally; STEP04–06 wider call/duty/adapter/whole-outcome work
 remains incomplete. EFF/SIM/SDK selected capabilities do not close wider INL or
-CPU acceptance. The newly selected bounded review changes none of those statuses
+CPU acceptance. The completed bounded review changes none of those statuses
 or semantic duties. No research experiment drives new baseline obligations.
 
 The distinct [compiler-prepared increment](#current-action--compiler-prepared-inlining)

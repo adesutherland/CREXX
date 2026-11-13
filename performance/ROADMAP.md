@@ -186,8 +186,15 @@ This is not a repository-wide BIF purge or a native compiler change. The
 [owning LFAST-BIF record](../research/level-l/toolchain/PLAN.md#lfast-bif-01)
 keeps the three dynamic policy-name searches explicit and owns the unselected
 LFAST-POLICY-INDEX-01 and LFAST-STATUS-CODE-01 options. COSTNEXT's bounded
-three-target old-inliner feasibility step is ready; wider inliner acceptance,
-aggregate getter/copy implementation and full integration remain separate.
+three-target old-inliner feasibility assessment is complete and supports
+continued stop. Runtime oracles pass and the loop matches the executable hand
+target after label renaming; root staging and crossed candidate-render refusal
+remain. The exact label subguard, exclusive subphase CPU and refused-child
+actual work are unresolved; failed child caps are not measured work or RAM.
+The separate reviewed source checkpoints and unchanged inliner WIP retain their
+recovery/qualification boundaries in the plan. Wider INL/DEMAND/CP acceptance,
+aggregate getter/copy implementation and full self-build qualification at this
+head are not established or selected by this bounded closeout.
 
 The native H01 all-alias common-delta/frame-rebasing repair and VM BCTP
 ignored-overflow continuation repair are locally qualified by independent
