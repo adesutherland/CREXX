@@ -183,8 +183,16 @@ every complete public query or optimization request. The
 [selected scaling increment](../../research/level-l/toolchain/PLAN.md#current-action--shared-scaling-investigation)
 owns LFAST-PROJECTION-01's consumer qualification and practical acceptance.
 
-The initial storage/component translation retains native recursive descent,
-with an explicit 1024-depth refusal and charged scratch high-water. Storage
+Component resolution uses depth-first continuations in one reusable integer
+arena. Suspended unchanged-transfer, MAY and JOIN frames preserve the original
+cache/publication order and same-ordinal storage-PHI correlation. Nested guard
+or captured-source queries append above their caller's saved cursor; every
+needed frame scalar is restored before its slots can be reused. Normal and
+refused exits restore that cursor, without copying the arena. Frame growth and
+scheduling/resumption debit the same work/storage owner before use. Long
+component histories therefore do not consume recursive call depth.
+Storage, truth and their mixed helper reentry retain the explicit 1024-depth
+guard and charged scratch high-water. Storage
 support and COPY/PHI proof traversals are generation-marked and bounded. Public
 queries and publication validate the exact frozen index; private numeric cache
 primitives do not repeatedly validate its module/profile. `tighten` only lowers
@@ -232,13 +240,16 @@ open qualification; these component results do not close broader acceptance.
 Persistent `metrics(name)` reads already-held inventory and traversal counters;
 it neither requests facts nor spends analysis work/storage. Partial counters
 remain readable after resource refusal while the exact input owner is live.
-Storage/value request counts include recursive resolver attempts, cache hits
+Storage/value request counts include logical resolver attempts (including
+internally scheduled component dependencies), cache hits
 and misses describe actual lookups, and parent/join-input counts describe actual
 dependency traversals. Storage-support, COPY/PHI proof and projection visits,
 cache probes, MAY versions and allocated phi operands are separate aggregates.
 These counts can be emitted through the existing passive request recorder;
 observation adds no graph demand or proof authority. The held counter fields
 share the kernel's normal fixed storage fee in observer ON and OFF execution.
+`depth.highwater` counts remaining recursive/reentrant resolver activations,
+not the length of the explicit component continuation path.
 
 `uniquebase(storage)` exposes the same charged, generation-marked storage walk
 used internally: one BASE through a possibly cyclic phi returns that BASE ID;

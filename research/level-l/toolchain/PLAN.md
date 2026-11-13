@@ -314,6 +314,25 @@ The [persistent API account](../../../langtools/doc/ir-design.md) owns the share
 contract; the selected scaling increment above keeps complete consumer and
 two-generation practical acceptance open.
 
+**SCALE component-continuation repair — implemented, scoped checks complete.**
+The bounded owner trace isolates the core refusal to component-history
+traversal through TRANSFER/JOIN dependencies, including changing storage-PHI
+coordinates. Replace that recursive traversal with a shared depth-first
+continuation engine, preserving exact triple-cache lookup/rechecks, provisional
+JOIN/MAY publication, child ordering and same-ordinal storage correlation.
+One reusable, charged integer arena retains suspended transfer, MAY and JOIN
+frames; nested guard/source queries append above the caller's saved cursor
+without copying its arena. Restore the cursor on normal/refused exits and
+publish no failed result. Ordinary work/storage limits and the remaining
+storage/guard recursion bound stay unchanged; this is not a depth-cap increase.
+An independent deep mixed-state constant witness, existing alias/cycle/guard/
+refusal controls, public service, eight finite family groups and retained SSA
+confidence panel pass at unchanged ordinary allowances. Representative completed
+outputs remain byte-identical. The frozen Release core and complete
+self-application practical checks remain open. Separately assess the identified eager call-window/
+domain use census after the capability barrier is removed; do not infer that
+flattening recursion alone resolves the remaining dense-demand cost.
+
 ### Follow-up after the current build checks
 
 **LFAST-BIF-01 — todo; starts AFTER the current 63-module, two-generation

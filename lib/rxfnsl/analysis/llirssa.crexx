@@ -879,6 +879,8 @@ persistent: class
   _valuecache = .int
   _storagephis = .int
   _valuephis = .int
+  _componentframes = .int[]
+  _componenttop = .int
   _walkmarks = .int[]
   _walkqueue = .int[]
   _walkgeneration = .int
@@ -931,8 +933,8 @@ persistent: class
     index = dereference owner
     if index.status() <> 'ok' then do; _status = 'invalid'; _message = 'LL_IR_PERSISTENT: index'; return; end
     _indexid = index.identity(); _revision = index.revision(); _schema = index.schemaid()
-    if work < 2048 | bytes < 16384 + 888 + 128 + 24 + 16 then do; _status = 'limit'; _message = 'LL_RESOURCE_LIMIT: persistent cache inventory'; return; end
-    _work = 2048; _bytes = 16384 + 888 + 128 + 24 + 16
+    if work < 2048 | bytes < 16384 + 888 + 128 + 24 + 32 then do; _status = 'limit'; _message = 'LL_RESOURCE_LIMIT: persistent cache inventory'; return; end
+    _work = 2048; _bytes = 16384 + 888 + 128 + 24 + 32
     do i = 1 to 1024; _sheads[i] = 0; _vheads[i] = 0; end
     return
   fail: method = .int
@@ -1553,102 +1555,203 @@ persistent: class
       update = _hn[update]
     end
     return 0
-  mayvalue: method = .int
-    arg state = .int, storage = .int, domain = .int, row = .int
-    if row > 0 then do; if _cm[row] then return vcanonical(_cr[row]); end
-    result = valuephi(domain,2); if result = 0 then return 0
-    _mayvalues = _mayvalues + 1
-    if row = 0 then row = addcache(2,state,storage,domain,result)
-    if row = 0 then return 0
-    _cr[row] = result; _cm[row] = 1; _cb[row] = 1
-    unknown = makevalue(1,domain); if unknown = 0 then return 0
-    _vinput[_vstart[result]] = unknown
-    _valueparents = _valueparents + 1; previous = resolvecomponent(_sp[state],storage,domain)
-    _vinput[_vstart[result] + 1] = vcanonical(previous)
-    _cb[row] = 0; return result
   resolvecomponent: method = .int
     arg state = .int, storage = .int, domain = .int
     _valuerequests = _valuerequests + 1
     if descend() = 0 then return 0
     result = componentbody(state,storage,domain); _depth = _depth - 1; return result
-  /** The native pair/triple cache is authoritative. Unchanged transfers alias
-   * the parent's ID without a READ node or an abstract reducer invocation. */
+  /** The native triple cache is authoritative. A depth-first continuation
+   * keeps component-history edges off the native stack, with one invariant
+   * domain per invocation. Actions are1ENTER,2RETURN,3JOIN-next,4MAY;5pushes
+   * a suspended TRANSFER1, MAY2 or JOIN3. Nested guards/source queries borrow
+   * a segment above this invocation's saved base, without copying the arena.
+   * Unchanged transfers publish only after their child, never a pending row. */
   componentbody: method = .int
     arg state = .int, storage = .int, domain = .int
-    row = .int; result = .int; update = .int; kind = .int; phi = .int
-    same = .int; have = .int; different = .int; i = .int; inputstorage = .int; input = .int; skipped = .int; at = .int
-    storage = tcanonical(storage)
-    if storage = 0 then do
-      row = findcache(2,0,0,domain)
-      if row > 0 then do
-        _valuehits = _valuehits + 1
-        if _cb[row] & _guarddepth > 0 then _guarduncertain = 1
-        return _cr[row]
+    row = .int; update = .int; kind = .int; phi = .int; ordinal = .int
+    same = .int; have = .int; different = .int; inputstorage = .int; input = .int; skipped = .int; at = .int
+    tag = .int; childstate = .int; top = .int; growth = .int; j = .int
+    base = _componenttop; initial = 1; action = 1; result = 0
+    do while _status = 'ok'
+      select
+        when action = 1 then do
+          /* The wrapper counted/charged the first request. Internal ENTERs
+           * retain its logical request cost without another native descent. */
+          if initial then initial = 0
+          else do
+            _valuerequests = _valuerequests + 1
+            if reserve(1) = 0 then leave
+          end
+          storage = tcanonical(storage)
+          if _status <> 'ok' then leave
+          phi = 0; ordinal = 0; same = 0; have = 0; different = 0; skipped = 0
+          if storage = 0 then do
+            row = findcache(2,0,0,domain)
+            if _status <> 'ok' then leave
+            if row > 0 then do
+              _valuehits = _valuehits + 1
+              if _cb[row] & _guarddepth > 0 then _guarduncertain = 1
+              result = _cr[row]
+            end
+            else do
+              _valuemisses = _valuemisses + 1
+              result = makevalue(1,domain); if result = 0 then leave
+              row = addcache(2,0,0,domain,result); if row = 0 then leave
+              _cb[row] = 0
+            end
+            action = 2
+          end
+          else do
+            row = findcache(2,state,storage,domain)
+            if _status <> 'ok' then leave
+            if row > 0 then do
+              _valuehits = _valuehits + 1
+              if _cb[row] & _guarddepth > 0 then _guarduncertain = 1
+              update = 0
+              if _sk[state] = 2 then do
+                update = componentupdate(state,storage,domain)
+                if _status <> 'ok' then leave
+                if update = 0 then do
+                  if clobbers(state,storage,domain) then update = -1
+                  if _status <> 'ok' then leave
+                end
+              end
+              if update < 0 then action = 4
+              else do; result = vcanonical(_cr[row]); action = 2; end
+            end
+            else do
+              _valuemisses = _valuemisses + 1
+              if _sk[state] = 2 then do
+                result = componentupdate(state,storage,domain)
+                if _status <> 'ok' then leave
+                if result = 0 then do
+                  if clobbers(state,storage,domain) then result = -1
+                  if _status <> 'ok' then leave
+                end
+                if result < 0 then action = 4
+                else if result = 0 then do
+                  tag = 1; childstate = _sp[state]; inputstorage = storage; action = 5
+                end
+                else do
+                  row = addcache(2,state,storage,domain,result); if row = 0 then leave
+                  _cb[row] = 0; result = vcanonical(result); action = 2
+                end
+              end
+              else if _sk[state] = 1 then do
+                kind = 2; if _tk[storage] <> 1 then kind = 1
+                result = makevalue(kind,domain); if result = 0 then leave
+                _vl[result] = _tl[storage]
+                row = addcache(2,state,storage,domain,result); if row = 0 then leave
+                _cb[row] = 0; action = 2
+              end
+              else do
+                phi = valuephi(domain,_scount[state]); if phi = 0 then leave
+                row = addcache(2,state,storage,domain,phi); if row = 0 then leave
+                ordinal = 1; action = 3
+              end
+            end
+          end
+        end
+        when action = 2 then do
+          if _componenttop = base then leave
+          /* Pop every held scalar before calling a helper: nested guard or
+           * source resolution may immediately reuse these retired slots. */
+          top = _componenttop - 9
+          tag = _componentframes[top]; state = _componentframes[top + 1]; storage = _componentframes[top + 2]
+          row = _componentframes[top + 3]; phi = _componentframes[top + 4]; ordinal = _componentframes[top + 5]
+          same = _componentframes[top + 6]; have = _componentframes[top + 7]
+          different = _componentframes[top + 8]; skipped = _componentframes[top + 9]
+          _componenttop = _componenttop - 10
+          if reserve(1) = 0 then leave
+          if tag = 1 then do
+            if result = 0 then leave
+            row = addcache(2,state,storage,domain,result); if row = 0 then leave
+            _cb[row] = 0; result = vcanonical(result)
+          end
+          else if tag = 2 then do
+            input = vcanonical(result); if _status <> 'ok' then leave
+            _vinput[_vstart[phi] + 1] = input; _cb[row] = 0; result = phi
+          end
+          else do
+            input = vcanonical(result); if _status <> 'ok' then leave
+            _vinput[_vstart[phi] + ordinal - 1] = input
+            if input <> phi then do
+              if have = 0 then do; same = input; have = 1; end
+              else if same <> input then different = 1
+            end
+            ordinal = ordinal + 1; action = 3
+          end
+        end
+        when action = 3 then do
+          if ordinal > _scount[state] then do
+            result = phi
+            if have & different = 0 then result = same
+            else if have = 0 then result = makevalue(1,domain)
+            if _status <> 'ok' then leave
+            if skipped then do
+              input = result; if have then input = same
+              if reserve(_scount[state]) = 0 then leave
+              do j = 1 to _scount[state]
+                if _vinput[_vstart[phi] + j - 1] = 0 then _vinput[_vstart[phi] + j - 1] = input
+              end
+            end
+            if result <> phi then _vr[phi] = result
+            result = vcanonical(result); if _status <> 'ok' then leave
+            _cr[row] = result; _cb[row] = 0; action = 2
+          end
+          else do
+            if reserve(1) = 0 then leave
+            _valuejoinvisits = _valuejoinvisits + 1
+            at = _sstart[state] + ordinal - 1; input = 1
+            if _sguard[at] > 0 then input = guardtruth(_sguard[at])
+            if _status <> 'ok' then leave
+            if input = 0 then do
+              _vinput[_vstart[phi] + ordinal - 1] = 0; skipped = 1; ordinal = ordinal + 1
+            end
+            else do
+              inputstorage = storage
+              if _tk[storage] = 3 & _tj[storage] = state then inputstorage = _tinput[_tstart[storage] + ordinal - 1]
+              tag = 3; childstate = _sinput[at]; action = 5
+            end
+          end
+        end
+        when action = 4 then do
+          if row > 0 then do
+            if _cm[row] then do; result = vcanonical(_cr[row]); action = 2; iterate; end
+          end
+          phi = valuephi(domain,2); if phi = 0 then leave
+          _mayvalues = _mayvalues + 1
+          if row = 0 then row = addcache(2,state,storage,domain,phi)
+          if row = 0 then leave
+          _cr[row] = phi; _cm[row] = 1; _cb[row] = 1
+          input = makevalue(1,domain); if input = 0 then leave
+          _vinput[_vstart[phi]] = input
+          tag = 2; childstate = _sp[state]; inputstorage = storage; action = 5
+        end
       end
-      _valuemisses = _valuemisses + 1
-      result = makevalue(1,domain)
-      row = addcache(2,0,0,domain,result); if row > 0 then _cb[row] = 0
-      return result
-    end
-    row = findcache(2,state,storage,domain)
-    if row > 0 then do
-      _valuehits = _valuehits + 1
-      if _cb[row] & _guarddepth > 0 then _guarduncertain = 1
-      if _sk[state] = 2 then do
-        update = componentupdate(state,storage,domain)
-        if update < 0 then return mayvalue(state,storage,domain,row)
-        if update = 0 then do; if clobbers(state,storage,domain) then return mayvalue(state,storage,domain,row); end
-      end
-      return vcanonical(_cr[row])
-    end
-    _valuemisses = _valuemisses + 1
-    if _sk[state] = 2 then do
-      result = componentupdate(state,storage,domain)
-      if result < 0 then return mayvalue(state,storage,domain,0)
-      if result = 0 then do
-        if clobbers(state,storage,domain) then return mayvalue(state,storage,domain,0)
-        _valueparents = _valueparents + 1; result = resolvecomponent(_sp[state],storage,domain)
-      end
-      if result = 0 then return 0
-      row = addcache(2,state,storage,domain,result); if row > 0 then _cb[row] = 0
-      return vcanonical(result)
-    end
-    if _sk[state] = 1 then do
-      kind = 2; if _tk[storage] <> 1 then kind = 1
-      result = makevalue(kind,domain); if result = 0 then return 0
-      _vl[result] = _tl[storage]
-      row = addcache(2,state,storage,domain,result); if row > 0 then _cb[row] = 0
-      return result
-    end
-    phi = valuephi(domain,_scount[state]); if phi = 0 then return 0
-    row = addcache(2,state,storage,domain,phi); if row = 0 then return 0
-    same = 0; have = 0; different = 0; skipped = 0
-    do i = 1 to _scount[state]
-      _valuejoinvisits = _valuejoinvisits + 1
-      at = _sstart[state] + i - 1
-      if _sguard[at] > 0 then do
-        if guardtruth(_sguard[at]) = 0 then do; _vinput[_vstart[phi] + i - 1] = 0; skipped = 1; iterate; end
-      end
-      inputstorage = storage
-      if _tk[storage] = 3 & _tj[storage] = state then inputstorage = _tinput[_tstart[storage] + i - 1]
-      input = resolvecomponent(_sinput[_sstart[state] + i - 1],inputstorage,domain)
-      input = vcanonical(input); _vinput[_vstart[phi] + i - 1] = input
-      if input = phi then iterate
-      if have = 0 then do; same = input; have = 1; end
-      else if same <> input then different = 1
-    end
-    result = phi
-    if have & different = 0 then result = same
-    else if have = 0 then result = makevalue(1,domain)
-    if skipped then do
-      input = result; if have then input = same
-      if reserve(_scount[state]) = 0 then return 0
-      do i = 1 to _scount[state]
-        if _vinput[_vstart[phi] + i - 1] = 0 then _vinput[_vstart[phi] + i - 1] = input
+      if action = 5 then do
+        if _componenttop > 9223372036854775797 then do
+          ignored = fail('limit','LL_RESOURCE_LIMIT: persistent component scratch'); leave
+        end
+        top = _componenttop + 10; growth = 0
+        if top > _componentframes[0] then growth = top - _componentframes[0]
+        /* One push grows by at most ten cells; all80 retained bytes and
+         * its scheduling work are reserved before mutating the arena. */
+        if reserve(1,growth * 8) = 0 then leave
+        do j = _componentframes[0] + 1 to top; _componentframes[j] = 0; end
+        top = _componenttop + 1
+        _componentframes[top] = tag; _componentframes[top + 1] = state; _componentframes[top + 2] = storage
+        _componentframes[top + 3] = row; _componentframes[top + 4] = phi; _componentframes[top + 5] = ordinal
+        _componentframes[top + 6] = same; _componentframes[top + 7] = have
+        _componentframes[top + 8] = different; _componentframes[top + 9] = skipped
+        _componenttop = _componenttop + 10
+        if tag = 1 | tag = 2 then _valueparents = _valueparents + 1
+        state = childstate; storage = inputstorage; action = 1
       end
     end
-    if result <> phi then _vr[phi] = result
-    result = vcanonical(result); _cr[row] = result; _cb[row] = 0; return result
+    _componenttop = base
+    if _status <> 'ok' then return 0
+    return result
   resolvesource: method = .int
     arg value = .int
     value = vcanonical(value)

@@ -7,7 +7,7 @@ import llirssa
 import llirssair
 
 main: procedure = .int
-  failures = orderedjoins() + guardedjoin() + projections() + cycles() + symbolicjoins() + straightchain() + roots() + typedslots() + attributepaths() + refusal()
+  failures = orderedjoins() + guardedjoin() + projections() + componentcontinuations() + cycles() + symbolicjoins() + straightchain() + roots() + typedslots() + attributepaths() + refusal()
   say 'failures=' || failures
   return failures
 
@@ -265,6 +265,56 @@ projections: procedure = .int
   failures = failures + check(native.matches(reference foreign) = 0,'projection facts reject a copied index owner')
   index = .llirgraph..index(reference source)
   failures = failures + check(native.presence(large) = 2 & native.status() = 'invalid','replaced owner refuses a formerly known projection')
+  return failures
+
+/** Independent component target:2048 transfers write domain2 while32 joins
+ * select the unchanged domain1 seed. The only domain1 leaf is constant11.
+ * The join near the seed has a true presence guard whose cold source crosses
+ * two domain3-writing transfers. Its nested component query must reuse the
+ * shared continuation arena above about2000 suspended outer frames. Storage
+ * is resolved only at ENTRY, so this does not test deep storage recursion. */
+componentcontinuations: procedure = .int
+  schema = .llir..schema(); contract = schema.finish()
+  draft = .llir..builder(contract); at = draft.synthetic('deep component continuation hand target')
+  fn = draft.function('continuations',contract.voidtype()); entry = fn.block('entry'); call entry.returnvoid(at)
+  source = draft.finish(); index = .llirgraph..index(reference source)
+  failures = check(index.status() = 'ok','component continuation topology verifies')
+  if index.status() <> 'ok' then return failures
+  native = .llirssa..persistent(reference index,'fixture.native.continuations')
+  x = native.location(fn.id()); initial = native.entry(fn.id()); seeded = native.transfer(initial,entry.id())
+  one = native.value('constant',1,11,0,0,0,0,1,1)
+  other = native.value('write',2); third = native.value('write',3)
+  call native.write(seeded,initial,x,1,one)
+  cold = native.transfer(seeded,entry.id()); call native.write(cold,seeded,x,3,third)
+  coldtail = native.transfer(cold,entry.id()); call native.write(coldtail,cold,x,3,third)
+  captured = native.value('copy',1,0,coldtail,x,1); guard = native.predicate('presence',captured)
+  current = seeded; next = .int; joined = .int
+  do i = 1 to 2048
+    next = native.transfer(current,entry.id()); call native.write(next,current,x,2,other)
+    current = next
+    if i % 64 = 0 then do
+      joined = native.join(entry.id(),2)
+      if i = 64 then call native.incoming(joined,1,current,0,guard)
+      else call native.incoming(joined,1,current)
+      call native.incoming(joined,2,seeded)
+      current = joined
+    end
+  end
+  failures = failures + check(native.freeze(),'deep component inventory freezes')
+  if native.status() <> 'ok' then do; say native.message(); return failures; end
+  base = native.storage(initial,x)
+  worklimited = native; byteslimited = native
+  value = native.component(current,base,1)
+  failures = failures + check(value = one & native.constant(value) = 11 & native.valid(),'deep mixed component provenance returns the independent constant11 target')
+  failures = failures + check(native.metrics('value.parents') = 2050 & native.metrics('value.join.inputs') = 64,'deep query schedules all2048 main and two cold-source parents plus both ordinals of each join')
+  failures = failures + check(native.source(captured) = one,'cold guarded source completes nested component continuations above the suspended outer segment')
+  valuesbefore = native.metrics('values'); cachebefore = native.metrics('value.cache')
+  requestsbefore = native.metrics('value.requests'); hitsbefore = native.metrics('value.cache.hits')
+  failures = failures + check(native.component(current,base,1) = one & native.metrics('values') = valuesbefore & native.metrics('value.cache') = cachebefore & native.metrics('value.requests') = requestsbefore + 1 & native.metrics('value.cache.hits') = hitsbefore + 1,'warm deep component query reuses its completed cache without reconstructing frames')
+  ignored = worklimited.tighten(512,67108864); refused = worklimited.component(current,base,1)
+  failures = failures + check(ignored & refused = 0 & worklimited.status() = 'limit' & worklimited.metrics('value.parents') > 0 & native.constant(value) = 11 & native.valid(),'in-flight component work refusal preserves the successful independent owner')
+  ignored = byteslimited.tighten(1000000,4096); refused = byteslimited.component(current,base,1)
+  failures = failures + check(ignored & refused = 0 & byteslimited.status() = 'limit' & byteslimited.metrics('value.parents') > 0 & native.constant(value) = 11 & native.valid(),'in-flight continuation growth refusal publishes no value or damage to the held owner')
   return failures
 
 /** The unchanged loop value is a trivial cyclic phi. A distinct cyclic term
