@@ -84,6 +84,57 @@ delegation or output-quality reduction establishes a repair. Scope focused QA
 to changed graph/lifecycle/refusal and supported edit duties, then qualify the
 affected finite panel once. Pure L changes add no sanitizer/platform campaign.
 
+**VM-SLAB-UNLINK-01 — accepted research candidate; native QA/full gates open.**
+Post-result teardown exposed repeated predecessor scans in the worker-owned
+and per-class available slab lists. Arbitrary slab return must unlink in
+constant time. Retaining singly linked lists with a special teardown order
+leaves ordinary non-LIFO returns quadratic; an external predecessor index adds
+allocation, lookup and lifecycle work to an operation whose direct target is
+four neighbouring/head pointer updates. The reviewed design adds `owner_prev`
+and `class_prev` to the private slab header. Owned and available insert/remove
+maintain both directions; the available flag remains the membership authority.
+The synchronized depot retains its singly linked reuse of `class_next`, with
+`class_prev` zero while unowned. Worker teardown consumes the owned head without
+clearing links before ordinary depot return. Oversized extents already have
+constant-time links and retain their implementation.
+
+The private header becomes 80 bytes and version 2, with seven pointers plus
+24 scalar bytes on 64-bit hosts and seven 32-bit padding words on 32-bit hosts.
+Payload alignment stays 16 bytes; slab size, classes, allocation capacities,
+owner/generation checks, poisoning, statistics, locks and reserve policies stay
+unchanged. The added 16 bytes are about 0.0244% of a 64 KiB slab. Default byte
+classes 16/32/64 lose one slot per slab; larger byte classes keep their slot
+counts, including three slots at 16 KiB. No value ABI, public API or ISA changes.
+
+1. **SLAB-AC01 — done:** independent source review verifies loop-free owner/available unlink,
+   complete insertion/splice/reset invariants and private header geometry.
+2. **SLAB-AC02 — done:** the maintained Release `rxvmmemory_allocator` check
+   passes. Its bounded regression covers multiple
+   classes, about 32 full maximum-class slabs, non-LIFO head/middle/tail return,
+   partial-slab reuse, depot refill/trim and worker teardown, using existing
+   ownership/capacity/live/reserve counters and no timing assertion.
+3. **SLAB-AC03 — done:** minimum focused correctness and the first ordinary
+   profiling-off Release comparison on an unchanged frozen end-to-end consumer,
+   including post-result cleanup, are complete. Adrian accepted retaining the
+   candidate for this research investigation; this is not a broad production
+   performance qualification.
+4. **SLAB-AC04 — open:** focused native Debug and maintained Apple ASan memory
+   checks are complete for the selected affected component scope. The existing
+   complete 63-module frozen-corpus and actual-source two-generation gates
+   remain in progress on the repaired native VM closure. Existing
+   native-memory/SAN rules remain binding; Apple LSan is unsupported, and this
+   increment establishes no release/platform or broad sanitizer-clean claim.
+
+1. **SLAB-STEP01 — done:** selection, coherent allocator/regression and owning
+   documentation are implemented and independently reviewed; serves AC01–02.
+2. **SLAB-STEP02 — done:** minimum affected Release correctness and the early
+   Release comparison are complete, with Adrian's retention verdict accepted;
+   serves AC02–03.
+3. **SLAB-STEP03 — in progress:** focused native Debug and maintained Apple ASan
+   affected-component QA are complete. The existing complete frozen-corpus and
+   actual-source two-generation checks remain in progress on the fixed VM lane;
+   reconcile the candidate afterwards. Serves AC04.
+
 | Stable criterion | Observable acceptance / current status |
 |---|---|
 | **SCALE-AC01 — causal diagnosis** | Identify concrete source/site demand, graph/representation repetition and necessary semantic duty; distinguish unique nodes, visits, metered work, CPU, elapsed and RSS. PHI path amplification, receiver copies, interrupted-child accounting, recursive component histories and transfer-mask/use-demand conflation have concrete causal explanations. **Met for the selected drivers; full-corpus findings remain open.** |
@@ -95,7 +146,7 @@ affected finite panel once. Pure L changes add no sanitizer/platform campaign.
 | Stable step | Status and dependencies |
 |---|---|
 | **SCALE-STEP01** | **Done for the first repair:** baseline and unrelated work preserved; initial causal model, shared projection contract and independent targets reviewed; serves AC01/05 without closing new depth attribution. |
-| **SCALE-STEP02** | **In progress:** first projection/borrow prototype has focused correctness and representative Release evidence; diagnose and repair the remaining core depth limit before full practical acceptance. Coherent reviews/commits preserve each useful candidate; depends STEP01, serves AC01–03/05. |
+| **SCALE-STEP02** | **Done for the three shared repairs:** projection/borrow, component continuations and requested-domain use preparation are committed with affected QA passed. The core component-depth defect is repaired; the native slab-unlink candidate is accepted for research retention under its focused gates above. Full practical comparison and self-application remain open in STEP03. Depends STEP01, serves AC01–03/05 without closing unverified criteria. |
 | **SCALE-STEP03** | **In progress:** affected finite QA passes for the three coherent repair blocks; complete frozen-corpus comparison and true candidate two-generation self-build remain. Depends STEP02, serves AC02–04. |
 | **SCALE-STEP04** | **Todo:** reconcile durable contracts and recommend selective product integration or rejection; depends STEP03, serves AC05 without implying wider qualification. |
 

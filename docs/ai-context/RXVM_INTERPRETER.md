@@ -907,7 +907,8 @@ or sent to another process or host.
 
 One `rxvm_memory_context` owns a synchronized central depot; each
 `rxvm_memory_worker` owns its local slabs, extents and statistics. The selected
-S0 geometry is fixed at 64 KiB aligned slabs with a 64-byte header:
+S0 geometry is fixed at 64 KiB aligned slabs with a private 80-byte, version-2
+header and 16-byte-aligned payload:
 
 - byte classes are powers of two from 16 bytes through 16 KiB;
 - typed value-array classes cover 1, 2, 4, 8, 16, 32 and 64 values without
@@ -923,6 +924,25 @@ one counter, not a search or system allocation. The central lock is used only
 when a worker acquires or returns a whole slab. One empty slab per worker/class
 is kept local; additional empty slabs return to the depot, which retains at
 most two per class and 32 overall before returning excess to the system.
+
+Worker-owned slabs and each class's available slabs have independent previous/
+next links. Head insertion repairs the old head's previous link; arbitrary
+removal updates the predecessor or head and the successor, then clears both
+links. Both unlink operations take constant time, including non-LIFO return
+and worker teardown. The available flag remains the membership authority.
+Unowned depot slabs reuse only `class_next` as a singly linked chain, with
+`class_prev` zero; preparation resets the complete private header before reuse.
+Worker teardown consumes the owned head through ordinary depot return without
+clearing its links first. Oversized extents retain their existing doubly linked
+ownership list.
+
+The private header contains seven pointers and 24 scalar bytes on 64-bit hosts;
+32-bit hosts add seven 32-bit padding words to retain the same 80 bytes. Its
+16-byte increase is about 0.0244% of each 64 KiB slab. Default 16/32/64-byte
+classes lose one slot per slab; larger byte classes retain their slot counts,
+including three slots at 16 KiB. Per-allocation capacities, `rxvalue` layout,
+owner/generation checks, poisoning, statistics, reserve and locking policies
+are unchanged. This private consistency version is not a value ABI version.
 
 `rxvm_memory_enter()` binds the active worker in thread-local storage so value
 helpers can use the correct arena without threading an allocator parameter

@@ -82,8 +82,8 @@ static void rxvm_memory_mutex_unlock(rxvm_memory_mutex *mutex) {
 
 #define RXVM_MEMORY_SLAB_MAGIC UINT32_C(0x52584d53)
 #define RXVM_MEMORY_EXTENT_MAGIC UINT64_C(0xd34f5258564d4531)
-#define RXVM_MEMORY_HEADER_VERSION 1u
-#define RXVM_MEMORY_SLAB_HEADER_SIZE 64u
+#define RXVM_MEMORY_HEADER_VERSION 2u
+#define RXVM_MEMORY_SLAB_HEADER_SIZE 80u
 #define RXVM_MEMORY_ALIGNMENT 16u
 #define RXVM_MEMORY_DEPOT_PER_CLASS_LIMIT 2u
 #define RXVM_MEMORY_DEPOT_GLOBAL_LIMIT 32u
@@ -99,6 +99,8 @@ _Static_assert(RXVM_MEMORY_ALIGNMENT % _Alignof(rxinteger) == 0u,
                "VM binary allocation must align rxinteger");
 _Static_assert(RXVM_MEMORY_ALIGNMENT % _Alignof(double) == 0u,
                "VM binary allocation must align rxfloat");
+_Static_assert(RXVM_MEMORY_SLAB_HEADER_SIZE % RXVM_MEMORY_ALIGNMENT == 0u,
+               "VM slab payload must retain 16-byte alignment");
 
 typedef struct rxvm_memory_slab rxvm_memory_slab;
 typedef struct rxvm_memory_extent rxvm_memory_extent;
@@ -114,7 +116,9 @@ typedef struct rxvm_memory_class_state {
 struct rxvm_memory_slab {
     rxvm_memory_context *context;
     rxvm_memory_worker *owner;
+    rxvm_memory_slab *owner_prev;
     rxvm_memory_slab *owner_next;
+    rxvm_memory_slab *class_prev;
     rxvm_memory_slab *class_next;
     void *local_free;
     uint32_t magic;
@@ -127,12 +131,12 @@ struct rxvm_memory_slab {
     uint8_t flags;
     uint32_t version_reserved;
 #if UINTPTR_MAX == UINT32_MAX
-    /* Preserve the fixed 64-byte slab header with five 32-bit pointers. */
-    uint32_t pointer_padding[5];
+    /* Seven 32-bit pointers plus 24 scalar bytes need 28 padding bytes. */
+    uint32_t pointer_padding[7];
 #endif
 };
 
-typedef char rxvm_memory_slab_header_must_be_64_bytes[
+typedef char rxvm_memory_slab_header_must_be_80_bytes[
         sizeof(rxvm_memory_slab) == RXVM_MEMORY_SLAB_HEADER_SIZE ? 1 : -1];
 typedef char rxvm_memory_slab_size_must_be_power_of_two[
         RXVM_MEMORY_SLAB_SIZE != 0u &&
@@ -357,24 +361,25 @@ static unsigned char *rxvm_memory_slab_payload(rxvm_memory_slab *slab) {
 
 static void rxvm_memory_worker_add_owned_slab(rxvm_memory_worker *worker,
                                                rxvm_memory_slab *slab) {
+    slab->owner_prev = 0;
     slab->owner_next = worker->owned_slabs;
+    if (slab->owner_next) slab->owner_next->owner_prev = slab;
     worker->owned_slabs = slab;
     worker->stats.standard_slabs_owned++;
 }
 
 static void rxvm_memory_worker_remove_owned_slab(rxvm_memory_worker *worker,
                                                   rxvm_memory_slab *slab) {
-    rxvm_memory_slab **cursor = &worker->owned_slabs;
-    while (*cursor) {
-        if (*cursor == slab) {
-            *cursor = slab->owner_next;
-            slab->owner_next = 0;
-            if (worker->stats.standard_slabs_owned) {
-                worker->stats.standard_slabs_owned--;
-            }
-            return;
-        }
-        cursor = &(*cursor)->owner_next;
+    if (slab->owner_prev) {
+        slab->owner_prev->owner_next = slab->owner_next;
+    } else {
+        worker->owned_slabs = slab->owner_next;
+    }
+    if (slab->owner_next) slab->owner_next->owner_prev = slab->owner_prev;
+    slab->owner_prev = 0;
+    slab->owner_next = 0;
+    if (worker->stats.standard_slabs_owned) {
+        worker->stats.standard_slabs_owned--;
     }
 }
 
@@ -382,7 +387,9 @@ static void rxvm_memory_class_add_available(rxvm_memory_worker *worker,
                                             rxvm_memory_slab *slab) {
     rxvm_memory_class_state *state = &worker->classes[slab->class_id];
     if (slab->flags & RXVM_MEMORY_SLAB_FLAG_AVAILABLE) return;
+    slab->class_prev = 0;
     slab->class_next = state->available;
+    if (slab->class_next) slab->class_next->class_prev = slab;
     state->available = slab;
     slab->flags |= RXVM_MEMORY_SLAB_FLAG_AVAILABLE;
 }
@@ -390,18 +397,15 @@ static void rxvm_memory_class_add_available(rxvm_memory_worker *worker,
 static void rxvm_memory_class_remove_available(rxvm_memory_worker *worker,
                                                rxvm_memory_slab *slab) {
     rxvm_memory_class_state *state = &worker->classes[slab->class_id];
-    rxvm_memory_slab **cursor = &state->available;
     if (!(slab->flags & RXVM_MEMORY_SLAB_FLAG_AVAILABLE)) return;
-    while (*cursor) {
-        if (*cursor == slab) {
-            *cursor = slab->class_next;
-            slab->class_next = 0;
-            slab->flags &= (uint8_t)~RXVM_MEMORY_SLAB_FLAG_AVAILABLE;
-            return;
-        }
-        cursor = &(*cursor)->class_next;
+    if (slab->class_prev) {
+        slab->class_prev->class_next = slab->class_next;
+    } else {
+        state->available = slab->class_next;
     }
+    if (slab->class_next) slab->class_next->class_prev = slab->class_prev;
     slab->flags &= (uint8_t)~RXVM_MEMORY_SLAB_FLAG_AVAILABLE;
+    slab->class_prev = 0;
     slab->class_next = 0;
 }
 
@@ -473,6 +477,8 @@ static void rxvm_memory_depot_return(rxvm_memory_worker *worker,
     slab->bump_count = 0;
     slab->live_count = 0;
     slab->flags = 0;
+    /* The depot reuses class_next as an unowned singly linked chain. */
+    slab->class_prev = 0;
 
     rxvm_memory_mutex_lock(&context->mutex);
     context->depot_returns++;
@@ -1181,13 +1187,9 @@ size_t rxvm_memory_worker_destroy(rxvm_memory_worker *worker) {
     }
     worker->oversized = 0;
 
-    slab = worker->owned_slabs;
-    while (slab) {
-        rxvm_memory_slab *next = slab->owner_next;
-        slab->owner_next = 0;
+    while ((slab = worker->owned_slabs) != 0) {
         slab->live_count = 0;
         rxvm_memory_depot_return(worker, slab);
-        slab = next;
     }
     free(worker);
     return leaks;

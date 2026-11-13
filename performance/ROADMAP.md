@@ -120,6 +120,28 @@ verdict and selects no new VM mechanism or broad campaign. The plan's future-onl
 LDP-FUTURE-01 retains hydration buffer-lifetime measurement as an opportunity,
 not additional implementation or qualification.
 
+**VM-SLAB-UNLINK-01 — accepted research candidate, 13 November 2026.**
+The [shared scaling plan](../research/level-l/toolchain/PLAN.md#current-action--shared-scaling-investigation)
+owns the contract, stable acceptance criteria and sequence. The native worker's
+owned and available slab predecessor scans make repeated non-LIFO return
+quadratic, including post-result cleanup. Two private previous links replace
+both scans with constant-time splice operations. The 80-byte, version-2 header
+adds 16 bytes per 64 KiB slab while retaining 16-byte payload alignment,
+per-allocation capacity, ownership, reserve, statistics and locking policies;
+default 16/32/64-byte classes lose one slot and the 16 KiB class still holds three.
+Oversized extents already have the required links and remain unchanged.
+Keeping singly linked lists with special teardown order does not repair ordinary
+returns; an external predecessor index adds avoidable lookup/allocation duties.
+Independent source review, the maintained Release allocator unit and the first
+ordinary Release end-to-end comparison on unchanged frozen inputs are complete.
+Adrian accepted retaining the candidate and proceeding with focused native QA.
+Focused native Debug and maintained Apple ASan affected-component QA are
+complete. The existing complete 63-module frozen-corpus and actual-source
+two-generation gates remain in progress on the fixed VM lane. Apple LSan is
+unsupported. This acceptance is scoped to the research investigation; it is not
+a broad production performance, general throughput, platform, release or
+sanitizer-clean claim.
+
 **LEVEL-L-RXAS-COST-01 — OFF and explicit fast level locally qualified.** The
 [selected shared-scaling investigation](../research/level-l/toolchain/PLAN.md#current-action--shared-scaling-investigation)
 now owns causal algorithm/representation repairs and the decisive complete
