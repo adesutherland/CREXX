@@ -1,0 +1,33 @@
+/* Private campaign command/event journal. Never a role or player projection. */
+options levelg
+namespace space_campaign_frontier_journal expose frontier_journal
+import rxjson
+
+frontier_journal: class
+  _entries = .string[]
+
+  *: factory
+    return
+
+  append: method = .int
+    arg kind = .string, data = .string
+    if jsonvalid(data) \= 1 then return -1
+    index = _entries[0] + 1
+    _entries[index] = '{"id":' || index || ',"kind":' || jsonquote(kind) || ',"data":' || data || '}'
+    return index
+
+  count: method = .int
+    return _entries[0]
+
+  entry: method = .string
+    arg index = .int
+    if index < 1 | index > _entries[0] then return ""
+    return _entries[index]
+
+  record: method = .string
+    result = '{"schema":"SC-COORD-1","entries":['
+    do index = 1 to _entries[0]
+      if index > 1 then result = result || ','
+      result = result || _entries[index]
+    end
+    return result || ']}'

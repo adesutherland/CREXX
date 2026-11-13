@@ -788,11 +788,56 @@ frontier_campaign: class
   captain_action: method = .int
     arg ship = .int, course = .string, posture = .string, destination = .int, target = .int, reason = .string
     if captain_action_error(ship, course, posture, destination, target, reason) \= "" then return -1
+    call record_captain_action(ship, course, posture, destination, target, reason)
+    return 1
+
+  /* Validate complete simultaneous decisions before changing posture or sending
+   * reports. Structured observations belong to the same frozen local view. */
+  captain_actions: method = .int
+    arg actions = .string
+    index = .int; path = .string; ship = .int; report = .string
+    if jsonvalid(actions) \= 1 then return -1
+    if jsontype(actions, "") \= "array" then return -1
+    count = jsoncount(actions, "")
+    if count > 12 then return -1
+    seen = .int[]
+    observations = .string[]
+    do index = 1 to count
+      path = index || ""
+      ship_text = jsonget(actions, path || ".ship")
+      destination_text = jsonget(actions, path || ".destination")
+      target_text = jsonget(actions, path || ".target")
+      if \datatype(ship_text, "W") | \datatype(destination_text, "W") | \datatype(target_text, "W") then return -1
+      ship = ship_text as .int
+      if ship < 1 | ship > 12 then return -1
+      if seen[ship] then return -1
+      seen[ship] = 1
+      problem = captain_action_error(ship, jsonget(actions, path || ".course"), jsonget(actions, path || ".posture"), destination_text as .int, target_text as .int, jsonget(actions, path || ".reason"))
+      if problem \= "" then return -1
+      report = jsonget(actions, path || ".report")
+      if report \= "" then do
+        if jsontype(actions, path || ".report") \= "string" | length(report) > 160 | jsonget(actions, path || ".posture") = "quiet" then return -1
+        if _packet_role_count[ship + 6] >= 128 then return -1
+        observations[ship] = observation(ship)
+      end
+    end
+    do index = 1 to count
+      path = index || ""
+      ship = jsonget(actions, path || ".ship") as .int
+      reason = jsonget(actions, path || ".reason")
+      call record_captain_action(ship, jsonget(actions, path || ".course"), jsonget(actions, path || ".posture"), jsonget(actions, path || ".destination") as .int, jsonget(actions, path || ".target") as .int, reason)
+      report = jsonget(actions, path || ".report")
+      if report \= "" then rc = new_packet(ship + 6, _squadron[ship] + 2, "captain_report", report, reason, "", 0, _destination[ship], observations[ship], _tick, 0)
+    end
+    return 1
+
+  record_captain_action: method = .void
+    arg ship = .int, course = .string, posture = .string, destination = .int, target = .int, reason = .string
     if posture = "engage" then target = decode_contact(_side[ship], target)
     _course[ship] = course; _posture[ship] = posture
     _action_destination[ship] = destination; _target[ship] = target; _override[ship] = 1
     call event(ship + 6, ship, "captain_decision", course || "/" || posture, reason, 0, target)
-    return 1
+    return
 
   learn: method = .void
     arg role = .int, data = .string, observed = .int

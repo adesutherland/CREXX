@@ -3,56 +3,9 @@ options levelg
 namespace space_campaign_frontier_ui expose make_frontier_session frontier_feature
 import rxfnsb
 import rxjson
-import rxid
-import _rxsysb
 import ui
 import ui_contract
-import space_campaign_frontier
-
-contact_map: procedure = .string
-  handle = .int
-  result = '{'
-  do side = 1 to 2
-    if side > 1 then result = result || ','
-    result = result || '"side' || side || '":['
-    used = .int[]
-    do target = 1 to 18
-      if target > 1 then result = result || ','
-      do forever
-        handle = 1000 + x2d(substr(rxid..uuid4(), 1, 7))
-        duplicate = 0
-        do previous = 1 to target - 1
-          if used[previous] = handle then duplicate = 1
-        end
-        if \duplicate then leave
-      end
-      used[target] = handle
-      result = result || '{"target":' || target || ',"handle":' || handle || '}'
-    end
-    result = result || ']'
-  end
-  return result || '}'
-
-hostile_contacts: procedure = .int
-  arg local = .string
-  count = 0
-  own_side = jsonget(local, "side")
-  do contact = 1 to jsoncount(local, "contacts")
-    path = "contacts[" || contact || "]"
-    if jsonget(local, path || ".side") \= own_side then count = count + 1
-  end
-  return count
-
-battle_contacts: procedure = .int
-  arg local = .string
-  count = 0
-  own_side = jsonget(local, "side")
-  do contact = 1 to jsoncount(local, "contacts")
-    path = "contacts[" || contact || "]"
-    side = jsonget(local, path || ".side")
-    if side \= "" & side \= own_side then count = count + 1
-  end
-  return count
+import space_campaign_frontier_control
 
 wrap_piece: procedure = .string
   arg content = .string, offset = .int, width = .int
@@ -62,47 +15,6 @@ wrap_piece: procedure = .string
   break_at = lastpos(" ", piece)
   if break_at > width <idiv> 3 then return left(piece, break_at - 1)
   return piece
-
-recent_items: procedure = .string
-  arg source = .string, name = .string, limit = .int
-  count = jsoncount(source, name)
-  result = '['
-  if count < 1 then return '[]'
-  first = max(1, count - limit + 1)
-  do index = first to count
-    if index > first then result = result || ','
-    result = result || jsonget(source, name || '[' || index || ']')
-  end
-  return result || ']'
-
-model_input_window: procedure = .string
-  arg source = .string, limit = .int
-  members = .string[]
-  index = .int
-  name = .string
-  count = jsonmembers(source, "", members)
-  if count < 0 then return ""
-  result = '{'
-  first = 1
-  do index = 1 to count
-    name = members[index]
-    if wordpos(name, "messages diary received_reports sent_orders") > 0 then iterate
-    if \first then result = result || ','
-    first = 0
-    value = jsonget(source, name)
-    if jsontype(source, name) = "string" then value = jsonquote(value)
-    result = result || jsonquote(name) || ':' || value
-  end
-  do index = 1 to 4
-    name = word("messages diary received_reports sent_orders", index)
-    if jsontype(source, name) \= "array" then iterate
-    if \first then result = result || ','
-    first = 0
-    result = result || jsonquote(name || "_total") || ':' || jsoncount(source, name)
-    result = result || ',' || jsonquote(name || "_first") || ':' || max(1, jsoncount(source, name) - limit + 1)
-    result = result || ',' || jsonquote(name) || ':' || recent_items(source, name, limit)
-  end
-  return result || '}'
 
 make_frontier_session: procedure = .uisession
   arg id = .string, caps = .uicapabilities
@@ -124,7 +36,7 @@ make_frontier_session: procedure = .uisession
   return session
 
 frontier_feature: class implements .uicomponent
-  _game = .frontier_campaign
+  _campaign = .frontier_control
   _notice = .string
   _instruction = .string
   _instruction_at_request = .string
@@ -143,25 +55,9 @@ frontier_feature: class implements .uicomponent
   _paused = .int
   _live_mode = .int
   _clock_pending = .int
-  _phase = .int
   _role_busy = .int
-  _role_error = .string
-  _role_last_reply = .string
-  _role_retry_count = .int
-  _role_help_count = .int
-  _summary_sent = .int[]
-  _role_queue = .int[]
-  _role_count = .int
-  _role_index = .int
-  _current_role = .int
-  _league_opening = .int
-  _opening_first_squad = .int
-  _league_reports = .int
-  _prior_system = .int[]
-  _prior_damage = .int[]
-  _prior_ammo = .int[]
-  _prior_messages = .int[]
-  _prior_contacts = .int[]
+  _role_ticket = .int
+  _role_attempt = .int
   _remaining = .int
   _report_index = .int
   _order_index = .int
@@ -170,10 +66,7 @@ frontier_feature: class implements .uicomponent
   _detail_next_offset = .int
 
   *: factory
-    local = .string
-    _game = .frontier_campaign(0)
-    rc = _game.configure_contacts(contact_map())
-    if rc \= 1 then call raise "INVALID_STATE", "Cannot establish private contact map", ""
+    _campaign = .frontier_control()
     _notice = "Headquarters ready. Write an instruction to the staff."
     _instruction = ""
     _instruction_at_request = ""
@@ -192,44 +85,21 @@ frontier_feature: class implements .uicomponent
     _paused = 1
     _live_mode = 0
     _clock_pending = 0
-    _phase = 0
     _role_busy = 0
-    _role_error = ""
-    _role_last_reply = ""
-    _role_retry_count = 0
-    _role_help_count = 0
-    _role_count = 0
-    _role_index = 1
-    _current_role = 0
-    _league_opening = 0
-    _opening_first_squad = 0
-    _league_reports = 0
+    _role_ticket = 0
+    _role_attempt = 0
     _remaining = 0
     _report_index = 0
     _order_index = 0
     _detail_page = 0
     _detail_offset = 1
     _detail_next_offset = 1
-    do squad = 1 to 4
-      local = _game.commander_input(squad)
-      _prior_system[100 + squad] = jsonget(local, "system") as .int
-      _prior_damage[100 + squad] = jsonget(local, "damage") as .int
-      _prior_messages[100 + squad] = jsoncount(local, "messages")
-    end
-    do ship = 1 to 12
-      local = _game.captain_input(ship)
-      _prior_system[200 + ship] = jsonget(local, "system") as .int
-      _prior_damage[200 + ship] = jsonget(local, "damage") as .int
-      _prior_ammo[200 + ship] = jsonget(local, "ammo") as .int
-      _prior_messages[200 + ship] = jsoncount(local, "messages")
-      _prior_contacts[200 + ship] = hostile_contacts(local)
-    end
     return
 
   briefing: method = .string
-    return _game.staff_input(1)
+    return _campaign.human_briefing()
   tick: method = .int
-    return _game.tick()
+    return _campaign.tick()
   paused: method = .int
     return _paused
   notice: method = .string
@@ -237,145 +107,10 @@ frontier_feature: class implements .uicomponent
 
   clock_effect: method = .uieffects
     effects = .uieffects()
-    if _paused | _clock_pending | _game.outcome() \= "" then return effects
+    if _paused | _clock_pending | _campaign.outcome() \= "" then return effects
     call effects.add(.uimessage("campaign.clock.wait", .uipayload(), "root", "effect"))
     _clock_pending = 1
     return effects
-
-  pending_summaries: method = .string
-    arg squad = .int
-    local = _game.commander_input(squad)
-    result = '['
-    first = 1
-    do index = 1 to jsoncount(local, "messages")
-      path = "messages[" || index || "]"
-      if jsonget(local, path || ".kind") \= "captain_report" then iterate
-      source_id = jsonget(local, path || ".id") as .int
-      if source_id < 1 | source_id > 128 | _summary_sent[(squad - 1) * 128 + source_id] then iterate
-      if \first then result = result || ','
-      first = 0
-      result = result || source_id
-    end
-    return result || ']'
-
-  request_role: method = .uieffects
-    effects = .uieffects()
-    _current_role = _role_queue[_role_index]
-    role_input = .string
-    prompt = .string
-    if _current_role = 1 then do
-      role_input = model_input_window(_game.staff_input(2), 8)
-      prompt = "You are the League headquarters commander. Use only your side's received briefing. "
-      prompt = prompt || "Return one JSON object, no Markdown: "
-      prompt = prompt || '{"reason":"operational judgment","orders":[{"squadron":3,"mission":"survey","destination":4,"reason":"intent and limits"}]}. '
-      prompt = prompt || "Squadrons 3 and 4; at most one order in this decision; mission hold, survey, mine, defend, haul, withdraw, reinforce or raid; "
-      prompt = prompt || "frontier destinations 2-4 (withdraw means home 5). At opening issue one order for the squadron not yet assigned. "
-      prompt = prompt || "Ships should move to execute delivered orders. Treat last reported positions as dated evidence and assess plausible movement from orders, elapsed ticks, routes and home traffic; do not assume they remain there. "
-      prompt = prompt || "Home traffic confirms only local presence or departure, not remote arrival; movement_assessments label observations, reports and projections by confidence. Choose from what headquarters has received; do not use unseen enemy positions. Briefing: "
-    end
-    else if _current_role < 200 then do
-      squad = _current_role - 100
-      role_input = model_input_window(_game.commander_input(squad), 12)
-      prompt = "You are the travelling commodore of this squadron. Use only your delivered orders, inbox and flagship state. "
-      prompt = prompt || 'Return one JSON object, no Markdown: {"orders":[],"summaries":[]}. '
-      prompt = prompt || "You may issue zero or one local order to one of your three own ships; use its actual ship ID. "
-      prompt = prompt || "Mission hold, survey, mine, defend, haul, withdraw, reinforce or raid. Frontier destinations 2-4; withdraw uses home. "
-      prompt = prompt || 'Unforwarded captain-report inbox IDs: ' || pending_summaries(squad) || '. For EACH listed ID, include one source-linked item in "summaries": '
-      prompt = prompt || '{"source_report_id":ID,"text":"HQ summary up to 160 characters","reason":"assessment and significance"}. '
-      prompt = prompt || "If the list is empty, use summaries:[]. HQ receives only the delivered summary, not this private deliberation. "
-      prompt = prompt || "Other captains should move to execute delivered orders. Treat their reports as dated; allow for movement since then, and seek confirmation when it matters. "
-      prompt = prompt || "Preserve nuanced headquarters intent, conserve scarce ammunition and report through physical couriers. Local view: "
-    end
-    else do
-      ship = _current_role - 200
-      role_input = model_input_window(_game.captain_input(ship), 12)
-      prompt = "You are this ship's captain. Use only the ship state, received orders and messages, local contacts and diary. "
-      prompt = prompt || 'Return one JSON object, no Markdown: {"course":"hold","posture":"scan","destination":0,"target":0,"reason":"decision and constraint","report":""}. '
-      prompt = prompt || "Course hold, inward, outward or jump; posture scan, quiet, screen, engage or evade. "
-      prompt = prompt || _game.captain_help(ship, "actions") || " "
-      prompt = prompt || "Only jump names a destination. Engage only a same-zone observed hostile contact by its opaque ID; otherwise target 0. "
-      prompt = prompt || "Conserve finite fuel and ammunition; follow delivered orders including their reasons. To reach another system, move outward to zone 3, then jump when the route and fuel permit; do not hold at home without a reason. If unable to execute the mission, choose a legal safe action and report why to your commodore. Reports travel by physical courier off-system. "
-      prompt = prompt || 'Use the optional report only for a new threat, fulfilled or impossible order, material ship change or significant discovery; otherwise use an empty report. The report is at most 160 characters. Ask tactical help with {"help":"jump"}, "engage" or "orders"; request an older page with {"help":"messages","before":N} or {"help":"diary","before":N}, using the first index shown minus one. Ship view: '
-    end
-    prompt = prompt || role_input
-    if _role_error \= "" then prompt = prompt || " Referee response to your previous answer: " || _role_error || " Previous answer: " || jsonquote(_role_last_reply) || ". Give a corrected legal action or ask for help."
-    if length(prompt) > 32768 then do
-      _role_busy = 0
-      _paused = 1
-      _notice = "Officer briefing exceeds the model limit; tick held for review."
-      return effects
-    end
-    body = .uipayload()
-    call body.put_text("prompt", prompt)
-    call effects.add(.uimessage("campaign.role.decide", body, "root", "effect"))
-    _role_busy = 1
-    _notice = "Tick " || _game.tick() || ": officer decisions resolving. Pause remains available."
-    return effects
-
-  role_label: method = .string
-    arg role = .int
-    if role = 1 then return "League headquarters"
-    if role < 200 then return "Commodore " || role - 100
-    return "Captain " || role - 200
-
-  prepare_roles: method = .uieffects
-    role = .int
-    local = .string
-    system = .int
-    damage = .int
-    messages = .int
-    effects = .uieffects()
-    rc = _game.prepare_tick()
-    if rc \= 1 then do
-      _paused = 1
-      _notice = "Tick preparation failed; campaign held."
-      return effects
-    end
-    _phase = 2
-    _role_count = 0
-    _role_index = 1
-    league_count = jsoncount(_game.staff_input(2), "received_reports")
-    if league_count > _league_reports then do
-      _role_count = _role_count + 1
-      _role_queue[_role_count] = 1
-    end
-    _league_reports = league_count
-    do squad = 1 to 4
-      role = 100 + squad
-      local = _game.commander_input(squad)
-      system = jsonget(local, "system") as .int
-      damage = jsonget(local, "damage") as .int
-      messages = jsoncount(local, "messages")
-      if (jsonget(local, "available") as .int) & (system \= _prior_system[role] | damage \= _prior_damage[role] | messages > _prior_messages[role] | jsoncount(pending_summaries(squad), "") > 0) then do
-        _role_count = _role_count + 1
-        _role_queue[_role_count] = role
-      end
-      _prior_system[role] = system
-      _prior_damage[role] = damage
-      _prior_messages[role] = messages
-    end
-    do ship = 1 to 12
-      role = 200 + ship
-      local = _game.captain_input(ship)
-      system = jsonget(local, "system") as .int
-      damage = jsonget(local, "damage") as .int
-      ammo = jsonget(local, "ammo") as .int
-      messages = jsoncount(local, "messages")
-      contacts = hostile_contacts(local)
-      material = system \= _prior_system[role] | damage \= _prior_damage[role] | ammo \= _prior_ammo[role]
-      material = material | messages > _prior_messages[role] | contacts \= _prior_contacts[role]
-      if battle_contacts(local) > 0 then material = 1
-      if material & damage < 2 & (jsonget(local, "jump_left") as .int) = 0 then do
-        _role_count = _role_count + 1
-        _role_queue[_role_count] = role
-      end
-      _prior_system[role] = system
-      _prior_damage[role] = damage
-      _prior_ammo[role] = ammo
-      _prior_messages[role] = messages
-      _prior_contacts[role] = contacts
-    end
-    return next_role()
 
   start_tick: method = .uieffects
     effects = .uieffects()
@@ -384,222 +119,48 @@ frontier_feature: class implements .uicomponent
       _notice = "Staff is preparing a reply. Decide the order before advancing time."
       return effects
     end
-    if _proposal_ready & _phase = 0 then do
+    if _proposal_ready & \_campaign.resolving() then do
       _paused = 1
       _notice = "Approve, revise or discard the staff proposal before advancing time."
       return effects
     end
-    if _game.outcome() \= "" then do
+    if _campaign.outcome() \= "" then do
       _paused = 1
-      _notice = "Campaign concluded: " || _game.outcome()
+      _notice = "Campaign concluded: " || _campaign.outcome()
       return effects
     end
-    if _phase \= 0 then return next_role()
-    if \_league_opening then do
-      _phase = 1
-      _role_count = 2
-      _role_index = 1
-      _role_queue[1] = 1
-      _role_queue[2] = 1
-      return next_role()
-    end
-    return prepare_roles()
+    if \_campaign.resolving() then rc = _campaign.begin_turn()
+    return next_role()
 
   next_role: method = .uieffects
     effects = .uieffects()
     if _role_busy then return effects
-    if _role_index <= _role_count then return request_role()
-    if _phase = 1 then do
-      _league_opening = 1
-      _phase = 0
-      return prepare_roles()
-    end
-    if _phase = 2 then do
-      rc = _game.resolve_tick()
-      if rc \= 1 then do
+    if _campaign.resolving() then do
+      request = _campaign.next_request()
+      if request = "" then do
         _paused = 1
-        _notice = "Tick resolution failed; campaign held."
+        _notice = _campaign.notice()
         return effects
       end
-      _phase = 0
-      _notice = "Tick " || _game.tick() || " closed. Headquarters awaits courier reports."
-      if _remaining > 0 then _remaining = _remaining - 1
-      if _game.outcome() \= "" then do
-        _paused = 1
-        _notice = "Campaign concluded: " || _game.outcome()
-      end
-      else if _remaining > 0 & \_paused then return start_tick()
-      else if _live_mode & \_paused then return clock_effect()
-      else _paused = 1
+      body = .uipayload()
+      call body.put_text("prompt", jsonget(request, "prompt"))
+      _role_ticket = jsonget(request, "ticket") as .int
+      _role_attempt = jsonget(request, "attempt") as .int
+      call effects.add(.uimessage("campaign.role.decide", body, "root", "effect"))
+      _role_busy = 1
+      _notice = "Tick " || _campaign.tick() || ": officer decisions resolving. Pause remains available."
+      return effects
     end
+    _notice = _campaign.notice()
+    if _remaining > 0 then _remaining = _remaining - 1
+    if _campaign.outcome() \= "" then do
+      _paused = 1
+      _notice = "Campaign concluded: " || _campaign.outcome()
+    end
+    else if _remaining > 0 & \_paused then return start_tick()
+    else if _live_mode & \_paused then return clock_effect()
+    else _paused = 1
     return effects
-
-  accept_role: method = .int
-    arg reply = .string
-    index = .int
-    path = .string
-    id_text = .string
-    id = .int
-    destination_text = .string
-    destination = .int
-    mission = .string
-    reason = .string
-    rc = .int
-    summary_count = .int
-    source_id = .int
-    _role_error = ""
-    if jsonvalid(reply) \= 1 then do
-      _role_error = "Syntax error: return one valid JSON object, without Markdown or trailing text."
-      return 0
-    end
-    if jsontype(reply, "") \= "object" then do
-      _role_error = "Syntax error: the response must be a JSON object."
-      return 0
-    end
-    if _current_role = 1 | (_current_role >= 101 & _current_role <= 104) then do
-      count = jsoncount(reply, "orders")
-      if count < 0 then count = 0
-      if count > 1 | (_phase = 1 & count = 0) then do
-        _role_error = "Return exactly one opening order, otherwise zero or one order."
-        return 0
-      end
-      do index = 1 to count
-        path = "orders[" || index || "]"
-        id_text = jsonget(reply, path || ".squadron")
-        if _current_role > 1 then id_text = jsonget(reply, path || ".ship")
-        destination_text = jsonget(reply, path || ".destination")
-        mission = jsonget(reply, path || ".mission")
-        reason = jsonget(reply, path || ".reason")
-        if \datatype(id_text, "W") | \datatype(destination_text, "W") then do
-          _role_error = "Ship or squadron and destination must be integer ids."
-          return 0
-        end
-        id = id_text as .int
-        destination = destination_text as .int
-        if wordpos(mission, "hold survey mine defend haul withdraw reinforce raid") = 0 | reason = "" | length(reason) > 240 then do
-          _role_error = "Use a listed mission and a reason of 1 to 240 characters."
-          return 0
-        end
-        if destination < 2 | destination > 4 then do
-          if mission \= "withdraw" & mission \= "hold" then do
-            _role_error = "This mission requires a frontier destination 2 to 4."
-            return 0
-          end
-        end
-        if _current_role = 1 then do
-          if id < 3 | id > 4 | destination = 1 then do
-            _role_error = "League headquarters may order squadron 3 or 4 and may not target Union home."
-            return 0
-          end
-          if _phase = 1 & _role_index = 2 & id = _opening_first_squad then do
-            _role_error = "That squadron has its opening order; assign the other squadron."
-            return 0
-          end
-        end
-        else if id < (_current_role - 101) * 3 + 1 | id > (_current_role - 100) * 3 then do
-          _role_error = "Order one of your own three ships by its actual id."
-          return 0
-        end
-      end
-      if _current_role > 1 then do
-        pending = pending_summaries(_current_role - 100)
-        required = jsoncount(pending, "")
-        summary_count = jsoncount(reply, "summaries")
-        if summary_count < 0 then summary_count = 0
-        if summary_count \= required then do
-          _role_error = "Every unforwarded captain report needs one source-linked HQ summary. Inbox IDs: " || pending || "."
-          return 0
-        end
-        do index = 1 to summary_count
-          path = "summaries[" || index || "]"
-          source_text = jsonget(reply, path || ".source_report_id")
-          summary_text = jsonget(reply, path || ".text")
-          reason = jsonget(reply, path || ".reason")
-          if \datatype(source_text, "W") | summary_text = "" | length(summary_text) > 160 | reason = "" | length(reason) > 240 then do
-            _role_error = "Each summary needs a listed integer source_report_id, text of 1 to 160 characters and reason of 1 to 240 characters."
-            return 0
-          end
-          source_id = source_text as .int
-          found = 0
-          do candidate = 1 to required
-            if jsonget(pending, candidate || "") = source_text then found = 1
-          end
-          if \found then do
-            _role_error = "Summary source must be an unforwarded captain-report inbox ID from " || pending || "."
-            return 0
-          end
-          do prior = 1 to index - 1
-            if jsonget(reply, "summaries[" || prior || "].source_report_id") = source_text then do
-              _role_error = "Do not summarize the same captain report twice."
-              return 0
-            end
-          end
-        end
-      end
-      do index = 1 to count
-        path = "orders[" || index || "]"
-        id_text = jsonget(reply, path || ".squadron")
-        if _current_role > 1 then id_text = jsonget(reply, path || ".ship")
-        id = id_text as .int
-        destination = jsonget(reply, path || ".destination") as .int
-        mission = jsonget(reply, path || ".mission")
-        reason = jsonget(reply, path || ".reason")
-        if _current_role = 1 then rc = _game.issue_order(2, id, mission, destination, reason)
-        else rc = _game.commander_order(_current_role - 100, id, mission, destination, reason)
-        if rc < 0 then do
-          _role_error = "Order could not be admitted from this commander's present state. Choose a legal local order or return an empty list."
-          return 0
-        end
-        if _current_role = 1 & _phase = 1 & _role_index = 1 then _opening_first_squad = id
-      end
-      if _current_role > 1 then do
-        do index = 1 to summary_count
-          path = "summaries[" || index || "]"
-          source_id = jsonget(reply, path || ".source_report_id") as .int
-          rc = _game.commander_summary(_current_role - 100, source_id, jsonget(reply, path || ".text"), jsonget(reply, path || ".reason"))
-          if rc < 0 then do
-            _role_error = "That captain report cannot yet be dispatched to headquarters; retain it and reconsider the current ship state."
-            return 0
-          end
-          _summary_sent[(_current_role - 101) * 128 + source_id] = 1
-        end
-      end
-      return 1
-    end
-    course = jsonget(reply, "course")
-    help_topic = jsonget(reply, "help")
-    if help_topic \= "" then do
-      if help_topic = "messages" | help_topic = "diary" then do
-        before_text = jsonget(reply, "before")
-        before = 0
-        if datatype(before_text, "W") then before = before_text as .int
-        _role_error = _game.role_history_page(_current_role - 194, help_topic, before)
-      end
-      else _role_error = _game.captain_help(_current_role - 200, help_topic)
-      return 2
-    end
-    posture = jsonget(reply, "posture")
-    destination_text = jsonget(reply, "destination")
-    target_text = jsonget(reply, "target")
-    reason = jsonget(reply, "reason")
-    if \datatype(destination_text, "W") | \datatype(target_text, "W") then do
-      _role_error = "Destination and target must be integer ids; use 0 when absent."
-      return 0
-    end
-    if reason = "" | length(reason) > 240 then do
-      _role_error = "Give a decision reason of 1 to 240 characters."
-      return 0
-    end
-    _role_error = _game.captain_action_error(_current_role - 200, course, posture, destination_text as .int, target_text as .int, reason)
-    if _role_error \= "" then return 0
-    rc = _game.captain_action(_current_role - 200, course, posture, destination_text as .int, target_text as .int, reason)
-    if rc < 0 then do
-      _role_error = "Action became unavailable; reconsider from the current ship view."
-      return 0
-    end
-    report = jsonget(reply, "report")
-    if report \= "" & length(report) <= 160 & posture \= "quiet" then rc = _game.captain_report(_current_role - 200, report, reason)
-    return 1
 
   update: method = .uieffects
     arg event = .uimessage
@@ -641,17 +202,7 @@ frontier_feature: class implements .uicomponent
         _clarification = ""
         _request_revision = _revision
         _instruction_at_request = _instruction
-        prompt = "You are Major Selene Ward, Union general staff. Use only the following headquarters briefing. "
-        prompt = prompt || "The player instruction is free text. Return one JSON object without Markdown: "
-        prompt = prompt || '{"advice":"brief operational advice","squadron":1,"mission":"survey","destination":2,"reason":"specific intent and constraints"}. '
-        prompt = prompt || "Squadron must be 1 or 2; mission hold, survey, mine, defend, haul, withdraw, reinforce or raid; "
-        prompt = prompt || "destination 1 to 4, with 1 only for hold or withdraw. Preserve the player's material qualifications in reason (at most 180 characters). "
-        prompt = prompt || 'For a question or assessment without an order, return {"advice":"your answer"} with no squadron fields. '
-        prompt = prompt || 'If the instruction needs clarification, return {"clarification":"one useful question"} instead. '
-        prompt = prompt || "Never infer hidden enemy positions. Evidence rule: squadron and ship system/mission fields are the opening roster or last delivered report, dated observed_tick, not current positions. "
-        prompt = prompt || "Home_traffic is a one-tick-delayed station observation of each own ship at home or its jump departure; departure confirms it left home, not its arrival. "
-        prompt = prompt || "Sent_orders show dispatch or delivery, not execution; movement_assessments label observations, reports and projections by confidence. For movement questions, compare each hull's home_traffic, dated report and order. State an unknown cause as unknown; do not claim a ship is still home solely from an old report. Briefing: " || model_input_window(_game.staff_input(1), 8)
-        prompt = prompt || " Player instruction: " || jsonquote(_instruction)
+        prompt = _campaign.staff_prompt(_instruction)
         body = .uipayload()
         call body.put_text("prompt", prompt)
         call effects.add(.uimessage("campaign.staff.interpret", body, event.target(), "effect"))
@@ -700,6 +251,7 @@ frontier_feature: class implements .uicomponent
     else if name = "ui.effect.failed" then do
       if left(event.body().text("code"), 5) = "role_" then do
         _role_busy = 0
+        rc = _campaign.fail_request(_role_ticket, _role_attempt)
         _paused = 1
         _live_mode = 0
         _notice = "Officer model unavailable: " || left(event.body().text("message"), 160) || ". Tick held; Next retries."
@@ -712,44 +264,19 @@ frontier_feature: class implements .uicomponent
     else if name = "campaign.role.decided" then do
       _role_busy = 0
       reply = event.body().text("response")
-      decision = accept_role(reply)
-      if decision = 1 then do
-        _role_error = ""
-        _role_last_reply = ""
-        _role_retry_count = 0
-        _role_help_count = 0
-        _role_index = _role_index + 1
-        effects = next_role()
-      end
-      else if decision = 2 then do
-        _role_last_reply = left(reply, 512)
-        _role_help_count = _role_help_count + 1
-        if _role_help_count <= 12 then effects = next_role()
-        else do
-          _paused = 1
-          _live_mode = 0
-          _notice = "Officer help exchange held after twelve requests. Next resumes it."
-        end
-      end
-      else do
-        _role_last_reply = left(reply, 512)
-        _role_retry_count = _role_retry_count + 1
-        if _role_retry_count <= 3 then do
-          _notice = "Officer and referee clarifying a tactical decision. Time held."
-          effects = next_role()
-        end
-        else do
-          _paused = 1
-          _live_mode = 0
-          _notice = "Officer decision unresolved after three referee replies. Tick held; Next retries the officer."
-        end
+      decision = _campaign.accept_response(_role_ticket, _role_attempt, reply)
+      if decision = 1 | decision = 2 | decision = 0 then effects = next_role()
+      else if decision = -2 then do
+        _paused = 1
+        _live_mode = 0
+        _notice = _campaign.notice()
       end
     end
     else if name = "campaign.approve.requested" then do
       if \_proposal_ready then _notice = "No current staff proposal to dispatch."
       else do
         reason = left(_proposal_reason || "; HQ: " || _instruction_at_request, 240)
-        receipt = _game.issue_order(1, _proposal_squad, _proposal_mission, _proposal_destination, reason)
+        receipt = _campaign.dispatch_order(_proposal_squad, _proposal_mission, _proposal_destination, reason)
         if receipt < 0 then _notice = "Order not admitted. Ask staff to clarify or revise the instruction."
         else do
           _notice = "Order " || receipt || " dispatched to squadron " || _proposal_squad || ". Delivery remains pending."
@@ -763,27 +290,27 @@ frontier_feature: class implements .uicomponent
     end
     else if name = "campaign.report_earlier.requested" then do
       _detail_offset = 1
-      count = jsoncount(_game.staff_input(1), "received_reports")
+      count = jsoncount(_campaign.human_briefing(), "received_reports")
       if _report_index = 0 then _report_index = count
       if _report_index > 1 then _report_index = _report_index - 1
       else _notice = "No earlier received report."
     end
     else if name = "campaign.report_later.requested" then do
       _detail_offset = 1
-      count = jsoncount(_game.staff_input(1), "received_reports")
+      count = jsoncount(_campaign.human_briefing(), "received_reports")
       if _report_index < count then _report_index = _report_index + 1
       else _notice = "No later received report."
     end
     else if name = "campaign.order_earlier.requested" then do
       _detail_offset = 1
-      count = jsoncount(_game.staff_input(1), "sent_orders")
+      count = jsoncount(_campaign.human_briefing(), "sent_orders")
       if _order_index = 0 then _order_index = count
       if _order_index > 1 then _order_index = _order_index - 1
       else _notice = "No earlier dispatched order."
     end
     else if name = "campaign.order_later.requested" then do
       _detail_offset = 1
-      count = jsoncount(_game.staff_input(1), "sent_orders")
+      count = jsoncount(_campaign.human_briefing(), "sent_orders")
       if _order_index < count then _order_index = _order_index + 1
       else _notice = "No later dispatched order."
     end
@@ -833,13 +360,14 @@ frontier_feature: class implements .uicomponent
       _paused = 1
       _live_mode = 0
       _notice = "Time paused. Orders may be considered before the next tick."
+      if _campaign.resolving() then _notice = "Pause requested; the current officer turn is resolving."
     end
     else if name = "campaign.resume.requested" then do
-      if _game.outcome() = "" then do
+      if _campaign.outcome() = "" then do
         _paused = 0
         _live_mode = 1
         _notice = "Live ticking resumed. Pause at any time."
-        if _phase \= 0 then effects = next_role()
+        if _campaign.resolving() then effects = next_role()
         else effects = clock_effect()
       end
     end
@@ -867,16 +395,17 @@ frontier_feature: class implements .uicomponent
     next_offset = .int
     segment = .int
     excerpt = .string
-    briefing = _game.staff_input(1)
+    briefing = _campaign.human_briefing()
     result = .uiview_impl("The Three Claims | Union General Staff")
     display_instruction = _instruction
     if _invalid_draft then display_instruction = _invalid_draft_text
     mode = "PAUSED"
+    if _paused & _campaign.resolving() then mode = "RESOLVING | PAUSE REQUESTED"
     if \_paused then do
       mode = "ADVANCING"
       if _live_mode then mode = "LIVE"
     end
-    call result.add_statusbar("clock", "Tick " || _game.tick() || " / 100 test window   " || mode || "   Score reported " || jsonget(briefing, "score"))
+    call result.add_statusbar("clock", "Tick " || _campaign.tick() || " / 100 test window   " || mode || "   Score reported " || jsonget(briefing, "score"))
     if _detail_page = 6 then do
       call result.add_label("staff-heading", "STAFF | Major Ward | discuss without advancing time", "below", "clock")
       call result.add_label("staff-notice", left(_notice, 76), "below", "staff-heading")
@@ -906,7 +435,7 @@ frontier_feature: class implements .uicomponent
       end
       call result.add_label("staff-proposal-heading", "PROPOSAL | review before dispatch", "below", anchor)
       content = "No proposed order. Ask a question or give an instruction."
-      if _proposal_ready then content = _proposal_mission || " squadron " || _proposal_squad || " to " || _game.system_name(_proposal_destination) || ": " || _proposal_reason
+      if _proposal_ready then content = _proposal_mission || " squadron " || _proposal_squad || " to " || _campaign.system_name(_proposal_destination) || ": " || _proposal_reason
       anchor = "staff-proposal-heading"
       offset = 1
       do segment = 1 to 5
@@ -947,7 +476,7 @@ frontier_feature: class implements .uicomponent
       end
       else if _detail_page = 3 then do
         heading = "Proposed order"
-        if _proposal_ready then content = _proposal_mission || " squadron " || _proposal_squad || " to " || _game.system_name(_proposal_destination) || ": " || _proposal_reason
+        if _proposal_ready then content = _proposal_mission || " squadron " || _proposal_squad || " to " || _campaign.system_name(_proposal_destination) || ": " || _proposal_reason
       end
       else if _detail_page = 4 then do
         heading = "Received reports | observation, dispatch, receipt"
@@ -971,7 +500,7 @@ frontier_feature: class implements .uicomponent
           path = "sent_orders[" || selected || "]"
           content = "Order " || jsonget(briefing, path || ".id") || " of " || count || " to squadron " || jsonget(briefing, path || ".squadron")
           content = content || "; sent t" || jsonget(briefing, path || ".sent_tick") || ", status " || jsonget(briefing, path || ".status")
-          content = content || ". Mission " || jsonget(briefing, path || ".mission") || " at " || _game.system_name(jsonget(briefing, path || ".destination") as .int)
+          content = content || ". Mission " || jsonget(briefing, path || ".mission") || " at " || _campaign.system_name(jsonget(briefing, path || ".destination") as .int)
           content = content || ". " || jsonget(briefing, path || ".text") || " Intent: " || jsonget(briefing, path || ".reason")
         end
       end
@@ -1074,7 +603,7 @@ frontier_feature: class implements .uicomponent
           departure_tick = max(departure_tick, jsonget(briefing, traffic_path || ".observed_tick") as .int)
         end
       end
-      label = jsonget(briefing, path || ".name") || ": last confirmed " || _game.system_name(jsonget(briefing, path || ".system") as .int) || " t" || jsonget(briefing, path || ".observed_tick")
+      label = jsonget(briefing, path || ".name") || ": last confirmed " || _campaign.system_name(jsonget(briefing, path || ".system") as .int) || " t" || jsonget(briefing, path || ".observed_tick")
       label = label || "; local " || home_count || " home"
       if home_count > 0 then label = label || " t" || home_tick
       if departed_count > 0 then label = label || ", " || departed_count || " departed t" || departure_tick
@@ -1114,7 +643,7 @@ frontier_feature: class implements .uicomponent
     call result.add_button("interpret", "Ask staff", "campaign.interpret", "a", "below", "instruction-label")
     proposal = "No proposed order"
     if _proposal_ready then do
-      proposal = "Proposed: " || _proposal_mission || " squadron " || _proposal_squad || " to " || _game.system_name(_proposal_destination) || "; " || _proposal_reason
+      proposal = "Proposed: " || _proposal_mission || " squadron " || _proposal_squad || " to " || _campaign.system_name(_proposal_destination) || "; " || _proposal_reason
       if length(proposal) > 76 then proposal = left(proposal, 73) || "..."
     end
     call result.add_label("proposal", proposal, "below", "interpret")

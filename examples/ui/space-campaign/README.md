@@ -30,10 +30,13 @@ history scripts are development tools, not its player interface or model host.
 The ANSI view uses the shared coloured terminal renderer, focus, keyboard and
 mouse controls. A player writes an instruction to the staff in free text. The
 staff sees only that side's briefing and returns advice plus a bounded proposed
-order; the player reviews it before the referee admits and dispatches it.
+order set; the player reviews the exact set before the referee admits and
+dispatches it atomically.
 The original wording and the staff's interpretation remain in the side's
-decision record. Nuanced intent travels in the order reason to the travelling
-commodore and onward in local captain orders.
+decision record. Durable headquarters intent reaches the travelling commodore
+through physical messages. The commodore gives individual captains typed local
+directives and explicitly approved context, preserving the commander's purpose
+without disclosing unrelated headquarters or squadron deliberations.
 
 ## Information boundaries
 
@@ -182,10 +185,13 @@ The first playable should establish these observable behaviours:
    Later GTK and browser views can add a system-and-route graph without changing
    the game model. Every host receives only the active side's projected view.
 8. On each captain decision, the ship receives its current position, fuel,
-   ammunition, damage, delivered order and local contacts, together with every
-   message delivered to that ship and its own decision diary. Each accepted
-   action adds a dated diary entry with the captain's reason. Another ship's
-   inbox or diary must not appear in this input.
+   ammunition, damage, delivered order and local contacts, with access to every
+   message delivered to that ship and its own officer and hull histories.
+   A bounded initial window and authorised page retrieval may limit a prompt,
+   but cannot discard earlier records or replace them with a summary alone.
+   Each accepted action adds a dated diary entry with the captain's reason.
+   Another ship's private inbox or another officer's private diary must not
+   appear in this input; criterion 39 governs assignment changes and retrieval.
 9. A scout may carry a packet to another ship and bring observed reports to
    fleet headquarters. Headquarters and the player see a report only when its
    courier arrives and delivers it, with separate observation, dispatch, and
@@ -258,12 +264,16 @@ The first playable should establish these observable behaviours:
     They state useful uncertainty next to a decision and omit ritual caveats.
 18. Officers have stable IDs independent of name, rank and assignment. A ship's
     history stays with that hull; an officer's experience and service history
-    follows the officer. A captain input contains only its own officer record
-    and assigned ship record, including dated decisions and relevant events;
-    a commander or adviser receives only their own side's authorised history.
-    Promotions, transfers and scarce high-capability officers are later game
-    decisions. Their capability differences must be explicit and balanced,
-    rather than a hidden advantage or access to referee truth.
+    follows the officer. Stable, dated officer-to-hull and command assignments
+    and full history across those assignments are required now. A captain
+    receives its own officer record and the authorised record of its assigned
+    hull, including dated decisions and relevant events; a commander or adviser
+    receives only authorised history. Assignment changes do not disclose a
+    predecessor's private deliberations. Promotion, transfer-selection gameplay
+    and scarce high-capability officer budgets remain later game decisions.
+    Their capability differences must be explicit and balanced, rather than a
+    hidden advantage or access to referee truth. Criterion 39 supplies the
+    complete-history and assignment-isolation checks.
 19. The trusted witness exposes monotonically numbered service events with
     explicit links for issued and received orders, accepted captain decisions,
     shots and damage when causality is unambiguous. It records a shot's actual
@@ -322,12 +332,17 @@ The first playable should establish these observable behaviours:
     squadron commanders have separate role projections, histories and orders.
     A detached ship does not inherit its commander's private information.
 24. Captains send dated contact, damage and mission reports to their travelling
-    squadron commander; a commander may issue local orders and dispatch a
-    source-linked summary or request to headquarters. Same-system radio and
-    interstellar couriers carry these packets through the existing delayed
-    route. Headquarters sees only received reports, with observation, dispatch
-    and receipt times and the reporting squadron. Missing, stale, conflicting
-    and lost reports stay distinguishable; no role receives referee truth.
+    squadron commander. The commander records how each received report was
+    handled, may issue differentiated local orders, and may dispatch a
+    source-linked summary or request to headquarters. A report can be grouped,
+    acted on, forwarded or deliberately deferred with a reason; delivery alone
+    is not consideration or forwarding. Same-system radio and interstellar
+    couriers carry reports and confirmations through the delayed route.
+    Headquarters sees only received reports, with observation, dispatch and
+    receipt times and the reporting squadron. Missing, stale and conflicting
+    news remain distinct from known loss; a sender learns remote delivery or
+    loss only through received evidence. No role receives referee truth.
+    Criteria 38 and 41-42 govern handling, expectations and delivery knowledge.
 25. A bounded multi-opportunity scenario gives each side a finite initial
     allocation of fighting ships and courier capacity. The player can assign
     squadrons, reinforce one opportunity, redirect ships or withdraw from an
@@ -375,16 +390,19 @@ The first playable should establish these observable behaviours:
     advice label this as staff inference; changing unseen referee state cannot
     change either side's assessment before information arrives.
 29. At each material player, staff, captain or commodore decision, append an
-    immutable, role-visible war-diary entry: officer and assignment, decision
-    tick, current orders, cited reports with their observation and receipt
-    times, the staff assessment available then, assumptions and alternatives,
+    immutable, role-visible war-diary entry: stable officer and dated assignment,
+    decision tick and frozen input identity, current orders, cited reports with
+    their observation and receipt times, the staff assessment available then,
+    assumptions and alternatives,
     chosen action and reason. Later information creates a new entry that may
     correct an earlier belief; it never silently rewrites one. Routine transit
     ticks need no prose entry. The later historian can compare both sides'
     contemporary diaries with delivered messages and the complete event record,
     identifying reasonable judgments, stale intelligence and hindsight without
-    exposing that record to active roles. Replay and role-isolation checks cover
-    the entries and their cited sources.
+    exposing that record to active roles. The complete authorised diary remains
+    retrievable across assignment changes; routine prompt windows do not erase
+    it. Replay and role-isolation checks cover the entries, frozen inputs and
+    their cited sources under criteria 39-40.
 30. The expanded test fixture has a deterministic 100-tick window (25 six-hour
     days), not a permanent limit for the intended game. A test or live witness
     may stop earlier and label its result unfinished, retaining the exact
@@ -433,7 +451,8 @@ The first playable should establish these observable behaviours:
     can inspect more than one sent order and received report, including full
     intent, source and timing, through width-bounded pages with visible controls.
     When a commodore receives a captain report, the commodore model considers
-    it and sends a source-linked summary to headquarters by the physical route;
+    it and records an explicit handling decision under criterion 38. A summary
+    sent to headquarters is source-linked and takes the physical route;
     headquarters sees the summary only on delivery. Routine captain reports
     follow material own-state or identified hostile-contact changes, plus the
     scheduled status interval, without treating ordinary friendly movement as
@@ -454,6 +473,88 @@ The first playable should establish these observable behaviours:
     what home traffic confirms, what was ordered, and what remains unconfirmed.
     Check a two-squadron departure through tick 9 and the same-side/hidden-state
     boundary in the referee and session harnesses.
+35. A headquarters order preserves its original instruction, approved intent,
+    objectives, constraints and disclosure decisions as a versioned record.
+    Receipt by the commodore wakes a command decision instead of automatically
+    copying the headquarters order to every captain. The commodore can issue
+    different typed directives and standing plans to individual ships, with
+    only approved context fragments. Captains continue their delivered plan
+    during silence and record any justified local deviation. Verify an escort,
+    transport and courier receiving distinct duties from one intent, a detached
+    captain remaining unaware of private command discussion, and changed hidden
+    headquarters context leaving that captain's input unchanged until disclosure.
+36. A staff proposal has a stable ID and revision and contains the complete
+    exact order set, intent, context disclosures and material constraints the
+    player will approve. It can address both squadrons in one decision. Whole-set
+    approval, revision or discard is the default: no subset is silently dispatched
+    and no approval reruns interpretation. Validate the entire set and available
+    capacity before committing any member. Invalid, stale or duplicated approval
+    changes no orders, routing state or resources. Check a valid two-squadron set,
+    a set with an invalid final member, revision during inference, duplicate
+    approval and recovery across the approval/commit boundary.
+37. The headquarters staff desk is a persistent chronological teletype
+    conversation containing player instructions, questions, staff replies,
+    clarification, proposal revisions, approval/refusal and delivered-news
+    notices. Entries have stable identities, role-visible source links and
+    timing. A follow-up can refer to an earlier exchange without retyping it;
+    advice does not itself dispatch an order or advance time. Older full entries
+    remain navigable through bounded ANSI pages with visible controls. Check
+    conversation continuity after new reports, pending officer inference,
+    revision, restart and narrow-terminal navigation without hidden trace text.
+38. Each received report retains its source, observation/dispatch/receipt times,
+    handling state, responsible officer and handling decision or deferral reason.
+    Related routine reports can be aggregated without losing their originals.
+    Critical or action-required delivered news raises a persistent alert and
+    pauses at the next safe simulation boundary; routine news does not force a
+    pause. Reporting expectations name their triggering condition, expected
+    route or arrival range, assumptions and source evidence. Overdue news is an
+    assessment of silence, not proof of loss, disobedience or enemy action.
+    Check delayed, absent, conflicting and out-of-order reports, explicit
+    deferral, alert acknowledgement and an expectation revised by later evidence.
+39. The game retains complete authorised message, decision, service and hull
+    histories with stable officer, hull and dated assignment identities.
+    Officers retain their own service and decision history after reassignment;
+    hull records remain with the hull. Current-state summaries and bounded
+    recent windows link to indexed exact pages, including older assignment
+    periods, without exposing another role's private thought or sealed text.
+    Replay preserves these records. Check long histories beyond prompt windows,
+    reassignment in both directions, former/current assignment access and forged
+    cross-role or cross-side page requests. Promotion gameplay is not required.
+40. A UI-free coordinator delivers due information, freezes every due role's
+    authorised decision input, stages validated proposals and commits one
+    deterministic tick only when required decisions are resolved. Prompt retries
+    and history requests use that same frozen snapshot. Earlier respondents
+    cannot change later respondents' same-turn input. A versioned append-only
+    journal records decisions, admissions, commits and recovery boundaries.
+    Replay reconstructs truth and every authorised projection without model
+    calls. Check reordered completions, partial/failed proposals, stale/duplicate
+    effects and interruption before/after commit; no partial tick, order or
+    duplicate dispatch may survive recovery. Provider failure holds the turn.
+41. Authorship, approval/issue, physical dispatch/loading, delivery, confirmation,
+    interpretation and execution are separate facts in each role's knowledge,
+    with separate event times; order acceptance is not proof of movement or
+    execution. A sender knows its own authored text and witnessed
+    handovers; a recipient learns the message on delivery; an intermediary sees
+    only the routing header and custody legs it witnesses. Recipient delivery
+    automatically creates a local receipt record and queues a physical return
+    confirmation. Only a returned confirmation or received reply can inform the
+    sender of remote delivery. Confirmations use normal radio/courier delay,
+    including local one-tick delay, with no acknowledgement-of-acknowledgement
+    loop. Check delivery with a delayed or lost return confirmation and hidden
+    delivery changes leaving the sender's view and errors unchanged.
+42. Headquarters and vessels can originate orders, reports, inquiries and replies
+    within their command authority over the same delayed message path.
+    A logical message, its immutable content/version, physical copies or
+    transmission attempts, and individual custody legs have separate linked
+    identities. Any legal multi-messenger chain retains each handover, holder,
+    route, loading/dispatch and handover times and terminal fate in referee truth,
+    while role views reveal only authorised witnessed legs. Retransmission makes
+    a new copy of the same
+    logical message; revised orders make a new version. Duplicate copies cannot
+    repeat order execution or create false new reports. Sealed content remains
+    unreadable to intermediaries. Check two successive couriers, duplicated and
+    out-of-order delivery, retransmission after uncertainty, failed handover,
+    loss in transit and recovery, including the return-confirmation chain.
 
 ### The Three Claims: expanded campaign contract
 
@@ -517,10 +618,9 @@ variant, making an alternate-deployment comparison repeatable. A witnessed
 consequential post-opening mission choices before calling the campaign
 playable. Balancing and player enjoyment remain empirical playtest questions.
 
-Staff discussion beyond direct advice is a playtest variable. The live witness
-can show a concise staff response or a longer, side-visible exchange without
-changing the underlying evidence or decisions. Compare those presentations with
-human observers before making routine chatter part of the player experience.
+The persistent staff conversation is required by criterion 37. Concise or
+expanded staff presentation remains a playtest variable; either presentation
+retains the same exact exchange, evidence, proposal and approval history.
 
 The Level G referee owns game state, side-specific knowledge, orders, time
 advancement, and outcomes. No player, staff officer, commodore or captain has
@@ -546,6 +646,68 @@ graph/unit rendering has been checked. The existing
 patterns; application-owned effects and packaging can follow the
 [`app-effects`](../app-effects/) examples when needed. No UI core change is
 required for this scaffold.
+
+### Approved command, communications and recovery architecture
+
+Criteria 35-42 extend the current prototype; they remain open until the six
+phases in SC-STEP23-28 are implemented and qualified. Earlier local development
+results do not establish these contracts. The physical rules, scenario score,
+First Prospect regression and hosted website authority gate remain in force.
+
+| Owner | Responsibility |
+| --- | --- |
+| Physical referee | Ship/site truth, legality, physical message copies and custody, delayed transport and resolution. It does not choose command policy. |
+| UI-free campaign coordinator | Tick phases, frozen role decisions, prompt construction, proposal validation/staging, atomic admission and recovery. It alone holds the referee handle. |
+| Campaign journal | Versioned append-only decision and event records, transaction identities and closed-tick boundaries used for recovery and replay. |
+| Role projections and history | Authorised received knowledge, disclosure and witnessed custody; stable officer/hull assignments, exact historical pages and frozen decision views. Global observer IDs remain private. |
+| UI adapter | Semantic staff conversation, proposal review, alerts, dockets and clock controls from the human side's projection. It owns neither referee policy nor tick admission. |
+| Effect executor | Asynchronous inference and cancellation for coordinator-issued, correlated role inputs. It has no truth handle or independent admission authority. |
+
+The coordinator opens a turn after due delivery, freezes all required role
+snapshots, and keeps each snapshot stable through retries and history queries.
+It stages complete decision envelopes before applying effects. A validation or
+capacity failure applies none of the envelope; resolution waits for every
+required decision. A versioned commit record links the frozen inputs, accepted
+proposals and deterministic effects. Recovery reuses committed decisions rather
+than asking models again, rejects stale completions and never repeats a dispatch.
+Phase 1 preflights deterministic ticket-ordered envelopes on an explicit deep
+copy of the delivered referee. Captain actions are checked against the same
+frozen contacts before applying any posture changes. Its serializable in-memory
+journal supports recovery at coordinator command boundaries; durable file
+persistence and interrupted file-write recovery remain in phase 6.
+Staff consultation during a pending turn has its own frozen HQ snapshot and
+cannot rewrite an officer's input or inject orders into that open turn.
+
+Headquarters intent, a proposal revision, a logical message version, its copies
+and each custody leg are distinct linked records. Orders carry typed objectives,
+constraints and subordinate directives plus explicitly approved context
+fragments; a free-text reason alone is not the disclosure contract. The
+commodore owns local delegation and standing plans. Receipt itself never
+broadcasts the headquarters plan or automatically forwards every report.
+Player approval binds the exact whole proposal revision; revision invalidates
+the earlier approval target. Retransmission retains message identity/content;
+changed intent creates a new order version rather than editing a sent packet.
+Vessel-originated orders, reports, inquiries and replies use this same record
+family and authority checks. Authored/approved/issued times precede the actual
+copy loading or dispatch event; receipt, interpretation and execution have their
+own records and cannot be inferred from approval or physical delivery alone.
+
+Receipt confirmation is automatic recordkeeping and queued physical traffic,
+not an inference shortcut. It consumes the same legal transport/custody path as
+other packets; no immediate local delivery flag bypasses the one-tick radio
+rule. A confirmation never generates another confirmation. Sender, recipient
+and intermediary knowledge are derived from their own events, not the global
+copy status. Known loss requires received or locally witnessed evidence.
+
+Report handling and alert acknowledgement are separate from packet delivery
+and receipt confirmation. Critical/action-required alerts pause before the next
+safe turn; an already staged atomic commit finishes without partial effects.
+Routine reports are aggregated with source links. Absence-of-news expectations
+are conditional staff assessments from delivered orders, reports and public
+travel rules, never probes of hidden state. Full histories are retained now;
+summary windows and paging bound presentation and inference, not retention.
+Stable dated assignments support this contract without introducing promotion
+or officer-allocation gameplay in this increment.
 
 The fixture records the intended starting scenario; the current factory mirrors
 its five ships and three systems directly. A scenario loader remains open. The
@@ -842,10 +1004,13 @@ tick after observation and says nothing about a remote arrival. The staff
 briefing also carries per-ship movement assessments based on that traffic,
 dated reports, headquarters orders and public route times; each assessment
 labels local observation, received report or projection.
-Model briefings carry a bounded recent window and the total and first index of
-each message, report and diary list. A captain can request older message or
+Current model briefings carry a bounded recent window and the total and first
+index of each message, report and diary list. A captain can request older message or
 diary pages from the referee within the same tactical turn. This keeps long
 campaign prompts bounded without discarding the ship's earlier record.
+Complete officer/hull assignment history, persistent staff conversation and
+exact multi-order approval are the approved extensions in SC-STEP23-28, not
+claims about the current launcher.
 
 The earlier Python human command desk is superseded and is not the game
 launcher. The independent headless witness remains a development exercise;
@@ -945,7 +1110,7 @@ playable's acceptance conditions. The development sequence is:
 | SC-STEP09 | Add per-tick source notes and bounded chapter reduction before campaign synthesis; check coverage and cutoff on long records. Serves criterion 14. | in progress: local tick notes, bounded prompts and synthetic long-record checks done; real long-campaign chapter quality open |
 | SC-STEP10 | Connect a separate historian worker to closed-tick records with ordered replay, idempotent catch-up and a terminal synthesis barrier. Serves criterion 15. | todo |
 | SC-STEP11 | Add named vessels, captains, commodore-named formations and ranked advisers to the fixture and role projections; define the standing-order record and make both sides' baseline order and captain-action provenance visible to the trusted observer. Serves criteria 16-17. | in progress |
-| SC-STEP12 | Give officers stable IDs and separate officer and hull histories in role-filtered projections; keep promotion, transfer and scarce star-officer capability budgets open for later design. Serves criterion 18. | in progress |
+| SC-STEP12 | Give officers stable IDs and separate officer and hull histories in role-filtered projections; preserve full history across dated assignments now under SC-STEP24. Keep promotion, transfer-selection gameplay and scarce star-officer capability budgets open for later design. Serves criteria 18 and 39. | in progress |
 | SC-STEP13 | Extend the trusted event record with causal links and report times, add a structured playtest sidecar, deterministic quiet-span digests and bounded episode packets, then audit Sol medium claims against a complete replay. Serves criteria 19-21. | done for the offline replay; broader milestone QA remains open |
 | SC-STEP14 | Build mobile squadron command and the captain–commodore–HQ report/order chain over the existing referee packet route. Prove flagship movement, jump blackout, damage, delivery timing, role isolation and late/failed packets. Serves criteria 23-24. | done for the First Prospect development slice; model-driven command and multiple squadrons remain open |
 | SC-STEP15 | Build The Three Claims as an independent Level G 100-tick test referee with three frontier opportunities, two squadrons per side, physical courier allocation, survey, mining, transport, fixed monitors, finite resources and terminal test score. Compare two legal deployments and preserve First Prospect as a regression. Serves criteria 23-25 and 30. | done for the local development slice; broader milestone QA remains open |
@@ -956,6 +1121,29 @@ playable's acceptance conditions. The development sequence is:
 | SC-STEP20 | Replace the Python human launcher with a Three Claims Level G ANSI session. Add the shared ANSI application-effect seam, a game-owned asynchronous cREXX LLM executor, free-text staff interpretation with player approval, and model decisions for the opposing headquarters and mobile officers. Verify colour/mouse controls, role-filtered prompts, invalid and late results, terminal closure and delayed approved orders. Serves criterion 32 and closes the live path of criteria 22-29. | in progress: linked cREXX game, staff proposal, pause/live clock, role effects and focused session checks work; full replay, witnessed long play, failed-provider closure and broader human acceptance open |
 | SC-STEP21 | Repair the observed officer retry stall and refine the ANSI command desk after independent UI review: consult staff during a pending turn, distinguish advice from an order proposal, invalidate stale drafts, provide readable order/report dockets and complete text pages, and carry material captain reports through the model commodore's source-linked summary to HQ without friendly-contact report churn. Serve criterion 33; qualify with focused session cases and a live first-order journey. | in progress: focused referee/session checks and live first-order/staff journey pass; longer live reports, narrow-terminal layout and human acceptance remain open |
 | SC-STEP22 | Give headquarters one-tick-delayed home traffic for its own ships, derive a bounded movement assessment from visible orders, reports and route times, show local evidence on the board, and require staff and officers to treat old positions as dated. Serve criterion 34; reproduce the tick-9 deployment question and check role isolation. | in progress: local evidence and assessment implemented; human board review and full staff-assessment contract remain open |
+| SC-STEP23 | Phase 1: extract the UI-free coordinator and campaign journal from the ANSI component; freeze all post-delivery role inputs, stage complete decision envelopes and define atomic commit/recovery boundaries. Review the contract before code, then check order-independent completions, failed final members, stale results and interrupted commits. Serves criteria 29, 31 and 40; foundation for all following phases. | done for the local development slice; durable file recovery and full integration remain open in SC-STEP28 |
+| SC-STEP24 | Phase 2, after SC-STEP23: separate logical messages/versions, copies/attempts, custody legs and role knowledge; implement multi-messenger transport, physical return confirmations and complete authorised officer/hull history across dated assignments. Check sealing, unknown delivery/loss, duplicates, retransmission, chained custody and assignment/page isolation. Serves criteria 8-11, 18, 24 and 39-42. | todo |
+| SC-STEP25 | Phase 3, after SC-STEP24: retain durable HQ intent and disclosure, replace automatic order fan-out with commodore decisions, add differentiated subordinate directives/standing plans and exact atomic multi-squadron proposal approval/revision. Check distinct ship duties, detached-role privacy, silence, invalid final members and duplicate approval. Serves criteria 17, 23-24, 35-36 and 40. | todo |
+| SC-STEP26 | Phase 4, after SC-STEP25: implement the persistent headquarters teletype conversation, proposal revision review and bounded full-text navigation through semantic UI commands. Check follow-ups, advice-only exchanges, consultation during pending turns, stale drafts and narrow ANSI controls. Serves criteria 32-33, 36-37 and 39. | todo |
+| SC-STEP27 | Phase 5, after SC-STEP26: add explicit report handling, source-preserving aggregation, critical/action-required alerts and conditional reporting expectations. Check deferral, delayed/conflicting news, alert acknowledgement/safe pause and uncertain absence of news. Serves criteria 24, 28-29, 33 and 38. | todo |
+| SC-STEP28 | Phase 6, after SC-STEP27: integrate durable replay/recovery and the cREXX terminal path across all prior phases. Check restart during inference, staging, handover and commit; reproduce truth and every role projection without models, then walk a live command/report/confirmation journey. At the agreed campaign acceptance milestone, review the full information boundary and run the affected campaign/session regressions and witnessed choices/history checks. Serves criteria 5, 22, 26, 29, 31-33 and 35-42; human acceptance and GTK/hosted-browser qualification remain separately open until verified. | todo |
 
-SC-STEP01–04 together constitute the first playable. The larger discovery,
-mining and multi-system campaign is scoped by criteria 23-26 and remains open.
+SC-STEP28 also owns the bounded linked-game resource screen at agreed acceptance.
+An admitted conservative emitted-code cost is the whole-referee receiver copy
+in the simple coordinator `tick()` getter. The campaign coordinator tracks it;
+the native compiler receiver/ownership emission owner owns any later repair.
+Closure checks inspect representative getter/caller RXAS and measure bounded
+linked-game behavior with growing histories. Required isolated candidate
+snapshots remain part of the transaction contract. No speed claim or compiler
+change follows from the current structural observation alone.
+
+SC-STEP01–04 define the original First Prospect playable slice. The Three Claims
+command-and-communications increment includes SC-STEP23–28 and all of criteria
+35-42; completing a local increment does not close that acceptance scope.
+Each phase receives the smallest meaningful normal development checks and an
+early source/RXAS review where code shape changes. Build/test execution belongs
+to the Sol 6 coordinator; implementation and source review belong to Sol 6.1.
+Reuse unchanged prepared inputs and valid results. Full campaign acceptance,
+witnessed consequential choices, human playtesting, historian-worker integration
+and GTK/hosted-browser delivery remain open under their existing criteria and
+steps; no phase completion silently defers or closes them.

@@ -1,0 +1,41 @@
+/* Allowlisted session facade. UI imports this contract, never the trusted owner. */
+options levelg
+namespace space_campaign_frontier_control expose frontier_control
+import space_campaign_frontier_coordinator
+
+frontier_control: class
+  _owner = .frontier_coordinator
+
+  *: factory
+    _owner = .frontier_coordinator(0, "")
+    return
+
+  human_briefing: method = .string
+    return _owner.human_briefing()
+  tick: method = .int
+    return _owner.tick()
+  outcome: method = .string
+    return _owner.outcome()
+  resolving: method = .int
+    return _owner.resolving()
+  notice: method = .string
+    return _owner.notice()
+  system_name: method = .string
+    arg system = .int
+    return _owner.system_name(system)
+  dispatch_order: method = .int
+    arg squad = .int, mission = .string, destination = .int, reason = .string
+    return _owner.dispatch_order(squad, mission, destination, reason)
+  staff_prompt: method = .string
+    arg instruction = .string
+    return _owner.staff_prompt(instruction)
+  begin_turn: method = .int
+    return _owner.begin_turn()
+  next_request: method = .string
+    return _owner.next_request()
+  accept_response: method = .int
+    arg ticket = .int, attempt = .int, reply = .string
+    return _owner.accept_response(ticket, attempt, reply)
+  fail_request: method = .int
+    arg ticket = .int, attempt = .int
+    return _owner.fail_request(ticket, attempt)

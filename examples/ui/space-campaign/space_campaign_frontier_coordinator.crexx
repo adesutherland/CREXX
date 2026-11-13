@@ -1,0 +1,692 @@
+/* UI-free campaign decisions. Referee and private journal remain host-owned. */
+options levelg
+namespace space_campaign_frontier_coordinator expose frontier_coordinator restore_frontier_coordinator
+import rxfnsb
+import rxjson
+import rxid
+import _rxsysb
+import space_campaign_frontier
+import space_campaign_frontier_journal
+
+contact_map: procedure = .string
+  handle = .int
+  result = '{'
+  do side = 1 to 2
+    if side > 1 then result = result || ','
+    result = result || '"side' || side || '":['
+    used = .int[]
+    do target = 1 to 18
+      if target > 1 then result = result || ','
+      do forever
+        handle = 1000 + x2d(substr(rxid..uuid4(), 1, 7))
+        duplicate = 0
+        do previous = 1 to target - 1
+          if used[previous] = handle then duplicate = 1
+        end
+        if \duplicate then leave
+      end
+      used[target] = handle
+      result = result || '{"target":' || target || ',"handle":' || handle || '}'
+    end
+    result = result || ']'
+  end
+  return result || '}'
+
+hostile_contacts: procedure = .int
+  arg local = .string
+  count = 0
+  own_side = jsonget(local, "side")
+  do contact = 1 to jsoncount(local, "contacts")
+    path = "contacts[" || contact || "]"
+    if jsonget(local, path || ".side") \= own_side then count = count + 1
+  end
+  return count
+
+battle_contacts: procedure = .int
+  arg local = .string
+  count = 0
+  own_side = jsonget(local, "side")
+  do contact = 1 to jsoncount(local, "contacts")
+    path = "contacts[" || contact || "]"
+    side = jsonget(local, path || ".side")
+    if side \= "" & side \= own_side then count = count + 1
+  end
+  return count
+
+wrap_piece: procedure = .string
+  arg content = .string, offset = .int, width = .int
+  if offset > length(content) then return ""
+  piece = substr(content, offset, width)
+  if offset + width - 1 >= length(content) then return piece
+  break_at = lastpos(" ", piece)
+  if break_at > width <idiv> 3 then return left(piece, break_at - 1)
+  return piece
+
+recent_items: procedure = .string
+  arg source = .string, name = .string, limit = .int
+  count = jsoncount(source, name)
+  result = '['
+  if count < 1 then return '[]'
+  first = max(1, count - limit + 1)
+  do index = first to count
+    if index > first then result = result || ','
+    result = result || jsonget(source, name || '[' || index || ']')
+  end
+  return result || ']'
+
+model_input_window: procedure = .string
+  arg source = .string, limit = .int
+  members = .string[]
+  index = .int
+  name = .string
+  count = jsonmembers(source, "", members)
+  if count < 0 then return ""
+  result = '{'
+  first = 1
+  do index = 1 to count
+    name = members[index]
+    if wordpos(name, "messages diary received_reports sent_orders") > 0 then iterate
+    if \first then result = result || ','
+    first = 0
+    value = jsonget(source, name)
+    if jsontype(source, name) = "string" then value = jsonquote(value)
+    result = result || jsonquote(name) || ':' || value
+  end
+  do index = 1 to 4
+    name = word("messages diary received_reports sent_orders", index)
+    if jsontype(source, name) \= "array" then iterate
+    if \first then result = result || ','
+    first = 0
+    result = result || jsonquote(name || "_total") || ':' || jsoncount(source, name)
+    result = result || ',' || jsonquote(name || "_first") || ':' || max(1, jsoncount(source, name) - limit + 1)
+    result = result || ',' || jsonquote(name) || ':' || recent_items(source, name, limit)
+  end
+  return result || '}'
+
+/* Construct first, then invoke instance replay after the factory has returned. */
+restore_frontier_coordinator: procedure = .frontier_coordinator
+  arg record = .string
+  if jsonvalid(record) \= 1 then call raise "INVALID_STATE", "Invalid campaign journal", ""
+  if jsonget(record, "schema") \= "SC-COORD-1" | jsonget(record, "entries[1].kind") \= "init" then
+    call raise "INVALID_STATE", "Unsupported campaign journal", ""
+  result = .frontier_coordinator(jsonget(record, "entries[1].data.variant") as .int, jsonget(record, "entries[1].data.contacts"))
+  rc = result.replay_commands(record)
+  if rc \= 1 then call raise "INVALID_STATE", "Campaign journal does not match replay", ""
+  return result
+
+frontier_coordinator: class
+  _game = .frontier_campaign
+  _candidate = .frontier_campaign
+  _journal = .frontier_journal
+  _phase = .int
+  _league_opening = .int
+  _league_reports = .int
+  _opening_first_squad = .int
+  _current_role = .int
+  _role_error = .string
+  _failed_slot = .int
+  _notice = .string
+  _count = .int
+  _next_ticket = .int
+  _roles = .int[]
+  _tickets = .int[]
+  _attempts = .int[]
+  _pending = .int[]
+  _retries = .int[]
+  _helps = .int[]
+  _inputs = .string[]
+  _frozen_inputs = .string[]
+  _answers = .string[]
+  _errors = .string[]
+  _last_replies = .string[]
+  _summary_sent = .int[]
+  _candidate_summary_sent = .int[]
+  _candidate_actions = .string
+  _prior_system = .int[]
+  _prior_damage = .int[]
+  _prior_ammo = .int[]
+  _prior_messages = .int[]
+  _prior_contacts = .int[]
+
+  *: factory
+    arg variant = .int, contacts = .string
+    local = .string
+    _game = .frontier_campaign(variant)
+    if contacts = "" then contacts = contact_map()
+    rc = _game.configure_contacts(contacts)
+    if rc \= 1 then call raise "INVALID_STATE", "Cannot establish private contact map", ""
+    _journal = .frontier_journal()
+    rc = _journal.append("init", '{"variant":' || variant || ',"contacts":' || contacts || '}')
+    _phase = 0; _league_opening = 0; _league_reports = 0
+    _count = 0; _next_ticket = 0; _role_error = ""; _notice = ""
+    do squad = 1 to 4
+      local = _game.commander_input(squad)
+      _prior_system[100 + squad] = jsonget(local, "system") as .int
+      _prior_damage[100 + squad] = jsonget(local, "damage") as .int
+      _prior_messages[100 + squad] = jsoncount(local, "messages")
+    end
+    do ship = 1 to 12
+      local = _game.captain_input(ship)
+      _prior_system[200 + ship] = jsonget(local, "system") as .int
+      _prior_damage[200 + ship] = jsonget(local, "damage") as .int
+      _prior_ammo[200 + ship] = jsonget(local, "ammo") as .int
+      _prior_messages[200 + ship] = jsoncount(local, "messages")
+      _prior_contacts[200 + ship] = hostile_contacts(local)
+    end
+    return
+
+  human_briefing: method = .string
+    return _game.staff_input(1)
+  tick: method = .int
+    return _game.tick()
+  outcome: method = .string
+    return _game.outcome()
+  resolving: method = .int
+    return _phase \= 0
+  notice: method = .string
+    return _notice
+  system_name: method = .string
+    arg system = .int
+    return _game.system_name(system)
+  journal_record: method = .string
+    return _journal.record()
+
+  /* Private diagnostic for maintained host tests; never exposed by UI. */
+  referee_witness: method = .string
+    result = '{"truth":' || _game.truth() || ',"events":' || _game.observer_events_since(0) || ',"hq1":' || _game.staff_input(1) || ',"hq2":' || _game.staff_input(2) || ',"commanders":['
+    do squad = 1 to 4
+      if squad > 1 then result = result || ','
+      result = result || _game.commander_input(squad)
+    end
+    result = result || '],"captains":['
+    do ship = 1 to 12
+      if ship > 1 then result = result || ','
+      result = result || _game.captain_input(ship)
+    end
+    return result || ']}'
+
+  dispatch_order: method = .int
+    arg squad = .int, mission = .string, destination = .int, reason = .string
+    if _phase \= 0 then return -1
+    result = _game.issue_order(1, squad, mission, destination, reason)
+    if result < 0 then return result
+    data = '{"squadron":' || squad || ',"mission":' || jsonquote(mission) || ',"destination":' || destination || ',"reason":' || jsonquote(reason) || '}'
+    rc = _journal.append("dispatch", data)
+    return result
+
+  staff_prompt: method = .string
+    arg instruction = .string
+    prompt = "You are Major Selene Ward, Union general staff. Use only the following headquarters briefing. "
+    prompt = prompt || "The player instruction is free text. Return one JSON object without Markdown: "
+    prompt = prompt || '{"advice":"brief operational advice","squadron":1,"mission":"survey","destination":2,"reason":"specific intent and constraints"}. '
+    prompt = prompt || "Squadron must be 1 or 2; mission hold, survey, mine, defend, haul, withdraw, reinforce or raid; "
+    prompt = prompt || "destination 1 to 4, with 1 only for hold or withdraw. Preserve the player's material qualifications in reason (at most 180 characters). "
+    prompt = prompt || 'For a question or assessment without an order, return {"advice":"your answer"} with no squadron fields. '
+    prompt = prompt || 'If the instruction needs clarification, return {"clarification":"one useful question"} instead. '
+    prompt = prompt || "Never infer hidden enemy positions. Evidence rule: squadron and ship system/mission fields are the opening roster or last delivered report, dated observed_tick, not current positions. "
+    prompt = prompt || "Home_traffic is a one-tick-delayed station observation of each own ship at home or its jump departure; departure confirms it left home, not its arrival. "
+    prompt = prompt || "Sent_orders show dispatch or delivery, not execution; movement_assessments label observations, reports and projections by confidence. For movement questions, compare each hull's home_traffic, dated report and order. State an unknown cause as unknown; do not claim a ship is still home solely from an old report. Briefing: " || model_input_window(_game.staff_input(1), 8)
+    return prompt || " Player instruction: " || jsonquote(instruction)
+
+  add_role: method = .void
+    arg role = .int, input = .string
+    _count = _count + 1
+    _next_ticket = _next_ticket + 1
+    _roles[_count] = role; _tickets[_count] = _next_ticket
+    _attempts[_count] = 0; _pending[_count] = 0; _retries[_count] = 0; _helps[_count] = 0
+    _inputs[_count] = input; _answers[_count] = ""; _errors[_count] = ""; _last_replies[_count] = ""
+    rc = _journal.append("snapshot", '{"ticket":' || _next_ticket || ',"role":' || role || ',"tick":' || _game.tick() || ',"input":' || input || '}')
+    return
+
+  begin_turn: method = .int
+    if _phase \= 0 | _game.outcome() \= "" then return -1
+    rc = _journal.append("begin", '{}')
+    _count = 0
+    if \_league_opening then do
+      _phase = 1
+      local = _game.staff_input(2)
+      call add_role(1, local)
+      call add_role(1, local)
+      return 1
+    end
+    return prepare_roles()
+
+  prepare_roles: method = .int
+    squad = .int; ship = .int; role = .int
+    local = .string
+    system = .int; damage = .int; messages = .int
+    rc = _game.prepare_tick()
+    if rc \= 1 then return -1
+    _phase = 2; _count = 0
+    /* Freeze every projection before trigger detection or any proposed action. */
+    _frozen_inputs[1] = _game.staff_input(2)
+    do squad = 1 to 4
+      _frozen_inputs[100 + squad] = _game.commander_input(squad)
+    end
+    do ship = 1 to 12
+      _frozen_inputs[200 + ship] = _game.captain_input(ship)
+    end
+    league_count = jsoncount(_frozen_inputs[1], "received_reports")
+    if league_count > _league_reports then call add_role(1, _frozen_inputs[1])
+    _league_reports = league_count
+    do squad = 1 to 4
+      role = 100 + squad
+      local = _frozen_inputs[role]
+      system = jsonget(local, "system") as .int
+      damage = jsonget(local, "damage") as .int
+      messages = jsoncount(local, "messages")
+      if (jsonget(local, "available") as .int) & (system \= _prior_system[role] | damage \= _prior_damage[role] | messages > _prior_messages[role] | jsoncount(pending_summaries(squad), "") > 0) then call add_role(role, local)
+      _prior_system[role] = system; _prior_damage[role] = damage; _prior_messages[role] = messages
+    end
+    do ship = 1 to 12
+      role = 200 + ship
+      local = _frozen_inputs[role]
+      system = jsonget(local, "system") as .int
+      damage = jsonget(local, "damage") as .int
+      ammo = jsonget(local, "ammo") as .int
+      messages = jsoncount(local, "messages")
+      contacts = hostile_contacts(local)
+      material = system \= _prior_system[role] | damage \= _prior_damage[role] | ammo \= _prior_ammo[role]
+      material = material | messages > _prior_messages[role] | contacts \= _prior_contacts[role]
+      if battle_contacts(local) > 0 then material = 1
+      if material & damage < 2 & (jsonget(local, "jump_left") as .int) = 0 then call add_role(role, local)
+      _prior_system[role] = system; _prior_damage[role] = damage; _prior_ammo[role] = ammo
+      _prior_messages[role] = messages; _prior_contacts[role] = contacts
+    end
+    if _count = 0 then return commit_turn()
+    return 1
+
+  decision_count: method = .int
+    return _count
+  decision_ticket: method = .int
+    arg index = .int
+    if index < 1 | index > _count then return 0
+    return _tickets[index]
+  ticket_slot: method = .int
+    arg ticket = .int
+    do index = 1 to _count
+      if _tickets[index] = ticket then return index
+    end
+    return 0
+  decision_input: method = .string
+    arg ticket = .int
+    index = ticket_slot(ticket)
+    if index = 0 then return ""
+    return _inputs[index]
+
+  next_request: method = .string
+    if _phase = 0 then return ""
+    do index = 1 to _count
+      if _answers[index] = "" & \_pending[index] then return request(_tickets[index])
+    end
+    return ""
+
+  request: method = .string
+    arg ticket = .int
+    slot = ticket_slot(ticket)
+    if slot = 0 then return ""
+    if _phase = 0 | _answers[slot] \= "" | _pending[slot] then return ""
+    _current_role = _roles[slot]
+    role_input = .string
+    prompt = .string
+    if _current_role = 1 then do
+      role_input = model_input_window(_inputs[slot], 8)
+      prompt = "You are the League headquarters commander. Use only your side's received briefing. "
+      prompt = prompt || "Return one JSON object, no Markdown: "
+      prompt = prompt || '{"reason":"operational judgment","orders":[{"squadron":3,"mission":"survey","destination":4,"reason":"intent and limits"}]}. '
+      prompt = prompt || "Squadrons 3 and 4; at most one order in this decision; mission hold, survey, mine, defend, haul, withdraw, reinforce or raid; "
+      prompt = prompt || "frontier destinations 2-4 (withdraw means home 5). At opening issue one order for the squadron not yet assigned. "
+      prompt = prompt || "Ships should move to execute delivered orders. Treat last reported positions as dated evidence and assess plausible movement from orders, elapsed ticks, routes and home traffic; do not assume they remain there. "
+      prompt = prompt || "Home traffic confirms only local presence or departure, not remote arrival; movement_assessments label observations, reports and projections by confidence. Choose from what headquarters has received; do not use unseen enemy positions. Briefing: "
+    end
+    else if _current_role < 200 then do
+      squad = _current_role - 100
+      role_input = model_input_window(_inputs[slot], 12)
+      prompt = "You are the travelling commodore of this squadron. Use only your delivered orders, inbox and flagship state. "
+      prompt = prompt || 'Return one JSON object, no Markdown: {"orders":[],"summaries":[]}. '
+      prompt = prompt || "You may issue zero or one local order to one of your three own ships; use its actual ship ID. "
+      prompt = prompt || "Mission hold, survey, mine, defend, haul, withdraw, reinforce or raid. Frontier destinations 2-4; withdraw uses home. "
+      prompt = prompt || 'Unforwarded captain-report inbox IDs: ' || pending_summaries(squad) || '. For EACH listed ID, include one source-linked item in "summaries": '
+      prompt = prompt || '{"source_report_id":ID,"text":"HQ summary up to 160 characters","reason":"assessment and significance"}. '
+      prompt = prompt || "If the list is empty, use summaries:[]. HQ receives only the delivered summary, not this private deliberation. "
+      prompt = prompt || "Other captains should move to execute delivered orders. Treat their reports as dated; allow for movement since then, and seek confirmation when it matters. "
+      prompt = prompt || "Preserve nuanced headquarters intent, conserve scarce ammunition and report through physical couriers. Local view: "
+    end
+    else do
+      ship = _current_role - 200
+      role_input = model_input_window(_inputs[slot], 12)
+      prompt = "You are this ship's captain. Use only the ship state, received orders and messages, local contacts and diary. "
+      prompt = prompt || 'Return one JSON object, no Markdown: {"course":"hold","posture":"scan","destination":0,"target":0,"reason":"decision and constraint","report":""}. '
+      prompt = prompt || "Course hold, inward, outward or jump; posture scan, quiet, screen, engage or evade. "
+      prompt = prompt || _game.captain_help(ship, "actions") || " "
+      prompt = prompt || "Only jump names a destination. Engage only a same-zone observed hostile contact by its opaque ID; otherwise target 0. "
+      prompt = prompt || "Conserve finite fuel and ammunition; follow delivered orders including their reasons. To reach another system, move outward to zone 3, then jump when the route and fuel permit; do not hold at home without a reason. If unable to execute the mission, choose a legal safe action and report why to your commodore. Reports travel by physical courier off-system. "
+      prompt = prompt || 'Use the optional report only for a new threat, fulfilled or impossible order, material ship change or significant discovery; otherwise use an empty report. The report is at most 160 characters. Ask tactical help with {"help":"jump"}, "engage" or "orders"; request an older page with {"help":"messages","before":N} or {"help":"diary","before":N}, using the first index shown minus one. Ship view: '
+    end
+    prompt = prompt || role_input
+    if _errors[slot] \= "" then prompt = prompt || " Referee response to your previous answer: " || _errors[slot] || " Previous answer: " || jsonquote(_last_replies[slot]) || ". Give a corrected legal action or ask for help."
+    if length(prompt) > 32768 then do
+      _notice = "Officer briefing exceeds the model limit; tick held for review."
+      return ""
+    end
+    _attempts[slot] = _attempts[slot] + 1
+    _pending[slot] = 1
+    rc = _journal.append("request", '{"ticket":' || ticket || ',"attempt":' || _attempts[slot] || '}')
+    return '{"ticket":' || ticket || ',"attempt":' || _attempts[slot] || ',"prompt":' || jsonquote(prompt) || '}'
+
+  fail_request: method = .int
+    arg ticket = .int, attempt = .int
+    index = ticket_slot(ticket)
+    if index = 0 then return -1
+    if _phase = 0 | \_pending[index] | _attempts[index] \= attempt then return -1
+    _pending[index] = 0
+    rc = _journal.append("failure", '{"ticket":' || ticket || ',"attempt":' || attempt || '}')
+    return 1
+
+  accept_response: method = .int
+    arg ticket = .int, attempt = .int, reply = .string
+    index = ticket_slot(ticket)
+    if index = 0 then return -1
+    if _phase = 0 | _answers[index] \= "" | \_pending[index] | _attempts[index] \= attempt then return -1
+    _pending[index] = 0
+    rc = _journal.append("response", '{"ticket":' || ticket || ',"attempt":' || attempt || ',"text":' || jsonquote(reply) || '}')
+    _answers[index] = reply
+    decision = build_candidate()
+    rejection = 1
+    if decision \= 1 then do
+      failed = _failed_slot
+      if failed = 0 then failed = index
+      rejection = reject_slot(failed, decision)
+      if failed = index then return rejection
+    end
+    /* An earlier logical response may expose a conflict in a later staged
+     * ticket. Retain this valid response and retry the actual failing ticket. */
+    _errors[index] = ""; _last_replies[index] = ""; _retries[index] = 0; _helps[index] = 0
+    rc = _journal.append("staged", '{"ticket":' || ticket || '}')
+    if rejection = -2 then return -2
+    do other = 1 to _count
+      if _answers[other] = "" then return 1
+    end
+    return commit_turn()
+
+  reject_slot: method = .int
+    arg slot = .int, decision = .int
+    _errors[slot] = _role_error
+    _last_replies[slot] = left(_answers[slot], 512)
+    _answers[slot] = ""
+    _pending[slot] = 0
+    rc = _journal.append("rejected", '{"ticket":' || _tickets[slot] || ',"reason":' || jsonquote(_role_error) || '}')
+    if decision = 2 then do
+      _helps[slot] = _helps[slot] + 1
+      if _helps[slot] <= 12 then return 2
+    end
+    else do
+      _retries[slot] = _retries[slot] + 1
+      if _retries[slot] <= 3 then return 0
+    end
+    _notice = "Officer decision unresolved; tick held. Next retries the same decision."
+    return -2
+
+  build_candidate: method = .int
+    item = .int
+    source = reference _game
+    _candidate = snapshot source
+    _candidate_actions = '['
+    _opening_first_squad = 0
+    _failed_slot = 0
+    do item = 1 to 512
+      _candidate_summary_sent[item] = _summary_sent[item]
+    end
+    do item = 1 to _count
+      if _answers[item] = "" then iterate
+      decision = apply_reply(item, _answers[item])
+      if decision \= 1 then do
+        _failed_slot = item
+        return decision
+      end
+    end
+    if _candidate.captain_actions(_candidate_actions || ']') \= 1 then do
+      _role_error = "The simultaneous captain action set could not be admitted."
+      return 0
+    end
+    return 1
+
+  commit_turn: method = .int
+    if build_candidate() \= 1 then return -2
+    if _phase = 2 then do
+      if _candidate.resolve_tick() \= 1 then return -2
+    end
+    /* Publish only a complete candidate; journal export occurs at command boundaries. */
+    _game = _candidate
+    do item = 1 to 512
+      _summary_sent[item] = _candidate_summary_sent[item]
+    end
+    rc = _journal.append("commit", '{"phase":' || _phase || ',"tick":' || _game.tick() || '}')
+    if _phase = 1 then do
+      _league_opening = 1; _phase = 0
+      return prepare_roles()
+    end
+    _phase = 0
+    _notice = "Tick " || _game.tick() || " closed. Headquarters awaits courier reports."
+    return 1
+
+  history_page: method = .string
+    arg slot = .int, kind = .string, before = .int
+    source = jsonget(_inputs[slot], kind)
+    count = jsoncount(source, "")
+    if before < 1 | before > count then before = count
+    first = max(1, before - 5)
+    result = '{"kind":' || jsonquote(kind) || ',"total":' || count || ',"first":' || first || ',"last":' || before || ',"entries":['
+    do index = first to before
+      if index > first then result = result || ','
+      result = result || jsonget(source, index || "")
+    end
+    return result || '],"next_before":' || max(0, first - 1) || '}'
+
+  pending_summaries: method = .string
+    arg squad = .int
+    local = _frozen_inputs[100 + squad]
+    result = '['
+    first = 1
+    do index = 1 to jsoncount(local, "messages")
+      path = "messages[" || index || "]"
+      if jsonget(local, path || ".kind") \= "captain_report" then iterate
+      source_id = jsonget(local, path || ".id") as .int
+      if source_id < 1 | source_id > 128 | _summary_sent[(squad - 1) * 128 + source_id] then iterate
+      if \first then result = result || ','
+      first = 0
+      result = result || source_id
+    end
+    return result || ']'
+
+  apply_reply: method = .int
+    arg slot = .int, reply = .string
+    _current_role = _roles[slot]
+    index = .int
+    path = .string
+    id_text = .string
+    id = .int
+    destination_text = .string
+    destination = .int
+    mission = .string
+    reason = .string
+    rc = .int
+    summary_count = .int
+    source_id = .int
+    _role_error = ""
+    if jsonvalid(reply) \= 1 then do
+      _role_error = "Syntax error: return one valid JSON object, without Markdown or trailing text."
+      return 0
+    end
+    if jsontype(reply, "") \= "object" then do
+      _role_error = "Syntax error: the response must be a JSON object."
+      return 0
+    end
+    if _current_role = 1 | (_current_role >= 101 & _current_role <= 104) then do
+      count = jsoncount(reply, "orders")
+      if count < 0 then count = 0
+      if count > 1 | (_phase = 1 & count = 0) then do
+        _role_error = "Return exactly one opening order, otherwise zero or one order."
+        return 0
+      end
+      do index = 1 to count
+        path = "orders[" || index || "]"
+        id_text = jsonget(reply, path || ".squadron")
+        if _current_role > 1 then id_text = jsonget(reply, path || ".ship")
+        destination_text = jsonget(reply, path || ".destination")
+        mission = jsonget(reply, path || ".mission")
+        reason = jsonget(reply, path || ".reason")
+        if \datatype(id_text, "W") | \datatype(destination_text, "W") then do
+          _role_error = "Ship or squadron and destination must be integer ids."
+          return 0
+        end
+        id = id_text as .int
+        destination = destination_text as .int
+        if wordpos(mission, "hold survey mine defend haul withdraw reinforce raid") = 0 | reason = "" | length(reason) > 240 then do
+          _role_error = "Use a listed mission and a reason of 1 to 240 characters."
+          return 0
+        end
+        if destination < 2 | destination > 4 then do
+          if mission \= "withdraw" & mission \= "hold" then do
+            _role_error = "This mission requires a frontier destination 2 to 4."
+            return 0
+          end
+        end
+        if _current_role = 1 then do
+          if id < 3 | id > 4 | destination = 1 then do
+            _role_error = "League headquarters may order squadron 3 or 4 and may not target Union home."
+            return 0
+          end
+          if _phase = 1 & slot = 2 & id = _opening_first_squad then do
+            _role_error = "That squadron has its opening order; assign the other squadron."
+            return 0
+          end
+        end
+        else if id < (_current_role - 101) * 3 + 1 | id > (_current_role - 100) * 3 then do
+          _role_error = "Order one of your own three ships by its actual id."
+          return 0
+        end
+      end
+      if _current_role > 1 then do
+        pending = pending_summaries(_current_role - 100)
+        required = jsoncount(pending, "")
+        summary_count = jsoncount(reply, "summaries")
+        if summary_count < 0 then summary_count = 0
+        if summary_count \= required then do
+          _role_error = "Every unforwarded captain report needs one source-linked HQ summary. Inbox IDs: " || pending || "."
+          return 0
+        end
+        do index = 1 to summary_count
+          path = "summaries[" || index || "]"
+          source_text = jsonget(reply, path || ".source_report_id")
+          summary_text = jsonget(reply, path || ".text")
+          reason = jsonget(reply, path || ".reason")
+          if \datatype(source_text, "W") | summary_text = "" | length(summary_text) > 160 | reason = "" | length(reason) > 240 then do
+            _role_error = "Each summary needs a listed integer source_report_id, text of 1 to 160 characters and reason of 1 to 240 characters."
+            return 0
+          end
+          source_id = source_text as .int
+          found = 0
+          do candidate = 1 to required
+            if jsonget(pending, candidate || "") = source_text then found = 1
+          end
+          if \found then do
+            _role_error = "Summary source must be an unforwarded captain-report inbox ID from " || pending || "."
+            return 0
+          end
+          do prior = 1 to index - 1
+            if jsonget(reply, "summaries[" || prior || "].source_report_id") = source_text then do
+              _role_error = "Do not summarize the same captain report twice."
+              return 0
+            end
+          end
+        end
+      end
+      do index = 1 to count
+        path = "orders[" || index || "]"
+        id_text = jsonget(reply, path || ".squadron")
+        if _current_role > 1 then id_text = jsonget(reply, path || ".ship")
+        id = id_text as .int
+        destination = jsonget(reply, path || ".destination") as .int
+        mission = jsonget(reply, path || ".mission")
+        reason = jsonget(reply, path || ".reason")
+        if _current_role = 1 then rc = _candidate.issue_order(2, id, mission, destination, reason)
+        else rc = _candidate.commander_order(_current_role - 100, id, mission, destination, reason)
+        if rc < 0 then do
+          _role_error = "Order could not be admitted from this commander's present state. Choose a legal local order or return an empty list."
+          return 0
+        end
+        if _current_role = 1 & _phase = 1 & slot = 1 then _opening_first_squad = id
+      end
+      if _current_role > 1 then do
+        do index = 1 to summary_count
+          path = "summaries[" || index || "]"
+          source_id = jsonget(reply, path || ".source_report_id") as .int
+          rc = _candidate.commander_summary(_current_role - 100, source_id, jsonget(reply, path || ".text"), jsonget(reply, path || ".reason"))
+          if rc < 0 then do
+            _role_error = "That captain report cannot yet be dispatched to headquarters; retain it and reconsider the current ship state."
+            return 0
+          end
+          _candidate_summary_sent[(_current_role - 101) * 128 + source_id] = 1
+        end
+      end
+      return 1
+    end
+    course = jsonget(reply, "course")
+    help_topic = jsonget(reply, "help")
+    if help_topic \= "" then do
+      if help_topic = "messages" | help_topic = "diary" then do
+        before_text = jsonget(reply, "before")
+        before = 0
+        if datatype(before_text, "W") then before = before_text as .int
+        _role_error = history_page(slot, help_topic, before)
+      end
+      else _role_error = _game.captain_help(_current_role - 200, help_topic)
+      return 2
+    end
+    posture = jsonget(reply, "posture")
+    destination_text = jsonget(reply, "destination")
+    target_text = jsonget(reply, "target")
+    reason = jsonget(reply, "reason")
+    if \datatype(destination_text, "W") | \datatype(target_text, "W") then do
+      _role_error = "Destination and target must be integer ids; use 0 when absent."
+      return 0
+    end
+    if reason = "" | length(reason) > 240 then do
+      _role_error = "Give a decision reason of 1 to 240 characters."
+      return 0
+    end
+    _role_error = _game.captain_action_error(_current_role - 200, course, posture, destination_text as .int, target_text as .int, reason)
+    if _role_error \= "" then return 0
+    report = jsonget(reply, "report")
+    if report \= "" then do
+      if jsontype(reply, "report") \= "string" | length(report) > 160 | posture = "quiet" then do
+        _role_error = "A report must be text of at most 160 characters and requires a transmitting posture."
+        return 0
+      end
+    end
+    action = '{"ship":' || _current_role - 200 || ',"course":' || jsonquote(course) || ',"posture":' || jsonquote(posture)
+    action = action || ',"destination":' || destination_text || ',"target":' || target_text || ',"reason":' || jsonquote(reason) || ',"report":' || jsonquote(report) || '}'
+    if _candidate_actions \= '[' then _candidate_actions = _candidate_actions || ','
+    _candidate_actions = _candidate_actions || action
+    return 1
+
+  replay_commands: method = .int
+    arg record = .string
+    data = .string
+    rc = .int
+    request_text = .string
+    do entry = 2 to jsoncount(record, "entries")
+      path = "entries[" || entry || "]"
+      kind = jsonget(record, path || ".kind")
+      data = jsonget(record, path || ".data")
+      select
+        when kind = "dispatch" then rc = dispatch_order(jsonget(data, "squadron") as .int, jsonget(data, "mission"), jsonget(data, "destination") as .int, jsonget(data, "reason"))
+        when kind = "begin" then rc = begin_turn()
+        when kind = "request" then request_text = request(jsonget(data, "ticket") as .int)
+        when kind = "response" then rc = accept_response(jsonget(data, "ticket") as .int, jsonget(data, "attempt") as .int, jsonget(data, "text"))
+        when kind = "failure" then rc = fail_request(jsonget(data, "ticket") as .int, jsonget(data, "attempt") as .int)
+        otherwise nop
+      end
+    end
+    return _journal.record() = record

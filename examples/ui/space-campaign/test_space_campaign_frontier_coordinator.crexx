@@ -1,0 +1,192 @@
+/* Independent transaction, frozen-input and command-boundary recovery checks. */
+options levelg
+namespace space_campaign_frontier_coordinator_test
+import rxfnsb
+import rxjson
+import space_campaign_frontier
+import space_campaign_frontier_coordinator
+
+left = .frontier_coordinator(0, "")
+initial_record = left.journal_record()
+right = restore_frontier_coordinator(initial_record)
+call check(left.begin_turn() = 1, "opening turn unavailable")
+call check(right.begin_turn() = 1, "paired opening unavailable")
+first = left.decision_ticket(1)
+second = left.decision_ticket(2)
+first_input = left.decision_input(first)
+second_input = left.decision_input(second)
+call check(first_input = right.decision_input(first), "paired opening snapshot differs")
+call check(second_input = right.decision_input(second), "paired second snapshot differs")
+request1 = left.request(first)
+request2 = left.request(second)
+reverse1 = right.request(first)
+reverse2 = right.request(second)
+before = left.referee_witness()
+order1 = '{"orders":[{"squadron":3,"mission":"survey","destination":4,"reason":"Survey the near claim"}]}'
+order2 = '{"orders":[{"squadron":4,"mission":"survey","destination":3,"reason":"Compare the central claim"}]}'
+call check(left.accept_response(first, 1, order1) = 1, "first opening proposal refused")
+call check(left.referee_witness() = before, "staged first order mutated truth, events or role projections")
+call check(left.decision_input(second) = second_input, "first respondent changed later input")
+call check(left.accept_response(second, 1, '{"orders":[{"squadron":4,"mission":"survey","destination":0,"reason":"Invalid final destination"}]}') = 0, "invalid final member admitted")
+call check(left.referee_witness() = before, "invalid final member left partial mutation or aliased snapshot")
+call check(left.dispatch_order(1, "survey", 2, "Must wait for boundary") = -1, "HQ order entered an open officer turn")
+retry = left.request(second)
+call check(jsonget(retry, "attempt") = "2", "retry did not acquire a new attempt")
+call check(left.accept_response(second, 1, order2) = -1, "stale attempt admitted")
+call check(left.referee_witness() = before, "stale attempt changed referee")
+call check(left.accept_response(second, 2, order2) = 1, "corrected final member refused")
+call check(right.accept_response(second, 1, order2) = 1, "reverse second response refused")
+call check(right.accept_response(first, 1, order1) = 1, "reverse first response refused")
+call check(left.referee_witness() = right.referee_witness(), "completion order changed truth, event order or any role projection")
+call check(left.tick() = 1 & left.resolving(), "opening did not prepare first delivered turn")
+call check(left.decision_input(left.decision_ticket(1)) = right.decision_input(right.decision_ticket(1)), "post-delivery snapshot depends on completion order")
+before = left.referee_witness()
+call check(left.accept_response(second, 2, order2) = -1, "committed opening duplicate admitted")
+call check(left.referee_witness() = before, "opening duplicate dispatched another order")
+
+/* A duplicate-squad conflict belongs to later logical ticket 2, whichever
+ * response arrives first. Earlier logical ticket 1 must remain staged. */
+forward_conflict = restore_frontier_coordinator(initial_record)
+reverse_conflict = restore_frontier_coordinator(initial_record)
+call check(forward_conflict.begin_turn() = 1, "forward conflict opening unavailable")
+call check(reverse_conflict.begin_turn() = 1, "reverse conflict opening unavailable")
+request1 = forward_conflict.request(first)
+request2 = forward_conflict.request(second)
+reverse1 = reverse_conflict.request(first)
+reverse2 = reverse_conflict.request(second)
+conflict_before = forward_conflict.referee_witness()
+call check(forward_conflict.accept_response(first, 1, order1) = 1, "forward first ticket refused")
+call check(forward_conflict.accept_response(second, 1, order1) = 0, "forward duplicate-squad ticket not retried")
+call check(reverse_conflict.accept_response(second, 1, order1) = 1, "reverse later ticket not staged")
+call check(reverse_conflict.accept_response(first, 1, order1) = 1, "reverse valid earlier ticket incorrectly rejected")
+call check(forward_conflict.referee_witness() = conflict_before, "forward conflict published partial orders")
+call check(reverse_conflict.referee_witness() = conflict_before, "reverse conflict published partial orders")
+recovered_conflict = restore_frontier_coordinator(reverse_conflict.journal_record())
+call check(recovered_conflict.referee_witness() = conflict_before, "conflict recovery published staged orders")
+call check(reverse_conflict.accept_response(first, 1, order1) = -1, "reverse earlier ticket was discarded")
+retry = forward_conflict.next_request()
+reverse_retry = reverse_conflict.next_request()
+recovered_retry = recovered_conflict.next_request()
+call check(jsonget(retry, "ticket") as .int = second & jsonget(reverse_retry, "ticket") as .int = second, "conflict retry selected different logical tickets")
+call check(retry = reverse_retry & reverse_retry = recovered_retry, "completion order or recovery changed retry input/reason/attempt")
+call check(jsonget(retry, "attempt") = "2", "conflict retry did not replace the later attempt")
+call check(forward_conflict.accept_response(second, 2, order2) = 1, "forward corrected ticket refused")
+call check(reverse_conflict.accept_response(second, 2, order2) = 1, "reverse corrected ticket refused")
+call check(recovered_conflict.accept_response(second, 2, order2) = 1, "recovered corrected ticket refused")
+call check(forward_conflict.referee_witness() = reverse_conflict.referee_witness() & reverse_conflict.referee_witness() = recovered_conflict.referee_witness(), "conflict completion order or recovery changed committed outcome")
+call check(jsoncount(forward_conflict.referee_witness(), "hq2.sent_orders") = 2, "conflict repair repeated or lost an opening order")
+
+/* Recover with one staged officer and another unresolved, before tick commit. */
+request = left.next_request()
+ticket = jsonget(request, "ticket") as .int
+call check(left.accept_response(ticket, 1, answer_for(left.decision_input(ticket))) = 1, "first commodore response refused")
+record = left.journal_record()
+restored = restore_frontier_coordinator(record)
+call check(restored.referee_witness() = left.referee_witness(), "pre-commit recovery changed authorised projections")
+call check(restored.journal_record() = record, "pre-commit replay changed journal")
+call check(restored.decision_input(restored.decision_ticket(2)) = left.decision_input(left.decision_ticket(2)), "recovery changed frozen input")
+call finish_turn(left)
+call finish_turn(restored)
+call check(restored.referee_witness() = left.referee_witness(), "recovered staged turn resolved differently")
+call check(restored.journal_record() = left.journal_record(), "recovered turn duplicated an event or dispatch")
+call check(left.tick() = 1 & \left.resolving(), "first tick not closed")
+
+/* A captain's action and final report form one atomic decision envelope. */
+call check(left.begin_turn() = 1, "second turn unavailable")
+captain_ticket = 0
+do index = 1 to left.decision_count()
+  ticket = left.decision_ticket(index)
+  if jsonget(left.decision_input(ticket), "ship") \= "" then do
+    captain_ticket = ticket
+    leave
+  end
+end
+call check(captain_ticket > 0, "delivered order did not require a captain")
+frozen = left.decision_input(captain_ticket)
+request = left.request(captain_ticket)
+before = left.referee_witness()
+bad = '{"course":"outward","posture":"scan","destination":0,"target":0,"reason":"Proceed under the delivered mission","report":' || jsonquote(copies("x", 161)) || '}'
+call check(left.accept_response(captain_ticket, 1, bad) = 0, "invalid final report admitted")
+call check(left.referee_witness() = before, "invalid report applied captain action or changed events/inboxes")
+request = left.request(captain_ticket)
+call check(left.accept_response(captain_ticket, 2, '{"help":"messages","before":1}') = 2, "frozen history help refused")
+call check(left.decision_input(captain_ticket) = frozen, "help/retry changed frozen input")
+request = left.request(captain_ticket)
+call check(pos('"entries"', jsonget(request, "prompt")) > 0, "history help page omitted")
+good = answer_for(frozen)
+call check(left.accept_response(captain_ticket, 3, good) = 1, "corrected captain action refused")
+call check(left.referee_witness() = before, "captain action published before the commit barrier")
+call check(left.accept_response(captain_ticket, 3, good) = -1, "duplicate staged captain action admitted")
+
+/* Recovery retains pending attempt identity; old failure/result is harmless. */
+request = left.next_request()
+ticket = jsonget(request, "ticket") as .int
+call check(ticket > 0, "second turn has no remaining officer")
+call check(left.fail_request(ticket, 1) = 1, "provider failure not recorded")
+request = left.request(ticket)
+call check(jsonget(request, "attempt") = "2", "failed effect did not receive fresh attempt")
+call check(left.accept_response(ticket, 1, answer_for(left.decision_input(ticket))) = -1, "failed old effect admitted")
+record = left.journal_record()
+restored = restore_frontier_coordinator(record)
+call check(restored.referee_witness() = left.referee_witness(), "pending-effect recovery changed role knowledge")
+call check(restored.decision_input(ticket) = left.decision_input(ticket), "pending-effect recovery changed snapshot")
+response = answer_for(left.decision_input(ticket))
+call check(left.accept_response(ticket, 2, response) = 1, "retry after provider failure refused")
+call check(restored.accept_response(ticket, 2, response) = 1, "recovered pending ticket refused")
+call finish_turn(left)
+call finish_turn(restored)
+call check(left.referee_witness() = restored.referee_witness(), "recovery changed resolved turn")
+call check(left.journal_record() = restored.journal_record(), "recovery duplicated dispatch or commit")
+record = left.journal_record()
+committed = restore_frontier_coordinator(record)
+call check(committed.referee_witness() = left.referee_witness(), "post-commit recovery changed truth or any role projection")
+call check(committed.journal_record() = record, "post-commit recovery repeated events")
+call check(committed.accept_response(captain_ticket, 3, good) = -1, "post-recovery committed result admitted")
+call check(committed.referee_witness() = left.referee_witness(), "post-recovery duplicate changed state")
+
+/* Returning to a transmitting posture permits a report in the same envelope. */
+radio = .frontier_campaign(0)
+call check(radio.configure_contacts(jsonget(record, "entries[1].data.contacts")) = 1, "radio fixture contacts refused")
+call check(radio.captain_action(7, "hold", "quiet", 0, 0, "Observe without transmitting") = 1, "quiet posture unavailable")
+cursor = radio.observer_event_count()
+call check(radio.captain_actions('[{"ship":7,"course":"hold","posture":"scan","destination":0,"target":0,"reason":"Resume transmission","report":"Material readiness update"}]') = 1, "quiet-to-scan decision could not report")
+events = radio.observer_events_since(cursor)
+call check(jsoncount(events, "") = 2 & jsonget(events, "2.kind") = "packet_issued", "transmitting decision omitted its report")
+
+say "PASS: three claims frozen coordinator and journal"
+exit 0
+
+answer_for: procedure = .string
+  arg input = .string
+  if jsonget(input, "ship") \= "" then
+    return '{"course":"hold","posture":"scan","destination":0,"target":0,"reason":"Observe and preserve the ship","report":""}'
+  result = '{"orders":[],"summaries":['
+  first = 1
+  do index = 1 to jsoncount(input, "messages")
+    path = "messages[" || index || "]"
+    if jsonget(input, path || ".kind") \= "captain_report" then iterate
+    if \first then result = result || ','
+    first = 0
+    result = result || '{"source_report_id":' || jsonget(input, path || ".id") || ',"text":"Captain report received","reason":"Inform headquarters through the physical route"}'
+  end
+  return result || ']}'
+
+finish_turn: procedure = .void
+  arg expose campaign = .frontier_coordinator
+  do decision = 1 to 30
+    if \campaign.resolving() then return
+    request = campaign.next_request()
+    call check(request \= "", "required role request missing")
+    ticket = jsonget(request, "ticket") as .int
+    attempt = jsonget(request, "attempt") as .int
+    response = answer_for(campaign.decision_input(ticket))
+    call check(campaign.accept_response(ticket, attempt, response) = 1, "valid frozen response refused")
+  end
+  call check(0, "turn exceeded bounded decision count")
+  return
+
+check: procedure = .void
+  arg valid = .int, message = .string
+  if valid then return
+  say "FAIL:" message
+  exit 1
