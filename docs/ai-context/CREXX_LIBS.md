@@ -1558,7 +1558,30 @@ dependency merely by using metadata adapters.
 When a native implementation needs to hide a C-side handle inside a Rexx object,
 the preferred physical storage is the value's binary payload. Attach shared
 static payload operations with `SETNATIVEPAYLOAD()` if the payload owns native
-resources:
+resources.
+
+Native COPY hooks are transparent value-cloning/retention operations. They may
+allocate private storage, retain private resource references and install the
+destination payload. They must preserve the source and the payload type's
+defined value semantics. A handle type may retain its existing shared resource,
+including a shared PARSE cursor; this rule does not invent independent cursor
+or stream positions. Hooks must not mutate other program-visible state, expose
+copy counts as program behavior, reenter Rexx, queue interrupts, or raise
+catchable/resumable Rexx signals. Do not write ordinary scalar, flag or attribute
+components from the hook. Ordinary explicit native procedures and methods keep
+their separate callback, mutation and signal contracts.
+
+This applies uniformly to native payload copies, including compiler-introduced
+copies and copies made by RETURN, SIGNAL and value APIs. A program may depend on
+the copied value, independence required by its type, ownership and lifetime,
+but not on an incidental number of hook calls. Optimizers must still preserve
+the actual value/component and reference effects of a transfer. Full `COPY`
+preserves the complete source status word across destination payload
+installation, including UTF8 certificates and object-initialization status.
+Standalone `SETNATIVEPAYLOAD()` still clears VM-private flags for a nonempty
+payload; full-value COPY preservation does not change standalone setters or
+`BCOPY`. Native handle/cursor value semantics remain unchanged.
+Documented resource-failure outcomes remain unchanged.
 
 ```c
 static const rxpa_native_payload_ops env_payload_ops;

@@ -48,6 +48,13 @@ typedef void* rxpa_attribute_value;
 
 typedef struct rxvm_native_payload_ops {
     const char *type_name;
+    /* Transparent value clone/retain into destination-owned payload storage.
+     * Private allocation/refcounts are allowed; source/other program state,
+     * ordinary value components, Rexx reentry and queued/catchable signals are
+     * not. Programs must not observe or depend on the number of COPY hooks.
+     * Preserve the payload type's value/handle semantics, including sharing.
+     * Full COPY preserves source value flags across destination installation;
+     * standalone SETNATIVEPAYLOAD and BCOPY keep their own flag semantics. */
     void (*copy)(void *dest_value, void *source_value);
     /* Last-resort release in an unspecified Rexx context. No Rexx reentry or
      * catchable/resumable signal; ordered release belongs in explicit APIs. */

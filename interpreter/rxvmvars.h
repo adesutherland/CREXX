@@ -1500,6 +1500,8 @@ RX_MOSTLYINLINE void copy_value(value *dest, value *source) {
     if (rxvm_value_native_ops(source) &&
         rxvm_value_native_ops(source)->copy) {
         rxvm_native_payload_copy_call(rxvm_value_native_ops(source), dest, source);
+        /* Payload installation must not erase COPY's full source status. */
+        copy_vm_private_flags(dest, source);
     }
     else if (source->binary_length) {
         if (prep_binary_buffer(dest, source->binary_length) != 0) abort();

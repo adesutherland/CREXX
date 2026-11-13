@@ -455,8 +455,11 @@ the destination's storage identity and copying source active attributes into
 destination backing. Source target identities remain at their original storage
 and expire with the callee. Returned descriptors still name their original
 target, so returning a descriptor cannot extend a callee-owned target lifetime.
-COPY hooks retain their real effects. General storage-relocation MOVE retains
-its own semantics. Other dirty contents and reusable storage remain
+Native COPY hooks only clone/retain the payload's value and ownership; their
+call count, reentry or other program-visible side effects are not a program
+contract. Actual value/component and reference effects remain binding. General
+storage-relocation MOVE retains its own semantics. Other dirty contents and
+reusable storage remain
 until the recycler is drained. Because references are
 rare, frames carry a
 small flag that enables reference-lifetime cleanup. A helper may execute
@@ -680,9 +683,9 @@ branching to the handler label, so compiler-generated block handlers can bind an
 The VM completes the raw event's COPY, including native payload copy hooks,
 in private storage before publishing the wrapper. It then clears the active
 destination, sets the runtime-signal type, six-attribute layout and raw-valid
-marker, and moves the completed raw value into place. A copy hook retains its
-ordinary external effects; it cannot alter a partially constructed new wrapper
-through a reference to the destination and a supported nested call.
+marker, and moves the completed raw value into place. Native copy hooks only
+clone/retain payload value and ownership; they cannot reenter Rexx or mutate
+other program-visible state during this private construction.
 
 `signalorigin "NAME",rPayload,rSignal` raises a signal with the complete value
 in `rPayload` and the source module/address carried by a VM-bound runtime event.
@@ -1806,6 +1809,17 @@ When `native_payload_ops` is set:
   `.binary` values and copies the ops pointer as-is. A copy hook is responsible
   for installing the destination payload, normally by calling
   `SETNATIVEPAYLOAD()` or the corresponding internal helper.
+- A copy hook is a transparent payload clone/retain operation. It may allocate
+  private storage and update private ownership refcounts, but must not mutate
+  the source or other program-visible state, expose copy-count behavior,
+  reenter Rexx, queue interrupts, or raise catchable/resumable signals. It must
+  not change ordinary scalar, flag or attribute components. Preserve the
+  payload type's defined value semantics: shared native handle/cursor identity
+  remains shared where that is already the type's contract. Required owned
+  results and value independence remain real duties. This rule applies to
+  every native payload copy, including RETURN, SIGNAL, value APIs and
+  compiler-introduced transfers; ordinary explicit native callbacks retain
+  their separate execution effects.
 - The VM must own every `binary_value` buffer through its allocator family.
   Copy hooks should never install
   externally allocated memory directly into `binary_value`; they should call
@@ -1813,13 +1827,22 @@ When `native_payload_ops` is set:
   The helper allocates receiver-owned destination storage, copies those bytes,
   and records
   the shared ops pointer.
+- Standalone installation of a nonempty payload clears
+  `RXFLAG_VM_PRIVATE_MASK` through `set_binary()`. Full `copy_value()` restores
+  the source VM-private flags after the copy hook, preserving the complete
+  source status word, including UTF8 certificates and object-initialization
+  status. This full-value COPY contract does not change standalone setters,
+  `BCOPY`, or native handle/cursor value semantics. The private UTF8 lookup
+  cache may still reset; it is not an observable cursor. Documented
+  resource-failure behavior is unchanged.
 - Scalar/string setters clear an attached native payload before replacing the
   visible value, so stale native resources are not accidentally copied after a
   register is reused as an integer, float, or string.
 
-Other supported public callbacks expose value handles, not writable suspended
-caller `value **` slots. A resource callback may reenter Rexx through a separate
-root activation and may mutate pointees, resources, lifetime state, context
+Ordinary supported public callbacks expose value handles, not writable suspended
+caller `value **` slots. Unlike transparent COPY hooks and finalizers, an ordinary
+resource callback may reenter Rexx through a separate root activation and may
+mutate pointees, resources, lifetime state, context
 and pending signals. On normal return it preserves the suspended frame's
 `locals`, `baselocals` and `local_identity` pointer coordinates and structural
 signal-handler policy. Nested handler-table changes belong to the child/COW

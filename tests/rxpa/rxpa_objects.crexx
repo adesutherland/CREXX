@@ -84,12 +84,16 @@ lifetime: procedure = .int
   first = .box(1)
   second = first
   if second.read() \= 1 then return 1
+  if second.add(4) \= 5 | first.read() \= 1 then do
+    say "FAIL: C object copied attributes are not independent"
+    return 2
+  end
   first = .box(2)
-  if first.read() \= 2 | second.read() \= 1 then return 2
+  if first.read() \= 2 | second.read() \= 5 then return 2
   first = .box
   second = .box
-  if counts("live") \= before | counts("copies") < 1 | counts("finalized") < 1 then do
-    say "FAIL: C object payload ownership" before counts("live") counts("copies") counts("finalized")
+  if counts("live") \= before then do
+    say "FAIL: C object payload ownership" before counts("live")
     return 3
   end
   return 0

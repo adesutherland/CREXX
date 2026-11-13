@@ -54,10 +54,6 @@ nestedref() .locals=1 .expose=returnretirement.nestedref
 nestedrefvalue() .locals=0
   ret g0
 
-hookref() .locals=1 .expose=returnretirement.hookref
-  call r0,nestedrefvalue()
-  ret 0
-
 borrowed() .locals=0 .expose=returnretirement.borrowed
   call1 g1,borrowedvalue(),g0
   ret 0

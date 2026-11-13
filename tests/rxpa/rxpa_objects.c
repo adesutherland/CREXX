@@ -23,7 +23,7 @@ static fixture_counter sessions_created, sessions_destroyed;
 typedef struct fixture_session {
     const rxpa_host_services_v1 *host;
     size_t refs;
-    rxinteger live, copies, finalized, calls, id;
+    rxinteger live, calls, id;
 } fixture_session;
 typedef struct box_resource {
     fixture_session *session;
@@ -81,13 +81,12 @@ static void release_box(box_resource *box) {
 static void copy_box(void *destination, void *source) {
     box_resource *box = resource(source);
     if (box) {
-        ++box->refs; ++box->session->copies;
+        ++box->refs;
         if (SETNATIVEPAYLOAD(destination, &box, sizeof(box), &box_ops, 0)) release_box(box);
     }
 }
 static void finalize_box(void *value) {
     box_resource *box = resource(value);
-    if (box) ++box->session->finalized;
     release_box(box);
 }
 PROCEDURE(make_box)
@@ -177,8 +176,6 @@ PROCEDURE(counts)
 {
     const char *key = GETSTRING(ARG0);
     SETINT(RETURN, !strcmp(key, "live") ? current->live :
-                  !strcmp(key, "copies") ? current->copies :
-                  !strcmp(key, "finalized") ? current->finalized :
                   !strcmp(key, "session") ? current->id :
                   !strcmp(key, "sessions_created") ? read_counter(&sessions_created) :
                   !strcmp(key, "sessions_destroyed") ? read_counter(&sessions_destroyed) : current->calls);

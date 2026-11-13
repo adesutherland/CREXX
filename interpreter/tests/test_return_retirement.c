@@ -9,11 +9,10 @@
 
 void rxvm_addfunc(rxpa_libfunc, char *, char *, char *, char *);
 
-static int failures, copies[8], finalizers[8];
+static int failures, finalizers[8];
 static rxvm_context *fixture_context;
 static stack_frame *witness;
 static int seeds, checkpoints, unwinding;
-static int hook_reference;
 
 #define CHECK(condition) do { if (!(condition)) { \
     fprintf(stderr, "FAIL line %d: %s\n", __LINE__, #condition); ++failures; \
@@ -42,15 +41,7 @@ static void mark(value *item, unsigned int id) {
 
 static void copy_payload(void *destination, void *source) {
     unsigned int id = payload_id(source);
-    ++copies[id];
     mark(destination, id);
-    if (hook_reference) {
-        rxvm_reference_cell *cell = rxvm_reference_identity_for_context(
-                &fixture_context->references, fixture_context->modules[0]->globals[8],
-                RXVM_REF_GLOBAL, fixture_context->modules[0], 0, "native COPY target");
-        CHECK(cell != NULL);
-        if (cell) rxvm_reference_value_set_payload(destination, cell);
-    }
 }
 
 static void finalize_payload(void *item) {
@@ -123,15 +114,12 @@ static int writer(int stream, const char *bytes, size_t length, void *userdata) 
     CHECK(finalizers[7] == 0);
     if (unwinding == 1) {
         CHECK(finalizers[1] == checkpoints + 1 && finalizers[6] == 0);
-        CHECK(copies[1] == 0 && copies[6] == 0);
     } else if (unwinding == 2) {
         CHECK(finalizers[1] == checkpoints + 1 && finalizers[6] == checkpoints);
-        CHECK(copies[1] == 0 && copies[6] == checkpoints + 1);
         CHECK(payload_id(result) == 6 && result->num_attributes == 0);
         CHECK(witness->locals[0] == fixture_context->modules[0]->globals[0]);
     } else {
         CHECK(finalizers[1] == checkpoints * 2 + 1 && finalizers[6] == checkpoints);
-        CHECK(copies[1] == checkpoints + 1 && copies[6] == checkpoints + 1);
         CHECK(payload_id(result) == 1 && result->num_attributes == 1);
         CHECK(result->attributes[0] == result->unlinked_attributes[0]);
         CHECK(result->attributes[0] != owned->attributes[0] && payload_id(result->attributes[0]) == 6);
@@ -183,15 +171,52 @@ static void check_references(const char *path, const char *entry) {
 static void check_borrowed_return(const char *path) {
     rxvm_context *context = load(path);
     module *owner;
+    value *source, *copied;
+    uint32_t source_flags;
+    char text[] = "borrowed";
     if (!context) return;
     owner = context->modules[0];
-    memset(copies, 0, sizeof(copies)); memset(finalizers, 0, sizeof(finalizers));
-    mark(owner->globals[0], 6);
+    source = owner->globals[0];
+    copied = owner->globals[1];
+    memset(finalizers, 0, sizeof(finalizers));
+    set_string(source, text, sizeof(text) - 1);
+    source->status.all_type_flags = REGTP_VAL | UINT32_C(0x00010000) |
+                                   UINT32_C(0x01000000);
+#ifndef NUTF8
+    mark_ascii_string_valid_count(source);
+#endif
+    mark_value_uninitialized_object(source);
+    source_flags = source->status.all_type_flags;
+    /* An explicit nonempty payload setter still clears its private band. */
+    mark(source, 6);
+    CHECK(source->status.all_type_flags ==
+          (source_flags & ~RXFLAG_VM_PRIVATE_MASK));
+#ifndef NUTF8
+    mark_ascii_string_valid_count(source);
+#endif
+    mark_value_uninitialized_object(source);
+    CHECK(source->status.all_type_flags == source_flags);
     CHECK(rxvm_call(context, "returnretirement.borrowed", 0, NULL) == 0);
-    CHECK(payload_id(owner->globals[0]) == 6 && payload_id(owner->globals[1]) == 6);
-    CHECK(copies[6] == 1 && finalizers[6] == 0);
-    clear_value(owner->globals[1]);
-    CHECK(finalizers[6] == 1 && payload_id(owner->globals[0]) == 6);
+    CHECK(source->status.all_type_flags == source_flags);
+    /* Full COPY preserves the seeded value flags despite payload cloning. */
+    CHECK(copied->status.all_type_flags == source_flags);
+    CHECK(value_is_uninitialized_object(source) &&
+          value_is_uninitialized_object(copied));
+    CHECK(source->string_length == sizeof(text) - 1 &&
+          !memcmp(source->string_value, text, sizeof(text) - 1));
+    CHECK(copied->string_length == sizeof(text) - 1 &&
+          !memcmp(copied->string_value, text, sizeof(text) - 1));
+    CHECK(source->string_value != copied->string_value);
+#ifndef NUTF8
+    CHECK(has_utf8_valid_count(source) && has_utf8_valid_count(copied));
+    CHECK(source->string_chars == sizeof(text) - 1 &&
+          copied->string_chars == sizeof(text) - 1);
+#endif
+    CHECK(payload_id(source) == 6 && payload_id(copied) == 6);
+    CHECK(finalizers[6] == 0);
+    CHECK(source->binary_value != copied->binary_value);
+    clear_value(copied);
+    CHECK(finalizers[6] == 1 && payload_id(source) == 6);
     rxvm_destroy(context);
     CHECK(finalizers[6] == 2);
 }
@@ -215,30 +240,13 @@ static void check_nested_reference(const char *path) {
     rxvm_destroy(context);
 }
 
-static void check_hook_reference(const char *path) {
-    rxvm_context *context = load(path);
-    module *owner;
-    if (!context) return;
-    owner = context->modules[0];
-    memset(copies, 0, sizeof(copies)); memset(finalizers, 0, sizeof(finalizers));
-    fixture_context = context; hook_reference = 1;
-    mark(owner->globals[0], 1);
-    CHECK(rxvm_call(context, "returnretirement.hookref", 0, NULL) == 0);
-    CHECK(copies[1] == 1 && finalizers[1] == 1);
-    CHECK(owner->globals[8]->reference_identity &&
-          owner->globals[8]->reference_identity->retain_count == 1);
-    hook_reference = 0;
-    rxvm_destroy(context); fixture_context = NULL;
-    CHECK(finalizers[1] == 2);
-}
-
 static void check_retirement(const char *path, int outward) {
     rxvm_context *context = load(path);
     module *owner;
     size_t id;
     if (!context) return;
     owner = context->modules[0];
-    memset(copies, 0, sizeof(copies)); memset(finalizers, 0, sizeof(finalizers));
+    memset(finalizers, 0, sizeof(finalizers));
     fixture_context = context; witness = NULL; seeds = checkpoints = 0; unwinding = outward;
     set_int(owner->globals[6], outward);
     mark(owner->globals[0], 6); mark(owner->globals[9], 7);
@@ -263,7 +271,7 @@ static void check_terminal_retirement(const char *path) {
     size_t id;
     if (!context) return;
     owner = context->modules[0];
-    memset(copies, 0, sizeof(copies)); memset(finalizers, 0, sizeof(finalizers));
+    memset(finalizers, 0, sizeof(finalizers));
     fixture_context = context; witness = NULL; seeds = checkpoints = 0;
     mark(owner->globals[0], 6); mark(owner->globals[9], 7);
     /* SILENT_HALT returns zero but must retire the interrupted physical frame
@@ -292,7 +300,6 @@ int main(int argc, char **argv) {
     check_references(argv[1], "returnretirement.globalref");
     check_references(argv[1], "returnretirement.relayref");
     check_nested_reference(argv[1]);
-    check_hook_reference(argv[1]);
     check_borrowed_return(argv[1]);
     check_retirement(argv[1], 0);
     check_retirement(argv[1], 1);
