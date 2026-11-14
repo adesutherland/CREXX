@@ -57,6 +57,7 @@ set(_frontier "${CMAKE_CURRENT_BINARY_DIR}/space_campaign_frontier.rxbin")
 _campaign_support_module(space_campaign_frontier
         example_ui_space_campaign_frontier_directives "${_frontier_directives}")
 set(_frontier_journal "${CMAKE_CURRENT_BINARY_DIR}/space_campaign_frontier_journal.rxbin")
+set(_frontier_store "${CMAKE_CURRENT_BINARY_DIR}/space_campaign_frontier_store.rxbin")
 set(_frontier_history "${CMAKE_CURRENT_BINARY_DIR}/space_campaign_frontier_history.rxbin")
 set(_frontier_proposals "${CMAKE_CURRENT_BINARY_DIR}/space_campaign_frontier_proposals.rxbin")
 set(_frontier_reports "${CMAKE_CURRENT_BINARY_DIR}/space_campaign_frontier_reports.rxbin")
@@ -64,11 +65,13 @@ set(_frontier_conversation "${CMAKE_CURRENT_BINARY_DIR}/space_campaign_frontier_
 set(_frontier_coordinator "${CMAKE_CURRENT_BINARY_DIR}/space_campaign_frontier_coordinator.rxbin")
 set(_frontier_control "${CMAKE_CURRENT_BINARY_DIR}/space_campaign_frontier_control.rxbin")
 _campaign_support_module(space_campaign_frontier_journal)
+_campaign_support_module(space_campaign_frontier_store fs fs_static)
 _campaign_support_module(space_campaign_frontier_history)
 _campaign_support_module(space_campaign_frontier_proposals)
 _campaign_support_module(space_campaign_frontier_conversation)
 _campaign_support_module(space_campaign_frontier_reports)
 _campaign_support_module(space_campaign_frontier_coordinator
+        id id_static
         example_ui_space_campaign_frontier "${_frontier}"
         example_ui_space_campaign_frontier_journal "${_frontier_journal}"
         example_ui_space_campaign_frontier_history "${_frontier_history}"
@@ -76,7 +79,8 @@ _campaign_support_module(space_campaign_frontier_coordinator
         example_ui_space_campaign_frontier_conversation "${_frontier_conversation}"
         example_ui_space_campaign_frontier_reports "${_frontier_reports}")
 _campaign_support_module(space_campaign_frontier_control
-        example_ui_space_campaign_frontier_coordinator "${_frontier_coordinator}")
+        example_ui_space_campaign_frontier_coordinator "${_frontier_coordinator}"
+        example_ui_space_campaign_frontier_store "${_frontier_store}")
 
 set(_frontier_ui "${CMAKE_CURRENT_BINARY_DIR}/space_campaign_frontier_ui.rxbin")
 add_custom_command(OUTPUT "${_frontier_ui}"
@@ -90,6 +94,21 @@ add_custom_command(OUTPUT "${_frontier_ui}"
         WORKING_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}" VERBATIM)
 add_custom_target(example_ui_space_campaign_frontier_ui DEPENDS "${_frontier_ui}")
 
+set(_frontier_session_imports "${CMAKE_CURRENT_BINARY_DIR}/frontier-session-imports")
+set(_frontier_session_modules
+        "${_frontier_ui}" "${_frontier_control}" "${_frontier_store}"
+        "${_frontier_reports}" "${_frontier_coordinator}" "${_frontier_journal}"
+        "${_frontier_history}" "${_frontier_proposals}" "${_frontier_conversation}"
+        "${_frontier_directives}" "${_frontier}")
+set(_frontier_session_import_stamp "${_frontier_session_imports}/current.stamp")
+add_custom_command(OUTPUT "${_frontier_session_import_stamp}"
+        COMMAND ${CMAKE_COMMAND} -E make_directory "${_frontier_session_imports}"
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different ${_frontier_session_modules} "${_frontier_session_imports}/"
+        COMMAND ${CMAKE_COMMAND} -E touch "${_frontier_session_import_stamp}"
+        DEPENDS example_ui_space_campaign_frontier_ui ${_frontier_session_modules}
+        VERBATIM)
+add_custom_target(example_ui_space_campaign_frontier_session_imports DEPENDS "${_frontier_session_import_stamp}")
+
 if(UNIX)
     set(_frontier_effects "${CMAKE_CURRENT_BINARY_DIR}/space_campaign_frontier_effects.rxbin")
     add_custom_command(OUTPUT "${_frontier_effects}"
@@ -102,15 +121,32 @@ if(UNIX)
             BYPRODUCTS "${CMAKE_CURRENT_BINARY_DIR}/space_campaign_frontier_effects.rxas"
             WORKING_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}" VERBATIM)
     add_custom_target(example_ui_space_campaign_frontier_effects DEPENDS "${_frontier_effects}")
+    set(_frontier_effects_imports "${CMAKE_CURRENT_BINARY_DIR}/frontier-effects-imports")
+    set(_frontier_effects_import_stamp "${_frontier_effects_imports}/current.stamp")
+    add_custom_command(OUTPUT "${_frontier_effects_import_stamp}"
+            COMMAND ${CMAKE_COMMAND} -E make_directory "${_frontier_effects_imports}"
+            COMMAND ${CMAKE_COMMAND} -E copy_if_different "${_frontier_effects}" "${_frontier_effects_imports}/"
+            COMMAND ${CMAKE_COMMAND} -E touch "${_frontier_effects_import_stamp}"
+            DEPENDS example_ui_space_campaign_frontier_effects "${_frontier_effects}"
+            VERBATIM)
+    add_custom_target(example_ui_space_campaign_frontier_effects_imports DEPENDS "${_frontier_effects_import_stamp}")
 
     set(_frontier_ansi "${CMAKE_CURRENT_BINARY_DIR}/space_campaign_frontier_ansi.rxbin")
+    set(_frontier_ansi_imports "${CMAKE_CURRENT_BINARY_DIR}/frontier-ansi-imports")
+    set(_frontier_ansi_modules
+            "${_frontier_ui}" "${_frontier_effects}" "${_frontier_control}"
+            "${_frontier_store}" "${_frontier_reports}" "${_frontier_coordinator}"
+            "${_frontier_journal}" "${_frontier_history}" "${_frontier_proposals}"
+            "${_frontier_conversation}" "${_frontier_directives}" "${_frontier}")
     add_custom_command(OUTPUT "${_frontier_ansi}"
+            COMMAND ${CMAKE_COMMAND} -E make_directory "${_frontier_ansi_imports}"
+            COMMAND ${CMAKE_COMMAND} -E copy_if_different ${_frontier_ansi_modules} "${_frontier_ansi_imports}/"
             COMMAND $<TARGET_FILE:rxc> --no-exe-import
-                    -i "${CMAKE_CURRENT_BINARY_DIR}" -i "${CMAKE_BINARY_DIR}/bin"
+                    -i "${_frontier_ansi_imports}" -i "${CMAKE_BINARY_DIR}/bin"
                     -o space_campaign_frontier_ansi "${CMAKE_CURRENT_SOURCE_DIR}/space_campaign_frontier_ansi.crexx"
             COMMAND $<TARGET_FILE:rxas> -o space_campaign_frontier_ansi space_campaign_frontier_ansi
-            DEPENDS rxc rxas compiler_exit_bin example_ui_space_campaign_frontier_ui example_ui_space_campaign_frontier_effects
-                    "${_frontier_ui}" "${_frontier_effects}" ui_ansi
+            DEPENDS rxc rxas compiler_exit_bin example_ui_space_campaign_frontier_ui example_ui_space_campaign_frontier_effects id id_static
+                    ${_frontier_ansi_modules} ui_ansi
                     "${CMAKE_CURRENT_SOURCE_DIR}/space_campaign_frontier_ansi.crexx"
             BYPRODUCTS "${CMAKE_CURRENT_BINARY_DIR}/space_campaign_frontier_ansi.rxas"
             WORKING_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}" VERBATIM)
@@ -131,12 +167,12 @@ if(UNIX)
     add_custom_command(OUTPUT "${_frontier_game}"
             COMMAND $<TARGET_FILE:rxlink> -o "${_frontier_game}"
                     "${_frontier_ansi}" "${_frontier_ui}" "${_frontier_effects}"
-                    "${_frontier_control}" "${_frontier_reports}" "${_frontier_coordinator}" "${_frontier_journal}" "${_frontier_history}" "${_frontier_proposals}" "${_frontier_conversation}" "${_frontier_directives}" "${_frontier}"
+                    "${_frontier_control}" "${_frontier_store}" "${_frontier_reports}" "${_frontier_coordinator}" "${_frontier_journal}" "${_frontier_history}" "${_frontier_proposals}" "${_frontier_conversation}" "${_frontier_directives}" "${_frontier}"
                     ${_frontier_link_inputs}
             DEPENDS rxlink example_ui_space_campaign_frontier_ansi
                     "${_frontier_ansi}" "${_frontier_ui}" "${_frontier_effects}"
-                    "${_frontier_control}" "${_frontier_reports}" "${_frontier_coordinator}" "${_frontier_journal}" "${_frontier_history}" "${_frontier_proposals}" "${_frontier_conversation}" "${_frontier_directives}" "${_frontier}" ${_frontier_link_inputs}
-                    ui_ansi ui_dialogs ui_terminal_view ui_local_resources ui_contract ui_catalog ui rxfnsg classlib library
+                    "${_frontier_control}" "${_frontier_store}" "${_frontier_reports}" "${_frontier_coordinator}" "${_frontier_journal}" "${_frontier_history}" "${_frontier_proposals}" "${_frontier_conversation}" "${_frontier_directives}" "${_frontier}" ${_frontier_link_inputs}
+                    ui_ansi ui_dialogs ui_terminal_view ui_local_resources ui_contract ui_catalog ui rxfnsg classlib library fs fs_static id id_static
             VERBATIM)
     add_custom_target(example_ui_three_claims_game DEPENDS "${_frontier_game}")
 endif()
@@ -181,6 +217,30 @@ endif()
 
 if(BUILD_TESTING)
     add_custom_target(example_ui_space_campaign_tests)
+    if(UNIX)
+        crexx_add_rexx_opt_matrix(
+                NAME ui_space_campaign_frontier_effects RUNNER rxvm
+                SOURCE ${CMAKE_CURRENT_SOURCE_DIR}/test_space_campaign_frontier_effects.crexx
+                TARGET_GROUP example_ui_space_campaign_tests
+                IMPORT_PATHS ${_frontier_effects_imports} ${CMAKE_BINARY_DIR}/bin
+                RXC_FLAGS --no-exe-import
+                DEPENDS example_ui_space_campaign_frontier_effects_imports "${_frontier_effects_import_stamp}"
+                        "${_frontier_effects}" ${_frontier_link_inputs} ui_ansi rxfnsg fs fs_static
+                RUNTIME_ARGS ${_frontier_effects} ${_frontier_link_inputs}
+                TEST_LABELS "examples;ui;game;campaign;concurrency"
+                REQUIRED_OUTPUT_REGEX "PASS: bounded model executor slots and correlated local outcomes"
+                FORBIDDEN_OUTPUT_REGEX "FAIL:|PANIC:")
+    endif()
+    crexx_add_rexx_opt_matrix(
+            NAME ui_space_campaign_frontier_store RUNNER rxvm
+            SOURCE ${CMAKE_CURRENT_SOURCE_DIR}/test_space_campaign_frontier_store.crexx
+            TARGET_GROUP example_ui_space_campaign_tests
+            IMPORT_PATHS ${CMAKE_CURRENT_BINARY_DIR} ${CMAKE_BINARY_DIR}/bin
+            DEPENDS example_ui_space_campaign_frontier_store "${_frontier_store}" fs fs_static
+            RUNTIME_ARGS ${_frontier_store} ${CMAKE_BINARY_DIR}/bin/library
+            TEST_LABELS "examples;ui;game;campaign;filesystem"
+            REQUIRED_OUTPUT_REGEX "PASS: framed journal deltas, recovery and exclusive writer"
+            FORBIDDEN_OUTPUT_REGEX "FAIL:|PANIC:")
     crexx_add_rexx_opt_matrix(
             NAME ui_space_campaign_frontier_reports RUNNER rxvm
             SOURCE ${CMAKE_CURRENT_SOURCE_DIR}/test_space_campaign_frontier_reports.crexx
@@ -302,6 +362,37 @@ if(BUILD_TESTING)
             REQUIRED_OUTPUT_REGEX "PASS: three claims frozen coordinator and journal"
             FORBIDDEN_OUTPUT_REGEX "FAIL:|PANIC:")
     crexx_add_rexx_opt_matrix(
+            NAME ui_space_campaign_frontier_boundary RUNNER rxvm
+            SOURCE ${CMAKE_CURRENT_SOURCE_DIR}/test_space_campaign_frontier_boundary.crexx
+            TARGET_GROUP example_ui_space_campaign_tests
+            IMPORT_PATHS ${CMAKE_CURRENT_BINARY_DIR} ${CMAKE_BINARY_DIR}/bin
+            DEPENDS example_ui_space_campaign_frontier_coordinator "${_frontier_coordinator}" "${_frontier_journal}" "${_frontier_history}" "${_frontier}"
+            RUNTIME_ARGS ${_frontier_reports} ${_frontier_coordinator} ${_frontier_journal} ${_frontier_history} ${_frontier_proposals} ${_frontier_conversation} ${_frontier_directives} ${_frontier} ${CMAKE_BINARY_DIR}/bin/library
+            TEST_LABELS "examples;ui;game;campaign"
+            REQUIRED_OUTPUT_REGEX "PASS: hidden destination assignments and frozen history boundaries"
+            FORBIDDEN_OUTPUT_REGEX "FAIL:|PANIC:")
+    crexx_add_rexx_opt_matrix(
+            NAME ui_space_campaign_frontier_hq_packets RUNNER rxvm
+            SOURCE ${CMAKE_CURRENT_SOURCE_DIR}/test_space_campaign_frontier_hq_packets.crexx
+            TARGET_GROUP example_ui_space_campaign_tests
+            IMPORT_PATHS ${CMAKE_CURRENT_BINARY_DIR} ${CMAKE_BINARY_DIR}/bin
+            DEPENDS example_ui_space_campaign_frontier_coordinator "${_frontier_coordinator}" "${_frontier_proposals}" "${_frontier_journal}" "${_frontier_history}" "${_frontier}"
+            RUNTIME_ARGS ${_frontier_reports} ${_frontier_coordinator} ${_frontier_journal} ${_frontier_history} ${_frontier_proposals} ${_frontier_conversation} ${_frontier_directives} ${_frontier} ${CMAKE_BINARY_DIR}/bin/library
+            TEST_LABELS "examples;ui;game;campaign"
+            REQUIRED_OUTPUT_REGEX "PASS: exact HQ correspondence proposals and physical delivery"
+            FORBIDDEN_OUTPUT_REGEX "FAIL:|PANIC:")
+    crexx_add_rexx_opt_matrix(
+            NAME ui_space_campaign_frontier_packets RUNNER rxvm
+            SOURCE ${CMAKE_CURRENT_SOURCE_DIR}/test_space_campaign_frontier_packets.crexx
+            TARGET_GROUP example_ui_space_campaign_tests
+            IMPORT_PATHS ${CMAKE_CURRENT_BINARY_DIR} ${CMAKE_BINARY_DIR}/bin
+            DEPENDS example_ui_space_campaign_frontier_coordinator example_ui_space_campaign_frontier_store "${_frontier_coordinator}" "${_frontier_store}" fs fs_static id id_static
+            RUNTIME_ARGS ${_frontier_store} ${_frontier_reports} ${_frontier_coordinator} ${_frontier_journal} ${_frontier_history} ${_frontier_proposals} ${_frontier_conversation} ${_frontier_directives} ${_frontier}
+                    ${CMAKE_BINARY_DIR}/bin/classlib ${CMAKE_BINARY_DIR}/bin/library
+            TEST_LABELS "examples;ui;game;campaign;filesystem"
+            REQUIRED_OUTPUT_REGEX "PASS: journalled typed vessel packets, two couriers and restart"
+            FORBIDDEN_OUTPUT_REGEX "FAIL:|PANIC:")
+    crexx_add_rexx_opt_matrix(
             NAME ui_space_campaign_frontier RUNNER rxvm
             SOURCE ${CMAKE_CURRENT_SOURCE_DIR}/test_space_campaign_frontier.crexx
             TARGET_GROUP example_ui_space_campaign_tests
@@ -315,9 +406,10 @@ if(BUILD_TESTING)
             NAME ui_space_campaign_frontier_session RUNNER rxvm
             SOURCE ${CMAKE_CURRENT_SOURCE_DIR}/test_space_campaign_frontier_ui.crexx
             TARGET_GROUP example_ui_space_campaign_tests
-            IMPORT_PATHS ${CMAKE_CURRENT_BINARY_DIR} ${CMAKE_BINARY_DIR}/bin
-            DEPENDS example_ui_space_campaign_frontier_ui "${_frontier_ui}" "${_frontier}" ui ui_contract ui_terminal_view
-            RUNTIME_ARGS ${_frontier_ui} ${_frontier_control} ${_frontier_reports} ${_frontier_coordinator} ${_frontier_journal} ${_frontier_history} ${_frontier_proposals} ${_frontier_conversation} ${_frontier_directives} ${_frontier}
+            IMPORT_PATHS ${_frontier_session_imports} ${CMAKE_BINARY_DIR}/bin
+            RXC_FLAGS --no-exe-import
+            DEPENDS example_ui_space_campaign_frontier_session_imports "${_frontier_session_import_stamp}" "${_frontier_ui}" "${_frontier}" ui ui_contract ui_terminal_view
+            RUNTIME_ARGS ${_frontier_ui} ${_frontier_control} ${_frontier_store} ${_frontier_reports} ${_frontier_coordinator} ${_frontier_journal} ${_frontier_history} ${_frontier_proposals} ${_frontier_conversation} ${_frontier_directives} ${_frontier}
                     ${CMAKE_BINARY_DIR}/bin/ui_contract
                     ${CMAKE_BINARY_DIR}/bin/ui_terminal_view
                     ${CMAKE_BINARY_DIR}/bin/ui_catalog
@@ -325,7 +417,45 @@ if(BUILD_TESTING)
                     ${CMAKE_BINARY_DIR}/bin/classlib
                     ${CMAKE_BINARY_DIR}/bin/library
             TEST_LABELS "examples;ui;game;campaign"
-            REQUIRED_OUTPUT_REGEX "PASS: exact teletype desk, whole proposals and narrow terminal navigation"
+            REQUIRED_OUTPUT_REGEX "PASS: exact teletype desk, report handling, alert lifecycle and narrow terminal navigation"
+            FORBIDDEN_OUTPUT_REGEX "FAIL:|PANIC:")
+    crexx_add_rexx_opt_matrix(
+            NAME ui_space_campaign_frontier_parallel RUNNER rxvm
+            SOURCE ${CMAKE_CURRENT_SOURCE_DIR}/test_space_campaign_frontier_parallel.crexx
+            TARGET_GROUP example_ui_space_campaign_tests
+            IMPORT_PATHS ${_frontier_session_imports} ${CMAKE_BINARY_DIR}/bin
+            RXC_FLAGS --no-exe-import
+            DEPENDS example_ui_space_campaign_frontier_session_imports "${_frontier_session_import_stamp}" "${_frontier_ui}" fs fs_static id id_static ui ui_contract
+            RUNTIME_ARGS ${_frontier_session_modules}
+                    ${CMAKE_BINARY_DIR}/bin/ui_contract ${CMAKE_BINARY_DIR}/bin/ui_catalog
+                    ${CMAKE_BINARY_DIR}/bin/ui ${CMAKE_BINARY_DIR}/bin/classlib ${CMAKE_BINARY_DIR}/bin/library
+            TEST_LABELS "examples;ui;game;campaign;filesystem;concurrency"
+            REQUIRED_OUTPUT_REGEX "PASS: bounded parallel officers, staff overlap and restart correlation"
+            FORBIDDEN_OUTPUT_REGEX "FAIL:|PANIC:")
+    crexx_add_rexx_opt_matrix(
+            NAME ui_space_campaign_frontier_ui_recovery RUNNER rxvm
+            SOURCE ${CMAKE_CURRENT_SOURCE_DIR}/test_space_campaign_frontier_ui_recovery.crexx
+            TARGET_GROUP example_ui_space_campaign_tests
+            IMPORT_PATHS ${_frontier_session_imports} ${CMAKE_BINARY_DIR}/bin
+            RXC_FLAGS --no-exe-import
+            DEPENDS example_ui_space_campaign_frontier_session_imports "${_frontier_session_import_stamp}" "${_frontier_ui}" fs fs_static ui ui_contract ui_terminal_view
+            RUNTIME_ARGS ${_frontier_ui} ${_frontier_control} ${_frontier_store} ${_frontier_reports} ${_frontier_coordinator} ${_frontier_journal} ${_frontier_history} ${_frontier_proposals} ${_frontier_conversation} ${_frontier_directives} ${_frontier}
+                    ${CMAKE_BINARY_DIR}/bin/ui_contract ${CMAKE_BINARY_DIR}/bin/ui_terminal_view
+                    ${CMAKE_BINARY_DIR}/bin/ui_catalog ${CMAKE_BINARY_DIR}/bin/ui
+                    ${CMAKE_BINARY_DIR}/bin/classlib ${CMAKE_BINARY_DIR}/bin/library
+            TEST_LABELS "examples;ui;game;campaign;filesystem"
+            REQUIRED_OUTPUT_REGEX "PASS: durable UI restart, explicit retry and unarmed approval"
+            FORBIDDEN_OUTPUT_REGEX "FAIL:|PANIC:")
+    crexx_add_rexx_opt_matrix(
+            NAME ui_space_campaign_frontier_recovery RUNNER rxvm
+            SOURCE ${CMAKE_CURRENT_SOURCE_DIR}/test_space_campaign_frontier_recovery.crexx
+            TARGET_GROUP example_ui_space_campaign_tests
+            IMPORT_PATHS ${CMAKE_CURRENT_BINARY_DIR} ${CMAKE_BINARY_DIR}/bin
+            DEPENDS example_ui_space_campaign_frontier_control "${_frontier_control}" fs fs_static id id_static
+            RUNTIME_ARGS ${_frontier_control} ${_frontier_store} ${_frontier_reports} ${_frontier_coordinator} ${_frontier_journal} ${_frontier_history} ${_frontier_proposals} ${_frontier_conversation} ${_frontier_directives} ${_frontier}
+                    ${CMAKE_BINARY_DIR}/bin/classlib ${CMAKE_BINARY_DIR}/bin/library
+            TEST_LABELS "examples;ui;game;campaign;filesystem"
+            REQUIRED_OUTPUT_REGEX "PASS: durable campaign command boundaries and frozen restart recovery"
             FORBIDDEN_OUTPUT_REGEX "FAIL:|PANIC:")
     crexx_add_rexx_opt_matrix(
             NAME ui_space_campaign RUNNER rxvm

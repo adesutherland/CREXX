@@ -32,7 +32,8 @@ request = session.take_effect()
 call check(request.name() = "campaign.staff.interpret", "staff effect missing")
 call check(pos("baseline_enemy_intelligence", request.body().text("prompt")) > 0, "staff lacks HQ briefing")
 call check(pos('"scores"', request.body().text("prompt")) = 0, "observer scores leaked into staff prompt")
-answer = '{"advice":"Compare the two claims before committing the rigs.","orders":[' || order(1, 2, "FIRSTINTENT") || ',' || order(2, 3, "SECONDINTENT") || ']}'
+mixed_packet_text = "Please report the formation position before the transports sail. MIXEDPACKETTAIL"
+answer = '{"advice":"Compare the two claims before committing the rigs.","orders":[' || order(1, 2, "FIRSTINTENT") || ',' || order(2, 3, "SECONDINTENT") || '],"hq_packets":[' || hq_packet(mixed_packet_text) || ']}'
 reply = completion(request, answer)
 call check(session.complete(reply) = 0, "staff answer refused")
 call check(session.complete(reply) = -1, "duplicate staff completion admitted")
@@ -49,6 +50,7 @@ call check(pos("No reviewed", label(session, "notice")) > 0, "first-page approva
 call fits(session, 32, 10)
 proposal = read_all(session)
 call check(pos("FIRSTINTENT", proposal) > 0 & pos("SECONDINTENT", proposal) > 0, "review omitted a whole-set member")
+call check(pos(space(mixed_packet_text, 0), space(proposal, 0)) > 0, "mixed order/packet review omitted exact correspondence")
 call check(pos("ammunition", translate(proposal, "abcdefghijklmnopqrstuvwxyz", "ABCDEFGHIJKLMNOPQRSTUVWXYZ")) > 0, "review omitted material constraints")
 call check(action_present(session, "campaign.approve") = 1, "final page did not arm the complete pinned set")
 call fits(session, 32, 10)
@@ -130,6 +132,131 @@ call invoke(session, "campaign.entry_latest")
 clarification_text = read_all(session)
 call check(pos("Shouldthecourier", space(clarification_text, 0)) > 0, "clarification full text missing")
 
+/* A packet-only staff proposal is reviewable correspondence, never advice or an
+ * implicit send. Every canonical field and the full transmitted text is paged. */
+correspondence = make_frontier_session("frontier-hq-correspondence", caps)
+packet_text = copies("Please report the formation position. ", 3) || "PACKETONLYTAIL"
+call invoke(correspondence, "campaign.compose")
+call edit(correspondence, "Ask Vale to report the formation position before the transports sail")
+call invoke(correspondence, "campaign.interpret")
+packet_request = correspondence.take_effect()
+call answer_staff(correspondence, packet_request, '{"advice":"Ask before retasking the transports.","orders":[],"hq_packets":[' || hq_packet(packet_text) || ']}')
+call check(pos("Proposal ready", label(correspondence, "notice")) > 0, "packet-only dispatch was classified as advice")
+call check(action_present(correspondence, "campaign.approve") = 0, "packet-only response implicitly armed dispatch")
+call invoke(correspondence, "campaign.approve")
+call check(pos("No reviewed", label(correspondence, "notice")) > 0, "unreviewed packet-only proposal could dispatch")
+call invoke(correspondence, "campaign.staffdesk")
+call invoke(correspondence, "campaign.entry_latest")
+packet_exchange = read_all(correspondence)
+call check(pos("PACKETONLYTAIL", packet_exchange) > 0, "staff conversation omitted the packet-only proposal")
+packet_size = .int; packet_width = .int; packet_height = .int
+do packet_size = 1 to 3
+  packet_width = 32; packet_height = 10
+  if packet_size = 2 then do
+    packet_width = 40; packet_height = 12
+  end
+  else if packet_size = 3 then do
+    packet_width = 80; packet_height = 24
+  end
+  call viewport(correspondence, packet_width, packet_height)
+  call invoke(correspondence, "campaign.review")
+  if packet_size = 1 then call check(action_present(correspondence, "campaign.approve") = 0, "first narrow packet page armed unread dispatch")
+  call fits(correspondence, packet_width, packet_height)
+  packet_review = space(read_all(correspondence), 0)
+  call check(pos("0orders;1HQpackets", packet_review) > 0 & pos("HQPACKET1:inquiry", packet_review) > 0, "packet-only review lost dispatch count or kind")
+  call check(pos("Recipient:commodore-1;routesystem1", packet_review) > 0, "packet recipient or physical route omitted")
+  call check(pos("Replyto:0;scope", packet_review) > 0 & pos("Sourcereceipts:[]", packet_review) > 0, "packet reply target or source fields omitted")
+  call check(pos(space(packet_text, 0), packet_review) > 0, "full exact packet text was clipped by the review reader")
+  call check(action_present(correspondence, "campaign.approve") = 1, "complete packet review did not arm exact dispatch")
+  call fits(correspondence, packet_width, packet_height)
+end
+call invoke(correspondence, "campaign.approve")
+call check(pos("Whole set approved", label(correspondence, "notice")) > 0, "reviewed packet-only proposal could not dispatch")
+call check(correspondence.take_effect().name() = "" & pos("Tick 0", label(correspondence, "clock")) > 0, "packet approval invoked inference or advanced time")
+call invoke(correspondence, "campaign.approve")
+call check(pos("No reviewed", label(correspondence, "notice")) > 0, "duplicate packet approval kept its review pin")
+
+/* The Mail docket uses only shared received mail and sender-known status.
+ * Both lists retain independent selections and expose complete text pages. */
+call invoke(correspondence, "campaign.mail_sent")
+pending_mail = space(read_all(correspondence), 0)
+call check(pos(space(packet_text, 0), pending_mail) > 0 & pos("Confirmednotknown;recipientreceiptnotknown", pending_mail) > 0, "sent correspondence hid its body or inferred unconfirmed receipt")
+second_mail_text = copies("Retain the dated account. ", 4) || "SECONDMAILTAIL"
+call invoke(correspondence, "campaign.compose")
+call edit(correspondence, "Ask Vale to retain the dated account")
+call invoke(correspondence, "campaign.interpret")
+second_mail_request = correspondence.take_effect()
+call answer_staff(correspondence, second_mail_request, '{"orders":[],"hq_packets":[' || hq_packet(second_mail_text) || ']}')
+call invoke(correspondence, "campaign.review")
+second_mail_review = read_all(correspondence)
+call check(pos("SECONDMAILTAIL", second_mail_review) > 0, "second mail was not fully reviewed")
+call invoke(correspondence, "campaign.approve")
+call invoke(correspondence, "campaign.board")
+call check(action_present(correspondence, "campaign.mail") = 1 & pos("MailR0/S2;mMenutFiles", space(details(correspondence), 0)) > 0, "board lacks visible Mail counts and Menu/Files keyboard hints")
+call invoke(correspondence, "campaign.files")
+call check(action_present(correspondence, "campaign.mail") = 1, "Files lacks a Mail control")
+call invoke(correspondence, "campaign.mail_received")
+call check(pos("NoReceivedcorrespondenceyet", space(read_all(correspondence), 0)) > 0, "undelivered mail appeared in the received list")
+mail_openings = 0; mail_remote_critical = 0
+call advance_reports(correspondence, "routine", "routine", mail_openings, mail_remote_critical)
+call advance_reports(correspondence, "routine", "routine", mail_openings, mail_remote_critical)
+call check(pos("Tick 2", label(correspondence, "clock")) > 0, "Mail fixture did not reach physical return confirmations")
+mail_size = .int; mail_width = .int; mail_height = .int
+do mail_size = 1 to 3
+  mail_width = 32; mail_height = 10
+  if mail_size = 2 then do
+    mail_width = 40; mail_height = 12
+  end
+  else if mail_size = 3 then do
+    mail_width = 80; mail_height = 24
+  end
+  call viewport(correspondence, mail_width, mail_height)
+  call invoke(correspondence, "campaign.board")
+  call fits(correspondence, mail_width, mail_height)
+  call check(pos("MailR2/S2;mMenutFiles", space(details(correspondence), 0)) > 0, "narrow board hides Mail counts or Menu/Files key hints")
+  board_key = .uipayload()
+  call board_key.put_text("text", "m")
+  call check(correspondence.post(.uimessage("ui.input.text", board_key)) = 0 & correspondence.pump() = 1, "board Menu key route failed")
+  call check(action_present(correspondence, "campaign.compose") = 1 & action_present(correspondence, "campaign.files") = 1, "board Menu key did not open Menu")
+  call invoke(correspondence, "campaign.board")
+  call board_key.put_text("text", "t")
+  call check(correspondence.post(.uimessage("ui.input.text", board_key)) = 0 & correspondence.pump() = 1, "board Files key route failed")
+  call check(action_present(correspondence, "campaign.mail") = 1 & action_present(correspondence, "campaign.recovery") = 1, "board Files key did not open Files")
+  call invoke(correspondence, "campaign.files")
+  call fits(correspondence, mail_width, mail_height)
+  call invoke(correspondence, "campaign.mail_sent")
+  call invoke(correspondence, "campaign.mail_later")
+  call fits(correspondence, mail_width, mail_height)
+  mail_first_page = details(correspondence)
+  if mail_size = 1 then do
+    call invoke(correspondence, "campaign.text_more")
+    call check(details(correspondence) \= mail_first_page, "narrow sent Mail reader did not advance")
+    call invoke(correspondence, "campaign.text_back")
+    call check(details(correspondence) = mail_first_page, "narrow sent Mail reader did not restore its prior page")
+  end
+  sent_mail = space(read_all(correspondence), 0)
+  call check(pos("Mail:2received/2sent", sent_mail) > 0 & pos("Sent2of2", sent_mail) > 0 & pos(space(second_mail_text, 0), sent_mail) > 0, "sent Mail selection, counts or complete body missing")
+  call check(pos("Confirmedt2;recipientreceiptt1", sent_mail) > 0 & pos("Recipient:commodore-1;routesystem1", sent_mail) > 0, "sent Mail omitted public routing or actual returned receipt dates")
+  call invoke(correspondence, "campaign.mail_earlier")
+  call check(pos("PACKETONLYTAIL", read_all(correspondence)) > 0, "earlier sent correspondence inaccessible")
+  call invoke(correspondence, "campaign.mail_received")
+  call fits(correspondence, mail_width, mail_height)
+  call invoke(correspondence, "campaign.mail_later")
+  received_mail = space(read_all(correspondence), 0)
+  call check(pos("Received2of2;confirmation", received_mail) > 0 & pos("Receiptrecorded", received_mail) > 0 & pos("Observedt1;receivedt2", received_mail) > 0, "received Mail omitted its real confirmation body or separate dates")
+  call invoke(correspondence, "campaign.mail_earlier")
+  received_first = space(read_all(correspondence), 0)
+  call check(pos("Received1of2", received_first) > 0, "earlier received correspondence inaccessible")
+  call invoke(correspondence, "campaign.mail_sent")
+  call check(pos("Sent1of2", space(read_all(correspondence), 0)) > 0, "switching lists lost independent sent selection")
+  call invoke(correspondence, "campaign.mail_received")
+  call check(space(read_all(correspondence), 0) = received_first, "switching lists lost independent received selection or exact text")
+  call fits(correspondence, mail_width, mail_height)
+  call invoke(correspondence, "campaign.files")
+  call invoke(correspondence, "campaign.board")
+  call check(action_present(correspondence, "campaign.mail") = 1 & action_present(correspondence, "campaign.quit") = 1, "Mail to Files to Board route lost its controls")
+end
+
 /* Every mode uses the actual drawn buttons, with no clipped or unfocusable action. */
 do size = 1 to 3
   width = 32; height = 10
@@ -140,7 +267,7 @@ do size = 1 to 3
     width = 80; height = 24
   end
   call viewport(session, width, height)
-  modes = "board menu files compose staffdesk reports orders details source alerts expectations"
+  modes = "board menu files compose staffdesk reports orders details source alerts expectations mail mail_received mail_sent"
   do mode = 1 to words(modes)
     call invoke(session, "campaign." || word(modes, mode))
     call fits(session, width, height)
@@ -211,6 +338,8 @@ call check(pos(space(json_instruction, 0), space(original_entry, 0)) > 0, "older
 turn = make_frontier_session("frontier-pending-staff", caps)
 call invoke(turn, "campaign.next")
 role = turn.take_effect()
+other_role = turn.take_effect()
+call check(other_role.name() = "campaign.role.decide" & turn.take_effect().name() = "", "opening officer work was not bounded to two lanes")
 call check(role.name() = "campaign.role.decide", "officer request missing")
 frozen = role.body().text("prompt")
 call invoke(turn, "campaign.compose")
@@ -432,11 +561,13 @@ failure = .uimessage("ui.effect.failed", body, role.target(), "event", role.requ
 call check(turn.complete(failure) = 0, "officer failure correlation refused")
 call check(turn.complete(failure) = -1, "duplicate officer failure admitted")
 call check(turn.pump() = 1, "officer failure not processed")
-call check(pos("provider failed", label(turn, "notice")) > 0, "officer failure missing")
+call check(pos("Officer request failed", label(turn, "notice")) > 0, "officer failure missing")
 call invoke(turn, "campaign.next")
 retry = turn.take_effect()
 call check(retry.name() = "campaign.role.decide" & retry.body().text("prompt") = frozen, "officer retry lost frozen input")
 role_body = .uipayload()
+call role_body.put_integer("ticket", retry.body().integer("ticket"))
+call role_body.put_integer("attempt", retry.body().integer("attempt"))
 call role_body.put_text("response", '{"reason":"Open the nearer claim","orders":[' || order(3, 4, "Survey Hallow") || ']}')
 role_reply = .uimessage("campaign.role.decided", role_body, retry.target(), "event", retry.request_id(), retry.session_id())
 call check(turn.complete(role_reply) = 0, "officer success correlation refused")
@@ -459,6 +590,10 @@ call check(closing.complete(completion(pending, '{"advice":"late"}')) < 0, "clos
 
 say "PASS: exact teletype desk, report handling, alert lifecycle and narrow terminal navigation"
 exit 0
+
+hq_packet: procedure = .string
+  arg text = .string
+  return '{"kind":"inquiry","recipient":"commodore-1","route":1,"text":' || jsonquote(text) || ',"reply_to":0,"reply_scope":"","source_refs":[]}'
 
 order: procedure = .string
   arg squad = .int, destination = .int, intent = .string
@@ -518,6 +653,8 @@ advance_reports: procedure = .void
     end
     response = report_answer(input, union_attention, league_attention, openings)
     body = .uipayload()
+    call body.put_integer("ticket", request.body().integer("ticket"))
+    call body.put_integer("attempt", request.body().integer("attempt"))
     call body.put_text("response", response)
     reply = .uimessage("campaign.role.decided", body, request.target(), "event", request.request_id(), request.session_id())
     call check(session.complete(reply) = 0, "report-fixture role completion refused")

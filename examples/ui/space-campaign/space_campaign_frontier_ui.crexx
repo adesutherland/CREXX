@@ -1,6 +1,6 @@
 /* Semantic Union headquarters desk. The coordinator owns knowledge and admission. */
 options levelg
-namespace space_campaign_frontier_ui expose make_frontier_session frontier_feature
+namespace space_campaign_frontier_ui expose make_frontier_session make_frontier_controlled_session frontier_feature
 import rxfnsb
 import rxjson
 import ui
@@ -46,11 +46,14 @@ proposal_text: procedure = .string
   arg exact = .string
   path = .string
   fragment_path = .string
+  packet_count = .int
+  index = .int
   result = "Proposal P" || jsonget(exact, "id") || " r" || jsonget(exact, "revision") || "; " || jsonget(exact, "status")
   result = result || '0A'x || "Frozen input: " || jsonget(exact, "input_id") || "; generation " || jsonget(exact, "base_generation")
   result = result || '0A'x || "Original instruction:" || '0A'x || jsonget(exact, "original_instruction")
   count = jsoncount(exact, "orders")
-  result = result || '0A0A'x || "Whole set: " || count || " orders. Approval covers every member."
+  packet_count = max(0, jsoncount(exact, "hq_packets"))
+  result = result || '0A0A'x || "Whole set: " || count || " orders; " || packet_count || " HQ packets. Approval covers every dispatch."
   do index = 1 to count
     path = "orders[" || index || "]"
     result = result || '0A0A'x || "ORDER " || index || ": squadron " || jsonget(exact, path || ".squadron")
@@ -69,6 +72,53 @@ proposal_text: procedure = .string
       result = result || "; sources " || jsonget(exact, fragment_path || ".source_refs")
       result = result || '0A'x || jsonget(exact, fragment_path || ".text")
     end
+  end
+  do index = 1 to packet_count
+    path = "hq_packets[" || index || "]"
+    result = result || '0A0A'x || "HQ PACKET " || index || ": " || jsonget(exact, path || ".kind")
+    result = result || '0A'x || "Recipient: " || jsonget(exact, path || ".recipient") || "; route system " || jsonget(exact, path || ".route")
+    result = result || '0A'x || "Reply to: " || jsonget(exact, path || ".reply_to") || "; scope " || jsonget(exact, path || ".reply_scope")
+    result = result || '0A'x || "Source receipts: " || jsonget(exact, path || ".source_refs")
+    result = result || '0A'x || "Exact transmitted text:" || '0A'x || jsonget(exact, path || ".text")
+  end
+  return result
+
+mail_time: procedure = .string
+  arg record = .string, field = .string
+  value = jsonget(record, field)
+  if value = "" | value = "-1" then return "not known"
+  return "t" || value
+
+mail_text: procedure = .string
+  arg briefing = .string, received = .int, index = .int
+  name = .string; heading = .string; record = .string; source = .string
+  name = "outbox"; heading = "Sent"
+  if received then do
+    name = "messages"; heading = "Received"
+  end
+  count = jsoncount(briefing, name)
+  result = "Mail: " || jsoncount(briefing, "messages") || " received / " || jsoncount(briefing, "outbox") || " sent"
+  if count < 1 then return result || '0A'x || "No " || heading || " correspondence yet. Inbox / Sent selects the other list."
+  if index < 1 | index > count then index = count
+  record = jsonget(briefing, name || '[' || index || ']')
+  result = result || '0A'x || heading || " " || index || " of " || count || "; " || jsonget(record, "kind") || " #" || jsonget(record, "id") || " (" || jsonget(record, "id_scope") || ")"
+  if received then do
+    result = result || '0A'x || "Author: " || jsonget(record, "author_officer") || "; recipient: " || jsonget(record, "recipient_officer")
+    result = result || '0A'x || "Observed " || mail_time(record, "observed_tick") || "; received " || mail_time(record, "received_tick")
+  end
+  else do
+    result = result || '0A'x || "Recipient: " || jsonget(record, "to_officer") || "; route system " || jsonget(record, "command.route")
+    result = result || '0A'x || "Status: " || jsonget(record, "status") || "; loaded " || mail_time(record, "loaded_tick")
+    result = result || '0A'x || "Confirmed " || mail_time(record, "confirmed_tick") || "; recipient receipt " || mail_time(record, "recipient_received_tick")
+  end
+  result = result || '0A'x || "Authored " || mail_time(record, "authored_tick") || "; issued " || mail_time(record, "issued_tick") || "; dispatched " || mail_time(record, "dispatched_tick")
+  if jsontype(record, "command.reply_to") \= "missing" then result = result || '0A'x || "Reply to: " || jsonget(record, "command.reply_to") || "; scope " || jsonget(record, "command.reply_scope") || "; source receipts " || jsonget(record, "command.source_refs")
+  result = result || '0A0A'x || "Exact text:" || '0A'x || jsonget(record, "text")
+  do item = 1 to jsoncount(record, "report_sources")
+    source = jsonget(record, "report_sources[" || item || "]")
+    result = result || '0A0A'x || "Source " || item || ": " || jsonget(source, "source_post") || " receipt #" || jsonget(source, "source_report_id")
+    result = result || '0A'x || "Observed " || mail_time(source, "report.observed_tick") || "; dispatched " || mail_time(source, "report.dispatched_tick") || "; received " || mail_time(source, "report.received_tick")
+    if jsonget(source, "report.text") \= "" then result = result || '0A'x || jsonget(source, "report.text")
   end
   return result
 
@@ -99,9 +149,20 @@ expectation_text: procedure = .string
 
 make_frontier_session: procedure = .uisession
   arg id = .string, caps = .uicapabilities
+  return frontier_session(id, caps, .frontier_feature())
+
+/** The host owns the private save path and opens its control before composing UI. */
+make_frontier_controlled_session: procedure = .uisession
+  arg id = .string, caps = .uicapabilities, campaign = .frontier_control
+  feature = .frontier_feature()
+  call feature.bind_control(campaign)
+  return frontier_session(id, caps, feature)
+
+frontier_session: procedure = .uisession
+  arg id = .string, caps = .uicapabilities, feature = .frontier_feature
   session = .uisession(id, caps)
-  rc = session.add_component("root", .frontier_feature())
-  actions = "interpret approve discard next day pause resume report_earlier report_later order_earlier order_later reports orders staffdesk details text_more text_back text_start board menu compose reply revise review entry_earlier entry_later entry_latest source source_earlier source_later clear files report_handle handling_action handling_attention handling_apply handling_fields handling_editor report_mark report_group report_source report_source_earlier report_source_later expectations expectation_earlier expectation_later alerts alert_earlier alert_later alert_ack alert_report alert_resume report_history handling_earlier handling_later expectation_versions expectation_revision_earlier expectation_revision_later expectation_current alert_versions alert_revision_earlier alert_revision_later alert_current"
+  rc = session.add_component("root", feature)
+  actions = "interpret approve discard next day pause resume report_earlier report_later order_earlier order_later reports orders staffdesk details text_more text_back text_start board menu compose reply revise review entry_earlier entry_later entry_latest source source_earlier source_later clear files report_handle handling_action handling_attention handling_apply handling_fields handling_editor report_mark report_group report_source report_source_earlier report_source_later expectations expectation_earlier expectation_later alerts alert_earlier alert_later alert_ack alert_report alert_resume report_history handling_earlier handling_later expectation_versions expectation_revision_earlier expectation_revision_later expectation_current alert_versions alert_revision_earlier alert_revision_later alert_current recovery retry_staff retry_officers mail mail_received mail_sent mail_earlier mail_later"
   do index = 1 to words(actions)
     action = word(actions, index)
     rc = session.register_event("campaign." || action || ".requested")
@@ -110,8 +171,9 @@ make_frontier_session: procedure = .uisession
   rc = session.register_command(.uicommand("campaign.quit", "quit", "root", "ui.close.requested", "q"))
   rc = session.register_event("campaign.staff.interpreted", '{"response":{"type":"string","required":true,"maxLength":8192}}', "completion")
   rc = session.register_effect("campaign.staff.interpret", "campaign.llm", '{"prompt":{"type":"string","required":true,"maxLength":32768}}', "campaign.staff.interpreted")
-  rc = session.register_event("campaign.role.decided", '{"response":{"type":"string","required":true,"maxLength":8192}}', "completion")
-  rc = session.register_effect("campaign.role.decide", "campaign.llm", '{"prompt":{"type":"string","required":true,"maxLength":32768}}', "campaign.role.decided")
+  role_fields = '"ticket":{"type":"integer","required":true,"minimum":1,"maximum":2147483647},"attempt":{"type":"integer","required":true,"minimum":1,"maximum":2147483647}'
+  rc = session.register_event("campaign.role.decided", '{' || role_fields || ',"response":{"type":"string","required":false,"maxLength":8192},"error":{"type":"string","required":false,"maxLength":512}}', "completion")
+  rc = session.register_effect("campaign.role.decide", "campaign.llm", '{' || role_fields || ',"prompt":{"type":"string","required":true,"maxLength":32768}}', "campaign.role.decided")
   rc = session.register_event("campaign.clock.pulsed", "{}", "completion")
   rc = session.register_effect("campaign.clock.wait", "campaign.clock", "{}", "campaign.clock.pulsed")
   return session
@@ -140,8 +202,11 @@ frontier_feature: class implements .uicomponent
   _live_mode = .int
   _clock_pending = .int
   _role_busy = .int
-  _role_ticket = .int
-  _role_attempt = .int
+  _role_tickets = .int[]
+  _role_attempts = .int[]
+  _role_hold = .int
+  _recovery_staff = .int
+  _recovery_officers = .int
   _remaining = .int
   _screen = .int
   _entry_index = .int
@@ -168,6 +233,9 @@ frontier_feature: class implements .uicomponent
   _marked_revisions = .int[]
   _marked_count = .int
   _order_index = .int
+  _mail_received = .int
+  _mail_received_index = .int
+  _mail_sent_index = .int
   _source_entry = .int
   _source_index = .int
   _width = .int
@@ -186,8 +254,11 @@ frontier_feature: class implements .uicomponent
     _review_id = 0; _review_revision = 0; _review_armed = 0; _review_record = ""
     _review_content = ""; _review_seen = 1
     _paused = 1; _live_mode = 0; _clock_pending = 0
-    _role_busy = 0; _role_ticket = 0; _role_attempt = 0; _remaining = 0
+    _role_busy = 0; _role_hold = 0; _remaining = 0
+    _role_tickets[1] = 0; _role_tickets[2] = 0; _role_attempts[1] = 0; _role_attempts[2] = 0
+    _recovery_staff = 0; _recovery_officers = 0
     _screen = 0; _entry_index = 0; _report_index = 0; _order_index = 0
+    _mail_received = 1; _mail_received_index = 0; _mail_sent_index = 0
     _report_forward_count = 0; _report_source = 0; _expectation_id = 0; _alert_id = 0; _alert_record = ""
     _handling_history_id = 0; _handling_history_record = ""; _expectation_record = ""
     _alert_history_id = 0; _alert_history_cursor = 0; _alert_history_record = ""
@@ -195,6 +266,27 @@ frontier_feature: class implements .uicomponent
     _marked_count = 0
     _source_entry = 0; _source_index = 0
     _width = 80; _height = 24; _offset = 1; _back_count = 0
+    return
+
+  bind_control: method = .void
+    arg campaign = .frontier_control
+    _campaign = campaign
+    if \_campaign.ready() then call hold_storage()
+    else if _campaign.restored() then do
+      recovery = _campaign.recovery_status()
+      _recovery_staff = desk_integer(recovery, "staff")
+      _recovery_officers = desk_integer(recovery, "officers")
+      _notice = "Restored paused. Existing proposals need complete Review again."
+      if _recovery_staff | _recovery_officers then do
+        _screen = 18
+        _notice = "Restored paused. Retry unfinished work explicitly."
+      end
+    end
+    return
+
+  hold_storage: method = .void
+    _paused = 1; _live_mode = 0; _remaining = 0; _review_armed = 0
+    _notice = "Campaign storage held. Quit and reopen the same save. " || _campaign.storage_notice()
     return
 
   briefing: method = .string
@@ -302,8 +394,10 @@ frontier_feature: class implements .uicomponent
 
   invalidate_target: method = .void
     exact = _campaign.current_proposal()
-    if jsonget(exact, "status") = "ready" | jsonget(exact, "status") = "pending" then
+    if jsonget(exact, "status") = "ready" | jsonget(exact, "status") = "pending" then do
       rc = _campaign.invalidate_staff(jsonget(exact, "id") as .int, jsonget(exact, "revision") as .int)
+      if rc = 1 then _recovery_staff = 0
+    end
     _review_armed = 0; _review_id = 0; _review_revision = 0; _review_record = ""
     _review_content = ""; _review_seen = 1
     return
@@ -332,6 +426,11 @@ frontier_feature: class implements .uicomponent
 
   start_tick: method = .uieffects
     effects = .uieffects()
+    if _recovery_staff | _recovery_officers then do
+      _paused = 1; _live_mode = 0
+      _notice = "Open Recovery; retry unfinished staff or officer work explicitly."
+      return effects
+    end
     if _campaign.pause_required() & \_campaign.resolving() then do
       call alert_boundary()
       _notice = "HQ alert holds time. Ack, then Resume."
@@ -361,20 +460,30 @@ frontier_feature: class implements .uicomponent
 
   next_role: method = .uieffects
     effects = .uieffects()
-    if _role_busy then return effects
-    if _campaign.resolving() then do
+    slot = .int
+    if _role_hold then return effects
+    do while _campaign.resolving() & _role_busy < 2
       request = _campaign.next_request()
-      if request = "" then do
-        _paused = 1; _notice = _campaign.notice()
-        return effects
+      if request = "" then leave
+      slot = 0
+      do index = 1 to 2
+        if _role_tickets[index] = 0 & slot = 0 then slot = index
       end
       body = .uipayload()
       call body.put_text("prompt", jsonget(request, "prompt"))
-      _role_ticket = jsonget(request, "ticket") as .int
-      _role_attempt = jsonget(request, "attempt") as .int
+      _role_tickets[slot] = jsonget(request, "ticket") as .int
+      _role_attempts[slot] = jsonget(request, "attempt") as .int
+      call body.put_integer("ticket", _role_tickets[slot])
+      call body.put_integer("attempt", _role_attempts[slot])
       call effects.add(.uimessage("campaign.role.decide", body, "root", "effect"))
-      _role_busy = 1
+      _role_busy = _role_busy + 1
+    end
+    if _role_busy > 0 then do
       _notice = "Officer decisions pending; staff remains available."
+      return effects
+    end
+    if _campaign.resolving() then do
+      _paused = 1; _notice = _campaign.notice()
       return effects
     end
     _notice = _campaign.notice()
@@ -391,6 +500,21 @@ frontier_feature: class implements .uicomponent
     else if _live_mode & \_paused then return clock_effect()
     else _paused = 1
     return effects
+
+  release_role: method = .void
+    arg slot = .int
+    _role_tickets[slot] = 0; _role_attempts[slot] = 0
+    _role_busy = max(0, _role_busy - 1)
+    return
+
+  hold_role_calls: method = .void
+    do slot = 1 to 2
+      if _role_tickets[slot] > 0 then rc = _campaign.fail_request(_role_tickets[slot], _role_attempts[slot])
+      _role_tickets[slot] = 0; _role_attempts[slot] = 0
+    end
+    _role_busy = 0; _role_hold = 1; _remaining = 0
+    _paused = 1; _live_mode = 0
+    return
 
   open_review: method = .void
     _paused = 1; _live_mode = 0
@@ -411,7 +535,7 @@ frontier_feature: class implements .uicomponent
     _review_armed = 0; _review_content = ""; _review_seen = 1
     _screen = 3
     call reset_reader()
-    _notice = "Review P" || _review_id || " r" || _review_revision || ": " || jsoncount(exact, "orders") || " orders; " || jsonget(exact, "status")
+    _notice = "Review P" || _review_id || " r" || _review_revision || ": " || jsoncount(exact, "orders") || " orders; " || max(0, jsoncount(exact, "hq_packets")) || " packets; " || jsonget(exact, "status")
     return
 
   review_current: method = .int
@@ -448,13 +572,28 @@ frontier_feature: class implements .uicomponent
 
   update: method = .uieffects
     arg event = .uimessage
+    if \_campaign.ready() & event.name() \= "ui.close.requested" then do
+      call hold_storage()
+      return .uieffects()
+    end
+    effects = apply_event(event)
+    if \_campaign.ready() & event.name() \= "ui.close.requested" then do
+      call hold_storage()
+      return .uieffects()
+    end
+    return effects
+
+  apply_event: method = .uieffects
+    arg event = .uimessage
     body = .uipayload
     rc = .int
     count = .int
     index = .int
     reply = .string
+    request = .string
     exact = .string
     current = .string
+    briefing = .string
     page = .string; actions = .string; synopsis = .string; revisit = .int
     name = event.name()
     effects = .uieffects()
@@ -476,9 +615,37 @@ frontier_feature: class implements .uicomponent
       else if event.body().text("node") = "hq.handling_text" then _handling_text = event.body().text("value")
       else if event.body().text("node") = "hq.handling_revisit" then _handling_revisit = event.body().text("value")
     end
+    else if name = "campaign.retry_staff.requested" then do
+      if _staff_pending then _notice = "Staff retry is already pending."
+      else if \_recovery_staff then _notice = "No unfinished staff request. Compose a new question."
+      else do
+        request = _campaign.retry_staff()
+        if request = "" then _notice = "Staff continuation unavailable; inspect the desk or discard its proposal."
+        else do
+          _paused = 1; _live_mode = 0; _review_armed = 0
+          _request_revision = _revision
+          _staff_ticket = desk_integer(request, "ticket"); _staff_attempt = desk_integer(request, "attempt")
+          _entry_index = desk_integer(request, "entry_id")
+          body = .uipayload()
+          call body.put_text("prompt", jsonget(request, "prompt"))
+          call effects.add(.uimessage("campaign.staff.interpret", body, event.target(), "effect"))
+          _staff_pending = 1; _recovery_staff = 0
+          _notice = "Retrying the retained staff request; time remains paused."
+        end
+      end
+    end
+    else if name = "campaign.retry_officers.requested" then do
+      if \_recovery_officers then _notice = "No unfinished officer turn."
+      else if _recovery_staff | _staff_pending then _notice = "Retry the unfinished staff request first."
+      else do
+        _paused = 1; _live_mode = 0; _remaining = 0; _recovery_officers = 0; _role_hold = 0
+        effects = next_role()
+      end
+    end
     else if name = "campaign.interpret.requested" then do
       if _instruction = "" then _notice = "Write an instruction or question."
       else if _invalid_draft then _notice = "Correct the invalid draft first."
+      else if _recovery_staff then _notice = "Recovery retains an unfinished staff request; retry or discard it first."
       else if _staff_pending then _notice = "Staff pending; editing cancels its target."
       else do
         request = _campaign.staff_request(_instruction, _reply_to, _revise_id, _revise_revision)
@@ -530,8 +697,8 @@ frontier_feature: class implements .uicomponent
         end
         reply = jsonget(admission, "response")
         if jsonget(reply, "clarification") \= "" then _notice = "Clarification ready; reply in the desk."
-        else if jsoncount(reply, "orders") > 0 then _notice = "Proposal ready; open Review before approval."
-        else _notice = "Advice ready; no order proposed."
+        else if jsoncount(reply, "orders") > 0 | jsoncount(reply, "hq_packets") > 0 then _notice = "Proposal ready; open Review before approval."
+        else _notice = "Advice ready; no dispatch proposed."
         if _screen = 2 then do
           _screen = 1; _entry_index = jsonget(admission, "entry_id") as .int
           call reset_reader()
@@ -540,23 +707,45 @@ frontier_feature: class implements .uicomponent
     end
     else if name = "ui.effect.failed" then do
       if left(event.body().text("code"), 5) = "role_" then do
-        _role_busy = 0
-        rc = _campaign.fail_request(_role_ticket, _role_attempt)
-        _paused = 1; _live_mode = 0
-        _notice = "Officer failed: " || event.body().text("message") || ". Next retries."
+        call hold_role_calls()
+        _notice = "Officer request failed; time paused. Next retries."
       end
-      else do
+      else if left(event.body().text("code"), 6) = "staff_" then do
         _staff_pending = 0
         rc = _campaign.fail_staff(_staff_ticket, _staff_attempt)
         _notice = "Staff failed: " || event.body().text("message")
       end
+      else do
+        call hold_role_calls()
+        if _staff_pending then rc = _campaign.fail_staff(_staff_ticket, _staff_attempt)
+        _staff_pending = 0
+        _notice = "Model work unavailable; time paused. Inspect staff or retry the turn."
+      end
+    end
+    else if name = "ui.effect.cancelled" then do
+      call hold_role_calls()
+      if _staff_pending then rc = _campaign.fail_staff(_staff_ticket, _staff_attempt)
+      _staff_pending = 0
+      _notice = "Model work cancelled; time paused. Inspect staff or retry the turn."
     end
     else if name = "campaign.role.decided" then do
-      _role_busy = 0
-      rc = _campaign.accept_response(_role_ticket, _role_attempt, event.body().text("response"))
+      role_ticket = event.body().integer("ticket"); role_attempt = event.body().integer("attempt")
+      slot = 0
+      do lane = 1 to 2
+        if _role_tickets[lane] = role_ticket & _role_attempts[lane] = role_attempt then slot = lane
+      end
+      if slot = 0 then return effects
+      call release_role(slot)
+      if jsontype(event.body().json(), "error") \= "missing" | jsontype(event.body().json(), "response") = "missing" then do
+        rc = _campaign.fail_request(role_ticket, role_attempt)
+        _role_hold = 1; _paused = 1; _live_mode = 0; _remaining = 0
+        _notice = "Officer request failed; time paused. Next retries."
+        return effects
+      end
+      rc = _campaign.accept_response(role_ticket, role_attempt, event.body().text("response"))
       if rc = 1 | rc = 2 | rc = 0 then effects = next_role()
       else if rc = -2 then do
-        _paused = 1; _live_mode = 0; _notice = _campaign.notice()
+        _role_hold = 1; _paused = 1; _live_mode = 0; _remaining = 0; _notice = _campaign.notice()
       end
     end
     else if name = "campaign.review.requested" then call open_review()
@@ -564,7 +753,7 @@ frontier_feature: class implements .uicomponent
       if _screen \= 3 | \_review_armed | \review_current() then _notice = "No reviewed proposal to approve. Page through the complete pinned set."
       else do
         exact = _campaign.current_proposal()
-        if jsonget(exact, "id") \= (_review_id || "") | jsonget(exact, "revision") \= (_review_revision || "") | jsonget(exact, "orders") \= jsonget(_review_record, "orders") then _notice = "Review target changed; approve refused."
+        if exact \= _review_record then _notice = "Review target changed; approve refused."
         else if _campaign.approve_proposal(_review_id, _review_revision) \= 1 then _notice = "Approval refused; review again."
         else _notice = "Whole set approved; delivery pending."
         _review_armed = 0
@@ -576,7 +765,10 @@ frontier_feature: class implements .uicomponent
       else exact = _campaign.current_proposal()
       if exact = "" then _notice = "No proposal to discard."
       else if _campaign.discard_proposal(jsonget(exact, "id") as .int, jsonget(exact, "revision") as .int) \= 1 then _notice = "Discard refused; target unchanged."
-      else _notice = "Proposal discarded."
+      else do
+        _notice = "Proposal discarded."
+        _recovery_staff = desk_integer(_campaign.recovery_status(), "staff")
+      end
       _review_armed = 0
     end
     else if name = "campaign.revise.requested" then do
@@ -594,6 +786,7 @@ frontier_feature: class implements .uicomponent
             _notice = "Revision target changed; no target cancelled."
             return effects
           end
+          _recovery_staff = 0
         end
         _revise_id = jsonget(exact, "id") as .int
         _revise_revision = jsonget(exact, "revision") as .int
@@ -619,6 +812,25 @@ frontier_feature: class implements .uicomponent
       _screen = 2; _notice = "Type; Enter saves. Tab to Ask."
     end
     else if name = "campaign.clear.requested" then call edit_instruction("")
+    else if name = "campaign.mail.requested" | name = "campaign.mail_received.requested" | name = "campaign.mail_sent.requested" | name = "campaign.mail_earlier.requested" | name = "campaign.mail_later.requested" then do
+      if name = "campaign.mail_received.requested" then _mail_received = 1
+      else if name = "campaign.mail_sent.requested" then _mail_received = 0
+      briefing = _campaign.human_briefing()
+      count = jsoncount(briefing, "outbox"); index = _mail_sent_index
+      if _mail_received then do
+        count = jsoncount(briefing, "messages"); index = _mail_received_index
+      end
+      if count > 0 then do
+        if index < 1 | index > count then index = count
+        if name = "campaign.mail_earlier.requested" then index = max(1, index - 1)
+        else if name = "campaign.mail_later.requested" then index = min(count, index + 1)
+      end
+      else index = 0
+      if _mail_received then _mail_received_index = index
+      else _mail_sent_index = index
+      _screen = 19; _notice = "Mail: Inbox / Sent; Older / Newer."
+      call reset_reader()
+    end
     else if name = "campaign.entry_earlier.requested" | name = "campaign.entry_later.requested" | name = "campaign.entry_latest.requested" then do
       count = latest_entry(); index = selected_entry()
       if name = "campaign.entry_latest.requested" then _entry_index = count
@@ -823,30 +1035,44 @@ frontier_feature: class implements .uicomponent
       if event.body().integer("y") > 0 then call more_text()
       else if event.body().integer("y") < 0 then call back_text()
     end
+    else if name = "ui.input.text" & _screen = 0 then do
+      if translate(event.body().text("text")) = "M" then do
+        _screen = 6
+        call reset_reader()
+      end
+      else if translate(event.body().text("text")) = "T" then do
+        _screen = 13
+        call reset_reader()
+      end
+    end
     else if name = "ui.input.key" then do
       if event.body().text("key") = "PageDown" then call more_text()
       else if event.body().text("key") = "PageUp" then call back_text()
       else if event.body().text("key") = "Home" then call reset_reader()
     end
     else if name = "campaign.next.requested" then do
-      _paused = 1; _live_mode = 0; _remaining = 1; effects = start_tick()
+      _paused = 1; _live_mode = 0; _remaining = 1; _role_hold = 0; effects = start_tick()
     end
     else if name = "campaign.day.requested" then do
-      _paused = 0; _live_mode = 0; _remaining = 4; effects = start_tick()
+      _paused = 0; _live_mode = 0; _remaining = 4; _role_hold = 0; effects = start_tick()
     end
     else if name = "campaign.pause.requested" then do
       _paused = 1; _live_mode = 0; _notice = "Time paused."
       if _campaign.resolving() then _notice = "Pause requested; current turn continues."
     end
     else if name = "campaign.resume.requested" | name = "campaign.alert_resume.requested" then do
-      if _campaign.outcome() = "" then do
+      if _recovery_staff | _recovery_officers then do
+        _paused = 1; _live_mode = 0
+        _notice = "Open Recovery; retry unfinished work before resuming the clock."
+      end
+      else if _campaign.outcome() = "" then do
         rc = 1
         if _campaign.pause_required() then rc = _campaign.resume_after_alerts()
         if rc \= 1 then do
           _paused = 1; _live_mode = 0; _notice = "Resume refused: acknowledge every current HQ alert after turn closure."
         end
         else do
-          _paused = 0; _live_mode = 1; _notice = "Live ticking resumed."
+          _paused = 0; _live_mode = 1; _role_hold = 0; _notice = "Live ticking resumed."
           if _campaign.resolving() then effects = next_role()
           else effects = clock_effect()
         end
@@ -869,6 +1095,7 @@ frontier_feature: class implements .uicomponent
       else if name = "campaign.menu.requested" then _screen = 6
       else if name = "campaign.details.requested" then _screen = 7
       else if name = "campaign.files.requested" then _screen = 13
+      else if name = "campaign.recovery.requested" then _screen = 18
       else if name = "campaign.expectations.requested" then do
         _expectation_id = 0; _screen = 12
       end
@@ -896,7 +1123,7 @@ frontier_feature: class implements .uicomponent
       if jsonget(text, "advice") \= "" then public = public || jsonget(text, "advice")
       if jsonget(text, "clarification") \= "" then public = public || '0A'x || "Clarification: " || jsonget(text, "clarification")
       if jsontype(text, "packet") = "object" then public = public || '0A'x || "Observed t" || jsonget(text, "packet.observed_tick") || "; dispatched t" || jsonget(text, "packet.dispatched_tick") || "; received t" || jsonget(text, "packet.received_tick")
-      if jsoncount(text, "orders") > 0 then do
+      if jsoncount(text, "orders") > 0 | jsoncount(text, "hq_packets") > 0 then do
         exact = _campaign.proposal(jsonget(entry, "proposal_id") as .int, jsonget(entry, "proposal_revision") as .int)
         if exact \= "" then public = public || '0A0A'x || proposal_text(exact)
       end
@@ -909,7 +1136,8 @@ frontier_feature: class implements .uicomponent
     briefing = _campaign.human_briefing()
     path = .string
     traffic_path = .string
-    result = "ASTER(1) ==> KESTREL(2) / NADIR(3) / HALLOW(4) <== VEY(5)" || '0A'x || "Union headquarters disposition"
+    result = "Mail R" || jsoncount(briefing, "messages") || "/S" || jsoncount(briefing, "outbox") || "; m Menu t Files"
+    result = result || '0A'x || "ASTER(1) ==> KESTREL(2) / NADIR(3) / HALLOW(4) <== VEY(5)" || '0A'x || "Union headquarters disposition"
     result = result || '0A'x || "Reported score: " || jsonget(briefing, "score") || "; " || jsonget(briefing, "score_basis")
     result = result || '0A'x || "Reserve fuel " || jsonget(briefing, "resources.fuel") || ", ammunition " || jsonget(briefing, "resources.ammo") || ", repair " || jsonget(briefing, "resources.repair") || ", refit " || jsonget(briefing, "resources.refit")
     do site = 1 to 3
@@ -943,7 +1171,18 @@ frontier_feature: class implements .uicomponent
     return result
 
   content: method = .string
-    packet = .string; count = .int; path = .string
+    packet = .string; count = .int; path = .string; index = .int
+    if _screen = 19 then do
+      index = _mail_sent_index
+      if _mail_received then index = _mail_received_index
+      return mail_text(_campaign.human_briefing(), _mail_received, index)
+    end
+    if _screen = 18 then do
+      result = "Recovery | restart begins paused and unarmed."
+      result = result || '0A'x || "Unfinished staff request: " || _recovery_staff || "; unfinished officer turn: " || _recovery_officers
+      result = result || '0A'x || "Staff retries the retained frozen conversation. Turn retries unresolved officers and retains accepted staged answers."
+      return result || '0A'x || "Loading makes no model call and advances no time. Existing proposals need complete Review again."
+    end
     if _screen = 0 then return board_text()
     if _screen = 1 then return conversation_text()
     if _screen = 3 then do
@@ -1029,10 +1268,19 @@ frontier_feature: class implements .uicomponent
     action = .string
     key = .string
     result = .uiview_impl("The Three Claims | Union HQ")
+    if \_campaign.ready() then do
+      call result.add_statusbar("clock", "STORAGE HELD")
+      call result.add_label("notice", _notice, "below", "clock")
+      call result.add_label("storage-help", "Quit and reopen the same save.", "below", "notice")
+      call result.add_button("storage-quit", "Quit q", "campaign.quit", "q", "below", "storage-help")
+      return result
+    end
     mode = "PAUSED"
     if _campaign.resolving() then mode = "RESOLVING"
     else if \_paused then mode = "ADVANCING"
     if _live_mode & \_paused then mode = "LIVE"
+    if _recovery_staff | _recovery_officers then mode = "RETRY PAUSED"
+    if _role_hold then mode = "RETRY PAUSED"
     if _campaign.pause_required() then mode = "ALERT PAUSED"
     call result.add_statusbar("clock", "Tick " || _campaign.tick() || " | " || mode)
     value = _notice
@@ -1061,8 +1309,8 @@ frontier_feature: class implements .uicomponent
       anchor = button_pair(result, "files-draft", "Draft t", "details", "t", "Source s", "source", "s", "notice")
       anchor = button_pair(result, "files-expect", "Expect e", "expectations", "e", "Reports h", "reports", "h", anchor)
       anchor = button_pair(result, "files-alert", "Alerts !", "alerts", "!", "Orders o", "orders", "o", anchor)
-      anchor = button_pair(result, "files-menu", "Menu m", "menu", "m", "Board b", "board", "b", anchor)
-      anchor = button_pair(result, "files-exit", "Quit q", "quit", "q", "", "", "", anchor)
+      anchor = button_pair(result, "files-mail", "Mail i", "mail", "i", "Board b", "board", "b", anchor)
+      anchor = button_pair(result, "files-exit", "Recover k", "recovery", "k", "Quit q", "quit", "q", anchor)
       return result
     end
     if _screen = 9 then do
@@ -1097,7 +1345,7 @@ frontier_feature: class implements .uicomponent
     end
     anchor = button_pair(result, "text-nav", "Back -", "text_back", "-", "More +", "text_more", "+", anchor)
     if _screen = 0 then do
-      anchor = button_pair(result, "board-staff", "Staff f", "staffdesk", "f", "Menu m", "menu", "m", anchor)
+      anchor = button_pair(result, "board-staff", "Staff f", "staffdesk", "f", "Mail i", "mail", "i", anchor)
       anchor = button_pair(result, "board-step", "Next n", "next", "n", "Pause p", "pause", "p", anchor)
       anchor = button_pair(result, "board-live", "Live r", "resume", "r", "Quit q", "quit", "q", anchor)
     end
@@ -1105,6 +1353,11 @@ frontier_feature: class implements .uicomponent
       anchor = button_pair(result, "entry-nav", "Older [", "entry_earlier", "[", "Newer ]", "entry_later", "]", anchor)
       anchor = button_pair(result, "entry-act", "Reply a", "reply", "a", "Review v", "review", "v", anchor)
       anchor = button_pair(result, "entry-exit", "Menu m", "menu", "m", "Quit q", "quit", "q", anchor)
+    end
+    else if _screen = 19 then do
+      anchor = button_pair(result, "mail-nav", "Older [", "mail_earlier", "[", "Newer ]", "mail_later", "]", anchor)
+      anchor = button_pair(result, "mail-list", "Inbox i", "mail_received", "i", "Sent o", "mail_sent", "o", anchor)
+      anchor = button_pair(result, "mail-exit", "Files t", "files", "t", "Quit q", "quit", "q", anchor)
     end
     else if _screen = 3 then do
       label = "Review v"; action = "review"; key = "v"
@@ -1137,6 +1390,11 @@ frontier_feature: class implements .uicomponent
       anchor = button_pair(result, "expect-nav", "Older [", "expectation_earlier", "[", "Newer ]", "expectation_later", "]", anchor)
       anchor = button_pair(result, "expect-files", "Version v", "expectation_versions", "v", "Reports h", "reports", "h", anchor)
       anchor = button_pair(result, "expect-exit", "Menu m", "menu", "m", "Quit q", "quit", "q", anchor)
+    end
+    else if _screen = 18 then do
+      anchor = button_pair(result, "recovery-retry", "Staff s", "retry_staff", "s", "Turn n", "retry_officers", "n", anchor)
+      anchor = button_pair(result, "recovery-review", "Review v", "review", "v", "Menu m", "menu", "m", anchor)
+      anchor = button_pair(result, "recovery-exit", "Board b", "board", "b", "Quit q", "quit", "q", anchor)
     end
     else if _screen = 15 then do
       anchor = button_pair(result, "handling-history-nav", "Older [", "handling_earlier", "[", "Newer ]", "handling_later", "]", anchor)

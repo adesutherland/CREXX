@@ -1,0 +1,254 @@
+/* Durable UI composition: restart emits nothing, explicit retry and fresh review. */
+options levelg
+namespace space_campaign_frontier_ui_recovery_test
+import rxfnsb
+import rxjson
+import rxid
+import rxfs
+import ui
+import ui_contract
+import ui_terminal_view
+import space_campaign_frontier_control
+import space_campaign_frontier_store
+import space_campaign_frontier_ui
+
+directory = "frontier-ui-recovery-" || rxid..uuid4()
+call check(rxfs..mkdir(directory) = 0, "fresh fixture directory unavailable")
+staff_path = directory || "/staff.campaign"
+officer_path = directory || "/officer.campaign"
+caps = .uicapabilities()
+call caps.enable("campaign.llm")
+call caps.enable("campaign.clock")
+
+campaign = .frontier_control(staff_path)
+call check(campaign.ready() = 1 & campaign.restored() = 0, "new durable control unavailable")
+session = make_frontier_controlled_session("recovery-staff-first", caps, campaign)
+call invoke(session, "campaign.compose")
+call edit(session, "Survey Kestrel with Vale Squadron; preserve return fuel")
+call invoke(session, "campaign.interpret")
+old_staff = session.take_effect()
+call check(old_staff.name() = "campaign.staff.interpret", "pending staff fixture missing")
+frozen_staff = old_staff.body().text("prompt")
+call session.close()
+call check(campaign.close() = 1, "pending staff save close failed")
+
+campaign = .frontier_control(staff_path)
+call check(campaign.ready() = 1 & campaign.restored() = 1, "pending staff restore failed")
+session = make_frontier_controlled_session("recovery-staff-second", caps, campaign)
+call check(session.take_effect().name() = "", "loading dispatched a model or clock effect")
+call check(pos("RETRY PAUSED", label(session, "clock")) > 0, "orphaned staff work not visibly paused")
+call viewport(session, 32, 10)
+call fits(session, 32, 10)
+call check(action_present(session, "campaign.retry_staff") = 1, "restored staff retry is not visible")
+call invoke(session, "campaign.resume")
+call invoke(session, "campaign.next")
+call check(session.take_effect().name() = "" & word(label(session, "clock"), 2) = "0", "clock bypassed unfinished recovered staff")
+call invoke(session, "campaign.retry_staff")
+staff = session.take_effect()
+call check(staff.name() = "campaign.staff.interpret" & staff.body().text("prompt") = frozen_staff, "explicit retry lost the frozen staff request")
+answer = '{"advice":"Survey before committing the rig","orders":[' || order() || ']}'
+call check(session.complete(staff_reply(old_staff, answer)) < 0, "pre-restart staff completion entered the new session")
+call check(session.complete(staff_reply(staff, answer)) = 0, "fresh staff retry completion refused")
+call check(session.pump() = 1, "fresh staff retry completion not processed")
+call check(pos("Proposal ready", label(session, "notice")) > 0, "retried staff proposal missing from its owning UI")
+call invoke(session, "campaign.review")
+ready_review = read_all(session)
+call check(pos("Currentstate:ready", space(ready_review, 0)) > 0 & pos("Retainreturnfuel", space(ready_review, 0)) > 0, "UI did not retain the exact ready proposal")
+call check(action_present(session, "campaign.approve") = 1, "initial full review did not arm the exact proposal")
+call session.close()
+call check(campaign.close() = 1, "ready proposal save close failed")
+record = closed_checkpoint(staff_path, "staff_response", "Retain return fuel")
+
+campaign = .frontier_control(staff_path)
+exact = campaign.current_proposal()
+call check(campaign.ready() = 1 & campaign.storage_held() = 1 & jsonget(exact, "status") = "ready", "latest UI-written ready proposal did not survive shared-writer close")
+call check(jsonget(exact, "orders[1].intent") = "Retain return fuel" & jsoncount(campaign.human_briefing(), "sent_orders") = 0, "recovered exact intent changed or dispatched before approval")
+session = make_frontier_controlled_session("recovery-staff-third", caps, campaign)
+call check(session.take_effect().name() = "", "ready proposal restore invoked a model")
+call check(pos("PAUSED", label(session, "clock")) > 0, "ready proposal restore resumed time")
+call check(action_present(session, "campaign.approve") = 0, "restart restored an armed approval")
+call invoke(session, "campaign.approve")
+call check(pos("No reviewed", label(session, "notice")) > 0, "restart retained an armed approval")
+call invoke(session, "campaign.orders")
+call check(pos("Nosent_ordersyet.", space(read_all(session), 0)) > 0, "restart dispatched an unreviewed proposal")
+call invoke(session, "campaign.review")
+call viewport(session, 32, 10)
+proposal = read_all(session)
+call check(pos("Retainreturnfuel", space(proposal, 0)) > 0, "restored review lost exact intent")
+call check(action_present(session, "campaign.approve") = 1, "complete restored review did not arm approval")
+call invoke(session, "campaign.approve")
+call check(pos("Whole set approved", label(session, "notice")) > 0, "restored exact approval refused")
+call invoke(session, "campaign.orders")
+call check(pos("Order1of1", space(read_all(session), 0)) > 0, "restored exact approval did not dispatch once in its owning UI")
+call session.close()
+call check(campaign.close() = 1, "approved order save close failed")
+record = closed_checkpoint(staff_path, "proposal_approved", "")
+
+campaign = .frontier_control(staff_path)
+before = campaign.human_briefing()
+call check(campaign.ready() = 1 & jsoncount(before, "sent_orders") = 1 & jsonget(campaign.current_proposal(), "status") = "committed", "latest UI-written approval was lost or duplicated on durable reopen")
+session = make_frontier_controlled_session("recovery-staff-fourth", caps, campaign)
+call check(session.take_effect().name() = "", "committed approval replay invoked a model")
+call invoke(session, "campaign.approve")
+call invoke(session, "campaign.orders")
+call check(pos("Order1of1", space(read_all(session), 0)) > 0, "restart duplicated a committed order in its owning UI")
+call session.close()
+call check(campaign.close() = 1, "committed save close failed")
+campaign = .frontier_control(staff_path)
+call check(campaign.ready() = 1 & campaign.human_briefing() = before & jsoncount(campaign.human_briefing(), "sent_orders") = 1, "refused duplicate approval changed the durable HQ projection")
+call check(campaign.close() = 1, "final approval verification close failed")
+
+campaign = .frontier_control(officer_path)
+session = make_frontier_controlled_session("recovery-officer-first", caps, campaign)
+call invoke(session, "campaign.next")
+old_role = session.take_effect()
+call check(old_role.name() = "campaign.role.decide", "pending officer fixture missing")
+frozen_role = old_role.body().text("prompt")
+turn_tick = word(label(session, "clock"), 2)
+call session.close()
+call check(campaign.close() = 1, "pending officer save close failed")
+
+campaign = .frontier_control(officer_path)
+session = make_frontier_controlled_session("recovery-officer-second", caps, campaign)
+call check(campaign.ready() = 1 & campaign.restored() = 1, "pending officer restore failed")
+call check(session.take_effect().name() = "" & word(label(session, "clock"), 2) = turn_tick, "officer restore invoked a model or advanced time")
+call viewport(session, 32, 10)
+call fits(session, 32, 10)
+call check(action_present(session, "campaign.retry_officers") = 1, "orphaned officer retry is not visible")
+call invoke(session, "campaign.retry_officers")
+role = session.take_effect()
+call check(role.name() = "campaign.role.decide" & role.body().text("prompt") = frozen_role, "explicit officer retry changed the frozen input")
+body = .uipayload()
+call body.put_integer("ticket", old_role.body().integer("ticket"))
+call body.put_integer("attempt", old_role.body().integer("attempt"))
+call body.put_text("response", '{"orders":[]}')
+stale = .uimessage("campaign.role.decided", body, old_role.target(), "event", old_role.request_id(), old_role.session_id())
+call check(session.complete(stale) < 0, "pre-restart officer completion entered the new session")
+call check(word(label(session, "clock"), 2) = turn_tick, "retry alone advanced the officer turn")
+call session.close()
+call check(campaign.close() = 1, "retried officer save close failed")
+
+/* An unavailable save never becomes a fresh playable campaign. */
+held = .frontier_control(directory || "/missing/campaign")
+call check(held.ready() = 0, "missing storage parent unexpectedly available")
+session = make_frontier_controlled_session("recovery-storage-held", caps, held)
+call check(label(session, "clock") = "STORAGE HELD", "failed storage exposed a fresh board")
+call invoke(session, "campaign.next")
+call invoke(session, "campaign.retry_staff")
+call check(session.take_effect().name() = "" & held.human_briefing() = '{}', "failed storage leaked campaign state or an effect")
+call fits(session, 32, 10)
+call session.close()
+close_rc = held.close()
+
+call check(rxfs..delete(staff_path) = 0 & rxfs..delete(staff_path || ".lock") = 0, "staff fixture cleanup failed")
+call check(rxfs..delete(officer_path) = 0 & rxfs..delete(officer_path || ".lock") = 0, "officer fixture cleanup failed")
+call check(rxfs..rmdir(directory) = 0, "fixture directory cleanup failed")
+say "PASS: durable UI restart, explicit retry and unarmed approval"
+exit 0
+
+/* The host's retained control is a separate value from the UI component. Only
+ * read UI state while it owns commands; after closing both owners, reacquire the
+ * native writer and verify the actual last UI-written durable frame. */
+closed_checkpoint: procedure = .string
+  arg path = .string, kind = .string, expected_text = .string
+  store = .frontier_journal_store(path)
+  call check(store.held() = 1, "session/host close did not release the shared native writer")
+  loaded = store.load()
+  call check(jsonget(loaded, "status") = "ready" & jsontype(loaded, "record") = "object", "latest UI-written durable frames unavailable")
+  record = jsonget(loaded, "record"); found = 0
+  do index = 1 to jsoncount(record, "entries")
+    entry = "entries[" || index || "]"
+    if jsonget(record, entry || ".kind") \= kind then iterate
+    if expected_text = "" | pos(expected_text, jsonget(record, entry || ".data")) > 0 then found = 1
+  end
+  call check(found = 1, "external host close lost the UI's committed " || kind || " frame")
+  call check(store.close() = 1, "trusted durable frame inspection close failed")
+  return record
+
+order: procedure = .string
+  return '{"squadron":1,"mission":"survey","destination":2,"intent":"Retain return fuel","objectives":["Survey before committing the rig"],"constraints":{"ammunition_reserve":0,"preservation_threshold":2,"reporting_triggers":["arrival","damage","contact","mission","scheduled"]},"disclosures":[]}'
+
+staff_reply: procedure = .uimessage
+  arg request = .uimessage, answer = .string
+  body = .uipayload()
+  call body.put_text("response", answer)
+  return .uimessage("campaign.staff.interpreted", body, request.target(), "event", request.request_id(), request.session_id())
+
+invoke: procedure = .void
+  arg session = .uisession, command = .string
+  call check(session.invoke(command) = 0, "command refused: " || command)
+  call check(session.pump() = 1, "command not processed: " || command)
+  return
+
+edit: procedure = .void
+  arg session = .uisession, value = .string
+  body = .uipayload()
+  call body.put_text("node", "hq.instruction")
+  call body.put_text("value", value)
+  call check(session.post(.uimessage("widget.value.changed", body)) = 0, "instruction edit refused")
+  call check(session.pump() = 1, "instruction edit not processed")
+  return
+
+viewport: procedure = .void
+  arg session = .uisession, width = .int, height = .int
+  body = .uipayload()
+  call body.put_integer("width", width)
+  call body.put_integer("height", height)
+  call body.put_text("unit", "cells")
+  call check(session.post(.uimessage("ui.viewport.changed", body)) = 0, "viewport refused")
+  call check(session.pump() = 1, "viewport not processed")
+  return
+
+fits: procedure = .void
+  arg session = .uisession, width = .int, height = .int
+  index = .int
+  canvas = .uiterminal_canvas()
+  call canvas.resize(width, height)
+  view = session.view(); frame = canvas.render(view, "")
+  focus = ""; drawn = "|"
+  do index = 1 to view.count()
+    focus = canvas.next_focus(focus, 1); drawn = drawn || focus || "|"
+  end
+  do index = 1 to view.count()
+    if view.node_kind(index) \= "button" then iterate
+    call check(pos("|" || view.node_id(index) || "|", drawn) > 0, "recovery action clipped or unfocusable")
+    call check(pos("[ " || view.node_text(index) || " ]", frame) > 0, "recovery button caption clipped")
+  end
+  return
+
+label: procedure = .string
+  arg session = .uisession, id = .string
+  view = session.view()
+  do index = 1 to view.count()
+    if view.node_id(index) = id then return view.node_text(index)
+  end
+  return ""
+
+action_present: procedure = .int
+  arg session = .uisession, action = .string
+  view = session.view()
+  do index = 1 to view.count()
+    if view.node_action(index) = action then return 1
+  end
+  return 0
+
+read_all: procedure = .string
+  arg session = .uisession
+  call invoke(session, "campaign.text_start")
+  result = ""
+  do page = 1 to 400
+    view = session.view()
+    do index = 1 to view.count()
+      if left(view.node_id(index), 6) = "detail" then result = result || view.node_text(index)
+    end
+    call invoke(session, "campaign.text_more")
+    if pos("End of text", label(session, "notice")) > 0 then return result
+  end
+  call check(0, "recovery full-text reader did not terminate")
+  return ""
+
+check: procedure = .void
+  arg valid = .int, message = .string
+  if valid then return
+  say "FAIL:" message
+  exit 1

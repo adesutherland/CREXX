@@ -1,6 +1,6 @@
 /* Exact headquarters proposal storage. Physical admission belongs to the coordinator. */
 options levelg
-namespace space_campaign_frontier_proposals expose frontier_proposal_book
+namespace space_campaign_frontier_proposals expose frontier_proposal_book frontier_hq_packets_shape
 import rxfnsb
 import rxjson
 
@@ -11,6 +11,12 @@ proposal_integer: procedure = .int
   if document.node_type(node) \= "number" then return 0
   text = document.node_get(node)
   if text = "" | length(text) > 10 | verify(text, "0123456789") \= 0 then return 0
+  if length(text) = 10 then do digit_index = 1 to 10
+    digit = substr(text, digit_index, 1) as .int
+    bound = substr("2147483647", digit_index, 1) as .int
+    if digit > bound then return 0
+    if digit < bound then leave
+  end
   value = text as .int
   return value >= 0 & value <= 2147483647
 
@@ -70,7 +76,7 @@ proposal_orders: procedure = .int
   root = document.root()
   if document.node_type(root) \= "array" then return 0
   count = document.node_count(root)
-  if count < 1 | count > 2 then return 0
+  if count < 0 | count > 2 then return 0
   squadron = .int[]
   members = .int[]
   objectives = .int[]
@@ -122,6 +128,49 @@ proposal_orders: procedure = .int
   end
   return 1
 
+/* Structural exact correspondence; frozen authority belongs to coordinator. */
+frontier_hq_packets_shape: procedure = .int
+  arg packets = .string
+  field = .int
+  if length(packets) > 4096 then return 0
+  document = .jsondocument(packets)
+  if \document.valid() | \proposal_tree(document) then return 0
+  root = document.root()
+  if document.node_type(root) \= "array" | document.node_count(root) > 4 then return 0
+  do index = 1 to document.node_count(root)
+    packet = document.element(root, index)
+    if \proposal_object(document, packet, 7) | document.node_count(packet) \= 7 then return 0
+    fields = "kind recipient route text reply_to reply_scope source_refs"
+    do field = 1 to words(fields)
+      if document.member(packet, word(fields, field)) = 0 then return 0
+    end
+    do field = 1 to 4
+      name = word("kind recipient text reply_scope", field)
+      if document.node_type(document.member(packet, name)) \= "string" then return 0
+    end
+    kind = document.node_get(document.member(packet, "kind"))
+    if kind \= "inquiry" & kind \= "reply" & kind \= "report" then return 0
+    text = document.node_get(document.member(packet, "text"))
+    recipient = document.node_get(document.member(packet, "recipient"))
+    if text = "" | length(text) > 160 | recipient = "" | length(recipient) > 128 then return 0
+    if \proposal_integer(document, document.member(packet, "route")) | \proposal_integer(document, document.member(packet, "reply_to")) then return 0
+    source = document.member(packet, "source_refs")
+    if document.node_type(source) \= "array" | document.node_count(source) > 8 then return 0
+    if kind = "report" & document.node_count(source) = 0 then return 0
+    refs = .int[]
+    do ref = 1 to document.node_count(source)
+      node = document.element(source, ref)
+      if \proposal_integer(document, node) then return 0
+      value = document.node_get(node) as .int
+      if value < 1 then return 0
+      do prior = 1 to ref - 1
+        if refs[prior] = value then return 0
+      end
+      refs[ref] = value
+    end
+  end
+  return 1
+
 /** Host-owned exact records. A role facade fixes side before calling queries;
  * the complete record() is private recovery material, never a role projection.
  * Payload fields are write-once; status is the current lifecycle projection. */
@@ -136,6 +185,7 @@ frontier_proposal_book: class
   _generation = .int[]
   _instruction = .string[]
   _orders = .string[]
+  _hq_packets = .string[]
   _status = .string[]
 
   *: factory
@@ -187,19 +237,21 @@ frontier_proposal_book: class
     index = _count
     _side[index] = side; _id[index] = next_id; _revision[index] = next_revision
     _input[index] = input_id; _generation[index] = base_generation; _instruction[index] = instruction
-    _orders[index] = '[]'; _status[index] = "pending"
+    _orders[index] = '[]'; _hq_packets[index] = '[]'; _status[index] = "pending"
     _current[side] = index
     return entry(side, next_id, next_revision)
 
   /** Store the whole structurally valid exact wire set once. Semantic and
    * physical validation remains coordinator-owned, before approval/commit. */
   stage: method = .int
-    arg side = .int, id = .int, revision = .int, orders = .string
+    arg side = .int, id = .int, revision = .int, orders = .string, hq_packets = "[]"
     index = current_slot(side, id, revision)
     if index = 0 then return -1
     if _status[index] \= "pending" then return -1
-    if \proposal_orders(orders) then return -1
-    _orders[index] = orders
+    if length(orders) + length(hq_packets) > 12288 then return -1
+    if \proposal_orders(orders) | \frontier_hq_packets_shape(hq_packets) then return -1
+    if jsoncount(orders, "") + jsoncount(hq_packets, "") = 0 then return -1
+    _orders[index] = orders; _hq_packets[index] = hq_packets
     _status[index] = "ready"
     return 1
 
@@ -259,7 +311,7 @@ frontier_proposal_book: class
     result = '{"schema":"SC-PROPOSAL-1","side":' || side || ',"id":' || id || ',"revision":' || revision
     result = result || ',"input_id":' || jsonquote(_input[index]) || ',"base_generation":' || _generation[index]
     result = result || ',"original_instruction":' || jsonquote(_instruction[index]) || ',"status":' || jsonquote(_status[index])
-    return result || ',"orders":' || _orders[index] || '}'
+    return result || ',"orders":' || _orders[index] || ',"hq_packets":' || _hq_packets[index] || '}'
 
   current: method = .string
     arg side = .int

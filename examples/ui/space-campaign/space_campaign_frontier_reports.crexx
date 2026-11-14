@@ -197,7 +197,7 @@ frontier_report_ledger: class
     sender = document.node_get(document.member(packet, "from")) as .int
     if report_side(sender) \= report_side(post) then return 0
     if \report_text(document, document.member(packet, "author_officer"), 1, 128) then return 0
-    if \report_choice(document.node_get(document.member(packet, "kind")), "captain_report summary commander_report aggregate") then return 0
+    if \report_choice(document.node_get(document.member(packet, "kind")), "captain_report summary commander_report aggregate hq_report") then return 0
     if \report_integer(document, document.member(packet, "observed_tick"), 0, 2147483647) then return 0
     if \report_integer(document, document.member(packet, "dispatched_tick"), 0, 2147483647) then return 0
     if \report_integer(document, document.member(packet, "received_tick"), 0, 2147483647) then return 0

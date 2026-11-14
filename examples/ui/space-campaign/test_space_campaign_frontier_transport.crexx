@@ -100,7 +100,18 @@ call check(jsonget(headquarters.staff_input(1), "sent_orders[1].confirmed_tick")
 duplicate = fixture()
 order_payload = '{"text":"Hold this station","reason":"Preserve the transport","mission":"hold","destination":1}'
 call check(duplicate.vessel_message(1, "commodore-1", "order", 8, 1, order_payload) = 1, "authorised vessel order refused")
-handle = held_for(duplicate, 1, "captain-2")
+/* Institutional routing names the post; its current officer remains hidden. */
+order_copy = .int; order_header = .string
+order_headers = jsonget(duplicate.captain_input(1), "held_packets")
+handle = 0
+do order_copy = jsoncount(order_headers, "") to 1 by -1
+  order_header = jsonget(order_headers, order_copy || "")
+  if jsonget(order_header, "to_role") = "8" & jsonget(order_header, "kind") = "captain_order" & jsonget(order_header, "status") = "held" then do
+    handle = jsonget(order_header, "handle") as .int
+    leave
+  end
+end
+call check(handle > 0 & jsonget(order_header, "to_officer") = "", "institutional order lacked a sealed stable-post handle")
 call check(duplicate.deliver_copy(1, "captain-1", handle) = 1, "initial local order dispatch refused")
 call hold_tick(duplicate)
 message_count = jsoncount(duplicate.captain_input(2), "messages")

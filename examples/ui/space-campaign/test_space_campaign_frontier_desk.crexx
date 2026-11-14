@@ -5,6 +5,8 @@ import rxfnsb
 import rxjson
 import space_campaign_frontier_coordinator
 
+call check_packet_corrections()
+
 owner = .frontier_coordinator(0, mapping())
 before = owner.referee_witness()
 request = owner.staff_request("What is our opening situation?")
@@ -127,6 +129,45 @@ call check(restored.conversation_source(news_id, source_id) = source, "replay ch
 
 say "PASS: persistent frozen headquarters conversation and news sources"
 exit 0
+
+check_packet_corrections: procedure = .void
+  campaign = .frontier_coordinator(0, mapping())
+  instruction = "Send an inquiry to Commodore Vale at home requesting the current position."
+  request = campaign.staff_request(instruction)
+  ticket = jsonget(request, "ticket") as .int
+  id = jsonget(request, "proposal_id") as .int
+  before = campaign.referee_witness()
+  packet = '{"kind":"inquiry","recipient":"commodore-1","route":1,"text":"Report your current position.","reply_to":0,"reply_scope":"","source_refs":[]}'
+  malformed = '{"orders":[],"hq_packets":[{"kind":"inquiry","recipient":"commodore-1","route":["1"],"text":"Report your current position.","reply_to":0,"reply_scope":"","source_refs":[]}]}'
+  reply = campaign.accept_staff(ticket, 1, malformed)
+  feedback = "Draft syntax invalid; no correspondence was issued or refused by the recipient."
+  call check(jsonget(reply, "status") = "request" & jsonget(reply, "attempt") = "2" & jsonget(reply, "message") = feedback, "malformed packet was described as a physical recipient refusal")
+  prompt = jsonget(reply, "prompt")
+  call check(pos(feedback, prompt) > 0 & pos('"route":1', prompt) > 0 & pos('"reply_to":0,"reply_scope":""', prompt) > 0, "packet correction omitted exact numeric and string field examples")
+  call check(pos("reply_to is a nonnegative integer", prompt) > 0 & pos('"orders":[],"hq_packets":[]', prompt) > 0 & pos(instruction, prompt) > 0 & length(prompt) <= 32768, "packet correction lost its typed empty-set example, frozen instruction or bound")
+  record = campaign.journal_record()
+  call check(jsonget(campaign.accept_staff(ticket, 1, '{"orders":[],"hq_packets":[' || packet || ']}'), "status") = "stale" & campaign.journal_record() = record, "old malformed attempt accepted its correction twice")
+  restored = restore_frontier_coordinator(record)
+  malformed = '{"orders":[],"hq_packets":[{"kind":"inquiry","recipient":"commodore-1","route":1,"text":"Report your current position.","reply_to":null,"reply_scope":[],"source_refs":[]}]}'
+  reply = campaign.accept_staff(ticket, 2, malformed)
+  call check(restored.accept_staff(ticket, 2, malformed) = reply & jsonget(reply, "message") = feedback & jsonget(reply, "attempt") = "3", "frozen packet correction or typed null/array refusal changed after replay")
+  reply = campaign.accept_staff(ticket, 3, '{"advice":"Proposed headquarters inquiry.","orders":[],"hq_packets":[' || packet || ']}')
+  call check(jsonget(reply, "status") = "reply" & jsonget(campaign.current_proposal(), "status") = "ready" & jsonget(campaign.current_proposal(), "hq_packets[1]") = packet, "valid corrected packet-only draft was not ready for exact review")
+  call check(campaign.referee_witness() = before & campaign.tick() = 0, "packet draft correction issued correspondence before approval")
+  call check(campaign.approve_proposal(id, 1) = 1 & jsoncount(campaign.human_briefing(), "outbox") = 1, "corrected packet-only proposal did not issue exactly once after approval")
+  before = campaign.referee_witness()
+  request = campaign.staff_request("Retain a bounded draft correction.")
+  ticket = jsonget(request, "ticket") as .int
+  bad_address = '{"orders":[],"hq_packets":[{"kind":"inquiry","recipient":"not-authorised","route":1,"text":"Report your current position.","reply_to":0,"reply_scope":"","source_refs":[]}]}'
+  reply = campaign.accept_staff(ticket, 1, bad_address)
+  call check(jsonget(reply, "message") = "Draft validation failed at headquarters; no correspondence was issued or refused by the recipient.", "well-typed draft admission failure was misclassified as syntax or physical refusal")
+  do attempt = 2 to 4
+    reply = campaign.accept_staff(ticket, attempt, malformed)
+  end
+  call check(jsonget(reply, "status") = "held" & campaign.referee_witness() = before & campaign.tick() = 0, "packet correction cap changed or an invalid draft altered physical state")
+  restored = restore_frontier_coordinator(campaign.journal_record())
+  call check(restored.journal_record() = campaign.journal_record() & restored.referee_witness() = before, "corrected packet/held retry replay repeated issue or changed physical state")
+  return
 
 lookup_result: procedure = .string
   arg response = .string

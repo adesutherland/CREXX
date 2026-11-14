@@ -1,0 +1,263 @@
+/* Deterministic two-officer lane, independent staff and durable correlation. */
+options levelg
+namespace space_campaign_frontier_parallel_test
+import rxfnsb
+import rxjson
+import rxid
+import rxfs
+import ui
+import ui_contract
+import space_campaign_frontier_control
+import space_campaign_frontier_coordinator
+import space_campaign_frontier_store
+import space_campaign_frontier_ui
+
+directory = "frontier-parallel-" || rxid..uuid4()
+call check(rxfs..mkdir(directory) = 0, "parallel fixture directory unavailable")
+path = directory || "/campaign"
+caps = .uicapabilities()
+call caps.enable("campaign.llm")
+call caps.enable("campaign.clock")
+campaign = .frontier_control(path)
+call check(campaign.ready() = 1, "parallel durable control unavailable")
+/* Trusted preparation ensures a real backlog beyond the two League opening
+ * tickets: both Union commodores receive approved office inquiries at t1. */
+setup = campaign.staff_request("Ask both formations for dated readiness")
+setup_reply = campaign.accept_staff(jsonget(setup, "ticket") as .int, 1, '{"orders":[],"hq_packets":[' || inquiry("commodore-1") || ',' || inquiry("commodore-2") || ']}')
+call check(jsonget(setup_reply, "status") = "reply" & jsonget(campaign.current_proposal(), "status") = "ready", "parallel backlog preparation did not retain an exact ready set")
+call check(campaign.approve_proposal(jsonget(setup, "proposal_id") as .int, jsonget(setup, "proposal_revision") as .int) = 1 & jsoncount(campaign.human_briefing(), "outbox") = 2, "parallel backlog preparation did not dispatch both approved inquiries")
+session = make_frontier_controlled_session("parallel-first", caps, campaign)
+call invoke(session, "campaign.next")
+first = session.take_effect(); second = session.take_effect()
+call role_request(first)
+call role_request(second)
+call check(first.body().integer("ticket") \= second.body().integer("ticket") & first.request_id() \= second.request_id(), "parallel lanes reused a request identity")
+call check(session.take_effect().name() = "", "third officer effect escaped the two-lane bound")
+call check(word(label(session, "clock"), 2) = "0", "opening advanced before either frozen answer")
+
+/* Staff has its own correlation while both officer lanes are outstanding. */
+call consult(session, "Assess the dated opening briefing", "STAFF-OVERLAP-ANSWER")
+call check(word(label(session, "clock"), 2) = "0" & session.take_effect().name() = "", "staff answer advanced or replaced an officer lane")
+call player_safe(session)
+
+/* Complete the second logical ticket first. The incomplete opening must not
+ * advance time or emit next-phase work; the final ordered set is squads3/4. */
+second_answer = '{"orders":[{"squadron":4,"mission":"hold","destination":5,"reason":"HIDDEN-LEAGUE-PARALLEL-SECOND"}]}'
+first_answer = '{"orders":[{"squadron":3,"mission":"hold","destination":5,"reason":"HIDDEN-LEAGUE-PARALLEL-FIRST"}]}'
+call complete_role(session, second, second_answer, "")
+call check(word(label(session, "clock"), 2) = "0" & session.take_effect().name() = "", "reverse first result published or refilled an incomplete opening")
+call player_safe(session)
+call complete_role(session, first, first_answer, "")
+lane_one = session.take_effect(); lane_two = session.take_effect()
+call role_request(lane_one)
+call role_request(lane_two)
+call check(word(label(session, "clock"), 2) = "1" & lane_one.body().integer("ticket") \= lane_two.body().integer("ticket"), "complete opening did not freeze two distinct next-phase officers")
+call check(session.take_effect().name() = "", "third next-phase officer effect escaped the two-lane bound")
+
+/* A known failed pair retires only that lane. A valid in-flight success remains
+ * admissible, while the hold prevents any automatic replacement inference. */
+failed_ticket = lane_one.body().integer("ticket")
+failed_attempt = lane_one.body().integer("attempt")
+failed_prompt = lane_one.body().text("prompt")
+call complete_role(session, lane_one, "", "HIDDEN-PROVIDER-PARALLEL-DETAIL")
+call check(pos("Officer request failed", label(session, "notice")) > 0 & session.take_effect().name() = "", "provider failure did not visibly hold the lane")
+call player_safe(session)
+call consult(session, "Can staff still assess the held turn?", "STAFF-DURING-HOLD")
+call check(session.take_effect().name() = "", "staff consultation bypassed the failed officer hold")
+call complete_role(session, lane_two, answer(lane_two), "")
+call check(session.take_effect().name() = "" & word(label(session, "clock"), 2) = "1", "other in-flight success bypassed the failed-lane hold")
+call player_safe(session)
+call invoke(session, "campaign.next")
+pending_one = session.take_effect(); pending_two = session.take_effect()
+call role_request(pending_one)
+call role_request(pending_two)
+call check(session.take_effect().name() = "", "explicit retry exceeded two pending officer effects")
+retry = pending_one
+if pending_two.body().integer("ticket") = failed_ticket then retry = pending_two
+call check(retry.body().integer("ticket") = failed_ticket & retry.body().integer("attempt") = failed_attempt + 1 & retry.body().text("prompt") = failed_prompt, "explicit retry lost the failed frozen pair or prompt")
+call check(pending_one.body().integer("ticket") \= pending_two.body().integer("ticket"), "retry duplicated its occupied lane")
+call check(session.complete(role_reply(lane_one, answer(lane_one), "")) < 0, "retired provider attempt accepted a late success")
+
+/* Both reissued effects are journalled before returning. Loading replays them
+ * without inference; only explicit recovery emits fresh session correlations. */
+pending_tick = word(label(session, "clock"), 2)
+call session.close()
+call check(campaign.close() = 1, "parallel host close failed")
+campaign = .frontier_control(path)
+call check(campaign.ready() = 1 & campaign.restored() = 1 & jsonget(campaign.recovery_status(), "officers") = "1", "parallel pending turn did not survive durable restart")
+session = make_frontier_controlled_session("parallel-second", caps, campaign)
+call check(session.take_effect().name() = "" & word(label(session, "clock"), 2) = pending_tick, "parallel load inferred or advanced time")
+call check(pos("RETRY PAUSED", label(session, "clock")) > 0, "parallel load was not visibly paused for explicit recovery")
+before = visible(session)
+call check(session.complete(role_reply(pending_one, answer(pending_one), "")) < 0 & session.complete(role_reply(pending_two, answer(pending_two), "")) < 0, "pre-restart lane completion entered the new session")
+call check(visible(session) = before & session.take_effect().name() = "", "stale parallel results changed the recovery view or dispatched inference")
+call invoke(session, "campaign.retry_officers")
+fresh_one = session.take_effect(); fresh_two = session.take_effect()
+call role_request(fresh_one)
+call role_request(fresh_two)
+call check(session.take_effect().name() = "", "recovery emitted a third simultaneous officer effect")
+call fresh_pair(pending_one, fresh_one, fresh_two)
+call fresh_pair(pending_two, fresh_one, fresh_two)
+call check(fresh_one.session_id() \= pending_one.session_id() & fresh_two.session_id() \= pending_two.session_id(), "restart reused host session correlation")
+call player_safe(session)
+call finish_pending(session, fresh_one, fresh_two)
+call check(word(label(session, "clock"), 2) = "1" & pos("PAUSED", label(session, "clock")) > 0, "parallel turn did not close once at its paused boundary")
+call player_safe(session)
+call session.close()
+call check(campaign.close() = 1, "recovered parallel host close failed")
+
+/* Trusted file oracle is separate from the player view. It verifies the real
+ * ordered dispatches and that no hidden retry/rejection repaired a bad test. */
+store = .frontier_journal_store(path)
+loaded = store.load()
+call check(store.held() = 1 & jsonget(loaded, "status") = "ready", "parallel durable frames unavailable")
+record = jsonget(loaded, "record")
+owner = restore_frontier_coordinator(record)
+call check(owner.journal_record() = record & owner.tick() = 1 & \owner.resolving(), "parallel replay duplicated or lost the closed turn")
+witness = owner.referee_witness()
+call check(jsoncount(witness, "hq2.sent_orders") = 2 & jsonget(witness, "hq2.sent_orders[1].squadron") = "3" & jsonget(witness, "hq2.sent_orders[2].squadron") = "4", "reverse completion changed logical opening order or duplicated dispatch")
+call check(pos("HIDDEN-LEAGUE-PARALLEL-FIRST", jsonget(witness, "hq2.sent_orders[1]")) > 0 & pos("HIDDEN-LEAGUE-PARALLEL-SECOND", jsonget(witness, "hq2.sent_orders[2]")) > 0, "private-response oracle did not retain actual hidden opening decisions")
+failures = 0; rejections = 0; failed_requests = 0
+do index = 1 to jsoncount(record, "entries")
+  entry = "entries[" || index || "]"
+  if jsonget(record, entry || ".kind") = "failure" then failures = failures + 1
+  if jsonget(record, entry || ".kind") = "rejected" then rejections = rejections + 1
+  if jsonget(record, entry || ".kind") = "request" & jsonget(record, entry || ".data.ticket") = (failed_ticket || "") then failed_requests = failed_requests + 1
+end
+call check(failures = 1 & rejections = 0 & failed_requests = 3, "parallel oracle omitted the real failure/restart or silently retried an invalid response")
+call check(pos("HIDDEN-LEAGUE-PARALLEL", owner.human_briefing()) = 0, "replay disclosed foreign officer decisions to Union HQ")
+call check(store.close() = 1, "parallel trusted oracle close failed")
+campaign = .frontier_control(path)
+session = make_frontier_controlled_session("parallel-final-idle", caps, campaign)
+call check(session.take_effect().name() = "" & word(label(session, "clock"), 2) = "1", "closed-turn reopen inferred or advanced time")
+call player_safe(session)
+call session.close()
+call check(campaign.close() = 1 & rxfs..delete(path) = 0 & rxfs..delete(path || ".lock") = 0 & rxfs..rmdir(directory) = 0, "parallel fixture lifecycle cleanup failed")
+say "PASS: bounded parallel officers, staff overlap and restart correlation"
+exit 0
+
+role_request: procedure = .void
+  arg request = .uimessage
+  call check(request.name() = "campaign.role.decide" & request.body().integer("ticket") > 0 & request.body().integer("attempt") > 0 & request.body().text("prompt") \= "", "officer effect lacks its required host-only pair or prompt")
+  return
+
+inquiry: procedure = .string
+  arg recipient = .string
+  return '{"kind":"inquiry","recipient":' || jsonquote(recipient) || ',"route":1,"text":"Please report dated readiness","reply_to":0,"reply_scope":"","source_refs":[]}'
+
+role_reply: procedure = .uimessage
+  arg request = .uimessage, response = .string, error = .string
+  body = .uipayload()
+  call body.put_integer("ticket", request.body().integer("ticket"))
+  call body.put_integer("attempt", request.body().integer("attempt"))
+  if error = "" then call body.put_text("response", response)
+  else call body.put_text("error", error)
+  return .uimessage("campaign.role.decided", body, request.target(), "event", request.request_id(), request.session_id())
+
+complete_role: procedure = .void
+  arg session = .uisession, request = .uimessage, response = .string, error = .string
+  call check(session.complete(role_reply(request, response, error)) = 0, "correlated parallel completion refused")
+  call check(session.pump() = 1, "parallel completion was not processed")
+  return
+
+consult: procedure = .void
+  arg session = .uisession, instruction = .string, text = .string
+  call invoke(session, "campaign.compose")
+  body = .uipayload()
+  call body.put_text("node", "hq.instruction")
+  call body.put_text("value", instruction)
+  call check(session.post(.uimessage("widget.value.changed", body)) = 0, "parallel staff edit refused")
+  call check(session.pump() = 1, "parallel staff edit not processed")
+  call invoke(session, "campaign.interpret")
+  request = session.take_effect()
+  call check(request.name() = "campaign.staff.interpret", "staff effect did not overlap occupied officer lanes")
+  body = .uipayload()
+  call body.put_text("response", '{"advice":' || jsonquote(text) || '}')
+  call check(session.complete(.uimessage("campaign.staff.interpreted", body, request.target(), "event", request.request_id(), request.session_id())) = 0, "parallel staff answer correlation refused")
+  call check(session.pump() = 1 & pos("Advice ready", label(session, "notice")) > 0, "parallel staff advice was not independently admitted")
+  return
+
+fresh_pair: procedure = .void
+  arg old = .uimessage, first = .uimessage, second = .uimessage
+  fresh = first
+  if second.body().integer("ticket") = old.body().integer("ticket") then fresh = second
+  call check(fresh.body().integer("ticket") = old.body().integer("ticket") & fresh.body().integer("attempt") = old.body().integer("attempt") + 1 & fresh.body().text("prompt") = old.body().text("prompt"), "restart did not reissue the exact frozen officer with a fresh attempt")
+  return
+
+finish_pending: procedure = .void
+  arg session = .uisession, first = .uimessage, second = .uimessage
+  pending = .uimessage[]
+  current = .uimessage; incoming = .uimessage
+  pending[1] = first; pending[2] = second; active = 2; completed = 0
+  do step = 1 to 80
+    if active = 0 then do
+      call check(completed > 2 & pos("RESOLVING", label(session, "clock")) = 0, "two-role fixture never exercised the queued officer backlog")
+      return
+    end
+    current = pending[active]; active = active - 1
+    call complete_role(session, current, answer(current), "")
+    completed = completed + 1
+    do drain = 1 to 3
+      incoming = session.take_effect()
+      if incoming.name() = "" then leave
+      call role_request(incoming)
+      do other = 1 to active
+        call check(pending[other].body().integer("ticket") \= incoming.body().integer("ticket"), "one ticket occupied two simultaneous lanes")
+      end
+      active = active + 1
+      call check(active <= 2, "officer refill exceeded the two-lane bound")
+      pending[active] = incoming
+    end
+    call player_safe(session)
+  end
+  call check(0, "parallel turn did not finish within its bounded decision set")
+  return
+
+answer: procedure = .string
+  arg request = .uimessage
+  prompt = request.body().text("prompt")
+  marker = "until it is zero. "
+  at = pos(marker, prompt)
+  call check(at > 0, "parallel fixture cannot locate the frozen role input")
+  input = substr(prompt, at + length(marker))
+  call check(jsonvalid(input) = 1, "parallel frozen role input is not exact JSON")
+  if jsonget(input, "ship") \= "" then return '{"course":"hold","posture":"scan","destination":0,"target":0,"reason":"HIDDEN-OFFICER-PARALLEL-REASON","report":""}'
+  refs = jsonget(input, "report_docket.pending.reports"); handling = '[]'
+  if jsoncount(refs, "") > 0 then handling = '[{"action":"note","reports":' || refs || ',"reason":"HIDDEN-OFFICER-PARALLEL-HANDLING","text":"","revisit_tick":0,"attention":"routine"}]'
+  if jsonget(input, "flagship") \= "" then return '{"directives":[],"report_handling":' || handling || '}'
+  return '{"orders":[],"report_handling":' || handling || ',"hq_packets":[]}'
+
+player_safe: procedure = .void
+  arg session = .uisession
+  text = visible(session)
+  call check(pos("HIDDEN-LEAGUE-PARALLEL", text) = 0 & pos("HIDDEN-OFFICER-PARALLEL", text) = 0 & pos("HIDDEN-PROVIDER-PARALLEL-DETAIL", text) = 0, "player view disclosed private role response or provider diagnostic")
+  call check(pos("TICKET", translate(text)) = 0 & pos("ATTEMPT", translate(text)) = 0 & pos("You are the League headquarters commander", text) = 0, "player view disclosed host-only role labels or correlation fields")
+  return
+
+visible: procedure = .string
+  arg session = .uisession
+  view = session.view(); result = ""
+  do index = 1 to view.count()
+    result = result || view.node_text(index) || '0A'x
+  end
+  return result
+
+label: procedure = .string
+  arg session = .uisession, name = .string
+  view = session.view()
+  do index = 1 to view.count()
+    if view.node_id(index) = name then return view.node_text(index)
+  end
+  return ""
+
+invoke: procedure = .void
+  arg session = .uisession, command = .string
+  call check(session.invoke(command) = 0, "parallel command refused")
+  call check(session.pump() = 1, "parallel command not processed")
+  return
+
+check: procedure = .void
+  arg valid = .int, text = .string
+  if valid then return
+  say "FAIL:" text
+  exit 1

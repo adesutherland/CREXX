@@ -1,0 +1,167 @@
+/* Paired worlds differ only in an unreported remote assignment. */
+options levelg
+namespace space_campaign_frontier_boundary_test
+import rxfnsb
+import rxjson
+import space_campaign_frontier
+import space_campaign_frontier_coordinator
+
+left = fixture(); right = fixture()
+remote_swap = '[{"officer_id":"commodore-1","post_id":"commodore:2","office_id":"formation-2"},{"officer_id":"commodore-2","post_id":"commodore:1","office_id":"formation-1"}]'
+call check(right.reassign_roles(remote_swap) = 1, "hidden command assignment setup failed")
+call check(left.captain_input(2) = right.captain_input(2) & left.staff_input(1) = right.staff_input(1), "remote command assignment already changed captain or HQ input")
+call check(left.captain_report(2, "Dated local readiness", "Same visible evidence") = 1 & right.captain_report(2, "Dated local readiness", "Same visible evidence") = 1, "hidden command assignment changed report admission")
+call check(left.captain_input(2) = right.captain_input(2), "institutional outbox or held header disclosed remote officer")
+call check(left.role_transport_events(8, 0) = right.role_transport_events(8, 0) & left.staff_input(1) = right.staff_input(1), "issued knowledge or HQ roster disclosed a hidden destination officer")
+call check(jsonget(left.captain_input(2), "outbox[1].to_role") = "3" & jsonget(left.captain_input(2), "outbox[1].to_officer") = "", "institutional header did not retain its stable addressed role")
+
+/* A later arrival cannot regress the commander identity known through news. */
+roster = fixture()
+report_payload = '{"text":"Dated command account","reason":"Dated command evidence"}'
+call check(roster.vessel_message(1, "commodore-1", "report", 1, 1, report_payload) > 0, "older assignment report setup failed")
+call check(roster.reassign_roles(remote_swap) = 1, "dated roster transfer failed")
+call check(roster.vessel_message(1, "commodore-2", "report", 1, 1, report_payload) > 0, "newer assignment report setup failed")
+call check(jsonget(roster.staff_input(1), "squadrons[1].commander.id") = "commodore-1", "unreceived author changed HQ roster")
+call check(roster.deliver_copy(1, "captain-1", 2) = 1, "new assignment evidence dispatch failed")
+call hold_tick(roster)
+call check(jsonget(roster.staff_input(1), "squadrons[1].commander.id") = "commodore-2" & jsonget(roster.staff_input(1), "squadrons[1].commander.received_tick") = "1", "HQ missed delivered assignment evidence")
+call check(roster.deliver_copy(1, "captain-1", 1) = 1, "old assignment evidence dispatch failed")
+call hold_tick(roster)
+call check(jsoncount(roster.staff_input(1), "received_reports") = 2 & jsonget(roster.staff_input(1), "squadrons[1].commander.id") = "commodore-2", "late old author regressed known commander")
+
+/* Version admission also uses the stable post, not its hidden incumbent. */
+left_order = fixture(); right_order = fixture()
+order_payload = '{"text":"Retain this station","reason":"Bounded local order","mission":"hold","destination":1}'
+call check(left_order.vessel_message(1, "commodore-1", "order", 8, 1, order_payload) = 1 & right_order.vessel_message(1, "commodore-1", "order", 8, 1, order_payload) = 1, "first institutional vessel order failed")
+captain_swap = '[{"officer_id":"captain-2","post_id":"captain:5","hull_id":"hull-5"},{"officer_id":"captain-5","post_id":"captain:2","hull_id":"hull-2"}]'
+call check(right_order.reassign_roles(captain_swap) = 1, "hidden subordinate assignment setup failed")
+call check(left_order.commander_input(1) = right_order.commander_input(1), "hidden subordinate assignment changed command input")
+revised = '{"text":"Retain this station","reason":"Revise the same standing instruction","mission":"hold","destination":1,"supersedes":1}'
+call check(left_order.vessel_message(1, "commodore-1", "order", 8, 1, revised) = 2 & right_order.vessel_message(1, "commodore-1", "order", 8, 1, revised) = 2, "hidden subordinate assignment changed revision admission")
+call check(left_order.commander_input(1) = right_order.commander_input(1), "revised outgoing order disclosed a hidden officer")
+
+/* An unseen own-side reassignment cannot invalidate an already reviewed HQ
+ * decision. Test both command and captain changes with distinct trusted truth. */
+call ready_assignment_boundary(remote_swap, "commanders[1].commander.id", "commodore-1", "commodore-2")
+call ready_assignment_boundary(captain_swap, "captains[2].captain.id", "captain-2", "captain-5")
+
+/* A reply follows the known original author even after an unreported move. */
+reply_left = fixture(); reply_right = fixture()
+inquiry = '{"text":"NAMED-INQUIRY","reason":"Ask the known opening address"}'
+call check(reply_left.vessel_message(1, "captain-1", "inquiry", 10, 1, inquiry) = 1 & reply_right.vessel_message(1, "captain-1", "inquiry", 10, 1, inquiry) = 1, "paired named inquiry setup failed")
+call check(reply_left.deliver_copy(1, "captain-1", 1) = 1 & reply_right.deliver_copy(1, "captain-1", 1) = 1, "paired inquiry dispatch failed")
+call hold_tick(reply_left)
+call hold_tick(reply_right)
+author_swap = '[{"officer_id":"captain-1","post_id":"captain:2","hull_id":"hull-2"},{"officer_id":"captain-2","post_id":"captain:1","hull_id":"hull-1"}]'
+call check(reply_right.reassign_roles(author_swap) = 1, "hidden source-author assignment setup failed")
+call check(reply_left.captain_input(4) = reply_right.captain_input(4), "hidden source-author assignment reached reply input")
+reply = '{"text":"REPLY-TO-ORIGINAL-AUTHOR","reason":"Answer the visible source author","reply_to":1,"reply_scope":"officer"}'
+call check(reply_left.vessel_message(4, "captain-4", "reply", 7, 1, reply) > 0 & reply_right.vessel_message(4, "captain-4", "reply", 7, 1, reply) > 0, "reply admission probed a hidden current assignment")
+call check(reply_left.captain_input(4) = reply_right.captain_input(4), "reply changed the visible author identity")
+handle_left = held_for(reply_left, 4, "captain-1")
+handle_right = held_for(reply_right, 4, "captain-1")
+call check(handle_left > 0 & handle_left = handle_right, "known reply author routing header changed")
+call check(reply_left.deliver_copy(4, "captain-4", handle_left) = 1 & reply_right.deliver_copy(4, "captain-4", handle_right) = 1, "named reply dispatch failed")
+call hold_tick(reply_left)
+call hold_tick(reply_right)
+call check(pos("REPLY-TO-ORIGINAL-AUTHOR", reply_left.captain_input(1)) > 0 & pos("REPLY-TO-ORIGINAL-AUTHOR", reply_right.captain_input(2)) > 0, "reply did not follow its immutable author")
+call check(pos("REPLY-TO-ORIGINAL-AUTHOR", reply_right.captain_input(1)) = 0, "reply went to the original post's new incumbent")
+
+/* Human pages retain their principal/cutoff across invisible League changes. */
+left_owner = .frontier_coordinator(0, mapping())
+right_owner = .frontier_coordinator(0, mapping())
+left_page = left_owner.human_history_page("all", "", 0, 6, "")
+right_page = right_owner.human_history_page("all", "", 0, 6, "")
+call check(left_page = right_page & jsonget(left_page, "input_id") \= "", "paired frozen human view setup failed")
+league_swap = '[{"officer_id":"commodore-3","post_id":"commodore:4","office_id":"formation-4"},{"officer_id":"commodore-4","post_id":"commodore:3","office_id":"formation-3"}]'
+call check(right_owner.assign_officers(league_swap) = 1, "hidden League assignment failed")
+call check(right_owner.human_history_page("all", "", 0, 6, "") = left_owner.human_history_page("all", "", 0, 6, ""), "hidden League assignment changed frozen human identity or cutoff")
+call check(right_owner.human_history_refresh() = 1, "explicit human refresh failed")
+call check(jsonget(right_owner.human_history_page("all", "", 0, 6, ""), "input_id") \= jsonget(left_page, "input_id"), "explicit refresh did not establish a new view")
+restored = restore_frontier_coordinator(right_owner.journal_record())
+call check(restored.human_history_page("all", "", 0, 6, "") = right_owner.human_history_page("all", "", 0, 6, ""), "replay lost the authorised frozen view")
+
+say "PASS: hidden destination assignments and frozen history boundaries"
+exit 0
+
+ready_assignment_boundary: procedure = .void
+  arg batch = .string, witness_path = .string, opening_officer = .string, reassigned_officer = .string
+  left = .frontier_coordinator(0, mapping())
+  right = .frontier_coordinator(0, mapping())
+  left_request = left.staff_request("Survey Kestrel while preserving the return route", 0, 0, 0)
+  right_request = right.staff_request("Survey Kestrel while preserving the return route", 0, 0, 0)
+  call check(jsonget(left_request, "status") = "request" & left_request = right_request, "paired ready proposal requests differ")
+  order = '{"squadron":1,"mission":"survey","destination":2,"intent":"Preserve the return route","objectives":["Survey Kestrel before committing the rig"],"constraints":{"ammunition_reserve":1,"preservation_threshold":2,"reporting_triggers":["arrival","damage"]},"disclosures":[]}'
+  response = '{"advice":"Survey before committing the rig","orders":[' || order || ']}'
+  ticket = jsonget(left_request, "ticket") as .int
+  attempt = jsonget(left_request, "attempt") as .int
+  left_reply = left.accept_staff(ticket, attempt, response)
+  right_reply = right.accept_staff(ticket, attempt, response)
+  call check(jsonget(left_reply, "status") = "reply" & left_reply = right_reply, "paired ready proposal responses differ")
+  ready = left.current_proposal()
+  call check(jsonget(ready, "status") = "ready" & ready = right.current_proposal(), "paired exact proposals are not ready and identical")
+  before = left.human_briefing()
+  conversation = left.conversation_page(0, 16)
+  call check(jsoncount(conversation, "entries") = 2 & conversation = right.conversation_page(0, 16), "paired full staff conversations differ before hidden assignment")
+  call check(before = right.human_briefing() & jsoncount(before, "sent_orders") = 0, "paired HQ briefings differ before approval")
+  call check(jsonget(left.referee_witness(), witness_path) = opening_officer & jsonget(right.referee_witness(), witness_path) = opening_officer, "paired assignment truth did not start identically")
+  call check(right.assign_officers(batch) = 1, "hidden own-side proposal assignment failed")
+  /* The changed assignment is real, while no packet has conveyed it to HQ. */
+  call check(jsonget(left.referee_witness(), witness_path) = opening_officer & jsonget(right.referee_witness(), witness_path) = reassigned_officer, "hidden proposal assignment did not change trusted truth")
+  call check(left.human_briefing() = before & right.human_briefing() = before, "hidden own-side assignment changed HQ briefing")
+  call check(left.current_proposal() = ready & right.current_proposal() = ready, "hidden own-side assignment changed ready proposal fields or status")
+  call check(left.conversation_page(0, 16) = conversation & right.conversation_page(0, 16) = conversation, "hidden own-side assignment changed full staff conversation")
+  id = jsonget(ready, "id") as .int; revision = jsonget(ready, "revision") as .int
+  left_result = left.approve_proposal(id, revision)
+  right_result = right.approve_proposal(id, revision)
+  call check(left_result = 1 & right_result = left_result, "hidden own-side assignment changed exact approval outcome")
+  committed = left.current_proposal()
+  call check(jsonget(committed, "status") = "committed" & committed = right.current_proposal() & jsonget(committed, "orders") = jsonget(ready, "orders"), "paired approval lost the exact committed proposal")
+  after = left.human_briefing()
+  call check(after = right.human_briefing() & jsoncount(after, "sent_orders") = 1, "hidden own-side assignment changed visible dispatch")
+  call check(jsonget(after, "sent_orders[1].command.intent") = "Preserve the return route" & jsonget(after, "received_reports") = "[]", "paired approval changed exact intent or invented delivered assignment news")
+  call check(left.conversation_page(0, 16) = right.conversation_page(0, 16) & jsoncount(left.conversation_page(0, 16), "entries") = 3, "hidden own-side assignment changed the visible approval exchange")
+  call check(jsonget(left.referee_witness(), witness_path) = opening_officer & jsonget(right.referee_witness(), witness_path) = reassigned_officer, "paired dispatch erased the intended trusted assignment difference")
+  return
+
+held_for: procedure = .int
+  arg game = .frontier_campaign, ship = .int, recipient = .string
+  input = game.captain_input(ship)
+  result = 0
+  do index = 1 to jsoncount(input, "held_packets")
+    if jsonget(input, "held_packets[" || index || "].to_officer") = recipient then result = jsonget(input, "held_packets[" || index || "].handle") as .int
+  end
+  return result
+
+hold_tick: procedure = .void
+  arg expose game = .frontier_campaign
+  call check(game.prepare_tick() = 1, "boundary fixture tick unavailable")
+  do ship = 1 to 12
+    call check(game.captain_action(ship, "hold", "scan", 0, 0, "Keep the boundary fixture local") = 1, "boundary fixture hold refused")
+  end
+  call check(game.resolve_tick() = 1, "boundary fixture resolution refused")
+  return
+
+fixture: procedure = .frontier_campaign
+  game = .frontier_campaign(0)
+  call check(game.configure_contacts(mapping()) = 1, "boundary fixture contacts refused")
+  return game
+
+mapping: procedure = .string
+  result = '{'
+  do side = 1 to 2
+    if side > 1 then result = result || ','
+    result = result || '"side' || side || '":['
+    do target = 1 to 18
+      if target > 1 then result = result || ','
+      result = result || '{"target":' || target || ',"handle":' || 1000 + side * 100 + target || '}'
+    end
+    result = result || ']'
+  end
+  return result || '}'
+
+check: procedure = .void
+  arg valid = .int, message = .string
+  if valid then return
+  say "FAIL:" message
+  exit 1
