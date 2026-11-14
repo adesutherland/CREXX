@@ -173,6 +173,24 @@ preparation shares exact shields and filters opener candidates. Those repairs
 retain grammar/source/metadata identity, atomic lifecycle and unchanged
 allowances, with selected local generic/library/fixed RXAS qualification.
 
+**CIR-REFRESH-01 — completed focused research comparison.** The existing
+[compiler-prepared increment](../research/level-l/toolchain/PLAN.md#current-action--compiler-prepared-inlining)
+owns the qualified repaired-compiler panel refresh and one runtime-selected synthetic
+byte-stream checksum with repeated compiler-produced G cross-module calls.
+Matched ordinary-optimized objects, retained source/TRACE and normal callables,
+an exact original hot selector and independent checksums isolate the LP1 pass.
+The serial profiling-off Release comparison with balanced paired order supports
+useful hot-call runtime and native retired-instruction reductions. The cold
+native-B input bridge performs no kernel computation. The independent hand
+target remains materially smaller and faster: retained argument transport,
+typed-cell reset, control materialization and caller-frame growth expose later
+shared cleanup/assignment opportunities, rather than necessary new semantics.
+This battery-powered pilot is a non-representative single-workload research
+observation under the Level L exception, not a production candidate, portfolio
+score, general inliner restart or wider LL acceptance. Further code-quality or
+toolchain completion work requires its next finite block. Defaults and
+allowances remain unchanged; timings and raw samples stay in conversation.
+
 **LFAST-BIF-01 — selected closed-tag family locally qualified.** The
 [current COSTNEXT action](../research/level-l/toolchain/PLAN.md#current-action--bounded-cost-and-inliner-feasibility)
 owns the completed bounded profile, coherent source repair and finite affected

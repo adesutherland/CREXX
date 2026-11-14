@@ -1,0 +1,25 @@
+/* The two cold configuration calls select the input at runtime. Every loop
+ * iteration calls the separately compiled research-G provider with live data.
+ * count=3, seed=7: states 30,70,127; final state=127, checksum=227. */
+options levelg
+import streaminput
+import streamprovider
+
+remaining = .int
+state = .int
+sample = .int
+checksum = .int
+remaining = streaminput..records()
+state = streaminput..seed()
+sample = 0
+checksum = 0
+do while remaining > 0
+  state = streamprovider..update(state,sample)
+  checksum = checksum + state
+  sample = sample + 1
+  if sample >= 256 then sample = 0
+  remaining = remaining - 1
+end
+say state
+say checksum
+exit 0

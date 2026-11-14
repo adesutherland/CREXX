@@ -104,6 +104,46 @@ dead-store framework. Loaded slots remain, and current G has no slot address,
 escape or local-variable TRACE binding that could observe an omitted store.
 Normal function numeric entry is separate from per-expansion cost.
 
+The maintained [stream caller](../tests/inlining/stream-caller-g.crexx),
+[provider](../tests/inlining/stream-provider-g.crexx) and
+[independent direct RXAS target](../tests/inlining/stream-hand.rxas) supply a
+focused synthetic hot cross-module comparison. A cold native-B
+[input bridge](../tests/inlining/stream-input-b.crexx) reads
+`CREXX_PREPARED_RECORDS` (1..100000000) and `CREXX_PREPARED_SEED` (0..65535);
+missing, nondigit and out-of-range input exits with status 2. The G caller owns
+the repeated loop, and the G provider updates its 16-bit state for each cyclic
+byte. Final state and cumulative state checksum are the only output. Count 3
+and seed 7 give `127` and `227` on separate lines. This is neither a
+cryptographic checksum nor an application-throughput claim.
+
+An independent value oracle uses, for completed-record count `k`,
+`q = k div 256`, `r = k mod 256`, then
+`state(k) = (seed + 23*k + 17*(32640*q + r*(r-1)/2)) mod 65536`.
+Summing these states gives the cumulative checksum. The joint byte/state period
+is 131072 records, so an oracle can sum a bounded period/tail rather than repeat
+every timed update. Its full-period sum is 4294901760, independent of seed.
+The [existing toolchain plan](../../toolchain/PLAN.md#current-action--compiler-prepared-inlining)
+owns current refresh/measurement acceptance. Off/on links must consume the same
+ordinary-optimized caller/provider objects and select the hot site's actual
+assembled procedure/ordinal; compiler `-n` disables other IR optimization too
+and is not an isolated cross-module-inlining switch. Retain source/TRACE,
+runtime/configuration inputs and the ordinary provider. Inspect the hand target
+before generated output, and keep retained metadata/cold procedures distinct
+from executed per-record instructions.
+
+The qualified stream comparison demonstrates useful mechanical LP1 expansion,
+with the normal call boundary and provider numeric entry removed. It also
+exposes the current code-quality limit: outgoing argument capture/count/presence
+and window cleanup remain, as do the carrier's whole-value ingress/result COPY,
+clone-private scalar resets and a larger caller frame. Comparison temporaries,
+branch hops, repeated literals and private stores remain above the independent
+hand target; a typed-cell reset between comparison and branch can prevent native
+branch fusion. LP1 does no generic cleanup to remove producer/assignment costs.
+Shared target cleanup and register assignment own any future proved reduction;
+the G producer and ordinary whole-value ABI retain their semantic obligations.
+This observation selects no automatic COPY/reset removal, new proof machinery
+or general-inliner restart.
+
 C additionally appends optional `providers:llcbindings.binding[]`,
 `routine_export:string` and `host_export:string` after those eight arguments.
 Bindings select prebuilt Classic activation-packet exports, admitted ordinary

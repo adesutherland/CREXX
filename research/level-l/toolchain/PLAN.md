@@ -2,6 +2,16 @@
 
 ## Current vision and scope
 
+Adrian's current strategic direction is to complete the **Level L research
+toolchain**. The existing programme, toolchain and compiler plans retain their
+stable acceptance criteria and owners; this direction does not turn the
+admitted G consumer into full B/G coverage, authorize B self-hosting, resume the
+stopped general RXAS inliner or waive API/ISA, platform and replacement gates.
+The finite prepared-inlining refresh and realistic hot-call comparison below
+is complete for its selected local research scope. Remaining assembler/linker, optimization and
+compiler completion criteria stay open until their own outcomes are delivered
+and verified.
+
 Establish a clean **completed and qualified Level L baseline**, with accurate
 owning API documentation and explicit remaining defects. Unfinished work does
 not become a baseline capability by calling it experimental. Audit each shared
@@ -2660,6 +2670,120 @@ not permission to grow the panel or raise the default allowance.
 | **CIR-STEP03 — done** | Mechanical hot selection, one-generation native splice, exact dependencies/metadata, growth bounds and normal/cold numeric restoration are implemented and qualified; CIR-AC04/05. |
 | **CIR-STEP04 — done** | Material repairs, frozen affected checks, ordinary and opt-in installed consumer proof, owning guides and the reviewed scoped local commit complete this increment; CIR-AC06/07. Broader initiative, platform/release and actual-SAN obligations remain under their owners. |
 
+### Completed increment — repaired-compiler refresh and hot cross-module comparison
+
+This development increment refreshed the maintained prepared-inlining panel
+with the repaired compiler, then measured one useful repeated cross-module
+consumer in ordinary profiling-off Release. It is a focused synthetic
+byte-stream checksum workload, not an application-throughput or portfolio
+performance claim. The existing one-shot `bump(7)` fixture remains an independent
+shape/contract control, rather than becoming the timing workload. The broader
+LL completion direction above selects no additional language implementation
+in this increment.
+
+**Edit and duty checkpoint.** Add maintained source inputs and a handwritten
+direct RXAS target; change no compiler/linker algorithm speculatively. Preserve
+runtime-selected input, repeated provider calls, result/state and int64 bounds,
+ordinary callable and prepared identities, source/TRACE and the existing
+one-generation/resource contract. The weakest fact is the current admitted G
+scalar signature plus the provider's published LP1 form. Exclude new proof
+machinery, fake frames, private solvers, default/allowance changes, a general
+inliner restart and new language/host scope. Author and independently review the
+hand target from the algorithm before inspecting generated output.
+
+**Typed-owner fixture checkpoint.** The maintained `ts_llrxas` row-admission
+helper must take its caller-owned assignment with `ARG expose`: its observable
+duty is to add rows to that owner. An ordinary VALUE formal correctly mutates
+only a private snapshot under the repaired receiver/argument contract. Correct
+that formal only; retain the independent sparse maps, interference, scalar and
+binding reuse, reset, window and refusal expectations. No allocation algorithm,
+catalogue, resource allowance or new proof machinery is selected by this repair.
+The reproduced fixture failure and its focused replay close with that one-formal
+correction; the affected five-cell prepared-inlining panel passes unchanged
+expectations.
+
+The executable G root reads a record count and initial state once through a
+small native-B scalar configuration provider, then runs the loop and calls a
+separately compiled G provider on every record. Native B does no timed kernel
+work. The byte stream cycles through 0..255. For each byte, the provider computes
+`next = state + byte * 17 + 23`, subtracting 65536 once when required. The caller
+accumulates every returned state and prints only the final state and cumulative
+checksum. Runtime configuration requires 1..100M records and an initial state
+of 0..65535; missing/invalid/out-of-range values are refused. Intermediate
+provider values are at most 69893 and the checksum is at most
+6,553,500,000,000, within int64. The hand target has the same input/output and
+direct useful arithmetic/branches, without a per-record call window, frame or
+numeric context setup. `count=3, seed=7` independently gives state 127 and
+checksum 227. A longer control with seed 65535 exercises both reduction and
+byte wrap. Source-level hand expectations, rather than captured compiler or
+native output, own the values.
+
+Freeze one compiler-produced caller/provider object set after ordinary native
+RXAS optimization and use those exact objects for both links. The inline-off
+and inline-on commands differ only in the explicit prepared-link selection;
+derive and assert the original root procedure/call ordinal and provider target
+instead of guessing from source order. Configuration/runtime objects, compiler
+options, source/TRACE retention, VM and workload inputs are identical. Keep
+the normal provider entry in all variants. A native `-n` assembly is an optional
+code-shape control, never silently the primary Release mode. Compare ordinary,
+expanded and independent handwritten RXAS by useful operations, copies,
+branches, registers/frames, argument transport and context work; metadata and
+retained cold bodies are distinct from executed per-record work.
+
+The coordinator owns all preparation, execution and diagnosis. Reuse the
+unchanged prepared compiler/runtime closure, then run the existing finite CIR
+panel once with the repaired inputs. Review the new source/hand target early;
+freeze after any material repairs and qualify only affected controls. Benchmark
+the same loop input serially with one Release VM, disabled profiling and
+retained source/TRACE; use Level B orchestration, warm each arm and balance the
+paired order. Select the smallest useful bounded sample set and report host,
+exact inputs/options, sample count, dispersion and whether process launch is
+included. The Level L research exception does not impose the production
+portfolio, fixed sample count or verdict gate. Broader QA remains with later
+agreed integration acceptance. Keep timing/raw output in conversation only and
+delete task scratch after inspection.
+
+**Qualified local conclusion.** The repaired compiler, maintained five-cell
+panel and independently reviewed stream source/hand target pass. The primary
+off/on links consume the same ordinary-optimized objects, use the exact original
+`0/llf1/3` site and retain source/TRACE and the normal provider. One matched
+profiling-off Release VM comparison shows useful hot-call runtime and native
+retired-instruction reductions, while the independent hand target remains materially
+smaller and faster. This is a bounded synthetic research pilot on the selected
+macOS ARM64 host, with balanced paired order and battery power; it is not a
+formal production verdict, a portfolio result or wider platform qualification.
+The measured direction supports retaining the compiler-prepared approach;
+larger linked image/frame storage and residual generated work remain explicit.
+
+**Remaining code-quality gap and next decision.** Mechanical LP1 expansion
+removes the real CALL/RET boundary and the normal provider's numeric entry. It
+retains the caller's argument capture, count/presence setup and window reset,
+the carrier's required whole-value ingress/result COPY, and producer/assignment
+costs such as private scalar reset, comparison materialization, branch hops,
+repeated literals and stores. A reset between comparison and branch can also
+prevent ordinary native branch fusion. Clone-private storage grows the caller
+frame. These are observed emitted costs, not new semantic duties and not proof
+that every COPY/reset can be removed. Shared target cleanup and register
+assignment own any demonstrated elimination/coalescing opportunity; the G
+producer and LP1 ABI retain their language/whole-value obligations. The next
+decision is a finite owning code-quality increment or the next full-toolchain
+completion block, with exact useful output and resource closure selected before
+product edits. This result commissions neither automatically and does not resume
+the stopped general RXAS inliner. TGT and wider compiler criteria stay open.
+
+| Stable criterion | Observable acceptance / current status |
+|---|---|
+| **CIR-RAC01 — repaired input refresh** | Rebuild only stale owning prerequisites, identify repaired compiler/tool inputs and replay the maintained finite CIR panel without weakened value, shape, lifecycle or refusal oracles. **Done for the selected repaired inputs and five-cell panel.** |
+| **CIR-RAC02 — meaningful independent consumer** | Review the actual G root/provider, cold runtime bridge and independently authored hand RXAS before generated-output comparison. Qualify runtime input, repeated provider work, count3/seed7, a carry/byte-wrap control and the independent checksum/bounds. **Done for source/hand review, input controls and independent checksums.** |
+| **CIR-RAC03 — isolated Release comparison** | Frozen ordinary-optimized caller/provider objects feed identical off/on links; assert exact hot-site selection, normal-provider retention and expected output. Measure profiling-off Release serially with one VM, matched inputs/source metadata and balanced paired order; report method, spread and uncertainty without a general performance claim. **Done for the bounded matched research pilot, with method and limits reported in conversation.** |
+| **CIR-RAC04 — code quality and bounded local delivery** | Explain executed ordinary/expanded RXAS against the prior handwritten target, distinguishing useful work and required transport from residual costs/metadata. Fold enduring limits into owning docs, preserve all unrelated WIP, and commit reviewed authorized paths after selected checks. No publication or broader LL acceptance is inferred. **Done for scoped qualification, reviewed documentation and authorized local delivery.** |
+
+| Stable step | Status, dependencies and criteria served |
+|---|---|
+| **CIR-RSTEP01 — done** | Repaired compiler identity, the existing plan and independent source/hand-target review are reconciled; CIR-RAC01/02. |
+| **CIR-RSTEP02 — done** | The maintained finite panel, frozen stream objects and exact hot site are qualified. The only evidenced repair is the row-admission fixture's caller-owned EXPOSE formal; CIR-RAC01/02/03. |
+| **CIR-RSTEP03 — done for reviewed local delivery** | The bounded matched Release off/on comparison and generated/hand RXAS review are complete. Enduring conclusions and limits are reconciled for the coordinator's authorized scoped local commit; CIR-RAC03/04. |
+
 <a id="coherent-level-l-baseline-review"></a>
 
 ## Coherent Level L baseline review and qualification
@@ -3131,20 +3255,29 @@ or make the failed prototype evidence for the new design. The
 [closed architecture](doc/inlining.md) retains the wider approved duties and
 unmet outcomes; the current CIR section owns the narrower selected contract.
 
-## Future complete Level L target-toolchain profile
+<a id="future-complete-level-l-target-toolchain-profile"></a>
+
+## Remaining complete Level L target-toolchain profile
 
 The completed [research RXAS milestone 1](#current-action--research-rxas-milestone-1-optimization-off)
 delivers the optimization-OFF assembler increment from this wider profile, using
-the completed shared foundation. The remaining reassembler/linker and later
-optimization implementation are not commissioned by this profile. Algorithms
-remain reusable at compiler IR as well as target level. Numeric optimization levels should eventually
-select capabilities by measured cost and output quality: for example, 0 none,
-1 cheap local cleanup, 2 ordinary procedure analysis and optimization,
-and 3 maximum optimization where slower analysis is acceptable. Analysis strategy
-remains an explicit separate choice; a higher level need not imply SSA. These numbers
-are illustrative, not a CLI/level contract or a claim of native coverage.
-Exact mapping, defaults and any higher maximum-level budgets need a later
-decision; they cannot change this SSA comparison's 1M/64MiB allowance.
+the completed shared foundation. Adrian's selected strategic direction is to
+complete the research toolchain against the retained TGT criteria below. The
+prepared-inlining refresh completes its finite block; the remaining full-profile
+assembler/linker, optimization and delivery work needs an explicit next-block
+scope, owners and qualification, rather than a blanket implementation approval.
+Algorithms remain reusable at compiler IR as well as target level.
+
+The implemented research assembler mapping is **L0 OFF, L1 compact legacy
+cleanup, L2 legacy cleanup followed by the bounded aggregate-copy consumer**.
+The [assembler guide](../../../docs/ai-context/RXAS_ASSEMBLER.md) and
+[service contract](../../../langtools/doc/rxas-design.md#assemble-physical-rxas-with-optimization-off)
+own the actual API/CLI, defaults, limits and supported profiles. `current` and
+SSA are separate explicit rich cleanup strategies, not the meanings of numeric
+levels 2 and 3. Any further numeric level or maximum-cost policy needs a later
+decision and cannot silently change ordinary 1M-work/64MiB allowances. Existing
+local assembler/aggregate qualification does not establish all TGT acceptance,
+full native parity or a research L/B linker.
 
 **Application selection** follows the
 [accepted strategy direction](#coherent-level-l-baseline-review): explicit
@@ -3158,23 +3291,25 @@ evidence establishes no native-C memory/speed advantage. Historical memory
 motivations remain unverified here; future scaling measurements must separate
 declared logical bytes from physical heap/RSS.
 
-**Priority future consumer — RXAS-AGGREGATE-COPY-01:** eliminate whole-object
-receiver copies used only to read or update a child, especially in Level G
-container code. Reuse shared IR/RXAS definition/use, component, alias and effect
-facts. A getter may read the original parent and copy only the requested child
-when an owned result is required. Copy-update-writeback may become a direct
-update only when the temporary and old parent are unobserved, do not escape and
-the copy's effects are equivalent. A genuine value copy such as
-`b = a; b.child = 3` must preserve `a`. Preserve evaluation order, flags/cursors,
-reference lifetime and observable native COPY hooks. Compiler receiver lowering
-([LB-COPY-01](../../../docs/ROADMAP.md#level-b-aggregate-copying-and-checked-borrows-proposal))
-and downstream generic RXAS repair are distinct consumers; the latter is a
-[deferred priority](../../../performance/ROADMAP.md#candidate-detail-and-deferred-ideas),
-not a pass commissioned by this SSA block. Later optimization levels should
-select it through measured cost and output quality.
+**Implemented bounded consumer — RXAS-AGGREGATE-COPY-01:** the
+[qualified aggregate-copy increment](#current-action--aggregate-copy-optimization)
+adds the explicit L2 consumer using shared IR/RXAS storage, component, alias and
+effect owners. Eligible getters avoid an unnecessary parent snapshot while
+retaining an owned child result; eligible copy-update-writeback becomes a direct
+update only under its exact ownership, visibility, lifetime and effect contract.
+A genuine value copy such as `b = a; b.child = 3` preserves `a`. Evaluation
+order, flags/cursors, source/TRACE, reference lifetime and native COPY hooks
+remain binding. Compiler receiver lowering and downstream generic RXAS repair
+retain distinct owners. The selected implementation has explicit retained cases
+and substantial actual-source resource costs; broader useful coverage and full
+toolchain qualification remain open. It is not an unimplemented illustrative
+future optimization level.
 
-All **TGT-AC01–12 / TGT-STEP01–08** remain open and unassigned in the
-[retained future profile](doc/inlining.md#future-complete-level-l-target-toolchain-profile).
+All **TGT-AC01–12 / TGT-STEP01–08** remain open at complete-profile scope in the
+[retained profile](doc/inlining.md#future-complete-level-l-target-toolchain-profile).
+Completed bounded owners and local increments are inputs to their later
+qualification, not automatic closure. The next completion block remains to be
+selected and assigned.
 Preserve full grammar/codec, exact module/initializer/provenance, lifecycle,
 independent consumer, platform/delivery and reviewed qualification requirements;
 no baseline repair quietly waives them or changes the separate C compiler plan.

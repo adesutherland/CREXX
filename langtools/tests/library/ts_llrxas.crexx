@@ -285,7 +285,7 @@ ids: procedure = .int[]
   do i = 1 to words(text); values[i] = word(text,i) as .int; end
   return values
 putrow: procedure = .void
-  arg target = .llrxas..assignment, ordinal = .int, refsText = '', readsText = '', writesText = '', killsText = '', observationsText = '', origin = 0
+  arg expose target = .llrxas..assignment, ordinal = .int, refsText = '', readsText = '', writesText = '', killsText = '', observationsText = '', origin = 0
   refs = ids(refsText); reads = ids(readsText); writes = ids(writesText); kills = ids(killsText); observations = ids(observationsText)
   call target.row(ordinal,reference refs,reference reads,reference writes,reference kills,reference observations,origin)
   return

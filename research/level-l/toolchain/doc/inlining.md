@@ -60,8 +60,9 @@ not required. Hotness is selection policy, separate from semantic authority.
 The selected LP1 payload reuses the optional compiler-inline envelope while
 remaining distinct from native RXC's I4–I7 AST templates. It introduces no new
 RXBIN record or ISA and does not reopen the stopped general inliner. The current
-increment must demonstrate useful actual expansion; the old retained-call
-prototype did not evaluate this approach.
+increment demonstrates useful actual expansion through the qualified local
+functional panel and focused Release stream comparison. The old retained-call
+prototype did not evaluate this approach; its stopped status is unchanged.
 
 ## Outcome, placement and core boundary
 
@@ -328,13 +329,26 @@ call windows/exits/signatures, cleanup off. It introduced no native format/ISA o
 new contract language. That attempted selector is not a completed lightweight
 linker design and does not decide its feasibility.
 
-## Future complete Level L target-toolchain profile
+<a id="future-complete-level-l-target-toolchain-profile"></a>
 
-All following criteria remain **open, not active implementation**. The profile
+## Remaining complete Level L target-toolchain profile
+
+Adrian's selected strategic direction is completion of the Level L research
+toolchain. The [owning plan](../PLAN.md) records the completed local increments
+and the finite prepared-inlining refresh; it does not close the whole profile.
+All following criteria remain **open at complete-profile scope**. The next
+implementation block requires its exact scope, owners and qualification, without
+blanket new B/G language, self-hosting, ISA or platform approval. The profile
 covers the full current UTF-8 RXAS grammar and current RXBIN007 six-section
 record/feature inventory, raw/LZSS library and linked images, fixed-width extrema,
 float bits, opaque payloads, selected providers, initializers, stripping and
 runtime/task graphs. Future format/API/platform changes need their own decision.
+
+Current assembler routes are L0 OFF, L1 compact legacy cleanup and explicit L2
+legacy plus bounded aggregate-copy optimization. The rich `current` and SSA
+cleanup strategies remain separate selections. These implemented local
+capabilities and the native mechanical LP1 adapter do not by themselves deliver
+the complete research L/B assembler/linker profile or close its TGT criteria.
 
 ### RXAS correctness checking roadmap
 
@@ -351,9 +365,11 @@ post-transformation validation. An unchecked invalid native result is no oracle.
 Static checks do not simulate every signal route or replace runtime validation.
 This roadmap serves TGT-AC04/08/11; bounded existing controls do not close it.
 
-### Future TGT acceptance — retained IDs
+<a id="future-tgt-acceptance--retained-ids"></a>
 
-| Criterion | Future complete outcome — all open |
+### Complete-profile TGT acceptance — retained IDs
+
+| Criterion | Complete outcome — all open at profile scope |
 |---|---|
 | TGT-AC01 | One bounded owned model for the whole typed/provenance profile, catalogue/schema identity, exact stale-rejecting summaries/proofs and independent constructed-model controls. |
 | TGT-AC02 | Full UTF-8 RXAS through L with byte/source spans, literal bytes, precedence/EOF and independent syntax/binding/format/resource diagnostics. |
@@ -368,9 +384,11 @@ This roadmap serves TGT-AC04/08/11; bounded existing controls do not close it.
 | TGT-AC11 | Combined grammar/source/diagnostic/model/transform/validation/atomic-output tests, owner repairs and independent consumers, without universal-L claims. |
 | TGT-AC12 | Prior profile/API approval, independent expectations/early source-emission review, focused checks, owning guides/limits and scratch cleanup; local, milestone and publication qualification remain distinct. |
 
-### Future TGT steps — not active
+<a id="future-tgt-steps--not-active"></a>
 
-| Stable future step | Dependencies / criterion served — all unassigned |
+### Remaining TGT steps — next block to be selected
+
+| Stable step | Dependencies / criterion served — next block unassigned |
 |---|---|
 | TGT-STEP01 | Agree complete profile/API/schema/platform and independent expected behavior before product work; AC01/12. |
 | TGT-STEP02 | Owned typed records, bounded lifecycle, catalogue/schema and primitive consumers; AC01/08/09. |
