@@ -130,9 +130,33 @@ call check(book.record() = before, "candidate mutation escaped into authoritativ
 replayed = replay(commands)
 call check(replayed.record() = book.record(), "deterministic report command replay changed full storage")
 call check(jsonvalid(book.record()) = 1, "host-only report serialization invalid")
+call scenario_roster()
 
 say "PASS: post reports, explicit handling, conditional expectations and alerts"
 exit 0
+
+/* Stable public IDs and unequal side membership must not be inferred from
+ * legacy groups of three hulls or two formations. */
+scenario_roster: procedure = .void
+  roster = '{"schema":"SC-REPORT-ROSTER-1","posts":[{"name":"hq-1","side":1},{"name":"hq-2","side":2},{"name":"formation-11","side":1},{"name":"formation-22","side":2}],"role_sides":[1,2,1,2,0,0,1,1,1,2,0,0,0,0,0,0,0,0]}'
+  mapped = .frontier_report_ledger()
+  original = mapped.record()
+  call check(mapped.configure_roster(changestr("formation-22", roster, "formation-11")) = -1, "duplicate scenario post admitted")
+  call check(mapped.record() = original, "invalid roster changed the report book")
+  call check(mapped.configure_roster(roster) = 1, "explicit stable-ID report roster refused")
+  call check(jsonget(mapped.pending("formation-11", 0), "total") = "0" & jsonget(mapped.pending("formation-22", 0), "total") = "0", "active stable-ID report post unavailable")
+  call check(mapped.pending("formation-1", 0) = '{"error":"Reports unavailable."}', "inactive legacy post remained authorised")
+  original = mapped.record()
+  call check(mapped.configure_roster(roster) = -1 & mapped.record() = original, "configured report identity could be rebound")
+  call check(mapped.ingest('[' || receipt("formation-22", 4, 1, 0, 1, 2, "critical", 9, "league-commodore") || ']') = -1, "foreign captain passed scenario side authority")
+  call check(mapped.ingest('[' || receipt("formation-22", 4, 1, 0, 1, 2, "critical", 11, "league-commodore") || ']') = -1, "inactive captain supplied a scenario report")
+  call check(mapped.record() = original, "refused scenario receipt changed the book")
+  call check(mapped.ingest('[' || receipt("formation-22", 4, 1, 0, 1, 2, "critical", 10, "league-commodore") || ']') = 1, "actual League captain was inferred to belong to Union")
+  call check(jsonget(mapped.report("formation-22", 1), "side") = "2" & jsonget(mapped.alerts("formation-22"), "alerts[1].post") = "formation-22", "scenario report or alert lost its stable post and side")
+  source = reference mapped
+  frozen = snapshot source
+  call check(frozen.record() = mapped.record() & jsonget(frozen.pending("formation-22", 2), "total") = "1", "frozen report book lost its explicit roster")
+  return
 
 envelope: procedure = .string
   arg post = .string, officer = .string, packet = .string, attention = .string

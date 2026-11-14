@@ -34,11 +34,11 @@ frontier_control: class
 
   /** The host supplies the path. Empty is reserved for in-memory fixtures. */
   *: factory
-    arg path = "", variant = 0, contacts = ""
+    arg path = "", variant = 0, contacts = "", scenario = ""
     _durable = 0; _ready = 0; _restored = 0; _saved_count = 0
     _closed = 0; _close_status = 1; _storage_notice = "In-memory campaign fixture."
     if path = "" then do
-      _owner = .frontier_coordinator(variant, contacts)
+      _owner = .frontier_coordinator(variant, contacts, scenario)
       _ready = 1
       return
     end
@@ -60,7 +60,7 @@ frontier_control: class
       return
     end
     _saved_count = _store.count()
-    if jsontype(loaded, "record") = "null" then _owner = .frontier_coordinator(variant, contacts)
+    if jsontype(loaded, "record") = "null" then _owner = .frontier_coordinator(variant, contacts, scenario)
     else do
       restored_ok = 0
       do
@@ -102,6 +102,7 @@ frontier_control: class
    * projection may expose the already-mutated but uncommitted owner. */
   save_changes: method = .int
     if \_ready | _closed then return -1
+    call _owner.publish_client_events()
     if \_durable then return 1
     _ready = 0
     if frontier_persist_delta(_owner, _store, _saved_count) \= 1 then do
@@ -291,5 +292,52 @@ frontier_control: class
     arg ticket = .int, attempt = .int
     if \_ready | _closed then return -1
     result = _owner.fail_request(ticket, attempt)
+    if save_changes() \= 1 then return -1
+    return result
+
+  /* Private server facade. Authentication and side binding happen in service. */
+  configure_client_mode: method = .int
+    arg mode = .string, deadline_ms = 120000
+    if \_ready | _closed then return -1
+    result = _owner.configure_client_mode(mode, deadline_ms)
+    if save_changes() \= 1 then return -1
+    return result
+  client_read: method = .string
+    arg side = .int, kind = .string, payload = .string
+    if \_ready | _closed then return '{"error":"Campaign storage held."}'
+    result = _owner.client_read(side, kind, payload)
+    if save_changes() \= 1 then return '{"error":"Campaign storage held."}'
+    return result
+  client_command: method = .string
+    arg side = .int, id = .string, kind = .string, payload = .string
+    if \_ready | _closed then return '{"error":"Campaign storage held."}'
+    result = _owner.client_command(side, id, kind, payload)
+    if save_changes() \= 1 then return '{"error":"Campaign storage held."}'
+    return result
+  server_should_start: method = .int
+    if \_ready | _closed then return 0
+    return _owner.server_should_start()
+  server_debug_events: method = .string
+    arg after_id = .int
+    if \_ready | _closed then return '{"cursor":0,"events":[]}'
+    return _owner.server_debug_events(after_id)
+  server_decision_feedback: method = .string
+    arg ticket = .int
+    if \_ready | _closed then return ""
+    return _owner.decision_feedback(ticket)
+  server_advance: method = .int
+    if \_ready | _closed then return -1
+    result = _owner.server_advance()
+    if save_changes() \= 1 then return -1
+    return result
+  fallback_decision: method = .int
+    arg ticket = .int, attempt = .int, reason = .string
+    if \_ready | _closed then return -1
+    result = _owner.fallback_decision(ticket, attempt, reason)
+    if save_changes() \= 1 then return -1
+    return result
+  server_expire_turn: method = .int
+    if \_ready | _closed then return -1
+    result = _owner.server_expire_turn()
     if save_changes() \= 1 then return -1
     return result

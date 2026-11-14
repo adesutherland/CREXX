@@ -1,0 +1,561 @@
+/* Side-only semantic headquarters workspace. No referee or journal import. */
+options levelg
+namespace space_campaign_frontier_client_ui expose frontier_client_session frontier_client_feature
+import rxfnsb
+import rxjson
+import rxid
+import ui
+import ui_contract
+import space_campaign_frontier_client
+import space_campaign_frontier_staff_client
+
+frontier_document: procedure = .string
+  arg value = .string, tone = "neutral"
+  if length(value) > 44000 then value = left(value, 44000) || '0A'x || "Open an exact history page for older evidence."
+  if value = "" then value = " "
+  result = '{"blocks":[{"kind":"paragraph","runs":['
+  do offset = 1 to length(value) by 12000
+    if offset > 1 then result = result || ','
+    result = result || '{"text":' || jsonquote(substr(value, offset, min(12000, length(value) - offset + 1))) || ',"tone":' || jsonquote(tone) || '}'
+  end
+  return result || ']}]}'
+
+frontier_boolean: procedure = .string
+  arg value = .int
+  if value then return "true"
+  return "false"
+
+frontier_system_name: procedure = .string
+  arg briefing = .string, id = .string
+  do index = 1 to jsoncount(briefing, "systems")
+    path = "systems[" || index || "]"
+    if jsonget(briefing, path || ".id") = id then return jsonget(briefing, path || ".name") || " (" || id || ")"
+  end
+  return "system " || id
+
+frontier_chat_document: procedure = .string
+  arg page = .string
+  result = '{"blocks":['
+  count = jsoncount(page, "entries")
+  if count = 0 then return frontier_document("No conversation yet. Ask the staff a question or give an instruction.", "muted")
+  do index = 1 to min(64, count)
+    path = "entries[" || index || "]"
+    kind = jsonget(page, path || ".kind")
+    body = jsonget(page, path || ".text")
+    tone = "friendly"; speaker = "Commander"
+    if kind = "staff" then do
+      tone = "answer"; speaker = "Staff"
+      if jsonvalid(body) = 1 & jsontype(body, "") = "object" then do
+        structured = body
+        advice = jsonget(structured, "advice")
+        body = advice
+        if body = "" then body = "Staff response:"
+        if jsonget(structured, "clarification") \= "" then body = body || '0A'x || "Clarification: " || jsonget(structured, "clarification")
+        if jsonget(structured, "proposed_orders") \= "" & jsonget(structured, "proposed_orders") \= "0" then
+          body = body || '0A'x || "Proposed " || jsonget(structured, "proposed_orders") || " order(s). Review proposal #" || jsonget(structured, "proposal_id") || "."
+      end
+    end
+    if index > 1 then result = result || ','
+    label = speaker || " | t" || jsonget(page, path || ".tick") || " | #" || jsonget(page, path || ".id") || '0A'x
+    result = result || '{"kind":"paragraph","runs":[{"text":' || jsonquote(label || body) || ',"tone":' || jsonquote(tone) || '}]}'
+  end
+  return result || ']}'
+
+frontier_friendly_document: procedure = .string
+  arg briefing = .string
+  index = .int; path = .string
+  result = "Known friendly disposition | t" || jsonget(briefing, "tick")
+  do index = 1 to jsoncount(briefing, "squadrons")
+    path = "squadrons[" || index || "]"
+    result = result || '0A'x || jsonget(briefing, path || ".name") || ": last confirmed t" || jsonget(briefing, path || ".observed_tick") || ", " || frontier_system_name(briefing, jsonget(briefing, path || ".system"))
+  end
+  do index = 1 to jsoncount(briefing, "movement_assessments")
+    path = "movement_assessments[" || index || "]"
+    result = result || '0A'x || jsonget(briefing, path || ".assessment")
+  end
+  return frontier_document(result, "friendly")
+
+frontier_enemy_document: procedure = .string
+  arg briefing = .string
+  index = .int; path = .string
+  result = "Known enemy disposition | dated observations"
+  found = 0; own = jsonget(briefing, "side")
+  do index = 1 to jsoncount(briefing, "ships")
+    path = "ships[" || index || "]"
+    if jsonget(briefing, path || ".side") = own then iterate
+    found = found + 1
+    result = result || '0A'x || jsonget(briefing, path || ".name") || " observed t" || jsonget(briefing, path || ".observed_tick") || " at " || frontier_system_name(briefing, jsonget(briefing, path || ".system"))
+  end
+  if found = 0 then do
+    baseline = jsonget(briefing, "baseline_enemy_intelligence")
+    result = result || '0A'x || "No received enemy contact. Opening estimate, t" || jsonget(baseline, "as_of_tick") || ": "
+    result = result || jsonget(baseline, "squadrons") || " squadrons, " || jsonget(baseline, "mobile_hulls") || " mobile hulls."
+    result = result || '0A'x || "Enemy home: " || frontier_system_name(briefing, jsonget(baseline, "home_system")) || ". Current assignments unknown."
+  end
+  return frontier_document(result, "enemy")
+
+frontier_collection: procedure = .string
+  arg briefing = .string, field = .string, selected = .int
+  prefix = .string
+  result = '{"items":['
+  count = jsoncount(briefing, field)
+  chosen = ""
+  do index = 1 to min(64, count)
+    path = field || "[" || index || "]"
+    id = jsonget(briefing, path || ".id")
+    if id = "" then id = index || ""
+    prefix = "order."
+    if field = "received_reports" | field = "reports" then prefix = "report."
+    if id = (selected || "") then chosen = prefix || id
+    label = "#" || id || " | " || jsonget(briefing, path || ".kind") || " | t" || jsonget(briefing, path || ".received_tick")
+    if field = "sent_orders" then label = "#" || id || " | " || jsonget(briefing, path || ".mission") || " | " || jsonget(briefing, path || ".status")
+    if field = "reports" then label = "#" || id || " | " || jsonget(briefing, path || ".state") || " | received t" || jsonget(briefing, path || ".received_tick")
+    if index > 1 then result = result || ','
+    result = result || '{"id":' || jsonquote(prefix || id) || ',"text":' || jsonquote(substr(label, 1, min(240, length(label)))) || '}'
+  end
+  return result || '],"selected":' || jsonquote(chosen) || '}'
+
+frontier_selected_record: procedure = .string
+  arg briefing = .string, field = .string, selected = .int
+  count = jsoncount(briefing, field)
+  do index = 1 to count
+    record = jsonget(briefing, field || "[" || index || "]")
+    if jsonget(record, "id") = (selected || "") then return record
+  end
+  return ""
+
+frontier_known_tick: procedure = .string
+  arg tick = .string
+  if tick = "" | tick = "-1" then return "unconfirmed"
+  return "t" || tick
+
+frontier_order_detail: procedure = .string
+  arg record = .string
+  if record = "" then return "Select an order to read its mission, intent and dispatch status."
+  detail = "ORDER #" || jsonget(record, "id") || " | " || jsonget(record, "status")
+  detail = detail || '0A'x || "Squadron " || jsonget(record, "squadron") || " | " || jsonget(record, "mission") || " to system " || jsonget(record, "destination")
+  detail = detail || '0A'x || "Issued " || frontier_known_tick(jsonget(record, "issued_tick")) || " | sent " || frontier_known_tick(jsonget(record, "sent_tick")) || " | confirmed " || frontier_known_tick(jsonget(record, "confirmed_tick"))
+  detail = detail || '0A'x || "Intent: " || jsonget(record, "command.intent")
+  if jsonget(record, "text") \= "" then detail = detail || '0A'x || "Order text: " || jsonget(record, "text")
+  do index = 1 to jsoncount(record, "command.objectives")
+    detail = detail || '0A'x || "Objective " || index || ": " || jsonget(record, "command.objectives[" || index || "]")
+  end
+  detail = detail || '0A'x || "Ammunition reserve: " || jsonget(record, "command.constraints.ammunition_reserve")
+  detail = detail || '0A'x || "Preservation threshold: " || jsonget(record, "command.constraints.preservation_threshold")
+  return detail
+
+frontier_report_detail: procedure = .string
+  arg record = .string
+  if record = "" then return "Select a received report to read its dated source and handling."
+  detail = "REPORT #" || jsonget(record, "id") || " | " || jsonget(record, "state")
+  detail = detail || '0A'x || "From " || jsonget(record, "author_officer") || " | observed t" || jsonget(record, "observed_tick")
+  detail = detail || '0A'x || "Dispatched t" || jsonget(record, "dispatched_tick") || " | received t" || jsonget(record, "received_tick")
+  detail = detail || '0A'x || jsonget(record, "packet.text")
+  if jsonget(record, "attention") \= "routine" then detail = detail || '0A'x || "Attention: " || jsonget(record, "attention") || " — " || jsonget(record, "attention_reason")
+  if jsontype(record, "last_handling") = "object" then detail = detail || '0A'x || "Handling: " || jsonget(record, "last_handling.action") || " — " || jsonget(record, "last_handling.reason")
+  return detail
+
+frontier_proposal_text: procedure = .string
+  arg proposal = .string
+  index = .int; objective = .int; trigger = .int; disclosure = .int
+  result = "PROPOSAL #" || jsonget(proposal, "id") || " / revision " || jsonget(proposal, "revision")
+  result = result || '0A'x || "Commander instruction: " || jsonget(proposal, "original_instruction")
+  count = jsoncount(proposal, "orders")
+  result = result || '0A'x || count || " squadron order(s); approval sends the entire set."
+  do index = 1 to count
+    path = "orders[" || index || "]"
+    result = result || '0A0A'x || "ORDER " || index || " | Squadron " || jsonget(proposal, path || ".squadron")
+    result = result || '0A'x || "Mission: " || jsonget(proposal, path || ".mission") || " | Destination: system " || jsonget(proposal, path || ".destination")
+    result = result || '0A'x || "Intent: " || jsonget(proposal, path || ".intent")
+    do objective = 1 to jsoncount(proposal, path || ".objectives")
+      result = result || '0A'x || "Objective " || objective || ": " || jsonget(proposal, path || ".objectives[" || objective || "]")
+    end
+    result = result || '0A'x || "Ammunition reserve: " || jsonget(proposal, path || ".constraints.ammunition_reserve")
+    result = result || " | Preservation threshold: " || jsonget(proposal, path || ".constraints.preservation_threshold")
+    result = result || '0A'x || "Report on: "
+    do trigger = 1 to jsoncount(proposal, path || ".constraints.reporting_triggers")
+      if trigger > 1 then result = result || ", "
+      result = result || jsonget(proposal, path || ".constraints.reporting_triggers[" || trigger || "]")
+    end
+    do disclosure = 1 to jsoncount(proposal, path || ".disclosures")
+      result = result || '0A'x || "Disclosure " || disclosure || ": " || jsonget(proposal, path || ".disclosures[" || disclosure || "]")
+    end
+  end
+  do index = 1 to jsoncount(proposal, "hq_packets")
+    result = result || '0A0A'x || "HQ MESSAGE " || index || ": " || jsonget(proposal, "hq_packets[" || index || "]")
+  end
+  return result
+
+frontier_alert_collection: procedure = .string
+  arg page = .string, selected = .int
+  result = '{"items":['; chosen = ""
+  do index = 1 to jsoncount(page, "alerts")
+    path = "alerts[" || index || "]"
+    id = jsonget(page, path || ".id")
+    if id = (selected || "") then chosen = "alert." || id
+    label = "#" || id || " | " || jsonget(page, path || ".attention") || " | t" || jsonget(page, path || ".raised_tick")
+    if jsonget(page, path || ".acknowledged") = "true" then label = label || " | acknowledged"
+    if index > 1 then result = result || ','
+    result = result || '{"id":' || jsonquote("alert." || id) || ',"text":' || jsonquote(substr(label, 1, min(240, length(label)))) || '}'
+  end
+  return result || '],"selected":' || jsonquote(chosen) || '}'
+
+frontier_client_session: procedure = .uisession
+  arg id = .string, caps = .uicapabilities, client = .frontier_client, staff = .frontier_staff_client
+  feature = .frontier_client_feature(client, staff)
+  session = .uisession(id, caps)
+  rc = session.add_component("root", feature)
+  actions = "send approve discard acknowledge step pause resume refresh older_chat newer_chat quit"
+  do index = 1 to words(actions)
+    action = word(actions, index)
+    if action = "quit" then do
+      rc = session.register_command(.uicommand("campaign.quit", "quit", "root", "ui.close.requested", "q"))
+      iterate
+    end
+    rc = session.register_event("campaign." || action || ".requested")
+    rc = session.register_command(.uicommand("campaign." || action, action, "root", "campaign." || action || ".requested", ""))
+  end
+  rc = session.register_event("campaign.staff.interpreted", '{"response":{"type":"string","required":true,"maxLength":8192}}', "completion")
+  rc = session.register_effect("campaign.staff.interpret", "campaign.llm", '{"prompt":{"type":"string","required":true,"maxLength":32768}}', "campaign.staff.interpreted")
+  rc = session.register_event("campaign.clock.pulsed", "{}", "completion")
+  rc = session.register_effect("campaign.clock.wait", "campaign.clock", "{}", "campaign.clock.pulsed")
+  return session
+
+frontier_client_feature: class implements .uicomponent
+  _client = .frontier_client
+  _staff = .frontier_staff_client
+  _snapshot = .string
+  _chat = .string
+  _cursor = .int
+  _draft = .string
+  _sent_draft = .string
+  _notice = .string
+  _staff_pending = .int
+  _clock_pending = .int
+  _selected_order = .int
+  _selected_report = .int
+  _selected_alert = .int
+  _alert_latest = .int
+  _chat_before = .int
+  _chat_stack = .int[]
+  _chat_stack_count = .int
+  _docket_active = .string
+  _region_active = .string
+  _review_id = .string
+  _review_text = .string
+  _review_seen = .int
+
+  *: factory
+    arg client = .frontier_client, staff = .frontier_staff_client
+    _client = client; _staff = staff
+    _snapshot = ""; _chat = ""; _cursor = 0; _draft = ""; _sent_draft = ""
+    _notice = "Connecting to headquarters."; _staff_pending = 0; _clock_pending = 0
+    _selected_order = 0; _selected_report = 0; _selected_alert = 0; _alert_latest = 0
+    _chat_before = 0; _chat_stack_count = 0
+    _docket_active = "hq.orders"; _region_active = "hq.chat"
+    _review_id = ""; _review_text = ""; _review_seen = 1
+    return
+
+  refresh: method = .void
+    reply = _client.request("snapshot")
+    if jsonget(reply, "status") \= "ok" then do
+      _notice = "Headquarters link unavailable: " || jsonget(reply, "code") || ". Refresh to reconnect."
+      return
+    end
+    _snapshot = jsonget(reply, "result")
+    _cursor = jsonget(_snapshot, "cursor") as .int
+    alert_count = jsoncount(_snapshot, "alerts.alerts")
+    if alert_count > 0 then do
+      alert_path = "alerts.alerts[" || alert_count || "]"
+      latest = jsonget(_snapshot, alert_path || ".id") as .int
+      if latest > _alert_latest & jsonget(_snapshot, alert_path || ".acknowledged") = "false" then do
+        _selected_alert = latest; _docket_active = "hq.alerts"
+      end
+      _alert_latest = max(_alert_latest, latest)
+    end
+    page = _client.request("chat.page", '{"before":' || _chat_before || ',"limit":4}')
+    if jsonget(page, "status") = "ok" then _chat = jsonget(page, "result")
+    proposal = jsonget(_snapshot, "proposal")
+    id = ""
+    if jsontype(proposal, "") = "object" & jsonget(proposal, "status") = "ready" then
+      id = "proposal." || jsonget(proposal, "id") || "." || jsonget(proposal, "revision")
+    if id \= _review_id then do
+      _review_id = id; _review_seen = 1
+      if id \= "" then _region_active = "hq.review"
+    end
+    _review_text = ""
+    if id \= "" then _review_text = frontier_proposal_text(proposal)
+    if _notice = "Connecting to headquarters." then _notice = "Headquarters connected. Ask staff at any time."
+    return
+
+  poll: method = .void
+    if _snapshot = "" then do
+      call refresh()
+      return
+    end
+    events = _client.request("events", '{"after":' || _cursor || ',"limit":8}')
+    if jsonget(events, "status") \= "ok" then do
+      _notice = "Headquarters link interrupted. Refresh to reconnect."
+      return
+    end
+    if (jsonget(events, "result.latest_cursor") as .int) > _cursor then call refresh()
+    return
+
+  clock_wait: method = .uieffects
+    effects = .uieffects()
+    if _clock_pending then return effects
+    call effects.add(.uimessage("campaign.clock.wait", .uipayload(), "root", "effect"))
+    _clock_pending = 1
+    return effects
+
+  staff_effect: method = .uieffects
+    arg prompt = .string
+    effects = .uieffects()
+    body = .uipayload()
+    call body.put_text("prompt", prompt)
+    call effects.add(.uimessage("campaign.staff.interpret", body, "root", "effect"))
+    return effects
+
+  update: method = .uieffects
+    arg event = .uimessage
+    payload = .string; receipt = .string
+    effects = .uieffects()
+    name = event.name()
+    if name = "ui.ready" then do
+      call refresh()
+      return clock_wait()
+    end
+    if name = "campaign.clock.pulsed" then do
+      _clock_pending = 0
+      call poll()
+      return clock_wait()
+    end
+    if name = "widget.value.changed" | name = "widget.value.committed" then do
+      if event.body().text("node") = "hq.composer" then _draft = event.body().text("value")
+    end
+    else if name = "widget.selection.changed" then do
+      node = event.body().text("node")
+      selected = event.body().texts("items")
+      if selected[1] \= "" then do
+        if node = "hq.workspace" then _region_active = selected[1]
+        else if node = "hq.dockets" then _docket_active = selected[1]
+        else if node = "hq.orders.list" then _selected_order = substr(selected[1], 7) as .int
+        else if node = "hq.reports.list" then _selected_report = substr(selected[1], 8) as .int
+        else if node = "hq.alerts.list" then _selected_alert = substr(selected[1], 7) as .int
+      end
+    end
+    else if name = "ui.content.presented" then do
+      matched = event.body().text("node") = "hq.proposal" & event.body().text("content_id") = _review_id
+      matched = matched & event.body().integer("revision") = 1 & event.body().integer("start") <= _review_seen
+      if matched then
+        _review_seen = max(_review_seen, event.body().integer("end"))
+    end
+    else if name = "campaign.send.requested" then do
+      if _staff_pending then _notice = "Staff is still considering the previous message."
+      else if _draft = "" then _notice = "Write a question or instruction first."
+      else do
+        active = jsonget(_snapshot, "proposal")
+        revise_id = 0; revise_revision = 0
+        if jsonget(active, "status") = "ready" then do
+          revise_id = jsonget(active, "id") as .int
+          revise_revision = jsonget(active, "revision") as .int
+        end
+        request = _staff.consult(_draft, 0, revise_id, revise_revision)
+        if jsonget(request, "status") \= "request" then _notice = "Staff consultation unavailable: " || jsonget(request, "code")
+        else do
+          _sent_draft = _draft; _staff_pending = 1
+          _chat_before = 0; _chat_stack_count = 0
+          _notice = "Staff is considering the message; the game clock remains independent."
+          call refresh()
+          return staff_effect(jsonget(request, "prompt"))
+        end
+      end
+    end
+    else if name = "campaign.staff.interpreted" then do
+      if _staff_pending then do
+        result = _staff.accept(event.body().text("response"))
+        if jsonget(result, "status") = "request" then return staff_effect(jsonget(result, "prompt"))
+        _staff_pending = 0
+        if jsonget(result, "status") = "reply" then do
+          if _draft = _sent_draft then _draft = ""
+          panel = jsonget(result, "response.display.panel")
+          if panel = "disposition" then _region_active = "hq.disposition"
+          else if wordpos(panel, "orders reports alerts") > 0 then do
+            _region_active = "hq.dockets"
+            _docket_active = "hq." || panel
+          end
+          _notice = "Staff answered."
+          if jsonget(result, "proposal") \= "null" then _notice = "Staff proposed orders. Read the exact proposal before approval."
+        end
+        else _notice = "Staff reply could not be admitted: " || jsonget(result, "code")
+        call refresh()
+      end
+    end
+    else if name = "ui.effect.failed" then do
+      if _staff_pending then do
+        call _staff.cancel()
+        _staff_pending = 0
+        _notice = "Staff model unavailable. Your draft remains in the composer; retry when ready."
+      end
+    end
+    else if name = "campaign.approve.requested" | name = "campaign.discard.requested" then do
+      proposal = jsonget(_snapshot, "proposal")
+      if _review_id = "" then _notice = "No current proposal is ready."
+      else if name = "campaign.approve.requested" & _review_seen <= length(_review_text) then _notice = "Read the complete exact proposal before approval."
+      else do
+        type = "proposal.approve"
+        if name = "campaign.discard.requested" then type = "proposal.discard"
+        payload = '{"id":' || jsonget(proposal, "id") || ',"revision":' || jsonget(proposal, "revision") || '}'
+        receipt = _client.request(type, payload, rxid..uuid4())
+        if jsonget(receipt, "status") = "ok" then _notice = "Proposal " || jsonget(receipt, "result.status") || "."
+        else _notice = "Proposal refused: " || jsonget(receipt, "code")
+        call refresh()
+      end
+    end
+    else if wordpos(name, "campaign.step.requested campaign.pause.requested campaign.resume.requested") > 0 then do
+      operation = "clock.step"
+      if name = "campaign.pause.requested" then operation = "clock.pause"
+      if name = "campaign.resume.requested" then operation = "clock.resume"
+      payload = '{"revision":' || jsonget(_snapshot, "clock.revision") || '}'
+      receipt = _client.request(operation, payload, rxid..uuid4())
+      if jsonget(receipt, "status") \= "ok" then _notice = "Clock request refused: " || jsonget(receipt, "code")
+      call refresh()
+    end
+    else if name = "campaign.refresh.requested" then call refresh()
+    else if name = "campaign.acknowledge.requested" then do
+      alert = frontier_selected_record(jsonget(_snapshot, "alerts"), "alerts", _selected_alert)
+      if alert = "" then _notice = "Select an alert first."
+      else if jsonget(alert, "acknowledged") = "true" then _notice = "That alert is already acknowledged."
+      else do
+        payload = '{"id":' || jsonget(alert, "id") || ',"revision":' || jsonget(alert, "revision") || '}'
+        receipt = _client.request("alerts.ack", payload, rxid..uuid4())
+        if jsonget(receipt, "status") = "ok" then _notice = "Alert acknowledged; staff and headquarters can continue."
+        else _notice = "Alert acknowledgement refused: " || jsonget(receipt, "code")
+        call refresh()
+      end
+    end
+    else if name = "campaign.older_chat.requested" then do
+      older = jsonget(_chat, "next_before")
+      if older \= "" & older \= "0" then do
+        _chat_stack_count = _chat_stack_count + 1
+        _chat_stack[_chat_stack_count] = _chat_before
+        _chat_before = older as .int
+        call refresh()
+      end
+    end
+    else if name = "campaign.newer_chat.requested" then do
+      if _chat_stack_count > 0 then do
+        _chat_before = _chat_stack[_chat_stack_count]
+        _chat_stack_count = _chat_stack_count - 1
+        call refresh()
+      end
+    end
+    else if name = "ui.close.requested" then call effects.add(.uimessage("ui.close", .uipayload(), event.target(), "effect"))
+    return effects
+
+  view: method = .uiview
+    result = .uiview_impl("The Three Claims | Headquarters")
+    briefing = jsonget(_snapshot, "briefing")
+    side = jsonget(_snapshot, "side")
+    label = "Union"
+    if side = "2" then label = "League"
+    mode = jsonget(_snapshot, "clock.mode")
+    clock = "Tick " || jsonget(_snapshot, "tick") || " | " || mode
+    if jsonget(_snapshot, "clock.running") = "true" then clock = clock || " | running"
+    else clock = clock || " | paused"
+    open_alerts = 0
+    do index = 1 to jsoncount(_snapshot, "alerts.alerts")
+      if jsonget(_snapshot, "alerts.alerts[" || index || "].acknowledged") = "false" then open_alerts = open_alerts + 1
+    end
+    if open_alerts > 0 then clock = clock || " | " || open_alerts || " new alert(s)"
+    call result.add_statusbar("hq.status", label || " HQ | " || clock)
+    call result.set_properties("hq.status", '{"tone":"friendly"}')
+    call result.add_label("hq.notice", _notice, "below", "hq.status")
+    call result.set_properties("hq.notice", '{"tone":"warning"}')
+    if _snapshot = "" then do
+      call result.add_button("hq.refresh", "Reconnect", "campaign.refresh", "r", "below", "hq.notice")
+      call result.add_button("hq.quit", "Quit", "campaign.quit", "q", "below", "hq.refresh")
+      return result
+    end
+    call result.add_group("hq.workspace", "Headquarters workspace", "below", "hq.notice")
+    call result.set_properties("hq.workspace", '{"layout":"responsive","minWidth":35,"minHeight":10,"grow":1,"gap":1,"active":' || jsonquote(_region_active) || '}')
+
+    call result.add_group("hq.disposition", "Disposition", "below", "hq.workspace")
+    call result.set_properties("hq.disposition", '{"parent":"hq.workspace","layout":"column","minWidth":26,"minHeight":8,"grow":1}')
+    call result.add_document("hq.friendly", frontier_friendly_document(briefing), "below", "hq.disposition")
+    call result.set_properties("hq.friendly", '{"parent":"hq.disposition","scroll":true,"follow":"anchor","contentId":"friendly","revision":' || jsonget(_snapshot, "tick") || ',"tone":"friendly"}')
+    call result.add_document("hq.enemy", frontier_enemy_document(briefing), "below", "hq.friendly")
+    call result.set_properties("hq.enemy", '{"parent":"hq.disposition","scroll":true,"follow":"anchor","contentId":"enemy","revision":' || jsonget(_snapshot, "tick") || ',"tone":"enemy"}')
+
+    call result.add_group("hq.chat", "Staff conversation", "below", "hq.disposition")
+    call result.set_properties("hq.chat", '{"parent":"hq.workspace","layout":"column","minWidth":38,"minHeight":10,"grow":2}')
+    call result.add_document("hq.transcript", frontier_chat_document(_chat), "below", "hq.chat")
+    chat_follow = "tail"
+    if _chat_before > 0 then chat_follow = "anchor"
+    call result.set_properties("hq.transcript", '{"parent":"hq.chat","scroll":true,"follow":' || jsonquote(chat_follow) || ',"contentId":' || jsonquote("chat." || _chat_before) || ',"revision":' || jsonget(_snapshot, "chat_total") || ',"role":"log"}')
+    call result.add_group("hq.chat.pages", "Conversation pages", "below", "hq.transcript")
+    call result.set_properties("hq.chat.pages", '{"parent":"hq.chat","layout":"row","minHeight":2}')
+    call result.add_button("hq.chat.older", "Older chat", "campaign.older_chat", "[", "below", "hq.chat.pages")
+    call result.set_properties("hq.chat.older", '{"parent":"hq.chat.pages","disabled":' || frontier_boolean(jsonget(_chat, "next_before") = "0") || '}')
+    call result.add_button("hq.chat.newer", "Newer chat", "campaign.newer_chat", "]", "right", "hq.chat.older")
+    call result.set_properties("hq.chat.newer", '{"parent":"hq.chat.pages","disabled":' || frontier_boolean(_chat_stack_count = 0) || '}')
+    call result.add_label("hq.compose.hint", "To staff: Enter adds a line. Tab to Send.", "below", "hq.chat.pages")
+    call result.set_properties("hq.compose.hint", '{"parent":"hq.chat","tone":"muted"}')
+    call result.add_textarea("hq.composer", _draft, "below", "hq.compose.hint")
+    call result.set_properties("hq.composer", '{"parent":"hq.chat","label":"Message to staff","maxLength":512,"focus":true}')
+    call result.add_button("hq.send", "Send to staff", "campaign.send", "s", "below", "hq.composer")
+    call result.set_properties("hq.send", '{"parent":"hq.chat","disabled":' || frontier_boolean(_staff_pending) || '}')
+
+    call result.add_group("hq.dockets", "Orders and reports", "below", "hq.chat")
+    call result.set_properties("hq.dockets", '{"parent":"hq.workspace","layout":"deck","active":' || jsonquote(_docket_active) || ',"minWidth":28,"minHeight":8,"grow":1}')
+    call result.add_group("hq.orders", "Sent orders", "below", "hq.dockets")
+    call result.set_properties("hq.orders", '{"parent":"hq.dockets","layout":"column"}')
+    rc = result.add_collection("hq.orders.list", frontier_collection(briefing, "sent_orders", _selected_order), "below", "hq.orders")
+    call result.set_properties("hq.orders.list", '{"parent":"hq.orders"}')
+    detail = frontier_order_detail(frontier_selected_record(briefing, "sent_orders", _selected_order))
+    call result.add_document("hq.orders.detail", frontier_document(detail), "below", "hq.orders.list")
+    call result.set_properties("hq.orders.detail", '{"parent":"hq.orders","scroll":true,"follow":"anchor","contentId":"order-detail","revision":0}')
+    call result.add_group("hq.reports", "Received reports", "below", "hq.orders")
+    call result.set_properties("hq.reports", '{"parent":"hq.dockets","layout":"column"}')
+    rc = result.add_collection("hq.reports.list", frontier_collection(jsonget(_snapshot, "reports"), "reports", _selected_report), "below", "hq.reports")
+    call result.set_properties("hq.reports.list", '{"parent":"hq.reports"}')
+    detail = frontier_report_detail(frontier_selected_record(jsonget(_snapshot, "reports"), "reports", _selected_report))
+    call result.add_document("hq.reports.detail", frontier_document(detail), "below", "hq.reports.list")
+    call result.set_properties("hq.reports.detail", '{"parent":"hq.reports","scroll":true,"follow":"anchor","contentId":"report-detail","revision":0}')
+    call result.add_group("hq.alerts", "Alerts", "below", "hq.reports")
+    call result.set_properties("hq.alerts", '{"parent":"hq.dockets","layout":"column"}')
+    alerts_page = jsonget(_snapshot, "alerts")
+    rc = result.add_collection("hq.alerts.list", frontier_alert_collection(alerts_page, _selected_alert), "below", "hq.alerts")
+    call result.set_properties("hq.alerts.list", '{"parent":"hq.alerts"}')
+    alert = frontier_selected_record(alerts_page, "alerts", _selected_alert)
+    alert_detail = alert
+    if alert_detail = "" then alert_detail = "Select an alert to read its reason."
+    call result.add_document("hq.alerts.detail", frontier_document(alert_detail), "below", "hq.alerts.list")
+    call result.set_properties("hq.alerts.detail", '{"parent":"hq.alerts","scroll":true,"follow":"anchor","contentId":"alert-detail","revision":0}')
+    call result.add_button("hq.alerts.ack", "Acknowledge alert", "campaign.acknowledge", "k", "below", "hq.alerts.detail")
+    call result.set_properties("hq.alerts.ack", '{"parent":"hq.alerts","disabled":' || frontier_boolean(alert = "" | jsonget(alert, "acknowledged") = "true") || '}')
+
+    if _review_id \= "" then do
+      call result.add_group("hq.review", "Exact proposal", "below", "hq.workspace")
+      call result.set_properties("hq.review", '{"parent":"hq.workspace","layout":"column","minWidth":38,"minHeight":8,"grow":1}')
+      call result.add_document("hq.proposal", frontier_document(_review_text), "below", "hq.review")
+      call result.set_properties("hq.proposal", '{"parent":"hq.review","scroll":true,"follow":"anchor","contentId":' || jsonquote(_review_id) || ',"revision":1}')
+      call result.add_button("hq.approve", "Approve complete proposal", "campaign.approve", "a", "below", "hq.proposal")
+      can_approve = _review_seen > length(_review_text) & length(_review_text) <= 44000
+      call result.set_properties("hq.approve", '{"parent":"hq.review","disabled":' || frontier_boolean(\can_approve) || '}')
+      call result.add_button("hq.discard", "Discard proposal", "campaign.discard", "x", "below", "hq.approve")
+      call result.set_properties("hq.discard", '{"parent":"hq.review"}')
+    end
+    call result.add_group("hq.controls", "Game controls", "below", "hq.workspace")
+    call result.set_properties("hq.controls", '{"layout":"row","minHeight":2}')
+    call result.add_button("hq.step", "Next tick", "campaign.step", "n", "below", "hq.controls")
+    call result.set_properties("hq.step", '{"parent":"hq.controls","disabled":' || frontier_boolean(jsonget(_snapshot, "clock.can_step") \= "true") || '}')
+    call result.add_button("hq.pause", "Pause", "campaign.pause", "p", "right", "hq.step")
+    call result.set_properties("hq.pause", '{"parent":"hq.controls","disabled":' || frontier_boolean(jsonget(_snapshot, "clock.can_pause") \= "true") || '}')
+    call result.add_button("hq.resume", "Resume", "campaign.resume", "r", "right", "hq.pause")
+    call result.set_properties("hq.resume", '{"parent":"hq.controls","disabled":' || frontier_boolean(jsonget(_snapshot, "clock.can_resume") \= "true") || '}')
+    call result.add_button("hq.refresh", "Refresh", "campaign.refresh", "f", "right", "hq.resume")
+    call result.set_properties("hq.refresh", '{"parent":"hq.controls"}')
+    call result.add_button("hq.quit", "Quit", "campaign.quit", "q", "right", "hq.refresh")
+    call result.set_properties("hq.quit", '{"parent":"hq.controls"}')
+    return result

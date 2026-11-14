@@ -1,0 +1,60 @@
+/* Bootstrap/validation only: dynamic campaign shape execution is separate. */
+options levelg
+namespace space_campaign_scenario_test
+import rxfnsb
+import rxjson
+import space_campaign_scenario
+import space_campaign_scenario_contract
+
+arg paths = .string[]
+call check(paths[0] = 2, "scenario fixture needs the two maintained script paths")
+first = .frontier_scenario(readbinary(paths[1]), "scenarios/three-claims.rxs")
+second = .frontier_scenario(readbinary(paths[2]), "scenarios/courier-crossing.rxs")
+call check(first.ready(), "default bootstrap: " || first.code() || " " || first.error())
+call check(second.ready(), "alternate bootstrap: " || second.code() || " " || second.error())
+manifest = first.manifest()
+call check(jsoncount(manifest, "systems") = 5 & jsoncount(manifest, "formations") = 4 & jsoncount(manifest, "hulls") = 12, "default scenario changed its declared shape")
+call check(jsoncount(second.manifest(), "systems") = 4 & jsoncount(second.manifest(), "formations") = 2 & jsoncount(second.manifest(), "hulls") = 4, "alternate scenario did not retain its different shape")
+call check(jsonget(second.manifest(), "hulls[2].id") = "205" & jsonget(second.manifest(), "hulls[4].formation") = "22", "stable identities were inferred from array positions")
+restored = .frontier_scenario.resolved(first.record())
+call check(restored.ready() & restored.manifest() = manifest & restored.record() = first.record(), "saved resolved bootstrap did not restore exact provenance and manifest")
+
+bad = .frontier_scenario("return RANDOM()" as .binary, "forbidden-random")
+call check(\bad.ready() & bad.code() = "SC_SCRIPT_CAPABILITY" & bad.record() = "", "ambient random was executed or published a partial bootstrap")
+bad = .frontier_scenario("if 0 then x=TIME(); return '{}'" as .binary, "forbidden-dead-clock")
+call check(\bad.ready() & bad.code() = "SC_SCRIPT_CAPABILITY", "unreachable clock call bypassed recognized-tree capability validation")
+bad = .frontier_scenario("return QUEUED()" as .binary, "forbidden-queue")
+call check(\bad.ready() & bad.code() = "SC_SCRIPT_CAPABILITY", "ambient queue access was permitted")
+bad = .frontier_scenario("say 'unrequested output'; return '{}'" as .binary, "forbidden-output")
+call check(\bad.ready() & bad.code() = "SC_SCRIPT_CAPABILITY", "SAY bypassed the one-result contract")
+bad = .frontier_scenario("do forever; nop; end; return '{}'" as .binary, "fuel")
+call check(\bad.ready() & bad.code() = "RS_FUEL" & bad.record() = "", "infinite bootstrap escaped its execution budget")
+bad = .frontier_scenario("return COPIES('x',262145)" as .binary, "value-limit")
+call check(\bad.ready() & bad.code() = "RS_VALUE_LIMIT", "expanding bootstrap value exceeded its allowance")
+bad = .frontier_scenario("return 7" as .binary, "wrong-result-type")
+call check(\bad.ready() & bad.code() = "SC_MANIFEST_TYPE", "non-string RETURN became a manifest")
+bad = .frontier_scenario("return manifest" as .binary, "fresh-context")
+call check(\bad.ready() & bad.code() = "RS_UNDEFINED", "bootstrap retained another execution's local variables")
+bad = .frontier_scenario('ff'x as .binary, "invalid-utf8")
+call check(\bad.ready() & bad.code() \= "" & length(bad.error()) <= 512, "invalid source lacked a bounded failure")
+
+bad_manifest = changestr('"id":1,"name":"Aster"', manifest, '"id":"1","name":"Aster"')
+call check(bad_manifest \= manifest & space_campaign_scenario_contract..frontier_scenario_error(bad_manifest) \= "", "string system identity was coerced into an integer")
+bad_manifest = changestr('"flagship":1', manifest, '"flagship":7')
+call check(bad_manifest \= manifest & space_campaign_scenario_contract..frontier_scenario_error(bad_manifest) \= "", "opposing flagship was accepted into a formation")
+bad_manifest = changestr('"from":1,"to":2,"ticks":4', manifest, '"from":1,"to":99,"ticks":4')
+call check(bad_manifest \= manifest & space_campaign_scenario_contract..frontier_scenario_error(bad_manifest) \= "", "unknown route endpoint was admitted")
+bad_manifest = changestr('"seed":0', manifest, '"seed":0,"seed":17')
+call check(space_campaign_scenario_contract..frontier_scenario_error(bad_manifest) \= "", "duplicate manifest key was admitted")
+bad_manifest = changestr('"id":13,"side":1', manifest, '"id":1,"side":1')
+call check(bad_manifest \= manifest & space_campaign_scenario_contract..frontier_scenario_error(bad_manifest) \= "", "monitor identity duplicated a mobile hull")
+call check(first.manifest() = manifest & first.ready(), "invalid independent bootstraps changed a prepared manifest")
+
+say "PASS: restricted deterministic scenario bootstrap and atomic manifest validation"
+exit 0
+
+check: procedure = .void
+  arg condition = .int, message = .string
+  if condition then return
+  say "FAIL:" message
+  exit 1

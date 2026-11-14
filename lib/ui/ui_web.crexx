@@ -20,11 +20,14 @@ capabilities: procedure = .uicapabilities
   call caps.enable("scene.unit")
   call caps.enable("ui.pointer")
   call caps.enable("ui.keyboard")
+  call caps.enable("ui.collections")
+  call caps.enable("ui.scroll")
+  call caps.enable("ui.text")
   return caps
 
 /** Bounded browser form and scene operation profile. */
 operations: procedure = .uioperations
-  return .uioperations("form.label form.statusbar form.line form.input form.textarea form.button form.group form.document form.link form.properties form.scene scene.rect scene.edge scene.tile scene.unit input.pointer input.keyboard")
+  return .uioperations("form.label form.statusbar form.line form.input form.textarea form.button form.group form.document form.collection form.layout form.link form.properties form.scene scene.rect scene.edge scene.tile scene.unit input.pointer input.keyboard input.selection input.scroll input.content.presented")
 
 webdriver: class implements .uidriver
   _session = .uisession
@@ -54,6 +57,7 @@ webdriver: class implements .uidriver
   run: method = .int
     arg session = .uisession
     body = .uipayload
+    node = .string; current = .uiview; index = .int; row = .int; valid = .int
     _session = session
     _operations = operations()
     _revision = 0
@@ -107,6 +111,96 @@ webdriver: class implements .uidriver
               rc = _session.post(.uimessage("widget.value.committed", body))
               leave
             end
+          end
+        end
+      end
+      else if kind = "selection" | kind = "activation" then do
+        node = jsonget(wire, "node")
+        current = _session.view()
+        if jsontype(wire, "node") = "string" then do
+          do index = 1 to current.count()
+            if current.node_id(index) \= node | wordpos(current.node_kind(index), "collection group") = 0 then iterate
+            if kind = "activation" & current.node_kind(index) = "group" then leave
+            if kind = "selection" & (jsontype(wire, "items") \= "array" | jsoncount(wire, "items") \= 1) then leave
+            item = jsonget(wire, "item")
+            if kind = "selection" then item = jsonget(wire, "items[1]")
+            if item = "" | length(item) > 128 then leave
+            found = 0
+            if current.node_kind(index) = "collection" then do
+              collection = current.node_value(index)
+              do row = 1 to jsoncount(collection, "items")
+                if jsonget(collection, "items[" || row || "].id") = item then found = 1
+              end
+            end
+            else do
+              do row = 1 to current.count()
+                if current.node_id(row) = item & jsonget(current.node_properties(row), "parent") = node then found = 1
+              end
+            end
+            if \found then leave
+            body = .uipayload()
+            call body.put_text("node", node)
+            if kind = "selection" then do
+              items = .string[]
+              items[1] = item
+              call body.put_texts("items", items)
+              rc = _session.post(.uimessage("widget.selection.changed", body))
+            end
+            else do
+              call body.put_text("item", item)
+              rc = _session.post(.uimessage("widget.item.activated", body))
+            end
+            leave
+          end
+        end
+      end
+      else if kind = "scroll" then do
+        node = jsonget(wire, "node")
+        delta = jsonget(wire, "y")
+        current = _session.view()
+        valid = jsontype(wire, "node") = "string" & jsontype(wire, "y") = "number"
+        valid = valid & datatype(delta, "W") & length(delta) <= 6
+        if valid then do
+          do index = 1 to current.count()
+            if current.node_id(index) = node & wordpos(current.node_kind(index), "document collection") > 0 then do
+              body = .uipayload()
+              call body.put_text("node", node)
+              call body.put_integer("x", 0)
+              call body.put_integer("y", delta as .int)
+              call body.put_text("unit", "lines")
+              rc = _session.post(.uimessage("ui.scrolled", body))
+              leave
+            end
+          end
+        end
+      end
+      else if kind = "presented" then do
+        node = jsonget(wire, "node")
+        content_id = jsonget(wire, "content_id")
+        revision = jsonget(wire, "revision")
+        start = jsonget(wire, "start")
+        finish = jsonget(wire, "end")
+        current = _session.view()
+        valid = jsontype(wire, "node") = "string" & jsontype(wire, "content_id") = "string"
+        valid = valid & jsontype(wire, "revision") = "number" & jsontype(wire, "start") = "number"
+        valid = valid & jsontype(wire, "end") = "number" & datatype(revision, "W")
+        valid = valid & datatype(start, "W") & datatype(finish, "W")
+        valid = valid & length(revision) <= 9 & length(start) <= 5 & length(finish) <= 5
+        if valid then do
+          do index = 1 to current.count()
+            if current.node_id(index) \= node | current.node_kind(index) \= "document" then iterate
+            properties = current.node_properties(index)
+            if jsonget(properties, "contentId") \= content_id | jsonget(properties, "revision") \= revision then leave
+            source = document_text(current.node_value(index))
+            if (start as .int) < 1 | (finish as .int) <= (start as .int) | (finish as .int) > length(source) + 1 then leave
+            body = .uipayload()
+            call body.put_text("node", node)
+            call body.put_text("content_id", content_id)
+            call body.put_integer("revision", revision as .int)
+            call body.put_integer("start", start as .int)
+            call body.put_integer("end", finish as .int)
+            rc = _session.post(.uimessage("ui.content.presented", body))
+            leave
           end
         end
       end
@@ -252,7 +346,7 @@ webdriver: class implements .uidriver
       if index > 1 then nodes = nodes || ","
       nodes = nodes || '{"kind":' || jsonquote(view.node_kind(index)) || ',"id":' || jsonquote(view.node_id(index)) || ',"text":' || jsonquote(view.node_text(index)) || ',"action":' || jsonquote(view.node_action(index)) || ',"row":' || view.node_row(index) || ',"column":' || view.node_column(index)
       nodes = nodes || ',"properties":' || jsonquote(view.node_properties(index))
-      if wordpos(view.node_kind(index), "input textarea document link") > 0 then nodes = nodes || ',"value":' || jsonquote(view.node_value(index))
+      if wordpos(view.node_kind(index), "input textarea document collection link") > 0 then nodes = nodes || ',"value":' || jsonquote(view.node_value(index))
       if view.node_kind(index) = "scene" then
         nodes = nodes || ',"scenePacket":' || jsonquote(view.node_value(index)) || ',"sceneFull":' || jsonquote(_scene.frame())
       nodes = nodes || '}'

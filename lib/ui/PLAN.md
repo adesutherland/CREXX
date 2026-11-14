@@ -5,7 +5,8 @@ development profile; AC01–08 and AC14–16 verified in that profile. STEP08 ha
 a protected hosted pilot and a local static-browser proof; delivery and
 cross-route qualification remain open. STEP09 has a deployed protected answer
 workspace; its browser-local generation route remains open. STEP09–11,
-AC09–13 and AC17 remain open.
+AC09–13 and AC17 remain open. STEP14/AC18 add the approved responsive
+workspace under Three Claims SC-STEP33; implementation and qualification remain open.
 This is the authoritative UI expansion plan. The
 [portfolio roadmap](../../docs/ROADMAP.md) owns Release 1 ordering and the
 January platform freeze; this plan does not change that baseline.
@@ -65,6 +66,7 @@ below abbreviate the stable `UIX-ACnn` and `UIX-Dnn` IDs.
 | **UIX-STEP11** Local-write assessment | STEP08 and STEP10 evidence | Assess D14 browser corpus writes with the RAG owner and make a separate implementation decision from concrete evidence. | AC13 | todo |
 | **UIX-STEP12** Application effects | STEP02–05; may run beside STEP08–10 | Prove D15 independent graph/map application effects on the shared lifecycle; keep repository and conflict policy application-owned. | AC14 | done |
 | **UIX-STEP13** Application packages | STEP04–05 and STEP12 | Define D16 package declarations and host assembly; preflight two applications for contract, capabilities and assets, and document installation. | AC15 | done |
+| **UIX-STEP14** Responsive semantic workspace | STEP02–05; Three Claims SC-STEP33 | Extend bounded groups/decks, independently scrollable documents/collections, multiline editing, semantic tones and presentation observations; qualify ANSI and browser projections with one generic fixture before the game workspace. | AC06, AC08, AC18 | in progress |
 
 At the start of STEP08–10, place retrieval, provider and cache delivery
 criteria in the owning RAG/application plan; AC09–12 cover only UI service and
@@ -99,6 +101,65 @@ sanitizer and delivery QA belong to named milestones under repository policy.
 | **UIX-AC15** | Two independently authored example applications produce versioned package declarations and selected native/browser artifacts without UI-core source edits. For each selected host route, verify entry composition, UI contract compatibility, dependencies/assets, required operation preflight and application-owned optional fallback; reject an incompatible package or missing required asset/capability before starting its session. Document package contents and route-specific build/install steps. Runtime hot loading is not required. | verified in selected macOS ARM64 profile |
 | **UIX-AC16** | A separately authored Level G process designer shows a bounded linear graph and an editable Name, Owner and Notes form for the selected step. Add/remove/reorder/select steps, keep edges and form values synchronized, and support undo/redo with one authoritative in-memory model. GTK and both browser routes project the graph; ANSI provides a usable semantic list. The same form edits work on all four routes, with malformed, stale or oversized edits refused without corrupting state. Compare independent transition expectations, inspect representative RXAS and run focused real-host interaction and close checks. | verified in selected macOS ARM64 profile |
 | **UIX-AC17** | Stephen can open a versioned static HTTPS site and run all three read-only routes locally after a validated serving-bundle download, without an installed tool or a query server; a separate access-controlled Google HTTPS route runs the same comparison in native `rxvm` with no browser corpus transfer. Verify both against the same RAG snapshot/model profile and citations, including wrong/missing asset, unsupported browser/GPU fallback, provider failure, cold start, bounded concurrency, cancellation, source-link safety and no corpus writes. Record actual bundle bytes/load time and hosted CPU/memory/latency/gross cost before setting deployment limits; credits are reported separately. Public distribution and hosted access are distinct release checks. | open; delivery qualification |
+| **UIX-AC18** | One domain-free semantic fixture composes nested responsive groups/decks, bounded documents/collections and a multiline editor on ANSI/browser. Actual width and height select useful wide, intermediate, narrow and short arrangements without an 80-column rule. Verify independent scrolling and stable source anchors, selection, focus, caret/draft and unread/tail policy across resize/progress; keyboard/mouse parity, disabled controls, stale press cancellation, exact revision-bound visible-content observations and whole-view refusal retaining the previous frame. A Three Claims public-UI LLM/human witness remains game acceptance 48 rather than a toolkit fixture result. | open |
+
+### Responsive workspace contract (STEP14)
+
+This is an additive view contract; existing flat root/below/right consumers retain
+their projection. Application state, command admission, proposal approval and
+domain records remain outside the renderer. Implement in coherent stages:
+(1) shared bounded validation/builders and nested allocation/decks;
+(2) semantic documents/collections with per-region scrolling and visible ranges;
+(3) multiline editor, tones, focus/reveal and host input/lifecycle;
+(4) browser projection and the game consumer, followed by focused integrated
+witnesses. Sol 6 owns builds/execution; Sol 6.1 owns implementation/source review.
+
+Groups accept parent, layout (column/row/responsive/deck), minWidth (1–240
+character measures), minHeight (1–120 line measures), grow (0–32), gap (0–4)
+and active (direct-child ID). Responsive groups use a row when child minima fit,
+otherwise a column when their minimum heights fit, otherwise a deck. The host
+uses physical metrics; semantic content/actions agree across hosts without
+requiring identical breakpoints or pixels. A deck retains a selected stable
+child and uses widget.selection.changed with that child in items.
+
+Documents retain bounded semantic blocks/runs (49152 scalars, 64 blocks, 512
+runs), including optional per-run semantic tone; scroll=true and follow=tail/anchor describe independent scrolling.
+contentId (at most 128 scalars) and revision (0–999999999) bind presentation
+observations. Runs concatenate and blocks join with one LF to form the logical
+text; ui.content.presented reports 1-based half-open scalar ranges only after a
+successful projection. These are visible-content observations, not evidence of
+human reading or domain authority. Applications validate exact identities and
+track required coverage; malformed/stale/hidden ranges cannot arm approval.
+
+Collections carry {items:[{id,text,tone?}],selected}, at most 64 distinct items,
+4096 scalars per text and 49152 total. Selection/activation uses existing stable
+item events. Textarea retains the 1024-scalar value/maximum contract, Enter
+inserts LF and a separate ordinary button sends. Semantic tones are neutral,
+busy, waiting, done, answer, error, friendly, enemy, muted and warning; color
+never supplies the only distinction. Focus is a stable target string; legacy
+focus=true means the current node. No raw style, VT or application schemas enter
+this contract.
+
+Preserve per-region source anchor, draft/caret, selection and focus during
+resize. Tail-follow applies only while already at the end; otherwise retain
+position and signal new content. Wheel targets the pointer region, Page keys
+the focused region; paste never invokes shortcuts. Resize/view replacement
+cancels outstanding pointer activation. Whole-view validation precedes frame
+replacement; unsupported views give typed refusal and one application fallback.
+Below a usable viewport, preserve state and allow close without activation.
+Selected normal development checks and representative RXAS precede each freeze;
+full campaign/platform/sanitizer acceptance remains in the existing milestones.
+
+The responsive development repair keeps document extents faithful to original
+text, groups relative right-hand controls into compact column/root row bands,
+and derives an unspecified control-group growth weight from its children.
+ANSI compares a semantic cell image to the last successfully written frame:
+unchanged cells produce no output, while initial/resize/modal-return frames
+clear once. Commit the image only after all native writes succeed. A bounded
+burst of adjacent text records may be admitted before redraw; preserve event
+ordering and stop batching on non-text input. Extend the same generic fixture
+for short documents, compact controls and committed redraw/erase behavior;
+the coordinator owns affected compilation and real-host replay.
 
 ### Decisions and open gates
 

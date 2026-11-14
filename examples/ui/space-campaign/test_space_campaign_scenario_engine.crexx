@@ -1,0 +1,152 @@
+/* Independent two-shape engine journey; 100 is a harness window, not a game cap. */
+options levelg
+namespace space_campaign_scenario_engine_test
+import rxfnsb
+import rxjson
+import space_campaign_scenario
+import space_campaign_frontier
+import space_campaign_frontier_coordinator
+
+arg paths = .string[]
+call check(paths[0] = 2, "engine fixture needs both maintained scenario paths")
+first = .frontier_scenario(readbinary(paths[1]), "scenarios/three-claims.rxs")
+second = .frontier_scenario(readbinary(paths[2]), "scenarios/courier-crossing.rxs")
+call check(first.ready() & second.ready(), "scenario bootstrap failed before engine witness")
+call exercise(first, 1)
+call exercise(second, 0)
+say "PASS: one engine executes two explicit scenario shapes and replays"
+exit 0
+
+exercise: procedure = .void
+  arg scenario = .frontier_scenario, standard = .int
+  manifest = scenario.manifest()
+  formation = 11; destination = 20; courier = 309; arrival_inner = 9; home_system = 10
+  if standard then do
+    formation = 1; destination = 2; courier = 3; arrival_inner = 10; home_system = 1
+  end
+  contact_count = 12 + jsoncount(manifest, "sites") * 2
+  owner = .frontier_coordinator(0, mapping(contact_count), scenario.record())
+  call check(owner.configure_client_mode("single-player-turnbased") = 1, "side-client mode refused the scenario")
+  call check(owner.begin_turn() = 1 & owner.tick() = 1 & \owner.resolving(), "quiet client mode scheduled an internal headquarters commander")
+  call check(jsoncount(owner.referee_witness(), "hq2.sent_orders") = 0, "client mode silently issued an opposing headquarters order")
+  restored = restore_frontier_coordinator(owner.journal_record())
+  call check(restored.journal_record() = owner.journal_record(), "saved client mode lost the resolved scenario or opening invariant")
+  call check(owner.dispatch_order(formation, "survey", destination, "Survey the listed nearby claim") > 0, "stable-ID headquarters order was refused")
+  delegated = 0
+  do while owner.tick() < 3 | owner.resolving()
+    if \owner.resolving() then call check(owner.begin_turn() = 1, "scenario tick could not begin")
+    call finish_turn(owner, courier, destination, delegated)
+  end
+  witness = owner.referee_witness()
+  call check(jsonget(witness, "truth.ships[3].id") = (courier || "") & jsonget(witness, "truth.ships[3].system") = (home_system || "") & jsonget(witness, "truth.ships[3].zone") = "2", "courier did not execute the first delayed local movement")
+  call check(delegated = 1, "delivered headquarters intent never reached a local captain")
+  if standard then do
+    call check(jsoncount(witness, "truth.ships") = 12 & jsoncount(witness, "truth.squadrons") = 4 & jsoncount(witness, "hq1.systems") = 5, "default active shape changed")
+    call check(jsonget(witness, "truth.horizon") = "0" & jsonget(witness, "truth.outcome") = "", "default open campaign acquired a test-window victor")
+  end
+  else do
+    call check(jsoncount(witness, "truth.ships") = 4 & jsoncount(witness, "truth.squadrons") = 2 & jsoncount(witness, "hq1.systems") = 4, "alternate shape retained phantom entities")
+    call check(jsonget(witness, "truth.squadrons[2].id") = "22" & jsonget(witness, "truth.squadrons[2].flagship") = "901", "flagship was inferred from groups of three")
+    call check(jsonget(witness, "hq1.systems[2].name") = "Crossing" & jsonget(witness, "truth.horizon") = "36", "configured system names or cutoff were lost")
+  end
+  call check(jsonget(witness, "hq1.ships[3].system") \= (destination || ""), "headquarters learned remote arrival without a delivered report")
+  record = owner.journal_record()
+  restored = restore_frontier_coordinator(record)
+  call check(restored.journal_record() = record & restored.referee_witness() = witness, "scenario replay changed truth, role knowledge or resolved configuration")
+  call check(restored.begin_turn() = 1, "restored scenario could not continue")
+  call finish_turn(restored, courier, destination, delegated)
+  call check(jsoncount(restored.referee_witness(), "hq2.sent_orders") = 0, "replayed client mode re-enabled an internal headquarters commander")
+  call physical_witness(manifest, standard, formation, courier, destination, arrival_inner)
+  return
+
+/* Quiet travel is qualified at the physical owner, without paying for a new
+ * full-history coordinator snapshot at every transit tick. */
+physical_witness: procedure = .void
+  arg manifest = .string, standard = .int, formation = .int, courier = .int, destination = .int, arrival_inner = .int
+  turn = .int
+  game = create_frontier_campaign(manifest)
+  call check(game.configure_contacts(mapping(game.contact_count())) = 1, "physical witness contact setup failed")
+  call check(game.issue_order(1, formation, "survey", destination, "Survey the declared nearby claim") > 0, "physical witness headquarters admission failed")
+  call check(game.prepare_tick() = 1, "physical witness delivery tick failed")
+  call check(game.commander_order(1, courier, "survey", destination, "Survey with this explicit formation member") > 0, "physical witness delegation failed")
+  call check(game.resolve_tick() = 1, "physical witness first tick failed")
+  do while game.tick() < arrival_inner
+    call game.advance()
+  end
+  local = game.captain_input(game.ship_slot(courier))
+  call check(jsonget(local, "system") = (destination || "") & jsonget(local, "zone") = "1", "configured direct route or zone timing is wrong")
+  if \standard then do
+    changed = changestr('{"hull":309,"duty":"hold","mission":"hold","destination":10,', manifest, '{"hull":309,"duty":"survey","mission":"survey","destination":30,')
+    call check(changed \= manifest, "multihop fixture did not select its maintained initial plan")
+    game = create_frontier_campaign(changed)
+    call check(game.configure_contacts(mapping(game.contact_count())) = 1, "multihop contact setup failed")
+    do turn = 1 to 6
+      call game.advance()
+    end
+    local = game.captain_input(game.ship_slot(309))
+    call check(jsonget(local, "system") = "20" & jsonget(local, "zone") = "3" & jsonget(local, "jump_left") = "0", "first multihop leg did not arrive at the intermediate outer zone")
+    call game.advance()
+    local = game.captain_input(game.ship_slot(309))
+    call check(jsonget(local, "jump_left") = "5" & jsonget(local, "fuel") = "2", "standing plan did not continue directly onto the second legal jump")
+    do turn = 8 to 14
+      call game.advance()
+    end
+    local = game.captain_input(game.ship_slot(309))
+    call check(jsonget(local, "system") = "30" & jsonget(local, "zone") = "1" & jsonget(local, "fuel") = "2", "two-hop standing navigation lost its destination, fuel or final zone")
+    hull = jsonget(manifest, "hulls[4]")
+    changed = changestr(hull, manifest, changestr('"system":40', hull, '"system":30'))
+    call check(changed \= manifest, "remote deployment fixture did not move its maintained flagship")
+    game = create_frontier_campaign(changed)
+    call check(game.configure_contacts(mapping(game.contact_count())) = 1, "remote deployment contact setup failed")
+    hq = game.staff_input(2)
+    call check(jsonget(hq, "ships[1].system") = "30" & jsonget(hq, "home_traffic[1].status") = "not_observed" & jsonget(hq, "movement_assessments[1].confidence") = "initial_report", "remote initial deployment became a false home-station observation")
+  end
+  return
+
+finish_turn: procedure = .void
+  arg expose owner = .frontier_coordinator, courier = .int, destination = .int, expose delegated = .int
+  do while owner.resolving()
+    request = owner.next_request()
+    call check(request \= "", "scenario has no outstanding officer request")
+    ticket = jsonget(request, "ticket") as .int; attempt = jsonget(request, "attempt") as .int
+    input = owner.decision_input(ticket)
+    call check(pos("You are the League headquarters commander", jsonget(request, "prompt")) = 0, "client mode scheduled a second opposing commander")
+    if \delegated & (jsonget(input, "command.id") as .int) > 0 & jsonget(input, "members") \= "" then do
+      directive = '{"ship":' || courier || ',"parent_order_id":' || jsonget(input, "command.id") || ',"parent_version":' || jsonget(input, "command.version") || ',"duty":"survey","mission":"survey","destination":' || destination || ',"ammunition_reserve":0,"preservation_threshold":2,"reporting_triggers":["arrival","damage","contact","mission","scheduled"],"context_refs":[],"reason":"Send this member to survey the claim"}'
+      reply = '{"directives":[' || directive || '],"report_handling":' || handling(input) || '}'
+      call check(owner.accept_response(ticket, attempt, reply) = 1, "explicit stable-ID local delegation was refused")
+      delegated = 1
+    end
+    else call check(owner.fallback_decision(ticket, attempt, "Maintained engine witness standing-plan deadline") = 1, "lawful scenario standing-policy action was refused")
+  end
+  return
+
+handling: procedure = .string
+  arg input = .string
+  refs = jsonget(input, "report_docket.pending.reports")
+  result = '['
+  do index = 1 to jsoncount(refs, "")
+    if index > 1 then result = result || ','
+    result = result || '{"action":"note","reports":[' || jsonget(refs, index || "") || '],"reason":"Received routine fixture status","text":"","revisit_tick":0,"attention":"routine"}'
+  end
+  return result || ']'
+
+mapping: procedure = .string
+  arg count = .int
+  result = '{'
+  do side = 1 to 2
+    if side > 1 then result = result || ','
+    result = result || '"side' || side || '":['
+    do target = 1 to count
+      if target > 1 then result = result || ','
+      result = result || '{"target":' || target || ',"handle":' || side * 100000 + target * 101 || '}'
+    end
+    result = result || ']'
+  end
+  return result || '}'
+
+check: procedure = .void
+  arg condition = .int, message = .string
+  if condition then return
+  say "FAIL:" message
+  exit 1

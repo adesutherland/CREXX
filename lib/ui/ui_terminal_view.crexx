@@ -4,8 +4,9 @@
  * scalars. Original Unicode model values/filenames are never changed.
  */
 options levelg
-namespace ui_terminal_view expose uiterminal_canvas terminal_text
+namespace ui_terminal_view expose uiterminal_canvas uiterminal_editor terminal_text
 import rxfnsb
+import rxjson
 import ui
 
 /** Safe single-cell projection. Untrusted file names cannot inject VT codes.
@@ -22,6 +23,120 @@ terminal_text: procedure = .string
   end
   return result
 
+/** A bounded wrapping projection whose offsets always name original scalars.
+ * Newline/word-break whitespace belongs to the preceding visible range. */
+uiwrapped_text: class
+  _text = .string
+  _starts = .int[]
+  _ends = .int[]
+  _nexts = .int[]
+  _count = .int
+  *: factory
+    arg text = .string, width = .int
+    _text = text; _count = 0
+    offset = 1; width = max(1, width)
+    do while offset <= length(text)
+      last = min(length(text), offset + width - 1)
+      piece = substr(text, offset, last - offset + 1)
+      newline = pos('0A'x, piece)
+      next = last + 1
+      if newline > 0 then do
+        last = offset + newline - 2
+        next = last + 2
+      end
+      else if last < length(text) then do
+        split = lastpos(" ", piece)
+        if split > width <idiv> 3 then do
+          last = offset + split - 2
+          next = last + 2
+        end
+      end
+      _count = _count + 1
+      _starts[_count] = offset; _ends[_count] = last; _nexts[_count] = next
+      offset = next
+    end
+    return
+  count: method = .int
+    return _count
+  start: method = .int
+    arg line = .int
+    if line < 1 | line > _count then return length(_text) + 1
+    return _starts[line]
+  after: method = .int
+    arg line = .int
+    if line < 1 | line > _count then return length(_text) + 1
+    return _nexts[line]
+  draw_after: method = .int
+    arg line = .int
+    if line < 1 | line > _count then return length(_text) + 1
+    return _ends[line] + 1
+  text: method = .string
+    arg line = .int
+    if line < 1 | line > _count then return ""
+    return substr(_text, _starts[line], max(0, _ends[line] - _starts[line] + 1))
+  line_for: method = .int
+    arg anchor = .int
+    result = 1
+    do line = 1 to _count
+      if _starts[line] > anchor then leave
+      result = line
+    end
+    return result
+
+/** Multiline editing state shared by the ANSI host and its focused fixture.
+ * The application owns the value; this bounded editor owns its insertion point. */
+uiterminal_editor: class
+  _text = .string
+  _caret = .int
+  _limit = .int
+  *: factory
+    arg text = .string, limit = 1024
+    _text = text; _caret = length(text) + 1; _limit = max(1, min(1024, limit))
+    return
+  value: method = .string
+    return _text
+  caret: method = .int
+    return _caret
+  set_caret: method = .void
+    arg caret = .int
+    _caret = max(1, min(length(_text) + 1, caret))
+    return
+  insert: method = .int
+    arg text = .string
+    if length(_text) + length(text) > _limit then return 0
+    _text = left(_text, _caret - 1) || text || substr(_text, _caret)
+    _caret = _caret + length(text)
+    return 1
+  erase: method = .void
+    arg backward = .int
+    if backward then do
+      if _caret <= 1 then return
+      _text = left(_text, _caret - 2) || substr(_text, _caret)
+      _caret = _caret - 1
+    end
+    else if _caret <= length(_text) then _text = left(_text, _caret - 1) || substr(_text, _caret + 1)
+    return
+  move: method = .void
+    arg key = .string, width = .int
+    if key = "Left" then do
+      _caret = max(1, _caret - 1)
+      return
+    end
+    if key = "Right" then do
+      _caret = min(length(_text) + 1, _caret + 1)
+      return
+    end
+    wrap = .uiwrapped_text(_text || " ", max(1, width))
+    line = wrap.line_for(_caret); column = _caret - wrap.start(line)
+    if key = "Home" then _caret = wrap.start(line)
+    else if key = "End" then _caret = min(length(_text) + 1, wrap.draw_after(line))
+    else do
+      if key = "Up" then line = max(1, line - 1)
+      if key = "Down" then line = min(wrap.count(), line + 1)
+      _caret = min(length(_text) + 1, min(wrap.draw_after(line), wrap.start(line) + column))
+    end
+    return
+
 /** Render logical rows/columns and retain exactly the geometry drawn. */
 uiterminal_canvas: class
   _columns = .int
@@ -37,11 +152,57 @@ uiterminal_canvas: class
   _choice_y = .int[]
   _choice_width = .int[]
   _choice_count = .int
+  _hit_height = .int[]
+  _items = .string[]
+  _commands = .string[]
+  _view = .uiview
+  _semantic = .int
+  _node_count = .int
+  _parent = .int[]
+  _node_x = .int[]
+  _node_y = .int[]
+  _node_w = .int[]
+  _node_h = .int[]
+  _minimum_w = .int[]
+  _minimum_h = .int[]
+  _growth = .int[]
+  _layout = .string[]
+  _gap = .int[]
+  _visible = .int[]
+  _state = .int[]
+  _state_count = .int
+  _state_ids = .string[]
+  _state_anchor = .int[]
+  _state_tail = .int[]
+  _state_selected = .string[]
+  _state_directive = .string[]
+  _state_source = .string[]
+  _state_new = .int[]
+  _state_content = .string[]
+  _state_layout = .string[]
+  _render_focus = .string
+  _frame = .string
+  _presentation = .string
+  _presentation_count = .int
+  _caret_node = .string
+  _caret = .int
+  _error = .string
+  _image_valid = .int
+  _image_columns = .int
+  _image_rows = .int
+  _screen_text = .string[]
+  _screen_style = .string[]
+  _previous_text = .string[]
+  _previous_style = .string[]
   *: factory
     _columns = 80
     _rows = 24
     _count = 0
     _choice_count = 0
+    _state_count = 0; _semantic = 0; _node_count = 0
+    _caret_node = ""; _caret = 1; _error = ""
+    _presentation = "[]"
+    _image_valid = 0; _image_columns = 0; _image_rows = 0
     return
   /** @param columns visible cell width @param rows visible cell height */
   resize: method = .void
@@ -57,6 +218,15 @@ uiterminal_canvas: class
    */
   render: method = .string
     arg view = .uiview, focus = .string
+    _error = view_error(view)
+    if _error \= "" then return ""
+    _semantic = 0
+    do node = 1 to view.count()
+      if wordpos(view.node_kind(node), "group document collection textarea") > 0 then _semantic = 1
+    end
+    if _semantic then return render_semantic(view, focus)
+    _image_valid = 0
+    _presentation = "[]"
     esc = '1B'x
     result = esc || "[?25l" || esc || "[0m" || esc || "[2J" || esc || "[H"
     _count = 0
@@ -108,12 +278,13 @@ uiterminal_canvas: class
       result = result || esc || "[" || (y + 1) || ";" || (x + 1) || "H"
       if view.node_id(i) = focus then result = result || esc || "[7m"
       result = result || text || esc || "[0m"
-      if kind = "button" | kind = "input" | kind = "integer" | kind = "choice" then do
+      if (kind = "button" | kind = "input" | kind = "integer" | kind = "choice") & jsonget(view.node_properties(i), "disabled") \= "true" then do
         _count = _count + 1
         _ids[_count] = view.node_id(i)
         _x[_count] = x
         _y[_count] = y
         _width[_count] = length(text)
+        _hit_height[_count] = 1; _items[_count] = ""; _commands[_count] = ""
       end
       if kind = "choice" then do
         offset = 0
@@ -140,9 +311,788 @@ uiterminal_canvas: class
   hit: method = .string
     arg x = .int, y = .int
     do i = 1 to _count
-      if y = _y[i] & x >= _x[i] & x < _x[i] + _width[i] then return _ids[i]
+      if y >= _y[i] & y < _y[i] + _hit_height[i] & x >= _x[i] & x < _x[i] + _width[i] then return _ids[i]
     end
     return ""
+
+  /** @return whole-view validation error, without changing native output */
+  error: method = .string
+    return _error
+  /** @return visible original-text ranges from the most recent complete frame */
+  presentations: method = .string
+    return _presentation
+  /** Set the scalar insertion point of the active multiline editor. */
+  set_caret: method = .void
+    arg node = .string, caret = .int
+    _caret_node = node; _caret = max(1, caret)
+    return
+  /** Map an internal document-action focus back to the public node. */
+  control_id: method = .string
+    arg id = .string
+    split = pos("~", id)
+    if split > 0 then return left(id, split - 1)
+    return id
+  /** @return registered action for an actually drawn document action */
+  command: method = .string
+    arg id = .string
+    do i = 1 to _count
+      if _ids[i] = id then return _commands[i]
+    end
+    return ""
+  /** @return stable collection/deck item at the current drawn coordinate */
+  item_at: method = .string
+    arg x = .int, y = .int
+    do i = 1 to _count
+      if y >= _y[i] & y < _y[i] + _hit_height[i] & x >= _x[i] & x < _x[i] + _width[i] then return _items[i]
+    end
+    return ""
+
+  /** A semantic view uses one bounded virtual column root. Legacy flat views
+   * never enter this path. All validation precedes geometry/frame mutation. */
+  render_semantic: method = .string
+    arg view = .uiview, focus = .string
+    i = .int; prior = .int; child = .int
+    p = .string; kind = .string; minimum_w = .int; minimum_h = .int; growth = .int
+    width_sum = .int; height_sum = .int; width_max = .int; height_max = .int; children = .int; heading = .int; growth_max = .int; intrinsic_h = .int
+    _view = view; _node_count = view.count(); _render_focus = control_id(focus)
+    _count = 0; _choice_count = 0; _presentation_count = 0
+    _presentation = "["
+    call begin_image()
+    call paint(0, 0, view.title(), "answer", 0, _columns - 1)
+    if small() then do
+      if _rows > 2 then call paint(0, 2, "Resize terminal (minimum 32x10)", "warning", 0, _columns - 1)
+      _presentation = "[]"
+      return finish_image()
+    end
+    root = _node_count + 1
+    do i = 1 to _node_count
+      p = view.node_properties(i)
+      _parent[i] = root; _visible[i] = 0
+      do prior = 1 to i - 1
+        if view.node_id(prior) = jsonget(p, "parent") then _parent[i] = prior
+      end
+      kind = view.node_kind(i)
+      minimum_w = 8; minimum_h = 1; growth = 0
+      if wordpos(kind, "document collection textarea input") > 0 then minimum_w = 20
+      if wordpos(kind, "document collection textarea") > 0 then minimum_h = 3
+      if wordpos(kind, "group document collection") > 0 then growth = 1
+      if kind = "button" then minimum_w = min(240, length(terminal_text(view.node_text(i))) + 4)
+      _minimum_w[i] = property_integer(p, "minWidth", minimum_w)
+      _minimum_h[i] = property_integer(p, "minHeight", minimum_h)
+      _growth[i] = property_integer(p, "grow", growth)
+      _gap[i] = property_integer(p, "gap", 0)
+      _layout[i] = jsonget(p, "layout")
+      if _layout[i] = "" then _layout[i] = "column"
+      _state[i] = state_for(view.node_id(i))
+    end
+    _layout[root] = "column"; _gap[root] = 0
+    do i = _node_count to 1 by -1
+      if view.node_kind(i) \= "group" then iterate
+      width_sum = 0; height_sum = 0; width_max = 1; height_max = 1; children = 0; growth_max = 0
+      do child = i + 1 to _node_count
+        if _parent[child] \= i then iterate
+        children = children + 1
+        width_sum = width_sum + _minimum_w[child]
+        height_sum = height_sum + _minimum_h[child]
+        width_max = max(width_max, _minimum_w[child]); height_max = max(height_max, _minimum_h[child])
+        growth_max = max(growth_max, _growth[child])
+      end
+      heading = 0
+      if view.node_text(i) \= "" then heading = 1
+      p = view.node_properties(i)
+      if jsonget(p, "grow") = "" then _growth[i] = growth_max
+      if jsonget(p, "minWidth") = "" then do
+        _minimum_w[i] = width_max
+        if _layout[i] = "row" then _minimum_w[i] = width_sum + max(0, children - 1) * _gap[i]
+      end
+      intrinsic_h = height_max + heading
+      if _layout[i] = "column" then intrinsic_h = column_minimum(i) + heading
+      if _layout[i] = "deck" then intrinsic_h = 2
+      /* A minimum is not a fixed height: a titled control row needs its
+       * heading plus the actual control row even when authored minHeight=1. */
+      _minimum_h[i] = max(intrinsic_h, property_integer(p, "minHeight", 0))
+    end
+    call arrange(root, 1, 2, max(1, _columns - 2), max(1, _rows - 4), 0)
+    do i = 1 to _node_count
+      if _visible[i] then call paint_node(i, focus)
+    end
+    call paint(0, _rows - 1, "Tab focus | Arrows select | PgUp/PgDn scroll | Ctrl-C close", "muted", 0, _columns - 1)
+    _presentation = _presentation || "]"
+    return finish_image()
+
+  /** Find bounded session-local presentation state by stable node ID. */
+  state_for: method = .int
+    arg id = .string
+    slot = .int; candidate = .int; retained = .int; node = .int
+    do slot = 1 to _state_count
+      if _state_ids[slot] = id then return slot
+    end
+    slot = _state_count + 1
+    if slot > 512 then do
+      do candidate = 1 to _state_count
+        retained = 0
+        do node = 1 to _node_count
+          if _view.node_id(node) = _state_ids[candidate] then retained = 1
+        end
+        if \retained then do
+          slot = candidate
+          leave
+        end
+      end
+    end
+    else _state_count = slot
+    _state_ids[slot] = id; _state_anchor[slot] = 1; _state_tail[slot] = 1
+    _state_selected[slot] = ""; _state_directive[slot] = ""
+    _state_source[slot] = ""; _state_new[slot] = 0; _state_content[slot] = ""
+    _state_layout[slot] = ""
+    return slot
+
+  /** Allocate only inside a parent's clipped rectangle. A responsive group
+   * selects a useful row/column or a stable child deck from current minima. */
+  arrange: method = .void
+    arg node = .int, x = .int, y = .int, width = .int, height = .int, depth = .int
+    child = .int; position = .int; slot = .int; selected = .int; candidate = .int; focused = .int
+    p = .string; directive = .string; previous_layout = .string
+    if width < 1 | height < 1 | depth > 9 then return
+    _node_x[node] = x; _node_y[node] = y; _node_w[node] = width; _node_h[node] = height; _visible[node] = 1
+    if node <= _node_count then
+      if _view.node_kind(node) \= "group" then return
+    children = .int[]
+    count = 0; sum_w = 0; sum_h = 0; max_w = 0; max_h = 0; weights = 0
+    do child = 1 to _node_count
+      if _parent[child] \= node then iterate
+      count = count + 1; children[count] = child
+      sum_w = sum_w + _minimum_w[child]; sum_h = sum_h + _minimum_h[child]
+      max_w = max(max_w, _minimum_w[child]); max_h = max(max_h, _minimum_h[child])
+      weights = weights + _growth[child]
+    end
+    if count = 0 then return
+    heading = 0
+    if node <= _node_count then
+      if _view.node_text(node) \= "" then heading = 1
+    layout = _layout[node]; gap = _gap[node]
+    content_h = max(0, height - heading)
+    if layout = "responsive" then do
+      if sum_w + (count - 1) * gap <= width & max_h <= content_h then layout = "row"
+      else if sum_h + (count - 1) * gap <= content_h & max_w <= width then layout = "column"
+      else layout = "deck"
+    end
+    previous_layout = ""
+    if node <= _node_count then do
+      _layout[node] = layout
+      previous_layout = _state_layout[_state[node]]
+      _state_layout[_state[node]] = layout
+    end
+    if layout = "deck" then do
+      slot = _state[node]
+      p = _view.node_properties(node)
+      directive = jsonget(p, "active")
+      if directive \= _state_directive[slot] then do
+        _state_selected[slot] = directive; _state_directive[slot] = directive
+      end
+      /* Entering a deck on resize keeps the branch containing live focus. An
+       * existing deck still honors explicit item selection/reveal normally. */
+      if previous_layout \= "deck" & _render_focus \= "" then do
+        focused = 0
+        do candidate = 1 to _node_count
+          if _view.node_id(candidate) = _render_focus then focused = candidate
+        end
+        do while focused > 0 & focused <= _node_count
+          if _parent[focused] = node then do
+            _state_selected[slot] = _view.node_id(focused)
+            leave
+          end
+          focused = _parent[focused]
+        end
+      end
+      selected = children[1]
+      do position = 1 to count
+        child = children[position]
+        if _view.node_id(child) = _state_selected[slot] then selected = child
+      end
+      _state_selected[slot] = _view.node_id(selected)
+      call arrange(selected, x, y + 1, width, max(0, height - 1), depth + 1)
+      return
+    end
+    if layout = "column" then do
+      call arrange_column(node, x, y + heading, width, content_h, depth)
+      return
+    end
+    cursor = y + heading
+    space = content_h; minimum = sum_h
+    if layout = "row" then do
+      cursor = x; space = width; minimum = sum_w
+    end
+    extra = max(0, space - minimum - (count - 1) * gap)
+    remaining = max(0, space - (count - 1) * gap)
+    do position = 1 to count
+      child = children[position]
+      size = _minimum_h[child]
+      if layout = "row" then size = _minimum_w[child]
+      if weights > 0 then size = size + (extra * _growth[child]) <idiv> weights
+      if position = count & weights > 0 then size = remaining
+      size = max(0, min(size, remaining))
+      if layout = "row" then call arrange(child, cursor, y + heading, size, content_h, depth + 1)
+      else call arrange(child, x, cursor, width, size, depth + 1)
+      remaining = remaining - size
+      cursor = cursor + size + gap
+    end
+    return
+
+  /** Relative right-hand controls share one compact row inside a column.
+   * This also owns the virtual root's relative action rows. */
+  column_minimum: method = .int
+    arg parent = .int
+    child = .int; prior = .int; band = .int
+    keys = .int[]; heights = .int[]
+    total = 0; bands = 0
+    do child = 1 to _node_count
+      if _parent[child] \= parent then iterate
+      band = child
+      if _view.node_relation(child) = "right" then do
+        do prior = 1 to child - 1
+          if _parent[prior] = parent & _view.node_id(prior) = _view.node_anchor(child) then band = keys[prior]
+        end
+      end
+      keys[child] = band
+      if band = child then do
+        heights[band] = _minimum_h[child]; total = total + heights[band]; bands = bands + 1
+      end
+      else do
+        total = total + max(0, _minimum_h[child] - heights[band])
+        heights[band] = max(heights[band], _minimum_h[child])
+      end
+    end
+    return total + max(0, bands - 1) * _gap[parent]
+
+  arrange_column: method = .void
+    arg parent = .int, x = .int, y = .int, width = .int, height = .int, depth = .int
+    child = .int; prior = .int; band = .int; position = .int; count = .int
+    band_height = .int; child_width = .int; horizontal_weights = .int; horizontal_extra = .int
+    child_x = .int; size = .int
+    children = .int[]; child_bands = .int[]; widths = .int[]; heights = .int[]; growths = .int[]; item_counts = .int[]
+    count = 0; bands = 0; total = 0; weights = 0
+    inline_gap = max(1, _gap[parent])
+    do child = 1 to _node_count
+      if _parent[child] \= parent then iterate
+      band = 0
+      if _view.node_relation(child) = "right" then do
+        do prior = 1 to count
+          if _view.node_id(children[prior]) = _view.node_anchor(child) then band = child_bands[prior]
+        end
+      end
+      if band > 0 then
+        if widths[band] + inline_gap + _minimum_w[child] > width then band = 0
+      if band = 0 then do
+        bands = bands + 1; band = bands
+        widths[band] = 0; heights[band] = 0; growths[band] = 0; item_counts[band] = 0
+      end
+      count = count + 1; children[count] = child; child_bands[count] = band
+      if item_counts[band] > 0 then widths[band] = widths[band] + inline_gap
+      widths[band] = widths[band] + _minimum_w[child]
+      heights[band] = max(heights[band], _minimum_h[child]); growths[band] = max(growths[band], _growth[child])
+      item_counts[band] = item_counts[band] + 1
+    end
+    do band = 1 to bands
+      total = total + heights[band]; weights = weights + growths[band]
+    end
+    extra = max(0, height - total - max(0, bands - 1) * _gap[parent])
+    remaining = max(0, height - max(0, bands - 1) * _gap[parent]); cursor = y
+    do band = 1 to bands
+      band_height = heights[band]
+      if weights > 0 then band_height = band_height + (extra * growths[band]) <idiv> weights
+      if band = bands & weights > 0 then band_height = remaining
+      band_height = max(0, min(band_height, remaining))
+      child_x = x; horizontal_weights = 0
+      do position = 1 to count
+        if child_bands[position] = band then horizontal_weights = horizontal_weights + _growth[children[position]]
+      end
+      horizontal_extra = max(0, width - widths[band])
+      do position = 1 to count
+        if child_bands[position] \= band then iterate
+        child = children[position]
+        child_width = _minimum_w[child]
+        if item_counts[band] = 1 & _view.node_kind(child) \= "button" then child_width = width
+        else if horizontal_weights > 0 then child_width = child_width + (horizontal_extra * _growth[child]) <idiv> horizontal_weights
+        child_width = max(0, min(child_width, x + width - child_x))
+        call arrange(child, child_x, cursor, child_width, band_height, depth + 1)
+        child_x = child_x + child_width + inline_gap
+      end
+      remaining = remaining - band_height; cursor = cursor + band_height + _gap[parent]
+    end
+    return
+
+  /** Add exactly the drawn focus/hit rectangle. Most-specific entries precede
+   * their enclosing scroll region. Document-action focus IDs are host-private. */
+  add_hit: method = .void
+    arg id = .string, x = .int, y = .int, width = .int, height = .int, item = "", command = ""
+    if width < 1 | height < 1 then return
+    _count = _count + 1
+    _ids[_count] = id; _x[_count] = x; _y[_count] = y
+    _width[_count] = width; _hit_height[_count] = height
+    _items[_count] = item; _commands[_count] = command
+    return
+
+  paint: method = .void
+    arg x = .int, y = .int, text = .string, tone = .string, selected = .int, width = .int
+    if y < 0 | y >= _rows | x < 0 | x >= _columns | width < 1 then return
+    style = "n"
+    if wordpos(tone, "friendly done") > 0 then style = "f"
+    if tone = "answer" then style = "a"
+    if wordpos(tone, "enemy error") > 0 then style = "e"
+    if wordpos(tone, "busy waiting warning") > 0 then style = "w"
+    if tone = "muted" then style = "m"
+    if selected then style = translate(style)
+    drawn = min(width, _columns - x - 1)
+    if drawn < 1 then return
+    row = y + 1
+    _screen_text[row] = left(_screen_text[row], x) || left(terminal_text(text), drawn) || substr(_screen_text[row], x + drawn + 1)
+    _screen_style[row] = left(_screen_style[row], x) || copies(style, drawn) || substr(_screen_style[row], x + drawn + 1)
+    return
+
+  /** Compose a complete semantic image independently of terminal output. */
+  begin_image: method = .void
+    do row = 1 to _rows
+      _screen_text[row] = copies(" ", max(0, _columns - 1))
+      _screen_style[row] = copies("n", max(0, _columns - 1))
+    end
+    return
+
+  /** Project changed cells against the last successfully written image.
+   * Rendering twice for initial focus cannot commit an unseen first frame. */
+  finish_image: method = .string
+    old_text = .string; old_style = .string; column = .int; first = .int; style = .string; code = .string
+    fresh = \_image_valid | _image_columns \= _columns | _image_rows \= _rows
+    _frame = ""
+    if fresh then _frame = '1B'x || "[?25l" || '1B'x || "[0m" || '1B'x || "[2J" || '1B'x || "[H"
+    width = max(0, _columns - 1)
+    do row = 1 to _rows
+      if fresh then do
+        old_text = copies(" ", width); old_style = copies("n", width)
+      end
+      else do
+        old_text = _previous_text[row]; old_style = _previous_style[row]
+      end
+      text = _screen_text[row]; styles = _screen_style[row]
+      if text = old_text & styles = old_style then iterate
+      column = 1
+      do while column <= width
+        if substr(text, column, 1) = substr(old_text, column, 1) & substr(styles, column, 1) = substr(old_style, column, 1) then do
+          column = column + 1
+          iterate
+        end
+        first = column; style = substr(styles, column, 1)
+        column = column + 1
+        do while column <= width
+          if substr(styles, column, 1) \= style then leave
+          if substr(text, column, 1) = substr(old_text, column, 1) & substr(styles, column, 1) = substr(old_style, column, 1) then leave
+          column = column + 1
+        end
+        code = "0"
+        if lower(style) = "f" then code = "32"
+        if lower(style) = "a" then code = "36"
+        if lower(style) = "e" then code = "31"
+        if lower(style) = "w" then code = "33"
+        if lower(style) = "m" then code = "2"
+        if style \= lower(style) then code = code || ";7"
+        _frame = _frame || '1B'x || "[" || row || ";" || first || "H" || '1B'x || "[" || code || "m" || substr(text, first, column - first)
+      end
+    end
+    if _frame \= "" then _frame = _frame || '1B'x || "[0m"
+    return _frame
+
+  /** Call only after every native frame batch succeeds. Legacy/modal frames
+   * invalidate the semantic image so returning from them redraws once. */
+  commit_frame: method = .void
+    if \_semantic then do
+      _image_valid = 0
+      return
+    end
+    do row = 1 to _rows
+      _previous_text[row] = _screen_text[row]; _previous_style[row] = _screen_style[row]
+    end
+    _image_columns = _columns; _image_rows = _rows; _image_valid = 1
+    return
+
+  /** @return drawn semantic row for accessibility/geometry fixtures */
+  screen_line: method = .string
+    arg y = .int
+    if \_semantic | y < 0 | y >= _rows then return ""
+    return _screen_text[y + 1]
+
+  paint_node: method = .void
+    arg node = .int, focus = .string
+    text = .string; slot = .int; selected = .string; offset = .int; child = .int
+    caption = .string; drawn = .int; hit = .int; line = .int
+    source = .string; caret = .int; caret_line = .int; first = .int; column = .int; char = .string; hit_width = .int
+    kind = _view.node_kind(node); id = _view.node_id(node); p = _view.node_properties(node)
+    x = _node_x[node]; y = _node_y[node]; width = _node_w[node]; height = _node_h[node]
+    tone = jsonget(p, "tone"); disabled = jsonget(p, "disabled") = "true"
+    if disabled then tone = "muted"
+    if kind = "group" then do
+      text = _view.node_text(node)
+      if _layout[node] = "deck" then do
+        slot = _state[node]; selected = _state_selected[slot]
+        text = ""
+        offset = 0
+        do child = node + 1 to _node_count
+          if _parent[child] \= node then iterate
+          caption = _view.node_text(child)
+          if caption = "" then caption = _view.node_id(child)
+          caption = " " || caption || " "
+          if _view.node_id(child) = selected then caption = "[" || strip(caption) || "]"
+          drawn = min(length(caption), width - offset)
+          if drawn > 0 then do
+            call paint(x + offset, y, caption, "answer", _view.node_id(child) = selected | focus = id, drawn)
+            if \disabled then call add_hit(id, x + offset, y, drawn, 1, _view.node_id(child))
+          end
+          offset = offset + length(caption) + 1
+        end
+        if offset > width then call paint(x + max(0, width - 3), y, "<>", "warning", focus = id, min(2, width))
+        if offset > width then do
+          do child = node + 1 to _node_count
+            if _parent[child] = node & _view.node_id(child) = selected then do
+              caption = _view.node_text(child)
+              if caption = "" then caption = selected
+              call paint(x, y, "[" || caption || "] <>", "answer", focus = id, width)
+            end
+          end
+          /* Replaced tab geometry must match the compact selected caption. */
+          do hit = _count to 1 by -1
+            if _ids[hit] = id then _count = _count - 1
+            else leave
+          end
+          if \disabled then call add_hit(id, x, y, width, 1, selected)
+        end
+      end
+      else if text \= "" then call paint(x, y, text, "answer", 0, width)
+      return
+    end
+    if kind = "document" | kind = "collection" then do
+      call paint_content(node, focus)
+      return
+    end
+    text = control_text(_view, node)
+    if kind = "line" then text = copies("-", width)
+    if kind = "button" then text = "[ " || text || " ]"
+    if kind = "integer" then text = "[ " || text || " ]"
+    if kind = "input" then text = "> " || text
+    if kind = "textarea" then do
+      source = _view.node_value(node)
+      wrap = .uiwrapped_text(source || " ", max(1, width - 2))
+      caret = length(source) + 1
+      if _caret_node = id then caret = min(caret, _caret)
+      caret_line = wrap.line_for(caret)
+      first = max(1, caret_line - height + 1)
+      do line = first to min(wrap.count(), first + height - 1)
+        call paint(x, y + line - first, "> " || wrap.text(line), tone, focus = id, width)
+        if focus = id & line = caret_line then do
+          column = min(width - 1, 2 + max(0, caret - wrap.start(line)))
+          char = substr(source || " ", caret, 1)
+          call paint(x + column, y + line - first, char, "answer", 0, 1)
+        end
+      end
+    end
+    else do
+      if kind = "input" & length(text) > width & width > 2 then text = "<" || right(text, width - 1)
+      call paint(x, y, text, tone, focus = id, width)
+    end
+    hit_width = min(width, max(1, length(text)))
+    if kind = "input" | kind = "textarea" then hit_width = width
+    if \disabled & wordpos(kind, "button input textarea integer choice") > 0 then call add_hit(id, x, y, hit_width, height)
+    return
+
+  /** Flatten bounded collections for wrapping while retaining item anchors. */
+  collection_text: method = .string
+    arg node = .int
+    source = _view.node_value(node); slot = _state[node]
+    directive = jsonget(source, "selected")
+    if directive \= _state_directive[slot] then do
+      _state_selected[slot] = directive; _state_directive[slot] = directive
+    end
+    result = ""
+    do item = 1 to jsoncount(source, "items")
+      if item > 1 then result = result || '0A'x
+      result = result || "  " || jsonget(source, "items[" || item || "].text")
+    end
+    return result
+
+  paint_content: method = .void
+    arg node = .int, focus = .string
+    text = .string; position = .int; item = .int; block = .int; run = .int; line = .int
+    path = .string; run_path = .string; command = .string; run_tone = .string
+    count = .int; tone = .string; selected = .int; item_id = .string
+    from = .int; run_after = .int; command_id = .string; status = .string
+    id = _view.node_id(node); p = _view.node_properties(node); slot = _state[node]
+    x = _node_x[node]; y = _node_y[node]; width = _node_w[node]; height = _node_h[node]
+    source = _view.node_value(node); kind = _view.node_kind(node)
+    if kind = "document" then text = document_text(source)
+    else text = collection_text(node)
+    content = jsonget(p, "contentId")
+    if _state_content[slot] \= content | (left(text, length(_state_source[slot])) \= _state_source[slot]) then do
+      _state_anchor[slot] = 1; _state_tail[slot] = 1; _state_new[slot] = 0
+    end
+    if length(text) > length(_state_source[slot]) & \_state_tail[slot] then _state_new[slot] = 1
+    _state_source[slot] = text; _state_content[slot] = content
+    wrap = .uiwrapped_text(text, width)
+    body_h = max(1, height - 1)
+    first = min(max(1, wrap.count() - body_h + 1), wrap.line_for(_state_anchor[slot]))
+    if jsonget(p, "follow") = "tail" & _state_tail[slot] then first = max(1, wrap.count() - body_h + 1)
+    if jsonget(p, "follow") = "tail" & _state_tail[slot] then _state_anchor[slot] = wrap.start(first)
+    else _state_anchor[slot] = max(1, min(length(text) + 1, _state_anchor[slot]))
+    _state_tail[slot] = first + body_h > wrap.count()
+    if _state_tail[slot] then _state_new[slot] = 0
+    item_starts = .int[]; item_ends = .int[]; item_ids = .string[]; item_tones = .string[]
+    item_count = 0; run_count = 0
+    run_starts = .int[]; run_ends = .int[]; run_commands = .string[]; run_tones = .string[]
+    if kind = "collection" then do
+      position = 1; item_count = jsoncount(source, "items")
+      do item = 1 to item_count
+        path = "items[" || item || "]"
+        item_starts[item] = position
+        item_ends[item] = position + 2 + length(jsonget(source, path || ".text"))
+        item_ids[item] = jsonget(source, path || ".id"); item_tones[item] = jsonget(source, path || ".tone")
+        position = item_ends[item] + 1
+      end
+    end
+    else do
+      position = 1
+      do block = 1 to jsoncount(source, "blocks")
+        path = "blocks[" || block || "].runs"
+        do run = 1 to jsoncount(source, path)
+          run_path = path || '[' || run || ']'
+          count = length(jsonget(source, run_path || ".text"))
+          command = jsonget(source, run_path || ".action")
+          run_tone = jsonget(source, run_path || ".tone")
+          if command \= "" | run_tone \= "" then do
+            run_count = run_count + 1
+            run_starts[run_count] = position; run_ends[run_count] = position + count
+            run_commands[run_count] = command
+            run_tones[run_count] = run_tone
+          end
+          position = position + count
+        end
+        position = position + 1
+      end
+    end
+    last = min(wrap.count(), first + body_h - 1)
+    do line = first to last
+      tone = jsonget(p, "tone"); selected = focus = id
+      item_id = ""
+      do item = 1 to item_count
+        if wrap.start(line) >= item_starts[item] & wrap.start(line) <= item_ends[item] then do
+          item_id = item_ids[item]; tone = item_tones[item]
+          selected = item_id = _state_selected[slot]
+        end
+      end
+      call paint(x, y + line - first, wrap.text(line), tone, selected, width)
+      if item_id \= "" & jsonget(p, "disabled") \= "true" then call add_hit(id, x, y + line - first, width, 1, item_id)
+      do run = 1 to run_count
+        from = max(wrap.start(line), run_starts[run]); run_after = min(wrap.draw_after(line), run_ends[run])
+        if run_after <= from then iterate
+        command_id = id || "~" || run
+        run_tone = run_tones[run]
+        if run_tone = "" & run_commands[run] \= "" then run_tone = "answer"
+        call paint(x + from - wrap.start(line), y + line - first, substr(text, from, run_after - from), run_tone, focus = command_id, min(width - (from - wrap.start(line)), run_after - from))
+        if run_commands[run] \= "" & jsonget(p, "disabled") \= "true" then
+          call add_hit(command_id, x + from - wrap.start(line), y + line - first, min(width - (from - wrap.start(line)), run_after - from), 1, "", run_commands[run])
+      end
+    end
+    if height > 1 then do
+      status = "Pg " || first || "-" || max(first, last) || "/" || wrap.count()
+      if wrap.count() = 0 then status = "Pg 0/0"
+      if _state_new[slot] then status = status || " +new"
+      call paint(x, y + height - 1, status, "muted", focus = id, width)
+    end
+    if jsonget(p, "disabled") \= "true" then call add_hit(id, x, y, width, height)
+    if kind = "document" & content \= "" & last >= first then do
+      if _presentation_count > 0 then _presentation = _presentation || ","
+      _presentation_count = _presentation_count + 1
+      _presentation = _presentation || '{"node":' || jsonquote(id) || ',"content_id":' || jsonquote(content) || ',"revision":' || property_integer(p, "revision", 0) || ',"start":' || wrap.start(first) || ',"end":' || wrap.after(last) || '}'
+    end
+    return
+
+  /** Scroll only the named drawn region, retaining a source anchor for reflow.
+   * @return 1 when consumed, 0 for a non-scroll region */
+  scroll: method = .int
+    arg id = .string, delta = .int, pages = 0
+    if \_semantic then return 0
+    id = control_id(id)
+    do node = 1 to _node_count
+      if _view.node_id(node) \= id | \_visible[node] then iterate
+      kind = _view.node_kind(node)
+      if wordpos(kind, "document collection") = 0 then return 0
+      slot = _state[node]; text = _state_source[slot]
+      wrap = .uiwrapped_text(text, _node_w[node])
+      height = max(1, _node_h[node] - 1)
+      if pages then delta = delta * height
+      line = wrap.line_for(_state_anchor[slot])
+      line = max(1, min(max(1, wrap.count() - height + 1), line + delta))
+      _state_anchor[slot] = wrap.start(line)
+      _state_tail[slot] = line + height > wrap.count()
+      if _state_tail[slot] then _state_new[slot] = 0
+      return 1
+    end
+    return 0
+
+  /** Select/reveal a stable deck or collection item. No application command
+   * executes here; the host reports selection through the ordinary event. */
+  select_item: method = .int
+    arg id = .string, item = .string
+    node = .int; slot = .int; child = .int; index = .int; source = .string; position = .int; path = .string
+    if \_semantic then return 0
+    do node = 1 to _node_count
+      if _view.node_id(node) \= id then iterate
+      slot = _state[node]
+      if _view.node_kind(node) = "group" then do
+        do child = node + 1 to _node_count
+          if _parent[child] = node & _view.node_id(child) = item then do
+            _state_selected[slot] = item
+            return 1
+          end
+        end
+      end
+      if _view.node_kind(node) = "collection" then do
+        source = _view.node_value(node); position = 1
+        do index = 1 to jsoncount(source, "items")
+          path = "items[" || index || "]"
+          if jsonget(source, path || ".id") = item then do
+            _state_selected[slot] = item; _state_anchor[slot] = position; _state_tail[slot] = 0
+            return 1
+          end
+          position = position + 3 + length(jsonget(source, path || ".text"))
+        end
+      end
+    end
+    return 0
+
+  /** @return selected item after a bounded keyboard step, or empty */
+  step_item: method = .string
+    arg id = .string, delta = .int
+    node = .int; child = .int; index = .int; source = .string; selected = .int
+    if \_semantic then return ""
+    do node = 1 to _node_count
+      if _view.node_id(node) \= id then iterate
+      items = .string[]; count = 0
+      slot = _state[node]
+      if _view.node_kind(node) = "group" & _layout[node] = "deck" then do
+        do child = node + 1 to _node_count
+          if _parent[child] = node then do
+            count = count + 1; items[count] = _view.node_id(child)
+          end
+        end
+      end
+      if _view.node_kind(node) = "collection" then do
+        source = _view.node_value(node); count = jsoncount(source, "items")
+        do index = 1 to count
+          items[index] = jsonget(source, "items[" || index || "].id")
+        end
+      end
+      if count = 0 then return ""
+      selected = 0
+      do index = 1 to count
+        if items[index] = _state_selected[slot] then selected = index
+      end
+      if selected = 0 & delta < 0 then selected = count + 1
+      selected = max(1, min(count, selected + delta))
+      if select_item(id, items[selected]) then return items[selected]
+    end
+    return ""
+
+  selected_item: method = .string
+    arg id = .string
+    if \_semantic then return ""
+    do node = 1 to _node_count
+      if _view.node_id(node) = id then return _state_selected[_state[node]]
+    end
+    return ""
+
+  /** @return true only for an actually drawn, enabled focus target */
+  focusable: method = .int
+    arg id = .string
+    do i = 1 to _count
+      if _ids[i] = id then return 1
+    end
+    return 0
+
+  /** @return bounded drawn rectangle, or empty for a clipped/hidden node */
+  bounds: method = .string
+    arg id = .string
+    if \_semantic then return ""
+    do node = 1 to _node_count
+      if _view.node_id(node) = id & _visible[node] then
+        return '{"x":' || _node_x[node] || ',"y":' || _node_y[node] || ',"width":' || _node_w[node] || ',"height":' || _node_h[node] || '}'
+    end
+    return ""
+
+  /** @return current original-text scroll anchor for the named region */
+  scroll_anchor: method = .int
+    arg id = .string
+    do node = 1 to _node_count
+      if _view.node_id(node) = id then return _state_anchor[_state[node]]
+    end
+    return 0
+
+  /** Reveal a node through any ancestor decks, preserving domain state. */
+  reveal_node: method = .int
+    arg id = .string
+    if \_semantic then return focusable(id)
+    do node = 1 to _node_count
+      if _view.node_id(node) \= id then iterate
+      if jsonget(_view.node_properties(node), "disabled") = "true" then return 0
+      child = node; parent = _parent[child]
+      do while parent <= _node_count
+        if _layout[parent] = "deck" then _state_selected[_state[parent]] = _view.node_id(child)
+        child = parent; parent = _parent[child]
+      end
+      return 1
+    end
+    return 0
+
+  /** Move an insertion point by the editor's current wrapped cell rows. */
+  move_caret: method = .int
+    arg id = .string, text = .string, caret = .int, key = .string
+    editor = .uiterminal_editor(text)
+    call editor.set_caret(caret)
+    call editor.move(key, editor_width(id))
+    return editor.caret()
+
+  editor_width: method = .int
+    arg id = .string
+    do node = 1 to _node_count
+      if _view.node_id(node) = id then return max(1, _node_w[node] - 2)
+    end
+    return max(1, _columns - 4)
+
+  /** @return insertion point at a drawn multiline editor cell */
+  caret_at: method = .int
+    arg id = .string, x = .int, y = .int, text = .string
+    do node = 1 to _node_count
+      if _view.node_id(node) \= id | \_visible[node] then iterate
+      wrap = .uiwrapped_text(text || " ", max(1, _node_w[node] - 2))
+      caret = length(text) + 1
+      if _caret_node = id then caret = min(caret, _caret)
+      first = max(1, wrap.line_for(caret) - _node_h[node] + 1)
+      line = max(1, min(wrap.count(), first + y - _node_y[node]))
+      return min(length(text) + 1, min(wrap.draw_after(line), wrap.start(line) + max(0, x - _node_x[node] - 2)))
+    end
+    return length(text) + 1
+
+  /** Geometry generation excludes focus paint but includes local scroll/deck
+   * state, so a press cannot survive layout changes without a new model view. */
+  geometry_signature: method = .string
+    result = ""
+    do hit = 1 to _count
+      result = result || jsonquote(_ids[hit]) || ":" || _x[hit] || "," || _y[hit] || "," || _width[hit] || "," || _hit_height[hit] || ";"
+    end
+    if _semantic then do
+      do node = 1 to _node_count
+        if \_visible[node] then iterate
+        slot = _state[node]
+        result = result || jsonquote(_view.node_id(node)) || ":" || _state_anchor[slot] || ":" || jsonquote(_state_selected[slot])
+      end
+    end
+    return result
   /** @param x cell column @param y cell row
    * @return stable choice item ID only for the actual visible option geometry */
   choice_item: method = .string
@@ -168,12 +1118,23 @@ uiterminal_canvas: class
   /** @param current stable focused ID @param delta +/-1 @return next drawn control */
   next_focus: method = .string
     arg current = .string, delta = 1
+    i = .int; previous = .int
     if _count = 0 then return ""
-    slot = 0
+    unique = .string[]; count = 0
     do i = 1 to _count
-      if _ids[i] = current then slot = i
+      seen = 0
+      do previous = 1 to count
+        if unique[previous] = _ids[i] then seen = 1
+      end
+      if \seen then do
+        count = count + 1; unique[count] = _ids[i]
+      end
+    end
+    slot = 0
+    do i = 1 to count
+      if unique[i] = current then slot = i
     end
     slot = slot + delta
-    if slot < 1 then slot = _count
-    if slot > _count then slot = 1
-    return _ids[slot]
+    if slot < 1 then slot = count
+    if slot > count then slot = 1
+    return unique[slot]

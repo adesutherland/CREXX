@@ -6,6 +6,7 @@ import rxjson
 import rxid
 import _rxsysb
 import space_campaign_frontier
+import space_campaign_scenario_contract
 import space_campaign_frontier_journal
 import space_campaign_frontier_history
 import space_campaign_frontier_proposals
@@ -14,13 +15,14 @@ import space_campaign_frontier_conversation
 import space_campaign_frontier_reports
 
 contact_map: procedure = .string
+  arg count = 18
   handle = .int
   result = '{'
   do side = 1 to 2
     if side > 1 then result = result || ','
     result = result || '"side' || side || '":['
     used = .int[]
-    do target = 1 to 18
+    do target = 1 to count
       if target > 1 then result = result || ','
       do forever
         handle = 1000 + x2d(substr(rxid..uuid4(), 1, 7))
@@ -205,6 +207,13 @@ packet_authored: procedure = .int
   end
   return 0
 
+role_member: procedure = .int
+  arg id = .int, members = .string
+  do index = 1 to jsoncount(members, "")
+    if jsonget(members, index || "") = (id || "") then return 1
+  end
+  return 0
+
 /* A model envelope must have one unambiguous decoded value per object key. */
 unique_model_object: procedure = .int
   arg text = .string
@@ -230,16 +239,40 @@ unique_model_object: procedure = .int
   end
   return 1
 
+packet_value: procedure = .int
+  arg object = .string, name = .string, fallback = .int
+  if jsontype(object, name) \= "number" then return fallback
+  value = campaign_unsigned(jsonget(object, name))
+  if value < 0 then return fallback
+  return value
+
 /* Construct first, then invoke instance replay after the factory has returned. */
 restore_frontier_coordinator: procedure = .frontier_coordinator
   arg record = .string
   if jsonvalid(record) \= 1 then call raise "INVALID_STATE", "Invalid campaign journal", ""
   if jsonget(record, "schema") \= "SC-COORD-1" | jsonget(record, "entries[1].kind") \= "init" then
     call raise "INVALID_STATE", "Unsupported campaign journal", ""
-  result = .frontier_coordinator(jsonget(record, "entries[1].data.variant") as .int, jsonget(record, "entries[1].data.contacts"))
+  result = .frontier_coordinator(jsonget(record, "entries[1].data.variant") as .int, jsonget(record, "entries[1].data.contacts"), jsonget(record, "entries[1].data.scenario"), packet_value(jsonget(record, "entries[1].data"), "policy_version", 1))
   rc = result.replay_commands(record)
   if rc \= 1 then call raise "INVALID_STATE", "Campaign journal does not match replay", ""
   return result
+
+/* Physical role slots stay private; institutional names use stable scenario
+ * identities. The report owner must not infer either side from hull counts. */
+campaign_report_roster: procedure = .string
+  arg game = .frontier_campaign
+  result = '{"schema":"SC-REPORT-ROSTER-1","posts":[{"name":"hq-1","side":1},{"name":"hq-2","side":2}'
+  do squad = 1 to game.squadron_count()
+    result = result || ',{"name":"formation-' || game.squadron_id(squad) || '","side":' || game.squadron_side(squad) || '}'
+  end
+  result = result || '],"role_sides":['
+  do role = 1 to 18
+    if role > 1 then result = result || ','
+    side = 0
+    if game.role_officer(role) \= "" then side = game.role_side(role)
+    result = result || side
+  end
+  return result || ']}'
 
 /* Initial authorised institutions. Commodores hold a formation office, not
  * the captain's hull archive, so local captain mail still needs delivery. */
@@ -251,43 +284,39 @@ build_campaign_history: procedure = .frontier_history
   assignments = '['
   do side = 1 to 2
     officer = game.role_officer(side)
-    name = "Union headquarters"
-    if side = 2 then name = "League headquarters"
+    name = game.role_name(side)
     rc = archive.register_officer(officer, side, name, "Commander")
     rc = archive.register_office("hq-" || side, side, name)
     if side > 1 then assignments = assignments || ','
     assignments = assignments || '{"officer_id":' || jsonquote(officer) || ',"post_id":"headquarters:' || side || '","office_id":"hq-' || side || '"}'
-    name = "Selene Ward"; rank = "Major"
-    if side = 2 then do
-      name = "Sera Hald"; rank = "Commander"
-    end
-    rc = archive.register_officer("staff-" || side, side, name, rank)
-    assignments = assignments || ',{"officer_id":"staff-' || side || '","post_id":"staff:' || side || '","office_id":"hq-' || side || '"}'
+    name = game.staff_name(side); rank = game.staff_rank(side)
+    rc = archive.register_officer(game.staff_id(side), side, name, rank)
+    assignments = assignments || ',{"officer_id":' || jsonquote(game.staff_id(side)) || ',"post_id":"staff:' || side || '","office_id":"hq-' || side || '"}'
   end
-  do squad = 1 to 4
+  do squad = 1 to game.squadron_count()
     local = game.commander_input(squad)
     officer = game.role_officer(squad + 2)
     side = jsonget(local, "side") as .int
     rc = archive.register_officer(officer, side, jsonget(local, "commander.name"), "Commodore")
-    rc = archive.register_office("formation-" || squad, side, "Squadron " || squad || " command")
-    assignments = assignments || ',{"officer_id":' || jsonquote(officer) || ',"post_id":"commodore:' || squad || '","office_id":"formation-' || squad || '","formation_id":"squadron-' || squad || '"}'
+    rc = archive.register_office("formation-" || game.squadron_id(squad), side, "Squadron " || squad || " command")
+    assignments = assignments || ',{"officer_id":' || jsonquote(officer) || ',"post_id":"commodore:' || squad || '","office_id":"formation-' || game.squadron_id(squad) || '","formation_id":"squadron-' || game.squadron_id(squad) || '"}'
   end
-  do ship = 1 to 12
+  do ship = 1 to game.ship_count()
     local = game.captain_input(ship)
     officer = game.role_officer(ship + 6)
     side = jsonget(local, "side") as .int
     rc = archive.register_officer(officer, side, jsonget(local, "captain.name"), "Captain")
-    rc = archive.register_hull("hull-" || ship, side, jsonget(local, "name"))
-    assignments = assignments || ',{"officer_id":' || jsonquote(officer) || ',"post_id":"captain:' || ship || '","hull_id":"hull-' || ship || '","formation_id":"squadron-' || jsonget(local, "squadron") || '"}'
+    rc = archive.register_hull("hull-" || game.ship_id(ship), side, jsonget(local, "name"))
+    assignments = assignments || ',{"officer_id":' || jsonquote(officer) || ',"post_id":"captain:' || ship || '","hull_id":"hull-' || game.ship_id(ship) || '","formation_id":"squadron-' || jsonget(local, "squadron") || '"}'
   end
   rc = archive.assign(assignments || ']', 0)
   if rc \= 1 then call raise "INVALID_STATE", "Cannot establish campaign history assignments", ""
-  do ship = 1 to 12
-    fact = archive.record("initial:hull:" || ship, "hull", "hull-" || ship, "initial_status", 0, game.ship_record(ship))
+  do ship = 1 to game.ship_count()
+    fact = archive.record("initial:hull:" || ship, "hull", "hull-" || game.ship_id(ship), "initial_status", 0, game.ship_record(ship))
     rc = archive.publish(fact, 0, '[]')
   end
-  do squad = 1 to 4
-    fact = archive.record("initial:formation:" || squad, "office", "formation-" || squad, "command_assignment", 0, '{"squadron":' || squad || ',"flagship":"hull-' || (squad - 1) * 3 + 1 || '"}')
+  do squad = 1 to game.squadron_count()
+    fact = archive.record("initial:formation:" || squad, "office", "formation-" || game.squadron_id(squad), "command_assignment", 0, '{"squadron":' || game.squadron_id(squad) || ',"flagship":"hull-' || game.ship_id(game.flagship(squad)) || '"}')
     rc = archive.publish(fact, 0, '[]')
   end
   return archive
@@ -313,8 +342,8 @@ learn_service_history: procedure = .void
   if hull > 0 & wordpos(kind, "movement arrival jump_departure fire damage monitor_assembly monitor_activation") > 0 then do
     fact = archive.record(key || ":hull", "hull", "hull-" || hull, kind, occurred, data)
     call history_admitted(archive.publish(fact, occurred, '[]'))
-    if hull % 3 = 1 & wordpos(kind, "movement arrival jump_departure damage") > 0 then do
-      office = "formation-" || ((hull + 2) <idiv> 3)
+    if jsonget(event, "command_hull") = "1" & wordpos(kind, "movement arrival jump_departure damage") > 0 then do
+      office = "formation-" || jsonget(event, "squadron")
       fact = archive.record(key || ":command", "office", office, kind, occurred, data)
       call history_admitted(archive.publish(fact, occurred, '[]'))
     end
@@ -346,7 +375,7 @@ learn_transport_history: procedure = .void
   if kind = "copy_handed_over" & role <= 2 & (jsonget(data, "office_order_id") \= "" | jsonget(data, "office_packet_id") \= "") then issued_command = 1
   if role <= 6 & (received_command | issued_command) then do
     office = "hq-" || role
-    if role > 2 then office = "formation-" || (role - 2)
+    if role > 2 then office = "formation-" || jsonget(event, "formation_id")
     fact = archive.record(key || ":command", "office", office, kind, occurred, data)
     call history_admitted(archive.publish(fact, learned, '[]'))
   end
@@ -464,8 +493,10 @@ frontier_coordinator: class
   _league_reports = .int
   _league_correspondence = .int
   _opening_first_squad = .int
+  _opening_squads = .int[]
   _current_role = .int
   _role_error = .string
+  _replaying = .int
   _failed_slot = .int
   _notice = .string
   _count = .int
@@ -476,6 +507,7 @@ frontier_coordinator: class
   _pending = .int[]
   _retries = .int[]
   _helps = .int[]
+  _fallbacks = .int[]
   _inputs = .string[]
   _frozen_inputs = .string[]
   _answers = .string[]
@@ -492,19 +524,43 @@ frontier_coordinator: class
   _prior_packets = .string[]
   _prior_packet_event = .int[]
   _prior_available = .int[]
+  /* Side client protocol state is authoritative; model/chat execution is not. */
+  _client_mode = .string
+  _client_running = .int
+  _client_steps = .int
+  _client_clock_revision = .int
+  _client_deadline_ms = .int
+  _client_book = .frontier_proposal_book
+  _client_commands = .string[]
+  _client_command_side = .int[]
+  _client_payloads = .string[]
+  _client_receipts = .string[]
+  _client_public = .string[]
+  _client_cursor = .int[]
+  _client_events = .string[]
+  _client_event_side = .int[]
+  _client_chat = .string[]
+  _client_chat_side = .int[]
+  _client_chat_count = .int[]
 
   *: factory
-    arg variant = .int, contacts = .string
+    arg variant = .int, contacts = .string, scenario = "", policy_version = 2
     local = .string
     _game = .frontier_campaign(variant)
-    if contacts = "" then contacts = contact_map()
+    if scenario \= "" then do
+      problem = frontier_bootstrap_error(scenario)
+      if problem \= "" then call raise "INVALID_STATE", "Invalid resolved campaign scenario: " || problem, ""
+      _game = create_frontier_campaign(jsonget(scenario, "manifest"))
+    end
+    if contacts = "" then contacts = contact_map(_game.contact_count())
     rc = _game.configure_contacts(contacts)
     if rc \= 1 then call raise "INVALID_STATE", "Cannot establish private contact map", ""
     _journal = .frontier_journal()
     _history = build_campaign_history(_game)
     _reports = .frontier_report_ledger()
-    _frozen_reports = .frontier_report_ledger()
-    _staff_reports = .frontier_report_ledger()
+    if _reports.configure_roster(campaign_report_roster(_game)) \= 1 then call raise "INVALID_STATE", "Cannot establish scenario report posts", ""
+    _frozen_reports = _reports
+    _staff_reports = _reports
     _report_cursor = 0; _report_candidate_cursor = 0; _pause_latched = 0; _pause_pending = 0; _report_candidate_pause = 0
     _conversation = .frontier_conversation()
     _staff_conversation = .frontier_conversation()
@@ -521,10 +577,18 @@ frontier_coordinator: class
     _staff_next_ticket = 0; _staff_ticket = 0; _staff_attempt = 0; _staff_queries = 0; _staff_pending = 0; _staff_history_view = 0; _human_history_view = 0
     _staff_retrieval_context = ""; _staff_last_prompt = ""; _staff_resumable = 0
     _staff_instruction = ""; _staff_briefing = ""
-    rc = _journal.append("init", '{"variant":' || variant || ',"contacts":' || contacts || '}')
+    initial = '{"variant":' || variant || ',"contacts":' || contacts
+    if scenario \= "" then initial = initial || ',"scenario":' || scenario
+    if policy_version >= 2 then initial = initial || ',"policy_version":2'
+    rc = _journal.append("init", initial || '}')
     _phase = 0; _league_opening = 0; _league_reports = 0; _league_correspondence = 0
-    _count = 0; _next_ticket = 0; _role_error = ""; _notice = ""
-    do squad = 1 to 4
+    _count = 0; _next_ticket = 0; _role_error = ""; _notice = ""; _replaying = 0
+    _client_mode = ""; _client_running = 0; _client_steps = 0; _client_clock_revision = 0; _client_deadline_ms = 120000
+    _client_book = .frontier_proposal_book()
+    do side = 1 to 2
+      _client_public[side] = ""; _client_cursor[side] = 0; _client_chat_count[side] = 0
+    end
+    do squad = 1 to _game.squadron_count()
       local = _game.commander_input(squad)
       _prior_system[100 + squad] = jsonget(local, "system") as .int
       _prior_damage[100 + squad] = jsonget(local, "damage") as .int
@@ -533,7 +597,7 @@ frontier_coordinator: class
       _prior_packets[100 + squad] = jsonget(local, "held_packets")
       _prior_packet_event[100 + squad] = jsonget(local, "packet_activity.last_id") as .int
     end
-    do ship = 1 to 12
+    do ship = 1 to _game.ship_count()
       local = _game.captain_input(ship)
       _prior_system[200 + ship] = jsonget(local, "system") as .int
       _prior_damage[200 + ship] = jsonget(local, "damage") as .int
@@ -607,12 +671,12 @@ frontier_coordinator: class
   /* Private diagnostic for maintained host tests; never exposed by UI. */
   referee_witness: method = .string
     result = '{"truth":' || _game.truth() || ',"events":' || _game.observer_events_since(0) || ',"hq1":' || _game.staff_input(1) || ',"hq2":' || _game.staff_input(2) || ',"commanders":['
-    do squad = 1 to 4
+    do squad = 1 to _game.squadron_count()
       if squad > 1 then result = result || ','
       result = result || _game.commander_input(squad)
     end
     result = result || '],"captains":['
-    do ship = 1 to 12
+    do ship = 1 to _game.ship_count()
       if ship > 1 then result = result || ','
       result = result || _game.captain_input(ship)
     end
@@ -684,7 +748,7 @@ frontier_coordinator: class
     if action = "approval" then kind = "approval"
     if wordpos(action, "report_handling alert_ack resume") > 0 then kind = "reply"
     author = _game.role_officer(1)
-    if action = "staff_failure" then author = "staff-1"
+    if action = "staff_failure" then author = _game.staff_id(1)
     entry = _conversation_candidate.append(1, kind, author, _game.tick(), input_id, reply_to, id, revision, '[]', action_payload(action, message, id, revision))
     call history_admitted(entry)
     return
@@ -737,7 +801,7 @@ frontier_coordinator: class
     do index = 1 to jsoncount(packets, "")
       packet = jsonget(packets, index || "")
       recipient = packet_address(input, jsonget(packet, "recipient"))
-      if recipient = 0 | packet_integer(packet, "route", 5) = 0 then return -1
+      if recipient = 0 | packet_integer(packet, "route", 2147483647) = 0 then return -1
       kind = jsonget(packet, "kind")
       if kind = "reply" then do
         id = packet_integer(packet, "reply_to", 2147483647)
@@ -778,7 +842,7 @@ frontier_coordinator: class
     arg game = .frontier_campaign, orders = .string, view = .int, source_mapping = .string, packets = "[]", input = ""
     item = .int
     count = jsoncount(orders, "")
-    if jsontype(orders, "") \= "array" | count < 0 | count > 2 | view < 1 | input = "" then return -1
+    if jsontype(orders, "") \= "array" | count < 0 | count > game.squadron_count() | view < 1 | input = "" then return -1
     if count + jsoncount(packets, "") < 1 | length(orders) + length(packets) > 12288 then return -1
     source = reference game
     _candidate = snapshot source
@@ -789,9 +853,10 @@ frontier_coordinator: class
       squad_text = jsonget(order, "squadron")
       if \datatype(squad_text, "W") then return -1
       squad = squad_text as .int
-      if squad < 1 | squad > 2 then return -1
-      if seen[squad] | frontier_hq_command(order, squad) = "" then return -1
-      seen[squad] = 1
+      squad_slot = game.squadron_slot(squad)
+      if squad_slot = 0 | game.squadron_side(squad_slot) \= 1 then return -1
+      if seen[squad_slot] | frontier_hq_command(order, squad, game.squadron_members(squad_slot)) = "" then return -1
+      seen[squad_slot] = 1
       if \command_sources_known(order, source_mapping) then return -1
       receipt = _candidate.issue_command(1, order)
       if receipt < 0 then return -1
@@ -869,9 +934,9 @@ frontier_coordinator: class
     prompt = "You are Major Selene Ward, Union general staff. Use only the following headquarters briefing. "
     prompt = prompt || "The player instruction is free text. Return one JSON object without Markdown: "
     prompt = prompt || '{"advice":"brief operational advice","orders":[{"squadron":1,"mission":"survey","destination":2,"intent":"approved purpose","objectives":["dated objective"],"constraints":{"ammunition_reserve":0,"preservation_threshold":2,"reporting_triggers":["arrival","damage","contact","mission","scheduled"]},"disclosures":[]}]}. '
-    prompt = prompt || "Squadron must be 1 or 2; mission hold, survey, mine, defend, haul, withdraw, reinforce or raid; "
-    prompt = prompt || "destination 1 to 4, with 1 only for hold or withdraw. Propose the whole one- or two-squadron set. Preserve exact purpose in intent (at most 1024 characters), one to eight objectives (240 each), and typed constraints. Disclosure fragments are explicit objects id/text/source_refs/allowed_ship_ids; include only deliberately releasable context and authorised own-squadron ships. Raw player wording stays at HQ. "
-    prompt = prompt || 'Optional hq_packets is a JSON array of up to4 exact {kind,recipient,route,text,reply_to,reply_scope,source_refs} members. Kind, recipient, text and reply_scope are strings; route is an integer from 1 to 5, reply_to is a nonnegative integer, and source_refs is an array of integer IDs. Kind inquiry/reply/report; text1–160 is the approved public disclosure; recipient uses addresses.officers id. Inquiry/report use reply_to:0 and reply_scope:""; reply binds the immutable author of a frozen messages source. Reports need1–8 shared HQ receipt source_refs; other kinds may use[]. A packet-only set uses orders:[]. Never put internal deliberation in public text. '
+    prompt = prompt || "Use only your own listed formations; mission hold, survey, mine, defend, haul, withdraw, reinforce or raid; "
+    prompt = prompt || "Use a listed frontier system, or your own home for hold/withdraw. Propose the complete own-formation set. Preserve exact purpose in intent (at most 1024 characters), one to eight objectives (240 each), and typed constraints. Disclosure fragments are explicit objects id/text/source_refs/allowed_ship_ids; include only deliberately releasable context and authorised own-squadron ships. Raw player wording stays at HQ. "
+    prompt = prompt || 'Optional hq_packets is a JSON array of up to4 exact {kind,recipient,route,text,reply_to,reply_scope,source_refs} members. Kind, recipient, text and reply_scope are strings; route is a listed integer system ID, reply_to is a nonnegative integer, and source_refs is an array of integer IDs. Kind inquiry/reply/report; text1–160 is the approved public disclosure; recipient uses addresses.officers id. Inquiry/report use reply_to:0 and reply_scope:""; reply binds the immutable author of a frozen messages source. Reports need1–8 shared HQ receipt source_refs; other kinds may use[]. A packet-only set uses orders:[]. Never put internal deliberation in public text. '
     prompt = prompt || 'The player reviews the complete exact set and its ID/revision before approval; advice alone never dispatches orders. '
     prompt = prompt || 'For a question or assessment without an order, return {"advice":"your answer"} with no squadron fields. '
     prompt = prompt || 'If the instruction needs clarification, return {"clarification":"one useful question"} instead. '
@@ -926,7 +991,7 @@ frontier_coordinator: class
     end
     /* A refused revision must not consume an unjournaled history input ID. */
     call prepare_history(_game)
-    view = _history_candidate.freeze("staff-1", _game.tick())
+    view = _history_candidate.freeze(_game.staff_id(1), _game.tick())
     input_id = jsonget(_history_candidate.overview(view, 1), "archive.input_id")
     book_source = reference _proposals
     next_book = snapshot book_source
@@ -989,7 +1054,7 @@ frontier_coordinator: class
     feedback = 'Draft validation failed at headquarters; no correspondence was issued or refused by the recipient.'
     if malformed then feedback = 'Draft syntax invalid; no correspondence was issued or refused by the recipient.'
     prompt = staff_prompt(_staff_instruction) || _staff_retrieval_context || ' Headquarters draft correction: ' || feedback
-    prompt = prompt || ' Correct the draft using the same frozen briefing and player instruction. Do not invent a recipient objection. orders and hq_packets must be JSON arrays. Every packet has exactly seven fields: kind/recipient/text/reply_scope are strings, route is an integer from 1 to 5 (not a string or array), reply_to is a nonnegative integer (not null), and source_refs is an array of positive integer shared HQ receipt IDs. Inquiry/report require reply_to:0 and reply_scope:""; reply uses the selected received ID and scope "post" or "officer". Use only frozen known addresses and authorised sources. '
+    prompt = prompt || ' Correct the draft using the same frozen briefing and player instruction. Do not invent a recipient objection. orders and hq_packets must be JSON arrays. Every packet has exactly seven fields: kind/recipient/text/reply_scope are strings, route is a listed integer system ID (not a string or array), reply_to is a nonnegative integer (not null), and source_refs is an array of positive integer shared HQ receipt IDs. Inquiry/report require reply_to:0 and reply_scope:""; reply uses the selected received ID and scope "post" or "officer". Use only frozen known addresses and authorised sources. '
     prompt = prompt || 'Packet-only syntax example (retain the requested meaning): {"advice":"Proposed headquarters inquiry.","orders":[],"hq_packets":[{"kind":"inquiry","recipient":"commodore-1","route":1,"text":"Report your current position.","reply_to":0,"reply_scope":"","source_refs":[]}]}. Advice-only example: {"advice":"Your assessment.","orders":[],"hq_packets":[]}. '
     if length(prompt) > 32768 then return hold_staff("Staff correction exceeds the bounded model request; narrow the consultation.")
     _staff_last_prompt = prompt
@@ -1049,7 +1114,7 @@ frontier_coordinator: class
     if offset < 1 | offset > length(result) then return '{"error":"Text unavailable."}'
     next_offset = 0
     if offset + 4000 <= length(result) then next_offset = offset + 4000
-    return '{"schema":"SC-CONVERSATION-TEXT-1","offset":' || offset || ',"total_characters":' || length(result) || ',"text":' || jsonquote(substr(result, offset, 4000)) || ',"next_offset":' || next_offset || '}'
+    return '{"schema":"SC-CONVERSATION-TEXT-1","offset":' || offset || ',"total_characters":' || length(result) || ',"text":' || jsonquote(substr(result, offset, min(4000, length(result) - offset + 1))) || ',"next_offset":' || next_offset || '}'
 
   shared_history_lookup: method = .string
     arg request = .string
@@ -1170,7 +1235,7 @@ frontier_coordinator: class
     kind = "reply"
     if jsonget(reply, "clarification") \= "" then kind = "clarification"
     if count + packet_count > 0 then kind = "proposal"
-    response_entry = _conversation_candidate.append(1, kind, "staff-1", _game.tick(), jsonget(_staff_briefing, "history.archive.input_id"), _staff_instruction_entry, _staff_proposal_id, _staff_proposal_revision, public_sources, public_reply)
+    response_entry = _conversation_candidate.append(1, kind, _game.staff_id(1), _game.tick(), jsonget(_staff_briefing, "history.archive.input_id"), _staff_instruction_entry, _staff_proposal_id, _staff_proposal_revision, public_sources, public_reply)
     call history_admitted(response_entry)
     call publish_history(0)
     _proposals = next_book
@@ -1270,14 +1335,14 @@ frontier_coordinator: class
 
   post_name: method = .string
     arg role = .int
-    if role < 1 | role > 6 then return ""
+    if role < 1 | role > 2 + _game.squadron_count() then return ""
     if role <= 2 then return "hq-" || role
-    return "formation-" || role - 2
+    return "formation-" || _game.squadron_id(role - 2)
 
   decision_post: method = .string
     arg role = .int
     if role = 1 then return "hq-2"
-    if role >= 101 & role <= 104 then return "formation-" || role - 100
+    if role >= 101 & role <= 104 then return "formation-" || _game.squadron_id(role - 100)
     return ""
 
   report_attention: method = .string
@@ -1311,7 +1376,7 @@ frontier_coordinator: class
       event = jsonget(events, index || "")
       if jsonget(event, "kind") \= "message_received" then iterate
       role = jsonget(event, "role") as .int
-      if role < 1 | role > 6 then iterate
+      if role < 1 | role > 2 + game.squadron_count() then iterate
       packet = jsonget(event, "data")
       if jsonget(packet, "receipt_post") \= (role || "") then iterate
       kind = jsonget(packet, "kind")
@@ -1327,7 +1392,7 @@ frontier_coordinator: class
       if role = 1 & severity \= "routine" then _report_candidate_pause = 1
       call derive_expectation(game, role, packet, jsonget(event, "officer_id"))
     end
-    do role = 1 to 6
+    do role = 1 to 2 + game.squadron_count()
       call history_admitted(_report_candidate.assess(post_name(role), game.tick()))
     end
     _report_candidate_cursor = game.observer_transport_event_count()
@@ -1339,7 +1404,7 @@ frontier_coordinator: class
     if role > 2 then return
     sender_role = jsonget(packet, "from") as .int
     if sender_role < 3 | sender_role > 6 then return
-    post = post_name(role); sender = "formation-" || sender_role - 2
+    post = post_name(role); sender = "formation-" || _game.squadron_id(sender_role - 2)
     id = jsonget(packet, "id") as .int
     observed = jsonget(packet, "observed_tick") as .int
     system = 0
@@ -1744,7 +1809,7 @@ frontier_coordinator: class
     if offset > length(result) then return '{"error":"History unavailable."}'
     next_offset = 0
     if offset + 4000 <= length(result) then next_offset = offset + 4000
-    return '{"schema":"SC-HISTORY-TEXT-1","offset":' || offset || ',"total_characters":' || length(result) || ',"text":' || jsonquote(substr(result, offset, 4000)) || ',"next_offset":' || next_offset || '}'
+    return '{"schema":"SC-HISTORY-TEXT-1","offset":' || offset || ',"total_characters":' || length(result) || ',"text":' || jsonquote(substr(result, offset, min(4000, length(result) - offset + 1))) || ',"next_offset":' || next_offset || '}'
 
   decision_history: method = .string
     arg ticket = .int, request = .string
@@ -1758,7 +1823,7 @@ frontier_coordinator: class
     _count = _count + 1
     _next_ticket = _next_ticket + 1
     _roles[_count] = role; _tickets[_count] = _next_ticket
-    _attempts[_count] = 0; _pending[_count] = 0; _retries[_count] = 0; _helps[_count] = 0
+    _attempts[_count] = 0; _pending[_count] = 0; _retries[_count] = 0; _helps[_count] = 0; _fallbacks[_count] = 0
     _history_views[_count] = _history.freeze(_game.role_officer(role_principal(role)), _game.tick())
     input = left(input, length(input) - 1) || ',"history":' || history_index(_history_views[_count]) || '}'
     post = decision_post(role)
@@ -1768,7 +1833,8 @@ frontier_coordinator: class
     return
 
   begin_turn: method = .int
-    if _phase \= 0 | _game.outcome() \= "" | _pause_latched then return -1
+    if _phase \= 0 | _game.outcome() \= "" then return -1
+    if _pause_latched & (_client_mode = "" | _client_mode = "single-player-turnbased") then return -1
     rc = _journal.append("begin", '{}')
     _count = 0
     call sync_history()
@@ -1777,16 +1843,19 @@ frontier_coordinator: class
     if \_league_opening then do
       _phase = 1
       local = _game.staff_input(2)
-      call add_role(1, local)
-      call add_role(1, local)
-      return 1
+      do squad = 1 to _game.squadron_count()
+        if _game.squadron_side(squad) = 2 then call add_role(1, local)
+      end
+      if _count > 0 then return 1
+      _league_opening = 1
     end
     return prepare_roles()
 
   prepare_roles: method = .int
     squad = .int; ship = .int; role = .int
     local = .string
-    system = .int; damage = .int; messages = .int
+    system = .int; damage = .int; messages = .int; material = .int
+    officer = .string; report_post = .string; pending_reports = .string
     source = reference _game
     _candidate = snapshot source
     rc = _candidate.prepare_tick()
@@ -1799,28 +1868,40 @@ frontier_coordinator: class
     _phase = 2; _count = 0
     /* Freeze every projection before trigger detection or any proposed action. */
     _frozen_inputs[1] = _game.staff_input(2)
-    do squad = 1 to 4
+    do squad = 1 to _game.squadron_count()
       _frozen_inputs[100 + squad] = _game.commander_input(squad)
     end
-    do ship = 1 to 12
+    do ship = 1 to _game.ship_count()
       _frozen_inputs[200 + ship] = _game.captain_input(ship)
     end
+    frozen_tick = _game.tick()
     league_count = jsoncount(_frozen_inputs[1], "received_reports")
     correspondence_count = hq_correspondence_count(_frozen_inputs[1])
-    if league_count > _league_reports | correspondence_count > _league_correspondence then call add_role(1, _frozen_inputs[1])
+    if _client_mode = "" & (league_count > _league_reports | correspondence_count > _league_correspondence) then call add_role(1, _frozen_inputs[1])
     _league_reports = league_count; _league_correspondence = correspondence_count
-    do squad = 1 to 4
+    do squad = 1 to _game.squadron_count()
       role = 100 + squad
       local = _frozen_inputs[role]
       system = jsonget(local, "system") as .int
       damage = jsonget(local, "damage") as .int
       messages = jsoncount(local, "messages")
-      if (jsonget(local, "available") as .int) & (system \= _prior_system[role] | damage \= _prior_damage[role] | messages > _prior_messages[role] | _game.role_officer(squad + 2) \= _prior_officer[role] | (jsonget(_frozen_reports.pending("formation-" || squad, _game.tick()), "total") as .int) > 0 | jsonget(local, "held_packets") \= _prior_packets[role] | (jsonget(local, "packet_activity.last_id") as .int) > _prior_packet_event[role]) then call add_role(role, local)
+      officer = _game.role_officer(squad + 2)
+      report_post = "formation-" || _game.squadron_id(squad)
+      pending_reports = _frozen_reports.pending(report_post, frozen_tick)
+      pending_count = jsonget(pending_reports, "total") as .int
+      material = system \= _prior_system[role] | damage \= _prior_damage[role]
+      material = material | messages > _prior_messages[role] | officer \= _prior_officer[role]
+      material = material | pending_count > 0 | jsonget(local, "held_packets") \= _prior_packets[role]
+      material = material | (jsonget(local, "packet_activity.last_id") as .int) > _prior_packet_event[role]
+      /* A deadline fallback may have left a newly delivered command without
+       * local disposition. Wake that commodore again on the next tick. */
+      if \_replaying & (jsonget(local, "command.id") as .int) > 0 & jsonget(local, "order_handling.status") = "provisional" then material = 1
+      if (jsonget(local, "available") as .int) & material then call add_role(role, local)
       _prior_system[role] = system; _prior_damage[role] = damage; _prior_messages[role] = messages
-      _prior_officer[role] = _game.role_officer(squad + 2)
+      _prior_officer[role] = officer
       _prior_packets[role] = jsonget(local, "held_packets"); _prior_packet_event[role] = jsonget(local, "packet_activity.last_id") as .int
     end
-    do ship = 1 to 12
+    do ship = 1 to _game.ship_count()
       role = 200 + ship
       local = _frozen_inputs[role]
       system = jsonget(local, "system") as .int
@@ -1862,6 +1943,13 @@ frontier_coordinator: class
     if index = 0 then return ""
     return _inputs[index]
 
+  /* Host diagnostic only: never include this local correction in side views. */
+  decision_feedback: method = .string
+    arg ticket = .int
+    index = ticket_slot(ticket)
+    if index = 0 then return ""
+    return _errors[index]
+
   next_request: method = .string
     if _phase = 0 then return ""
     do index = 1 to _count
@@ -1883,8 +1971,8 @@ frontier_coordinator: class
       prompt = "You are the League headquarters commander. Use only your side's received briefing. "
       prompt = prompt || "Return one JSON object, no Markdown: "
       prompt = prompt || '{"reason":"operational judgment","orders":[{"squadron":3,"mission":"survey","destination":4,"reason":"intent and limits"}]}. '
-      prompt = prompt || "Squadrons 3 and 4; at most one order in this decision; mission hold, survey, mine, defend, haul, withdraw, reinforce or raid; "
-      prompt = prompt || "frontier destinations 2-4 (withdraw means home 5). At opening issue one order for the squadron not yet assigned. Later optional hq_packets (up to4) use exact kind/recipient/route/text/reply_to/reply_scope/source_refs; kind inquiry/reply/report, public text1–160, known addresses and received post IDs; reports require evidence refs. "
+      prompt = prompt || "Use your own formations in the briefing; at most one opening order in this decision; mission hold, survey, mine, defend, haul, withdraw, reinforce or raid; "
+      prompt = prompt || "Use a listed frontier site, or your own home for withdrawal. At opening issue one order for the squadron not yet assigned. Later optional hq_packets (up to4) use exact kind/recipient/route/text/reply_to/reply_scope/source_refs; kind inquiry/reply/report, public text1–160, known addresses and received post IDs; reports require evidence refs. "
       prompt = prompt || "Ships should move to execute delivered orders. Treat last reported positions as dated evidence and assess plausible movement from orders, elapsed ticks, routes and home traffic; do not assume they remain there. "
       prompt = prompt || 'Also return report_handling for every ref in report_docket.pending.reports: exact actions {"action":"note","reports":[{"id":N,"revision":R}],"reason":"judgment","text":"","revisit_tick":0,"attention":"routine"}. Use act, note, group or defer; HQ sends context through typed command disclosures. Group requires2+ refs and text1–160; defer requires a future revisit_tick; other actions use0 and act/note/defer empty text. '
       prompt = prompt || "Home traffic confirms only local presence or departure, not remote arrival; movement_assessments label observations, reports and projections by confidence. Choose from what headquarters has received; do not use unseen enemy positions. Briefing: "
@@ -1894,8 +1982,8 @@ frontier_coordinator: class
       role_input = model_input_window(_inputs[slot], 12)
       prompt = "You are the travelling commodore of this squadron. Use only your delivered orders, inbox and flagship state. "
       prompt = prompt || 'Return one JSON object, no Markdown: {"directives":[],"report_handling":[]}. '
-      prompt = prompt || 'Issue zero to three distinct own-ship directives. Each has ship,parent_order_id,parent_version,duty,mission,destination,ammunition_reserve,preservation_threshold,reporting_triggers,context_refs,reason. Match command.id/version exactly. Duties hold/escort/survey/transport/courier/defend/raid/haul/withdraw/reinforce; reserve 0-12; preservation threshold 1-3; unique nonempty reporting triggers arrival/damage/contact/mission/scheduled. Select context_refs only from command.disclosures allowed for that ship; never copy raw HQ intent or another ship directive into private context. '
-      prompt = prompt || "Mission hold, survey, mine, defend, haul, withdraw, reinforce or raid. Frontier destinations 2-4; withdraw uses home. "
+      prompt = prompt || 'When command.id is nonzero and order_handling.status is provisional, act on newly delivered HQ intent now: issue a directive to at least one listed member; for a hold mission you may explicitly adopt the existing dispositions with order_handling; or record inquiry, inability or suspension with an outward message explaining the delay. An unexplained empty directives list is rejected for correction in this same tick. Choose which ships to task and which to retain or protect; you command the formation locally. Each directive has ship,parent_order_id,parent_version,duty,mission,destination,ammunition_reserve,preservation_threshold,reporting_triggers,context_refs,reason. Match command.id/version exactly. Duties hold/escort/survey/transport/courier/defend/raid/haul/withdraw/reinforce; reserve 0-12; preservation threshold 1-3; unique nonempty reporting triggers arrival/damage/contact/mission/scheduled. Select context_refs only from command.disclosures allowed for that ship; never copy raw HQ intent or another ship directive into private context. '
+      prompt = prompt || "Mission hold, survey, mine, defend, haul, withdraw, reinforce or raid. Use a listed frontier site; withdraw names your own home system. "
       prompt = prompt || 'Consider every ref in report_docket.pending.reports with report_handling actions. Each exact action is {"action":"note","reports":[{"id":N,"revision":R}],"reason":"decision","text":"","revisit_tick":0,"attention":"routine"}. Actions act/forward/group/defer/note; up to32 refs overall, no repeats. Group is a local assessment only; forward explicitly sends 1–32 immutable originals and a synopsis (text1–160) to HQ. Group needs2+ refs and text. Defer needs a future revisit_tick; all other actions use0. Act/note/defer use empty text. Attention routine/action_required/critical is a judgment from received evidence. Handling reasons stay local; only forwarded text/originals travel. '
       prompt = prompt || "Other captains should move to execute delivered orders. Receipt of HQ intent does not task any captain. Give different escort, transport and courier duties where needed; captains retain their last delivered standing plans during silence. Treat reports as dated; allow for movement since then, and seek confirmation when it matters. "
       prompt = prompt || "Preserve nuanced headquarters intent, conserve scarce ammunition and report through physical couriers. Local view: "
@@ -1912,6 +2000,7 @@ frontier_coordinator: class
       prompt = prompt || 'Optional attention is routine/action_required/critical with attention_reason (at most240 characters), and only accompanies a nonempty report; classify structured material evidence, not rhetorical urgency. '
       prompt = prompt || 'Use the optional report only for a new threat, fulfilled or impossible order, material ship change or significant discovery; otherwise use an empty report. The report is at most 160 characters. Ask tactical help with {"help":"jump"}, "engage" or "orders"; request an older page with {"help":"messages","before":N} or {"help":"diary","before":N}, using the first index shown minus one. Ship view: '
     end
+    if _current_role \= 1 then prompt = prompt || ' A delivered strategic order may be impossible or need clarification. Optional order_handling is exactly {"status":"provisional","reason":"private local judgment","correspondence":"","text":""}. Status adopted/provisional/inquiry/unable/suspended/completed. Correspondence is empty/inquiry/unable; nonempty correspondence needs explicitly disclosed text1–160 and travels through the normal command chain. Keep private reasoning out of text. Choose a lawful tactical action or retain captains standing plans while awaiting a reply; strategic ambiguity never freezes movement. Local syntax/tactical correction is private at this same snapshot and is not a headquarters refusal. '
     if _current_role \= 1 then prompt = prompt || ' Optional packet_actions has at most8 entries/4096 chars. Exact forms: inquiry {action,recipient,route,topic,reason}; reply {action,reply_to,reply_scope,route,topic,reason}; transfer {action,handle,to_ship,reason}; deliver {action,handle,reason}; retransmit {action,message_id,reason}. Topic position/readiness/status generates public text from frozen own physical facts; reason stays private. Recipient is an officer id in addresses.officers; to_ship is in addresses.ships. Use only frozen held handles with status held/waiting, own outbox IDs, or messages with explicit post/officer reply_scope. Never reference an ID created in this response. Requests use frozen available=1 and resolve next tick, before the new tactical posture. Sealed cargo reveals kind/local status, never body. '
     prompt = prompt || 'All roles may request an authorised frozen history page instead of a decision: {"history":{"stream":"messages","subject":"","before":0,"limit":6,"query":""}}. Command roles may inspect their frozen report ledger with {"report_history":{"id":N}} or before/limit/offset. Its optional kind is report, handling (report id), expectations, expectation (id/revision), alerts or alert (id/revision); these are fixed to your authorised post. Streams all, officer, hull, office, messages, decisions, service; use an entry id for exact retrieval. Never supply a role, officer, post or view handle. History stays at this input cutoff. Large exact results return text pieces; repeat identical filters with next_offset as offset until it is zero. '
     prompt = prompt || role_input
@@ -1976,8 +2065,45 @@ frontier_coordinator: class
       _retries[slot] = _retries[slot] + 1
       if _retries[slot] <= 3 then return 0
     end
-    _notice = "Officer decision unresolved; tick held. Next retries the same decision."
-    return -2
+    return fallback_decision(_tickets[slot], _attempts[slot], "Bounded local correction exhausted; delivered plans and safety policy retained")
+
+  /* Called by bounded correction and the server deadline policy. Technical
+   * provider failure can still be held by an explicitly turn-based server. */
+  fallback_decision: method = .int
+    arg ticket = .int, attempt = .int, reason = .string
+    index = ticket_slot(ticket)
+    if index = 0 | reason = "" | length(reason) > 240 then return -1
+    if _phase = 0 | _answers[index] \= "" | _attempts[index] \= attempt then return -1
+    role = _roles[index]
+    reply = '{"orders":[]}'
+    if role > 200 then reply = _game.captain_fallback(role - 200, "Delivered standing plan and local safety policy")
+    else if role > 1 then reply = '{"directives":[]}'
+    if reply = "" then return -2
+    handling = '['
+    required = jsonget(_inputs[index], "report_docket.pending.reports")
+    do item = 1 to jsoncount(required, "")
+      if item > 1 then handling = handling || ','
+      handling = handling || '{"action":"defer","reports":[' || jsonget(required, item || "") || '],"reason":"Standing-plan fallback; reconsider at the next local decision","text":"","revisit_tick":' || _game.tick() + 1 || ',"attention":"routine"}'
+    end
+    reply = left(reply, length(reply) - 1) || ',"report_handling":' || handling || ']}'
+    rc = _journal.append("decision_fallback", '{"ticket":' || ticket || ',"attempt":' || attempt || ',"reason":' || jsonquote(reason) || '}')
+    _fallbacks[index] = 1; _pending[index] = 0; _answers[index] = reply
+    decision = build_candidate()
+    if decision \= 1 then do
+      failed = _failed_slot
+      if failed = index | failed = 0 then do
+        _answers[index] = ""; _fallbacks[index] = 0
+        _notice = "Lawful officer fallback could not be staged; server review required."
+        return -2
+      end
+      rc = reject_slot(failed, decision)
+    end
+    _errors[index] = ""; _last_replies[index] = ""
+    rc = _journal.append("fallback_staged", '{"ticket":' || ticket || '}')
+    do other = 1 to _count
+      if _answers[other] = "" then return 1
+    end
+    return commit_turn()
 
   build_candidate: method = .int
     item = .int
@@ -1986,6 +2112,9 @@ frontier_coordinator: class
     _candidate_actions = '['
     call arraydrop _packet_answers
     _opening_first_squad = 0
+    do squad = 1 to _game.squadron_count()
+      _opening_squads[squad] = 0
+    end
     _failed_slot = 0
     reports_source = reference _reports
     _report_candidate = snapshot reports_source
@@ -2055,11 +2184,11 @@ frontier_coordinator: class
     rc = .int
     _role_error = ""
     if jsonvalid(reply) \= 1 then do
-      _role_error = "Syntax error: return one valid JSON object, without Markdown or trailing text."
+      _role_error = frontier_action_feedback("syntax", "SC_JSON", "Syntax error: return one valid JSON object, without Markdown or trailing text.")
       return 0
     end
     if \unique_model_object(reply) then do
-      _role_error = "Syntax error: the response must be a JSON object with unique keys."
+      _role_error = frontier_action_feedback("syntax", "SC_JSON_KEYS", "Syntax error: the response must be a JSON object with unique keys.")
       return 0
     end
     if jsontype(reply, "history") = "object" then do
@@ -2074,14 +2203,31 @@ frontier_coordinator: class
       count = jsoncount(reply, "orders")
       if count < 0 then count = 0
       typed_directives = _current_role > 1 & jsontype(reply, "directives") = "array"
+      directive_count = 0
+      if typed_directives then directive_count = jsoncount(reply, "directives")
       if typed_directives & count > 0 then do
         _role_error = "Use one complete directives array, without a second orders array."
         return 0
       end
-      maximum = 2
-      if _current_role > 1 then maximum = 3
-      if (_phase = 1 & count \= 1) | count > maximum then do
-        _role_error = "Return exactly one opening order; later HQ sets have at most two orders and commodore sets at most three directives."
+      if _current_role > 1 & \_fallbacks[slot] & \_replaying then do
+        incoming = _inputs[slot]
+        newly_delivered = (jsonget(incoming, "command.id") as .int) > 0 & jsonget(incoming, "order_handling.status") = "provisional"
+        if newly_delivered & count = 0 & directive_count = 0 then do
+          disposition = jsonget(reply, "order_handling")
+          status = jsonget(disposition, "status")
+          correspondence = jsonget(disposition, "correspondence")
+          explicit_hold = jsonget(incoming, "command.mission") = "hold" & status = "adopted" & jsonget(disposition, "reason") \= ""
+          explained_delay = wordpos(status, "inquiry unable suspended") > 0 & wordpos(correspondence, "inquiry unable") > 0 & jsonget(disposition, "text") \= ""
+          if \explicit_hold & \explained_delay then do
+            _role_error = "Your new headquarters order has not been delegated or explained. Direct at least one own ship now, explicitly adopt a hold order, or record inquiry, inability or suspension with a physical message. This correction uses the same tick."
+            return 0
+          end
+        end
+      end
+      maximum = _game.squadron_count()
+      if _current_role > 1 then maximum = jsoncount(_game.squadron_members(_current_role - 100), "")
+      if (_phase = 1 & count \= 1 & \_fallbacks[slot]) | count > maximum then do
+        _role_error = "Return exactly one opening order; later sets are bounded by the listed own formations or member hulls."
         return 0
       end
       typed_orders = .int[]
@@ -2112,31 +2258,31 @@ frontier_coordinator: class
           _role_error = "Use a listed mission and a reason of 1 to 240 characters."
           return 0
         end
-        if destination < 2 | destination > 4 then do
+        if \_game.is_site(destination) then do
           if mission \= "withdraw" & mission \= "hold" then do
-            _role_error = "This mission requires a frontier destination 2 to 4."
+            _role_error = "This mission requires a listed frontier destination."
             return 0
           end
         end
         if _current_role = 1 then do
-          if id < 3 | id > 4 | destination = 1 then do
-            _role_error = "League headquarters may order squadron 3 or 4 and may not target Union home."
+          if _game.squadron_slot(id) = 0 | _game.squadron_side(_game.squadron_slot(id)) \= 2 | destination = _game.home(1) then do
+            _role_error = "Headquarters may order only its own listed formations and may not target the opposing home."
             return 0
           end
-          if _phase = 1 & slot = 2 & id = _opening_first_squad then do
+          if _phase = 1 & _opening_squads[_game.squadron_slot(id)] then do
             _role_error = "That squadron has its opening order; assign the other squadron."
             return 0
           end
           if typed_orders[index] then do
             command = jsonget(reply, path)
-            if frontier_hq_command(command, id) = "" | \officer_command_sources_known(command, _history_views[slot]) then do
+            if frontier_hq_command(command, id, _game.squadron_members(_game.squadron_slot(id))) = "" | \officer_command_sources_known(command, _history_views[slot]) then do
               _role_error = "Use the typed HQ order with authorised frozen source references."
               return 0
             end
           end
         end
-        else if id < (_current_role - 101) * 3 + 1 | id > (_current_role - 100) * 3 then do
-          _role_error = "Order one of your own three ships by its actual id."
+        else if \role_member(id, _game.squadron_members(_current_role - 100)) then do
+          _role_error = "Order one of your own listed member hulls by its stable id."
           return 0
         end
       end
@@ -2158,7 +2304,7 @@ frontier_coordinator: class
           _role_error = "Order could not be admitted from this commander's present state. Choose a legal local order or return an empty list."
           return 0
         end
-        if _current_role = 1 & _phase = 1 & slot = 1 then _opening_first_squad = id
+        if _current_role = 1 & _phase = 1 then _opening_squads[_game.squadron_slot(id)] = 1
       end
       if typed_directives then do
         if _candidate.commander_directives(_current_role - 100, jsonget(reply, "directives")) < 0 then do
@@ -2174,6 +2320,15 @@ frontier_coordinator: class
         if jsontype(reply, "hq_packets") = "missing" then packets = '[]'
         if apply_hq_packets(2, _inputs[slot], packets, "") \= 1 then do
           _role_error = "HQ correspondence refused. Use exact typed members and frozen own receipt sources."
+          return 0
+        end
+      end
+      local_action = "Captains retain their delivered plans until local directives arrive"
+      if _current_role > 1 & count + directive_count > 0 then local_action = "Delegated headquarters intent to subordinate ships"
+      if apply_order_response(slot, reply, local_action) \= 1 then return 0
+      if _current_role > 1 & count + directive_count > 0 & (jsonget(_inputs[slot], "command.id") as .int) > 0 & jsontype(reply, "order_handling") = "missing" & \_replaying then do
+        if _candidate.handle_order(role_principal(_current_role), "adopted", "Delegated delivered intent to subordinate ships", local_action, "", "") \= 1 then do
+          _role_error = "The local adoption record could not be admitted. Correct the subordinate order set."
           return 0
         end
       end
@@ -2203,8 +2358,9 @@ frontier_coordinator: class
       _role_error = "Give a decision reason of 1 to 240 characters."
       return 0
     end
-    _role_error = _game.captain_action_error(_current_role - 200, course, posture, destination_text as .int, target_text as .int, reason)
-    if _role_error \= "" then return 0
+    _role_error = _game.captain_action_feedback(_current_role - 200, course, posture, destination_text as .int, target_text as .int, reason)
+    if jsonget(_role_error, "code") \= "" then return 0
+    _role_error = ""
     report = jsonget(reply, "report")
     attention = jsonget(reply, "attention")
     if attention = "" then attention = "routine"
@@ -2231,7 +2387,26 @@ frontier_coordinator: class
     action = action || ',"destination":' || destination_text || ',"target":' || target_text || ',"reason":' || jsonquote(reason) || ',"report":' || jsonquote(report) || ',"attention":' || jsonquote(attention) || ',"attention_reason":' || jsonquote(attention_reason) || '}'
     if _candidate_actions \= '[' then _candidate_actions = _candidate_actions || ','
     _candidate_actions = _candidate_actions || action
+    if apply_order_response(slot, reply, course || "/" || posture || "; destination " || destination_text || "; target " || target_text) \= 1 then return 0
     return stage_packets(slot, reply)
+
+  apply_order_response: method = .int
+    arg slot = .int, reply = .string, current_action = .string
+    if _roles[slot] = 1 then return 1
+    if jsontype(reply, "order_handling") = "missing" then return 1
+    handling = jsonget(reply, "order_handling")
+    _role_error = frontier_action_feedback("syntax", "SC_ORDER_HANDLING", "Order handling needs exact text fields status/reason/correspondence/text and a delivered local order.")
+    if \packet_fields(handling, "status reason correspondence text") then return 0
+    fields = "status reason correspondence text"
+    do field_index = 1 to words(fields)
+      if jsontype(handling, word(fields, field_index)) \= "string" then return 0
+    end
+    status = jsonget(handling, "status"); correspondence = jsonget(handling, "correspondence")
+    if status = "inquiry" & correspondence \= "inquiry" then return 0
+    role = role_principal(_roles[slot])
+    if _candidate.handle_order(role, status, jsonget(handling, "reason"), current_action, correspondence, jsonget(handling, "text")) \= 1 then return 0
+    _role_error = ""
+    return 1
 
   stage_packets: method = .int
     arg slot = .int, reply = .string
@@ -2270,7 +2445,7 @@ frontier_coordinator: class
           held = packet_held(input, id)
           if held = "" | wordpos(jsonget(held, "status"), "held waiting") = 0 then return 0
           if mode = "transfer" then do
-            target = packet_integer(action, "to_ship", 12); found = 0
+            target = packet_integer(action, "to_ship", 2147483647); found = 0
             do ship = 1 to jsoncount(input, "addresses.ships")
               if jsonget(input, "addresses.ships[" || ship || "]") = (target || "") then found = 1
             end
@@ -2284,7 +2459,7 @@ frontier_coordinator: class
         otherwise return 0
       end
       if mode = "inquiry" | mode = "reply" then do
-        if packet_integer(action, "route", 5) = 0 | jsontype(action, "topic") \= "string" | words(jsonget(action, "topic")) \= 1 | wordpos(jsonget(action, "topic"), "position readiness status") = 0 then return 0
+        if packet_integer(action, "route", 2147483647) = 0 | jsontype(action, "topic") \= "string" | words(jsonget(action, "topic")) \= 1 | wordpos(jsonget(action, "topic"), "position readiness status") = 0 then return 0
       end
     end
     _packet_answers[slot] = packets
@@ -2302,7 +2477,7 @@ frontier_coordinator: class
     slot = .int; index = .int; ship = .int; recipient = .int; result = .int
     do slot = 1 to _count
       input = _inputs[slot]
-      if _roles[slot] < 200 then ship = (_roles[slot] - 101) * 3 + 1
+      if _roles[slot] < 200 then ship = _game.flagship(_roles[slot] - 100)
       else ship = _roles[slot] - 200
       actor = role_principal(_roles[slot]); officer = jsonget(input, "history.officer_id")
       do index = 1 to jsoncount(_packet_answers[slot], "")
@@ -2333,16 +2508,373 @@ frontier_coordinator: class
     end
     return 1
 
+  /* SC-CLIENT-1 is called only after the host has authenticated and bound side. */
+  configure_client_mode: method = .int
+    arg mode = .string, deadline_ms = 120000
+    if wordpos(mode, "single-player-turnbased single-player-paced multiplayer-paced") = 0 then return -1
+    if deadline_ms < 1000 | deadline_ms > 600000 then return -1
+    if _client_mode \= "" then return mode = _client_mode & deadline_ms = _client_deadline_ms
+    if _phase \= 0 | _staff_pending | _staff_resumable then return -1
+    _client_mode = mode; _client_running = mode \= "single-player-turnbased"
+    _client_steps = 0; _client_clock_revision = 1
+    _client_deadline_ms = deadline_ms
+    /* Both headquarters are external clients in server mode. */
+    _league_opening = 1
+    rc = _journal.append("client_mode", '{"mode":' || jsonquote(mode) || ',"decision_deadline_ms":' || deadline_ms || '}')
+    return 1
+
+  client_clock: method = .string
+    arg side = .int
+    can_step = "false"; can_pause = "false"; can_resume = "false"
+    if side = 1 & _client_mode = "single-player-turnbased" then can_step = "true"
+    if side = 1 & _client_mode \= "multiplayer-paced" then do
+      can_pause = "true"; can_resume = "true"
+    end
+    running = "false"
+    if _client_running then running = "true"
+    failure_policy = "standing_plan"
+    if _client_mode = "single-player-turnbased" then failure_policy = "hold"
+    return '{"schema":"SC-MODE-1","mode":' || jsonquote(_client_mode) || ',"revision":' || _client_clock_revision || ',"running":' || running || ',"can_step":' || can_step || ',"can_pause":' || can_pause || ',"can_resume":' || can_resume || ',"tick_interval_ms":1500,"decision_deadline_ms":' || _client_deadline_ms || ',"decision_failure":' || jsonquote(failure_policy) || '}'
+
+  client_state: method = .string
+    arg side = .int
+    if side < 1 | side > 2 | _client_mode = "" then return '{}'
+    proposal = _client_book.current(side)
+    if proposal = "" then proposal = 'null'
+    return '{"schema":"SC-SIDE-1","side":' || side || ',"tick":' || _game.tick() || ',"briefing":' || _game.staff_input(side) || ',"proposal":' || proposal || ',"reports":' || _reports.reports("hq-" || side, 0, 8) || ',"alerts":' || _reports.alerts("hq-" || side, 0, 8) || ',"clock":' || client_clock(side) || ',"chat_total":' || _client_chat_count[side] || '}'
+
+  publish_client_events: method = .void
+    if _client_mode = "" then return
+    do side = 1 to 2
+      state = client_state(side)
+      if state = _client_public[side] then iterate
+      _client_public[side] = state
+      _client_cursor[side] = _client_cursor[side] + 1
+      event = '{"cursor":' || _client_cursor[side] || ',"tick":' || _game.tick() || ',"type":"state.changed"}'
+      call remember_client_event(side, event)
+    end
+    return
+
+  remember_client_event: method = .void
+    arg side = .int, event = .string
+    index = _client_events[0] + 1
+    _client_events[index] = event; _client_event_side[index] = side
+    rc = _journal.append("client_event", '{"side":' || side || ',"event":' || event || '}')
+    return
+
+  client_snapshot: method = .string
+    arg side = .int
+    state = client_state(side)
+    return left(state, length(state) - 1) || ',"cursor":' || _client_cursor[side] || '}'
+
+  client_events: method = .string
+    arg side = .int, after = .int, limit = .int
+    if after < 0 | after > _client_cursor[side] then return '{"error":"Event cursor unavailable; request a snapshot."}'
+    entries = '['; count = 0; next_cursor = after
+    do index = 1 to _client_events[0]
+      if _client_event_side[index] \= side then iterate
+      event = _client_events[index]
+      if (jsonget(event, "cursor") as .int) <= after then iterate
+      if count >= max(1, min(8, limit)) then leave
+      if count > 0 then entries = entries || ','
+      entries = entries || event; count = count + 1
+      next_cursor = jsonget(event, "cursor") as .int
+    end
+    return '{"events":' || entries || '],"cursor":' || next_cursor || ',"latest_cursor":' || _client_cursor[side] || '}'
+
+  client_chat_page: method = .string
+    arg side = .int, before = .int, limit = .int
+    if before < 1 | before > _client_chat_count[side] + 1 then before = _client_chat_count[side] + 1
+    first = max(1, before - max(1, min(8, limit)))
+    result = '['; emitted = 0
+    do index = 1 to _client_chat[0]
+      if _client_chat_side[index] \= side then iterate
+      id = jsonget(_client_chat[index], "id") as .int
+      if id < first | id >= before then iterate
+      if emitted then result = result || ','
+      emitted = 1; result = result || _client_chat[index]
+    end
+    next_before = first
+    if first = 1 then next_before = 0
+    return '{"entries":' || result || '],"total":' || _client_chat_count[side] || ',"next_before":' || next_before || '}'
+
+  client_history: method = .string
+    arg side = .int, payload = .string
+    call sync_history()
+    view = _history.freeze(_game.role_officer(side), _game.tick())
+    result = history_lookup(view, payload)
+    rc = _journal.append("client_history", '{"side":' || side || ',"payload":' || payload || ',"result":' || result || '}')
+    return result
+
+  client_read: method = .string
+    arg side = .int, kind = .string, payload = .string
+    if side < 1 | side > 2 | _client_mode = "" then return '{"error":"Session unavailable."}'
+    select
+      when kind = "connect" | kind = "snapshot" then return client_snapshot(side)
+      when kind = "events" then return client_events(side, packet_value(payload, "after", 0), packet_value(payload, "limit", 8))
+      when kind = "chat.page" then return client_chat_page(side, packet_value(payload, "before", 0), packet_value(payload, "limit", 8))
+      when kind = "proposal.get" then return _client_book.entry(side, packet_value(payload, "id", 0), packet_value(payload, "revision", 0))
+      when kind = "history.page" then return client_history(side, payload)
+      otherwise return '{"error":"Unsupported client operation."}'
+    end
+    return '{"error":"Unsupported client operation."}'
+
+  /* Source references are side-local received post IDs, never observer IDs. */
+  client_source_known: method = .int
+    arg input = .string, id = .int
+    index = .int
+    if id < 1 then return 0
+    do index = 1 to jsoncount(input, "messages")
+      message = jsonget(input, "messages[" || index || "]")
+      if jsonget(message, "id") = (id || "") & jsonget(message, "id_scope") = "post" then return 1
+    end
+    do index = 1 to jsoncount(input, "received_reports")
+      if jsonget(input, "received_reports[" || index || "].id") = (id || "") then return 1
+    end
+    return 0
+
+  client_preflight: method = .int
+    arg side = .int, exact = .string
+    item = .int; ref = .int
+    source_packet = .string
+    source = reference _game
+    _candidate = snapshot source
+    input = _game.staff_input(side)
+    orders = jsonget(exact, "orders"); packets = jsonget(exact, "hq_packets")
+    do item = 1 to jsoncount(orders, "")
+      order = jsonget(orders, item || "")
+      squad = packet_value(order, "squadron", 0)
+      squad_slot = _game.squadron_slot(squad)
+      if squad_slot = 0 | _game.squadron_side(squad_slot) \= side then return -1
+      if frontier_hq_command(order, squad, _game.squadron_members(squad_slot)) = "" then return -1
+      do fragment = 1 to jsoncount(order, "disclosures")
+        refs = jsonget(order, "disclosures[" || fragment || "].source_refs")
+        do ref = 1 to jsoncount(refs, "")
+          if \client_source_known(input, jsonget(refs, ref || "") as .int) then return -1
+        end
+      end
+      if _candidate.issue_command(side, order) < 0 then return -1
+    end
+    do item = 1 to jsoncount(packets, "")
+      packet = jsonget(packets, item || "")
+      recipient = packet_address(input, jsonget(packet, "recipient"))
+      if recipient = 0 then return -1
+      observed = _game.tick(); provenance = '['
+      if jsonget(packet, "kind") = "reply" then do
+        source_packet = packet_received(input, packet_value(packet, "reply_to", 0), jsonget(packet, "reply_scope"))
+        if source_packet = "" | jsonget(source_packet, "kind") = "confirmation" | jsonget(source_packet, "author_officer") \= jsonget(packet, "recipient") then return -1
+        recipient = packet_value(source_packet, "from", 0)
+      end
+      else if jsonget(packet, "reply_to") \= "0" | jsonget(packet, "reply_scope") \= "" then return -1
+      do ref = 1 to jsoncount(packet, "source_refs")
+        id = jsonget(packet, "source_refs[" || ref || "]") as .int
+        if \client_source_known(input, id) then return -1
+        source_packet = packet_received(input, id, "post")
+        if source_packet = "" then return -1
+        if ref > 1 then provenance = provenance || ','
+        provenance = provenance || '{"source_post":"hq-' || side || '","source_report_id":' || id || ',"report":' || source_packet || '}'
+      end
+      if _candidate.hq_message(side, packet, recipient, jsonget(packet, "recipient"), observed, provenance || ']') < 0 then return -1
+    end
+    return 1
+
+  client_register: method = .string
+    arg side = .int, payload = .string
+    source = reference _client_book
+    book = snapshot source
+    instruction = jsonget(payload, "instruction")
+    exact = book.begin(side, "hq-" || side || ":cursor-" || _client_cursor[side], 0, instruction, packet_value(payload, "revise_id", 0), packet_value(payload, "revise_revision", 0))
+    if exact = "" then return '{"error":"Proposal revision unavailable."}'
+    id = jsonget(exact, "id") as .int; revision = jsonget(exact, "revision") as .int
+    packets = jsonget(payload, "hq_packets")
+    if packets = "" then packets = '[]'
+    if book.stage(side, id, revision, jsonget(payload, "orders"), packets) \= 1 then return '{"error":"Proposal syntax invalid."}'
+    exact = book.entry(side, id, revision)
+    if client_preflight(side, exact) \= 1 then return '{"error":"Proposal authority, disclosure or capacity invalid."}'
+    _client_book = book
+    rc = _journal.append("client_registered", '{"side":' || side || ',"payload":' || payload || '}')
+    return exact
+
+  client_approve: method = .string
+    arg side = .int, payload = .string
+    id = packet_value(payload, "id", 0); revision = packet_value(payload, "revision", 0)
+    if _phase \= 0 then return '{"error":"Order admission awaits the closed turn boundary."}'
+    if \_client_book.approval_target(side, id, revision, 0) then return '{"error":"Proposal revision unavailable."}'
+    exact = _client_book.entry(side, id, revision)
+    if client_preflight(side, exact) \= 1 then return '{"error":"Proposal authority, disclosure or capacity invalid."}'
+    source = reference _client_book
+    book = snapshot source
+    if book.committed(side, id, revision, 0) \= 1 then return '{"error":"Proposal revision unavailable."}'
+    call prepare_history(_candidate)
+    _game = _candidate; _client_book = book
+    call publish_history()
+    rc = _journal.append("client_approved", '{"side":' || side || ',"payload":' || payload || '}')
+    return '{"id":' || id || ',"revision":' || revision || ',"status":"issued","tick":' || _game.tick() || '}'
+
+  client_discard: method = .string
+    arg side = .int, payload = .string
+    id = packet_value(payload, "id", 0); revision = packet_value(payload, "revision", 0)
+    if _client_book.discard(side, id, revision) \= 1 then return '{"error":"Proposal revision unavailable."}'
+    rc = _journal.append("client_discarded", '{"side":' || side || ',"payload":' || payload || '}')
+    return '{"id":' || id || ',"revision":' || revision || ',"status":"discarded"}'
+
+  client_append_chat: method = .string
+    arg side = .int, payload = .string
+    kind = jsonget(payload, "kind"); text = jsonget(payload, "text")
+    reply_to = packet_value(payload, "reply_to", 0)
+    if kind \= "player" & kind \= "staff" then return '{"error":"Chat kind invalid."}'
+    if jsontype(payload, "text") \= "string" | text = "" | length(text) > 8192 | reply_to < 0 | reply_to > _client_chat_count[side] then return '{"error":"Chat entry invalid."}'
+    _client_chat_count[side] = _client_chat_count[side] + 1
+    entry = '{"id":' || _client_chat_count[side] || ',"tick":' || _game.tick() || ',"kind":' || jsonquote(kind) || ',"text":' || jsonquote(text) || ',"reply_to":' || reply_to || '}'
+    index = _client_chat[0] + 1
+    _client_chat[index] = entry; _client_chat_side[index] = side
+    rc = _journal.append("client_chat", '{"side":' || side || ',"payload":' || payload || '}')
+    return entry
+
+  client_handle_reports: method = .string
+    arg side = .int, payload = .string
+    source = reference _reports
+    book = snapshot source
+    if book.handle("hq-" || side, _game.role_officer(side), _game.tick(), jsonget(payload, "actions")) \= 1 then return '{"error":"Report handling revision or authority invalid."}'
+    _reports = book
+    rc = _journal.append("client_reports", '{"side":' || side || ',"payload":' || payload || '}')
+    return '{"status":"recorded"}'
+
+  client_acknowledge: method = .string
+    arg side = .int, payload = .string
+    source = reference _reports
+    book = snapshot source
+    if book.acknowledge("hq-" || side, _game.role_officer(side), packet_value(payload, "id", 0), packet_value(payload, "revision", 0), _game.tick()) \= 1 then return '{"error":"Alert revision or authority invalid."}'
+    _reports = book
+    rc = _journal.append("client_alert", '{"side":' || side || ',"payload":' || payload || '}')
+    return '{"status":"acknowledged"}'
+
+  client_clock_command: method = .string
+    arg side = .int, kind = .string, payload = .string
+    clock = client_clock(side)
+    if packet_value(payload, "revision", 0) \= _client_clock_revision then return '{"error":"Clock revision changed."}'
+    if kind = "clock.step" then do
+      if jsonget(clock, "can_step") \= "true" | _client_steps > 0 then return '{"error":"Clock step unavailable."}'
+      if _phase = 0 & _reports.pause_required("hq-" || side) then return '{"error":"Acknowledge current alerts before stepping."}'
+      _pause_latched = 0
+      if _phase = 0 then _client_steps = 1
+    end
+    else if kind = "clock.pause" then do
+      if jsonget(clock, "can_pause") \= "true" then return '{"error":"Clock pause unavailable in this mode."}'
+      _client_running = 0; _client_steps = 0
+    end
+    else if kind = "clock.resume" then do
+      if jsonget(clock, "can_resume") \= "true" then return '{"error":"Clock resume unavailable in this mode."}'
+      if _client_mode = "single-player-turnbased" & _reports.pause_required("hq-" || side) then return '{"error":"Acknowledge current alerts before resuming."}'
+      _pause_latched = 0; _client_running = 1
+    end
+    else return '{"error":"Unsupported clock command."}'
+    _client_clock_revision = _client_clock_revision + 1
+    rc = _journal.append("client_clock", '{"side":' || side || ',"type":' || jsonquote(kind) || ',"payload":' || payload || '}')
+    return client_clock(side)
+
+  remember_client_receipt: method = .void
+    arg side = .int, id = .string, payload = .string, receipt = .string
+    index = _client_commands[0] + 1
+    _client_commands[index] = id; _client_command_side[index] = side
+    _client_payloads[index] = payload; _client_receipts[index] = receipt
+    rc = _journal.append("client_receipt", '{"side":' || side || ',"id":' || jsonquote(id) || ',"payload":' || jsonquote(payload) || ',"receipt":' || receipt || '}')
+    return
+
+  client_command: method = .string
+    arg side = .int, id = .string, kind = .string, payload = .string
+    if side < 1 | side > 2 | _client_mode = "" then return '{"error":"Session unavailable."}'
+    if id = "" | length(id) > 128 | verify(id, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_.:") \= 0 then return '{"error":"A bounded command_id is required."}'
+    identity = kind || '0A'x || payload
+    do index = 1 to _client_commands[0]
+      if _client_command_side[index] \= side | _client_commands[index] \= id then iterate
+      if _client_payloads[index] \= identity then return '{"error":"Command ID was already used for different content."}'
+      return _client_receipts[index]
+    end
+    select
+      when kind = "proposal.register" then result = client_register(side, payload)
+      when kind = "proposal.approve" then result = client_approve(side, payload)
+      when kind = "proposal.discard" then result = client_discard(side, payload)
+      when kind = "chat.append" then result = client_append_chat(side, payload)
+      when kind = "reports.handle" then result = client_handle_reports(side, payload)
+      when kind = "alerts.ack" then result = client_acknowledge(side, payload)
+      when left(kind, 6) = "clock." then result = client_clock_command(side, kind, payload)
+      otherwise result = '{"error":"Unsupported client operation."}'
+    end
+    call remember_client_receipt(side, id, identity, result)
+    return result
+
+  server_should_start: method = .int
+    if _client_mode = "" | _phase \= 0 | _game.outcome() \= "" then return 0
+    return _client_running | _client_steps > 0
+
+  /* Bounded host diagnostics contain identities/times, never model prose. */
+  server_debug_events: method = .string
+    arg after_id = .int
+    events = _game.observer_events_since(after_id)
+    result = '['; cursor = after_id
+    do index = 1 to min(16, jsoncount(events, ""))
+      event = jsonget(events, index || "")
+      if index > 1 then result = result || ','
+      cursor = packet_value(event, "id", after_id)
+      detail = jsonget(event, "text"); reason = jsonget(event, "reason")
+      if length(detail) > 160 then detail = left(detail, 160)
+      if length(reason) > 240 then reason = left(reason, 240)
+      result = result || '{"schema":"SC-DEBUG-1","stream":"host-debug","component":"referee","service_event_id":' || cursor || ',"tick":' || jsonget(event, "tick") || ',"kind":' || jsonquote(jsonget(event, "kind")) || ',"side":' || jsonget(event, "side") || ',"ship":' || jsonget(event, "ship") || ',"officer_id":' || jsonquote(jsonget(event, "officer_id")) || ',"system":' || jsonget(event, "system") || ',"parent_id":' || jsonget(event, "parent_id") || ',"packet_id":' || jsonget(event, "packet_id") || ',"text":' || jsonquote(detail) || ',"reason":' || jsonquote(reason) || '}'
+    end
+    return '{"cursor":' || cursor || ',"events":' || result || ']}'
+
+  server_advance: method = .int
+    arg replay = 0
+    if \server_should_start() then return -1
+    if _client_steps > 0 then _client_steps = _client_steps - 1
+    rc = _journal.append("client_advance", '{}')
+    if replay then return 1
+    return begin_turn()
+
+  /* One turn deadline also covers roles waiting for a saturated provider pool. */
+  server_expire_turn: method = .int
+    if _client_mode = "" | _client_mode = "single-player-turnbased" | _phase = 0 then return -1
+    count = _count
+    do index = 1 to count
+      if _answers[index] \= "" then iterate
+      rc = fallback_decision(_tickets[index], _attempts[index], "decision_deadline_expired")
+      if rc = -2 then return -2
+    end
+    return 1
+
   replay_commands: method = .int
     arg record = .string
     data = .string
     rc = .int
     request_text = .string
+    /* Version-one journals retain their acceptance rules and effects. The
+     * current policy replays current journals exactly and applies after old
+     * campaigns recover. */
+    _replaying = jsontype(record, "entries[1].data.policy_version") = "missing"
     do entry = 2 to jsoncount(record, "entries")
       path = "entries[" || entry || "]"
       kind = jsonget(record, path || ".kind")
       data = jsonget(record, path || ".data")
       select
+        when kind = "client_mode" then rc = configure_client_mode(jsonget(data, "mode"), packet_value(data, "decision_deadline_ms", 120000))
+        when kind = "client_registered" then request_text = client_register(packet_value(data, "side", 0), jsonget(data, "payload"))
+        when kind = "client_approved" then request_text = client_approve(packet_value(data, "side", 0), jsonget(data, "payload"))
+        when kind = "client_discarded" then request_text = client_discard(packet_value(data, "side", 0), jsonget(data, "payload"))
+        when kind = "client_chat" then request_text = client_append_chat(packet_value(data, "side", 0), jsonget(data, "payload"))
+        when kind = "client_reports" then request_text = client_handle_reports(packet_value(data, "side", 0), jsonget(data, "payload"))
+        when kind = "client_alert" then request_text = client_acknowledge(packet_value(data, "side", 0), jsonget(data, "payload"))
+        when kind = "client_clock" then request_text = client_clock_command(packet_value(data, "side", 0), jsonget(data, "type"), jsonget(data, "payload"))
+        when kind = "client_advance" then rc = server_advance(1)
+        when kind = "client_history" then request_text = client_history(packet_value(data, "side", 0), jsonget(data, "payload"))
+        when kind = "client_receipt" then call remember_client_receipt(packet_value(data, "side", 0), jsonget(data, "id"), jsonget(data, "payload"), jsonget(data, "receipt"))
+        when kind = "client_event" then do
+          side = packet_value(data, "side", 0)
+          _client_cursor[side] = packet_value(data, "event.cursor", 0)
+          _client_public[side] = client_state(side)
+          call remember_client_event(side, jsonget(data, "event"))
+        end
+        when kind = "decision_fallback" then rc = fallback_decision(packet_value(data, "ticket", 0), packet_value(data, "attempt", 0), jsonget(data, "reason"))
         when kind = "retry_after_restart" then rc = retry_after_restart(1)
         when kind = "staff_restarted" then request_text = retry_staff_after_restart()
         when kind = "staff_request" then request_text = staff_request(jsonget(data, "text"), jsonget(data, "reply_to") as .int, jsonget(data, "revise_id") as .int, jsonget(data, "revise_revision") as .int)
@@ -2369,4 +2901,5 @@ frontier_coordinator: class
         otherwise nop
       end
     end
+    _replaying = 0
     return _journal.record() = record

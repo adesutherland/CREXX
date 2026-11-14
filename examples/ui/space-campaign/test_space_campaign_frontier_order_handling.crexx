@@ -1,0 +1,109 @@
+/* Independent local correction, delayed inability and continuing-action checks. */
+options levelg
+namespace space_campaign_frontier_order_handling_test
+import rxfnsb
+import rxjson
+import space_campaign_frontier
+import space_campaign_frontier_coordinator
+
+request = .string
+game = fixture(0)
+hidden = fixture(1)
+before = witness(game)
+feedback = game.captain_action_feedback(1, "teleport", "scan", 0, 0, "Invalid syntax")
+call check(jsonget(feedback, "phase") = "syntax" & jsonget(feedback, "code") = "SC_COURSE", "course syntax did not have a private typed correction")
+feedback = game.captain_action_feedback(1, "jump", "scan", 2, 0, "Depart now")
+call check(jsonget(feedback, "phase") = "tactical" & jsonget(feedback, "code") = "SC_LOCAL_JUMP_ZONE", "inner-zone jump was not a local tactical precondition")
+call check(feedback = hidden.captain_action_feedback(1, "jump", "scan", 2, 0, "Depart now"), "hidden yield changed local tactical feedback")
+call check(game.captain_action_error(1, "jump", "scan", 2, 0, "Depart now") = jsonget(feedback, "message"), "compatibility error lost the referee reason")
+fallback = game.captain_fallback(1)
+call check(jsonget(fallback, "course") = "hold" & jsonget(fallback, "posture") = "scan", "opening fallback changed an undelivered holding plan")
+call check(game.tick() = 0 & witness(game) = before, "feedback or fallback query changed the world or clock")
+
+/* Receipt and local handling are private until correspondence actually arrives. */
+call check(game.issue_order(1, 1, "raid", 2, "Attempt the frontier raid") > 0, "strategic raid was rejected before local feasibility")
+call hold_tick(game)
+call check(jsonget(game.commander_input(1), "order_handling.status") = "provisional", "delivery was not distinct from local interpretation")
+hq_before = game.staff_input(1)
+captain_before = game.captain_input(2)
+call check(game.handle_order(3, "inquiry", "PRIVATE-COMMODORE-REASON", "Captains continue their delivered plans", "inquiry", "Clarify whether the transport must enter combat") = 1, "local strategic inquiry refused")
+call check(game.staff_input(1) = hq_before & game.captain_input(2) = captain_before, "local strategic inquiry immediately disclosed itself to HQ or captain")
+call check(pos("PRIVATE-COMMODORE-REASON", game.commander_input(1)) > 0, "own local handling lost its private reason")
+call check(game.commander_order(1, 2, "raid", 2, "Transport support is needed") > 0, "valid but locally difficult transport order refused remotely")
+call hold_tick(game)
+call check(jsonget(game.captain_input(2), "ammo") = "0" & jsonget(game.captain_input(2), "mission") = "raid", "transport did not receive the strategic order normally")
+local_before = game.captain_input(1)
+hq_before = game.staff_input(1)
+call check(game.handle_order(8, "unable", "PRIVATE-CAPTAIN-REASON", "outward/evade", "unable", "No ammunition aboard; moving outward while awaiting revised orders") = 1, "captain unable handling refused")
+call check(game.staff_input(1) = hq_before & game.captain_input(1) = local_before, "captain inability bypassed the physical command chain")
+call check(pos("PRIVATE-CAPTAIN-REASON", game.captain_input(2)) > 0 & pos("PRIVATE-CAPTAIN-REASON", game.observer_transport()) = 0, "private captain reason was lost or copied into transport")
+feedback = game.captain_action_feedback(2, "outward", "engage", 0, 9999, "Attempt firing")
+call check(jsonget(feedback, "code") = "SC_LOCAL_AMMUNITION", "empty ammunition did not produce private tactical help")
+call check(game.prepare_tick() = 1, "inability stopped the next game tick")
+call check(game.captain_action(2, "outward", "evade", 0, 0, "Continue outward pending a reply") = 1, "lawful continuing action refused")
+call check(game.resolve_tick() = 1, "strategic inability froze physical resolution")
+call check(jsonget(game.captain_input(2), "zone") = "2" & jsonget(game.captain_input(2), "order_handling.status") = "unable", "unable ship did not move while retaining its handling record")
+call check(pos("Clarify whether the transport", game.staff_input(1)) > 0, "ordinary local transport never delivered the commodore inquiry")
+call check(pos("PRIVATE-COMMODORE-REASON", game.staff_input(1)) = 0 & pos("PRIVATE-CAPTAIN-REASON", game.staff_input(1)) = 0, "HQ received private local reasoning")
+call game.advance()
+call check(game.tick() = 4 & jsonget(game.captain_input(2), "zone") = "3" & jsonget(game.captain_input(2), "order_handling.status") = "unable", "silence discarded the lawful local continuation or froze time")
+
+/* Exhausting tactical correction stages a real policy fallback, never another
+ * copy of the impossible proposal. Its durable journal replays without models. */
+owner = .frontier_coordinator(0, mapping())
+call check(owner.begin_turn() = 1, "fallback coordinator opening unavailable")
+do index = 1 to 2
+  ticket = owner.decision_ticket(index)
+  request = owner.request(ticket)
+  call check(owner.fallback_decision(ticket, jsonget(request, "attempt") as .int, "Test deadline") = 1, "opening standing-policy fallback refused")
+end
+do while owner.resolving()
+  request = owner.next_request()
+  call check(request \= "", "fallback turn has no resolvable request")
+  call check(owner.fallback_decision(jsonget(request, "ticket") as .int, jsonget(request, "attempt") as .int, "Test deadline") = 1, "local deadline fallback refused")
+end
+call check(owner.tick() = 1, "deadline fallback did not close one tick")
+record = owner.journal_record()
+restored = restore_frontier_coordinator(record)
+call check(restored.referee_witness() = owner.referee_witness() & restored.journal_record() = record, "fallback replay changed the physical world or journal")
+
+say "PASS: local tactical correction and delayed nonfreezing order handling"
+exit 0
+
+fixture: procedure = .frontier_campaign
+  arg variant = .int
+  result = .frontier_campaign(variant)
+  rc = result.configure_contacts(mapping())
+  return result
+
+mapping: procedure = .string
+  result = '{'
+  do side = 1 to 2
+    if side > 1 then result = result || ','
+    result = result || '"side' || side || '":['
+    do target = 1 to 18
+      if target > 1 then result = result || ','
+      result = result || '{"target":' || target || ',"handle":' || side * 100000 + target * 101 || '}'
+    end
+    result = result || ']'
+  end
+  return result || '}'
+
+hold_tick: procedure = .void
+  arg expose game = .frontier_campaign
+  call check(game.prepare_tick() = 1, "held tick preparation failed")
+  do ship = 1 to 12
+    call check(game.captain_action(ship, "hold", "scan", 0, 0, "Keep this fixture at its current position") = 1, "fixture holding action refused")
+  end
+  call check(game.resolve_tick() = 1, "held tick resolution failed")
+  return
+
+witness: procedure = .string
+  arg game = .frontier_campaign
+  return game.truth() || game.observer_transport() || game.observer_events_since(0)
+
+check: procedure = .void
+  arg condition = .int, message = .string
+  if condition then return
+  say "FAIL:" message
+  exit 1

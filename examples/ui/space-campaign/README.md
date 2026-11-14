@@ -19,9 +19,10 @@ The underlying game state, order delivery, and report delivery must be
 authoritative and replayable. AI agents propose orders and local actions;
 the game rules resolve their effects.
 
-The intended campaign is not limited to 100 ticks. The Three Claims fixture
-uses a 100-tick cutoff and score so the current prototype can compare
-strategies reproducibly; longer play and final campaign-ending conditions
+The intended campaign is not limited to 100 ticks. The legacy Three Claims regression fixture
+uses a 100-tick cutoff and score to compare strategies reproducibly. The
+scenario-backed default is an open campaign with no automatic victor; its
+100-tick witness is a separate test stop. Final campaign-ending objectives
 remain open design work.
 
 The playable Three Claims path is a Level G cREXX application from terminal
@@ -58,11 +59,12 @@ boundary. Role memory and recorded model traces stay game-owned and
 role-restricted; a staff view never receives the complete trace. The
 authoritative scenario fixture is never sent to an AI agent.
 
-Inference runs through a game-owned asynchronous application effect. Requests
-and results carry correlation identities, and the game handles late,
-cancelled, failed, or duplicated results before accepting an action. A UI host
-neither constructs role prompts nor waits for a model while holding a session
-turn. Only the Level G game rules may admit a returned action.
+Officer inference runs through a server-owned asynchronous effect. Requests
+and results carry correlation identities, and the server handles late,
+cancelled, failed, or duplicated results before accepting an action. Each
+side's client owns its staff assistant, chat and staff prompt, using only that
+side's server projection. Staff inference never holds an authoritative tick.
+Only the Level G game rules may admit an officer action or headquarters order.
 
 The larger campaign starts with uncertain mining leads. Players survey systems,
 establish jump-catalyst extraction, move output, and protect or harry the routes.
@@ -75,18 +77,15 @@ operations need a separate courier role.
 
 ## Delivery architecture
 
-The intended player interface is a website. The first playable may use the
-ANSI console host so that orders, delayed reports, side-specific knowledge,
-and game outcomes can be tested before the game's graphical projection is
-authored. GTK is a useful intermediate host when the game has a graphical
-view. The shared UI already has GTK and browser scene support; this example
-does not yet use it. The Level G game model and semantic commands stay the
-same across hosts, while each host projects supported controls in its own way.
-The choice between local browser Wasm and a hosted game session remains open.
-A local Worker can limit ordinary UI and AI inputs to role-specific knowledge,
-but downloaded assets and Worker memory remain inspectable by the human player.
-If hidden enemy state must also be secret from the human, the authoritative
-game state and AI orchestration require a hosted service.
+The intended player interface is a website. A separate game server owns truth,
+clock, officer decisions, transport, replay and persistence. An ANSI client,
+future browser client and headless AI opponent use the same versioned,
+side-bound protocol. Each client owns its staff AI and private dialogue. The
+server advertises clock capabilities by mode: a single-player turn-based game
+may pause and step; a paced or multiplayer game need not permit unilateral
+pause. The server hosts hidden enemy state and its private observer stream;
+neither is shipped in browser assets. The same semantic player view and commands
+are projected by ANSI and browser hosts. GTK remains a possible later host.
 
 ## First playable boundary
 
@@ -446,8 +445,9 @@ The first playable should establish these observable behaviours:
     cannot dispatch an earlier proposal. Malformed captain output receives a
     clear syntax response. A rejected captain action receives a bounded,
     captain-only reason or action help from the referee and is retried
-    within that tactical turn; an unresolved decision holds the tick without
-    exposing the exchange to headquarters. The player
+    within that tactical turn; after bounded correction the server records a
+    lawful standing-plan or safety fallback under the configured clock policy.
+    The private exchange is never exposed to headquarters. The player
     can inspect more than one sent order and received report, including full
     intent, source and timing, through width-bounded pages with visible controls.
     When a commodore receives a captain report, the commodore model considers
@@ -505,8 +505,9 @@ The first playable should establish these observable behaviours:
     handling state, responsible officer and handling decision or deferral reason.
     Related routine reports can be aggregated without losing their originals.
     Critical or action-required delivered news raises a persistent alert and
-    pauses at the next safe simulation boundary; routine news does not force a
-    pause. Reporting expectations name their triggering condition, expected
+    requests attention at the next safe simulation boundary; an automatic
+    pause occurs only when the game's clock mode permits it. Reporting
+    expectations name their triggering condition, expected
     route or arrival range, assumptions and source evidence. Overdue news is an
     assessment of silence, not proof of loss, disobedience or enemy action.
     Check delayed, absent, conflicting and out-of-order reports, explicit
@@ -529,7 +530,9 @@ The first playable should establish these observable behaviours:
     Replay reconstructs truth and every authorised projection without model
     calls. Check reordered completions, partial/failed proposals, stale/duplicate
     effects and interruption before/after commit; no partial tick, order or
-    duplicate dispatch may survive recovery. Provider failure holds the turn.
+    duplicate dispatch may survive recovery. A technical provider failure may
+    hold an explicitly turn-based game; paced modes record a deadline and a
+    lawful standing-plan or safety fallback, fence late responses and advance.
 41. Authorship, approval/issue, physical dispatch/loading, delivery, confirmation,
     interpretation and execution are separate facts in each role's knowledge,
     with separate event times; order acceptance is not proof of movement or
@@ -555,6 +558,83 @@ The first playable should establish these observable behaviours:
     unreadable to intermediaries. Check two successive couriers, duplicated and
     out-of-order delivery, retransmission after uncertainty, failed handover,
     loss in transit and recovery, including the return-confirmation chain.
+43. `SC-CLIENT-1` is a versioned, transport-neutral, authenticated side-bound
+    protocol between an independent game server and ANSI, browser or headless
+    clients. It offers an atomic side snapshot and event cursor, bounded
+    side-scoped history, exact proposal registration/revision/approval, report
+    handling and advertised clock commands. Mutations carry persistent command
+    IDs and relevant expected revisions. A repeated ID and payload returns its
+    original receipt; reuse with changed content fails. No client operation
+    exposes truth, observer events, raw journal, role selection or officer
+    inference. Check two sides, forged references, hidden-state invariance of
+    responses and errors, lost replies, duplicate commands, reconnect and
+    replay after restart. Client disconnect never terminates the server.
+44. `SC-MODE-1` persists clock policy and capabilities. Turn-based single-player
+    may step and hold for technical retry. Paced single-player and multiplayer
+    advance at server deadlines; one client or provider cannot freeze both
+    sides. At decision expiry the server records one lawful local standing or
+    safety fallback and rejects a late model result. Staff chat failure remains
+    client-local. Check pause permissions, alerts, expiry and restart in each
+    supported mode.
+45. Strategic headquarters orders validate syntax, authority, disclosure and
+    capacity at admission, without consulting hidden remote feasibility. A
+    valid order travels normally. On delivery its commodore or captain records
+    adopted, provisional, inquiry, unable, suspended or completed handling,
+    with a reason and current lawful action. A local inability, missing target,
+    depleted ammunition or ambiguity can start delayed correspondence through
+    the ordinary custody chain while the ship continues, withdraws or evades.
+    Malformed syntax is corrected immediately without a tick; an illegal
+    current-turn tactical action receives private same-snapshot help and a
+    bounded correction or fallback. Neither kind of in-world exchange freezes
+    the campaign. Check the state, clock and knowledge boundary for each case.
+46. A scenario is a bounded, validated RexxScript manifest (`SC-SCENARIO-1`),
+    not a new hardcoded game. It defines stable systems/routes, sides, HQs,
+    formations, officers, hulls, resources, hidden leads, standing plans,
+    victory/cutoff and ruleset. A fresh restricted deterministic script context
+    produces the manifest once; validation is atomic before a game starts.
+    Save the script identity, seed/profile and resolved manifest. Recovery uses
+    the saved manifest without rerunning the script. Check at least two
+    differently shaped scenarios and invalid scripts through one engine.
+    The first supported profile has exactly two sides, one to four formations
+    overall, at most twelve mobile hulls, and three to eight systems. Membership,
+    flagships, headquarters/home systems, sites and monitor IDs are explicit;
+    roster ordering and groups of three do not define those relationships.
+    Report ledgers bind stable institutional post names and physical role sides
+    from that roster before the first receipt; snapshots and replay retain the
+    same mapping, and inactive legacy posts grant no access.
+    The profile names modern `rexxscript1` explicitly and permits deterministic
+    bootstrap computation only, without file, clock, queue, random or external
+    host services. The script returns one bounded JSON manifest; it does not
+    receive a referee object or run during campaign resolution. Unsupported
+    versions, shapes, capabilities and resource exhaustion fail before game
+    construction or save mutation. Bootstrap/validation and dynamic-engine
+    support are separate development checkpoints; a bootstrap check alone
+    does not establish differently shaped campaign execution.
+47. Each side runs the same staff client, with side-only briefing and persistent
+    private chat. The human uses an ANSI/browser adapter; the AI opponent is a
+    headless client with the same proposal and receipt protocol. Both staffs
+    can discuss reports and order status, propose a complete multi-formation
+    set, revise it, and report delivery uncertainty without gaining referee
+    access. Check conversational follow-up, asymmetric hidden variants, failed
+    staff calls and matching official command outcomes from both adapters.
+48. The shared UI library supports responsive nested groups, decks, bounded
+    independently scrollable documents/collections, a multiline composer,
+    semantic tones and stable focus/selection across live resize. The Three
+    Claims workspace shows a chronological colored player/staff chat, friendly
+    and known enemy dispositions, sent orders, received reports, exact proposal
+    review and clock status. Layout derives from available width and height,
+    with wide, intermediate, narrow and short arrangements; 80 columns has no
+    special role. The staff may suggest bounded side-visible display targets
+    but cannot issue UI commands or approve orders. Check resize, scroll,
+    draft preservation, keyboard/mouse parity, unread notices, full proposal
+    coverage and refusal of an unsupported whole view. Witness the public UI
+    with an LLM player and a human before acceptance.
+49. An opt-in server debug console emits bounded correlated diagnostics for
+    admission, dispatch, delivery, role decisions, clarification, inability,
+    provider fallback and tick commit. It is host-only, independent of replay
+    and player event streams, and excludes credentials and raw prompts by
+    default. Authoritative decisions remain in the game journal. Check that
+    enabling diagnostics does not change game outcomes or either side's view.
 
 ### The Three Claims: expanded campaign contract
 
@@ -606,7 +686,7 @@ assessment. Staff estimates are labelled inferences with source and as-of
 time, separate from last reported positions; material decisions enter each
 role's contemporary diary before the historian reviews the full record.
 
-At the fixture's tick-100 cutoff, each side scores five points per unit of
+At the legacy regression fixture's tick-100 cutoff, each side scores five points per unit of
 material delivered to its home, one point per tick of active site work, and
 two points per surviving mobile hull. Higher score wins that test run, with a
 draw on equal scores. There is no earlier terminal win in this fixture. An
@@ -768,6 +848,14 @@ A commodore returns zero to three distinct own-ship `directives` in one
 envelope. Each names `ship`, the delivered post-local `parent_order_id` and
 `parent_version`, `duty`, `mission`, `destination`, `ammunition_reserve`,
 `preservation_threshold`, `reporting_triggers`, `context_refs` and `reason`.
+For newly delivered headquarters intent, silence is not a disposition: the
+commodore delegates to at least one ship, explicitly adopts an existing hold
+disposition, or records an inquiry, inability or suspension with a physical
+message up the command chain. An
+unexplained empty answer receives private correction within the same tick.
+Delegation records local adoption; an unresolved provisional order wakes its
+commodore on the next tick after a deadline fallback. Earlier journaled
+decisions retain their recorded effects during recovery.
 Duties are `hold escort survey transport courier defend raid haul withdraw
 reinforce`; the mission vocabulary and destination legality remain referee
 owned. A child cannot lower the parent's ammunition reserve, raise its
@@ -1039,16 +1127,15 @@ or power-loss guarantee must be distinguished by the verified store primitives.
 Full human playtesting, historian-worker integration and GTK/hosted website
 qualification retain their existing open gates.
 
-The fixture records the intended starting scenario; the current factory mirrors
-its five ships and three systems directly. A scenario loader remains open. The
-fixture must never be served raw as a browser or package view asset;
-every host receives only the active side's projected knowledge. It is not a
-public file format. Its two-day jump-route values are provisional ship transit
-times, not an order or report delivery rule. Detailed flight paths, repairs,
-and victory balance remain for later playtesting. The broader multi-system
-campaign and host qualification remain open after this first slice.
+The new server loads a validated RexxScript scenario for a fresh campaign and
+stores the resolved manifest in the save. A restored campaign uses its saved
+manifest. The earlier fixed-shape prototype described below remains a legacy
+playtest path. Scenario source and trusted referee state must never be served
+to a side client; each receives only its projected knowledge. Detailed flight
+paths, repairs, and victory balance remain for later playtesting. Host
+qualification remains open.
 
-## Run the current prototype
+## Run the earlier prototype
 
 Build `example_ui_space_campaign_ansi` from the existing UI CMake tree, then
 run the same bytecode chain as the other ANSI examples:
@@ -1304,55 +1391,72 @@ into the game runtime; the current command replays a completed transcript.
 
 ## Play The Three Claims in the cREXX ANSI UI
 
-Build `example_ui_three_claims_game` in the UI build tree. The output is one
-linked RXBIN; the playable path invokes no Python or shell script:
+Build the three independent cREXX processes in the UI build tree:
 
 ```sh
+cmake --build cmake-build-ui --target \
+  example_ui_three_claims_server example_ui_three_claims_opponent example_ui_three_claims_game
+```
+
+Run from the repository root. In three terminal windows, set the **same two
+private side tokens** (at least 16 characters and different from each other)
+and `SPACE_CAMPAIGN_PORT` in the environment. Start the server first, then the
+League AI opponent, then the Union player:
+
+```sh
+# Server window
+SPACE_CAMPAIGN_MODE=single-player-turnbased SPACE_CAMPAIGN_DEBUG=1 \
+  cmake-build-ui/bin/rxvm cmake-build-ui/examples/ui/space-campaign/three_claims_server.rxbin
+
+# League AI window
+SPACE_CAMPAIGN_OPPONENT_PROVIDER=openai SPACE_CAMPAIGN_OPPONENT_MODEL=gpt-4.1 \
+  cmake-build-ui/bin/rxvm cmake-build-ui/examples/ui/space-campaign/three_claims_opponent.rxbin
+
+# Union player window
 SPACE_CAMPAIGN_PROVIDER=openai SPACE_CAMPAIGN_MODEL=gpt-4.1 TERM=xterm-256color \
   cmake-build-ui/bin/rxvm cmake-build-ui/examples/ui/space-campaign/three_claims_game.rxbin
 ```
 
-Run this command from the repository root in an interactive terminal. The
-default provider/model is Ollama `gemma4:latest`; the environment variables
-select another cREXX `.llm` driver and model. The model provider needs its
-normal key or local server. HTTP model calls default to 120 seconds; set
-`SPACE_CAMPAIGN_TIMEOUT_MS=180000`, for example, for a slower local model.
-The valid range is 1000–600000 milliseconds; an invalid value stops startup
-before opening a save. A timeout pauses a required officer decision for an
-explicit retry. Cancellation is cooperative, so quitting may wait for an
-in-flight call to finish or time out. Normal play saves to
-`$HOME/.crexx-three-claims.campaign`; set `SPACE_CAMPAIGN_SAVE` to another
-private path for a separate campaign. Its parent directory must exist. An
-existing save restores the campaign; unavailable, invalid or already-owned
-storage stops startup. A storage failure during play holds the UI until you
-quit and reopen that save. Saves contain both sides' private state and officer
-records, so keep them outside served assets and player exports.
+`SPACE_CAMPAIGN_UNION_TOKEN` and `SPACE_CAMPAIGN_LEAGUE_TOKEN` must be exported
+in the relevant windows; only the server needs both. The Union client needs
+the Union token; the League AI needs the League token. The player window needs
+an interactive terminal. The defaults for cREXX `.llm` calls are Ollama and
+`gemma4:latest`; each process may select its own provider/model. The server's
+model runs commodores and captains. The Union UI's model runs its staff; the
+League process runs its commander and staff. `SPACE_CAMPAIGN_TIMEOUT_MS` accepts
+1000–600000 milliseconds and defaults to 120000. Set
+`SPACE_CAMPAIGN_OPPONENT_DEBUG=1` in the League window to see which decision
+stage deferred a retry without exposing its private prompt or briefing.
 
-The terminal uses colour, mouse hit testing, focus and keyboard controls from
-the shared ANSI host. It starts paused. A restored idle campaign opens the board;
-unfinished inference opens **Recovery**. Loading makes no model call or clock
-tick and leaves no approval armed. **Staff** retries an unfinished
-staff request using its retained evidence and conversation; **Turn** retries
-unfinished officer decisions while retaining accepted staged replies. Recovery
-is also under **Menu → Files → Recover**. Existing ready proposals need complete
-**Review** again before **Approve**. Quit closes the private save's writer.
-Type a free-text instruction to Major Ward, ask staff, review the proposed order,
-then dispatch or revise it. `Next 6 hours` advances one tick; `Next day`
-starts four tick turns; `Resume live` requests a tick every 1.5 seconds;
-`Pause` prevents the next tick, including when a timer completion is already
-due. Required officer decisions may take longer than the clock interval, and
-the current tick closes before a pause takes effect. `Ask staff` works during
-an officer turn and can return advice without an order; it never advances the
-tick. Captain action refusals and help requests are resolved with the referee
-inside the same tick and never appear as headquarters intelligence. Orders
-and reports have separate dockets with multiple entries and full selected text,
-drawn only from information received by Union headquarters.
+The server alone owns the private save, defaulting to
+`$HOME/.crexx-three-claims-server.campaign`. `SPACE_CAMPAIGN_SAVE` selects a
+different campaign. On a fresh save, `SPACE_CAMPAIGN_SCENARIO` selects the
+RexxScript scenario; the default is
+`examples/ui/space-campaign/scenarios/three-claims.rxs`. A restored save uses
+its recorded resolved scenario and does not execute a script again. The
+default campaign has no 100-tick game limit; a 100-tick witness is an optional
+test stop. `SPACE_CAMPAIGN_DEBUG=1` prints bounded, host-only `SC-DEBUG-1`
+events to the server console, including officer decisions and reasons for
+correction or inability. Neither side's client receives that stream.
 
-**Mail** (`i`), available on the board and under **Files**, separates received
-and sent dated correspondence. Each list retains its selection, with **Back**
-and **More** pages for complete text. Sent mail shows only known transport
-status; remote receipt stays unknown until a physical confirmation or reply
-returns.
+The terminal uses the shared ANSI host's colour, mouse, responsive panes and
+multiline editor. Type a free-text instruction or question to Major Ward; Enter
+adds a line, arrow keys move the caret, and **Send to staff** submits without
+advancing the clock. Staff advice and the commander's messages remain in the
+chronological chat. A proposed order set is shown in full for review before
+approval; a follow-up instruction can revise the current proposal. The
+disposition pane separates dated friendly assessments from known enemy
+observations. Sent orders, received reports and alerts have selectable dockets.
+The player can acknowledge an alert before continuing. **Next tick** advances
+the turn-based game once; **Resume** runs paced turns and **Pause** stops later
+turns. Multiplayer-paced games advertise that pause is unavailable. Closing
+the client leaves the game server and save running.
+
+The League AI uses the same side-bound snapshot, staff consultation, proposal
+review and private chat protocol. To inspect that side in a separate terminal,
+set `SPACE_CAMPAIGN_CLIENT_SIDE=league` and the League token when launching the
+ANSI client. This is a host/testing option: keep side tokens private from the
+opposing player.
 
 The board shows a squadron's last confirmed location beside a count of ships
 seen at the home station or last seen departing it. Home traffic arrives one
@@ -1395,13 +1499,15 @@ artifacts. The bridge's raw process channel, observer file and contact mapping
 must remain on the host. A browser client receives only its bound role
 projection and admitted action result, never the bridge or its files.
 
-A malformed model proposal gets a neutral validation message and at most two
-clarification replies against the same frozen role input. The complete order
-batch is checked before its first command is sent. Rejected proposals remain
-marked as rejected in the private replay and contemporary diary. Provider
-failure or three invalid proposals leaves the tick unresolved. A later core
-admission refusal also stops because multi-command core admission has no
-rollback yet; that transaction boundary remains open for the hosted game.
+A malformed model proposal gets a neutral validation message and bounded
+correction against the same frozen role input. The complete order batch is
+checked before its first command is sent. Rejected proposals remain marked in
+the private replay and contemporary diary. The earlier headless bridge holds
+after repeated invalid output or provider failure; SC-STEP29-31 replace that
+behavior with the mode-specific deadline, lawful fallback and correction
+contracts in criteria 43-45. A later core admission refusal in the earlier
+bridge still stops because its multi-command core admission has no rollback;
+the new server must make admission atomic before using that path.
 The documented `deploy` mission is an alias for `mine`; an unknown mission
 instead prompts clarification. Quiet posture blocks a same-tick radio report,
 so that conflicting captain proposal is clarified before either command is
@@ -1487,6 +1593,12 @@ playable's acceptance conditions. The development sequence is:
 | SC-STEP26 | Phase 4, after SC-STEP25: implement the persistent headquarters teletype conversation, proposal revision review and bounded full-text navigation through semantic UI commands. Check follow-ups, advice-only exchanges, consultation during pending turns, stale drafts and narrow ANSI controls. Serves criteria 32-33, 36-37 and 39. | done for the local development slice; live human play and full campaign acceptance remain open in SC-STEP28 |
 | SC-STEP27 | Phase 5, after SC-STEP26: add explicit report handling, source-preserving aggregation, critical/action-required alerts and conditional reporting expectations. Check deferral, delayed/conflicting news, alert acknowledgement/safe pause and uncertain absence of news. Serves criteria 24, 28-29, 33 and 38. | done for the local development slice; long-campaign resource behavior and full acceptance remain open in SC-STEP28 |
 | SC-STEP28 | Phase 6, after SC-STEP27: integrate durable replay/recovery and the cREXX terminal path across all prior phases. Check restart during inference, staging, handover and commit; reproduce truth and every role projection without models, then walk a live command/report/confirmation journey. At the agreed campaign acceptance milestone, review the full information boundary and run the affected campaign/session regressions and witnessed choices/history checks. Serves criteria 5, 22, 26, 29, 31-33 and 35-42; human acceptance and GTK/hosted-browser qualification remain separately open until verified. | in progress: durable recovery, focused boundaries and linked cREXX inquiry/confirmation witness verified; a live received HQ report, tick-100/resource acceptance, human play review and GTK/browser qualification remain open |
+| SC-STEP29 | Freeze `SC-CLIENT-1`, `SC-MODE-1`, `SC-SCENARIO-1`, role input/action/error and order-handling contracts; split syntax, authority, local tactical and strategic inability; add opt-in host-only debug console. Reproduce the existing retry loop and verify correction/fallback without a frozen campaign. Serves 33, 40, 43-46 and 49. | done for local correction and host-debug slice: live empty-delegation correction and movement witnessed; broader failure and host acceptance remain open |
+| SC-STEP30 | Extract the independent game server and side-bound protocol; move clock, worker lifecycle, officer deadlines and durable idempotent receipts out of ANSI. Preserve snapshot/event publication, replay and reconnect. Serve 31, 40, 43-44 and 49. | done for loopback development slice; broader host and recovery qualification open |
+| SC-STEP31 | Complete commander/captain order handling, delayed inquiry/unable reports and continuing lawful action; require an explicit local disposition when a commodore receives actionable HQ intent, correcting unexplained empty delegation within the same tick; unify both sides' staff as client-owned AI with private chat and proposal review. Serve 35-38, 41-45 and 47. | done for bounded development slice: both staff, live two-sided orders, same-tick commodore correction and ten moving hulls witnessed; longer received-report journey and human acceptance remain open |
+| SC-STEP32 | Load validated deterministic RexxScript manifests and remove fixed-shape referee assumptions; run two differing scenario shapes and atomic invalid-script cases through the same engine. Serve 46. | done for bounded development slice: default and alternate bootstrap, movement, report ownership, handover and replay pass; broader campaign acceptance open |
+| SC-STEP33 | Extend the shared UI contracts and ANSI/browser projections for responsive groups, decks, documents, collections, composer and presentation observations; replace the game menus with the side-bound chat workspace. Serve 32-33, 37 and 48. | done for shared ANSI and semantic projection development slice; hosted browser client and human acceptance open |
+| SC-STEP34 | Run focused server/client/role/resize checks, a witnessed LLM player journey and a human game, then complete the previously open campaign and host acceptance gates at the agreed milestone. Serve 25-33, 39-49. | in progress: focused service, socket, editor and opening LLM journey passed; an intermittent native VM crash in the coordinator fixture needs diagnosis despite a passing final rerun; full human/campaign/host gates open |
 
 SC-STEP28 also owns the bounded linked-game resource screen at agreed acceptance.
 The maintained long frontier regression exceeded the development check's

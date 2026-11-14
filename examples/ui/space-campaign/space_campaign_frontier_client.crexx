@@ -1,0 +1,87 @@
+/* Side-bound transport only. This module imports no referee or server owner. */
+options levelg
+namespace space_campaign_frontier_client expose frontier_client
+import rxfnsb
+import rxjson
+import rxsocket
+import rxid
+
+frontier_client: class
+  _host = .string
+  _port = .int
+  _token = .string
+  _timeout_ms = .int
+
+  *: factory
+    arg host = .string, port = .int, token = .string, timeout_ms = 10000
+    _host = host; _port = port; _token = token
+    _timeout_ms = max(1000, min(600000, timeout_ms))
+    return
+
+  request: method = .string
+    arg kind = .string, payload = "{}", command_id = ""
+    rc = .int
+    if command_id = "" & wordpos(kind, "connect snapshot events history.page proposal.get chat.page") = 0 then command_id = rxid..uuid4()
+    wire = '{"schema":"SC-CLIENT-1","token":' || jsonquote(_token) || ',"type":' || jsonquote(kind) || ',"command_id":' || jsonquote(command_id) || ',"payload":' || payload || '}' || '0A'x
+    if binlength(wire as .binary) > 65536 then return failure(command_id, "Request exceeds limit.")
+    socket = socketcreate()
+    if socket < 0 then return failure(command_id, "Cannot create client connection.")
+    answer = ""; problem = ""; started_us = time("us")
+    do
+      if sockettimeout(socket, _timeout_ms) \= 0 | socketconnect(socket, _host, _port) \= 0 then problem = "Game server connection unavailable."
+      else do
+        bytes = wire as .binary; offset = 1
+        do while offset <= binlength(bytes)
+          if remaining(started_us) < 1 then do
+            problem = "Game server request deadline expired; retry with the same command_id."
+            leave
+          end
+          rc = sockettimeout(socket, remaining(started_us))
+          sent = socketsendb(socket, binsubstr(bytes, offset))
+          if sent < 1 then do
+            problem = "Game server request failed; retry with the same command_id."
+            leave
+          end
+          offset = offset + sent
+        end
+        response = ''x as .binary
+        do while problem = ""
+          if remaining(started_us) < 1 then do
+            problem = "Game server reply deadline expired; retry with the same command_id."
+            leave
+          end
+          rc = sockettimeout(socket, remaining(started_us))
+          chunk = socketrecvb(socket, 32768)
+          if binlength(chunk) = 0 then do
+            problem = "Game server reply unavailable; retry with the same command_id."
+            leave
+          end
+          response = binconcat(response, chunk)
+          if binlength(response) > 1048576 then do
+            problem = "Game server reply exceeds limit."
+            leave
+          end
+          newline = binpos('0A'x as .binary, response)
+          if newline = 0 then iterate
+          if newline \= binlength(response) then problem = "Game server reply framing invalid."
+          else answer = binsubstr(response, 1, newline - 1) as .string
+          leave
+        end
+      end
+    on signal
+      problem = "Game server transport failed; retry with the same command_id."
+    end
+    rc = socketclose(socket)
+    if problem \= "" then return failure(command_id, problem)
+    if jsonvalid(answer) \= 1 | jsonget(answer, "schema") \= "SC-CLIENT-1" then return failure(command_id, "Game server reply invalid.")
+    return answer
+
+  remaining: method = .int
+    arg started_us = .int
+    elapsed = time("us") - started_us
+    if elapsed < 0 then elapsed = elapsed + 86400000000
+    return max(0, _timeout_ms - elapsed <idiv> 1000) as .int
+
+  failure: method = .string
+    arg command_id = .string, message = .string
+    return '{"schema":"SC-CLIENT-1","status":"error","code":"transport_error","command_id":' || jsonquote(command_id) || ',"result":{"error":' || jsonquote(message) || '}}'

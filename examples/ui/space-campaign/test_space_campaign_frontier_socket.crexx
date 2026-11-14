@@ -1,0 +1,47 @@
+/* External cREXX client witness. The coordinator owns server launch/restart. */
+options levelg
+namespace space_campaign_frontier_socket_test
+import rxfnsb
+import rxjson
+import space_campaign_frontier_client
+
+host = getenv("SPACE_CAMPAIGN_HOST")
+if host = "" then host = "127.0.0.1"
+port_text = getenv("SPACE_CAMPAIGN_PORT")
+if port_text = "" then port_text = "32165"
+call check(length(port_text) <= 5 & verify(port_text, "0123456789") = 0, "invalid witness port")
+port = port_text as .int
+union_token = getenv("SPACE_CAMPAIGN_UNION_TOKEN")
+league_token = getenv("SPACE_CAMPAIGN_LEAGUE_TOKEN")
+call check(length(union_token) >= 16 & length(league_token) >= 16, "witness requires both host-provided tokens")
+union = .frontier_client(host, port, union_token)
+league = .frontier_client(host, port, league_token)
+invalid = .frontier_client(host, port, "invalid-credentials")
+initial = union.request("connect")
+call check(jsonget(initial, "status") = "ok" & jsonget(initial, "result.side") = "1", "independent server did not bind Union")
+other = league.request("connect")
+call check(jsonget(other, "status") = "ok" & jsonget(other, "result.side") = "2", "independent server did not bind League")
+call check(jsonget(invalid.request("snapshot"), "status") = "error", "invalid credentials obtained a projection")
+call check(jsonget(union.request("snapshot", '{"side":2}'), "status") = "error", "client selected another side")
+payload = '{"kind":"player","text":"PRIVATE-UNION-SOCKET-WITNESS","reply_to":0}'
+receipt = union.request("chat.append", payload, "socket-witness-chat")
+call check(jsonget(receipt, "status") = "ok", "socket chat append unavailable")
+call check(union.request("chat.append", payload, "socket-witness-chat") = receipt, "socket retry lost its stable receipt")
+changed = union.request("chat.append", '{"kind":"player","text":"CHANGED","reply_to":0}', "socket-witness-chat")
+call check(jsonget(changed, "status") = "error", "socket command ID accepted different content")
+page = union.request("chat.page")
+call check(pos("PRIVATE-UNION-SOCKET-WITNESS", page) > 0, "socket conversation did not survive reconnect")
+call check(pos("PRIVATE-UNION-SOCKET-WITNESS", league.request("chat.page")) = 0, "socket chat crossed sides")
+state = union.request("snapshot")
+call check(jsonget(state, "status") = "ok", "client disconnect terminated the game server")
+call check(pos(union_token, state) = 0 & pos(league_token, state) = 0 & pos('"truth"', state) = 0 & pos("SC-DEBUG-1", state) = 0, "private host/debug state reached player JSON")
+events = union.request("events", '{"after":0,"limit":1}')
+call check(jsoncount(events, "result.events") = 1 & jsonget(events, "result.events[1].cursor") = "1", "side event cursor unavailable over TCP")
+say "PASS: independent server socket client, side isolation and retained receipt"
+exit 0
+
+check: procedure = .void
+  arg condition = .int, message = .string
+  if condition then return
+  say "FAIL:" message
+  exit 1

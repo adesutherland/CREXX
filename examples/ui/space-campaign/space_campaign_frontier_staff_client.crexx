@@ -1,0 +1,182 @@
+/* Side-owned headquarters staff. This module sees only SC-CLIENT-1 replies. */
+options levelg
+namespace space_campaign_frontier_staff_client expose frontier_staff_client
+import rxfnsb
+import rxjson
+import rxid
+import space_campaign_frontier_client
+
+frontier_staff_client: class
+  _client = .frontier_client
+  _side = .int
+  _name = .string
+  _instruction = .string
+  _briefing = .string
+  _active_proposal = .string
+  _prompt = .string
+  _pending = .int
+  _corrections = .int
+  _queries = .int
+  _player_entry = .int
+  _reply_to = .int
+  _revise_id = .int
+  _revise_revision = .int
+
+  *: factory
+    arg client = .frontier_client
+    _client = client
+    _side = 0
+    _name = "Headquarters staff officer"
+    _instruction = ""; _briefing = ""; _active_proposal = ""; _prompt = ""
+    _pending = 0; _corrections = 0; _queries = 0; _player_entry = 0; _reply_to = 0
+    _revise_id = 0; _revise_revision = 0
+    return
+
+  /* Fetching the side snapshot and conversation is independent of the clock. */
+  consult: method = .string
+    arg instruction = .string, reply_to = 0, revise_id = 0, revise_revision = 0
+    if _pending | instruction = "" | length(instruction) > 512 | reply_to < 0 then return '{"status":"error","code":"invalid_consultation"}'
+    snapshot_reply = _client.request("snapshot")
+    if jsonget(snapshot_reply, "status") \= "ok" then return snapshot_reply
+    side_view = jsonget(snapshot_reply, "result")
+    side = jsonget(side_view, "side")
+    if side = "" | \datatype(side, "W") then return '{"status":"error","code":"invalid_side_snapshot"}'
+    _side = side as .int
+    _name = "Major Selene Ward"
+    if _side = 2 then _name = "Commander Sera Hald, League general staff"
+    _briefing = jsonget(side_view, "briefing")
+    _active_proposal = jsonget(side_view, "proposal")
+    if _briefing = "" then return '{"status":"error","code":"missing_briefing"}'
+    chat_reply = _client.request("chat.page", '{"before":0,"limit":12}')
+    if jsonget(chat_reply, "status") \= "ok" then return chat_reply
+    chat = jsonget(chat_reply, "result")
+    _instruction = instruction
+    _reply_to = reply_to
+    _revise_id = revise_id; _revise_revision = revise_revision
+    _corrections = 0; _queries = 0
+    _prompt = make_prompt(chat)
+    if length(_prompt) > 32768 then return '{"status":"error","code":"staff_prompt_too_long"}'
+    command_id = rxid..uuid4()
+    append_reply = _client.request("chat.append", '{"kind":"player","text":' || jsonquote(instruction) || ',"reply_to":' || reply_to || '}', command_id)
+    if jsonget(append_reply, "status") \= "ok" then return append_reply
+    _player_entry = jsonget(append_reply, "result.id") as .int
+    _pending = 1
+    return '{"status":"request","prompt":' || jsonquote(_prompt) || ',"entry_id":' || jsonget(append_reply, "result.id") || ',"command_id":' || jsonquote(command_id) || '}'
+
+  make_prompt: method = .string
+    arg chat = .string
+    prompt = "You are " || _name || ". Advise your commander using only this side's dated headquarters briefing. "
+    prompt = prompt || "The player gives free-text instructions and may ask follow-up questions. Orders sent are not proof of delivery or execution. Old position reports are dated; infer likely movement from orders, local traffic and received evidence, marking uncertainty. Do not infer hidden enemy truth. "
+    prompt = prompt || 'Answer with one JSON object, no Markdown. For advice alone: {"advice":"..."}. For a useful question: {"clarification":"..."}. '
+    prompt = prompt || 'For orders, use {"advice":"...","orders":[{"squadron":N,"mission":"survey","destination":2,"intent":"purpose","objectives":["dated task"],"constraints":{"ammunition_reserve":0,"preservation_threshold":2,"reporting_triggers":["arrival","damage","contact","mission","scheduled"]},"disclosures":[]}],"hq_packets":[]}. Use only own squadron IDs and known addresses in the briefing. Missions: hold, survey, mine, defend, haul, withdraw, reinforce, raid. Destination is a known system integer. A packet has exactly kind,recipient,route,text,reply_to,reply_scope,source_refs. Propose the complete set requested by the commander, including every named squadron; orders and hq_packets may both be empty for advice. The commander reviews the exact set before approval; your reply never issues it. For more conversation request {"chat_page":{"before":N,"limit":8}}. '
+    prompt = prompt || 'You may add {"display":{"panel":"disposition|orders|reports|alerts"}} to direct the local workspace to relevant evidence. It does not alter the game or grant hidden information. For exact side-authorised history request {"history_page":{"stream":"all|officer|hull|office|messages|decisions|service","subject":"","before":0,"limit":6,"query":"","id":0,"offset":1}}. The server fixes your side; never request another side or hidden referee state. '
+    if _revise_id > 0 then do
+      prompt = prompt || " A prior proposal is ready for revision. Preserve the commander's revised intent across the complete order set. Current proposal ID " || _revise_id || " revision " || _revise_revision || "."
+      if length(_active_proposal) <= 6000 then prompt = prompt || " Exact current proposal: " || _active_proposal
+      else prompt = prompt || ' Request it with {"proposal_page":true} if the exact text is needed.'
+    end
+    briefing = _briefing
+    if length(briefing) > 22000 then briefing = left(briefing, 22000) || " [bounded briefing window; request exact older evidence by source ID]"
+    if length(chat) > 5000 then chat = right(chat, 5000)
+    prompt = prompt || "Current side briefing: " || briefing
+    prompt = prompt || " Recent side-private conversation: " || chat
+    prompt = prompt || " Current commander instruction: " || jsonquote(_instruction)
+    return prompt
+
+  /* A history request reuses the same frozen briefing; no tick is consumed. */
+  accept: method = .string
+    arg reply = .string
+    page = .string
+    next_prompt = .string
+    if \_pending then return '{"status":"error","code":"no_staff_request"}'
+    if jsonvalid(reply) \= 1 | jsontype(reply, "") \= "object" then return correction("Malformed JSON object; return one valid staff reply.")
+    if jsonget(reply, "proposal_page") = "true" then do
+      if _revise_id < 1 | _queries >= 12 then return correction("No current proposal page is available.")
+      page = _client.request("proposal.get", '{"id":' || _revise_id || ',"revision":' || _revise_revision || '}')
+      if jsonget(page, "status") \= "ok" then return correction("The current proposal is unavailable; use the supplied summary.")
+      _queries = _queries + 1
+      next_prompt = _prompt || " Exact current proposal: " || jsonget(page, "result")
+      if length(next_prompt) > 32768 then return correction("Exact proposal exceeds the consultation window; answer from the supplied summary.")
+      _prompt = next_prompt
+      return '{"status":"request","prompt":' || jsonquote(_prompt) || '}'
+    end
+    if jsontype(reply, "history_page") = "object" then do
+      if _queries >= 12 then return correction("History query limit reached; answer from the supplied record.")
+      request = jsonget(reply, "history_page")
+      stream = jsonget(request, "stream")
+      if wordpos(stream, "all officer hull office messages decisions service") = 0 | words(stream) \= 1 then return correction("Choose an authorised history stream.")
+      if length(jsonget(request, "subject")) > 128 | length(jsonget(request, "query")) > 160 then return correction("History subject or query is too long.")
+      page = _client.request("history.page", request)
+      if jsonget(page, "status") \= "ok" then return correction("That history request is unavailable from headquarters; answer from known evidence.")
+      _queries = _queries + 1
+      next_prompt = _prompt || " Requested side history: " || jsonget(page, "result")
+      if length(next_prompt) > 32768 then return correction("History result exceeds the consultation window; narrow the request or answer from the available record.")
+      _prompt = next_prompt
+      return '{"status":"request","prompt":' || jsonquote(_prompt) || '}'
+    end
+    if jsontype(reply, "chat_page") = "object" then do
+      if _queries >= 12 then return correction("History query limit reached; answer from the supplied record.")
+      before = jsonget(reply, "chat_page.before")
+      limit = jsonget(reply, "chat_page.limit")
+      if before = "" | \datatype(before, "W") | limit = "" | \datatype(limit, "W") then return correction("History page needs integer before and limit.")
+      page = _client.request("chat.page", '{"before":' || before || ',"limit":' || limit || '}')
+      if jsonget(page, "status") \= "ok" then return correction("That history page is unavailable; answer from known evidence.")
+      _queries = _queries + 1
+      _prompt = _prompt || " Requested earlier conversation: " || jsonget(page, "result")
+      if length(_prompt) > 32768 then return correction("History result exceeds the consultation window; answer from the available record.")
+      return '{"status":"request","prompt":' || jsonquote(_prompt) || '}'
+    end
+    advice = jsonget(reply, "advice")
+    clarification = jsonget(reply, "clarification")
+    if length(advice) > 4096 | length(clarification) > 1024 then return correction("Shorten advice or clarification.")
+    orders = '[]'; packets = '[]'
+    if jsontype(reply, "orders") \= "missing" then do
+      if jsontype(reply, "orders") \= "array" then return correction("orders must be an array.")
+      orders = jsonget(reply, "orders")
+    end
+    if jsontype(reply, "hq_packets") \= "missing" then do
+      if jsontype(reply, "hq_packets") \= "array" then return correction("hq_packets must be an array.")
+      packets = jsonget(reply, "hq_packets")
+    end
+    if jsoncount(orders, "") + jsoncount(packets, "") = 0 & advice = "" & clarification = "" then return correction("Give advice, a clarification, or a complete proposal.")
+    display = "null"
+    if jsontype(reply, "display") \= "missing" then do
+      if jsontype(reply, "display") \= "object" then return correction("display must be an object with a panel name.")
+      panel = jsonget(reply, "display.panel")
+      if wordpos(panel, "disposition orders reports alerts") = 0 | words(panel) \= 1 then return correction("display.panel must name disposition, orders, reports or alerts.")
+      display = '{"panel":' || jsonquote(panel) || '}'
+    end
+    proposal = "null"
+    if jsoncount(orders, "") + jsoncount(packets, "") > 0 then do
+      payload = '{"instruction":' || jsonquote(_instruction) || ',"orders":' || orders || ',"hq_packets":' || packets || ',"revise_id":' || _revise_id || ',"revise_revision":' || _revise_revision || '}'
+      receipt = _client.request("proposal.register", payload, rxid..uuid4())
+      if jsonget(receipt, "status") \= "ok" then return correction("Headquarters rejected the draft: " || jsonget(receipt, "code") || ". Correct its syntax or authority without inventing a remote objection.")
+      proposal = jsonget(receipt, "result")
+    end
+    proposal_id = 0; proposal_revision = 0
+    if proposal \= "null" then do
+      proposal_id = jsonget(proposal, "id") as .int
+      proposal_revision = jsonget(proposal, "revision") as .int
+    end
+    public_reply = '{"advice":' || jsonquote(advice) || ',"clarification":' || jsonquote(clarification) || ',"proposed_orders":' || jsoncount(orders, "") || ',"proposed_packets":' || jsoncount(packets, "") || ',"proposal_id":' || proposal_id || ',"proposal_revision":' || proposal_revision || ',"display":' || display || '}'
+    append_reply = _client.request("chat.append", '{"kind":"staff","text":' || jsonquote(public_reply) || ',"reply_to":' || _player_entry || '}', rxid..uuid4())
+    if jsonget(append_reply, "status") \= "ok" then return append_reply
+    _pending = 0
+    return '{"status":"reply","response":' || public_reply || ',"proposal":' || proposal || ',"entry_id":' || jsonget(append_reply, "result.id") || '}'
+
+  correction: method = .string
+    arg message = .string
+    _corrections = _corrections + 1
+    if _corrections > 3 then do
+      _pending = 0
+      return '{"status":"error","code":"staff_correction_limit","message":' || jsonquote(message) || '}'
+    end
+    prompt = _prompt || " Staff draft correction: " || message || " Use the same frozen side briefing and commander instruction."
+    return '{"status":"request","prompt":' || jsonquote(prompt) || '}'
+
+  cancel: method = .void
+    _pending = 0
+    return
+
+  pending: method = .int
+    return _pending

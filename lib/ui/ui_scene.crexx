@@ -53,6 +53,8 @@ uioperations: class
   /** Check every node before changing the host's last valid form. */
   preflight_view: method = .uiresult
     arg view = .uiview
+    error = view_error(view)
+    if error \= "" then return .uiresult("invalid_view", "form", error)
     count = view.count()
     if count > 512 then return .uiresult("limit", "form", "too many controls")
     ids = .string

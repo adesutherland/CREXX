@@ -1,0 +1,233 @@
+/* The single owner of the bounded SC-SCENARIO-1 data contract. */
+options levelg
+namespace space_campaign_scenario_contract expose frontier_scenario_error frontier_scenario_fields frontier_bootstrap_error
+import rxfnsb
+import rxjson
+
+/* Synchronous read-only borrows avoid copying the whole parsed manifest for
+ * every scalar validation. No document reference escapes a helper. */
+frontier_scenario_fields: procedure = .int
+  arg expose document = .jsondocument, node = .int, names = .string
+  if document.node_type(node) \= "object" | document.node_count(node) \= words(names) then return 0
+  do index = 1 to words(names)
+    if document.member(node, word(names, index)) < 1 then return 0
+  end
+  return 1
+
+scenario_integer: procedure = .int
+  arg expose document = .jsondocument, node = .int, minimum = .int, maximum = .int
+  if document.node_type(node) \= "number" then return 0
+  text = document.node_get(node)
+  if text = "" | length(text) > 10 | verify(text, "0123456789") \= 0 then return 0
+  value = text as .int
+  return value >= minimum & value <= maximum
+
+scenario_text: procedure = .int
+  arg expose document = .jsondocument, node = .int, maximum = .int, identity = 0
+  if document.node_type(node) \= "string" then return 0
+  text = document.node_get(node)
+  if text = "" | length(text) > maximum then return 0
+  if identity & verify(text, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-") \= 0 then return 0
+  return 1
+
+scenario_find: procedure = .int
+  arg expose document = .jsondocument, collection = .string, id = .string, field = "id"
+  array = document.member(document.root(), collection)
+  do index = 1 to document.node_count(array)
+    node = document.element(array, index)
+    if document.node_get(document.member(node, field)) = id then return node
+  end
+  return 0
+
+scenario_unique: procedure = .int
+  arg expose document = .jsondocument, array = .int, field = "id"
+  do index = 1 to document.node_count(array)
+    current = document.element(array, index)
+    value = document.node_get(document.member(current, field))
+    do previous = 1 to index - 1
+      other = document.element(array, previous)
+      if document.node_get(document.member(other, field)) = value then return 0
+    end
+  end
+  return 1
+
+/** Validate the complete manifest before a campaign or save is constructed.
+ * @param manifest Resolved SC-SCENARIO-1 JSON, at most 256 KiB.
+ * @return Empty on success; otherwise one bounded host-facing explanation.
+ */
+frontier_scenario_error: procedure = .string
+  arg manifest = .string
+  index = .int; previous = .int; item = .int; field_index = .int; side = .int
+  id = .string; side_id = .string; officer = .string; assigned = .string; fields = .string
+  node = .int; other = .int; child = .int; array = .int; target = .int
+  if <blen>(manifest as .binary) > 262144 then return "Scenario manifest exceeds 256 KiB."
+  document = .jsondocument(manifest)
+  if \document.valid() | document.node_count() > 8192 then return "Scenario manifest is invalid or exceeds its JSON node allowance."
+  root = document.root()
+  if \frontier_scenario_fields(document, root, "schema id title ruleset seed systems routes sides formations officers hulls sites standing_plans victory") then return "Scenario manifest requires the exact versioned root fields."
+  if document.node_get(document.member(root, "schema")) \= "SC-SCENARIO-1" | document.node_get(document.member(root, "ruleset")) \= "three-claims-1" then return "Unsupported scenario schema or ruleset."
+  if \scenario_text(document, document.member(root, "id"), 64, 1) | \scenario_text(document, document.member(root, "title"), 120) | \scenario_integer(document, document.member(root, "seed"), 0, 2147483647) then return "Scenario identity, title or seed is invalid."
+  collections = "systems routes sides formations officers hulls sites standing_plans"
+  do index = 1 to words(collections)
+    if document.node_type(document.member(root, word(collections, index))) \= "array" then return "Scenario collections must be arrays."
+  end
+  systems = document.member(root, "systems"); routes = document.member(root, "routes")
+  sides = document.member(root, "sides"); formations = document.member(root, "formations")
+  officers = document.member(root, "officers"); hulls = document.member(root, "hulls")
+  sites = document.member(root, "sites"); plans = document.member(root, "standing_plans")
+  if document.node_count(systems) < 3 | document.node_count(systems) > 8 | document.node_count(routes) > 28 then return "Scenario supports three to eight systems and at most twenty-eight undirected routes."
+  if document.node_count(sides) \= 2 | document.node_count(formations) < 1 | document.node_count(formations) > 4 | document.node_count(hulls) < 1 | document.node_count(hulls) > 12 then return "Scenario requires two sides, one to four formations and one to twelve hulls."
+  if document.node_count(sites) < 1 | document.node_count(sites) > document.node_count(systems) - 2 then return "Scenario frontier sites must fit outside the two home systems."
+  if document.node_count(officers) \= 4 + document.node_count(formations) + document.node_count(hulls) | document.node_count(plans) \= document.node_count(hulls) then return "Scenario needs one officer per post and one initial plan per hull."
+  collections = "systems sides formations officers hulls"
+  do index = 1 to words(collections)
+    if \scenario_unique(document, document.member(root, word(collections, index))) then return "Scenario collection has a duplicate stable identity."
+  end
+  if \scenario_unique(document, sites, "system") | \scenario_unique(document, plans, "hull") then return "Scenario site or standing-plan identity is duplicated."
+  do index = 1 to document.node_count(systems)
+    node = document.element(systems, index)
+    if \frontier_scenario_fields(document, node, "id name") | \scenario_integer(document, document.member(node, "id"), 1, 2147483647) | \scenario_text(document, document.member(node, "name"), 64) then return "Scenario system is invalid."
+  end
+  do index = 1 to document.node_count(routes)
+    node = document.element(routes, index)
+    if \frontier_scenario_fields(document, node, "from to ticks") then return "Scenario route requires from, to and ticks."
+    fields = "from to"
+    do field_index = 1 to words(fields)
+      child = document.member(node, word(fields, field_index))
+      if \scenario_integer(document, child, 1, 2147483647) | scenario_find(document, "systems", document.node_get(child)) = 0 then return "Scenario route names an unknown system."
+    end
+    origin = document.node_get(document.member(node, "from")); destination = document.node_get(document.member(node, "to"))
+    if origin = destination | \scenario_integer(document, document.member(node, "ticks"), 1, 128) then return "Scenario route duration or endpoint is invalid."
+    do previous = 1 to index - 1
+      other = document.element(routes, previous)
+      earlier_from = document.node_get(document.member(other, "from")); earlier_to = document.node_get(document.member(other, "to"))
+      if (origin = earlier_from & destination = earlier_to) | (origin = earlier_to & destination = earlier_from) then return "Scenario repeats an undirected route."
+    end
+  end
+  do index = 1 to document.node_count(officers)
+    node = document.element(officers, index)
+    if \frontier_scenario_fields(document, node, "id name rank side") | \scenario_text(document, document.member(node, "id"), 64, 1) | \scenario_text(document, document.member(node, "name"), 80) | \scenario_text(document, document.member(node, "rank"), 32) | \scenario_integer(document, document.member(node, "side"), 1, 2) then return "Scenario officer is invalid."
+  end
+  assigned = ""
+  do index = 1 to 2
+    node = document.element(sides, index)
+    if \frontier_scenario_fields(document, node, "id name home hq staff resources") | \scenario_integer(document, document.member(node, "id"), 1, 2) | \scenario_text(document, document.member(node, "name"), 64) then return "Scenario side is invalid."
+    side_id = document.node_get(document.member(node, "id"))
+    if \scenario_integer(document, document.member(node, "home"), 1, 2147483647) | scenario_find(document, "systems", document.node_get(document.member(node, "home"))) = 0 then return "Scenario side has an unknown home system."
+    other = document.element(sides, 3 - index)
+    if document.node_get(document.member(node, "home")) = document.node_get(document.member(other, "home")) then return "Scenario sides require different home systems."
+    fields = "hq staff"
+    do field_index = 1 to words(fields)
+      child = document.member(node, word(fields, field_index))
+      officer = document.node_get(child); target = scenario_find(document, "officers", officer)
+      if \scenario_text(document, child, 64, 1) | target = 0 | wordpos(officer, assigned) > 0 then return "Scenario headquarters/staff post has an invalid or repeated officer."
+      if document.node_get(document.member(target, "side")) \= side_id then return "Scenario headquarters/staff officer belongs to another side."
+      assigned = strip(assigned || " " || officer)
+    end
+    child = document.member(node, "resources")
+    if \frontier_scenario_fields(document, child, "fuel ammo repair refit") then return "Scenario resource fields are invalid."
+    fields = "fuel ammo repair refit"
+    do field_index = 1 to words(fields)
+      if \scenario_integer(document, document.member(child, word(fields, field_index)), 0, 1000000) then return "Scenario resource amount is invalid."
+    end
+  end
+  do index = 1 to document.node_count(formations)
+    node = document.element(formations, index)
+    if \frontier_scenario_fields(document, node, "id name side commodore flagship") | \scenario_integer(document, document.member(node, "id"), 1, 2147483647) | \scenario_text(document, document.member(node, "name"), 80) | \scenario_integer(document, document.member(node, "side"), 1, 2) then return "Scenario formation is invalid."
+    side_id = document.node_get(document.member(node, "side")); id = document.node_get(document.member(node, "id"))
+    officer = document.node_get(document.member(node, "commodore")); target = scenario_find(document, "officers", officer)
+    if \scenario_text(document, document.member(node, "commodore"), 64, 1) | target = 0 | wordpos(officer, assigned) > 0 then return "Scenario commodore is unknown or assigned twice."
+    if document.node_get(document.member(target, "side")) \= side_id then return "Scenario commodore belongs to another side."
+    assigned = strip(assigned || " " || officer)
+    child = document.member(node, "flagship"); target = scenario_find(document, "hulls", document.node_get(child))
+    if \scenario_integer(document, child, 1, 2147483647) | target = 0 then return "Scenario formation flagship is unknown."
+    if document.node_get(document.member(target, "formation")) \= id | document.node_get(document.member(target, "side")) \= side_id | document.node_get(document.member(target, "role")) \= "flagship" then return "Scenario flagship is outside its formation or has no combat-command role."
+  end
+  do index = 1 to document.node_count(hulls)
+    node = document.element(hulls, index)
+    if \frontier_scenario_fields(document, node, "id name side formation captain role system zone fuel ammo damage cargo endurance rig monitor_kit") then return "Scenario hull requires the exact physical and membership fields."
+    if \scenario_integer(document, document.member(node, "id"), 1, 2147483647) | \scenario_text(document, document.member(node, "name"), 80) | \scenario_integer(document, document.member(node, "side"), 1, 2) then return "Scenario hull identity or side is invalid."
+    side_id = document.node_get(document.member(node, "side"))
+    child = document.member(node, "formation"); target = scenario_find(document, "formations", document.node_get(child))
+    if \scenario_integer(document, child, 1, 2147483647) | target = 0 then return "Scenario hull formation is unknown."
+    if document.node_get(document.member(target, "side")) \= side_id then return "Scenario hull is assigned to an opposing formation."
+    officer = document.node_get(document.member(node, "captain")); target = scenario_find(document, "officers", officer)
+    if \scenario_text(document, document.member(node, "captain"), 64, 1) | target = 0 | wordpos(officer, assigned) > 0 then return "Scenario captain is unknown or assigned twice."
+    if document.node_get(document.member(target, "side")) \= side_id then return "Scenario captain belongs to another side."
+    assigned = strip(assigned || " " || officer)
+    role = document.node_get(document.member(node, "role"))
+    if wordpos(role, "flagship transport scout") = 0 | words(role) \= 1 then return "Scenario hull role is unsupported."
+    child = document.member(node, "system")
+    if \scenario_integer(document, child, 1, 2147483647) | scenario_find(document, "systems", document.node_get(child)) = 0 then return "Scenario hull initial system is unknown."
+    if \scenario_integer(document, document.member(node, "zone"), 1, 3) | \scenario_integer(document, document.member(node, "fuel"), 0, 4) | \scenario_integer(document, document.member(node, "ammo"), 0, 6) | \scenario_integer(document, document.member(node, "damage"), 0, 3) | \scenario_integer(document, document.member(node, "cargo"), 0, 6) | \scenario_integer(document, document.member(node, "endurance"), 0, 40) | \scenario_integer(document, document.member(node, "rig"), 0, 1) | \scenario_integer(document, document.member(node, "monitor_kit"), 0, 1) then return "Scenario hull initial physical resources are invalid."
+    if role \= "transport" & (document.node_get(document.member(node, "rig")) \= "0" | document.node_get(document.member(node, "monitor_kit")) \= "0" | document.node_get(document.member(node, "cargo")) \= "0") then return "Only a transport can start with cargo, a rig or a monitor kit."
+  end
+  monitor_ids = .string[]; monitor_count = 0
+  do index = 1 to document.node_count(sites)
+    node = document.element(sites, index)
+    if \frontier_scenario_fields(document, node, "system lead yield hazard monitors") then return "Scenario site fields are invalid."
+    id = document.node_get(document.member(node, "system"))
+    if \scenario_integer(document, document.member(node, "system"), 1, 2147483647) | scenario_find(document, "systems", id) = 0 | \scenario_text(document, document.member(node, "lead"), 160) | \scenario_integer(document, document.member(node, "yield"), 0, 100) | \scenario_integer(document, document.member(node, "hazard"), 0, 3) then return "Scenario site identity, lead or hidden values are invalid."
+    do side = 1 to 2
+      other = scenario_find(document, "sides", side || "")
+      if document.node_get(document.member(other, "home")) = id then return "A frontier site cannot replace a home system."
+    end
+    array = document.member(node, "monitors")
+    if document.node_type(array) \= "array" | document.node_count(array) \= 2 | \scenario_unique(document, array, "side") then return "Each site needs one explicit monitor identity per side."
+    do item = 1 to 2
+      child = document.element(array, item)
+      if \frontier_scenario_fields(document, child, "id side active damage ammo") | \scenario_integer(document, document.member(child, "id"), 1, 2147483647) | \scenario_integer(document, document.member(child, "side"), 1, 2) | \scenario_integer(document, document.member(child, "active"), 0, 1) | \scenario_integer(document, document.member(child, "damage"), 0, 3) | \scenario_integer(document, document.member(child, "ammo"), 0, 6) then return "Scenario monitor is invalid."
+      id = document.node_get(document.member(child, "id"))
+      if scenario_find(document, "hulls", id) > 0 then return "Scenario monitor identity duplicates a mobile hull."
+      do previous = 1 to monitor_count
+        if monitor_ids[previous] = id then return "Scenario monitor identity is duplicated."
+      end
+      monitor_count = monitor_count + 1; monitor_ids[monitor_count] = id
+    end
+  end
+  do index = 1 to document.node_count(plans)
+    node = document.element(plans, index)
+    if \frontier_scenario_fields(document, node, "hull duty mission destination ammunition_reserve preservation_threshold reporting_triggers") then return "Scenario standing-plan fields are invalid."
+    child = document.member(node, "hull"); target = scenario_find(document, "hulls", document.node_get(child))
+    if \scenario_integer(document, child, 1, 2147483647) | target = 0 then return "Scenario standing plan names an unknown hull."
+    mission = document.node_get(document.member(node, "mission")); duty = document.node_get(document.member(node, "duty"))
+    if wordpos(mission, "hold survey mine defend haul withdraw reinforce raid") = 0 | words(mission) \= 1 | wordpos(duty, "hold escort survey transport courier defend raid haul withdraw reinforce") = 0 | words(duty) \= 1 then return "Scenario standing-plan mission or duty is invalid."
+    child = document.member(node, "destination")
+    if \scenario_integer(document, child, 1, 2147483647) | scenario_find(document, "systems", document.node_get(child)) = 0 then return "Scenario standing-plan destination is unknown."
+    side_id = document.node_get(document.member(target, "side"))
+    other = scenario_find(document, "sides", side_id)
+    own_home = document.node_get(document.member(other, "home"))
+    if mission = "withdraw" & document.node_get(child) \= own_home then return "An initial withdrawal plan must name its own home system."
+    if mission \= "hold" & mission \= "withdraw" & scenario_find(document, "sites", document.node_get(child), "system") = 0 then return "An initial operational plan must name a frontier site."
+    if mission = "hold" & document.node_get(child) \= own_home & scenario_find(document, "sites", document.node_get(child), "system") = 0 then return "An initial holding plan cannot target an opposing home system."
+    if \scenario_integer(document, document.member(node, "ammunition_reserve"), 0, 12) | \scenario_integer(document, document.member(node, "preservation_threshold"), 1, 3) then return "Scenario standing-plan limits are invalid."
+    array = document.member(node, "reporting_triggers")
+    if document.node_type(array) \= "array" | document.node_count(array) < 1 | document.node_count(array) > 5 then return "Scenario standing-plan reporting triggers are invalid."
+    triggers = ""
+    do item = 1 to document.node_count(array)
+      child = document.element(array, item); trigger = document.node_get(child)
+      if document.node_type(child) \= "string" | wordpos(trigger, "arrival damage contact mission scheduled") = 0 | words(trigger) \= 1 | wordpos(trigger, triggers) > 0 then return "Scenario standing-plan trigger is unknown or duplicated."
+      triggers = strip(triggers || " " || trigger)
+    end
+  end
+  node = document.member(root, "victory")
+  if \frontier_scenario_fields(document, node, "type cutoff material work survivor") | document.node_get(document.member(node, "type")) \= "score_at_cutoff" | \scenario_integer(document, document.member(node, "cutoff"), 0, 100000) then return "Scenario victory/cutoff is unsupported."
+  fields = "material work survivor"
+  do field_index = 1 to words(fields)
+    if \scenario_integer(document, document.member(node, word(fields, field_index)), 0, 1000) then return "Scenario score weight is invalid."
+  end
+  return ""
+
+/** Validate saved resolved configuration without executing any script. */
+frontier_bootstrap_error: procedure = .string
+  arg record = .string
+  document = .jsondocument(record)
+  if <blen>(record as .binary) > 393216 | \document.valid() then return "Saved scenario bootstrap is invalid."
+  if \frontier_scenario_fields(document, document.root(), "schema engine profile script_id source seed manifest") then return "Saved scenario bootstrap fields are invalid."
+  if jsonget(record, "schema") \= "SC-BOOTSTRAP-1" | jsonget(record, "engine") \= "rexxscript1" | jsonget(record, "profile") \= "SC-SCENARIO-PROFILE-1" then return "Saved scenario engine or profile is unsupported."
+  if jsontype(record, "script_id") \= "string" | jsonget(record, "script_id") = "" | length(jsonget(record, "script_id")) > 240 | jsontype(record, "source") \= "string" | <blen>(jsonget(record, "source") as .binary) > 65536 | jsontype(record, "manifest") \= "object" | jsontype(record, "seed") \= "number" then return "Saved scenario provenance is invalid."
+  manifest = jsonget(record, "manifest")
+  problem = frontier_scenario_error(manifest)
+  if problem \= "" then return problem
+  if jsonget(record, "seed") \= jsonget(manifest, "seed") then return "Saved scenario seed disagrees with the manifest."
+  return ""

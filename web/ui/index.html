@@ -1,10 +1,29 @@
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>cREXX UI</title><style>
-body{font:16px system-ui,sans-serif;max-width:900px;margin:2rem auto;padding:0 1rem;color:#1b2534}
+body{font:16px system-ui,sans-serif;max-width:1500px;margin:1rem auto;padding:0 1rem;color:#1b2534;background:#f7fafc}
 .ui-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:1rem;align-items:center}
 .ui-grid hr{width:100%;grid-column:1/-1;border:0;border-top:1px solid #aab5c4}
 button{font:inherit;padding:.5rem .75rem;cursor:pointer}
-input{font:inherit;min-width:0;width:100%;box-sizing:border-box;padding:.4rem}
+input,textarea{font:inherit;min-width:0;width:100%;box-sizing:border-box;padding:.4rem}
+.ui-group{min-width:0;min-height:var(--ui-min-height);grid-column:1/-1;display:flex;flex-direction:column;gap:var(--ui-gap);flex-grow:var(--ui-grow);padding:.65rem;border:1px solid #acbbca;border-radius:.4rem;background:#fff}
+.ui-group>h2,.ui-group>h3{margin:.15rem 0;font-size:1rem}
+.ui-group[data-layout=row]{flex-direction:row;align-items:stretch}
+.ui-group[data-layout=responsive]{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,max(18ch,var(--ui-min-width))),1fr));align-items:stretch}
+.ui-group[data-layout=deck]>[data-node-id]:not([hidden]){min-width:0}
+.ui-deck-tabs{display:flex;flex-wrap:wrap;gap:.35rem}
+.ui-deck-tabs [aria-selected=true]{background:#173c61;color:#fff}
+.ui-document,.ui-collection{min-width:0;overflow-wrap:anywhere}
+.ui-scrollable,.ui-collection{overflow:auto;max-height:min(55vh,36rem);overscroll-behavior:contain}
+.ui-collection{display:flex;flex-direction:column;gap:.2rem}
+.ui-collection-item{text-align:left;background:#eef3f8;border:1px solid #a7b8c8}
+.ui-collection-item[aria-selected=true]{border:2px solid #174c79;background:#d9ecfb}
+[data-tone=friendly]{border-left:4px solid #19795e}
+[data-tone=enemy]{border-left:4px solid #9f3f45}
+[data-tone=warning],[data-tone=error]{border-left:4px solid #b97115}
+[data-tone=muted]{color:#647386}
+button:focus-visible,.ui-scrollable:focus-visible,.ui-collection-item:focus-visible{outline:3px solid #f29e26;outline-offset:2px}
+@media(max-width:680px){body{padding:0 .5rem}.ui-grid{grid-template-columns:minmax(0,1fr)}.ui-scrollable,.ui-collection{max-height:45vh}}
+@media(max-height:540px){body{margin:.25rem auto}.ui-scrollable,.ui-collection{max-height:30vh}.ui-group{padding:.35rem}}
 </style></head><body><main id="app">Starting cREXX UI…</main>
 <script type="module" src="./main.mjs"></script></body></html>

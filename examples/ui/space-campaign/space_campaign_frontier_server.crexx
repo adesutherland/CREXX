@@ -1,0 +1,134 @@
+/* Independent loopback game process; clients never own or stop this lifetime. */
+options levelg
+namespace space_campaign_frontier_server
+import rxfnsb
+import _rxsysb
+import rxsocket
+import rxfs
+import rxplatform
+import space_campaign_scenario
+import space_campaign_frontier_model
+import space_campaign_frontier_service
+
+server_elapsed: procedure = .int
+  arg started = .int
+  elapsed = time("us") - started
+  if elapsed < 0 then elapsed = elapsed + 86400000000
+  return elapsed
+
+main: procedure = .int
+  slot = .int; rc = .int
+  listener = -1
+  service = .frontier_service
+  sockets = .int[]; started = .int[]; inputs = .binary[]; outputs = .binary[]; offsets = .int[]
+  do slot = 1 to 8
+    sockets[slot] = -1; started[slot] = 0; offsets[slot] = 1
+    inputs[slot] = ''x as .binary; outputs[slot] = ''x as .binary
+  end
+  failed = 0
+  do
+    path = getenv("SPACE_CAMPAIGN_SAVE")
+    if path = "" & getenv("HOME") \= "" then path = getenv("HOME") || "/.crexx-three-claims-server.campaign"
+    port_text = getenv("SPACE_CAMPAIGN_PORT")
+    if port_text = "" then port_text = "32165"
+    if length(port_text) > 5 | verify(port_text, "0123456789") \= 0 then call raise "INVALID_STATE", "Invalid SPACE_CAMPAIGN_PORT", ""
+    port = port_text as .int
+    if port < 1 | port > 65535 then call raise "INVALID_STATE", "Invalid SPACE_CAMPAIGN_PORT", ""
+    mode = getenv("SPACE_CAMPAIGN_MODE")
+    if mode = "" then mode = "single-player-turnbased"
+    timeout_ms = frontier_model_timeout(getenv("SPACE_CAMPAIGN_TIMEOUT_MS"))
+    if timeout_ms = 0 then call raise "INVALID_STATE", "Invalid SPACE_CAMPAIGN_TIMEOUT_MS", ""
+    provider = getenv("SPACE_CAMPAIGN_PROVIDER"); model = getenv("SPACE_CAMPAIGN_MODEL")
+    if provider = "" then provider = "ollama"
+    if model = "" then model = "gemma4:latest"
+    debug = getenv("SPACE_CAMPAIGN_DEBUG") = "1"
+    if path = "" then call raise "INVALID_STATE", "Select a private SPACE_CAMPAIGN_SAVE", ""
+    scenario_record = ""
+    /* The saved resolved manifest is authoritative on recovery. Execute a
+     * selected script only before constructing a fresh campaign. */
+    if \rxfs..isfile(path) then do
+      script_path = getenv("SPACE_CAMPAIGN_SCENARIO")
+      if script_path = "" then script_path = "examples/ui/space-campaign/scenarios/three-claims.rxs"
+      if \rxfs..isfile(script_path) then call raise "INVALID_STATE", "Scenario script unavailable: " || script_path, ""
+      scenario = .frontier_scenario(readbinary(script_path), rxfs..abspath(script_path))
+      if \scenario.ready() then call raise "INVALID_STATE", "Scenario refused before opening save: " || scenario.error(), ""
+      scenario_record = scenario.record()
+    end
+    service = .frontier_service(path, mode, getenv("SPACE_CAMPAIGN_UNION_TOKEN"), getenv("SPACE_CAMPAIGN_LEAGUE_TOKEN"), debug, provider, model, timeout_ms, scenario_record)
+    if \service.ready() then call raise "INVALID_STATE", "Cannot open game server: check save, mode and distinct side tokens (16 or more characters)", ""
+    call service.diagnostic("server.ready", 0, 0, "")
+    listener = socketcreate()
+    if listener < 0 then call raise "INVALID_STATE", "Cannot create game listener", ""
+    if socketblocking(listener, 0) \= 0 | socketbind(listener, "127.0.0.1", port) \= 0 | socketlisten(listener, 8) \= 0 then call raise "INVALID_STATE", "Cannot bind loopback game listener", ""
+    say "Three Claims server listening on 127.0.0.1:" || port || "; " || mode
+    do while service.ready()
+      call service.pulse()
+      accepted = socketaccept(listener)
+      if accepted > 0 then do
+        free_slot = 0
+        do slot = 1 to 8
+          if sockets[slot] < 0 & free_slot = 0 then free_slot = slot
+        end
+        if free_slot = 0 then rc = socketclose(accepted)
+        else do
+          rc = socketblocking(accepted, 0)
+          sockets[free_slot] = accepted; started[free_slot] = time("us")
+          inputs[free_slot] = ''x as .binary; outputs[free_slot] = ''x as .binary; offsets[free_slot] = 1
+        end
+      end
+      do slot = 1 to 8
+        socket = sockets[slot]
+        if socket < 0 then iterate
+        close_slot = server_elapsed(started[slot]) >= 5000000
+        if \close_slot & binlength(outputs[slot]) = 0 then do
+          chunk = socketrecvb(socket, 8192)
+          status = socketstatus(socket)
+          if status = 1 | status < 0 then close_slot = 1
+          else if binlength(chunk) > 0 then do
+            input = inputs[slot]
+            input = binconcat(input, chunk)
+            inputs[slot] = input
+            if binlength(input) > 65536 then close_slot = 1
+            else do
+              newline = binpos('0A'x as .binary, input)
+              if newline > 0 then do
+                wire = ""
+                do
+                  if newline = binlength(input) then wire = binsubstr(input, 1, newline - 1) as .string
+                on signal
+                  wire = ""
+                end
+                outputs[slot] = (service.handle(wire) || '0A'x) as .binary
+              end
+            end
+          end
+        end
+        if \close_slot & binlength(outputs[slot]) > 0 then do
+          output = outputs[slot]
+          sent = socketsendb(socket, binsubstr(output, offsets[slot]))
+          if sent > 0 then offsets[slot] = offsets[slot] + sent
+          else if socketstatus(socket) < 0 | socketstatus(socket) = 1 then close_slot = 1
+          if offsets[slot] > binlength(output) then close_slot = 1
+        end
+        if close_slot then do
+          rc = socketclose(socket); sockets[slot] = -1
+          inputs[slot] = ''x as .binary; outputs[slot] = ''x as .binary
+        end
+      end
+      /* Socket polling and officer completions remain responsive without an
+       * idle spin or a fabricated socket connection. */
+      ignored = rxplatform..sleep(50)
+    end
+    failed = 1
+  on signal as problem
+    rc = lineout("stderr", "Three Claims server stopped: " || strip(left(problem.message(), 240)))
+    failed = 1
+  end
+  do slot = 1 to 8
+    if sockets[slot] >= 0 then rc = socketclose(sockets[slot])
+  end
+  if listener >= 0 then rc = socketclose(listener)
+  if initialized(service) then rc = service.close()
+  return failed
+
+exit main()

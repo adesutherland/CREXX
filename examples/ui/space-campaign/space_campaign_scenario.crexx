@@ -1,0 +1,92 @@
+/* Deterministic, host-owned scenario bootstrap. No role receives this manifest. */
+options levelg
+namespace space_campaign_scenario expose frontier_scenario
+import rxfnsb
+import rxjson
+import space_campaign_scenario_contract
+import llast
+import rexxvalue
+import rexxscript1
+import rexxscript1run
+
+/* Inspect the recognized application tree, including unreachable branches.
+ * A textual search could mistake strings/comments for calls or miss spelling. */
+scenario_script_policy: procedure = .string
+  arg node = .llast..node, depth = .int, expose remaining = .int
+  remaining = remaining - 1
+  if remaining < 0 | depth > 64 then return "Scenario script exceeds the recognized-tree allowance."
+  if node.kind() = "Say" | node.kind() = "Collect" then return "A scenario script returns one manifest; SAY and COLLECT are outside this profile."
+  if node.kind() = "Call" then do
+    name = upper(strip(node.text("name")))
+    if wordpos(name, "ABS MIN MAX LENGTH SUBSTR LEFT RIGHT STRIP SPACE TRANSLATE COPIES POS LASTPOS WORD WORDS D2X") = 0 then return "Scenario script capability is unavailable: " || name
+  end
+  children = node.each()
+  do while children.next()
+    problem = scenario_script_policy(children.node(), depth + 1, remaining)
+    if problem \= "" then return problem
+  end
+  return ""
+
+/** A fresh restricted modern evaluator returns one manifest. Recovery selects
+ * resolved(), validates saved bytes and never evaluates the source again.
+ */
+frontier_scenario: class
+  _source = .binary
+  _identity = .string
+  _manifest = .string
+  _error = .string
+  _code = .string
+
+  *: factory
+    arg source = .binary, identity = .string
+    _source = source; _identity = identity; _manifest = ""; _error = ""; _code = ""
+    if identity = "" | length(identity) > 240 | <blen>(source) > 65536 then do
+      _code = "SC_SCRIPT_LIMIT"; _error = "Scenario identity or source exceeds its bootstrap allowance."; return
+    end
+    program = rexxscript1..compile(source)
+    if program.code() \= "" then do
+      _code = program.code(); _error = program.error(); return
+    end
+    tree = program.ast(); remaining = 4096
+    _error = scenario_script_policy(tree.root(), 0, remaining)
+    if _error \= "" then do
+      _code = "SC_SCRIPT_CAPABILITY"; return
+    end
+    execution = .rexxscript1run..execution(program, 20000, 262144, 0)
+    if execution.run() \= 0 then do
+      _code = execution.code(); _error = execution.error(); return
+    end
+    value = execution.result()
+    if \value.hasString() then do
+      _code = "SC_MANIFEST_TYPE"; _error = "Scenario must RETURN one JSON string."; return
+    end
+    manifest = value.asString()
+    _error = space_campaign_scenario_contract..frontier_scenario_error(manifest)
+    if _error \= "" then do
+      _code = "SC_MANIFEST"; return
+    end
+    _manifest = manifest
+    return
+
+  resolved: factory
+    arg record = .string
+    _source = ''x as .binary; _identity = ""; _manifest = ""; _error = ""; _code = ""
+    _error = space_campaign_scenario_contract..frontier_bootstrap_error(record)
+    if _error \= "" then do
+      _code = "SC_BOOTSTRAP"; return
+    end
+    manifest = jsonget(record, "manifest")
+    _source = jsonget(record, "source") as .binary; _identity = jsonget(record, "script_id"); _manifest = manifest
+    return
+
+  ready: method = .int
+    return _manifest \= "" & _error = ""
+  error: method = .string
+    return left(_error, min(512, length(_error)))
+  code: method = .string
+    return _code
+  manifest: method = .string
+    return _manifest
+  record: method = .string
+    if \ready() then return ""
+    return '{"schema":"SC-BOOTSTRAP-1","engine":"rexxscript1","profile":"SC-SCENARIO-PROFILE-1","script_id":' || jsonquote(_identity) || ',"source":' || jsonquote(_source as .string) || ',"seed":' || jsonget(_manifest, "seed") || ',"manifest":' || _manifest || '}'

@@ -6,6 +6,7 @@ import rxjson
 import concurrency
 import ui_contract
 import space_campaign_frontier_effects
+import space_campaign_frontier_model
 
 /* This driver is rejected by llmconfig.validate before any provider or HTTP
  * object is constructed. The task failure still traverses the real executor. */

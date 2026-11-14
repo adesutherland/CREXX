@@ -1,0 +1,54 @@
+/* Player terminal: side-only client, staff model and semantic UI. */
+options levelg
+namespace space_campaign_frontier_client_ansi
+import rxfnsb
+import rxjson
+import rxid
+import ui_ansi
+import space_campaign_frontier_client
+import space_campaign_frontier_staff_client
+import space_campaign_frontier_client_ui
+import space_campaign_frontier_effects
+import space_campaign_frontier_model
+
+side_name = lower(getenv("SPACE_CAMPAIGN_CLIENT_SIDE"))
+if side_name = "" then side_name = "union"
+side = 1; token_name = "SPACE_CAMPAIGN_UNION_TOKEN"
+if side_name = "league" then do
+  side = 2; token_name = "SPACE_CAMPAIGN_LEAGUE_TOKEN"
+end
+else if side_name \= "union" then do
+  say "SPACE_CAMPAIGN_CLIENT_SIDE must be union or league."
+  exit 1
+end
+token = getenv(token_name)
+if length(token) < 16 then do
+  say "Set " || token_name || " to the selected side's client token."
+  exit 1
+end
+port_text = getenv("SPACE_CAMPAIGN_PORT")
+if port_text = "" then port_text = "32165"
+if \datatype(port_text, "W") then exit 1
+port = port_text as .int
+if port < 1 | port > 65535 then exit 1
+provider = getenv("SPACE_CAMPAIGN_PROVIDER")
+model = getenv("SPACE_CAMPAIGN_MODEL")
+if provider = "" then provider = "ollama"
+if model = "" then model = "gemma4:latest"
+timeout_ms = frontier_model_timeout(getenv("SPACE_CAMPAIGN_TIMEOUT_MS"))
+if timeout_ms = 0 then exit 1
+client = .frontier_client("127.0.0.1", port, token, timeout_ms)
+connected = client.request("connect")
+if jsonget(connected, "status") \= "ok" | jsonget(connected, "result.side") \= (side || "") then do
+  say "Headquarters connection unavailable. Start the game server first."
+  exit 1
+end
+staff = .frontier_staff_client(client)
+caps = ui_ansi..capabilities()
+call caps.enable("campaign.llm")
+call caps.enable("campaign.clock")
+session = frontier_client_session("ansi-three-claims-" || side_name || "-" || rxid..uuid4(), caps, client, staff)
+driver = .ansidriver()
+executor = .frontier_model_executor(provider, model, timeout_ms)
+if driver.set_executor(executor) \= 0 then exit 1
+exit driver.run(session)

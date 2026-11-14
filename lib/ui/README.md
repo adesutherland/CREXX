@@ -97,7 +97,9 @@ terminal hosts render the same value as a normal status line.
 Relative `root`/`below`/`right` placement
 resolves to logical rows/columns. GTK uses a grid, line TUI groups rows, and ANSI
 projects cells. Unknown anchors/relations currently fall back below the previous
-node: stricter validation, containers, spans and responsive layout are future work.
+node. The additive semantic workspace uses bounded nested groups and responsive
+allocation instead; its whole-view validation refuses invalid parents/properties.
+Existing flat views retain their original placement.
 
 `add_choice` takes parallel stable item IDs/labels and the selected ID. Selection
 posts `widget.selection.changed` with a singleton `items` array. `add_integer`
@@ -152,13 +154,16 @@ stdin input. The hosted relay uses one authenticated session process and
 reconnects from its latest full view. Both use versioned input and view frames.
 
 The browser additionally advertises `form.group`, `form.textarea`,
-`form.document`, `form.link`, `form.properties` and `form.statusbar`. Direct consumers can use
-`add_group`, `add_textarea`, `add_document` and `add_link`, with bounded
+`form.document`, `form.collection`, `form.link`, `form.properties` and
+`form.statusbar`. Direct consumers can use `add_group`, `add_textarea`,
+`add_document`, `add_collection` and `add_link`, with bounded
 `set_properties` metadata for accessible labels, parent groups, disabled and
 disclosure state, focus and cancellation. Documents contain semantic text/action/
 HTTP(S)-link runs, never arbitrary HTML. The whole candidate view is validated
-before replacing its last projection. GTK/ANSI do not advertise these new
-controls; their existing whole-view preflight refuses them explicitly.
+before replacing its last projection. GTK does not advertise these new controls;
+its whole-view preflight refuses them explicitly. ANSI now has
+an additive responsive semantic projection under UIX-STEP14, with qualification
+tracked in the existing plan and terminal guide.
 Nonempty semantic properties also require `form.properties`, including when
 attached to an otherwise familiar label or button.
 The graph and map examples use the same handwritten features across graphical

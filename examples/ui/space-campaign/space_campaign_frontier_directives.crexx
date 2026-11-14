@@ -77,10 +77,22 @@ directive_ids: procedure = .int
   end
   return 1
 
+/* Explicit stable membership is supplied by the owning referee. The omitted
+ * form retains the old bounded fixture contract for compatibility callers. */
+directive_member: procedure = .int
+  arg ship = .int, squadron = .int, members = .string
+  if members = "" then return squadron >= 1 & squadron <= 4 & ship >= (squadron - 1) * 3 + 1 & ship <= squadron * 3
+  if jsontype(members, "") \= "array" | jsoncount(members, "") < 1 | jsoncount(members, "") > 12 then return 0
+  do index = 1 to jsoncount(members, "")
+    if jsonget(members, index || "") = (ship || "") then return 1
+  end
+  return 0
+
 directive_command: procedure = .int
-  arg document = .jsondocument, node = .int, squadron = .int, delivered = .int
+  arg document = .jsondocument, node = .int, squadron = .int, delivered = .int, members = "", home_system = 0
   index = .int
-  if squadron < 1 | squadron > 4 then return 0
+  if squadron < 1 | squadron > 2147483647 then return 0
+  if members = "" & squadron > 4 then return 0
   names = "squadron mission destination intent objectives constraints disclosures"
   if delivered then names = names || " id version"
   if \directive_fields(document, node, names) then return 0
@@ -114,7 +126,11 @@ directive_command: procedure = .int
     end
     if \directive_text(document, document.member(fragment, "text"), 512) then return 0
     if \directive_ids(document, document.member(fragment, "source_refs"), 1, 2147483647, 0, 8) then return 0
-    if \directive_ids(document, document.member(fragment, "allowed_ship_ids"), (squadron - 1) * 3 + 1, squadron * 3, 1, 3) then return 0
+    allowed = document.member(fragment, "allowed_ship_ids")
+    if \directive_ids(document, allowed, 1, 2147483647, 1, 12) then return 0
+    do ship_index = 1 to document.node_count(allowed)
+      if \directive_member(document.node_get(document.element(allowed, ship_index)) as .int, squadron, members) then return 0
+    end
   end
   if delivered then do
     if \directive_integer(document, document.member(node, "id"), 0, 2147483647) then return 0
@@ -125,8 +141,11 @@ directive_command: procedure = .int
     if id = 0 then do
       /* Only the explicit initial holding plan may have no received order ID. */
       if document.node_get(document.member(node, "mission")) \= "hold" | count \= 0 then return 0
-      home = 1
-      if squadron > 2 then home = 5
+      home = home_system
+      if home = 0 then do
+        home = 1
+        if squadron > 2 then home = 5
+      end
       if (document.node_get(document.member(node, "destination")) as .int) \= home then return 0
       if document.node_get(document.member(constraints, "ammunition_reserve")) \= "0" then return 0
       if document.node_get(document.member(constraints, "preservation_threshold")) \= "2" then return 0
@@ -181,11 +200,11 @@ directive_resolved: procedure = .string
  * and destination legality; the coordinator authorises source_refs against its
  * frozen HQ history. No field is shortened or dropped on success. */
 frontier_hq_command: procedure = .string
-  arg order_json = .string, squadron = .int
+  arg order_json = .string, squadron = .int, members = ""
   if length(order_json) > 8192 then return ""
   document = .jsondocument(order_json)
   if \document.valid() then return ""
-  if \directive_command(document, document.root(), squadron, 0) then return ""
+  if \directive_command(document, document.root(), squadron, 0, members) then return ""
   return order_json
 
 /** Resolve only explicitly selected parent fragments for each own ship. The
@@ -195,14 +214,14 @@ frontier_hq_command: procedure = .string
  * Source refs in the sealed result are provenance labels, never capabilities
  * to retrieve headquarters history. A valid empty envelope returns "[]". */
 frontier_subordinate_directives: procedure = .string
-  arg array_json = .string, squadron = .int, delivered_parent_json = .string
+  arg array_json = .string, squadron = .int, delivered_parent_json = .string, members = "", home_system = 0
   candidate = .int
   previous = .int
   if length(array_json) > 8192 | length(delivered_parent_json) > 9216 then return ""
   parent = .jsondocument(delivered_parent_json)
   if \parent.valid() then return ""
   parent_root = parent.root()
-  if \directive_command(parent, parent_root, squadron, 1) then return ""
+  if \directive_command(parent, parent_root, squadron, 1, members, home_system) then return ""
   parent_id = parent.node_get(parent.member(parent_root, "id")) as .int
   parent_version = parent.node_get(parent.member(parent_root, "version")) as .int
   parent_constraints = parent.member(parent_root, "constraints")
@@ -212,15 +231,18 @@ frontier_subordinate_directives: procedure = .string
   root = document.root()
   if document.node_type(root) \= "array" then return ""
   count = document.node_count(root)
-  if count < 0 | count > 3 then return ""
+  maximum = 3
+  if members \= "" then maximum = jsoncount(members, "")
+  if count < 0 | count > maximum then return ""
   ships = .int[]
   context_ids = .string[]
   result = '['
   do index = 1 to count
     directive = document.element(root, index)
     if \directive_fields(document, directive, "ship parent_order_id parent_version duty mission destination ammunition_reserve preservation_threshold reporting_triggers context_refs reason") then return ""
-    if \directive_integer(document, document.member(directive, "ship"), (squadron - 1) * 3 + 1, squadron * 3) then return ""
+    if \directive_integer(document, document.member(directive, "ship"), 1, 2147483647) then return ""
     ship = document.node_get(document.member(directive, "ship")) as .int
+    if \directive_member(ship, squadron, members) then return ""
     do previous = 1 to index - 1
       if ships[previous] = ship then return ""
     end

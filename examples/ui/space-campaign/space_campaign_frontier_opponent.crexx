@@ -1,0 +1,126 @@
+/* Autonomous League commander and staff, using only the side client API. */
+options levelg
+namespace space_campaign_frontier_opponent
+import rxfnsb
+import rxjson
+import rxid
+import rxfnsg
+import rxplatform
+import space_campaign_frontier_client
+import space_campaign_frontier_staff_client
+import space_campaign_frontier_model
+
+token = getenv("SPACE_CAMPAIGN_LEAGUE_TOKEN")
+if length(token) < 16 then do
+  say "Set SPACE_CAMPAIGN_LEAGUE_TOKEN to the League client token."
+  exit 1
+end
+port_text = getenv("SPACE_CAMPAIGN_PORT")
+if port_text = "" then port_text = "32165"
+if \datatype(port_text, "W") then exit 1
+port = port_text as .int
+if port < 1 | port > 65535 then exit 1
+provider = getenv("SPACE_CAMPAIGN_OPPONENT_PROVIDER")
+model = getenv("SPACE_CAMPAIGN_OPPONENT_MODEL")
+if provider = "" then provider = getenv("SPACE_CAMPAIGN_PROVIDER")
+if model = "" then model = getenv("SPACE_CAMPAIGN_MODEL")
+if provider = "" then provider = "ollama"
+if model = "" then model = "gemma4:latest"
+timeout_ms = frontier_model_timeout(getenv("SPACE_CAMPAIGN_TIMEOUT_MS"))
+if timeout_ms = 0 then exit 1
+client = .frontier_client("127.0.0.1", port, token, timeout_ms)
+connected = client.request("connect")
+if jsonget(connected, "status") \= "ok" | jsonget(connected, "result.side") \= "2" then do
+  say "League connection unavailable: " || jsonget(connected, "code")
+  exit 1
+end
+staff = .frontier_staff_client(client)
+last_tick = -1; last_reports = -1
+do forever
+  reply = client.request("snapshot")
+  if jsonget(reply, "status") \= "ok" then do
+    delay = rxplatform..sleep(2000)
+    iterate
+  end
+  view = jsonget(reply, "result")
+  tick = jsonget(view, "tick") as .int
+  reports = jsoncount(view, "briefing.received_reports")
+  if jsonget(view, "briefing.outcome") \= "" then leave
+  if tick = 0 | reports > last_reports | (tick >= last_tick + 8 & tick > 0) then do
+    if tick \= last_tick | reports > last_reports then do
+      rc = league_decision(client, staff, view, provider, model, timeout_ms)
+      if rc < 0 then do
+        call lineout("stderr", "League staff/commander decision deferred; retrying after a short delay.")
+        delay = rxplatform..sleep(5000)
+        iterate
+      end
+    end
+  end
+  last_tick = tick; last_reports = reports
+  delay = rxplatform..sleep(1000)
+end
+exit 0
+
+league_model: procedure = .string
+  arg provider = .string, model = .string, timeout_ms = .int, prompt = .string
+  config = .llmconfig(provider, model)
+  call config.set_int("timeout", timeout_ms)
+  model_client = .llm.open(config)
+  answer = model_client.generate(prompt)
+  status = model_client.status()
+  call model_client.close()
+  if status \= 0 | length(answer) > 8192 then return ""
+  return answer
+
+league_json: procedure = .string
+  arg answer = .string
+  if jsonvalid(answer) = 1 & jsontype(answer, "") = "object" then return answer
+  first = pos("{", answer); last = lastpos("}", answer)
+  if first = 0 | last < first then return ""
+  candidate = substr(answer, first, last - first + 1)
+  if jsonvalid(candidate) = 1 & jsontype(candidate, "") = "object" then return candidate
+  return ""
+
+league_problem: procedure = .int
+  arg stage = .string
+  if getenv("SPACE_CAMPAIGN_OPPONENT_DEBUG") = "1" then
+    call lineout("stderr", "League decision deferred at " || stage || ".")
+  return -1
+
+league_decision: procedure = .int
+  arg client = .frontier_client, staff = .frontier_staff_client, view = .string, provider = .string, model = .string, timeout_ms = .int
+  result = .string
+  briefing = jsonget(view, "briefing")
+  instruction_prompt = "You command the League in The Three Claims. Use only this side briefing and its dated evidence. Decide what question or instruction to give your staff now. Return one JSON object with instruction (1-512 characters) and brief reason. Preserve your forces while contesting Union catalyst production and transport. Do not claim current remote positions from old reports. Side briefing: " || substr(briefing, 1, min(24000, length(briefing)))
+  answer = league_json(league_model(provider, model, timeout_ms, instruction_prompt))
+  if answer = "" then return league_problem("commander instruction format or provider")
+  instruction = jsonget(answer, "instruction")
+  if instruction = "" | length(instruction) > 512 then return league_problem("commander instruction length")
+  request = staff.consult(instruction)
+  if jsonget(request, "status") \= "request" then return league_problem("staff consultation")
+  do exchange = 1 to 16
+    answer = league_model(provider, model, timeout_ms, jsonget(request, "prompt"))
+    if answer = "" then do
+      call staff.cancel()
+      return league_problem("staff provider")
+    end
+    result = staff.accept(answer)
+    if jsonget(result, "status") = "reply" then leave
+    if jsonget(result, "status") \= "request" then return league_problem("staff reply admission")
+    request = result
+  end
+  if jsonget(result, "status") \= "reply" then return league_problem("staff correction limit")
+  proposal = jsonget(result, "proposal")
+  if proposal = "" | proposal = "null" then return 1
+  review_prompt = 'You command the League. Review this exact staff proposal against your side-only briefing and original instruction. Return JSON {"decision":"approve|discard","reason":"..."}. No order is issued until you decide. Original instruction: ' || jsonquote(instruction) || " Staff advice: " || jsonget(result, "response") || " Exact proposal: " || proposal
+  verdict = league_json(league_model(provider, model, timeout_ms, review_prompt))
+  if verdict = "" then return league_problem("proposal review format or provider")
+  id = jsonget(proposal, "id"); revision = jsonget(proposal, "revision")
+  if id = "" | revision = "" then return league_problem("proposal identity")
+  payload = '{"id":' || id || ',"revision":' || revision || '}'
+  decision = jsonget(verdict, "decision")
+  if decision = "approve" then receipt = client.request("proposal.approve", payload, rxid..uuid4())
+  else if decision = "discard" then receipt = client.request("proposal.discard", payload, rxid..uuid4())
+  else return league_problem("proposal verdict")
+  if jsonget(receipt, "status") \= "ok" then return league_problem("proposal receipt")
+  return 1

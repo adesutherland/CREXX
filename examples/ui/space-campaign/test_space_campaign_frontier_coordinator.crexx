@@ -44,6 +44,35 @@ before = left.referee_witness()
 call check(left.accept_response(second, 2, order2) = -1, "committed opening duplicate admitted")
 call check(left.referee_witness() = before, "opening duplicate dispatched another order")
 
+/* A delivered HQ order must cause a local disposition. An empty model answer
+ * receives private same-tick correction; inquiry travels by ordinary mail. */
+propagation_record = left.journal_record()
+propagation = restore_frontier_coordinator(propagation_record)
+request = propagation.next_request()
+ticket = jsonget(request, "ticket") as .int
+local = propagation.decision_input(ticket)
+call check((jsonget(local, "command.id") as .int) > 0 & jsonget(local, "order_handling.status") = "provisional", "propagation fixture lacks a newly delivered command")
+before = propagation.referee_witness()
+call check(propagation.accept_response(ticket, 1, '{"directives":[],"report_handling":[]}') = 0, "unexplained empty delegation was accepted")
+call check(propagation.referee_witness() = before & propagation.tick() = 1, "empty delegation advanced the clock or changed the world")
+call check(pos("has not been delegated", propagation.decision_feedback(ticket)) > 0, "local correction did not explain missing delegation")
+retry = propagation.next_request()
+call check((jsonget(retry, "ticket") as .int) = ticket & jsonget(retry, "attempt") = "2" & pos("has not been delegated", jsonget(retry, "prompt")) > 0, "same-tick correction did not return to the commodore")
+call check(propagation.accept_response(ticket, 2, answer_for(local)) = 1, "corrected local delegation refused")
+call finish_turn(propagation)
+record = propagation.referee_witness()
+adopted = 0
+do member_index = 1 to jsoncount(record, "commanders")
+  if jsonget(record, "commanders[" || member_index || "].squadron") = jsonget(local, "squadron") then
+    adopted = jsonget(record, "commanders[" || member_index || "].order_handling.status") = "adopted"
+end
+call check(adopted, "delegated command remained provisional after the corrected turn")
+inquiry = restore_frontier_coordinator(propagation_record)
+request = inquiry.next_request()
+ticket = jsonget(request, "ticket") as .int
+response = '{"directives":[],"report_handling":[],"order_handling":{"status":"inquiry","reason":"Route priority is unclear","correspondence":"inquiry","text":"Confirm which frontier site has priority."}}'
+call check(inquiry.accept_response(ticket, 1, response) = 1 & inquiry.tick() = 1, "explicit physical inquiry was mistaken for a silent refusal")
+
 /* A duplicate-squad conflict belongs to later logical ticket 2, whichever
  * response arrives first. Earlier logical ticket 1 must remain staged. */
 forward_conflict = restore_frontier_coordinator(initial_record)

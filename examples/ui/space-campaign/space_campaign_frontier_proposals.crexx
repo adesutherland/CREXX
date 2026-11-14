@@ -76,7 +76,7 @@ proposal_orders: procedure = .int
   root = document.root()
   if document.node_type(root) \= "array" then return 0
   count = document.node_count(root)
-  if count < 0 | count > 2 then return 0
+  if count < 0 | count > 4 then return 0
   squadron = .int[]
   members = .int[]
   objectives = .int[]

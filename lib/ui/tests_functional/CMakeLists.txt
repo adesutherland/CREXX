@@ -6,6 +6,18 @@ add_custom_target(ui_functional_tests ALL)
 add_custom_target(ui_scene_contract_tests)
 
 crexx_add_rexx_opt_matrix(
+        NAME ui_responsive RUNNER rxvm
+        SOURCE ${CMAKE_CURRENT_SOURCE_DIR}/test_ui_responsive.crexx
+        TARGET_GROUP ui_functional_tests
+        IMPORT_PATHS ${CMAKE_BINARY_DIR}/bin
+        DEPENDS ui ui_terminal_view
+        RUNTIME_ARGS ${CMAKE_BINARY_DIR}/bin/ui_terminal_view
+                ${CMAKE_BINARY_DIR}/bin/ui ${CMAKE_BINARY_DIR}/bin/library
+        TEST_LABELS "library;ui;terminal;layout;conformance"
+        REQUIRED_OUTPUT_REGEX "PASS: responsive semantic workspace"
+        FORBIDDEN_OUTPUT_REGEX "FAIL:|PANIC:")
+
+crexx_add_rexx_opt_matrix(
         NAME ui_scene_contract RUNNER rxvm
         SOURCE ${CMAKE_CURRENT_SOURCE_DIR}/test_ui_scene_contract.crexx
         TARGET_GROUP ui_scene_contract_tests

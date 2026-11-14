@@ -16,11 +16,16 @@ import ui_local_resources
 
 /** @return only services implemented by this tracer host */
 capabilities: procedure = .uicapabilities
+  i = .int
   caps = .uicapabilities()
   call caps.enable("ui.resource.choose")
   call caps.enable("io.text.read")
   call caps.enable("io.text.write")
   names = "ui.dialog ui.viewport ui.keyboard ui.text ui.pointer ui.scroll ui.widgets ui.collections"
+  do i = 1 to words(names)
+    call caps.enable(word(names, i))
+  end
+  names = "ui.focus form.group form.document form.collection form.textarea form.properties form.layout"
   do i = 1 to words(names)
     call caps.enable(word(names, i))
   end
@@ -52,6 +57,17 @@ ansidriver: class implements .uidriver
   _editing_node = .string
   _editing_text = .string
   _replace_edit = .int
+  _editing_caret = .int
+  _editor = .uiterminal_editor
+  _projected_view = .uiview
+  _has_view = .int
+  _last_presentation = .string
+  _last_view_signature = .string
+  _last_refusal = .string
+  _generation = .int
+  _pressed_generation = .int
+  _published_focus = .string
+  _last_geometry = .string
   _handle = .int
   _columns = .int
   _rows = .int
@@ -71,6 +87,13 @@ ansidriver: class implements .uidriver
     _editing_node = ""
     _editing_text = ""
     _replace_edit = 1
+    _editing_caret = 1; _has_view = 0
+    _editor = .uiterminal_editor("")
+    _last_presentation = ""; _last_view_signature = ""; _last_refusal = ""
+    _generation = 0; _pressed_generation = -1
+    _published_focus = ""
+    _last_geometry = ""
+    _projected_view = .uiview_impl("")
     _handle = 0
     _columns = 80
     _rows = 24
@@ -106,6 +129,13 @@ ansidriver: class implements .uidriver
     _editing_node = ""
     _editing_text = ""
     _replace_edit = 1
+    _editing_caret = 1; _has_view = 0
+    _editor = .uiterminal_editor("")
+    _last_presentation = ""; _last_view_signature = ""; _last_refusal = ""
+    _generation = 0; _pressed_generation = -1
+    _published_focus = ""
+    _last_geometry = ""
+    _projected_view = .uiview_impl("")
     _error = ""
     _dirty = 1
     _deferred_completion = .uimessage("", .uipayload())
@@ -133,18 +163,15 @@ ansidriver: class implements .uidriver
       if \_running | _error \= "" then leave
       if _dirty then call draw()
       kind = rxconsole..poll(_handle, 100, fields, text)
-      if kind = 4 then call resized(fields[3], fields[4])
-      else if kind = 8 then do
-        _error = "Terminal disconnected"
-        leave
+      call accept_record(kind, fields, text)
+      /* A native text record is one scalar. Admit a short contiguous burst
+       * before repaint, preserving queue order and stopping on other input. */
+      do burst = 1 to 15
+        if kind \= 2 | _error \= "" | \_running then leave
+        kind = rxconsole..poll(_handle, 0, fields, text)
+        if kind = 0 then leave
+        call accept_record(kind, fields, text)
       end
-      else if kind = 7 then do
-        if _modal then call dialog_cancel()
-        else call deliver(.uimessage("ui.close.requested", .uipayload()))
-      end
-      else if kind = -5 | kind = -6 then nop /* bounded malformed input is not a command */
-      else if kind < 0 then _error = "Console input failed: " || kind
-      else if kind > 0 & \_canvas.small() then call input(kind, fields, text)
     end
     if _handle > 0 then do
       rc = rxconsole..close(_handle)
@@ -167,6 +194,19 @@ ansidriver: class implements .uidriver
   error: method = .string
     return _error
 
+  accept_record: method = .void
+    arg kind = .int, fields = .int[], text = .string
+    if kind = 4 then call resized(fields[3], fields[4])
+    else if kind = 8 then _error = "Terminal disconnected"
+    else if kind = 7 then do
+      if _modal then call dialog_cancel()
+      else call deliver(.uimessage("ui.close.requested", .uipayload()))
+    end
+    else if kind = -5 | kind = -6 then nop
+    else if kind < 0 then _error = "Console input failed: " || kind
+    else if kind > 0 & \_canvas.small() then call input(kind, fields, text)
+    return
+
   resized: method = .void
     arg columns = .int, rows = .int
     _columns = columns
@@ -186,27 +226,63 @@ ansidriver: class implements .uidriver
 
   draw: method = .void
     index = .int
+    body = .uipayload
+    rc = .int
     view = _session.view()
     if _modal then view = _dialog.view()
-    do index = 1 to view.count()
-      kind = view.node_kind(index)
-      if wordpos(kind, "label statusbar line input button checkbox progress choice combo integer") = 0 then do
-        _error = "Unsupported terminal view node: " || kind
-        return
-      end
-      if kind = "integer" then do
-        if view.node_minimum(index) < -2147483648 | view.node_maximum(index) > 2147483647 | view.node_step(index) > 2147483647 then do
-          _error = "Unsupported terminal integer bounds"
+    error = validate_view(view)
+    if error \= "" & \_modal then do
+      if error \= _last_refusal then do
+        body = .uipayload()
+        call body.put_text("code", "unsupported_view")
+        call body.put_text("operation", "form")
+        call body.put_text("message", error)
+        if _session.post(.uimessage("ui.view.refused", body)) < 0 then do
+          _error = "Cannot admit view refusal"
           return
         end
+        _last_refusal = error
+        if _session.pump(1) < 0 then do
+          _error = _session.fault()
+          return
+        end
+        view = _session.view()
+        error = validate_view(view)
+      end
+      if error \= "" then do
+        /* No candidate geometry replaces the last complete valid frame. */
+        _dirty = 0
+        if \_has_view then _error = error
+        return
       end
     end
+    if error \= "" then do
+      _error = error
+      return
+    end
+    _last_refusal = ""
+    signature = _columns || "x" || _rows || ":" || view.title()
+    do index = 1 to view.count()
+      signature = signature || jsonquote(view.node_id(index)) || jsonquote(view.node_kind(index)) || jsonquote(view.node_text(index)) || jsonquote(view.node_value(index)) || jsonquote(view.node_properties(index))
+    end
+    if signature \= _last_view_signature then do
+      _generation = _generation + 1; _pressed = ""; _pressed_item = ""
+      _last_view_signature = signature
+    end
+    call _canvas.set_caret(_editing_node, _editing_caret)
+    rendered_focus = _focus
     frame = _canvas.render(view, _focus)
-    if \_modal & _focus \= "" & control_index(_focus) = 0 then _focus = ""
+    if _canvas.error() \= "" then do
+      _error = _canvas.error()
+      return
+    end
+    if _focus \= "" & \_canvas.focusable(_focus) then _focus = ""
     if _focus = "" then do
       do index = 1 to view.count()
-        if wordpos(view.node_kind(index), "input button integer choice") > 0 & jsonget(view.node_properties(index), "focus") = "true" then do
-          _focus = view.node_id(index)
+        target = jsonget(view.node_properties(index), "focus")
+        if jsontype(view.node_properties(index), "focus") = "boolean" then target = view.node_id(index)
+        if target \= "" & _canvas.focusable(target) then do
+          _focus = target
           leave
         end
       end
@@ -214,15 +290,82 @@ ansidriver: class implements .uidriver
     if _focus = "" then do
       _focus = _canvas.next_focus("", 1)
     end
-    frame = _canvas.render(view, _focus)
-    rc = rxconsole..write(_handle, frame)
+    if _focus \= rendered_focus then frame = _canvas.render(view, _focus)
+    geometry = _canvas.geometry_signature()
+    if geometry \= _last_geometry then do
+      _generation = _generation + 1; _pressed = ""; _pressed_item = ""
+      _last_geometry = geometry
+    end
+    rc = write_frame(frame)
     if rc < 0 then _error = "Console output failed: " || rc
+    else do
+      call _canvas.commit_frame()
+      if \_modal then do
+        _projected_view = view; _has_view = 1
+        public_focus = _canvas.control_id(_focus)
+        if public_focus \= _published_focus then do
+          body = .uipayload()
+          call body.put_text("node", public_focus)
+          call body.put_text("previous", _published_focus)
+          if _session.post(.uimessage("ui.focus.changed", body)) < 0 then _error = "Cannot admit focus change"
+          _published_focus = public_focus
+        end
+        presented = _canvas.presentations()
+        if presented \= _last_presentation then do
+          _last_presentation = presented
+          do index = 1 to jsoncount(presented, "")
+            body = .uipayload(jsonget(presented, index || ""))
+            if _session.post(.uimessage("ui.content.presented", body)) < 0 then _error = "Cannot admit content presentation"
+          end
+        end
+      end
+    end
     _dirty = 0
     return
+
+  /** Complete-view structural and terminal-operation preflight. */
+  validate_view: method = .string
+    arg view = .uiview
+    error = view_error(view)
+    if error \= "" then return error
+    do index = 1 to view.count()
+      kind = view.node_kind(index)
+      if wordpos(kind, "label statusbar line input button checkbox progress choice combo integer group document collection textarea") = 0 then return "Unsupported terminal view node: " || kind
+      if kind = "integer" then
+        if view.node_minimum(index) < -2147483648 | view.node_maximum(index) > 2147483647 | view.node_step(index) > 2147483647 then return "Unsupported terminal integer bounds"
+      if kind = "document" then do
+        source = view.node_value(index)
+        do block = 1 to jsoncount(source, "blocks")
+          path = "blocks[" || block || "].runs"
+          do run = 1 to jsoncount(source, path)
+            if jsonget(source, path || '[' || run || '].href') \= "" then return "Unsupported terminal document external link"
+          end
+        end
+      end
+    end
+    return ""
+
+  /** Keep every native batch below its 1 MiB UTF-8 bound. A large frame may
+   * span batches; it contributes presentation evidence only after all succeed. */
+  write_frame: method = .int
+    arg frame = .string
+    offset = 1
+    do while offset <= length(frame)
+      rc = rxconsole..write(_handle, substr(frame, offset, min(200000, length(frame) - offset + 1)))
+      if rc < 0 then return rc
+      offset = offset + 200000
+    end
+    return 0
+
+  /** Input always refers to the last successfully projected complete view. */
+  current_view: method = .uiview
+    if _modal then return _dialog.view()
+    return _projected_view
 
   /** One input record becomes semantic data, never a native callback. */
   input: method = .void
     arg kind = .int, fields = .int[], text = .string
+    item = .string; node = .string; rc = .int; index = .int
     _dirty = 1
     body = .uipayload()
     name = ""
@@ -234,7 +377,7 @@ ansidriver: class implements .uidriver
     if \_modal then do
       focused_index = control_index(_focus)
       if focused_index > 0 then do
-        view = _session.view()
+        view = current_view()
         control_kind = view.node_kind(focused_index)
       end
     end
@@ -253,16 +396,34 @@ ansidriver: class implements .uidriver
         call cycle_choice(focused_index, direction)
         return
       end
-      if \_modal & (control_kind = "integer" | control_kind = "input") then do
+      if \_modal & (control_kind = "group" | control_kind = "collection") & (text = "Left" | text = "Right" | text = "Up" | text = "Down") then do
+        direction = 1
+        if text = "Left" | text = "Up" then direction = -1
+        item = _canvas.step_item(_canvas.control_id(_focus), direction)
+        if item \= "" then call choose_item(focused_index, item)
+        return
+      end
+      if \_modal & wordpos(control_kind, "integer input textarea") > 0 then do
+        call begin_edit(focused_index)
+        if control_kind = "textarea" & wordpos(text, "Left Right Home End Up Down") > 0 then do
+          call _editor.move(text, _canvas.editor_width(_focus))
+          _editing_caret = _editor.caret()
+          return
+        end
         if text = "Enter" then do
-          call begin_edit(focused_index)
-          call publish_value(focused_index, _editing_text, "widget.value.committed")
-          _replace_edit = 1
+          if control_kind = "textarea" then call insert_text(focused_index, '0A'x)
+          else do
+            call publish_value(focused_index, _editing_text, "widget.value.committed")
+            _replace_edit = 1
+          end
           return
         end
         if text = "Backspace" | text = "Delete" then do
-          call begin_edit(focused_index)
-          if text = "Delete" then _editing_text = ""
+          if control_kind = "textarea" then do
+            call _editor.erase(text = "Backspace")
+            _editing_text = _editor.value(); _editing_caret = _editor.caret()
+          end
+          else if text = "Delete" then _editing_text = ""
           else _editing_text = left(_editing_text, max(0, length(_editing_text) - 1))
           _replace_edit = 0
           call publish_value(focused_index, _editing_text, "widget.value.changed")
@@ -274,6 +435,13 @@ ansidriver: class implements .uidriver
           call increment_integer(focused_index, direction)
           return
         end
+      end
+      if \_modal & (text = "PageUp" | text = "PageDown" | text = "Home" | text = "End") then do
+        direction = 1
+        if text = "PageUp" then direction = -1
+        if text = "Home" then direction = -49152
+        if text = "End" then direction = 49152
+        if _canvas.scroll(_focus, direction, text = "PageUp" | text = "PageDown") then return
       end
       if text = "Enter" & _focus \= "dialog.filename" then do
         call activated(_focus)
@@ -297,12 +465,16 @@ ansidriver: class implements .uidriver
       name = "ui.input.key"
     end
     if kind = 2 | kind = 3 then do
-      if \_modal & (control_kind = "integer" | control_kind = "input") then do
+      if \_modal & wordpos(control_kind, "integer input textarea") > 0 then do
         call begin_edit(focused_index)
+        if control_kind = "textarea" then do
+          call insert_text(focused_index, text)
+          return
+        end
         candidate = text
         if \_replace_edit then candidate = _editing_text || text
         limit = 4096
-        if control_kind = "input" then limit = 1024
+        if control_kind = "input" then limit = property_integer(view.node_properties(focused_index), "maxLength", 1024)
         if length(candidate) <= limit then do
           _editing_text = candidate
           _replace_edit = 0
@@ -311,9 +483,9 @@ ansidriver: class implements .uidriver
         return
       end
       if \_modal & kind = 2 then do
-        view = _session.view()
+        view = current_view()
         do i = 1 to view.count()
-          if view.node_shortcut(i) \= "" & lower(text) = lower(view.node_shortcut(i)) then do
+          if view.node_shortcut(i) \= "" & lower(text) = lower(view.node_shortcut(i)) & jsonget(view.node_properties(i), "disabled") \= "true" & _canvas.focusable(view.node_id(i)) then do
             rc = _session.invoke(view.node_action(i))
             if rc < 0 then _error = "Command rejected"
             return
@@ -329,27 +501,44 @@ ansidriver: class implements .uidriver
       node = _canvas.hit(fields[1], fields[2])
       if fields[8] = 1 & fields[7] = 1 then do
         _pressed = node
-        _pressed_item = _canvas.choice_item(fields[1], fields[2])
+        _pressed_generation = _generation
+        _pressed_item = _canvas.item_at(fields[1], fields[2])
+        if _pressed_item = "" then _pressed_item = _canvas.choice_item(fields[1], fields[2])
         if node \= "" then _focus = node
         _editing_node = ""
         _replace_edit = 1
+        index = control_index(node)
+        if \_modal & index > 0 then do
+          view = current_view()
+          if view.node_kind(index) = "textarea" then do
+            call begin_edit(index)
+            _editing_caret = _canvas.caret_at(node, fields[1], fields[2], _editing_text)
+            call _editor.set_caret(_editing_caret)
+          end
+        end
       end
       if fields[8] = 2 & fields[7] = 1 then do
         pressed = _pressed
         pressed_item = _pressed_item
         _pressed = ""
         _pressed_item = ""
-        if node \= "" & node = pressed then do
+        if node \= "" & node = pressed & _pressed_generation = _generation then do
           index = control_index(node)
-          view = _session.view()
+          view = current_view()
           if \_modal & index > 0 & view.node_kind(index) = "choice" then do
             item = _canvas.choice_item(fields[1], fields[2])
             if item \= "" & item = pressed_item then call choose_item(index, item)
           end
+          else if \_modal & index > 0 & wordpos(view.node_kind(index), "group collection") > 0 then do
+            item = _canvas.item_at(fields[1], fields[2])
+            if item \= "" & item = pressed_item then do
+              if _canvas.select_item(node, item) then call choose_item(index, item)
+            end
+          end
           else call activated(node)
         end
       end
-      call body.put_text("node", node)
+      call body.put_text("node", _canvas.control_id(node))
       call body.put_integer("x", fields[1])
       call body.put_integer("y", fields[2])
       call body.put_text("unit", "cells")
@@ -360,7 +549,11 @@ ansidriver: class implements .uidriver
       name = "ui.pointer.changed"
     end
     if kind = 6 then do
-      call body.put_text("node", _focus)
+      node = _canvas.control_id(_canvas.hit(fields[1], fields[2]))
+      if node = "" then node = _canvas.control_id(_focus)
+      if \_modal then
+        if _canvas.scroll(node, fields[10]) then return
+      call body.put_text("node", node)
       call body.put_integer("x", fields[9])
       call body.put_integer("y", fields[10])
       call body.put_text("unit", "lines")
@@ -371,6 +564,7 @@ ansidriver: class implements .uidriver
 
   activated: method = .void
     arg node = .string
+    body = .uipayload
     if node = "" | node = "dialog.filename" then return
     if _modal then do
       body = .uipayload()
@@ -378,13 +572,28 @@ ansidriver: class implements .uidriver
       call deliver(.uimessage("widget.activated", body))
     end
     else do
-      view = _session.view()
+      command = _canvas.command(node)
+      if command \= "" then do
+        if _session.invoke(command) < 0 then _error = "Command rejected"
+        return
+      end
+      view = current_view()
       do i = 1 to view.count()
         if view.node_id(i) = node then do
+          if jsonget(view.node_properties(i), "disabled") = "true" then return
           if view.node_kind(i) = "choice" then call cycle_choice(i, 1)
-          else if view.node_kind(i) = "integer" | view.node_kind(i) = "input" then do
+          else if wordpos(view.node_kind(i), "integer input textarea") > 0 then do
             call begin_edit(i)
           end
+          else if view.node_kind(i) = "collection" then do
+            item = _canvas.selected_item(node)
+            if item \= "" then do
+              body = .uipayload()
+              call body.put_text("node", node); call body.put_text("item", item)
+              call deliver(.uimessage("widget.item.activated", body))
+            end
+          end
+          else if view.node_kind(i) = "group" | view.node_kind(i) = "document" then return
           else do
             rc = _session.invoke(view.node_action(i))
             if rc < 0 then _error = "Command rejected"
@@ -407,7 +616,8 @@ ansidriver: class implements .uidriver
   /** @param node stable node identity @return index in the current root view */
   control_index: method = .int
     arg node = .string
-    view = _session.view()
+    node = _canvas.control_id(node)
+    view = current_view()
     do i = 1 to view.count()
       if view.node_id(i) = node then return i
     end
@@ -415,7 +625,7 @@ ansidriver: class implements .uidriver
 
   choose_item: method = .void
     arg index = .int, item = .string
-    view = _session.view()
+    view = current_view()
     items = .string[]
     items[1] = item
     body = .uipayload()
@@ -426,7 +636,7 @@ ansidriver: class implements .uidriver
 
   cycle_choice: method = .void
     arg index = .int, delta = .int
-    view = _session.view()
+    view = current_view()
     count = view.node_option_count(index)
     if count < 1 then return
     selected = 1
@@ -439,26 +649,39 @@ ansidriver: class implements .uidriver
 
   begin_edit: method = .void
     arg index = .int
-    view = _session.view()
+    view = current_view()
     if _editing_node \= view.node_id(index) then do
       _editing_node = view.node_id(index)
       _editing_text = view.node_value(index)
       _replace_edit = 1
+      _editing_caret = length(_editing_text) + 1
+      if view.node_kind(index) = "textarea" then do
+        _replace_edit = 0
+        _editor = .uiterminal_editor(_editing_text, property_integer(view.node_properties(index), "maxLength", 1024))
+      end
     end
     return
 
   publish_value: method = .void
     arg index = .int, value = .string, event = .string
-    view = _session.view()
+    view = current_view()
     body = .uipayload()
     call body.put_text("node", view.node_id(index))
     call body.put_text("value", value)
     call deliver(.uimessage(event, body))
     return
 
+  /** Insert a bounded scalar string at the multiline editor's insertion point. */
+  insert_text: method = .void
+    arg index = .int, text = .string
+    if \_editor.insert(text) then return
+    _editing_text = _editor.value(); _editing_caret = _editor.caret()
+    call publish_value(index, _editing_text, "widget.value.changed")
+    return
+
   increment_integer: method = .void
     arg index = .int, delta = .int
-    view = _session.view()
+    view = current_view()
     value = view.node_minimum(index)
     raw = strip(view.node_value(index))
     if datatype(raw, "W") then do
@@ -546,6 +769,22 @@ ansidriver: class implements .uidriver
     body = effect.body()
     rc = .int
     response = .uimessage
+    if name = "ui.focus.set" then do
+      if _modal | \_canvas.reveal_node(body.text("node")) then call fail_effect(effect, "unavailable_focus", "Focus target is not available")
+      else do
+        _focus = body.text("node")
+        call finish(effect, "ui.effect.completed", .uipayload())
+      end
+      return
+    end
+    if name = "ui.item.reveal" then do
+      if _modal | \_canvas.select_item(body.text("node"), body.text("item")) then call fail_effect(effect, "unknown_item", "Reveal target is not available")
+      else do
+        rc = _canvas.reveal_node(body.text("node"))
+        call finish(effect, "ui.effect.completed", .uipayload())
+      end
+      return
+    end
     if name = "ui.resource.choose" | name = "ui.dialog.confirm" then do
       if _modal then do
         call fail_effect(effect, "dialog_busy", "Another dialog is active")

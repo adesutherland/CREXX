@@ -4,26 +4,6 @@ namespace space_campaign_frontier_reports expose frontier_report_ledger
 import rxfnsb
 import rxjson
 
-report_post: procedure = .int
-  arg post = .string
-  if post = "hq-1" then return 1
-  if post = "hq-2" then return 2
-  do squad = 1 to 4
-    if post = "formation-" || squad then return squad + 2
-  end
-  return 0
-
-report_post_name: procedure = .string
-  arg post = .int
-  if post <= 2 then return "hq-" || post
-  return "formation-" || (post - 2)
-
-report_side: procedure = .int
-  arg role = .int
-  if role <= 2 then return role
-  if role <= 6 then return 1 + ((role - 3) <idiv> 2)
-  return 1 + ((role - 7) <idiv> 6)
-
 report_integer: procedure = .int
   arg document = .jsondocument, node = .int, minimum = .int, maximum = .int
   if document.node_type(node) \= "number" then return 0
@@ -119,6 +99,10 @@ report_page: procedure = .string
  * before using this book. It snapshots the book with physical candidates. No
  * book query grants another role access or examines undelivered referee truth. */
 frontier_report_ledger: class
+  _post_count = .int
+  _post_names = .string[]
+  _role_sides = .int[]
+  _roster_configured = .int
   _count = .int
   _post = .int[]
   _id = .int[]
@@ -166,15 +150,96 @@ frontier_report_ledger: class
   _clock = .int[]
 
   *: factory
+    _post_count = 6; _roster_configured = 0
     _count = 0; _alert_count = 0; _expect_count = 0
     do post = 1 to 6
       _group_next[post] = 0; _alert_next[post] = 0; _expect_next[post] = 0; _clock[post] = 0
+      if post <= 2 then _post_names[post] = "hq-" || post
+      else _post_names[post] = "formation-" || (post - 2)
+    end
+    do role = 1 to 18
+      if role <= 2 then _role_sides[role] = role
+      else if role <= 6 then _role_sides[role] = 1 + ((role - 3) <idiv> 2)
+      else _role_sides[role] = 1 + ((role - 7) <idiv> 6)
     end
     return
 
+  /** Establish the trusted scenario roster before any report is received.
+   * Posts occupy HQ slots1/2 and explicit formation slots3..6. Captain role
+   * side slots7..18 remain separate from those institutional post slots.
+   * The coordinator constructs this mapping from the validated referee roster;
+   * a frozen book retains it by value and it cannot later be rebound. */
+  configure_roster: method = .int
+    arg roster = .string
+    index = .int; node = .int
+    if _roster_configured | _count > 0 | _alert_count > 0 | _expect_count > 0 then return -1
+    if length(roster) > 4096 then return -1
+    document = .jsondocument(roster)
+    if \report_document(document) then return -1
+    root = document.root()
+    if \report_fields(document, root, "schema posts role_sides") then return -1
+    if document.node_get(document.member(root, "schema")) \= "SC-REPORT-ROSTER-1" then return -1
+    posts = document.member(root, "posts"); roles = document.member(root, "role_sides")
+    if document.node_type(posts) \= "array" | document.node_type(roles) \= "array" then return -1
+    count = document.node_count(posts)
+    if count < 3 | count > 6 | document.node_count(roles) \= 18 then return -1
+    names = .string[]; sides = .int[]
+    do index = 1 to 18
+      node = document.element(roles, index)
+      if \report_integer(document, node, 0, 2) then return -1
+      sides[index] = document.node_get(node) as .int
+      if index <= 2 & sides[index] \= index then return -1
+      if index > count & index <= 6 & sides[index] \= 0 then return -1
+    end
+    do index = 1 to count
+      node = document.element(posts, index)
+      if \report_fields(document, node, "name side") then return -1
+      if \report_text(document, document.member(node, "name"), 1, 32) then return -1
+      if \report_integer(document, document.member(node, "side"), 1, 2) then return -1
+      names[index] = document.node_get(document.member(node, "name"))
+      if (document.node_get(document.member(node, "side")) as .int) \= sides[index] then return -1
+      if index <= 2 then do
+        if names[index] \= "hq-" || index then return -1
+      end
+      else do
+        if left(names[index], 10) \= "formation-" then return -1
+        number = substr(names[index], 11)
+        if number = "" | length(number) > 10 | verify(number, "0123456789") \= 0 then return -1
+        if length(number) = 10 then do digit = 1 to 10
+          value = substr(number, digit, 1) as .int
+          bound = substr("2147483647", digit, 1) as .int
+          if value > bound then return -1
+          if value < bound then leave
+        end
+        if (number as .int) < 1 | ((number as .int) || "") \= number then return -1
+      end
+      do previous = 1 to index - 1
+        if names[previous] = names[index] then return -1
+      end
+    end
+    _post_count = count; _post_names = names; _role_sides = sides; _roster_configured = 1
+    return 1
+
+  report_post: method = .int
+    arg name = .string
+    do post = 1 to _post_count
+      if _post_names[post] = name then return post
+    end
+    return 0
+
+  report_post_name: method = .string
+    arg post = .int
+    if post < 1 | post > _post_count then return ""
+    return _post_names[post]
+
+  report_side: method = .int
+    arg role = .int
+    if role < 1 | role > 18 then return 0
+    return _role_sides[role]
+
   slot: method = .int
     arg post = .int, id = .int
-    if post < 1 | post > 6 | id < 1 then return 0
+    if post < 1 | post > _post_count | id < 1 then return 0
     do index = 1 to _count
       if _post[index] = post & _id[index] = id then return index
     end
@@ -716,8 +781,22 @@ frontier_report_ledger: class
       result = result || _assessments[index]
     end
     result = result || '],"post_ticks":['
-    do index = 1 to 6
+    do index = 1 to _post_count
       if index > 1 then result = result || ','
       result = result || _clock[index]
     end
-    return result || ']}'
+    result = result || ']'
+    if _roster_configured then do
+      result = result || ',"roster":{"schema":"SC-REPORT-ROSTER-1","posts":['
+      do index = 1 to _post_count
+        if index > 1 then result = result || ','
+        result = result || '{"name":' || jsonquote(_post_names[index]) || ',"side":' || _role_sides[index] || '}'
+      end
+      result = result || '],"role_sides":['
+      do index = 1 to 18
+        if index > 1 then result = result || ','
+        result = result || _role_sides[index]
+      end
+      result = result || ']}'
+    end
+    return result || '}'

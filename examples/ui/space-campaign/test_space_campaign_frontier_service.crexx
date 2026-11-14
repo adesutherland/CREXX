@@ -1,0 +1,85 @@
+/* Side protocol, persisted command receipts and reconnect, without model calls. */
+options levelg
+namespace space_campaign_frontier_service_test
+import rxfnsb
+import rxjson
+import rxid
+import rxfs
+import space_campaign_frontier_service
+
+base = getenv("TMPDIR")
+if base = "" then base = "."
+path = base || "/crexx-client-service-" || rxid..uuid4()
+union_token = "union-service-test-credentials"
+league_token = "league-service-test-credentials"
+service = .frontier_service(path, "single-player-turnbased", union_token, league_token)
+call check(service.ready(), "new independent service unavailable")
+union = service.handle(packet(union_token, "connect", "", '{}'))
+league = service.handle(packet(league_token, "connect", "", '{}'))
+call check(jsonget(union, "result.side") = "1" & jsonget(league, "result.side") = "2", "tokens did not bind different sides")
+call check(jsonget(union, "result.clock.can_step") = "true" & jsonget(league, "result.clock.can_step") = "false", "step capability not side bound")
+call check(jsonget(service.handle(packet("wrong-token", "snapshot", "", '{}')), "status") = "error", "invalid credentials reached a projection")
+call check(jsonget(service.handle(packet(union_token, "snapshot", "", '{"side":2}')), "status") = "error", "client selected its own side")
+chat = '{"kind":"player","text":"PRIVATE-UNION-QUESTION","reply_to":0}'
+first = service.handle(packet(union_token, "chat.append", "chat-1", chat))
+call check(jsonget(first, "result.id") = "1" & jsonget(first, "result.tick") = "0", "chat did not receive a stable dated identity")
+call check(service.handle(packet(union_token, "chat.append", "chat-1", chat)) = first, "duplicate chat changed its receipt")
+changed = service.handle(packet(union_token, "chat.append", "chat-1", '{"kind":"player","text":"CHANGED","reply_to":0}'))
+call check(jsonget(changed, "status") = "error", "same command ID accepted changed payload")
+page = service.handle(packet(union_token, "chat.page", "", '{"before":0,"limit":8}'))
+call check(jsonget(page, "result.total") = "1" & jsonget(page, "result.entries[1].text") = "PRIVATE-UNION-QUESTION", "client chat page did not retain exact prose")
+other = service.handle(packet(league_token, "chat.page", "", '{}'))
+call check(jsonget(other, "result.total") = "0" & pos("PRIVATE-UNION", other) = 0, "private side chat leaked")
+before = service.handle(packet(union_token, "snapshot", "", '{}'))
+invalid = service.handle(packet(union_token, "proposal.register", "foreign-proposal", proposal(order(3, 2))))
+call check(jsonget(invalid, "status") = "error", "Union registered a League order")
+call check(service.handle(packet(union_token, "snapshot", "", '{}')) = before, "foreign order refusal changed side state")
+registered = service.handle(packet(union_token, "proposal.register", "proposal-1", proposal(order(1, 2))))
+call check(jsonget(registered, "status") = "ok", "valid exact proposal registration failed")
+id = jsonget(registered, "result.id") as .int
+revision = jsonget(registered, "result.revision") as .int
+approval = '{"id":' || id || ',"revision":' || revision || '}'
+issued = service.handle(packet(union_token, "proposal.approve", "approve-1", approval))
+call check(jsonget(issued, "result.status") = "issued", "exact whole proposal was not issued")
+call check(service.handle(packet(union_token, "proposal.approve", "approve-1", approval)) = issued, "duplicate approval lost its original receipt")
+state = service.handle(packet(union_token, "snapshot", "", '{}'))
+call check(jsoncount(state, "result.briefing.sent_orders") = 1, "approval duplicated or omitted physical issue")
+call check(jsonget(state, "result.briefing.sent_orders[1].confirmed_tick") = "-1", "issue disclosed delivery")
+call check(pos(union_token, state) = 0 & pos(league_token, state) = 0 & pos('"truth"', state) = 0, "projection contains private host data")
+call check(service.close() = 1, "service did not close save writer")
+restored = .frontier_service(path, "single-player-turnbased", union_token, league_token, 1)
+call check(restored.ready(), "saved protocol state did not replay")
+call check(restored.handle(packet(union_token, "snapshot", "", '{}')) = state, "reconnect changed side projection/cursor")
+call check(restored.handle(packet(union_token, "proposal.approve", "approve-1", approval)) = issued, "restart lost durable idempotent receipt")
+call check(restored.handle(packet(union_token, "chat.append", "chat-1", chat)) = first, "restart repeated a chat append")
+events = restored.handle(packet(union_token, "events", "", '{"after":0,"limit":1}'))
+call check(jsoncount(events, "result.events") = 1 & jsonget(events, "result.events[1].cursor") = "1", "bounded side event cursor unavailable")
+call check(restored.close() = 1, "restored service did not close")
+paced = .frontier_service("", "multiplayer-paced", union_token, league_token)
+clock = paced.handle(packet(union_token, "snapshot", "", '{}'))
+call check(jsonget(clock, "result.clock.decision_failure") = "standing_plan" & jsonget(clock, "result.clock.can_pause") = "false", "multiplayer retained unilateral technical hold")
+refusal = paced.handle(packet(union_token, "clock.pause", "pause-1", '{"revision":1}'))
+call check(jsonget(refusal, "status") = "error", "multiplayer client paused authoritative clock")
+call check(paced.close() = 1, "paced fixture did not close")
+call check(rxfs..delete(path) = 0, "service save cleanup failed")
+rc = rxfs..delete(path || ".lock")
+say "PASS: side-bound service, durable receipts, private chat and reconnect"
+exit 0
+
+packet: procedure = .string
+  arg token = .string, kind = .string, id = .string, payload = .string
+  return '{"schema":"SC-CLIENT-1","token":' || jsonquote(token) || ',"type":' || jsonquote(kind) || ',"command_id":' || jsonquote(id) || ',"payload":' || payload || '}'
+
+proposal: procedure = .string
+  arg order = .string
+  return '{"instruction":"Survey with a dated local report","orders":[' || order || '],"hq_packets":[],"revise_id":0,"revise_revision":0}'
+
+order: procedure = .string
+  arg squad = .int, destination = .int
+  return '{"squadron":' || squad || ',"mission":"survey","destination":' || destination || ',"intent":"Survey and report","objectives":["Obtain dated evidence"],"constraints":{"ammunition_reserve":0,"preservation_threshold":2,"reporting_triggers":["arrival","damage","contact","mission","scheduled"]},"disclosures":[]}'
+
+check: procedure = .void
+  arg condition = .int, message = .string
+  if condition then return
+  say "FAIL:" message
+  exit 1

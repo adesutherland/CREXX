@@ -170,6 +170,8 @@ finish_turn: procedure = .void
         actions = actions || '{"action":"note","reports":[' || jsonget(input, "report_docket.pending.reports[" || index || "]") || '],"reason":"Retain received evidence locally","text":"","revisit_tick":0,"attention":"routine"}'
       end
       response = '{"directives":[],"report_handling":' || actions || ']}'
+      if (jsonget(input, "command.id") as .int) > 0 & jsonget(input, "order_handling.status") = "provisional" & jsonget(input, "command.mission") = "hold" then
+        response = left(response, length(response) - 1) || ',"order_handling":{"status":"adopted","reason":"Retain the existing holding dispositions under the delivered order","correspondence":"","text":""}}'
     end
     call check(control.accept_response(ticket, attempt, response) = 1 & expected.accept_response(ticket, attempt, response) = 1, "recovered officer decision refused")
   end

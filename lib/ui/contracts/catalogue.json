@@ -217,6 +217,20 @@
       }
     },
     {
+      "name": "ui.content.presented",
+      "direction": "event",
+      "capability": "ui.text",
+      "summary": "A successful complete projection exposed an exact document scalar range; this is presentation evidence, not proof of reading.",
+      "role": "input",
+      "fields": {
+        "node": { "type": "string", "required": true, "maxLength": 128 },
+        "content_id": { "type": "string", "required": true, "maxLength": 128 },
+        "revision": { "type": "integer", "required": true, "minimum": 0, "maximum": 999999999 },
+        "start": { "type": "integer", "required": true, "minimum": 1, "maximum": 49153 },
+        "end": { "type": "integer", "required": true, "minimum": 1, "maximum": 49153 }
+      }
+    },
+    {
       "name": "ui.viewport.changed",
       "direction": "event",
       "capability": "ui.viewport",
