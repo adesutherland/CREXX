@@ -280,6 +280,9 @@ frontier_client_feature: class implements .uicomponent
     if jsontype(proposal, "") = "object" & jsonget(proposal, "status") = "ready" then
       id = "proposal." || jsonget(proposal, "id") || "." || jsonget(proposal, "revision")
     if id \= _review_id then do
+      /* Approval or discard removes the review region. Keep the responsive
+       * workspace focused on a region that still exists in the new view. */
+      if id = "" & _region_active = "hq.review" then _region_active = "hq.chat"
       _review_id = id; _review_seen = 1
       if id \= "" then _region_active = "hq.review"
     end
