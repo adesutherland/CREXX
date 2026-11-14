@@ -10,6 +10,7 @@ import space_campaign_frontier_journal
 import space_campaign_frontier_history
 import space_campaign_frontier_proposals
 import space_campaign_frontier_directives
+import space_campaign_frontier_conversation
 
 contact_map: procedure = .string
   handle = .int
@@ -298,11 +299,24 @@ frontier_coordinator: class
   _candidate = .frontier_campaign
   _journal = .frontier_journal
   _history = .frontier_history
+  _conversation = .frontier_conversation
+  _conversation_candidate = .frontier_conversation
+  _conversation_cursor = .int
+  _conversation_candidate_cursor = .int
+  _conversation_sources = .string
+  _conversation_candidate_sources = .string
+  _staff_conversation = .frontier_conversation
+  _staff_conversation_context = .string
+  _staff_active_proposal = .string
+  _staff_instruction_entry = .int
+  _staff_shared_sources = .string
   _proposals = .frontier_proposal_book
   _command_generation = .int
   _proposal_views = .int[]
   _proposal_ids = .int[]
   _proposal_revisions = .int[]
+  _proposal_conversation_entries = .int[]
+  _proposal_source_maps = .string[]
   _staff_game = .frontier_campaign
   _staff_proposal_id = .int
   _staff_proposal_revision = .int
@@ -322,6 +336,7 @@ frontier_coordinator: class
   _staff_ticket = .int
   _staff_attempt = .int
   _staff_queries = .int
+  _staff_retrieval_context = .string
   _staff_pending = .int
   _staff_history_view = .int
   _human_history_view = .int
@@ -367,6 +382,12 @@ frontier_coordinator: class
     if rc \= 1 then call raise "INVALID_STATE", "Cannot establish private contact map", ""
     _journal = .frontier_journal()
     _history = build_campaign_history(_game)
+    _conversation = .frontier_conversation()
+    _staff_conversation = .frontier_conversation()
+    _conversation_cursor = 0; _conversation_candidate_cursor = 0
+    _conversation_sources = '[]'; _conversation_candidate_sources = '[]'
+    _staff_conversation_context = '{}'; _staff_active_proposal = ""; _staff_instruction_entry = 0
+    _staff_shared_sources = '[]'
     _proposals = .frontier_proposal_book()
     _command_generation = 0
     _staff_proposal_id = 0; _staff_proposal_revision = 0; _staff_reply_to = 0; _staff_retries = 0
@@ -374,6 +395,7 @@ frontier_coordinator: class
     _approval_receipts = '[]'
     _history_service_cursor = 0; _history_transport_cursor = 0
     _staff_next_ticket = 0; _staff_ticket = 0; _staff_attempt = 0; _staff_queries = 0; _staff_pending = 0; _staff_history_view = 0; _human_history_view = 0
+    _staff_retrieval_context = ""
     _staff_instruction = ""; _staff_briefing = ""
     rc = _journal.append("init", '{"variant":' || variant || ',"contacts":' || contacts || '}')
     _phase = 0; _league_opening = 0; _league_reports = 0
@@ -462,7 +484,42 @@ frontier_coordinator: class
     end
     return 0
 
-  command_sources_known: method = .int
+  proposal_exchange: method = .int
+    arg id = .int, revision = .int
+    do index = 1 to _proposal_ids[0]
+      if _proposal_ids[index] = id & _proposal_revisions[index] = revision then return _proposal_conversation_entries[index]
+    end
+    return 0
+
+  action_payload: method = .string
+    arg action = .string, message = .string, id = .int, revision = .int
+    return '{"action":' || jsonquote(action) || ',"message":' || jsonquote(message) || ',"proposal_id":' || id || ',"proposal_revision":' || revision || '}'
+
+  conversation_action: method = .void
+    arg action = .string, message = .string, id = .int, revision = .int
+    call copy_conversation()
+    call candidate_action(action, message, id, revision)
+    _conversation = _conversation_candidate
+    return
+
+  candidate_action: method = .void
+    arg action = .string, message = .string, id = .int, revision = .int
+    exact = _proposals.entry(1, id, revision)
+    input_id = jsonget(exact, "input_id")
+    if input_id = "" then input_id = "hq-1:command:" || _command_generation
+    reply_to = proposal_exchange(id, revision)
+    if id < 1 | revision < 1 then do
+      id = 0; revision = 0
+    end
+    kind = "refusal"
+    if action = "approval" then kind = "approval"
+    author = _game.role_officer(1)
+    if action = "staff_failure" then author = "staff-1"
+    entry = _conversation_candidate.append(1, kind, author, _game.tick(), input_id, reply_to, id, revision, '[]', action_payload(action, message, id, revision))
+    call history_admitted(entry)
+    return
+
+  officer_command_sources_known: method = .int
     arg order = .string, view = .int
     if view < 1 then return 0
     do disclosure = 1 to jsoncount(order, "disclosures")
@@ -475,9 +532,28 @@ frontier_coordinator: class
     end
     return 1
 
+  command_sources_known: method = .int
+    arg order = .string, mapping = .string
+    if mapping = "" then return 0
+    do disclosure = 1 to jsoncount(order, "disclosures")
+      path = "disclosures[" || disclosure || "].source_refs"
+      do source_index = 1 to jsoncount(order, path)
+        id = jsonget(order, path || '[' || source_index || ']') as .int
+        if jsonget(public_source_record(mapping, id), "error") \= "" then return 0
+      end
+    end
+    return 1
+
+  proposal_source_mapping: method = .string
+    arg id = .int, revision = .int
+    do index = 1 to _proposal_ids[0]
+      if _proposal_ids[index] = id & _proposal_revisions[index] = revision then return _proposal_source_maps[index]
+    end
+    return ""
+
   /* No publication occurs here: the candidate contains the complete set. */
   preflight_orders: method = .int
-    arg game = .frontier_campaign, orders = .string, view = .int
+    arg game = .frontier_campaign, orders = .string, view = .int, source_mapping = .string
     item = .int
     count = jsoncount(orders, "")
     if jsontype(orders, "") \= "array" | count < 1 | count > 2 | view < 1 then return -1
@@ -493,7 +569,7 @@ frontier_coordinator: class
       if squad < 1 | squad > 2 then return -1
       if seen[squad] | frontier_hq_command(order, squad) = "" then return -1
       seen[squad] = 1
-      if \command_sources_known(order, view) then return -1
+      if \command_sources_known(order, source_mapping) then return -1
       receipt = _candidate.issue_command(1, order)
       if receipt < 0 then return -1
       if item > 1 then _approval_receipts = _approval_receipts || ','
@@ -504,14 +580,15 @@ frontier_coordinator: class
 
   approve_proposal: method = .int
     arg id = .int, revision = .int
-    if _phase \= 0 | \_proposals.approval_target(1, id, revision, _command_generation) then return -1
+    if _phase \= 0 | \_proposals.approval_target(1, id, revision, _command_generation) then return refuse_approval(id, revision)
     exact = _proposals.entry(1, id, revision)
-    if preflight_orders(_game, jsonget(exact, "orders"), proposal_view(id, revision)) \= 1 then return -1
+    if preflight_orders(_game, jsonget(exact, "orders"), proposal_view(id, revision), proposal_source_mapping(id, revision)) \= 1 then return refuse_approval(id, revision)
     call prepare_history(_candidate)
     book_source = reference _proposals
     next_book = snapshot book_source
     if next_book.committed(1, id, revision, _command_generation) \= 1 then return -1
     receipts = _approval_receipts
+    call candidate_action("approval", "Proposal " || id || " revision " || revision || " approved. Orders dispatched.", id, revision)
     _game = _candidate
     call publish_history()
     _proposals = next_book
@@ -522,10 +599,17 @@ frontier_coordinator: class
     rc = _journal.append("proposal_approved", '{"id":' || id || ',"revision":' || revision || ',"receipts":' || receipts || '}')
     return 1
 
+  refuse_approval: method = .int
+    arg id = .int, revision = .int
+    call conversation_action("approve_refused", "Proposal unavailable at this command boundary.", id, revision)
+    rc = _journal.append("proposal_refused", '{"id":' || id || ',"revision":' || revision || '}')
+    return -1
+
   discard_proposal: method = .int
     arg id = .int, revision = .int
     if _proposals.discard(1, id, revision) \= 1 then return -1
     if _staff_proposal_id = id & _staff_proposal_revision = revision then _staff_pending = 0
+    call conversation_action("discard", "Proposal " || id || " revision " || revision || " discarded.", id, revision)
     rc = _journal.append("proposal_discarded", '{"id":' || id || ',"revision":' || revision || '}')
     return 1
 
@@ -533,6 +617,7 @@ frontier_coordinator: class
     arg id = .int, revision = .int
     if _proposals.invalidate(1, id, revision) \= 1 then return -1
     if _staff_proposal_id = id & _staff_proposal_revision = revision then _staff_pending = 0
+    call conversation_action("invalidate", "The edited instruction invalidated this proposal revision.", id, revision)
     rc = _journal.append("staff_invalidated", '{"id":' || id || ',"revision":' || revision || '}')
     return 1
 
@@ -559,46 +644,99 @@ frontier_coordinator: class
     prompt = prompt || '{"advice":"brief operational advice","orders":[{"squadron":1,"mission":"survey","destination":2,"intent":"approved purpose","objectives":["dated objective"],"constraints":{"ammunition_reserve":0,"preservation_threshold":2,"reporting_triggers":["arrival","damage","contact","mission","scheduled"]},"disclosures":[]}]}. '
     prompt = prompt || "Squadron must be 1 or 2; mission hold, survey, mine, defend, haul, withdraw, reinforce or raid; "
     prompt = prompt || "destination 1 to 4, with 1 only for hold or withdraw. Propose the whole one- or two-squadron set. Preserve exact purpose in intent (at most 1024 characters), one to eight objectives (240 each), and typed constraints. Disclosure fragments are explicit objects id/text/source_refs/allowed_ship_ids; include only deliberately releasable context and authorised own-squadron ships. Raw player wording stays at HQ. "
-    prompt = prompt || 'The current terminal also accepts one legacy order as squadron/mission/destination/reason (reason at most 180 characters); it becomes one exact proposal with default constraints and no disclosures. Use that shape for a single simple order until the full proposal reader is available. '
+    prompt = prompt || 'The player reviews the complete exact set and its ID/revision before approval; advice alone never dispatches orders. '
     prompt = prompt || 'For a question or assessment without an order, return {"advice":"your answer"} with no squadron fields. '
     prompt = prompt || 'If the instruction needs clarification, return {"clarification":"one useful question"} instead. '
     prompt = prompt || "Never infer hidden enemy positions. Evidence rule: squadron and ship system/mission fields are the opening roster or last delivered report, dated observed_tick, not current positions. "
     prompt = prompt || "Home_traffic is a one-tick-delayed station observation of each own ship at home or its jump departure; departure confirms it left home, not its arrival. "
-    prompt = prompt || "Sent_orders show dispatch or delivery, not execution; movement_assessments label observations, reports and projections by confidence. For movement questions, compare each hull's home_traffic, dated report and order. State an unknown cause as unknown; do not claim a ship is still home solely from an old report. Briefing: " || model_input_window(_staff_briefing, 8)
+    prompt = prompt || "Sent_orders show dispatch or delivery, not execution; movement_assessments label observations, reports and projections by confidence. For movement questions, compare each hull's home_traffic, dated report and order. State an unknown cause as unknown; do not claim a ship is still home solely from an old report. Briefing: " || staff_briefing_window()
     prompt = prompt || ' You may request a frozen authorised history page with {"history":{"stream":"messages","subject":"","before":0,"limit":6,"query":""}}, or an exact role-local entry with id. Never supply an officer, role or view handle. Large exact results use next_offset/offset text paging. '
+    prompt = prompt || ' Conversation context (complete entries remain retrievable): ' || _staff_conversation_context
+    if _staff_active_proposal \= "" then do
+      active = _staff_active_proposal
+      if length(active) > 3000 then active = '{"id":' || jsonget(active, "id") || ',"revision":' || jsonget(active, "revision") || ',"status":' || jsonquote(jsonget(active, "status")) || ',"complete":false}'
+      prompt = prompt || ' Active proposal at consultation: ' || active
+    end
+    prompt = prompt || ' Request exact earlier conversation with {"conversation":{"id":N,"offset":1}} or {"conversation":{"before":N,"limit":4}}. Request the frozen active proposal with {"proposal":{"id":N,"revision":R,"offset":1}}. Request shared HQ evidence with {"shared_history":{"id":N}} or before/limit. Public reply sources AND disclosure source_refs must be IDs from shared_sources/shared_history, never personal staff history. Later news is outside this consultation cutoff. '
     return prompt || " Player instruction: " || jsonquote(instruction)
+
+  staff_briefing_window: method = .string
+    result = model_input_window(_staff_briefing, 2)
+    if length(result) <= 16000 then return result
+    members = .string[]
+    count = jsonmembers(_staff_briefing, "", members)
+    result = '{'; first = 1
+    do index = 1 to count
+      name = members[index]
+      if wordpos(name, "messages diary received_reports sent_orders outbox") > 0 then iterate
+      if \first then result = result || ','
+      first = 0
+      value = jsonget(_staff_briefing, name)
+      if jsontype(_staff_briefing, name) = "string" then value = jsonquote(value)
+      result = result || jsonquote(name) || ':' || value
+    end
+    return result || ',"order_report_text_omitted":true,"received_reports_total":' || jsoncount(_staff_briefing, "received_reports") || ',"sent_orders_total":' || jsoncount(_staff_briefing, "sent_orders") || '}'
+
+  shared_source_index: method = .string
+    arg mapping = .string
+    page = public_sources_page(mapping, 0, 4)
+    result = '{"namespace":"hq-1:receipt","entries":['
+    do index = 1 to jsoncount(page, "entries")
+      entry = jsonget(page, "entries[" || index || "]")
+      if index > 1 then result = result || ','
+      result = result || '{"id":' || jsonget(entry, "id") || ',"kind":' || jsonquote(jsonget(entry, "kind")) || ',"occurred_tick":' || jsonget(entry, "occurred_tick") || ',"learned_tick":' || jsonget(entry, "learned_tick") || '}'
+    end
+    return result || '],"next_before":' || jsonget(page, "next_before") || '}'
 
   staff_request: method = .string
     arg instruction = .string, reply_to = 0, revise_id = 0, revise_revision = 0
     if instruction = "" | length(instruction) > 512 | reply_to < 0 then return ""
     if _staff_pending & (revise_id \= _staff_proposal_id | revise_revision \= _staff_proposal_revision) then return ""
+    if reply_to > 0 then do
+      if jsonget(_conversation.entry(1, reply_to), "error") \= "" then return ""
+    end
     /* A refused revision must not consume an unjournaled history input ID. */
     call prepare_history(_game)
     view = _history_candidate.freeze("staff-1", _game.tick())
     input_id = jsonget(_history_candidate.overview(view, 1), "archive.input_id")
     book_source = reference _proposals
     next_book = snapshot book_source
+    active = _proposals.current(1)
     exact = next_book.begin(1, input_id, _command_generation, instruction, revise_id, revise_revision)
     if exact = "" then return ""
+    kind = "instruction"
+    if right(strip(instruction), 1) = "?" then kind = "question"
+    player_entry = _conversation_candidate.append(1, kind, _game.role_officer(1), _game.tick(), input_id, reply_to, jsonget(exact, "id") as .int, jsonget(exact, "revision") as .int, '[]', instruction)
+    if player_entry < 1 then return ""
     call publish_history()
     _proposals = next_book
     _legacy_proposal_id = 0; _legacy_proposal_revision = 0; _legacy_orders = '[]'
     _staff_next_ticket = _staff_next_ticket + 1
     _staff_ticket = _staff_next_ticket; _staff_attempt = 1; _staff_queries = 0; _staff_pending = 1; _staff_retries = 0
+    _staff_retrieval_context = ""
     _staff_reply_to = reply_to
+    _staff_instruction_entry = player_entry
+    _staff_shared_sources = _conversation_sources
+    _staff_active_proposal = active
+    source_conversation = reference _conversation
+    _staff_conversation = snapshot source_conversation
+    _staff_conversation_context = conversation_index(_staff_conversation, reply_to)
     _staff_proposal_id = jsonget(exact, "id") as .int
     _staff_proposal_revision = jsonget(exact, "revision") as .int
     slot = _proposal_ids[0] + 1
-    _proposal_ids[slot] = _staff_proposal_id; _proposal_revisions[slot] = _staff_proposal_revision; _proposal_views[slot] = view
+    _proposal_ids[slot] = _staff_proposal_id; _proposal_revisions[slot] = _staff_proposal_revision; _proposal_views[slot] = view; _proposal_conversation_entries[slot] = player_entry
+    _proposal_source_maps[slot] = _staff_shared_sources
     _staff_instruction = instruction
     _staff_history_view = view
     game_source = reference _game
     _staff_game = snapshot game_source
     _staff_briefing = _game.staff_input(1)
-    _staff_briefing = left(_staff_briefing, length(_staff_briefing) - 1) || ',"history":' || history_index(_staff_history_view) || '}'
+    _staff_briefing = left(_staff_briefing, length(_staff_briefing) - 1) || ',"history":' || history_index(_staff_history_view) || ',"shared_sources":' || shared_source_index(_staff_shared_sources) || '}'
     rc = _journal.append("staff_request", '{"text":' || jsonquote(instruction) || ',"reply_to":' || reply_to || ',"revise_id":' || revise_id || ',"revise_revision":' || revise_revision || '}')
     rc = _journal.append("staff_snapshot", '{"input":' || _staff_briefing || '}')
-    return '{"ticket":' || _staff_ticket || ',"attempt":1,"proposal_id":' || _staff_proposal_id || ',"proposal_revision":' || _staff_proposal_revision || ',"input_id":' || jsonquote(input_id) || ',"prompt":' || jsonquote(staff_prompt(instruction)) || '}'
+    prompt = staff_prompt(instruction)
+    if length(prompt) > 32768 then return hold_staff("Staff briefing exceeds the bounded model request; narrow the consultation.")
+    return '{"status":"request","ticket":' || _staff_ticket || ',"attempt":1,"entry_id":' || player_entry || ',"proposal_id":' || _staff_proposal_id || ',"proposal_revision":' || _staff_proposal_revision || ',"input_id":' || jsonquote(input_id) || ',"prompt":' || jsonquote(prompt) || '}'
 
   legacy_staff_orders: method = .string
     arg reply = .string
@@ -611,31 +749,142 @@ frontier_coordinator: class
   retry_staff: method = .string
     _staff_retries = _staff_retries + 1
     if _staff_retries > 3 then do
-      _staff_pending = 0
-      rc = _proposals.failed(1, _staff_proposal_id, _staff_proposal_revision)
-      return '{"status":"held","message":"Staff proposal unresolved; revise the instruction before approval."}'
+      return hold_staff("Staff proposal unresolved; revise the instruction before approval.")
     end
     _staff_attempt = _staff_attempt + 1
-    return '{"status":"request","ticket":' || _staff_ticket || ',"attempt":' || _staff_attempt || ',"prompt":' || jsonquote(staff_prompt(_staff_instruction) || ' Referee response: The whole proposal was refused. Return the documented typed set with authorised source references, or advice/clarification without orders.') || '}'
+    prompt = staff_prompt(_staff_instruction) || _staff_retrieval_context || ' Referee response: The whole proposal was refused. Return the documented typed set with authorised source references, or advice/clarification without orders.'
+    if length(prompt) > 32768 then return hold_staff("Staff correction exceeds the bounded model request; narrow the consultation.")
+    return '{"status":"request","ticket":' || _staff_ticket || ',"attempt":' || _staff_attempt || ',"prompt":' || jsonquote(prompt) || '}'
+
+  hold_staff: method = .string
+    arg message = .string
+    _staff_pending = 0
+    rc = _proposals.failed(1, _staff_proposal_id, _staff_proposal_revision)
+    call conversation_action("staff_failure", message, _staff_proposal_id, _staff_proposal_revision)
+    return '{"status":"held","message":' || jsonquote(message) || ',"entry_id":' || _staff_instruction_entry || '}'
+
+  continue_staff: method = .string
+    arg result = .string, request = .string
+    if _staff_queries >= 12 then return hold_staff("Staff history consultation reached its query limit; start another consultation to continue.")
+    _staff_queries = _staff_queries + 1
+    rc = _journal.append("staff_history", '{"result":' || result || '}')
+    _staff_attempt = _staff_attempt + 1
+    retained = _staff_retrieval_context || " History request " || _staff_queries || ": " || jsonquote(request) || " Result of your history request: " || result
+    prompt = staff_prompt(_staff_instruction) || retained
+    if length(prompt) > 32768 then return hold_staff("Accumulated history results exceed the model request; start a narrower consultation.")
+    _staff_retrieval_context = retained
+    return '{"status":"request","ticket":' || _staff_ticket || ',"attempt":' || _staff_attempt || ',"prompt":' || jsonquote(prompt) || '}'
+
+  staff_conversation_lookup: method = .string
+    arg request = .string
+    result = .string
+    index = .int
+    members = .string[]
+    count = jsonmembers(request, "", members)
+    do index = 1 to count
+      if wordpos(members[index], "id before limit offset") = 0 then return '{"error":"Conversation unavailable."}'
+    end
+    id = 0; before = 0; limit = 4; offset = 1
+    do index = 1 to count
+      name = members[index]; value = jsonget(request, name)
+      if value = "" | length(value) > 10 | verify(value, "0123456789") \= 0 then return '{"error":"Conversation unavailable."}'
+      number = value as .int
+      if number < 0 | number > 2147483647 then return '{"error":"Conversation unavailable."}'
+      select
+        when name = "id" then id = number
+        when name = "before" then before = number
+        when name = "limit" then limit = number
+        when name = "offset" then offset = number
+        otherwise nop
+      end
+    end
+    if offset < 1 then return '{"error":"Conversation unavailable."}'
+    if id > 0 then result = _staff_conversation.entry(1, id)
+    else result = _staff_conversation.page(1, before, limit)
+    return conversation_text(result, offset)
+
+  conversation_text: method = .string
+    arg result = .string, offset = .int
+    if length(result) <= 4000 & offset = 1 then return result
+    next_offset = 0
+    if offset + 4000 <= length(result) then next_offset = offset + 4000
+    return '{"schema":"SC-CONVERSATION-TEXT-1","offset":' || offset || ',"total_characters":' || length(result) || ',"text":' || jsonquote(substr(result, offset, 4000)) || ',"next_offset":' || next_offset || '}'
+
+  shared_history_lookup: method = .string
+    arg request = .string
+    result = .string
+    members = .string[]
+    count = jsonmembers(request, "", members)
+    id = 0; before = 0; limit = 4; offset = 1
+    do index = 1 to count
+      if wordpos(members[index], "id before limit offset") = 0 then return '{"error":"History unavailable."}'
+      name = members[index]; value = jsonget(request, name)
+      if value = "" | length(value) > 10 | verify(value, "0123456789") \= 0 then return '{"error":"History unavailable."}'
+      number = value as .int
+      if number > 2147483647 then return '{"error":"History unavailable."}'
+      select
+        when name = "id" then id = number
+        when name = "before" then before = number
+        when name = "limit" then limit = number
+        when name = "offset" then offset = number
+        otherwise nop
+      end
+    end
+    if offset < 1 then return '{"error":"History unavailable."}'
+    if id > 0 then result = public_source_record(_staff_shared_sources, id)
+    else result = public_sources_page(_staff_shared_sources, before, limit)
+    return conversation_text(result, offset)
+
+  staff_proposal_lookup: method = .string
+    arg request = .string
+    members = .string[]
+    count = jsonmembers(request, "", members)
+    do index = 1 to count
+      if wordpos(members[index], "id revision offset") = 0 then return '{"error":"Proposal unavailable."}'
+    end
+    if jsonget(request, "id") \= jsonget(_staff_active_proposal, "id") | jsonget(request, "revision") \= jsonget(_staff_active_proposal, "revision") | _staff_active_proposal = "" then return '{"error":"Proposal unavailable."}'
+    offset = 1
+    value = jsonget(request, "offset")
+    if value \= "" then do
+      if value = "" | length(value) > 10 | verify(value, "0123456789") \= 0 then return '{"error":"Proposal unavailable."}'
+      offset = value as .int
+      if offset < 1 | offset > 2147483647 then return '{"error":"Proposal unavailable."}'
+    end
+    return conversation_text(_staff_active_proposal, offset)
+
+  staff_public_sources: method = .string
+    arg reply = .string
+    if jsontype(reply, "sources") = "missing" then return '[]'
+    if jsontype(reply, "sources") \= "array" | jsoncount(reply, "sources") > 32 then return ""
+    result = '['; seen = .int[]
+    do index = 1 to jsoncount(reply, "sources")
+      path = "sources[" || index || "]"
+      value = jsonget(reply, path)
+      if jsontype(reply, path) \= "number" | value = "" | length(value) > 10 | verify(value, "0123456789") \= 0 then return ""
+      id = value as .int
+      if id < 1 | id > 2147483647 then return ""
+      do previous = 1 to index - 1
+        if seen[previous] = id then return ""
+      end
+      seen[index] = id
+      if jsonget(public_source_record(_staff_shared_sources, id), "error") \= "" then return ""
+      if index > 1 then result = result || ','
+      result = result || id
+    end
+    return result || ']'
 
   accept_staff: method = .string
     arg ticket = .int, attempt = .int, reply = .string
     if \_staff_pending | ticket \= _staff_ticket | attempt \= _staff_attempt then return '{"status":"stale"}'
     rc = _journal.append("staff_response", '{"ticket":' || ticket || ',"attempt":' || attempt || ',"text":' || jsonquote(reply) || '}')
     if \unique_model_object(reply) then return retry_staff()
+    if jsontype(reply, "conversation") = "object" then return continue_staff(staff_conversation_lookup(jsonget(reply, "conversation")), reply)
+    if jsontype(reply, "shared_history") = "object" then return continue_staff(shared_history_lookup(jsonget(reply, "shared_history")), reply)
+    if jsontype(reply, "proposal") = "object" then return continue_staff(staff_proposal_lookup(jsonget(reply, "proposal")), reply)
     if jsonvalid(reply) = 1 then do
       if jsontype(reply, "history") = "object" then do
-        if _staff_queries >= 12 then do
-          _staff_pending = 0
-          rc = _proposals.failed(1, _staff_proposal_id, _staff_proposal_revision)
-          return '{"status":"held","message":"Staff history consultation reached its query limit; start another consultation to continue."}'
-        end
-        _staff_queries = _staff_queries + 1
         result = history_lookup(_staff_history_view, jsonget(reply, "history"))
-        rc = _journal.append("staff_history", '{"result":' || result || '}')
-        _staff_attempt = _staff_attempt + 1
-        prompt = staff_prompt(_staff_instruction) || " Result of your history request: " || result
-        return '{"status":"request","ticket":' || ticket || ',"attempt":' || _staff_attempt || ',"prompt":' || jsonquote(prompt) || '}'
+        return continue_staff(result, reply)
       end
     end
     if jsontype(reply, "orders") \= "missing" & jsontype(reply, "orders") \= "array" then return retry_staff()
@@ -643,44 +892,58 @@ frontier_coordinator: class
     orders = jsonget(reply, "orders")
     if legacy then orders = legacy_staff_orders(reply)
     if orders = "" then return retry_staff()
+    public_sources = staff_public_sources(reply)
+    if public_sources = "" then return retry_staff()
     count = jsoncount(orders, "")
+    proposal_source = reference _proposals
+    next_book = snapshot proposal_source
     if count > 0 then do
-      proposal_source = reference _proposals
-      next_book = snapshot proposal_source
       if next_book.stage(1, _staff_proposal_id, _staff_proposal_revision, orders) \= 1 then return retry_staff()
-      if preflight_orders(_staff_game, orders, _staff_history_view) \= 1 then return retry_staff()
-      _proposals = next_book
-      rc = _proposals.stale(1, _staff_proposal_id, _staff_proposal_revision, _command_generation)
-      if legacy & count = 1 then do
-        _legacy_proposal_id = _staff_proposal_id; _legacy_proposal_revision = _staff_proposal_revision; _legacy_orders = orders
-      end
+      if preflight_orders(_staff_game, orders, _staff_history_view, _staff_shared_sources) \= 1 then return retry_staff()
+      rc = next_book.stale(1, _staff_proposal_id, _staff_proposal_revision, _command_generation)
     end
     else do
       if jsonget(reply, "advice") = "" & jsonget(reply, "clarification") = "" then return retry_staff()
-      rc = _proposals.discard(1, _staff_proposal_id, _staff_proposal_revision)
+      rc = next_book.discard(1, _staff_proposal_id, _staff_proposal_revision)
     end
     source = reference _history
     _history_candidate = snapshot source
+    _history_candidate_service_cursor = _history_service_cursor; _history_candidate_transport_cursor = _history_transport_cursor
+    call copy_conversation()
     officer = jsonget(_staff_briefing, "history.officer_id")
     data = '{"instruction":' || jsonquote(_staff_instruction) || ',"response":' || jsonquote(reply) || ',"input_id":' || jsonquote(jsonget(_staff_briefing, "history.archive.input_id")) || '}'
     fact = _history_candidate.record("staff:" || ticket, "officer", officer, "staff_exchange", _game.tick(), data)
     call history_admitted(_history_candidate.learn(officer, fact, _game.tick(), '[]'))
     public_reply = '{"advice":' || jsonquote(jsonget(reply, "advice")) || ',"clarification":' || jsonquote(jsonget(reply, "clarification"))
     if legacy & count = 1 then public_reply = public_reply || ',"squadron":' || jsonquote(jsonget(reply, "squadron")) || ',"mission":' || jsonquote(jsonget(reply, "mission")) || ',"destination":' || jsonquote(jsonget(reply, "destination")) || ',"reason":' || jsonquote(jsonget(reply, "reason"))
-    public_reply = public_reply || ',"orders":' || orders || ',"proposal_id":' || _staff_proposal_id || ',"proposal_revision":' || _staff_proposal_revision || '}'
+    public_reply = public_reply || ',"orders":' || orders || ',"proposal_id":' || _staff_proposal_id || ',"proposal_revision":' || _staff_proposal_revision || ',"sources":' || public_sources || '}'
+    if length(public_reply) > 32768 then return retry_staff()
     public_data = '{"instruction":' || jsonquote(_staff_instruction) || ',"reply":' || public_reply || '}'
     human = _game.role_officer(1)
     fact = _history_candidate.record("staff:" || ticket || ":commander", "officer", human, "staff_exchange", _game.tick(), public_data)
     call history_admitted(_history_candidate.learn(human, fact, _game.tick(), '[]'))
-    _history = _history_candidate
+    kind = "reply"
+    if jsonget(reply, "clarification") \= "" then kind = "clarification"
+    if count > 0 then kind = "proposal"
+    response_entry = _conversation_candidate.append(1, kind, "staff-1", _game.tick(), jsonget(_staff_briefing, "history.archive.input_id"), _staff_instruction_entry, _staff_proposal_id, _staff_proposal_revision, public_sources, public_reply)
+    call history_admitted(response_entry)
+    call publish_history()
+    _proposals = next_book
+    if legacy & count = 1 then do
+      _legacy_proposal_id = _staff_proposal_id; _legacy_proposal_revision = _staff_proposal_revision; _legacy_orders = orders
+    end
+    do index = 1 to _proposal_ids[0]
+      if _proposal_ids[index] = _staff_proposal_id & _proposal_revisions[index] = _staff_proposal_revision then _proposal_conversation_entries[index] = response_entry
+    end
     _staff_pending = 0
-    return '{"status":"reply","response":' || jsonquote(public_reply) || '}'
+    return '{"status":"reply","response":' || jsonquote(public_reply) || ',"entry_id":' || response_entry || '}'
 
   fail_staff: method = .int
     arg ticket = .int, attempt = .int
     if \_staff_pending | ticket \= _staff_ticket | attempt \= _staff_attempt then return -1
     _staff_pending = 0
     rc = _proposals.failed(1, _staff_proposal_id, _staff_proposal_revision)
+    call conversation_action("staff_failure", "Staff consultation failed; revise or retry.", _staff_proposal_id, _staff_proposal_revision)
     rc = _journal.append("staff_failure", '{"ticket":' || ticket || ',"attempt":' || attempt || '}')
     return 1
 
@@ -747,13 +1010,135 @@ frontier_coordinator: class
     _history_candidate_service_cursor = _history_service_cursor
     _history_candidate_transport_cursor = _history_transport_cursor
     call ingest_campaign_history(_history_candidate, game, _history_candidate_service_cursor, _history_candidate_transport_cursor)
+    call prepare_conversation(game)
     return
 
   publish_history: method = .void
     _history = _history_candidate
     _history_service_cursor = _history_candidate_service_cursor
     _history_transport_cursor = _history_candidate_transport_cursor
+    _conversation = _conversation_candidate
+    _conversation_cursor = _conversation_candidate_cursor
+    _conversation_sources = _conversation_candidate_sources
     return
+
+  copy_conversation: method = .void
+    source = reference _conversation
+    _conversation_candidate = snapshot source
+    _conversation_candidate_cursor = _conversation_cursor
+    _conversation_candidate_sources = _conversation_sources
+    return
+
+  remember_conversation_source: method = .void
+    arg side = .int, entry = .int, source = .int, view = .int, history_id = .int
+    if _conversation_candidate_sources \= '[]' then _conversation_candidate_sources = left(_conversation_candidate_sources, length(_conversation_candidate_sources) - 1) || ','
+    else _conversation_candidate_sources = '['
+    _conversation_candidate_sources = _conversation_candidate_sources || '{"side":' || side || ',"entry":' || entry || ',"source":' || source || ',"view":' || view || ',"history_id":' || history_id || '}]'
+    return
+
+  /* Only delivered institutional HQ mail becomes shared news. Private/global
+   * transport cursors and archive fact handles never enter a ledger payload. */
+  prepare_conversation: method = .void
+    arg game = .frontier_campaign
+    index = .int; side = .int; fact = .int; entry = .int
+    call copy_conversation()
+    views = .int[]
+    events = game.observer_transport_events_since(_conversation_cursor)
+    do index = 1 to jsoncount(events, "")
+      event = jsonget(events, index || "")
+      side = jsonget(event, "role") as .int
+      if side < 1 | side > 2 | jsonget(event, "kind") \= "message_received" then iterate
+      data = jsonget(event, "data")
+      if jsonget(data, "receipt_post") \= (side || "") then iterate
+      kind = jsonget(data, "kind")
+      if kind \= "summary" & kind \= "commander_report" & kind \= "confirmation" then iterate
+      if kind = "confirmation" & jsonget(data, "institutional") \= "1" then iterate
+      learned = jsonget(event, "learned_tick") as .int
+      key = "transport:" || jsonget(event, "officer_id") || ":" || jsonget(event, "local_id") || ":command"
+      fact = _history_candidate.record(key, "office", "hq-" || side, "message_received", jsonget(event, "occurred_tick") as .int, data)
+      call history_admitted(fact)
+      officer = game.role_officer(side)
+      sources = _history_candidate.archive_sources(_history_candidate.entity("officer", officer), '[' || fact || ']')
+      if sources = "" then call raise "INVALID_STATE", "Delivered conversation source is unavailable", ""
+      if views[side] = 0 then views[side] = _history_candidate.freeze(officer, game.tick())
+      input_id = "hq-" || side || ":receipt:" || jsonget(data, "id")
+      message = "Delivered report: " || jsonget(data, "text")
+      if kind = "confirmation" then message = "Receipt confirmation received."
+      text = '{"action":"delivered_news","message":' || jsonquote(message) || ',"packet":' || data || '}'
+      public_source = jsonget(data, "id") as .int
+      entry = _conversation_candidate.append(side, "news", "staff-" || side, learned, input_id, 0, 0, 0, '[' || public_source || ']', text, "hq-" || side || ":receipt:" || jsonget(data, "id"))
+      call history_admitted(entry)
+      call remember_conversation_source(side, entry, public_source, views[side], jsonget(sources, "1") as .int)
+    end
+    _conversation_candidate_cursor = game.observer_transport_event_count()
+    return
+
+  conversation_page: method = .string
+    arg before = .int, limit = .int
+    return _conversation.page(1, before, limit)
+
+  conversation_entry: method = .string
+    arg id = .int
+    return _conversation.entry(1, id)
+
+  conversation_source: method = .string
+    arg entry = .int, source = .int
+    exact = _conversation.entry(1, entry)
+    found = 0
+    do index = 1 to jsoncount(exact, "sources")
+      if jsonget(exact, "sources[" || index || "]") = (source || "") then found = 1
+    end
+    if \found then return '{"error":"Conversation unavailable."}'
+    result = public_source_record(_conversation_sources, source)
+    if jsonget(result, "error") = "" then return result
+    return '{"error":"Conversation unavailable."}'
+
+  public_source_record: method = .string
+    arg mapping = .string, source = .int
+    do index = 1 to jsoncount(mapping, "")
+      path = index || ""
+      if jsonget(mapping, path || ".side") \= "1" | jsonget(mapping, path || ".source") \= (source || "") then iterate
+      exact = _history.entry(jsonget(mapping, path || ".view") as .int, "office", "hq-1", jsonget(mapping, path || ".history_id") as .int)
+      if jsonget(exact, "error") \= "" then return '{"error":"History unavailable."}'
+      return '{"schema":"SC-HQ-SOURCE-1","id":' || source || ',"scope":"office","subject_id":"hq-1","kind":' || jsonquote(jsonget(exact, "kind")) || ',"occurred_tick":' || jsonget(exact, "occurred_tick") || ',"learned_tick":' || jsonget(exact, "learned_tick") || ',"data":' || jsonget(exact, "data") || ',"sources":[]}'
+    end
+    return '{"error":"History unavailable."}'
+
+  public_sources_page: method = .string
+    arg mapping = .string, before = .int, limit = .int
+    limit = max(1, min(8, limit))
+    result = '{"schema":"SC-HQ-SOURCES-1","entries":['
+    count = 0; next_before = 0
+    do index = jsoncount(mapping, "") to 1 by -1
+      path = index || ""
+      if jsonget(mapping, path || ".side") \= "1" then iterate
+      id = jsonget(mapping, path || ".source") as .int
+      if before > 0 & id >= before then iterate
+      if count >= limit then leave
+      if count > 0 then result = result || ','
+      result = result || public_source_record(mapping, id)
+      count = count + 1; next_before = id
+    end
+    return result || '],"next_before":' || next_before || '}'
+
+  conversation_index: method = .string
+    arg ledger = .frontier_conversation, reply_to = .int
+    entry = .string; text = .string
+    page = ledger.page(1, 0, 4)
+    result = '{"total":' || jsonget(page, "total") || ',"recent":['
+    do index = 1 to jsoncount(page, "entries")
+      entry = jsonget(page, "entries[" || index || "]")
+      text = jsonget(entry, "text")
+      if index > 1 then result = result || ','
+      result = result || '{"id":' || jsonget(entry, "id") || ',"kind":' || jsonquote(jsonget(entry, "kind")) || ',"tick":' || jsonget(entry, "tick") || ',"preview":' || jsonquote(substr(text, 1, 160)) || ',"complete":' || (length(text) <= 160) || '}'
+    end
+    result = result || '],"reply_to":' || reply_to
+    if reply_to > 0 then do
+      entry = ledger.entry(1, reply_to)
+      text = jsonget(entry, "text")
+      result = result || ',"cited_exchange":{"id":' || reply_to || ',"kind":' || jsonquote(jsonget(entry, "kind")) || ',"tick":' || jsonget(entry, "tick") || ',"text":' || jsonquote(substr(text, 1, 2000)) || ',"complete":' || (length(text) <= 2000) || '}'
+    end
+    return result || '}'
 
   sync_history: method = .void
     call prepare_history(_game)
@@ -799,24 +1184,27 @@ frontier_coordinator: class
     before = 0; limit = 6; id = 0; offset = 1
     value = jsonget(request, "before")
     if value \= "" then do
-      if \datatype(value, "W") then return '{"error":"History unavailable."}'
+      if length(value) > 10 | verify(value, "0123456789") \= 0 then return '{"error":"History unavailable."}'
       before = value as .int
+      if before > 2147483647 then return '{"error":"History unavailable."}'
     end
     value = jsonget(request, "limit")
     if value \= "" then do
-      if \datatype(value, "W") then return '{"error":"History unavailable."}'
+      if length(value) > 10 | verify(value, "0123456789") \= 0 then return '{"error":"History unavailable."}'
       limit = value as .int
+      if limit > 2147483647 then return '{"error":"History unavailable."}'
     end
     value = jsonget(request, "id")
     if value \= "" then do
-      if \datatype(value, "W") then return '{"error":"History unavailable."}'
+      if length(value) > 10 | verify(value, "0123456789") \= 0 then return '{"error":"History unavailable."}'
       id = value as .int
+      if id > 2147483647 then return '{"error":"History unavailable."}'
     end
     value = jsonget(request, "offset")
     if value \= "" then do
-      if \datatype(value, "W") then return '{"error":"History unavailable."}'
+      if length(value) > 10 | verify(value, "0123456789") \= 0 then return '{"error":"History unavailable."}'
       offset = value as .int
-      if offset < 1 then return '{"error":"History unavailable."}'
+      if offset < 1 | offset > 2147483647 then return '{"error":"History unavailable."}'
     end
     if id > 0 then result = _history.entry(view, stream, subject, id)
     else result = _history.page(view, stream, subject, before, limit, query_text)
@@ -1202,7 +1590,7 @@ frontier_coordinator: class
           end
           if typed_orders[index] then do
             command = jsonget(reply, path)
-            if frontier_hq_command(command, id) = "" | \command_sources_known(command, _history_views[slot]) then do
+            if frontier_hq_command(command, id) = "" | \officer_command_sources_known(command, _history_views[slot]) then do
               _role_error = "Use the typed HQ order with authorised frozen source references."
               return 0
             end
@@ -1340,6 +1728,7 @@ frontier_coordinator: class
         when kind = "staff_response" then request_text = accept_staff(jsonget(data, "ticket") as .int, jsonget(data, "attempt") as .int, jsonget(data, "text"))
         when kind = "staff_failure" then rc = fail_staff(jsonget(data, "ticket") as .int, jsonget(data, "attempt") as .int)
         when kind = "proposal_approved" then rc = approve_proposal(jsonget(data, "id") as .int, jsonget(data, "revision") as .int)
+        when kind = "proposal_refused" then rc = approve_proposal(jsonget(data, "id") as .int, jsonget(data, "revision") as .int)
         when kind = "proposal_discarded" then rc = discard_proposal(jsonget(data, "id") as .int, jsonget(data, "revision") as .int)
         when kind = "staff_invalidated" then rc = invalidate_staff(jsonget(data, "id") as .int, jsonget(data, "revision") as .int)
         when kind = "human_history_open" then call open_human_history()

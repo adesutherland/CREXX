@@ -1,0 +1,92 @@
+/* Exact conversation continuity, paging and idempotent delivered-news notices. */
+options levelg
+namespace space_campaign_frontier_conversation_test
+import rxfnsb
+import rxjson
+import space_campaign_frontier_conversation
+
+ledger = .frontier_conversation()
+empty = ledger.record()
+call check(jsoncount(ledger.page(1, 0, 8), "entries") = 0, "empty conversation page wrong")
+call check(ledger.append(0, "question", "hq-1", 0, "hq1:input:1", 0, 0, 0, '[]', "Question") = -1, "invalid side admitted")
+call check(ledger.append(1, "unknown", "hq-1", 0, "hq1:input:1", 0, 0, 0, '[]', "Question") = -1, "unknown kind admitted")
+call check(ledger.append(1, "question", "", 0, "hq1:input:1", 0, 0, 0, '[]', "Question") = -1, "missing officer admitted")
+call check(ledger.append(1, "question", "hq-1", -1, "hq1:input:1", 0, 0, 0, '[]', "Question") = -1, "negative tick admitted")
+call check(ledger.append(1, "question", "hq-1", 0, "", 0, 0, 0, '[]', "Question") = -1, "missing frozen input admitted")
+call check(ledger.append(1, "question", "hq-1", 0, "hq1:input:1", 0, 2, 0, '[]', "Question") = -1, "partial proposal identity admitted")
+call check(ledger.append(1, "question", "hq-1", 0, "hq1:input:1", 0, 0, 0, '{}', "Question") = -1, "non-array sources admitted")
+call check(ledger.append(1, "question", "hq-1", 0, "hq1:input:1", 0, 0, 0, '[{"id":1}]', "Question") = -1, "object source granted access")
+call check(ledger.append(1, "question", "hq-1", 0, "hq1:input:1", 0, 0, 0, '[0]', "Question") = -1, "zero source id admitted")
+call check(ledger.append(1, "question", "hq-1", 0, "hq1:input:1", 0, 0, 0, '["1"]', "Question") = -1, "string source id admitted")
+call check(ledger.append(1, "question", "hq-1", 0, "hq1:input:1", 0, 0, 0, '[1.5]', "Question") = -1, "fractional source id admitted")
+call check(ledger.append(1, "question", "hq-1", 0, "hq1:input:1", 0, 0, 0, '[1,1]', "Question") = -1, "duplicate source id admitted")
+call check(ledger.append(1, "question", "hq-1", 0, "hq1:input:1", 0, 0, 0, '[', "Question") = -1, "malformed sources admitted")
+call check(ledger.append(1, "question", "hq-1", 0, "hq1:input:1", 0, 0, 0, '[]', copies("x", 32769)) = -1, "oversize text was truncated")
+call check(ledger.record() = empty, "invalid append changed conversation state")
+
+call check(ledger.append(2, "instruction", "hq-2", 0, "hq2:input:1", 0, 0, 0, '[]', "League private exchange") = 1, "other side setup refused")
+before = ledger.record()
+call check(ledger.append(1, "reply", "staff-1", 0, "hq1:input:1", 1, 0, 0, '[]', "Forged cross-side reply") = -1, "reply_to accepted another side's entry")
+call check(ledger.record() = before, "forged reply changed state")
+instruction = 'Survey Kestrel; retain the purpose "preserve the return route".' || '0A'x || 'Keep a courier available.'
+call check(ledger.append(1, "instruction", "hq-1", 0, "hq1:input:1", 0, 0, 0, '[ 12, 7 ]', instruction) = 1, "side-local first id wrong")
+first = ledger.entry(1, 1)
+call check(jsonget(first, "text") = instruction, "original instruction changed")
+call check(jsonget(first, "sources") = '[12,7]', "source ids changed")
+call check(jsonget(first, "sequence") = "1", "chronological sequence missing")
+call check(jsonget(ledger.entry(2, 1), "text") = "League private exchange", "side query leaked another exchange")
+unavailable = '{"error":"Conversation unavailable."}'
+call check(ledger.entry(2, 2) = unavailable & ledger.entry(0, 1) = unavailable, "forged entry error differed")
+call check(ledger.page(2, 2, 8) = unavailable & ledger.page(0, 0, 8) = unavailable, "forged page error differed")
+
+long_text = copies("Full earlier staff advice. ", 300) || '0A'x || 'FINAL WORDS: "use the courier".'
+call check(ledger.append(1, "reply", "staff-1", 0, "hq1:input:1", 1, 0, 0, '[12]', long_text) = 2, "staff reply refused")
+reply = ledger.entry(1, 2)
+call check(jsonget(reply, "reply_to") = "1" & jsonget(reply, "input_id") = "hq1:input:1", "follow-up context lost")
+call check(jsonget(reply, "text") = long_text, "full long reply changed")
+do index = 1 to 10
+  call check(ledger.append(1, "question", "hq-1", index, "hq1:input:" || index + 1, 2, 0, 0, '[]', "Follow-up " || index) = index + 2, "follow-up sequence changed")
+end
+latest = ledger.page(1, 0, 3)
+call check(jsonget(latest, "total") = "12", "conversation total lost old entries")
+call check(jsonget(latest, "entries[1].id") = "10" & jsonget(latest, "entries[3].id") = "12", "latest page not chronological")
+call check(jsonget(latest, "next_before") = "10", "page cursor wrong")
+older = ledger.page(1, 10, 3)
+call check(jsonget(older, "entries[1].id") = "7" & jsonget(older, "entries[3].id") = "9", "exclusive older page wrong")
+earliest = ledger.page(1, 3, 2)
+call check(jsonget(earliest, "entries[2].text") = long_text, "older full text lost beyond the recent window")
+call check(jsonget(ledger.entry(1, 2), "text") = long_text, "older exact entry no longer retrievable")
+call check(jsonget(earliest, "next_before") = "0", "oldest page did not terminate")
+call check(jsoncount(ledger.page(1, 1, 8), "entries") = 0, "oldest exclusive cursor repeated entries")
+call check(jsoncount(ledger.page(1, 0, 1000), "entries") = 8, "page count was unbounded")
+
+news = "Vale's dated report arrived; survey remains incomplete."
+call check(ledger.append(1, "news", "staff-1", 11, "hq1:input:12", 2, 0, 0, '[18]', news, "received:vale:7") = 13, "received news refused")
+before = ledger.record()
+call check(ledger.append(1, "news", "staff-1", 11, "hq1:input:12", 2, 0, 0, '[ 18 ]', news, "received:vale:7") = 13, "identical news did not return existing identity")
+call check(ledger.record() = before, "duplicate news appended another notice")
+call check(ledger.append(1, "news", "staff-1", 11, "hq1:input:12", 2, 0, 0, '[18]', "Changed news", "received:vale:7") = -1, "news-key collision kept wrong content")
+call check(ledger.append(1, "news", "staff-1", 11, "hq1:input:12", 2, 0, 0, '[19]', news, "received:vale:7") = -1, "news-key collision changed source evidence")
+call check(ledger.append(1, "news", "staff-1", 11, "hq1:input:12", 0, 0, 0, '[]', news) = -1, "news without stable identity admitted")
+call check(ledger.append(1, "reply", "staff-1", 11, "hq1:input:12", 2, 0, 0, '[]', news, "received:vale:7") = -1, "ordinary reply reused news key")
+call check(ledger.record() = before, "news collision/refusal mutated exact history")
+call check(ledger.append(2, "news", "staff-2", 11, "hq2:input:2", 1, 0, 0, '[18]', "League received news", "received:vale:7") = 2, "news keys were globally numbered")
+
+full = copies("x", 32768)
+call check(ledger.append(1, "proposal", "staff-1", 11, "hq1:input:12", 2, 3, 2, '[18]', full) = 14, "maximum complete text refused")
+exact = ledger.entry(1, 14)
+call check(jsonget(exact, "text") = full, "maximum text was truncated")
+call check(jsonget(exact, "proposal_id") = "3" & jsonget(exact, "proposal_revision") = "2", "exact proposal target lost")
+before = ledger.record()
+call check(jsonget(ledger.page(1, 0, 1), "entries[1].text") = full, "full selected text absent from page")
+call check(ledger.record() = before & jsonvalid(before) = 1, "query mutated deterministic private record")
+call check(jsonget(ledger.entry(1, 1), "text") = instruction & jsonget(ledger.entry(1, 2), "text") = long_text, "later news/proposal rewrote old exchanges")
+
+say "PASS: exact chronological staff conversation and news identity"
+exit 0
+
+check: procedure = .void
+  arg valid = .int, description = .string
+  if valid then return
+  say "FAIL:" description
+  exit 1

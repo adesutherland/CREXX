@@ -756,8 +756,10 @@ use at most 240. Constraints contain `ammunition_reserve` (0-12),
 subset of `arrival damage contact mission scheduled`, with at least one).
 Each of at most eight disclosure fragments has a unique `id` (1-32 characters),
 `text` (1-512), up to eight positive role-local `source_refs`, and one to three
-distinct `allowed_ship_ids` from that squadron. Source references are checked
-against the frozen HQ history view. The exact original instruction stays in
+distinct `allowed_ship_ids` from that squadron. Public proposal disclosure
+references use the same frozen HQ-post receipt namespace as staff citations;
+that mapping stays with the exact proposal revision through approval. Personal
+staff history IDs cannot become public sources. The exact original instruction stays in
 the proposal and private journal; only the approved per-squadron order enters
 its physical message. Delivery wakes the commodore and never copies it to
 captains automatically.
@@ -797,6 +799,41 @@ same command boundaries. The legacy UI bridge binds only its marked, exact
 single-member conversion and its ID/revision; it cannot approve typed additions
 unseen by that interface or dispatch a subset of a multi-set. Refused request
 transitions publish neither a history input counter nor a proposal mutation.
+
+SC-STEP26 makes the coordinator the sole writer of the headquarters conversation.
+Submitted player instructions/questions, full public staff replies, clarification,
+exact proposals, approval/refusal/discard and physically delivered operational
+news append immutable side-local entries. Unsubmitted composer text and private
+staff reasoning do not enter it. Action payloads distinguish discard and failed
+inference under the ledger's refusal kind. Staff replies retain complete validated
+public fields as exact JSON text; no presentation window truncates storage.
+`conversation_page(before,limit)` and `conversation_entry(id)` fix the human side;
+pages contain at most eight complete entries in chronological order, with an
+exclusive older cursor. `conversation_source(entry,id)` resolves only a source
+cited by that entry through its private historical HQ-office view. Public source
+IDs are headquarters-post receipt IDs, independent of personal history counters;
+the source projection omits private grant/assignment identities. These links
+survive headquarters assignments without exposing a handle.
+
+`staff_request(text,reply_to,revise_id,revise_rev)` validates the referenced
+conversation entry and exact revision before publishing any request state.
+Its result includes the submitted `entry_id` alongside ticket, attempt, proposal
+and input identities. A follow-up freezes a recent conversation index, its cited
+earlier exchange, active proposal and HQ briefing. Long text is indexed with
+explicit omission markers and exact page/text retrieval; the prompt stays within
+32768 characters. Each consultation retains its private sequence of lookup
+requests and results across model calls, including earlier text chunks. It never
+silently drops an earlier result to fit another one: exceeding the prompt budget
+holds the consultation and asks for a narrower continuation. Model conversation/history requests share the consultation's
+twelve-query cap and cannot select a side, principal or private view. Later news
+does not rewrite this frozen consultation or any pending officer input.
+Public staff source citations must resolve in the frozen shared HQ-office view;
+personal staff records cannot become player sources. News notices derive only
+from actual operational receipt at the headquarters post, retain packet times
+and exact source, and use stable receipt keys so replay never repeats a notice.
+Journal replay reconstructs conversation writes from the same admitted commands;
+reads do not advance time or dispatch orders. Full teletype presentation and
+review of explicit proposal ID/revision remain the UI worker's responsibility.
 
 The fixture records the intended starting scenario; the current factory mirrors
 its five ships and three systems directly. A scenario loader remains open. The
@@ -1216,7 +1253,7 @@ playable's acceptance conditions. The development sequence is:
 | SC-STEP23 | Phase 1: extract the UI-free coordinator and campaign journal from the ANSI component; freeze all post-delivery role inputs, stage complete decision envelopes and define atomic commit/recovery boundaries. Review the contract before code, then check order-independent completions, failed final members, stale results and interrupted commits. Serves criteria 29, 31 and 40; foundation for all following phases. | done for the local development slice; durable file recovery and full integration remain open in SC-STEP28 |
 | SC-STEP24 | Phase 2, after SC-STEP23: separate logical messages/versions, copies/attempts, custody legs and role knowledge; implement multi-messenger transport, physical return confirmations and complete authorised officer/hull history across dated assignments. Check sealing, unknown delivery/loss, duplicates, retransmission, chained custody and assignment/page isolation. Serves criteria 8-11, 18, 24 and 39-42. | done for the local development slice; full campaign acceptance and durable recovery remain open in SC-STEP28 |
 | SC-STEP25 | Phase 3, after SC-STEP24: retain durable HQ intent and disclosure, replace automatic order fan-out with commodore decisions, add differentiated subordinate directives/standing plans and exact atomic multi-squadron proposal approval/revision. Check distinct ship duties, detached-role privacy, silence, invalid final members and duplicate approval. Serves criteria 17, 23-24, 35-36 and 40. | done for the local development slice; persistent staff review and full campaign acceptance remain open in SC-STEP26–28 |
-| SC-STEP26 | Phase 4, after SC-STEP25: implement the persistent headquarters teletype conversation, proposal revision review and bounded full-text navigation through semantic UI commands. Check follow-ups, advice-only exchanges, consultation during pending turns, stale drafts and narrow ANSI controls. Serves criteria 32-33, 36-37 and 39. | todo |
+| SC-STEP26 | Phase 4, after SC-STEP25: implement the persistent headquarters teletype conversation, proposal revision review and bounded full-text navigation through semantic UI commands. Check follow-ups, advice-only exchanges, consultation during pending turns, stale drafts and narrow ANSI controls. Serves criteria 32-33, 36-37 and 39. | done for the local development slice; live human play and full campaign acceptance remain open in SC-STEP28 |
 | SC-STEP27 | Phase 5, after SC-STEP26: add explicit report handling, source-preserving aggregation, critical/action-required alerts and conditional reporting expectations. Check deferral, delayed/conflicting news, alert acknowledgement/safe pause and uncertain absence of news. Serves criteria 24, 28-29, 33 and 38. | todo |
 | SC-STEP28 | Phase 6, after SC-STEP27: integrate durable replay/recovery and the cREXX terminal path across all prior phases. Check restart during inference, staging, handover and commit; reproduce truth and every role projection without models, then walk a live command/report/confirmation journey. At the agreed campaign acceptance milestone, review the full information boundary and run the affected campaign/session regressions and witnessed choices/history checks. Serves criteria 5, 22, 26, 29, 31-33 and 35-42; human acceptance and GTK/hosted-browser qualification remain separately open until verified. | todo |
 

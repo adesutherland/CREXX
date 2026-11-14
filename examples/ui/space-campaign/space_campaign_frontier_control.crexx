@@ -34,6 +34,15 @@ frontier_control: class
     return _owner.proposal(id, revision)
   current_proposal: method = .string
     return _owner.current_proposal()
+  conversation_page: method = .string
+    arg before = .int, limit = .int
+    return _owner.conversation_page(before, limit)
+  conversation_entry: method = .string
+    arg id = .int
+    return _owner.conversation_entry(id)
+  conversation_source: method = .string
+    arg entry = .int, source = .int
+    return _owner.conversation_source(entry, source)
   approve_proposal: method = .int
     arg id = .int, revision = .int
     return _owner.approve_proposal(id, revision)

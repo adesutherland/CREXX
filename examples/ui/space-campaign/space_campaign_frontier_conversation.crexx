@@ -1,0 +1,138 @@
+/* Exact role-visible headquarters conversation; the coordinator owns authorisation. */
+options levelg
+namespace space_campaign_frontier_conversation expose frontier_conversation
+import rxfnsb
+import rxjson
+
+/* A reference is an already authorised role-local history ID, not a grant.
+ * Canonical integer-list encoding makes harmless wire whitespace immaterial. */
+conversation_sources: procedure = .string
+  arg sources = .string
+  if length(sources) > 1024 then return ""
+  document = .jsondocument(sources)
+  if \document.valid() then return ""
+  root = document.root()
+  if document.node_type(root) \= "array" then return ""
+  count = document.node_count(root)
+  if count < 0 | count > 32 then return ""
+  values = .int[]
+  result = '['
+  do index = 1 to count
+    node = document.element(root, index)
+    if document.node_type(node) \= "number" then return ""
+    text = document.node_get(node)
+    if text = "" | length(text) > 10 | verify(text, "0123456789") \= 0 then return ""
+    value = text as .int
+    if value < 1 | value > 2147483647 then return ""
+    do previous = 1 to index - 1
+      if values[previous] = value then return ""
+    end
+    values[index] = value
+    if index > 1 then result = result || ','
+    result = result || value
+  end
+  return result || ']'
+
+/** Append-only exact entries, numbered independently for each side. A role
+ * facade fixes side and authorises every source before append/query. This
+ * ledger neither grants source access nor consults referee truth. */
+frontier_conversation: class
+  _count = .int
+  _counts = .int[]
+  _side = .int[]
+  _id = .int[]
+  _payload = .string[]
+  _news_key = .string[]
+
+  *: factory
+    _count = 0
+    _counts[1] = 0; _counts[2] = 0
+    return
+
+  slot: method = .int
+    arg side = .int, id = .int
+    if side < 1 | side > 2 | id < 1 then return 0
+    do index = 1 to _count
+      if _side[index] = side & _id[index] = id then return index
+    end
+    return 0
+
+  /** Append one complete entry, or return -1 without mutation. A repeated news
+   * key returns the existing ID only when every immutable field is identical.
+   * reply_to is a conversation ID; sources are separate history IDs. */
+  append: method = .int
+    arg side = .int, kind = .string, author_officer = .string, tick = .int, input_id = .string, reply_to = .int, proposal_id = .int, proposal_revision = .int, sources = .string, text = .string, news_key = ""
+    index = .int
+    if side < 1 | side > 2 | tick < 0 | reply_to < 0 | proposal_id < 0 | proposal_revision < 0 then return -1
+    if kind \= "instruction" & kind \= "question" & kind \= "reply" & kind \= "clarification" & kind \= "proposal" & kind \= "approval" & kind \= "refusal" & kind \= "news" then return -1
+    if author_officer = "" | length(author_officer) > 128 | input_id = "" | length(input_id) > 128 then return -1
+    if text = "" | length(text) > 32768 then return -1
+    if (proposal_id = 0 & proposal_revision \= 0) | (proposal_id \= 0 & proposal_revision = 0) then return -1
+    if reply_to > 0 then do
+      if slot(side, reply_to) = 0 then return -1
+    end
+    if kind = "news" then do
+      if news_key = "" | length(news_key) > 256 then return -1
+    end
+    else if news_key \= "" then return -1
+    checked_sources = conversation_sources(sources)
+    if checked_sources = "" then return -1
+    payload = '"kind":' || jsonquote(kind) || ',"author_officer":' || jsonquote(author_officer) || ',"tick":' || tick
+    payload = payload || ',"input_id":' || jsonquote(input_id) || ',"reply_to":' || reply_to
+    payload = payload || ',"proposal_id":' || proposal_id || ',"proposal_revision":' || proposal_revision
+    payload = payload || ',"sources":' || checked_sources || ',"text":' || jsonquote(text) || ',"news_key":' || jsonquote(news_key)
+    if news_key \= "" then do
+      do index = 1 to _count
+        if _side[index] \= side | _news_key[index] \= news_key then iterate
+        if _payload[index] = payload then return _id[index]
+        return -1
+      end
+    end
+    _count = _count + 1
+    index = _count
+    _counts[side] = _counts[side] + 1
+    _side[index] = side; _id[index] = _counts[side]
+    _payload[index] = payload; _news_key[index] = news_key
+    return _id[index]
+
+  /** @return exact full entry or a neutral unavailable response */
+  entry: method = .string
+    arg side = .int, id = .int
+    index = slot(side, id)
+    if index = 0 then return '{"error":"Conversation unavailable."}'
+    return '{"schema":"SC-CONVERSATION-ENTRY-1","side":' || side || ',"id":' || id || ',"sequence":' || id || ',' || _payload[index] || '}'
+
+  /** before is an exclusive side-local ID; zero starts at the newest entry.
+   * Return at most eight complete entries in chronological append order.
+   * Text is never shortened to fit a prompt; the coordinator selects its window. */
+  page: method = .string
+    arg side = .int, before = .int, limit = .int
+    if side < 1 | side > 2 | before < 0 then return '{"error":"Conversation unavailable."}'
+    if before > 0 then do
+      if slot(side, before) = 0 then return '{"error":"Conversation unavailable."}'
+    end
+    limit = max(1, min(8, limit))
+    last = _counts[side]
+    if before > 0 then last = before - 1
+    first = max(1, last - limit + 1)
+    if last = 0 then first = 0
+    result = '{"schema":"SC-CONVERSATION-PAGE-1","side":' || side || ',"total":' || _counts[side]
+    result = result || ',"first":' || first || ',"last":' || last || ',"entries":['
+    if last > 0 then do
+      do id = first to last
+        if id > first then result = result || ','
+        result = result || entry(side, id)
+      end
+    end
+    next_before = 0
+    if first > 1 then next_before = first
+    return result || '],"next_before":' || next_before || '}'
+
+  /** Host-only deterministic storage, never a role or player projection. */
+  record: method = .string
+    result = '{"schema":"SC-CONVERSATION-1","entries":['
+    do index = 1 to _count
+      if index > 1 then result = result || ','
+      result = result || entry(_side[index], _id[index])
+    end
+    return result || ']}'

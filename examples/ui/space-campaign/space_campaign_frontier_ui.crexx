@@ -1,4 +1,4 @@
-/* Coloured ANSI headquarters for The Three Claims. The view sees Union HQ only. */
+/* Semantic Union headquarters desk. The coordinator owns knowledge and admission. */
 options levelg
 namespace space_campaign_frontier_ui expose make_frontier_session frontier_feature
 import rxfnsb
@@ -7,24 +7,80 @@ import ui
 import ui_contract
 import space_campaign_frontier_control
 
-wrap_piece: procedure = .string
+desk_integer: procedure = .int
+  arg object = .string, path = .string
+  value = jsonget(object, path)
+  if \datatype(value, "W") then return 0
+  return value as .int
+
+line_end: procedure = .int
   arg content = .string, offset = .int, width = .int
-  if offset > length(content) then return ""
-  piece = substr(content, offset, width)
-  if offset + width - 1 >= length(content) then return piece
-  break_at = lastpos(" ", piece)
-  if break_at > width <idiv> 3 then return left(piece, break_at - 1)
-  return piece
+  last = min(length(content), offset + width - 1)
+  do index = offset to last
+    if substr(content, index, 1) = '0A'x | substr(content, index, 1) = '0D'x then return index - 1
+  end
+  if last < length(content) then do
+    piece = substr(content, offset, width)
+    split = lastpos(" ", piece)
+    if split > width <idiv> 3 then return offset + split - 2
+  end
+  return last
+
+line_next: procedure = .int
+  arg content = .string, last = .int
+  next = last + 1
+  if substr(content, next, 2) = '0D0A'x then return next + 2
+  if substr(content, next, 1) = '0A'x | substr(content, next, 1) = '0D'x then return next + 1
+  do while next <= length(content) & substr(content, next, 1) = " "
+    next = next + 1
+  end
+  return next
+
+button_pair: procedure = .string
+  arg expose result = .uiview_impl, name = .string, label = .string, action = .string, key = .string, other = .string, other_action = .string, other_key = .string, anchor = .string
+  call result.add_button(name || ".left", label, "campaign." || action, key, "below", anchor)
+  if other_action \= "" then call result.add_button(name || ".right", other, "campaign." || other_action, other_key, "right", name || ".left")
+  return name || ".left"
+
+proposal_text: procedure = .string
+  arg exact = .string
+  path = .string
+  fragment_path = .string
+  result = "Proposal P" || jsonget(exact, "id") || " r" || jsonget(exact, "revision") || "; " || jsonget(exact, "status")
+  result = result || '0A'x || "Frozen input: " || jsonget(exact, "input_id") || "; generation " || jsonget(exact, "base_generation")
+  result = result || '0A'x || "Original instruction:" || '0A'x || jsonget(exact, "original_instruction")
+  count = jsoncount(exact, "orders")
+  result = result || '0A0A'x || "Whole set: " || count || " orders. Approval covers every member."
+  do index = 1 to count
+    path = "orders[" || index || "]"
+    result = result || '0A0A'x || "ORDER " || index || ": squadron " || jsonget(exact, path || ".squadron")
+    result = result || '0A'x || "Mission: " || jsonget(exact, path || ".mission") || "; destination " || jsonget(exact, path || ".destination")
+    result = result || '0A'x || "Intent: " || jsonget(exact, path || ".intent")
+    do objective = 1 to jsoncount(exact, path || ".objectives")
+      result = result || '0A'x || "Objective " || objective || ": " || jsonget(exact, path || ".objectives[" || objective || "]")
+    end
+    result = result || '0A'x || "Ammunition reserve: " || jsonget(exact, path || ".constraints.ammunition_reserve")
+    result = result || "; preservation threshold: " || jsonget(exact, path || ".constraints.preservation_threshold")
+    result = result || '0A'x || "Reporting triggers: " || jsonget(exact, path || ".constraints.reporting_triggers")
+    result = result || '0A'x || "Approved disclosures: " || jsoncount(exact, path || ".disclosures")
+    do fragment = 1 to jsoncount(exact, path || ".disclosures")
+      fragment_path = path || ".disclosures[" || fragment || "]"
+      result = result || '0A'x || "Fragment " || jsonget(exact, fragment_path || ".id") || "; ships " || jsonget(exact, fragment_path || ".allowed_ship_ids")
+      result = result || "; sources " || jsonget(exact, fragment_path || ".source_refs")
+      result = result || '0A'x || jsonget(exact, fragment_path || ".text")
+    end
+  end
+  return result
 
 make_frontier_session: procedure = .uisession
   arg id = .string, caps = .uicapabilities
   session = .uisession(id, caps)
   rc = session.add_component("root", .frontier_feature())
-  do index = 1 to 18
-    action = word("interpret approve discard next day pause resume report_earlier report_later order_earlier order_later reports orders staffdesk details text_more text_start board", index)
-    event = "campaign." || action || ".requested"
-    rc = session.register_event(event)
-    rc = session.register_command(.uicommand("campaign." || action, action, "root", event, ""))
+  actions = "interpret approve discard next day pause resume report_earlier report_later order_earlier order_later reports orders staffdesk details text_more text_back text_start board menu compose reply revise review entry_earlier entry_later entry_latest source source_earlier source_later clear"
+  do index = 1 to words(actions)
+    action = word(actions, index)
+    rc = session.register_event("campaign." || action || ".requested")
+    rc = session.register_command(.uicommand("campaign." || action, action, "root", "campaign." || action || ".requested", ""))
   end
   rc = session.register_command(.uicommand("campaign.quit", "quit", "root", "ui.close.requested", "q"))
   rc = session.register_event("campaign.staff.interpreted", '{"response":{"type":"string","required":true,"maxLength":8192}}', "completion")
@@ -39,21 +95,22 @@ frontier_feature: class implements .uicomponent
   _campaign = .frontier_control
   _notice = .string
   _instruction = .string
-  _instruction_at_request = .string
+  _invalid_text = .string
   _invalid_draft = .int
-  _invalid_draft_text = .string
   _revision = .int
   _request_revision = .int
   _staff_pending = .int
   _staff_ticket = .int
   _staff_attempt = .int
-  _proposal_ready = .int
-  _proposal_squad = .int
-  _proposal_mission = .string
-  _proposal_destination = .int
-  _proposal_reason = .string
-  _advice = .string
-  _clarification = .string
+  _reply_to = .int
+  _revise_id = .int
+  _revise_revision = .int
+  _review_id = .int
+  _review_revision = .int
+  _review_armed = .int
+  _review_record = .string
+  _review_content = .string
+  _review_seen = .int
   _paused = .int
   _live_mode = .int
   _clock_pending = .int
@@ -61,42 +118,32 @@ frontier_feature: class implements .uicomponent
   _role_ticket = .int
   _role_attempt = .int
   _remaining = .int
+  _screen = .int
+  _entry_index = .int
   _report_index = .int
   _order_index = .int
-  _detail_page = .int
-  _detail_offset = .int
-  _detail_next_offset = .int
+  _source_entry = .int
+  _source_index = .int
+  _width = .int
+  _height = .int
+  _offset = .int
+  _back_count = .int
+  _back = .int[]
 
   *: factory
     _campaign = .frontier_control()
-    _notice = "Headquarters ready. Write an instruction to the staff."
-    _instruction = ""
-    _instruction_at_request = ""
-    _invalid_draft = 0
-    _invalid_draft_text = ""
-    _revision = 0
-    _request_revision = 0
-    _staff_pending = 0
-    _staff_ticket = 0; _staff_attempt = 0
-    _proposal_ready = 0
-    _proposal_squad = 0
-    _proposal_mission = ""
-    _proposal_destination = 0
-    _proposal_reason = ""
-    _advice = ""
-    _clarification = ""
-    _paused = 1
-    _live_mode = 0
-    _clock_pending = 0
-    _role_busy = 0
-    _role_ticket = 0
-    _role_attempt = 0
-    _remaining = 0
-    _report_index = 0
-    _order_index = 0
-    _detail_page = 0
-    _detail_offset = 1
-    _detail_next_offset = 1
+    _notice = "Ready. Staff opens the command desk."
+    _instruction = ""; _invalid_text = ""; _invalid_draft = 0
+    _revision = 0; _request_revision = 0
+    _staff_pending = 0; _staff_ticket = 0; _staff_attempt = 0
+    _reply_to = 0; _revise_id = 0; _revise_revision = 0
+    _review_id = 0; _review_revision = 0; _review_armed = 0; _review_record = ""
+    _review_content = ""; _review_seen = 1
+    _paused = 1; _live_mode = 0; _clock_pending = 0
+    _role_busy = 0; _role_ticket = 0; _role_attempt = 0; _remaining = 0
+    _screen = 0; _entry_index = 0; _report_index = 0; _order_index = 0
+    _source_entry = 0; _source_index = 0
+    _width = 80; _height = 24; _offset = 1; _back_count = 0
     return
 
   briefing: method = .string
@@ -108,6 +155,39 @@ frontier_feature: class implements .uicomponent
   notice: method = .string
     return _notice
 
+  reset_reader: method = .void
+    _offset = 1; _back_count = 0
+    return
+
+  latest_entry: method = .int
+    return desk_integer(_campaign.conversation_page(0, 1), "total")
+
+  selected_entry: method = .int
+    if _entry_index > 0 then return _entry_index
+    return latest_entry()
+
+  invalidate_target: method = .void
+    exact = _campaign.current_proposal()
+    if jsonget(exact, "status") = "ready" | jsonget(exact, "status") = "pending" then
+      rc = _campaign.invalidate_staff(jsonget(exact, "id") as .int, jsonget(exact, "revision") as .int)
+    _review_armed = 0; _review_id = 0; _review_revision = 0; _review_record = ""
+    _review_content = ""; _review_seen = 1
+    return
+
+  edit_instruction: method = .void
+    arg incoming = .string
+    if incoming = _instruction & \_invalid_draft then return
+    call invalidate_target()
+    _revision = _revision + 1
+    if length(incoming) <= 512 & pos('0A'x, incoming) = 0 & pos('0D'x, incoming) = 0 then do
+      _instruction = incoming; _invalid_text = ""; _invalid_draft = 0
+    end
+    else do
+      _invalid_text = incoming; _invalid_draft = 1
+      _notice = "Invalid draft; old target cancelled. Use one line, at most 512 characters."
+    end
+    return
+
   clock_effect: method = .uieffects
     effects = .uieffects()
     if _paused | _clock_pending | _campaign.outcome() \= "" then return effects
@@ -118,18 +198,16 @@ frontier_feature: class implements .uicomponent
   start_tick: method = .uieffects
     effects = .uieffects()
     if _staff_pending then do
-      _paused = 1
-      _notice = "Staff is preparing a reply. Decide the order before advancing time."
+      _paused = 1; _notice = "Staff pending; time held."
       return effects
     end
-    if _proposal_ready & \_campaign.resolving() then do
-      _paused = 1
-      _notice = "Approve, revise or discard the staff proposal before advancing time."
+    exact = _campaign.current_proposal()
+    if jsonget(exact, "status") = "ready" & \_campaign.resolving() then do
+      _paused = 1; _notice = "Review or discard the proposal first."
       return effects
     end
     if _campaign.outcome() \= "" then do
-      _paused = 1
-      _notice = "Campaign concluded: " || _campaign.outcome()
+      _paused = 1; _notice = "Campaign concluded: " || _campaign.outcome()
       return effects
     end
     if \_campaign.resolving() then rc = _campaign.begin_turn()
@@ -141,8 +219,7 @@ frontier_feature: class implements .uicomponent
     if _campaign.resolving() then do
       request = _campaign.next_request()
       if request = "" then do
-        _paused = 1
-        _notice = _campaign.notice()
+        _paused = 1; _notice = _campaign.notice()
         return effects
       end
       body = .uipayload()
@@ -151,131 +228,158 @@ frontier_feature: class implements .uicomponent
       _role_attempt = jsonget(request, "attempt") as .int
       call effects.add(.uimessage("campaign.role.decide", body, "root", "effect"))
       _role_busy = 1
-      _notice = "Tick " || _campaign.tick() || ": officer decisions resolving. Pause remains available."
+      _notice = "Officer decisions pending; staff remains available."
       return effects
     end
     _notice = _campaign.notice()
     if _remaining > 0 then _remaining = _remaining - 1
     if _campaign.outcome() \= "" then do
-      _paused = 1
-      _notice = "Campaign concluded: " || _campaign.outcome()
+      _paused = 1; _notice = "Campaign concluded: " || _campaign.outcome()
     end
     else if _remaining > 0 & \_paused then return start_tick()
     else if _live_mode & \_paused then return clock_effect()
     else _paused = 1
     return effects
 
+  open_review: method = .void
+    _paused = 1; _live_mode = 0
+    exact = _campaign.current_proposal()
+    if _screen = 1 then do
+      entry = _campaign.conversation_entry(selected_entry())
+      id = desk_integer(entry, "proposal_id")
+      revision = desk_integer(entry, "proposal_revision")
+      if id > 0 & revision > 0 then exact = _campaign.proposal(id, revision)
+    end
+    if exact = "" then do
+      _notice = "No proposal to review."
+      return
+    end
+    _review_id = jsonget(exact, "id") as .int
+    _review_revision = jsonget(exact, "revision") as .int
+    _review_record = exact
+    _review_armed = 0; _review_content = ""; _review_seen = 1
+    _screen = 3
+    call reset_reader()
+    _notice = "Review P" || _review_id || " r" || _review_revision || ": " || jsoncount(exact, "orders") || " orders; " || jsonget(exact, "status")
+    return
+
+  review_current: method = .int
+    if _review_record = "" | _review_id < 1 | _review_revision < 1 | _invalid_draft | _staff_pending then return 0
+    exact = _campaign.current_proposal()
+    return exact = _review_record & jsonget(exact, "status") = "ready"
+
+  after_page: method = .int
+    arg text = .string, offset = .int
+    do row = 1 to max(1, _height - 9)
+      if offset > length(text) then leave
+      last = line_end(text, offset, _width - 2)
+      offset = line_next(text, last)
+    end
+    return offset
+
+  /* Count only contiguous pages of this exact pin. Opening another revision,
+   * changing content or changing viewport starts presentation from the first
+   * page again. view() itself remains read-only. */
+  note_review_page: method = .void
+    if _screen \= 3 | _review_record = "" then return
+    text = content()
+    if text \= _review_content then do
+      _review_content = text; _review_seen = 1; _review_armed = 0
+      call reset_reader()
+    end
+    if \review_current() then do
+      _review_armed = 0; _review_seen = 1
+      return
+    end
+    if _offset <= _review_seen then _review_seen = max(_review_seen, after_page(text, _offset))
+    _review_armed = _review_seen > length(text)
+    return
+
   update: method = .uieffects
     arg event = .uimessage
-    clarification = .string
-    reason = .string
-    reply = .string
-    count = .int
     body = .uipayload
     rc = .int
-    effects = .uieffects()
+    count = .int
+    index = .int
+    reply = .string
+    exact = .string
+    current = .string
     name = event.name()
-    if name = "widget.value.changed" | name = "widget.value.committed" then do
-      if event.body().text("node") = "hq.instruction" then do
-        incoming = event.body().text("value")
-        if length(incoming) <= 512 & pos('0A'x, incoming) = 0 & pos('0D'x, incoming) = 0 then do
-          if incoming \= _instruction then do
-            _instruction = incoming
-            _revision = _revision + 1
-            _proposal_ready = 0
-          end
-          _invalid_draft = 0
-          _invalid_draft_text = ""
+    effects = .uieffects()
+    if name = "ui.viewport.changed" then do
+      if event.body().text("unit") = "cells" then do
+        width = max(32, min(1000, event.body().integer("width")))
+        height = max(10, min(1000, event.body().integer("height")))
+        if width \= _width | height \= _height then do
+          _review_armed = 0; _review_seen = 1; _review_content = ""
+          if _screen = 3 then call reset_reader()
         end
-        else do
-          _revision = _revision + 1
-          _proposal_ready = 0
-          _invalid_draft = 1
-          _invalid_draft_text = left(translate(translate(incoming, "|", '0A'x), "|", '0D'x), 1024)
-          _notice = "Invalid draft; previous proposal cancelled. Use one instruction of at most 512 characters."
-        end
+        _width = width; _height = height
+        _back_count = 0
       end
     end
+    else if name = "widget.value.changed" | name = "widget.value.committed" then do
+      if event.body().text("node") = "hq.instruction" then call edit_instruction(event.body().text("value"))
+    end
     else if name = "campaign.interpret.requested" then do
-      if _instruction = "" then _notice = "Write the instruction before consulting the staff."
-      else if _invalid_draft then _notice = "Correct the invalid draft before consulting the staff."
-      else if _staff_pending then _notice = "Staff is preparing its reply."
+      if _instruction = "" then _notice = "Write an instruction or question."
+      else if _invalid_draft then _notice = "Correct the invalid draft first."
+      else if _staff_pending then _notice = "Staff pending; editing cancels its target."
       else do
-        _paused = 1
-        _live_mode = 0
-        _proposal_ready = 0
-        _clarification = ""
-        _request_revision = _revision
-        _instruction_at_request = _instruction
-        request = _campaign.staff_request(_instruction)
+        request = _campaign.staff_request(_instruction, _reply_to, _revise_id, _revise_revision)
         if request = "" then do
-          _notice = "The staff consultation is already pending."
+          _notice = "Consultation refused; check reply/revision."
           return effects
         end
+        if jsonget(request, "status") = "held" then do
+          _paused = 1; _live_mode = 0; _review_armed = 0
+          _entry_index = desk_integer(request, "entry_id")
+          _screen = 1; _notice = jsonget(request, "message")
+          call reset_reader()
+          return effects
+        end
+        _paused = 1; _live_mode = 0; _review_armed = 0
+        _review_id = 0; _review_revision = 0; _review_record = ""
+        _review_content = ""; _review_seen = 1
+        _request_revision = _revision
         _staff_ticket = jsonget(request, "ticket") as .int
         _staff_attempt = jsonget(request, "attempt") as .int
-        prompt = jsonget(request, "prompt")
+        _entry_index = jsonget(request, "entry_id") as .int
         body = .uipayload()
-        call body.put_text("prompt", prompt)
+        call body.put_text("prompt", jsonget(request, "prompt"))
         call effects.add(.uimessage("campaign.staff.interpret", body, event.target(), "effect"))
         _staff_pending = 1
-        _notice = "Major Ward is considering your instruction. Time paused."
+        _notice = "Staff pending; time paused."
       end
     end
     else if name = "campaign.staff.interpreted" then do
       _staff_pending = 0
       if _request_revision \= _revision then do
         rc = _campaign.fail_staff(_staff_ticket, _staff_attempt)
-        _notice = "Staff reply superseded by your revised instruction."
+        _notice = "Superseded reply; no order can issue."
       end
       else do
-        reply = event.body().text("response")
-        admission = _campaign.accept_staff(_staff_ticket, _staff_attempt, reply)
+        admission = _campaign.accept_staff(_staff_ticket, _staff_attempt, event.body().text("response"))
         if jsonget(admission, "status") = "request" then do
           _staff_attempt = jsonget(admission, "attempt") as .int
           body = .uipayload()
           call body.put_text("prompt", jsonget(admission, "prompt"))
           call effects.add(.uimessage("campaign.staff.interpret", body, event.target(), "effect"))
-          _staff_pending = 1
-          _notice = "Major Ward is consulting the dated headquarters record."
+          _staff_pending = 1; _notice = "Staff consulting the frozen record."
           return effects
         end
         if jsonget(admission, "status") \= "reply" then do
-          _notice = "That staff reply no longer belongs to the current consultation."
+          _notice = "Stale staff reply; no order can issue."
           if jsonget(admission, "status") = "held" then _notice = jsonget(admission, "message")
           return effects
         end
         reply = jsonget(admission, "response")
-        clarification = jsonget(reply, "clarification")
-        if clarification \= "" then do
-          _clarification = left(clarification, 240)
-          _advice = ""
-          _proposal_ready = 0
-          _notice = "Major Ward asks for clarification. Open Staff desk for the full question."
-        end
-        else do
-          _clarification = ""
-          _advice = left(jsonget(reply, "advice"), 280)
-          squad_text = jsonget(reply, "squadron")
-          destination_text = jsonget(reply, "destination")
-          mission = jsonget(reply, "mission")
-          reason = jsonget(reply, "reason")
-          if squad_text = "" & destination_text = "" & _advice \= "" then _notice = "Major Ward's advice is ready; no order was proposed."
-          else if \datatype(squad_text, "W") | \datatype(destination_text, "W") then _notice = "Staff reply needs clarification. Revise the instruction."
-          else do
-            squad = squad_text as .int
-            destination = destination_text as .int
-            if squad < 1 | squad > 2 | destination < 1 | destination > 4 | wordpos(mission, "hold survey mine defend haul withdraw reinforce raid") = 0 | reason = "" | length(reason) > 180 then
-              _notice = "Staff proposal is incomplete. Revise and ask again."
-            else do
-              _proposal_squad = squad
-              _proposal_mission = mission
-              _proposal_destination = destination
-              _proposal_reason = reason
-              _proposal_ready = 1
-              _notice = "Staff proposal ready. Review, approve, revise or discard."
-            end
-          end
+        if jsonget(reply, "clarification") \= "" then _notice = "Clarification ready; reply in the desk."
+        else if jsoncount(reply, "orders") > 0 then _notice = "Proposal ready; open Review before approval."
+        else _notice = "Advice ready; no order proposed."
+        if _screen = 2 then do
+          _screen = 1; _entry_index = jsonget(admission, "entry_id") as .int
+          call reset_reader()
         end
       end
     end
@@ -283,122 +387,149 @@ frontier_feature: class implements .uicomponent
       if left(event.body().text("code"), 5) = "role_" then do
         _role_busy = 0
         rc = _campaign.fail_request(_role_ticket, _role_attempt)
-        _paused = 1
-        _live_mode = 0
-        _notice = "Officer model unavailable: " || left(event.body().text("message"), 160) || ". Tick held; Next retries."
+        _paused = 1; _live_mode = 0
+        _notice = "Officer failed: " || event.body().text("message") || ". Next retries."
       end
       else do
         _staff_pending = 0
         rc = _campaign.fail_staff(_staff_ticket, _staff_attempt)
-        _notice = "Staff unavailable: " || left(event.body().text("message"), 200)
+        _notice = "Staff failed: " || event.body().text("message")
       end
     end
     else if name = "campaign.role.decided" then do
       _role_busy = 0
-      reply = event.body().text("response")
-      decision = _campaign.accept_response(_role_ticket, _role_attempt, reply)
-      if decision = 1 | decision = 2 | decision = 0 then effects = next_role()
-      else if decision = -2 then do
-        _paused = 1
-        _live_mode = 0
-        _notice = _campaign.notice()
+      rc = _campaign.accept_response(_role_ticket, _role_attempt, event.body().text("response"))
+      if rc = 1 | rc = 2 | rc = 0 then effects = next_role()
+      else if rc = -2 then do
+        _paused = 1; _live_mode = 0; _notice = _campaign.notice()
       end
     end
+    else if name = "campaign.review.requested" then call open_review()
     else if name = "campaign.approve.requested" then do
-      if \_proposal_ready then _notice = "No current staff proposal to dispatch."
+      if _screen \= 3 | \_review_armed | \review_current() then _notice = "No reviewed proposal to approve. Page through the complete pinned set."
       else do
-        reason = left(_proposal_reason || "; HQ: " || _instruction_at_request, 240)
-        receipt = _campaign.dispatch_order(_proposal_squad, _proposal_mission, _proposal_destination, reason)
-        if receipt < 0 then _notice = "Order not admitted. Ask staff to clarify or revise the instruction."
-        else do
-          _notice = "Order " || receipt || " dispatched to squadron " || _proposal_squad || ". Delivery remains pending."
-          _proposal_ready = 0
-        end
+        exact = _campaign.current_proposal()
+        if jsonget(exact, "id") \= (_review_id || "") | jsonget(exact, "revision") \= (_review_revision || "") | jsonget(exact, "orders") \= jsonget(_review_record, "orders") then _notice = "Review target changed; approve refused."
+        else if _campaign.approve_proposal(_review_id, _review_revision) \= 1 then _notice = "Approval refused; review again."
+        else _notice = "Whole set approved; delivery pending."
+        _review_armed = 0
+        _review_seen = 1; _review_content = ""
       end
     end
     else if name = "campaign.discard.requested" then do
-      _proposal_ready = 0
-      _notice = "Proposal discarded. Instruction remains editable."
+      if _review_id > 0 then exact = _campaign.proposal(_review_id, _review_revision)
+      else exact = _campaign.current_proposal()
+      if exact = "" then _notice = "No proposal to discard."
+      else if _campaign.discard_proposal(jsonget(exact, "id") as .int, jsonget(exact, "revision") as .int) \= 1 then _notice = "Discard refused; target unchanged."
+      else _notice = "Proposal discarded."
+      _review_armed = 0
     end
-    else if name = "campaign.report_earlier.requested" then do
-      _detail_offset = 1
-      count = jsoncount(_campaign.human_briefing(), "received_reports")
-      if _report_index = 0 then _report_index = count
-      if _report_index > 1 then _report_index = _report_index - 1
-      else _notice = "No earlier received report."
+    else if name = "campaign.revise.requested" then do
+      _paused = 1; _live_mode = 0
+      current = _campaign.current_proposal()
+      if _review_id > 0 then exact = _campaign.proposal(_review_id, _review_revision)
+      else exact = current
+      if exact = "" then _notice = "No proposal to revise."
+      else if jsonget(exact, "id") \= jsonget(current, "id") | jsonget(exact, "revision") \= jsonget(current, "revision") then _notice = "Historical proposal; compose a new instruction."
+      else if wordpos(jsonget(exact, "status"), "pending ready failed invalidated stale") = 0 then _notice = "Closed proposal; compose a new instruction."
+      else do
+        if jsonget(exact, "status") = "ready" | jsonget(exact, "status") = "pending" then do
+          rc = _campaign.invalidate_staff(jsonget(exact, "id") as .int, jsonget(exact, "revision") as .int)
+          if rc \= 1 then do
+            _notice = "Revision target changed; no target cancelled."
+            return effects
+          end
+        end
+        _revise_id = jsonget(exact, "id") as .int
+        _revise_revision = jsonget(exact, "revision") as .int
+        _instruction = jsonget(exact, "original_instruction")
+        _invalid_draft = 0; _invalid_text = ""
+        _review_id = 0; _review_revision = 0; _review_record = ""; _review_armed = 0
+        _review_content = ""; _review_seen = 1
+        _revision = _revision + 1
+        _screen = 2; _notice = "Revise the instruction, then Ask."
+        call reset_reader()
+      end
     end
-    else if name = "campaign.report_later.requested" then do
-      _detail_offset = 1
-      count = jsoncount(_campaign.human_briefing(), "received_reports")
-      if _report_index < count then _report_index = _report_index + 1
-      else _notice = "No later received report."
+    else if name = "campaign.reply.requested" then do
+      _paused = 1; _live_mode = 0
+      _reply_to = selected_entry(); _revise_id = 0; _revise_revision = 0
+      call edit_instruction("")
+      _screen = 2; _notice = "Reply to entry " || _reply_to || "; then Ask."
     end
-    else if name = "campaign.order_earlier.requested" then do
-      _detail_offset = 1
-      count = jsoncount(_campaign.human_briefing(), "sent_orders")
-      if _order_index = 0 then _order_index = count
-      if _order_index > 1 then _order_index = _order_index - 1
-      else _notice = "No earlier dispatched order."
+    else if name = "campaign.compose.requested" then do
+      _paused = 1; _live_mode = 0
+      _reply_to = 0; _revise_id = 0; _revise_revision = 0
+      call edit_instruction("")
+      _screen = 2; _notice = "Type; Enter saves. Tab to Ask."
     end
-    else if name = "campaign.order_later.requested" then do
-      _detail_offset = 1
-      count = jsoncount(_campaign.human_briefing(), "sent_orders")
-      if _order_index < count then _order_index = _order_index + 1
-      else _notice = "No later dispatched order."
+    else if name = "campaign.clear.requested" then call edit_instruction("")
+    else if name = "campaign.entry_earlier.requested" | name = "campaign.entry_later.requested" | name = "campaign.entry_latest.requested" then do
+      count = latest_entry(); index = selected_entry()
+      if name = "campaign.entry_latest.requested" then _entry_index = count
+      else if name = "campaign.entry_earlier.requested" then _entry_index = max(1, index - 1)
+      else _entry_index = min(count, index + 1)
+      _screen = 1
+      call reset_reader()
     end
-    else if name = "campaign.reports.requested" then do
-      _paused = 1
-      _live_mode = 0
-      _detail_page = 4
-      _detail_offset = 1
+    else if name = "campaign.source.requested" then do
+      _paused = 1; _live_mode = 0
+      _source_entry = selected_entry(); _source_index = 1; _screen = 8
+      call reset_reader()
     end
-    else if name = "campaign.orders.requested" then do
-      _paused = 1
-      _live_mode = 0
-      _detail_page = 5
-      _detail_offset = 1
+    else if name = "campaign.source_earlier.requested" | name = "campaign.source_later.requested" then do
+      entry = _campaign.conversation_entry(_source_entry)
+      count = jsoncount(entry, "sources")
+      if name = "campaign.source_earlier.requested" then _source_index = max(1, _source_index - 1)
+      else _source_index = min(count, _source_index + 1)
+      call reset_reader()
     end
-    else if name = "campaign.staffdesk.requested" then do
-      _paused = 1
-      _live_mode = 0
-      _detail_page = 6
-      _detail_offset = 1
+    else if name = "campaign.report_earlier.requested" | name = "campaign.report_later.requested" | name = "campaign.order_earlier.requested" | name = "campaign.order_later.requested" then do
+      briefing = _campaign.human_briefing()
+      if left(name, 15) = "campaign.report" then do
+        count = jsoncount(briefing, "received_reports")
+        if _report_index < 1 then _report_index = count
+        if name = "campaign.report_earlier.requested" then _report_index = max(1, _report_index - 1)
+        else _report_index = min(count, _report_index + 1)
+        _screen = 4
+      end
+      else do
+        count = jsoncount(briefing, "sent_orders")
+        if _order_index < 1 then _order_index = count
+        if name = "campaign.order_earlier.requested" then _order_index = max(1, _order_index - 1)
+        else _order_index = min(count, _order_index + 1)
+        _screen = 5
+      end
+      call reset_reader()
     end
-    else if name = "campaign.details.requested" then do
-      _paused = 1
-      _live_mode = 0
-      _detail_page = _detail_page + 1
-      if _detail_page > 3 then _detail_page = 1
-      _detail_offset = 1
+    else if name = "campaign.text_more.requested" then call more_text()
+    else if name = "campaign.text_back.requested" then call back_text()
+    else if name = "campaign.text_start.requested" then do
+      call reset_reader()
+      _notice = "Text start."
     end
-    else if name = "campaign.text_more.requested" then do
-      if _detail_page > 0 & _detail_next_offset > _detail_offset then _detail_offset = _detail_next_offset
+    else if name = "ui.scrolled" then do
+      if event.body().integer("y") > 0 then call more_text()
+      else if event.body().integer("y") < 0 then call back_text()
     end
-    else if name = "campaign.text_start.requested" then _detail_offset = 1
-    else if name = "campaign.board.requested" then _detail_page = 0
+    else if name = "ui.input.key" then do
+      if event.body().text("key") = "PageDown" then call more_text()
+      else if event.body().text("key") = "PageUp" then call back_text()
+      else if event.body().text("key") = "Home" then call reset_reader()
+    end
     else if name = "campaign.next.requested" then do
-      _paused = 1
-      _live_mode = 0
-      _remaining = 1
-      effects = start_tick()
+      _paused = 1; _live_mode = 0; _remaining = 1; effects = start_tick()
     end
     else if name = "campaign.day.requested" then do
-      _paused = 0
-      _live_mode = 0
-      _remaining = 4
-      effects = start_tick()
+      _paused = 0; _live_mode = 0; _remaining = 4; effects = start_tick()
     end
     else if name = "campaign.pause.requested" then do
-      _paused = 1
-      _live_mode = 0
-      _notice = "Time paused. Orders may be considered before the next tick."
-      if _campaign.resolving() then _notice = "Pause requested; the current officer turn is resolving."
+      _paused = 1; _live_mode = 0; _notice = "Time paused."
+      if _campaign.resolving() then _notice = "Pause requested; current turn continues."
     end
     else if name = "campaign.resume.requested" then do
       if _campaign.outcome() = "" then do
-        _paused = 0
-        _live_mode = 1
-        _notice = "Live ticking resumed. Pause at any time."
+        _paused = 0; _live_mode = 1; _notice = "Live ticking resumed."
         if _campaign.resolving() then effects = next_role()
         else effects = clock_effect()
       end
@@ -406,285 +537,212 @@ frontier_feature: class implements .uicomponent
     else if name = "campaign.clock.pulsed" then do
       _clock_pending = 0
       if \_paused then do
-        _remaining = 1
-        effects = start_tick()
+        _remaining = 1; effects = start_tick()
       end
     end
     else if name = "ui.close.requested" then call effects.add(.uimessage("ui.close", .uipayload(), event.target(), "effect"))
+    else do
+      if name = "campaign.staffdesk.requested" then do
+        _screen = 1
+        if _entry_index = 0 then _entry_index = latest_entry()
+      end
+      else if name = "campaign.reports.requested" then _screen = 4
+      else if name = "campaign.orders.requested" then _screen = 5
+      else if name = "campaign.menu.requested" then _screen = 6
+      else if name = "campaign.details.requested" then _screen = 7
+      else if name = "campaign.board.requested" then _screen = 0
+      else return effects
+      _paused = 1; _live_mode = 0
+      call reset_reader()
+    end
+    call note_review_page()
     return effects
 
-  view: method = .uiview
-    path = .string
-    label = .string
-    count = .int
+  conversation_text: method = .string
+    entry = _campaign.conversation_entry(selected_entry())
+    if jsonget(entry, "error") \= "" then return "No conversation yet. Use Menu, Compose, then Ask staff."
+    result = "Entry #" || jsonget(entry, "id") || " | " || jsonget(entry, "kind") || " | " || jsonget(entry, "author_officer")
+    result = result || '0A'x || "Tick " || jsonget(entry, "tick") || "; reply to #" || jsonget(entry, "reply_to")
+    result = result || '0A'x || "Input: " || jsonget(entry, "input_id") || "; sources " || jsonget(entry, "sources") || '0A0A'x
+    text = jsonget(entry, "text")
+    kind = jsonget(entry, "kind")
+    structured = wordpos(kind, "reply clarification proposal approval refusal news") > 0
+    if structured & jsonvalid(text) = 1 & jsontype(text, "") = "object" then do
+      public = ""
+      if jsonget(text, "message") \= "" then public = jsonget(text, "message")
+      if jsonget(text, "advice") \= "" then public = public || jsonget(text, "advice")
+      if jsonget(text, "clarification") \= "" then public = public || '0A'x || "Clarification: " || jsonget(text, "clarification")
+      if jsontype(text, "packet") = "object" then public = public || '0A'x || "Observed t" || jsonget(text, "packet.observed_tick") || "; dispatched t" || jsonget(text, "packet.dispatched_tick") || "; received t" || jsonget(text, "packet.received_tick")
+      if jsoncount(text, "orders") > 0 then do
+        exact = _campaign.proposal(jsonget(entry, "proposal_id") as .int, jsonget(entry, "proposal_revision") as .int)
+        if exact \= "" then public = public || '0A0A'x || proposal_text(exact)
+      end
+      if public \= "" then text = public
+    end
+    return result || text
+
+  board_text: method = .string
     index = .int
-    selected = .int
-    anchor = .string
-    nav_anchor = .string
-    heading = .string
-    content = .string
-    offset = .int
-    next_offset = .int
-    segment = .int
-    excerpt = .string
     briefing = _campaign.human_briefing()
-    result = .uiview_impl("The Three Claims | Union General Staff")
-    display_instruction = _instruction
-    if _invalid_draft then display_instruction = _invalid_draft_text
-    mode = "PAUSED"
-    if _paused & _campaign.resolving() then mode = "RESOLVING | PAUSE REQUESTED"
-    if \_paused then do
-      mode = "ADVANCING"
-      if _live_mode then mode = "LIVE"
-    end
-    call result.add_statusbar("clock", "Tick " || _campaign.tick() || " / 100 test window   " || mode || "   Score reported " || jsonget(briefing, "score"))
-    if _detail_page = 6 then do
-      call result.add_label("staff-heading", "STAFF | Major Ward | discuss without advancing time", "below", "clock")
-      call result.add_label("staff-notice", left(_notice, 76), "below", "staff-heading")
-      call result.add_label("staff-instruction-label", "Instruction or question (Enter commits; Ask staff sends):", "below", "staff-notice")
-      call result.add_input("hq.instruction", display_instruction, "below", "staff-instruction-label")
-      call result.set_properties("hq.instruction", '{"label":"Instruction or question","maxLength":512,"focus":true}')
-      call result.add_button("staff-ask", "Ask staff", "campaign.interpret", "a", "below", "hq.instruction")
-      heading = "ADVICE | newest reply"
-      if _clarification \= "" then heading = "CLARIFICATION | Major Ward asks"
-      call result.add_label("staff-advice-heading", heading, "below", "staff-ask")
-      content = _advice
-      if _clarification \= "" then content = _clarification
-      if content = "" then content = "No advice yet."
-      anchor = "staff-advice-heading"
-      offset = 1
-      do segment = 1 to 5
-        excerpt = wrap_piece(content, offset, 68)
-        if excerpt = "" then leave
-        next_offset = offset + length(excerpt)
-        do while next_offset <= length(content) & substr(content, next_offset, 1) = " "
-          next_offset = next_offset + 1
-        end
-        if segment = 5 & next_offset <= length(content) then excerpt = left(excerpt, 65) || "..."
-        call result.add_label("staff-advice" || segment, excerpt, "below", anchor)
-        anchor = "staff-advice" || segment
-        offset = next_offset
-      end
-      call result.add_label("staff-proposal-heading", "PROPOSAL | review before dispatch", "below", anchor)
-      content = "No proposed order. Ask a question or give an instruction."
-      if _proposal_ready then content = _proposal_mission || " squadron " || _proposal_squad || " to " || _campaign.system_name(_proposal_destination) || ": " || _proposal_reason
-      anchor = "staff-proposal-heading"
-      offset = 1
-      do segment = 1 to 5
-        excerpt = wrap_piece(content, offset, 68)
-        if excerpt = "" then leave
-        next_offset = offset + length(excerpt)
-        do while next_offset <= length(content) & substr(content, next_offset, 1) = " "
-          next_offset = next_offset + 1
-        end
-        if segment = 5 & next_offset <= length(content) then excerpt = left(excerpt, 65) || "..."
-        call result.add_label("staff-proposal" || segment, excerpt, "below", anchor)
-        anchor = "staff-proposal" || segment
-        offset = next_offset
-      end
-      call result.add_button("staff-dispatch", "Dispatch order", "campaign.approve", "o", "below", anchor)
-      call result.add_button("staff-discard", "Discard proposal", "campaign.discard", "x", "right", "staff-dispatch")
-      call result.add_button("staff-board", "Return to board", "campaign.board", "b", "below", "staff-dispatch")
-      call result.add_button("staff-files", "Read full files", "campaign.details", "f", "right", "staff-board")
-      call result.add_button("quit", "Quit", "campaign.quit", "q", "below", "staff-board")
-      return result
-    end
-    if _detail_page > 0 then do
-      heading = ""
-      content = ""
-      count = 0
-      selected = 0
-      if _detail_page = 1 then do
-        heading = "Player's instruction to Major Ward"
-        content = display_instruction
-      end
-      else if _detail_page = 2 then do
-        heading = "Major Ward's advice"
-        content = _advice
-        if _clarification \= "" then do
-          heading = "Major Ward's clarification question"
-          content = _clarification
-        end
-      end
-      else if _detail_page = 3 then do
-        heading = "Proposed order"
-        if _proposal_ready then content = _proposal_mission || " squadron " || _proposal_squad || " to " || _campaign.system_name(_proposal_destination) || ": " || _proposal_reason
-      end
-      else if _detail_page = 4 then do
-        heading = "Received reports | observation, dispatch, receipt"
-        count = jsoncount(briefing, "received_reports")
-        selected = _report_index
-        if selected < 1 | selected > count then selected = count
-        if selected > 0 then do
-          path = "received_reports[" || selected || "]"
-          content = "Report " || selected || " of " || count || " from squadron " || jsonget(briefing, path || ".squadron")
-          content = content || "; observed t" || jsonget(briefing, path || ".observed_tick") || ", sent t" || jsonget(briefing, path || ".dispatched_tick")
-          content = content || ", received t" || jsonget(briefing, path || ".received_tick") || ". " || jsonget(briefing, path || ".text")
-          content = content || " Reporting reason: " || jsonget(briefing, path || ".reason")
-        end
-      end
-      else do
-        heading = "Dispatched orders | pending is not delivered"
-        count = jsoncount(briefing, "sent_orders")
-        selected = _order_index
-        if selected < 1 | selected > count then selected = count
-        if selected > 0 then do
-          path = "sent_orders[" || selected || "]"
-          content = "Order " || jsonget(briefing, path || ".id") || " of " || count || " to squadron " || jsonget(briefing, path || ".squadron")
-          content = content || "; sent t" || jsonget(briefing, path || ".sent_tick") || ", status " || jsonget(briefing, path || ".status")
-          content = content || ". Mission " || jsonget(briefing, path || ".mission") || " at " || _campaign.system_name(jsonget(briefing, path || ".destination") as .int)
-          content = content || ". " || jsonget(briefing, path || ".text") || " Intent: " || jsonget(briefing, path || ".reason")
-        end
-      end
-      if content = "" then content = "No entry yet."
-      call result.add_label("detail-heading", heading, "below", "clock")
-      call result.add_label("detail-notice", left(_notice, 76), "below", "detail-heading")
-      anchor = "detail-notice"
-      if _detail_page >= 4 then do
-        first = max(1, selected - 2)
-        last = min(count, first + 3)
-        do index = first to last
-          path = "received_reports[" || index || "]"
-          docket = "Report " || index || " squad " || jsonget(briefing, path || ".squadron") || " seen t" || jsonget(briefing, path || ".observed_tick") || " received t" || jsonget(briefing, path || ".received_tick")
-          if _detail_page = 5 then do
-            path = "sent_orders[" || index || "]"
-            docket = "Order " || index || " squad " || jsonget(briefing, path || ".squadron") || " " || jsonget(briefing, path || ".mission") || " " || jsonget(briefing, path || ".status")
-          end
-          if index = selected then docket = "> " || docket
-          else docket = "  " || docket
-          call result.add_label("docket" || index, docket, "below", anchor)
-          anchor = "docket" || index
-        end
-      end
-      offset = _detail_offset
-      do segment = 1 to 9
-        excerpt = wrap_piece(content, offset, 68)
-        if excerpt = "" then leave
-        call result.add_label("detail" || segment, excerpt, "below", anchor)
-        anchor = "detail" || segment
-        offset = offset + length(excerpt)
-        do while offset <= length(content) & substr(content, offset, 1) = " "
-          offset = offset + 1
-        end
-      end
-      _detail_next_offset = offset
-      nav_anchor = anchor
-      if offset <= length(content) then do
-        call result.add_button("detail-more", "More text", "campaign.text_more", "+", "below", anchor)
-        nav_anchor = "detail-more"
-      end
-      if _detail_offset > 1 then do
-        if nav_anchor = anchor then do
-          call result.add_button("detail-start", "Start text", "campaign.text_start", "-", "below", anchor)
-          nav_anchor = "detail-start"
-        end
-        else call result.add_button("detail-start", "Start text", "campaign.text_start", "-", "right", "detail-more")
-      end
-      if _detail_page = 4 then do
-        call result.add_button("detail-next", "Earlier report", "campaign.report_earlier", "[", "below", nav_anchor)
-        call result.add_button("detail-later", "Later report", "campaign.report_later", "]", "right", "detail-next")
-      end
-      else if _detail_page = 5 then do
-        call result.add_button("detail-next", "Earlier order", "campaign.order_earlier", "[", "below", nav_anchor)
-        call result.add_button("detail-later", "Later order", "campaign.order_later", "]", "right", "detail-next")
-      end
-      else call result.add_button("detail-next", "Next staff file", "campaign.details", "f", "below", nav_anchor)
-      call result.add_button("detail-board", "Return to board", "campaign.board", "b", "below", "detail-next")
-      if _detail_page = 3 & _proposal_ready then do
-        call result.add_button("detail-dispatch", "Dispatch this order", "campaign.approve", "o", "below", "detail-board")
-        call result.add_button("detail-discard", "Discard proposal", "campaign.discard", "x", "right", "detail-dispatch")
-        call result.add_button("quit", "Quit", "campaign.quit", "q", "below", "detail-dispatch")
-      end
-      else call result.add_button("quit", "Quit", "campaign.quit", "q", "below", "detail-board")
-      return result
-    end
-    call result.add_label("map", "ASTER [Union] ==> KESTREL / NADIR / HALLOW <== VEY [League]", "below", "clock")
-    enemy_count = 0
-    latest_contact = -1
-    do index = 1 to jsoncount(briefing, "ships")
-      path = "ships[" || index || "]"
-      if jsonget(briefing, path || ".side") \= "2" then iterate
-      enemy_count = enemy_count + 1
-      latest_contact = max(latest_contact, jsonget(briefing, path || ".observed_tick") as .int)
-    end
-    intel = "League baseline: 2 squadrons, 6 mobile hulls; " || enemy_count || " reported contacts"
-    if enemy_count > 0 then intel = intel || ", newest observed t" || latest_contact
-    call result.add_label("intel", intel, "below", "map")
-    anchor = "intel"
+    path = .string
+    traffic_path = .string
+    result = "ASTER(1) ==> KESTREL(2) / NADIR(3) / HALLOW(4) <== VEY(5)" || '0A'x || "Union headquarters disposition"
+    result = result || '0A'x || "Reported score: " || jsonget(briefing, "score") || "; " || jsonget(briefing, "score_basis")
+    result = result || '0A'x || "Reserve fuel " || jsonget(briefing, "resources.fuel") || ", ammunition " || jsonget(briefing, "resources.ammo") || ", repair " || jsonget(briefing, "resources.repair") || ", refit " || jsonget(briefing, "resources.refit")
     do site = 1 to 3
       path = "sites[" || site || "]"
-      label = word("Kestrel Nadir Hallow", site) || ": " || jsonget(briefing, path || ".estimate")
-      yield = jsonget(briefing, path || ".yield")
-      if yield \= "" then label = label || ", surveyed yield " || yield || " at t" || jsonget(briefing, path || ".observed_tick")
-      call result.add_label("site" || site, label, "below", anchor)
-      anchor = "site" || site
+      result = result || '0A'x || word("Kestrel Nadir Hallow", site) || ": " || jsonget(briefing, path || ".estimate")
+      if jsonget(briefing, path || ".yield") \= "" then result = result || "; yield " || jsonget(briefing, path || ".yield") || " observed t" || jsonget(briefing, path || ".observed_tick")
     end
     do squad = 1 to 2
       path = "squadrons[" || squad || "]"
-      home_count = 0; departed_count = 0; home_tick = 0; departure_tick = 0
-      do traffic_index = 1 to jsoncount(briefing, "home_traffic")
-        traffic_path = "home_traffic[" || traffic_index || "]"
-        traffic_ship = jsonget(briefing, traffic_path || ".ship") as .int
-        if traffic_ship < (squad - 1) * 3 + 1 | traffic_ship > squad * 3 then iterate
+      home = 0; departed = 0; home_tick = 0; departed_tick = 0
+      do index = 1 to jsoncount(briefing, "home_traffic")
+        traffic_path = "home_traffic[" || index || "]"
+        ship = jsonget(briefing, traffic_path || ".ship") as .int
+        if ship < (squad - 1) * 3 + 1 | ship > squad * 3 then iterate
         if jsonget(briefing, traffic_path || ".status") = "in_system" then do
-          home_count = home_count + 1
-          home_tick = max(home_tick, jsonget(briefing, traffic_path || ".observed_tick") as .int)
+          home = home + 1; home_tick = max(home_tick, jsonget(briefing, traffic_path || ".observed_tick") as .int)
         end
         else do
-          departed_count = departed_count + 1
-          departure_tick = max(departure_tick, jsonget(briefing, traffic_path || ".observed_tick") as .int)
+          departed = departed + 1; departed_tick = max(departed_tick, jsonget(briefing, traffic_path || ".observed_tick") as .int)
         end
       end
-      label = jsonget(briefing, path || ".name") || ": last confirmed " || _campaign.system_name(jsonget(briefing, path || ".system") as .int) || " t" || jsonget(briefing, path || ".observed_tick")
-      label = label || "; local " || home_count || " home"
-      if home_count > 0 then label = label || " t" || home_tick
-      if departed_count > 0 then label = label || ", " || departed_count || " departed t" || departure_tick
-      call result.add_label("squad" || squad, label, "below", anchor)
-      anchor = "squad" || squad
+      result = result || '0A0A'x || jsonget(briefing, path || ".name") || ": last confirmed " || _campaign.system_name(jsonget(briefing, path || ".system") as .int) || " t" || jsonget(briefing, path || ".observed_tick")
+      result = result || "; local " || home || " home t" || home_tick || ", " || departed || " departed t" || departed_tick
     end
-    orders = jsoncount(briefing, "sent_orders")
-    label = "Orders dispatched: " || orders
-    if orders > 0 then do
-      path = "sent_orders[" || orders || "]"
-      label = label || "; latest squadron " || jsonget(briefing, path || ".squadron")
-      label = label || " " || jsonget(briefing, path || ".status")
+    result = result || '0A0A'x || "Orders issued: " || jsoncount(briefing, "sent_orders") || "; received reports: " || jsoncount(briefing, "received_reports")
+    result = result || '0A'x || "League baseline: 2 squadrons, 6 mobile hulls. Received enemy observations:"
+    do index = 1 to jsoncount(briefing, "ships")
+      path = "ships[" || index || "]"
+      if jsonget(briefing, path || ".side") = "2" then result = result || '0A'x || jsonget(briefing, path || ".name") || " observed t" || jsonget(briefing, path || ".observed_tick") || " at system " || jsonget(briefing, path || ".system")
     end
-    call result.add_label("orders", label, "below", anchor)
-    count = jsoncount(briefing, "received_reports")
-    selected = _report_index
-    if selected < 1 | selected > count then selected = count
-    label = "Received reports: " || count || " (" || selected || ")"
-    if selected > 0 then do
-      path = "received_reports[" || selected || "]"
-      label = label || " squad " || jsonget(briefing, path || ".squadron") || " t" || jsonget(briefing, path || ".observed_tick")
-      label = label || "->" || jsonget(briefing, path || ".received_tick")
-      label = label || ": " || left(jsonget(briefing, path || ".text"), 42)
-      if selected < count then label = label || " (" || count - selected || " newer)"
+    return result
+
+  content: method = .string
+    if _screen = 0 then return board_text()
+    if _screen = 1 then return conversation_text()
+    if _screen = 3 then do
+      if _review_record = "" then return "No pinned proposal. Open Review explicitly before approving."
+      current = _campaign.proposal(_review_id, _review_revision)
+      return "Current state: " || jsonget(current, "status") || '0A'x || proposal_text(_review_record)
     end
-    call result.add_label("reports", label, "below", "orders")
-    call result.add_button("orders-nav", "View orders", "campaign.orders", "v", "below", "reports")
-    call result.add_button("reports-nav", "View reports", "campaign.reports", "m", "right", "orders-nav")
-    advice_summary = _advice
-    if _clarification \= "" then advice_summary = "Question: " || _clarification
-    if length(advice_summary) > 56 then advice_summary = left(advice_summary, 53) || "..."
-    call result.add_label("advice", "Major Ward: " || advice_summary, "below", "orders-nav")
-    call result.add_label("notice", left(_notice, 76), "below", "advice")
-    call result.add_label("instruction-label", "Instruction to staff:", "below", "notice")
-    call result.add_input("hq.instruction", display_instruction, "right", "instruction-label")
-    call result.set_properties("hq.instruction", '{"label":"Instruction to staff","maxLength":512,"focus":true}')
-    call result.add_button("interpret", "Ask staff", "campaign.interpret", "a", "below", "instruction-label")
-    proposal = "No proposed order"
-    if _proposal_ready then do
-      proposal = "Proposed: " || _proposal_mission || " squadron " || _proposal_squad || " to " || _campaign.system_name(_proposal_destination) || "; " || _proposal_reason
-      if length(proposal) > 76 then proposal = left(proposal, 73) || "..."
+    if _screen = 7 then do
+      if _invalid_draft then return "Invalid composer value:" || '0A'x || _invalid_text
+      return "Composer text; reply to #" || _reply_to || "; revise P" || _revise_id || " r" || _revise_revision || '0A'x || _instruction
     end
-    call result.add_label("proposal", proposal, "below", "interpret")
-    call result.add_button("approve", "Dispatch order", "campaign.approve", "o", "below", "proposal")
-    call result.add_button("discard", "Discard proposal", "campaign.discard", "x", "right", "approve")
-    call result.add_button("next", "Next 6 hours", "campaign.next", "n", "below", "approve")
-    call result.add_button("day", "Next day", "campaign.day", "d", "right", "next")
-    call result.add_button("pause", "Pause", "campaign.pause", "p", "below", "next")
-    call result.add_button("resume", "Resume live", "campaign.resume", "r", "right", "pause")
-    call result.add_button("quit", "Quit", "campaign.quit", "q", "below", "pause")
-    call result.add_button("details", "Staff desk", "campaign.staffdesk", "f", "right", "quit")
+    if _screen = 8 then do
+      entry = _campaign.conversation_entry(_source_entry)
+      if _source_index < 1 | _source_index > jsoncount(entry, "sources") then return "No source links on this exchange."
+      source = jsonget(entry, "sources[" || _source_index || "]") as .int
+      receipt = _campaign.conversation_source(_source_entry, source)
+      if jsonget(receipt, "error") \= "" then return "Source unavailable for this exchange."
+      packet = jsonget(receipt, "data")
+      return "Exchange #" || _source_entry || "; HQ receipt #" || source || '0A'x || "Observed t" || jsonget(packet, "observed_tick") || "; dispatched t" || jsonget(packet, "dispatched_tick") || "; received t" || jsonget(packet, "received_tick") || '0A'x || "Received record:" || '0A'x || packet
+    end
+    briefing = _campaign.human_briefing()
+    name = "received_reports"; index = _report_index; heading = "Report"
+    if _screen = 5 then do
+      name = "sent_orders"; index = _order_index; heading = "Order"
+    end
+    count = jsoncount(briefing, name)
+    if count < 1 then return "No " || name || " yet."
+    if index < 1 | index > count then index = count
+    return heading || " " || index || " of " || count || '0A'x || jsonget(briefing, name || '[' || index || ']')
+
+  more_text: method = .void
+    if _screen = 2 | _screen = 6 then return
+    text = content(); offset = after_page(text, _offset)
+    if offset <= length(text) & offset > _offset then do
+      _back_count = _back_count + 1; _back[_back_count] = _offset; _offset = offset
+      _notice = "Text page; Back / More."
+    end
+    else _notice = "End of text. Back returns a page."
+    return
+
+  back_text: method = .void
+    if _back_count > 0 then do
+      _offset = _back[_back_count]; _back_count = _back_count - 1
+    end
+    else _offset = 1
+    return
+
+  view: method = .uiview
+    anchor = .string
+    value = .string
+    text = .string
+    offset = .int
+    last = .int
+    excerpt = .string
+    label = .string
+    action = .string
+    key = .string
+    result = .uiview_impl("The Three Claims | Union HQ")
+    mode = "PAUSED"
+    if _campaign.resolving() then mode = "RESOLVING"
+    else if \_paused then mode = "ADVANCING"
+    if _live_mode & \_paused then mode = "LIVE"
+    call result.add_statusbar("clock", "Tick " || _campaign.tick() || " | " || mode)
+    call result.add_label("notice", _notice, "below", "clock")
+    if _screen = 2 then do
+      call result.add_label("composer-context", "Reply #" || _reply_to || "; revise P" || _revise_id || " r" || _revise_revision, "below", "notice")
+      value = _instruction
+      if _invalid_draft then value = _invalid_text
+      call result.add_input("hq.instruction", value, "below", "composer-context")
+      call result.set_properties("hq.instruction", '{"label":"Instruction; Enter saves, Ask sends","maxLength":512,"focus":true}')
+      anchor = button_pair(result, "compose-send", "Ask a", "interpret", "a", "Clear c", "clear", "c", "hq.instruction")
+      anchor = button_pair(result, "compose-menu", "Chat f", "staffdesk", "f", "Menu m", "menu", "m", anchor)
+      anchor = button_pair(result, "compose-exit", "Board b", "board", "b", "Quit q", "quit", "q", anchor)
+      return result
+    end
+    if _screen = 6 then do
+      anchor = button_pair(result, "menu-staff", "Compose a", "compose", "a", "Chat f", "staffdesk", "f", "notice")
+      anchor = button_pair(result, "menu-review", "Review v", "review", "v", "Reports m", "reports", "m", anchor)
+      anchor = button_pair(result, "menu-orders", "Orders o", "orders", "o", "Day d", "day", "d", anchor)
+      anchor = button_pair(result, "menu-files", "Draft t", "details", "t", "Source s", "source", "s", anchor)
+      anchor = button_pair(result, "menu-exit", "Board b", "board", "b", "Quit q", "quit", "q", anchor)
+      return result
+    end
+    text = content(); offset = _offset; anchor = "notice"
+    do segment = 1 to max(1, _height - 9)
+      excerpt = ""
+      if offset <= length(text) then do
+        last = line_end(text, offset, _width - 2)
+        excerpt = substr(text, offset, max(0, last - offset + 1))
+        offset = line_next(text, last)
+      end
+      call result.add_label("detail" || segment, excerpt, "below", anchor)
+      anchor = "detail" || segment
+    end
+    anchor = button_pair(result, "text-nav", "Back -", "text_back", "-", "More +", "text_more", "+", anchor)
+    if _screen = 0 then do
+      anchor = button_pair(result, "board-staff", "Staff f", "staffdesk", "f", "Menu m", "menu", "m", anchor)
+      anchor = button_pair(result, "board-step", "Next n", "next", "n", "Pause p", "pause", "p", anchor)
+      anchor = button_pair(result, "board-live", "Live r", "resume", "r", "Quit q", "quit", "q", anchor)
+    end
+    else if _screen = 1 then do
+      anchor = button_pair(result, "entry-nav", "Older [", "entry_earlier", "[", "Newer ]", "entry_later", "]", anchor)
+      anchor = button_pair(result, "entry-act", "Reply a", "reply", "a", "Review v", "review", "v", anchor)
+      anchor = button_pair(result, "entry-exit", "Menu m", "menu", "m", "Quit q", "quit", "q", anchor)
+    end
+    else if _screen = 3 then do
+      label = "Review v"; action = "review"; key = "v"
+      if review_current() then do
+        label = "Read +"; action = "text_more"; key = "+"
+      end
+      if _review_armed & review_current() then do
+        label = "Approve o"; action = "approve"; key = "o"
+      end
+      anchor = button_pair(result, "proposal-act", label, action, key, "Revise e", "revise", "e", anchor)
+      anchor = button_pair(result, "proposal-drop", "Discard x", "discard", "x", "Menu m", "menu", "m", anchor)
+      anchor = button_pair(result, "proposal-exit", "Board b", "board", "b", "Quit q", "quit", "q", anchor)
+    end
+    else do
+      if _screen = 4 then anchor = button_pair(result, "report-nav", "Older [", "report_earlier", "[", "Newer ]", "report_later", "]", anchor)
+      else if _screen = 5 then anchor = button_pair(result, "order-nav", "Older [", "order_earlier", "[", "Newer ]", "order_later", "]", anchor)
+      else if _screen = 8 then anchor = button_pair(result, "source-nav", "Older [", "source_earlier", "[", "Newer ]", "source_later", "]", anchor)
+      else anchor = button_pair(result, "draft-act", "Compose a", "compose", "a", "Review v", "review", "v", anchor)
+      anchor = button_pair(result, "file-menu", "Chat f", "staffdesk", "f", "Menu m", "menu", "m", anchor)
+      anchor = button_pair(result, "file-exit", "Board b", "board", "b", "Quit q", "quit", "q", anchor)
+    end
     return result
