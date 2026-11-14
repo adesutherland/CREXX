@@ -2,6 +2,12 @@
 
 This document describes the architecture and internal logic of the modular code generator for the cREXX compiler (`rxc`), which is split into functional modules.
 
+The current VALUE/LIVE lowering is qualified under
+[RECV](../../research/level-l/toolchain/PLAN.md#current-action--receiver-and-argument-semantics).
+That action also owns the reviewed, unapproved argument-copy-elimination
+candidate. Review recommends deferral; neither that decision nor an ingress
+borrowing implementation is selected. Current lowering remains the baseline.
+
 ## 1. High-Level Execution Flow
 
 The emission process transforms the validated Abstract Syntax Tree (AST) into cREXX Assembly (`.rxas`). It is initiated by the `emit()` function (in `rxcp_emit_core.c`) and consists of two primary passes using the standard `ast_wlkr` mechanism.
@@ -169,13 +175,13 @@ The VM calling convention is register-by-reference for all procedure calls. User
 
 Current rules:
 
-- `.ref` / `ARG expose ...` formals alias the incoming argument register and must be able to update the caller-visible value.
-- Plain by-value formals must preserve caller-visible state if the callee writes to the formal.
-- `mark_const_args()` in [`compiler/rxcp_opt.c`](../rxcp_opt.c) marks by-value formals as `is_const_arg` when the formal symbol is provably read-only inside the callee. Those formals may safely share the incoming register in both `-n` and optimised builds.
-- Writable by-value formals still require an isolated local register. The emitter materialises that copy in the `ARG` case in [`compiler/rxcpemit.c`](../rxcpemit.c).
+- Implicit METHOD receivers and `ARG expose ...` formals use live selected caller storage. Explicit references/native handles retain their declared sharing semantics.
+- Plain VALUE actuals retain independent evaluated values before later actuals or callee effects can change the source. Fresh owned results may already supply that capture.
+- `mark_const_args()` in [`compiler/rxcp_opt.c`](../rxcp_opt.c) supplies the `is_const_arg` effect hint. It does not authorize borrowing caller storage or sharing ingress under the current lowering.
+- Plain VALUE formals use private local storage even when read-only. The `ARG` emitter in [`compiler/rxcpemit.c`](../rxcpemit.c) retains COPY/SWAP ingress; the existing scalar overwrite-before-first-read proof may omit an unused ingress copy.
 - Status partitions are centralized in [`binutils/include/rxflags.h`](../../binutils/include/rxflags.h). `REGTP_VAL` is `0x00000100`, and `REGTP_NOTSYM` is `0x00000200`; the low byte is VM-private, while the remainder of that former compiler byte is a separate protected language band. Compiler call setup must preserve it.
-- For large values (strings, arrays, objects, binaries), `REGTP_NOTSYM` means the actual argument is not backed by a caller-visible symbol. In that case the callee may reuse or swap the incoming register instead of copying, because there is no caller binding to preserve.
-- For small values (`.int`, `.float`, booleans), the emitter always copies writable by-value formals. That is an intentional cost tradeoff: copying is cheaper than propagating and checking a "non-symbol temporary" flag for those types.
+- For large values (strings, arrays, objects, binaries), an owned caller capture carries `REGTP_NOTSYM`. The callee can swap that private value into its formal instead of cloning it again; other ingress is copied defensively.
+- Small VALUE formals use typed copies unless the existing overwrite-before-read proof discharges the ingress value. Read-only classification alone does not remove this work.
 
 This is semantic copy elision, not a change in language semantics. Any optimisation is valid only if the caller still observes pass-by-value behaviour.
 
@@ -202,13 +208,10 @@ counted path and its snapshots. Fixed calls do not change NR-06 register
 affinity, frame allocation/recycling, pass-by-value isolation, `.ref`, optional
 argument, signal, or return semantics.
 
-Counted calls inside a canonical `UNTIL` end-check allocate a contiguous
-argument window disjoint from caller-owned symbols. The ordinary NR-06
-affinity could place a loop-carried symbol in that frame; an optimized
-controlled-DO reproducer then lost its captured BY value after the first
-iteration. Other counted calls retain affinity. Widening this end-check rule
-needs a separate proof because removing affinity for every call made an
-existing optimized WHILE loop fail to terminate.
+VALUE argument slots are reserved before evaluating descendants and remain
+disjoint from caller-visible symbols. Each converted actual is captured before
+the next actual executes. LIVE actuals retain their once-selected storage,
+using existing balanced LINK/UNLINK where a physical call slot needs it.
 
 The serialized forms require RXBIN 007 feature bit
 `RXBIN007_FEATURE_FIXED_CALLS`. RXAS/RXLINK derive that bit from the emitted

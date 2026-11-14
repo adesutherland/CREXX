@@ -221,6 +221,38 @@ for residual assessment and the owning verdict. This is a local research
 checkpoint; wider acceptance/platform proof and typed attribute implementation
 remain pending.
 
+**Reviewed compiler candidate — unapproved; recommendation: DEFER.**
+Retaining current correctness and the qualified source repairs is an explicit
+option. Review found no demonstrated link from the proposed facts to the
+remaining runtime/memory gap. The real cross-module LIVE-self `result.text`
+has no inline template; full actual-tool coverage and benefit are unproved.
+Native effects, aliases, entry/status behavior and imported/raw compatibility
+would form a substantial compiler project. Adrian has not selected deferral or
+accepted the residual; AC08/STEP07 remain open and AC09/10 remain todo.
+
+The durable concept is per-root/component MayWrite and expression-frontier
+preservation in existing `rxcp_flow`, distinguishing owned descendants/shared
+targets from escape, identity, lifetime and presence. One demand-driven,
+bounded SCC/revision summary owner would support a shared
+LIVE/SNAPSHOT/TRANSFER/BORROW plan across call routes, including automatic
+private last-use transfer. Preserve incoming source only through the selected
+lowering's last required read: early caller capture, sole safe callee ingress
+COPY, or stable read-only borrow; owned capture retains NOTSYM/SWAP.
+
+The contract choice remains explicit: readonly/noescape/nonidentity/non-status
+ingress sharing requires a caller capture/stability convention for old/raw
+callers too. A private prepared entry per exact body is the compatibility
+alternative, not a default. No new instruction, layout, disposable bit or
+metadata transport is assumed. This review selects no ABI migration,
+implementation, experiment, L-in-native embedding or unused L API.
+
+Reopen only for an attributable material remaining copy site that bounded
+existing/new facts can demonstrably eliminate. The original generic
+`binsubstr(source,starts[at]+1,finishes[at]-starts[at])` on a private stable source,
+including an admitted imported template, remains a concrete witness: retain a real CALL without a
+whole-source BCOPY or SETTP through borrowed storage. Its full consumer route
+must be demonstrated before an implementation or speed claim.
+
 After the actual-tool regression repair and its accepted comparison, introduce the user-selected
 one-based `igetattr1`/`fgetattr1`/`sgetattr1` and
 `isetattr1`/`fsetattr1`/`ssetattr1` family with compiler emission. Review the exact

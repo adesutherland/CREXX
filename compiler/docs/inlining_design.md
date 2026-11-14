@@ -38,7 +38,11 @@ contract; an unsupported rewrite keeps the correct ordinary call.
 Removing receiver snapshots is not a general runtime or compiler-throughput
 guarantee. Required ordinary-value captures and their register lifetimes have
 separate costs. An adverse end-to-end result needs causal profiling before a
-performance claim; this correctness repair selects no additional tuning.
+performance claim. The reviewed compiler argument-copy-elimination candidate in
+[RECV](../../research/level-l/toolchain/PLAN.md#current-action--receiver-and-argument-semantics)
+is unapproved, with a recommendation to defer pending attributable benefit.
+Deferral and residual acceptance remain Adrian's decisions; current ingress
+copying and the qualified source repairs remain the baseline.
 
 ## Current Strategy
 
@@ -1311,9 +1315,10 @@ therefore survive inlining without a defensive source copy. Helpers such as
 `substcut` / `dropchar` still mutate string contents. Real calls get a frame
 boundary and argument binding semantics, so inlining those writes must preserve
 the boundary by proving the affected register is callee-local or by
-materialising the ordinary by-value copy. Return handling remains unchanged:
-the VM moves true local return values and copies potentially aliased return
-values, carrying logical contents but no hidden cursor metadata.
+materialising the ordinary by-value copy. `RET_REG` retains COPY-equivalent
+return ownership, including for a true local source; it does not move that
+source. Returned values carry logical contents but no hidden string cursor
+metadata.
 
 Getter/setter-style methods that do not use these aliasing instructions should
 remain inlineable. Cross-file inlining should inherit the same rule: do not
