@@ -214,6 +214,20 @@ flag partition.
 
 ## Receiver Storage
 
+A METHOD receiver implicitly uses the same live EXPOSE passing mode as an
+explicit `ARG expose` formal. Its selection is evaluated once in normal call
+order; the method then reads or writes that selected storage. Whole-value
+replacement or mutation through a global alias or a legal signal handler is
+visible to the method. This applies even when the method body only reads the
+receiver: calling a method a getter does not make its receiver const.
+
+Copying a receiver and writing it back after the body does not implement this
+contract. Ordinary plain arguments still capture values at their own argument
+evaluation points. In particular, invoking a mutating method on a plain object
+formal changes that formal's private value, including its owned nested state,
+without changing the caller's object. Explicit reference/native-handle values
+keep their declared sharing semantics.
+
 Inside a method, unqualified attribute and method names are resolved against
 the current receiver where the member exists. For example, `call clear()` calls
 the receiver's `clear` method, and `rc = append(value)` calls the receiver's

@@ -506,19 +506,22 @@ Recent observations from the RexxScript evaluator refactor:
   and deliberately path-independent, so an early `return` or mutually
   exclusive branch does not suppress it; use an explicit declaration when the
   separate binding is intentional.
-- Passing an object to a helper after a mutating method call, or passing a
-  mutated-object method call inline as an argument, may expose stale state in
-  some Level B paths. Snapshot state inside the owning method when correctness
-  depends on the just-mutated object, and raise a focused language/runtime issue.
+- METHOD receivers and explicit `ARG expose` formals use one live-storage
+  passing mode. Plain arguments capture values at their own evaluation points,
+  including owned nested objects/arrays. Read-only formal use is not enough to
+  borrow caller storage; aliases, later actuals and signal handlers can change
+  it. Explicit references/native handles keep their declared sharing.
 - A mutating same-receiver helper can be called as a statement, such as
   `call clear()`, when the return value is not needed. It can also return a
   scalar for assignment into a receiver attribute, such as
   `root = rebalance(root)`. The optimizer must preserve normal call ordering:
-  evaluate the callee return expression, copy the mutated receiver back, then
-  assign the returned value into the caller target. The regression test
-  `inline_test_mutating_method_scalar_attr_return` covers this order. If an
-  older beta 3 WIP build shows stale receiver copyback behavior, split through a
-  local as a temporary diagnostic workaround:
+  operate on the live receiver, evaluate the callee return expression, then
+  assign that returned value into the caller target. The regression test
+  `inline_test_mutating_method_scalar_attr_return` covers the ordering duty.
+  Existing receiver-copyback and stale-state paths are compiler defects under
+  the [RECV repair](../../research/level-l/toolchain/PLAN.md#current-action--receiver-and-argument-semantics),
+  not a language requirement. Splitting through a local can diagnose an old
+  implementation without redefining receiver semantics:
 
 ```rexx
   next_root = rebalance(root)
@@ -550,13 +553,15 @@ update: procedure
 Keep validity/disabled guards before calling a helper that dereferences an
 optional reference. The owning validator is `compiler/rxcp_val_type.c`.
 
-For hot read-only getters on a large owner, inspect the bootstrap RXAS. An
-implicit-self inline in a compound expression can materialize the complete
-receiver before its scalar read. Inside an instance method, an explicit local
+For getters on a large owner, inspect the bootstrap RXAS: the receiver remains
+live even when the body only reads it, and a defensive whole-receiver COPY is
+not required. An implicit-self inline that materializes the complete receiver
+is an implementation repair, not a const/getter contract. An explicit local
 `owner_ref = reference self; owner = dereference owner_ref`, followed by the
 central getter through `owner`, can preserve the borrow and avoid that COPY.
 Keep both assignments in the same lexical scope and verify the emitted shape.
-This constraint does not remove required value-copy operations.
+This existing explicit-borrow pattern does not justify incorrect ordinary
+method lowering or remove required plain-argument value captures.
 
 A class field-layout change also invalidates compiled consumers that inlined its
 getters, including private fields accessed by those getters. Relinking alone

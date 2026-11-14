@@ -203,10 +203,22 @@ The pipeline of transforming Rexx source code into executable bytecode is struct
      on a loop back edge, so a captured control value must survive the call
      for the next iteration. Other calls retain the ordinary register-affinity
      selection and argument marshalling.
+   - **Canonical Passing Modes**: ordinary plain actuals capture values at their
+     evaluation points in source order; implicit METHOD receivers and explicit
+     `ARG expose` formals use the same live selected-storage mode. A read-only
+     formal cannot alias its source merely because the body does not assign
+     it: later actuals, aliases and handlers may change that source. Owned
+     nested plain-value state remains isolated; explicit reference/native-handle
+     types retain their declared sharing. Normal method entry uses `a1` for
+     the live receiver (`a0` is the argument count); this physical convention
+     does not redefine plain source arguments. Legacy receiver copying/copyback
+     and read-only argument aliasing are implementation defects under the
+     [RECV repair](../../research/level-l/toolchain/PLAN.md#current-action--receiver-and-argument-semantics),
+     not alternate language contracts.
    - Captured class-attribute locators retain their authored caller receiver
      scope when materialized in an inline callee. Captured index symbols do
-     not change that base owner, including readonly object actuals whose value
-     copy is elided. `inline_receiver_argument_owner` checks distinct same-class
+     not change that base owner, whether a value is captured or a live locator
+     is exposed. `inline_receiver_argument_owner` checks distinct same-class
      receivers, once-only indexing and the emitted source-owner link.
    - Indexed class attributes reserve their receiver/property helpers before
      allocating index expressions, because emission links the receiver first.
@@ -215,6 +227,13 @@ The pipeline of transforming Rexx source code into executable bytecode is struct
      storage; ordinary one-dimensional local arrays keep their existing path.
      `array_index_live_receiver` checks values, once-only effects and structural
      lifetime separation without fixed register snapshots.
+   - **Research applicability**: research B remains unimplemented. The admitted
+     research G frontend supports scalar static procedures and already stores
+     each actual into a fresh IR slot before later actual evaluation; it does
+     not admit METHOD/class, aggregate/reference or `ARG expose` source paths,
+     including exposed imported formals. Classic C keeps its separately owned
+     immediate argument-packet/private-adapter semantics. Rebuilding these
+     consumers does not add research language features.
    - Short-circuit `AND`/`OR` result-register donation checks each operand's
      cleanup lifetime independently. A linked left attribute must remain live
      through cleanup without preventing a computed right operand from receiving

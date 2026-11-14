@@ -53,6 +53,79 @@ threshold, not a newly commissioned benchmark or optimization campaign. Shared
 repairs may help a future lightweight linker; this bounded assessment does not
 establish that future design.
 
+<a id="current-action--receiver-and-argument-semantics"></a>
+
+## Current action — live method receivers and value arguments
+
+**Current — approved compiler repair; implementation and qualification open.**
+Repair the legacy typed compiler and already-admitted research lowerings to
+implement one language contract, preserving evaluation order and useful code
+quality. This action starts from `7536331f3`; it does not reopen the general
+RXAS inliner or the qualified AGCOPY increment. AGCOPY still implements authored
+assembly COPY semantics: an explicit value snapshot remains a snapshot.
+
+**Contract checkpoint before product edits.** A METHOD receiver implicitly has
+EXPOSE semantics: evaluate its selection once in normal source order and use
+that live selected storage, even when the method only reads it. Global aliases,
+other actuals and legal signal handlers can replace or mutate that storage;
+receiver copying followed by copyback is not an equivalent language contract.
+One canonical passing-mode decision distinguishes value snapshots from live
+EXPOSE bindings: an implicit METHOD receiver and an explicit `ARG expose` use
+the same live mode, not separate read-only/receiver-copyback exceptions.
+An ordinary plain argument instead captures its value when that actual is
+evaluated, before later actual evaluation or callee effects can change the
+source. Callee read-only use alone does not justify borrowing the caller's
+storage. `ARG expose` remains live caller storage, including whole-value
+replacement. Plain-argument owned nested arrays/objects remain isolated when
+mutated through a method or child alias; explicit references and native handles
+retain their declared sharing/value semantics. Required source/TRACE, checks,
+errors, lifetimes and VM-owned signal behavior stay in their authored order.
+
+The edit duty is compiler lowering, not a new runtime value ABI, ISA, language
+syntax, copy-on-write design or proof solver. The weakest facts are the formal's
+value/EXPOSE category and the once-evaluated actual's value or selected locator.
+Independent targets must retain real calls where used, pass receivers as live
+storage, and materialize plain values before a later actual or exposed alias
+can change them; fresh owned expression results may already supply that value.
+Use one coherent contract for ordinary calls and supported local/imported
+inlining, rather than another method-body purity or copyback exception.
+
+The research capability audit precedes edits: repair existing admitted
+procedural/value/EXPOSE and imported/prepared lowering paths where applicable.
+Do not invent METHOD/class support for a research profile that rejects that
+syntax, and do not turn the earlier C-only closure into new B/G language scope.
+Unsupported paths keep accurate diagnostics and conformance limits. Native B
+remains the build seed; the Classic C contract remains separately owned.
+The source audit finds research B unimplemented and research G limited to
+scalar static procedures: METHOD/class, array/reference and `ARG expose` paths
+are not admitted, including exposed imported formals. G already stores each
+evaluated actual into a fresh IR slot before evaluating the next; its existing
+local/hand harness gains one scalar alias-order control. Research C retains
+its separate immediate argument-packet semantics. Rebuild/replay those admitted
+consumers without claiming research method/object support.
+
+### Stable receiver/argument acceptance
+
+| Criterion | Observable condition and verification |
+|---|---|
+| **RECV-AC01 — owning contract** | Language, architecture/authoring and compiler-inlining docs consistently distinguish live METHOD/EXPOSE storage from ordinary value capture, including aliases, whole replacement, nested owned mutation and legal signals. Read-only or informal getter naming is no const guarantee. **Todo.** |
+| **RECV-AC02 — legacy lowering** | Ordinary and supported inline/imported typed calls preserve the contract and actual evaluation order. `snapshotThenIncrement(value,value)` at value 7 yields **78**, and a plain `.Box` formal mutated by its method leaves the caller's name **seed**. METHOD/EXPOSE receivers observe live replacement and mutation. **Todo.** |
+| **RECV-AC03 — admitted research paths** | Source audit names the existing research capabilities and owners; applicable value/EXPOSE/call lowerings obey the same contract. Unsupported method/class syntax remains unsupported, with no fabricated implementation or qualification. **Todo.** |
+| **RECV-AC04 — independent semantics and emission** | Reviewed maintained source/hand targets establish evaluation-time scalar and aggregate snapshots, receiver/EXPOSE liveness, nested isolation, evaluate-once selection, alias/signal observations and declared reference/handle sharing. Representative RXAS removes unnecessary receiver COPY/copyback while preserving required plain-value captures, child ownership, guards and metadata; captured compiler output is not an oracle. **Todo.** |
+| **RECV-AC05 — affected finite QA** | Coordinator-owned checks cover changed legacy ordinary/inlined and admitted research routes, relevant imports and existing regressions, including negative/state/cleanup duties. Correct stale goldens from independently stated semantics; retain material wrong values/errors as defects. No uncommissioned compiler/platform/sanitizer matrix. **Todo.** |
+| **RECV-AC06 — early practical comparison** | After minimum correctness and source/emitted review, compare the unchanged representative receiver workload with a valid frozen baseline using profiling-off Release and one fixed VM/pipeline. Distinguish useful program runtime, preparation/tool cost, memory and structural COPY counts; report adverse/noisy results and any mandatory value-copy cost before further work. This required correctness repair commissions no discretionary production algorithm/cache tuning or broader performance qualification. A separate production optimization or proposed regression tradeoff invokes its owning verdict policy; the approved correctness/docs/test work needs no additional permission gate. **Todo.** |
+| **RECV-AC07 — reviewed local delivery** | Freeze the coherent native/research/docs/fixture scope, reuse valid affected checks, preserve all eight unrelated inliner WIP paths, review and make the authorized local commit. Broader delivery/publication and unrelated language/ISA changes remain outside this repair. **Todo.** |
+
+### Stable receiver/argument steps
+
+| Step | State, dependency and criteria served |
+|---|---|
+| **RECV-STEP01** | **Current:** coordinator approved the canonical passing-mode contract checkpoint; existing research capabilities/owners are audited. Complete the owning-doc reconciliation and independent design review without claiming implementation QA. Serves AC01–04/07. |
+| **RECV-STEP02** | **Todo:** repair the legacy ordinary-call and supported inline/imported lowering using existing value and locator mechanisms; review the first representative source/RXAS against the hand target. Depends STEP01; serves AC02/04. |
+| **RECV-STEP03** | **Todo:** repair only audited admitted research paths, retaining explicit unsupported boundaries and one shared semantic contract. Depends STEP01; serves AC03/04. |
+| **RECV-STEP04** | **Todo:** coordinator runs minimum affected correctness, then reports the early unchanged-input practical comparison and costs. No broader performance campaign is selected; any separate optimization/tradeoff follows its owning policy. Depends STEP02/03; serves AC04–06. |
+| **RECV-STEP05** | **Todo:** batch material repairs and selected remaining affected checks, reconcile owning docs/limits, freeze and review the authorized local commit. Depends STEP04; serves AC01–07 without claiming broader replacement or publication. |
+
 <a id="current-action--aggregate-copy-optimization"></a>
 
 ## Current action — shared aggregate-copy optimization

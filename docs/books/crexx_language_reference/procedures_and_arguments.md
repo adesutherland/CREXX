@@ -65,12 +65,12 @@ Arguments can be passed to a procedure by reference or by value. When an argumen
 
 The user-visible rules are:
 
-* Plain `ARG name = type` is pass by value.
-* `ARG expose name = type` is pass by reference.
-* Pass-by-value semantics are defined by caller visibility, not by the VM calling convention. If the callee writes to a by-value formal, the caller must still observe its original value after the call.
-* This applies equally to simple values, arrays, and class/object references. Rebinding or mutating a by-value formal must not leak back to the caller's variable.
-* The compiler is allowed to optimise away an internal defensive copy only when that cannot change caller-visible behaviour, for example when the formal is provably read-only or when the actual value is a temporary expression that has no caller-side symbol to preserve.
-* If the caller wants the callee to update the original variable, the parameter must be declared with `expose`.
+* Plain `ARG name = type` captures a value when that actual argument is evaluated, in normal source evaluation order. Later actual expressions, exposed aliases or signal handlers cannot change the captured value by changing its source.
+* `ARG expose name = type` binds live caller storage. Reads and writes observe that selected storage, including whole-value replacement through an alias.
+* A METHOD receiver implicitly uses this same EXPOSE passing mode, including for a method that only reads its receiver. This does not make the method's other plain arguments exposed.
+* Value semantics are defined by observations, not the VM calling convention. Rebinding or mutating a plain formal's owned arrays/objects, including nested children or mutations through a method, must not change the caller's value.
+* Explicit references and native handles retain their types' declared sharing and lifetime semantics; passing a reference value does not clone its referent.
+* A copy can be omitted only when the complete value-capture semantics remain equivalent. A read-only callee body alone is insufficient: another actual, an exposed alias or a handler can change the source. A fresh owned expression result may already supply the required captured value.
 
 By example:
 
@@ -110,6 +110,26 @@ x = 10
 call bumpref(x)
 say x           /* now 11 */
 ```
+
+Two actuals may name the same variable without having the same passing mode:
+
+```rexx
+main: procedure = .int
+  value = 7
+  say snapshotThenIncrement(value,value)  /* 78 */
+  say value                              /* 8 */
+  return 0
+
+snapshotThenIncrement: procedure = .int
+  arg original_value = .int, expose target = .int
+  target = target + 1
+  return original_value * 10 + target
+```
+
+`original_value` keeps the captured 7 even though its body never writes that
+formal; `target` changes the live caller cell to 8. A later argument expression
+that changes the caller likewise cannot retroactively change an earlier value
+argument.
 
 ## Ellipsis (...)
 
