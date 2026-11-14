@@ -113,8 +113,36 @@ main: procedure = .int expose checks failures
   call check(badast.status() <> 0 & pos('LL_AST_SCHEMA:',badast.error()) > 0,'ordinary AST retains same schema refusal')
   call semanticrecipes()
   call compactrecords()
+  call textspans()
   say 'LL_RECORDS|checks=' || checks || '|failures=' || failures
   return failures
+
+/* Independent valid-span target after selection/validation:
+ * LINKATTR source; BRESIZE output,spanbytes; BCOPY output,source,spanstart;
+ * BINTOS output; UNLINK source; RET output. Only the selected bytes are owned;
+ * no complete-source BCOPY or BINSUBSTR call belongs on that hot path.
+ * Public factory data outside that range retains BINSUBSTR compatibility. */
+textspans: procedure = .void
+  source = 'AβZ' as .binary
+  held = textspan(source,1,3)
+  source = 'changed' as .binary
+  call check(held.text(1,1) == 'β' & held.text(1,1) == 'β','owned UTF8 byte span survives caller source replacement and repeated reads')
+  call check(held.text(0,1) == '' & held.text(1,0) == '' & held.text(1,1,0) == '' & held.text(1,1,2) == '','absent row/field/occurrence retains empty text')
+  held = textspan('abc' as .binary,3,3)
+  call check(held.text(1,1) == '','empty source span at exact end')
+  held = textspan('abc' as .binary,1,9)
+  call check(held.text(1,1) == 'bc','unchecked factory high endpoint retains truncated BINSUBSTR result')
+  held = textspan('abc' as .binary,1,0)
+  call check(held.text(1,1) == 'bc','unchecked factory negative count retains BINSUBSTR remainder')
+  return
+
+textspan: procedure = .llrecords..result
+  arg source = .binary, first = .int, last = .int
+  kinds = .int[]; starts = .int[]; finishes = .int[]; firsts = .int[]; widths = .int[]
+  counts = .int[]; values = .int[]; children = .int[]; textstarts = .int[]; textfinishes = .int[]
+  kinds[1] = 1; starts[1] = 0; finishes[1] = <blen>(source); firsts[1] = 1; widths[1] = 1
+  counts[1] = 1; values[1] = 1; children[1] = 0; textstarts[1] = first; textfinishes[1] = last
+  return .llrecords..result(0,'',0,0,0,source,1,kinds,starts,finishes,firsts,widths,counts,values,children,textstarts,textfinishes)
 
 /** The local request ends before the caller inspects this owned flat result. */
 readrecords: procedure = .llrecords..result

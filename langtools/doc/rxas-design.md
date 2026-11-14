@@ -656,7 +656,22 @@ Parser bytes are reported usage, not a new parser byte cap.
 `llrxasprojection.layout` resolves kinds/field selectors once. The physical
 normalizer reads the owned semantic result's numeric rows, ordered occurrences
 and exact text spans, then builds the existing owned `module`, `record` and
-`operand` values. R/I/S/P/L are decoded for physical use; F/D/C/B keep their raw
+`operand` values. `llrecords.result.text` copies only the selected valid byte
+span into its owned string; it does not snapshot the complete immutable source
+for every field. Empty spans stay empty, and unchecked public-factory spans
+retain the existing `binsubstr` bounds/error behavior through a compatibility
+fallback. This does not change public value-argument semantics.
+The physical module and binder constructors consume their already-private
+record-array/module VALUE inputs into owned fields with MOVE at last use.
+Caller snapshots and factory return ownership remain; failed modules still
+publish no records. This is ownership transfer within the constructor, not a
+borrowed public argument or a change to binary/string facet copies.
+The selected local repair is qualified against source/emitted targets and
+affected controls, with unchanged binary and public ledgers on the matched
+actual-tool input. Residual runtime and memory gaps remain open under
+[RECV](../../research/level-l/toolchain/PLAN.md#current-action--receiver-and-argument-semantics);
+this does not establish general throughput or resource readiness.
+R/I/S/P/L are decoded for physical use; F/D/C/B keep their raw
 spelling until the binder selects interpretation/promotion. The same boxed
 route serves public `reader.records` and the assembler's existing binder passes.
 There is no intervening typed-cell store or separate flat-to-boxed publication.

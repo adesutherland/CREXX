@@ -308,6 +308,18 @@ result: class
     return _textfinishes[at]
   text: method = .string
     arg row = .int, field = .int, occurrence = 1
+    spanstart = .int; spanfinish = .int; spanbytes = .int
     at = valueindex(row,field,occurrence)
     if at = 0 then return ''
+    /* These immutable source spans need only an owned slice, not a VALUE
+     * snapshot of the complete input. Keep unchecked factory data on the
+     * original BINSUBSTR path, including its unusual bounds/error behavior. */
+    if at > 0 & at <= _textstarts[0] & at <= _textfinishes[0] then do
+      spanstart = _textstarts[at]; spanfinish = _textfinishes[at]
+      if spanstart >= 0 & spanfinish >= spanstart & spanfinish <= <blen>(_source) then do
+        spanbytes = spanfinish - spanstart
+        if spanbytes = 0 then return ''
+        return (<at..binary>(spanstart,spanbytes) _source) as .string
+      end
+    end
     return binsubstr(_source,_textstarts[at] + 1,_textfinishes[at] - _textstarts[at]) as .string

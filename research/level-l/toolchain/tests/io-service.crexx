@@ -156,7 +156,10 @@ main: procedure = .int expose checks failures
 
 /* Independent public physical target, LF after first four lines and no final
  * LF: five records at 0..11,11..28,28..48,48..64,64..70. UTF8 café is five
- * source bytes; literal backslash-x00 is four. No observed output is the oracle. */
+ * source bytes; literal backslash-x00 is four. No observed output is the oracle.
+ * Constructor lowering retains caller COPY and private NOTSYM ingress/SWAP,
+ * then consumes the owned module/record-array formal with one field MOVE,
+ * not another COPY. Normal factory return COPY and failure publication stay. */
 boxedchecks: procedure = .llrxasrecords..module
   arg frontend = .llrxasinput..reader, nl = .string
   text = '.globals=0' || nl || 'main() .locals=1' || nl || 'load r0,+4294967297' || nl || 'say "café\x00"' || nl || 'ret r0'

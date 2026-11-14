@@ -88,7 +88,8 @@ module: class
     _name = name; _artifact = artifact; _source = source; _globals = globals
     _status = status; _message = message; _offset = offset; _work = work; _bytes = bytes
     _identity = nextidentity()
-    if status = 0 then _records = records
+    /* The ordinary VALUE formal is private; failure still publishes no rows. */
+    if status = 0 then assembler move _records,records
     return
   valid: method = .int
     return _status = 0

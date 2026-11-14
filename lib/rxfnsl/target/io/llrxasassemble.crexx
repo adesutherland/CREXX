@@ -317,7 +317,9 @@ binding: class
   _observerid = .int
   *: factory
     arg source = .llrxasrecords..module, work = .int, bytes = .int, level = 0, optwork = 1000000, optbytes = 67108864
-    _source = source; _fuel = .allowance(work,bytes,source.usedwork(),source.usedbytes())
+    /* VALUE ingress owns this tree; consume it before publishing any view. */
+    assembler move _source,source
+    _fuel = .allowance(work,bytes,_source.usedwork(),_source.usedbytes())
     _level = level; _optworklimit = optwork; _optbytelimit = optbytes
     _catalog = .llrxascatalog..catalog()
     _procedurehead = -1; _exposurehead = -1; _metadatahead = -1
