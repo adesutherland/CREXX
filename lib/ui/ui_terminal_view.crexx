@@ -688,12 +688,14 @@ uiterminal_canvas: class
           if substr(text, column, 1) = substr(old_text, column, 1) & substr(styles, column, 1) = substr(old_style, column, 1) then leave
           column = column + 1
         end
+        /* Every run starts from known SGR state. A previous selected run may
+         * have enabled reverse video, which a colour-only code cannot clear. */
         code = "0"
-        if lower(style) = "f" then code = "32"
-        if lower(style) = "a" then code = "36"
-        if lower(style) = "e" then code = "31"
-        if lower(style) = "w" then code = "33"
-        if lower(style) = "m" then code = "2"
+        if lower(style) = "f" then code = "0;32"
+        if lower(style) = "a" then code = "0;36"
+        if lower(style) = "e" then code = "0;31"
+        if lower(style) = "w" then code = "0;33"
+        if lower(style) = "m" then code = "0;2"
         if style \= lower(style) then code = code || ";7"
         _frame = _frame || '1B'x || "[" || row || ";" || first || "H" || '1B'x || "[" || code || "m" || substr(text, first, column - first)
       end

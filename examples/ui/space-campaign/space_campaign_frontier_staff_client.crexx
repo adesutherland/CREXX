@@ -6,6 +6,38 @@ import rxjson
 import rxid
 import space_campaign_frontier_client
 
+/* Client-side syntax guidance only. The game server remains the authority for
+ * the complete proposal and all side-specific knowledge. */
+staff_draft_feedback: procedure = .string
+  arg orders = .string, packets = .string
+  path = .string
+  do order_index = 1 to jsoncount(orders, "")
+    path = order_index || ".constraints.reporting_triggers"
+    if jsontype(orders, path) \= "array" then
+      return "Order " || order_index || " needs a reporting_triggers array."
+    seen = " "
+    do trigger_index = 1 to jsoncount(orders, path)
+      trigger = jsonget(orders, path || "[" || trigger_index || "]")
+      if jsontype(orders, path || "[" || trigger_index || "]") \= "string" | wordpos(trigger, "arrival damage contact mission scheduled") = 0 then
+        return "Order " || order_index || " uses an unknown reporting trigger " || jsonquote(trigger) || ". Use only arrival, damage, contact, mission or scheduled; put material courier instructions in objectives."
+      if pos(" " || trigger || " ", seen) > 0 then return "Order " || order_index || " repeats reporting trigger " || jsonquote(trigger) || "."
+      seen = seen || trigger || " "
+    end
+  end
+  do packet_index = 1 to jsoncount(packets, "")
+    path = packet_index || ""
+    kind = jsonget(packets, path || ".kind")
+    if wordpos(kind, "inquiry reply report") = 0 then
+      return "HQ packet " || packet_index || " has an unknown kind. Use inquiry, reply or report; future courier duties belong in order objectives."
+    if jsontype(packets, path || ".route") \= "number" | jsontype(packets, path || ".reply_to") \= "number" then
+      return "HQ packet " || packet_index || " needs integer route and reply_to fields. Future courier duties belong in order objectives."
+    if kind = "report" & jsoncount(packets, path || ".source_refs") < 1 then
+      return "An immediate HQ report needs a received source reference. Put future courier reporting in order objectives and leave hq_packets empty."
+    if kind \= "reply" & (jsonget(packets, path || ".reply_to") \= "0" | jsonget(packets, path || ".reply_scope") \= "") then
+      return "A non-reply HQ packet needs reply_to 0 and an empty reply_scope."
+  end
+  return ""
+
 frontier_staff_client: class
   _client = .frontier_client
   _side = .int
@@ -68,7 +100,7 @@ frontier_staff_client: class
     prompt = "You are " || _name || ". Advise your commander using only this side's dated headquarters briefing. "
     prompt = prompt || "The player gives free-text instructions and may ask follow-up questions. Orders sent are not proof of delivery or execution. Old position reports are dated; infer likely movement from orders, local traffic and received evidence, marking uncertainty. Do not infer hidden enemy truth. "
     prompt = prompt || 'Answer with one JSON object, no Markdown. For advice alone: {"advice":"..."}. For a useful question: {"clarification":"..."}. '
-    prompt = prompt || 'For orders, use {"advice":"...","orders":[{"squadron":N,"mission":"survey","destination":2,"intent":"purpose","objectives":["dated task"],"constraints":{"ammunition_reserve":0,"preservation_threshold":2,"reporting_triggers":["arrival","damage","contact","mission","scheduled"]},"disclosures":[]}],"hq_packets":[]}. Use only own squadron IDs and known addresses in the briefing. Missions: hold, survey, mine, defend, haul, withdraw, reinforce, raid. Destination is a known system integer. A packet has exactly kind,recipient,route,text,reply_to,reply_scope,source_refs. Propose the complete set requested by the commander, including every named squadron; orders and hq_packets may both be empty for advice. The commander reviews the exact set before approval; your reply never issues it. For more conversation request {"chat_page":{"before":N,"limit":8}}. '
+    prompt = prompt || 'For orders, use {"advice":"...","orders":[{"squadron":N,"mission":"survey","destination":2,"intent":"purpose","objectives":["dated task"],"constraints":{"ammunition_reserve":0,"preservation_threshold":2,"reporting_triggers":["arrival","damage","contact","mission","scheduled"]},"disclosures":[]}],"hq_packets":[]}. Use only own squadron IDs and known addresses in the briefing. Missions: hold, survey, mine, defend, haul, withdraw, reinforce, raid. Destination is a known system integer. The only legal reporting_triggers are arrival, damage, contact, mission and scheduled, spelled exactly; put specific material or courier reporting instructions in objectives, never in a new trigger name. hq_packets are immediate correspondence, not future captain reports; leave them empty for future courier duties. A packet has exactly kind,recipient,route,text,reply_to,reply_scope,source_refs. Propose the complete set requested by the commander, including every named squadron; orders and hq_packets may both be empty for advice. The commander reviews the exact set before approval; your reply never issues it. For more conversation request {"chat_page":{"before":N,"limit":8}}. '
     prompt = prompt || 'You may add {"display":{"panel":"disposition|orders|reports|alerts"}} to direct the local workspace to relevant evidence. It does not alter the game or grant hidden information. For exact side-authorised history request {"history_page":{"stream":"all|officer|hull|office|messages|decisions|service","subject":"","before":0,"limit":6,"query":"","id":0,"offset":1}}. The server fixes your side; never request another side or hidden referee state. '
     if _revise_id > 0 then do
       prompt = prompt || " A prior proposal is ready for revision. Preserve the commander's revised intent across the complete order set. Current proposal ID " || _revise_id || " revision " || _revise_revision || "."
@@ -148,9 +180,15 @@ frontier_staff_client: class
     end
     proposal = "null"
     if jsoncount(orders, "") + jsoncount(packets, "") > 0 then do
+      problem = staff_draft_feedback(orders, packets)
+      if problem \= "" then return correction(problem)
       payload = '{"instruction":' || jsonquote(_instruction) || ',"orders":' || orders || ',"hq_packets":' || packets || ',"revise_id":' || _revise_id || ',"revise_revision":' || _revise_revision || '}'
       receipt = _client.request("proposal.register", payload, rxid..uuid4())
-      if jsonget(receipt, "status") \= "ok" then return correction("Headquarters rejected the draft: " || jsonget(receipt, "code") || ". Correct its syntax or authority without inventing a remote objection.")
+      if jsonget(receipt, "status") \= "ok" then do
+        problem = jsonget(receipt, "result.error")
+        if problem = "" then problem = jsonget(receipt, "code")
+        return correction("Headquarters rejected the draft: " || problem || " Correct its syntax or authority without inventing a remote objection.")
+      end
       proposal = jsonget(receipt, "result")
     end
     proposal_id = 0; proposal_revision = 0

@@ -7,6 +7,12 @@ import ui_terminal_view
 
 main: procedure = .int
   canvas = .uiterminal_canvas()
+  call canvas.resize(40, 12)
+  call canvas.begin_image()
+  call canvas.paint(0, 0, "Selected", "answer", 1, 8)
+  call canvas.paint(0, 1, "Friendly", "friendly", 0, 8)
+  frame = canvas.finish_image()
+  call check(pos('1B'x || "[0;36;7mSelected", frame) > 0 & pos('1B'x || "[0;32mFriendly", frame) > 0, "selected run leaked reverse video into the next tone")
   source = ""
   do line = 1 to 40
     source = source || "Record " || line || ": the complete original text remains available." || '0A'x
