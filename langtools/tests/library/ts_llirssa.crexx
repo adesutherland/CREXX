@@ -197,6 +197,7 @@ guardedjoin: procedure = .int
   missingstorage = native.storage(missing,q); missingvalue = native.component(missing,missingstorage,1)
   failures = failures + check(selectedstorage = x & native.constant(selectedvalue) = 11,'settled false incoming edge is omitted from correlated storage and component joins')
   failures = failures + check(missingstorage = 0 & native.constant(missingvalue) = 0 & native.presence(missingvalue) = 2,'all-false incoming edges establish unknown rather than absence')
+  failures = failures + check(native.storage(missing,x) = 0 & native.status() = 'ok','an unmapped location still needs surviving JOIN support')
   failures = failures + check(native.truth(cyclicguard) = 2 & native.status() = 'ok','provisional and cyclic captured guard provenance cannot publish false')
   return failures
 
@@ -271,8 +272,9 @@ projections: procedure = .int
  * select the unchanged domain1 seed. The only domain1 leaf is constant11.
  * The join near the seed has a true presence guard whose cold source crosses
  * two domain3-writing transfers. Its nested component query must reuse the
- * shared continuation arena above about2000 suspended outer frames. Storage
- * is resolved only at ENTRY, so this does not test deep storage recursion. */
+ * shared continuation arena above about2000 suspended outer frames. The initial
+ * component phase resolves storage only at ENTRY; a separate later storage
+ * demand omits unchanged TRANSFER walks while retaining all32 JOINs. */
 componentcontinuations: procedure = .int
   schema = .llir..schema(); contract = schema.finish()
   draft = .llir..builder(contract); at = draft.synthetic('deep component continuation hand target')
@@ -308,6 +310,10 @@ componentcontinuations: procedure = .int
   failures = failures + check(value = one & native.constant(value) = 11 & native.valid(),'deep mixed component provenance returns the independent constant11 target')
   failures = failures + check(native.metrics('value.parents') = 2050 & native.metrics('value.join.inputs') = 64,'deep query schedules all2048 main and two cold-source parents plus both ordinals of each join')
   failures = failures + check(native.source(captured) = one,'cold guarded source completes nested component continuations above the suspended outer segment')
+  storageparents = native.metrics('storage.parents'); storageinputs = native.metrics('storage.join.inputs'); storagecache = native.metrics('storage.cache')
+  deepstorage = native.storage(current,x)
+  failures = failures + check(deepstorage = base & native.valid(),'deep unmapped storage preserves the independent BASE through real component writes and joins')
+  failures = failures + check(native.metrics('storage.parents') = storageparents & native.metrics('storage.join.inputs') = storageinputs + 64 & native.metrics('storage.cache') = storagecache + 32,'unmapped storage omits2048 TRANSFER walks/cache rows while retaining32 joins and64 input ordinals')
   valuesbefore = native.metrics('values'); cachebefore = native.metrics('value.cache')
   requestsbefore = native.metrics('value.requests'); hitsbefore = native.metrics('value.cache.hits')
   failures = failures + check(native.component(current,base,1) = one & native.metrics('values') = valuesbefore & native.metrics('value.cache') = cachebefore & native.metrics('value.requests') = requestsbefore + 1 & native.metrics('value.cache.hits') = hitsbefore + 1,'warm deep component query reuses its completed cache without reconstructing frames')
@@ -590,6 +596,10 @@ attributepaths: procedure = .int
   affected = native.transfer(written,entry.id()); call native.clobber(affected,written,first,1,equalbound,'target')
   counts = native.join(entry.id(),2); call native.incoming(counts,1,seed); call native.incoming(counts,2,counted)
   countcapture = native.value('copy',9,0,counts,owner,9); mixedbound = native.nonnegativeatleast(countcapture,0)
+  nestedseed = native.transfer(a,entry.id()); call native.write(nestedseed,a,first,9,countone)
+  nestedstate = native.transfer(nestedseed,entry.id()); call native.mapattribute(nestedstate,second,nestedseed,first,9,effectone,1)
+  pathjoin = native.join(entry.id(),2); call native.incoming(pathjoin,1,a); call native.incoming(pathjoin,2,seed)
+  pathcycle = native.join(entry.id(),1); call native.incoming(pathcycle,1,pathcycle)
   failures = failures + check(native.freeze(),'attribute histories freeze without point resolution')
   if native.status() <> 'ok' then do; say native.message(); return failures; end
   failures = failures + check(native.equivalent(captured,number),'nested source/path/effect proof retains its outer traversal')
@@ -603,6 +613,12 @@ attributepaths: procedure = .int
   failures = failures + check(native.storage(mappedsite,second) = siteid & native.storagekind(siteid) = 'site' & native.uniquebase(siteid) = 0 & native.uniquebase(path) = 0,'dynamic sites and attribute paths grant no owned-base proof')
   failures = failures + check(native.storage(dynamicbase,owner) = owner & native.storage(dynamicsite,second) = 0 & native.storage(dynamicpath,first) = 0,'dynamic mapping invalidation retains BASE but loses SITE and attribute identities')
   failures = failures + check(native.storageequivalent(path,same) & native.storageequivalent(owner,otherowner) = 0 & native.storagealiases(owner,otherowner) = 0 & native.storagealiases(0,owner),'checked identity and MAY aliases preserve exact and unknown storage duties')
+  nestedpath = native.storage(nestedstate,second); joinedpath = native.storage(pathjoin,first); cyclicpath = native.storage(pathcycle,first)
+  failures = failures + check(native.storage(pathcycle,effect) = 0 & native.status() = 'ok','a never-mapped location has no BASE witness in a leafless JOIN cycle')
+  failures = failures + check(native.storagepathunder(nestedpath,path) = 1 & native.storagepathunder(nestedpath,owner) = 1 & native.storagepathoverlap(path,nestedpath) = 1,'captured nested ancestry follows exact owner tuples')
+  failures = failures + check(native.storagepathunder(owner,owner) = 1 & native.storagepathunder(owner,otherowner) = 0 & native.storagepathoverlap(owner,otherowner) = 0,'captured local BASE paths have equal or distinct symbolic roots without claiming heap independence')
+  failures = failures + check(native.storagepathunder(external,owner) = 2 & native.storagepathoverlap(external,owner) = 2 & native.storagepathoverlap(path,dpath) = 2,'borrowed roots and sibling slots grant no physical disjointness fact')
+  failures = failures + check(native.storagepathunder(joinedpath,path) = 2 & native.storagepathunder(cyclicpath,owner) = 2 & native.storagepathunder(siteid,owner) = 2,'mixed alternatives, leafless cycles and opaque sites stay unknown')
   failures = failures + check(native.truth(equalbound) = 1 & native.truth(higherbound) = 0 & native.truth(negativebound) = 2 & native.truth(opaquebound) = 2 & native.truth(mixedbound) = 2,'late integer thresholds resolve exact nonnegative tokens without interpreting opaque, mixed or invalid counts')
   failures = failures + check(native.truth(unequalbound) = 0 & native.truth(lowerbound) = 1 & native.truth(unknownbound) = 2,'three-valued complement preserves true, false and unknown incoming guards')
   failures = failures + check(native.truth(localguard) = 0 & native.truth(externalguard) = 1 & native.truth(siteguard) = 2 & native.truth(pathguard) = 2,'late local-base guard distinguishes exact local/external roots from dynamic identities')
@@ -612,13 +628,13 @@ attributepaths: procedure = .int
   accepted = conflicting.integerconstant(1,1); repeatedinteger = conflicting.integerconstant(1,1); refusedinteger = conflicting.integerconstant(1,2)
   failures = failures + check(accepted & repeatedinteger & refusedinteger = 0 & conflicting.status() = 'invalid' & native.valid(),'integer registration is idempotent and conflicting meaning preserves the independent owner')
   heldwork = native.usedwork(); heldbytes = native.usedbytes(); paths = native.metrics('storage.paths')
-  failures = failures + check(paths = 5 & native.usedwork() = heldwork & native.usedbytes() = heldbytes,'passive path inventory is charged only by actual tuple construction')
-  limited = native; ignored = limited.tighten(0,0); refused = limited.storage(a,first)
+  failures = failures + check(paths = 6 & native.usedwork() = heldwork & native.usedbytes() = heldbytes,'passive path inventory is charged only by actual tuple construction')
+  limited = native; ignored = limited.tighten(0,0); refused = limited.storagepathunder(nestedpath,owner)
   failures = failures + check(ignored & refused = 0 & limited.status() = 'limit' & native.valid(),'query refusal preserves a prior complete path owner')
   foreign = index
   failures = failures + check(native.matches(reference foreign) = 0,'attribute result rejects a copied topology owner')
   index = .llirgraph..index(reference source)
-  failures = failures + check(native.storage(a,first) = 0 & native.status() = 'invalid','replaced topology prevents path cache publication')
+  failures = failures + check(native.storagepathoverlap(path,nestedpath) = 0 & native.status() = 'invalid','replaced topology prevents path relation publication')
   return failures
 
 refusal: procedure = .int

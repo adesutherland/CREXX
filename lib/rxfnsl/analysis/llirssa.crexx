@@ -923,6 +923,8 @@ persistent: class
   _integernext = .int[]
   _integertoken = .int[]
   _integerscalar = .int[]
+  _lhasmap = .int[]
+  _sjoin = .int[]
   *: factory
     arg owner = reference .llirgraph..index, profile = 'persistent', work = 1000000, bytes = 67108864
     i = .int
@@ -933,8 +935,8 @@ persistent: class
     index = dereference owner
     if index.status() <> 'ok' then do; _status = 'invalid'; _message = 'LL_IR_PERSISTENT: index'; return; end
     _indexid = index.identity(); _revision = index.revision(); _schema = index.schemaid()
-    if work < 2048 | bytes < 16384 + 888 + 128 + 24 + 32 then do; _status = 'limit'; _message = 'LL_RESOURCE_LIMIT: persistent cache inventory'; return; end
-    _work = 2048; _bytes = 16384 + 888 + 128 + 24 + 32
+    if work < 2048 | bytes < 16384 + 888 + 128 + 24 + 32 + 16 then do; _status = 'limit'; _message = 'LL_RESOURCE_LIMIT: persistent cache inventory'; return; end
+    _work = 2048; _bytes = 16384 + 888 + 128 + 24 + 32 + 16
     do i = 1 to 1024; _sheads[i] = 0; _vheads[i] = 0; end
     return
   fail: method = .int
@@ -963,8 +965,9 @@ persistent: class
     index = dereference _owner
     if functionid < 1 | functionid > index.functions() | (external <> 0 & external <> 1) then return fail('invalid','LL_IR_PERSISTENT: location')
     if _sk[0] > 0 | _tk[0] <> _lfunction[0] then return fail('invalid','LL_IR_PERSISTENT: locations precede states/sites')
-    if reserve(1,64) = 0 then return 0
+    if reserve(1,72) = 0 then return 0
     id = _lfunction[0] + 1; _lfunction[id] = functionid; _lexternal[id] = external
+    _lhasmap[id] = 0
     _tk[id] = 1; _tr[id] = id; _tl[id] = id; _tj[id] = 0; _tstart[id] = 0; _tcount[id] = 0
     return id
   /** A dynamic mapping site is a distinct opaque storage identity, not a
@@ -983,8 +986,9 @@ persistent: class
     return id
   newstate: method = .int
     arg kind = .int, parent = .int, block = .int, functionid = .int, origin = .int, arity = 0
-    if reserve(1 + arity,96 + arity * 24) = 0 then return 0
+    if reserve(1 + arity,104 + arity * 24) = 0 then return 0
     id = _sk[0] + 1; _sk[id] = kind; _sp[id] = parent; _sb[id] = block; _sf[id] = functionid; _so[id] = origin
+    _sjoin[id] = id; if kind = 2 then _sjoin[id] = _sjoin[parent]
     _sstart[id] = _sinput[0] + 1; _scount[id] = arity; _mhead[id] = 0; _whead[id] = 0; _hhead[id] = 0
     do i = 1 to arity; at = _sinput[0] + 1; _sinput[at] = 0; _sedge[at] = 0; _sguard[at] = 0; end
     return id
@@ -1057,6 +1061,7 @@ persistent: class
     if reserve(1,56) = 0 then return 0
     n = _mn[0] + 1; _mn[n] = _mhead[state]; _mhead[state] = n
     _mt[n] = target; _mk[n] = k; _ms[n] = sourceState; _ml[n] = sourceLoc; _mv[n] = storage; _mg[n] = guard
+    _lhasmap[target] = 1
     return 1
   /** Map to one immutable attribute-path descriptor. Resolution is demanded
    * through the ordinary storage cache after freeze; declaring the mapping
@@ -1082,6 +1087,7 @@ persistent: class
     _attribute_countdomain[path] = countDomain; _attribute_effect[path] = referenceValue; _attribute_slot[path] = slot
     n = _mn[0] + 1; _mn[n] = _mhead[state]; _mhead[state] = n
     _mt[n] = target; _mk[n] = 6; _ms[n] = sourceState; _ml[n] = sourceLoc; _mv[n] = path; _mg[n] = guard
+    _lhasmap[target] = 1
     return 1
   write: method = .int
     arg state = .int, targetState = .int, targetLoc = .int, domain = .int, value = .int, may = 0, guard = 0
@@ -1394,6 +1400,9 @@ persistent: class
   resolvestorage: method = .int
     arg state = .int, location = .int
     _storagerequests = _storagerequests + 1
+    /* No mapping can affect this location. Preserve JOIN support/guards,
+     * while avoiding unrelated TRANSFER rows and their cache entries. */
+    if _frozen & _lhasmap[location] = 0 then state = _sjoin[state]
     if descend() = 0 then return 0
     result = storagebody(state,location); _depth = _depth - 1; return result
   storagebody: method = .int
@@ -1480,11 +1489,12 @@ persistent: class
     _vstart[id] = _vinput[0] + 1; _vcount[id] = count
     do i = 1 to count; _vinput[_vinput[0] + 1] = id; end
     _valuephis = _valuephis + 1; _valuephiinputs = _valuephiinputs + count; return id
-  /** Shared native generation-marked storage walk:1unique BASE,2dynamic,
-   *3contains external BASE. One query visits each reachable storage once. */
+  /** Shared generation-marked storage walk:1unique BASE,2dynamic,
+   *3contains external BASE,4unique captured root through ATTR owners.
+   * One query visits each reachable storage once. */
   storagewalk: method = .int
     arg storage = .int, mode = .int
-    count = _tk[0]; old = _walkmarks[0]; i = .int
+    count = _tk[0]; old = _walkmarks[0]; i = .int; child = .int
     if count > old then do
       if reserve(count - old,(count - old) * 16) = 0 then return 0
       do i = old + 1 to count; _walkmarks[i] = 0; _walkqueue[i] = 0; end
@@ -1504,22 +1514,31 @@ persistent: class
       _storagewalkvisits = _storagewalkvisits + 1
       storage = _walkqueue[head]; head = head + 1
       if _tk[storage] = 1 then do
-        if mode = 1 then do
+        if mode = 1 | mode = 4 then do
           if root = 0 then root = storage
           else if root <> storage then return 0
         end
         else if mode = 3 then do; if _lexternal[_tl[storage]] then return 1; end
         iterate
       end
+      if mode = 4 & _tk[storage] = 4 then do
+        child = tcanonical(_pathowner[_tj[storage]])
+        if child = 0 then return 0
+        if _walkmarks[child] <> _walkgeneration then do
+          _walkmarks[child] = _walkgeneration; tail = tail + 1; _walkqueue[tail] = child
+        end
+        iterate
+      end
       if _tk[storage] <> 3 then do
-        if mode = 1 then return 0
+        if mode = 1 | mode = 4 then return 0
         if mode = 2 then return 1
         iterate
       end
       do i = 1 to _tcount[storage]
+        if mode = 4 then do; if reserve(1) = 0 then return 0; end
         child = tcanonical(_tinput[_tstart[storage] + i - 1])
         if child = 0 then do
-          if mode = 1 then return 0
+          if mode = 1 | mode = 4 then return 0
           if mode = 2 then return 1
           iterate
         end
@@ -1527,7 +1546,7 @@ persistent: class
         _walkmarks[child] = _walkgeneration; tail = tail + 1; _walkqueue[tail] = child
       end
     end
-    if mode = 1 then return root
+    if mode = 1 | mode = 4 then return root
     return 0
   samebase: method = .int
     arg left = .int, right = .int
@@ -2208,6 +2227,106 @@ persistent: class
     if query() = 0 then return 0
     if left < 0 | right < 0 | left > _tk[0] | right > _tk[0] then return fail('invalid','LL_IR_PERSISTENT: storage aliases')
     return publish(mayalias(left,right))
+  /** Captured path ancestry, independent of current physical heap ownership.
+   * ATTR tuples follow their captured owner; PHIs join possible alternatives.
+   * No range, binding stability, escape or owned-topology fact is implied.
+   * @param child Captured storage/path in this exact owner.
+   * @param ancestor Captured prospective ancestor in this exact owner.
+   * @return 0 proved distinct local captured roots,1 ancestry,2 unknown.
+   * A failed owner returns zero with its non-ok status, never a usable fact.
+   */
+  storagepathunder: method = .int
+    arg child = .int, ancestor = .int
+    kernel_ref = reference self; kernel = dereference kernel_ref
+    accepted = .int; root = .int; count = .int; old = .int; i = .int
+    head = .int; tail = .int; node = .int; next = .int; raw = .int
+    leaf = .int; part = .int; equal = .int
+    accepted = kernel.query(); if accepted = 0 then return 0
+    if child < 0 | ancestor < 0 | child > _tk[0] | ancestor > _tk[0] then return kernel.fail('invalid','LL_IR_PERSISTENT: captured path ancestry')
+    child = kernel.tcanonical(child); ancestor = kernel.tcanonical(ancestor)
+    if _status \== 'ok' then return 0
+    if child = 0 | ancestor = 0 then return kernel.publish(2)
+    equal = kernel.samebase(child,ancestor)
+    if _status \== 'ok' then return 0
+    if equal then return kernel.publish(1)
+    if _tk[ancestor] = 3 then do
+      ancestor = kernel.storagewalk(ancestor,1)
+      if ancestor = 0 then return kernel.publish(2)
+    end
+    root = kernel.storagewalk(ancestor,4)
+    if _status \== 'ok' then return 0
+    count = _tk[0]; old = _walkmarks[0]
+    if count > old then do
+      accepted = kernel.reserve(count - old,(count - old) * 16)
+      if accepted = 0 then return 0
+      do i = old + 1 to count; _walkmarks[i] = 0; _walkqueue[i] = 0; end
+    end
+    if _walkgeneration = 9223372036854775806 then do
+      accepted = kernel.reserve(count); if accepted = 0 then return 0
+      do i = 1 to count; _walkmarks[i] = 0; end
+      _walkgeneration = 1
+    end
+    else _walkgeneration = _walkgeneration + 1
+    head = 1; tail = 1; leaf = -1
+    _walkqueue[1] = child; _walkmarks[child] = _walkgeneration
+    do while head <= tail
+      accepted = kernel.reserve(1); if accepted = 0 then return 0
+      _storagewalkvisits = _storagewalkvisits + 1
+      node = _walkqueue[head]; head = head + 1; part = -1
+      if node = ancestor then part = 1
+      else select
+        when _tk[node] = 1 then do
+          part = 2
+          if root > 0 then do
+            if node <> root & _lexternal[_tl[node]] = 0 & _lexternal[_tl[root]] = 0 then part = 0
+          end
+        end
+        when _tk[node] = 4 then do
+          raw = _pathowner[_tj[node]]; next = kernel.tcanonical(raw)
+          if next = 0 then part = 2
+          else if _walkmarks[next] <> _walkgeneration then do
+            _walkmarks[next] = _walkgeneration; tail = tail + 1; _walkqueue[tail] = next
+          end
+        end
+        when _tk[node] = 3 then do
+          do i = 1 to _tcount[node]
+            accepted = kernel.reserve(1); if accepted = 0 then return 0
+            raw = _tinput[_tstart[node] + i - 1]; next = kernel.tcanonical(raw)
+            if next = 0 then do; part = 2; leave; end
+            if _walkmarks[next] <> _walkgeneration then do
+              _walkmarks[next] = _walkgeneration; tail = tail + 1; _walkqueue[tail] = next
+            end
+          end
+        end
+        otherwise part = 2
+      end
+      if _status \== 'ok' then return 0
+      if part >= 0 then do
+        if part = 2 then return kernel.publish(2)
+        if leaf < 0 then leaf = part
+        else if leaf <> part then return kernel.publish(2)
+      end
+    end
+    if leaf < 0 then leaf = 2
+    return kernel.publish(leaf)
+  /** Conservative overlap of captured paths, not physical heap disjointness.
+   * Sibling slots and borrowed/unknown roots stay unknown. A zero result needs
+   * separate current-execution owned topology before licensing write independence.
+   * @param left First captured storage/path.
+   * @param right Second captured storage/path.
+   * @return 0 distinct captured local roots,1 ancestry/equality,2 unknown.
+   */
+  storagepathoverlap: method = .int
+    arg left = .int, right = .int
+    kernel_ref = reference self; kernel = dereference kernel_ref
+    one = kernel.storagepathunder(left,right)
+    if _status \== 'ok' then return 0
+    if one = 1 then return 1
+    two = kernel.storagepathunder(right,left)
+    if _status \== 'ok' then return 0
+    if two = 1 then return 1
+    if one = 0 & two = 0 then return 0
+    return 2
   metrics: method = .int
     arg name = .string
     /* Held aggregates are inspection metadata, including a partial/refused

@@ -123,6 +123,20 @@ then grow on demand under the same cumulative allowance. The old `graph`
 reducer/fixed-point API remains a distinct capability; the persistent service
 does not invoke that reducer for reads or unchanged transfers.
 
+Frozen storage queries omit TRANSFER ancestry only when the location has never
+been a target of either `map` or `mapattribute`. A dedicated per-location bit
+counts every admitted mapping, regardless of its kind or guard. A per-state
+index names its nearest ENTRY/JOIN; ENTRY/JOIN name themselves and each TRANSFER
+inherits its already constructed parent's index. Normalization precedes depth
+and cache lookup after the ordinary owner/input checks. JOIN guards, ordered
+inputs and provisional cycle handling remain authoritative: all-false and
+leafless joins stay unknown, rather than acquiring an unconditional BASE.
+Component query checkpoints remain unchanged. The two private indices charge
+sixteen fixed bytes plus eight per location and state before allocation.
+Existing request, parent, JOIN-input and cache metrics report the work actually
+performed; bypassing a transfer is not reported as a cache hit. The remaining
+storage/truth reentry depth guard and ordinary allowances are unchanged.
+
 `finishtransfer(state)` returns the parent for an empty transfer batch and the
 same state for a real delta. Its construction ID remains charged and is never
 reused. Optional `incoming(...,edge,guard)` accepts an already captured generic
@@ -212,6 +226,25 @@ one descriptor; genuinely mixed effects remain unknown. `storagekind`,
 and agreeing-BASE phi identities. Old map-mode ordinals/calls are unchanged.
 `storageequivalent/storagealiases` owner-check the existing same-base/may-alias
 walks rather than adding another resolver.
+
+`storagepathunder(child,ancestor)` and `storagepathoverlap(left,right)` query
+captured storage/path identities in this exact frozen persistent owner. Read
+their numeric results only while `status()` is `ok`: 0 proves distinct captured
+local roots, 1 proves ancestry/equality, and 2 is unknown. A failed, limited,
+stale or replaced owner can return zero without publishing a usable fact.
+Storage zero, dynamic SITE/unknown roots, external-root uncertainty and mixed
+PHI alternatives remain unknown. An ATTR path follows its captured owner;
+ordered PHI alternatives must agree. Sibling slots under one root are not
+proved disjoint by these queries. Overlap checks ancestry in both directions.
+
+The queries reuse the generation-marked storage queue, charging reachable
+nodes, PHI inputs and scratch growth to the same cumulative work/byte owner.
+Queue high-water growth and canonicalization remain separate charged costs;
+this is no complete-request linear-time guarantee. No heap graph or second
+resolver is constructed. Captured ancestry grants no current binding stability,
+range, escape or owned-topology fact. Even distinct captured local roots can
+reach a physically shared child through linked attributes; write independence
+requires the consumer's separate owned-storage and exposure premises.
 
 Optional construction-only `integerconstant(token,scalar)` registers signed64
 meaning for an opaque constant token; unregistered constants keep their old
