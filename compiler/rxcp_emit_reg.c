@@ -348,6 +348,14 @@ static int get_call_window(ASTNode *call) {
     int position = 1;
     int previous_base = -1;
 
+    /* Value actuals are captured as they are evaluated, before later actuals
+     * can change their sources. Their slots must not overlap caller symbols.
+     * This is the existing disjoint window, not a second snapshot arena. */
+    for (argument = call ? call->child : NULL; argument; argument = argument->sibling) {
+        if (ast_argument_passing_mode(call, argument) == AST_ARGUMENT_VALUE)
+            return get_regs(call->scope, call->num_additional_registers);
+    }
+
     /* An UNTIL expression runs on each loop back edge. A call window that
      * aliases a captured caller symbol can destroy a value required on the
      * next iteration, so use the disjoint window for this shape. */
@@ -696,10 +704,11 @@ static int symbol_uses_scoped_register(Symbol *symbol) {
     return symbol_has_recyclable_local_storage_type(symbol);
 }
 
-/* A generated scope borrows its parent's register namespace, not the lifetime
- * of every by-value formal. Recycle only owned scalar captures whose uses stay
- * inside this boundary and cannot expose their storage to surviving calls or
- * authored assembler. Reference/aggregate and result lifetimes stay separate. */
+/* Inline captures live until their own local boundary, whether it is a normal
+ * BLOCK_EXPR scope or an inherited generated block. Recycle only owned scalar
+ * captures whose uses stay inside it and cannot expose their storage to
+ * surviving calls or authored assembler. Reference/aggregate and result
+ * lifetimes stay separate. */
 static int symbol_uses_inline_capture_register(Symbol *symbol) {
     ASTNode *owner;
     size_t i;
@@ -710,8 +719,10 @@ static int symbol_uses_inline_capture_register(Symbol *symbol) {
         symbol->inline_value_alias || symbol->exposed || symbol->is_global_var ||
         symbol->is_arg || symbol->is_ref_arg || symbol->is_this ||
         symbol->is_factory || symbol->has_reference_target) return 0;
+    /* Ordinary named locals already have their own allocation/release path. */
+    if (symbol_uses_scoped_register(symbol)) return 0;
     owner = symbol->scope->defining_node;
-    if (!owner || !owner->inherit_parent_reg_scope) return 0;
+    if (!owner) return 0;
     switch (symbol->type) {
         case TP_BOOLEAN: case TP_INTEGER: case TP_FLOAT:
         case TP_DECIMAL: case TP_STRING: case TP_BINARY:
@@ -1141,11 +1152,10 @@ walker_result register_walker(walker_direction direction,
                     if (c->child->node_type == VAR_TARGET || c->child->node_type == VAR_REFERENCE) {
                         c->register_num = a;
                         c->register_type = 'a';
-                        if (c->is_ref_arg || c->is_const_arg || c->flow_share_arg_input) {
-                            /* `.ref`, read-only by-value, and NR-26 formals whose
-                             * every physical write was elided keep the incoming
-                             * argument register. Other writable by-value formals
-                             * need an isolated local register. */
+                        if (ast_argument_passing_mode(NULL, c) == AST_ARGUMENT_LIVE) {
+                            /* EXPOSE retains the selected caller cell. Ordinary
+                             * formals have callee-local storage even when read
+                             * only; an owned snapshot can be consumed into it. */
                             c->child->symbolNode->symbol->register_num = a;
                             c->child->symbolNode->symbol->register_type = 'a';
                         }
@@ -1228,11 +1238,11 @@ walker_result register_walker(walker_direction direction,
                     /* DONT_ASSIGN_REGISTER if it makes sense to directly assign
                      * the register later from the call sequence of registers
                      * used in the call instruction
-                     * 1. If it is a symbol with call by reference or constant it may be possible to
-                     *    assign the symbol to the right register
+                     * 1. A live symbol can occupy its own argument slot.
+                     *    VALUE slots must remain distinct from their sources.
                      * In this case we try to set the symbol register */
                     if (c->symbolNode &&
-                        (c->is_ref_arg || c->is_const_arg || c->flow_share_arg_input)) {
+                        ast_argument_passing_mode(node, c) == AST_ARGUMENT_LIVE) {
                         /* If the register has not been assigned a register set it
                          * to the arguments register - later the node will therefore be giving
                          * this register too */
@@ -1245,7 +1255,8 @@ walker_result register_walker(walker_direction direction,
                     }
 
                      /* 2. If it is a non-symbol expression we set the register later */
-                    else if (c->node_type != BLOCK_EXPR && (!use_symbol_reg(c) || is_constant(c)))
+                    else if (c->node_type != BLOCK_EXPR && c->node_type != OP_DEREFERENCE &&
+                             (!use_symbol_reg(c) || is_constant(c)))
                         c->register_num = DONT_ASSIGN_REGISTER;
 
                     c = c->sibling;

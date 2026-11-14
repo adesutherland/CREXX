@@ -64,15 +64,15 @@ typedef struct {
     Symbol **varg_symbols;
     size_t varg_count;
     Symbol *varg_array_symbol;
-    Symbol *method_receiver_source_symbol;
+    Symbol *method_receiver_selected_symbol;
     Symbol *method_receiver_local_symbol;
     Symbol *method_receiver_live_reference_symbol;
-    RxcpRemapCapturedLocator method_receiver_copyback_locator;
+    RxcpRemapCapturedLocator method_receiver_locator;
     size_t cleanup_coalesced_bindings;
     size_t method_receiver_detached_guard_expected;
     size_t method_receiver_detached_guard_materialized;
     InlineExpansionPlan *expansion_plan;
-    int method_receiver_needs_copyback;
+    int method_receiver_needs_unlink;
     int method_receiver_uses_live_attribute_link;
     int method_receiver_uses_live_locator_link;
     int method_receiver_detach_guards;
@@ -235,7 +235,7 @@ const RxcpRemapRule *rxcp_inline_bind_actuals_rule(void);
 const RxcpRemapRule *rxcp_inline_structural_eligibility_rule(void);
 const RxcpRemapRule *rxcp_inline_clone_body_rule(void);
 const RxcpRemapRule *rxcp_inline_return_rewrite_rule(void);
-const RxcpRemapRule *rxcp_inline_receiver_copyback_rule(void);
+const RxcpRemapRule *rxcp_inline_receiver_cleanup_rule(void);
 void rxcp_inline_print_rule_summary(FILE *out);
 void rxcp_inline_maybe_print_rule_summary(Context *context);
 

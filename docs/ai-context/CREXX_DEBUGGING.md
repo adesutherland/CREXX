@@ -16,6 +16,14 @@ If the AST is correct but the emitted assembly is wrong, dump the compiler inter
 Command: `./rxc -d3 <test_file.rexx>`
 *Analysis:* Trace the variable lifecycle and verify the register allocation before it hits the `rxas` assembler.
 
+For native flow/inlining diagnosis, staged `-d1` AST output shows held
+`[NR26 skip-store]` when an assignment store is omitted and
+`[NR26 source: symbol]` when a read uses a substituted source. Follow both
+markers through copy chains: a later read must use the effective RHS, not an
+unmaterialized capture named in the authored tree. Printing these existing
+fields requests no new analysis. Parsing-only `-dp` snapshots precede flow
+annotation and remain unchanged.
+
 ### 4. Running the Code
 To test end-to-end execution:
 1. Compile: `./rxc test.crexx` (produces `test.rxas`)
@@ -257,7 +265,7 @@ Reference source-syntax lessons:
 * Inline import/export is a danger area. Reference operations and
   reference-typed symbols should fail closed. Mutating methods and factories
   should not be blanket-disabled just because they write class attributes; rely
-  on the inliner's receiver, copyback, and portable-attribute-shape checks so
+  on the inliner's live-receiver, cleanup, and portable-attribute-shape checks so
   existing object/member optimisations and compiler exits keep working.
   Shared semantic eligibility rules belong in `inline_analyse_callable_eligibility()`;
   keep local-inlining gates and metadata-export gates as thin callers around

@@ -1,5 +1,7 @@
 /* Independent source calculation and effect order: 14, 9, 11, then mark1,
- * mark2, pair12, then 1+2+3+4=10. Retain normal procedures and contracts. */
+ * mark2, pair12, then 1+2+3+4=10. Ordinary formals from the same caller value
+ * remain independent: update the second to 8, return 7*10+8=78, retain caller 7.
+ * Retain normal procedures and contracts. */
 .globals=0
 main() .locals=5
   load r0,7
@@ -38,6 +40,15 @@ main_sum_next:
   br main_sum_next
 main_sum_done:
   icopy r1,r2
+  itos r1
+  say r1
+  /* Updating the second ordinary formal does not update the first or caller. */
+  iadd r2,r0,1
+  imult r1,r0,10
+  iadd r1,r1,r2
+  itos r1
+  say r1
+  icopy r1,r0
   itos r1
   say r1
   ret 0
@@ -87,3 +98,11 @@ sumto_next:
   br sumto_next
 sumto_done:
   ret r2
+independent() .locals=3
+  .meta "hand.independent"="b" ".int" independent() "original=.int,target=.int"
+  copy r1,a1
+  copy r2,a2
+  iadd r2,r2,1
+  imult r1,r1,10
+  iadd r1,r1,r2
+  ret r1

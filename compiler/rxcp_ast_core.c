@@ -38,6 +38,15 @@
 #include "utf.h"
 #endif
 
+ASTArgumentPassingMode ast_argument_passing_mode(const ASTNode *call,
+                                                const ASTNode *argument) {
+    if (argument && (argument->is_ref_arg ||
+        (call && call->node_type == MEMBER_CALL && call->child == argument))) {
+        return AST_ARGUMENT_LIVE;
+    }
+    return AST_ARGUMENT_VALUE;
+}
+
 static void ast_copy_reporting_anchors(ASTNode *dest, ASTNode *src) {
     size_t i;
 
@@ -331,7 +340,6 @@ ASTNode *ast_ft(Context* context, NodeType type) {
     node->inline_receiver_effect_known = 0;
     node->inline_receiver_attribute_write = 0;
     node->flow_skip_arg_copy = 0;
-    node->flow_share_arg_input = 0;
     node->flow_skip_assignment_store = 0;
     node->flow_substitute_symbol = 0;
     node->free_list = context->free_list;
@@ -470,7 +478,6 @@ ASTNode *ast_dup(Context* new_context, ASTNode *node) {
     new_node->inline_receiver_effect_known = node->inline_receiver_effect_known;
     new_node->inline_receiver_attribute_write = node->inline_receiver_attribute_write;
     new_node->flow_skip_arg_copy = 0;
-    new_node->flow_share_arg_input = 0;
     new_node->flow_skip_assignment_store = 0;
     new_node->flow_substitute_symbol = 0;
     new_node->source_node = node->source_node;

@@ -68,23 +68,31 @@ optAdd() .locals=3
    .srcstep 17 17 17 "inline_test_ref_opt.crexx" 18 1 25 "optAdd: procedure = .int"
    numsci 18,1,1
    .srcstep 14 14 17 "inline_test_ref_opt.crexx" 19 8 14 "  arg ?a = 10, ?b = 5"
-   .meta "inline_test_ref_opt.optadd.a"="b" ".int" a1
+   .meta "inline_test_ref_opt.optadd.a"="b" ".int" r0
    brtpandt l41a,a1,256
-   load a1,10
-   .traceevent "L" 4 "R" "I" "a" 1 0 0 0 "" ""
-   settp a1,0
+   load r0,10
+   .traceevent "L" 4 "R" "I" "r" 0 0 0 0 "" ""
+   settp r0,0
+   br l41b
 l41a:
+   icopy r0,a1
+   settp r0,256
+l41b:
    .srcstep 15 15 17 "inline_test_ref_opt.crexx" 19 17 22 "  arg ?a = 10, ?b = 5"
-   .meta "inline_test_ref_opt.optadd.b"="b" ".int" a2
+   .meta "inline_test_ref_opt.optadd.b"="b" ".int" r1
    brtpandt l45a,a2,256
-   load a2,5
-   .traceevent "L" 4 "R" "I" "a" 2 0 0 0 "" ""
-   settp a2,0
+   load r1,5
+   .traceevent "L" 4 "R" "I" "r" 1 0 0 0 "" ""
+   settp r1,0
+   br l45b
 l45a:
+   icopy r1,a2
+   settp r1,256
+l45b:
    .srcstep 16 16 17 "inline_test_ref_opt.crexx" 20 3 15 "  return a + b"
-   .traceevent "V" 6 "R" "I" "a" 1 16 16 0 "a" ""
-   .traceevent "V" 6 "R" "I" "a" 2 16 16 0 "b" ""
-   iadd r2,a1,a2
+   .traceevent "V" 6 "R" "I" "r" 0 16 16 0 "a" ""
+   .traceevent "V" 6 "R" "I" "r" 1 16 16 0 "b" ""
+   iadd r2,r0,r1
    .traceevent "O" 4 "R" "I" "r" 2 16 16 0 "" ""
    ret r2
    .meta "inline_test_ref_opt.optadd.a"

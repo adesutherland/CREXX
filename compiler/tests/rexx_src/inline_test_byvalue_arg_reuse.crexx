@@ -15,7 +15,7 @@ main: procedure = .int
   errors = errors + check(same(10), "ten")
 
   value = 7
-  errors = errors + check(snapshotThenIncrement(value, value) = 88, "ref-overlap-call-parity")
+  errors = errors + check(snapshotThenIncrement(value, value) = 78, "value-snapshot-before-exposed-write")
   errors = errors + check(value = 8, "ref-overlap-writeback")
 
   if errors = 0 then say "ok"

@@ -4,13 +4,13 @@
 
 .globals=0
 
-main() .locals=4
+main() .locals=6
    .meta "inline_test_say_expr.main"="b" ".int" main() ""
-   .srcstep 13 13 17 "inline_test_say_expr.crexx" 3 1 23 "main: procedure = .int"
+   .srcstep 14 14 17 "inline_test_say_expr.crexx" 3 1 23 "main: procedure = .int"
    numsci 18,1,1
    .srcstep 1 1 17 "inline_test_say_expr.crexx" 4 3 41 "  say \"Starting say inline expr test...\""
    say "Starting say inline expr test..."
-   .srcstep 9 9 17 "inline_test_say_expr.crexx" 5 3 5 "  do i = 1 to 3"
+   .srcstep 10 10 17 "inline_test_say_expr.crexx" 5 3 5 "  do i = 1 to 3"
    .srcstep 2 2 17 "inline_test_say_expr.crexx" 5 6 11 "  do i = 1 to 3"
    .meta "inline_test_say_expr.main.i"="b" ".int" r0
    load r0,1
@@ -23,25 +23,30 @@ l8dostart:
    .srcstep 3 3 17 "inline_test_say_expr.crexx" 5 12 16 "  do i = 1 to 3"
    igt r2,r0,r1
    brt l8doend,r2
-   .srcstep 8 8 17 "inline_test_say_expr.crexx" 6 5 20 "    say asString(i)"
-   .srcstep 7 7 17 "inline_test_say_expr.crexx" 6 9 17 "    say asString(i)"
-   .srcstep 5 5 33 "inline_test_say_expr.crexx" 12 7 10 "  arg val = .int"
+   .srcstep 9 9 17 "inline_test_say_expr.crexx" 6 5 20 "    say asString(i)"
+   .srcstep 8 8 17 "inline_test_say_expr.crexx" 6 9 17 "    say asString(i)"
+   .srcstep 5 5 33 "inline_test_say_expr.crexx" 6 18 19 "    say asString(i)"
    .traceevent "V" 6 "R" "I" "r" 0 5 5 0 "i" ""
-   .traceevent "A" 6 "R" "I" "r" 0 5 5 0 "val" ""
-   .srcstep 6 6 17 "inline_test_say_expr.crexx" 13 3 13 "  return val"
-   itos r0
-   .traceevent "V" 6 "R" "S" "r" 0 8 8 0 "val" ""
-   scopy r3,r0
+   icopy r3,r0
+   .traceevent "A" 6 "R" "I" "r" 3 5 5 0 "__inline_value_arg_15_0" ""
+   .srcstep 6 6 33 "inline_test_say_expr.crexx" 12 7 10 "  arg val = .int"
+   .traceevent "V" 6 "R" "I" "r" 3 6 6 0 "__inline_value_arg_15_0" ""
+   icopy r4,r3
+   .traceevent "A" 6 "R" "I" "r" 4 6 6 0 "val" ""
+   .srcstep 7 7 17 "inline_test_say_expr.crexx" 13 3 13 "  return val"
+   itos r4
+   .traceevent "V" 6 "R" "S" "r" 4 9 9 0 "val" ""
+   scopy r5,r4
 l37bexprend:
-   say r3
+   say r5
 l8doinc:
    .srcstep 4 4 17 "inline_test_say_expr.crexx" 5 6 7 "  do i = 1 to 3"
    inc r0
-   .srcstep 10 10 17 "inline_test_say_expr.crexx" 7 3 6 "  end"
+   .srcstep 11 11 17 "inline_test_say_expr.crexx" 7 3 6 "  end"
    br l8dostart
 l8doend:
    .meta "inline_test_say_expr.main.i"
-   .srcstep 11 11 17 "inline_test_say_expr.crexx" 8 3 39 "  say \"Say inline expr test finished.\""
+   .srcstep 12 12 17 "inline_test_say_expr.crexx" 8 3 39 "  say \"Say inline expr test finished.\""
    say "Say inline expr test finished."
-   .srcstep 12 12 17 "inline_test_say_expr.crexx" 9 3 11 "  return 0"
+   .srcstep 13 13 17 "inline_test_say_expr.crexx" 9 3 11 "  return 0"
    ret 0

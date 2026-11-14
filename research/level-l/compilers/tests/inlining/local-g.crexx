@@ -6,6 +6,8 @@ say choose(,live)
 say choose(4,live)
 call pair(mark(1),mark(2))
 say sumto(4)
+say independent(live,live)
+say live
 exit 0
 twice: procedure = .int
   arg value = .int
@@ -33,3 +35,7 @@ sumto: procedure = .int
     counter = counter + 1
   end
   return total
+independent: procedure = .int
+  arg original = .int, target = .int
+  target = target + 1
+  return original * 10 + target

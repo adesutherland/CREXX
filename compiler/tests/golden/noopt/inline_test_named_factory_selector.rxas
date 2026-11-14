@@ -19,7 +19,6 @@ main() .locals=5
    call r1,directNamed()
    .traceevent "F" 4 "R" "O" "r" 1 1 1 0 "directnamed" ""
    load r0,1
-   settp r1,256
    srcmethodsel r2,r1,"rxsig1|describe|.string|"
    dcall r2,r2,r0
    .traceevent "F" 4 "R" "S" "r" 2 1 1 0 "describe" ""
@@ -31,7 +30,6 @@ main() .locals=5
    call1 r2,assignedNamed(),r4
    .traceevent "F" 4 "R" "O" "r" 2 2 2 0 "assignednamed" ""
    load r1,1
-   settp r2,256
    srcmethodsel r4,r2,"rxsig1|describe|.string|"
    dcall r4,r4,r1
    .traceevent "F" 4 "R" "S" "r" 4 2 2 0 "describe" ""
@@ -65,22 +63,27 @@ assignedNamed() .locals=5
    .srcstep 14 14 17 "inline_test_named_factory_selector.crexx" 13 1 36 "assignedNamed: procedure = .vehicle"
    numsci 18,1,1
    .srcstep 8 8 17 "inline_test_named_factory_selector.crexx" 14 7 21 "  arg name = .string"
-   .meta "inline_test_named_factory_selector.assignednamed.name"="b" ".string" a1
+   .meta "inline_test_named_factory_selector.assignednamed.name"="b" ".string" r1
+   brtpandt l31c,a1,512
+   scopy r1,a1
+   br l31d
+l31c:
+   swap r1,a1
+l31d:
    .srcstep 9 9 17 "inline_test_named_factory_selector.crexx" 15 3 37 "  current = .vehicle.from_name(name)"
    .meta "inline_test_named_factory_selector.assignednamed.current"="b" ".vehicle" r0
-   .traceevent "V" 6 "R" "S" "a" 1 9 9 0 "name" ""
+   .traceevent "V" 6 "R" "S" "r" 1 9 9 0 "name" ""
+   scopy r3,r1
    load r2,1
-   settp a1,256
-   swap r3,a1
+   settp r3,768
    srcfprocsel r4,"rxsig1|inline_test_named_factory_selector.vehicle..from_name|.vehicle|name=.string",r2
    dcall r4,r4,r2
-   swap a1,r3
    .traceevent "F" 4 "R" "O" "r" 4 9 9 0 "§factory.from_name" ""
    copy r0,r4
    .traceevent "A" 6 "R" "O" "r" 0 9 9 0 "current" ""
    .srcstep 11 11 17 "inline_test_named_factory_selector.crexx" 16 3 19 "  if name = \"beta\" then do"
-   .traceevent "V" 6 "R" "S" "a" 1 11 11 0 "name" ""
-   req r4,a1,"beta"
+   .traceevent "V" 6 "R" "S" "r" 1 11 11 0 "name" ""
+   req r4,r1,"beta"
    .traceevent "O" 4 "R" "B" "r" 4 11 11 0 "" ""
    brf l47iffalse,r4
    .srcstep 12 12 17 "inline_test_named_factory_selector.crexx" 16 20 24 "  if name = \"beta\" then do"
@@ -102,27 +105,31 @@ describedNamed() .locals=5
    .srcstep 18 18 17 "inline_test_named_factory_selector.crexx" 21 1 36 "describedNamed: procedure = .string"
    numsci 18,1,1
    .srcstep 15 15 17 "inline_test_named_factory_selector.crexx" 22 7 21 "  arg name = .string"
-   .meta "inline_test_named_factory_selector.describednamed.name"="b" ".string" a1
+   .meta "inline_test_named_factory_selector.describednamed.name"="b" ".string" r1
+   brtpandt l52c,a1,512
+   scopy r1,a1
+   br l52d
+l52c:
+   swap r1,a1
+l52d:
    .srcstep 16 16 17 "inline_test_named_factory_selector.crexx" 23 3 37 "  current = .vehicle.from_name(name)"
    .meta "inline_test_named_factory_selector.describednamed.current"="b" ".vehicle" r0
-   .traceevent "V" 6 "R" "S" "a" 1 16 16 0 "name" ""
+   .traceevent "V" 6 "R" "S" "r" 1 16 16 0 "name" ""
+   scopy r3,r1
    load r2,1
-   settp a1,256
-   swap r3,a1
+   settp r3,768
    srcfprocsel r4,"rxsig1|inline_test_named_factory_selector.vehicle..from_name|.vehicle|name=.string",r2
    dcall r4,r4,r2
-   swap a1,r3
    .traceevent "F" 4 "R" "O" "r" 4 16 16 0 "§factory.from_name" ""
    copy r0,r4
    .traceevent "A" 6 "R" "O" "r" 0 16 16 0 "current" ""
    .srcstep 17 17 17 "inline_test_named_factory_selector.crexx" 24 3 26 "  return current.describe()"
    .traceevent "V" 6 "R" "O" "r" 0 17 17 0 "current" ""
    load r3,1
-   settp r0,256
-   swap r4,r0
+   link r4,r0
    srcmethodsel r2,r4,"rxsig1|describe|.string|"
    dcall r2,r2,r3
-   swap r0,r4
+   unlink r4
    .traceevent "F" 4 "R" "S" "r" 2 17 17 0 "describe" ""
    ret r2
    .meta "inline_test_named_factory_selector.describednamed.current"
@@ -136,11 +143,17 @@ describedNamed() .locals=5
    setobjtype r1,"inline_test_named_factory_selector.car"
    numsci 18,1,1
    .srcstep 21 21 17 "inline_test_named_factory_selector.crexx" 37 9 23 "    arg name = .string"
-   .meta "inline_test_named_factory_selector.car.§factory.name"="b" ".string" a1
+   .meta "inline_test_named_factory_selector.car.§factory.name"="b" ".string" r0
    .meta "inline_test_named_factory_selector.car.§factory.§factory"="b" ".car" r1
+   brtpandt l89c,a1,512
+   scopy r0,a1
+   br l89d
+l89c:
+   swap r0,a1
+l89d:
    .srcstep 22 22 17 "inline_test_named_factory_selector.crexx" 38 5 31 "    _name = \"default:\" || name"
-   .traceevent "V" 6 "R" "S" "a" 1 22 22 0 "name" ""
-   concat r3,"default:",a1
+   .traceevent "V" 6 "R" "S" "r" 0 22 22 0 "name" ""
+   concat r3,"default:",r0
    .traceevent "O" 4 "R" "S" "r" 3 22 22 0 "" ""
    linkattr1 r2,r1,1
    scopy r2,r3
@@ -159,11 +172,17 @@ describedNamed() .locals=5
    setobjtype r1,"inline_test_named_factory_selector.car"
    numsci 18,1,1
    .srcstep 25 25 17 "inline_test_named_factory_selector.crexx" 42 9 23 "    arg name = .string"
-   .meta "inline_test_named_factory_selector.car.§factory.from_name.name"="b" ".string" a1
+   .meta "inline_test_named_factory_selector.car.§factory.from_name.name"="b" ".string" r0
    .meta "inline_test_named_factory_selector.car.§factory.from_name.§factory"="b" ".car" r1
+   brtpandt l101c,a1,512
+   scopy r0,a1
+   br l101d
+l101c:
+   swap r0,a1
+l101d:
    .srcstep 26 26 17 "inline_test_named_factory_selector.crexx" 43 5 29 "    _name = \"named:\" || name"
-   .traceevent "V" 6 "R" "S" "a" 1 26 26 0 "name" ""
-   concat r3,"named:",a1
+   .traceevent "V" 6 "R" "S" "r" 0 26 26 0 "name" ""
+   concat r3,"named:",r0
    .traceevent "O" 4 "R" "S" "r" 3 26 26 0 "" ""
    linkattr1 r2,r1,1
    scopy r2,r3

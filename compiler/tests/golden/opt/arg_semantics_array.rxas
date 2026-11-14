@@ -4,9 +4,9 @@
 
 .globals=0
 
-main() .locals=8
+main() .locals=10
    .meta "arg_semantics_array.main"="b" ".int" main() ""
-   .srcstep 48 48 17 "arg_semantics_array.crexx" 4 1 23 "main: procedure = .int"
+   .srcstep 55 55 17 "arg_semantics_array.crexx" 4 1 23 "main: procedure = .int"
    numsci 18,1,1
    .meta "arg_semantics_array.main.arr"="b" ".string[*]" r0
    .srcstep 1 1 17 "arg_semantics_array.crexx" 5 3 16 "  arr = .string[]"
@@ -25,219 +25,247 @@ main() .locals=8
    scopy r2,r1
    .traceevent "A" 6 "R" "S" "r" 2 3 3 0 "arr" ""
    unlink r2
-   .srcstep 7 7 17 "arg_semantics_array.crexx" 9 3 38 "  say \"array-read=\" || readArray(arr)"
-   .srcstep 6 6 17 "arg_semantics_array.crexx" 9 24 33 "  say \"array-read=\" || readArray(arr)"
-   .srcstep 4 4 6 "arg_semantics_array.crexx" 18 7 12 "  arg value = .string[]"
-   .traceevent "V" 6 "R" "S" "r" 0 7 7 0 "arr" ""
-   copy r2,r0
-   .srcstep 5 5 17 "arg_semantics_array.crexx" 19 3 36 "  return value[1] || \":\" || value[2]"
+   .srcstep 9 9 17 "arg_semantics_array.crexx" 9 3 38 "  say \"array-read=\" || readArray(arr)"
+   .srcstep 8 8 17 "arg_semantics_array.crexx" 9 24 33 "  say \"array-read=\" || readArray(arr)"
+   .meta "arg_semantics_array.main.__inline_value_arg_23_0"="b" ".string[*]" r3
+   .srcstep 4 4 33 "arg_semantics_array.crexx" 9 34 37 "  say \"array-read=\" || readArray(arr)"
+   null r3
+   .srcstep 5 5 33 "arg_semantics_array.crexx" 9 34 37 "  say \"array-read=\" || readArray(arr)"
+   .traceevent "V" 6 "R" "S" "r" 0 5 5 0 "arr" ""
+   copy r3,r0
+   .traceevent "A" 6 "R" "S" "r" 3 5 5 0 "__inline_value_arg_23_0" ""
+   .srcstep 6 6 6 "arg_semantics_array.crexx" 18 7 12 "  arg value = .string[]"
+   .traceevent "V" 6 "R" "S" "r" 3 9 9 0 "__inline_value_arg_23_0" ""
+   move r2,r3
+   .srcstep 7 7 17 "arg_semantics_array.crexx" 19 3 36 "  return value[1] || \":\" || value[2]"
    minlinkattr1 r1,r2,1
-   .traceevent "V" 6 "R" "S" "r" 1 7 7 0 "value" ""
-   concat r3,r1,":"
+   .traceevent "V" 6 "R" "S" "r" 1 9 9 0 "value" ""
+   concat r4,r1,":"
    unlink r1
-   .traceevent "O" 4 "R" "S" "r" 3 7 7 0 "" ""
-   minlinkattr1 r4,r2,2
-   .traceevent "V" 6 "R" "S" "r" 4 7 7 0 "value" ""
-   concat r3,r3,r4
-   unlink r4
-   .traceevent "O" 4 "R" "S" "r" 3 7 7 0 "" ""
-   scopy r5,r3
+   .traceevent "O" 4 "R" "S" "r" 4 9 9 0 "" ""
+   minlinkattr1 r5,r2,2
+   .traceevent "V" 6 "R" "S" "r" 5 9 9 0 "value" ""
+   concat r4,r4,r5
+   unlink r5
+   .traceevent "O" 4 "R" "S" "r" 4 9 9 0 "" ""
+   scopy r6,r4
 l184bexprend:
    endlife r2
-   concat r5,"array-read=",r5
-   .traceevent "O" 4 "R" "S" "r" 5 7 7 0 "" ""
-   say r5
-   .srcstep 18 18 17 "arg_semantics_array.crexx" 10 3 44 "  say \"array-mut=\" || mutateArrayLocal(arr)"
-   .srcstep 17 17 17 "arg_semantics_array.crexx" 10 23 39 "  say \"array-mut=\" || mutateArrayLocal(arr)"
-   .srcstep 8 8 6 "arg_semantics_array.crexx" 22 7 12 "  arg value = .string[]"
-   .traceevent "V" 6 "R" "S" "r" 0 18 18 0 "arr" ""
-   copy r5,r0
-   .srcstep 14 14 17 "arg_semantics_array.crexx" 23 3 27 "  value[1] = upper(value[1])"
-   minlinkattr1 r4,r5,1
-   .srcstep 13 13 17 "arg_semantics_array.crexx" 23 14 19 "  value[1] = upper(value[1])"
-   .meta "arg_semantics_array.main.result"="b" ".string" r3
-   .srcstep 9 9 25 "upper.crexx" 42 3 19 "  result = .string"
-   .srcstep 10 10 33 "arg_semantics_array.crexx" 23 19 19 "  value[1] = upper(value[1])"
-   minlinkattr1 r1,r5,1
-   .traceevent "V" 6 "R" "S" "r" 1 10 10 0 "value" ""
-   scopy r2,r1
-   .traceevent "A" 6 "R" "S" "r" 2 10 10 0 "string" ""
-   unlink r1
-   .srcstep 11 11 25 "upper.crexx" 43 13 35 "  assembler strupper result,string"
-   .traceevent "V" 6 "R" "S" "r" 3 14 14 0 "result" ""
-   .traceevent "V" 6 "R" "S" "r" 2 14 14 0 "string" ""
-   strupper r3,r2
-   .srcstep 12 12 25 "upper.crexx" 44 3 16 "  return result"
-   .traceevent "V" 6 "R" "S" "r" 3 14 14 0 "result" ""
-l329bexprend:
+   .meta "arg_semantics_array.main.__inline_value_arg_23_0"
+   concat r6,"array-read=",r6
+   .traceevent "O" 4 "R" "S" "r" 6 9 9 0 "" ""
+   say r6
+   .srcstep 23 23 17 "arg_semantics_array.crexx" 10 3 44 "  say \"array-mut=\" || mutateArrayLocal(arr)"
+   .srcstep 22 22 17 "arg_semantics_array.crexx" 10 23 39 "  say \"array-mut=\" || mutateArrayLocal(arr)"
+   .meta "arg_semantics_array.main.__inline_value_arg_28_0"="b" ".string[*]" r7
+   .srcstep 10 10 33 "arg_semantics_array.crexx" 10 40 43 "  say \"array-mut=\" || mutateArrayLocal(arr)"
+   null r7
+   .srcstep 11 11 33 "arg_semantics_array.crexx" 10 40 43 "  say \"array-mut=\" || mutateArrayLocal(arr)"
+   .traceevent "V" 6 "R" "S" "r" 0 11 11 0 "arr" ""
+   copy r7,r0
+   .traceevent "A" 6 "R" "S" "r" 7 11 11 0 "__inline_value_arg_28_0" ""
+   .srcstep 12 12 6 "arg_semantics_array.crexx" 22 7 12 "  arg value = .string[]"
+   .traceevent "V" 6 "R" "S" "r" 7 23 23 0 "__inline_value_arg_28_0" ""
+   move r6,r7
+   .srcstep 19 19 17 "arg_semantics_array.crexx" 23 3 27 "  value[1] = upper(value[1])"
+   minlinkattr1 r5,r6,1
+   .srcstep 18 18 17 "arg_semantics_array.crexx" 23 14 19 "  value[1] = upper(value[1])"
+   .meta "arg_semantics_array.main.result"="b" ".string" r2
+   .srcstep 13 13 25 "upper.crexx" 42 3 19 "  result = .string"
+   .srcstep 14 14 33 "arg_semantics_array.crexx" 23 20 25 "  value[1] = upper(value[1])"
+   minlinkattr1 r8,r6,1
+   .traceevent "V" 6 "R" "S" "r" 8 14 14 0 "value" ""
+   scopy r4,r8
+   .traceevent "A" 6 "R" "S" "r" 4 14 14 0 "__inline_value_arg_218_0" ""
+   unlink r8
+   .srcstep 15 15 33 "arg_semantics_array.crexx" 23 25 25 "  value[1] = upper(value[1])"
+   .traceevent "V" 6 "R" "S" "r" 4 15 15 0 "__inline_value_arg_218_0" ""
+   scopy r1,r4
+   .traceevent "A" 6 "R" "S" "r" 1 15 15 0 "string" ""
+   .srcstep 16 16 25 "upper.crexx" 43 13 35 "  assembler strupper result,string"
+   .traceevent "V" 6 "R" "S" "r" 2 19 19 0 "result" ""
+   .traceevent "V" 6 "R" "S" "r" 1 19 19 0 "string" ""
+   strupper r2,r1
+   .srcstep 17 17 25 "upper.crexx" 44 3 16 "  return result"
+   .traceevent "V" 6 "R" "S" "r" 2 19 19 0 "result" ""
+l341bexprend:
    .meta "arg_semantics_array.main.result"
-   scopy r4,r3
-   .traceevent "A" 6 "R" "S" "r" 4 14 14 0 "value" ""
-   unlink r4
-   .srcstep 15 15 17 "arg_semantics_array.crexx" 24 3 21 "  value[2] = \"local\""
-   minlinkattr1 r4,r5,2
-   load r3,"local"
-   .traceevent "L" 4 "R" "S" "r" 3 15 15 0 "" ""
-   scopy r4,r3
-   .traceevent "A" 6 "R" "S" "r" 4 15 15 0 "value" ""
-   unlink r4
-   .srcstep 16 16 17 "arg_semantics_array.crexx" 25 3 36 "  return value[1] || \":\" || value[2]"
-   minlinkattr1 r4,r5,1
-   .traceevent "V" 6 "R" "S" "r" 4 18 18 0 "value" ""
-   concat r3,r4,":"
-   unlink r4
-   .traceevent "O" 4 "R" "S" "r" 3 18 18 0 "" ""
-   minlinkattr1 r2,r5,2
-   .traceevent "V" 6 "R" "S" "r" 2 18 18 0 "value" ""
-   concat r3,r3,r2
-   unlink r2
-   .traceevent "O" 4 "R" "S" "r" 3 18 18 0 "" ""
-   scopy r1,r3
-l200bexprend:
-   endlife r5
-   concat r5,"array-mut=",r1
-   .traceevent "O" 4 "R" "S" "r" 5 18 18 0 "" ""
-   say r5
-   .srcstep 19 19 17 "arg_semantics_array.crexx" 11 3 47 "  say \"array-after=\" || arr[1] || \":\" || arr[2]"
-   minlinkattr1 r5,r0,1
-   .traceevent "V" 6 "R" "S" "r" 5 19 19 0 "arr" ""
-   concat r4,"array-after=",r5
+   scopy r5,r2
+   .traceevent "A" 6 "R" "S" "r" 5 19 19 0 "value" ""
    unlink r5
-   .traceevent "O" 4 "R" "S" "r" 4 19 19 0 "" ""
-   concat r4,r4,":"
-   .traceevent "O" 4 "R" "S" "r" 4 19 19 0 "" ""
-   minlinkattr1 r3,r0,2
-   .traceevent "V" 6 "R" "S" "r" 3 19 19 0 "arr" ""
-   concat r4,r4,r3
-   unlink r3
-   .traceevent "O" 4 "R" "S" "r" 4 19 19 0 "" ""
-   say r4
-   .srcstep 37 37 17 "arg_semantics_array.crexx" 12 3 50 "  say \"array-temp=\" || mutateArrayLocal(makeArray())"
-   .srcstep 36 36 17 "arg_semantics_array.crexx" 12 24 40 "  say \"array-temp=\" || mutateArrayLocal(makeArray())"
-   .meta "arg_semantics_array.main.__inline_bind_226_0"="b" ".string[*]" r6
-   .srcstep 20 20 33 "arg_semantics_array.crexx" 12 41 50 "  say \"array-temp=\" || mutateArrayLocal(makeArray())"
-   null r6
-   .srcstep 26 26 33 "arg_semantics_array.crexx" 12 41 50 "  say \"array-temp=\" || mutateArrayLocal(makeArray())"
-   .srcstep 25 25 17 "arg_semantics_array.crexx" 12 41 50 "  say \"array-temp=\" || mutateArrayLocal(makeArray())"
-   .meta "arg_semantics_array.main.temp"="b" ".string[*]" r4
-   .srcstep 21 21 17 "arg_semantics_array.crexx" 34 3 17 "  temp = .string[]"
-   null r4
-   .srcstep 22 22 17 "arg_semantics_array.crexx" 35 3 19 "  temp[1] = \"temp\""
-   minlinkattr1 r3,r4,1
-   load r2,"temp"
-   .traceevent "L" 4 "R" "S" "r" 2 22 22 0 "" ""
-   scopy r3,r2
-   .traceevent "A" 6 "R" "S" "r" 3 22 22 0 "temp" ""
-   unlink r3
-   .srcstep 23 23 17 "arg_semantics_array.crexx" 36 3 19 "  temp[2] = \"seed\""
-   minlinkattr1 r3,r4,2
-   load r2,"seed"
-   .traceevent "L" 4 "R" "S" "r" 2 23 23 0 "" ""
-   scopy r3,r2
-   .traceevent "A" 6 "R" "S" "r" 3 23 23 0 "temp" ""
-   unlink r3
-   .srcstep 24 24 17 "arg_semantics_array.crexx" 37 3 14 "  return temp"
-   .traceevent "V" 6 "R" "S" "r" 4 26 26 0 "temp" ""
-   copy r3,r4
-l250bexprend:
-   endlife r4
-   .meta "arg_semantics_array.main.temp"
-   copy r6,r3
-   .traceevent "A" 6 "R" "S" "r" 6 26 26 0 "__inline_bind_226_0" ""
-   .srcstep 27 27 6 "arg_semantics_array.crexx" 22 7 12 "  arg value = .string[]"
-   .traceevent "V" 6 "R" "S" "r" 6 37 37 0 "__inline_bind_226_0" ""
-   copy r5,r6
-   .srcstep 33 33 17 "arg_semantics_array.crexx" 23 3 27 "  value[1] = upper(value[1])"
-   minlinkattr1 r4,r5,1
-   .srcstep 32 32 17 "arg_semantics_array.crexx" 23 14 19 "  value[1] = upper(value[1])"
-   .meta "arg_semantics_array.main.result"="b" ".string" r3
-   .srcstep 28 28 25 "upper.crexx" 42 3 19 "  result = .string"
-   .srcstep 29 29 33 "arg_semantics_array.crexx" 23 19 19 "  value[1] = upper(value[1])"
-   minlinkattr1 r1,r5,1
-   .traceevent "V" 6 "R" "S" "r" 1 29 29 0 "value" ""
-   scopy r2,r1
-   .traceevent "A" 6 "R" "S" "r" 2 29 29 0 "string" ""
-   unlink r1
-   .srcstep 30 30 25 "upper.crexx" 43 13 35 "  assembler strupper result,string"
-   .traceevent "V" 6 "R" "S" "r" 3 33 33 0 "result" ""
-   .traceevent "V" 6 "R" "S" "r" 2 33 33 0 "string" ""
-   strupper r3,r2
-   .srcstep 31 31 25 "upper.crexx" 44 3 16 "  return result"
-   .traceevent "V" 6 "R" "S" "r" 3 33 33 0 "result" ""
-l343bexprend:
-   .meta "arg_semantics_array.main.result"
-   scopy r4,r3
-   .traceevent "A" 6 "R" "S" "r" 4 33 33 0 "value" ""
+   .srcstep 20 20 17 "arg_semantics_array.crexx" 24 3 21 "  value[2] = \"local\""
+   minlinkattr1 r8,r6,2
+   load r5,"local"
+   .traceevent "L" 4 "R" "S" "r" 5 20 20 0 "" ""
+   scopy r8,r5
+   .traceevent "A" 6 "R" "S" "r" 8 20 20 0 "value" ""
+   unlink r8
+   .srcstep 21 21 17 "arg_semantics_array.crexx" 25 3 36 "  return value[1] || \":\" || value[2]"
+   minlinkattr1 r8,r6,1
+   .traceevent "V" 6 "R" "S" "r" 8 23 23 0 "value" ""
+   concat r5,r8,":"
+   unlink r8
+   .traceevent "O" 4 "R" "S" "r" 5 23 23 0 "" ""
+   minlinkattr1 r4,r6,2
+   .traceevent "V" 6 "R" "S" "r" 4 23 23 0 "value" ""
+   concat r5,r5,r4
    unlink r4
-   .srcstep 34 34 17 "arg_semantics_array.crexx" 24 3 21 "  value[2] = \"local\""
-   minlinkattr1 r4,r5,2
-   load r3,"local"
-   .traceevent "L" 4 "R" "S" "r" 3 34 34 0 "" ""
-   scopy r4,r3
-   .traceevent "A" 6 "R" "S" "r" 4 34 34 0 "value" ""
-   unlink r4
-   .srcstep 35 35 17 "arg_semantics_array.crexx" 25 3 36 "  return value[1] || \":\" || value[2]"
-   minlinkattr1 r4,r5,1
-   .traceevent "V" 6 "R" "S" "r" 4 37 37 0 "value" ""
-   concat r3,r4,":"
-   unlink r4
-   .traceevent "O" 4 "R" "S" "r" 3 37 37 0 "" ""
-   minlinkattr1 r2,r5,2
-   .traceevent "V" 6 "R" "S" "r" 2 37 37 0 "value" ""
-   concat r3,r3,r2
-   unlink r2
-   .traceevent "O" 4 "R" "S" "r" 3 37 37 0 "" ""
-   scopy r1,r3
-l244bexprend:
-   endlife r5
-   .meta "arg_semantics_array.main.__inline_bind_226_0"
-   concat r5,"array-temp=",r1
-   .traceevent "O" 4 "R" "S" "r" 5 37 37 0 "" ""
-   say r5
-   .srcstep 45 45 17 "arg_semantics_array.crexx" 13 3 27 "  call mutateArrayRef(arr)"
-   .srcstep 38 38 17 "arg_semantics_array.crexx" 29 3 19 "  value[1] = \"ref\""
-   minlinkattr1 r5,r0,1
-   load r4,"ref"
-   .traceevent "L" 4 "R" "S" "r" 4 38 38 0 "" ""
-   scopy r5,r4
-   .traceevent "A" 6 "R" "S" "r" 5 38 38 0 "arr" ""
-   unlink r5
-   .srcstep 44 44 17 "arg_semantics_array.crexx" 30 3 27 "  value[2] = upper(value[2])"
+   .traceevent "O" 4 "R" "S" "r" 5 23 23 0 "" ""
+   scopy r2,r5
+l203bexprend:
+   endlife r6
+   .meta "arg_semantics_array.main.__inline_value_arg_28_0"
+   concat r6,"array-mut=",r2
+   .traceevent "O" 4 "R" "S" "r" 6 23 23 0 "" ""
+   say r6
+   .srcstep 24 24 17 "arg_semantics_array.crexx" 11 3 47 "  say \"array-after=\" || arr[1] || \":\" || arr[2]"
+   minlinkattr1 r8,r0,1
+   .traceevent "V" 6 "R" "S" "r" 8 24 24 0 "arr" ""
+   concat r6,"array-after=",r8
+   unlink r8
+   .traceevent "O" 4 "R" "S" "r" 6 24 24 0 "" ""
+   concat r6,r6,":"
+   .traceevent "O" 4 "R" "S" "r" 6 24 24 0 "" ""
    minlinkattr1 r5,r0,2
-   .srcstep 43 43 17 "arg_semantics_array.crexx" 30 14 19 "  value[2] = upper(value[2])"
-   .meta "arg_semantics_array.main.result"="b" ".string" r4
-   .srcstep 39 39 25 "upper.crexx" 42 3 19 "  result = .string"
-   .srcstep 40 40 33 "arg_semantics_array.crexx" 30 19 19 "  value[2] = upper(value[2])"
-   minlinkattr1 r2,r0,2
-   .traceevent "V" 6 "R" "S" "r" 2 40 40 0 "arr" ""
-   scopy r3,r2
-   .traceevent "A" 6 "R" "S" "r" 3 40 40 0 "string" ""
-   unlink r2
-   .srcstep 41 41 25 "upper.crexx" 43 13 35 "  assembler strupper result,string"
-   .traceevent "V" 6 "R" "S" "r" 4 44 44 0 "result" ""
-   .traceevent "V" 6 "R" "S" "r" 3 44 44 0 "string" ""
-   strupper r4,r3
-   .srcstep 42 42 25 "upper.crexx" 44 3 16 "  return result"
-   .traceevent "V" 6 "R" "S" "r" 4 44 44 0 "result" ""
-l357bexprend:
-   .meta "arg_semantics_array.main.result"
+   .traceevent "V" 6 "R" "S" "r" 5 24 24 0 "arr" ""
+   concat r6,r6,r5
+   unlink r5
+   .traceevent "O" 4 "R" "S" "r" 6 24 24 0 "" ""
+   say r6
+   .srcstep 43 43 17 "arg_semantics_array.crexx" 12 3 50 "  say \"array-temp=\" || mutateArrayLocal(makeArray())"
+   .srcstep 42 42 17 "arg_semantics_array.crexx" 12 24 40 "  say \"array-temp=\" || mutateArrayLocal(makeArray())"
+   .meta "arg_semantics_array.main.__inline_value_arg_232_0"="b" ".string[*]" r9
+   .srcstep 25 25 33 "arg_semantics_array.crexx" 12 41 50 "  say \"array-temp=\" || mutateArrayLocal(makeArray())"
+   null r9
+   .srcstep 31 31 33 "arg_semantics_array.crexx" 12 41 50 "  say \"array-temp=\" || mutateArrayLocal(makeArray())"
+   .srcstep 30 30 17 "arg_semantics_array.crexx" 12 41 50 "  say \"array-temp=\" || mutateArrayLocal(makeArray())"
+   .meta "arg_semantics_array.main.temp"="b" ".string[*]" r6
+   .srcstep 26 26 17 "arg_semantics_array.crexx" 34 3 17 "  temp = .string[]"
+   null r6
+   .srcstep 27 27 17 "arg_semantics_array.crexx" 35 3 19 "  temp[1] = \"temp\""
+   minlinkattr1 r5,r6,1
+   load r4,"temp"
+   .traceevent "L" 4 "R" "S" "r" 4 27 27 0 "" ""
    scopy r5,r4
-   .traceevent "A" 6 "R" "S" "r" 5 44 44 0 "arr" ""
+   .traceevent "A" 6 "R" "S" "r" 5 27 27 0 "temp" ""
    unlink r5
-   .srcstep 46 46 17 "arg_semantics_array.crexx" 14 3 45 "  say \"array-ref=\" || arr[1] || \":\" || arr[2]"
-   minlinkattr1 r5,r0,1
-   .traceevent "V" 6 "R" "S" "r" 5 46 46 0 "arr" ""
-   concat r4,"array-ref=",r5
+   .srcstep 28 28 17 "arg_semantics_array.crexx" 36 3 19 "  temp[2] = \"seed\""
+   minlinkattr1 r5,r6,2
+   load r4,"seed"
+   .traceevent "L" 4 "R" "S" "r" 4 28 28 0 "" ""
+   scopy r5,r4
+   .traceevent "A" 6 "R" "S" "r" 5 28 28 0 "temp" ""
    unlink r5
-   .traceevent "O" 4 "R" "S" "r" 4 46 46 0 "" ""
-   concat r4,r4,":"
-   .traceevent "O" 4 "R" "S" "r" 4 46 46 0 "" ""
-   minlinkattr1 r3,r0,2
-   .traceevent "V" 6 "R" "S" "r" 3 46 46 0 "arr" ""
-   concat r4,r4,r3
-   unlink r3
-   .traceevent "O" 4 "R" "S" "r" 4 46 46 0 "" ""
-   say r4
-   .srcstep 47 47 17 "arg_semantics_array.crexx" 15 3 11 "  return 0"
+   .srcstep 29 29 17 "arg_semantics_array.crexx" 37 3 14 "  return temp"
+   .traceevent "V" 6 "R" "S" "r" 6 31 31 0 "temp" ""
+   copy r5,r6
+l254bexprend:
+   endlife r6
+   .meta "arg_semantics_array.main.temp"
+   copy r9,r5
+   .traceevent "A" 6 "R" "S" "r" 9 31 31 0 "__inline_value_arg_232_0" ""
+   .srcstep 32 32 6 "arg_semantics_array.crexx" 22 7 12 "  arg value = .string[]"
+   .traceevent "V" 6 "R" "S" "r" 9 43 43 0 "__inline_value_arg_232_0" ""
+   move r8,r9
+   .srcstep 39 39 17 "arg_semantics_array.crexx" 23 3 27 "  value[1] = upper(value[1])"
+   minlinkattr1 r6,r8,1
+   .srcstep 38 38 17 "arg_semantics_array.crexx" 23 14 19 "  value[1] = upper(value[1])"
+   .meta "arg_semantics_array.main.result"="b" ".string" r4
+   .srcstep 33 33 25 "upper.crexx" 42 3 19 "  result = .string"
+   .srcstep 34 34 33 "arg_semantics_array.crexx" 23 20 25 "  value[1] = upper(value[1])"
+   minlinkattr1 r1,r8,1
+   .traceevent "V" 6 "R" "S" "r" 1 34 34 0 "value" ""
+   scopy r5,r1
+   .traceevent "A" 6 "R" "S" "r" 5 34 34 0 "__inline_value_arg_282_0" ""
+   unlink r1
+   .srcstep 35 35 33 "arg_semantics_array.crexx" 23 25 25 "  value[1] = upper(value[1])"
+   .traceevent "V" 6 "R" "S" "r" 5 35 35 0 "__inline_value_arg_282_0" ""
+   scopy r2,r5
+   .traceevent "A" 6 "R" "S" "r" 2 35 35 0 "string" ""
+   .srcstep 36 36 25 "upper.crexx" 43 13 35 "  assembler strupper result,string"
+   .traceevent "V" 6 "R" "S" "r" 4 39 39 0 "result" ""
+   .traceevent "V" 6 "R" "S" "r" 2 39 39 0 "string" ""
+   strupper r4,r2
+   .srcstep 37 37 25 "upper.crexx" 44 3 16 "  return result"
+   .traceevent "V" 6 "R" "S" "r" 4 39 39 0 "result" ""
+l358bexprend:
+   .meta "arg_semantics_array.main.result"
+   scopy r6,r4
+   .traceevent "A" 6 "R" "S" "r" 6 39 39 0 "value" ""
+   unlink r6
+   .srcstep 40 40 17 "arg_semantics_array.crexx" 24 3 21 "  value[2] = \"local\""
+   minlinkattr1 r6,r8,2
+   load r5,"local"
+   .traceevent "L" 4 "R" "S" "r" 5 40 40 0 "" ""
+   scopy r6,r5
+   .traceevent "A" 6 "R" "S" "r" 6 40 40 0 "value" ""
+   unlink r6
+   .srcstep 41 41 17 "arg_semantics_array.crexx" 25 3 36 "  return value[1] || \":\" || value[2]"
+   minlinkattr1 r6,r8,1
+   .traceevent "V" 6 "R" "S" "r" 6 43 43 0 "value" ""
+   concat r5,r6,":"
+   unlink r6
+   .traceevent "O" 4 "R" "S" "r" 5 43 43 0 "" ""
+   minlinkattr1 r4,r8,2
+   .traceevent "V" 6 "R" "S" "r" 4 43 43 0 "value" ""
+   concat r5,r5,r4
+   unlink r4
+   .traceevent "O" 4 "R" "S" "r" 5 43 43 0 "" ""
+   scopy r2,r5
+l250bexprend:
+   endlife r8
+   .meta "arg_semantics_array.main.__inline_value_arg_232_0"
+   concat r8,"array-temp=",r2
+   .traceevent "O" 4 "R" "S" "r" 8 43 43 0 "" ""
+   say r8
+   .srcstep 52 52 17 "arg_semantics_array.crexx" 13 3 27 "  call mutateArrayRef(arr)"
+   .srcstep 44 44 17 "arg_semantics_array.crexx" 29 3 19 "  value[1] = \"ref\""
+   minlinkattr1 r8,r0,1
+   load r6,"ref"
+   .traceevent "L" 4 "R" "S" "r" 6 44 44 0 "" ""
+   scopy r8,r6
+   .traceevent "A" 6 "R" "S" "r" 8 44 44 0 "arr" ""
+   unlink r8
+   .srcstep 51 51 17 "arg_semantics_array.crexx" 30 3 27 "  value[2] = upper(value[2])"
+   minlinkattr1 r8,r0,2
+   .srcstep 50 50 17 "arg_semantics_array.crexx" 30 14 19 "  value[2] = upper(value[2])"
+   .meta "arg_semantics_array.main.result"="b" ".string" r5
+   .srcstep 45 45 25 "upper.crexx" 42 3 19 "  result = .string"
+   .srcstep 46 46 33 "arg_semantics_array.crexx" 13 23 26 "  call mutateArrayRef(arr)"
+   minlinkattr1 r2,r0,2
+   .traceevent "V" 6 "R" "S" "r" 2 46 46 0 "arr" ""
+   scopy r6,r2
+   .traceevent "A" 6 "R" "S" "r" 6 46 46 0 "__inline_value_arg_305_0" ""
+   unlink r2
+   .srcstep 47 47 33 "arg_semantics_array.crexx" 13 26 26 "  call mutateArrayRef(arr)"
+   .traceevent "V" 6 "R" "S" "r" 6 47 47 0 "__inline_value_arg_305_0" ""
+   scopy r4,r6
+   .traceevent "A" 6 "R" "S" "r" 4 47 47 0 "string" ""
+   .srcstep 48 48 25 "upper.crexx" 43 13 35 "  assembler strupper result,string"
+   .traceevent "V" 6 "R" "S" "r" 5 51 51 0 "result" ""
+   .traceevent "V" 6 "R" "S" "r" 4 51 51 0 "string" ""
+   strupper r5,r4
+   .srcstep 49 49 25 "upper.crexx" 44 3 16 "  return result"
+   .traceevent "V" 6 "R" "S" "r" 5 51 51 0 "result" ""
+l375bexprend:
+   .meta "arg_semantics_array.main.result"
+   scopy r8,r5
+   .traceevent "A" 6 "R" "S" "r" 8 51 51 0 "arr" ""
+   unlink r8
+   .srcstep 53 53 17 "arg_semantics_array.crexx" 14 3 45 "  say \"array-ref=\" || arr[1] || \":\" || arr[2]"
+   minlinkattr1 r8,r0,1
+   .traceevent "V" 6 "R" "S" "r" 8 53 53 0 "arr" ""
+   concat r6,"array-ref=",r8
+   unlink r8
+   .traceevent "O" 4 "R" "S" "r" 6 53 53 0 "" ""
+   concat r6,r6,":"
+   .traceevent "O" 4 "R" "S" "r" 6 53 53 0 "" ""
+   minlinkattr1 r5,r0,2
+   .traceevent "V" 6 "R" "S" "r" 5 53 53 0 "arr" ""
+   concat r6,r6,r5
+   unlink r5
+   .traceevent "O" 4 "R" "S" "r" 6 53 53 0 "" ""
+   say r6
+   .srcstep 54 54 17 "arg_semantics_array.crexx" 15 3 11 "  return 0"
    ret 0
    .meta "arg_semantics_array.main.arr"

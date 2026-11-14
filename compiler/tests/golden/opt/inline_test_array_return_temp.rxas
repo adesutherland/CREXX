@@ -4,69 +4,75 @@
 
 .globals=0
 
-main() .locals=5
+main() .locals=6
    .meta "inline_test_array_return_temp.main"="b" ".int" main() ""
-   .srcstep 9 9 17 "inline_test_array_return_temp.crexx" 3 1 23 "main: procedure = .int"
+   .srcstep 10 10 17 "inline_test_array_return_temp.crexx" 3 1 23 "main: procedure = .int"
    numsci 18,1,1
    .meta "inline_test_array_return_temp.main.pair"="b" ".int[2]" r0
    .srcstep 1 1 17 "inline_test_array_return_temp.crexx" 4 3 16 "  pair = .int[2]"
    null r0
-   .srcstep 5 5 17 "inline_test_array_return_temp.crexx" 5 3 24 "  pair = forwardPair(3)"
-   .srcstep 4 4 17 "inline_test_array_return_temp.crexx" 5 10 21 "  pair = forwardPair(3)"
-   .srcstep 2 2 33 "inline_test_array_return_temp.crexx" 11 7 11 "  arg seed = .int"
+   .srcstep 6 6 17 "inline_test_array_return_temp.crexx" 5 3 24 "  pair = forwardPair(3)"
+   .srcstep 5 5 17 "inline_test_array_return_temp.crexx" 5 10 21 "  pair = forwardPair(3)"
+   .srcstep 2 2 33 "inline_test_array_return_temp.crexx" 5 22 23 "  pair = forwardPair(3)"
    load r1,3
    .traceevent "L" 4 "R" "I" "r" 1 2 2 0 "" ""
-   .traceevent "A" 6 "R" "I" "r" 1 2 2 0 "seed" ""
-   .srcstep 3 3 17 "inline_test_array_return_temp.crexx" 12 3 25 "  return buildPair(seed)"
-   .traceevent "V" 6 "R" "I" "r" 1 5 5 0 "seed" ""
-   call1 r4,buildPair(),r1
-   .traceevent "F" 4 "R" "I" "r" 4 5 5 0 "buildpair" ""
-   copy r3,r4
+   .traceevent "A" 6 "R" "I" "r" 1 2 2 0 "__inline_value_arg_13_0" ""
+   .srcstep 3 3 33 "inline_test_array_return_temp.crexx" 11 7 11 "  arg seed = .int"
+   .traceevent "V" 6 "R" "I" "r" 1 3 3 0 "__inline_value_arg_13_0" ""
+   icopy r2,r1
+   .traceevent "A" 6 "R" "I" "r" 2 3 3 0 "seed" ""
+   .srcstep 4 4 17 "inline_test_array_return_temp.crexx" 12 3 25 "  return buildPair(seed)"
+   .traceevent "V" 6 "R" "I" "r" 2 6 6 0 "seed" ""
+   icopy r4,r2
+   call1 r5,buildPair(),r4
+   .traceevent "F" 4 "R" "I" "r" 5 6 6 0 "buildpair" ""
+   copy r4,r5
 l69bexprend:
-   copy r0,r3
-   .traceevent "A" 6 "R" "I" "r" 0 5 5 0 "pair" ""
-   .srcstep 6 6 17 "inline_test_array_return_temp.crexx" 6 3 13 "  say pair[1]"
+   copy r0,r4
+   .traceevent "A" 6 "R" "I" "r" 0 6 6 0 "pair" ""
+   .srcstep 7 7 17 "inline_test_array_return_temp.crexx" 6 3 13 "  say pair[1]"
    setattrs r0,2
-   linkattr1 r4,r0,1
-   itos r4
-   .traceevent "V" 6 "R" "S" "r" 4 6 6 0 "pair" ""
-   say r4
-   unlink r4
-   .srcstep 7 7 17 "inline_test_array_return_temp.crexx" 7 3 13 "  say pair[2]"
+   linkattr1 r5,r0,1
+   itos r5
+   .traceevent "V" 6 "R" "S" "r" 5 7 7 0 "pair" ""
+   say r5
+   unlink r5
+   .srcstep 8 8 17 "inline_test_array_return_temp.crexx" 7 3 13 "  say pair[2]"
    setattrs r0,2
-   linkattr1 r4,r0,2
-   itos r4
-   .traceevent "V" 6 "R" "S" "r" 4 7 7 0 "pair" ""
-   say r4
-   unlink r4
-   .srcstep 8 8 17 "inline_test_array_return_temp.crexx" 8 3 11 "  return 0"
+   linkattr1 r5,r0,2
+   itos r5
+   .traceevent "V" 6 "R" "S" "r" 5 8 8 0 "pair" ""
+   say r5
+   unlink r5
+   .srcstep 9 9 17 "inline_test_array_return_temp.crexx" 8 3 11 "  return 0"
    ret 0
    .meta "inline_test_array_return_temp.main.pair"
 
 buildPair() .locals=4
    .meta "inline_test_array_return_temp.buildpair"="b" ".int[2]" buildPair() "seed=.int"
-   .srcstep 23 23 17 "inline_test_array_return_temp.crexx" 14 1 31 "buildPair: procedure = .int[2]"
+   .srcstep 25 25 17 "inline_test_array_return_temp.crexx" 14 1 31 "buildPair: procedure = .int[2]"
    numsci 18,1,1
-   .srcstep 18 18 17 "inline_test_array_return_temp.crexx" 15 7 18 "  arg seed = .int"
-   .meta "inline_test_array_return_temp.buildpair.seed"="b" ".int" a1
+   .srcstep 20 20 17 "inline_test_array_return_temp.crexx" 15 7 18 "  arg seed = .int"
+   .meta "inline_test_array_return_temp.buildpair.seed"="b" ".int" r1
+   icopy r1,a1
    .meta "inline_test_array_return_temp.buildpair.pair"="b" ".int[2]" r0
-   .srcstep 19 19 17 "inline_test_array_return_temp.crexx" 16 3 16 "  pair = .int[2]"
+   .srcstep 21 21 17 "inline_test_array_return_temp.crexx" 16 3 16 "  pair = .int[2]"
    null r0
-   .srcstep 20 20 17 "inline_test_array_return_temp.crexx" 17 3 17 "  pair[1] = seed"
+   .srcstep 22 22 17 "inline_test_array_return_temp.crexx" 17 3 17 "  pair[1] = seed"
    setattrs r0,2
-   isetattr1 r0,1,a1
-   .traceevent "V" 6 "R" "I" "a" 1 20 20 0 "seed" ""
-   .traceevent "A" 6 "R" "I" "a" 1 20 20 0 "pair" ""
-   .srcstep 21 21 17 "inline_test_array_return_temp.crexx" 18 3 21 "  pair[2] = seed + 1"
+   isetattr1 r0,1,r1
+   .traceevent "V" 6 "R" "I" "r" 1 22 22 0 "seed" ""
+   .traceevent "A" 6 "R" "I" "r" 1 22 22 0 "pair" ""
+   .srcstep 23 23 17 "inline_test_array_return_temp.crexx" 18 3 21 "  pair[2] = seed + 1"
    setattrs r0,2
    linkattr1 r2,r0,2
-   .traceevent "V" 6 "R" "I" "a" 1 21 21 0 "seed" ""
-   iadd r3,a1,1
-   .traceevent "O" 4 "R" "I" "r" 3 21 21 0 "" ""
+   .traceevent "V" 6 "R" "I" "r" 1 23 23 0 "seed" ""
+   iadd r3,r1,1
+   .traceevent "O" 4 "R" "I" "r" 3 23 23 0 "" ""
    isetunlink r2,r3
-   .traceevent "A" 6 "R" "I" "r" 3 21 21 0 "pair" ""
-   .srcstep 22 22 17 "inline_test_array_return_temp.crexx" 19 3 14 "  return pair"
-   .traceevent "V" 6 "R" "I" "r" 0 22 22 0 "pair" ""
+   .traceevent "A" 6 "R" "I" "r" 3 23 23 0 "pair" ""
+   .srcstep 24 24 17 "inline_test_array_return_temp.crexx" 19 3 14 "  return pair"
+   .traceevent "V" 6 "R" "I" "r" 0 24 24 0 "pair" ""
    ret r0
    .meta "inline_test_array_return_temp.buildpair.pair"
    .meta "inline_test_array_return_temp.buildpair.seed"

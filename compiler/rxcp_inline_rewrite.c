@@ -953,7 +953,7 @@ static int inline_expansion_plan_commit(Context *context,
     return 1;
 }
 
-static ASTNode *inline_create_receiver_copyback_leave_wrapper(Context *context,
+static ASTNode *inline_create_receiver_cleanup_leave_wrapper(Context *context,
                                                               ASTNode *leave_node,
                                                               ASTNode *block_expr,
                                                               Scope *inline_scope,
@@ -967,7 +967,7 @@ static ASTNode *inline_create_receiver_copyback_leave_wrapper(Context *context,
 
     if (!context || !leave_node || !block_expr || !inline_scope || !clone_state) return NULL;
     if (leave_node->node_type != LEAVE_WITH) return NULL;
-    if (!clone_state->method_receiver_needs_copyback) return NULL;
+    if (!clone_state->method_receiver_needs_unlink) return NULL;
 
     wrapper = ast_f(context, INSTRUCTIONS, leave_node->token);
     if (!wrapper) return NULL;
@@ -1010,7 +1010,7 @@ static ASTNode *inline_create_receiver_copyback_leave_wrapper(Context *context,
 
     rxcp_remap_append_assignment_node(wrapper, assign_node, assign_lhs, leave_expr);
 
-    if (!inline_append_method_receiver_copyback(context,
+    if (!inline_append_method_receiver_cleanup(context,
                                                 wrapper,
                                                 inline_scope,
                                                 leave_node,
@@ -1088,10 +1088,10 @@ static int inline_rewrite_return_nodes_impl(Context *context,
     node->value_type = node->child ? node->child->value_type : TP_VOID;
     node->target_type = node->child ? node->child->target_type : TP_VOID;
 
-    if (clone_state && clone_state->method_receiver_needs_copyback) {
+    if (clone_state && clone_state->method_receiver_needs_unlink) {
         ASTNode *wrapper;
 
-        wrapper = inline_create_receiver_copyback_leave_wrapper(context,
+        wrapper = inline_create_receiver_cleanup_leave_wrapper(context,
                                                                 node,
                                                                 block_expr,
                                                                 inline_scope,
@@ -1450,7 +1450,7 @@ static int ast_inline_statement(Context *context,
     Scope *inline_scope;
     InlineCloneState clone_state;
     InlineExpansionPlan expansion_plan;
-    int receiver_copyback_appended;
+    int receiver_cleanup_appended;
 
     if (!context || !statement_node || !call_node || !proc_sym || !proc_sym->ast_template) return 0;
 
@@ -1490,7 +1490,7 @@ static int ast_inline_statement(Context *context,
 
     memset(&clone_state, 0, sizeof(clone_state));
     clone_state.expansion_plan = &expansion_plan;
-    receiver_copyback_appended = 0;
+    receiver_cleanup_appended = 0;
 
     if (!inline_build_symbol_map(proc_def->scope, inline_scope, &clone_state)) {
         inline_debug_fail_closed(context, call_node, proc_sym, "failed to build inline symbol/scope map");
@@ -1578,7 +1578,7 @@ static int ast_inline_statement(Context *context,
                                       call_node->value_dims == 0 && ret_lhs->value_dims == 0 &&
                                       call_node->value_type != ret_lhs->value_type;
 
-            if (clone_state.method_receiver_needs_copyback) {
+            if (clone_state.method_receiver_needs_unlink) {
                 if (needs_result_conversion) {
                     ret_rhs = inline_capture_converted_return(context, instr_list,
                                                                inline_scope, call_node,
@@ -1593,19 +1593,19 @@ static int ast_inline_statement(Context *context,
                                                            (size_t)proc_instr->node_number);
                 }
                 if (!ret_rhs) {
-                    inline_debug_fail_closed(context, call_node, proc_sym, "failed to capture return value before receiver copyback");
+                    inline_debug_fail_closed(context, call_node, proc_sym, "failed to capture return value before receiver cleanup");
                     goto fail;
                 }
 
-                if (!inline_append_method_receiver_copyback(context,
+                if (!inline_append_method_receiver_cleanup(context,
                                                             instr_list,
                                                             inline_scope,
                                                             call_node,
                                                             &clone_state)) {
-                    inline_debug_fail_closed(context, call_node, proc_sym, "failed to append method receiver copyback before return assignment");
+                    inline_debug_fail_closed(context, call_node, proc_sym, "failed to append method receiver cleanup before return assignment");
                     goto fail;
                 }
-                receiver_copyback_appended = 1;
+                receiver_cleanup_appended = 1;
             } else if (needs_result_conversion && ret_expr->value_type != call_node->value_type) {
                 ret_rhs = inline_capture_converted_return(context, instr_list,
                                                            inline_scope, call_node,
@@ -1689,13 +1689,13 @@ static int ast_inline_statement(Context *context,
         proc_instr = proc_instr->sibling;
     }
 
-    if (!receiver_copyback_appended) {
-        if (!inline_append_method_receiver_copyback(context,
+    if (!receiver_cleanup_appended) {
+        if (!inline_append_method_receiver_cleanup(context,
                                                     instr_list,
                                                     inline_scope,
                                                     call_node,
                                                     &clone_state)) {
-            inline_debug_fail_closed(context, call_node, proc_sym, "failed to append method receiver copyback");
+            inline_debug_fail_closed(context, call_node, proc_sym, "failed to append method receiver cleanup");
             goto fail;
         }
     }
@@ -1727,7 +1727,6 @@ int ast_inline_assignment(Context *context, ASTNode *assign_node, ASTNode *call_
     InlineReturnShape return_shape;
     InlineReturnPlan return_plan;
     InlineExpansionPlan expansion_plan;
-    int method_needs_receiver_copyback;
 
     if (!assign_node || !call_node) return 0;
 
@@ -1752,14 +1751,6 @@ int ast_inline_assignment(Context *context, ASTNode *assign_node, ASTNode *call_
         inline_debug_fail_closed(context, call_node, proc_sym, "failed to analyse callee return shape for assignment inline");
         return 0;
     }
-    method_needs_receiver_copyback = inline_method_writes_class_attribute(proc_def);
-    if (method_needs_receiver_copyback &&
-        inline_callable_is_method(proc_def) &&
-        !inline_is_supported_receiver_copyback_target(inline_call_receiver(call_node))) {
-        inline_debug_fail_closed(context, call_node, proc_sym,
-                                 "mutating method assignment inline requires a supported receiver copyback target");
-        return 0;
-    }
     if (!return_shape.final_is_return || return_shape.return_count == 0) {
         inline_debug_fail_closed(context, call_node, proc_sym, "assignment inline requires a final value RETURN");
         return 0;
@@ -1767,13 +1758,6 @@ int ast_inline_assignment(Context *context, ASTNode *assign_node, ASTNode *call_
     if ((assign_node->parent && assign_node->parent->node_type == REPEAT) ||
         lhs->child ||
         (proc_sym && proc_sym->value_dims > 0)) {
-        if (method_needs_receiver_copyback &&
-            !inline_is_class_attribute_receiver_copyback_target(
-                    inline_call_receiver(call_node))) {
-            inline_debug_fail_closed(context, call_node, proc_sym,
-                                     "mutating method assignment inline requires statement-position copyback");
-            return 0;
-        }
         block_expr = inline_build_block_expr(context,
                                              call_node,
                                              proc_sym,
@@ -1784,11 +1768,6 @@ int ast_inline_assignment(Context *context, ASTNode *assign_node, ASTNode *call_
         return inline_expansion_plan_commit(context, &expansion_plan, block_expr);
     }
     if (return_shape.return_count != 1) {
-        if (method_needs_receiver_copyback) {
-            inline_debug_fail_closed(context, call_node, proc_sym,
-                                     "mutating method multi-return assignment inline requires statement-position copyback");
-            return 0;
-        }
         block_expr = inline_build_block_expr(context,
                                              call_node,
                                              proc_sym,
@@ -1812,7 +1791,6 @@ int ast_inline_call(Context *context, ASTNode *call_stmt, ASTNode *call_node, Sy
     InlineReturnShape return_shape;
     InlineReturnPlan return_plan;
     InlineExpansionPlan expansion_plan;
-    int method_needs_receiver_copyback;
 
     inline_expansion_plan_init(context,
                                &expansion_plan,
@@ -1839,21 +1817,8 @@ int ast_inline_call(Context *context, ASTNode *call_stmt, ASTNode *call_node, Sy
         }
     }
 
-    method_needs_receiver_copyback = inline_method_writes_class_attribute(proc_def);
-    if (method_needs_receiver_copyback &&
-        inline_callable_is_method(proc_def) &&
-        !inline_is_supported_receiver_copyback_target(inline_call_receiver(call_node))) {
-        inline_debug_fail_closed(context, call_node, proc_sym,
-                                 "mutating method call inline requires a supported receiver copyback target");
-        return 0;
-    }
     if ((proc_sym->type == TP_VOID && (return_shape.return_count != 1 || !return_shape.final_is_return)) ||
         (proc_sym->type != TP_VOID && return_shape.return_count != 1)) {
-        if (method_needs_receiver_copyback) {
-            inline_debug_fail_closed(context, call_node, proc_sym,
-                                     "mutating method call inline requires statement-position copyback");
-            return 0;
-        }
         block = rxcp_remap_create_generated_instruction_block(context,
                                                               call_stmt->scope,
                                                               call_node,
@@ -1943,15 +1908,6 @@ int ast_inline_expression(Context *context, ASTNode *call_node, Symbol *proc_sym
     }
     if (!inline_analyse_return_shape(proc_sym->ast_template, &return_shape)) {
         inline_debug_fail_closed(context, call_node, proc_sym, "failed to analyse callee return shape for expression inline");
-        return 0;
-    }
-    if (inline_method_writes_class_attribute(proc_sym->ast_template) &&
-        inline_callable_is_method(proc_sym->ast_template) &&
-        !inline_is_direct_receiver_copyback_target(inline_call_receiver(call_node)) &&
-        !inline_is_class_attribute_receiver_copyback_target(
-                inline_call_receiver(call_node))) {
-        inline_debug_fail_closed(context, call_node, proc_sym,
-                                 "mutating method expression inline requires a direct receiver copyback target");
         return 0;
     }
     if (!return_shape.final_is_return || return_shape.return_count == 0) {
@@ -2266,7 +2222,7 @@ static int inline_exact_packed_access_matches(ASTNode *access,
  * through a receiver-owned binary attribute; it does not name or privilege a
  * particular library class.
  * The ordinary inline transaction still owns receiver evaluation,
- * initialization, formal capture, copyback, signals and source/TRACE identity.
+ * initialization, formal capture, live-binding cleanup, signals and source/TRACE identity.
  */
 InlineScalarAccessorKind inline_exact_scalar_accessor_kind(ASTNode *callable) {
     ASTNode *args;
@@ -2419,7 +2375,7 @@ InlineScalarAccessorKind inline_exact_scalar_accessor_kind(ASTNode *callable) {
  * have no such ambiguity: the getter copies one receiver-owned descriptor to
  * the return path, while the setter copies one required by-value descriptor
  * into one receiver-owned attribute.  The existing inline transaction keeps
- * receiver evaluation, formal capture, copyback and source/TRACE ordering.
+ * receiver evaluation, formal capture, live-binding cleanup and source/TRACE ordering.
  */
 static InlineReferenceAccessorKind inline_exact_reference_accessor_kind(ASTNode *callable,
                                                                         ASTNode *args,

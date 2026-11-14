@@ -673,12 +673,12 @@ static int inline_class_attribute_register_num(Symbol *symbol) {
     return symbol->register_num;
 }
 
-static int inline_is_direct_receiver_copyback_target(ASTNode *node) {
+static int inline_is_direct_receiver_location(ASTNode *node) {
     if (!inline_is_direct_symbol_actual(node)) return 0;
     return !inline_symbol_is_class_attribute(node->symbolNode->symbol);
 }
 
-static int inline_is_class_attribute_receiver_copyback_target(ASTNode *node) {
+static int inline_is_class_attribute_receiver_location(ASTNode *node) {
     Symbol *symbol;
 
     if (!inline_is_direct_symbol_actual(node) || node->node_type != VAR_SYMBOL ||
@@ -688,21 +688,15 @@ static int inline_is_class_attribute_receiver_copyback_target(ASTNode *node) {
     }
     symbol = node->symbolNode->symbol;
     return inline_symbol_is_class_attribute(symbol) &&
-           symbol->type == TP_OBJECT && symbol->value_dims == 0 &&
-           !symbol->is_ref_arg && !symbol->has_reference_target;
+           symbol->type == TP_OBJECT && symbol->value_dims == 0;
 }
 
-static int inline_is_locator_receiver_copyback_target(ASTNode *node) {
+static int inline_is_locator_receiver_location(ASTNode *node) {
     if (!inline_is_supported_ref_actual(node)) return 0;
     if (!node->child) return 0;
     return !inline_symbol_is_class_attribute(node->symbolNode->symbol);
 }
 
-static int inline_is_supported_receiver_copyback_target(ASTNode *node) {
-    return inline_is_direct_receiver_copyback_target(node) ||
-           inline_is_class_attribute_receiver_copyback_target(node) ||
-           inline_is_locator_receiver_copyback_target(node);
-}
 
 static int inline_is_direct_single_value_consumer(ASTNode *node) {
     ASTNode *parent;
@@ -868,13 +862,13 @@ static int inline_node_needs_attr_copy(ASTNode *node) {
            node->target_type == TP_REFERENCE;
 }
 
-static int inline_formal_needs_isolated_copy(ASTNode *formal_target, ASTNode *param_arg) {
+static int inline_formal_needs_isolated_copy(ASTNode *formal_target) {
     if (!formal_target) return 0;
     if (inline_node_has_array_shape(formal_target)) return 1;
     if (formal_target->value_type == TP_BINARY || formal_target->target_type == TP_BINARY ||
         formal_target->value_type == TP_REFERENCE || formal_target->target_type == TP_REFERENCE) return 1;
 
-    return inline_node_is_plain_object(formal_target) && !(param_arg && param_arg->is_const_arg);
+    return inline_node_is_plain_object(formal_target);
 }
 
 /*
@@ -894,69 +888,6 @@ static int inline_isolated_binding_needs_typed_assignment(ASTNode *formal_target
            bind_rhs->value_type == TP_STRING;
 }
 
-/*
- * The normal call path permits a proved read-only numeric or binary formal to
- * share its incoming value. Preserve that fact at an inline site only for a
- * direct caller-local scalar with no optional/default, reference, aggregate,
- * object, class-attribute or captured-expression obligation.
- */
-static int inline_readonly_value_formal_can_share_actual(ASTNode *param_arg,
-                                                         ASTNode *formal_target,
-                                                         ASTNode *actual_arg,
-                                                         Symbol *proc_sym,
-                                                         size_t formal_index,
-                                                         Symbol *captured_actual_symbol) {
-    const InlineCallableSummary *summary;
-    const InlineFormalSummary *formal_summary;
-    Symbol *actual_symbol;
-    int type;
-
-    if (!param_arg || !formal_target || !actual_arg || !proc_sym || captured_actual_symbol) return 0;
-    summary = proc_sym->inline_summary;
-    if (!summary || summary->schema_version != RXCP_INLINE_CALLABLE_SUMMARY_SCHEMA ||
-        formal_index >= summary->formal_count || !summary->formals) return 0;
-    formal_summary = &summary->formals[formal_index];
-    if (!(formal_summary->flags & RXCP_INLINE_FORMAL_READ_ONLY) ||
-        !(formal_summary->flags & RXCP_INLINE_FORMAL_EXACT_SHAPE) ||
-        (formal_summary->flags & (RXCP_INLINE_FORMAL_BY_REF |
-                                  RXCP_INLINE_FORMAL_OPTIONAL |
-                                  RXCP_INLINE_FORMAL_HAS_DEFAULT |
-                                  RXCP_INLINE_FORMAL_VARG |
-                                  RXCP_INLINE_FORMAL_WRITTEN |
-                                  RXCP_INLINE_FORMAL_ESCAPES))) return 0;
-    /* The immutable callable summary is the proof surface.  The legacy
-     * is_const_arg emitter hint may be absent from an imported body and is not
-     * required once the body-validated summary proves read-only use. */
-    if (param_arg->is_ref_arg || param_arg->is_opt_arg) return 0;
-    if (inline_is_missing_actual(actual_arg) || !inline_is_direct_symbol_actual(actual_arg)) return 0;
-    if (inline_subtree_reads_class_attribute(actual_arg) || inline_node_has_array_shape(formal_target)) return 0;
-
-    actual_symbol = actual_arg->symbolNode->symbol;
-    type = formal_target->value_type;
-    if (type != TP_BOOLEAN && type != TP_INTEGER &&
-        type != TP_FLOAT && type != TP_DECIMAL && type != TP_BINARY) {
-        return 0;
-    }
-    if (formal_summary->type != type || formal_summary->dims != 0) return 0;
-
-    /* A promoted value needs its own conversion result. Reference-backed or
-     * externally visible storage can change during the inline body and would
-     * violate the by-value snapshot even though this formal is read-only. */
-    if (actual_arg->node_type != VAR_SYMBOL ||
-        actual_arg->value_type != type ||
-        actual_arg->value_dims != 0 ||
-        actual_symbol->symbol_type != VARIABLE_SYMBOL ||
-        actual_symbol->type != type ||
-        actual_symbol->value_dims != 0 ||
-        actual_symbol->exposed ||
-        actual_symbol->is_global_var ||
-        actual_symbol->is_ref_arg ||
-        (actual_symbol->has_reference_target && type != TP_BINARY)) {
-        return 0;
-    }
-
-    return 1;
-}
 
 static ASTNode *inline_materialize_capture_clone(Context *context,
                                                  ASTNode *source_node,
@@ -990,19 +921,6 @@ static ASTNode *inline_create_temp_value_ref(Context *context,
                                    NULL);
 }
 
-static int inline_should_capture_scoped_actual(ASTNode *param_arg, ASTNode *actual_arg) {
-    ASTNode *formal_target;
-
-    if (!param_arg || !actual_arg) return 0;
-    if (inline_is_missing_actual(actual_arg)) return 0;
-    if (param_arg->is_ref_arg) return 0;
-    if (!inline_subtree_reads_class_attribute(actual_arg)) return 0;
-
-    formal_target = inline_formal_target(param_arg);
-    if (inline_node_is_plain_object(formal_target) && param_arg->is_const_arg) return 0;
-
-    return 1;
-}
 
 static int inline_subtree_reads_class_attribute(ASTNode *node) {
     ASTNode *child;
@@ -1025,14 +943,6 @@ static int inline_subtree_reads_class_attribute(ASTNode *node) {
     return 0;
 }
 
-static int inline_sibling_list_reads_class_attribute(ASTNode *node) {
-    while (node) {
-        if (inline_subtree_reads_class_attribute(node)) return 1;
-        node = node->sibling;
-    }
-
-    return 0;
-}
 
 static Scope *inline_find_callsite_instance_scope(ASTNode *call_node) {
     ASTNode *node;
@@ -1123,34 +1033,6 @@ static ASTNode *inline_scope_callable_association(Scope *scope) {
     return NULL;
 }
 
-static int inline_scoped_call_needs_actual_capture(ASTNode *proc_def, ASTNode *call_node) {
-    ASTNode *param_list;
-    ASTNode *param_arg;
-    ASTNode *actual_arg;
-    ASTNode *varg_arg;
-
-    if (!proc_def || !call_node) return 0;
-    if (proc_def->node_type != FACTORY && !inline_callable_is_method(proc_def)) return 0;
-
-    param_list = ast_chld(proc_def, ARGS, 0);
-    param_arg = param_list ? param_list->child : NULL;
-    actual_arg = inline_call_first_user_actual(call_node);
-    varg_arg = inline_find_varg_arg(proc_def);
-
-    while (param_arg && actual_arg) {
-        if (param_arg == varg_arg) {
-            if (param_arg->is_ref_arg) return 0;
-            return inline_sibling_list_reads_class_attribute(actual_arg);
-        }
-
-        if (inline_should_capture_scoped_actual(param_arg, actual_arg)) return 1;
-
-        param_arg = param_arg->sibling;
-        actual_arg = actual_arg->sibling;
-    }
-
-    return 0;
-}
 
 static Symbol *inline_find_instance_symbol(ASTNode *proc_def,
                                            InlineCloneState *state);
@@ -1176,14 +1058,14 @@ static int inline_capture_locator_method_receiver_reference(
                                          "__inline_receiver_ref",
                                          inline_materialize_capture_clone,
                                          clone_state,
-                                         &clone_state->method_receiver_copyback_locator)) {
+                                         &clone_state->method_receiver_locator)) {
         return 0;
     }
 
     selected_value = rxcp_remap_materialise_selected_value(
             context,
             inline_scope,
-            &clone_state->method_receiver_copyback_locator,
+            &clone_state->method_receiver_locator,
             receiver,
             VAR_SYMBOL,
             1,
@@ -1240,7 +1122,7 @@ static int inline_capture_locator_method_receiver_reference(
                                       capture_lhs,
                                       reference_expr);
 
-    clone_state->method_receiver_source_symbol = receiver->symbolNode->symbol;
+    clone_state->method_receiver_selected_symbol = receiver->symbolNode->symbol;
     clone_state->method_receiver_live_reference_symbol = reference_symbol;
     clone_state->method_receiver_uses_live_locator_link = 1;
     return 1;
@@ -1291,7 +1173,7 @@ static int inline_link_locator_method_receiver(Context *context,
     add_ast(instr_list, link_instr);
 
     clone_state->method_receiver_local_symbol = this_symbol;
-    clone_state->method_receiver_needs_copyback = 1;
+    clone_state->method_receiver_needs_unlink = 1;
     return 1;
 }
 
@@ -1320,7 +1202,7 @@ static int inline_link_class_attribute_method_receiver(Context *context,
         !call_node || !clone_state) return 0;
 
     receiver = inline_call_receiver(call_node);
-    if (!inline_is_class_attribute_receiver_copyback_target(receiver) ||
+    if (!inline_is_class_attribute_receiver_location(receiver) ||
         !receiver->symbolNode) return 0;
     attribute_symbol = receiver->symbolNode->symbol;
     this_symbol = inline_find_instance_symbol(proc_def, clone_state);
@@ -1363,9 +1245,9 @@ static int inline_link_class_attribute_method_receiver(Context *context,
     if (!link_instr) return 0;
     add_ast(instr_list, link_instr);
 
-    clone_state->method_receiver_source_symbol = attribute_symbol;
+    clone_state->method_receiver_selected_symbol = attribute_symbol;
     clone_state->method_receiver_local_symbol = this_symbol;
-    clone_state->method_receiver_needs_copyback = 1;
+    clone_state->method_receiver_needs_unlink = 1;
     clone_state->method_receiver_uses_live_attribute_link = 1;
     return 1;
 }
@@ -1391,7 +1273,7 @@ static Symbol *inline_capture_method_receiver_for_scoped_args(Context *context,
     receiver = inline_call_receiver(call_node);
     if (!receiver) return NULL;
 
-    if (inline_is_class_attribute_receiver_copyback_target(receiver)) {
+    if (inline_is_class_attribute_receiver_location(receiver)) {
         if (!inline_link_class_attribute_method_receiver(context,
                                                          instr_list,
                                                          inline_scope,
@@ -1407,9 +1289,13 @@ static Symbol *inline_capture_method_receiver_for_scoped_args(Context *context,
     }
 
     capture_lhs_scope = caller_scope;
-    if (inline_is_direct_receiver_copyback_target(receiver)) {
+    if (inline_is_direct_receiver_location(receiver)) {
         temp_symbol = inline_find_instance_symbol(proc_def, clone_state);
-        capture_lhs_scope = inline_scope;
+        if (!temp_symbol || !receiver->symbolNode) return NULL;
+        /* The implicit receiver is an EXPOSE binding, never a value formal. */
+        temp_symbol->inline_value_alias = receiver->symbolNode->symbol;
+        clone_state->cleanup_coalesced_bindings++;
+        return temp_symbol;
     } else {
         temp_symbol = inline_create_temp_symbol(context,
                                                 caller_scope,
@@ -1440,6 +1326,47 @@ static Symbol *inline_capture_method_receiver_for_scoped_args(Context *context,
     return temp_symbol;
 }
 
+static int inline_register_ref_actual(Context *context, ASTNode *instr_list,
+                                      Scope *inline_scope, ASTNode *formal_target,
+                                      ASTNode *actual_arg, InlineCloneState *state);
+static int inline_capture_ref_varg_actuals(Context *context, ASTNode *instr_list,
+                                           Scope *inline_scope, ASTNode *actual_arg,
+                                           InlineCloneState *state);
+
+/* Capture the converted argument value, not a raw value whose conversion
+ * would otherwise be delayed until after later actuals have run. */
+static Symbol *inline_create_argument_capture(Context *context, Scope *scope,
+                                               ASTNode *actual, size_t ordinal,
+                                               InlineCloneState *state) {
+    ASTNode shape = *actual;
+    if (actual->target_type != TP_UNKNOWN) {
+        shape.value_type = actual->target_type;
+        shape.value_dims = actual->target_dims;
+        shape.value_dim_base = actual->target_dim_base;
+        shape.value_dim_elements = actual->target_dim_elements;
+        shape.value_class = actual->target_class;
+        shape.value_reference_type = actual->target_reference_type;
+        shape.value_reference_dims = actual->target_reference_dims;
+        shape.value_reference_dim_base = actual->target_reference_dim_base;
+        shape.value_reference_dim_elements = actual->target_reference_dim_elements;
+        shape.value_reference_class = actual->target_reference_class;
+    }
+    Symbol *symbol = inline_create_temp_symbol(context, scope, &shape,
+                                                "__inline_value_arg", ordinal, state);
+    /* The snapshot belongs to this inline invocation, not the caller's whole
+     * procedure. The existing owned-formal allocator can recycle contained
+     * scalar captures when the inline boundary closes. */
+    if (symbol) symbol->inline_owned_formal = 1;
+    if (symbol && shape.value_type == TP_REFERENCE) {
+        sym_set_reference_type(symbol, shape.value_reference_type,
+                                shape.value_reference_dims,
+                                shape.value_reference_dim_base,
+                                shape.value_reference_dim_elements,
+                                shape.value_reference_class);
+    }
+    return symbol;
+}
+
 static int inline_capture_scoped_call_actuals(Context *context,
                                               ASTNode *instr_list,
                                               Scope *inline_scope,
@@ -1457,7 +1384,6 @@ static int inline_capture_scoped_call_actuals(Context *context,
     Symbol **captured_symbols;
     size_t actual_count;
     size_t actual_index;
-    int capture_varg_actuals;
 
     if (captured_receiver_out) *captured_receiver_out = NULL;
     if (captured_symbols_out) *captured_symbols_out = NULL;
@@ -1467,12 +1393,8 @@ static int inline_capture_scoped_call_actuals(Context *context,
         !captured_receiver_out || !captured_symbols_out || !captured_count_out) {
         return 0;
     }
-    if (proc_def->node_type != FACTORY && !inline_callable_is_method(proc_def)) return 1;
-    if (!inline_scoped_call_needs_actual_capture(proc_def, call_node)) return 1;
-
     actual_arg = inline_call_first_user_actual(call_node);
     actual_count = inline_count_siblings(actual_arg);
-    if (actual_count == 0) return 1;
 
     caller_scope = inline_find_callsite_instance_scope(call_node);
     if (!caller_scope) caller_scope = call_node->scope ? call_node->scope : inline_scope->parent;
@@ -1488,6 +1410,7 @@ static int inline_capture_scoped_call_actuals(Context *context,
                                                                                clone_state);
         if (!*captured_receiver_out) return 0;
     }
+    if (actual_count == 0) return 1;
 
     captured_symbols = calloc(actual_count, sizeof(Symbol *));
     if (!captured_symbols) return 0;
@@ -1496,7 +1419,6 @@ static int inline_capture_scoped_call_actuals(Context *context,
     param_arg = param_list ? param_list->child : NULL;
     varg_arg = inline_find_varg_arg(proc_def);
     actual_index = 0;
-    capture_varg_actuals = 0;
 
     while (param_arg && actual_arg) {
         ASTNode *capture_assign;
@@ -1504,30 +1426,39 @@ static int inline_capture_scoped_call_actuals(Context *context,
         ASTNode *capture_rhs;
         Symbol *temp_symbol;
 
-        if (param_arg == varg_arg && param_arg->is_ref_arg) break;
+        if (param_arg == varg_arg &&
+            ast_argument_passing_mode(NULL, param_arg) == AST_ARGUMENT_LIVE) {
+            if (!inline_capture_ref_varg_actuals(context, instr_list, inline_scope,
+                                                actual_arg, clone_state)) {
+                free(captured_symbols);
+                return 0;
+            }
+            break;
+        }
 
-        if (param_arg != varg_arg && !inline_should_capture_scoped_actual(param_arg, actual_arg)) {
+        if (ast_argument_passing_mode(NULL, param_arg) == AST_ARGUMENT_LIVE) {
+            if (!inline_is_missing_actual(actual_arg) &&
+                !inline_register_ref_actual(context, instr_list, inline_scope,
+                                            inline_formal_target(param_arg), actual_arg,
+                                            clone_state)) {
+                free(captured_symbols);
+                return 0;
+            }
             param_arg = param_arg->sibling;
             actual_arg = actual_arg->sibling;
             actual_index++;
             continue;
         }
-        if (param_arg == varg_arg && !capture_varg_actuals) {
-            capture_varg_actuals = inline_sibling_list_reads_class_attribute(actual_arg);
-        }
-        if (param_arg == varg_arg &&
-            (inline_is_missing_actual(actual_arg) || !capture_varg_actuals)) {
+        if (inline_is_missing_actual(actual_arg)) {
+            if (param_arg != varg_arg) param_arg = param_arg->sibling;
             actual_arg = actual_arg->sibling;
             actual_index++;
             continue;
         }
 
-        temp_symbol = inline_create_temp_symbol(context,
-                                                caller_scope,
-                                                actual_arg,
-                                                "__inline_scoped_arg",
-                                                actual_index,
-                                                clone_state);
+        temp_symbol = inline_create_argument_capture(context, inline_scope,
+                                                      actual_arg, actual_index,
+                                                      clone_state);
         if (!temp_symbol) {
             free(captured_symbols);
             return 0;
@@ -1540,6 +1471,8 @@ static int inline_capture_scoped_call_actuals(Context *context,
         }
         capture_assign->association = inline_scope_callable_association(caller_scope);
         capture_assign->inherit_parent_scope = 1;
+        capture_assign->value_type = temp_symbol->type;
+        capture_assign->target_type = temp_symbol->type;
 
         capture_lhs = rxcp_remap_create_symbol_node(context,
                                                 caller_scope,
@@ -1666,75 +1599,7 @@ static int inline_call_arity_matches(ASTNode *call_node, Symbol *proc_sym, size_
     return 1;
 }
 
-static ASTNode *inline_formal_for_actual_index(ASTNode *proc_def, size_t actual_index) {
-    ASTNode *args;
-    ASTNode *arg;
-    size_t formal_index;
 
-    if (!proc_def) return NULL;
-
-    args = ast_chld(proc_def, ARGS, 0);
-    arg = args ? args->child : NULL;
-    formal_index = 0;
-    while (arg) {
-        if (arg->is_varg || formal_index == actual_index) return arg;
-        arg = arg->sibling;
-        formal_index++;
-    }
-    return NULL;
-}
-
-/* The established call path has observable entry-order semantics when one
- * caller variable is supplied to both a by-value and an `arg expose` formal.
- * Until the inline binder models those semantics explicitly, retain the call
- * rather than choosing a different snapshot point. */
-static int inline_call_has_mixed_value_ref_actual_alias(ASTNode *proc_def,
-                                                        ASTNode *call_node) {
-    ASTNode *outer_actual;
-    size_t outer_index;
-
-    if (!proc_def || !call_node) return 1;
-
-    outer_actual = inline_call_first_user_actual(call_node);
-    outer_index = 0;
-    while (outer_actual) {
-        ASTNode *outer_formal;
-        ASTNode *inner_actual;
-        Symbol *outer_symbol;
-        size_t inner_index;
-
-        outer_formal = inline_formal_for_actual_index(proc_def, outer_index);
-        if (!outer_formal) return 1;
-        if (inline_is_missing_actual(outer_actual) ||
-            !inline_is_supported_ref_actual(outer_actual)) {
-            outer_actual = outer_actual->sibling;
-            outer_index++;
-            continue;
-        }
-
-        outer_symbol = outer_actual->symbolNode->symbol;
-        inner_actual = outer_actual->sibling;
-        inner_index = outer_index + 1;
-        while (inner_actual) {
-            ASTNode *inner_formal;
-
-            inner_formal = inline_formal_for_actual_index(proc_def, inner_index);
-            if (!inner_formal) return 1;
-            if (!inline_is_missing_actual(inner_actual) &&
-                inline_is_supported_ref_actual(inner_actual) &&
-                inner_actual->symbolNode->symbol == outer_symbol &&
-                outer_formal->is_ref_arg != inner_formal->is_ref_arg) {
-                return 1;
-            }
-            inner_actual = inner_actual->sibling;
-            inner_index++;
-        }
-
-        outer_actual = outer_actual->sibling;
-        outer_index++;
-    }
-    return 0;
-}
 
 static int inline_varg_index_from_node(ASTNode *node, size_t *index_out) {
     int value;
@@ -1891,7 +1756,7 @@ static int inline_capture_ref_entry(Context *context,
                                            &entry->locator);
 }
 
-static int inline_prepare_method_receiver_copyback(Context *context,
+static int inline_prepare_method_receiver_binding(Context *context,
                                                    ASTNode *instr_list,
                                                    Scope *inline_scope,
                                                    ASTNode *proc_def,
@@ -1904,17 +1769,100 @@ static int inline_prepare_method_receiver_copyback(Context *context,
 
     receiver = inline_call_receiver(call_node);
     if (!receiver) return 0;
-    if (inline_is_locator_receiver_copyback_target(receiver)) {
+    if (ast_argument_passing_mode(call_node, receiver) != AST_ARGUMENT_LIVE) return 0;
+    if (inline_is_locator_receiver_location(receiver)) {
         return inline_capture_locator_method_receiver_reference(context,
                                                                 instr_list,
                                                                 inline_scope,
                                                                 receiver,
                                                                 clone_state);
     }
-    if (!inline_method_writes_class_attribute(proc_def)) return 1;
-    if (inline_is_direct_receiver_copyback_target(receiver) ||
-        inline_is_class_attribute_receiver_copyback_target(receiver)) return 1;
-    return 0;
+    return 1;
+}
+
+/* Alias fields are not AST reads, so they cannot use inline_clone_ref_actual.
+ * Find this concrete storage consumer before materialising a complex binding. */
+static int inline_scope_has_formal_alias(Scope *scope, Symbol *formal) {
+    Symbol **symbols;
+    size_t i;
+    int found = 0;
+
+    if (!scope || !formal) return 0;
+    symbols = scp_syms(scope);
+    if (!symbols) return -1;
+    {
+        for (i = 0; symbols[i] && !found; i++) {
+            Symbol *slow = symbols[i];
+            Symbol *fast = slow;
+            while (slow && slow->inline_value_alias) {
+                slow = slow->inline_value_alias;
+                if (slow == formal) {
+                    found = 1;
+                    break;
+                }
+                fast = fast && fast->inline_value_alias ?
+                       fast->inline_value_alias->inline_value_alias : NULL;
+                if (slow == fast) break;
+            }
+        }
+        free(symbols);
+    }
+    for (i = 0; i < scp_noch(scope) && !found; i++) {
+        found = inline_scope_has_formal_alias(scp_chd(scope, i), formal);
+    }
+    return found;
+}
+
+static int inline_bind_ref_alias_storage(Context *context,
+                                          ASTNode *instr_list,
+                                          Scope *inline_scope,
+                                          ASTNode *formal_target,
+                                          ASTNode *actual_arg,
+                                          InlineCloneState *state,
+                                          InlineRefActualEntry *entry) {
+    Symbol *formal = inline_find_mapped_symbol(state, entry->formal_symbol);
+    ASTNode *formal_ref;
+
+    if (!formal) return 0;
+    if (inline_is_direct_receiver_location(entry->locator.source_node)) {
+        /* A direct EXPOSE actual and every nested receiver alias name the
+         * same cell. No physical copy, link or copyback is needed. */
+        Symbol *actual = entry->locator.source_node->symbolNode->symbol;
+        if (actual == formal) return 0;
+        formal->inline_value_alias = actual;
+        /* Ordinary AST reads keep their reconstructible actual locator;
+         * only nested alias fields need this mapped symbol relation. */
+        return 1;
+    } else {
+        ASTNode *selected;
+        ASTNode *target;
+        ASTNode *link;
+        int has_alias;
+
+        has_alias = inline_scope_has_formal_alias(state->callee_scope, entry->formal_symbol);
+        if (has_alias < 0) return 0;
+        if (!has_alias) return 1;
+        selected = rxcp_remap_materialise_selected_value(context, inline_scope,
+                    &entry->locator, actual_arg, VAR_SYMBOL, 1, 0);
+        target = rxcp_remap_create_symbol_node(context, inline_scope,
+                    formal_target, formal, VAR_TARGET, 0, 1);
+        if (!selected || !target) return 0;
+        /* Match ordinary LIVE marshalling: select once before later actuals,
+         * link that cell, then release only the selection's scratch pointers.
+         * The generated cloned-formal LINK reconstructs scoped UNLINK at emit. */
+        link = rxcp_remap_create_assembler_instr(context, inline_scope,
+                    actual_arg, "link", target, selected, NULL);
+        if (!link) return 0;
+        link->is_compiler_added = 1;
+        add_ast(instr_list, link);
+    }
+
+    formal_ref = rxcp_remap_create_symbol_node(context, inline_scope,
+                    formal_target, formal, VAR_SYMBOL, 0, 0);
+    if (!formal_ref) return 0;
+    rxcp_remap_free_captured_locator(&entry->locator);
+    entry->locator.source_node = formal_ref;
+    return 1;
 }
 
 static int inline_register_ref_actual(Context *context,
@@ -1946,6 +1894,12 @@ static int inline_register_ref_actual(Context *context,
                                   state,
                                   entry,
                                   "__inline_ref")) {
+        rxcp_remap_free_captured_locator(&entry->locator);
+        return 0;
+    }
+    if (!inline_bind_ref_alias_storage(context, instr_list, inline_scope,
+                                        formal_target, actual_arg, state, entry)) {
+        rxcp_remap_free_captured_locator(&entry->locator);
         return 0;
     }
 
@@ -2279,18 +2233,6 @@ static Symbol *inline_find_instance_symbol(ASTNode *proc_def,
     return new_symbol;
 }
 
-static int inline_symbol_has_generated_storage_scope(Symbol *symbol) {
-    Scope *scope;
-
-    if (!symbol) return 1;
-    for (scope = symbol->scope; scope; scope = scope->parent) {
-        if (scope->type != SCOPE_PROCEDURE) continue;
-        if (!scope->name) return 1;
-        if (strncmp(scope->name, "__inline", 8) == 0 ||
-            strncmp(scope->name, "__rxtrace", 9) == 0) return 1;
-    }
-    return 0;
-}
 
 /* C1b-R1 is deliberately a shape proof, not a no-write heuristic.  A guard
  * predicate may read one indexed Boolean receiver attribute, but only when it
@@ -2507,37 +2449,12 @@ static int inline_method_receiver_has_detached_guard_shape(
     return 1;
 }
 
-/* A multi-return nested receiver that is call-free and never reads or writes
- * a receiver attribute cannot create a receiver-owned link, so it needs
- * neither a private receiver nor detached per-exit cleanup. */
-static int inline_method_receiver_is_unused(
-        ASTNode *proc_def,
-        const InlineCallableSummary *summary) {
-    ASTNode *instrs;
 
-    if (!proc_def || !summary || summary->calls != 0 ||
-        (summary->control_flags & RXCP_INLINE_CONTROL_RECEIVER_ATTRIBUTE_WRITE)) {
-        return 0;
-    }
-
-    instrs = ast_chld(proc_def, INSTRUCTIONS, 0);
-    return instrs && !inline_subtree_reads_class_attribute(instrs);
-}
-
-/* A real Rexx method call binds the caller's receiver value pointer directly
- * as a1.  Once an I6 summary reconstructed from the validated method body
- * proves that this is the method receiver, a direct object symbol can use the
- * identical storage in the inline instance.  This also applies to an enclosing
- * method's direct §this whenever the reconstructed result proof has at most
- * one explicit return: its a1 mapping, or its already-proved inline alias, is
- * the same receiver storage across arbitrary internal branches and calls, and
- * the single-exit/fallthrough rewrite keeps receiver-owned link cleanup on one
- * path.  Three bounded production proofs extend that path: an attribute-free
- * unused receiver, the detached Boolean guard above, and an already-isolated
- * by-value object formal.  The established ordinary direct-object path does
- * not need this nested-§this exit restriction.  Computed and class-attribute
- * receivers still need their existing evaluate-once locator/copyback path. */
-static int inline_method_receiver_can_share_actual(ASTNode *proc_def,
+/* A direct METHOD receiver is the same live storage as an EXPOSE actual.
+ * Method purity, incoming argument mode and receiver aliasing do not change
+ * that contract. Optional guard detachment only improves emitted cleanup;
+ * computed/attribute receivers use their once-selected live bindings. */
+static int inline_direct_receiver_storage(ASTNode *proc_def,
                                                    ASTNode *receiver,
                                                    Symbol **storage_out,
                                                    size_t *detached_guard_count_out) {
@@ -2550,7 +2467,7 @@ static int inline_method_receiver_can_share_actual(ASTNode *proc_def,
     if (detached_guard_count_out) *detached_guard_count_out = 0;
 
     if (!proc_def || !inline_callable_is_method(proc_def) ||
-        !inline_is_direct_receiver_copyback_target(receiver) ||
+        !inline_is_direct_receiver_location(receiver) ||
         receiver->node_type != VAR_SYMBOL || inline_node_has_array_shape(receiver) ||
         receiver->value_type != TP_OBJECT || !receiver->symbolNode) {
         return 0;
@@ -2560,19 +2477,13 @@ static int inline_method_receiver_can_share_actual(ASTNode *proc_def,
     receiver_symbol = receiver->symbolNode->symbol;
     summary = proc_symbol ? proc_symbol->inline_summary : NULL;
     if (!receiver_symbol || receiver_symbol->symbol_type != VARIABLE_SYMBOL ||
-        receiver_symbol->type != TP_OBJECT || receiver_symbol->value_dims != 0 ||
-        receiver_symbol->is_ref_arg ||
-        (!receiver_symbol->is_this &&
-         (inline_symbol_has_generated_storage_scope(receiver_symbol) ||
-          receiver_symbol->inline_value_alias)) ||
-        receiver->flow_substitute_symbol ||
-        !summary || summary->schema_version != RXCP_INLINE_CALLABLE_SUMMARY_SCHEMA ||
-        !(summary->control_flags & RXCP_INLINE_CONTROL_METHOD_RECEIVER)) {
+        receiver_symbol->type != TP_OBJECT || receiver_symbol->value_dims != 0) {
         return 0;
     }
 
     detached_guard_count = 0;
-    if (receiver_symbol->is_this &&
+    if (receiver_symbol->is_this && summary &&
+        summary->schema_version == RXCP_INLINE_CALLABLE_SUMMARY_SCHEMA &&
         (summary->result_flags & RXCP_INLINE_RESULT_MULTIPLE)) {
         if (inline_method_receiver_has_detached_guard_shape(proc_def,
                                                             receiver->parent,
@@ -2580,12 +2491,8 @@ static int inline_method_receiver_can_share_actual(ASTNode *proc_def,
                                                             &detached_guard_count)) {
             /* The clone builder revalidates and detaches every guard. */
         }
-        else if (inline_method_receiver_is_unused(proc_def, summary)) {
-            /* No receiver-owned link exists to balance. */
-        }
-        else {
-            return 0;
-        }
+        /* Guard detachment is optional code quality, not permission to use
+         * the language's live receiver binding. */
     }
 
     if (storage_out) *storage_out = receiver_symbol;
@@ -2674,10 +2581,6 @@ static int inline_bind_method_receiver(Context *context,
                                        Symbol *captured_receiver_symbol) {
     Symbol *this_symbol;
     ASTNode *receiver;
-    ASTNode *assign_node;
-    ASTNode *assign_lhs;
-    ASTNode *assign_rhs;
-    int method_needs_receiver_copyback;
     int receiver_shares_actual;
     Symbol *receiver_storage;
     size_t detached_guard_count;
@@ -2690,7 +2593,6 @@ static int inline_bind_method_receiver(Context *context,
 
     this_symbol = inline_find_instance_symbol(proc_def, clone_state);
     if (!this_symbol) return 0;
-    method_needs_receiver_copyback = inline_method_writes_class_attribute(proc_def);
 
     if (clone_state->method_receiver_uses_live_locator_link) {
         if (captured_receiver_symbol && captured_receiver_symbol != this_symbol)
@@ -2703,7 +2605,7 @@ static int inline_bind_method_receiver(Context *context,
                                                    clone_state);
     }
 
-    if (inline_is_class_attribute_receiver_copyback_target(receiver)) {
+    if (inline_is_class_attribute_receiver_location(receiver)) {
         if (clone_state->method_receiver_uses_live_attribute_link) {
             return captured_receiver_symbol == this_symbol;
         }
@@ -2717,54 +2619,30 @@ static int inline_bind_method_receiver(Context *context,
 
     receiver_storage = NULL;
     detached_guard_count = 0;
-    receiver_shares_actual = inline_method_receiver_can_share_actual(proc_def,
+    receiver_shares_actual = inline_direct_receiver_storage(proc_def,
                                                                      receiver,
                                                                      &receiver_storage,
                                                                      &detached_guard_count);
     if (receiver_shares_actual) {
-        this_symbol->inline_value_alias = receiver_storage;
-        clone_state->cleanup_coalesced_bindings++;
+        if (this_symbol->inline_value_alias != receiver_storage) {
+            this_symbol->inline_value_alias = receiver_storage;
+            clone_state->cleanup_coalesced_bindings++;
+        }
         if (detached_guard_count) {
             clone_state->method_receiver_detach_guards = 1;
             clone_state->method_receiver_detached_guard_expected = detached_guard_count;
         }
+        return 1;
     }
-
-    assign_node = rxcp_remap_create_assignment_node(context, inline_scope, receiver, receiver);
-    if (!assign_node) return 0;
-
-    assign_lhs = rxcp_remap_create_symbol_node(context,
-                                           inline_scope,
-                                           receiver,
-                                           this_symbol,
-                                           VAR_TARGET,
-                                           0,
-                                           1);
     if (captured_receiver_symbol) {
-        assign_rhs = rxcp_remap_create_symbol_node(context,
-                                               inline_scope,
-                                               receiver,
-                                               captured_receiver_symbol,
-                                               VAR_SYMBOL,
-                                               1,
-                                               0);
-    } else {
-        assign_rhs = inline_clone_subtree(context, receiver, clone_state);
-    }
-    if (!assign_lhs || !assign_rhs) return 0;
-
-    rxcp_remap_append_assignment_node(instr_list, assign_node, assign_lhs, assign_rhs);
-
-    if (method_needs_receiver_copyback &&
-        inline_is_direct_receiver_copyback_target(receiver) &&
-        receiver->symbolNode &&
-        receiver->symbolNode->symbol) {
-        clone_state->method_receiver_source_symbol = receiver->symbolNode->symbol;
-        clone_state->method_receiver_local_symbol = this_symbol;
-        clone_state->method_receiver_needs_copyback = 1;
+        /* A computed receiver already owns its once-evaluated result. Bind
+         * that same selected storage, rather than take another value copy. */
+        this_symbol->inline_value_alias = captured_receiver_symbol;
+        clone_state->cleanup_coalesced_bindings++;
+        return 1;
     }
 
-    return 1;
+    return 0;
 }
 
 /* A normal method enters through an emitted ASSERTINITIALIZED before its body.
@@ -2913,88 +2791,59 @@ typedef struct {
     Scope *inline_scope;
     ASTNode *source_node;
     InlineCloneState *clone_state;
-} InlineReceiverCopybackService;
+} InlineReceiverCleanupService;
 
-static int inline_append_method_receiver_copyback_impl(Context *context,
+static int inline_append_method_receiver_cleanup_impl(Context *context,
                                                        ASTNode *instr_list,
                                                        Scope *inline_scope,
                                                        ASTNode *source_node,
                                                        InlineCloneState *clone_state) {
-    ASTNode *copy_lhs;
-    ASTNode *copy_rhs;
-    ASTNode *value_copy;
+    ASTNode *linked_receiver;
+    ASTNode *unlink_instr;
 
     if (!context || !instr_list || !inline_scope || !source_node || !clone_state) return 0;
-    if (!clone_state->method_receiver_needs_copyback) return 1;
-    if (!clone_state->method_receiver_source_symbol || !clone_state->method_receiver_local_symbol) return 0;
+    if (!clone_state->method_receiver_needs_unlink) return 1;
+    if (!clone_state->method_receiver_selected_symbol || !clone_state->method_receiver_local_symbol) return 0;
 
-    if (clone_state->method_receiver_uses_live_attribute_link ||
-        clone_state->method_receiver_uses_live_locator_link) {
-        ASTNode *linked_receiver;
-        ASTNode *unlink_instr;
-
-        linked_receiver = rxcp_remap_create_symbol_node(context,
+    linked_receiver = rxcp_remap_create_symbol_node(context,
                                                         inline_scope,
                                                         source_node,
                                                         clone_state->method_receiver_local_symbol,
                                                         VAR_TARGET,
                                                         0,
                                                         1);
-        if (!linked_receiver) return 0;
-        unlink_instr = rxcp_remap_create_assembler_instr(context,
+    if (!linked_receiver) return 0;
+    unlink_instr = rxcp_remap_create_assembler_instr(context,
                                                          inline_scope,
                                                          source_node,
                                                          "unlink",
                                                          linked_receiver,
                                                          NULL,
                                                          NULL);
-        if (!unlink_instr) return 0;
-        add_ast(instr_list, unlink_instr);
-        return 1;
-    }
-
-    copy_lhs = rxcp_remap_create_symbol_node(context,
-                                         inline_scope,
-                                         source_node,
-                                         clone_state->method_receiver_source_symbol,
-                                         VAR_TARGET,
-                                         0,
-                                         1);
-    copy_rhs = rxcp_remap_create_symbol_node(context,
-                                         inline_scope,
-                                         source_node,
-                                         clone_state->method_receiver_local_symbol,
-                                         VAR_SYMBOL,
-                                         1,
-                                         0);
-    if (!copy_lhs || !copy_rhs) return 0;
-
-    value_copy = rxcp_remap_create_register_copy_instr(context, inline_scope, "copy", copy_lhs, copy_rhs);
-    if (!value_copy) return 0;
-
-    add_ast(instr_list, value_copy);
+    if (!unlink_instr) return 0;
+    add_ast(instr_list, unlink_instr);
     return 1;
 }
 
-static int inline_receiver_copyback_service(Context *context, void *payload) {
-    InlineReceiverCopybackService *service;
+static int inline_receiver_cleanup_service(Context *context, void *payload) {
+    InlineReceiverCleanupService *service;
 
-    service = (InlineReceiverCopybackService *)payload;
+    service = (InlineReceiverCleanupService *)payload;
     if (!service) return 0;
 
-    return inline_append_method_receiver_copyback_impl(context,
+    return inline_append_method_receiver_cleanup_impl(context,
                                                        service->instr_list,
                                                        service->inline_scope,
                                                        service->source_node,
                                                        service->clone_state);
 }
 
-static int inline_append_method_receiver_copyback(Context *context,
+static int inline_append_method_receiver_cleanup(Context *context,
                                                   ASTNode *instr_list,
                                                   Scope *inline_scope,
                                                   ASTNode *source_node,
                                                   InlineCloneState *clone_state) {
-    InlineReceiverCopybackService service;
+    InlineReceiverCleanupService service;
     RxcpRemapResult result;
     Symbol *symbol;
 
@@ -3002,13 +2851,13 @@ static int inline_append_method_receiver_copyback(Context *context,
     service.inline_scope = inline_scope;
     service.source_node = source_node;
     service.clone_state = clone_state;
-    symbol = clone_state ? clone_state->method_receiver_source_symbol : NULL;
+    symbol = clone_state ? clone_state->method_receiver_selected_symbol : NULL;
 
     result = rxcp_remap_run_service(context,
-                                    rxcp_inline_receiver_copyback_rule(),
+                                    rxcp_inline_receiver_cleanup_rule(),
                                     source_node,
                                     symbol,
-                                    inline_receiver_copyback_service,
+                                    inline_receiver_cleanup_service,
                                     &service,
                                     rxcp_inline_remap_trace_hooks());
     return result == RXCP_REMAP_APPLIED;
@@ -3213,8 +3062,7 @@ static int inline_bind_call_arguments_impl(Context *context,
     actual_index = 0;
 
     if (!inline_call_arity_matches(call_node, proc_sym, NULL)) INLINE_BIND_RETURN(0);
-    if (inline_call_has_mixed_value_ref_actual_alias(proc_def, call_node)) INLINE_BIND_RETURN(0);
-    if (!inline_prepare_method_receiver_copyback(context,
+    if (!inline_prepare_method_receiver_binding(context,
                                                  instr_list,
                                                  inline_scope,
                                                  proc_def,
@@ -3241,6 +3089,18 @@ static int inline_bind_call_arguments_impl(Context *context,
                                      call_node,
                                      clone_state,
                                      captured_method_receiver)) {
+        INLINE_BIND_RETURN(0);
+    }
+
+    /* Match ordinary METHOD entry: actuals have all been evaluated and the
+     * receiver selects live storage, but no callee default has executed yet.
+     * A returning initialization handler can affect those default values. */
+    if (!inline_append_method_receiver_initialized_assert(context,
+                                                          instr_list,
+                                                          inline_scope,
+                                                          proc_def,
+                                                          call_node,
+                                                          clone_state)) {
         INLINE_BIND_RETURN(0);
     }
 
@@ -3273,7 +3133,8 @@ static int inline_bind_call_arguments_impl(Context *context,
             INLINE_BIND_RETURN(0);
         }
 
-        if (param_arg->is_ref_arg && !inline_is_missing_actual(actual_arg)) {
+        if (ast_argument_passing_mode(NULL, param_arg) == AST_ARGUMENT_LIVE &&
+            !inline_is_missing_actual(actual_arg)) {
             if (!inline_register_ref_actual(context, instr_list, inline_scope, formal_target, actual_arg, clone_state)) {
                 INLINE_BIND_RETURN(0);
             }
@@ -3285,37 +3146,6 @@ static int inline_bind_call_arguments_impl(Context *context,
 
         if (inline_is_missing_actual(actual_arg)) {
             if (!param_arg->is_opt_arg || !formal_default) INLINE_BIND_RETURN(0);
-        }
-
-        if (inline_node_is_plain_object(formal_target) &&
-            param_arg->is_const_arg &&
-            !inline_is_missing_actual(actual_arg) &&
-            inline_is_supported_ref_actual(actual_arg)) {
-            if (!inline_register_ref_actual(context, instr_list, inline_scope, formal_target, actual_arg, clone_state)) {
-                INLINE_BIND_RETURN(0);
-            }
-            param_arg = param_arg->sibling;
-            actual_arg = actual_arg->sibling;
-            actual_index++;
-            continue;
-        }
-
-        /* Computed read-only object actuals own a value rather than a caller
-         * locator. The ordinary assignment below evaluates them once and
-         * keeps their formal storage alive through the cloned inline body. */
-        if (inline_readonly_value_formal_can_share_actual(param_arg,
-                                                          formal_target,
-                                                          actual_arg,
-                                                          proc_sym,
-                                                          actual_index,
-                                                          captured_actual_symbol)) {
-            Symbol *cloned_formal;
-
-            cloned_formal = inline_find_mapped_symbol(clone_state,
-                                                       formal_target->symbolNode->symbol);
-            if (!cloned_formal) INLINE_BIND_RETURN(0);
-            cloned_formal->inline_value_alias = actual_arg->symbolNode->symbol;
-            clone_state->cleanup_coalesced_bindings++;
         }
 
         bind_assign = rxcp_remap_create_assignment_node(context, inline_scope, formal_target, formal_target);
@@ -3338,7 +3168,7 @@ static int inline_bind_call_arguments_impl(Context *context,
                                                  VAR_SYMBOL,
                                                  1,
                                                  0);
-        } else if (inline_formal_needs_isolated_copy(formal_target, param_arg) &&
+        } else if (inline_formal_needs_isolated_copy(formal_target) &&
             !inline_is_direct_symbol_actual(bind_source)) {
             bind_rhs = inline_create_temp_value_ref(context,
                                                     instr_list,
@@ -3357,11 +3187,15 @@ static int inline_bind_call_arguments_impl(Context *context,
 
         if (!bind_lhs || !bind_rhs) INLINE_BIND_RETURN(0);
 
-        if (inline_formal_needs_isolated_copy(formal_target, param_arg) &&
+        if (inline_formal_needs_isolated_copy(formal_target) &&
             !inline_isolated_binding_needs_typed_assignment(formal_target, bind_rhs)) {
             ASTNode *bind_copy;
 
-            bind_copy = rxcp_remap_create_register_copy_instr(context, inline_scope, "copy", bind_lhs, bind_rhs);
+            /* This capture is a private evaluation-time value, consumed once.
+             * MOVE avoids cloning its owned tree again at formal binding. */
+            bind_copy = rxcp_remap_create_register_copy_instr(context, inline_scope,
+                                                              captured_actual_symbol ? "move" : "copy",
+                                                              bind_lhs, bind_rhs);
             if (!bind_copy) INLINE_BIND_RETURN(0);
 
             add_ast(instr_list, bind_copy);
@@ -3375,12 +3209,12 @@ static int inline_bind_call_arguments_impl(Context *context,
     }
 
     if (varg_arg) {
-        if (varg_arg->is_ref_arg) {
-            if (!inline_capture_ref_varg_actuals(context, instr_list, inline_scope, actual_arg, clone_state)) {
+        if (ast_argument_passing_mode(NULL, varg_arg) == AST_ARGUMENT_LIVE) {
+            if (!clone_state->varg_ref_entries &&
+                !inline_capture_ref_varg_actuals(context, instr_list, inline_scope, actual_arg, clone_state)) {
                 INLINE_BIND_RETURN(0);
             }
-        } else if ((proc_def->node_type == FACTORY || inline_callable_is_method(proc_def)) &&
-                   inline_varg_actuals_are_captured(captured_scoped_actuals,
+        } else if (inline_varg_actuals_are_captured(captured_scoped_actuals,
                                                     captured_scoped_actual_count,
                                                     actual_index,
                                                     actual_arg)) {
@@ -3405,15 +3239,6 @@ static int inline_bind_call_arguments_impl(Context *context,
     }
 
     if (actual_arg || param_arg) INLINE_BIND_RETURN(0);
-
-    if (!inline_append_method_receiver_initialized_assert(context,
-                                                          instr_list,
-                                                          inline_scope,
-                                                          proc_def,
-                                                          call_node,
-                                                          clone_state)) {
-        INLINE_BIND_RETURN(0);
-    }
 
     INLINE_BIND_RETURN(1);
 #undef INLINE_BIND_RETURN

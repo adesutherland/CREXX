@@ -4,7 +4,7 @@
 
 .globals=0
 
-main() .locals=9
+main() .locals=12
    .meta "repro_multi_tail_stems.main"="b" ".int" main() ""
    numsci 18,1,1
    .srcstep 1 1 17 "repro_multi_tail_stems.crexx" 4 1 11 "errors = 0"
@@ -21,20 +21,20 @@ main() .locals=9
    .srcstep 3 3 33 "repro_multi_tail_stems.crexx" 7 1 27 "root.tail1.tail2 = \"Jenny\""
    .meta "repro_multi_tail_stems.main.tail1"="b" ".string" "tail1"
    .meta "repro_multi_tail_stems.main.tail2"="b" ".string" "tail2"
-   load r2,"tail1.tail2"
-   .traceevent "C" 4 "R" "S" "r" 2 3 3 0 "root" ""
-   load r3,"Jenny"
-   .traceevent "L" 4 "R" "S" "r" 3 3 3 0 "" ""
-   stemset r1,r2,r3
-   .traceevent "A" 6 "R" "S" "r" 3 3 3 0 "root" ""
+   load r10,"tail1.tail2"
+   .traceevent "C" 4 "R" "S" "r" 10 3 3 0 "root" ""
+   load r11,"Jenny"
+   .traceevent "L" 4 "R" "S" "r" 11 3 3 0 "" ""
+   stemset r1,r10,r11
+   .traceevent "A" 6 "R" "S" "r" 11 3 3 0 "root" ""
    .srcstep 6 6 17 "repro_multi_tail_stems.crexx" 8 1 31 "if root.tail1.tail2 \\= \"Jenny\" then do"
-   load r2,"tail1.tail2"
-   .traceevent "C" 4 "R" "S" "r" 2 6 6 0 "root" ""
-   stemget r8,r1,r2
+   load r11,"tail1.tail2"
+   .traceevent "C" 4 "R" "S" "r" 11 6 6 0 "root" ""
+   stemget r8,r1,r11
    .traceevent "V" 6 "R" "S" "r" 8 6 6 0 "root" ""
-   rne r8,r8,"Jenny"
-   .traceevent "O" 4 "R" "B" "r" 8 6 6 0 "" ""
-   brf l35iffalse,r8
+   rne r11,r8,"Jenny"
+   .traceevent "O" 4 "R" "B" "r" 11 6 6 0 "" ""
+   brf l35iffalse,r11
    .srcstep 7 7 17 "repro_multi_tail_stems.crexx" 8 32 36 "if root.tail1.tail2 \\= \"Jenny\" then do"
    .srcstep 4 4 17 "repro_multi_tail_stems.crexx" 9 3 22 "  errors = errors + 1"
    .traceevent "V" 6 "R" "I" "r" 5 4 4 0 "errors" ""
@@ -42,23 +42,23 @@ main() .locals=9
    .traceevent "O" 4 "R" "I" "r" 5 4 4 0 "" ""
    .traceevent "A" 6 "R" "I" "r" 5 4 4 0 "errors" ""
    .srcstep 5 5 17 "repro_multi_tail_stems.crexx" 10 3 61 "  say \"Literal multi-tail lookup mismatch:\" root.tail1.tail2"
-   load r2,"tail1.tail2"
-   .traceevent "C" 4 "R" "S" "r" 2 5 5 0 "root" ""
-   stemget r3,r1,r2
+   load r10,"tail1.tail2"
+   .traceevent "C" 4 "R" "S" "r" 10 5 5 0 "root" ""
+   stemget r3,r1,r10
    .traceevent "V" 6 "R" "S" "r" 3 5 5 0 "root" ""
-   sconcat r3,"Literal multi-tail lookup mismatch:",r3
-   .traceevent "O" 4 "R" "S" "r" 3 5 5 0 "" ""
-   say r3
+   sconcat r10,"Literal multi-tail lookup mismatch:",r3
+   .traceevent "O" 4 "R" "S" "r" 10 5 5 0 "" ""
+   say r10
 l35iffalse:
    .srcstep 10 10 17 "repro_multi_tail_stems.crexx" 12 1 38 "if root.get(\"tail1.tail2\") \\= \"Jenny\" then do"
    .traceevent "V" 6 "R" "O" "r" 1 10 10 0 "root" ""
-   load r2,"tail1.tail2"
-   .traceevent "L" 4 "R" "S" "r" 2 10 10 0 "" ""
-   stemget r8,r1,r2
+   load r11,"tail1.tail2"
+   .traceevent "L" 4 "R" "S" "r" 11 10 10 0 "" ""
+   stemget r8,r1,r11
    .traceevent "F" 4 "R" "S" "r" 8 10 10 0 "get" ""
-   rne r8,r8,"Jenny"
-   .traceevent "O" 4 "R" "B" "r" 8 10 10 0 "" ""
-   brf l55iffalse,r8
+   rne r11,r8,"Jenny"
+   .traceevent "O" 4 "R" "B" "r" 11 10 10 0 "" ""
+   brf l55iffalse,r11
    .srcstep 11 11 17 "repro_multi_tail_stems.crexx" 12 39 43 "if root.get(\"tail1.tail2\") \\= \"Jenny\" then do"
    .srcstep 8 8 17 "repro_multi_tail_stems.crexx" 13 3 22 "  errors = errors + 1"
    .traceevent "V" 6 "R" "I" "r" 5 8 8 0 "errors" ""
@@ -67,36 +67,36 @@ l35iffalse:
    .traceevent "A" 6 "R" "I" "r" 5 8 8 0 "errors" ""
    .srcstep 9 9 17 "repro_multi_tail_stems.crexx" 14 3 65 "  say \"Literal multi-tail key mismatch:\" root.get(\"tail1.tail2\")"
    .traceevent "V" 6 "R" "O" "r" 1 9 9 0 "root" ""
-   load r2,"tail1.tail2"
-   .traceevent "L" 4 "R" "S" "r" 2 9 9 0 "" ""
-   stemget r3,r1,r2
+   load r10,"tail1.tail2"
+   .traceevent "L" 4 "R" "S" "r" 10 9 9 0 "" ""
+   stemget r3,r1,r10
    .traceevent "F" 4 "R" "S" "r" 3 9 9 0 "get" ""
-   sconcat r3,"Literal multi-tail key mismatch:",r3
-   .traceevent "O" 4 "R" "S" "r" 3 9 9 0 "" ""
-   say r3
+   sconcat r10,"Literal multi-tail key mismatch:",r3
+   .traceevent "O" 4 "R" "S" "r" 10 9 9 0 "" ""
+   say r10
 l55iffalse:
    .srcstep 12 12 33 "repro_multi_tail_stems.crexx" 17 1 29 "root.123.45 = \"numeric-left\""
-   load r2,"123.45"
-   .traceevent "C" 4 "R" "S" "r" 2 12 12 0 "root" ""
-   load r3,"numeric-left"
-   .traceevent "L" 4 "R" "S" "r" 3 12 12 0 "" ""
-   stemset r1,r2,r3
-   .traceevent "A" 6 "R" "S" "r" 3 12 12 0 "root" ""
+   load r10,"123.45"
+   .traceevent "C" 4 "R" "S" "r" 10 12 12 0 "root" ""
+   load r11,"numeric-left"
+   .traceevent "L" 4 "R" "S" "r" 11 12 12 0 "" ""
+   stemset r1,r10,r11
+   .traceevent "A" 6 "R" "S" "r" 11 12 12 0 "root" ""
    .srcstep 13 13 33 "repro_multi_tail_stems.crexx" 18 1 30 "root.12.345 = \"numeric-right\""
-   load r2,"12.345"
-   .traceevent "C" 4 "R" "S" "r" 2 13 13 0 "root" ""
-   load r3,"numeric-right"
-   .traceevent "L" 4 "R" "S" "r" 3 13 13 0 "" ""
-   stemset r1,r2,r3
-   .traceevent "A" 6 "R" "S" "r" 3 13 13 0 "root" ""
+   load r10,"12.345"
+   .traceevent "C" 4 "R" "S" "r" 10 13 13 0 "root" ""
+   load r11,"numeric-right"
+   .traceevent "L" 4 "R" "S" "r" 11 13 13 0 "" ""
+   stemset r1,r10,r11
+   .traceevent "A" 6 "R" "S" "r" 11 13 13 0 "root" ""
    .srcstep 16 16 17 "repro_multi_tail_stems.crexx" 19 1 33 "if root.123.45 \\= \"numeric-left\" then do"
-   load r2,"123.45"
-   .traceevent "C" 4 "R" "S" "r" 2 16 16 0 "root" ""
-   stemget r8,r1,r2
+   load r11,"123.45"
+   .traceevent "C" 4 "R" "S" "r" 11 16 16 0 "root" ""
+   stemget r8,r1,r11
    .traceevent "V" 6 "R" "S" "r" 8 16 16 0 "root" ""
-   rne r8,r8,"numeric-left"
-   .traceevent "O" 4 "R" "B" "r" 8 16 16 0 "" ""
-   brf l83iffalse,r8
+   rne r11,r8,"numeric-left"
+   .traceevent "O" 4 "R" "B" "r" 11 16 16 0 "" ""
+   brf l83iffalse,r11
    .srcstep 17 17 17 "repro_multi_tail_stems.crexx" 19 34 38 "if root.123.45 \\= \"numeric-left\" then do"
    .srcstep 14 14 17 "repro_multi_tail_stems.crexx" 20 3 22 "  errors = errors + 1"
    .traceevent "V" 6 "R" "I" "r" 5 14 14 0 "errors" ""
@@ -104,23 +104,23 @@ l55iffalse:
    .traceevent "O" 4 "R" "I" "r" 5 14 14 0 "" ""
    .traceevent "A" 6 "R" "I" "r" 5 14 14 0 "errors" ""
    .srcstep 15 15 17 "repro_multi_tail_stems.crexx" 21 3 56 "  say \"Numeric multi-tail lookup mismatch:\" root.123.45"
-   load r2,"123.45"
-   .traceevent "C" 4 "R" "S" "r" 2 15 15 0 "root" ""
-   stemget r3,r1,r2
+   load r10,"123.45"
+   .traceevent "C" 4 "R" "S" "r" 10 15 15 0 "root" ""
+   stemget r3,r1,r10
    .traceevent "V" 6 "R" "S" "r" 3 15 15 0 "root" ""
-   sconcat r3,"Numeric multi-tail lookup mismatch:",r3
-   .traceevent "O" 4 "R" "S" "r" 3 15 15 0 "" ""
-   say r3
+   sconcat r10,"Numeric multi-tail lookup mismatch:",r3
+   .traceevent "O" 4 "R" "S" "r" 10 15 15 0 "" ""
+   say r10
 l83iffalse:
    .srcstep 20 20 17 "repro_multi_tail_stems.crexx" 23 1 40 "if root.get(\"123.45\") \\= \"numeric-left\" then do"
    .traceevent "V" 6 "R" "O" "r" 1 20 20 0 "root" ""
-   load r2,"123.45"
-   .traceevent "L" 4 "R" "S" "r" 2 20 20 0 "" ""
-   stemget r8,r1,r2
+   load r11,"123.45"
+   .traceevent "L" 4 "R" "S" "r" 11 20 20 0 "" ""
+   stemget r8,r1,r11
    .traceevent "F" 4 "R" "S" "r" 8 20 20 0 "get" ""
-   rne r8,r8,"numeric-left"
-   .traceevent "O" 4 "R" "B" "r" 8 20 20 0 "" ""
-   brf l103iffalse,r8
+   rne r11,r8,"numeric-left"
+   .traceevent "O" 4 "R" "B" "r" 11 20 20 0 "" ""
+   brf l103iffalse,r11
    .srcstep 21 21 17 "repro_multi_tail_stems.crexx" 23 41 45 "if root.get(\"123.45\") \\= \"numeric-left\" then do"
    .srcstep 18 18 17 "repro_multi_tail_stems.crexx" 24 3 22 "  errors = errors + 1"
    .traceevent "V" 6 "R" "I" "r" 5 18 18 0 "errors" ""
@@ -129,23 +129,23 @@ l83iffalse:
    .traceevent "A" 6 "R" "I" "r" 5 18 18 0 "errors" ""
    .srcstep 19 19 17 "repro_multi_tail_stems.crexx" 25 3 59 "  say \"Numeric separator key mismatch:\" root.get(\"123.45\")"
    .traceevent "V" 6 "R" "O" "r" 1 19 19 0 "root" ""
-   load r2,"123.45"
-   .traceevent "L" 4 "R" "S" "r" 2 19 19 0 "" ""
-   stemget r3,r1,r2
+   load r10,"123.45"
+   .traceevent "L" 4 "R" "S" "r" 10 19 19 0 "" ""
+   stemget r3,r1,r10
    .traceevent "F" 4 "R" "S" "r" 3 19 19 0 "get" ""
-   sconcat r3,"Numeric separator key mismatch:",r3
-   .traceevent "O" 4 "R" "S" "r" 3 19 19 0 "" ""
-   say r3
+   sconcat r10,"Numeric separator key mismatch:",r3
+   .traceevent "O" 4 "R" "S" "r" 10 19 19 0 "" ""
+   say r10
 l103iffalse:
    .srcstep 24 24 17 "repro_multi_tail_stems.crexx" 27 1 41 "if root.get(\"12.345\") \\= \"numeric-right\" then do"
    .traceevent "V" 6 "R" "O" "r" 1 24 24 0 "root" ""
-   load r2,"12.345"
-   .traceevent "L" 4 "R" "S" "r" 2 24 24 0 "" ""
-   stemget r8,r1,r2
+   load r11,"12.345"
+   .traceevent "L" 4 "R" "S" "r" 11 24 24 0 "" ""
+   stemget r8,r1,r11
    .traceevent "F" 4 "R" "S" "r" 8 24 24 0 "get" ""
-   rne r8,r8,"numeric-right"
-   .traceevent "O" 4 "R" "B" "r" 8 24 24 0 "" ""
-   brf l123iffalse,r8
+   rne r11,r8,"numeric-right"
+   .traceevent "O" 4 "R" "B" "r" 11 24 24 0 "" ""
+   brf l123iffalse,r11
    .srcstep 25 25 17 "repro_multi_tail_stems.crexx" 27 42 46 "if root.get(\"12.345\") \\= \"numeric-right\" then do"
    .srcstep 22 22 17 "repro_multi_tail_stems.crexx" 28 3 22 "  errors = errors + 1"
    .traceevent "V" 6 "R" "I" "r" 5 22 22 0 "errors" ""
@@ -154,13 +154,13 @@ l103iffalse:
    .traceevent "A" 6 "R" "I" "r" 5 22 22 0 "errors" ""
    .srcstep 23 23 17 "repro_multi_tail_stems.crexx" 29 3 58 "  say \"Numeric adjacent key mismatch:\" root.get(\"12.345\")"
    .traceevent "V" 6 "R" "O" "r" 1 23 23 0 "root" ""
-   load r2,"12.345"
-   .traceevent "L" 4 "R" "S" "r" 2 23 23 0 "" ""
-   stemget r3,r1,r2
+   load r10,"12.345"
+   .traceevent "L" 4 "R" "S" "r" 10 23 23 0 "" ""
+   stemget r3,r1,r10
    .traceevent "F" 4 "R" "S" "r" 3 23 23 0 "get" ""
-   sconcat r3,"Numeric adjacent key mismatch:",r3
-   .traceevent "O" 4 "R" "S" "r" 3 23 23 0 "" ""
-   say r3
+   sconcat r10,"Numeric adjacent key mismatch:",r3
+   .traceevent "O" 4 "R" "S" "r" 10 23 23 0 "" ""
+   say r10
 l123iffalse:
    .srcstep 26 26 17 "repro_multi_tail_stems.crexx" 32 1 18 "customer = \"acme\""
    .meta "repro_multi_tail_stems.main.customer"="b" ".string" r4
@@ -181,27 +181,27 @@ l123iffalse:
    .meta "repro_multi_tail_stems.main.us"="b" ".string" "us"
    .meta "repro_multi_tail_stems.main.address"="b" ".string" "address"
    .traceevent "V" 6 "R" "S" "r" 4 29 29 0 "customer" ""
-   concat r8,r4,"."
+   concat r3,r4,"."
    .traceevent "V" 6 "R" "S" "r" 7 29 29 0 "invoice" ""
-   concat r8,r8,r7
-   concat r8,r8,"."
+   concat r3,r3,r7
+   concat r3,r3,"."
    .traceevent "V" 6 "R" "S" "r" 6 29 29 0 "field" ""
-   concat r2,r8,r6
-   .traceevent "C" 4 "R" "S" "r" 2 29 29 0 "root" ""
-   load r3,"149.95"
-   .traceevent "L" 4 "R" "S" "r" 3 29 29 0 "" ""
-   stemset r1,r2,r3
-   .traceevent "A" 6 "R" "S" "r" 3 29 29 0 "root" ""
+   concat r10,r3,r6
+   .traceevent "C" 4 "R" "S" "r" 10 29 29 0 "root" ""
+   load r11,"149.95"
+   .traceevent "L" 4 "R" "S" "r" 11 29 29 0 "" ""
+   stemset r1,r10,r11
+   .traceevent "A" 6 "R" "S" "r" 11 29 29 0 "root" ""
    .srcstep 32 32 17 "repro_multi_tail_stems.crexx" 36 1 46 "if root.get(\"acme.2026.05.total\") \\= \"149.95\" then do"
    .meta "repro_multi_tail_stems.main.ca"="b" ".string" "ca"
    .traceevent "V" 6 "R" "O" "r" 1 32 32 0 "root" ""
-   load r2,"acme.2026.05.total"
-   .traceevent "L" 4 "R" "S" "r" 2 32 32 0 "" ""
-   stemget r8,r1,r2
+   load r11,"acme.2026.05.total"
+   .traceevent "L" 4 "R" "S" "r" 11 32 32 0 "" ""
+   stemget r8,r1,r11
    .traceevent "F" 4 "R" "S" "r" 8 32 32 0 "get" ""
-   rne r8,r8,"149.95"
-   .traceevent "O" 4 "R" "B" "r" 8 32 32 0 "" ""
-   brf l158iffalse,r8
+   rne r11,r8,"149.95"
+   .traceevent "O" 4 "R" "B" "r" 11 32 32 0 "" ""
+   brf l158iffalse,r11
    .srcstep 33 33 17 "repro_multi_tail_stems.crexx" 36 47 51 "if root.get(\"acme.2026.05.total\") \\= \"149.95\" then do"
    .srcstep 30 30 17 "repro_multi_tail_stems.crexx" 37 3 22 "  errors = errors + 1"
    .meta "repro_multi_tail_stems.main.a"="b" ".string" "a"
@@ -212,23 +212,23 @@ l123iffalse:
    .traceevent "A" 6 "R" "I" "r" 5 30 30 0 "errors" ""
    .srcstep 31 31 17 "repro_multi_tail_stems.crexx" 38 3 73 "  say \"Variable multi-tail key mismatch:\" root.get(\"acme.2026.05.total\")"
    .traceevent "V" 6 "R" "O" "r" 1 31 31 0 "root" ""
-   load r2,"acme.2026.05.total"
-   .traceevent "L" 4 "R" "S" "r" 2 31 31 0 "" ""
-   stemget r3,r1,r2
+   load r10,"acme.2026.05.total"
+   .traceevent "L" 4 "R" "S" "r" 10 31 31 0 "" ""
+   stemget r3,r1,r10
    .traceevent "F" 4 "R" "S" "r" 3 31 31 0 "get" ""
-   sconcat r3,"Variable multi-tail key mismatch:",r3
-   .traceevent "O" 4 "R" "S" "r" 3 31 31 0 "" ""
-   say r3
+   sconcat r10,"Variable multi-tail key mismatch:",r3
+   .traceevent "O" 4 "R" "S" "r" 10 31 31 0 "" ""
+   say r10
 l158iffalse:
    .srcstep 36 36 17 "repro_multi_tail_stems.crexx" 40 1 44 "if root.get(\"customer.invoice.field\") \\= \"\" then do"
    .traceevent "V" 6 "R" "O" "r" 1 36 36 0 "root" ""
-   load r2,"customer.invoice.field"
-   .traceevent "L" 4 "R" "S" "r" 2 36 36 0 "" ""
-   stemget r8,r1,r2
+   load r11,"customer.invoice.field"
+   .traceevent "L" 4 "R" "S" "r" 11 36 36 0 "" ""
+   stemget r8,r1,r11
    .traceevent "F" 4 "R" "S" "r" 8 36 36 0 "get" ""
-   rne r8,r8,""
-   .traceevent "O" 4 "R" "B" "r" 8 36 36 0 "" ""
-   brf l173iffalse,r8
+   rne r11,r8,""
+   .traceevent "O" 4 "R" "B" "r" 11 36 36 0 "" ""
+   brf l173iffalse,r11
    .srcstep 37 37 17 "repro_multi_tail_stems.crexx" 40 45 49 "if root.get(\"customer.invoice.field\") \\= \"\" then do"
    .srcstep 34 34 17 "repro_multi_tail_stems.crexx" 41 3 22 "  errors = errors + 1"
    .traceevent "V" 6 "R" "I" "r" 5 34 34 0 "errors" ""
@@ -239,28 +239,28 @@ l158iffalse:
    say "Variable multi-tail used literal names"
 l173iffalse:
    .srcstep 38 38 33 "repro_multi_tail_stems.crexx" 45 1 34 "root.address.us.ca = \"California\""
-   load r2,"address.us.ca"
-   .traceevent "C" 4 "R" "S" "r" 2 38 38 0 "root" ""
-   load r3,"California"
-   .traceevent "L" 4 "R" "S" "r" 3 38 38 0 "" ""
-   stemset r1,r2,r3
-   .traceevent "A" 6 "R" "S" "r" 3 38 38 0 "root" ""
+   load r10,"address.us.ca"
+   .traceevent "C" 4 "R" "S" "r" 10 38 38 0 "root" ""
+   load r11,"California"
+   .traceevent "L" 4 "R" "S" "r" 11 38 38 0 "" ""
+   stemset r1,r10,r11
+   .traceevent "A" 6 "R" "S" "r" 11 38 38 0 "root" ""
    .srcstep 39 39 33 "repro_multi_tail_stems.crexx" 46 1 57 "root.address.usc.a = \"University of Southern California\""
-   load r2,"address.usc.a"
-   .traceevent "C" 4 "R" "S" "r" 2 39 39 0 "root" ""
-   load r3,"University of Southern California"
-   .traceevent "L" 4 "R" "S" "r" 3 39 39 0 "" ""
-   stemset r1,r2,r3
-   .traceevent "A" 6 "R" "S" "r" 3 39 39 0 "root" ""
+   load r10,"address.usc.a"
+   .traceevent "C" 4 "R" "S" "r" 10 39 39 0 "root" ""
+   load r11,"University of Southern California"
+   .traceevent "L" 4 "R" "S" "r" 11 39 39 0 "" ""
+   stemset r1,r10,r11
+   .traceevent "A" 6 "R" "S" "r" 11 39 39 0 "root" ""
    .srcstep 42 42 17 "repro_multi_tail_stems.crexx" 47 1 45 "if root.get(\"address.us.ca\") \\= \"California\" then do"
    .traceevent "V" 6 "R" "O" "r" 1 42 42 0 "root" ""
-   load r2,"address.us.ca"
-   .traceevent "L" 4 "R" "S" "r" 2 42 42 0 "" ""
-   stemget r8,r1,r2
+   load r11,"address.us.ca"
+   .traceevent "L" 4 "R" "S" "r" 11 42 42 0 "" ""
+   stemget r8,r1,r11
    .traceevent "F" 4 "R" "S" "r" 8 42 42 0 "get" ""
-   rne r8,r8,"California"
-   .traceevent "O" 4 "R" "B" "r" 8 42 42 0 "" ""
-   brf l205iffalse,r8
+   rne r11,r8,"California"
+   .traceevent "O" 4 "R" "B" "r" 11 42 42 0 "" ""
+   brf l205iffalse,r11
    .srcstep 43 43 17 "repro_multi_tail_stems.crexx" 47 46 50 "if root.get(\"address.us.ca\") \\= \"California\" then do"
    .srcstep 40 40 17 "repro_multi_tail_stems.crexx" 48 3 22 "  errors = errors + 1"
    .traceevent "V" 6 "R" "I" "r" 5 40 40 0 "errors" ""
@@ -269,23 +269,23 @@ l173iffalse:
    .traceevent "A" 6 "R" "I" "r" 5 40 40 0 "errors" ""
    .srcstep 41 41 17 "repro_multi_tail_stems.crexx" 49 3 61 "  say \"Hierarchical key mismatch:\" root.get(\"address.us.ca\")"
    .traceevent "V" 6 "R" "O" "r" 1 41 41 0 "root" ""
-   load r2,"address.us.ca"
-   .traceevent "L" 4 "R" "S" "r" 2 41 41 0 "" ""
-   stemget r3,r1,r2
+   load r10,"address.us.ca"
+   .traceevent "L" 4 "R" "S" "r" 10 41 41 0 "" ""
+   stemget r3,r1,r10
    .traceevent "F" 4 "R" "S" "r" 3 41 41 0 "get" ""
-   sconcat r3,"Hierarchical key mismatch:",r3
-   .traceevent "O" 4 "R" "S" "r" 3 41 41 0 "" ""
-   say r3
+   sconcat r10,"Hierarchical key mismatch:",r3
+   .traceevent "O" 4 "R" "S" "r" 10 41 41 0 "" ""
+   say r10
 l205iffalse:
    .srcstep 46 46 17 "repro_multi_tail_stems.crexx" 51 1 68 "if root.get(\"address.usc.a\") \\= \"University of Southern California\" then do"
    .traceevent "V" 6 "R" "O" "r" 1 46 46 0 "root" ""
-   load r2,"address.usc.a"
-   .traceevent "L" 4 "R" "S" "r" 2 46 46 0 "" ""
-   stemget r8,r1,r2
+   load r11,"address.usc.a"
+   .traceevent "L" 4 "R" "S" "r" 11 46 46 0 "" ""
+   stemget r8,r1,r11
    .traceevent "F" 4 "R" "S" "r" 8 46 46 0 "get" ""
-   rne r8,r8,"University of Southern California"
-   .traceevent "O" 4 "R" "B" "r" 8 46 46 0 "" ""
-   brf l225iffalse,r8
+   rne r11,r8,"University of Southern California"
+   .traceevent "O" 4 "R" "B" "r" 11 46 46 0 "" ""
+   brf l225iffalse,r11
    .srcstep 47 47 17 "repro_multi_tail_stems.crexx" 51 69 73 "if root.get(\"address.usc.a\") \\= \"University of Southern California\" then do"
    .srcstep 44 44 17 "repro_multi_tail_stems.crexx" 52 3 22 "  errors = errors + 1"
    .traceevent "V" 6 "R" "I" "r" 5 44 44 0 "errors" ""
@@ -294,23 +294,23 @@ l205iffalse:
    .traceevent "A" 6 "R" "I" "r" 5 44 44 0 "errors" ""
    .srcstep 45 45 17 "repro_multi_tail_stems.crexx" 53 3 70 "  say \"Hierarchical adjacent key mismatch:\" root.get(\"address.usc.a\")"
    .traceevent "V" 6 "R" "O" "r" 1 45 45 0 "root" ""
-   load r2,"address.usc.a"
-   .traceevent "L" 4 "R" "S" "r" 2 45 45 0 "" ""
-   stemget r3,r1,r2
+   load r10,"address.usc.a"
+   .traceevent "L" 4 "R" "S" "r" 10 45 45 0 "" ""
+   stemget r3,r1,r10
    .traceevent "F" 4 "R" "S" "r" 3 45 45 0 "get" ""
-   sconcat r3,"Hierarchical adjacent key mismatch:",r3
-   .traceevent "O" 4 "R" "S" "r" 3 45 45 0 "" ""
-   say r3
+   sconcat r10,"Hierarchical adjacent key mismatch:",r3
+   .traceevent "O" 4 "R" "S" "r" 10 45 45 0 "" ""
+   say r10
 l225iffalse:
    .srcstep 50 50 17 "repro_multi_tail_stems.crexx" 55 1 34 "if root.get(\"address.usca\") \\= \"\" then do"
    .traceevent "V" 6 "R" "O" "r" 1 50 50 0 "root" ""
-   load r2,"address.usca"
-   .traceevent "L" 4 "R" "S" "r" 2 50 50 0 "" ""
-   stemget r8,r1,r2
+   load r11,"address.usca"
+   .traceevent "L" 4 "R" "S" "r" 11 50 50 0 "" ""
+   stemget r8,r1,r11
    .traceevent "F" 4 "R" "S" "r" 8 50 50 0 "get" ""
-   rne r8,r8,""
-   .traceevent "O" 4 "R" "B" "r" 8 50 50 0 "" ""
-   brf l240iffalse,r8
+   rne r11,r8,""
+   .traceevent "O" 4 "R" "B" "r" 11 50 50 0 "" ""
+   brf l240iffalse,r11
    .srcstep 51 51 17 "repro_multi_tail_stems.crexx" 55 35 39 "if root.get(\"address.usca\") \\= \"\" then do"
    .srcstep 48 48 17 "repro_multi_tail_stems.crexx" 56 3 22 "  errors = errors + 1"
    .traceevent "V" 6 "R" "I" "r" 5 48 48 0 "errors" ""
@@ -322,19 +322,19 @@ l225iffalse:
 l240iffalse:
    .srcstep 53 53 17 "repro_multi_tail_stems.crexx" 60 1 14 "if errors = 0 then say \"PASS: multi-tail stem object access\""
    .traceevent "V" 6 "R" "I" "r" 5 53 53 0 "errors" ""
-   ieq r8,r5,0
-   .traceevent "O" 4 "R" "B" "r" 8 53 53 0 "" ""
-   brf l246iffalse,r8
+   ieq r11,r5,0
+   .traceevent "O" 4 "R" "B" "r" 11 53 53 0 "" ""
+   brf l246iffalse,r11
    .srcstep 54 54 17 "repro_multi_tail_stems.crexx" 60 15 19 "if errors = 0 then say \"PASS: multi-tail stem object access\""
    .srcstep 52 52 17 "repro_multi_tail_stems.crexx" 60 20 61 "if errors = 0 then say \"PASS: multi-tail stem object access\""
    say "PASS: multi-tail stem object access"
 l246iffalse:
    .srcstep 55 55 17 "repro_multi_tail_stems.crexx" 61 1 19 "return errors <> 0"
    .traceevent "V" 6 "R" "I" "r" 5 55 55 0 "errors" ""
-   ine r8,r5,0
-   btoi r8
-   .traceevent "O" 4 "R" "I" "r" 8 55 55 0 "" ""
-   ret r8
+   ine r11,r5,0
+   btoi r11
+   .traceevent "O" 4 "R" "I" "r" 11 55 55 0 "" ""
+   ret r11
    .meta "repro_multi_tail_stems.main.a"
    .meta "repro_multi_tail_stems.main.address"
    .meta "repro_multi_tail_stems.main.ca"

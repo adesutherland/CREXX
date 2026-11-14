@@ -24,16 +24,18 @@ l9dostart:
    brt l9doend,r2
    .srcstep 5 5 17 "select_dispatch_fallback.crexx" 7 5 26 "    say duplicate_case(i)"
    .traceevent "V" 6 "R" "I" "r" 1 5 5 0 "i" ""
-   call1 r5,duplicate_case(),r1
+   icopy r4,r1
+   call1 r5,duplicate_case(),r4
    itos r5
    .traceevent "F" 4 "R" "S" "r" 5 5 5 0 "duplicate_case" ""
    say r5
    .srcstep 6 6 17 "select_dispatch_fallback.crexx" 8 5 32 "    say dynamic_case(i, i + 10)"
    .traceevent "V" 6 "R" "I" "r" 1 6 6 0 "i" ""
+   icopy r4,r1
    .traceevent "V" 6 "R" "I" "r" 1 6 6 0 "i" ""
    iadd r5,r1,10
    .traceevent "O" 4 "R" "I" "r" 5 6 6 0 "" ""
-   call2 r6,dynamic_case(),r1,r5
+   call2 r6,dynamic_case(),r4,r5
    itos r6
    .traceevent "F" 4 "R" "S" "r" 6 6 6 0 "dynamic_case" ""
    say r6
@@ -52,14 +54,15 @@ duplicate_case() .locals=5
    .srcstep 25 25 17 "select_dispatch_fallback.crexx" 12 1 33 "duplicate_case: procedure = .int"
    numsci 18,1,1
    .srcstep 11 11 17 "select_dispatch_fallback.crexx" 13 7 19 "  arg value = .int"
-   .meta "select_dispatch_fallback.duplicate_case.value"="b" ".int" a1
+   .meta "select_dispatch_fallback.duplicate_case.value"="b" ".int" r0
+   icopy r0,a1
    .meta "select_dispatch_fallback.duplicate_case.select_tmp"="b" ".int" r1
    .srcstep 12 12 6 "select_dispatch_fallback.crexx" 15 3 15 "  select value"
    .srcstep 13 13 6 "select_dispatch_fallback.crexx" 15 3 15 "  select value"
-   .traceevent "V" 6 "R" "I" "a" 1 13 13 0 "value" ""
-   .traceevent "A" 6 "R" "I" "a" 1 13 13 0 "select_tmp" ""
+   .traceevent "V" 6 "R" "I" "r" 0 13 13 0 "value" ""
+   .traceevent "A" 6 "R" "I" "r" 0 13 13 0 "select_tmp" ""
    .srcstep 22 22 6 "select_dispatch_fallback.crexx" 15 3 15 "  select value"
-   ieq r2,a1,1
+   ieq r2,r0,1
    .traceevent "O" 4 "R" "B" "r" 2 22 22 0 "" ""
    brf l102iffalse,r2
    .srcstep 14 14 17 "select_dispatch_fallback.crexx" 16 17 26 "    when 1 then return 10"
@@ -68,7 +71,7 @@ duplicate_case() .locals=5
    .srcstep 23 23 17 "select_dispatch_fallback.crexx" 17 5 9 "    when 1 then return 11"
 l102iffalse:
    .srcstep 20 20 6 "select_dispatch_fallback.crexx" 15 3 15 "  select value"
-   ieq r3,a1,1
+   ieq r3,r0,1
    .traceevent "O" 4 "R" "B" "r" 3 20 20 0 "" ""
    brf l105iffalse,r3
    .srcstep 15 15 17 "select_dispatch_fallback.crexx" 17 17 26 "    when 1 then return 11"
@@ -77,7 +80,7 @@ l102iffalse:
    .srcstep 21 21 17 "select_dispatch_fallback.crexx" 18 5 9 "    when 2 then return 20"
 l105iffalse:
    .srcstep 18 18 6 "select_dispatch_fallback.crexx" 15 3 15 "  select value"
-   ieq r4,a1,2
+   ieq r4,r0,2
    .traceevent "O" 4 "R" "B" "r" 4 18 18 0 "" ""
    brf l108iffalse,r4
    .srcstep 16 16 17 "select_dispatch_fallback.crexx" 18 17 26 "    when 2 then return 20"
@@ -99,16 +102,18 @@ dynamic_case() .locals=6
    .srcstep 41 41 17 "select_dispatch_fallback.crexx" 23 1 31 "dynamic_case: procedure = .int"
    numsci 18,1,1
    .srcstep 26 26 17 "select_dispatch_fallback.crexx" 24 7 19 "  arg value = .int, dynamic = .int"
-   .meta "select_dispatch_fallback.dynamic_case.value"="b" ".int" a1
+   .meta "select_dispatch_fallback.dynamic_case.value"="b" ".int" r1
+   icopy r1,a1
    .srcstep 27 27 17 "select_dispatch_fallback.crexx" 24 21 35 "  arg value = .int, dynamic = .int"
-   .meta "select_dispatch_fallback.dynamic_case.dynamic"="b" ".int" a2
+   .meta "select_dispatch_fallback.dynamic_case.dynamic"="b" ".int" r0
+   icopy r0,a2
    .meta "select_dispatch_fallback.dynamic_case.select_tmp"="b" ".int" r2
    .srcstep 28 28 6 "select_dispatch_fallback.crexx" 26 3 15 "  select value"
    .srcstep 29 29 6 "select_dispatch_fallback.crexx" 26 3 15 "  select value"
-   .traceevent "V" 6 "R" "I" "a" 1 29 29 0 "value" ""
-   .traceevent "A" 6 "R" "I" "a" 1 29 29 0 "select_tmp" ""
+   .traceevent "V" 6 "R" "I" "r" 1 29 29 0 "value" ""
+   .traceevent "A" 6 "R" "I" "r" 1 29 29 0 "select_tmp" ""
    .srcstep 38 38 6 "select_dispatch_fallback.crexx" 26 3 15 "  select value"
-   ieq r3,a1,1
+   ieq r3,r1,1
    .traceevent "O" 4 "R" "B" "r" 3 38 38 0 "" ""
    brf l117iffalse,r3
    .srcstep 30 30 17 "select_dispatch_fallback.crexx" 27 17 26 "    when 1 then return 10"
@@ -117,8 +122,8 @@ dynamic_case() .locals=6
    .srcstep 39 39 17 "select_dispatch_fallback.crexx" 28 5 9 "    when dynamic then return 20"
 l117iffalse:
    .srcstep 36 36 6 "select_dispatch_fallback.crexx" 26 3 15 "  select value"
-   .traceevent "V" 6 "R" "I" "a" 2 36 36 0 "dynamic" ""
-   ieq r4,a1,a2
+   .traceevent "V" 6 "R" "I" "r" 0 36 36 0 "dynamic" ""
+   ieq r4,r1,r0
    .traceevent "O" 4 "R" "B" "r" 4 36 36 0 "" ""
    brf l120iffalse,r4
    .srcstep 31 31 17 "select_dispatch_fallback.crexx" 28 23 32 "    when dynamic then return 20"
@@ -127,7 +132,7 @@ l117iffalse:
    .srcstep 37 37 17 "select_dispatch_fallback.crexx" 29 5 9 "    when 3 then return 30"
 l120iffalse:
    .srcstep 34 34 6 "select_dispatch_fallback.crexx" 26 3 15 "  select value"
-   ieq r5,a1,3
+   ieq r5,r1,3
    .traceevent "O" 4 "R" "B" "r" 5 34 34 0 "" ""
    brf l123iffalse,r5
    .srcstep 32 32 17 "select_dispatch_fallback.crexx" 29 17 26 "    when 3 then return 30"

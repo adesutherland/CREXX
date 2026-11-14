@@ -26,7 +26,8 @@ l8dostart:
    .srcstep 5 5 17 "inline_test1.crexx" 8 5 30 "    result = multiplyByTwo(i)"
    .meta "inline_test1.main.result"="b" ".int" r1
    .traceevent "V" 6 "R" "I" "r" 0 5 5 0 "i" ""
-   call1 r1,multiplyByTwo(),r0
+   icopy r5,r0
+   call1 r1,multiplyByTwo(),r5
    .traceevent "F" 4 "R" "I" "r" 1 5 5 0 "multiplybytwo" ""
    .traceevent "A" 6 "R" "I" "r" 1 5 5 0 "result" ""
    .srcstep 6 6 17 "inline_test1.crexx" 9 5 52 "    say \"Result of multiplyByTwo for\" i \"is\" result"
@@ -59,10 +60,11 @@ multiplyByTwo() .locals=2
    .srcstep 14 14 17 "inline_test1.crexx" 14 1 32 "multiplyByTwo: procedure = .int"
    numsci 18,1,1
    .srcstep 12 12 17 "inline_test1.crexx" 15 7 17 "  arg val = .int"
-   .meta "inline_test1.multiplybytwo.val"="b" ".int" a1
+   .meta "inline_test1.multiplybytwo.val"="b" ".int" r0
+   icopy r0,a1
    .srcstep 13 13 17 "inline_test1.crexx" 17 3 17 "  return val * 2"
-   .traceevent "V" 6 "R" "I" "a" 1 13 13 0 "val" ""
-   imult r1,a1,2
+   .traceevent "V" 6 "R" "I" "r" 0 13 13 0 "val" ""
+   imult r1,r0,2
    .traceevent "O" 4 "R" "I" "r" 1 13 13 0 "" ""
    ret r1
    .meta "inline_test1.multiplybytwo.val"

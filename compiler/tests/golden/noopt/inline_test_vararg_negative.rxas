@@ -32,10 +32,14 @@ main() .locals=10
    .traceevent "A" 6 "R" "I" "r" 2 5 5 0 "c" ""
    .srcstep 6 6 17 "inline_test_vararg_negative.crexx" 9 3 32 "  say dynamicPick(idx, a, b, c)"
    .traceevent "V" 6 "R" "I" "r" 3 6 6 0 "idx" ""
+   icopy r5,r3
    .traceevent "V" 6 "R" "I" "r" 0 6 6 0 "a" ""
+   icopy r6,r0
    .traceevent "V" 6 "R" "I" "r" 1 6 6 0 "b" ""
+   icopy r7,r1
    .traceevent "V" 6 "R" "I" "r" 2 6 6 0 "c" ""
-   call4 r9,dynamicPick(),r3,r0,r1,r2
+   icopy r8,r2
+   call4 r9,dynamicPick(),r5,r6,r7,r8
    itos r9
    .traceevent "F" 4 "R" "S" "r" 9 6 6 0 "dynamicpick" ""
    say r9
@@ -61,13 +65,14 @@ dynamicPick() .locals=2
    .srcstep 14 14 17 "inline_test_vararg_negative.crexx" 14 1 30 "dynamicPick: procedure = .int"
    numsci 18,1,1
    .srcstep 11 11 17 "inline_test_vararg_negative.crexx" 15 7 19 "  arg which = .int, ... = .int"
-   .meta "inline_test_vararg_negative.dynamicpick.which"="b" ".int" a1
+   .meta "inline_test_vararg_negative.dynamicpick.which"="b" ".int" r0
+   icopy r0,a1
    .srcstep 12 12 17 "inline_test_vararg_negative.crexx" 15 21 31 "  arg which = .int, ... = .int"
    .srcstep 13 13 17 "inline_test_vararg_negative.crexx" 16 3 19 "  return arg[which]"
    icopy r1,a0
    isub r1,r1,1
-   ichkrng a1,1,r1
-   linkarg r1,a1,1
+   ichkrng r0,1,r1
+   linkarg r1,r0,1
    ret r1
    .meta "inline_test_vararg_negative.dynamicpick.which"
 

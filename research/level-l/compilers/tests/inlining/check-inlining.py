@@ -82,7 +82,7 @@ def main():
             execute(image, expected)
 
         if args.only in (None, 'local'):
-            expected = b'14\n9\n11\n1\n2\n12\n10\n'
+            expected = b'14\n9\n11\n1\n2\n12\n10\n78\n7\n'
             handwritten('local', expected)
             for inline in (False, True):
                 assembly = compile_source(fixtures / 'local-g.crexx', 'local-' + str(int(inline)), inline)
@@ -93,7 +93,7 @@ def main():
                     bodies = procedures(text)
                     assert not any(re.match(r'call[1-4]?\s', line) for line in bodies['llf1']), bodies['llf1']
                     assert not any(line.startswith('copy ') for line in bodies['llf1']), bodies['llf1']
-                    assert all('llf' + str(n) in bodies and 'llp' + str(n) in bodies for n in range(2, 7))
+                    assert all('llf' + str(n) in bodies and 'llp' + str(n) in bodies for n in range(2, 8))
                     normal_loop_copies = [line for line in bodies['llf6'] if line.startswith('copy ')]
                     prepared_loop_copies = [line for line in bodies['llp6'] if line.startswith('copy ')]
                     assert len(normal_loop_copies) == 1 and re.fullmatch(r'copy r\d+,a1', normal_loop_copies[0]), normal_loop_copies

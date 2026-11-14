@@ -24,11 +24,12 @@ MyProc() .locals=2
    .srcstep 8 8 17 "10_procs.crexx" 8 1 18 "MyProc: procedure"
    numsci 18,1,1
    .srcstep 5 5 17 "10_procs.crexx" 9 7 15 "  arg x = .int"
-   .meta "10_procs.myproc.x"="b" ".int" a1
+   .meta "10_procs.myproc.x"="b" ".int" r0
+   icopy r0,a1
    .srcstep 6 6 17 "10_procs.crexx" 10 3 22 "  say \"Inside Proc\" x"
-   itos a1
-   .traceevent "V" 6 "R" "S" "a" 1 6 6 0 "x" ""
-   sconcat r1,"Inside Proc",a1
+   itos r0
+   .traceevent "V" 6 "R" "S" "r" 0 6 6 0 "x" ""
+   sconcat r1,"Inside Proc",r0
    .traceevent "O" 4 "R" "S" "r" 1 6 6 0 "" ""
    say r1
    .srcstep 7 7 17 "10_procs.crexx" 11 3 9 "  return"

@@ -4,13 +4,13 @@
 
 .globals=0
 
-main() .locals=6
+main() .locals=9
    .meta "inline_test_expr_negative.main"="b" ".int" main() ""
-   .srcstep 20 20 17 "inline_test_expr_negative.crexx" 3 1 23 "main: procedure = .int"
+   .srcstep 22 22 17 "inline_test_expr_negative.crexx" 3 1 23 "main: procedure = .int"
    numsci 18,1,1
    .srcstep 1 1 17 "inline_test_expr_negative.crexx" 4 3 62 "  say \"Starting nested short-circuit inline negative test...\""
    say "Starting nested short-circuit inline negative test..."
-   .srcstep 16 16 17 "inline_test_expr_negative.crexx" 5 3 5 "  do i = 1 to 3"
+   .srcstep 18 18 17 "inline_test_expr_negative.crexx" 5 3 5 "  do i = 1 to 3"
    .srcstep 2 2 17 "inline_test_expr_negative.crexx" 5 6 11 "  do i = 1 to 3"
    .meta "inline_test_expr_negative.main.i"="b" ".int" r0
    load r0,1
@@ -23,50 +23,59 @@ l8dostart:
    .srcstep 3 3 17 "inline_test_expr_negative.crexx" 5 12 16 "  do i = 1 to 3"
    igt r2,r0,r1
    brt l8doend,r2
-   .srcstep 13 13 17 "inline_test_expr_negative.crexx" 6 5 27 "    if identity(addOne(i)) | 0 then say \"truthy\" i"
-   .srcstep 10 10 17 "inline_test_expr_negative.crexx" 6 8 16 "    if identity(addOne(i)) | 0 then say \"truthy\" i"
-   .srcstep 8 8 33 "inline_test_expr_negative.crexx" 13 7 10 "  arg val = .int"
-   .srcstep 7 7 17 "inline_test_expr_negative.crexx" 6 17 23 "    if identity(addOne(i)) | 0 then say \"truthy\" i"
-   .srcstep 5 5 33 "inline_test_expr_negative.crexx" 17 7 10 "  arg val = .int"
+   .srcstep 15 15 17 "inline_test_expr_negative.crexx" 6 5 27 "    if identity(addOne(i)) | 0 then say \"truthy\" i"
+   .srcstep 12 12 17 "inline_test_expr_negative.crexx" 6 8 16 "    if identity(addOne(i)) | 0 then say \"truthy\" i"
+   .srcstep 9 9 33 "inline_test_expr_negative.crexx" 6 17 23 "    if identity(addOne(i)) | 0 then say \"truthy\" i"
+   .srcstep 8 8 17 "inline_test_expr_negative.crexx" 6 17 23 "    if identity(addOne(i)) | 0 then say \"truthy\" i"
+   .srcstep 5 5 33 "inline_test_expr_negative.crexx" 6 24 25 "    if identity(addOne(i)) | 0 then say \"truthy\" i"
    .traceevent "V" 6 "R" "I" "r" 0 5 5 0 "i" ""
-   icopy r4,r0
-   .traceevent "A" 6 "R" "I" "r" 4 5 5 0 "val" ""
-   .srcstep 6 6 17 "inline_test_expr_negative.crexx" 18 3 17 "  return val + 1"
-   .traceevent "V" 6 "R" "I" "r" 4 8 8 0 "val" ""
-   iadd r5,r4,1
-   .traceevent "O" 4 "R" "I" "r" 5 8 8 0 "" ""
-   icopy r3,r5
-l72bexprend:
-   .traceevent "A" 6 "R" "I" "r" 3 8 8 0 "val" ""
-   .srcstep 9 9 17 "inline_test_expr_negative.crexx" 14 3 13 "  return val"
-   .traceevent "V" 6 "R" "I" "r" 3 13 13 0 "val" ""
-l68bexprend:
-   brf l28iffalse,r3
-   .srcstep 14 14 17 "inline_test_expr_negative.crexx" 6 28 29 "    if identity(addOne(i)) | 0 then say \"truthy\" i"
-   .srcstep 11 11 17 "inline_test_expr_negative.crexx" 6 37 51 "    if identity(addOne(i)) | 0 then say \"truthy\" i"
+   icopy r5,r0
+   .traceevent "A" 6 "R" "I" "r" 5 5 5 0 "__inline_value_arg_15_0" ""
+   .srcstep 6 6 33 "inline_test_expr_negative.crexx" 17 7 10 "  arg val = .int"
+   .traceevent "V" 6 "R" "I" "r" 5 6 6 0 "__inline_value_arg_15_0" ""
+   icopy r6,r5
+   .traceevent "A" 6 "R" "I" "r" 6 6 6 0 "val" ""
+   .srcstep 7 7 17 "inline_test_expr_negative.crexx" 18 3 17 "  return val + 1"
+   .traceevent "V" 6 "R" "I" "r" 6 9 9 0 "val" ""
+   iadd r7,r6,1
+   .traceevent "O" 4 "R" "I" "r" 7 9 9 0 "" ""
+   icopy r8,r7
+l75bexprend:
+   icopy r3,r8
+   .traceevent "A" 6 "R" "I" "r" 3 9 9 0 "__inline_value_arg_59_0" ""
+   .srcstep 10 10 33 "inline_test_expr_negative.crexx" 13 7 10 "  arg val = .int"
+   .traceevent "V" 6 "R" "I" "r" 3 10 10 0 "__inline_value_arg_59_0" ""
+   icopy r4,r3
+   .traceevent "A" 6 "R" "I" "r" 4 10 10 0 "val" ""
+   .srcstep 11 11 17 "inline_test_expr_negative.crexx" 14 3 13 "  return val"
+   .traceevent "V" 6 "R" "I" "r" 4 15 15 0 "val" ""
+l71bexprend:
+   brf l28iffalse,r4
+   .srcstep 16 16 17 "inline_test_expr_negative.crexx" 6 28 29 "    if identity(addOne(i)) | 0 then say \"truthy\" i"
+   .srcstep 13 13 17 "inline_test_expr_negative.crexx" 6 37 51 "    if identity(addOne(i)) | 0 then say \"truthy\" i"
    itos r0
-   .traceevent "V" 6 "R" "S" "r" 0 11 11 0 "i" ""
-   sconcat r5,"truthy",r0
-   .traceevent "O" 4 "R" "S" "r" 5 11 11 0 "" ""
-   say r5
+   .traceevent "V" 6 "R" "S" "r" 0 13 13 0 "i" ""
+   sconcat r8,"truthy",r0
+   .traceevent "O" 4 "R" "S" "r" 8 13 13 0 "" ""
+   say r8
    br l28ifend
-   .srcstep 15 15 17 "inline_test_expr_negative.crexx" 7 5 9 "    else say \"falsey\" i"
+   .srcstep 17 17 17 "inline_test_expr_negative.crexx" 7 5 9 "    else say \"falsey\" i"
 l28iffalse:
-   .srcstep 12 12 17 "inline_test_expr_negative.crexx" 7 10 24 "    else say \"falsey\" i"
+   .srcstep 14 14 17 "inline_test_expr_negative.crexx" 7 10 24 "    else say \"falsey\" i"
    itos r0
-   .traceevent "V" 6 "R" "S" "r" 0 12 12 0 "i" ""
-   sconcat r4,"falsey",r0
-   .traceevent "O" 4 "R" "S" "r" 4 12 12 0 "" ""
-   say r4
+   .traceevent "V" 6 "R" "S" "r" 0 14 14 0 "i" ""
+   sconcat r7,"falsey",r0
+   .traceevent "O" 4 "R" "S" "r" 7 14 14 0 "" ""
+   say r7
 l28ifend:
 l8doinc:
    .srcstep 4 4 17 "inline_test_expr_negative.crexx" 5 6 7 "  do i = 1 to 3"
    inc r0
-   .srcstep 17 17 17 "inline_test_expr_negative.crexx" 8 3 6 "  end"
+   .srcstep 19 19 17 "inline_test_expr_negative.crexx" 8 3 6 "  end"
    br l8dostart
 l8doend:
    .meta "inline_test_expr_negative.main.i"
-   .srcstep 18 18 17 "inline_test_expr_negative.crexx" 9 3 60 "  say \"Nested short-circuit inline negative test finished.\""
+   .srcstep 20 20 17 "inline_test_expr_negative.crexx" 9 3 60 "  say \"Nested short-circuit inline negative test finished.\""
    say "Nested short-circuit inline negative test finished."
-   .srcstep 19 19 17 "inline_test_expr_negative.crexx" 10 3 11 "  return 0"
+   .srcstep 21 21 17 "inline_test_expr_negative.crexx" 10 3 11 "  return 0"
    ret 0

@@ -4,7 +4,7 @@
 
 .globals=0
 
-main() .locals=5
+main() .locals=7
    .meta "18_array_class_main.main"="b" ".int" main() ""
    numsci 18,1,1
    .meta "18_array_class_main.main.ary"="b" ".item[1]" r1
@@ -14,87 +14,95 @@ main() .locals=5
    say "Start"
    .srcstep 3 3 17 "18_array_class_main.crexx" 5 1 11 "say \"Main\""
    say "Main"
-   .srcstep 8 8 17 "18_array_class_main.crexx" 6 1 21 "it1 = .Item(\"Hello\")"
-   .srcstep 4 4 14 "array_class_lib.crexx" 6 5 15 "    *: factory"
-   null r3
-   .srcstep 5 5 14 "array_class_lib.crexx" 6 5 15 "    *: factory"
-   setattrs r3,2
-   .srcstep 6 6 14 "array_class_lib.crexx" 6 5 15 "    *: factory"
-   setobjtype r3,"array_class_lib.item"
+   .srcstep 9 9 17 "18_array_class_main.crexx" 6 1 21 "it1 = .Item(\"Hello\")"
+   .srcstep 4 4 33 "18_array_class_main.crexx" 6 13 20 "it1 = .Item(\"Hello\")"
    load r0,"Hello"
-   .traceevent "L" 4 "R" "S" "r" 0 0 0 0 "" ""
-   .traceevent "A" 6 "R" "S" "r" 0 0 0 0 "v" ""
-   .srcstep 7 7 25 "array_class_lib.crexx" 8 9 16 "        val = v"
-   .traceevent "V" 6 "R" "S" "r" 0 7 7 0 "v" ""
-   linkattr1 r4,r3,1
-   scopy r4,r0
-   unlink r4
-   .traceevent "V" 6 "R" "O" "r" 3 0 0 0 "§factory" ""
-   copy r2,r3
+   .traceevent "L" 4 "R" "S" "r" 0 4 4 0 "" ""
+   .traceevent "A" 6 "R" "S" "r" 0 4 4 0 "__inline_value_arg_11_0" ""
+   .srcstep 5 5 14 "array_class_lib.crexx" 6 5 15 "    *: factory"
+   null r4
+   .srcstep 6 6 14 "array_class_lib.crexx" 6 5 15 "    *: factory"
+   setattrs r4,2
+   .srcstep 7 7 14 "array_class_lib.crexx" 6 5 15 "    *: factory"
+   setobjtype r4,"array_class_lib.item"
+   .traceevent "V" 6 "R" "S" "r" 0 0 0 0 "__inline_value_arg_11_0" ""
+   scopy r3,r0
+   .traceevent "A" 6 "R" "S" "r" 3 0 0 0 "v" ""
+   .srcstep 8 8 25 "array_class_lib.crexx" 8 9 16 "        val = v"
+   .traceevent "V" 6 "R" "S" "r" 3 8 8 0 "v" ""
+   linkattr1 r5,r4,1
+   scopy r5,r3
+   unlink r5
+   .traceevent "V" 6 "R" "O" "r" 4 0 0 0 "§factory" ""
+   copy r2,r4
    .traceevent "A" 6 "R" "O" "r" 2 0 0 0 "it1" ""
-   .srcstep 9 9 17 "18_array_class_main.crexx" 7 1 18 "say \"Created it1\""
+   .srcstep 10 10 17 "18_array_class_main.crexx" 7 1 18 "say \"Created it1\""
    .meta "18_array_class_main.main.it1"="b" ".item" r2
    say "Created it1"
-   .srcstep 10 10 17 "18_array_class_main.crexx" 9 1 18 "say \"Created ary\""
+   .srcstep 11 11 17 "18_array_class_main.crexx" 9 1 18 "say \"Created ary\""
    say "Created ary"
-   .srcstep 11 11 17 "18_array_class_main.crexx" 10 1 13 "ary[1] = it1"
+   .srcstep 12 12 17 "18_array_class_main.crexx" 10 1 13 "ary[1] = it1"
    setattrs r1,1
-   linkattr1 r4,r1,1
-   .traceevent "V" 6 "R" "O" "r" 2 11 11 0 "it1" ""
-   copy r4,r2
-   .traceevent "A" 6 "R" "O" "r" 4 11 11 0 "ary" ""
-   unlink r4
-   .srcstep 12 12 17 "18_array_class_main.crexx" 11 1 22 "say \"Assigned ary[1]\""
+   linkattr1 r5,r1,1
+   .traceevent "V" 6 "R" "O" "r" 2 12 12 0 "it1" ""
+   copy r5,r2
+   .traceevent "A" 6 "R" "O" "r" 5 12 12 0 "ary" ""
+   unlink r5
+   .srcstep 13 13 17 "18_array_class_main.crexx" 11 1 22 "say \"Assigned ary[1]\""
    say "Assigned ary[1]"
-   .srcstep 13 13 17 "18_array_class_main.crexx" 12 1 22 "say \"Calling process\""
+   .srcstep 14 14 17 "18_array_class_main.crexx" 12 1 22 "say \"Calling process\""
    say "Calling process"
-   .srcstep 14 14 17 "18_array_class_main.crexx" 13 1 17 "say process(ary)"
-   .traceevent "V" 6 "R" "O" "r" 1 14 14 0 "ary" ""
-   settp r1,256
-   call1 r4,process(),r1
-   .traceevent "F" 4 "R" "S" "r" 4 14 14 0 "process" ""
-   say r4
-   .srcstep 15 15 17 "18_array_class_main.crexx" 14 1 11 "say \"Done\""
+   .srcstep 15 15 17 "18_array_class_main.crexx" 13 1 17 "say process(ary)"
+   .traceevent "V" 6 "R" "O" "r" 1 15 15 0 "ary" ""
+   copy r6,r1
+   settp r6,768
+   call1 r3,process(),r6
+   .traceevent "F" 4 "R" "S" "r" 3 15 15 0 "process" ""
+   say r3
+   .srcstep 16 16 17 "18_array_class_main.crexx" 14 1 11 "say \"Done\""
    say "Done"
-   .srcstep 16 16 17 "18_array_class_main.crexx" 15 1 9 "return 0"
+   .srcstep 17 17 17 "18_array_class_main.crexx" 15 1 9 "return 0"
    ret 0
    .meta "18_array_class_main.main.ary"
    .meta "18_array_class_main.main.it1"
 
 process() .locals=10
    .meta "18_array_class_main.process"="b" ".string" process() "items=.item[*]"
-   .srcstep 37 37 17 "18_array_class_main.crexx" 17 1 29 "process: procedure = .string"
+   .srcstep 36 36 17 "18_array_class_main.crexx" 17 1 29 "process: procedure = .string"
    numsci 18,1,1
-   .srcstep 17 17 17 "18_array_class_main.crexx" 18 9 22 "    arg items = .Item[]"
-   .meta "18_array_class_main.process.items"="b" ".item[*]" a1
-   .srcstep 18 18 17 "18_array_class_main.crexx" 19 5 44 "    say \"Inside process, Items.0 =\" items.0"
-   getattrs r4,a1,0
+   .srcstep 18 18 17 "18_array_class_main.crexx" 18 9 22 "    arg items = .Item[]"
+   .meta "18_array_class_main.process.items"="b" ".item[*]" r1
+   brtpandt l41c,a1,512
+   copy r1,a1
+   br l41d
+l41c:
+   swap r1,a1
+l41d:
+   .srcstep 19 19 17 "18_array_class_main.crexx" 19 5 44 "    say \"Inside process, Items.0 =\" items.0"
+   getattrs r4,r1,0
    itos r4
-   .traceevent "V" 6 "R" "S" "r" 4 18 18 0 "items" ""
+   .traceevent "V" 6 "R" "S" "r" 4 19 19 0 "items" ""
    sconcat r4,"Inside process, Items.0 =",r4
-   .traceevent "O" 4 "R" "S" "r" 4 18 18 0 "" ""
+   .traceevent "O" 4 "R" "S" "r" 4 19 19 0 "" ""
    say r4
-   .srcstep 20 20 17 "18_array_class_main.crexx" 20 5 19 "    if items.0 < 1 then return \"\""
-   getattrs r3,a1,0
-   .traceevent "V" 6 "R" "I" "r" 3 20 20 0 "items" ""
+   .srcstep 21 21 17 "18_array_class_main.crexx" 20 5 19 "    if items.0 < 1 then return \"\""
+   getattrs r3,r1,0
+   .traceevent "V" 6 "R" "I" "r" 3 21 21 0 "items" ""
    ilt r3,r3,1
-   .traceevent "O" 4 "R" "B" "r" 3 20 20 0 "" ""
+   .traceevent "O" 4 "R" "B" "r" 3 21 21 0 "" ""
    brf l59iffalse,r3
-   .srcstep 21 21 17 "18_array_class_main.crexx" 20 20 24 "    if items.0 < 1 then return \"\""
-   .srcstep 19 19 17 "18_array_class_main.crexx" 20 25 34 "    if items.0 < 1 then return \"\""
+   .srcstep 22 22 17 "18_array_class_main.crexx" 20 20 24 "    if items.0 < 1 then return \"\""
+   .srcstep 20 20 17 "18_array_class_main.crexx" 20 25 34 "    if items.0 < 1 then return \"\""
    ret ""
 l59iffalse:
-   .srcstep 22 22 17 "18_array_class_main.crexx" 22 5 17 "    it = items.1"
+   .srcstep 23 23 17 "18_array_class_main.crexx" 22 5 17 "    it = items.1"
    .meta "18_array_class_main.process.it"="b" ".item" r0
-   minlinkattr1 r4,a1,1
-   .traceevent "V" 6 "R" "O" "r" 4 22 22 0 "items" ""
+   minlinkattr1 r4,r1,1
+   .traceevent "V" 6 "R" "O" "r" 4 23 23 0 "items" ""
    copy r0,r4
-   .traceevent "A" 6 "R" "O" "r" 0 22 22 0 "it" ""
+   .traceevent "A" 6 "R" "O" "r" 0 23 23 0 "it" ""
    unlink r4
    .srcstep 25 25 17 "18_array_class_main.crexx" 23 5 21 "    val = it.get_val()"
-   .srcstep 23 23 33 "18_array_class_main.crexx" 23 11 13 "    val = it.get_val()"
-   .traceevent "V" 6 "R" "O" "r" 0 23 23 0 "it" ""
-   .traceevent "A" 6 "R" "O" "r" 0 23 23 0 "§this" ""
    .srcstep 24 24 14 "array_class_lib.crexx" 10 5 30 "    get_val: method = .string"
    .traceevent "V" 6 "R" "O" "r" 0 0 0 0 "§this" ""
    assertinitialized r0
@@ -103,7 +111,7 @@ l59iffalse:
    copy r2,r4
    .traceevent "A" 6 "R" "S" "r" 2 0 0 0 "val" ""
    unlink r4
-   .srcstep 34 34 17 "18_array_class_main.crexx" 25 5 7 "    do i = 1 to items.0"
+   .srcstep 33 33 17 "18_array_class_main.crexx" 25 5 7 "    do i = 1 to items.0"
    .srcstep 26 26 17 "18_array_class_main.crexx" 25 8 13 "    do i = 1 to items.0"
    .meta "18_array_class_main.process.i"="b" ".int" r4
    .meta "18_array_class_main.process.val"="b" ".string" r2
@@ -111,7 +119,7 @@ l59iffalse:
    .traceevent "L" 4 "R" "I" "r" 4 26 26 0 "" ""
    .traceevent "A" 6 "R" "I" "r" 4 26 26 0 "i" ""
    .srcstep 27 27 17 "18_array_class_main.crexx" 25 14 24 "    do i = 1 to items.0"
-   getattrs r7,a1,0
+   getattrs r7,r1,0
    .traceevent "V" 6 "R" "I" "r" 7 0 0 0 "items" ""
 l70dostart:
    .srcstep 27 27 17 "18_array_class_main.crexx" 25 14 24 "    do i = 1 to items.0"
@@ -121,16 +129,13 @@ l70dostart:
    .meta "18_array_class_main.process.it_i"="b" ".item" r3
    .traceevent "V" 6 "R" "I" "r" 4 29 29 0 "i" ""
    .traceevent "C" 4 "R" "I" "r" 4 29 29 0 "items" ""
-   minlinkattr1 r9,a1,r4,0
+   minlinkattr1 r9,r1,r4,0
    .traceevent "V" 6 "R" "O" "r" 9 29 29 0 "items" ""
    copy r3,r9
    .traceevent "A" 6 "R" "O" "r" 3 29 29 0 "it_i" ""
    unlink r9
-   .srcstep 32 32 17 "18_array_class_main.crexx" 27 9 29 "        val_i = it_i.get_val()"
-   .srcstep 30 30 33 "18_array_class_main.crexx" 27 17 21 "        val_i = it_i.get_val()"
-   .traceevent "V" 6 "R" "O" "r" 3 30 30 0 "it_i" ""
-   .traceevent "A" 6 "R" "O" "r" 3 30 30 0 "§this" ""
-   .srcstep 31 31 14 "array_class_lib.crexx" 10 5 30 "    get_val: method = .string"
+   .srcstep 31 31 17 "18_array_class_main.crexx" 27 9 29 "        val_i = it_i.get_val()"
+   .srcstep 30 30 14 "array_class_lib.crexx" 10 5 30 "    get_val: method = .string"
    .traceevent "V" 6 "R" "O" "r" 3 0 0 0 "§this" ""
    assertinitialized r3
    linkattr1 r9,r3,1
@@ -138,22 +143,22 @@ l70dostart:
    copy r5,r9
    .traceevent "A" 6 "R" "S" "r" 5 0 0 0 "val_i" ""
    unlink r9
-   .srcstep 33 33 17 "18_array_class_main.crexx" 28 9 18 "        say val_i"
+   .srcstep 32 32 17 "18_array_class_main.crexx" 28 9 18 "        say val_i"
    .meta "18_array_class_main.process.val_i"="b" ".string" r5
-   .traceevent "V" 6 "R" "S" "r" 5 33 33 0 "val_i" ""
+   .traceevent "V" 6 "R" "S" "r" 5 32 32 0 "val_i" ""
    say r5
 l70doinc:
    .srcstep 28 28 17 "18_array_class_main.crexx" 25 8 9 "    do i = 1 to items.0"
    inc r4
-   .srcstep 35 35 17 "18_array_class_main.crexx" 29 5 8 "    end"
+   .srcstep 34 34 17 "18_array_class_main.crexx" 29 5 8 "    end"
    br l70dostart
 l70doend:
    endlife r3
    .meta "18_array_class_main.process.i"
    .meta "18_array_class_main.process.it_i"
    .meta "18_array_class_main.process.val_i"
-   .srcstep 36 36 17 "18_array_class_main.crexx" 30 5 15 "    return val"
-   .traceevent "V" 6 "R" "S" "r" 2 36 36 0 "val" ""
+   .srcstep 35 35 17 "18_array_class_main.crexx" 30 5 15 "    return val"
+   .traceevent "V" 6 "R" "S" "r" 2 35 35 0 "val" ""
    ret r2
    .meta "18_array_class_main.process.it"
    .meta "18_array_class_main.process.items"

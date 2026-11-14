@@ -22,12 +22,12 @@ main() .locals=4
    .traceevent "A" 6 "R" "O" "r" 0 2 2 0 "box" ""
    .srcstep 3 3 17 "inline_test_object_const_arg_mutation.crexx" 6 3 22 "  call mutateBox(box)"
    .traceevent "V" 6 "R" "O" "r" 0 3 3 0 "box" ""
-   settp r0,256
-   call1 r3,mutateBox(),r0
+   copy r2,r0
+   settp r2,768
+   call1 r3,mutateBox(),r2
    .traceevent "F" 4 "R" "V" "r" 3 3 3 0 "mutatebox" ""
    .srcstep 4 4 17 "inline_test_object_const_arg_mutation.crexx" 7 3 18 "  say box.getName()"
    .traceevent "V" 6 "R" "O" "r" 0 4 4 0 "box" ""
-   settp r0,256
    call1 r1,§inline_test_object_const_arg_mutation.box.getname(),r0
    .traceevent "F" 4 "R" "S" "r" 1 4 4 0 "getname" ""
    say r1
@@ -42,14 +42,19 @@ mutateBox() .locals=5
    .srcstep 11 11 17 "inline_test_object_const_arg_mutation.crexx" 11 1 29 "mutateBox: procedure = .void"
    numsci 18,1,1
    .srcstep 8 8 17 "inline_test_object_const_arg_mutation.crexx" 12 7 19 "  arg value = .Box"
-   .meta "inline_test_object_const_arg_mutation.mutatebox.value"="b" ".box" a1
+   .meta "inline_test_object_const_arg_mutation.mutatebox.value"="b" ".box" r0
+   brtpandt l26c,a1,512
+   copy r0,a1
+   br l26d
+l26c:
+   swap r0,a1
+l26d:
    .srcstep 9 9 17 "inline_test_object_const_arg_mutation.crexx" 13 3 32 "  call value.setName(\"changed\")"
-   .traceevent "V" 6 "R" "O" "a" 1 9 9 0 "value" ""
+   .traceevent "V" 6 "R" "O" "r" 0 9 9 0 "value" ""
    load r3,"changed"
    .traceevent "L" 4 "R" "S" "r" 3 9 9 0 "" ""
-   settp a1,256
    settp r3,768
-   call2 r4,§inline_test_object_const_arg_mutation.box.setname(),a1,r3
+   call2 r4,§inline_test_object_const_arg_mutation.box.setname(),r0,r3
    .traceevent "F" 4 "R" "V" "r" 4 9 9 0 "setname" ""
    .srcstep 10 10 17 "inline_test_object_const_arg_mutation.crexx" 14 3 9 "  return"
    ret
@@ -63,12 +68,18 @@ mutateBox() .locals=5
    setobjtype r1,"inline_test_object_const_arg_mutation.box"
    numsci 18,1,1
    .srcstep 12 12 17 "inline_test_object_const_arg_mutation.crexx" 20 9 26 "    arg initial = .string"
-   .meta "inline_test_object_const_arg_mutation.box.§factory.initial"="b" ".string" a1
+   .meta "inline_test_object_const_arg_mutation.box.§factory.initial"="b" ".string" r0
    .meta "inline_test_object_const_arg_mutation.box.§factory.§factory"="b" ".box" r1
+   brtpandt l42c,a1,512
+   scopy r0,a1
+   br l42d
+l42c:
+   swap r0,a1
+l42d:
    .srcstep 13 13 17 "inline_test_object_const_arg_mutation.crexx" 21 5 19 "    name = initial"
-   .traceevent "V" 6 "R" "S" "a" 1 13 13 0 "initial" ""
+   .traceevent "V" 6 "R" "S" "r" 0 13 13 0 "initial" ""
    linkattr1 r2,r1,1
-   scopy r2,a1
+   scopy r2,r0
    unlink r2
    .srcstep 14 14 17 "inline_test_object_const_arg_mutation.crexx" 22 5 11 "    return"
    .traceevent "V" 6 "R" "O" "r" 1 14 14 0 "§factory" ""
@@ -82,12 +93,18 @@ mutateBox() .locals=5
    assertinitialized a1
    numsci 18,1,1
    .srcstep 16 16 17 "inline_test_object_const_arg_mutation.crexx" 25 9 23 "    arg next = .string"
-   .meta "inline_test_object_const_arg_mutation.box.setname.next"="b" ".string" a2
+   .meta "inline_test_object_const_arg_mutation.box.setname.next"="b" ".string" r0
    .meta "inline_test_object_const_arg_mutation.box.setname.§this"="b" ".box" a1
+   brtpandt l52c,a2,512
+   scopy r0,a2
+   br l52d
+l52c:
+   swap r0,a2
+l52d:
    .srcstep 17 17 17 "inline_test_object_const_arg_mutation.crexx" 26 5 16 "    name = next"
-   .traceevent "V" 6 "R" "S" "a" 2 17 17 0 "next" ""
+   .traceevent "V" 6 "R" "S" "r" 0 17 17 0 "next" ""
    linkattr1 r2,a1,1
-   scopy r2,a2
+   scopy r2,r0
    unlink r2
    .srcstep 18 18 17 "inline_test_object_const_arg_mutation.crexx" 27 5 11 "    return"
    ret

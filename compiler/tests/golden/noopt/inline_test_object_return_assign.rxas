@@ -22,8 +22,9 @@ main() .locals=5
    .traceevent "A" 6 "R" "O" "r" 0 2 2 0 "box" ""
    .srcstep 3 3 17 "inline_test_object_return_assign.crexx" 6 3 23 "  say describeBox(box)"
    .traceevent "V" 6 "R" "O" "r" 0 3 3 0 "box" ""
-   settp r0,256
-   call1 r4,describeBox(),r0
+   copy r3,r0
+   settp r3,768
+   call1 r4,describeBox(),r3
    .traceevent "F" 4 "R" "S" "r" 4 3 3 0 "describebox" ""
    say r4
    .srcstep 4 4 17 "inline_test_object_return_assign.crexx" 7 3 27 "  other = buildBox(\"temp\")"
@@ -36,8 +37,9 @@ main() .locals=5
    .traceevent "A" 6 "R" "O" "r" 1 4 4 0 "other" ""
    .srcstep 5 5 17 "inline_test_object_return_assign.crexx" 8 3 25 "  say describeBox(other)"
    .traceevent "V" 6 "R" "O" "r" 1 5 5 0 "other" ""
-   settp r1,256
-   call1 r2,describeBox(),r1
+   copy r4,r1
+   settp r4,768
+   call1 r2,describeBox(),r4
    .traceevent "F" 4 "R" "S" "r" 2 5 5 0 "describebox" ""
    say r2
    .srcstep 6 6 17 "inline_test_object_return_assign.crexx" 9 3 26 "  call replaceBoxRef(box)"
@@ -46,7 +48,6 @@ main() .locals=5
    .traceevent "F" 4 "R" "V" "r" 2 6 6 0 "replaceboxref" ""
    .srcstep 7 7 17 "inline_test_object_return_assign.crexx" 10 3 18 "  say box.getName()"
    .traceevent "V" 6 "R" "O" "r" 0 7 7 0 "box" ""
-   settp r0,256
    call1 r2,§inline_test_object_return_assign.box.getname(),r0
    .traceevent "F" 4 "R" "S" "r" 2 7 7 0 "getname" ""
    say r2
@@ -62,12 +63,19 @@ buildBox() .locals=4
    .srcstep 14 14 17 "inline_test_object_return_assign.crexx" 14 1 27 "buildBox: procedure = .Box"
    numsci 18,1,1
    .srcstep 11 11 17 "inline_test_object_return_assign.crexx" 15 7 24 "  arg initial = .string"
-   .meta "inline_test_object_return_assign.buildbox.initial"="b" ".string" a1
+   .meta "inline_test_object_return_assign.buildbox.initial"="b" ".string" r0
+   brtpandt l36c,a1,512
+   scopy r0,a1
+   br l36d
+l36c:
+   swap r0,a1
+l36d:
    .srcstep 12 12 17 "inline_test_object_return_assign.crexx" 16 3 24 "  value = .Box(initial)"
    .meta "inline_test_object_return_assign.buildbox.value"="b" ".box" r1
-   .traceevent "V" 6 "R" "S" "a" 1 12 12 0 "initial" ""
-   settp a1,256
-   call1 r1,§inline_test_object_return_assign.box.§factory(),a1
+   .traceevent "V" 6 "R" "S" "r" 0 12 12 0 "initial" ""
+   scopy r3,r0
+   settp r3,768
+   call1 r1,§inline_test_object_return_assign.box.§factory(),r3
    .traceevent "F" 4 "R" "O" "r" 1 12 12 0 "§factory" ""
    .traceevent "A" 6 "R" "O" "r" 1 12 12 0 "value" ""
    .srcstep 13 13 17 "inline_test_object_return_assign.crexx" 17 3 15 "  return value"
@@ -81,11 +89,16 @@ describeBox() .locals=4
    .srcstep 17 17 17 "inline_test_object_return_assign.crexx" 19 1 33 "describeBox: procedure = .string"
    numsci 18,1,1
    .srcstep 15 15 17 "inline_test_object_return_assign.crexx" 20 7 19 "  arg value = .Box"
-   .meta "inline_test_object_return_assign.describebox.value"="b" ".box" a1
+   .meta "inline_test_object_return_assign.describebox.value"="b" ".box" r0
+   brtpandt l48c,a1,512
+   copy r0,a1
+   br l48d
+l48c:
+   swap r0,a1
+l48d:
    .srcstep 16 16 17 "inline_test_object_return_assign.crexx" 21 3 23 "  return value.getName()"
-   .traceevent "V" 6 "R" "O" "a" 1 16 16 0 "value" ""
-   settp a1,256
-   call1 r3,§inline_test_object_return_assign.box.getname(),a1
+   .traceevent "V" 6 "R" "O" "r" 0 16 16 0 "value" ""
+   call1 r3,§inline_test_object_return_assign.box.getname(),r0
    .traceevent "F" 4 "R" "S" "r" 3 16 16 0 "getname" ""
    ret r3
    .meta "inline_test_object_return_assign.describebox.value"
@@ -115,12 +128,18 @@ replaceBoxRef() .locals=3
    setobjtype r1,"inline_test_object_return_assign.box"
    numsci 18,1,1
    .srcstep 22 22 17 "inline_test_object_return_assign.crexx" 32 9 26 "    arg initial = .string"
-   .meta "inline_test_object_return_assign.box.§factory.initial"="b" ".string" a1
+   .meta "inline_test_object_return_assign.box.§factory.initial"="b" ".string" r0
    .meta "inline_test_object_return_assign.box.§factory.§factory"="b" ".box" r1
+   brtpandt l74c,a1,512
+   scopy r0,a1
+   br l74d
+l74c:
+   swap r0,a1
+l74d:
    .srcstep 23 23 17 "inline_test_object_return_assign.crexx" 33 5 19 "    name = initial"
-   .traceevent "V" 6 "R" "S" "a" 1 23 23 0 "initial" ""
+   .traceevent "V" 6 "R" "S" "r" 0 23 23 0 "initial" ""
    linkattr1 r2,r1,1
-   scopy r2,a1
+   scopy r2,r0
    unlink r2
    .srcstep 24 24 17 "inline_test_object_return_assign.crexx" 34 5 11 "    return"
    .traceevent "V" 6 "R" "O" "r" 1 24 24 0 "§factory" ""

@@ -34,20 +34,24 @@ l12dostart:
    .traceevent "A" 6 "R" "I" "r" 1 6 6 0 "inner" ""
    .srcstep 7 7 17 "select_dispatch_integer.crexx" 9 5 20 "    say classify(i)"
    .traceevent "V" 6 "R" "I" "r" 0 7 7 0 "i" ""
-   call1 r7,classify(),r0
+   icopy r6,r0
+   call1 r7,classify(),r6
    itos r7
    .traceevent "F" 4 "R" "S" "r" 7 7 7 0 "classify" ""
    say r7
    .srcstep 8 8 17 "select_dispatch_integer.crexx" 10 5 22 "    say no_default(i)"
    .traceevent "V" 6 "R" "I" "r" 0 8 8 0 "i" ""
-   call1 r5,no_default(),r0
+   icopy r7,r0
+   call1 r5,no_default(),r7
    itos r5
    .traceevent "F" 4 "R" "S" "r" 5 8 8 0 "no_default" ""
    say r5
    .srcstep 9 9 17 "select_dispatch_integer.crexx" 11 5 34 "    say nested_classify(i, inner)"
    .traceevent "V" 6 "R" "I" "r" 0 9 9 0 "i" ""
+   icopy r6,r0
    .traceevent "V" 6 "R" "I" "r" 1 9 9 0 "inner" ""
-   call2 r8,nested_classify(),r0,r1
+   icopy r7,r1
+   call2 r8,nested_classify(),r6,r7
    itos r8
    .traceevent "F" 4 "R" "S" "r" 8 9 9 0 "nested_classify" ""
    say r8
@@ -74,14 +78,15 @@ classify() .locals=6
    .srcstep 29 29 17 "select_dispatch_integer.crexx" 16 1 27 "classify: procedure = .int"
    numsci 18,1,1
    .srcstep 15 15 17 "select_dispatch_integer.crexx" 17 7 19 "  arg value = .int"
-   .meta "select_dispatch_integer.classify.value"="b" ".int" a1
+   .meta "select_dispatch_integer.classify.value"="b" ".int" r0
+   icopy r0,a1
    .meta "select_dispatch_integer.classify.select_tmp"="b" ".int" r1
    .srcstep 16 16 6 "select_dispatch_integer.crexx" 20 3 15 "  select value"
    null r1
    .srcstep 17 17 6 "select_dispatch_integer.crexx" 20 3 15 "  select value"
    .meta "select_dispatch_integer.classify.case_three"="b" ".int" "3"
-   .traceevent "V" 6 "R" "I" "a" 1 17 17 0 "value" ""
-   icopy r1,a1
+   .traceevent "V" 6 "R" "I" "r" 0 17 17 0 "value" ""
+   icopy r1,r0
    .traceevent "A" 6 "R" "I" "r" 1 17 17 0 "select_tmp" ""
    .srcstep 27 27 6 "select_dispatch_integer.crexx" 20 3 15 "  select value"
    .jtable jtable251 auto
@@ -145,13 +150,14 @@ no_default() .locals=5
    .srcstep 42 42 17 "select_dispatch_integer.crexx" 33 1 29 "no_default: procedure = .int"
    numsci 18,1,1
    .srcstep 30 30 17 "select_dispatch_integer.crexx" 34 7 19 "  arg value = .int"
-   .meta "select_dispatch_integer.no_default.value"="b" ".int" a1
+   .meta "select_dispatch_integer.no_default.value"="b" ".int" r0
+   icopy r0,a1
    .meta "select_dispatch_integer.no_default.select_tmp"="b" ".int" r1
    .srcstep 31 31 6 "select_dispatch_integer.crexx" 36 3 15 "  select value"
    null r1
    .srcstep 32 32 6 "select_dispatch_integer.crexx" 36 3 15 "  select value"
-   .traceevent "V" 6 "R" "I" "a" 1 32 32 0 "value" ""
-   icopy r1,a1
+   .traceevent "V" 6 "R" "I" "r" 0 32 32 0 "value" ""
+   icopy r1,r0
    .traceevent "A" 6 "R" "I" "r" 1 32 32 0 "select_tmp" ""
    .srcstep 39 39 6 "select_dispatch_integer.crexx" 36 3 15 "  select value"
    ieq r2,r1,0
@@ -193,15 +199,17 @@ nested_classify() .locals=11
    .srcstep 69 69 17 "select_dispatch_integer.crexx" 43 1 34 "nested_classify: procedure = .int"
    numsci 18,1,1
    .srcstep 43 43 17 "select_dispatch_integer.crexx" 44 7 19 "  arg outer = .int, inner = .int"
-   .meta "select_dispatch_integer.nested_classify.outer"="b" ".int" a1
+   .meta "select_dispatch_integer.nested_classify.outer"="b" ".int" r1
+   icopy r1,a1
    .srcstep 44 44 17 "select_dispatch_integer.crexx" 44 21 33 "  arg outer = .int, inner = .int"
-   .meta "select_dispatch_integer.nested_classify.inner"="b" ".int" a2
+   .meta "select_dispatch_integer.nested_classify.inner"="b" ".int" r0
+   icopy r0,a2
    .meta "select_dispatch_integer.nested_classify.select_tmp"="b" ".int" r2
    .srcstep 45 45 6 "select_dispatch_integer.crexx" 46 3 15 "  select outer"
    null r2
    .srcstep 46 46 6 "select_dispatch_integer.crexx" 46 3 15 "  select outer"
-   .traceevent "V" 6 "R" "I" "a" 1 46 46 0 "outer" ""
-   icopy r2,a1
+   .traceevent "V" 6 "R" "I" "r" 1 46 46 0 "outer" ""
+   icopy r2,r1
    .traceevent "A" 6 "R" "I" "r" 2 46 46 0 "select_tmp" ""
    .srcstep 66 66 6 "select_dispatch_integer.crexx" 46 3 15 "  select outer"
    ieq r3,r2,0
@@ -220,8 +228,8 @@ l242iffalse:
    .srcstep 48 48 6 "select_dispatch_integer.crexx" 49 7 19 "      select inner"
    null r5
    .srcstep 49 49 6 "select_dispatch_integer.crexx" 49 7 19 "      select inner"
-   .traceevent "V" 6 "R" "I" "a" 2 49 49 0 "inner" ""
-   icopy r5,a2
+   .traceevent "V" 6 "R" "I" "r" 0 49 49 0 "inner" ""
+   icopy r5,r0
    .traceevent "A" 6 "R" "I" "r" 5 49 49 0 "select_tmp" ""
    .srcstep 58 58 6 "select_dispatch_integer.crexx" 49 7 19 "      select inner"
    ieq r6,r5,1

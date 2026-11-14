@@ -19,7 +19,7 @@ main() .locals=5
    settp r4,768
    call2 r1,buildArray(),r3,r4
    .traceevent "F" 4 "R" "S" "r" 1 2 2 0 "buildarray" ""
-   settp r1,256
+   settp r1,768
    call1 r4,renderArray(),r1
    .traceevent "F" 4 "R" "S" "r" 4 2 2 0 "renderarray" ""
    say r4
@@ -32,7 +32,7 @@ main() .locals=5
    settp r2,768
    call2 r4,buildArray(),r1,r2
    .traceevent "F" 4 "R" "S" "r" 4 3 3 0 "buildarray" ""
-   settp r4,256
+   settp r4,768
    call1 r2,renderArray(),r4
    .traceevent "F" 4 "R" "S" "r" 2 3 3 0 "renderarray" ""
    say r2
@@ -46,22 +46,34 @@ buildArray() .locals=4
    .srcstep 13 13 17 "inline_test_array_return_expr.crexx" 10 1 34 "buildArray: procedure = .string[]"
    numsci 18,1,1
    .srcstep 7 7 17 "inline_test_array_return_expr.crexx" 11 7 21 "  arg left = .string, right = .string"
-   .meta "inline_test_array_return_expr.buildarray.left"="b" ".string" a1
+   .meta "inline_test_array_return_expr.buildarray.left"="b" ".string" r0
+   brtpandt l27c,a1,512
+   scopy r0,a1
+   br l27d
+l27c:
+   swap r0,a1
+l27d:
    .srcstep 8 8 17 "inline_test_array_return_expr.crexx" 11 23 38 "  arg left = .string, right = .string"
-   .meta "inline_test_array_return_expr.buildarray.right"="b" ".string" a2
+   .meta "inline_test_array_return_expr.buildarray.right"="b" ".string" r1
+   brtpandt l31c,a2,512
+   scopy r1,a2
+   br l31d
+l31c:
+   swap r1,a2
+l31d:
    .meta "inline_test_array_return_expr.buildarray.temp"="b" ".string[*]" r2
    .srcstep 9 9 17 "inline_test_array_return_expr.crexx" 12 3 17 "  temp = .string[]"
    null r2
    .srcstep 10 10 17 "inline_test_array_return_expr.crexx" 13 3 17 "  temp[1] = left"
    minlinkattr1 r3,r2,1
-   .traceevent "V" 6 "R" "S" "a" 1 10 10 0 "left" ""
-   scopy r3,a1
+   .traceevent "V" 6 "R" "S" "r" 0 10 10 0 "left" ""
+   scopy r3,r0
    .traceevent "A" 6 "R" "S" "r" 3 10 10 0 "temp" ""
    unlink r3
    .srcstep 11 11 17 "inline_test_array_return_expr.crexx" 14 3 18 "  temp[2] = right"
    minlinkattr1 r3,r2,2
-   .traceevent "V" 6 "R" "S" "a" 2 11 11 0 "right" ""
-   scopy r3,a2
+   .traceevent "V" 6 "R" "S" "r" 1 11 11 0 "right" ""
+   scopy r3,r1
    .traceevent "A" 6 "R" "S" "r" 3 11 11 0 "temp" ""
    unlink r3
    .srcstep 12 12 17 "inline_test_array_return_expr.crexx" 15 3 14 "  return temp"
@@ -76,14 +88,20 @@ renderArray() .locals=4
    .srcstep 16 16 17 "inline_test_array_return_expr.crexx" 17 1 33 "renderArray: procedure = .string"
    numsci 18,1,1
    .srcstep 14 14 17 "inline_test_array_return_expr.crexx" 18 7 22 "  arg value = .string[]"
-   .meta "inline_test_array_return_expr.renderarray.value"="b" ".string[*]" a1
+   .meta "inline_test_array_return_expr.renderarray.value"="b" ".string[*]" r0
+   brtpandt l52c,a1,512
+   copy r0,a1
+   br l52d
+l52c:
+   swap r0,a1
+l52d:
    .srcstep 15 15 17 "inline_test_array_return_expr.crexx" 19 3 36 "  return value[1] || \":\" || value[2]"
-   minlinkattr1 r1,a1,1
+   minlinkattr1 r1,r0,1
    .traceevent "V" 6 "R" "S" "r" 1 15 15 0 "value" ""
    concat r2,r1,":"
    unlink r1
    .traceevent "O" 4 "R" "S" "r" 2 15 15 0 "" ""
-   minlinkattr1 r3,a1,2
+   minlinkattr1 r3,r0,2
    .traceevent "V" 6 "R" "S" "r" 3 15 15 0 "value" ""
    concat r2,r2,r3
    unlink r3

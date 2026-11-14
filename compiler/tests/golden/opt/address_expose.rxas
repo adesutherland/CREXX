@@ -4,7 +4,7 @@
 
 .globals=0
 
-main() .locals=10
+main() .locals=17
    .meta "address_expose.main"="b" ".void" main() ""
    .srcstep 5 5 17 "address_expose.crexx" 3 1 16 "main: procedure"
    numsci 18,1,1
@@ -16,29 +16,31 @@ main() .locals=10
    .traceevent "L" 4 "R" "S" "r" 7 2 2 0 "" ""
    .traceevent "A" 6 "R" "S" "r" 7 2 2 0 "userid" ""
    .srcstep 3 3 33 "exit_fragment" 2 1 90 "rc=_address('system',\"echo EXPOSE_OK\",_noredir(),_noredir(),_noredir(), 'userid', userid)"
-   load r1,"system"
-   .traceevent "L" 4 "R" "S" "r" 1 3 3 0 "" ""
-   load r2,"echo EXPOSE_OK"
-   .traceevent "L" 4 "R" "S" "r" 2 3 3 0 "" ""
-   load r9,0
-   call r3,_rxsysb._noredir(),r9
-   .traceevent "F" 4 "R" "O" "r" 3 3 3 0 "_noredir" ""
-   load r9,0
-   call r4,_rxsysb._noredir(),r9
-   .traceevent "F" 4 "R" "O" "r" 4 3 3 0 "_noredir" ""
-   load r9,0
-   call r5,_rxsysb._noredir(),r9
-   .traceevent "F" 4 "R" "O" "r" 5 3 3 0 "_noredir" ""
-   load r6,"userid"
-   .traceevent "L" 4 "R" "S" "r" 6 3 3 0 "" ""
+   load r10,"system"
+   .traceevent "L" 4 "R" "S" "r" 10 3 3 0 "" ""
+   load r11,"echo EXPOSE_OK"
+   .traceevent "L" 4 "R" "S" "r" 11 3 3 0 "" ""
+   load r6,0
+   call r12,_rxsysb._noredir(),r6
+   .traceevent "F" 4 "R" "O" "r" 12 3 3 0 "_noredir" ""
+   load r6,0
+   call r13,_rxsysb._noredir(),r6
+   .traceevent "F" 4 "R" "O" "r" 13 3 3 0 "_noredir" ""
+   load r6,0
+   call r14,_rxsysb._noredir(),r6
+   .traceevent "F" 4 "R" "O" "r" 14 3 3 0 "_noredir" ""
+   load r15,"userid"
+   .traceevent "L" 4 "R" "S" "r" 15 3 3 0 "" ""
    .traceevent "V" 6 "R" "S" "r" 7 3 3 0 "userid" ""
-   load r0,7
-   settp r1,768
-   settp r2,768
-   settp r3,256
-   settp r4,256
-   settp r5,256
-   call r8,_rxsysb._address(),r0
+   load r9,7
+   settp r10,768
+   settp r11,768
+   settp r12,768
+   settp r13,768
+   settp r14,768
+   link r16,r7
+   call r8,_rxsysb._address(),r9
+   unlink r16
    .traceevent "F" 4 "R" "I" "r" 8 3 3 0 "_address" ""
    .traceevent "A" 6 "R" "I" "r" 8 3 3 0 "rc" ""
    .srcstep 4 4 17 "address_expose.crexx" 6 3 9 "  return"

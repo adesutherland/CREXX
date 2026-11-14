@@ -27,10 +27,11 @@ recurse() .locals=4
    .srcstep 8 8 17 "inline_test_self_recursive_negative.crexx" 9 1 26 "recurse: procedure = .int"
    numsci 18,1,1
    .srcstep 6 6 17 "inline_test_self_recursive_negative.crexx" 10 7 17 "  arg val = .int"
-   .meta "inline_test_self_recursive_negative.recurse.val"="b" ".int" a1
+   .meta "inline_test_self_recursive_negative.recurse.val"="b" ".int" r0
+   icopy r0,a1
    .srcstep 7 7 17 "inline_test_self_recursive_negative.crexx" 11 3 26 "  return recurse(val - 1)"
-   .traceevent "V" 6 "R" "I" "a" 1 7 7 0 "val" ""
-   isub r2,a1,1
+   .traceevent "V" 6 "R" "I" "r" 0 7 7 0 "val" ""
+   isub r2,r0,1
    .traceevent "O" 4 "R" "I" "r" 2 7 7 0 "" ""
    call1 r3,recurse(),r2
    .traceevent "F" 4 "R" "I" "r" 3 7 7 0 "recurse" ""

@@ -4266,7 +4266,7 @@ static ASTNode *levelc_body_args(Context *context, ASTNode *anchor) {
     add_ast(args, arg);
 
     target = rxcp_remap_create_named_ref(context, anchor,
-                                         VAR_TARGET, LEVELC_ACTIVATION_SYMBOL);
+                                         VAR_REFERENCE, LEVELC_ACTIVATION_SYMBOL);
     class_node = rxcp_remap_create_class_type(context,
                                                anchor,
                                                LEVELC_ACTIVATION_CLASS_TYPE);
@@ -4274,6 +4274,9 @@ static ASTNode *levelc_body_args(Context *context, ASTNode *anchor) {
         ? rxcp_remap_create_arg(context, anchor, target, class_node)
         : NULL;
     if (!arg) return NULL;
+    /* RETURN and invocation state belong to the caller-owned activation.
+     * This internal body borrows that live frame rather than a value copy. */
+    arg->is_ref_arg = 1;
     add_ast(args, arg);
 
     target = rxcp_remap_create_named_ref(context, anchor, VAR_TARGET,

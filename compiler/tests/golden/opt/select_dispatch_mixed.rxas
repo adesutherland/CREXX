@@ -92,8 +92,9 @@ l50dostart:
    .traceevent "C" 4 "R" "I" "r" 3 16 16 0 "values" ""
    setlinkattr1 r8,r4,8,r3
    .traceevent "V" 6 "R" "I" "r" 8 16 16 0 "values" ""
+   icopy r6,r8
    .traceevent "V" 6 "R" "I" "r" 2 16 16 0 "counter" ""
-   call2 r9,mixed_classify(),r8,r2
+   call2 r9,mixed_classify(),r6,r2
    unlink r8
    itos r9
    .traceevent "F" 4 "R" "S" "r" 9 16 16 0 "mixed_classify" ""
@@ -141,230 +142,243 @@ l50doend:
    .meta "select_dispatch_mixed.main.index"
    .meta "select_dispatch_mixed.main.values"
 
-mixed_classify() .locals=24
+mixed_classify() .locals=21
    .meta "select_dispatch_mixed.mixed_classify"="b" ".int" mixed_classify() "value=.int,expose counter=.int"
-   .srcstep 97 97 17 "select_dispatch_mixed.crexx" 27 1 33 "mixed_classify: procedure = .int"
+   .srcstep 100 100 17 "select_dispatch_mixed.crexx" 27 1 33 "mixed_classify: procedure = .int"
    numsci 18,1,1
    .srcstep 25 25 17 "select_dispatch_mixed.crexx" 28 7 19 "  arg value = .int, expose counter = .int"
-   .meta "select_dispatch_mixed.mixed_classify.value"="b" ".int" a1
+   .meta "select_dispatch_mixed.mixed_classify.value"="b" ".int" r1
+   icopy r1,a1
    .srcstep 26 26 17 "select_dispatch_mixed.crexx" 28 21 42 "  arg value = .int, expose counter = .int"
    .meta "select_dispatch_mixed.mixed_classify.counter"="b" ".int" a2
    .meta "select_dispatch_mixed.mixed_classify.select_tmp"="b" ".int" r2
    .srcstep 27 27 6 "select_dispatch_mixed.crexx" 30 3 15 "  select value"
    null r2
    .srcstep 28 28 6 "select_dispatch_mixed.crexx" 30 3 15 "  select value"
-   .traceevent "V" 6 "R" "I" "a" 1 28 28 0 "value" ""
-   icopy r2,a1
+   .traceevent "V" 6 "R" "I" "r" 1 28 28 0 "value" ""
+   icopy r2,r1
    .traceevent "A" 6 "R" "I" "r" 2 28 28 0 "select_tmp" ""
-   .srcstep 95 95 6 "select_dispatch_mixed.crexx" 30 3 15 "  select value"
-   .jtable jtable1868 auto
-   jumpi r2,jtable1868
-   br l1868dispatchdefault
-l1868dispatchcase0: .jcase jtable1868 1
+   .srcstep 98 98 6 "select_dispatch_mixed.crexx" 30 3 15 "  select value"
+   .jtable jtable2000 auto
+   jumpi r2,jtable2000
+   br l2000dispatchdefault
+l2000dispatchcase0: .jcase jtable2000 1
    .srcstep 29 29 17 "select_dispatch_mixed.crexx" 31 17 27 "    when 1 then return 101"
    ret 101
-   br l1868dispatchend
-l1868dispatchcase1: .jcase jtable1868 2
+   br l2000dispatchend
+l2000dispatchcase1: .jcase jtable2000 2
    .srcstep 30 30 17 "select_dispatch_mixed.crexx" 32 17 27 "    when 2 then return 102"
    ret 102
-   br l1868dispatchend
-l1868dispatchcase2: .jcase jtable1868 3
+   br l2000dispatchend
+l2000dispatchcase2: .jcase jtable2000 3
    .srcstep 31 31 17 "select_dispatch_mixed.crexx" 33 17 27 "    when 3 then return 103"
    ret 103
-   br l1868dispatchend
-l1868dispatchcase3: .jcase jtable1868 4
+   br l2000dispatchend
+l2000dispatchcase3: .jcase jtable2000 4
    .srcstep 32 32 17 "select_dispatch_mixed.crexx" 34 17 27 "    when 4 then return 104"
    ret 104
-   br l1868dispatchend
-l1868dispatchcase4: .jcase jtable1868 5
+   br l2000dispatchend
+l2000dispatchcase4: .jcase jtable2000 5
    .srcstep 33 33 17 "select_dispatch_mixed.crexx" 35 17 27 "    when 5 then return 105"
    ret 105
-   br l1868dispatchend
-l1868dispatchcase5: .jcase jtable1868 6
+   br l2000dispatchend
+l2000dispatchcase5: .jcase jtable2000 6
    .srcstep 34 34 17 "select_dispatch_mixed.crexx" 36 17 27 "    when 6 then return 106"
    ret 106
-   br l1868dispatchend
-l1868dispatchcase6: .jcase jtable1868 7
+   br l2000dispatchend
+l2000dispatchcase6: .jcase jtable2000 7
    .srcstep 35 35 17 "select_dispatch_mixed.crexx" 37 17 27 "    when 7 then return 107"
    ret 107
-   br l1868dispatchend
-l1868dispatchcase7: .jcase jtable1868 8
+   br l2000dispatchend
+l2000dispatchcase7: .jcase jtable2000 8
    .srcstep 36 36 17 "select_dispatch_mixed.crexx" 38 17 27 "    when 8 then return 108"
    ret 108
-   br l1868dispatchend
-l1868dispatchdefault:
-   .srcstep 93 93 6 "select_dispatch_mixed.crexx" 30 3 15 "  select value"
-   .srcstep 43 43 6 "select_dispatch_mixed.crexx" 30 3 9 "  select value"
+   br l2000dispatchend
+l2000dispatchdefault:
+   .srcstep 96 96 6 "select_dispatch_mixed.crexx" 30 3 15 "  select value"
+   .srcstep 44 44 6 "select_dispatch_mixed.crexx" 30 3 9 "  select value"
    .srcstep 37 37 33 "select_dispatch_mixed.crexx" 30 3 9 "  select value"
    copy r3,r2
    .traceevent "A" 6 "R" "I" "r" 3 37 37 0 "__inline_lhs_282_281" ""
-   .srcstep 42 42 33 "select_dispatch_mixed.crexx" 30 3 9 "  select value"
-   .traceevent "V" 6 "R" "I" "r" 3 93 93 0 "__inline_lhs_282_281" ""
-   .srcstep 41 41 17 "select_dispatch_mixed.crexx" 39 10 21 "    when dynamic_key(counter, 9) then return 150"
-   .srcstep 38 38 33 "select_dispatch_mixed.crexx" 69 30 33 "  arg expose counter = .int, key = .int"
-   load r5,9
-   .traceevent "L" 4 "R" "I" "r" 5 38 38 0 "" ""
-   .traceevent "A" 6 "R" "I" "r" 5 38 38 0 "key" ""
-   .srcstep 39 39 17 "select_dispatch_mixed.crexx" 70 3 24 "  counter = counter + 1"
-   .traceevent "V" 6 "R" "I" "a" 2 39 39 0 "counter" ""
+   .srcstep 43 43 33 "select_dispatch_mixed.crexx" 30 3 9 "  select value"
+   .traceevent "V" 6 "R" "I" "r" 3 96 96 0 "__inline_lhs_282_281" ""
+   .srcstep 42 42 17 "select_dispatch_mixed.crexx" 39 10 21 "    when dynamic_key(counter, 9) then return 150"
+   .srcstep 38 38 33 "select_dispatch_mixed.crexx" 39 31 32 "    when dynamic_key(counter, 9) then return 150"
+   load r4,9
+   .traceevent "L" 4 "R" "I" "r" 4 38 38 0 "" ""
+   .traceevent "A" 6 "R" "I" "r" 4 38 38 0 "__inline_value_arg_629_1" ""
+   .srcstep 39 39 33 "select_dispatch_mixed.crexx" 69 30 33 "  arg expose counter = .int, key = .int"
+   .traceevent "V" 6 "R" "I" "r" 4 39 39 0 "__inline_value_arg_629_1" ""
+   icopy r5,r4
+   .traceevent "A" 6 "R" "I" "r" 5 39 39 0 "key" ""
+   .srcstep 40 40 17 "select_dispatch_mixed.crexx" 70 3 24 "  counter = counter + 1"
+   .traceevent "V" 6 "R" "I" "a" 2 40 40 0 "counter" ""
    iadd a2,a2,1
-   .traceevent "O" 4 "R" "I" "a" 2 39 39 0 "" ""
-   .traceevent "A" 6 "R" "I" "a" 2 39 39 0 "counter" ""
-   .srcstep 40 40 17 "select_dispatch_mixed.crexx" 71 3 13 "  return key"
-   .traceevent "V" 6 "R" "I" "r" 5 93 93 0 "key" ""
-l892bexprend:
+   .traceevent "O" 4 "R" "I" "a" 2 40 40 0 "" ""
+   .traceevent "A" 6 "R" "I" "a" 2 40 40 0 "counter" ""
+   .srcstep 41 41 17 "select_dispatch_mixed.crexx" 71 3 13 "  return key"
+   .traceevent "V" 6 "R" "I" "r" 5 96 96 0 "key" ""
+l934bexprend:
    ieq r5,r3,r5
-   .traceevent "O" 4 "R" "B" "r" 5 93 93 0 "" ""
-   icopy r6,r5
-l603bexprend:
-   brf l280iffalse,r6
-   .srcstep 44 44 17 "select_dispatch_mixed.crexx" 39 39 49 "    when dynamic_key(counter, 9) then return 150"
+   .traceevent "O" 4 "R" "B" "r" 5 96 96 0 "" ""
+   icopy r4,r5
+l624bexprend:
+   brf l280iffalse,r4
+   .srcstep 45 45 17 "select_dispatch_mixed.crexx" 39 39 49 "    when dynamic_key(counter, 9) then return 150"
    ret 150
    br l280ifend
-   .srcstep 94 94 17 "select_dispatch_mixed.crexx" 40 5 9 "    when 10 then return 210"
+   .srcstep 97 97 17 "select_dispatch_mixed.crexx" 40 5 9 "    when 10 then return 210"
 l280iffalse:
-   .srcstep 91 91 6 "select_dispatch_mixed.crexx" 30 3 15 "  select value"
-   ieq r7,r2,10
-   .traceevent "O" 4 "R" "B" "r" 7 91 91 0 "" ""
-   brf l283iffalse,r7
-   .srcstep 45 45 17 "select_dispatch_mixed.crexx" 40 18 28 "    when 10 then return 210"
+   .srcstep 94 94 6 "select_dispatch_mixed.crexx" 30 3 15 "  select value"
+   ieq r6,r2,10
+   .traceevent "O" 4 "R" "B" "r" 6 94 94 0 "" ""
+   brf l283iffalse,r6
+   .srcstep 46 46 17 "select_dispatch_mixed.crexx" 40 18 28 "    when 10 then return 210"
    ret 210
    br l283ifend
-   .srcstep 92 92 17 "select_dispatch_mixed.crexx" 41 5 9 "    when 11 then return 211"
+   .srcstep 95 95 17 "select_dispatch_mixed.crexx" 41 5 9 "    when 11 then return 211"
 l283iffalse:
-   .srcstep 89 89 6 "select_dispatch_mixed.crexx" 30 3 15 "  select value"
-   ieq r8,r2,11
-   .traceevent "O" 4 "R" "B" "r" 8 89 89 0 "" ""
-   brf l286iffalse,r8
-   .srcstep 46 46 17 "select_dispatch_mixed.crexx" 41 18 28 "    when 11 then return 211"
+   .srcstep 92 92 6 "select_dispatch_mixed.crexx" 30 3 15 "  select value"
+   ieq r7,r2,11
+   .traceevent "O" 4 "R" "B" "r" 7 92 92 0 "" ""
+   brf l286iffalse,r7
+   .srcstep 47 47 17 "select_dispatch_mixed.crexx" 41 18 28 "    when 11 then return 211"
    ret 211
    br l286ifend
-   .srcstep 90 90 17 "select_dispatch_mixed.crexx" 42 5 9 "    when 12 then return 212"
+   .srcstep 93 93 17 "select_dispatch_mixed.crexx" 42 5 9 "    when 12 then return 212"
 l286iffalse:
-   .srcstep 87 87 6 "select_dispatch_mixed.crexx" 30 3 15 "  select value"
-   ieq r9,r2,12
-   .traceevent "O" 4 "R" "B" "r" 9 87 87 0 "" ""
-   brf l289iffalse,r9
-   .srcstep 47 47 17 "select_dispatch_mixed.crexx" 42 18 28 "    when 12 then return 212"
+   .srcstep 90 90 6 "select_dispatch_mixed.crexx" 30 3 15 "  select value"
+   ieq r8,r2,12
+   .traceevent "O" 4 "R" "B" "r" 8 90 90 0 "" ""
+   brf l289iffalse,r8
+   .srcstep 48 48 17 "select_dispatch_mixed.crexx" 42 18 28 "    when 12 then return 212"
    ret 212
    br l289ifend
-   .srcstep 88 88 17 "select_dispatch_mixed.crexx" 43 5 9 "    when \"15\" then return 215"
+   .srcstep 91 91 17 "select_dispatch_mixed.crexx" 43 5 9 "    when \"15\" then return 215"
 l289iffalse:
-   .srcstep 85 85 6 "select_dispatch_mixed.crexx" 30 3 15 "  select value"
-   req r10,r2,"15"
-   .traceevent "O" 4 "R" "B" "r" 10 85 85 0 "" ""
-   brf l292iffalse,r10
-   .srcstep 48 48 17 "select_dispatch_mixed.crexx" 43 20 30 "    when \"15\" then return 215"
+   .srcstep 88 88 6 "select_dispatch_mixed.crexx" 30 3 15 "  select value"
+   req r9,r2,"15"
+   .traceevent "O" 4 "R" "B" "r" 9 88 88 0 "" ""
+   brf l292iffalse,r9
+   .srcstep 49 49 17 "select_dispatch_mixed.crexx" 43 20 30 "    when \"15\" then return 215"
    ret 215
    br l292ifend
-   .srcstep 86 86 17 "select_dispatch_mixed.crexx" 44 5 9 "    when dynamic_key(counter, 25) then return 250"
+   .srcstep 89 89 17 "select_dispatch_mixed.crexx" 44 5 9 "    when dynamic_key(counter, 25) then return 250"
 l292iffalse:
-   .srcstep 83 83 6 "select_dispatch_mixed.crexx" 30 3 15 "  select value"
-   .srcstep 55 55 6 "select_dispatch_mixed.crexx" 30 3 9 "  select value"
-   .srcstep 49 49 33 "select_dispatch_mixed.crexx" 30 3 9 "  select value"
-   copy r11,r2
-   .traceevent "A" 6 "R" "I" "r" 11 49 49 0 "__inline_lhs_297_296" ""
-   .srcstep 54 54 33 "select_dispatch_mixed.crexx" 30 3 9 "  select value"
-   .traceevent "V" 6 "R" "I" "r" 11 83 83 0 "__inline_lhs_297_296" ""
-   .srcstep 53 53 17 "select_dispatch_mixed.crexx" 44 10 21 "    when dynamic_key(counter, 25) then return 250"
-   .srcstep 50 50 33 "select_dispatch_mixed.crexx" 69 30 33 "  arg expose counter = .int, key = .int"
-   load r13,25
-   .traceevent "L" 4 "R" "I" "r" 13 50 50 0 "" ""
-   .traceevent "A" 6 "R" "I" "r" 13 50 50 0 "key" ""
-   .srcstep 51 51 17 "select_dispatch_mixed.crexx" 70 3 24 "  counter = counter + 1"
-   .traceevent "V" 6 "R" "I" "a" 2 51 51 0 "counter" ""
+   .srcstep 86 86 6 "select_dispatch_mixed.crexx" 30 3 15 "  select value"
+   .srcstep 57 57 6 "select_dispatch_mixed.crexx" 30 3 9 "  select value"
+   .srcstep 50 50 33 "select_dispatch_mixed.crexx" 30 3 9 "  select value"
+   copy r10,r2
+   .traceevent "A" 6 "R" "I" "r" 10 50 50 0 "__inline_lhs_297_296" ""
+   .srcstep 56 56 33 "select_dispatch_mixed.crexx" 30 3 9 "  select value"
+   .traceevent "V" 6 "R" "I" "r" 10 86 86 0 "__inline_lhs_297_296" ""
+   .srcstep 55 55 17 "select_dispatch_mixed.crexx" 44 10 21 "    when dynamic_key(counter, 25) then return 250"
+   .srcstep 51 51 33 "select_dispatch_mixed.crexx" 44 31 33 "    when dynamic_key(counter, 25) then return 250"
+   load r11,25
+   .traceevent "L" 4 "R" "I" "r" 11 51 51 0 "" ""
+   .traceevent "A" 6 "R" "I" "r" 11 51 51 0 "__inline_value_arg_954_1" ""
+   .srcstep 52 52 33 "select_dispatch_mixed.crexx" 69 30 33 "  arg expose counter = .int, key = .int"
+   .traceevent "V" 6 "R" "I" "r" 11 52 52 0 "__inline_value_arg_954_1" ""
+   icopy r12,r11
+   .traceevent "A" 6 "R" "I" "r" 12 52 52 0 "key" ""
+   .srcstep 53 53 17 "select_dispatch_mixed.crexx" 70 3 24 "  counter = counter + 1"
+   .traceevent "V" 6 "R" "I" "a" 2 53 53 0 "counter" ""
    iadd a2,a2,1
-   .traceevent "O" 4 "R" "I" "a" 2 51 51 0 "" ""
-   .traceevent "A" 6 "R" "I" "a" 2 51 51 0 "counter" ""
-   .srcstep 52 52 17 "select_dispatch_mixed.crexx" 71 3 13 "  return key"
-   .traceevent "V" 6 "R" "I" "r" 13 83 83 0 "key" ""
-l1208bexprend:
-   ieq r13,r11,r13
-   .traceevent "O" 4 "R" "B" "r" 13 83 83 0 "" ""
-   icopy r14,r13
-l904bexprend:
-   brf l295iffalse,r14
-   .srcstep 56 56 17 "select_dispatch_mixed.crexx" 44 40 50 "    when dynamic_key(counter, 25) then return 250"
+   .traceevent "O" 4 "R" "I" "a" 2 53 53 0 "" ""
+   .traceevent "A" 6 "R" "I" "a" 2 53 53 0 "counter" ""
+   .srcstep 54 54 17 "select_dispatch_mixed.crexx" 71 3 13 "  return key"
+   .traceevent "V" 6 "R" "I" "r" 12 86 86 0 "key" ""
+l1277bexprend:
+   ieq r12,r10,r12
+   .traceevent "O" 4 "R" "B" "r" 12 86 86 0 "" ""
+   icopy r11,r12
+l949bexprend:
+   brf l295iffalse,r11
+   .srcstep 58 58 17 "select_dispatch_mixed.crexx" 44 40 50 "    when dynamic_key(counter, 25) then return 250"
    ret 250
    br l295ifend
-   .srcstep 84 84 17 "select_dispatch_mixed.crexx" 45 5 9 "    when 20 then return 320"
+   .srcstep 87 87 17 "select_dispatch_mixed.crexx" 45 5 9 "    when 20 then return 320"
 l295iffalse:
-   .srcstep 81 81 6 "select_dispatch_mixed.crexx" 30 3 15 "  select value"
-   ieq r15,r2,20
-   .traceevent "O" 4 "R" "B" "r" 15 81 81 0 "" ""
-   brf l298iffalse,r15
-   .srcstep 57 57 17 "select_dispatch_mixed.crexx" 45 18 28 "    when 20 then return 320"
+   .srcstep 84 84 6 "select_dispatch_mixed.crexx" 30 3 15 "  select value"
+   ieq r13,r2,20
+   .traceevent "O" 4 "R" "B" "r" 13 84 84 0 "" ""
+   brf l298iffalse,r13
+   .srcstep 59 59 17 "select_dispatch_mixed.crexx" 45 18 28 "    when 20 then return 320"
    ret 320
    br l298ifend
-   .srcstep 82 82 17 "select_dispatch_mixed.crexx" 46 5 9 "    when 21 then return 321"
+   .srcstep 85 85 17 "select_dispatch_mixed.crexx" 46 5 9 "    when 21 then return 321"
 l298iffalse:
-   .srcstep 79 79 6 "select_dispatch_mixed.crexx" 30 3 15 "  select value"
-   ieq r16,r2,21
-   .traceevent "O" 4 "R" "B" "r" 16 79 79 0 "" ""
-   brf l301iffalse,r16
-   .srcstep 58 58 17 "select_dispatch_mixed.crexx" 46 18 28 "    when 21 then return 321"
+   .srcstep 82 82 6 "select_dispatch_mixed.crexx" 30 3 15 "  select value"
+   ieq r14,r2,21
+   .traceevent "O" 4 "R" "B" "r" 14 82 82 0 "" ""
+   brf l301iffalse,r14
+   .srcstep 60 60 17 "select_dispatch_mixed.crexx" 46 18 28 "    when 21 then return 321"
    ret 321
    br l301ifend
-   .srcstep 80 80 17 "select_dispatch_mixed.crexx" 47 5 9 "    when 22 then return 322"
+   .srcstep 83 83 17 "select_dispatch_mixed.crexx" 47 5 9 "    when 22 then return 322"
 l301iffalse:
-   .srcstep 77 77 6 "select_dispatch_mixed.crexx" 30 3 15 "  select value"
-   ieq r17,r2,22
-   .traceevent "O" 4 "R" "B" "r" 17 77 77 0 "" ""
-   brf l304iffalse,r17
-   .srcstep 59 59 17 "select_dispatch_mixed.crexx" 47 18 28 "    when 22 then return 322"
+   .srcstep 80 80 6 "select_dispatch_mixed.crexx" 30 3 15 "  select value"
+   ieq r15,r2,22
+   .traceevent "O" 4 "R" "B" "r" 15 80 80 0 "" ""
+   brf l304iffalse,r15
+   .srcstep 61 61 17 "select_dispatch_mixed.crexx" 47 18 28 "    when 22 then return 322"
    ret 322
    br l304ifend
-   .srcstep 78 78 17 "select_dispatch_mixed.crexx" 48 5 9 "    when dynamic_key(counter, 40) then return 440"
+   .srcstep 81 81 17 "select_dispatch_mixed.crexx" 48 5 9 "    when dynamic_key(counter, 40) then return 440"
 l304iffalse:
-   .srcstep 75 75 6 "select_dispatch_mixed.crexx" 30 3 15 "  select value"
-   .srcstep 66 66 6 "select_dispatch_mixed.crexx" 30 3 9 "  select value"
-   .srcstep 60 60 33 "select_dispatch_mixed.crexx" 30 3 9 "  select value"
-   copy r18,r2
-   .traceevent "A" 6 "R" "I" "r" 18 60 60 0 "__inline_lhs_309_308" ""
-   .srcstep 65 65 33 "select_dispatch_mixed.crexx" 30 3 9 "  select value"
-   .traceevent "V" 6 "R" "I" "r" 18 75 75 0 "__inline_lhs_309_308" ""
-   .srcstep 64 64 17 "select_dispatch_mixed.crexx" 48 10 21 "    when dynamic_key(counter, 40) then return 440"
-   .srcstep 61 61 33 "select_dispatch_mixed.crexx" 69 30 33 "  arg expose counter = .int, key = .int"
-   load r20,40
-   .traceevent "L" 4 "R" "I" "r" 20 61 61 0 "" ""
-   .traceevent "A" 6 "R" "I" "r" 20 61 61 0 "key" ""
-   .srcstep 62 62 17 "select_dispatch_mixed.crexx" 70 3 24 "  counter = counter + 1"
-   .traceevent "V" 6 "R" "I" "a" 2 62 62 0 "counter" ""
+   .srcstep 78 78 6 "select_dispatch_mixed.crexx" 30 3 15 "  select value"
+   .srcstep 69 69 6 "select_dispatch_mixed.crexx" 30 3 9 "  select value"
+   .srcstep 62 62 33 "select_dispatch_mixed.crexx" 30 3 9 "  select value"
+   copy r16,r2
+   .traceevent "A" 6 "R" "I" "r" 16 62 62 0 "__inline_lhs_309_308" ""
+   .srcstep 68 68 33 "select_dispatch_mixed.crexx" 30 3 9 "  select value"
+   .traceevent "V" 6 "R" "I" "r" 16 78 78 0 "__inline_lhs_309_308" ""
+   .srcstep 67 67 17 "select_dispatch_mixed.crexx" 48 10 21 "    when dynamic_key(counter, 40) then return 440"
+   .srcstep 63 63 33 "select_dispatch_mixed.crexx" 48 31 33 "    when dynamic_key(counter, 40) then return 440"
+   load r17,40
+   .traceevent "L" 4 "R" "I" "r" 17 63 63 0 "" ""
+   .traceevent "A" 6 "R" "I" "r" 17 63 63 0 "__inline_value_arg_1297_1" ""
+   .srcstep 64 64 33 "select_dispatch_mixed.crexx" 69 30 33 "  arg expose counter = .int, key = .int"
+   .traceevent "V" 6 "R" "I" "r" 17 64 64 0 "__inline_value_arg_1297_1" ""
+   icopy r18,r17
+   .traceevent "A" 6 "R" "I" "r" 18 64 64 0 "key" ""
+   .srcstep 65 65 17 "select_dispatch_mixed.crexx" 70 3 24 "  counter = counter + 1"
+   .traceevent "V" 6 "R" "I" "a" 2 65 65 0 "counter" ""
    iadd a2,a2,1
-   .traceevent "O" 4 "R" "I" "a" 2 62 62 0 "" ""
-   .traceevent "A" 6 "R" "I" "a" 2 62 62 0 "counter" ""
-   .srcstep 63 63 17 "select_dispatch_mixed.crexx" 71 3 13 "  return key"
-   .traceevent "V" 6 "R" "I" "r" 20 75 75 0 "key" ""
-l1539bexprend:
-   ieq r20,r18,r20
-   .traceevent "O" 4 "R" "B" "r" 20 75 75 0 "" ""
-   icopy r21,r20
-l1220bexprend:
-   brf l307iffalse,r21
-   .srcstep 67 67 17 "select_dispatch_mixed.crexx" 48 40 50 "    when dynamic_key(counter, 40) then return 440"
+   .traceevent "O" 4 "R" "I" "a" 2 65 65 0 "" ""
+   .traceevent "A" 6 "R" "I" "a" 2 65 65 0 "counter" ""
+   .srcstep 66 66 17 "select_dispatch_mixed.crexx" 71 3 13 "  return key"
+   .traceevent "V" 6 "R" "I" "r" 18 78 78 0 "key" ""
+l1638bexprend:
+   ieq r18,r16,r18
+   .traceevent "O" 4 "R" "B" "r" 18 78 78 0 "" ""
+   icopy r17,r18
+l1292bexprend:
+   brf l307iffalse,r17
+   .srcstep 70 70 17 "select_dispatch_mixed.crexx" 48 40 50 "    when dynamic_key(counter, 40) then return 440"
    ret 440
    br l307ifend
-   .srcstep 76 76 17 "select_dispatch_mixed.crexx" 49 5 9 "    when 30 then return 430"
+   .srcstep 79 79 17 "select_dispatch_mixed.crexx" 49 5 9 "    when 30 then return 430"
 l307iffalse:
-   .srcstep 73 73 6 "select_dispatch_mixed.crexx" 30 3 15 "  select value"
-   ieq r22,r2,30
-   .traceevent "O" 4 "R" "B" "r" 22 73 73 0 "" ""
-   brf l310iffalse,r22
-   .srcstep 68 68 17 "select_dispatch_mixed.crexx" 49 18 28 "    when 30 then return 430"
+   .srcstep 76 76 6 "select_dispatch_mixed.crexx" 30 3 15 "  select value"
+   ieq r19,r2,30
+   .traceevent "O" 4 "R" "B" "r" 19 76 76 0 "" ""
+   brf l310iffalse,r19
+   .srcstep 71 71 17 "select_dispatch_mixed.crexx" 49 18 28 "    when 30 then return 430"
    ret 430
    br l310ifend
-   .srcstep 74 74 17 "select_dispatch_mixed.crexx" 50 5 9 "    when 31 then return 431"
+   .srcstep 77 77 17 "select_dispatch_mixed.crexx" 50 5 9 "    when 31 then return 431"
 l310iffalse:
-   .srcstep 71 71 6 "select_dispatch_mixed.crexx" 30 3 15 "  select value"
-   ieq r23,r2,31
-   .traceevent "O" 4 "R" "B" "r" 23 71 71 0 "" ""
-   brf l313iffalse,r23
-   .srcstep 69 69 17 "select_dispatch_mixed.crexx" 50 18 28 "    when 31 then return 431"
+   .srcstep 74 74 6 "select_dispatch_mixed.crexx" 30 3 15 "  select value"
+   ieq r20,r2,31
+   .traceevent "O" 4 "R" "B" "r" 20 74 74 0 "" ""
+   brf l313iffalse,r20
+   .srcstep 72 72 17 "select_dispatch_mixed.crexx" 50 18 28 "    when 31 then return 431"
    ret 431
    br l313ifend
-   .srcstep 72 72 17 "select_dispatch_mixed.crexx" 51 5 14 "    otherwise return -1"
+   .srcstep 75 75 17 "select_dispatch_mixed.crexx" 51 5 14 "    otherwise return -1"
 l313iffalse:
-   .srcstep 70 70 17 "select_dispatch_mixed.crexx" 51 15 24 "    otherwise return -1"
+   .srcstep 73 73 17 "select_dispatch_mixed.crexx" 51 15 24 "    otherwise return -1"
    ret -1
 l313ifend:
 l310ifend:
@@ -378,70 +392,72 @@ l289ifend:
 l286ifend:
 l283ifend:
 l280ifend:
-l1868dispatchend:
-   .srcstep 96 96 17 "select_dispatch_mixed.crexx" 53 3 12 "  return -2"
+l2000dispatchend:
+   .srcstep 99 99 17 "select_dispatch_mixed.crexx" 53 3 12 "  return -2"
    ret -2
    .meta "select_dispatch_mixed.mixed_classify.counter"
    .meta "select_dispatch_mixed.mixed_classify.value"
 
 otherwise_if() .locals=7
    .meta "select_dispatch_mixed.otherwise_if"="b" ".int" otherwise_if() "value=.int,probe=.int"
-   .srcstep 117 117 17 "select_dispatch_mixed.crexx" 55 1 31 "otherwise_if: procedure = .int"
+   .srcstep 120 120 17 "select_dispatch_mixed.crexx" 55 1 31 "otherwise_if: procedure = .int"
    numsci 18,1,1
-   .srcstep 98 98 17 "select_dispatch_mixed.crexx" 56 7 19 "  arg value = .int, probe = .int"
-   .meta "select_dispatch_mixed.otherwise_if.value"="b" ".int" a1
-   .srcstep 99 99 17 "select_dispatch_mixed.crexx" 56 21 33 "  arg value = .int, probe = .int"
-   .meta "select_dispatch_mixed.otherwise_if.probe"="b" ".int" a2
+   .srcstep 101 101 17 "select_dispatch_mixed.crexx" 56 7 19 "  arg value = .int, probe = .int"
+   .meta "select_dispatch_mixed.otherwise_if.value"="b" ".int" r1
+   icopy r1,a1
+   .srcstep 102 102 17 "select_dispatch_mixed.crexx" 56 21 33 "  arg value = .int, probe = .int"
+   .meta "select_dispatch_mixed.otherwise_if.probe"="b" ".int" r0
+   icopy r0,a2
    .meta "select_dispatch_mixed.otherwise_if.select_tmp"="b" ".int" r2
-   .srcstep 100 100 6 "select_dispatch_mixed.crexx" 58 3 15 "  select value"
-   .srcstep 101 101 6 "select_dispatch_mixed.crexx" 58 3 15 "  select value"
-   .traceevent "V" 6 "R" "I" "a" 1 101 101 0 "value" ""
-   .traceevent "A" 6 "R" "I" "a" 1 101 101 0 "select_tmp" ""
-   .srcstep 114 114 6 "select_dispatch_mixed.crexx" 58 3 15 "  select value"
-   ieq r3,a1,1
-   .traceevent "O" 4 "R" "B" "r" 3 114 114 0 "" ""
+   .srcstep 103 103 6 "select_dispatch_mixed.crexx" 58 3 15 "  select value"
+   .srcstep 104 104 6 "select_dispatch_mixed.crexx" 58 3 15 "  select value"
+   .traceevent "V" 6 "R" "I" "r" 1 104 104 0 "value" ""
+   .traceevent "A" 6 "R" "I" "r" 1 104 104 0 "select_tmp" ""
+   .srcstep 117 117 6 "select_dispatch_mixed.crexx" 58 3 15 "  select value"
+   ieq r3,r1,1
+   .traceevent "O" 4 "R" "B" "r" 3 117 117 0 "" ""
    brf l322iffalse,r3
-   .srcstep 102 102 17 "select_dispatch_mixed.crexx" 59 17 27 "    when 1 then return 501"
+   .srcstep 105 105 17 "select_dispatch_mixed.crexx" 59 17 27 "    when 1 then return 501"
    ret 501
    br l322ifend
-   .srcstep 115 115 17 "select_dispatch_mixed.crexx" 60 5 9 "    when 2 then return 502"
+   .srcstep 118 118 17 "select_dispatch_mixed.crexx" 60 5 9 "    when 2 then return 502"
 l322iffalse:
-   .srcstep 112 112 6 "select_dispatch_mixed.crexx" 58 3 15 "  select value"
-   ieq r4,a1,2
-   .traceevent "O" 4 "R" "B" "r" 4 112 112 0 "" ""
+   .srcstep 115 115 6 "select_dispatch_mixed.crexx" 58 3 15 "  select value"
+   ieq r4,r1,2
+   .traceevent "O" 4 "R" "B" "r" 4 115 115 0 "" ""
    brf l325iffalse,r4
-   .srcstep 103 103 17 "select_dispatch_mixed.crexx" 60 17 27 "    when 2 then return 502"
+   .srcstep 106 106 17 "select_dispatch_mixed.crexx" 60 17 27 "    when 2 then return 502"
    ret 502
    br l325ifend
-   .srcstep 113 113 17 "select_dispatch_mixed.crexx" 61 5 9 "    when 3 then return 503"
+   .srcstep 116 116 17 "select_dispatch_mixed.crexx" 61 5 9 "    when 3 then return 503"
 l325iffalse:
-   .srcstep 110 110 6 "select_dispatch_mixed.crexx" 58 3 15 "  select value"
-   ieq r5,a1,3
-   .traceevent "O" 4 "R" "B" "r" 5 110 110 0 "" ""
+   .srcstep 113 113 6 "select_dispatch_mixed.crexx" 58 3 15 "  select value"
+   ieq r5,r1,3
+   .traceevent "O" 4 "R" "B" "r" 5 113 113 0 "" ""
    brf l328iffalse,r5
-   .srcstep 104 104 17 "select_dispatch_mixed.crexx" 61 17 27 "    when 3 then return 503"
+   .srcstep 107 107 17 "select_dispatch_mixed.crexx" 61 17 27 "    when 3 then return 503"
    ret 503
    br l328ifend
-   .srcstep 111 111 17 "select_dispatch_mixed.crexx" 62 5 14 "    otherwise"
+   .srcstep 114 114 17 "select_dispatch_mixed.crexx" 62 5 14 "    otherwise"
 l328iffalse:
-   .srcstep 107 107 17 "select_dispatch_mixed.crexx" 63 7 20 "      if probe = 40 then return 540"
-   .traceevent "V" 6 "R" "I" "a" 2 107 107 0 "probe" ""
-   ieq r6,a2,40
-   .traceevent "O" 4 "R" "B" "r" 6 107 107 0 "" ""
+   .srcstep 110 110 17 "select_dispatch_mixed.crexx" 63 7 20 "      if probe = 40 then return 540"
+   .traceevent "V" 6 "R" "I" "r" 0 110 110 0 "probe" ""
+   ieq r6,r0,40
+   .traceevent "O" 4 "R" "B" "r" 6 110 110 0 "" ""
    brf l219iffalse,r6
-   .srcstep 108 108 17 "select_dispatch_mixed.crexx" 63 21 25 "      if probe = 40 then return 540"
-   .srcstep 105 105 17 "select_dispatch_mixed.crexx" 63 26 36 "      if probe = 40 then return 540"
+   .srcstep 111 111 17 "select_dispatch_mixed.crexx" 63 21 25 "      if probe = 40 then return 540"
+   .srcstep 108 108 17 "select_dispatch_mixed.crexx" 63 26 36 "      if probe = 40 then return 540"
    ret 540
    br l219ifend
-   .srcstep 109 109 17 "select_dispatch_mixed.crexx" 64 7 11 "      else return -500"
+   .srcstep 112 112 17 "select_dispatch_mixed.crexx" 64 7 11 "      else return -500"
 l219iffalse:
-   .srcstep 106 106 17 "select_dispatch_mixed.crexx" 64 12 23 "      else return -500"
+   .srcstep 109 109 17 "select_dispatch_mixed.crexx" 64 12 23 "      else return -500"
    ret -500
 l219ifend:
 l328ifend:
 l325ifend:
 l322ifend:
-   .srcstep 116 116 17 "select_dispatch_mixed.crexx" 66 3 14 "  return -501"
+   .srcstep 119 119 17 "select_dispatch_mixed.crexx" 66 3 14 "  return -501"
    ret -501
    .meta "select_dispatch_mixed.otherwise_if.probe"
    .meta "select_dispatch_mixed.otherwise_if.value"

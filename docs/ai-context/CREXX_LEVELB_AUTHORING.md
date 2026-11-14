@@ -518,10 +518,11 @@ Recent observations from the RexxScript evaluator refactor:
   operate on the live receiver, evaluate the callee return expression, then
   assign that returned value into the caller target. The regression test
   `inline_test_mutating_method_scalar_attr_return` covers the ordering duty.
-  Existing receiver-copyback and stale-state paths are compiler defects under
-  the [RECV repair](../../research/level-l/toolchain/PLAN.md#current-action--receiver-and-argument-semantics),
-  not a language requirement. Splitting through a local can diagnose an old
-  implementation without redefining receiver semantics:
+  Receiver copyback is not part of that ordering. The canonical binding repair
+  is tracked under
+  [RECV](../../research/level-l/toolchain/PLAN.md#current-action--receiver-and-argument-semantics).
+  Splitting through a local can diagnose older compiler behavior without
+  redefining receiver semantics:
 
 ```rexx
   next_root = rebalance(root)
@@ -555,8 +556,8 @@ optional reference. The owning validator is `compiler/rxcp_val_type.c`.
 
 For getters on a large owner, inspect the bootstrap RXAS: the receiver remains
 live even when the body only reads it, and a defensive whole-receiver COPY is
-not required. An implicit-self inline that materializes the complete receiver
-is an implementation repair, not a const/getter contract. An explicit local
+not required. An implicit-self inline that unnecessarily materializes the complete
+receiver is a compiler defect, not a const/getter contract. An explicit local
 `owner_ref = reference self; owner = dereference owner_ref`, followed by the
 central getter through `owner`, can preserve the borrow and avoid that COPY.
 Keep both assignments in the same lexical scope and verify the emitted shape.

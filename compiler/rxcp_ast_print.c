@@ -749,7 +749,12 @@ void rxcp_print_ast_recursive(ASTNode *node, int indent) {
     for (i = 0; i < indent; i++) fprintf(stderr, "  ");
     fprintf(stderr, "%s : \"", ast_ndtp(node->node_type));
     prt_unex(stderr, node->node_string, (int)node->node_string_length);
-    fprintf(stderr, "\" (%d:%d) [Type: %s]\n", node->line, node->column, type_nm(node->value_type));
+    fprintf(stderr, "\" (%d:%d) [Type: %s]", node->line, node->column, type_nm(node->value_type));
+    if (node->flow_skip_assignment_store) fprintf(stderr, " [NR26 skip-store]");
+    if (node->flow_substitute_symbol) {
+        fprintf(stderr, " [NR26 source: %s]", node->flow_substitute_symbol->name);
+    }
+    fprintf(stderr, "\n");
 
     ASTNode *child = node->child;
     while (child) {

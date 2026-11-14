@@ -68,7 +68,6 @@ static Symbol *inline_find_instance_source_symbol(ASTNode *proc_def);
 static int inline_callable_is_method(ASTNode *proc_def);
 static int inline_symbol_writes_class_attribute(Symbol *symbol);
 static int inline_subtree_reads_class_attribute(ASTNode *node);
-static int inline_sibling_list_reads_class_attribute(ASTNode *node);
 static int inline_assembler_has_unsupported_aliasing(ASTNode *node);
 static int inline_assembler_has_unsupported_effect(ASTNode *node);
 static int inline_proc_has_procedure_expose(ASTNode *node);

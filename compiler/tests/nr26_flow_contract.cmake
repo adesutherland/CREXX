@@ -53,6 +53,66 @@ function(assert_count variable pattern expected description)
     endif()
 endfunction()
 
+# F3 measures copies inside the body, separately from VALUE ingress. Remove
+# only a copy in an authored ARG section whose destination uniquely names the
+# corresponding private formal. Ambiguous metadata is a test failure.
+function(separate_value_entry_copies input_variable)
+    string(REPLACE "\n" ";" lines "${${input_variable}}")
+    set(in_arg FALSE)
+    set(formal_names)
+    set(formal_registers)
+    set(formal_arguments)
+    set(copied_formals)
+    set(body "")
+    foreach(line IN LISTS lines)
+        string(TOLOWER "${line}" lower_line)
+        if(lower_line MATCHES "^[ \t]*[.]srcstep ")
+            set(in_arg FALSE)
+            if(lower_line MATCHES [=["[ \t]*arg[ \t].*"$]=])
+                set(in_arg TRUE)
+                string(REGEX MATCH [=["[ \t]*arg[ \t]+([^"]*)"$]=] arg_clause "${lower_line}")
+                string(REGEX MATCHALL "[a-z_][a-z0-9_]*[ \t]*=" declarations "${CMAKE_MATCH_1}")
+                set(argument_names)
+                foreach(declaration IN LISTS declarations)
+                    string(REGEX REPLACE "[ \t]*=$" "" argument_name "${declaration}")
+                    list(APPEND argument_names "${argument_name}")
+                endforeach()
+            endif()
+        endif()
+        if(in_arg AND line MATCHES [=[^[ \t]*[.]meta "([^"]+)"="b" "[^"]+" (r[0-9]+)$]=])
+            set(formal_name "${CMAKE_MATCH_1}")
+            set(formal_register "${CMAKE_MATCH_2}")
+            string(REGEX REPLACE "^.*[.]" "" formal_leaf "${formal_name}")
+            list(FIND argument_names "${formal_leaf}" argument_position)
+            if(argument_position GREATER_EQUAL 0)
+                if(formal_name IN_LIST formal_names OR formal_register IN_LIST formal_registers)
+                    message(FATAL_ERROR "Ambiguous private ARG metadata in ${input_variable}: ${line}")
+                endif()
+                math(EXPR formal_argument "${argument_position} + 1")
+                list(APPEND formal_names "${formal_name}")
+                list(APPEND formal_registers "${formal_register}")
+                list(APPEND formal_arguments "${formal_argument}")
+            endif()
+        endif()
+        if(in_arg AND line MATCHES [=[^[ \t]*[ifd]copy (r[0-9]+),a([1-9][0-9]*)$]=])
+            set(formal_register "${CMAKE_MATCH_1}")
+            set(argument_index "${CMAKE_MATCH_2}")
+            list(FIND formal_registers "${formal_register}" formal_index)
+            if(formal_index LESS 0)
+                message(FATAL_ERROR "Unmapped private ARG copy in ${input_variable}: ${line}")
+            endif()
+            list(GET formal_arguments ${formal_index} expected_index)
+            if(NOT argument_index EQUAL expected_index OR formal_register IN_LIST copied_formals)
+                message(FATAL_ERROR "Unmapped or duplicate private ARG copy in ${input_variable}: ${line}")
+            endif()
+            list(APPEND copied_formals "${formal_register}")
+            continue()
+        endif()
+        string(APPEND body "${line}\n")
+    endforeach()
+    set(${input_variable} "${body}" PARENT_SCOPE)
+endfunction()
+
 function(assemble_flow image)
     execute_process(
             COMMAND "${RXAS}" -o "${WORK_DIR}/${image}.rxbin"
@@ -117,6 +177,14 @@ foreach(image IN ITEMS nr26_opt nr26_noopt)
     extract_procedure(${image} deadCopy deadEffect ${image}_dead_copy)
     extract_procedure(${image} deadEffect incrementCounter ${image}_dead_effect)
     extract_procedure(${image} incrementCounter __rxtrace_handler ${image}_increment_counter)
+
+    foreach(body IN ITEMS copy_straight copy_branch_same copy_source_overwrite
+                          copy_source_overwrite_used copy_source_compute_used
+                          copy_join_different copy_loop_stable copy_loop_backedge_kill
+                          copy_dispatch_selector copy_float copy_boolean
+                          copy_promotion_live copy_promotion_dead dead_copy dead_effect)
+        separate_value_entry_copies(${image}_${body})
+    endforeach()
 endforeach()
 
 # F1 positives: every path to each first read has a safe scalar write.
@@ -154,10 +222,10 @@ foreach(block IN ITEMS nr26_opt_arg_conditional nr26_opt_arg_loop_zero
                  "${block} required entry copy")
 endforeach()
 
-# A semantically writable formal may still share the incoming slot when every
-# physical write is an elided exact copy. A computed write remains private.
-assert_count(nr26_opt_arg_read_then_write "\n[ \t]+icopy [arg][0-9]+,a1\n" 0
-             "copy-forwarded formal incoming-slot share")
+# A plain formal owns its entry value even when later exact copy stores are
+# elided. The read before replacement requires its private-formal entry copy.
+assert_count(nr26_opt_arg_read_then_write "\n[ \t]+icopy [arg][0-9]+,a1\n" 1
+             "copy-forwarded formal private entry value")
 
 # `-n` is the untouched reference path for both production transformations.
 foreach(block IN ITEMS nr26_noopt_local_straight nr26_noopt_local_branch_both
@@ -220,17 +288,17 @@ assert_count(nr26_opt_copy_promotion_dead "\n[ \t]+icopy " 0
 # source value is itself a copy, later source reads can use the replacement
 # register too. A computed overwrite still kills the old equality. Different
 # branch sources do not meet.
-assert_count(nr26_noopt_copy_source_overwrite "\n[ \t]+icopy " 3
+assert_count(nr26_noopt_copy_source_overwrite "\n[ \t]+icopy " 2
              "source-overwrite no-opt reference")
 assert_count(nr26_opt_copy_source_overwrite "\n[ \t]+icopy " 0
              "dead-source-write fixed-point propagation")
-assert_count(nr26_noopt_copy_source_overwrite_used "\n[ \t]+icopy " 3
+assert_count(nr26_noopt_copy_source_overwrite_used "\n[ \t]+icopy " 2
              "reused source-overwrite no-opt reference")
 assert_count(nr26_opt_copy_source_overwrite_used "\n[ \t]+icopy " 0
              "two-value fixed-point propagation")
-assert_count(nr26_noopt_copy_source_compute_used "\n[ \t]+icopy " 2
+assert_count(nr26_noopt_copy_source_compute_used "\n[ \t]+icopy " 1
              "computed source-overwrite no-opt reference")
-assert_count(nr26_opt_copy_source_compute_used "\n[ \t]+icopy " 2
+assert_count(nr26_opt_copy_source_compute_used "\n[ \t]+icopy " 1
              "computed source-overwrite equality kill")
 assert_count(nr26_noopt_copy_join_different "\n[ \t]+icopy " 2
              "different-source join no-opt reference")
@@ -250,11 +318,19 @@ assert_count(nr26_opt_dead_effect "\n[ \t]+call " 1
 
 # TRACE keeps the authored target name while reading the proved-equal source
 # register. No synthetic trace suppression is used to obtain the copy saving.
+string(REGEX MATCHALL [=[[.]meta "nr26_flow_analysis[.]copystraight[.]source"="b" "[^"]+" r[0-9]+]=]
+       source_bindings "${nr26_opt_copy_straight}")
+list(LENGTH source_bindings source_binding_count)
+if(NOT source_binding_count EQUAL 1)
+    message(FATAL_ERROR "copyStraight requires one private source-formal binding")
+endif()
+string(REGEX MATCH " r([0-9]+)$" source_register "${source_bindings}")
+set(source_register "${CMAKE_MATCH_1}")
 assert_count(nr26_opt_copy_straight
-             "\\.traceevent \"A\"[^\n]*\"a\" 1 [^\n]*\"value\""
+             "[.]traceevent \"A\"[^\n]*\"r\" ${source_register} [^\n]*\"value\""
              1 "copy assignment TRACE retarget")
 assert_count(nr26_opt_copy_straight
-             "\\.traceevent \"V\"[^\n]*\"a\" 1 [^\n]*\"value\""
+             "[.]traceevent \"V\"[^\n]*\"r\" ${source_register} [^\n]*\"value\""
              1 "copy read TRACE retarget")
 
 foreach(image IN ITEMS nr26_opt nr26_noopt)

@@ -85,13 +85,14 @@ tailCount() .locals=2
    .srcstep 15 15 17 "inline_test_vararg.crexx" 15 1 28 "tailCount: procedure = .int"
    numsci 18,1,1
    .srcstep 12 12 17 "inline_test_vararg.crexx" 16 7 18 "  arg base = .int, ... = .int"
-   .meta "inline_test_vararg.tailcount.base"="b" ".int" a1
+   .meta "inline_test_vararg.tailcount.base"="b" ".int" r0
+   icopy r0,a1
    .srcstep 13 13 17 "inline_test_vararg.crexx" 16 20 30 "  arg base = .int, ... = .int"
    .srcstep 14 14 17 "inline_test_vararg.crexx" 17 3 20 "  return base + arg[]"
-   .traceevent "V" 6 "R" "I" "a" 1 14 14 0 "base" ""
+   .traceevent "V" 6 "R" "I" "r" 0 14 14 0 "base" ""
    icopy r1,a0
    isub r1,r1,1
-   iadd r1,a1,r1
+   iadd r1,r0,r1
    .traceevent "O" 4 "R" "I" "r" 1 14 14 0 "" ""
    ret r1
    .meta "inline_test_vararg.tailcount.base"
@@ -101,15 +102,16 @@ secondOnly() .locals=3
    .srcstep 19 19 17 "inline_test_vararg.crexx" 19 1 29 "secondOnly: procedure = .int"
    numsci 18,1,1
    .srcstep 16 16 17 "inline_test_vararg.crexx" 20 7 18 "  arg base = .int, ... = .int"
-   .meta "inline_test_vararg.secondonly.base"="b" ".int" a1
+   .meta "inline_test_vararg.secondonly.base"="b" ".int" r0
+   icopy r0,a1
    .srcstep 17 17 17 "inline_test_vararg.crexx" 20 20 30 "  arg base = .int, ... = .int"
    .srcstep 18 18 17 "inline_test_vararg.crexx" 21 3 22 "  return base + arg[2]"
-   .traceevent "V" 6 "R" "I" "a" 1 18 18 0 "base" ""
+   .traceevent "V" 6 "R" "I" "r" 0 18 18 0 "base" ""
    icopy r1,a0
    isub r1,r1,1
    ichkrng 2,1,r1
    linkarg r1,3
-   iadd r2,a1,r1
+   iadd r2,r0,r1
    unlink r1
    .traceevent "O" 4 "R" "I" "r" 2 18 18 0 "" ""
    ret r2
@@ -131,20 +133,21 @@ logSecond() .locals=3
    .srcstep 27 27 17 "inline_test_vararg.crexx" 27 1 28 "logSecond: procedure = .int"
    numsci 18,1,1
    .srcstep 23 23 17 "inline_test_vararg.crexx" 28 7 18 "  arg base = .int, ... = .int"
-   .meta "inline_test_vararg.logsecond.base"="b" ".int" a1
+   .meta "inline_test_vararg.logsecond.base"="b" ".int" r0
+   icopy r0,a1
    .srcstep 24 24 17 "inline_test_vararg.crexx" 28 20 30 "  arg base = .int, ... = .int"
    .srcstep 25 25 17 "inline_test_vararg.crexx" 29 3 19 "  say base + arg[2]"
-   .traceevent "V" 6 "R" "I" "a" 1 25 25 0 "base" ""
+   .traceevent "V" 6 "R" "I" "r" 0 25 25 0 "base" ""
    icopy r1,a0
    isub r1,r1,1
    ichkrng 2,1,r1
    linkarg r1,3
-   iadd r2,a1,r1
+   iadd r2,r0,r1
    unlink r1
    itos r2
    .traceevent "O" 4 "R" "S" "r" 2 25 25 0 "" ""
    say r2
    .srcstep 26 26 17 "inline_test_vararg.crexx" 30 3 14 "  return base"
-   .traceevent "V" 6 "R" "I" "a" 1 26 26 0 "base" ""
-   ret a1
+   .traceevent "V" 6 "R" "I" "r" 0 26 26 0 "base" ""
+   ret r0
    .meta "inline_test_vararg.logsecond.base"

@@ -22,13 +22,13 @@ main() .locals=4
    .traceevent "A" 6 "R" "O" "r" 0 2 2 0 "box" ""
    .srcstep 3 3 17 "inline_test_object_writable_arg.crexx" 6 3 22 "  say replaceBox(box)"
    .traceevent "V" 6 "R" "O" "r" 0 3 3 0 "box" ""
-   settp r0,256
-   call1 r3,replaceBox(),r0
+   copy r2,r0
+   settp r2,768
+   call1 r3,replaceBox(),r2
    .traceevent "F" 4 "R" "S" "r" 3 3 3 0 "replacebox" ""
    say r3
    .srcstep 4 4 17 "inline_test_object_writable_arg.crexx" 7 3 18 "  say box.getName()"
    .traceevent "V" 6 "R" "O" "r" 0 4 4 0 "box" ""
-   settp r0,256
    call1 r1,§inline_test_object_writable_arg.box.getname(),r0
    .traceevent "F" 4 "R" "S" "r" 1 4 4 0 "getname" ""
    say r1
@@ -59,7 +59,6 @@ l26d:
    .traceevent "A" 6 "R" "O" "r" 0 9 9 0 "value" ""
    .srcstep 10 10 17 "inline_test_object_writable_arg.crexx" 14 3 23 "  return value.getName()"
    .traceevent "V" 6 "R" "O" "r" 0 10 10 0 "value" ""
-   settp r0,256
    call1 r3,§inline_test_object_writable_arg.box.getname(),r0
    .traceevent "F" 4 "R" "S" "r" 3 10 10 0 "getname" ""
    ret r3
@@ -73,12 +72,18 @@ l26d:
    setobjtype r1,"inline_test_object_writable_arg.box"
    numsci 18,1,1
    .srcstep 12 12 17 "inline_test_object_writable_arg.crexx" 20 9 26 "    arg initial = .string"
-   .meta "inline_test_object_writable_arg.box.§factory.initial"="b" ".string" a1
+   .meta "inline_test_object_writable_arg.box.§factory.initial"="b" ".string" r0
    .meta "inline_test_object_writable_arg.box.§factory.§factory"="b" ".box" r1
+   brtpandt l45c,a1,512
+   scopy r0,a1
+   br l45d
+l45c:
+   swap r0,a1
+l45d:
    .srcstep 13 13 17 "inline_test_object_writable_arg.crexx" 21 5 19 "    name = initial"
-   .traceevent "V" 6 "R" "S" "a" 1 13 13 0 "initial" ""
+   .traceevent "V" 6 "R" "S" "r" 0 13 13 0 "initial" ""
    linkattr1 r2,r1,1
-   scopy r2,a1
+   scopy r2,r0
    unlink r2
    .srcstep 14 14 17 "inline_test_object_writable_arg.crexx" 22 5 11 "    return"
    .traceevent "V" 6 "R" "O" "r" 1 14 14 0 "§factory" ""

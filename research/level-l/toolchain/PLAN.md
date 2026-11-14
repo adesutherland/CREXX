@@ -57,10 +57,12 @@ establish that future design.
 
 ## Current action — live method receivers and value arguments
 
-**Current — approved compiler repair; implementation and qualification open.**
-Repair the legacy typed compiler and already-admitted research lowerings to
-implement one language contract, preserving evaluation order and useful code
-quality. This action starts from `7536331f3`; it does not reopen the general
+**Correctness baseline done — actual-tool performance follow-up current.**
+The reviewed local legacy-compiler and admitted-research baseline implements
+one language contract, preserving evaluation order and useful code quality.
+AC01–07 and STEP01–05 close only that selected correctness increment; AC08–10
+and STEP06–09 remain open, with performance repair preceding typed attribute
+implementation. This action starts from `7536331f3`; it does not reopen the general
 RXAS inliner or the qualified AGCOPY increment. AGCOPY still implements authored
 assembly COPY semantics: an explicit value snapshot remains a snapshot.
 
@@ -81,9 +83,11 @@ mutated through a method or child alias; explicit references and native handles
 retain their declared sharing/value semantics. Required source/TRACE, checks,
 errors, lifetimes and VM-owned signal behavior stay in their authored order.
 
-The edit duty is compiler lowering, not a new runtime value ABI, ISA, language
-syntax, copy-on-write design or proof solver. The weakest facts are the formal's
-value/EXPOSE category and the once-evaluated actual's value or selected locator.
+The initial edit duty is compiler lowering, not a new runtime value ABI, language
+syntax, copy-on-write design or proof solver. The separately selected typed
+attribute ISA phase follows the actual-tool performance repair below. The
+weakest facts are the formal's value/EXPOSE category and the once-evaluated
+actual's value or selected locator.
 Independent targets must retain real calls where used, pass receivers as live
 storage, and materialize plain values before a later actual or exposed alias
 can change them; fresh owned expression results may already supply that value.
@@ -104,27 +108,115 @@ local/hand harness gains one scalar alias-order control. Research C retains
 its separate immediate argument-packet semantics. Rebuild/replay those admitted
 consumers without claiming research method/object support.
 
+**Selected internal Classic ingress repair.** Native `levelc_body_args` passes
+the mutable `.RexxActivationArguments` activation shared with its generated
+caller. The body writes `setReturnValue`, and that caller reads the same
+activation's return-presence/result state. Its third formal therefore uses
+the canonical live EXPOSE mode (`VAR_REFERENCE` plus `is_ref_arg`), rather than
+an ordinary value snapshot. Keep argument count/shape, pool/config references,
+entry scalar and ISA unchanged. The public packet-provider ingress has a
+separate value/disposable protocol and is unchanged. Research C already uses
+checked context references and returned result packets; no analogous product
+repair is selected. This is an approved internal backend correction within
+RECV, not a Classic source-language or native frontend feature. The selected
+correctness qualification is complete under AC02/03/05.
+
+The affected native copy-transfer analysis must describe the effective RHS
+after an existing read substitution, while retaining the authored assignment
+target. Otherwise an elided capture can remain a false source of later reads.
+Use the existing inline-call arithmetic regression and held debug-AST markers
+to qualify this shared correction; no separate inliner proof or new fact is
+needed.
+
+**Selected compiler-exit output-builder corrections.** Within the bounded
+`compiler/exits` audit, VOID helpers that mutate caller-owned output builders
+must expose those builders: `Trace.addTraceHelpers(plan)`,
+`Trace.addTraceActivation(result)`, `Address.maybe_add_implicit_warning(result)`
+and the dormant `Substr.new_variable(plan)`. Their intended output is the
+caller's updated plan/result, not a discarded private snapshot. Change only
+those four formals to EXPOSE; read-only inputs and builders that return their
+updated value retain VALUE mode. Reuse existing active TRACE/ADDRESS controls;
+the dormant helper adds no new test or language/API scope. The selected
+correctness qualification is complete under AC02/05.
+
+**Selected inline EXPOSE binding correction.** Every mapped inline EXPOSE
+formal denotes the canonical once-selected actual cell, including cloned
+nested receiver aliases. A direct actual symbol needs no new runtime binding.
+For a complex actual with a concrete nested-alias consumer, materialize the
+selected locator and use canonical generated LINK at its evaluation frontier.
+Ordinary AST reads retain their reconstructible actual locator; the mapped
+formal binding also serves nested alias fields. Existing generated-node and
+cloned `is_arg`/`is_ref_arg` flags reconstruct scoped UNLINK during emission,
+including the existing I7 transport; no new metadata is needed. Do not ENDLIFE
+caller storage, reselect the locator, copy back or add a proof mechanism.
+Complex actuals without such a consumer keep their existing path. Arbitrary
+alias graphs and the existing exporter LINK/UNLINK exclusions remain outside
+the supported transport. The selected correctness qualification is complete
+under AC02/04/05. Retained helpers under the existing strict-improvement and
+profitability policy remain current emitted cost, not necessary receiver
+semantics or a new gate. Existing unsupported payload/layout/export boundaries
+remain explicit; this repair does not reopen them.
+
+**Selected order — actual-tool regression, then typed attribute access.**
+First retest the latest frozen coherent compiler/library images on the exact
+unchanged actual-tool workload and valid profiling-off Release baseline; an
+earlier candidate's result is not the final repair verdict. If the regression
+persists, connect source/emitted COPY sites and required passing modes to
+bounded profiler counts, logical bytes, containing procedures and ordinary CPU
+evidence before selecting a causal repair. Preserve VALUE snapshots and LIVE
+bindings; do not restore the weak read-only borrowing shortcut. Shared L APIs
+that document an immutable borrowed owner but accept an ordinary object are a
+hypothesis, not an established cause: any EXPOSE correction needs the actual
+ownership/lifetime contract and attributable copy evidence, not a blanket
+signature rewrite.
+
+After that repair and its accepted comparison, introduce the user-selected
+one-based `igetattr1`/`fgetattr1`/`sgetattr1` and
+`isetattr1`/`fsetattr1`/`ssetattr1` family with compiler emission. Review the exact
+shared catalogue/VM contract before product edits: operand ordering,
+register/literal indexes, typed SET literals, strict before-write bounds with
+explicit growth, component-only transfer without LINK, and alias behavior
+including destination equal to object. Settle string bytes/metrics,
+normalization, status and private-cache effects explicitly rather than blindly
+copying private flags. The existing `isetattr1` contract stays intact. A Level L
+RXAS rewrite is optional and requires evidence beyond direct compiler emission.
+The existing PERF-ISA-01 ledger records the family, not a competing plan.
+
+Native production performance edits retain the first-verdict sequence: minimum
+focused correctness, freeze, profiling-off Release comparison, then Adrian's
+verdict before further tuning/closeout. Level L research-only work retains its
+formal-performance exception; the explicitly required unchanged-input checkpoint
+still applies. No wider campaign, value ABI change or general speedup is
+selected by this ordering. Report measurements in conversation, not Git.
+
 ### Stable receiver/argument acceptance
 
 | Criterion | Observable condition and verification |
 |---|---|
-| **RECV-AC01 — owning contract** | Language, architecture/authoring and compiler-inlining docs consistently distinguish live METHOD/EXPOSE storage from ordinary value capture, including aliases, whole replacement, nested owned mutation and legal signals. Read-only or informal getter naming is no const guarantee. **Todo.** |
-| **RECV-AC02 — legacy lowering** | Ordinary and supported inline/imported typed calls preserve the contract and actual evaluation order. `snapshotThenIncrement(value,value)` at value 7 yields **78**, and a plain `.Box` formal mutated by its method leaves the caller's name **seed**. METHOD/EXPOSE receivers observe live replacement and mutation. **Todo.** |
-| **RECV-AC03 — admitted research paths** | Source audit names the existing research capabilities and owners; applicable value/EXPOSE/call lowerings obey the same contract. Unsupported method/class syntax remains unsupported, with no fabricated implementation or qualification. **Todo.** |
-| **RECV-AC04 — independent semantics and emission** | Reviewed maintained source/hand targets establish evaluation-time scalar and aggregate snapshots, receiver/EXPOSE liveness, nested isolation, evaluate-once selection, alias/signal observations and declared reference/handle sharing. Representative RXAS removes unnecessary receiver COPY/copyback while preserving required plain-value captures, child ownership, guards and metadata; captured compiler output is not an oracle. **Todo.** |
-| **RECV-AC05 — affected finite QA** | Coordinator-owned checks cover changed legacy ordinary/inlined and admitted research routes, relevant imports and existing regressions, including negative/state/cleanup duties. Correct stale goldens from independently stated semantics; retain material wrong values/errors as defects. No uncommissioned compiler/platform/sanitizer matrix. **Todo.** |
-| **RECV-AC06 — early practical comparison** | After minimum correctness and source/emitted review, compare the unchanged representative receiver workload with a valid frozen baseline using profiling-off Release and one fixed VM/pipeline. Distinguish useful program runtime, preparation/tool cost, memory and structural COPY counts; report adverse/noisy results and any mandatory value-copy cost before further work. This required correctness repair commissions no discretionary production algorithm/cache tuning or broader performance qualification. A separate production optimization or proposed regression tradeoff invokes its owning verdict policy; the approved correctness/docs/test work needs no additional permission gate. **Todo.** |
-| **RECV-AC07 — reviewed local delivery** | Freeze the coherent native/research/docs/fixture scope, reuse valid affected checks, preserve all eight unrelated inliner WIP paths, review and make the authorized local commit. Broader delivery/publication and unrelated language/ISA changes remain outside this repair. **Todo.** |
+| **RECV-AC01 — owning contract** | Language, architecture/authoring and compiler-inlining docs consistently distinguish live METHOD/EXPOSE storage from ordinary value capture, including aliases, whole replacement, nested owned mutation and legal signals. Read-only or informal getter naming is no const guarantee. **Done for the reviewed local correctness baseline.** |
+| **RECV-AC02 — legacy lowering** | Ordinary and supported inline/imported typed calls preserve the contract and actual evaluation order. `snapshotThenIncrement(value,value)` at value 7 yields **78**, and a plain `.Box` formal mutated by its method leaves the caller's name **seed**. METHOD/EXPOSE receivers observe live replacement and mutation. **Done for the reviewed local correctness baseline.** |
+| **RECV-AC03 — admitted research paths** | Source audit names the existing research capabilities and owners; applicable value/EXPOSE/call lowerings obey the same contract. Unsupported method/class syntax remains unsupported, with no fabricated implementation or qualification. **Done for the admitted-profile audit and selected local correctness checks.** |
+| **RECV-AC04 — independent semantics and emission** | Reviewed maintained source/hand targets establish evaluation-time scalar and aggregate snapshots, receiver/EXPOSE liveness, nested isolation, evaluate-once selection, alias/signal observations and declared reference/handle sharing. Representative RXAS removes unnecessary receiver COPY/copyback while preserving required plain-value captures, child ownership, guards and metadata; captured compiler output is not an oracle. Equivalent injective register renaming and lower frame extents preserve that oracle. **Done for the reviewed local correctness baseline.** |
+| **RECV-AC05 — affected finite QA** | Coordinator-owned checks cover changed legacy ordinary/inlined and admitted research routes, relevant imports and existing regressions, including negative/state/cleanup duties. Stale goldens are corrected from independent semantics, without weakening material value/error observations. **Done for the selected local correctness baseline; no whole-suite, CI, installation, platform or SAN claim.** |
+| **RECV-AC06 — early practical comparison** | The required profiling-off Release receiver and initial actual-tool comparisons are reported, with useful runtime, preparation/tool cost, memory and structural copies kept distinct. Receiver improvement does not establish a general boost; the adverse initial actual-tool result has no established cause. **Done for the initial reporting checkpoint only.** The latest frozen actual-tool retest and causal repair remain open under AC08. |
+| **RECV-AC07 — reviewed local delivery** | The coherent native/research/docs/fixture correctness scope is frozen and reviewed for atomic authorized local delivery, reusing valid affected checks and preserving all eight unrelated inliner WIP paths. **Done for the reviewed local correctness baseline.** This increment does not close AC08–10, wider publication or unrelated language/ISA scope. |
+| **RECV-AC08 — actual-tool performance repair** | Retest the latest frozen exact workload first. Establish any remaining regression's source-to-runtime cause using bounded copy/call/byte evidence and ordinary execution attribution; repair it without weakening VALUE/LIVE semantics. If current source no longer reproduces it, report that recovery without inventing a cause or further repair. Independently correct output/status and resource ledgers accompany the same-input profiling-off Release comparison and owning verdict. No blanket EXPOSE conversion or unsupported CPU attribution. **Todo.** |
+| **RECV-AC09 — typed attribute contract and implementation** | After AC08, source-review the exact six-mnemonic contract, then implement the shared opcode/catalogue/assembler/VM family and compiler emission. Independent hand controls cover component preservation, literal/register forms, bounds with no failure writes, aliases, string/status semantics and required observations; affected code-quality/runtime checks pass. Preserve the existing setter contract and exclude an unrelated ISA expansion. **Todo.** |
+| **RECV-AC10 — integrated follow-up delivery** | After AC08/09 and their applicable first Release verdicts, review and qualify the selected integration, reconcile owning docs/ledger and make the authorized local delivery. Include an L RXAS rewrite only if demonstrated useful and separately recorded within this action. No general performance, platform or release claim follows from the bounded checks. **Todo.** |
 
 ### Stable receiver/argument steps
 
 | Step | State, dependency and criteria served |
 |---|---|
-| **RECV-STEP01** | **Current:** coordinator approved the canonical passing-mode contract checkpoint; existing research capabilities/owners are audited. Complete the owning-doc reconciliation and independent design review without claiming implementation QA. Serves AC01–04/07. |
-| **RECV-STEP02** | **Todo:** repair the legacy ordinary-call and supported inline/imported lowering using existing value and locator mechanisms; review the first representative source/RXAS against the hand target. Depends STEP01; serves AC02/04. |
-| **RECV-STEP03** | **Todo:** repair only audited admitted research paths, retaining explicit unsupported boundaries and one shared semantic contract. Depends STEP01; serves AC03/04. |
-| **RECV-STEP04** | **Todo:** coordinator runs minimum affected correctness, then reports the early unchanged-input practical comparison and costs. No broader performance campaign is selected; any separate optimization/tradeoff follows its owning policy. Depends STEP02/03; serves AC04–06. |
-| **RECV-STEP05** | **Todo:** batch material repairs and selected remaining affected checks, reconcile owning docs/limits, freeze and review the authorized local commit. Depends STEP04; serves AC01–07 without claiming broader replacement or publication. |
+| **RECV-STEP01** | **Done for the correctness baseline:** canonical passing-mode checkpoint approved, research capabilities/owners audited, owning docs reconciled and independent design reviewed. Serves AC01–04/07. |
+| **RECV-STEP02** | **Done for the correctness baseline:** legacy ordinary and supported inline/imported lowering repaired with existing value/locator mechanisms; representative source/RXAS reviewed against independent targets. Depends STEP01; serves AC02/04. |
+| **RECV-STEP03** | **Done for admitted profiles:** research scalar controls and internal Classic activation ingress qualified without adding unsupported research syntax. Depends STEP01; serves AC03/04. |
+| **RECV-STEP04** | **Done for the initial checkpoint:** selected correctness checks and early unchanged-input comparisons reported, including the adverse actual-tool observation without a general boost or causal claim. Depends STEP02/03; serves AC04–06. |
+| **RECV-STEP05** | **Done for reviewed local correctness delivery:** material repairs, affected checks, independent golden review, owning docs/limits and coherent scope are frozen for the atomic authorized local commit. Depends STEP04; serves AC01–07. Performance/ISA follow-up and wider publication remain open. |
+| **RECV-STEP06** | **Todo:** retest the latest frozen exact actual-tool workload before using older candidate timings; if still adverse, reconcile bounded profiler counts/bytes/procedure attribution with emitted sites and profiling-off CPU evidence. Depends the coherent correctness freeze; serves AC08. |
+| **RECV-STEP07** | **Todo:** for a remaining regression, record the attributable cause and narrow owner repair, preserve canonical VALUE/LIVE and independent controls, then run minimum focused correctness and the owning first Release comparison/verdict. If STEP06 already establishes recovery, retain current source and report its bounded qualification. Depends STEP06; serves AC08. |
+| **RECV-STEP08** | **Todo:** source-review/freeze the typed attribute family contract, then implement shared catalogue/VM/assembler and compiler emission with independent hand controls. Depends accepted STEP07; serves AC09. No typed ISA product edit precedes that ordering. |
+| **RECV-STEP09** | **Todo:** apply the applicable minimum correctness/first Release verdict sequence, then finish affected integration/docs/local delivery. Consider an L RXAS rewrite only from evidence; otherwise retain direct compiler emission alone. Depends STEP08; serves AC09/10. |
 
 <a id="current-action--aggregate-copy-optimization"></a>
 

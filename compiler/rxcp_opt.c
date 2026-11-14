@@ -2604,15 +2604,9 @@ void propagate_explicit_constants(Context *context) {
     }
 }
 
-/* Step 2
- * - Mark pass-by-value formals that are provably read-only so the emitter can
- *   reuse the incoming argument register instead of materialising a defensive
- *   local copy.
- *
- * This is semantic copy elision, not a type-based shortcut and not a change to
- * pass-by-reference semantics: writable by-value formals must still get an
- * isolated local register.
- */
+/* Step 2: record read-only formal effects for summaries. This is not passing
+ * mode or snapshot ownership: every ordinary actual still captures a value,
+ * and only EXPOSE/implicit receivers retain caller storage. */
 static walker_result opt2_walker(walker_direction direction,
                                  ASTNode* node,
                                  void *pload) {
@@ -2645,8 +2639,7 @@ static walker_result opt2_walker(walker_direction direction,
                             break;
                         }
                     }
-                    /* A read-only by-value formal can safely share the incoming
-                     * argument register in both no-opt and opt builds. */
+                    /* This effect hint does not authorize caller aliasing. */
                     if (is_constant) node->is_const_arg = 1;
                 }
             }

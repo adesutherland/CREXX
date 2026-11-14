@@ -40,10 +40,12 @@ forwardPair() .locals=4
    .srcstep 9 9 17 "inline_test_array_return_temp.crexx" 10 1 33 "forwardPair: procedure = .int[2]"
    numsci 18,1,1
    .srcstep 7 7 17 "inline_test_array_return_temp.crexx" 11 7 18 "  arg seed = .int"
-   .meta "inline_test_array_return_temp.forwardpair.seed"="b" ".int" a1
+   .meta "inline_test_array_return_temp.forwardpair.seed"="b" ".int" r0
+   icopy r0,a1
    .srcstep 8 8 17 "inline_test_array_return_temp.crexx" 12 3 25 "  return buildPair(seed)"
-   .traceevent "V" 6 "R" "I" "a" 1 8 8 0 "seed" ""
-   call1 r3,buildPair(),a1
+   .traceevent "V" 6 "R" "I" "r" 0 8 8 0 "seed" ""
+   icopy r2,r0
+   call1 r3,buildPair(),r2
    .traceevent "F" 4 "R" "I" "r" 3 8 8 0 "buildpair" ""
    ret r3
    .meta "inline_test_array_return_temp.forwardpair.seed"
@@ -53,20 +55,21 @@ buildPair() .locals=4
    .srcstep 15 15 17 "inline_test_array_return_temp.crexx" 14 1 31 "buildPair: procedure = .int[2]"
    numsci 18,1,1
    .srcstep 10 10 17 "inline_test_array_return_temp.crexx" 15 7 18 "  arg seed = .int"
-   .meta "inline_test_array_return_temp.buildpair.seed"="b" ".int" a1
+   .meta "inline_test_array_return_temp.buildpair.seed"="b" ".int" r1
+   icopy r1,a1
    .meta "inline_test_array_return_temp.buildpair.pair"="b" ".int[2]" r0
    .srcstep 11 11 17 "inline_test_array_return_temp.crexx" 16 3 16 "  pair = .int[2]"
    null r0
    .srcstep 12 12 17 "inline_test_array_return_temp.crexx" 17 3 17 "  pair[1] = seed"
    setattrs r0,2
-   isetattr1 r0,1,a1
-   .traceevent "V" 6 "R" "I" "a" 1 12 12 0 "seed" ""
-   .traceevent "A" 6 "R" "I" "a" 1 12 12 0 "pair" ""
+   isetattr1 r0,1,r1
+   .traceevent "V" 6 "R" "I" "r" 1 12 12 0 "seed" ""
+   .traceevent "A" 6 "R" "I" "r" 1 12 12 0 "pair" ""
    .srcstep 13 13 17 "inline_test_array_return_temp.crexx" 18 3 21 "  pair[2] = seed + 1"
    setattrs r0,2
    linkattr1 r2,r0,2
-   .traceevent "V" 6 "R" "I" "a" 1 13 13 0 "seed" ""
-   iadd r3,a1,1
+   .traceevent "V" 6 "R" "I" "r" 1 13 13 0 "seed" ""
+   iadd r3,r1,1
    .traceevent "O" 4 "R" "I" "r" 3 13 13 0 "" ""
    isetunlink r2,r3
    .traceevent "A" 6 "R" "I" "r" 3 13 13 0 "pair" ""

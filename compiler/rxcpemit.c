@@ -580,10 +580,8 @@ static walker_result emit_walker(walker_direction direction,
                         free(temp1);
 
                         /* End of logic */
-                        if (node->is_ref_arg || node->is_const_arg) {
-                            /* `.ref` and read-only by-value formals already
-                             * share the incoming argument register, so no
-                             * defensive copy is required here. */
+                        if (ast_argument_passing_mode(NULL, node) == AST_ARGUMENT_LIVE) {
+                            /* EXPOSE already names the selected caller cell. */
                             temp1 = mprintf("l%da:\n", child1->node_number);
                             output_append_text(node->output, temp1);
                             free(temp1);
@@ -640,11 +638,11 @@ static walker_result emit_walker(walker_direction direction,
                                 free(temp1);
                             }
                         }
-                    } else if (!(node->is_ref_arg || node->is_const_arg ||
-                                 node->flow_skip_arg_copy || node->flow_share_arg_input)) {
-                        /* Writable by-value formals may need a defensive copy;
-                         * read-only by-value formals were already marked
-                         * `is_const_arg` by semantic analysis. */
+                    } else if (ast_argument_passing_mode(NULL, node) == AST_ARGUMENT_VALUE &&
+                               !node->flow_skip_arg_copy) {
+                        /* The formal owns a value regardless of body writes.
+                         * An owned caller snapshot moves via the established
+                         * NOTSYM path; other ingress is copied defensively. */
 
                         /* Only worry about it if it is a big register */
                         if (is_large_value(node)) {
@@ -1464,6 +1462,24 @@ static walker_result emit_walker(walker_direction direction,
 
                 /* Finally, append it to the output */
                 output_append_text(node->output, temp1);
+
+                /* Canonical inline EXPOSE bindings use an existing LINK AST.
+                 * These flags survive template import/cloning, so rebuild the
+                 * scoped pointer cleanup here rather than serialize a list.
+                 * The formal borrows its cell; it never owns caller lifetime. */
+                if (node->is_compiler_added && node->node_string &&
+                    node->node_string_length == 4 &&
+                    strncasecmp(node->node_string, "link", 4) == 0 &&
+                    node->child && !node->child->child &&
+                    node->child->register_type == 'r' &&
+                    node->child->symbolNode && node->child->symbolNode->symbol) {
+                    Symbol *formal = node->child->symbolNode->symbol;
+                    if (formal->scope == node->scope && formal->is_arg &&
+                        formal->is_ref_arg && !formal->is_this &&
+                        !formal->inline_value_alias) {
+                        scp_add_dereference_symbol(node->scope, formal);
+                    }
+                }
 
                 /* The receiver-storage inliner emits explicit live links and
                  * a matching normal-path unlink.  Retain the same cleanup as

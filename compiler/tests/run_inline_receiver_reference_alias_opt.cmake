@@ -27,12 +27,22 @@ if(NOT image MATCHES [=[call[0-9]* [^\n]*inline_receiver_reference_alias\.box\.s
     message(FATAL_ERROR "Reference-producing selfRef() unexpectedly left the conservative call path:\n${image}")
 endif()
 
-string(REPLACE "\n" "|" flat_image "${image}")
-string(REGEX MATCH [=[\.traceevent "V"[^|]*"r" ([0-9]+)[^|]*"sample"[^|]*\|[ \t]*\.traceevent "A"[^|]*"r" ([0-9]+)[^|]*"§this"]=]
-       receiver_binding "${flat_image}")
+string(REGEX MATCH [=[[.]meta "inline_receiver_reference_alias[.]main[.]sample"="b" "[^"]*" r([0-9]+)]=]
+       sample_binding "${image}")
 set(receiver_source_reg "${CMAKE_MATCH_1}")
-set(receiver_this_reg "${CMAKE_MATCH_2}")
-if(receiver_binding STREQUAL "" OR NOT receiver_source_reg STREQUAL receiver_this_reg)
+string(FIND "${image}" "call sample.set(" setter_start)
+string(FIND "${image}" "observed = snapshot live" setter_end)
+if(sample_binding STREQUAL "" OR setter_start LESS 0 OR setter_end LESS_EQUAL setter_start)
+    message(FATAL_ERROR "Direct receiver source/section is missing:\n${image}")
+endif()
+math(EXPR setter_length "${setter_end} - ${setter_start}")
+string(SUBSTRING "${image}" ${setter_start} ${setter_length} setter_section)
+# A live receiver is observed, rather than assigned into a new formal cell.
+# Match its role independently of intervening actual captures and TRACE rows.
+if(NOT setter_section MATCHES "[.]traceevent \"V\"[^\n]*\"r\" ${receiver_source_reg}[^\n]*\"§this\"" OR
+   NOT setter_section MATCHES "\n[ \t]+assertinitialized r${receiver_source_reg}(\n|[ \t])" OR
+   NOT setter_section MATCHES "\n[ \t]+linkattr1 r[0-9]+,r${receiver_source_reg},1(\n|[ \t])" OR
+   setter_section MATCHES "\n[ \t]+(copy|link) ")
     message(FATAL_ERROR "Reference-targeted direct receiver did not share the caller register:\n${image}")
 endif()
 

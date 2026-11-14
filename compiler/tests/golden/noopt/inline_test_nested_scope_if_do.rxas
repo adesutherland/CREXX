@@ -25,7 +25,8 @@ l8dostart:
    brt l8doend,r2
    .srcstep 5 5 17 "inline_test_nested_scope_if_do.crexx" 6 5 20 "    say classify(i)"
    .traceevent "V" 6 "R" "I" "r" 0 5 5 0 "i" ""
-   call1 r5,classify(),r0
+   icopy r4,r0
+   call1 r5,classify(),r4
    itos r5
    .traceevent "F" 4 "R" "S" "r" 5 5 5 0 "classify" ""
    say r5
@@ -46,10 +47,11 @@ classify() .locals=3
    .srcstep 18 18 17 "inline_test_nested_scope_if_do.crexx" 11 1 27 "classify: procedure = .int"
    numsci 18,1,1
    .srcstep 11 11 17 "inline_test_nested_scope_if_do.crexx" 12 7 17 "  arg val = .int"
-   .meta "inline_test_nested_scope_if_do.classify.val"="b" ".int" a1
+   .meta "inline_test_nested_scope_if_do.classify.val"="b" ".int" r0
+   icopy r0,a1
    .srcstep 15 15 17 "inline_test_nested_scope_if_do.crexx" 13 3 13 "  if val > 0 then do"
-   .traceevent "V" 6 "R" "I" "a" 1 15 15 0 "val" ""
-   igt r1,a1,0
+   .traceevent "V" 6 "R" "I" "r" 0 15 15 0 "val" ""
+   igt r1,r0,0
    .traceevent "O" 4 "R" "B" "r" 1 15 15 0 "" ""
    brf l43iffalse,r1
    .srcstep 16 16 17 "inline_test_nested_scope_if_do.crexx" 13 14 18 "  if val > 0 then do"
@@ -57,8 +59,8 @@ classify() .locals=3
    .srcstep 12 12 17 "inline_test_nested_scope_if_do.crexx" 14 5 15 "    tmp = .int"
    null r2
    .srcstep 13 13 17 "inline_test_nested_scope_if_do.crexx" 15 5 19 "    tmp = val * 10"
-   .traceevent "V" 6 "R" "I" "a" 1 13 13 0 "val" ""
-   imult r2,a1,10
+   .traceevent "V" 6 "R" "I" "r" 0 13 13 0 "val" ""
+   imult r2,r0,10
    .traceevent "O" 4 "R" "I" "r" 2 13 13 0 "" ""
    .traceevent "A" 6 "R" "I" "r" 2 13 13 0 "tmp" ""
    .srcstep 14 14 17 "inline_test_nested_scope_if_do.crexx" 16 5 15 "    return tmp"
@@ -67,6 +69,6 @@ classify() .locals=3
    .meta "inline_test_nested_scope_if_do.classify.tmp"
 l43iffalse:
    .srcstep 17 17 17 "inline_test_nested_scope_if_do.crexx" 18 3 13 "  return val"
-   .traceevent "V" 6 "R" "I" "a" 1 17 17 0 "val" ""
-   ret a1
+   .traceevent "V" 6 "R" "I" "r" 0 17 17 0 "val" ""
+   ret r0
    .meta "inline_test_nested_scope_if_do.classify.val"

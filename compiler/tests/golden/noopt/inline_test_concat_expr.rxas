@@ -26,7 +26,8 @@ l8dostart:
    .srcstep 5 5 17 "inline_test_concat_expr.crexx" 6 5 34 "    msg = \"Value=\" || asString(i)"
    .meta "inline_test_concat_expr.main.msg"="b" ".string" r1
    .traceevent "V" 6 "R" "I" "r" 0 5 5 0 "i" ""
-   call1 r6,asString(),r0
+   icopy r5,r0
+   call1 r6,asString(),r5
    .traceevent "F" 4 "R" "S" "r" 6 5 5 0 "asstring" ""
    concat r1,"Value=",r6
    .traceevent "O" 4 "R" "S" "r" 1 5 5 0 "" ""
@@ -52,9 +53,10 @@ asString() .locals=1
    .srcstep 14 14 17 "inline_test_concat_expr.crexx" 12 1 30 "asString: procedure = .string"
    numsci 18,1,1
    .srcstep 12 12 17 "inline_test_concat_expr.crexx" 13 7 17 "  arg val = .int"
-   .meta "inline_test_concat_expr.asstring.val"="b" ".int" a1
+   .meta "inline_test_concat_expr.asstring.val"="b" ".int" r0
+   icopy r0,a1
    .srcstep 13 13 17 "inline_test_concat_expr.crexx" 14 3 13 "  return val"
-   itos a1
-   .traceevent "V" 6 "R" "S" "a" 1 13 13 0 "val" ""
-   ret a1
+   itos r0
+   .traceevent "V" 6 "R" "S" "r" 0 13 13 0 "val" ""
+   ret r0
    .meta "inline_test_concat_expr.asstring.val"

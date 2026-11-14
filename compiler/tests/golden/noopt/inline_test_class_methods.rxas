@@ -20,7 +20,6 @@ main() .locals=8
    .traceevent "A" 6 "R" "O" "r" 0 1 1 0 "box" ""
    .srcstep 2 2 17 "inline_test_class_methods.crexx" 6 3 16 "  say box.label()"
    .traceevent "V" 6 "R" "O" "r" 0 2 2 0 "box" ""
-   settp r0,256
    call1 r4,§inline_test_class_methods.box.label(),r0
    .traceevent "F" 4 "R" "S" "r" 4 2 2 0 "label" ""
    say r4
@@ -28,13 +27,11 @@ main() .locals=8
    .traceevent "V" 6 "R" "O" "r" 0 3 3 0 "box" ""
    load r4,"beta"
    .traceevent "L" 4 "R" "S" "r" 4 3 3 0 "" ""
-   settp r0,256
    settp r4,768
    call2 r5,§inline_test_class_methods.box.setlabel(),r0,r4
    .traceevent "F" 4 "R" "V" "r" 5 3 3 0 "setlabel" ""
    .srcstep 4 4 17 "inline_test_class_methods.crexx" 8 3 16 "  say box.label()"
    .traceevent "V" 6 "R" "O" "r" 0 4 4 0 "box" ""
-   settp r0,256
    call1 r3,§inline_test_class_methods.box.label(),r0
    .traceevent "F" 4 "R" "S" "r" 3 4 4 0 "label" ""
    say r3
@@ -42,22 +39,21 @@ main() .locals=8
    .traceevent "V" 6 "R" "O" "r" 0 5 5 0 "box" ""
    load r5,"p"
    .traceevent "L" 4 "R" "S" "r" 5 5 5 0 "" ""
-   settp r0,256
    settp r5,768
    call2 r2,§inline_test_class_methods.box.prefix(),r0,r5
    .traceevent "F" 4 "R" "S" "r" 2 5 5 0 "prefix" ""
    say r2
    .srcstep 6 6 17 "inline_test_class_methods.crexx" 10 3 28 "  call update(box, \"gamma\")"
    .traceevent "V" 6 "R" "O" "r" 0 6 6 0 "box" ""
+   copy r4,r0
    load r5,"gamma"
    .traceevent "L" 4 "R" "S" "r" 5 6 6 0 "" ""
-   settp r0,256
+   settp r4,768
    settp r5,768
-   call2 r2,update(),r0,r5
+   call2 r2,update(),r4,r5
    .traceevent "F" 4 "R" "V" "r" 2 6 6 0 "update" ""
    .srcstep 7 7 17 "inline_test_class_methods.crexx" 11 3 16 "  say box.label()"
    .traceevent "V" 6 "R" "O" "r" 0 7 7 0 "box" ""
-   settp r0,256
    call1 r3,§inline_test_class_methods.box.label(),r0
    .traceevent "F" 4 "R" "S" "r" 3 7 7 0 "label" ""
    say r3
@@ -66,7 +62,6 @@ main() .locals=8
    .traceevent "V" 6 "R" "O" "r" 0 8 8 0 "box" ""
    load r5,"delta"
    .traceevent "L" 4 "R" "S" "r" 5 8 8 0 "" ""
-   settp r0,256
    settp r5,768
    call2 r1,§inline_test_class_methods.box.setandreport(),r0,r5
    .traceevent "F" 4 "R" "S" "r" 1 8 8 0 "setandreport" ""
@@ -76,7 +71,6 @@ main() .locals=8
    say r1
    .srcstep 10 10 17 "inline_test_class_methods.crexx" 14 3 16 "  say box.label()"
    .traceevent "V" 6 "R" "O" "r" 0 10 10 0 "box" ""
-   settp r0,256
    call1 r3,§inline_test_class_methods.box.label(),r0
    .traceevent "F" 4 "R" "S" "r" 3 10 10 0 "label" ""
    say r3
@@ -84,14 +78,12 @@ main() .locals=8
    .traceevent "V" 6 "R" "O" "r" 0 11 11 0 "box" ""
    load r5,"epsilon"
    .traceevent "L" 4 "R" "S" "r" 5 11 11 0 "" ""
-   settp r0,256
    settp r5,768
    call2 r2,§inline_test_class_methods.box.setandreport(),r0,r5
    .traceevent "F" 4 "R" "S" "r" 2 11 11 0 "setandreport" ""
    say r2
    .srcstep 12 12 17 "inline_test_class_methods.crexx" 16 3 16 "  say box.label()"
    .traceevent "V" 6 "R" "O" "r" 0 12 12 0 "box" ""
-   settp r0,256
    call1 r3,§inline_test_class_methods.box.label(),r0
    .traceevent "F" 4 "R" "S" "r" 3 12 12 0 "label" ""
    say r3
@@ -103,7 +95,6 @@ main() .locals=8
    .traceevent "F" 4 "R" "O" "r" 4 13 13 0 "§factory" ""
    load r5,"q"
    .traceevent "L" 4 "R" "S" "r" 5 13 13 0 "" ""
-   settp r4,256
    settp r5,768
    call2 r7,§inline_test_class_methods.box.prefix(),r4,r5
    .traceevent "F" 4 "R" "S" "r" 7 13 13 0 "prefix" ""
@@ -118,15 +109,27 @@ update() .locals=6
    .srcstep 20 20 17 "inline_test_class_methods.crexx" 20 1 26 "update: procedure = .void"
    numsci 18,1,1
    .srcstep 16 16 17 "inline_test_class_methods.crexx" 21 7 18 "  arg item = .Box, value = .string"
-   .meta "inline_test_class_methods.update.item"="b" ".box" a1
+   .meta "inline_test_class_methods.update.item"="b" ".box" r0
+   brtpandt l73c,a1,512
+   copy r0,a1
+   br l73d
+l73c:
+   swap r0,a1
+l73d:
    .srcstep 17 17 17 "inline_test_class_methods.crexx" 21 20 35 "  arg item = .Box, value = .string"
-   .meta "inline_test_class_methods.update.value"="b" ".string" a2
+   .meta "inline_test_class_methods.update.value"="b" ".string" r1
+   brtpandt l77c,a2,512
+   scopy r1,a2
+   br l77d
+l77c:
+   swap r1,a2
+l77d:
    .srcstep 18 18 17 "inline_test_class_methods.crexx" 22 3 28 "  call item.setLabel(value)"
-   .traceevent "V" 6 "R" "O" "a" 1 18 18 0 "item" ""
-   .traceevent "V" 6 "R" "S" "a" 2 18 18 0 "value" ""
-   settp a1,256
-   settp a2,256
-   call2 r5,§inline_test_class_methods.box.setlabel(),a1,a2
+   .traceevent "V" 6 "R" "O" "r" 0 18 18 0 "item" ""
+   .traceevent "V" 6 "R" "S" "r" 1 18 18 0 "value" ""
+   scopy r4,r1
+   settp r4,768
+   call2 r5,§inline_test_class_methods.box.setlabel(),r0,r4
    .traceevent "F" 4 "R" "V" "r" 5 18 18 0 "setlabel" ""
    .srcstep 19 19 17 "inline_test_class_methods.crexx" 23 3 9 "  return"
    ret
@@ -141,12 +144,18 @@ update() .locals=6
    setobjtype r1,"inline_test_class_methods.box"
    numsci 18,1,1
    .srcstep 21 21 17 "inline_test_class_methods.crexx" 29 9 26 "    arg initial = .string"
-   .meta "inline_test_class_methods.box.§factory.initial"="b" ".string" a1
+   .meta "inline_test_class_methods.box.§factory.initial"="b" ".string" r0
    .meta "inline_test_class_methods.box.§factory.§factory"="b" ".box" r1
+   brtpandt l92c,a1,512
+   scopy r0,a1
+   br l92d
+l92c:
+   swap r0,a1
+l92d:
    .srcstep 22 22 17 "inline_test_class_methods.crexx" 30 5 19 "    name = initial"
-   .traceevent "V" 6 "R" "S" "a" 1 22 22 0 "initial" ""
+   .traceevent "V" 6 "R" "S" "r" 0 22 22 0 "initial" ""
    linkattr1 r2,r1,1
-   scopy r2,a1
+   scopy r2,r0
    unlink r2
    .srcstep 23 23 17 "inline_test_class_methods.crexx" 31 5 11 "    return"
    .traceevent "V" 6 "R" "O" "r" 1 23 23 0 "§factory" ""
@@ -172,12 +181,18 @@ update() .locals=6
    assertinitialized a1
    numsci 18,1,1
    .srcstep 27 27 17 "inline_test_class_methods.crexx" 37 9 23 "    arg next = .string"
-   .meta "inline_test_class_methods.box.setlabel.next"="b" ".string" a2
+   .meta "inline_test_class_methods.box.setlabel.next"="b" ".string" r0
    .meta "inline_test_class_methods.box.setlabel.§this"="b" ".box" a1
+   brtpandt l106c,a2,512
+   scopy r0,a2
+   br l106d
+l106c:
+   swap r0,a2
+l106d:
    .srcstep 28 28 17 "inline_test_class_methods.crexx" 38 5 16 "    name = next"
-   .traceevent "V" 6 "R" "S" "a" 2 28 28 0 "next" ""
+   .traceevent "V" 6 "R" "S" "r" 0 28 28 0 "next" ""
    linkattr1 r2,a1,1
-   scopy r2,a2
+   scopy r2,r0
    unlink r2
    .srcstep 29 29 17 "inline_test_class_methods.crexx" 39 5 11 "    return"
    ret
@@ -190,14 +205,19 @@ update() .locals=6
    assertinitialized a1
    numsci 18,1,1
    .srcstep 31 31 17 "inline_test_class_methods.crexx" 42 9 22 "    arg tag = .string"
-   .meta "inline_test_class_methods.box.prefix.tag"="b" ".string" a2
+   .meta "inline_test_class_methods.box.prefix.tag"="b" ".string" r0
    .meta "inline_test_class_methods.box.prefix.§this"="b" ".box" a1
+   brtpandt l116c,a2,512
+   scopy r0,a2
+   br l116d
+l116c:
+   swap r0,a2
+l116d:
    .srcstep 32 32 17 "inline_test_class_methods.crexx" 43 5 31 "    return tag || \":\" || label()"
-   .traceevent "V" 6 "R" "S" "a" 2 32 32 0 "tag" ""
-   concat r2,a2,":"
+   .traceevent "V" 6 "R" "S" "r" 0 32 32 0 "tag" ""
+   concat r2,r0,":"
    .traceevent "O" 4 "R" "S" "r" 2 32 32 0 "" ""
    .traceevent "V" 6 "R" "O" "a" 1 32 32 0 "§this" ""
-   settp a1,256
    call1 r5,§inline_test_class_methods.box.label(),a1
    .traceevent "F" 4 "R" "S" "r" 5 32 32 0 "label" ""
    concat r5,r2,r5
@@ -212,12 +232,18 @@ update() .locals=6
    assertinitialized a1
    numsci 18,1,1
    .srcstep 34 34 17 "inline_test_class_methods.crexx" 46 9 23 "    arg next = .string"
-   .meta "inline_test_class_methods.box.setandreport.next"="b" ".string" a2
+   .meta "inline_test_class_methods.box.setandreport.next"="b" ".string" r0
    .meta "inline_test_class_methods.box.setandreport.§this"="b" ".box" a1
+   brtpandt l129c,a2,512
+   scopy r0,a2
+   br l129d
+l129c:
+   swap r0,a2
+l129d:
    .srcstep 35 35 17 "inline_test_class_methods.crexx" 47 5 16 "    name = next"
-   .traceevent "V" 6 "R" "S" "a" 2 35 35 0 "next" ""
+   .traceevent "V" 6 "R" "S" "r" 0 35 35 0 "next" ""
    linkattr1 r2,a1,1
-   scopy r2,a2
+   scopy r2,r0
    unlink r2
    .srcstep 36 36 17 "inline_test_class_methods.crexx" 48 5 16 "    return name"
    linkattr1 r2,a1,1

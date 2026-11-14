@@ -4113,6 +4113,24 @@ add_test(NAME inline_receiver_signal_cleanup
 set_tests_properties(inline_receiver_signal_cleanup PROPERTIES
         LABELS "compiler;flow;signals;receiver;inlining;correctness;linked_opt")
 
+add_test(NAME receiver_argument_modes
+         COMMAND ${CMAKE_COMMAND}
+                 -DRXC=$<TARGET_FILE:rxc> -DRXAS=$<TARGET_FILE:rxas>
+                 -DRXLINK=$<TARGET_FILE:rxlink> -DVM=$<TARGET_FILE:rxbvm>
+                 -DIMPORT_DIR=${CMAKE_BINARY_DIR}/bin
+                 -DLIBRARY=${CMAKE_BINARY_DIR}/bin/library.rxbin
+                 -DSOURCE=${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/receiver_argument_modes.crexx
+                 -DHAND=${CMAKE_CURRENT_SOURCE_DIR}/handwritten/receiver_argument_modes.rxas
+                 -DEXPECTED=${CMAKE_CURRENT_SOURCE_DIR}/golden/run/receiver_argument_modes.out
+                 -DVALUE_HAND=${CMAKE_CURRENT_SOURCE_DIR}/handwritten/argument_value_modes.rxas
+                 -DVALUE_EXPECTED=${CMAKE_CURRENT_SOURCE_DIR}/handwritten/argument_value_modes.out
+                 -DWORK=${CMAKE_CURRENT_BINARY_DIR}/receiver_argument_modes_ws
+                 -P ${CMAKE_CURRENT_SOURCE_DIR}/run_receiver_argument_modes.cmake)
+set_tests_properties(receiver_argument_modes PROPERTIES
+        TIMEOUT 300 LABELS "compiler;arguments;receiver;inlining;correctness;component")
+crexx_register_test_prep_targets(TESTS receiver_argument_modes
+        TARGETS rxc rxas rxlink rxbvm library compiler_exit_bin)
+
 add_crexx_run_args_test(test_parse_arg_filename rexx_src/test_parse_arg_filename.crexx demo.rexx)
 add_crexx_run_args_test(implicit_main_arg_compat rexx_src/implicit_main_arg_compat.crexx alpha beta)
 add_crexx_run_args_test(arg_compat_no_vargs rexx_src/arg_compat_no_vargs.crexx alpha beta)

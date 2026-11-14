@@ -279,7 +279,7 @@ return collect
  * ---------------------------------------------------------------------------------------------------------------
  */
 new_variable: procedure
-  arg plan=.exitplan, newvar=.string, type=.string
+  arg expose plan=.exitplan, newvar=.string, type=.string
   /*  emitting a new variable into the code
    *                      -> variable-name -> type -> exit-name_variable <- just for documentation purposes */
    call plan.add_binding("var", newvar, "", type, 0, "rexxscript_"newvar, "")

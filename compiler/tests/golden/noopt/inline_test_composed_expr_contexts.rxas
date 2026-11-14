@@ -162,10 +162,11 @@ leftValue() .locals=2
    .srcstep 31 31 17 "inline_test_composed_expr_contexts.crexx" 26 1 28 "leftValue: procedure = .int"
    numsci 18,1,1
    .srcstep 29 29 17 "inline_test_composed_expr_contexts.crexx" 27 7 19 "  arg value = .int"
-   .meta "inline_test_composed_expr_contexts.leftvalue.value"="b" ".int" a1
+   .meta "inline_test_composed_expr_contexts.leftvalue.value"="b" ".int" r0
+   icopy r0,a1
    .srcstep 30 30 17 "inline_test_composed_expr_contexts.crexx" 28 3 20 "  return value * 10"
-   .traceevent "V" 6 "R" "I" "a" 1 30 30 0 "value" ""
-   imult r1,a1,10
+   .traceevent "V" 6 "R" "I" "r" 0 30 30 0 "value" ""
+   imult r1,r0,10
    .traceevent "O" 4 "R" "I" "r" 1 30 30 0 "" ""
    ret r1
    .meta "inline_test_composed_expr_contexts.leftvalue.value"
@@ -175,10 +176,11 @@ rightValue() .locals=2
    .srcstep 34 34 17 "inline_test_composed_expr_contexts.crexx" 30 1 29 "rightValue: procedure = .int"
    numsci 18,1,1
    .srcstep 32 32 17 "inline_test_composed_expr_contexts.crexx" 31 7 19 "  arg value = .int"
-   .meta "inline_test_composed_expr_contexts.rightvalue.value"="b" ".int" a1
+   .meta "inline_test_composed_expr_contexts.rightvalue.value"="b" ".int" r0
+   icopy r0,a1
    .srcstep 33 33 17 "inline_test_composed_expr_contexts.crexx" 32 3 19 "  return value + 7"
-   .traceevent "V" 6 "R" "I" "a" 1 33 33 0 "value" ""
-   iadd r1,a1,7
+   .traceevent "V" 6 "R" "I" "r" 0 33 33 0 "value" ""
+   iadd r1,r0,7
    .traceevent "O" 4 "R" "I" "r" 1 33 33 0 "" ""
    ret r1
    .meta "inline_test_composed_expr_contexts.rightvalue.value"
@@ -188,11 +190,12 @@ rightText() .locals=1
    .srcstep 37 37 17 "inline_test_composed_expr_contexts.crexx" 34 1 31 "rightText: procedure = .string"
    numsci 18,1,1
    .srcstep 35 35 17 "inline_test_composed_expr_contexts.crexx" 35 7 19 "  arg value = .int"
-   .meta "inline_test_composed_expr_contexts.righttext.value"="b" ".int" a1
+   .meta "inline_test_composed_expr_contexts.righttext.value"="b" ".int" r0
+   icopy r0,a1
    .srcstep 36 36 17 "inline_test_composed_expr_contexts.crexx" 36 3 15 "  return value"
-   itos a1
-   .traceevent "V" 6 "R" "S" "a" 1 36 36 0 "value" ""
-   ret a1
+   itos r0
+   .traceevent "V" 6 "R" "S" "r" 0 36 36 0 "value" ""
+   ret r0
    .meta "inline_test_composed_expr_contexts.righttext.value"
 
 labelFor() .locals=2
@@ -200,11 +203,12 @@ labelFor() .locals=2
    .srcstep 40 40 17 "inline_test_composed_expr_contexts.crexx" 38 1 30 "labelFor: procedure = .string"
    numsci 18,1,1
    .srcstep 38 38 17 "inline_test_composed_expr_contexts.crexx" 39 7 19 "  arg value = .int"
-   .meta "inline_test_composed_expr_contexts.labelfor.value"="b" ".int" a1
+   .meta "inline_test_composed_expr_contexts.labelfor.value"="b" ".int" r0
+   icopy r0,a1
    .srcstep 39 39 17 "inline_test_composed_expr_contexts.crexx" 40 3 29 "  return \"[\" || value || \"]\""
-   itos a1
-   .traceevent "V" 6 "R" "S" "a" 1 39 39 0 "value" ""
-   concat r1,"[",a1
+   itos r0
+   .traceevent "V" 6 "R" "S" "r" 0 39 39 0 "value" ""
+   concat r1,"[",r0
    .traceevent "O" 4 "R" "S" "r" 1 39 39 0 "" ""
    concat r1,r1,"]"
    .traceevent "O" 4 "R" "S" "r" 1 39 39 0 "" ""
@@ -216,13 +220,15 @@ combine() .locals=3
    .srcstep 44 44 17 "inline_test_composed_expr_contexts.crexx" 42 1 26 "combine: procedure = .int"
    numsci 18,1,1
    .srcstep 41 41 17 "inline_test_composed_expr_contexts.crexx" 43 7 18 "  arg left = .int, right = .int"
-   .meta "inline_test_composed_expr_contexts.combine.left"="b" ".int" a1
+   .meta "inline_test_composed_expr_contexts.combine.left"="b" ".int" r0
+   icopy r0,a1
    .srcstep 42 42 17 "inline_test_composed_expr_contexts.crexx" 43 20 32 "  arg left = .int, right = .int"
-   .meta "inline_test_composed_expr_contexts.combine.right"="b" ".int" a2
+   .meta "inline_test_composed_expr_contexts.combine.right"="b" ".int" r1
+   icopy r1,a2
    .srcstep 43 43 17 "inline_test_composed_expr_contexts.crexx" 44 3 22 "  return left + right"
-   .traceevent "V" 6 "R" "I" "a" 1 43 43 0 "left" ""
-   .traceevent "V" 6 "R" "I" "a" 2 43 43 0 "right" ""
-   iadd r2,a1,a2
+   .traceevent "V" 6 "R" "I" "r" 0 43 43 0 "left" ""
+   .traceevent "V" 6 "R" "I" "r" 1 43 43 0 "right" ""
+   iadd r2,r0,r1
    .traceevent "O" 4 "R" "I" "r" 2 43 43 0 "" ""
    ret r2
    .meta "inline_test_composed_expr_contexts.combine.left"
