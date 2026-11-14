@@ -1,0 +1,278 @@
+/* Exact headquarters proposal storage. Physical admission belongs to the coordinator. */
+options levelg
+namespace space_campaign_frontier_proposals expose frontier_proposal_book
+import rxfnsb
+import rxjson
+
+/* Check bounded wire structure without interpreting missions, constraints or
+ * disclosure authority. The coordinator validates those against its frozen input. */
+proposal_integer: procedure = .int
+  arg document = .jsondocument, node = .int
+  if document.node_type(node) \= "number" then return 0
+  text = document.node_get(node)
+  if text = "" | length(text) > 10 | verify(text, "0123456789") \= 0 then return 0
+  value = text as .int
+  return value >= 0 & value <= 2147483647
+
+/* Walk the complete indexed value, including objects inside arrays. Compare
+ * decoded names so escaped spellings cannot give a key two interpretations.
+ * The 8192-character wire admits at most 4096 minimally encoded values; depth
+ * 32 bounds application metadata without recursive application calls. */
+proposal_tree: procedure = .int
+  arg document = .jsondocument
+  if document.node_count() > 4096 then return 0
+  nodes = .int[]
+  depths = .int[]
+  children = .int[]
+  index = .int
+  nodes[1] = document.root(); depths[1] = 1
+  count = 1; cursor = 1
+  do while cursor <= count
+    node = nodes[cursor]
+    child_count = document.children(node, children)
+    if child_count < 0 | count + child_count > 4096 then return 0
+    if document.node_type(node) = "object" then do
+      do index = 1 to child_count
+        name = document.node_name(children[index])
+        do previous = 1 to index - 1
+          if document.node_name(children[previous]) = name then return 0
+        end
+      end
+    end
+    do index = 1 to child_count
+      depth = depths[cursor] + 1
+      if depth > 32 then return 0
+      count = count + 1
+      nodes[count] = children[index]; depths[count] = depth
+    end
+    cursor = cursor + 1
+  end
+  return 1
+
+proposal_object: procedure = .int
+  arg document = .jsondocument, node = .int, maximum = .int
+  nodes = .int[]
+  if document.node_type(node) \= "object" then return 0
+  count = document.children(node, nodes)
+  if count < 0 | count > maximum then return 0
+  do index = 1 to count
+    name = document.node_name(nodes[index])
+    if name = "" | length(name) > 64 then return 0
+  end
+  return 1
+
+proposal_orders: procedure = .int
+  arg orders = .string
+  if length(orders) > 8192 then return 0
+  document = .jsondocument(orders)
+  if \document.valid() then return 0
+  if \proposal_tree(document) then return 0
+  root = document.root()
+  if document.node_type(root) \= "array" then return 0
+  count = document.node_count(root)
+  if count < 1 | count > 2 then return 0
+  squadron = .int[]
+  members = .int[]
+  objectives = .int[]
+  disclosures = .int[]
+  do index = 1 to count
+    order = document.element(root, index)
+    if \proposal_object(document, order, 7) | document.node_count(order) \= 7 then return 0
+    member_count = document.children(order, members)
+    do member = 1 to member_count
+      name = document.node_name(members[member])
+      if name \= "squadron" & name \= "mission" & name \= "destination" & name \= "intent" & name \= "objectives" & name \= "constraints" & name \= "disclosures" then return 0
+    end
+    node = document.member(order, "squadron")
+    if \proposal_integer(document, node) then return 0
+    squadron[index] = document.node_get(node) as .int
+    do previous = 1 to index - 1
+      if squadron[previous] = squadron[index] then return 0
+    end
+    if \proposal_integer(document, document.member(order, "destination")) then return 0
+    node = document.member(order, "mission")
+    if document.node_type(node) \= "string" then return 0
+    text = document.node_get(node)
+    if text = "" | length(text) > 32 then return 0
+    node = document.member(order, "intent")
+    if document.node_type(node) \= "string" then return 0
+    text = document.node_get(node)
+    if text = "" | length(text) > 1024 then return 0
+    node = document.member(order, "objectives")
+    if document.node_type(node) \= "array" then return 0
+    objective_count = document.children(node, objectives)
+    if objective_count < 1 | objective_count > 8 then return 0
+    do objective = 1 to objective_count
+      if document.node_type(objectives[objective]) \= "string" then return 0
+      text = document.node_get(objectives[objective])
+      if text = "" | length(text) > 240 then return 0
+    end
+    node = document.member(order, "constraints")
+    if \proposal_object(document, node, 8) then return 0
+    if length(document.node_get(node)) > 2048 then return 0
+    node = document.member(order, "disclosures")
+    if document.node_type(node) \= "array" then return 0
+    disclosure_count = document.children(node, disclosures)
+    if disclosure_count < 0 | disclosure_count > 8 then return 0
+    do disclosure = 1 to disclosure_count
+      node = disclosures[disclosure]
+      if \proposal_object(document, node, 8) | document.node_count(node) < 1 then return 0
+      if length(document.node_get(node)) > 1024 then return 0
+    end
+  end
+  return 1
+
+/** Host-owned exact records. A role facade fixes side before calling queries;
+ * the complete record() is private recovery material, never a role projection.
+ * Payload fields are write-once; status is the current lifecycle projection. */
+frontier_proposal_book: class
+  _count = .int
+  _next = .int[]
+  _current = .int[]
+  _side = .int[]
+  _id = .int[]
+  _revision = .int[]
+  _input = .string[]
+  _generation = .int[]
+  _instruction = .string[]
+  _orders = .string[]
+  _status = .string[]
+
+  *: factory
+    _count = 0
+    do side = 1 to 2
+      _next[side] = 0
+      _current[side] = 0
+    end
+    return
+
+  slot: method = .int
+    arg side = .int, id = .int, revision = .int
+    if side < 1 | side > 2 | id < 1 | revision < 1 then return 0
+    do index = 1 to _count
+      if _side[index] = side & _id[index] = id & _revision[index] = revision then return index
+    end
+    return 0
+
+  current_slot: method = .int
+    arg side = .int, id = .int, revision = .int
+    index = slot(side, id, revision)
+    if index = 0 then return 0
+    if _current[side] \= index then return 0
+    return index
+
+  /** Start inference; an explicit revision supersedes its old target now.
+   * New proposals use id=revision=0. Failure never restores an earlier target.
+   * @return new exact pending record, or empty on refusal without mutation */
+  begin: method = .string
+    arg side = .int, input_id = .string, base_generation = .int, instruction = .string, id = 0, revision = 0
+    if side < 1 | side > 2 | base_generation < 0 then return ""
+    if input_id = "" | length(input_id) > 128 | instruction = "" | length(instruction) > 512 then return ""
+    if (id = 0 & revision \= 0) | (id \= 0 & revision = 0) then return ""
+    previous = _current[side]
+    next_id = _next[side] + 1
+    next_revision = 1
+    if id \= 0 then do
+      previous = current_slot(side, id, revision)
+      if previous = 0 then return ""
+      if wordpos(_status[previous], "pending ready failed invalidated stale") = 0 then return ""
+      next_id = id
+      next_revision = revision + 1
+    end
+    else _next[side] = next_id
+    if previous > 0 then do
+      if wordpos(_status[previous], "pending ready failed invalidated stale") > 0 then _status[previous] = "superseded"
+    end
+    _count = _count + 1
+    index = _count
+    _side[index] = side; _id[index] = next_id; _revision[index] = next_revision
+    _input[index] = input_id; _generation[index] = base_generation; _instruction[index] = instruction
+    _orders[index] = '[]'; _status[index] = "pending"
+    _current[side] = index
+    return entry(side, next_id, next_revision)
+
+  /** Store the whole structurally valid exact wire set once. Semantic and
+   * physical validation remains coordinator-owned, before approval/commit. */
+  stage: method = .int
+    arg side = .int, id = .int, revision = .int, orders = .string
+    index = current_slot(side, id, revision)
+    if index = 0 then return -1
+    if _status[index] \= "pending" then return -1
+    if \proposal_orders(orders) then return -1
+    _orders[index] = orders
+    _status[index] = "ready"
+    return 1
+
+  /** Read-only approval check. An out-of-date base never becomes approvable. */
+  approval_target: method = .int
+    arg side = .int, id = .int, revision = .int, current_generation = .int
+    index = current_slot(side, id, revision)
+    if index = 0 then return 0
+    return _status[index] = "ready" & _generation[index] = current_generation
+
+  /** Call only after the coordinator atomically publishes every member.
+   * generation is the base checked before that commit, not its new generation. */
+  committed: method = .int
+    arg side = .int, id = .int, revision = .int, generation = .int
+    if \approval_target(side, id, revision, generation) then return -1
+    index = current_slot(side, id, revision)
+    _status[index] = "committed"
+    return 1
+
+  failed: method = .int
+    arg side = .int, id = .int, revision = .int
+    index = current_slot(side, id, revision)
+    if index = 0 then return -1
+    if _status[index] \= "pending" then return -1
+    _status[index] = "failed"
+    return 1
+
+  invalidate: method = .int
+    arg side = .int, id = .int, revision = .int
+    index = current_slot(side, id, revision)
+    if index = 0 then return -1
+    if _status[index] \= "pending" & _status[index] \= "ready" then return -1
+    _status[index] = "invalidated"
+    return 1
+
+  stale: method = .int
+    arg side = .int, id = .int, revision = .int, current_generation = .int
+    index = current_slot(side, id, revision)
+    if index = 0 then return -1
+    if _status[index] \= "ready" | _generation[index] = current_generation then return -1
+    _status[index] = "stale"
+    return 1
+
+  discard: method = .int
+    arg side = .int, id = .int, revision = .int
+    index = current_slot(side, id, revision)
+    if index = 0 then return -1
+    if wordpos(_status[index], "pending ready failed invalidated stale") = 0 then return -1
+    _status[index] = "discarded"
+    return 1
+
+  /** @return exact requested side-local revision and its lifecycle status */
+  entry: method = .string
+    arg side = .int, id = .int, revision = .int
+    index = slot(side, id, revision)
+    if index = 0 then return ""
+    result = '{"schema":"SC-PROPOSAL-1","side":' || side || ',"id":' || id || ',"revision":' || revision
+    result = result || ',"input_id":' || jsonquote(_input[index]) || ',"base_generation":' || _generation[index]
+    result = result || ',"original_instruction":' || jsonquote(_instruction[index]) || ',"status":' || jsonquote(_status[index])
+    return result || ',"orders":' || _orders[index] || '}'
+
+  current: method = .string
+    arg side = .int
+    if side < 1 | side > 2 then return ""
+    index = _current[side]
+    if index = 0 then return ""
+    return entry(side, _id[index], _revision[index])
+
+  /** Host-only storage for replay/recovery; includes both sides. */
+  record: method = .string
+    result = '{"schema":"SC-PROPOSAL-BOOK-1","entries":['
+    do index = 1 to _count
+      if index > 1 then result = result || ','
+      result = result || entry(_side[index], _id[index], _revision[index])
+    end
+    return result || ']}'

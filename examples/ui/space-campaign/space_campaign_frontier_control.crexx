@@ -25,10 +25,24 @@ frontier_control: class
     return _owner.system_name(system)
   dispatch_order: method = .int
     arg squad = .int, mission = .string, destination = .int, reason = .string
-    return _owner.dispatch_order(squad, mission, destination, reason)
+    return _owner.approve_legacy(squad, mission, destination, reason)
   staff_request: method = .string
-    arg instruction = .string
-    return _owner.staff_request(instruction)
+    arg instruction = .string, reply_to = 0, revise_id = 0, revise_revision = 0
+    return _owner.staff_request(instruction, reply_to, revise_id, revise_revision)
+  proposal: method = .string
+    arg id = .int, revision = .int
+    return _owner.proposal(id, revision)
+  current_proposal: method = .string
+    return _owner.current_proposal()
+  approve_proposal: method = .int
+    arg id = .int, revision = .int
+    return _owner.approve_proposal(id, revision)
+  discard_proposal: method = .int
+    arg id = .int, revision = .int
+    return _owner.discard_proposal(id, revision)
+  invalidate_staff: method = .int
+    arg id = .int, revision = .int
+    return _owner.invalidate_staff(id, revision)
   accept_staff: method = .string
     arg ticket = .int, attempt = .int, reply = .string
     return _owner.accept_staff(ticket, attempt, reply)

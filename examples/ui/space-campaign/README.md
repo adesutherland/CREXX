@@ -748,6 +748,56 @@ history queries before it holds; another consultation can continue retrieval.
 Human browsing has its own view and explicit refresh, independent of the staff
 model's frozen cutoff. Original records remain retained across these windows.
 
+SC-STEP25 uses the exact seven-field HQ order held by `SC-PROPOSAL-1`:
+`squadron`, `mission`, `destination`, `intent`, `objectives`, `constraints` and
+`disclosures`. Intent is at most 1024 characters; one to eight objectives each
+use at most 240. Constraints contain `ammunition_reserve` (0-12),
+`preservation_threshold` (1-3 damage steps) and `reporting_triggers` (a unique
+subset of `arrival damage contact mission scheduled`, with at least one).
+Each of at most eight disclosure fragments has a unique `id` (1-32 characters),
+`text` (1-512), up to eight positive role-local `source_refs`, and one to three
+distinct `allowed_ship_ids` from that squadron. Source references are checked
+against the frozen HQ history view. The exact original instruction stays in
+the proposal and private journal; only the approved per-squadron order enters
+its physical message. Delivery wakes the commodore and never copies it to
+captains automatically.
+
+A commodore returns zero to three distinct own-ship `directives` in one
+envelope. Each names `ship`, the delivered post-local `parent_order_id` and
+`parent_version`, `duty`, `mission`, `destination`, `ammunition_reserve`,
+`preservation_threshold`, `reporting_triggers`, `context_refs` and `reason`.
+Duties are `hold escort survey transport courier defend raid haul withdraw
+reinforce`; the mission vocabulary and destination legality remain referee
+owned. A child cannot lower the parent's ammunition reserve, raise its
+preservation threshold or omit a parent reporting trigger. The submitted reason
+is private commodore justification; the sealed reason is generated solely from
+typed duty, mission and destination. Context references select only approved
+parent fragments authorised for that ship; their resolved text is the only HQ
+prose path into the subordinate message. No raw HQ instruction, private reason,
+unselected context or sibling directive enters a captain projection.
+A delivered directive becomes the ship's standing plan
+until a newer effective order arrives; a local deviation records its reason.
+Invalid final directives leave every earlier directive and custody record
+unchanged. Legacy single-order calls inherit the delivered parent's limits;
+the initial known hold plan uses reserve 0, threshold 2 and all five triggers.
+
+The coordinator owns a side-local proposal book and command generation.
+`staff_request(text,reply_to,revise_id,revise_rev)` freezes input and creates a
+pending exact target; `accept_staff` stages the whole one- or two-squadron set.
+Advice-only replies close consultation without creating an approvable set.
+`proposal(id,rev)`, `current_proposal()`, `approve_proposal(id,rev)` and
+`discard_proposal(id,rev)` bind exact identities; approval never calls a model
+or interprets text again. A snapshot preflights every member and source before
+publishing referee/history state, then consumes that revision once. An open
+officer turn refuses dispatch without consuming the proposal. A new committed
+own-side command or assignment, or a committed tick, advances generation and makes earlier proposals
+stale. Revision invalidates the previous target immediately, even if inference
+fails. Journal replay reconstructs requests, exact sets and consumption at the
+same command boundaries. The legacy UI bridge binds only its marked, exact
+single-member conversion and its ID/revision; it cannot approve typed additions
+unseen by that interface or dispatch a subset of a multi-set. Refused request
+transitions publish neither a history input counter nor a proposal mutation.
+
 The fixture records the intended starting scenario; the current factory mirrors
 its five ships and three systems directly. A scenario loader remains open. The
 fixture must never be served raw as a browser or package view asset;
@@ -1061,6 +1111,9 @@ python3 frontier_session.py --build ../../../cmake-build-ui --smoke \
   --events-out /tmp/three-claims-observer.jsonl
 ```
 
+The witness target builds the referee's directive module, and the launcher
+passes that bytecode alongside the playtest bridge, referee and library.
+
 Standard output is the Union player's live, side-filtered board, staff dialogue
 and order desk. In AI-player witness mode, `--pause-at-decisions` pauses at Union decision windows when
 run in a terminal; `--staff-detail expanded` shows additional side-visible
@@ -1162,7 +1215,7 @@ playable's acceptance conditions. The development sequence is:
 | SC-STEP22 | Give headquarters one-tick-delayed home traffic for its own ships, derive a bounded movement assessment from visible orders, reports and route times, show local evidence on the board, and require staff and officers to treat old positions as dated. Serve criterion 34; reproduce the tick-9 deployment question and check role isolation. | in progress: local evidence and assessment implemented; human board review and full staff-assessment contract remain open |
 | SC-STEP23 | Phase 1: extract the UI-free coordinator and campaign journal from the ANSI component; freeze all post-delivery role inputs, stage complete decision envelopes and define atomic commit/recovery boundaries. Review the contract before code, then check order-independent completions, failed final members, stale results and interrupted commits. Serves criteria 29, 31 and 40; foundation for all following phases. | done for the local development slice; durable file recovery and full integration remain open in SC-STEP28 |
 | SC-STEP24 | Phase 2, after SC-STEP23: separate logical messages/versions, copies/attempts, custody legs and role knowledge; implement multi-messenger transport, physical return confirmations and complete authorised officer/hull history across dated assignments. Check sealing, unknown delivery/loss, duplicates, retransmission, chained custody and assignment/page isolation. Serves criteria 8-11, 18, 24 and 39-42. | done for the local development slice; full campaign acceptance and durable recovery remain open in SC-STEP28 |
-| SC-STEP25 | Phase 3, after SC-STEP24: retain durable HQ intent and disclosure, replace automatic order fan-out with commodore decisions, add differentiated subordinate directives/standing plans and exact atomic multi-squadron proposal approval/revision. Check distinct ship duties, detached-role privacy, silence, invalid final members and duplicate approval. Serves criteria 17, 23-24, 35-36 and 40. | todo |
+| SC-STEP25 | Phase 3, after SC-STEP24: retain durable HQ intent and disclosure, replace automatic order fan-out with commodore decisions, add differentiated subordinate directives/standing plans and exact atomic multi-squadron proposal approval/revision. Check distinct ship duties, detached-role privacy, silence, invalid final members and duplicate approval. Serves criteria 17, 23-24, 35-36 and 40. | done for the local development slice; persistent staff review and full campaign acceptance remain open in SC-STEP26–28 |
 | SC-STEP26 | Phase 4, after SC-STEP25: implement the persistent headquarters teletype conversation, proposal revision review and bounded full-text navigation through semantic UI commands. Check follow-ups, advice-only exchanges, consultation during pending turns, stale drafts and narrow ANSI controls. Serves criteria 32-33, 36-37 and 39. | todo |
 | SC-STEP27 | Phase 5, after SC-STEP26: add explicit report handling, source-preserving aggregation, critical/action-required alerts and conditional reporting expectations. Check deferral, delayed/conflicting news, alert acknowledgement/safe pause and uncertain absence of news. Serves criteria 24, 28-29, 33 and 38. | todo |
 | SC-STEP28 | Phase 6, after SC-STEP27: integrate durable replay/recovery and the cREXX terminal path across all prior phases. Check restart during inference, staging, handover and commit; reproduce truth and every role projection without models, then walk a live command/report/confirmation journey. At the agreed campaign acceptance milestone, review the full information boundary and run the affected campaign/session regressions and witnessed choices/history checks. Serves criteria 5, 22, 26, 29, 31-33 and 35-42; human acceptance and GTK/hosted-browser qualification remain separately open until verified. | todo |

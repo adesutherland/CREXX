@@ -4,6 +4,7 @@ options levelg
 namespace space_campaign_frontier expose frontier_campaign
 import rxfnsb
 import rxjson
+import space_campaign_frontier_directives
 
 frontier_campaign: class
   _tick = .int
@@ -50,6 +51,8 @@ frontier_campaign: class
   _commander = .string[]
   _squad_mission = .string[]
   _squad_destination = .int[]
+  _squad_command = .string[]
+  _standing_plan = .string[]
   _hq_destination = .int[]
   _yield = .int[]
   _hazard = .int[]
@@ -118,6 +121,7 @@ frontier_campaign: class
   _p_destination = .int[]
   _p_route = .int[]
   _p_observation = .string[]
+  _p_command = .string[]
   _p_observed = .int[]
   _p_sent = .int[]
   _p_received = .int[]
@@ -228,6 +232,7 @@ frontier_campaign: class
       if side = 2 then home_system = 5
       _squad_destination[squad] = home_system
       _hq_destination[squad] = home_system
+      _squad_command[squad] = '{"id":0,"version":0,"squadron":' || squad || ',"mission":"hold","destination":' || home_system || ',"intent":"Retain the starting position","objectives":["Await a delivered headquarters order"],"constraints":{"ammunition_reserve":0,"preservation_threshold":2,"reporting_triggers":["arrival","damage","contact","mission","scheduled"]},"disclosures":[]}'
       do offset = 1 to 3
         ship = (squad - 1) * 3 + offset
         _side[ship] = side; _squadron[ship] = squad
@@ -237,6 +242,7 @@ frontier_campaign: class
         _wait[ship] = 0; _refit[ship] = 0; _returning[ship] = 0
         _rig[ship] = 0; _kit[ship] = 0; _ammo[ship] = 0
         _mission[ship] = "hold"; _destination[ship] = home_system
+        _standing_plan[ship] = '{}'
         _course[ship] = "hold"; _posture[ship] = "scan"
         _action_destination[ship] = 0; _target[ship] = 0; _override[ship] = 0
         _courier_destination[ship] = 0; _courier_pause[ship] = 0; _survey_progress[ship] = 0; _raid_progress[ship] = 0
@@ -588,6 +594,7 @@ frontier_campaign: class
     result = result || ',"observed_tick":' || _p_observed[record] || ',"dispatched_tick":' || _p_sent[record]
     result = result || ',"sent_tick":' || _p_sent[record] || ',"received_tick":' || _p_received[record]
     result = result || ',"source_report_id":' || _p_source[record] || ',"observation":' || _p_observation[record]
+    result = result || ',"command":' || _p_command[record]
     return result || '}'
 
   inbox: method = .string
@@ -761,6 +768,7 @@ frontier_campaign: class
       first = 0
       result = result || '{"id":' || _p_id[record] || ',"kind":' || jsonquote(_p_kind[record]) || ',"to_officer":' || jsonquote(_p_recipient_officer[record])
       result = result || ',"text":' || jsonquote(_p_body[record]) || ',"reason":' || jsonquote(_p_reason[record]) || ',"version":' || _p_version[record]
+      result = result || ',"command":' || _p_command[record]
       result = result || ',"authored_tick":' || _p_authored[record] || ',"issued_tick":' || _p_issued[record] || ',"loaded_tick":' || _p_loaded_known[record]
       result = result || ',"dispatched_tick":' || _p_sent_known[record] || ',"confirmed_tick":' || _p_confirmed[record] || ',"recipient_received_tick":' || _p_sender_receipt[record]
       result = result || ',"status":' || jsonquote(_p_author_status[record]) || '}'
@@ -1004,6 +1012,7 @@ frontier_campaign: class
       result = result || '{"id":' || _p_office_order_id[record] || ',"id_scope":"office","author_officer":' || jsonquote(_p_author_officer[record]) || ',"squadron":' || _p_to[record] - 2
       result = result || ',"mission":' || jsonquote(_p_mission[record]) || ',"destination":' || _p_destination[record]
       result = result || ',"text":' || jsonquote(_p_body[record]) || ',"reason":' || jsonquote(_p_reason[record])
+      result = result || ',"command":' || _p_command[record]
       result = result || ',"authored_tick":' || _p_authored[record] || ',"issued_tick":' || _p_issued[record] || ',"loaded_tick":' || _p_office_loaded[record]
       result = result || ',"sent_tick":' || _p_office_sent[record] || ',"confirmed_tick":' || _p_office_confirmed[record] || ',"status":' || jsonquote(_p_office_status[record]) || '}'
     end
@@ -1018,6 +1027,7 @@ frontier_campaign: class
     result = result || ',"flagship":' || ship || ',"system":' || _system[ship] || ',"zone":' || _zone[ship]
     result = result || ',"jump_left":' || _jump[ship] || ',"damage":' || _damage[ship] || ',"available":' || available(squad + 2)
     result = result || ',"mission":' || jsonquote(_squad_mission[squad]) || ',"destination":' || _squad_destination[squad]
+    result = result || ',"command":' || _squad_command[squad]
     return result || ',"messages":' || inbox(squad + 2, 0) || ',"outbox":' || outbox(squad + 2) || ',"diary":' || diary(squad + 2) || '}'
 
   captain_input: method = .string
@@ -1027,6 +1037,7 @@ frontier_campaign: class
     result = '{"tick":' || _tick || ',' || substr(record, 2, length(record) - 2)
     result = result || ',"contacts":' || contacts(ship) || ',"site":' || site_record(ship + 6, _system[ship]) || ',"local_site":' || local_site(ship)
     result = result || ',"courier_destination":' || _courier_destination[ship] || ',"held_packets":' || held_copies(ship)
+    result = result || ',"standing_plan":' || _standing_plan[ship]
     return result || ',"messages":' || inbox(ship + 6, 0) || ',"outbox":' || outbox(ship + 6) || ',"diary":' || diary(ship + 6) || '}'
 
   canonical_mission: method = .string
@@ -1038,7 +1049,7 @@ frontier_campaign: class
     return ""
 
   new_packet: method = .int
-    arg sender = .int, recipient = .int, kind = .string, body = .string, reason = .string, mission = .string, destination = .int, route = .int, observation_text = .string, observed = .int, source = .int, manual = 0, author_officer = "", recipient_officer = ""
+    arg sender = .int, recipient = .int, kind = .string, body = .string, reason = .string, mission = .string, destination = .int, route = .int, observation_text = .string, observed = .int, source = .int, manual = 0, author_officer = "", recipient_officer = "", command = "{}"
     if \_contacts_configured | (_tick >= 100 & \_prepared) then return -1
     if body = "" | length(body) > 160 | reason = "" | length(reason) > 240 then return -1
     if sender < 1 | sender > 18 | recipient < 1 | recipient > 18 | route < 1 | route > 5 then return -1
@@ -1078,6 +1089,7 @@ frontier_campaign: class
     _p_body[record] = body; _p_reason[record] = reason; _p_mission[record] = mission
     _p_destination[record] = destination; _p_route[record] = route
     _p_observation[record] = observation_text; _p_observed[record] = observed
+    _p_command[record] = command
     _p_sent[record] = -1; _p_received[record] = -1; _p_inbox[record] = 0
     _p_receipt_post[record] = 0; _p_post_inbox[record] = 0
     _p_source[record] = source
@@ -1089,11 +1101,11 @@ frontier_campaign: class
     _e_packet[_event_count] = _p_id[record]; _e_source[_event_count] = source
     _e_observed[_event_count] = observed
     copy = new_copy(record, role_ship(sender), \manual)
-    call transport_knowledge(sender, "message_issued", '{"message_id":' || _p_id[record] || ',"kind":' || jsonquote(kind) || ',"to_officer":' || jsonquote(_p_recipient_officer[record]) || ',"text":' || jsonquote(body) || ',"reason":' || jsonquote(reason) || '}', _tick, record, copy, 0)
+    call transport_knowledge(sender, "message_issued", '{"message_id":' || _p_id[record] || ',"kind":' || jsonquote(kind) || ',"to_officer":' || jsonquote(_p_recipient_officer[record]) || ',"text":' || jsonquote(body) || ',"reason":' || jsonquote(reason) || ',"command":' || command || '}', _tick, record, copy, 0)
     return record
 
   issue_order: method = .int
-    arg side = .int, squad = .int, mission = .string, destination = .int, reason = .string, supersedes = 0
+    arg side = .int, squad = .int, mission = .string, destination = .int, reason = .string, supersedes = 0, command = "{}"
     if side < 1 | side > 2 | squad < 1 | squad > 4 then return -1
     if role_officer(side) = "" then return -1
     ship = (squad - 1) * 3 + 1
@@ -1102,13 +1114,18 @@ frontier_campaign: class
     if order = "withdraw" then destination = home(side)
     if order = "" | destination < 1 | destination > 5 | destination = home(3 - side) then return -1
     if order \= "hold" & order \= "withdraw" & (destination < 2 | destination > 4) then return -1
+    if command = '{}' then do
+      command = '{"squadron":' || squad || ',"mission":' || jsonquote(order) || ',"destination":' || destination || ',"intent":' || jsonquote(reason) || ',"objectives":[' || jsonquote(reason) || '],"constraints":{"ammunition_reserve":0,"preservation_threshold":2,"reporting_triggers":["arrival","damage","contact","mission","scheduled"]},"disclosures":[]}'
+    end
+    if frontier_hq_command(command, squad) = "" then return -1
+    if jsonget(command, "mission") \= order | jsonget(command, "destination") \= (destination || "") then return -1
     previous = 0
     if supersedes > 0 then do
       previous = office_revision_source(side, supersedes, squad + 2)
       if previous = 0 then return -1
     end
     route = _hq_destination[squad]
-    record = new_packet(side, squad + 2, "hq_order", mission || " " || system_name(destination), reason, order, destination, route, '{}', _tick, 0)
+    record = new_packet(side, squad + 2, "hq_order", mission || " " || system_name(destination), reason, order, destination, route, '{}', _tick, 0, 0, "", "", command)
     if record < 0 then return -1
     if previous > 0 then do
       _p_root[record] = _p_root[previous]; _p_version[record] = _p_version[previous] + 1
@@ -1116,6 +1133,14 @@ frontier_campaign: class
     _hq_destination[squad] = destination
     _e_kind[_p_event[record]] = "issued_order"
     return _p_office_order_id[record]
+
+  issue_command: method = .int
+    arg side = .int, command = .string
+    squad_text = jsonget(command, "squadron")
+    if \datatype(squad_text, "W") then return -1
+    squad = squad_text as .int
+    if frontier_hq_command(command, squad) = "" then return -1
+    return issue_order(side, squad, jsonget(command, "mission"), jsonget(command, "destination") as .int, "Approved headquarters intent", 0, command)
 
   commander_order: method = .int
     arg squad = .int, ship = .int, mission = .string, destination = .int, reason = .string
@@ -1125,9 +1150,44 @@ frontier_campaign: class
     if order = "withdraw" then destination = home(_side[ship])
     if order = "" | destination < 1 | destination > 5 | destination = home(3 - _side[ship]) then return -1
     if order \= "hold" & order \= "withdraw" & (destination < 2 | destination > 4) then return -1
-    record = new_packet(squad + 2, ship + 6, "captain_order", mission || " " || system_name(destination), reason, order, destination, _system[(squad - 1) * 3 + 1], '{}', _tick, 0)
-    if record < 0 then return -1
-    return _p_id[record]
+    parent = _squad_command[squad]
+    duty = order
+    if duty = "mine" then duty = "transport"
+    directive = '{"ship":' || ship || ',"parent_order_id":' || jsonget(parent, "id") || ',"parent_version":' || jsonget(parent, "version") || ',"duty":' || jsonquote(duty) || ',"mission":' || jsonquote(order) || ',"destination":' || destination || ',"ammunition_reserve":' || jsonget(parent, "constraints.ammunition_reserve") || ',"preservation_threshold":' || jsonget(parent, "constraints.preservation_threshold") || ',"reporting_triggers":' || jsonget(parent, "constraints.reporting_triggers") || ',"context_refs":[],"reason":' || jsonquote(reason) || '}'
+    return commander_directives(squad, '[' || directive || ']')
+
+  /* Validate the entire set before creating any packet or custody record. */
+  commander_directives: method = .int
+    arg squad = .int, directives = .string
+    index = .int; ship = .int; record = .int
+    directive = .string; mission = .string; destination = .int
+    if squad < 1 | squad > 4 then return -1
+    if \available(squad + 2) then return -1
+    resolved = frontier_subordinate_directives(directives, squad, _squad_command[squad])
+    if resolved = "" then return -1
+    count = jsoncount(resolved, "")
+    do index = 1 to count
+      directive = jsonget(resolved, index || "")
+      ship = jsonget(directive, "ship") as .int
+      mission = canonical_mission(jsonget(directive, "mission"))
+      destination = jsonget(directive, "destination") as .int
+      if mission \= jsonget(directive, "mission") then return -1
+      if mission = "" | destination < 1 | destination > 5 | destination = home(3 - _side[ship]) then return -1
+      if mission = "withdraw" & destination \= home(_side[ship]) then return -1
+      if mission \= "hold" & mission \= "withdraw" & (destination < 2 | destination > 4) then return -1
+    end
+    if \_contacts_configured | (_tick >= 100 & \_prepared) then return -1
+    result = 1
+    do index = 1 to count
+      directive = jsonget(resolved, index || "")
+      ship = jsonget(directive, "ship") as .int
+      mission = jsonget(directive, "mission")
+      destination = jsonget(directive, "destination") as .int
+      call event(squad + 2, (squad - 1) * 3 + 1, "directive_decision", "Issued " || jsonget(directive, "duty") || " duty to ship " || ship, jsonget(directives, index || ".reason"), 0, ship)
+      record = new_packet(squad + 2, ship + 6, "captain_order", mission || " " || system_name(destination), jsonget(directive, "reason"), mission, destination, _system[(squad - 1) * 3 + 1], '{}', _tick, 0, 0, "", "", directive)
+      result = _p_id[record]
+    end
+    return result
 
   captain_report: method = .int
     arg ship = .int, body = .string, reason = .string
@@ -1206,6 +1266,7 @@ frontier_campaign: class
   vessel_message: method = .int
     arg ship = .int, officer = .string, kind = .string, recipient = .int, route = .int, payload = .string
     record = .int
+    if \_contacts_configured | (_tick >= 100 & \_prepared) then return -1
     actor = vessel_role(ship, officer)
     if actor = 0 | recipient < 1 | recipient > 18 then return -1
     if \available(actor) | role_side(recipient) \= _side[ship] | route < 1 | route > 5 then return -1
@@ -1213,7 +1274,7 @@ frontier_campaign: class
     body = jsonget(payload, "text"); reason = jsonget(payload, "reason")
     if jsontype(payload, "text") \= "string" | jsontype(payload, "reason") \= "string" then return -1
     if body = "" | length(body) > 160 | reason = "" | length(reason) > 240 then return -1
-    packet_kind = kind; mission = ""; destination = 0; reply_for = 0; supersedes = 0
+    packet_kind = kind; mission = ""; destination = 0; reply_for = 0; supersedes = 0; command = '{}'
     if kind = "order" then do
       if actor > 6 | actor <= 2 then return -1
       if recipient < 7 | recipient > 18 then return -1
@@ -1232,6 +1293,13 @@ frontier_campaign: class
         supersedes = revision_source(officer, prior_text as .int, "captain_order", role_officer(recipient))
         if supersedes = 0 then return -1
       end
+      parent = _squad_command[actor - 2]
+      duty = mission
+      if duty = "mine" then duty = "transport"
+      directive = '{"ship":' || recipient - 6 || ',"parent_order_id":' || jsonget(parent, "id") || ',"parent_version":' || jsonget(parent, "version") || ',"duty":' || jsonquote(duty) || ',"mission":' || jsonquote(mission) || ',"destination":' || destination || ',"ammunition_reserve":' || jsonget(parent, "constraints.ammunition_reserve") || ',"preservation_threshold":' || jsonget(parent, "constraints.preservation_threshold") || ',"reporting_triggers":' || jsonget(parent, "constraints.reporting_triggers") || ',"context_refs":[],"reason":' || jsonquote(reason) || '}'
+      resolved = frontier_subordinate_directives('[' || directive || ']', actor - 2, parent)
+      if resolved = "" then return -1
+      command = jsonget(resolved, "1")
     end
     else if kind = "report" then do
       if actor > 6 then do
@@ -1262,7 +1330,12 @@ frontier_campaign: class
     else if kind \= "inquiry" then return -1
     observation_text = '{}'
     if kind = "report" then observation_text = observation(ship)
-    record = new_packet(actor, recipient, packet_kind, body, reason, mission, destination, route, observation_text, _tick, 0, 1)
+    if kind = "order" then do
+      call event(actor, ship, "directive_decision", body, reason, 0, recipient - 6)
+      body = mission || " " || system_name(destination)
+      reason = jsonget(command, "reason")
+    end
+    record = new_packet(actor, recipient, packet_kind, body, reason, mission, destination, route, observation_text, _tick, 0, 1, "", "", command)
     if record < 0 then return -1
     if supersedes > 0 then do
       _p_root[record] = _p_root[supersedes]
@@ -1427,7 +1500,23 @@ frontier_campaign: class
     if posture = "engage" then target = decode_contact(_side[ship], target)
     _course[ship] = course; _posture[ship] = posture
     _action_destination[ship] = destination; _target[ship] = target; _override[ship] = 1
-    call event(ship + 6, ship, "captain_decision", course || "/" || posture, reason, 0, target)
+    parent = 0
+    record = _effective_order[ship + 6]
+    if record > 0 then parent = _p_receipt[record]
+    call event(ship + 6, ship, "captain_decision", course || "/" || posture, reason, parent, target)
+    if _standing_plan[ship] \= '{}' then do
+      expected = "hold"
+      if _mission[ship] \= "hold" then do
+        if _system[ship] = _destination[ship] then do
+          if _zone[ship] > 1 then expected = "inward"
+        end
+        else if _zone[ship] < 3 then expected = "outward"
+        else expected = "jump"
+      end
+      deviation = course \= expected
+      if posture = "engage" & _ammo[ship] <= (jsonget(_standing_plan[ship], "ammunition_reserve") as .int) then deviation = 1
+      if deviation then call event(ship + 6, ship, "captain_deviation", "Local action differs from the delivered standing plan", reason, parent, target)
+    end
     return
 
   learn: method = .void
@@ -1539,13 +1628,12 @@ frontier_campaign: class
     if _p_kind[record] = "hq_order" then do
       squad = recipient - 2
       _squad_mission[squad] = _p_mission[record]; _squad_destination[squad] = _p_destination[record]
-      do ship = (squad - 1) * 3 + 1 to squad * 3
-        rc = commander_order(squad, ship, _p_mission[record], _p_destination[record], _p_reason[record])
-      end
+      _squad_command[squad] = '{"id":' || _p_post_inbox[record] || ',"version":' || _p_version[record] || ',' || substr(_p_command[record], 2)
     end
     else if _p_kind[record] = "captain_order" then do
       ship = recipient - 6
       _mission[ship] = _p_mission[record]; _destination[ship] = _p_destination[record]
+      _standing_plan[ship] = _p_command[record]
       _returning[ship] = 0
     end
     else if _p_kind[record] = "captain_report" then do
@@ -1755,19 +1843,24 @@ frontier_campaign: class
   automatic_action: method = .void
     arg ship = .int
     goal = _destination[ship]
+    reserve = 0; threshold = 1
+    if _standing_plan[ship] \= '{}' then do
+      reserve = jsonget(_standing_plan[ship], "ammunition_reserve") as .int
+      threshold = jsonget(_standing_plan[ship], "preservation_threshold") as .int
+    end
     _posture[ship] = "scan"; _target[ship] = 0
     if _courier_pause[ship] > 0 then do
       _courier_pause[ship] = _courier_pause[ship] - 1
       _course[ship] = "hold"; _action_destination[ship] = 0
       return
     end
-    if _endurance[ship] <= 8 | _damage[ship] > 0 then _returning[ship] = 1
+    if _endurance[ship] <= 8 | _damage[ship] >= threshold then _returning[ship] = 1
     if _role[ship] = "transport" & _cargo[ship] > 0 then _returning[ship] = 1
     if _returning[ship] then goal = home(_side[ship])
     if _courier_destination[ship] > 0 then goal = _courier_destination[ship]
     call navigate(ship, goal)
     if _mission[ship] = "hold" & _courier_destination[ship] = 0 & \_returning[ship] then _course[ship] = "hold"
-    if _role[ship] = "flagship" & (_mission[ship] = "raid" | _mission[ship] = "defend" | _mission[ship] = "mine" | _mission[ship] = "reinforce") & _ammo[ship] > 0 & \_returning[ship] then do
+    if _role[ship] = "flagship" & (_mission[ship] = "raid" | _mission[ship] = "defend" | _mission[ship] = "mine" | _mission[ship] = "reinforce") & _ammo[ship] > reserve & \_returning[ship] then do
       do target = 1 to 18
         if \legal_target(ship, target) then iterate
         _posture[ship] = "engage"; _target[ship] = target

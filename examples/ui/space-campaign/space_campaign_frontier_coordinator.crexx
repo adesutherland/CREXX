@@ -8,6 +8,8 @@ import _rxsysb
 import space_campaign_frontier
 import space_campaign_frontier_journal
 import space_campaign_frontier_history
+import space_campaign_frontier_proposals
+import space_campaign_frontier_directives
 
 contact_map: procedure = .string
   handle = .int
@@ -103,6 +105,31 @@ model_input_window: procedure = .string
     result = result || ',' || jsonquote(name) || ':' || recent_items(source, name, limit)
   end
   return result || '}'
+
+/* A model envelope must have one unambiguous decoded value per object key. */
+unique_model_object: procedure = .int
+  arg text = .string
+  index = .int; previous = .int
+  document = .jsondocument(text)
+  if \document.valid() then return 0
+  if document.node_type(document.root()) \= "object" | document.node_count() > 4096 then return 0
+  nodes = .int[]; children = .int[]
+  nodes[1] = document.root(); count = 1; cursor = 1
+  do while cursor <= count
+    node = nodes[cursor]
+    child_count = document.children(node, children)
+    if child_count < 0 | count + child_count > 4096 then return 0
+    if document.node_type(node) = "object" then do index = 1 to child_count
+      do previous = 1 to index - 1
+        if document.node_name(children[index]) = document.node_name(children[previous]) then return 0
+      end
+    end
+    do index = 1 to child_count
+      count = count + 1; nodes[count] = children[index]
+    end
+    cursor = cursor + 1
+  end
+  return 1
 
 /* Construct first, then invoke instance replay after the factory has returned. */
 restore_frontier_coordinator: procedure = .frontier_coordinator
@@ -271,6 +298,20 @@ frontier_coordinator: class
   _candidate = .frontier_campaign
   _journal = .frontier_journal
   _history = .frontier_history
+  _proposals = .frontier_proposal_book
+  _command_generation = .int
+  _proposal_views = .int[]
+  _proposal_ids = .int[]
+  _proposal_revisions = .int[]
+  _staff_game = .frontier_campaign
+  _staff_proposal_id = .int
+  _staff_proposal_revision = .int
+  _staff_reply_to = .int
+  _staff_retries = .int
+  _legacy_proposal_id = .int
+  _legacy_proposal_revision = .int
+  _legacy_orders = .string
+  _approval_receipts = .string
   _history_candidate = .frontier_history
   _history_candidate_service_cursor = .int
   _history_candidate_transport_cursor = .int
@@ -326,6 +367,11 @@ frontier_coordinator: class
     if rc \= 1 then call raise "INVALID_STATE", "Cannot establish private contact map", ""
     _journal = .frontier_journal()
     _history = build_campaign_history(_game)
+    _proposals = .frontier_proposal_book()
+    _command_generation = 0
+    _staff_proposal_id = 0; _staff_proposal_revision = 0; _staff_reply_to = 0; _staff_retries = 0
+    _legacy_proposal_id = 0; _legacy_proposal_revision = 0; _legacy_orders = '[]'
+    _approval_receipts = '[]'
     _history_service_cursor = 0; _history_transport_cursor = 0
     _staff_next_ticket = 0; _staff_ticket = 0; _staff_attempt = 0; _staff_queries = 0; _staff_pending = 0; _staff_history_view = 0; _human_history_view = 0
     _staff_instruction = ""; _staff_briefing = ""
@@ -391,17 +437,129 @@ frontier_coordinator: class
     call prepare_history(_candidate)
     _game = _candidate
     call publish_history()
+    call advance_generation()
     data = '{"squadron":' || squad || ',"mission":' || jsonquote(mission) || ',"destination":' || destination || ',"reason":' || jsonquote(reason) || '}'
     rc = _journal.append("dispatch", data)
     return result
+
+  advance_generation: method = .void
+    _command_generation = _command_generation + 1
+    current = _proposals.current(1)
+    if jsonget(current, "status") = "ready" then rc = _proposals.stale(1, jsonget(current, "id") as .int, jsonget(current, "revision") as .int, _command_generation)
+    return
+
+  proposal: method = .string
+    arg id = .int, revision = .int
+    return _proposals.entry(1, id, revision)
+
+  current_proposal: method = .string
+    return _proposals.current(1)
+
+  proposal_view: method = .int
+    arg id = .int, revision = .int
+    do index = 1 to _proposal_ids[0]
+      if _proposal_ids[index] = id & _proposal_revisions[index] = revision then return _proposal_views[index]
+    end
+    return 0
+
+  command_sources_known: method = .int
+    arg order = .string, view = .int
+    if view < 1 then return 0
+    do disclosure = 1 to jsoncount(order, "disclosures")
+      path = "disclosures[" || disclosure || "].source_refs"
+      do source_index = 1 to jsoncount(order, path)
+        id = jsonget(order, path || '[' || source_index || ']') as .int
+        known = _history.entry(view, "all", "", id)
+        if jsonget(known, "error") \= "" then return 0
+      end
+    end
+    return 1
+
+  /* No publication occurs here: the candidate contains the complete set. */
+  preflight_orders: method = .int
+    arg game = .frontier_campaign, orders = .string, view = .int
+    item = .int
+    count = jsoncount(orders, "")
+    if jsontype(orders, "") \= "array" | count < 1 | count > 2 | view < 1 then return -1
+    source = reference game
+    _candidate = snapshot source
+    seen = .int[]
+    _approval_receipts = '['
+    do item = 1 to count
+      order = jsonget(orders, item || "")
+      squad_text = jsonget(order, "squadron")
+      if \datatype(squad_text, "W") then return -1
+      squad = squad_text as .int
+      if squad < 1 | squad > 2 then return -1
+      if seen[squad] | frontier_hq_command(order, squad) = "" then return -1
+      seen[squad] = 1
+      if \command_sources_known(order, view) then return -1
+      receipt = _candidate.issue_command(1, order)
+      if receipt < 0 then return -1
+      if item > 1 then _approval_receipts = _approval_receipts || ','
+      _approval_receipts = _approval_receipts || receipt
+    end
+    _approval_receipts = _approval_receipts || ']'
+    return 1
+
+  approve_proposal: method = .int
+    arg id = .int, revision = .int
+    if _phase \= 0 | \_proposals.approval_target(1, id, revision, _command_generation) then return -1
+    exact = _proposals.entry(1, id, revision)
+    if preflight_orders(_game, jsonget(exact, "orders"), proposal_view(id, revision)) \= 1 then return -1
+    call prepare_history(_candidate)
+    book_source = reference _proposals
+    next_book = snapshot book_source
+    if next_book.committed(1, id, revision, _command_generation) \= 1 then return -1
+    receipts = _approval_receipts
+    _game = _candidate
+    call publish_history()
+    _proposals = next_book
+    if _legacy_proposal_id = id & _legacy_proposal_revision = revision then do
+      _legacy_proposal_id = 0; _legacy_proposal_revision = 0; _legacy_orders = '[]'
+    end
+    call advance_generation()
+    rc = _journal.append("proposal_approved", '{"id":' || id || ',"revision":' || revision || ',"receipts":' || receipts || '}')
+    return 1
+
+  discard_proposal: method = .int
+    arg id = .int, revision = .int
+    if _proposals.discard(1, id, revision) \= 1 then return -1
+    if _staff_proposal_id = id & _staff_proposal_revision = revision then _staff_pending = 0
+    rc = _journal.append("proposal_discarded", '{"id":' || id || ',"revision":' || revision || '}')
+    return 1
+
+  invalidate_staff: method = .int
+    arg id = .int, revision = .int
+    if _proposals.invalidate(1, id, revision) \= 1 then return -1
+    if _staff_proposal_id = id & _staff_proposal_revision = revision then _staff_pending = 0
+    rc = _journal.append("staff_invalidated", '{"id":' || id || ',"revision":' || revision || '}')
+    return 1
+
+  /* Transitional UI adapter binds its old four fields to a whole exact set. */
+  approve_legacy: method = .int
+    arg squad = .int, mission = .string, destination = .int, reason = .string
+    exact = _proposals.current(1)
+    if _legacy_proposal_id < 1 | jsonget(exact, "id") \= (_legacy_proposal_id || "") | jsonget(exact, "revision") \= (_legacy_proposal_revision || "") then return -1
+    if jsonget(exact, "orders") \= _legacy_orders then return -1
+    if jsoncount(exact, "orders") \= 1 then return -1
+    order = jsonget(exact, "orders[1]")
+    if jsonget(order, "squadron") \= (squad || "") | jsonget(order, "mission") \= mission | jsonget(order, "destination") \= (destination || "") then return -1
+    intent = jsonget(order, "intent")
+    legacy_reason = left(intent || "; HQ: " || jsonget(exact, "original_instruction"), 240)
+    if reason \= intent & reason \= legacy_reason then return -1
+    if approve_proposal(jsonget(exact, "id") as .int, jsonget(exact, "revision") as .int) \= 1 then return -1
+    _legacy_proposal_id = 0; _legacy_proposal_revision = 0; _legacy_orders = '[]'
+    return jsonget(_approval_receipts, "1") as .int
 
   staff_prompt: method = .string
     arg instruction = .string
     prompt = "You are Major Selene Ward, Union general staff. Use only the following headquarters briefing. "
     prompt = prompt || "The player instruction is free text. Return one JSON object without Markdown: "
-    prompt = prompt || '{"advice":"brief operational advice","squadron":1,"mission":"survey","destination":2,"reason":"specific intent and constraints"}. '
+    prompt = prompt || '{"advice":"brief operational advice","orders":[{"squadron":1,"mission":"survey","destination":2,"intent":"approved purpose","objectives":["dated objective"],"constraints":{"ammunition_reserve":0,"preservation_threshold":2,"reporting_triggers":["arrival","damage","contact","mission","scheduled"]},"disclosures":[]}]}. '
     prompt = prompt || "Squadron must be 1 or 2; mission hold, survey, mine, defend, haul, withdraw, reinforce or raid; "
-    prompt = prompt || "destination 1 to 4, with 1 only for hold or withdraw. Preserve the player's material qualifications in reason (at most 180 characters). "
+    prompt = prompt || "destination 1 to 4, with 1 only for hold or withdraw. Propose the whole one- or two-squadron set. Preserve exact purpose in intent (at most 1024 characters), one to eight objectives (240 each), and typed constraints. Disclosure fragments are explicit objects id/text/source_refs/allowed_ship_ids; include only deliberately releasable context and authorised own-squadron ships. Raw player wording stays at HQ. "
+    prompt = prompt || 'The current terminal also accepts one legacy order as squadron/mission/destination/reason (reason at most 180 characters); it becomes one exact proposal with default constraints and no disclosures. Use that shape for a single simple order until the full proposal reader is available. '
     prompt = prompt || 'For a question or assessment without an order, return {"advice":"your answer"} with no squadron fields. '
     prompt = prompt || 'If the instruction needs clarification, return {"clarification":"one useful question"} instead. '
     prompt = prompt || "Never infer hidden enemy positions. Evidence rule: squadron and ship system/mission fields are the opening roster or last delivered report, dated observed_tick, not current positions. "
@@ -411,27 +569,65 @@ frontier_coordinator: class
     return prompt || " Player instruction: " || jsonquote(instruction)
 
   staff_request: method = .string
-    arg instruction = .string
-    if _staff_pending then return ""
-    call sync_history()
+    arg instruction = .string, reply_to = 0, revise_id = 0, revise_revision = 0
+    if instruction = "" | length(instruction) > 512 | reply_to < 0 then return ""
+    if _staff_pending & (revise_id \= _staff_proposal_id | revise_revision \= _staff_proposal_revision) then return ""
+    /* A refused revision must not consume an unjournaled history input ID. */
+    call prepare_history(_game)
+    view = _history_candidate.freeze("staff-1", _game.tick())
+    input_id = jsonget(_history_candidate.overview(view, 1), "archive.input_id")
+    book_source = reference _proposals
+    next_book = snapshot book_source
+    exact = next_book.begin(1, input_id, _command_generation, instruction, revise_id, revise_revision)
+    if exact = "" then return ""
+    call publish_history()
+    _proposals = next_book
+    _legacy_proposal_id = 0; _legacy_proposal_revision = 0; _legacy_orders = '[]'
     _staff_next_ticket = _staff_next_ticket + 1
-    _staff_ticket = _staff_next_ticket; _staff_attempt = 1; _staff_queries = 0; _staff_pending = 1
+    _staff_ticket = _staff_next_ticket; _staff_attempt = 1; _staff_queries = 0; _staff_pending = 1; _staff_retries = 0
+    _staff_reply_to = reply_to
+    _staff_proposal_id = jsonget(exact, "id") as .int
+    _staff_proposal_revision = jsonget(exact, "revision") as .int
+    slot = _proposal_ids[0] + 1
+    _proposal_ids[slot] = _staff_proposal_id; _proposal_revisions[slot] = _staff_proposal_revision; _proposal_views[slot] = view
     _staff_instruction = instruction
-    _staff_history_view = _history.freeze("staff-1", _game.tick())
+    _staff_history_view = view
+    game_source = reference _game
+    _staff_game = snapshot game_source
     _staff_briefing = _game.staff_input(1)
     _staff_briefing = left(_staff_briefing, length(_staff_briefing) - 1) || ',"history":' || history_index(_staff_history_view) || '}'
-    rc = _journal.append("staff_request", '{"text":' || jsonquote(instruction) || '}')
+    rc = _journal.append("staff_request", '{"text":' || jsonquote(instruction) || ',"reply_to":' || reply_to || ',"revise_id":' || revise_id || ',"revise_revision":' || revise_revision || '}')
     rc = _journal.append("staff_snapshot", '{"input":' || _staff_briefing || '}')
-    return '{"ticket":' || _staff_ticket || ',"attempt":1,"prompt":' || jsonquote(staff_prompt(instruction)) || '}'
+    return '{"ticket":' || _staff_ticket || ',"attempt":1,"proposal_id":' || _staff_proposal_id || ',"proposal_revision":' || _staff_proposal_revision || ',"input_id":' || jsonquote(input_id) || ',"prompt":' || jsonquote(staff_prompt(instruction)) || '}'
+
+  legacy_staff_orders: method = .string
+    arg reply = .string
+    if jsonget(reply, "squadron") = "" then return '[]'
+    squad = jsonget(reply, "squadron"); destination = jsonget(reply, "destination")
+    mission = jsonget(reply, "mission"); reason = jsonget(reply, "reason")
+    if \datatype(squad, "W") | \datatype(destination, "W") | reason = "" | length(reason) > 240 then return ""
+    return '[{"squadron":' || squad || ',"mission":' || jsonquote(mission) || ',"destination":' || destination || ',"intent":' || jsonquote(reason) || ',"objectives":[' || jsonquote(reason) || '],"constraints":{"ammunition_reserve":0,"preservation_threshold":2,"reporting_triggers":["arrival","damage","contact","mission","scheduled"]},"disclosures":[]}]'
+
+  retry_staff: method = .string
+    _staff_retries = _staff_retries + 1
+    if _staff_retries > 3 then do
+      _staff_pending = 0
+      rc = _proposals.failed(1, _staff_proposal_id, _staff_proposal_revision)
+      return '{"status":"held","message":"Staff proposal unresolved; revise the instruction before approval."}'
+    end
+    _staff_attempt = _staff_attempt + 1
+    return '{"status":"request","ticket":' || _staff_ticket || ',"attempt":' || _staff_attempt || ',"prompt":' || jsonquote(staff_prompt(_staff_instruction) || ' Referee response: The whole proposal was refused. Return the documented typed set with authorised source references, or advice/clarification without orders.') || '}'
 
   accept_staff: method = .string
     arg ticket = .int, attempt = .int, reply = .string
     if \_staff_pending | ticket \= _staff_ticket | attempt \= _staff_attempt then return '{"status":"stale"}'
     rc = _journal.append("staff_response", '{"ticket":' || ticket || ',"attempt":' || attempt || ',"text":' || jsonquote(reply) || '}')
+    if \unique_model_object(reply) then return retry_staff()
     if jsonvalid(reply) = 1 then do
       if jsontype(reply, "history") = "object" then do
         if _staff_queries >= 12 then do
           _staff_pending = 0
+          rc = _proposals.failed(1, _staff_proposal_id, _staff_proposal_revision)
           return '{"status":"held","message":"Staff history consultation reached its query limit; start another consultation to continue."}'
         end
         _staff_queries = _staff_queries + 1
@@ -442,6 +638,27 @@ frontier_coordinator: class
         return '{"status":"request","ticket":' || ticket || ',"attempt":' || _staff_attempt || ',"prompt":' || jsonquote(prompt) || '}'
       end
     end
+    if jsontype(reply, "orders") \= "missing" & jsontype(reply, "orders") \= "array" then return retry_staff()
+    legacy = jsontype(reply, "orders") \= "array"
+    orders = jsonget(reply, "orders")
+    if legacy then orders = legacy_staff_orders(reply)
+    if orders = "" then return retry_staff()
+    count = jsoncount(orders, "")
+    if count > 0 then do
+      proposal_source = reference _proposals
+      next_book = snapshot proposal_source
+      if next_book.stage(1, _staff_proposal_id, _staff_proposal_revision, orders) \= 1 then return retry_staff()
+      if preflight_orders(_staff_game, orders, _staff_history_view) \= 1 then return retry_staff()
+      _proposals = next_book
+      rc = _proposals.stale(1, _staff_proposal_id, _staff_proposal_revision, _command_generation)
+      if legacy & count = 1 then do
+        _legacy_proposal_id = _staff_proposal_id; _legacy_proposal_revision = _staff_proposal_revision; _legacy_orders = orders
+      end
+    end
+    else do
+      if jsonget(reply, "advice") = "" & jsonget(reply, "clarification") = "" then return retry_staff()
+      rc = _proposals.discard(1, _staff_proposal_id, _staff_proposal_revision)
+    end
     source = reference _history
     _history_candidate = snapshot source
     officer = jsonget(_staff_briefing, "history.officer_id")
@@ -449,7 +666,8 @@ frontier_coordinator: class
     fact = _history_candidate.record("staff:" || ticket, "officer", officer, "staff_exchange", _game.tick(), data)
     call history_admitted(_history_candidate.learn(officer, fact, _game.tick(), '[]'))
     public_reply = '{"advice":' || jsonquote(jsonget(reply, "advice")) || ',"clarification":' || jsonquote(jsonget(reply, "clarification"))
-    public_reply = public_reply || ',"squadron":' || jsonquote(jsonget(reply, "squadron")) || ',"mission":' || jsonquote(jsonget(reply, "mission")) || ',"destination":' || jsonquote(jsonget(reply, "destination")) || ',"reason":' || jsonquote(jsonget(reply, "reason")) || '}'
+    if legacy & count = 1 then public_reply = public_reply || ',"squadron":' || jsonquote(jsonget(reply, "squadron")) || ',"mission":' || jsonquote(jsonget(reply, "mission")) || ',"destination":' || jsonquote(jsonget(reply, "destination")) || ',"reason":' || jsonquote(jsonget(reply, "reason"))
+    public_reply = public_reply || ',"orders":' || orders || ',"proposal_id":' || _staff_proposal_id || ',"proposal_revision":' || _staff_proposal_revision || '}'
     public_data = '{"instruction":' || jsonquote(_staff_instruction) || ',"reply":' || public_reply || '}'
     human = _game.role_officer(1)
     fact = _history_candidate.record("staff:" || ticket || ":commander", "officer", human, "staff_exchange", _game.tick(), public_data)
@@ -462,6 +680,7 @@ frontier_coordinator: class
     arg ticket = .int, attempt = .int
     if \_staff_pending | ticket \= _staff_ticket | attempt \= _staff_attempt then return -1
     _staff_pending = 0
+    rc = _proposals.failed(1, _staff_proposal_id, _staff_proposal_revision)
     rc = _journal.append("staff_failure", '{"ticket":' || ticket || ',"attempt":' || attempt || '}')
     return 1
 
@@ -502,8 +721,17 @@ frontier_coordinator: class
     archive_source = reference _history
     _history_candidate = snapshot archive_source
     if _history_candidate.assign(batch, _game.tick()) \= 1 then return -1
+    own_assignment = 0
+    do index = 1 to jsoncount(batch, "")
+      officer = jsonget(batch, index || ".officer_id")
+      role = _candidate.officer_role(officer)
+      if role > 0 then do
+        if _candidate.role_side(role) = 1 then own_assignment = 1
+      end
+    end
     _game = _candidate; _history = _history_candidate
     _staff_history_view = 0; _human_history_view = 0
+    if own_assignment then call advance_generation()
     rc = _journal.append("assign_officers", '{"batch":' || batch || '}')
     return 1
 
@@ -730,13 +958,13 @@ frontier_coordinator: class
       squad = _current_role - 100
       role_input = model_input_window(_inputs[slot], 12)
       prompt = "You are the travelling commodore of this squadron. Use only your delivered orders, inbox and flagship state. "
-      prompt = prompt || 'Return one JSON object, no Markdown: {"orders":[],"summaries":[]}. '
-      prompt = prompt || "You may issue zero or one local order to one of your three own ships; use its actual ship ID. "
+      prompt = prompt || 'Return one JSON object, no Markdown: {"directives":[],"summaries":[]}. '
+      prompt = prompt || 'Issue zero to three distinct own-ship directives. Each has ship,parent_order_id,parent_version,duty,mission,destination,ammunition_reserve,preservation_threshold,reporting_triggers,context_refs,reason. Match command.id/version exactly. Duties hold/escort/survey/transport/courier/defend/raid/haul/withdraw/reinforce; reserve 0-12; preservation threshold 1-3; unique nonempty reporting triggers arrival/damage/contact/mission/scheduled. Select context_refs only from command.disclosures allowed for that ship; never copy raw HQ intent or another ship directive into private context. '
       prompt = prompt || "Mission hold, survey, mine, defend, haul, withdraw, reinforce or raid. Frontier destinations 2-4; withdraw uses home. "
       prompt = prompt || 'Unforwarded captain-report inbox IDs: ' || pending_summaries(squad) || '. For EACH listed ID, include one source-linked item in "summaries": '
       prompt = prompt || '{"source_report_id":ID,"text":"HQ summary up to 160 characters","reason":"assessment and significance"}. '
       prompt = prompt || "If the list is empty, use summaries:[]. HQ receives only the delivered summary, not this private deliberation. "
-      prompt = prompt || "Other captains should move to execute delivered orders. Treat their reports as dated; allow for movement since then, and seek confirmation when it matters. "
+      prompt = prompt || "Other captains should move to execute delivered orders. Receipt of HQ intent does not task any captain. Give different escort, transport and courier duties where needed; captains retain their last delivered standing plans during silence. Treat reports as dated; allow for movement since then, and seek confirmation when it matters. "
       prompt = prompt || "Preserve nuanced headquarters intent, conserve scarce ammunition and report through physical couriers. Local view: "
     end
     else do
@@ -848,6 +1076,7 @@ frontier_coordinator: class
     _game = _candidate
     call publish_history()
     _summary_sent = _candidate_summary_sent
+    call advance_generation()
     rc = _journal.append("commit", '{"phase":' || _phase || ',"tick":' || _game.tick() || '}')
     if _phase = 1 then do
       _league_opening = 1; _phase = 0
@@ -906,8 +1135,8 @@ frontier_coordinator: class
       _role_error = "Syntax error: return one valid JSON object, without Markdown or trailing text."
       return 0
     end
-    if jsontype(reply, "") \= "object" then do
-      _role_error = "Syntax error: the response must be a JSON object."
+    if \unique_model_object(reply) then do
+      _role_error = "Syntax error: the response must be a JSON object with unique keys."
       return 0
     end
     if jsontype(reply, "history") = "object" then do
@@ -917,10 +1146,19 @@ frontier_coordinator: class
     if _current_role = 1 | (_current_role >= 101 & _current_role <= 104) then do
       count = jsoncount(reply, "orders")
       if count < 0 then count = 0
-      if count > 1 | (_phase = 1 & count = 0) then do
-        _role_error = "Return exactly one opening order, otherwise zero or one order."
+      typed_directives = _current_role > 1 & jsontype(reply, "directives") = "array"
+      if typed_directives & count > 0 then do
+        _role_error = "Use one complete directives array, without a second orders array."
         return 0
       end
+      maximum = 2
+      if _current_role > 1 then maximum = 3
+      if (_phase = 1 & count \= 1) | count > maximum then do
+        _role_error = "Return exactly one opening order; later HQ sets have at most two orders and commodore sets at most three directives."
+        return 0
+      end
+      typed_orders = .int[]
+      order_ids = .int[]
       do index = 1 to count
         path = "orders[" || index || "]"
         id_text = jsonget(reply, path || ".squadron")
@@ -928,11 +1166,20 @@ frontier_coordinator: class
         destination_text = jsonget(reply, path || ".destination")
         mission = jsonget(reply, path || ".mission")
         reason = jsonget(reply, path || ".reason")
+        typed_orders[index] = _current_role = 1 & jsontype(reply, path || ".intent") = "string"
+        if typed_orders[index] then reason = "Approved headquarters intent"
         if \datatype(id_text, "W") | \datatype(destination_text, "W") then do
           _role_error = "Ship or squadron and destination must be integer ids."
           return 0
         end
         id = id_text as .int
+        do previous = 1 to index - 1
+          if order_ids[previous] = id then do
+            _role_error = "Each target may occur only once in the complete order set."
+            return 0
+          end
+        end
+        order_ids[index] = id
         destination = destination_text as .int
         if wordpos(mission, "hold survey mine defend haul withdraw reinforce raid") = 0 | reason = "" | length(reason) > 240 then do
           _role_error = "Use a listed mission and a reason of 1 to 240 characters."
@@ -952,6 +1199,13 @@ frontier_coordinator: class
           if _phase = 1 & slot = 2 & id = _opening_first_squad then do
             _role_error = "That squadron has its opening order; assign the other squadron."
             return 0
+          end
+          if typed_orders[index] then do
+            command = jsonget(reply, path)
+            if frontier_hq_command(command, id) = "" | \command_sources_known(command, _history_views[slot]) then do
+              _role_error = "Use the typed HQ order with authorised frozen source references."
+              return 0
+            end
           end
         end
         else if id < (_current_role - 101) * 3 + 1 | id > (_current_role - 100) * 3 then do
@@ -1002,13 +1256,22 @@ frontier_coordinator: class
         destination = jsonget(reply, path || ".destination") as .int
         mission = jsonget(reply, path || ".mission")
         reason = jsonget(reply, path || ".reason")
-        if _current_role = 1 then rc = _candidate.issue_order(2, id, mission, destination, reason)
+        if _current_role = 1 then do
+          if typed_orders[index] then rc = _candidate.issue_command(2, jsonget(reply, path))
+          else rc = _candidate.issue_order(2, id, mission, destination, reason)
+        end
         else rc = _candidate.commander_order(_current_role - 100, id, mission, destination, reason)
         if rc < 0 then do
           _role_error = "Order could not be admitted from this commander's present state. Choose a legal local order or return an empty list."
           return 0
         end
         if _current_role = 1 & _phase = 1 & slot = 1 then _opening_first_squad = id
+      end
+      if typed_directives then do
+        if _candidate.commander_directives(_current_role - 100, jsonget(reply, "directives")) < 0 then do
+          _role_error = "The complete directive set was refused. Use own ships, the current delivered parent, typed limits and approved context references."
+          return 0
+        end
       end
       if _current_role > 1 then do
         do index = 1 to summary_count
@@ -1073,9 +1336,12 @@ frontier_coordinator: class
       kind = jsonget(record, path || ".kind")
       data = jsonget(record, path || ".data")
       select
-        when kind = "staff_request" then request_text = staff_request(jsonget(data, "text"))
+        when kind = "staff_request" then request_text = staff_request(jsonget(data, "text"), jsonget(data, "reply_to") as .int, jsonget(data, "revise_id") as .int, jsonget(data, "revise_revision") as .int)
         when kind = "staff_response" then request_text = accept_staff(jsonget(data, "ticket") as .int, jsonget(data, "attempt") as .int, jsonget(data, "text"))
         when kind = "staff_failure" then rc = fail_staff(jsonget(data, "ticket") as .int, jsonget(data, "attempt") as .int)
+        when kind = "proposal_approved" then rc = approve_proposal(jsonget(data, "id") as .int, jsonget(data, "revision") as .int)
+        when kind = "proposal_discarded" then rc = discard_proposal(jsonget(data, "id") as .int, jsonget(data, "revision") as .int)
+        when kind = "staff_invalidated" then rc = invalidate_staff(jsonget(data, "id") as .int, jsonget(data, "revision") as .int)
         when kind = "human_history_open" then call open_human_history()
         when kind = "human_history_refresh" then rc = human_history_refresh()
         when kind = "human_history_page" then request_text = human_history_page(jsonget(data, "stream"), jsonget(data, "subject"), jsonget(data, "before") as .int, jsonget(data, "limit") as .int, jsonget(data, "query"))

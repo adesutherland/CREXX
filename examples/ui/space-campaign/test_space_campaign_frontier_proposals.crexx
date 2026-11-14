@@ -1,0 +1,132 @@
+/* Exact proposal identity/lifecycle without a referee or model provider. */
+options levelg
+namespace space_campaign_frontier_proposals_test
+import rxfnsb
+import rxjson
+import space_campaign_frontier_proposals
+
+book = .frontier_proposal_book()
+empty = book.record()
+call check(book.begin(0, "hq1:input:1", 0, "Survey Kestrel") = "", "invalid side created a proposal")
+call check(book.begin(1, "", 0, "Survey Kestrel") = "", "missing input identity admitted")
+call check(book.begin(1, "hq1:input:1", -1, "Survey Kestrel") = "", "negative generation admitted")
+call check(book.begin(1, "hq1:input:1", 0, copies("x", 513)) = "", "oversize instruction was truncated")
+call check(book.record() = empty, "invalid begin mutated the book")
+
+instruction = 'Survey both claims. Preserve the quoted purpose: "find a return route".' || '0A'x || 'Keep the two squadrons independent.'
+first = book.begin(1, "hq1:input:1", 7, instruction)
+call check(jsonget(first, "id") = "1" & jsonget(first, "revision") = "1", "first identity wrong")
+call check(jsonget(first, "original_instruction") = instruction, "original instruction changed")
+other = book.begin(2, "hq2:input:1", 9, "League private instruction")
+call check(jsonget(other, "id") = "1", "proposal ids were globally numbered")
+call check(jsonget(book.entry(2, 1, 1), "original_instruction") = "League private instruction", "side-local query returned another side")
+call check(book.entry(2, 2, 1) = "" & book.entry(0, 1, 1) = "", "forged side/id returned an entry")
+
+intent = copies("exact ", 70) || "FINAL INTENT"
+order1 = order(1, intent)
+order2 = order(2, "Compare Nadir before committing the transport")
+orders = '[' || order1 || ', ' || order2 || ']'
+pending = book.record()
+call check(book.stage(1, 1, 1, '{"orders":') = -1, "invalid JSON admitted")
+call check(book.stage(1, 1, 1, '[' || order1 || ',{"squadron":2}]') = -1, "invalid final member admitted")
+call check(book.stage(1, 1, 1, '[' || order1 || ',' || order1 || ']') = -1, "duplicate target admitted")
+call check(book.stage(1, 1, 1, '[]') = -1, "empty order set admitted")
+call check(book.stage(1, 1, 1, '[' || order1 || ',' || order2 || ',' || order(3, "Third member") || ']') = -1, "third member admitted")
+unknown = left(order1, length(order1) - 1) || ',"reason":"unreviewed extra field"}'
+call check(book.stage(1, 1, 1, '[' || unknown || ']') = -1, "unsupported order field admitted")
+duplicate = left(order1, length(order1) - 1) || ',"mission":"hold"}'
+call check(book.stage(1, 1, 1, '[' || duplicate || ']') = -1, "duplicate order key admitted")
+nested_prefix = '{"squadron":1,"mission":"survey","destination":2,"intent":"Retain exact fields","objectives":["Compare claims"],'
+nested_constraint = nested_prefix || '"constraints":{"navigation":{"reserve":1,"reserve":2}},"disclosures":[]}'
+call check(book.stage(1, 1, 1, '[' || nested_constraint || ']') = -1, "duplicate nested constraint key admitted")
+nested_disclosure = nested_prefix || '"constraints":{},"disclosures":[{"id":"context","source_refs":[{"id":1,"\u0069d":2}]}]}'
+call check(book.stage(1, 1, 1, '[' || nested_disclosure || ']') = -1, "duplicate decoded disclosure source key admitted")
+deep_constraint = nested_prefix || '"constraints":{"nested":' || copies('[', 33) || '0' || copies(']', 33) || '},"disclosures":[]}'
+call check(book.stage(1, 1, 1, '[' || deep_constraint || ']') = -1, "excessive nested metadata depth admitted")
+wrong_type = '{"squadron":"1",' || substr(order1, pos(',', order1) + 1)
+call check(book.stage(1, 1, 1, '[' || wrong_type || ']') = -1, "string squadron id admitted")
+call check(book.stage(1, 1, 1, '[' || order(1, copies("x", 1025)) || ']') = -1, "oversize intent was truncated")
+call check(book.record() = pending, "invalid member changed pending state or exact fields")
+
+call check(book.stage(1, 1, 1, orders) = 1, "valid two-squadron proposal refused")
+ready = book.entry(1, 1, 1)
+call check(jsonget(ready, "orders") = orders, "exact order wire changed")
+call check(jsonget(ready, "orders[1].intent") = intent, "full intent was truncated")
+call check(jsonget(ready, "orders[1].objectives[2]") = 'Preserve "return fuel"' || '0A'x || 'and report the route', "exact objective changed")
+call check(jsonget(ready, "orders[1].constraints.ammunition_reserve") = "1", "constraint disappeared")
+call check(jsonget(ready, "orders[1].disclosures[1].text") = "Only this approved context", "disclosure changed")
+call check(jsonget(ready, "input_id") = "hq1:input:1" & jsonget(ready, "base_generation") = "7", "frozen input/base changed")
+before = book.record()
+call check(book.stage(1, 1, 1, '[' || order2 || ']') = -1, "ready exact record was rewritten")
+call check(book.approval_target(1, 1, 1, 8) = 0, "stale generation became an approval target")
+call check(book.approval_target(1, 1, 1, 7) = 1, "current exact revision not approvable")
+call check(book.approval_target(1, 1, 1, 7) = 1, "read-only approval check consumed proposal")
+call check(book.record() = before, "read-only/failed operation mutated ready proposal")
+
+revision = book.begin(1, "hq1:input:2", 7, "Revise Kestrel to Hallow", 1, 1)
+call check(jsonget(revision, "id") = "1" & jsonget(revision, "revision") = "2", "revision changed stable id")
+call check(jsonget(book.entry(1, 1, 1), "status") = "superseded", "begin did not immediately supersede old target")
+call check(jsonget(book.entry(1, 1, 1), "orders") = orders, "revision rewrote old exact order set")
+before = book.record()
+call check(book.approval_target(1, 1, 1, 7) = 0, "old revision remained approvable during inference")
+call check(book.stage(1, 1, 1, orders) = -1, "old revision accepted a late model result")
+call check(book.committed(1, 1, 1, 7) = -1, "old revision marked committed")
+call check(book.begin(1, "hq1:input:3", 7, "Forged old revision", 1, 1) = "", "old revision began another revision")
+call check(book.record() = before, "old-revision refusal mutated book")
+call check(book.failed(1, 1, 2) = 1, "failed inference lifecycle refused")
+call check(book.approval_target(1, 1, 2, 7) = 0 & book.approval_target(1, 1, 1, 7) = 0, "failure restored an approval target")
+call check(book.stage(1, 1, 2, orders) = -1, "late result revived failed inference")
+
+revision = book.begin(1, "hq1:input:3", 7, "Explicit retry of the revised instruction", 1, 2)
+call check(jsonget(revision, "revision") = "3", "explicit revision after failure refused")
+call check(book.stage(1, 1, 3, orders) = 1, "revised exact set refused")
+call check(book.committed(1, 1, 3, 8) = -1, "stale proposal marked committed")
+call check(book.approval_target(1, 1, 3, 7) = 1, "failed commit check consumed ready target")
+call check(book.committed(1, 1, 3, 7) = 1, "post-atomic-commit consumption refused")
+before = book.record()
+call check(book.committed(1, 1, 3, 7) = -1, "duplicate commit consumed twice")
+call check(book.discard(1, 1, 3) = -1, "committed proposal discarded")
+call check(book.approval_target(1, 1, 3, 7) = 0, "committed proposal remained approvable")
+call check(book.record() = before, "duplicate approval/discard changed committed record")
+
+discarded = book.begin(1, "hq1:input:4", 8, "An abandoned instruction")
+call check(jsonget(discarded, "id") = "2", "new decision reused proposal id")
+call check(book.discard(1, 2, 1) = 1, "pending proposal not discarded")
+before = book.record()
+call check(book.discard(1, 2, 1) = -1, "duplicate discard accepted")
+call check(book.stage(1, 2, 1, orders) = -1, "discarded inference returned a proposal")
+call check(book.begin(1, "hq1:input:5", 8, "Revive discarded instruction", 2, 1) = "", "discarded identity revived")
+call check(book.record() = before, "discard refusal changed state")
+
+invalidated = book.begin(1, "hq1:input:5", 8, copies("x", 512))
+call check(jsonget(invalidated, "original_instruction") = copies("x", 512), "maximum instruction changed")
+call check(book.stage(1, 3, 1, '[' || order(1, copies("x", 1024)) || ']') = 1, "maximum intent refused")
+call check(book.invalidate(1, 3, 1) = 1, "edited draft did not invalidate target")
+call check(book.approval_target(1, 3, 1, 8) = 0, "invalidated draft remained approvable")
+call check(book.committed(1, 3, 1, 8) = -1, "invalidated draft marked committed")
+
+stale = book.begin(1, "hq1:input:6", 8, "New instruction before the next committed tick")
+call check(book.stage(1, 4, 1, orders) = 1, "stale fixture stage refused")
+call check(book.stale(1, 4, 1, 8) = -1, "unchanged generation marked stale")
+call check(book.stale(1, 4, 1, 9) = 1, "changed generation not marked stale")
+call check(book.approval_target(1, 4, 1, 8) = 0, "marked stale proposal revived with an old generation")
+call check(jsonget(book.current(1), "status") = "stale", "current query lost lifecycle")
+call check(jsonget(book.current(2), "input_id") = "hq2:input:1", "other side lifecycle changed")
+call check(jsonvalid(book.record()) = 1, "private book serialization is not JSON")
+
+say "PASS: exact headquarters proposal records and lifecycle"
+exit 0
+
+order: procedure = .string
+  arg squad = .int, intent = .string
+  objective = 'Preserve "return fuel"' || '0A'x || 'and report the route'
+  result = '{"squadron":' || squad || ',"mission":"survey","destination":2,"intent":' || jsonquote(intent)
+  result = result || ',"objectives":["Compare the frontier claims",' || jsonquote(objective) || ']'
+  result = result || ',"constraints":{"ammunition_reserve":1,"reporting_triggers":["damage","arrival"]}'
+  return result || ',"disclosures":[{"id":"route-context","text":"Only this approved context","source_refs":[1],"allowed_ship_ids":[1,2]}]}'
+
+check: procedure = .void
+  arg valid = .int, description = .string
+  if valid then return
+  say "FAIL:" description
+  exit 1

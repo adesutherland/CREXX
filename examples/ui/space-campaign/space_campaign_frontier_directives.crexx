@@ -1,0 +1,273 @@
+/* Approved HQ command and sealed subordinate standing-plan validation. */
+options levelg
+namespace space_campaign_frontier_directives expose frontier_hq_command frontier_subordinate_directives
+import rxfnsb
+import rxjson
+
+/* All accepted objects have fixed required keys. Equal member count plus
+ * presence of every decoded key rejects unknown and duplicate keys together. */
+directive_fields: procedure = .int
+  arg document = .jsondocument, node = .int, names = .string
+  if document.node_type(node) \= "object" then return 0
+  if document.node_count(node) \= words(names) then return 0
+  do index = 1 to words(names)
+    if document.member(node, word(names, index)) < 1 then return 0
+  end
+  return 1
+
+directive_integer: procedure = .int
+  arg document = .jsondocument, node = .int, minimum = .int, maximum = .int
+  if document.node_type(node) \= "number" then return 0
+  text = document.node_get(node)
+  if text = "" | length(text) > 10 | verify(text, "0123456789") \= 0 then return 0
+  value = text as .int
+  return value >= minimum & value <= maximum
+
+directive_text: procedure = .int
+  arg document = .jsondocument, node = .int, maximum = .int
+  if document.node_type(node) \= "string" then return 0
+  text = document.node_get(node)
+  return text \= "" & length(text) <= maximum
+
+directive_choice: procedure = .int
+  arg text = .string, choices = .string
+  do index = 1 to words(choices)
+    if text = word(choices, index) then return 1
+  end
+  return 0
+
+directive_triggers: procedure = .int
+  arg document = .jsondocument, node = .int
+  if document.node_type(node) \= "array" then return 0
+  count = document.node_count(node)
+  if count < 1 | count > 5 then return 0
+  values = .string[]
+  do index = 1 to count
+    child = document.element(node, index)
+    if document.node_type(child) \= "string" then return 0
+    value = document.node_get(child)
+    if \directive_choice(value, "arrival damage contact mission scheduled") then return 0
+    do previous = 1 to index - 1
+      if values[previous] = value then return 0
+    end
+    values[index] = value
+  end
+  return 1
+
+directive_limits: procedure = .int
+  arg document = .jsondocument, node = .int
+  if \directive_integer(document, document.member(node, "ammunition_reserve"), 0, 12) then return 0
+  if \directive_integer(document, document.member(node, "preservation_threshold"), 1, 3) then return 0
+  return directive_triggers(document, document.member(node, "reporting_triggers"))
+
+directive_ids: procedure = .int
+  arg document = .jsondocument, node = .int, minimum = .int, maximum = .int, minimum_count = .int, maximum_count = .int
+  if document.node_type(node) \= "array" then return 0
+  count = document.node_count(node)
+  if count < minimum_count | count > maximum_count then return 0
+  values = .int[]
+  do index = 1 to count
+    child = document.element(node, index)
+    if \directive_integer(document, child, minimum, maximum) then return 0
+    value = document.node_get(child) as .int
+    do previous = 1 to index - 1
+      if values[previous] = value then return 0
+    end
+    values[index] = value
+  end
+  return 1
+
+directive_command: procedure = .int
+  arg document = .jsondocument, node = .int, squadron = .int, delivered = .int
+  index = .int
+  if squadron < 1 | squadron > 4 then return 0
+  names = "squadron mission destination intent objectives constraints disclosures"
+  if delivered then names = names || " id version"
+  if \directive_fields(document, node, names) then return 0
+  squad = document.member(node, "squadron")
+  if \directive_integer(document, squad, squadron, squadron) then return 0
+  if \directive_text(document, document.member(node, "mission"), 32) then return 0
+  if \directive_integer(document, document.member(node, "destination"), 0, 2147483647) then return 0
+  if \directive_text(document, document.member(node, "intent"), 1024) then return 0
+  objectives = document.member(node, "objectives")
+  if document.node_type(objectives) \= "array" then return 0
+  count = document.node_count(objectives)
+  if count < 1 | count > 8 then return 0
+  do index = 1 to count
+    if \directive_text(document, document.element(objectives, index), 240) then return 0
+  end
+  constraints = document.member(node, "constraints")
+  if \directive_fields(document, constraints, "ammunition_reserve preservation_threshold reporting_triggers") then return 0
+  if \directive_limits(document, constraints) then return 0
+  disclosures = document.member(node, "disclosures")
+  if document.node_type(disclosures) \= "array" then return 0
+  count = document.node_count(disclosures)
+  if count < 0 | count > 8 then return 0
+  fragment_ids = .string[]
+  do index = 1 to count
+    fragment = document.element(disclosures, index)
+    if \directive_fields(document, fragment, "id text source_refs allowed_ship_ids") then return 0
+    if \directive_text(document, document.member(fragment, "id"), 32) then return 0
+    fragment_ids[index] = document.node_get(document.member(fragment, "id"))
+    do previous = 1 to index - 1
+      if fragment_ids[previous] = fragment_ids[index] then return 0
+    end
+    if \directive_text(document, document.member(fragment, "text"), 512) then return 0
+    if \directive_ids(document, document.member(fragment, "source_refs"), 1, 2147483647, 0, 8) then return 0
+    if \directive_ids(document, document.member(fragment, "allowed_ship_ids"), (squadron - 1) * 3 + 1, squadron * 3, 1, 3) then return 0
+  end
+  if delivered then do
+    if \directive_integer(document, document.member(node, "id"), 0, 2147483647) then return 0
+    if \directive_integer(document, document.member(node, "version"), 0, 2147483647) then return 0
+    id = document.node_get(document.member(node, "id")) as .int
+    version = document.node_get(document.member(node, "version")) as .int
+    if (id = 0 & version \= 0) | (id \= 0 & version = 0) then return 0
+    if id = 0 then do
+      /* Only the explicit initial holding plan may have no received order ID. */
+      if document.node_get(document.member(node, "mission")) \= "hold" | count \= 0 then return 0
+      home = 1
+      if squadron > 2 then home = 5
+      if (document.node_get(document.member(node, "destination")) as .int) \= home then return 0
+      if document.node_get(document.member(constraints, "ammunition_reserve")) \= "0" then return 0
+      if document.node_get(document.member(constraints, "preservation_threshold")) \= "2" then return 0
+      if document.node_count(document.member(constraints, "reporting_triggers")) \= 5 then return 0
+    end
+  end
+  return 1
+
+/* No subordinate has authority to relax an approved headquarters constraint. */
+directive_inherits: procedure = .int
+  arg document = .jsondocument, node = .int, parent = .jsondocument, constraints = .int
+  reserve = document.node_get(document.member(node, "ammunition_reserve")) as .int
+  parent_reserve = parent.node_get(parent.member(constraints, "ammunition_reserve")) as .int
+  if reserve < parent_reserve then return 0
+  threshold = document.node_get(document.member(node, "preservation_threshold")) as .int
+  parent_threshold = parent.node_get(parent.member(constraints, "preservation_threshold")) as .int
+  if threshold > parent_threshold then return 0
+  required = parent.member(constraints, "reporting_triggers")
+  actual = document.member(node, "reporting_triggers")
+  do index = 1 to parent.node_count(required)
+    trigger = parent.node_get(parent.element(required, index))
+    found = 0
+    do candidate = 1 to document.node_count(actual)
+      if document.node_get(document.element(actual, candidate)) = trigger then found = 1
+    end
+    if \found then return 0
+  end
+  return 1
+
+/* The submitted reason is a private commodore justification. Rebuild every
+ * captain field explicitly, so neither raw reason nor its wire spelling can
+ * survive in the sealed payload. Referee mission legality precedes publication. */
+directive_resolved: procedure = .string
+  arg document = .jsondocument, node = .int, context = .string
+  fields = "ship parent_order_id parent_version duty mission destination ammunition_reserve preservation_threshold reporting_triggers context_refs"
+  result = '{'
+  do index = 1 to words(fields)
+    name = word(fields, index)
+    child = document.member(node, name)
+    value = document.node_get(child)
+    if document.node_type(child) = "string" then value = jsonquote(value)
+    if index > 1 then result = result || ','
+    result = result || jsonquote(name) || ':' || value
+  end
+  duty = document.node_get(document.member(node, "duty"))
+  mission = document.node_get(document.member(node, "mission"))
+  destination = document.node_get(document.member(node, "destination")) as .int
+  caption = "Duty " || duty || "; mission " || mission || "; destination " || destination || "."
+  return result || ',"reason":' || jsonquote(caption) || ',"context":' || context || '}'
+
+/** Validate the exact seven approved HQ fields. The referee retains mission
+ * and destination legality; the coordinator authorises source_refs against its
+ * frozen HQ history. No field is shortened or dropped on success. */
+frontier_hq_command: procedure = .string
+  arg order_json = .string, squadron = .int
+  if length(order_json) > 8192 then return ""
+  document = .jsondocument(order_json)
+  if \document.valid() then return ""
+  if \directive_command(document, document.root(), squadron, 0) then return ""
+  return order_json
+
+/** Resolve only explicitly selected parent fragments for each own ship. The
+ * supplied parent is the trusted current delivered command, not model JSON.
+ * Child constraints may strengthen but cannot relax that approved command.
+ * Raw child reason stays private; the sealed reason is a typed duty caption.
+ * Source refs in the sealed result are provenance labels, never capabilities
+ * to retrieve headquarters history. A valid empty envelope returns "[]". */
+frontier_subordinate_directives: procedure = .string
+  arg array_json = .string, squadron = .int, delivered_parent_json = .string
+  candidate = .int
+  previous = .int
+  if length(array_json) > 8192 | length(delivered_parent_json) > 9216 then return ""
+  parent = .jsondocument(delivered_parent_json)
+  if \parent.valid() then return ""
+  parent_root = parent.root()
+  if \directive_command(parent, parent_root, squadron, 1) then return ""
+  parent_id = parent.node_get(parent.member(parent_root, "id")) as .int
+  parent_version = parent.node_get(parent.member(parent_root, "version")) as .int
+  parent_constraints = parent.member(parent_root, "constraints")
+  fragments = parent.member(parent_root, "disclosures")
+  document = .jsondocument(array_json)
+  if \document.valid() then return ""
+  root = document.root()
+  if document.node_type(root) \= "array" then return ""
+  count = document.node_count(root)
+  if count < 0 | count > 3 then return ""
+  ships = .int[]
+  context_ids = .string[]
+  result = '['
+  do index = 1 to count
+    directive = document.element(root, index)
+    if \directive_fields(document, directive, "ship parent_order_id parent_version duty mission destination ammunition_reserve preservation_threshold reporting_triggers context_refs reason") then return ""
+    if \directive_integer(document, document.member(directive, "ship"), (squadron - 1) * 3 + 1, squadron * 3) then return ""
+    ship = document.node_get(document.member(directive, "ship")) as .int
+    do previous = 1 to index - 1
+      if ships[previous] = ship then return ""
+    end
+    ships[index] = ship
+    if \directive_integer(document, document.member(directive, "parent_order_id"), parent_id, parent_id) then return ""
+    if \directive_integer(document, document.member(directive, "parent_version"), parent_version, parent_version) then return ""
+    duty = document.member(directive, "duty")
+    if document.node_type(duty) \= "string" then return ""
+    if \directive_choice(document.node_get(duty), "hold escort survey transport courier defend raid haul withdraw reinforce") then return ""
+    if \directive_text(document, document.member(directive, "mission"), 32) then return ""
+    if \directive_integer(document, document.member(directive, "destination"), 0, 2147483647) then return ""
+    if \directive_limits(document, directive) then return ""
+    if \directive_inherits(document, directive, parent, parent_constraints) then return ""
+    if \directive_text(document, document.member(directive, "reason"), 240) then return ""
+    refs = document.member(directive, "context_refs")
+    if document.node_type(refs) \= "array" then return ""
+    context_count = document.node_count(refs)
+    if context_count < 0 | context_count > 8 then return ""
+    context = '['
+    do context_index = 1 to context_count
+      ref = document.element(refs, context_index)
+      if \directive_text(document, ref, 32) then return ""
+      id = document.node_get(ref)
+      do previous = 1 to context_index - 1
+        if context_ids[previous] = id then return ""
+      end
+      context_ids[context_index] = id
+      selected = 0
+      do fragment = 1 to parent.node_count(fragments)
+        candidate = parent.element(fragments, fragment)
+        if parent.node_get(parent.member(candidate, "id")) = id then selected = candidate
+      end
+      if selected = 0 then return ""
+      allowed = parent.member(selected, "allowed_ship_ids")
+      permitted = 0
+      do candidate = 1 to parent.node_count(allowed)
+        if (parent.node_get(parent.element(allowed, candidate)) as .int) = ship then permitted = 1
+      end
+      if \permitted then return ""
+      if context_index > 1 then context = context || ','
+      context = context || '{"id":' || jsonquote(id) || ',"text":' || jsonquote(parent.node_get(parent.member(selected, "text")))
+      context = context || ',"source_refs":' || parent.node_get(parent.member(selected, "source_refs")) || '}'
+    end
+    context = context || ']'
+    if index > 1 then result = result || ','
+    result = result || directive_resolved(document, directive, context)
+  end
+  result = result || ']'
+  if length(result) > 32768 then return ""
+  return result

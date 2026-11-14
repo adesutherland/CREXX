@@ -160,7 +160,7 @@ answer_for: procedure = .string
   arg input = .string
   if jsonget(input, "ship") \= "" then
     return '{"course":"hold","posture":"scan","destination":0,"target":0,"reason":"Observe and preserve the ship","report":""}'
-  result = '{"orders":[],"summaries":['
+  result = '{"orders":[{"ship":' || jsonget(input, "flagship") || ',"mission":' || jsonquote(jsonget(input, "mission")) || ',"destination":' || jsonget(input, "destination") || ',"reason":"Explicitly delegate the delivered intent"}],"summaries":['
   first = 1
   do index = 1 to jsoncount(input, "messages")
     path = "messages[" || index || "]"

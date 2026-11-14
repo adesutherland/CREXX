@@ -39,14 +39,14 @@ do mode = 0 to 1
   call check(jsonget(headquarters.commander_input(1), "destination") = "2", "new HQ intent not delivered first")
   call hold_tick(headquarters)
   call check(jsonget(headquarters.commander_input(1), "destination") = "2", "late old HQ order replaced current command intent")
-  call check(jsonget(headquarters.captain_input(2), "destination") = "2", "old HQ receipt retasked subordinate captain")
+  call check(jsonget(headquarters.captain_input(2), "destination") = "1", "HQ receipt silently retasked subordinate captain")
   transport = headquarters.observer_transport()
   local_orders = 0
   do index = 1 to jsoncount(transport, "messages")
     path = "messages[" || index || "]"
     if jsonget(transport, path || ".kind") = "captain_order" then local_orders = local_orders + 1
   end
-  call check(local_orders = 3, "late old HQ receipt generated another subordinate order set")
+  call check(local_orders = 0, "HQ receipt generated an automatic subordinate order set")
 end
 
 say "PASS: three claims delayed order version precedence"

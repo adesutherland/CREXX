@@ -409,7 +409,8 @@ class GameDriver:
             try:
                 self.process = subprocess.Popen(
                     [str(binary / "rxvm"), str(example / "space_campaign_frontier_playtest"),
-                     str(example / "space_campaign_frontier"), str(binary / "library")],
+                     str(example / "space_campaign_frontier"),
+                     str(example / "space_campaign_frontier_directives"), str(binary / "library")],
                     stdin=subprocess.PIPE, stdout=slave, stderr=self._diagnostics, cwd=build)
             finally:
                 os.close(slave)
