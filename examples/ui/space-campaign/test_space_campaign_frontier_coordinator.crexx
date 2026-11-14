@@ -160,14 +160,10 @@ answer_for: procedure = .string
   arg input = .string
   if jsonget(input, "ship") \= "" then
     return '{"course":"hold","posture":"scan","destination":0,"target":0,"reason":"Observe and preserve the ship","report":""}'
-  result = '{"orders":[{"ship":' || jsonget(input, "flagship") || ',"mission":' || jsonquote(jsonget(input, "mission")) || ',"destination":' || jsonget(input, "destination") || ',"reason":"Explicitly delegate the delivered intent"}],"summaries":['
-  first = 1
-  do index = 1 to jsoncount(input, "messages")
-    path = "messages[" || index || "]"
-    if jsonget(input, path || ".kind") \= "captain_report" then iterate
-    if \first then result = result || ','
-    first = 0
-    result = result || '{"source_report_id":' || jsonget(input, path || ".id") || ',"text":"Captain report received","reason":"Inform headquarters through the physical route"}'
+  result = '{"orders":[{"ship":' || jsonget(input, "flagship") || ',"mission":' || jsonquote(jsonget(input, "mission")) || ',"destination":' || jsonget(input, "destination") || ',"reason":"Explicitly delegate the delivered intent"}],"report_handling":['
+  do index = 1 to jsoncount(input, "report_docket.pending.reports")
+    if index > 1 then result = result || ','
+    result = result || '{"action":"forward","reports":[' || jsonget(input, "report_docket.pending.reports[" || index || "]") || '],"reason":"Explicit fixture forwarding policy","text":"Captain report received","revisit_tick":0,"attention":"routine"}'
   end
   return result || ']}'
 

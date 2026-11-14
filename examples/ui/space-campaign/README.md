@@ -835,6 +835,60 @@ Journal replay reconstructs conversation writes from the same admitted commands;
 reads do not advance time or dispatch orders. Full teletype presentation and
 review of explicit proposal ID/revision remain the UI worker's responsibility.
 
+SC-STEP27 separates receipt, consideration, dispatch and alert acknowledgement.
+Receipt never automatically forwards a captain report. The coordinator ingests
+only physically delivered post-scoped reports into a report ledger, preserving
+the original packet, author, receiving officer and observation/dispatch/receipt
+times. Headquarters and formation IDs match their existing office identities.
+A commodore's frozen decision names explicit `report_handling` actions alongside
+its directives: each action has `action`, `reports:[{id,revision}]`, `reason`,
+`text`, `revisit_tick` and `attention`. Actions are act, forward, group, defer or
+note; every report in the frozen pending workset requires consideration or
+explicit deferral, but none requires forwarding. The oldest 32 eligible reports
+form one bounded workset; any remainder stays queued and triggers a later
+decision. Up to 32 distinct sources form one atomic envelope;
+stale revisions or an invalid final member publish neither handling nor orders.
+Handling reasons remain officer decisions, not proof of execution.
+
+Group records a local assessment and sends nothing. A later explicit forward
+selects one to 32 originals, including grouped members at their current handling
+revisions, and creates a physical aggregate addressed to HQ with their exact
+immutable envelopes and separate times. The synopsis
+is at most 160 characters; the full aggregate is at most 32768 and is refused
+whole if oversized. Originals remain retained. A generated transport reason
+does not disclose private handling deliberation. Headquarters acquires every
+forwarded observation only on physical aggregate receipt; out-of-order evidence
+cannot replace a newer reported observation. Normal delayed confirmations remain
+independent of handling. Routine news can be grouped without losing its sources.
+
+Attention is routine, action_required or critical, from structured authored
+priority and delivered observations only; no free-text keyword or hidden-world
+probe classifies it. Conditional reporting expectations cite received evidence,
+state assumptions and a public route/arrival range (or an explicitly unknown
+range), and gain immutable revisions when later dated evidence arrives. A late
+expectation is an assessment of silence, never known loss. A physically received
+newer observation from the same formation satisfies that next-report condition
+and starts a new expectation revision; equal or older observations do not.
+Persistent alerts
+retain their revision and acknowledgement separately from report handling.
+Only Union HQ-post evidence can latch the human clock pause. An in-flight atomic
+turn finishes; the latch then blocks the next begin. Acknowledging a revision
+does not resume the clock: explicit resume is accepted only at a closed boundary
+after all current critical/action-required HQ alerts are acknowledged.
+
+Role-fixed report, expectation and alert pages expose only the corresponding
+post. Initial model windows show an aggregate receipt and source count; exact
+originals remain available through frozen report/history retrieval. Officer
+queries use their frozen report-ledger snapshot, including exact handling,
+expectation and alert revisions. Fixed-HQ `human_report_history(id,before,limit)`,
+`human_expectation(id,revision)` and `human_alert(id,revision)` retain earlier
+authorised decisions and acknowledgements across handover. Human report
+handling, alert acknowledgement and resume are correlated journal commands;
+replay reproduces the ledger, physical aggregates and pause state. The standalone
+report ledger owns receipt/CAS/expectation/alert storage, while the coordinator
+owns authority, evidence derivation, transport and atomic publication. Full
+campaign acceptance and recovery remain in SC-STEP28.
+
 The fixture records the intended starting scenario; the current factory mirrors
 its five ships and three systems directly. A scenario loader remains open. The
 fixture must never be served raw as a browser or package view asset;
@@ -1254,10 +1308,14 @@ playable's acceptance conditions. The development sequence is:
 | SC-STEP24 | Phase 2, after SC-STEP23: separate logical messages/versions, copies/attempts, custody legs and role knowledge; implement multi-messenger transport, physical return confirmations and complete authorised officer/hull history across dated assignments. Check sealing, unknown delivery/loss, duplicates, retransmission, chained custody and assignment/page isolation. Serves criteria 8-11, 18, 24 and 39-42. | done for the local development slice; full campaign acceptance and durable recovery remain open in SC-STEP28 |
 | SC-STEP25 | Phase 3, after SC-STEP24: retain durable HQ intent and disclosure, replace automatic order fan-out with commodore decisions, add differentiated subordinate directives/standing plans and exact atomic multi-squadron proposal approval/revision. Check distinct ship duties, detached-role privacy, silence, invalid final members and duplicate approval. Serves criteria 17, 23-24, 35-36 and 40. | done for the local development slice; persistent staff review and full campaign acceptance remain open in SC-STEP26–28 |
 | SC-STEP26 | Phase 4, after SC-STEP25: implement the persistent headquarters teletype conversation, proposal revision review and bounded full-text navigation through semantic UI commands. Check follow-ups, advice-only exchanges, consultation during pending turns, stale drafts and narrow ANSI controls. Serves criteria 32-33, 36-37 and 39. | done for the local development slice; live human play and full campaign acceptance remain open in SC-STEP28 |
-| SC-STEP27 | Phase 5, after SC-STEP26: add explicit report handling, source-preserving aggregation, critical/action-required alerts and conditional reporting expectations. Check deferral, delayed/conflicting news, alert acknowledgement/safe pause and uncertain absence of news. Serves criteria 24, 28-29, 33 and 38. | todo |
+| SC-STEP27 | Phase 5, after SC-STEP26: add explicit report handling, source-preserving aggregation, critical/action-required alerts and conditional reporting expectations. Check deferral, delayed/conflicting news, alert acknowledgement/safe pause and uncertain absence of news. Serves criteria 24, 28-29, 33 and 38. | done for the local development slice; long-campaign resource behavior and full acceptance remain open in SC-STEP28 |
 | SC-STEP28 | Phase 6, after SC-STEP27: integrate durable replay/recovery and the cREXX terminal path across all prior phases. Check restart during inference, staging, handover and commit; reproduce truth and every role projection without models, then walk a live command/report/confirmation journey. At the agreed campaign acceptance milestone, review the full information boundary and run the affected campaign/session regressions and witnessed choices/history checks. Serves criteria 5, 22, 26, 29, 31-33 and 35-42; human acceptance and GTK/hosted-browser qualification remain separately open until verified. | todo |
 
 SC-STEP28 also owns the bounded linked-game resource screen at agreed acceptance.
+The maintained long frontier regression exceeded the development check's
+resource/time bound after the report-handling integration; its completion and
+resource trend remain open there. Focused report, coordinator and session checks
+do not establish the long-campaign result.
 An admitted conservative emitted-code cost is the whole-referee receiver copy
 in the simple coordinator `tick()` getter. The first inspected inline
 `queue_confirmation()` shape also copied that receiver before its

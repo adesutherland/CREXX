@@ -1,0 +1,723 @@
+/* Post-owned operational reports. The coordinator alone binds roles and sources. */
+options levelg
+namespace space_campaign_frontier_reports expose frontier_report_ledger
+import rxfnsb
+import rxjson
+
+report_post: procedure = .int
+  arg post = .string
+  if post = "hq-1" then return 1
+  if post = "hq-2" then return 2
+  do squad = 1 to 4
+    if post = "formation-" || squad then return squad + 2
+  end
+  return 0
+
+report_post_name: procedure = .string
+  arg post = .int
+  if post <= 2 then return "hq-" || post
+  return "formation-" || (post - 2)
+
+report_side: procedure = .int
+  arg role = .int
+  if role <= 2 then return role
+  if role <= 6 then return 1 + ((role - 3) <idiv> 2)
+  return 1 + ((role - 7) <idiv> 6)
+
+report_integer: procedure = .int
+  arg document = .jsondocument, node = .int, minimum = .int, maximum = .int
+  if document.node_type(node) \= "number" then return 0
+  text = document.node_get(node)
+  if text = "" | length(text) > 10 | verify(text, "0123456789") \= 0 then return 0
+  value = text as .int
+  return value >= minimum & value <= maximum
+
+report_text: procedure = .int
+  arg document = .jsondocument, node = .int, minimum = .int, maximum = .int
+  if document.node_type(node) \= "string" then return 0
+  size = length(document.node_get(node))
+  return size >= minimum & size <= maximum
+
+report_fields: procedure = .int
+  arg document = .jsondocument, node = .int, fields = .string
+  if document.node_type(node) \= "object" then return 0
+  if document.node_count(node) \= words(fields) then return 0
+  do index = 1 to words(fields)
+    if document.member(node, word(fields, index)) < 1 then return 0
+  end
+  return 1
+
+report_choice: procedure = .int
+  arg value = .string, values = .string
+  do index = 1 to words(values)
+    if value = word(values, index) then return 1
+  end
+  return 0
+
+/* Exact source envelopes may contain nested evidence. Reject duplicate decoded
+ * keys everywhere, with bounded iterative traversal rather than recursion. */
+report_document: procedure = .int
+  arg document = .jsondocument
+  if \document.valid() | document.node_count() > 32768 then return 0
+  nodes = .int[]; depths = .int[]; children = .int[]
+  index = .int
+  nodes[1] = document.root(); depths[1] = 1
+  count = 1; cursor = 1
+  do while cursor <= count
+    node = nodes[cursor]
+    children_count = document.children(node, children)
+    if children_count < 0 | count + children_count > 32768 then return 0
+    if document.node_type(node) = "object" then do
+      if children_count > 256 then return 0
+      do index = 1 to children_count
+        name = document.node_name(children[index])
+        do previous = 1 to index - 1
+          if document.node_name(children[previous]) = name then return 0
+        end
+      end
+    end
+    do index = 1 to children_count
+      depth = depths[cursor] + 1
+      if depth > 32 then return 0
+      count = count + 1; nodes[count] = children[index]; depths[count] = depth
+    end
+    cursor = cursor + 1
+  end
+  return 1
+
+report_ids: procedure = .int[]
+  arg ids = .int[], before = .int, limit = .int
+  page = .int
+  descending = .int[]; selected = .int[]
+  ceiling = 2147483648
+  if before > 0 then ceiling = before
+  do page = 1 to max(1, min(32, limit))
+    next = 0
+    do index = 1 to ids[0]
+      if ids[index] < ceiling & ids[index] > next then next = ids[index]
+    end
+    if next = 0 then leave
+    descending[page] = next; ceiling = next
+  end
+  do page = descending[0] to 1 by -1
+    selected[selected[0] + 1] = descending[page]
+  end
+  return selected
+
+report_page: procedure = .string
+  arg schema = .string, post = .string, field = .string, all = .int[], selected = .int[], entries = .string
+  first = 0; last = 0; next = 0
+  if selected[0] > 0 then do
+    first = selected[1]; last = selected[selected[0]]
+    do index = 1 to all[0]
+      if all[index] < first then next = first
+    end
+  end
+  return '{"schema":' || jsonquote(schema) || ',"post":' || jsonquote(post) || ',"total":' || all[0] || ',"first":' || first || ',"last":' || last || ',"next_before":' || next || ',' || jsonquote(field) || ':' || entries || '}'
+
+/** The trusted coordinator fixes post/officer arguments and authorises evidence
+ * before using this book. It snapshots the book with physical candidates. No
+ * book query grants another role access or examines undelivered referee truth. */
+frontier_report_ledger: class
+  _count = .int
+  _post = .int[]
+  _id = .int[]
+  _receipt = .string[]
+  _packet = .string[]
+  _receiver = .string[]
+  _revision = .int[]
+  _state = .string[]
+  _revisit = .int[]
+  _last = .int[]
+  _group = .int[]
+  _attention = .string[]
+  _attention_revision = .int[]
+  _attention_reason = .string[]
+  _report_alert = .int[]
+  _handling = .string[]
+  _attention_events = .string[]
+  _groups = .string[]
+  _group_post = .int[]
+  _group_id = .int[]
+  _group_next = .int[]
+  _alert_count = .int
+  _alert_post = .int[]
+  _alert_id = .int[]
+  _alert_report = .int[]
+  _alert_revision = .int[]
+  _alert_attention = .string[]
+  _alert_reason = .string[]
+  _alert_tick = .int[]
+  _alert_ack = .int[]
+  _alert_officer = .string[]
+  _alert_ack_tick = .int[]
+  _alert_next = .int[]
+  _acks = .string[]
+  _expect_count = .int
+  _expect_post = .int[]
+  _expect_id = .int[]
+  _expect_revision = .int[]
+  _expect_record = .string[]
+  _expect_state = .string[]
+  _expect_tick = .int[]
+  _expect_report = .int[]
+  _expect_next = .int[]
+  _assessments = .string[]
+  _clock = .int[]
+
+  *: factory
+    _count = 0; _alert_count = 0; _expect_count = 0
+    do post = 1 to 6
+      _group_next[post] = 0; _alert_next[post] = 0; _expect_next[post] = 0; _clock[post] = 0
+    end
+    return
+
+  slot: method = .int
+    arg post = .int, id = .int
+    if post < 1 | post > 6 | id < 1 then return 0
+    do index = 1 to _count
+      if _post[index] = post & _id[index] = id then return index
+    end
+    return 0
+
+  receipt_valid: method = .int
+    arg document = .jsondocument, node = .int
+    if \report_fields(document, node, "post officer_id packet attention attention_reason") then return 0
+    post = report_post(document.node_get(document.member(node, "post")))
+    if post = 0 then return 0
+    if \report_text(document, document.member(node, "officer_id"), 1, 128) then return 0
+    if \report_choice(document.node_get(document.member(node, "attention")), "routine action_required critical") then return 0
+    if \report_text(document, document.member(node, "attention_reason"), 1, 240) then return 0
+    packet = document.member(node, "packet")
+    if document.node_type(packet) \= "object" | length(document.node_get(packet)) > 32768 then return 0
+    if \report_integer(document, document.member(packet, "id"), 1, 2147483647) then return 0
+    if document.node_get(document.member(packet, "id_scope")) \= "post" then return 0
+    if \report_integer(document, document.member(packet, "receipt_post"), post, post) then return 0
+    if \report_integer(document, document.member(packet, "from"), 1, 18) then return 0
+    sender = document.node_get(document.member(packet, "from")) as .int
+    if report_side(sender) \= report_side(post) then return 0
+    if \report_text(document, document.member(packet, "author_officer"), 1, 128) then return 0
+    if \report_choice(document.node_get(document.member(packet, "kind")), "captain_report summary commander_report aggregate") then return 0
+    if \report_integer(document, document.member(packet, "observed_tick"), 0, 2147483647) then return 0
+    if \report_integer(document, document.member(packet, "dispatched_tick"), 0, 2147483647) then return 0
+    if \report_integer(document, document.member(packet, "received_tick"), 0, 2147483647) then return 0
+    observed = document.node_get(document.member(packet, "observed_tick")) as .int
+    sent = document.node_get(document.member(packet, "dispatched_tick")) as .int
+    received = document.node_get(document.member(packet, "received_tick")) as .int
+    return observed <= sent & sent <= received
+
+  canonical_receipt: method = .string
+    arg document = .jsondocument, node = .int
+    return '{"post":' || jsonquote(document.node_get(document.member(node, "post"))) || ',"officer_id":' || jsonquote(document.node_get(document.member(node, "officer_id"))) || ',"packet":' || document.node_get(document.member(node, "packet")) || ',"attention":' || jsonquote(document.node_get(document.member(node, "attention"))) || ',"attention_reason":' || jsonquote(document.node_get(document.member(node, "attention_reason"))) || '}'
+
+  /** Preflight every immutable receipt before changing IDs, alerts or records.
+   * Identical (post,packet.id) replay is a no-op; changed content is a refusal. */
+  ingest: method = .int
+    arg receipts = .string
+    index = .int
+    if length(receipts) > 262144 then return -1
+    document = .jsondocument(receipts)
+    if \report_document(document) then return -1
+    root = document.root()
+    if document.node_type(root) \= "array" then return -1
+    count = document.node_count(root)
+    if count < 0 | count > 32 then return -1
+    checked = .string[]; posts = .int[]; ids = .int[]
+    do index = 1 to count
+      node = document.element(root, index)
+      if \receipt_valid(document, node) then return -1
+      checked[index] = canonical_receipt(document, node)
+      posts[index] = report_post(document.node_get(document.member(node, "post")))
+      ids[index] = document.node_get(document.member(document.member(node, "packet"), "id")) as .int
+      existing = slot(posts[index], ids[index])
+      if existing > 0 then do
+        if _receipt[existing] \= checked[index] then return -1
+      end
+      do previous = 1 to index - 1
+        if posts[previous] = posts[index] & ids[previous] = ids[index] & checked[previous] \= checked[index] then return -1
+      end
+    end
+    do index = 1 to count
+      if slot(posts[index], ids[index]) > 0 then iterate
+      _count = _count + 1; record = _count
+      _post[record] = posts[index]; _id[record] = ids[index]; _receipt[record] = checked[index]
+      _packet[record] = jsonget(checked[index], "packet"); _receiver[record] = jsonget(checked[index], "officer_id")
+      _revision[record] = 0; _state[record] = "pending"; _revisit[record] = 0; _last[record] = 0; _group[record] = 0
+      _report_alert[record] = 0; _attention_revision[record] = 0; _attention[record] = ""
+      tick = jsonget(_packet[record], "received_tick") as .int
+      _clock[posts[index]] = max(_clock[posts[index]], tick)
+      call classify(record, _receiver[record], tick, jsonget(checked[index], "attention"), jsonget(checked[index], "attention_reason"))
+    end
+    return 1
+
+  classify: method = .void
+    arg record = .int, officer = .string, tick = .int, attention = .string, reason = .string, force = 0
+    if _attention[record] = attention & \force then return
+    _attention[record] = attention; _attention_revision[record] = _attention_revision[record] + 1; _attention_reason[record] = reason
+    post = _post[record]
+    event = '{"post":' || jsonquote(report_post_name(post)) || ',"report_id":' || _id[record] || ',"revision":' || _attention_revision[record] || ',"officer_id":' || jsonquote(officer) || ',"tick":' || tick || ',"attention":' || jsonquote(attention) || ',"reason":' || jsonquote(reason) || '}'
+    _attention_events[_attention_events[0] + 1] = event
+    /* A routine assessment never erases an outstanding alert. */
+    if attention = "routine" then return
+    old = _report_alert[record]
+    id = 0
+    if old > 0 then id = _alert_id[old]
+    else do
+      _alert_next[post] = _alert_next[post] + 1; id = _alert_next[post]
+    end
+    _alert_count = _alert_count + 1; index = _alert_count
+    _alert_post[index] = post; _alert_id[index] = id; _alert_report[index] = record
+    _alert_revision[index] = _attention_revision[record]; _alert_attention[index] = attention; _alert_reason[index] = reason; _alert_tick[index] = tick
+    _alert_ack[index] = 0; _alert_officer[index] = ""; _alert_ack_tick[index] = 0
+    _report_alert[record] = index
+    return
+
+  /** Explicit local classification still uses delivered evidence. This method
+   * checks revision/ownership; the coordinator authorises the actual reason. */
+  attention: method = .int
+    arg post_name = .string, officer = .string, id = .int, revision = .int, attention = .string, tick = .int, reason = .string
+    post = report_post(post_name); record = slot(post, id)
+    if record = 0 | officer = "" | length(officer) > 128 | tick < 0 | reason = "" | length(reason) > 240 then return -1
+    if tick < _clock[post] | _attention_revision[record] \= revision | \report_choice(attention, "routine action_required critical") then return -1
+    call classify(record, officer, tick, attention, reason, 1)
+    _clock[post] = tick
+    return 1
+
+  handle: method = .int
+    arg post_name = .string, officer = .string, tick = .int, actions = .string
+    index = .int; source = .int
+    action = .int; state = .string; text = .string; revisit = .int
+    reports = .int; members = .int; ref = .int; record = .int
+    post = report_post(post_name)
+    if post = 0 | officer = "" | length(officer) > 128 | tick < 0 | length(actions) > 65536 then return -1
+    if tick < _clock[post] then return -1
+    document = .jsondocument(actions)
+    if \report_document(document) then return -1
+    root = document.root()
+    if document.node_type(root) \= "array" then return -1
+    count = document.node_count(root)
+    if count < 0 | count > 32 then return -1
+    seen = .int[]; total = 0
+    do index = 1 to count
+      action = document.element(root, index)
+      if \report_fields(document, action, "action reports reason text revisit_tick attention") then return -1
+      state = document.node_get(document.member(action, "action"))
+      if \report_choice(state, "act forward group defer note") then return -1
+      if \report_text(document, document.member(action, "reason"), 1, 240) | \report_text(document, document.member(action, "text"), 0, 160) then return -1
+      text = document.node_get(document.member(action, "text"))
+      if state = "forward" | state = "group" then do
+        if text = "" then return -1
+      end
+      else if text \= "" then return -1
+      if \report_choice(document.node_get(document.member(action, "attention")), "routine action_required critical") then return -1
+      if \report_integer(document, document.member(action, "revisit_tick"), 0, 2147483647) then return -1
+      revisit = document.node_get(document.member(action, "revisit_tick")) as .int
+      if state = "defer" then do
+        if revisit <= tick then return -1
+      end
+      else if revisit \= 0 then return -1
+      reports = document.member(action, "reports")
+      if document.node_type(reports) \= "array" then return -1
+      members = document.node_count(reports)
+      if members < 1 | members > 32 | (state = "group" & members < 2) then return -1
+      total = total + members
+      if total > 32 then return -1
+      do source = 1 to members
+        ref = document.element(reports, source)
+        if \report_fields(document, ref, "id revision") then return -1
+        if \report_integer(document, document.member(ref, "id"), 1, 2147483647) | \report_integer(document, document.member(ref, "revision"), 0, 2147483647) then return -1
+        record = slot(post, document.node_get(document.member(ref, "id")) as .int)
+        if record = 0 then return -1
+        if _revision[record] \= (document.node_get(document.member(ref, "revision")) as .int) | (jsonget(_packet[record], "received_tick") as .int) > tick then return -1
+        if seen[record] then return -1
+        seen[record] = 1
+      end
+    end
+    /* No action, group, attention or counter is published until every CAS passes. */
+    do index = 1 to count
+      action = document.element(root, index)
+      state = document.node_get(document.member(action, "action"))
+      reason = document.node_get(document.member(action, "reason")); text = document.node_get(document.member(action, "text"))
+      revisit = document.node_get(document.member(action, "revisit_tick")) as .int
+      attention = document.node_get(document.member(action, "attention"))
+      reports = document.member(action, "reports"); members = document.node_count(reports)
+      group = 0; evidence = '['
+      do source = 1 to members
+        ref = document.element(reports, source)
+        id = document.node_get(document.member(ref, "id")) as .int
+        record = slot(post, id)
+        if source > 1 then evidence = evidence || ','
+        evidence = evidence || '{"id":' || id || ',"revision":' || _revision[record] || ',"observed_tick":' || jsonget(_packet[record], "observed_tick") || ',"dispatched_tick":' || jsonget(_packet[record], "dispatched_tick") || ',"received_tick":' || jsonget(_packet[record], "received_tick") || '}'
+      end
+      evidence = evidence || ']'
+      if state = "group" then do
+        _group_next[post] = _group_next[post] + 1; group = _group_next[post]
+        group_slot = _groups[0] + 1
+        _groups[group_slot] = '{"id":' || group || ',"post":' || jsonquote(post_name) || ',"officer_id":' || jsonquote(officer) || ',"tick":' || tick || ',"text":' || jsonquote(text) || ',"reason":' || jsonquote(reason) || ',"sources":' || evidence || '}'
+        _group_post[group_slot] = post; _group_id[group_slot] = group
+      end
+      handling = _handling[0] + 1
+      _handling[handling] = '{"post":' || jsonquote(post_name) || ',"officer_id":' || jsonquote(officer) || ',"tick":' || tick || ',"action":' || jsonquote(state) || ',"reason":' || jsonquote(reason) || ',"text":' || jsonquote(text) || ',"revisit_tick":' || revisit || ',"attention":' || jsonquote(attention) || ',"group_id":' || group || ',"reports":' || evidence || '}'
+      do source = 1 to members
+        ref = document.element(reports, source)
+        record = slot(post, document.node_get(document.member(ref, "id")) as .int)
+        _revision[record] = _revision[record] + 1; _state[record] = state; _revisit[record] = revisit; _last[record] = handling; _group[record] = group
+        call classify(record, officer, tick, attention, reason)
+      end
+    end
+    if count > 0 then _clock[post] = tick
+    return 1
+
+  alert_json: method = .string
+    arg index = .int
+    acknowledged = "false"
+    if _alert_ack[index] then acknowledged = "true"
+    return '{"id":' || _alert_id[index] || ',"post":' || jsonquote(report_post_name(_alert_post[index])) || ',"side":' || report_side(_alert_post[index]) || ',"revision":' || _alert_revision[index] || ',"report_id":' || _id[_alert_report[index]] || ',"attention":' || jsonquote(_alert_attention[index]) || ',"reason":' || jsonquote(_alert_reason[index]) || ',"raised_tick":' || _alert_tick[index] || ',"acknowledged":' || acknowledged || ',"ack_officer":' || jsonquote(_alert_officer[index]) || ',"ack_tick":' || _alert_ack_tick[index] || '}'
+
+  alert_slot: method = .int
+    arg post = .int, id = .int
+    do record = 1 to _count
+      if _post[record] \= post then iterate
+      alert = _report_alert[record]
+      if alert > 0 then do
+        if _alert_id[alert] = id then return alert
+      end
+    end
+    return 0
+
+  alert_entry: method = .string
+    arg post_name = .string, id = .int, revision = .int
+    post = report_post(post_name)
+    do index = 1 to _alert_count
+      if _alert_post[index] = post & _alert_id[index] = id & _alert_revision[index] = revision then return alert_json(index)
+    end
+    return '{"error":"Reports unavailable."}'
+
+  acknowledge: method = .int
+    arg post_name = .string, officer = .string, id = .int, revision = .int, tick = -1
+    post = report_post(post_name)
+    if post = 0 | officer = "" | length(officer) > 128 then return -1
+    alert = alert_slot(post, id)
+    if alert = 0 then return -1
+    if _alert_revision[alert] \= revision then return -1
+    if _alert_ack[alert] then return 1
+    if tick = -1 then tick = _clock[post]
+    if tick < _clock[post] | tick < _alert_tick[alert] then return -1
+    _alert_ack[alert] = 1; _alert_officer[alert] = officer; _alert_ack_tick[alert] = tick; _clock[post] = tick
+    _acks[_acks[0] + 1] = '{"post":' || jsonquote(post_name) || ',"id":' || id || ',"revision":' || revision || ',"officer_id":' || jsonquote(officer) || ',"tick":' || tick || '}'
+    return 1
+
+  pause_required: method = .int
+    arg post_name = .string
+    post = report_post(post_name)
+    if post = 0 then return 0
+    do record = 1 to _count
+      if _post[record] \= post then iterate
+      alert = _report_alert[record]
+      if alert > 0 then do
+        if \_alert_ack[alert] then return 1
+      end
+    end
+    return 0
+
+  report: method = .string
+    arg post_name = .string, id = .int
+    post = report_post(post_name); record = slot(post, id)
+    if record = 0 then return '{"error":"Reports unavailable."}'
+    last = 'null'; alert = 'null'
+    if _last[record] > 0 then last = _handling[_last[record]]
+    if _report_alert[record] > 0 then alert = alert_json(_report_alert[record])
+    return '{"schema":"SC-REPORT-1","post":' || jsonquote(post_name) || ',"side":' || report_side(post) || ',"id":' || id || ',"author_officer":' || jsonquote(jsonget(_packet[record], "author_officer")) || ',"receiving_officer":' || jsonquote(_receiver[record]) || ',"observed_tick":' || jsonget(_packet[record], "observed_tick") || ',"dispatched_tick":' || jsonget(_packet[record], "dispatched_tick") || ',"received_tick":' || jsonget(_packet[record], "received_tick") || ',"packet":' || _packet[record] || ',"attention":' || jsonquote(_attention[record]) || ',"attention_revision":' || _attention_revision[record] || ',"attention_reason":' || jsonquote(_attention_reason[record]) || ',"revision":' || _revision[record] || ',"state":' || jsonquote(_state[record]) || ',"revisit_tick":' || _revisit[record] || ',"group_id":' || _group[record] || ',"last_handling":' || last || ',"alert":' || alert || '}'
+
+  /** Earlier handling remains available under report-local revisions; global
+   * private action-array positions never become public cursors. */
+  handling_history: method = .string
+    arg post_name = .string, id = .int, before = 0, limit = 8
+    index = .int
+    post = report_post(post_name)
+    if slot(post, id) = 0 | before < 0 then return '{"error":"Reports unavailable."}'
+    ids = .int[]; decisions = .string[]
+    do index = 1 to _handling[0]
+      if jsonget(_handling[index], "post") \= post_name then iterate
+      do source = 1 to jsoncount(_handling[index], "reports")
+        path = "reports[" || source || "]"
+        if jsonget(_handling[index], path || ".id") \= (id || "") then iterate
+        revision = (jsonget(_handling[index], path || ".revision") as .int) + 1
+        ids[ids[0] + 1] = revision; decisions[revision] = _handling[index]
+      end
+    end
+    selected = report_ids(ids, before, max(1, min(8, limit))); entries = '['
+    do index = 1 to selected[0]
+      if index > 1 then entries = entries || ','
+      entries = entries || '{"revision":' || selected[index] || ',"decision":' || decisions[selected[index]] || '}'
+    end
+    return report_page("SC-HANDLING-PAGE-1", post_name, "history", ids, selected, entries || ']')
+
+  reports: method = .string
+    arg post_name = .string, before = .int, limit = .int
+    post = report_post(post_name)
+    if post = 0 | before < 0 then return '{"error":"Reports unavailable."}'
+    ids = .int[]
+    do record = 1 to _count
+      if _post[record] = post then ids[ids[0] + 1] = _id[record]
+    end
+    selected = report_ids(ids, before, max(1, min(8, limit)))
+    entries = '['
+    do index = 1 to selected[0]
+      if index > 1 then entries = entries || ','
+      entries = entries || report(post_name, selected[index])
+    end
+    return report_page("SC-REPORT-PAGE-1", post_name, "reports", ids, selected, entries || ']')
+
+  pending: method = .string
+    arg post_name = .string, tick = .int
+    post = report_post(post_name)
+    if post = 0 | tick < 0 then return '{"error":"Reports unavailable."}'
+    eligible = .int[]; total = 0
+    do record = 1 to _count
+      if _post[record] \= post then iterate
+      if _state[record] = "pending" | (_state[record] = "defer" & _revisit[record] <= tick) then do
+        total = total + 1; eligible[total] = _id[record]
+      end
+    end
+    result = '['; previous = 0
+    do index = 1 to min(32, total)
+      id = 2147483648
+      do candidate = 1 to total
+        if eligible[candidate] > previous & eligible[candidate] < id then id = eligible[candidate]
+      end
+      if index > 1 then result = result || ','
+      result = result || '{"id":' || id || ',"revision":' || _revision[slot(post, id)] || '}'
+      previous = id
+    end
+    more = "false"
+    if total > 32 then more = "true"
+    return '{"post":' || jsonquote(post_name) || ',"total":' || total || ',"more":' || more || ',"reports":' || result || ']}'
+
+  group: method = .string
+    arg post_name = .string, id = .int
+    post = report_post(post_name)
+    do index = 1 to _groups[0]
+      if _group_post[index] = post & _group_id[index] = id then return _groups[index]
+    end
+    return '{"error":"Reports unavailable."}'
+
+  alerts: method = .string
+    arg post_name = .string, before = 0, limit = 32
+    post = report_post(post_name)
+    if post = 0 | before < 0 then return '{"error":"Reports unavailable."}'
+    ids = .int[]
+    do record = 1 to _count
+      if _post[record] \= post then iterate
+      alert = _report_alert[record]
+      if alert > 0 then ids[ids[0] + 1] = _alert_id[alert]
+    end
+    selected = report_ids(ids, before, limit); entries = '['
+    do index = 1 to selected[0]
+      if index > 1 then entries = entries || ','
+      entries = entries || alert_json(alert_slot(post, selected[index]))
+    end
+    return report_page("SC-ALERT-PAGE-1", post_name, "alerts", ids, selected, entries || ']')
+
+  expectation_slot: method = .int
+    arg post = .int, id = .int, revision = .int
+    result = 0
+    do index = 1 to _expect_count
+      if _expect_post[index] \= post | _expect_id[index] \= id then iterate
+      if revision = 0 | _expect_revision[index] = revision then result = index
+    end
+    return result
+
+  expectation_state: method = .string
+    arg definition = .string, tick = .int
+    state = "conditional"
+    if jsonget(definition, "confirmed") = "true" then state = "awaiting"
+    if jsontype(definition, "latest_tick") = "number" then do
+      if tick > (jsonget(definition, "latest_tick") as .int) then do
+        state = "conditional_late"
+        if jsonget(definition, "confirmed") = "true" then state = "overdue"
+      end
+    end
+    return state
+
+  set_expectation: method = .int
+    arg post_name = .string, officer = .string, input_id = .string, tick = .int, expectation = .string
+    index = .int
+    post = report_post(post_name)
+    if post = 0 | officer = "" | length(officer) > 128 | input_id = "" | length(input_id) > 128 | tick < 0 | length(expectation) > 8192 then return -1
+    if tick < _clock[post] then return -1
+    document = .jsondocument(expectation)
+    if \report_document(document) then return -1
+    root = document.root()
+    if \report_fields(document, root, "id revision sender condition confirmed route earliest_tick latest_tick assumptions evidence") then return -1
+    if \report_integer(document, document.member(root, "id"), 0, 2147483647) | \report_integer(document, document.member(root, "revision"), 0, 2147483647) then return -1
+    id = document.node_get(document.member(root, "id")) as .int
+    revision = document.node_get(document.member(root, "revision")) as .int
+    if (id = 0 & revision \= 0) | (id \= 0 & revision = 0) then return -1
+    if id > 0 then do
+      old = expectation_slot(post, id, 0)
+      if old = 0 then return -1
+      if _expect_revision[old] \= revision then return -1
+    end
+    if \report_text(document, document.member(root, "sender"), 1, 128) | \report_text(document, document.member(root, "condition"), 1, 512) | \report_text(document, document.member(root, "route"), 1, 512) then return -1
+    if document.node_type(document.member(root, "confirmed")) \= "boolean" then return -1
+    earliest = document.member(root, "earliest_tick"); latest = document.member(root, "latest_tick")
+    if document.node_type(earliest) = "null" & document.node_type(latest) = "null" then nop
+    else do
+      if \report_integer(document, earliest, 0, 2147483647) | \report_integer(document, latest, 0, 2147483647) then return -1
+      if (document.node_get(earliest) as .int) > (document.node_get(latest) as .int) then return -1
+    end
+    assumptions = document.member(root, "assumptions")
+    if document.node_type(assumptions) \= "array" then return -1
+    if document.node_count(assumptions) < 1 | document.node_count(assumptions) > 8 then return -1
+    do index = 1 to document.node_count(assumptions)
+      if \report_text(document, document.element(assumptions, index), 1, 240) then return -1
+    end
+    evidence = document.member(root, "evidence")
+    if document.node_type(evidence) \= "array" then return -1
+    if document.node_count(evidence) < 1 | document.node_count(evidence) > 8 then return -1
+    evidence_keys = .string[]
+    do index = 1 to document.node_count(evidence)
+      source = document.element(evidence, index)
+      if \report_fields(document, source, "kind id") then return -1
+      kind = document.node_get(document.member(source, "kind"))
+      if \report_choice(kind, "report order decision") | \report_integer(document, document.member(source, "id"), 1, 2147483647) then return -1
+      source_id = document.node_get(document.member(source, "id")) as .int
+      if kind = "report" then do
+        report = slot(post, source_id)
+        if report = 0 then return -1
+        if (jsonget(_packet[report], "received_tick") as .int) > tick then return -1
+      end
+      key = kind || ":" || source_id
+      do previous = 1 to index - 1
+        if evidence_keys[previous] = key then return -1
+      end
+      evidence_keys[index] = key
+    end
+    if id = 0 then do
+      _expect_next[post] = _expect_next[post] + 1; id = _expect_next[post]
+    end
+    revision = revision + 1
+    fields = "sender condition confirmed route earliest_tick latest_tick assumptions evidence"
+    definition = '{'
+    do index = 1 to words(fields)
+      name = word(fields, index); node = document.member(root, name); value = document.node_get(node)
+      if document.node_type(node) = "string" then value = jsonquote(value)
+      if index > 1 then definition = definition || ','
+      definition = definition || jsonquote(name) || ':' || value
+    end
+    definition = definition || '}'
+    _expect_count = _expect_count + 1; record = _expect_count
+    _expect_post[record] = post; _expect_id[record] = id; _expect_revision[record] = revision
+    _expect_record[record] = '{"post":' || jsonquote(post_name) || ',"id":' || id || ',"revision":' || revision || ',"officer_id":' || jsonquote(officer) || ',"input_id":' || jsonquote(input_id) || ',"tick":' || tick || ',"definition":' || definition || '}'
+    _expect_state[record] = expectation_state(definition, tick); _expect_tick[record] = tick; _expect_report[record] = 0
+    _clock[post] = tick
+    call expectation_assessment(record, tick, officer)
+    return id
+
+  expectation_assessment: method = .void
+    arg record = .int, tick = .int, officer = "system"
+    _assessments[_assessments[0] + 1] = '{"post":' || jsonquote(report_post_name(_expect_post[record])) || ',"id":' || _expect_id[record] || ',"revision":' || _expect_revision[record] || ',"officer_id":' || jsonquote(officer) || ',"tick":' || tick || ',"state":' || jsonquote(_expect_state[record]) || ',"satisfied_report":' || _expect_report[record] || '}'
+    return
+
+  assess: method = .int
+    arg post_name = .string, tick = .int
+    post = report_post(post_name)
+    if post = 0 | tick < 0 then return -1
+    if tick < _clock[post] then return -1
+    do id = 1 to _expect_next[post]
+      record = expectation_slot(post, id, 0)
+      if _expect_state[record] = "satisfied" then iterate
+      state = expectation_state(jsonget(_expect_record[record], "definition"), tick)
+      if state = _expect_state[record] then iterate
+      _expect_state[record] = state; _expect_tick[record] = tick
+      call expectation_assessment(record, tick)
+    end
+    _clock[post] = tick
+    return 1
+
+  satisfy_expectation: method = .int
+    arg post_name = .string, officer = .string, id = .int, revision = .int, report_id = .int, tick = .int
+    post = report_post(post_name); record = expectation_slot(post, id, 0); report = slot(post, report_id)
+    if post = 0 | record = 0 | report = 0 | officer = "" | length(officer) > 128 | tick < 0 then return -1
+    if tick < _clock[post] | _expect_revision[record] \= revision | (jsonget(_packet[report], "received_tick") as .int) > tick then return -1
+    if _expect_state[record] = "satisfied" then do
+      if _expect_report[record] = report_id then return 1
+      return -1
+    end
+    _expect_state[record] = "satisfied"; _expect_tick[record] = tick; _expect_report[record] = report_id; _clock[post] = tick
+    call expectation_assessment(record, tick, officer)
+    return 1
+
+  expectation_entry: method = .string
+    arg post_name = .string, id = .int, revision = .int
+    record = expectation_slot(report_post(post_name), id, revision)
+    if record = 0 then return '{"error":"Reports unavailable."}'
+    raw = _expect_record[record]
+    return left(raw, length(raw) - 1) || ',"state":' || jsonquote(_expect_state[record]) || ',"assessed_tick":' || _expect_tick[record] || ',"satisfied_report":' || _expect_report[record] || '}'
+
+  expectations: method = .string
+    arg post_name = .string, before = 0, limit = 8
+    post = report_post(post_name)
+    if post = 0 | before < 0 then return '{"error":"Reports unavailable."}'
+    ids = .int[]
+    do id = 1 to _expect_next[post]
+      ids[id] = id
+    end
+    selected = report_ids(ids, before, max(1, min(8, limit))); entries = '['
+    do index = 1 to selected[0]
+      if index > 1 then entries = entries || ','
+      record = expectation_slot(post, selected[index], 0)
+      entries = entries || expectation_entry(post_name, selected[index], _expect_revision[record])
+    end
+    return report_page("SC-EXPECTATION-PAGE-1", post_name, "expectations", ids, selected, entries || ']')
+
+  /** Full book is host-only replay/recovery material; role facades never expose it. */
+  record: method = .string
+    index = .int
+    result = '{"schema":"SC-REPORTS-1","receipts":['
+    do index = 1 to _count
+      if index > 1 then result = result || ','
+      result = result || _receipt[index]
+    end
+    result = result || '],"handling":['
+    do index = 1 to _handling[0]
+      if index > 1 then result = result || ','
+      result = result || _handling[index]
+    end
+    result = result || '],"groups":['
+    do index = 1 to _groups[0]
+      if index > 1 then result = result || ','
+      result = result || _groups[index]
+    end
+    result = result || '],"attention":['
+    do index = 1 to _attention_events[0]
+      if index > 1 then result = result || ','
+      result = result || _attention_events[index]
+    end
+    result = result || '],"alerts":['
+    do index = 1 to _alert_count
+      if index > 1 then result = result || ','
+      result = result || alert_json(index)
+    end
+    result = result || '],"acknowledgements":['
+    do index = 1 to _acks[0]
+      if index > 1 then result = result || ','
+      result = result || _acks[index]
+    end
+    result = result || '],"expectations":['
+    do index = 1 to _expect_count
+      if index > 1 then result = result || ','
+      result = result || _expect_record[index]
+    end
+    result = result || '],"assessments":['
+    do index = 1 to _assessments[0]
+      if index > 1 then result = result || ','
+      result = result || _assessments[index]
+    end
+    result = result || '],"post_ticks":['
+    do index = 1 to 6
+      if index > 1 then result = result || ','
+      result = result || _clock[index]
+    end
+    return result || ']}'

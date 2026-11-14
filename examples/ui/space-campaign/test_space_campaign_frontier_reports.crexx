@@ -1,0 +1,186 @@
+/* Operational receipts, explicit handling, conditional silence and alert lifecycle. */
+options levelg
+namespace space_campaign_frontier_reports_test
+import rxfnsb
+import rxjson
+import space_campaign_frontier_reports
+
+book = .frontier_report_ledger()
+commands = .string[]
+first = receipt("formation-1", 3, 7, 1, 2, 4, "routine", 7, "commodore-old")
+late = receipt("formation-1", 3, 12, 0, 1, 5, "critical", 8, "commodore-old")
+hq = receipt("hq-1", 1, 9, 0, 2, 6, "routine", 3, "commander-old")
+empty = book.record()
+call check(book.ingest('[{"post":') = -1, "invalid receipt JSON admitted")
+call check(book.ingest('[' || first || ',' || receipt("formation-1", 4, 99, 1, 2, 4, "routine", 7, "wrong") || ']') = -1, "invalid final receipt admitted")
+call check(book.ingest('[' || receipt("formation-1", 3, 99, 4, 2, 5, "routine", 7, "wrong") || ']') = -1, "conflicting source times admitted")
+call check(book.ingest('[' || receipt("hq-1", 1, 99, 1, 2, 4, "routine", 5, "wrong") || ']') = -1, "foreign-side source admitted")
+packet = jsonget(first, "packet")
+duplicate_packet = left(packet, length(packet) - 1) || ',"nested":{"id":1,"\u0069d":2}}'
+call check(book.ingest('[' || envelope("formation-1", "commodore-old", duplicate_packet, "routine") || ']') = -1, "nested duplicate source keys admitted")
+call check(book.record() = empty, "failed receipt batch changed counters or records")
+
+receipts = '[' || first || ',' || late || ',' || hq || ']'
+call check(book.ingest(receipts) = 1, "valid delivered reports refused")
+call log(commands, "ingest", receipts)
+before = book.record()
+call check(book.ingest(receipts) = 1, "identical receipt replay refused")
+call check(book.record() = before, "receipt replay duplicated report or alert")
+call check(book.ingest('[' || receipt("formation-1", 3, 7, 0, 2, 4, "routine", 7, "commodore-old") || ']') = -1, "changed duplicate source timing admitted")
+call check(book.record() = before, "conflicting duplicate changed original receipt")
+call check(jsonget(book.report("formation-1", 7), "receiving_officer") = "commodore-old", "captured receiving officer missing")
+call check(jsonget(book.report("formation-1", 7), "state") = "pending", "delivery alone marked report handled")
+call check(jsonget(book.report("formation-1", 12), "observed_tick") = "0", "late old observation was rewritten")
+call check(jsonget(book.reports("formation-1", 12, 1), "reports[1].id") = "7", "post-local gapped report paging failed")
+call check(book.report("hq-2", 7) = '{"error":"Reports unavailable."}', "foreign query exposed a report")
+call check(book.pause_required("formation-1") = 1 & book.pause_required("hq-1") = 0, "remote alert leaked through headquarters pause")
+
+defer = action("defer", '[{"id":7,"revision":0}]', "Wait for the route report", "", 8, "routine")
+note = action("note", '[{"id":12,"revision":0}]', "Consider the dated damage account", "", 0, "critical")
+handling = '[' || defer || ',' || note || ']'
+call check(book.handle("formation-1", "commodore-new", 5, handling) = 1, "explicit report handling refused")
+call log(commands, "handle", '{"post":"formation-1","officer":"commodore-new","tick":5,"actions":' || handling || '}')
+call check(jsonget(book.report("formation-1", 7), "last_handling.officer_id") = "commodore-new", "responsible successor officer not recorded")
+call check(jsonget(book.report("formation-1", 7), "receiving_officer") = "commodore-old", "handling reattributed original receipt")
+call check(jsonget(book.pending("formation-1", 7), "total") = "0", "deferred report woke before reconsideration")
+call check(jsonget(book.pending("formation-1", 8), "reports[1].revision") = "1", "due deferral lost its current revision")
+before = book.record()
+call check(book.handle("formation-1", "commodore-new", 5, handling) = -1, "duplicate/stale handling accepted")
+invalid_final = '[' || action("note", '[{"id":7,"revision":1}]', "A legal first member", "", 0, "routine") || ',' || action("note", '[{"id":9,"revision":0}]', "Foreign final member", "", 0, "routine") || ']'
+call check(book.handle("formation-1", "commodore-new", 8, invalid_final) = -1, "foreign final member admitted")
+duplicate_actions = '[' || action("note", '[{"id":7,"revision":1}]', "First", "", 0, "routine") || ',' || action("act", '[{"id":7,"revision":1}]', "Duplicate", "", 0, "routine") || ']'
+call check(book.handle("formation-1", "commodore-new", 8, duplicate_actions) = -1, "duplicate report handling in one envelope admitted")
+call check(book.handle("formation-1", "commodore-new", 8, '[' || action("defer", '[{"id":7,"revision":1}]', "No future boundary", "", 8, "routine") || ']') = -1, "nonfuture deferral admitted")
+call check(book.record() = before, "failed handling changed earlier members, alerts or groups")
+
+grouped = '[' || action("group", '[{"id":7,"revision":1},{"id":12,"revision":1}]', "Compare conflicting dated reports", "One operational assessment; originals retained", 0, "routine") || ']'
+call check(book.handle("formation-1", "commodore-new", 8, grouped) = 1, "source-preserving group refused")
+call log(commands, "handle", '{"post":"formation-1","officer":"commodore-new","tick":8,"actions":' || grouped || '}')
+group = book.group("formation-1", 1)
+call check(jsonget(group, "sources[1].observed_tick") = "1" & jsonget(group, "sources[2].observed_tick") = "0", "group collapsed conflicting source dates")
+call check(jsonget(group, "sources[1].received_tick") = "4" & jsonget(group, "sources[2].received_tick") = "5", "group lost individual receipt times")
+call check(jsonget(book.report("formation-1", 7), "state") = "group", "grouping claimed forwarding")
+call check(jsonget(book.report("formation-1", 7), "packet") = jsonget(first, "packet"), "group rewrote original source envelope")
+call check(book.pause_required("formation-1") = 1, "routine group silently cleared a critical alert")
+forward = '[' || action("forward", '[{"id":7,"revision":2},{"id":12,"revision":2}]', "Forward the considered aggregate", "Two dated reports for headquarters", 0, "routine") || ']'
+call check(book.handle("formation-1", "commodore-new", 8, forward) = 1, "explicit grouped forwarding decision refused")
+call log(commands, "handle", '{"post":"formation-1","officer":"commodore-new","tick":8,"actions":' || forward || '}')
+call check(jsonget(book.report("formation-1", 12), "revision") = "3", "accepted handling revision wrong")
+history = book.handling_history("formation-1", 7, 0, 8)
+call check(jsonget(history, "history[1].decision.action") = "defer" & jsonget(history, "history[2].decision.action") = "group" & jsonget(history, "history[3].decision.action") = "forward", "earlier handling decisions no longer retrievable")
+before = book.record()
+call check(book.acknowledge("formation-1", "commodore-new", 1, 2, 8) = -1, "stale alert acknowledgement accepted")
+call check(book.record() = before, "stale alert acknowledgement mutated records")
+call check(book.acknowledge("formation-1", "commodore-new", 1, 1, 8) = 1, "critical alert acknowledgement refused")
+call log(commands, "ack", '{"post":"formation-1","officer":"commodore-new","id":1,"revision":1,"tick":8}')
+call check(book.pause_required("formation-1") = 0, "acknowledged alert retained pause latch")
+call check(jsonget(book.report("formation-1", 12), "revision") = "3" & jsonget(book.report("formation-1", 12), "state") = "forward", "acknowledgement altered report handling")
+before = book.record()
+call check(book.acknowledge("formation-1", "commodore-new", 1, 1, 8) = 1, "duplicate acknowledgement not idempotent")
+call check(book.record() = before, "duplicate acknowledgement appended another record")
+call check(book.attention("formation-1", "commodore-new", 12, 2, "critical", 8, "A revised local assessment requires action") = 1, "explicit attention revision refused")
+call log(commands, "attention", '{"post":"formation-1","officer":"commodore-new","id":12,"revision":2,"attention":"critical","tick":8,"reason":"A revised local assessment requires action"}')
+call check(jsonget(book.alerts("formation-1"), "alerts[1].id") = "1" & jsonget(book.alerts("formation-1"), "alerts[1].revision") = "3", "alert identity/revision did not survive reassessment")
+call check(book.pause_required("formation-1") = 1, "new attention revision failed to rearm alert")
+call check(jsonget(book.alert_entry("formation-1", 1, 1), "acknowledged") = "true", "new alert revision rewrote old acknowledgement")
+call check(book.acknowledge("formation-1", "commodore-new", 1, 1, 8) = -1, "old acknowledgement covered new alert revision")
+call check(book.acknowledge("formation-1", "commodore-new", 1, 3, 8) = 1, "revised alert acknowledgement refused")
+call log(commands, "ack", '{"post":"formation-1","officer":"commodore-new","id":1,"revision":3,"tick":8}')
+
+call check(book.attention("hq-1", "staff-1", 9, 1, "action_required", 8, "Delivered request requires headquarters consideration") = 1, "HQ delivered attention refused")
+call log(commands, "attention", '{"post":"hq-1","officer":"staff-1","id":9,"revision":1,"attention":"action_required","tick":8,"reason":"Delivered request requires headquarters consideration"}')
+call check(jsonget(book.alerts("hq-1"), "alerts[1].id") = "1", "remote formation alert count leaked into HQ IDs")
+call check(book.acknowledge("hq-1", "commander-new", 1, 2, 8) = 1, "HQ alert acknowledgement refused")
+call log(commands, "ack", '{"post":"hq-1","officer":"commander-new","id":1,"revision":2,"tick":8}')
+expectation = expected(0, 0, 8, 10)
+call check(book.set_expectation("hq-1", "staff-1", "hq-1:input:1", 8, expectation) = 1, "conditional expectation refused")
+call log(commands, "expectation", '{"post":"hq-1","officer":"staff-1","input_id":"hq-1:input:1","tick":8,"record":' || expectation || '}')
+call check(jsonget(book.expectation_entry("hq-1", 1, 1), "state") = "conditional", "unconfirmed trigger became certain")
+call check(book.assess("hq-1", 11) = 1, "conditional silence assessment refused")
+call log(commands, "assess", '{"post":"hq-1","tick":11}')
+call check(jsonget(book.expectation_entry("hq-1", 1, 1), "state") = "conditional_late", "silence became a definite remote event")
+call check(book.pause_required("hq-1") = 0, "conditional silence raised an automatic critical alert")
+before = book.record()
+call check(book.assess("hq-1", 11) = 1, "repeat assessment refused")
+call check(book.record() = before, "unchanged assessment appended another record")
+call check(book.set_expectation("hq-1", "staff-1", "hq-1:input:2", 11, expected(1, 1, 11, 15)) = 1, "later evidence expectation revision refused")
+call log(commands, "expectation", '{"post":"hq-1","officer":"staff-1","input_id":"hq-1:input:2","tick":11,"record":' || expected(1, 1, 11, 15) || '}')
+call check(jsonget(book.expectation_entry("hq-1", 1, 1), "definition.latest_tick") = "10", "revision rewrote earlier expected range")
+call check(jsonget(book.expectation_entry("hq-1", 1, 2), "state") = "conditional", "new expectation retained old lateness")
+before = book.record()
+call check(book.set_expectation("hq-1", "staff-1", "hq-1:input:3", 11, expected(1, 1, 12, 16)) = -1, "stale expectation revision accepted")
+foreign_evidence = '{"id":0,"revision":0,"sender":"commodore-1","condition":"After the arrival report","confirmed":false,"route":"courier","earliest_tick":11,"latest_tick":15,"assumptions":["Courier remains available"],"evidence":[{"kind":"report","id":7}]}'
+call check(book.set_expectation("hq-1", "staff-1", "hq-1:input:3", 11, foreign_evidence) = -1, "foreign-post evidence accepted")
+call check(book.set_expectation("hq-1", "staff-1", "hq-1:input:3", 11, expected(0, 0, 16, 15)) = -1, "inverted expectation range accepted")
+call check(book.record() = before, "refused expectation changed current belief or counters")
+new_report = receipt("hq-1", 1, 13, 12, 13, 14, "routine", 3, "commander-new")
+call check(book.ingest('[' || new_report || ']') = 1, "later received evidence refused")
+call log(commands, "ingest", '[' || new_report || ']')
+call check(book.satisfy_expectation("hq-1", "staff-1", 1, 1, 13, 14) = -1, "stale expectation satisfied")
+call check(book.satisfy_expectation("hq-1", "staff-1", 1, 2, 7, 14) = -1, "foreign receipt satisfied expectation")
+call check(book.satisfy_expectation("hq-1", "staff-1", 1, 2, 13, 14) = 1, "explicit received evidence refused")
+call log(commands, "satisfy", '{"post":"hq-1","officer":"staff-1","id":1,"revision":2,"report_id":13,"tick":14}')
+call check(jsonget(book.expectation_entry("hq-1", 1, 2), "state") = "satisfied", "later evidence did not satisfy current expectation")
+call check(jsonget(book.expectation_entry("hq-1", 1, 1), "state") = "conditional_late", "later knowledge rewrote old assessment")
+before = book.record()
+source = reference book
+candidate = snapshot source
+call check(candidate.handle("hq-1", "commander-new", 14, '[' || action("note", '[{"id":13,"revision":0}]', "Candidate-only consideration", "", 0, "routine") || ']') = 1, "isolated candidate handling refused")
+call check(book.record() = before, "candidate mutation escaped into authoritative report book")
+replayed = replay(commands)
+call check(replayed.record() = book.record(), "deterministic report command replay changed full storage")
+call check(jsonvalid(book.record()) = 1, "host-only report serialization invalid")
+
+say "PASS: post reports, explicit handling, conditional expectations and alerts"
+exit 0
+
+envelope: procedure = .string
+  arg post = .string, officer = .string, packet = .string, attention = .string
+  return '{"post":' || jsonquote(post) || ',"officer_id":' || jsonquote(officer) || ',"packet":' || packet || ',"attention":' || jsonquote(attention) || ',"attention_reason":"Delivered operational evidence"}'
+
+receipt: procedure = .string
+  arg post = .string, role = .int, id = .int, observed = .int, sent = .int, received = .int, attention = .string, sender = .int, officer = .string
+  kind = "aggregate"
+  if role > 2 then kind = "captain_report"
+  packet = '{"id":' || id || ',"id_scope":"post","receipt_post":' || role || ',"from":' || sender || ',"kind":' || jsonquote(kind) || ',"author_officer":' || jsonquote("author-" || sender) || ',"observed_tick":' || observed || ',"dispatched_tick":' || sent || ',"received_tick":' || received || ',"text":' || jsonquote("Dated report " || id) || ',"report_sources":[]}'
+  return envelope(post, officer, packet, attention)
+
+action: procedure = .string
+  arg state = .string, reports = .string, reason = .string, text = .string, revisit = .int, attention = .string
+  return '{"action":' || jsonquote(state) || ',"reports":' || reports || ',"reason":' || jsonquote(reason) || ',"text":' || jsonquote(text) || ',"revisit_tick":' || revisit || ',"attention":' || jsonquote(attention) || '}'
+
+expected: procedure = .string
+  arg id = .int, revision = .int, earliest = .int, latest = .int
+  return '{"id":' || id || ',"revision":' || revision || ',"sender":"commodore-1","condition":"If the issued order arrives and the squadron reaches the site","confirmed":false,"route":"courier via the known frontier route","earliest_tick":' || earliest || ',"latest_tick":' || latest || ',"assumptions":["Order arrives within the assessed range","A courier is available"],"evidence":[{"kind":"report","id":9}]}'
+
+log: procedure = .void
+  arg expose commands = .string[], operation = .string, args = .string
+  commands[commands[0] + 1] = '{"operation":' || jsonquote(operation) || ',"args":' || args || '}'
+  return
+
+replay: procedure = .frontier_report_ledger
+  arg commands = .string[]
+  result = .frontier_report_ledger()
+  do index = 1 to commands[0]
+    operation = jsonget(commands[index], "operation"); args = jsonget(commands[index], "args")
+    post = jsonget(args, "post"); officer = jsonget(args, "officer")
+    rc = -1
+    select
+      when operation = "ingest" then rc = result.ingest(args)
+      when operation = "handle" then rc = result.handle(post, officer, jsonget(args, "tick") as .int, jsonget(args, "actions"))
+      when operation = "ack" then rc = result.acknowledge(post, officer, jsonget(args, "id") as .int, jsonget(args, "revision") as .int, jsonget(args, "tick") as .int)
+      when operation = "attention" then rc = result.attention(post, officer, jsonget(args, "id") as .int, jsonget(args, "revision") as .int, jsonget(args, "attention"), jsonget(args, "tick") as .int, jsonget(args, "reason"))
+      when operation = "expectation" then rc = result.set_expectation(post, officer, jsonget(args, "input_id"), jsonget(args, "tick") as .int, jsonget(args, "record"))
+      when operation = "assess" then rc = result.assess(post, jsonget(args, "tick") as .int)
+      when operation = "satisfy" then rc = result.satisfy_expectation(post, officer, jsonget(args, "id") as .int, jsonget(args, "revision") as .int, jsonget(args, "report_id") as .int, jsonget(args, "tick") as .int)
+      otherwise nop
+    end
+    call check(rc > 0, "recorded report command did not replay")
+  end
+  return result
+
+check: procedure = .void
+  arg valid = .int, message = .string
+  if valid then return
+  say "FAIL:" message
+  exit 1

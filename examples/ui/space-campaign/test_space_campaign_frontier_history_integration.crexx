@@ -99,6 +99,7 @@ end
 call check(reply_count = 2, "scoped reply records missing")
 hq_early = institution.freeze("staff-1", 1)
 call check(jsonget(institution.page(hq_early, "office", "hq-1", 0, 20, "OPERATIONAL-REPORT"), "total") = "0", "remote report reached HQ before second hop")
+call check(mail.commander_summary(1, 1, "OPERATIONAL-REPORT", "Explicitly forward the received operational report") > 0, "explicit HQ forwarding refused")
 call hold_tick(mail)
 call ingest_campaign_history(institution, mail, service_cursor, transport_cursor)
 hq_received = institution.freeze("staff-1", 2)
@@ -122,7 +123,10 @@ call hold_tick(mail)
 reports = jsonget(mail.staff_input(1), "received_reports")
 source_ship = 0
 do index = 1 to jsoncount(reports, "")
-  if jsonget(reports, index || ".text") = "SOURCE-COLLISION-CHECK" then source_ship = jsonget(reports, index || ".observation.ship") as .int
+  if jsonget(reports, index || ".text") = "SOURCE-COLLISION-CHECK" then do
+    call check(jsoncount(reports, index || ".report_sources") = 1 & jsontype(reports, index || ".report_sources[1].report.observation.ship") = "number", "forwarded source observation missing")
+    source_ship = jsonget(reports, index || ".report_sources[1].report.observation.ship") as .int
+  end
 end
 call check(source_ship = 1, "post-local source ID linked to former formation observation")
 received_before_hq = jsonget(mail.staff_input(1), "received_reports")
@@ -272,7 +276,14 @@ close_history_turn: procedure = .void
       if ship = "2" then reason = "OWN-SUCCESSOR-HISTORY"
       reply = '{"course":"hold","posture":"scan","destination":0,"target":0,"reason":' || jsonquote(reason) || ',"report":""}'
     end
-    else if jsonget(input, "squadron") \= "" then reply = '{"orders":[],"summaries":[]}'
+    else if jsonget(input, "squadron") \= "" then do
+      reply = '{"directives":[],"report_handling":['
+      do ref = 1 to jsoncount(input, "report_docket.pending.reports")
+        if ref > 1 then reply = reply || ','
+        reply = reply || '{"action":"note","reports":[' || jsonget(input, "report_docket.pending.reports[" || ref || "]") || '],"reason":"Retain dated evidence locally","text":"","revisit_tick":0,"attention":"routine"}'
+      end
+      reply = reply || ']}'
+    end
     else do
       opening = opening + 1
       reply = '{"orders":[{"squadron":' || 2 + opening || ',"mission":"hold","destination":5,"reason":"Retain the opening position"}]}'

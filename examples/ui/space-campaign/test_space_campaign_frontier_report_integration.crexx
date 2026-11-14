@@ -1,0 +1,255 @@
+/* Delivered evidence, explicit local handling and the closed-turn alert latch. */
+options levelg
+namespace space_campaign_frontier_report_integration_test
+import rxfnsb
+import rxjson
+import space_campaign_frontier
+import space_campaign_frontier_coordinator
+
+/* A received report never becomes an automatic HQ packet. Remote priority and
+ * hidden yields also leave the complete human projection indistinguishable. */
+left = .frontier_campaign(0); right = .frontier_campaign(1)
+call check(left.configure_contacts(mapping()) = 1 & right.configure_contacts(mapping()) = 1, "direct fixture contact setup refused")
+call check(left.captain_report(1, "Route is clear", "Local dated evidence", "critical", "Explicit structured readiness priority") > 0, "direct report refused")
+call check(right.captain_report(1, "Route is clear", "Local dated evidence", "critical", "Explicit structured readiness priority") > 0, "paired report refused")
+call check(right.captain_report(7, "REMOTE-LEAGUE-PRIORITY", "Not delivered to Union HQ", "critical", "Remote evidence") > 0, "remote priority setup refused")
+call hold_tick(left)
+call hold_tick(right)
+call check(jsoncount(left.commander_input(1), "messages") > 0, "captain report did not reach its commodore")
+call check(jsoncount(left.staff_input(1), "received_reports") = 0, "receipt automatically forwarded a report")
+call check(left.staff_input(1) = right.staff_input(1), "hidden yield or remote report changed full HQ input")
+call check(pos("REMOTE-LEAGUE-PRIORITY", right.observer_transport()) > 0 & pos("REMOTE-LEAGUE-PRIORITY", left.observer_transport()) = 0, "paired hidden report setup did not occur")
+
+/* Trusted input seeds two distinct reported observations; actual transport,
+ * recipient custody and aggregate learning still run through the referee. */
+dated = .frontier_campaign(0)
+call check(dated.configure_contacts(mapping()) = 1, "dated observation contact setup refused")
+observation = '{"ship":1,"side":1,"system":2,"zone":1,"damage":0,"site":{"system":2,"yield":2},"contacts":[]}'
+call check(dated.new_packet(7, 3, "captain_report", "OLDER-SITE-OBSERVATION", "Dated evidence", "", 0, 1, observation, 0, 0) > 0, "old dated report seed refused")
+call hold_tick(dated)
+old_source = received_id(dated.commander_input(1), "OLDER-SITE-OBSERVATION")
+call check(dated.new_packet(7, 3, "captain_report", "NEWER-SITE-OBSERVATION", "Dated evidence", "", 0, 1, observation, 1, 0) > 0, "new dated report seed refused")
+call hold_tick(dated)
+new_source = received_id(dated.commander_input(1), "NEWER-SITE-OBSERVATION")
+call check(old_source > 0 & new_source > old_source, "dated original receipts missing")
+call check(dated.commander_aggregate(1, '[' || new_source || ',' || old_source || ']', "Both dated observations retained") > 0, "reversed chronological aggregate refused")
+call hold_tick(dated)
+call check(jsonget(dated.staff_input(1), "sites[1].observed_tick") = "1", "older aggregate member regressed known site date")
+dated_packet = jsonget(dated.staff_input(1), "received_reports[1]")
+call check(jsonget(dated_packet, "report_sources[1].report.observed_tick") = "1" & jsonget(dated_packet, "report_sources[2].report.observed_tick") = "0", "chronology guard rewrote original source dates")
+call check(dated.commander_aggregate(1, '[' || old_source || ']', "Later arrival of older evidence") > 0, "late old aggregate refused")
+call hold_tick(dated)
+dated_packet = jsonget(dated.staff_input(1), "received_reports[2]")
+call check(jsonget(dated_packet, "received_tick") = "4" & jsoncount(dated_packet, "report_sources") = 1 & jsonget(dated_packet, "report_sources[1].report.observed_tick") = "0" & jsonget(dated_packet, "report_sources[1].report.text") = "OLDER-SITE-OBSERVATION", "later old physical packet did not arrive with its original date")
+call check(jsonget(dated.staff_input(1), "sites[1].observed_tick") = "1", "later old packet regressed known site date")
+
+/* Force real captain tickets without changing their physically local state. */
+owner = .frontier_coordinator(0, mapping())
+swap = '[{"officer_id":"captain-1","post_id":"captain:2","hull_id":"hull-2"},{"officer_id":"captain-2","post_id":"captain:1","hull_id":"hull-1"},{"officer_id":"captain-7","post_id":"captain:8","hull_id":"hull-8"},{"officer_id":"captain-8","post_id":"captain:7","hull_id":"hull-7"}]'
+call check(owner.assign_officers(swap) = 1, "captain ticket setup refused")
+call check(owner.begin_turn() = 1, "opening turn unavailable")
+call finish_turn(owner, 0)
+call check(owner.tick() = 1 & jsonget(owner.human_reports_page(0, 8), "total") = "0", "authorship was confused with HQ receipt")
+call check(owner.pause_required() = 0 & jsonget(owner.alerts(0, 32), "total") = "0", "remote authored priority paused HQ")
+
+call check(owner.begin_turn() = 1, "receipt turn unavailable")
+ticket = squad_ticket(owner, 1)
+input = owner.decision_input(ticket)
+call check(jsonget(input, "report_docket.pending.total") = "5", "frozen formation workset did not retain both authored and routine reports")
+request = owner.request(ticket)
+before = owner.referee_witness()
+invalid = '{"orders":[{"ship":1,"mission":"hold","destination":1,"reason":"Valid directive before invalid final handling"}],"report_handling":[' || action("group", '[{"id":1,"revision":0},{"id":2,"revision":0}]', "Compare local evidence", "Local readiness group", 0, "critical") || ',' || action("note", '[{"id":999,"revision":0}]', "Forged final source", "", 0, "routine") || ']}'
+call check(owner.accept_response(ticket, 1, invalid) = 0, "invalid final handling admitted")
+call check(owner.referee_witness() = before, "invalid final handling changed orders, packets, events or ledger")
+request = owner.request(ticket)
+response = '{"orders":[{"ship":1,"mission":"hold","destination":1,"reason":"Act locally while preserving dated originals"}],"report_handling":[' || action("group", '[{"id":1,"revision":0},{"id":2,"revision":0}]', "Compare conflicting accounts locally", "Local readiness group", 0, "critical") || ',' || action("defer", '[{"id":3,"revision":0}]', "Reconsider next turn", "", 3, "routine") || ',' || action("act", '[{"id":4,"revision":0}]', "Retain the local hold directive", "", 0, "routine") || ',' || action("note", '[{"id":5,"revision":0}]', "Routine status considered", "", 0, "routine") || ']}'
+call check(owner.accept_response(ticket, 2, response) = 1, "complete explicit handling refused")
+call check(owner.referee_witness() = before, "handling escaped the decision barrier")
+call check(owner.accept_response(ticket, 2, response) = -1 & owner.referee_witness() = before, "duplicate staged handling mutated state")
+call finish_turn(owner, 0)
+call check(jsonget(owner.human_reports_page(0, 8), "total") = "0" & owner.pause_required() = 0, "local group or formation alert reached human HQ")
+call check(pos('"action":"group"', jsonget(owner.referee_witness(), "report_ledger")) > 0 & pos('"action":"defer"', jsonget(owner.referee_witness(), "report_ledger")) > 0 & pos('"action":"act"', jsonget(owner.referee_witness(), "report_ledger")) > 0, "explicit handling states were not retained")
+
+call check(owner.begin_turn() = 1, "deferred reconsideration turn unavailable")
+ticket = squad_ticket(owner, 1)
+input = owner.decision_input(ticket)
+call check(jsonget(input, "report_docket.pending.reports[1].id") = "3" & jsonget(input, "report_docket.pending.reports[1].revision") = "1", "deferred source did not return at its frozen revision")
+call finish_turn(owner, 1)
+call check(jsonget(owner.human_reports_page(0, 8), "total") = "0" & owner.pause_required() = 0, "aggregate dispatch was mistaken for receipt")
+
+/* The aggregate reaches HQ at t4 while a delivered captain directive keeps
+ * an officer turn open. Acknowledgement must survive its later commit. */
+call check(owner.begin_turn() = 1 & owner.resolving(), "attention receipt did not leave the required captain turn open")
+report = owner.human_report(1)
+call check(jsonget(report, "packet.kind") = "aggregate" & jsoncount(report, "packet.report_sources") = 2, "HQ lost selected original envelopes")
+call check(jsonget(report, "packet.report_sources[1].report.text") = "Route is clear" & jsonget(report, "packet.report_sources[2].report.text") = "Route is obstructed", "aggregate erased conflicting original claims")
+call check(jsonget(report, "packet.report_sources[1].report.author_officer") = "captain-2" & jsonget(report, "packet.report_sources[2].report.author_officer") = "captain-1", "original captured authors were rewritten")
+call check(jsonget(report, "packet.report_sources[1].report.observed_tick") = "1" & jsonget(report, "packet.report_sources[1].report.dispatched_tick") = "1" & jsonget(report, "packet.report_sources[1].report.received_tick") = "2", "aggregate collapsed original times")
+call check(jsonget(report, "dispatched_tick") = "3" & jsonget(report, "received_tick") = "4", "aggregate dispatch/delivery times changed")
+call check(jsonget(report, "attention") = "critical" & pos("Explicit structured", report) > 0, "structured priority was lost despite neutral forwarding prose")
+expectations = owner.expectations_page(0, 8)
+call check(jsonget(expectations, "total") = "1" & jsonget(expectations, "expectations[1].definition.confirmed") = "false", "delivered conditional expectation missing or falsely confirmed")
+call check(jsonget(expectations, "expectations[1].definition.evidence[1].id") = "1" & jsonget(expectations, "expectations[1].definition.latest_tick") = "18", "expectation was not derived from received evidence and public local route")
+call check(pos("lost", expectations) = 0 & pos("REMOTE-LEAGUE", owner.human_briefing()) = 0, "expectation or human input disclosed remote loss/priority")
+alerts = owner.alerts(0, 32)
+call check(jsonget(alerts, "total") = "1" & owner.pause_required() = 0, "HQ alert did not remain pending until safe closure")
+alert_id = jsonget(alerts, "alerts[1].id") as .int
+alert_revision = jsonget(alerts, "alerts[1].revision") as .int
+frozen_ticket = owner.decision_ticket(1)
+frozen_input = owner.decision_input(frozen_ticket)
+before = owner.referee_witness()
+call check(owner.acknowledge_alert(alert_id, alert_revision + 1) = -1 & owner.referee_witness() = before, "forged alert revision mutated state")
+call check(owner.acknowledge_alert(alert_id, alert_revision) = 1, "in-flight acknowledgement refused")
+call check(owner.decision_input(frozen_ticket) = frozen_input, "human acknowledgement changed frozen officer input")
+call check(owner.resume_after_alerts() = -1 & owner.pause_required() = 0, "in-flight acknowledgement resumed or prematurely latched the clock")
+record = owner.journal_record()
+restored = restore_frontier_coordinator(record)
+call check(restored.referee_witness() = owner.referee_witness() & restored.alerts(0, 32) = owner.alerts(0, 32), "pending attention/ack replay diverged")
+call finish_turn(owner, 2)
+call finish_turn(restored, 2)
+call check(owner.referee_witness() = restored.referee_witness() & owner.journal_record() = restored.journal_record(), "handling/ack commit replay diverged")
+call check(owner.pause_required() = 1 & jsonget(owner.alerts(0, 32), "alerts[1].acknowledged") = "true", "turn commit lost acknowledged arrival or its pause latch")
+before = owner.referee_witness()
+call check(owner.begin_turn() = -1 & owner.referee_witness() = before, "safe pause advanced the clock")
+call check(owner.resume_after_alerts() = 1 & owner.pause_required() = 0 & owner.tick() = 4, "explicit closed-boundary resume failed or advanced time")
+
+/* A later dated delivered report satisfies the old condition and creates a
+ * fresh immutable expectation revision; receipt alone is still unhandled. */
+call check(owner.begin_turn() = 1, "post-ack explicit resume did not permit the next begin")
+expectations = owner.expectations_page(0, 8)
+call check(jsonget(expectations, "expectations[1].revision") = "2" & jsonget(expectations, "expectations[1].definition.evidence[1].id") = "2", "new delivered evidence did not revise conditional expectation")
+report = owner.human_report(2)
+call check(jsonget(report, "state") = "pending" & jsonget(report, "packet.report_sources[1].report.text") = "FRESH-LOCAL-EVIDENCE", "new report was auto-handled or its source lost")
+handling = '[' || action("note", '[{"id":2,"revision":0}]', "EARLIER-HQ-HANDLING-REASON", "", 0, "routine") || ']'
+call check(owner.human_reports_handle(handling) = 1, "human explicit disposition refused")
+before = owner.referee_witness()
+call check(owner.human_reports_handle(handling) = -1 & owner.referee_witness() = before, "duplicate human handling mutated ledger")
+later_handling = '[' || action("defer", '[{"id":2,"revision":1}]', "LATER-HQ-HANDLING-REASON", "", 6, "routine") || ']'
+call check(owner.human_reports_handle(later_handling) = 1, "second human disposition refused")
+handling_history = owner.human_report_history(2, 0, 8)
+call check(jsonget(handling_history, "total") = "2" & pos("EARLIER-HQ-HANDLING-REASON", handling_history) > 0 & pos("LATER-HQ-HANDLING-REASON", handling_history) > 0, "earlier exact handling became inaccessible")
+old_expectation = owner.human_expectation(1, 1)
+call check(jsonget(old_expectation, "state") = "satisfied" & jsonget(old_expectation, "satisfied_report") = "2", "prior expectation revision was not retained")
+old_alert = owner.human_alert(alert_id, alert_revision)
+call check(jsonget(old_alert, "acknowledged") = "true", "exact acknowledged alert revision unavailable")
+call check(owner.human_alert(alert_id, 2147483647) = owner.human_expectation(2147483647, 1), "invalid revision query disclosed a different authority boundary")
+call finish_turn(owner, 0)
+hq_swap = '[{"officer_id":"headquarters-1","post_id":"captain:4","hull_id":"hull-4"},{"officer_id":"captain-4","post_id":"headquarters:1","office_id":"hq-1"}]'
+call check(owner.assign_officers(hq_swap) = 1, "handling history HQ handover refused")
+call check(owner.human_report_history(2, 0, 8) = handling_history & owner.human_expectation(1, 1) = old_expectation & owner.human_alert(alert_id, alert_revision) = old_alert, "HQ handover lost authorised earlier ledger records")
+restored = restore_frontier_coordinator(owner.journal_record())
+call check(restored.human_report_history(2, 0, 8) = handling_history & restored.human_expectation(1, 1) = old_expectation & restored.human_alert(alert_id, alert_revision) = old_alert, "replay lost authorised earlier ledger revisions")
+call check(restored.referee_witness() = owner.referee_witness() & restored.human_reports_page(0, 8) = owner.human_reports_page(0, 8) & restored.expectations_page(0, 8) = owner.expectations_page(0, 8), "complete report/expectation/handling replay diverged")
+
+say "PASS: explicit report handling, delivered expectations and safe attention pause"
+exit 0
+
+received_id: procedure = .int
+  arg input = .string, text = .string
+  do index = 1 to jsoncount(input, "messages")
+    if jsonget(input, "messages[" || index || "].text") = text then return jsonget(input, "messages[" || index || "].id") as .int
+  end
+  return 0
+
+squad_ticket: procedure = .int
+  arg campaign = .frontier_coordinator, squad = .int
+  do index = 1 to campaign.decision_count()
+    ticket = campaign.decision_ticket(index)
+    if jsonget(campaign.decision_input(ticket), "squadron") = (squad || "") then return ticket
+  end
+  call check(0, "required formation ticket missing")
+  return 0
+
+finish_turn: procedure = .void
+  arg expose campaign = .frontier_coordinator, mode = .int
+  response = .string; orders = .string; actions = .string; ref = .int
+  opening = 0
+  do decision = 1 to 40
+    if \campaign.resolving() then return
+    request = campaign.next_request()
+    call check(request \= "", "required report fixture officer request missing")
+    ticket = jsonget(request, "ticket") as .int
+    input = campaign.decision_input(ticket)
+    tick = campaign.tick()
+    ship = jsonget(input, "ship")
+    if ship \= "" then do
+      report = ""; attention = "routine"; attention_reason = ""
+      if tick = 1 & ship = "1" then do
+        report = "Route is clear"; attention = "critical"; attention_reason = "Explicit structured readiness priority"
+      end
+      if tick = 1 & ship = "2" then report = "Route is obstructed"
+      if tick = 1 & ship = "7" then do
+        report = "REMOTE-LEAGUE-PRIORITY"; attention = "critical"; attention_reason = "Remote League readiness"
+      end
+      if tick = 3 & ship = "1" then report = "FRESH-LOCAL-EVIDENCE"
+      response = '{"course":"hold","posture":"scan","destination":0,"target":0,"reason":"Preserve local fixture position","report":' || jsonquote(report) || ',"attention":' || jsonquote(attention) || ',"attention_reason":' || jsonquote(attention_reason) || '}'
+    end
+    else if jsonget(input, "squadron") \= "" then do
+      orders = '[]'; actions = '['; first = 1
+      if mode = 1 & jsonget(input, "squadron") = "1" then do
+        orders = '[{"ship":2,"mission":"hold","destination":1,"reason":"Wait for headquarters consideration"}]'
+        actions = actions || action("forward", '[{"id":1,"revision":1},{"id":2,"revision":1}]', "Forward the compared dated sources", "Compared local readiness accounts", 0, "routine")
+        first = 0
+      end
+      do ref = 1 to jsoncount(input, "report_docket.pending.reports")
+        if mode = 1 & jsonget(input, "squadron") = "1" & wordpos(jsonget(input, "report_docket.pending.reports[" || ref || "].id"), "1 2") > 0 then iterate
+        if \first then actions = actions || ','
+        first = 0
+        disposition = "note"; synopsis = ""
+        if mode = 2 & jsonget(input, "squadron") = "1" then do
+          disposition = "forward"; synopsis = "Newer dated local evidence"
+        end
+        actions = actions || action(disposition, '[' || jsonget(input, "report_docket.pending.reports[" || ref || "]") || ']', "Consider frozen delivered evidence", synopsis, 0, "routine")
+      end
+      response = '{"orders":' || orders || ',"report_handling":' || actions || ']}'
+    end
+    else do
+      orders = '[]'
+      if tick = 0 then do
+        opening = opening + 1
+        orders = '[{"squadron":' || opening + 2 || ',"mission":"hold","destination":5,"reason":"Retain League home position"}]'
+      end
+      actions = '['
+      do ref = 1 to jsoncount(input, "report_docket.pending.reports")
+        if ref > 1 then actions = actions || ','
+        actions = actions || action("note", '[' || jsonget(input, "report_docket.pending.reports[" || ref || "]") || ']', "Consider received headquarters evidence", "", 0, "routine")
+      end
+      response = '{"orders":' || orders || ',"report_handling":' || actions || ']}'
+    end
+    rc = campaign.accept_response(ticket, jsonget(request, "attempt") as .int, response)
+    call check(rc = 1, "report fixture officer envelope refused")
+  end
+  call check(0, "report fixture exceeded bounded decisions")
+  return
+
+action: procedure = .string
+  arg disposition = .string, refs = .string, reason = .string, text = .string, revisit = .int, attention = .string
+  return '{"action":' || jsonquote(disposition) || ',"reports":' || refs || ',"reason":' || jsonquote(reason) || ',"text":' || jsonquote(text) || ',"revisit_tick":' || revisit || ',"attention":' || jsonquote(attention) || '}'
+
+hold_tick: procedure = .void
+  arg expose game = .frontier_campaign
+  call check(game.prepare_tick() = 1, "direct physical tick unavailable")
+  do ship = 1 to 12
+    call check(game.captain_action(ship, "hold", "scan", 0, 0, "Keep physical fixture local") = 1, "direct hold refused")
+  end
+  call check(game.resolve_tick() = 1, "direct physical resolution refused")
+  return
+
+mapping: procedure = .string
+  result = '{'
+  do side = 1 to 2
+    if side > 1 then result = result || ','
+    result = result || '"side' || side || '":['
+    do target = 1 to 18
+      if target > 1 then result = result || ','
+      result = result || '{"target":' || target || ',"handle":' || 1000 + side * 100 + target || '}'
+    end
+    result = result || ']'
+  end
+  return result || '}'
+
+check: procedure = .void
+  arg valid = .int, message = .string
+  if valid then return
+  say "FAIL:" message
+  exit 1

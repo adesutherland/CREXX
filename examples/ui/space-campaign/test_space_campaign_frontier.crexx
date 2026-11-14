@@ -58,9 +58,9 @@ call check(traffic.issue_order(1, 1, "survey", 2, "Move Vale toward Kestrel") > 
 do turn = 1 to 3
   call delegate_advance(traffic)
 end
-known_messages = jsoncount(traffic.commander_input(1), "messages")
+known_reports = captain_reports(traffic.observer_transport())
 call delegate_advance(traffic)
-call check(jsoncount(traffic.commander_input(1), "messages") = known_messages, "friendly movement generated another captain status report")
+call check(captain_reports(traffic.observer_transport()) = known_reports, "friendly movement authored another captain status report")
 
 deployment = fixture(0)
 call check(deployment.issue_order(1, 1, "survey", 2, "Survey Kestrel and preserve return fuel") > 0, "Vale deployment order rejected")
@@ -300,6 +300,14 @@ delegate_advance: procedure = .void
   call check(game.resolve_tick() = 1, "policy tick did not resolve")
   return
 
+captain_reports: procedure = .int
+  arg transport = .string
+  count = 0
+  do index = 1 to jsoncount(transport, "messages")
+    if jsonget(transport, "messages[" || index || "].kind") = "captain_report" then count = count + 1
+  end
+  return count
+
 delegate_received: procedure = .void
   arg expose game = .frontier_campaign
   do squad = 1 to 4
@@ -307,6 +315,8 @@ delegate_received: procedure = .void
     if jsonget(input, "available") \= "1" then iterate
     do index = 1 to jsoncount(input, "messages")
       path = "messages[" || index || "]"
+      if jsonget(input, path || ".kind") = "captain_report" & jsonget(input, path || ".id_scope") = "post" & jsonget(input, path || ".received_tick") = (game.tick() || "") then
+        call check(game.commander_summary(squad, jsonget(input, path || ".id") as .int, "Dated fleet report", "Explicit maintained fixture forwarding policy") > 0, "fixture forwarding refused")
       if jsonget(input, path || ".kind") \= "hq_order" then iterate
       if jsonget(input, path || ".received_tick") \= (game.tick() || "") | jsonget(input, path || ".id") \= jsonget(input, "command.id") then iterate
       do ship = (squad - 1) * 3 + 1 to squad * 3

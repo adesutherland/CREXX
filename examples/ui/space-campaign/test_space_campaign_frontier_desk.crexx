@@ -83,7 +83,7 @@ frozen_officer = owner.decision_input(officer_ticket)
 request = owner.staff_request("Compare this news with your opening advice?", advice_entry)
 ticket = jsonget(request, "ticket") as .int
 call check(pos("delivered_news", jsonget(request, "prompt")) > 0, "follow-up after news omitted recent received notices")
-reply = owner.accept_staff(ticket, 1, '{"history":{"stream":"office","subject":"hq-1","query":' || jsonquote('"id":' || source_id) || '}}')
+reply = owner.accept_staff(ticket, 1, '{"history":{"stream":"office","subject":"hq-1","query":' || jsonquote('"id":' || source_id || ',"id_scope":"post","receipt_post":1') || '}}')
 personal_page = lookup_result(reply)
 personal_id = 0
 do index = 1 to jsoncount(personal_page, "entries")
@@ -152,7 +152,7 @@ newest_news: procedure = .string
 
 finish_turn: procedure = .void
   arg expose campaign = .frontier_coordinator
-  response = .string
+  response = .string; index = .int
   opening = 0
   do decision = 1 to 40
     if \campaign.resolving() then return
@@ -162,21 +162,26 @@ finish_turn: procedure = .void
     input = campaign.decision_input(ticket)
     if jsonget(input, "ship") \= "" then response = '{"course":"hold","posture":"scan","destination":0,"target":0,"reason":"Retain the desk fixture position","report":""}'
     else if jsonget(input, "squadron") \= "" then do
-      response = '{"directives":[],"summaries":['; first = 1
-      do index = 1 to jsoncount(input, "messages")
-        path = "messages[" || index || "]"
-        if jsonget(input, path || ".kind") \= "captain_report" | jsonget(input, path || ".id_scope") \= "post" then iterate
-        if \first then response = response || ','
-        first = 0
-        response = response || '{"source_report_id":' || jsonget(input, path || ".id") || ',"text":"Dated readiness report received","reason":"Delivered local evidence"}'
+      response = '{"directives":[],"report_handling":['
+      do index = 1 to jsoncount(input, "report_docket.pending.reports")
+        if index > 1 then response = response || ','
+        response = response || '{"action":"forward","reports":[' || jsonget(input, "report_docket.pending.reports[" || index || "]") || '],"reason":"Explicit fixture forwarding policy","text":"Dated readiness report received","revisit_tick":0,"attention":"routine"}'
       end
       response = response || ']}'
+
     end
     else if campaign.tick() = 0 then do
       opening = opening + 1
       response = '{"orders":[{"squadron":' || opening + 2 || ',"mission":"hold","destination":5,"reason":"Retain the initial force"}]}'
     end
-    else response = '{"orders":[]}'
+    else do
+      response = '{"orders":[],"report_handling":['
+      do index = 1 to jsoncount(input, "report_docket.pending.reports")
+        if index > 1 then response = response || ','
+        response = response || '{"action":"note","reports":[' || jsonget(input, "report_docket.pending.reports[" || index || "]") || '],"reason":"Retain the delivered evidence","text":"","revisit_tick":0,"attention":"routine"}'
+      end
+      response = response || ']}'
+    end
     call check(campaign.accept_response(ticket, jsonget(request, "attempt") as .int, response) = 1, "desk fixture officer response refused")
   end
   call check(0, "desk fixture exceeded bounded officer decisions")

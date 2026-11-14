@@ -122,6 +122,9 @@ frontier_campaign: class
   _p_route = .int[]
   _p_observation = .string[]
   _p_command = .string[]
+  _p_reports = .string[]
+  _p_attention = .string[]
+  _p_attention_reason = .string[]
   _p_observed = .int[]
   _p_sent = .int[]
   _p_received = .int[]
@@ -595,6 +598,7 @@ frontier_campaign: class
     result = result || ',"sent_tick":' || _p_sent[record] || ',"received_tick":' || _p_received[record]
     result = result || ',"source_report_id":' || _p_source[record] || ',"observation":' || _p_observation[record]
     result = result || ',"command":' || _p_command[record]
+    result = result || ',"report_sources":' || _p_reports[record] || ',"attention":' || jsonquote(_p_attention[record]) || ',"attention_reason":' || jsonquote(_p_attention_reason[record])
     return result || '}'
 
   inbox: method = .string
@@ -607,7 +611,7 @@ frontier_campaign: class
         if _p_receipt_post[record] \= role then iterate
       end
       else if _p_recipient_officer[record] \= role_officer(role) then iterate
-      if reports_only & wordpos(_p_kind[record], "summary commander_report") = 0 then iterate
+      if reports_only & wordpos(_p_kind[record], "summary commander_report aggregate") = 0 then iterate
       if \first then result = result || ','
       first = 0
       result = result || packet_record(record, role)
@@ -769,6 +773,7 @@ frontier_campaign: class
       result = result || '{"id":' || _p_id[record] || ',"kind":' || jsonquote(_p_kind[record]) || ',"to_officer":' || jsonquote(_p_recipient_officer[record])
       result = result || ',"text":' || jsonquote(_p_body[record]) || ',"reason":' || jsonquote(_p_reason[record]) || ',"version":' || _p_version[record]
       result = result || ',"command":' || _p_command[record]
+      result = result || ',"report_sources":' || _p_reports[record] || ',"attention":' || jsonquote(_p_attention[record])
       result = result || ',"authored_tick":' || _p_authored[record] || ',"issued_tick":' || _p_issued[record] || ',"loaded_tick":' || _p_loaded_known[record]
       result = result || ',"dispatched_tick":' || _p_sent_known[record] || ',"confirmed_tick":' || _p_confirmed[record] || ',"recipient_received_tick":' || _p_sender_receipt[record]
       result = result || ',"status":' || jsonquote(_p_author_status[record]) || '}'
@@ -1049,14 +1054,17 @@ frontier_campaign: class
     return ""
 
   new_packet: method = .int
-    arg sender = .int, recipient = .int, kind = .string, body = .string, reason = .string, mission = .string, destination = .int, route = .int, observation_text = .string, observed = .int, source = .int, manual = 0, author_officer = "", recipient_officer = "", command = "{}"
+    arg sender = .int, recipient = .int, kind = .string, body = .string, reason = .string, mission = .string, destination = .int, route = .int, observation_text = .string, observed = .int, source = .int, manual = 0, author_officer = "", recipient_officer = "", command = "{}", reports = "[]", attention = "routine", attention_reason = ""
     if \_contacts_configured | (_tick >= 100 & \_prepared) then return -1
     if body = "" | length(body) > 160 | reason = "" | length(reason) > 240 then return -1
     if sender < 1 | sender > 18 | recipient < 1 | recipient > 18 | route < 1 | route > 5 then return -1
+    if attention \= "routine" & attention \= "action_required" & attention \= "critical" then return -1
+    if length(attention_reason) > 240 | length(reports) > 32768 | jsontype(reports, "") \= "array" then return -1
+    if attention_reason = "" then attention_reason = "Authored traffic classification"
     _packet_count = _packet_count + 1
     record = _packet_count
     _p_from[record] = sender; _p_to[record] = recipient; _p_kind[record] = kind
-    _p_institutional[record] = wordpos(kind, "hq_order captain_order captain_report summary commander_report") > 0
+    _p_institutional[record] = wordpos(kind, "hq_order captain_order captain_report summary commander_report aggregate") > 0
     _p_author_officer[record] = role_officer(sender); _p_recipient_officer[record] = role_officer(recipient)
     if author_officer \= "" then _p_author_officer[record] = author_officer
     if recipient_officer \= "" then _p_recipient_officer[record] = recipient_officer
@@ -1090,6 +1098,7 @@ frontier_campaign: class
     _p_destination[record] = destination; _p_route[record] = route
     _p_observation[record] = observation_text; _p_observed[record] = observed
     _p_command[record] = command
+    _p_reports[record] = reports; _p_attention[record] = attention; _p_attention_reason[record] = attention_reason
     _p_sent[record] = -1; _p_received[record] = -1; _p_inbox[record] = 0
     _p_receipt_post[record] = 0; _p_post_inbox[record] = 0
     _p_source[record] = source
@@ -1101,7 +1110,7 @@ frontier_campaign: class
     _e_packet[_event_count] = _p_id[record]; _e_source[_event_count] = source
     _e_observed[_event_count] = observed
     copy = new_copy(record, role_ship(sender), \manual)
-    call transport_knowledge(sender, "message_issued", '{"message_id":' || _p_id[record] || ',"kind":' || jsonquote(kind) || ',"to_officer":' || jsonquote(_p_recipient_officer[record]) || ',"text":' || jsonquote(body) || ',"reason":' || jsonquote(reason) || ',"command":' || command || '}', _tick, record, copy, 0)
+    call transport_knowledge(sender, "message_issued", '{"message_id":' || _p_id[record] || ',"kind":' || jsonquote(kind) || ',"to_officer":' || jsonquote(_p_recipient_officer[record]) || ',"text":' || jsonquote(body) || ',"reason":' || jsonquote(reason) || ',"command":' || command || ',"report_sources":' || reports || ',"attention":' || jsonquote(attention) || ',"attention_reason":' || jsonquote(attention_reason) || '}', _tick, record, copy, 0)
     return record
 
   issue_order: method = .int
@@ -1190,28 +1199,61 @@ frontier_campaign: class
     return result
 
   captain_report: method = .int
-    arg ship = .int, body = .string, reason = .string
+    arg ship = .int, body = .string, reason = .string, attention = "routine", attention_reason = ""
     if ship < 1 | ship > 12 then return -1
     if \available(ship + 6) then return -1
     squad = _squadron[ship]
     route = _destination[ship]
-    record = new_packet(ship + 6, squad + 2, "captain_report", body, reason, "", 0, route, observation(ship), _tick, 0)
+    record = new_packet(ship + 6, squad + 2, "captain_report", body, reason, "", 0, route, observation(ship), _tick, 0, 0, "", "", "{}", "[]", attention, attention_reason)
     if record < 0 then return -1
     return _p_id[record]
 
   commander_summary: method = .int
     arg squad = .int, source_id = .int, body = .string, reason = .string
-    record = .int; source = .int; side = .int
+    if reason = "" | length(reason) > 240 then return -1
+    result = commander_aggregate(squad, '[' || source_id || ']', body, "routine", "summary")
+    if result > 0 then call event(squad + 2, (squad - 1) * 3 + 1, "report_forwarded", body, reason, 0, 0)
+    return result
+
+  /* All selected originals are received at this post. Grouping alone never
+   * calls this transport method; only an explicit forward does. */
+  commander_aggregate: method = .int
+    arg squad = .int, source_ids = .string, body = .string, attention = "routine", kind = "aggregate"
+    index = .int; record = .int; source = .int; source_id = .int; side = .int
     if squad < 1 | squad > 4 | \available(squad + 2) then return -1
-    source = 0
-    do record = 1 to _packet_count
-      if _p_receipt_post[record] = squad + 2 & _p_post_inbox[record] = source_id & _p_kind[record] = "captain_report" & _p_status[record] = "delivered" then source = record
+    if body = "" | length(body) > 160 | jsontype(source_ids, "") \= "array" then return -1
+    if kind \= "aggregate" & kind \= "summary" then return -1
+    if attention \= "routine" & attention \= "action_required" & attention \= "critical" then return -1
+    count = jsoncount(source_ids, "")
+    if count < 1 | count > 32 then return -1
+    originals = '['; observed = 0; first_source = 0; seen = .int[]
+    do index = 1 to count
+      value = jsonget(source_ids, index || "")
+      if jsontype(source_ids, index || "") \= "number" | length(value) > 10 | verify(value, "0123456789") \= 0 then return -1
+      source_id = value as .int
+      if source_id < 1 | source_id > 2147483647 then return -1
+      do previous = 1 to index - 1
+        if seen[previous] = source_id then return -1
+      end
+      seen[index] = source_id; source = 0
+      do record = 1 to _packet_count
+        if _p_receipt_post[record] = squad + 2 & _p_post_inbox[record] = source_id & _p_kind[record] = "captain_report" & _p_status[record] = "delivered" then source = record
+      end
+      if source = 0 then return -1
+      if index > 1 then originals = originals || ','
+      originals = originals || '{"source_post":"formation-' || squad || '","source_report_id":' || source_id || ',"report":' || packet_record(source, squad + 2) || '}'
+      observed = max(observed, _p_observed[source])
+      if first_source = 0 then first_source = source
+      if _p_attention[source] = "critical" | (jsonget(_p_observation[source], "damage") as .int) >= 2 then attention = "critical"
+      else if attention = "routine" & (_p_attention[source] = "action_required" | (jsonget(_p_observation[source], "damage") as .int) > 0) then attention = "action_required"
     end
-    if source = 0 then return -1
+    originals = originals || ']'
+    /* Reserve 2048 bytes for the bounded generated envelope and receipt fields. */
+    if length(originals) > 30720 then return -1
     side = role_side(squad + 2)
-    record = new_packet(squad + 2, side, "summary", body, reason, "", 0, home(side), _p_observation[source], _p_observed[source], source_id)
+    record = new_packet(squad + 2, side, kind, body, "Explicitly forwarded received reports", "", 0, home(side), '{}', observed, seen[1], 0, "", "", "{}", originals, attention, "Structured attention of enclosed delivered reports")
     if record < 0 then return -1
-    _e_parent[_p_event[record]] = _p_receipt[source]
+    _e_parent[_p_event[record]] = _p_receipt[first_source]
     return _p_id[record]
 
   captain_help: method = .string
@@ -1275,6 +1317,7 @@ frontier_campaign: class
     if jsontype(payload, "text") \= "string" | jsontype(payload, "reason") \= "string" then return -1
     if body = "" | length(body) > 160 | reason = "" | length(reason) > 240 then return -1
     packet_kind = kind; mission = ""; destination = 0; reply_for = 0; supersedes = 0; command = '{}'
+    attention = "routine"; attention_reason = ""
     if kind = "order" then do
       if actor > 6 | actor <= 2 then return -1
       if recipient < 7 | recipient > 18 then return -1
@@ -1302,6 +1345,13 @@ frontier_campaign: class
       command = jsonget(resolved, "1")
     end
     else if kind = "report" then do
+      value = jsonget(payload, "attention")
+      if value \= "" then attention = value
+      attention_reason = jsonget(payload, "attention_reason")
+      if attention \= "routine" & attention \= "action_required" & attention \= "critical" then return -1
+      if length(attention_reason) > 240 then return -1
+      if jsontype(payload, "attention") \= "missing" & jsontype(payload, "attention") \= "string" then return -1
+      if jsontype(payload, "attention_reason") \= "missing" & jsontype(payload, "attention_reason") \= "string" then return -1
       if actor > 6 then do
         if recipient \= _squadron[ship] + 2 then return -1
         packet_kind = "captain_report"
@@ -1335,7 +1385,7 @@ frontier_campaign: class
       body = mission || " " || system_name(destination)
       reason = jsonget(command, "reason")
     end
-    record = new_packet(actor, recipient, packet_kind, body, reason, mission, destination, route, observation_text, _tick, 0, 1, "", "", command)
+    record = new_packet(actor, recipient, packet_kind, body, reason, mission, destination, route, observation_text, _tick, 0, 1, "", "", command, "[]", attention, attention_reason)
     if record < 0 then return -1
     if supersedes > 0 then do
       _p_root[record] = _p_root[supersedes]
@@ -1467,6 +1517,7 @@ frontier_campaign: class
     if count > 12 then return -1
     seen = .int[]
     observations = .string[]
+    attention = .string[]; attention_reasons = .string[]
     do index = 1 to count
       path = index || ""
       ship_text = jsonget(actions, path || ".ship")
@@ -1480,6 +1531,14 @@ frontier_campaign: class
       problem = captain_action_error(ship, jsonget(actions, path || ".course"), jsonget(actions, path || ".posture"), destination_text as .int, target_text as .int, jsonget(actions, path || ".reason"))
       if problem \= "" then return -1
       report = jsonget(actions, path || ".report")
+      attention[ship] = jsonget(actions, path || ".attention")
+      attention_reasons[ship] = jsonget(actions, path || ".attention_reason")
+      if jsontype(actions, path || ".attention_reason") \= "missing" & jsontype(actions, path || ".attention_reason") \= "string" then return -1
+      if jsontype(actions, path || ".attention") \= "missing" & jsontype(actions, path || ".attention") \= "string" then return -1
+      if attention[ship] = "" then attention[ship] = "routine"
+      if attention[ship] \= "routine" & attention[ship] \= "action_required" & attention[ship] \= "critical" then return -1
+      if length(attention_reasons[ship]) > 240 then return -1
+      if report = "" & (attention[ship] \= "routine" | attention_reasons[ship] \= "") then return -1
       if report \= "" then do
         if jsontype(actions, path || ".report") \= "string" | length(report) > 160 | jsonget(actions, path || ".posture") = "quiet" then return -1
         observations[ship] = observation(ship)
@@ -1491,7 +1550,7 @@ frontier_campaign: class
       reason = jsonget(actions, path || ".reason")
       call record_captain_action(ship, jsonget(actions, path || ".course"), jsonget(actions, path || ".posture"), jsonget(actions, path || ".destination") as .int, jsonget(actions, path || ".target") as .int, reason)
       report = jsonget(actions, path || ".report")
-      if report \= "" then rc = new_packet(ship + 6, _squadron[ship] + 2, "captain_report", report, reason, "", 0, _destination[ship], observations[ship], _tick, 0)
+      if report \= "" then rc = new_packet(ship + 6, _squadron[ship] + 2, "captain_report", report, reason, "", 0, _destination[ship], observations[ship], _tick, 0, 0, "", "", "{}", "[]", attention[ship], attention_reasons[ship])
     end
     return 1
 
@@ -1534,7 +1593,9 @@ frontier_campaign: class
     if jsonget(data, "site.system") \= "" then site = jsonget(data, "site.system") as .int
     if site >= 2 & site <= 4 & jsonget(data, "site.yield") \= "" then do
       slot = (role - 1) * 5 + site
-      _site_known[slot] = 1; _site_observed[slot] = observed
+      if \_site_known[slot] | observed >= _site_observed[slot] then do
+        _site_known[slot] = 1; _site_observed[slot] = observed
+      end
     end
     do index = 1 to jsoncount(data, "contacts")
       path = "contacts[" || index || "]"
@@ -1568,8 +1629,8 @@ frontier_campaign: class
 
   deliver_packet: method = .void
     arg record = .int
-    recipient = .int; squad = .int; ship = .int; rc = .int
-    kind = .string
+    recipient = .int; squad = .int; ship = .int; index = .int
+    kind = .string; original_record = .int; original = .string
     recipient = officer_role(_p_recipient_officer[record])
     if recipient = 0 then return
     if _p_status[record] = "delivered" then do
@@ -1604,19 +1665,23 @@ frontier_campaign: class
     _e_observed[_event_count] = _p_observed[record]; _e_sent[_event_count] = _p_sent[record]; _e_received[_event_count] = _tick
     call transport_knowledge(recipient, "message_received", packet_record(record, recipient), _tick, record, 0, 0)
     if _p_confirms[record] > 0 then do
-      original = _p_confirms[record]
-      if _p_author_officer[original] = _p_recipient_officer[record] & _p_confirmed[original] < 0 then do
-        _p_confirmed[original] = _tick
-        _p_sender_receipt[original] = _p_confirm_receipt[record]
-        _p_author_status[original] = "confirmed"
-        if _p_kind[original] = "hq_order" & recipient = _p_from[original] then do
-          _p_office_confirmed[original] = _tick
-          _p_office_status[original] = "confirmed"
+      original_record = _p_confirms[record]
+      if _p_author_officer[original_record] = _p_recipient_officer[record] & _p_confirmed[original_record] < 0 then do
+        _p_confirmed[original_record] = _tick
+        _p_sender_receipt[original_record] = _p_confirm_receipt[record]
+        _p_author_status[original_record] = "confirmed"
+        if _p_kind[original_record] = "hq_order" & recipient = _p_from[original_record] then do
+          _p_office_confirmed[original_record] = _tick
+          _p_office_status[original_record] = "confirmed"
         end
-        call transport_knowledge(recipient, "receipt_confirmed", '{"message_id":' || _p_id[original] || ',"recipient_received_tick":' || _p_confirm_receipt[record] || '}', _p_confirm_receipt[record], original, 0, 0)
+        call transport_knowledge(recipient, "receipt_confirmed", '{"message_id":' || _p_id[original_record] || ',"recipient_received_tick":' || _p_confirm_receipt[record] || '}', _p_confirm_receipt[record], original_record, 0, 0)
       end
     end
     if _p_observation[record] \= '{}' & _p_receipt_post[record] = recipient then call learn(recipient, _p_observation[record], _p_observed[record])
+    if _p_receipt_post[record] = recipient then do index = 1 to jsoncount(_p_reports[record], "")
+      original = jsonget(_p_reports[record], index || ".report")
+      if jsontype(original, "observation") = "object" then call learn(recipient, jsonget(original, "observation"), jsonget(original, "observed_tick") as .int)
+    end
     if _p_kind[record] = "hq_order" | _p_kind[record] = "captain_order" then do
       if \effective_order(record, recipient) then do
         call transport_knowledge(recipient, "superseded_order_received", '{"inbox_id":' || _p_inbox[record] || ',"version":' || _p_version[record] || '}', _tick, record, 0, 0)
@@ -1635,10 +1700,6 @@ frontier_campaign: class
       _mission[ship] = _p_mission[record]; _destination[ship] = _p_destination[record]
       _standing_plan[ship] = _p_command[record]
       _returning[ship] = 0
-    end
-    else if _p_kind[record] = "captain_report" then do
-      squad = recipient - 2
-      rc = commander_summary(squad, _p_post_inbox[record], _p_body[record], "Forward received captain report to headquarters")
     end
     if _p_kind[record] \= "confirmation" then call queue_confirmation(record)
     return
@@ -2108,7 +2169,14 @@ frontier_campaign: class
       _last_report[ship] = signature
       body = _name[ship] || " status at " || system_name(site) || ", damage " || _damage[ship] || ", cargo " || _cargo[ship]
       if hostile \= "" then body = body || "; hostile contact observed"
-      rc = captain_report(ship, body, "Material local change or periodic status")
+      attention = "routine"; attention_reason = "Scheduled or material local status"
+      if _damage[ship] >= 2 then do
+        attention = "critical"; attention_reason = "Report observes disabled own hull"
+      end
+      else if _damage[ship] > 0 | hostile \= "" then do
+        attention = "action_required"; attention_reason = "Report observes own damage or an identified hostile contact"
+      end
+      rc = captain_report(ship, body, "Material local change or periodic status", attention, attention_reason)
     end
     return
 

@@ -43,6 +43,37 @@ frontier_control: class
   conversation_source: method = .string
     arg entry = .int, source = .int
     return _owner.conversation_source(entry, source)
+  human_reports_page: method = .string
+    arg before = .int, limit = .int
+    return _owner.human_reports_page(before, limit)
+  human_report: method = .string
+    arg id = .int
+    return _owner.human_report(id)
+  human_report_history: method = .string
+    arg id = .int, before = 0, limit = 8
+    return _owner.human_report_history(id, before, limit)
+  human_expectation: method = .string
+    arg id = .int, revision = .int
+    return _owner.human_expectation(id, revision)
+  human_alert: method = .string
+    arg id = .int, revision = .int
+    return _owner.human_alert(id, revision)
+  human_reports_handle: method = .int
+    arg actions = .string
+    return _owner.human_reports_handle(actions)
+  expectations_page: method = .string
+    arg before = .int, limit = .int
+    return _owner.expectations_page(before, limit)
+  alerts: method = .string
+    arg before = .int, limit = .int
+    return _owner.alerts(before, limit)
+  acknowledge_alert: method = .int
+    arg id = .int, revision = .int
+    return _owner.acknowledge_alert(id, revision)
+  pause_required: method = .int
+    return _owner.pause_required()
+  resume_after_alerts: method = .int
+    return _owner.resume_after_alerts()
   approve_proposal: method = .int
     arg id = .int, revision = .int
     return _owner.approve_proposal(id, revision)
