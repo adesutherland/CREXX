@@ -72,7 +72,7 @@ addOne() .locals=2
    ret r1
    .meta "inline_test_call_like_arg_expr.addone.val"
 
-§inline_test_call_like_arg_expr.box.§factory() .locals=3
+§inline_test_call_like_arg_expr.box.§factory() .locals=2
    .meta "inline_test_call_like_arg_expr.box.§factory"="b" ".inline_test_call_like_arg_expr..box" §inline_test_call_like_arg_expr.box.§factory() "initialvalue=.int"
    .srcstep 18 18 17 "inline_test_call_like_arg_expr.crexx" 19 3 13 "  *: factory"
    null r1
@@ -92,7 +92,7 @@ addOne() .locals=2
    .meta "inline_test_call_like_arg_expr.box.§factory.initialvalue"
    .meta "inline_test_call_like_arg_expr.box.§factory.§factory"
 
-§inline_test_call_like_arg_expr.box.bump() .locals=4
+§inline_test_call_like_arg_expr.box.bump() .locals=3
    .meta "inline_test_call_like_arg_expr.box.bump"="b" ".int" §inline_test_call_like_arg_expr.box.bump() "amount=.int"
    .srcstep 21 21 17 "inline_test_call_like_arg_expr.crexx" 24 3 22 "  bump: method = .int"
    assertinitialized a1
@@ -102,12 +102,11 @@ addOne() .locals=2
    .meta "inline_test_call_like_arg_expr.box.bump.§this"="b" ".box" a1
    icopy r0,a2
    .srcstep 20 20 17 "inline_test_call_like_arg_expr.crexx" 26 5 24 "    return val + amount"
-   linkattr1 r2,a1,1
+   igetattr1 r2,1,a1
    .traceevent "V" 6 "R" "I" "r" 2 20 20 0 "val" ""
    .traceevent "V" 6 "R" "I" "r" 0 20 20 0 "amount" ""
-   iadd r3,r2,r0
-   unlink r2
-   .traceevent "O" 4 "R" "I" "r" 3 20 20 0 "" ""
-   ret r3
+   iadd r2,r2,r0
+   .traceevent "O" 4 "R" "I" "r" 2 20 20 0 "" ""
+   ret r2
    .meta "inline_test_call_like_arg_expr.box.bump.amount"
    .meta "inline_test_call_like_arg_expr.box.bump.§this"

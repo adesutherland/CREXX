@@ -1458,6 +1458,19 @@ both arrays together, then clearing only the VM-owned backing values for
 inserted or removed slots. This preserves the `UNLINKATTR` invariant and avoids
 clearing an externally linked register when a logical attribute slot is deleted.
 
+`IGETATTR1`/`FGETATTR1`/`SGETATTR1` and their `*SETATTR1` counterparts
+access one existing one-based child directly, without a temporary pointer
+binding or count growth. Bounds are checked before writes; `OUT_OF_RANGE`
+leaves the destination unchanged. The instruction captures register indexes
+and sources before destination mutation, including self/linked aliases.
+Integer/float forms touch only that scalar field. String forms own exact bytes
+and byte/character metrics, reset the private lookup cache and replace only
+UTF-valid/count and normalization certificates. Object initialization, other
+status bands, native/reference payloads, other scalar facets and children stay
+unchanged; neither the native COPY hook nor whole-value setter cleanup runs.
+The literal installer uses existing constant metrics; NUTF8 builds infer no
+UTF/count or normalization certificates. See the [RXAS attribute contract](RXAS_ASSEMBLER.md#attribute-array-helpers).
+
 `status.all_type_flags` is a partitioned 32-bit status word stored as
 `uint32_t`. The masks live in `binutils/include/rxflags.h` so
 compiler-emitted RXAS and VM code agree:

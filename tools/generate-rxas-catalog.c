@@ -247,7 +247,10 @@ static const Query queries[] = {
     {"flagrule", 125, 0}, {"flagtarget", 126, 1}, {"flagsource", 127, 1},
     {"flagliteral", 128, 1}, {"flagmaskoperand", 129, 1}, {"flagmaskfixed", 130, 1},
     {"executioncontinuations", 131, 1},
-    {"executionstate", 132, 1}, {"executionphase", 133, 1}
+    {"executionstate", 132, 1}, {"executionphase", 133, 1},
+    {"attributekind", 134, 1}, {"attributeobject", 135, 1},
+    {"attributeindex", 136, 1}, {"attributevalue", 137, 1},
+    {"attributecomponent", 138, 1}, {"attributeflags", 139, 1}
 };
 
 static int compare_lookup(const void *a, const void *b) {
@@ -415,6 +418,7 @@ int main(int argc, char **argv) {
         const char *frame_unavailable = call_frame.state == RXOP_CALL_FRAME_KNOWN
                 ? NULL : rxop_call_frame_state_name(call_frame.state);
         RxOpSelectionContract selection = rxop_selection_contract(opcode);
+        RxOpAttributeContract attribute = rxop_attribute_contract(opcode);
         const char *binding_recipe = rxop_binding_recipe(opcode);
         size_t derivation_source = rxop_derivation_source_operand(opcode);
         size_t count = rxop_format_operand_count(op->format), i;
@@ -547,11 +551,14 @@ int main(int argc, char **argv) {
                     rxop_frame_control_entry_value_name(rxop_call_frame_control_entry(opcode,
                             (RxOpFrameControlEntryField)i)));
         }
-        fprintf(rows, " %s %u %u %u %u %s %u %u %u %u %u %u %d %d\n", rxop_frame_control_state_name(frame_control.state), frame_control.mask,
+        fprintf(rows, " %s %u %u %u %u %s %u %u %u %u %u %u %d %d %u %u %u %u %u %u\n", rxop_frame_control_state_name(frame_control.state), frame_control.mask,
                 (unsigned int)integer_branch.relation, integer_branch.left_operand, integer_branch.right_operand,
                 rxop_flag_rule_name(flag.rule), flag.target_operand, flag.source_operand,
                 flag.literal_operand, flag.mask_operand, flag.mask, execution.continuations,
-                (int)execution.state, (int)execution.phase);
+                (int)execution.state, (int)execution.phase,
+                (unsigned int)attribute.kind, attribute.object_operand,
+                attribute.index_operand, attribute.value_operand,
+                attribute.component, attribute.flag_mask);
         row_size[opcode] = (uint32_t)ftell(rows) - row_start[opcode];
     }
     /* Store each native immutable contract once. The opcode row holds only
@@ -847,6 +854,8 @@ int main(int argc, char **argv) {
         if (!strncmp(query->name, "integerbranch", 13))
             fputs("    if opcode < 0 | opcode >= count() then return 0\n", out);
         if (query->field >= 126 && query->field <= 130)
+            fputs("    if opcode < 0 | opcode >= count() then return 0\n", out);
+        if (query->field >= 134 && query->field <= 139)
             fputs("    if opcode < 0 | opcode >= count() then return 0\n", out);
         if (query->field >= 111 && query->field <= 116)
             fputs("    state = callframestate(opcode)\n"

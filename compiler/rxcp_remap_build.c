@@ -1403,7 +1403,9 @@ void rxcp_remap_free_captured_locator(RxcpRemapCapturedLocator *locator) {
 
 int rxcp_remap_capture_locator_once(Context *context,
                                     ASTNode *instr_list,
-                                    Scope *scope,
+                                    Scope *storage_scope,
+                                    Scope *expression_scope,
+                                    ASTNode *expression_owner,
                                     ASTNode *locator_node,
                                     const char *prefix,
                                     RxcpRemapExprMaterializer materializer,
@@ -1412,7 +1414,8 @@ int rxcp_remap_capture_locator_once(Context *context,
     ASTNode *child;
     size_t child_index;
 
-    if (!context || !instr_list || !scope || !locator_node || !materializer || !locator_out) return 0;
+    if (!context || !instr_list || !storage_scope || !expression_scope ||
+        !locator_node || !materializer || !locator_out) return 0;
     if (!prefix) prefix = "__remap_locator";
 
     rxcp_remap_init_captured_locator(locator_out);
@@ -1430,7 +1433,7 @@ int rxcp_remap_capture_locator_once(Context *context,
         Symbol *temp_symbol;
         ASTNode *capture_assign;
 
-        temp_symbol = rxcp_remap_create_temp_symbol(context, scope, child, prefix, child_index);
+        temp_symbol = rxcp_remap_create_temp_symbol(context, storage_scope, child, prefix, child_index);
         if (!temp_symbol) return 0;
         /* Locator operands are evaluated in the locator's contextual target
          * type before the storage slot is selected.  Preserve that converted
@@ -1448,12 +1451,17 @@ int rxcp_remap_capture_locator_once(Context *context,
         }
 
         capture_assign = rxcp_remap_build_capture_assignment(context,
-                                                             scope,
+                                                             expression_scope,
                                                              child,
                                                              temp_symbol,
                                                              materializer,
                                                              user_data);
         if (!capture_assign) return 0;
+        /* Storage belongs to this capture, but the selected expression still
+         * executes in its caller's lexical receiver context, including when
+         * a nested inline subtree is cloned again. */
+        capture_assign->association = expression_owner;
+        capture_assign->inherit_parent_scope = 1;
         ast_svtp(capture_assign, temp_symbol);
         add_ast(instr_list, capture_assign);
 

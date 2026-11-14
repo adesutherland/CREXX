@@ -994,10 +994,14 @@ static size_t flow_ssa_build_normal_transfer(
     call_range_base = RXAS_FLOW_ID_NONE;
     flags = callback_postwrite ? FLOW_SSA_VALUE_CLOBBER_ALL : 0;
     opcode = instruction->op ? instruction->op->opcode : -1;
-    dynamic_value_components =
-            opcode == OP_ISETATTR1_REG_INT_REG ||
-            opcode == OP_IGETUNLINK_REG_REG
-            ? RXOP_COMPONENT_INTEGER : RXOP_COMPONENT_ALL;
+    {
+        RxOpAttributeContract attribute = rxop_attribute_contract(opcode);
+        dynamic_value_components = attribute.kind == RXOP_ATTRIBUTE_SET
+                ? attribute.component | (attribute.flag_mask
+                        ? RXOP_COMPONENT_ATTRIBUTES : RXOP_COMPONENT_NONE)
+                : opcode == OP_IGETUNLINK_REG_REG
+                ? RXOP_COMPONENT_INTEGER : RXOP_COMPONENT_ALL;
+    }
     if (!instruction->op ||
         instruction->effects.state != RXOP_EFFECT_CLASSIFIED) {
         flags = FLOW_SSA_MAP_CLOBBER_ALL | FLOW_SSA_VALUE_CLOBBER_ALL;

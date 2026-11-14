@@ -439,7 +439,70 @@ int rxop_component_write_is_known(int opcode, size_t operand_index) {
     return rxop_component_writes(opcode, operand_index) != RXOP_COMPONENT_NONE;
 }
 
+RxOpAttributeContract rxop_attribute_contract(int opcode) {
+    RxOpAttributeContract result = { RXOP_ATTRIBUTE_NONE, 0, 0, 0,
+                                    RXOP_COMPONENT_NONE, 0 };
+    switch (opcode) {
+        case OP_IGETATTR1_REG_INT_REG:
+        case OP_IGETATTR1_REG_REG_REG:
+            result.kind = RXOP_ATTRIBUTE_GET;
+            result.component = RXOP_COMPONENT_INTEGER;
+            break;
+        case OP_ISETATTR1_REG_INT_REG:
+        case OP_ISETATTR1_REG_REG_REG:
+        case OP_ISETATTR1_REG_INT_INT:
+        case OP_ISETATTR1_REG_REG_INT:
+            result.kind = RXOP_ATTRIBUTE_SET;
+            result.component = RXOP_COMPONENT_INTEGER;
+            break;
+        case OP_FGETATTR1_REG_INT_REG:
+        case OP_FGETATTR1_REG_REG_REG:
+            result.kind = RXOP_ATTRIBUTE_GET;
+            result.component = RXOP_COMPONENT_FLOAT;
+            break;
+        case OP_FSETATTR1_REG_INT_REG:
+        case OP_FSETATTR1_REG_REG_REG:
+        case OP_FSETATTR1_REG_INT_FLOAT:
+        case OP_FSETATTR1_REG_REG_FLOAT:
+            result.kind = RXOP_ATTRIBUTE_SET;
+            result.component = RXOP_COMPONENT_FLOAT;
+            break;
+        case OP_SGETATTR1_REG_INT_REG:
+        case OP_SGETATTR1_REG_REG_REG:
+            result.kind = RXOP_ATTRIBUTE_GET;
+            result.component = RXOP_COMPONENT_STRING;
+            break;
+        case OP_SSETATTR1_REG_INT_REG:
+        case OP_SSETATTR1_REG_REG_REG:
+        case OP_SSETATTR1_REG_INT_STRING:
+        case OP_SSETATTR1_REG_REG_STRING:
+            result.kind = RXOP_ATTRIBUTE_SET;
+            result.component = RXOP_COMPONENT_STRING;
+            break;
+        default: return result;
+    }
+    result.object_operand = result.kind == RXOP_ATTRIBUTE_GET ? 3u : 1u;
+    result.index_operand = 2u;
+    result.value_operand = result.kind == RXOP_ATTRIBUTE_GET ? 1u : 3u;
+    if (result.component == RXOP_COMPONENT_STRING)
+        result.flag_mask = RXFLAG_STRING_COMPONENT_MASK;
+    return result;
+}
+
 unsigned int rxop_component_reads(int opcode, size_t operand_index) {
+    RxOpAttributeContract attribute = rxop_attribute_contract(opcode);
+    if (attribute.kind != RXOP_ATTRIBUTE_NONE) {
+        if (operand_index + 1u == attribute.object_operand)
+            return RXOP_COMPONENT_ATTRIBUTE_COUNT;
+        if (operand_index + 1u == attribute.index_operand &&
+                rxop_format_operand_type(op_table[opcode].format, operand_index) == OP_REG)
+            return RXOP_COMPONENT_INTEGER;
+        if (attribute.kind == RXOP_ATTRIBUTE_SET &&
+                operand_index + 1u == attribute.value_operand &&
+                rxop_format_operand_type(op_table[opcode].format, operand_index) == OP_REG)
+            return attribute.component;
+        return RXOP_COMPONENT_NONE;
+    }
     RxOpSelectionContract selection = rxop_selection_contract(opcode);
     if (selection.kind != RXOP_SELECTION_NONE) {
         if (operand_index + 1 == selection.count_operand)
@@ -805,6 +868,11 @@ int rxop_same_storage_copy_is_noop(int opcode) {
 /* NONE alone cannot distinguish a known no-pointee-write (including a slot
  * restore) from a missing projection; consult component_write_is_known. */
 unsigned int rxop_component_writes(int opcode, size_t operand_index) {
+    RxOpAttributeContract attribute = rxop_attribute_contract(opcode);
+    if (attribute.kind != RXOP_ATTRIBUTE_NONE)
+        return attribute.kind == RXOP_ATTRIBUTE_GET &&
+               operand_index + 1u == attribute.value_operand
+                ? attribute.component : RXOP_COMPONENT_NONE;
     RxOpSelectionContract selection = rxop_selection_contract(opcode);
     if (selection.kind != RXOP_SELECTION_NONE)
         return operand_index + 1 == selection.result_operand
@@ -870,8 +938,6 @@ unsigned int rxop_component_writes(int opcode, size_t operand_index) {
     if (opcode == OP_ACOPY_REG_REG) return RXOP_COMPONENT_ATTRIBUTES;
     if (opcode == OP_SETOBJTYPE_REG_STRING)
         return RXOP_COMPONENT_OBJECT_TYPE | RXOP_COMPONENT_ATTRIBUTES;
-    if (opcode == OP_ISETATTR1_REG_INT_REG)
-        return RXOP_COMPONENT_INTEGER;
     if (opcode == OP_IGETUNLINK_REG_REG || opcode == OP_ISETUNLINK_REG_REG)
         return RXOP_COMPONENT_INTEGER;
     if (opcode == OP_BCOPY_REG_REG)
@@ -2389,6 +2455,9 @@ uint32_t rxop_flag_mask_named(const char *name) {
 }
 
 unsigned int rxop_component_may_writes(int opcode, size_t operand_index) {
+    RxOpAttributeContract attribute = rxop_attribute_contract(opcode);
+    if (attribute.kind != RXOP_ATTRIBUTE_NONE)
+        return rxop_component_writes(opcode, operand_index);
     RxOpEffects effects = rxop_effects(opcode);
     if (!rxop_effect_writes_operand(&effects, operand_index)) return RXOP_COMPONENT_NONE;
     if (rxop_component_write_is_known(opcode, operand_index) &&
@@ -2403,6 +2472,12 @@ unsigned int rxop_component_may_writes(int opcode, size_t operand_index) {
 }
 
 uint32_t rxop_flag_may_reads(int opcode, size_t operand_index) {
+    RxOpAttributeContract attribute = rxop_attribute_contract(opcode);
+    if (attribute.kind != RXOP_ATTRIBUTE_NONE)
+        return attribute.kind == RXOP_ATTRIBUTE_SET &&
+               operand_index + 1u == attribute.value_operand &&
+               rxop_format_operand_type(op_table[opcode].format, operand_index) == OP_REG
+                ? attribute.flag_mask : UINT32_C(0);
     RxOpEffects effects = rxop_effects(opcode);
     /* Flags can influence release/copy behavior, presence, normalization and
      * native payload dispatch. The whole published mask is a safe may-read;
@@ -2412,6 +2487,11 @@ uint32_t rxop_flag_may_reads(int opcode, size_t operand_index) {
 }
 
 uint32_t rxop_flag_may_writes(int opcode, size_t operand_index) {
+    RxOpAttributeContract attribute = rxop_attribute_contract(opcode);
+    if (attribute.kind != RXOP_ATTRIBUTE_NONE)
+        return attribute.kind == RXOP_ATTRIBUTE_GET &&
+               operand_index + 1u == attribute.value_operand
+                ? attribute.flag_mask : UINT32_C(0);
     RxOpEffects effects = rxop_effects(opcode);
     RxOpFlagContract flag = rxop_flag_contract(opcode);
     if (flag.target_operand == operand_index + 1u) {
@@ -2464,6 +2544,11 @@ unsigned int rxop_literal_components(int opcode) {
 }
 
 unsigned int rxop_definition_components(int opcode, size_t operand_index) {
+    /* Optional successful-edge availability needs the selected child's read,
+     * in addition to the explicit container/count and index dependencies.
+     * Consumers without that resolved source must not claim availability. */
+    if (rxop_attribute_contract(opcode).kind == RXOP_ATTRIBUTE_GET)
+        return RXOP_COMPONENT_NONE;
     RxOpEffects effects = rxop_effects(opcode);
     if (operand_index == 0 && (opcode == OP_SETOBJTYPE_REG_STRING ||
         opcode == OP_SETOBJUNINIT_REG_STRING)) return RXOP_COMPONENT_OBJECT_TYPE;

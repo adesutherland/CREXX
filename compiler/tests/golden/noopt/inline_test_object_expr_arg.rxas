@@ -63,7 +63,7 @@ makeBox() .locals=3
    ret r0
    .meta "inline_test_object_expr_arg.makebox.box"
 
-§inline_test_object_expr_arg.box.§factory() .locals=3
+§inline_test_object_expr_arg.box.§factory() .locals=2
    .meta "inline_test_object_expr_arg.box.§factory"="b" ".inline_test_object_expr_arg..box" §inline_test_object_expr_arg.box.§factory() "initial=.string"
    .srcstep 14 14 17 "inline_test_object_expr_arg.crexx" 19 3 13 "  *: factory"
    null r1
@@ -81,16 +81,14 @@ l42c:
 l42d:
    .srcstep 12 12 17 "inline_test_object_expr_arg.crexx" 21 5 19 "    name = initial"
    .traceevent "V" 6 "R" "S" "r" 0 12 12 0 "initial" ""
-   linkattr1 r2,r1,1
-   scopy r2,r0
-   unlink r2
+   ssetattr1 r1,1,r0
    .srcstep 13 13 17 "inline_test_object_expr_arg.crexx" 22 5 11 "    return"
    .traceevent "V" 6 "R" "O" "r" 1 13 13 0 "§factory" ""
    ret r1
    .meta "inline_test_object_expr_arg.box.§factory.initial"
    .meta "inline_test_object_expr_arg.box.§factory.§factory"
 
-§inline_test_object_expr_arg.box.setname() .locals=3
+§inline_test_object_expr_arg.box.setname() .locals=2
    .meta "inline_test_object_expr_arg.box.setname"="b" ".void" §inline_test_object_expr_arg.box.setname() "value=.string"
    .srcstep 18 18 17 "inline_test_object_expr_arg.crexx" 24 3 18 "  setName: method"
    assertinitialized a1
@@ -106,9 +104,7 @@ l52c:
 l52d:
    .srcstep 16 16 17 "inline_test_object_expr_arg.crexx" 26 5 17 "    name = value"
    .traceevent "V" 6 "R" "S" "r" 0 16 16 0 "value" ""
-   linkattr1 r2,a1,1
-   scopy r2,r0
-   unlink r2
+   ssetattr1 a1,1,r0
    .srcstep 17 17 17 "inline_test_object_expr_arg.crexx" 27 5 11 "    return"
    ret
    .meta "inline_test_object_expr_arg.box.setname.value"
@@ -121,7 +117,7 @@ l52d:
    numsci 18,1,1
    .srcstep 19 19 17 "inline_test_object_expr_arg.crexx" 30 5 16 "    return name"
    .meta "inline_test_object_expr_arg.box.getname.§this"="b" ".box" a1
-   linkattr1 r1,a1,1
+   sgetattr1 r1,1,a1
    .traceevent "V" 6 "R" "S" "r" 1 19 19 0 "name" ""
    ret r1
    .meta "inline_test_object_expr_arg.box.getname.§this"

@@ -72,4 +72,35 @@ if(NOT body MATCHES "linkattr1 r[0-9]+,a1,[0-9]+" OR
    body MATCHES "[ \t](copy|swap|call[0-9]*) ")
     message(FATAL_ERROR "Literal array read gained unexpected receiver/call machinery")
 endif()
+
+# A class-array element passed as a METHOD receiver remains live even when
+# user formals require scoped captures. Inspect the existing optimized source
+# shape too: an ordinary call could conceal a snapshot in the inline binder.
+execute_process(
+    COMMAND "${RXC}" -x --no-exe-import -o "${WORK}/array_index_live_receiver_opt" "${SOURCE}"
+    RESULT_VARIABLE result OUTPUT_VARIABLE out ERROR_VARIABLE err)
+if(NOT result EQUAL 0)
+    message(FATAL_ERROR "Indexed METHOD inline compile failed (${result}):\n${out}${err}")
+endif()
+file(READ "${WORK}/array_index_live_receiver_opt.rxas" assembly)
+string(TOLOWER "${assembly}" assembly)
+string(REGEX MATCH "indexstore\\.checkframe\\(\\) \\.locals=[^\n]*\n([^\n]*\n)*" body "${assembly}")
+string(REGEX REPLACE "\n[^ \t\n][^\n]*([\n].*)?$" "" body "${body}")
+string(REGEX MATCH "\n[ \t]+linkref (r[0-9]+),r[0-9]+" receiver_link "${body}")
+set(receiver "${CMAKE_MATCH_1}")
+string(REGEX MATCH [=[indexstore[.]selector"="b" "[^"]+" [.]attr ([0-9]+)]=] selector_binding "${assembly}")
+set(selector_slot "${CMAKE_MATCH_1}")
+string(REGEX MATCH "\n[ \t]+linkattr1 r[0-9]+,([arg][0-9]+),([0-9]+)" first_attribute "${body}")
+set(first_owner "${CMAKE_MATCH_1}")
+set(first_slot "${CMAKE_MATCH_2}")
+if(body STREQUAL "" OR receiver_link STREQUAL "" OR
+   selector_binding STREQUAL "" OR NOT first_owner STREQUAL "a1" OR
+   NOT first_slot STREQUAL selector_slot OR
+   NOT body MATCHES "\n[ \t]+mkref " OR
+   NOT body MATCHES "\n[ \t]+isetattr1 ${receiver},1," OR
+   NOT body MATCHES "\n[ \t]+(unlink|unlinkn)[ \t]+(r[0-9]+,)?${receiver}(,r[0-9]+)?(\n|$)" OR
+   body MATCHES "\n[ \t]+copy " OR
+   body MATCHES "\n[ \t]+[a-z0-9_]*call[1-4]?[ \t]+[^\n]*indexframe\\.allow\\(\\)")
+    message(FATAL_ERROR "Indexed METHOD lost its captured live receiver/scoped cleanup:\n${body}")
+endif()
 message(STATUS "Array index receiver and intermediate lifetime shapes passed")

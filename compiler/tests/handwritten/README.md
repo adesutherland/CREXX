@@ -1,15 +1,18 @@
-# Independent argument and receiver targets
+# Independent argument, receiver and attribute targets
 
 These RXAS programs state the semantic expectations for the
 [receiver/argument repair](../../../research/level-l/toolchain/PLAN.md#current-action--receiver-and-argument-semantics).
 They are authored independently of compiler output and are shared witnesses for
-the changed passing-mode risks, rather than register-by-register goldens for
+the changed passing-mode and attribute-access risks, rather than register-by-register goldens for
 every source fixture.
 
 | Target | Shared source/golden families | Independent obligation |
 |---|---|---|
 | [argument_value_modes.rxas](argument_value_modes.rxas) | `arg_semantics_scalar`, `inline_test_byvalue_arg_reuse`, `inline_test_object_const_arg_mutation`, and ordinary/inlined typed-value call lowering | Capture each plain actual at its evaluation point. Repeated actuals remain distinct from an EXPOSE alias; later-actual mutation cannot change an earlier value. Mutation of a plain owned object, including its nested state, leaves the original isolated. The target observes `78`, `8`, `78`, `seed`. |
 | [receiver_argument_modes.rxas](receiver_argument_modes.rxas) | `receiver_argument_modes` and changed local/imported receiver-binding families | METHOD and explicit EXPOSE use live selected storage. Direct and indexed replacement is immediately visible, indexed selection occurs once, and a returning handler can replace that same receiver. The initialization guard precedes an omitted default's evaluation. The real getter loop reads an array-owning receiver without copying its owner. |
+| [typed_attribute_access.rxas](typed_attribute_access.rxas) | `typed_attribute_access` and positive scalar class-slot lowering | Authored integer/boolean, float and owned Unicode string fields use component GET/SET with receiver checks and real method calls. Three loop iterations sum `8+9+10=27`, preserve the receiver's array and report float `3` with string `café`. The source also keeps an ordinary procedure boundary around its inlined field loop. |
+| [deferred_live_call.rxas](deferred_live_call.rxas) | `deferred_live_call` and late call-result placement | Both executing AND/OR paths make a real counted METHOD call. Its result occupies owned storage distinct from the LIVE receiver slot until that slot is unlinked; each result is `1` and the caller-owned child remains `7`. The source retains an imported ordinary predicate and is registered through the existing source-import runtime harness. |
+| [array_index_live_receiver.rxas](array_index_live_receiver.rxas) | `array_index_live_receiver` scoped-argument indexed METHOD | An array-owning receiver selects its stored Frame once, calls `allow(1)` through that live element and reads back `1`; the independent selection counter is `1`. The larger source retains its earlier array-index controls and observes total selector count `11`. |
 
 `inline_receiver_production_ladder` also passes one array element through its
 EXPOSE wrapper to an already-inlined mutating method. Its selected cell must

@@ -136,7 +136,7 @@ l77d:
    .meta "inline_test_class_methods.update.item"
    .meta "inline_test_class_methods.update.value"
 
-§inline_test_class_methods.box.§factory() .locals=3
+§inline_test_class_methods.box.§factory() .locals=2
    .meta "inline_test_class_methods.box.§factory"="b" ".inline_test_class_methods..box" §inline_test_class_methods.box.§factory() "initial=.string"
    .srcstep 24 24 17 "inline_test_class_methods.crexx" 28 3 13 "  *: factory"
    null r1
@@ -154,9 +154,7 @@ l92c:
 l92d:
    .srcstep 22 22 17 "inline_test_class_methods.crexx" 30 5 19 "    name = initial"
    .traceevent "V" 6 "R" "S" "r" 0 22 22 0 "initial" ""
-   linkattr1 r2,r1,1
-   scopy r2,r0
-   unlink r2
+   ssetattr1 r1,1,r0
    .srcstep 23 23 17 "inline_test_class_methods.crexx" 31 5 11 "    return"
    .traceevent "V" 6 "R" "O" "r" 1 23 23 0 "§factory" ""
    ret r1
@@ -170,12 +168,12 @@ l92d:
    numsci 18,1,1
    .srcstep 25 25 17 "inline_test_class_methods.crexx" 34 5 16 "    return name"
    .meta "inline_test_class_methods.box.label.§this"="b" ".box" a1
-   linkattr1 r1,a1,1
+   sgetattr1 r1,1,a1
    .traceevent "V" 6 "R" "S" "r" 1 25 25 0 "name" ""
    ret r1
    .meta "inline_test_class_methods.box.label.§this"
 
-§inline_test_class_methods.box.setlabel() .locals=3
+§inline_test_class_methods.box.setlabel() .locals=2
    .meta "inline_test_class_methods.box.setlabel"="b" ".void" §inline_test_class_methods.box.setlabel() "next=.string"
    .srcstep 30 30 17 "inline_test_class_methods.crexx" 36 3 27 "  setLabel: method = .void"
    assertinitialized a1
@@ -191,9 +189,7 @@ l106c:
 l106d:
    .srcstep 28 28 17 "inline_test_class_methods.crexx" 38 5 16 "    name = next"
    .traceevent "V" 6 "R" "S" "r" 0 28 28 0 "next" ""
-   linkattr1 r2,a1,1
-   scopy r2,r0
-   unlink r2
+   ssetattr1 a1,1,r0
    .srcstep 29 29 17 "inline_test_class_methods.crexx" 39 5 11 "    return"
    ret
    .meta "inline_test_class_methods.box.setlabel.next"
@@ -242,11 +238,9 @@ l129c:
 l129d:
    .srcstep 35 35 17 "inline_test_class_methods.crexx" 47 5 16 "    name = next"
    .traceevent "V" 6 "R" "S" "r" 0 35 35 0 "next" ""
-   linkattr1 r2,a1,1
-   scopy r2,r0
-   unlink r2
+   ssetattr1 a1,1,r0
    .srcstep 36 36 17 "inline_test_class_methods.crexx" 48 5 16 "    return name"
-   linkattr1 r2,a1,1
+   sgetattr1 r2,1,a1
    .traceevent "V" 6 "R" "S" "r" 2 36 36 0 "name" ""
    ret r2
    .meta "inline_test_class_methods.box.setandreport.next"

@@ -64,7 +64,7 @@ l26d:
    ret r3
    .meta "inline_test_object_writable_arg.replacebox.value"
 
-§inline_test_object_writable_arg.box.§factory() .locals=3
+§inline_test_object_writable_arg.box.§factory() .locals=2
    .meta "inline_test_object_writable_arg.box.§factory"="b" ".inline_test_object_writable_arg..box" §inline_test_object_writable_arg.box.§factory() "initial=.string"
    .srcstep 15 15 17 "inline_test_object_writable_arg.crexx" 19 3 13 "  *: factory"
    null r1
@@ -82,9 +82,7 @@ l45c:
 l45d:
    .srcstep 13 13 17 "inline_test_object_writable_arg.crexx" 21 5 19 "    name = initial"
    .traceevent "V" 6 "R" "S" "r" 0 13 13 0 "initial" ""
-   linkattr1 r2,r1,1
-   scopy r2,r0
-   unlink r2
+   ssetattr1 r1,1,r0
    .srcstep 14 14 17 "inline_test_object_writable_arg.crexx" 22 5 11 "    return"
    .traceevent "V" 6 "R" "O" "r" 1 14 14 0 "§factory" ""
    ret r1
@@ -98,7 +96,7 @@ l45d:
    numsci 18,1,1
    .srcstep 16 16 17 "inline_test_object_writable_arg.crexx" 25 5 16 "    return name"
    .meta "inline_test_object_writable_arg.box.getname.§this"="b" ".box" a1
-   linkattr1 r1,a1,1
+   sgetattr1 r1,1,a1
    .traceevent "V" 6 "R" "S" "r" 1 16 16 0 "name" ""
    ret r1
    .meta "inline_test_object_writable_arg.box.getname.§this"

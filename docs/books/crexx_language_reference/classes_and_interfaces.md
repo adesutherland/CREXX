@@ -188,8 +188,8 @@ view replaces only that masked band; other status-word bits are preserved.
 Flag views must be declared as `.int`; unknown partitions are rejected during
 source validation.
 
-The compiler emits the attribute linking code for methods that read or write
-these attributes. Source code should still access them through methods, not
+The compiler emits component access or short-lived attribute linking code for
+methods that read or write these attributes. Source code should still access them through methods, not
 through hand-written assembler. It is valid for VM-integration classes to define
 more than one typed view over the same physical slot, as shown for a signal
 payload/message slot above. Ordinary application classes should not use explicit
@@ -200,9 +200,11 @@ is a Rexx source-level convention, not RXAS attribute zero. The compiler lowers
 it to a direct receiver/factory link, while `register.1` and above continue to
 name one-based child attributes. `register.0` and duplicate typed mappings to
 the same `register.N` slot are treated as complex attributes: compiler-generated
-reads copy the selected view into a local register before expression code
-manipulates it, and writes copy the selected payload view back through the
-physical slot. Status/cache flag updates for these typed views are explicit
+reads capture the selected component into a local register before expression
+code manipulates it, and writes update only that payload component. Positive
+integer/boolean, float and string slots use direct typed attribute operations;
+root views, flag views, other payload types and explicit storage selections
+retain their existing access paths. Status/cache flag updates for these typed views are explicit
 runtime code, not hidden compiler side effects. This is a low-level
 system-programmer facility for runtime and VM-integration classes; ordinary
 programs should use normal class attributes and methods.

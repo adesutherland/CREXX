@@ -292,7 +292,9 @@ void rxcp_remap_init_captured_locator(RxcpRemapCapturedLocator *locator);
 void rxcp_remap_free_captured_locator(RxcpRemapCapturedLocator *locator);
 int rxcp_remap_capture_locator_once(Context *context,
                                     ASTNode *instr_list,
-                                    Scope *scope,
+                                    Scope *storage_scope,
+                                    Scope *expression_scope,
+                                    ASTNode *expression_owner,
                                     ASTNode *locator_node,
                                     const char *prefix,
                                     RxcpRemapExprMaterializer materializer,

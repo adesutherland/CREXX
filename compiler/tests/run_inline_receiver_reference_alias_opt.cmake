@@ -37,12 +37,13 @@ if(sample_binding STREQUAL "" OR setter_start LESS 0 OR setter_end LESS_EQUAL se
 endif()
 math(EXPR setter_length "${setter_end} - ${setter_start}")
 string(SUBSTRING "${image}" ${setter_start} ${setter_length} setter_section)
-# A live receiver is observed, rather than assigned into a new formal cell.
-# Match its role independently of intervening actual captures and TRACE rows.
+# The string component is stored through the same live receiver whose explicit
+# reference survives the call. Primitive field storage needs no child locator.
+# Match that role independently of actual captures and TRACE rows.
 if(NOT setter_section MATCHES "[.]traceevent \"V\"[^\n]*\"r\" ${receiver_source_reg}[^\n]*\"§this\"" OR
    NOT setter_section MATCHES "\n[ \t]+assertinitialized r${receiver_source_reg}(\n|[ \t])" OR
-   NOT setter_section MATCHES "\n[ \t]+linkattr1 r[0-9]+,r${receiver_source_reg},1(\n|[ \t])" OR
-   setter_section MATCHES "\n[ \t]+(copy|link) ")
+   NOT setter_section MATCHES "\n[ \t]+ssetattr1 r${receiver_source_reg},1,[^\n]+" OR
+   setter_section MATCHES "\n[ \t]+(copy|link|linkattr1|unlink|unlinkn) ")
     message(FATAL_ERROR "Reference-targeted direct receiver did not share the caller register:\n${image}")
 endif()
 

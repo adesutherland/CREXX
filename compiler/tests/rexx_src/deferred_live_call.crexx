@@ -1,0 +1,33 @@
+options levelb
+import deferred_live_call_dep
+
+main: procedure = .int
+  owner = .Holder()
+  say 'and' owner.andCheck(1)
+  say 'and-kept' owner.childCode()
+  say 'or' owner.orCheck(0)
+  say 'or-kept' owner.childCode()
+  return 0
+
+Holder: class
+  _child = .deferred_live_call_dep..Child
+
+  *: factory
+    _child = .deferred_live_call_dep..Child(7)
+    return
+
+  andCheck: method = .int
+    arg ready = .int
+    /* Keep the Boolean expression in its own real caller frame. */
+    scratch = 0
+    assembler unlink scratch
+    return ready & _child.valid()
+
+  orCheck: method = .int
+    arg ready = .int
+    scratch = 0
+    assembler unlink scratch
+    return ready | _child.valid()
+
+  childCode: method = .int
+    return _child.code()

@@ -4,7 +4,7 @@
 
 .globals=0
 
-main() .locals=5
+main() .locals=3
    .meta "class_import_main.main"="b" ".int" main() ""
    numsci 18,1,1
    .srcstep 5 5 17 "class_import_main.crexx" 5 1 13 "c = .Counter()"
@@ -15,9 +15,7 @@ main() .locals=5
    .srcstep 3 3 14 "class_import_lib.crexx" 8 3 13 "  *: factory"
    setobjtype r1,"class_import_lib.counter"
    .srcstep 4 4 25 "class_import_lib.crexx" 9 5 12 "    val = 0"
-   load r3,0
-   .traceevent "L" 4 "R" "I" "r" 3 4 4 0 "" ""
-   isetattr1 r1,1,r3
+   isetattr1 r1,1,0
    .traceevent "V" 6 "R" "O" "r" 1 0 0 0 "§factory" ""
    copy r0,r1
    .traceevent "A" 6 "R" "O" "r" 0 0 0 0 "c" ""
@@ -26,22 +24,20 @@ main() .locals=5
    .traceevent "V" 6 "R" "O" "r" 0 0 0 0 "§this" ""
    assertinitialized r0
    .srcstep 7 7 25 "class_import_lib.crexx" 13 5 18 "    val = val + 1"
-   linkattr1 r2,r0,1
+   igetattr1 r2,1,r0
    .traceevent "V" 6 "R" "I" "r" 2 7 7 0 "val" ""
-   iadd r4,r2,1
-   unlink r2
-   .traceevent "O" 4 "R" "I" "r" 4 7 7 0 "" ""
-   isetattr1 r0,1,r4
+   iadd r2,r2,1
+   .traceevent "O" 4 "R" "I" "r" 2 7 7 0 "" ""
+   isetattr1 r0,1,r2
    .srcstep 11 11 17 "class_import_main.crexx" 7 1 12 "say c.value()"
    .meta "class_import_main.main.c"="b" ".counter" r0
    .srcstep 10 10 17 "class_import_main.crexx" 7 5 6 "say c.value()"
    .srcstep 9 9 25 "class_import_lib.crexx" 17 5 15 "    return val"
-   linkattr1 r4,r0,1
-   .traceevent "V" 6 "R" "I" "r" 4 11 11 0 "val" ""
-   igetunlink r3,r4
+   igetattr1 r2,1,r0
+   .traceevent "V" 6 "R" "I" "r" 2 11 11 0 "val" ""
 l77bexprend:
-   itos r3
-   say r3
+   itos r2
+   say r2
    .srcstep 12 12 17 "class_import_main.crexx" 8 1 9 "return 0"
    ret 0
    .meta "class_import_main.main.c"

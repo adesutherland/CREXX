@@ -15,8 +15,8 @@ documentation pipeline.
 
 ## Current Inventory
 
-- Source-accepted unique mnemonics: 384
-- Source-accepted opcode/form rows: 590
+- Source-accepted unique mnemonics: 389
+- Source-accepted opcode/form rows: 607
 - Authoritative database: `binutils/include/rxops.h`, filtered by
   `rxop_is_source_mnemonic()` in `binutils/include/rxdefs.h`
 - Human-readable inventory source: `rxas -i`, which applies the same filter
@@ -51,7 +51,7 @@ the canonical instruction table.
 - [Decimal And Numeric Settings](instructions/05-decimal-and-numeric-settings.md): 46 mnemonics
 - [Strings And Characters](instructions/06-strings-and-characters.md): 31 mnemonics
 - [Binary Memory](instructions/07-binary-memory.md): 41 mnemonics
-- [Arrays, Attributes, References, And Objects](instructions/08-arrays-attributes-references-and-objects.md): 37 mnemonics
+- [Arrays, Attributes, References, And Objects](instructions/08-arrays-attributes-references-and-objects.md): 42 mnemonics
 - [I/O, Sockets, Processes, And Time](instructions/09-io-sockets-processes-and-time.md): 49 mnemonics
 - [Signals, Breakpoints, And Runtime](instructions/10-signals-breakpoints-and-runtime.md): 18 mnemonics
 - [Metadata And Introspection](instructions/11-metadata-and-introspection.md): 23 mnemonics

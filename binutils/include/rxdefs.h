@@ -1136,6 +1136,24 @@ int rxop_residual_observable(int opcode);
  * This is not a no-scope diagnostic or older-runtime compatibility promise. */
 int rxop_scoped_diagnostics(void);
 RxOpSelectionContract rxop_selection_contract(int opcode);
+/* Strict one-based, no-growth typed attribute access. Operand selectors are
+ * one-based; value is GET destination or SET source. The component/flag access
+ * is to the selected child, separate from the container's count/index reads.
+ * NONE only identifies an opcode outside this family. */
+typedef enum RxOpAttributeKind {
+    RXOP_ATTRIBUTE_NONE = 0,
+    RXOP_ATTRIBUTE_GET,
+    RXOP_ATTRIBUTE_SET
+} RxOpAttributeKind;
+typedef struct RxOpAttributeContract {
+    RxOpAttributeKind kind;
+    unsigned int object_operand;
+    unsigned int index_operand;
+    unsigned int value_operand;
+    unsigned int component;
+    uint32_t flag_mask;
+} RxOpAttributeContract;
+RxOpAttributeContract rxop_attribute_contract(int opcode);
 /* Ordered non-call binding/compound preparation; an empty string is a proved
  * absence only for a classified instruction without binding effects. */
 const char *rxop_binding_recipe(int opcode);

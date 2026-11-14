@@ -47,12 +47,11 @@ static int inline_assembler_has_unsupported_effect(ASTNode *node) {
 
     /*
      * Native stem operations mutate or inspect the receiver's private binary
-     * and attribute payload as one value. The generic method inliner binds a
-     * by-value receiver into temporary storage, so cloning these instructions
-     * would either lose mutation or read an obsolete copy. Keep the member
-     * call intact; the dedicated stem lowering can then use the caller's real
-     * receiver register, while unsupported receiver shapes retain the normal
-     * method-call copyback contract.
+     * and attribute payload as one value. Their native effects remain outside
+     * the generic inline payload's admitted operations. Keep the member call
+     * intact; the dedicated stem lowering can use the caller's real receiver
+     * register, while other receiver shapes retain the ordinary live METHOD
+     * binding and its cleanup.
      */
     for (op_index = OP_STEMINIT_REG;
          op_index <= OP_STEMVALUEAT_REG_REG_REG;

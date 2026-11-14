@@ -10,6 +10,82 @@ copying payloads; `unlink*` restores retained base storage without copy-back.
 Reference values track storage lifetime and raise `REFERENCE_INVALID` when a
 raising operation encounters a dead target.
 
+<a id="typed-scalar-components"></a>
+
+Typed attribute GET/SET forms access one existing child without a pointer
+binding or growth. Their one-based index must be in `1..num_attributes`;
+`OUT_OF_RANGE` occurs before any destination write. Index and source values
+are captured before a destination can overwrite them, including linked aliases.
+Integer/float access changes only that scalar component. String access owns
+the exact bytes and logical metrics, resets the private lookup cache, and
+transfers only UTF-valid/count and normalization certificates. Object-init,
+other status, numeric, native/reference and child components are preserved.
+These instructions neither convert values nor invoke a native COPY hook.
+
+## `fgetattr1`
+
+Read an existing child's float component into the destination float component.
+
+| Opcode | Form | Effect |
+| --- | --- | --- |
+| `0x029b` | `fgetattr1 rDest,index,rObject` | Literal one-based index. |
+| `0x029c` | `fgetattr1 rDest,rIndex,rObject` | Integer register index. |
+
+The [typed component contract](#typed-scalar-components) defines bounds and
+preservation; the destination's other components remain unchanged.
+
+## `fsetattr1`
+
+Write only an existing child's float component.
+
+| Opcode | Form | Effect |
+| --- | --- | --- |
+| `0x02a2` | `fsetattr1 rObject,index,rSource` | Literal index, register float. |
+| `0x02a3` | `fsetattr1 rObject,rIndex,rSource` | Register index and float. |
+| `0x02a4` | `fsetattr1 rObject,index,float` | Literal index and float. |
+| `0x02a5` | `fsetattr1 rObject,rIndex,float` | Register index, literal float. |
+
+The [typed component contract](#typed-scalar-components) applies.
+
+## `igetattr1`
+
+Read an existing child's integer component into the destination integer component.
+
+| Opcode | Form | Effect |
+| --- | --- | --- |
+| `0x0299` | `igetattr1 rDest,index,rObject` | Literal one-based index. |
+| `0x029a` | `igetattr1 rDest,rIndex,rObject` | Integer register index. |
+
+The [typed component contract](#typed-scalar-components) applies. This also
+transfers Boolean values represented in the integer component.
+
+## `sgetattr1`
+
+Copy an existing child's logical string component into the destination.
+
+| Opcode | Form | Effect |
+| --- | --- | --- |
+| `0x029d` | `sgetattr1 rDest,index,rObject` | Literal one-based index. |
+| `0x029e` | `sgetattr1 rDest,rIndex,rObject` | Integer register index. |
+
+The [typed component contract](#typed-scalar-components) applies, including
+string ownership, metrics and the limited certificate mask. Other destination
+status bits, including object initialization, are preserved.
+
+## `ssetattr1`
+
+Copy only the string component into an existing child.
+
+| Opcode | Form | Effect |
+| --- | --- | --- |
+| `0x02a6` | `ssetattr1 rObject,index,rSource` | Literal index, register string. |
+| `0x02a7` | `ssetattr1 rObject,rIndex,rSource` | Register index and string. |
+| `0x02a8` | `ssetattr1 rObject,index,string` | Literal index and string. |
+| `0x02a9` | `ssetattr1 rObject,rIndex,string` | Register index, literal string. |
+
+The [typed component contract](#typed-scalar-components) applies. Register
+self-copy is a no-op; literal installation uses the constant's logical metrics.
+
 ## `assertinitialized`
 
 Require that a register is not marked as an uninitialized typed object.

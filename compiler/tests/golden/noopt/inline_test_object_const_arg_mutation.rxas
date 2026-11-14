@@ -60,7 +60,7 @@ l26d:
    ret
    .meta "inline_test_object_const_arg_mutation.mutatebox.value"
 
-§inline_test_object_const_arg_mutation.box.§factory() .locals=3
+§inline_test_object_const_arg_mutation.box.§factory() .locals=2
    .meta "inline_test_object_const_arg_mutation.box.§factory"="b" ".inline_test_object_const_arg_mutation..box" §inline_test_object_const_arg_mutation.box.§factory() "initial=.string"
    .srcstep 15 15 17 "inline_test_object_const_arg_mutation.crexx" 19 3 13 "  *: factory"
    null r1
@@ -78,16 +78,14 @@ l42c:
 l42d:
    .srcstep 13 13 17 "inline_test_object_const_arg_mutation.crexx" 21 5 19 "    name = initial"
    .traceevent "V" 6 "R" "S" "r" 0 13 13 0 "initial" ""
-   linkattr1 r2,r1,1
-   scopy r2,r0
-   unlink r2
+   ssetattr1 r1,1,r0
    .srcstep 14 14 17 "inline_test_object_const_arg_mutation.crexx" 22 5 11 "    return"
    .traceevent "V" 6 "R" "O" "r" 1 14 14 0 "§factory" ""
    ret r1
    .meta "inline_test_object_const_arg_mutation.box.§factory.initial"
    .meta "inline_test_object_const_arg_mutation.box.§factory.§factory"
 
-§inline_test_object_const_arg_mutation.box.setname() .locals=3
+§inline_test_object_const_arg_mutation.box.setname() .locals=2
    .meta "inline_test_object_const_arg_mutation.box.setname"="b" ".void" §inline_test_object_const_arg_mutation.box.setname() "next=.string"
    .srcstep 19 19 17 "inline_test_object_const_arg_mutation.crexx" 24 3 26 "  setName: method = .void"
    assertinitialized a1
@@ -103,9 +101,7 @@ l52c:
 l52d:
    .srcstep 17 17 17 "inline_test_object_const_arg_mutation.crexx" 26 5 16 "    name = next"
    .traceevent "V" 6 "R" "S" "r" 0 17 17 0 "next" ""
-   linkattr1 r2,a1,1
-   scopy r2,r0
-   unlink r2
+   ssetattr1 a1,1,r0
    .srcstep 18 18 17 "inline_test_object_const_arg_mutation.crexx" 27 5 11 "    return"
    ret
    .meta "inline_test_object_const_arg_mutation.box.setname.next"
@@ -118,7 +114,7 @@ l52d:
    numsci 18,1,1
    .srcstep 20 20 17 "inline_test_object_const_arg_mutation.crexx" 30 5 16 "    return name"
    .meta "inline_test_object_const_arg_mutation.box.getname.§this"="b" ".box" a1
-   linkattr1 r1,a1,1
+   sgetattr1 r1,1,a1
    .traceevent "V" 6 "R" "S" "r" 1 20 20 0 "name" ""
    ret r1
    .meta "inline_test_object_const_arg_mutation.box.getname.§this"

@@ -2611,6 +2611,14 @@ add_crexx_run_test(literal_continuation rexx_src/literal_continuation.crexx)
 add_crexx_isolated_run_test(qualified_bif_direct_namespace rexx_src/qualified_bif_direct_namespace.crexx)
 add_crexx_dual_import_run_test(qualified_namespace_import_source rexx_src/qualified_namespace_main.crexx rexx_src/qualified_namespace_dep_a.crexx rexx_src/qualified_namespace_dep_b.crexx source)
 add_crexx_dual_import_run_test(qualified_namespace_import_binary rexx_src/qualified_namespace_main.crexx rexx_src/qualified_namespace_dep_a.crexx rexx_src/qualified_namespace_dep_b.crexx binary)
+add_crexx_interface_import_run_test(deferred_live_call rexx_src/deferred_live_call.crexx rexx_src/deferred_live_call_dep.crexx source)
+set_tests_properties(deferred_live_call_run_noopt deferred_live_call_run_opt PROPERTIES
+        TIMEOUT 120)
+set_property(TEST deferred_live_call_run_noopt deferred_live_call_run_opt APPEND PROPERTY
+        LABELS "compiler;arguments;receiver;correctness")
+crexx_register_test_prep_targets(TESTS deferred_live_call_run_noopt deferred_live_call_run_opt
+        TARGETS rxc rxas rxlink rxvm library)
+
 add_crexx_interface_import_run_test(optional_binary_import_source rexx_src/optional_binary_import_main.crexx rexx_src/optional_binary_import_dep.crexx source)
 add_crexx_interface_import_run_test(optional_binary_import_binary rexx_src/optional_binary_import_main.crexx rexx_src/optional_binary_import_dep.crexx binary)
 add_crexx_interface_import_run_test(reference_identity_source_import rexx_src/reference_identity_main.crexx rexx_src/reference_identity_dep.crexx source)
@@ -4112,6 +4120,22 @@ add_test(NAME inline_receiver_signal_cleanup
                  -P ${CMAKE_CURRENT_SOURCE_DIR}/run_inline_receiver_signal_cleanup.cmake)
 set_tests_properties(inline_receiver_signal_cleanup PROPERTIES
         LABELS "compiler;flow;signals;receiver;inlining;correctness;linked_opt")
+
+add_test(NAME typed_attribute_access
+         COMMAND ${CMAKE_COMMAND}
+                 -DRXC=$<TARGET_FILE:rxc> -DRXAS=$<TARGET_FILE:rxas>
+                 -DRXLINK=$<TARGET_FILE:rxlink> -DVM=$<TARGET_FILE:rxbvm>
+                 -DIMPORT_DIR=${CMAKE_BINARY_DIR}/bin
+                 -DLIBRARY=${CMAKE_BINARY_DIR}/bin/library.rxbin
+                 -DSOURCE=${CMAKE_CURRENT_SOURCE_DIR}/rexx_src/typed_attribute_access.crexx
+                 -DHAND=${CMAKE_CURRENT_SOURCE_DIR}/handwritten/typed_attribute_access.rxas
+                 -DEXPECTED=${CMAKE_CURRENT_SOURCE_DIR}/golden/run/typed_attribute_access.out
+                 -DWORK=${CMAKE_CURRENT_BINARY_DIR}/typed_attribute_access_ws
+                 -P ${CMAKE_CURRENT_SOURCE_DIR}/run_typed_attribute_access.cmake)
+set_tests_properties(typed_attribute_access PROPERTIES
+        LABELS "compiler;attributes;inlining;correctness;linked_opt" TIMEOUT 180)
+crexx_register_test_prep_targets(TESTS typed_attribute_access
+        TARGETS rxc rxas rxlink rxbvm library)
 
 add_test(NAME receiver_argument_modes
          COMMAND ${CMAKE_COMMAND}

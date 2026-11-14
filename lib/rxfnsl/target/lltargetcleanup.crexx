@@ -1819,7 +1819,7 @@ request: class
         part = catalog.clearcomponents(item.opcode(),j); assembler ior mask,mask,part
         /* Canonical ATTRIBUTES is VM status, not child-count backing. The
          * broad may-flag inventory remains conservative for readers/setters. */
-        fieldwrite = catalog.writecomplete(item.opcode(),j) & catalog.valuewriter(item.opcode(),j) = 'field' & catalog.flagrule(item.opcode()) = 'none'
+        fieldwrite = catalog.writecomplete(item.opcode(),j) & catalog.valuewriter(item.opcode(),j) = 'field' & catalog.flagrule(item.opcode()) = 'none' & catalog.attributeflags(item.opcode()) = 0
         if catalog.mayreadflags(item.opcode(),j) <> 0 | (fieldwrite = 0 & catalog.maywriteflags(item.opcode(),j) <> 0) then do
           part = catalog.componentmask('attributes'); assembler ior mask,mask,part
         end
@@ -1878,6 +1878,37 @@ request: class
       assembler setattrs reads,0; assembler setattrs writes,0
       assembler setattrs kills,0; assembler setattrs observes,0
       if f >= 2 & _drop[item.id()] = 0 then do
+        /* Selected-child addresses are not direct frame coordinates. Keep
+         * masked component may-access and the coarse whole-value content
+         * shadow, which can retain unrelated whole-value edits. This grants
+         * no identity/lifetime exposure, definite kill or parent write. */
+        if item.kind() = 'instruction' & catalog.attributekind(item.opcode()) <> 0 then do
+          mask = catalog.attributecomponent(item.opcode())
+          if catalog.attributeflags(item.opcode()) <> 0 then do
+            part = catalog.componentmask('attributes'); assembler ior mask,mask,part
+          end
+          body = _current.body(f)
+          if charge(body.locals() * (width + 2) + 1) = 0 then return 0
+          do j = 0 to body.locals() - 1
+            d = _frames[f].domain(j)
+            if d > 0 then do
+              if catalog.attributekind(item.opcode()) = 1 then do; if liveadd(observes,d) = 0 then return livefailed(); end
+              else if liveadd(writes,d) = 0 then return livefailed()
+            end
+            bit = 1
+            do ordinal = 1 to width
+              assembler iand part,mask,bit
+              if part then do
+                d = _frames[f].componentdomain(j,ordinal)
+                if d > 0 then do
+                  if catalog.attributekind(item.opcode()) = 1 then do; if liveadd(observes,d) = 0 then return livefailed(); end
+                  else if liveadd(writes,d) = 0 then return livefailed()
+                end
+              end
+              bit = bit * 2
+            end
+          end
+        end
         values = fields(item)
         do j = 1 to values[0]
           value = values[j] as .lltarget..operand
@@ -2027,7 +2058,7 @@ request: class
         end
         /* Value components and public status are independent effects. The
          * existing coarse shadow conservatively preserves every flag write. */
-        fieldwrite = catalog.writecomplete(item.opcode(),j) & catalog.valuewriter(item.opcode(),j) = 'field' & catalog.flagrule(item.opcode()) = 'none'
+        fieldwrite = catalog.writecomplete(item.opcode(),j) & catalog.valuewriter(item.opcode(),j) = 'field' & catalog.flagrule(item.opcode()) = 'none' & catalog.attributeflags(item.opcode()) = 0
         flags = 0
         if fieldwrite = 0 then flags = catalog.maywriteflags(item.opcode(),j)
         if flags <> 0 then do; if _live.domainafter(op,d) then removable = 0; end

@@ -1220,6 +1220,148 @@ void test_value_layout_and_string_sidecar() {
     printf("--- Value Layout and String Sidecar Tests Finished ---\n");
 }
 
+static int typed_string_finalizations;
+
+static void typed_string_finalize(void *raw) {
+    (void)raw;
+    ++typed_string_finalizations;
+}
+
+/* The typed attribute family transfers a string component, not whole-value
+ * state. Exercise its shared helper with legal independently populated facets
+ * whose private cursor/native/reference state is not fully visible in RXAS. */
+static void test_typed_string_components(void) {
+    static const char text[] = { 'A', '\0', (char)0xc2, (char)0xa9 };
+    static const char literal_text[] = { 'B', '\0', (char)0xc3, (char)0xa9 };
+    static const unsigned char payload[] = { 0x12, 0x34 };
+    static const rxvm_native_payload_ops payload_ops = {
+            "typed-string-test", 0, typed_string_finalize
+    };
+    static const RxGraphTypeRef box_type = {
+            "typed-string.box", 16u, 0, 0, 0, RX_GRAPH_NONE, 0, 0
+    };
+    const uint32_t retained_flags =
+            REGTP_NOTSYM | UINT32_C(0x01014000) |
+            RXFLAG_VM_OBJECT_UNINITIALIZED;
+    const uint32_t string_flags = RXFLAG_VM_UTF8_VALID |
+            RXFLAG_VM_UTF8_COUNT_VALID | RXFLAG_LANG_NORMAL_FORM_MASK;
+    value source, dest, target;
+    value *child;
+    rxvm_reference_cell *identity, *payload_cell;
+    char *binary_storage;
+    string_constant *literal;
+
+    printf("\n--- Running Typed String Component Tests ---\n");
+    value_init(&source);
+    value_init(&dest);
+    value_init(&target);
+    set_string(&source, (char *)text, sizeof(text));
+    mark_string_normalization_certificates(&source, RXFLAG_LANG_NORMAL_NFC);
+    source.status.all_type_flags |= REGTP_VAL | UINT32_C(0x02020000);
+    set_null_string(&dest, "old text");
+    CHECK_RC_ZERO(set_native_payload(&dest, payload, sizeof(payload),
+                                     &payload_ops,
+                                     RXVM_NATIVE_PAYLOAD_FLAG_BITCOPY_SAFE));
+    binary_storage = dest.binary_value;
+    dest.int_value = 47;
+    dest.float_value = -6.25;
+    dest.object_type = &box_type;
+    set_num_attributes(&dest, 1u);
+    child = dest.attributes[0];
+    child->int_value = 73;
+    payload_cell = rxvm_reference_identity_for(
+            &target, RXVM_REF_LOCAL, 0, 1u, "typed-string-payload");
+    rxvm_reference_value_set_payload(&dest, payload_cell);
+    identity = rxvm_reference_identity_for(
+            &dest, RXVM_REF_LOCAL, 0, 1u, "typed-string-dest");
+    dest.status.all_type_flags = retained_flags | RXFLAG_LANG_NORMAL_FORM_MASK;
+#ifndef NUTF8
+    string_cache_seek_char(&dest, 4u);
+#endif
+    typed_string_finalizations = 0;
+
+    copy_string_component(&dest, &source);
+    CHECK_SIZE_EQUAL(dest.string_length, sizeof(text), "typed string byte length");
+    CHECK_INT_EQUAL(memcmp(dest.string_value, text, sizeof(text)), 0,
+                    "typed string exact embedded-NUL bytes");
+    CHECK_INT_EQUAL(dest.string_value != source.string_value, 1,
+                    "typed string owns its destination storage");
+    CHECK_STATUS(&dest, ~string_flags, retained_flags);
+    CHECK_STATUS(&dest, RXFLAG_LANG_NORMAL_FORM_MASK, RXFLAG_LANG_NORMAL_NFC);
+#ifndef NUTF8
+    CHECK_SIZE_EQUAL(dest.string_chars, 3u, "typed string character length");
+    CHECK_SIZE_EQUAL(dest.string_cache_byte_pos, 0u, "typed string resets byte cursor");
+    CHECK_SIZE_EQUAL(dest.string_cache_char_pos, 0u, "typed string resets character cursor");
+    CHECK_STATUS(&dest, RXFLAG_VM_UTF8_VALID | RXFLAG_VM_UTF8_COUNT_VALID, 3u);
+#endif
+    CHECK_INT_EQUAL(dest.int_value, 47, "typed string preserves integer");
+    CHECK_INT_EQUAL(dest.float_value == -6.25, 1, "typed string preserves float");
+    CHECK_POINTER_EQUAL(dest.object_type, &box_type, "typed string preserves type");
+    CHECK_POINTER_EQUAL(dest.attributes[0], child, "typed string preserves child storage");
+    CHECK_SIZE_EQUAL(dest.num_attributes, 1u, "typed string preserves child count");
+    CHECK_INT_EQUAL(child->int_value, 73, "typed string preserves child value");
+    CHECK_POINTER_EQUAL(dest.native_payload_ops, &payload_ops, "typed string preserves native provider");
+    CHECK_POINTER_EQUAL(dest.binary_value, binary_storage, "typed string preserves native storage");
+    CHECK_SIZE_EQUAL(dest.native_payload_flags, RXVM_NATIVE_PAYLOAD_FLAG_BITCOPY_SAFE,
+                     "typed string preserves native flags");
+    CHECK_BINARY(&dest, payload, sizeof(payload));
+    CHECK_POINTER_EQUAL(dest.reference_payload, payload_cell, "typed string preserves reference payload");
+    CHECK_POINTER_EQUAL(dest.reference_identity, identity, "typed string preserves identity");
+    CHECK_SIZE_EQUAL(payload_cell->retain_count, 2u, "typed string does not retain or release references");
+    CHECK_INT_EQUAL(typed_string_finalizations, 0, "typed string does not finalize native payload");
+
+    /* Source object state must not be imported into an initialized destination. */
+    clear_value_uninitialized_object(&dest);
+    mark_value_uninitialized_object(&source);
+    copy_string_component(&dest, &source);
+    CHECK_INT_EQUAL(value_is_uninitialized_object(&dest), 0,
+                    "typed string does not import source initialization state");
+    copy_string_component(&dest, &dest);
+    CHECK_INT_EQUAL(memcmp(dest.string_value, text, sizeof(text)), 0,
+                    "typed string self-copy preserves bytes");
+
+    literal = malloc(offsetof(string_constant, string) + sizeof(literal_text) + 1u);
+    CHECK_POINTER_NOT_NULL(literal, "typed string literal allocation");
+    memset(literal, 0, offsetof(string_constant, string));
+    literal->base.type = STRING_CONST;
+    literal->string_len = sizeof(literal_text);
+#ifndef NUTF8
+    literal->string_chars = 3u;
+#endif
+    memcpy(literal->string, literal_text, sizeof(literal_text));
+    literal->string[sizeof(literal_text)] = 0;
+    mark_value_uninitialized_object(&dest);
+    copy_const_string_component(&dest, literal);
+    CHECK_INT_EQUAL(memcmp(dest.string_value, literal_text, sizeof(literal_text)), 0,
+                    "typed literal string exact bytes");
+    CHECK_STATUS(&dest, ~string_flags, retained_flags);
+    CHECK_STATUS(&dest, RXFLAG_LANG_NORMAL_FORM_MASK, 0u);
+#ifndef NUTF8
+    /* The older general CHECK_STATE oracle stops at NUL; this witness uses
+     * the independently authored complete byte span and character count. */
+    CHECK_SIZE_EQUAL(dest.string_chars, 3u, "typed literal complete character span");
+    CHECK_SIZE_EQUAL(dest.string_cache_byte_pos, 0u, "typed literal resets byte cursor");
+    CHECK_SIZE_EQUAL(dest.string_cache_char_pos, 0u, "typed literal resets character cursor");
+#endif
+    free(literal);
+
+    value_zero(&source);
+    copy_string_component(&dest, &source);
+    CHECK_SIZE_EQUAL(dest.string_length, 0u, "typed empty string clears logical byte span");
+#ifndef NUTF8
+    CHECK_SIZE_EQUAL(dest.string_chars, 0u, "typed empty string clears character span");
+#endif
+    CHECK_STATUS(&dest, ~string_flags, retained_flags);
+    CHECK_POINTER_EQUAL(dest.native_payload_ops, &payload_ops, "typed empty string preserves native provider");
+    CHECK_POINTER_EQUAL(dest.reference_payload, payload_cell, "typed empty string preserves reference payload");
+    CHECK_INT_EQUAL(typed_string_finalizations, 0, "typed literals and empty strings do not finalize");
+    clear_value(&dest);
+    CHECK_INT_EQUAL(typed_string_finalizations, 1, "normal destruction still finalizes native payload");
+    clear_value(&source);
+    clear_value(&target);
+    printf("--- Typed String Component Tests Finished ---\n");
+}
+
 void test_integer_zero_string_storage() {
     numeric_context context = {
             9, DEFAULT_NUMERIC_FUZZ, DEFAULT_NUMERIC_FORM,
@@ -1267,6 +1409,7 @@ int main() {
     test_reference_lifetime_release_helper();
     test_oversized_reuse_policy();
     test_value_layout_and_string_sidecar();
+    test_typed_string_components();
     test_integer_zero_string_storage();
     // Add more tests with other strings (empty, all-ASCII, all-multibyte, etc.)
 

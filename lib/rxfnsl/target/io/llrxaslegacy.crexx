@@ -199,6 +199,8 @@ runner: class
     if kind <> 'instruction' then return 0
     op = source.opcode(row)
     if source.corefact(op,0) <> 0 | source.corefact(op,4) <> 0 then return 1
+    /* The selected child is not an explicit register operand. */
+    if _catalog.attributekind(op) <> 0 then return 1
     do i = 1 to source.arity(row)
       fieldtag = source.fieldtype(row,i)
       if (fieldtag == 'L' | fieldtag == 'P') then return 1

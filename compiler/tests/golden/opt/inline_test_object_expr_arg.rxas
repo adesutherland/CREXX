@@ -6,7 +6,7 @@
 .meta "inline_test_object_expr_arg.box.name"="b" ".string" .attr 1
 .globals=0
 
-main() .locals=8
+main() .locals=6
    .meta "inline_test_object_expr_arg.main"="b" ".int" main() ""
    .srcstep 22 22 17 "inline_test_object_expr_arg.crexx" 3 1 23 "main: procedure = .int"
    numsci 18,1,1
@@ -31,52 +31,48 @@ main() .locals=8
    .traceevent "A" 6 "R" "S" "r" 4 5 5 0 "initial" ""
    .srcstep 6 6 17 "inline_test_object_expr_arg.crexx" 21 5 19 "    name = initial"
    .traceevent "V" 6 "R" "S" "r" 4 6 6 0 "initial" ""
-   linkattr1 r6,r5,1
-   scopy r6,r4
-   unlink r6
+   ssetattr1 r5,1,r4
    .srcstep 7 7 33 "inline_test_object_expr_arg.crexx" 22 5 11 "    return"
    .traceevent "V" 6 "R" "O" "r" 5 7 7 0 "§factory" ""
    copy r2,r5
    .traceevent "A" 6 "R" "O" "r" 2 7 7 0 "box" ""
    .srcstep 9 9 17 "inline_test_object_expr_arg.crexx" 14 3 13 "  return box"
    .traceevent "V" 6 "R" "O" "r" 2 11 11 0 "box" ""
-   copy r6,r2
+   copy r4,r2
 l90bexprend:
    endlife r2
-   copy r0,r6
+   copy r0,r4
    .traceevent "A" 6 "R" "O" "r" 0 11 11 0 "__inline_value_arg_78_0" ""
    .srcstep 12 12 6 "inline_test_object_expr_arg.crexx" 8 7 10 "  arg box = .Box"
    .traceevent "V" 6 "R" "O" "r" 0 20 20 0 "__inline_value_arg_78_0" ""
    move r1,r0
    .srcstep 17 17 17 "inline_test_object_expr_arg.crexx" 9 3 30 "  call box.setName(\"changed\")"
    .srcstep 13 13 33 "inline_test_object_expr_arg.crexx" 9 20 29 "  call box.setName(\"changed\")"
-   load r6,"changed"
-   .traceevent "L" 4 "R" "S" "r" 6 13 13 0 "" ""
-   .traceevent "A" 6 "R" "S" "r" 6 13 13 0 "__inline_value_arg_107_0" ""
+   load r4,"changed"
+   .traceevent "L" 4 "R" "S" "r" 4 13 13 0 "" ""
+   .traceevent "A" 6 "R" "S" "r" 4 13 13 0 "__inline_value_arg_107_0" ""
    .srcstep 14 14 6 "inline_test_object_expr_arg.crexx" 24 3 18 "  setName: method"
    .traceevent "V" 6 "R" "O" "r" 1 20 20 0 "§this" ""
    assertinitialized r1
    .srcstep 15 15 33 "inline_test_object_expr_arg.crexx" 25 9 14 "    arg value = .string"
-   .traceevent "V" 6 "R" "S" "r" 6 15 15 0 "__inline_value_arg_107_0" ""
-   scopy r4,r6
-   .traceevent "A" 6 "R" "S" "r" 4 15 15 0 "value" ""
-   .srcstep 16 16 17 "inline_test_object_expr_arg.crexx" 26 5 17 "    name = value"
-   .traceevent "V" 6 "R" "S" "r" 4 16 16 0 "value" ""
-   linkattr1 r3,r1,1
+   .traceevent "V" 6 "R" "S" "r" 4 15 15 0 "__inline_value_arg_107_0" ""
    scopy r3,r4
-   unlink r3
+   .traceevent "A" 6 "R" "S" "r" 3 15 15 0 "value" ""
+   .srcstep 16 16 17 "inline_test_object_expr_arg.crexx" 26 5 17 "    name = value"
+   .traceevent "V" 6 "R" "S" "r" 3 16 16 0 "value" ""
+   ssetattr1 r1,1,r3
    .srcstep 18 18 17 "inline_test_object_expr_arg.crexx" 10 3 21 "  return box.getName()"
    .traceevent "V" 6 "R" "O" "r" 1 20 20 0 "box" ""
-   call1 r4,§inline_test_object_expr_arg.box.getname(),r1
-   .traceevent "F" 4 "R" "S" "r" 4 20 20 0 "getname" ""
-   scopy r7,r4
+   call1 r2,§inline_test_object_expr_arg.box.getname(),r1
+   .traceevent "F" 4 "R" "S" "r" 2 20 20 0 "getname" ""
+   scopy r4,r2
 l86bexprend:
    endlife r1
-   say r7
+   say r4
    .srcstep 21 21 17 "inline_test_object_expr_arg.crexx" 5 3 11 "  return 0"
    ret 0
 
-§inline_test_object_expr_arg.box.§factory() .locals=3
+§inline_test_object_expr_arg.box.§factory() .locals=2
    .meta "inline_test_object_expr_arg.box.§factory"="b" ".inline_test_object_expr_arg..box" §inline_test_object_expr_arg.box.§factory() "initial=.string"
    .srcstep 45 45 17 "inline_test_object_expr_arg.crexx" 19 3 13 "  *: factory"
    null r1
@@ -94,16 +90,14 @@ l42c:
 l42d:
    .srcstep 43 43 17 "inline_test_object_expr_arg.crexx" 21 5 19 "    name = initial"
    .traceevent "V" 6 "R" "S" "r" 0 43 43 0 "initial" ""
-   linkattr1 r2,r1,1
-   scopy r2,r0
-   unlink r2
+   ssetattr1 r1,1,r0
    .srcstep 44 44 17 "inline_test_object_expr_arg.crexx" 22 5 11 "    return"
    .traceevent "V" 6 "R" "O" "r" 1 44 44 0 "§factory" ""
    ret r1
    .meta "inline_test_object_expr_arg.box.§factory.initial"
    .meta "inline_test_object_expr_arg.box.§factory.§factory"
 
-§inline_test_object_expr_arg.box.setname() .locals=3
+§inline_test_object_expr_arg.box.setname() .locals=2
    .meta "inline_test_object_expr_arg.box.setname"="b" ".void" §inline_test_object_expr_arg.box.setname() "value=.string"
    .srcstep 49 49 17 "inline_test_object_expr_arg.crexx" 24 3 18 "  setName: method"
    assertinitialized a1
@@ -119,9 +113,7 @@ l52c:
 l52d:
    .srcstep 47 47 17 "inline_test_object_expr_arg.crexx" 26 5 17 "    name = value"
    .traceevent "V" 6 "R" "S" "r" 0 47 47 0 "value" ""
-   linkattr1 r2,a1,1
-   scopy r2,r0
-   unlink r2
+   ssetattr1 a1,1,r0
    .srcstep 48 48 17 "inline_test_object_expr_arg.crexx" 27 5 11 "    return"
    ret
    .meta "inline_test_object_expr_arg.box.setname.value"
@@ -134,7 +126,7 @@ l52d:
    numsci 18,1,1
    .srcstep 50 50 17 "inline_test_object_expr_arg.crexx" 30 5 16 "    return name"
    .meta "inline_test_object_expr_arg.box.getname.§this"="b" ".box" a1
-   linkattr1 r1,a1,1
+   sgetattr1 r1,1,a1
    .traceevent "V" 6 "R" "S" "r" 1 50 50 0 "name" ""
    ret r1
    .meta "inline_test_object_expr_arg.box.getname.§this"

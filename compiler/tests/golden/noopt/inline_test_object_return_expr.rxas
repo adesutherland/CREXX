@@ -82,7 +82,7 @@ l34d:
    ret r3
    .meta "inline_test_object_return_expr.describebox.value"
 
-§inline_test_object_return_expr.box.§factory() .locals=3
+§inline_test_object_return_expr.box.§factory() .locals=2
    .meta "inline_test_object_return_expr.box.§factory"="b" ".inline_test_object_return_expr..box" §inline_test_object_return_expr.box.§factory() "initial=.string"
    .srcstep 17 17 17 "inline_test_object_return_expr.crexx" 22 3 13 "  *: factory"
    null r1
@@ -100,9 +100,7 @@ l49c:
 l49d:
    .srcstep 15 15 17 "inline_test_object_return_expr.crexx" 24 5 19 "    name = initial"
    .traceevent "V" 6 "R" "S" "r" 0 15 15 0 "initial" ""
-   linkattr1 r2,r1,1
-   scopy r2,r0
-   unlink r2
+   ssetattr1 r1,1,r0
    .srcstep 16 16 17 "inline_test_object_return_expr.crexx" 25 5 11 "    return"
    .traceevent "V" 6 "R" "O" "r" 1 16 16 0 "§factory" ""
    ret r1
@@ -116,7 +114,7 @@ l49d:
    numsci 18,1,1
    .srcstep 18 18 17 "inline_test_object_return_expr.crexx" 28 5 16 "    return name"
    .meta "inline_test_object_return_expr.box.getname.§this"="b" ".box" a1
-   linkattr1 r1,a1,1
+   sgetattr1 r1,1,a1
    .traceevent "V" 6 "R" "S" "r" 1 18 18 0 "name" ""
    ret r1
    .meta "inline_test_object_return_expr.box.getname.§this"

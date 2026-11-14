@@ -1855,6 +1855,7 @@ profile: class
     contextreads = .int; contextwrites = .int; contextreader = .int
     normalcovered = .int; latecovered = .int; definitionmask = .int
     flagrule = .string; flagcapture = .int; flagreadmask = .int; flagwriter = .int; selectedmask = .int
+    attributekind = .int; attributeref = .int; attributeindex = .int; attributemask = .int; attributeflags = .int
     target = dereference _owner; catalog = .llrxascatalog..catalog(); value = .lltarget..operand
     do n = 1 to target.records()
       item = target.record(n); opid = item.id()
@@ -2017,6 +2018,26 @@ profile: class
         flagmask = catalog.mayreadflags(code,catalog.selectioncount(code))
         call domainevents(opid,'read',windowref,flagmask,'flag')
         call domainevents(opid,'observe',windowref,flagmask,'flag')
+      end
+      /* The child is an addressed cell, not a typed component of its parent.
+       * Existing address consumers either resolve it or retain their scoped
+       * unknown read/write. Incoming explicit reads precede these writes. */
+      attributekind = catalog.attributekind(code)
+      if attributekind <> 0 then do
+        attributeindex = catalog.attributeindex(code); field = item.operand(attributeindex)
+        if field.kind() = 'I' then attributeref = address(opid,'attribute1',refs[catalog.attributeobject(code)],'literal',0,field)
+        else attributeref = address(opid,'attribute1',refs[catalog.attributeobject(code)],'reference',refs[attributeindex],.lltarget..operand())
+        attributemask = catalog.attributecomponent(code); attributeflags = catalog.attributeflags(code)
+        if attributekind = 1 then do
+          call domainevents(opid,'read',attributeref,attributemask)
+          call domainevents(opid,'observe',attributeref,attributemask)
+          call domainevents(opid,'read',attributeref,attributeflags,'flag')
+          call domainevents(opid,'observe',attributeref,attributeflags,'flag')
+        end
+        else do
+          call domainevents(opid,'write',attributeref,attributemask)
+          call domainevents(opid,'flagwrite',attributeref,attributeflags,'flag')
+        end
       end
       do j = 1 to item.operands()
         if binding then iterate

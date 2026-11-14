@@ -775,6 +775,7 @@ session: class
   historytransfer: method = .int
     arg rowid = .int, previous = .int
     other = .int; mapsbefore = .int; mixed = .int
+    attribute = .int; selectedcomponent = .int; destination = .int
     machine = dereference _stream; held = dereference _epoch
     versionsref = reference _versions; versions = dereference versionsref
     at = descriptor(machine.opcode(rowid)); if at = 0 then return 0
@@ -784,6 +785,23 @@ session: class
       return versions.finishtransfer(point)
     end
     if effects(rowid,previous,point,at) = 0 then return 0
+    /* A typed access preserves pointer mappings. Until this adapter resolves
+     * its child selector, stores invalidate only the affected value domain
+     * across possible aliases; string certificates use the status domain. */
+    attribute = _catalog.attributekind(machine.opcode(rowid))
+    if attribute = 2 then do
+      selectedcomponent = maskdomain(_catalog.attributecomponent(machine.opcode(rowid)))
+      if versions.clobber(point,previous,0,selectedcomponent,0,'all') = 0 then return 0
+      if _catalog.attributeflags(machine.opcode(rowid)) <> 0 then do
+        if versions.clobber(point,previous,0,6,0,'all') = 0 then return 0
+      end
+    end
+    else if attribute = 1 & _catalog.attributeflags(machine.opcode(rowid)) <> 0 then do
+      destination = rowreg(rowid,_catalog.attributevalue(machine.opcode(rowid)))
+      if destination > 0 then do
+        if versions.clobber(point,previous,_reglocation[destination],6,0,'target') = 0 then return 0
+      end
+    end
     /* This mapping's only intrinsic failure is an out-of-range literal slot.
      * Its existing captured-count predicate can therefore guard failure-edge
      * inputs, without resolving any point during construction. */
@@ -837,7 +855,7 @@ session: class
         return versions.finishtransfer(point)
       end
     end
-    source = .int; sourcecomponent = .int; token = .int; destination = .int; writes = .int; clears = .int
+    source = .int; sourcecomponent = .int; token = .int; writes = .int; clears = .int
     do i = 1 to machine.arity(rowid)
       destination = rowreg(rowid,i); if destination = 0 then iterate
       if name = 'igetunlink' & i = 2 then iterate
@@ -1338,6 +1356,7 @@ session: class
       if machine.kind(rowid) \== 'instruction' then iterate
       opcode = machine.opcode(rowid); at = descriptor(opcode); if at = 0 then return 0
       if _descriptors[at + 3] <> 0 | _descriptors[at + 16] <> 0 | _descriptors[at + 55] <> 0 then _agbarrier[i] = 1
+      if catalog.attributekind(opcode) <> 0 then _agbarrier[i] = 1
       observations = catalog.observations(opcode)
       if (observations <and> 4352) <> 0 then do; if _agframe = 0 then _agframe = i; end
       guard = 0; count = 0
@@ -2413,6 +2432,16 @@ session: class
       end
       at = descriptor(machine.opcode(rowid)); if at = 0 then return 0
       semantics = _descriptors[at + 4]
+      /* An unresolved selected child may be any currently tracked pointee.
+       * Preserve its typed read with the existing opaque-use kind, without
+       * manufacturing a root component read or demanding a path solver. */
+      if _catalog.attributekind(machine.opcode(rowid)) = 1 then do
+        mask = _catalog.attributecomponent(machine.opcode(rowid))
+        if _catalog.attributeflags(machine.opcode(rowid)) <> 0 then mask = mask <or> 32
+        do selected = 1 to _regbank[0]
+          if read(state,selected,mask,rowid,domain,0,2) = 0 then return 0
+        end
+      end
       do j = 1 to machine.arity(rowid)
         selected = rowreg(rowid,j); if selected = 0 then iterate
         mask = _descriptors[at + 24 + (j - 1) * 3]
@@ -2595,6 +2624,7 @@ session: class
       end
       if machine.protected(rowid) then return 0
       at = descriptor(machine.opcode(rowid)); if at = 0 then return 0
+      if _catalog.attributekind(machine.opcode(rowid)) <> 0 then return 0
       if _descriptors[at + 1] <> 0 | _descriptors[at + 2] <> 0 | machine.corefact(machine.opcode(rowid),14) <> 0 then return 0
       do j = 1 to machine.arity(rowid)
         if rowreg(rowid,j) = left | rowreg(rowid,j) = right then return 0

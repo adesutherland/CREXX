@@ -43,6 +43,24 @@ and signal algorithms. The source fingerprint covers those headers and the
 two owning C files. Changing an owner regenerates the view. Compile requests
 read this prepared image; they do not invoke native source-compiler services.
 
+Typed one-based scalar attribute access is projected from the native
+`RxOpAttributeContract`, not an opcode list in a consumer. Appended catalogue
+columns 134–139 expose `attributekind`, `attributeobject`, `attributeindex`,
+`attributevalue`, `attributecomponent` and `attributeflags`. Kind 1 is GET,
+kind 2 is SET, and zero is outside this strict, no-growth family. Operand
+selectors are one-based. Root attribute-count and register-index integer
+dependencies remain separate from the selected child's component/flag access.
+The transfer profile publishes an existing `attribute1` addressed reference
+and ordinary component/flag actions. Adapters that cannot resolve this address
+retain a scoped unknown observation or component clobber, preserving pointer
+bindings. Cleanup liveness keeps possible targets without inventing a definite
+kill. Its coarse whole-value content shadow can additionally retain unrelated
+whole-value edits despite masked component domains; this is not identity,
+lifetime or native-payload exposure. Compact local/aggregate rewrites treat
+the hidden access as a boundary.
+String writes include their UTF/count and normalization status mask. Optional
+GET availability remains unknown without a resolved selected-source read.
+
 ## Construct one function
 
 This complete Level B program emits a small RXAS program. The virtual frame

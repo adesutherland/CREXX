@@ -90,6 +90,7 @@ main: procedure = .int expose checks failures
   call check(refused.status() = 'invalid' & pos('physical procedure fallthrough',refused.message()) > 0,'physical cross-procedure fallthrough refuses before cleanup')
   valid = engine.optimise(source as .binary,'owner.rxas','fixture:optimizer')
   call check(valid.status() = 'changed' & first.output().text() == text,'valid request after refusals preserves earlier owned result')
+  call typedattributechecks(engine,nl)
   say 'RXAS_OPT_SERVICE|checks=' || checks || '|failures=' || failures
   return failures
 
@@ -98,4 +99,42 @@ check: procedure = .void expose checks failures
   checks = checks + 1
   if condition then return
   failures = failures + 1; say 'FAIL|' || label
+  return
+
+/* Independent retained target: the hidden reads consume linked child writes,
+ * SET is observed through that same link, and strings retain a value snapshot
+ * plus the child's library flag. Runtime values are 61,67,"old","next",65536;
+ * the normal interpreter attribute hand panel owns the matching runtime lane. */
+typedattributechecks: procedure = .void
+  arg expose engine = .llrxasopt..service, nl = .string
+  source = 'main() .locals=7 .entry=program-default' || nl || 'setattrs r1,1' || nl || 'linkattr1 r2,r1,1' || nl
+  source = source || 'load r3,61' || nl || 'icopy r2,r3' || nl || 'igetattr1 r4,1,r1' || nl || 'isetattr1 r1,1,67' || nl
+  source = source || 'ieq r0,r2,67' || nl || 'brf bad,r0' || nl || 'ieq r0,r4,61' || nl || 'brf bad,r0' || nl
+  source = source || 'load r3,"old"' || nl || 'scopy r2,r3' || nl || 'settp r2,65536' || nl
+  source = source || 'sgetattr1 r5,1,r1' || nl || 'ssetattr1 r1,1,"next"' || nl
+  source = source || 'seq r0,r5,"old"' || nl || 'brf bad,r0' || nl || 'seq r0,r2,"next"' || nl || 'brf bad,r0' || nl
+  source = source || 'getandtp r6,r2,65536' || nl || 'ieq r0,r6,65536' || nl || 'brf bad,r0' || nl
+  source = source || 'say "typed-child"' || nl || 'ret 0' || nl || 'bad:' || nl || 'ret 1' || nl
+  result = engine.optimise(source as .binary,'typed-child.rxas','fixture:typed-child')
+  call check(result.status() = 'keep' | result.status() = 'changed','typed child hand control remains an admitted optimizer request')
+  if result.status() <> 'keep' & result.status() <> 'changed' then do; say result.diagnostic(); return; end
+  reader = .llrxasinput..reader(); rendered = result.output()
+  parsed = reader.parse(rendered.text() as .binary,'typed-child-output.rxas','fixture:typed-child-output')
+  call check(parsed.status() = 0,'typed child output remains ordinary RXAS')
+  if parsed.status() <> 0 then return
+  module = parsed.result(); transfers = 0; integerwrite = 0; stringwrite = 0
+  do i = 1 to module.records()
+    item = module.record(i)
+    if item.kind() <> 'instruction' then iterate
+    name = item.mnemonic()
+    if name = 'igetattr1' | name = 'isetattr1' | name = 'sgetattr1' | name = 'ssetattr1' then transfers = transfers + 1
+    if name = 'icopy' | name = 'scopy' then do
+      target = item.operand(1)
+      if target.kind() = 'R' & target.bank() = 'r' & target.index() = 2 then do
+        if name = 'icopy' then integerwrite = integerwrite + 1
+        else stringwrite = stringwrite + 1
+      end
+    end
+  end
+  call check(transfers = 4 & integerwrite = 1 & stringwrite = 1,'unresolved hidden child accesses retain the two consumed linked writes and four typed transfers')
   return

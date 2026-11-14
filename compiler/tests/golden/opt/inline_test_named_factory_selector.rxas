@@ -125,7 +125,7 @@ l47iffalse:
    .meta "inline_test_named_factory_selector.assignednamed.current"
    .meta "inline_test_named_factory_selector.assignednamed.name"
 
-§inline_test_named_factory_selector.car.§factory() .locals=4
+§inline_test_named_factory_selector.car.§factory() .locals=3
    .meta "inline_test_named_factory_selector.car.§factory"="b" ".inline_test_named_factory_selector..car" §inline_test_named_factory_selector.car.§factory() "name=.string"
    .srcstep 28 28 17 "inline_test_named_factory_selector.crexx" 36 3 13 "  *: factory"
    null r1
@@ -143,18 +143,16 @@ l89c:
 l89d:
    .srcstep 26 26 17 "inline_test_named_factory_selector.crexx" 38 5 31 "    _name = \"default:\" || name"
    .traceevent "V" 6 "R" "S" "r" 0 26 26 0 "name" ""
-   concat r3,"default:",r0
-   .traceevent "O" 4 "R" "S" "r" 3 26 26 0 "" ""
-   linkattr1 r2,r1,1
-   scopy r2,r3
-   unlink r2
+   concat r2,"default:",r0
+   .traceevent "O" 4 "R" "S" "r" 2 26 26 0 "" ""
+   ssetattr1 r1,1,r2
    .srcstep 27 27 17 "inline_test_named_factory_selector.crexx" 39 5 11 "    return"
    .traceevent "V" 6 "R" "O" "r" 1 27 27 0 "§factory" ""
    ret r1
    .meta "inline_test_named_factory_selector.car.§factory.name"
    .meta "inline_test_named_factory_selector.car.§factory.§factory"
 
-§inline_test_named_factory_selector.car.§factory.from_name() .locals=4
+§inline_test_named_factory_selector.car.§factory.from_name() .locals=3
    .meta "inline_test_named_factory_selector.car.§factory.from_name"="b" ".inline_test_named_factory_selector..car" §inline_test_named_factory_selector.car.§factory.from_name() "name=.string"
    .srcstep 32 32 17 "inline_test_named_factory_selector.crexx" 41 3 21 "  from_name: factory"
    null r1
@@ -172,11 +170,9 @@ l101c:
 l101d:
    .srcstep 30 30 17 "inline_test_named_factory_selector.crexx" 43 5 29 "    _name = \"named:\" || name"
    .traceevent "V" 6 "R" "S" "r" 0 30 30 0 "name" ""
-   concat r3,"named:",r0
-   .traceevent "O" 4 "R" "S" "r" 3 30 30 0 "" ""
-   linkattr1 r2,r1,1
-   scopy r2,r3
-   unlink r2
+   concat r2,"named:",r0
+   .traceevent "O" 4 "R" "S" "r" 2 30 30 0 "" ""
+   ssetattr1 r1,1,r2
    .srcstep 31 31 17 "inline_test_named_factory_selector.crexx" 44 5 11 "    return"
    .traceevent "V" 6 "R" "O" "r" 1 31 31 0 "§factory" ""
    ret r1
@@ -190,7 +186,7 @@ l101d:
    numsci 18,1,1
    .srcstep 33 33 17 "inline_test_named_factory_selector.crexx" 47 5 17 "    return _name"
    .meta "inline_test_named_factory_selector.car.describe.§this"="b" ".car" a1
-   linkattr1 r1,a1,1
+   sgetattr1 r1,1,a1
    .traceevent "V" 6 "R" "S" "r" 1 33 33 0 "_name" ""
    ret r1
    .meta "inline_test_named_factory_selector.car.describe.§this"

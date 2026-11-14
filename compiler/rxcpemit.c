@@ -454,6 +454,42 @@ static int class_attribute_is_reference_target(ASTNode *node) {
     return node && node->parent && node->parent->node_type == OP_REFERENCE;
 }
 
+const char *typed_attribute_access_prefix(ASTNode *node) {
+    Symbol *symbol;
+    ASTNode *parent;
+
+    if (!node || node->child || !node->symbolNode ||
+        !(symbol = node->symbolNode->symbol) ||
+        !class_owner_for_attribute_symbol(symbol) ||
+        symbol->value_dims || node->value_dims || node->target_dims ||
+        class_attribute_register_index(symbol) < 1 ||
+        class_attribute_is_flag_view(symbol)) return NULL;
+
+    parent = node->parent;
+    if (!parent) return NULL;
+    if (node->node_type == VAR_TARGET) {
+        if (parent->node_type != ASSIGN || parent->child != node ||
+            (parent->parent && parent->parent->node_type == REPEAT)) return NULL;
+    } else if (node->node_type == VAR_SYMBOL) {
+        /* These contexts select storage, even when the declared payload is a
+         * primitive. Keep their once-selected locator and scoped cleanup. */
+        if (parent->node_type == ASSEMBLER || parent->node_type == OP_REFERENCE ||
+            parent->node_type == DEFINE || node->is_ref_arg ||
+            ((parent->node_type == FUNCTION || parent->node_type == MEMBER_CALL ||
+              parent->node_type == FACTORY_CALL) &&
+             ast_argument_passing_mode(parent, node) == AST_ARGUMENT_LIVE)) return NULL;
+    } else {
+        return NULL;
+    }
+
+    switch (symbol->type) {
+        case TP_BOOLEAN: case TP_INTEGER: return "i";
+        case TP_FLOAT: return "f";
+        case TP_STRING: return "s";
+        default: return NULL;
+    }
+}
+
 static walker_result emit_walker(walker_direction direction,
                                   ASTNode* node,
                                   void *pl) {
@@ -996,7 +1032,15 @@ static walker_result emit_walker(walker_direction direction,
                     char this_type = 'a'; int this_num = 1; /* Default for METHOD */
                     attribute_owner_register(node, node, &this_type, &this_num);
 
-                    if (class_attribute_is_flag_view(node->symbolNode->symbol)) {
+                    const char *typed_prefix = typed_attribute_access_prefix(node);
+                    if (typed_prefix) {
+                        temp1 = mprintf("   %sgetattr1 %c%d,%d,%c%d\n",
+                                        typed_prefix,
+                                        node->register_type, node->register_num,
+                                        index, this_type, this_num);
+                        output_append_text(node->output, temp1);
+                        free(temp1);
+                    } else if (class_attribute_is_flag_view(node->symbolNode->symbol)) {
                         unsigned int mask = class_attribute_flag_mask(node->symbolNode->symbol);
 
                         if (index == 0) {
@@ -1608,7 +1652,14 @@ static walker_result emit_walker(walker_direction direction,
 
                     char this_type = 'a'; int this_num = 1; /* Default for METHOD */
                     attribute_owner_register(node, child1, &this_type, &this_num);
-                    if (class_attribute_is_flag_view(child1->symbolNode->symbol)) {
+                    const char *typed_prefix = typed_attribute_access_prefix(child1);
+                    if (typed_prefix) {
+                        char *source = register_operand(child2, child1->value_type);
+                        temp1 = mprintf("   %ssetattr1 %c%d,%d,%s\n",
+                                        typed_prefix, this_type, this_num,
+                                        index, source);
+                        free(source);
+                    } else if (class_attribute_is_flag_view(child1->symbolNode->symbol)) {
                         unsigned int mask = class_attribute_flag_mask(child1->symbolNode->symbol);
 
                         if (index == 0) {

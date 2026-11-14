@@ -169,6 +169,29 @@ remains reserved for its enclosing expression. Aggregate and unproved escape
 lifetimes retain their existing storage. This changes allocation only: constant
 promotion, runtime clearing, reference expiry and cleanup ordering are separate.
 
+`typed_attribute_access_prefix()` is shared by emission and register planning.
+Ordinary positive scalar class slots use typed component GET/SET operations;
+reads have detached result storage and need no linked-field scratch, and direct
+stores need no destination locator register. Root/flag views, explicit storage
+consumers, other payload types and indexed arrays retain their existing paths.
+An exact detached typed GET at a direct final inline return uses the existing
+scalar-producer donation hook to become its expression block's result. The
+hook preserves assignment-target precedence and refuses preassigned results,
+conversions, early/nested exits and crossed cleanup. It removes only the
+redundant component transfer, not an argument snapshot or return COPY.
+When the existing assignment winner is an owned generated VALUE capture, the
+GET writes that reserved capture directly; the subsequent formal binding and
+its existing transport remain unchanged. Other generic result-slot and formal
+copies are current emitted cost, not permission to weaken VALUE capture or a
+claim that every such instruction is semantically necessary. General argument
+copy elision remains deferred under RECV.
+An exact scalar literal SET can encode its source directly, without a literal
+register or its separate TRACE `L` event. Source spans and the surrounding
+value/assignment events remain; this is an accepted TRACE presentation
+difference from the former LOAD-plus-store sequence.
+The exact boundary is owned by
+[attribute access](attribute_access_keyhole_approach.md).
+
 ## 4.1 Argument Copy Semantics
 
 The VM calling convention is register-by-reference for all procedure calls. User-visible pass-by-value is therefore implemented by the compiler and emitter, not by the VM itself.
@@ -176,6 +199,7 @@ The VM calling convention is register-by-reference for all procedure calls. User
 Current rules:
 
 - Implicit METHOD receivers and `ARG expose ...` formals use live selected caller storage. Explicit references/native handles retain their declared sharing semantics.
+- Indexed METHOD receivers, including class-array elements, use the same captured-locator materializer as EXPOSE. Converted selectors execute once before user actuals; the captured storage reference binds the inline receiver through scoped LINKREF/UNLINK. Scoped value formals do not justify copying that selected receiver. Direct symbols and object slots retain their alias/link paths; evaluated owned receiver results and explicit dereferences retain their existing capture/binding semantics.
 - Plain VALUE actuals retain independent evaluated values before later actuals or callee effects can change the source. Fresh owned results may already supply that capture.
 - `mark_const_args()` in [`compiler/rxcp_opt.c`](../rxcp_opt.c) supplies the `is_const_arg` effect hint. It does not authorize borrowing caller storage or sharing ingress under the current lowering.
 - Plain VALUE formals use private local storage even when read-only. The `ARG` emitter in [`compiler/rxcpemit.c`](../rxcpemit.c) retains COPY/SWAP ingress; the existing scalar overwrite-before-first-read proof may omit an unused ingress copy.
@@ -212,6 +236,17 @@ VALUE argument slots are reserved before evaluating descendants and remain
 disjoint from caller-visible symbols. Each converted actual is captured before
 the next actual executes. LIVE actuals retain their once-selected storage,
 using existing balanced LINK/UNLINK where a physical call slot needs it.
+
+Call results must remain outside a counted window that carries LIVE actuals
+until its borrowed slots are unlinked: RETURN assigns before that cleanup.
+`call_result_needs_private_register()` shares the emitter's existing fixed-call
+and direct-operation decisions with register planning. After resolving deferred
+actual bindings, the allocator reserves the result before releasing the window,
+including when Boolean, assignment or default-result placement was deferred.
+Dynamic dispatch retains its private selection/result cell. Fixed calls and
+all-VALUE counted calls keep their existing safe late-placement opportunities.
+`deferred_live_call` checks both executing Boolean paths and retained receiver
+contents against an independently authored counted-call target.
 
 The serialized forms require RXBIN 007 feature bit
 `RXBIN007_FEATURE_FIXED_CALLS`. RXAS/RXLINK derive that bit from the emitted

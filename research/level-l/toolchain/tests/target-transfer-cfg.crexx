@@ -231,6 +231,91 @@ outputfootprints: procedure = .int
   failures = failures + check(rejected.status() = 'invalid','intrinsic external completeness cannot become a callback observation claim')
   return failures
 
+/* One literal GET and one register-index SET independently specify the
+ * selected-child address and ordered component/status effects. */
+typedattributes: procedure = .int
+  failures = 0; i = .int; mode = .int; addressid = .int; reads = .int; observes = .int
+  writes = .int; flagreads = .int; flagwrites = .int; firstread = .int; firstwrite = .int; incoming = .int
+  selected = .lltargettransfer..refview
+  catalog = .llrxascatalog..catalog()
+  getter = catalog.find('sgetattr1','RIR'); setter = catalog.find('ssetattr1','RRR')
+  integer = catalog.find('isetattr1','RIR'); scalar = catalog.find('icopy','RR')
+  failures = failures + check(getter > 664 & setter > 664 & integer = 406,'typed attribute forms append without replacing the existing integer setter')
+  failures = failures + check(catalog.attributekind(getter) = 1 & catalog.attributeobject(getter) = 3 & catalog.attributeindex(getter) = 2 & catalog.attributevalue(getter) = 1,'generated GET selectors retain destination,index,object order')
+  failures = failures + check(catalog.attributekind(setter) = 2 & catalog.attributeobject(setter) = 1 & catalog.attributeindex(setter) = 2 & catalog.attributevalue(setter) = 3,'generated SET selectors retain object,index,source order')
+  failures = failures + check(catalog.attributecomponent(getter) = 4 & catalog.attributecomponent(setter) = 4 & catalog.attributeflags(getter) = 15363 & catalog.attributeflags(setter) = 15363,'string projection carries UTF validity/count and normalization facts only')
+  failures = failures + check(catalog.attributecomponent(integer) = 1 & catalog.attributeflags(integer) = 0 & catalog.attributekind(scalar) = 0 & catalog.attributekind(-1) = 0,'integer and unrelated operations do not acquire string or child effects')
+  draft = .lltarget..draft('typed.attribute.effects','fixture:typed.attribute.effects',0)
+  at = draft.synthetic('independent child address and status oracle')
+  root = draft.procedure('main',3,at)
+  ignored = emittwo(root,'setattrs',root.reg('r',1),.lltarget..operand.integer(1),at)
+  ignored = emittwo(root,'load',root.reg('r',2),.lltarget..operand.integer(1),at)
+  fields = .object[]; fields[1] = root.reg('r',1) as .object; fields[2] = .lltarget..operand.integer(1) as .object
+  fields[3] = .lltarget..operand.string('seed' as .binary) as .object
+  ignored = root.emit('ssetattr1',fields,at)
+  fields[1] = root.reg('r',0) as .object; fields[3] = root.reg('r',1) as .object
+  operations = .int[]; operations[1] = root.emit('sgetattr1',fields,at)
+  fields[1] = root.reg('r',1) as .object; fields[2] = root.reg('r',2) as .object; fields[3] = root.reg('r',0) as .object
+  operations[2] = root.emit('ssetattr1',fields,at)
+  ignored = emitone(root,'ret',.lltarget..operand.integer(0),at)
+  source = draft.finish(); failures = failures + check(source.valid(),'typed child effect source is valid ordinary RXAS')
+  if source.valid() = 0 then return failures
+  profile = .lltargettransfer..profile(reference source)
+  failures = failures + check(profile.status() = 'ok','typed child operational profile seals')
+  if profile.status() <> 'ok' then do; say profile.message(); return failures; end
+  do mode = 1 to 2
+    row = profile.instruction(operations[mode]); addressid = 0
+    do i = 1 to row.references()
+      selected = row.ref(i)
+      if selected.kind() <> 'address' then iterate
+      failures = failures + check(addressid = 0 & selected.addresskind() = 'attribute1','one selected child uses the shared one-based address owner')
+      addressid = selected.id(); base = profile.ref(selected.baseid())
+      expected = 3; if mode = 2 then expected = 1
+      failures = failures + check(base.operandordinal() = expected,'child address names the actual container operand ' || mode)
+      if mode = 1 then do
+        literal = selected.selectorvalue()
+        failures = failures + check(selected.selectorkind() = 'literal' & literal.kind() = 'I' & literal.index() = 1,'GET literal selector is captured without a pointer binding')
+      end
+      else do
+        index = profile.ref(selected.selectorid())
+        failures = failures + check(selected.selectorkind() = 'reference' & index.operandordinal() = 2,'SET register selector retains its integer input')
+      end
+    end
+    failures = failures + check(addressid > 0,'typed access publishes its hidden child reference ' || mode)
+    if addressid = 0 then iterate
+    reads = 0; observes = 0; writes = 0; flagreads = 0; flagwrites = 0; firstread = 0; firstwrite = 0; incoming = 0
+    do i = 1 to row.actions()
+      action = row.action(i)
+      failures = failures + check(action.kind() <> 'link' & action.kind() <> 'unlink' & action.kind() <> 'swap' & action.kind() <> 'clear','typed transfer does not change bindings or clear other facets')
+      if action.subject() = 0 then iterate
+      selected = profile.ref(action.subject())
+      if action.effectkind() = 'read' & selected.kind() = 'explicit' then incoming = i
+      if action.effectkind() = 'write' & action.path() = 'failure' then failures = failures + check(0,'strict bounds failure has no component writes')
+      if action.subject() = addressid then do
+        if action.kind() = 'flagmask' then do
+          failures = failures + check(action.flagmask() = 15363,'child status effects preserve all non-string flags')
+          if action.flagoperation() = 'read' | action.flagoperation() = 'observe' then flagreads = flagreads + 1
+          if action.flagoperation() = 'flagwrite' then flagwrites = flagwrites + 1
+        end
+        else if action.domain() > 0 then do
+          domain = profile.domain(action.domain())
+          failures = failures + check(domain.kind() = 'component' & domain.nativebit() = 4,'child payload effects select only the string component')
+          if action.kind() = 'read' then do; reads = reads + 1; firstread = i; end
+          if action.kind() = 'observe' then observes = observes + 1
+          if action.kind() = 'write' then do
+            writes = writes + 1; firstwrite = i
+            failures = failures + check(action.certainty() = 'must' & action.path() = 'normal','successful child SET overwrites its component')
+          end
+        end
+      end
+      else if mode = 1 & action.kind() = 'write' & selected.operandordinal() = 1 then firstwrite = i
+      else if mode = 2 & action.kind() = 'write' then failures = failures + check(0,'SET does not invent a direct container scalar write')
+    end
+    if mode = 1 then failures = failures + check(reads = 1 & observes = 1 & flagreads = 2 & flagwrites = 0 & writes = 0 & firstread > 0 & firstwrite > firstread,'GET observes the selected child before its destination overwrite')
+    else failures = failures + check(reads = 0 & observes = 0 & flagreads = 0 & flagwrites = 1 & writes = 1 & firstwrite > incoming,'SET captures explicit index/source reads before changing the selected child')
+  end
+  return failures
+
 main: procedure = .int
   failures = 0; i = .int; normal = .int; exceptional = .int; synthetic = .int
   original = .lltarget..module; copied = .lltarget..module; changed = .lltarget..module
@@ -338,5 +423,6 @@ main: procedure = .int
   failures = failures + outputfootprints()
   failures = failures + ordinalstreams()
   failures = failures + domaincontracts(reference original)
+  failures = failures + typedattributes()
   say 'TARGET_TRANSFER_CFG|failures=' || failures
   return failures

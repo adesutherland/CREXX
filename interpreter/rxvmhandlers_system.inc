@@ -2144,3 +2144,273 @@ RXVM_HANDLER(RESERVED_664,
     SET_SIGNAL(RXSIGNAL_UNKNOWN_INSTRUCTION);
     DISPATCH;
 )
+
+RXVM_HANDLER(IGETATTR1_REG_INT_REG, VM_ADVANCE(3);
+    {
+        rxinteger index = INT_OP(2);
+        value *object = REG_OP(3);
+        value *selected;
+        if (index < 1 || (uint64_t)index > object->num_attributes) {
+            SET_SIGNAL(RXSIGNAL_OUT_OF_RANGE);
+            DISPATCH;
+        }
+        selected = object->attributes[(size_t)index - 1u];
+        rxinteger source = selected->int_value;
+        REG_OP(1)->int_value = source;
+    }
+    DISPATCH;
+)
+
+RXVM_HANDLER(IGETATTR1_REG_REG_REG, VM_ADVANCE(3);
+    {
+        rxinteger index = REG_OP(2)->int_value;
+        value *object = REG_OP(3);
+        value *selected;
+        if (index < 1 || (uint64_t)index > object->num_attributes) {
+            SET_SIGNAL(RXSIGNAL_OUT_OF_RANGE);
+            DISPATCH;
+        }
+        selected = object->attributes[(size_t)index - 1u];
+        rxinteger source = selected->int_value;
+        REG_OP(1)->int_value = source;
+    }
+    DISPATCH;
+)
+
+RXVM_HANDLER(FGETATTR1_REG_INT_REG, VM_ADVANCE(3);
+    {
+        rxinteger index = INT_OP(2);
+        value *object = REG_OP(3);
+        value *selected;
+        if (index < 1 || (uint64_t)index > object->num_attributes) {
+            SET_SIGNAL(RXSIGNAL_OUT_OF_RANGE);
+            DISPATCH;
+        }
+        selected = object->attributes[(size_t)index - 1u];
+        double source = selected->float_value;
+        REG_OP(1)->float_value = source;
+    }
+    DISPATCH;
+)
+
+RXVM_HANDLER(FGETATTR1_REG_REG_REG, VM_ADVANCE(3);
+    {
+        rxinteger index = REG_OP(2)->int_value;
+        value *object = REG_OP(3);
+        value *selected;
+        if (index < 1 || (uint64_t)index > object->num_attributes) {
+            SET_SIGNAL(RXSIGNAL_OUT_OF_RANGE);
+            DISPATCH;
+        }
+        selected = object->attributes[(size_t)index - 1u];
+        double source = selected->float_value;
+        REG_OP(1)->float_value = source;
+    }
+    DISPATCH;
+)
+
+RXVM_HANDLER(SGETATTR1_REG_INT_REG, VM_ADVANCE(3);
+    {
+        rxinteger index = INT_OP(2);
+        value *object = REG_OP(3);
+        value *selected;
+        if (index < 1 || (uint64_t)index > object->num_attributes) {
+            SET_SIGNAL(RXSIGNAL_OUT_OF_RANGE);
+            DISPATCH;
+        }
+        selected = object->attributes[(size_t)index - 1u];
+        copy_string_component(REG_OP(1), selected);
+    }
+    DISPATCH;
+)
+
+RXVM_HANDLER(SGETATTR1_REG_REG_REG, VM_ADVANCE(3);
+    {
+        rxinteger index = REG_OP(2)->int_value;
+        value *object = REG_OP(3);
+        value *selected;
+        if (index < 1 || (uint64_t)index > object->num_attributes) {
+            SET_SIGNAL(RXSIGNAL_OUT_OF_RANGE);
+            DISPATCH;
+        }
+        selected = object->attributes[(size_t)index - 1u];
+        copy_string_component(REG_OP(1), selected);
+    }
+    DISPATCH;
+)
+
+RXVM_HANDLER(ISETATTR1_REG_REG_REG, VM_ADVANCE(3);
+    {
+        rxinteger index = REG_OP(2)->int_value;
+        value *object = REG_OP(1);
+        rxinteger source = REG_OP(3)->int_value;
+        value *selected;
+        if (index < 1 || (uint64_t)index > object->num_attributes) {
+            SET_SIGNAL(RXSIGNAL_OUT_OF_RANGE);
+            DISPATCH;
+        }
+        selected = object->attributes[(size_t)index - 1u];
+        selected->int_value = source;
+    }
+    DISPATCH;
+)
+
+RXVM_HANDLER(ISETATTR1_REG_INT_INT, VM_ADVANCE(3);
+    {
+        rxinteger index = INT_OP(2);
+        value *object = REG_OP(1);
+        rxinteger source = INT_OP(3);
+        value *selected;
+        if (index < 1 || (uint64_t)index > object->num_attributes) {
+            SET_SIGNAL(RXSIGNAL_OUT_OF_RANGE);
+            DISPATCH;
+        }
+        selected = object->attributes[(size_t)index - 1u];
+        selected->int_value = source;
+    }
+    DISPATCH;
+)
+
+RXVM_HANDLER(ISETATTR1_REG_REG_INT, VM_ADVANCE(3);
+    {
+        rxinteger index = REG_OP(2)->int_value;
+        value *object = REG_OP(1);
+        rxinteger source = INT_OP(3);
+        value *selected;
+        if (index < 1 || (uint64_t)index > object->num_attributes) {
+            SET_SIGNAL(RXSIGNAL_OUT_OF_RANGE);
+            DISPATCH;
+        }
+        selected = object->attributes[(size_t)index - 1u];
+        selected->int_value = source;
+    }
+    DISPATCH;
+)
+
+RXVM_HANDLER(FSETATTR1_REG_INT_REG, VM_ADVANCE(3);
+    {
+        rxinteger index = INT_OP(2);
+        value *object = REG_OP(1);
+        double source = REG_OP(3)->float_value;
+        value *selected;
+        if (index < 1 || (uint64_t)index > object->num_attributes) {
+            SET_SIGNAL(RXSIGNAL_OUT_OF_RANGE);
+            DISPATCH;
+        }
+        selected = object->attributes[(size_t)index - 1u];
+        selected->float_value = source;
+    }
+    DISPATCH;
+)
+
+RXVM_HANDLER(FSETATTR1_REG_REG_REG, VM_ADVANCE(3);
+    {
+        rxinteger index = REG_OP(2)->int_value;
+        value *object = REG_OP(1);
+        double source = REG_OP(3)->float_value;
+        value *selected;
+        if (index < 1 || (uint64_t)index > object->num_attributes) {
+            SET_SIGNAL(RXSIGNAL_OUT_OF_RANGE);
+            DISPATCH;
+        }
+        selected = object->attributes[(size_t)index - 1u];
+        selected->float_value = source;
+    }
+    DISPATCH;
+)
+
+RXVM_HANDLER(FSETATTR1_REG_INT_FLOAT, VM_ADVANCE(3);
+    {
+        rxinteger index = INT_OP(2);
+        value *object = REG_OP(1);
+        double source = FLOAT_OP(3);
+        value *selected;
+        if (index < 1 || (uint64_t)index > object->num_attributes) {
+            SET_SIGNAL(RXSIGNAL_OUT_OF_RANGE);
+            DISPATCH;
+        }
+        selected = object->attributes[(size_t)index - 1u];
+        selected->float_value = source;
+    }
+    DISPATCH;
+)
+
+RXVM_HANDLER(FSETATTR1_REG_REG_FLOAT, VM_ADVANCE(3);
+    {
+        rxinteger index = REG_OP(2)->int_value;
+        value *object = REG_OP(1);
+        double source = FLOAT_OP(3);
+        value *selected;
+        if (index < 1 || (uint64_t)index > object->num_attributes) {
+            SET_SIGNAL(RXSIGNAL_OUT_OF_RANGE);
+            DISPATCH;
+        }
+        selected = object->attributes[(size_t)index - 1u];
+        selected->float_value = source;
+    }
+    DISPATCH;
+)
+
+RXVM_HANDLER(SSETATTR1_REG_INT_REG, VM_ADVANCE(3);
+    {
+        rxinteger index = INT_OP(2);
+        value *object = REG_OP(1);
+        const value *source = REG_OP(3);
+        value *selected;
+        if (index < 1 || (uint64_t)index > object->num_attributes) {
+            SET_SIGNAL(RXSIGNAL_OUT_OF_RANGE);
+            DISPATCH;
+        }
+        selected = object->attributes[(size_t)index - 1u];
+        copy_string_component(selected, source);
+    }
+    DISPATCH;
+)
+
+RXVM_HANDLER(SSETATTR1_REG_REG_REG, VM_ADVANCE(3);
+    {
+        rxinteger index = REG_OP(2)->int_value;
+        value *object = REG_OP(1);
+        const value *source = REG_OP(3);
+        value *selected;
+        if (index < 1 || (uint64_t)index > object->num_attributes) {
+            SET_SIGNAL(RXSIGNAL_OUT_OF_RANGE);
+            DISPATCH;
+        }
+        selected = object->attributes[(size_t)index - 1u];
+        copy_string_component(selected, source);
+    }
+    DISPATCH;
+)
+
+RXVM_HANDLER(SSETATTR1_REG_INT_STRING, VM_ADVANCE(3);
+    {
+        rxinteger index = INT_OP(2);
+        value *object = REG_OP(1);
+        const string_constant *source = CONSTSTRING_OP(3);
+        value *selected;
+        if (index < 1 || (uint64_t)index > object->num_attributes) {
+            SET_SIGNAL(RXSIGNAL_OUT_OF_RANGE);
+            DISPATCH;
+        }
+        selected = object->attributes[(size_t)index - 1u];
+        copy_const_string_component(selected, source);
+    }
+    DISPATCH;
+)
+
+RXVM_HANDLER(SSETATTR1_REG_REG_STRING, VM_ADVANCE(3);
+    {
+        rxinteger index = REG_OP(2)->int_value;
+        value *object = REG_OP(1);
+        const string_constant *source = CONSTSTRING_OP(3);
+        value *selected;
+        if (index < 1 || (uint64_t)index > object->num_attributes) {
+            SET_SIGNAL(RXSIGNAL_OUT_OF_RANGE);
+            DISPATCH;
+        }
+        selected = object->attributes[(size_t)index - 1u];
+        copy_const_string_component(selected, source);
+    }
+    DISPATCH;
+)

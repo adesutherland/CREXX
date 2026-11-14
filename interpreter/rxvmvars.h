@@ -1761,6 +1761,42 @@ RX_INLINE void copy_string_value(value *dest, value *source) {
     copy_string_normalization_certificates(dest, source);
 }
 
+/* String-component transport preserves all non-string facets, including the
+ * destination object's initialization marker and reference/native ownership. */
+RX_INLINE void copy_string_component(value *dest, const value *source) {
+    uint32_t flags;
+    if (dest == source) return;
+    flags = source->status.all_type_flags & RXFLAG_STRING_COMPONENT_MASK;
+    RXVM_PROFILE_RECORD_VALUE(RXVM_PROFILE_VALUE_STRING_COPY, source);
+    prep_string_buffer_metric(dest, source->string_length);
+    if (source->string_length)
+        memcpy(dest->string_value, source->string_value, source->string_length);
+#ifndef NUTF8
+    dest->string_chars = source->string_chars;
+#endif
+    string_cache_reset(dest);
+    dest->status.all_type_flags =
+            (dest->status.all_type_flags & ~RXFLAG_STRING_COMPONENT_MASK) | flags;
+}
+
+RX_INLINE void copy_const_string_component(value *dest,
+                                            const string_constant *source) {
+    uint32_t flags = 0;
+    rxvm_string_metric length =
+            rxvm_value_narrow_string_metric_or_fail(source->string_len);
+    prep_string_buffer_metric(dest, length);
+    if (length) memcpy(dest->string_value, source->string, length);
+#ifndef NUTF8
+    dest->string_chars = (rxvm_string_metric)source->string_chars;
+    flags = RXFLAG_VM_UTF8_VALID | RXFLAG_VM_UTF8_COUNT_VALID;
+    if (source->string_chars == source->string_len)
+        flags |= RXFLAG_LANG_NORMAL_FORM_MASK;
+#endif
+    string_cache_reset(dest);
+    dest->status.all_type_flags =
+            (dest->status.all_type_flags & ~RXFLAG_STRING_COMPONENT_MASK) | flags;
+}
+
 /* Copy binary payload only. Public/compiler/library status flags are not copied. */
 RX_INLINE void copy_binary_value(value *dest, value *source) {
     if (dest == source) return;

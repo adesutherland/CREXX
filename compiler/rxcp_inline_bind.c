@@ -694,7 +694,10 @@ static int inline_is_class_attribute_receiver_location(ASTNode *node) {
 static int inline_is_locator_receiver_location(ASTNode *node) {
     if (!inline_is_supported_ref_actual(node)) return 0;
     if (!node->child) return 0;
-    return !inline_symbol_is_class_attribute(node->symbolNode->symbol);
+    /* Indexed class attributes select caller storage too. The shared locator
+     * materializer retains their authored receiver scope while capturing each
+     * converted index once; scoped user actuals must not snapshot the cell. */
+    return 1;
 }
 
 
@@ -1037,6 +1040,33 @@ static ASTNode *inline_scope_callable_association(Scope *scope) {
 static Symbol *inline_find_instance_symbol(ASTNode *proc_def,
                                            InlineCloneState *state);
 
+static ASTNode *inline_materialize_locator_capture_clone(Context *context,
+                                                          ASTNode *source_node,
+                                                          Scope *expression_scope,
+                                                          void *user_data) {
+    return inline_clone_subtree_in_scope(context, source_node,
+                                         (InlineCloneState *)user_data,
+                                         expression_scope);
+}
+
+static int inline_capture_actual_locator(Context *context,
+                                          ASTNode *instr_list,
+                                          Scope *storage_scope,
+                                          ASTNode *actual,
+                                          const char *prefix,
+                                          InlineCloneState *state,
+                                          RxcpRemapCapturedLocator *locator) {
+    Scope *expression_scope = inline_find_callsite_instance_scope(actual);
+
+    if (!expression_scope) expression_scope = actual->scope ? actual->scope : storage_scope;
+    return rxcp_remap_capture_locator_once(context, instr_list, storage_scope,
+                                           expression_scope,
+                                           inline_scope_callable_association(expression_scope),
+                                           actual, prefix,
+                                           inline_materialize_locator_capture_clone,
+                                           state, locator);
+}
+
 static int inline_capture_locator_method_receiver_reference(
         Context *context,
         ASTNode *instr_list,
@@ -1051,12 +1081,11 @@ static int inline_capture_locator_method_receiver_reference(
 
     if (!context || !instr_list || !inline_scope || !receiver || !clone_state)
         return 0;
-    if (!rxcp_remap_capture_locator_once(context,
+    if (!inline_capture_actual_locator(context,
                                          instr_list,
                                          inline_scope,
                                          receiver,
                                          "__inline_receiver_ref",
-                                         inline_materialize_capture_clone,
                                          clone_state,
                                          &clone_state->method_receiver_locator)) {
         return 0;
@@ -1746,12 +1775,11 @@ static int inline_capture_ref_entry(Context *context,
     memset(entry, 0, sizeof(*entry));
     entry->formal_symbol = formal_symbol;
 
-    return rxcp_remap_capture_locator_once(context,
+    return inline_capture_actual_locator(context,
                                            instr_list,
                                            inline_scope,
                                            actual_arg,
                                            prefix,
-                                           inline_materialize_capture_clone,
                                            state,
                                            &entry->locator);
 }

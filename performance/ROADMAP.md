@@ -699,14 +699,16 @@ are recorded here or appeared in the completed programme ledger:
   steady-state cost comparisons under the existing first-verdict gate, covering
   both concrete VMs and installed consumers. No gain is claimed; this entry
   approves no implementation, format or architecture change.
-- `PERF-ISA-01`: file-I/O call migration and measured RXAS instruction-family
-  review remain design studies; no opcode or RXBIN change follows from the old
-  ledger alone. The user selected the
+- `PERF-ISA-01`: file-I/O call migration remains a design study. The user selected the
   [typed attribute-access direction](NR-09-MAPPING-REGISTER.md#perf-isa-01--typed-attribute-access-direction)
   after the actual-tool performance repair, with exact contract review before
-  product edits. The existing
+  product edits. The shared typed family, compiler emission and selected
+  integration/QA are qualified for local delivery after the accepted revised
+  focused Release gate. Full-family L1/L2 optimization remains outside that
+  bounded qualification. The existing
   [RECV action](../research/level-l/toolchain/PLAN.md#current-action--receiver-and-argument-semantics)
-  owns the ordered work; no speedup is established by recording it.
+  owns the ordered work. This bounded verdict establishes no general throughput
+  or memory readiness, and general argument-copy elision remains deferred.
 - `PERF-JIT-01`: MIR/JIT/LLVM-style backend research. This remains exploratory
   and outside the interpreter and bytecode release contract.
 - `RXAS-MAINT-01`: proposed incremental proof/typed-plan/application

@@ -6,7 +6,7 @@
 .meta "inline_test_object_const_arg_mutation.box.name"="b" ".string" .attr 1
 .globals=0
 
-main() .locals=7
+main() .locals=6
    .meta "inline_test_object_const_arg_mutation.main"="b" ".int" main() ""
    .srcstep 24 24 17 "inline_test_object_const_arg_mutation.crexx" 3 1 23 "main: procedure = .int"
    numsci 18,1,1
@@ -29,9 +29,7 @@ main() .locals=7
    .traceevent "A" 6 "R" "S" "r" 2 6 6 0 "initial" ""
    .srcstep 7 7 17 "inline_test_object_const_arg_mutation.crexx" 21 5 19 "    name = initial"
    .traceevent "V" 6 "R" "S" "r" 2 7 7 0 "initial" ""
-   linkattr1 r4,r3,1
-   scopy r4,r2
-   unlink r4
+   ssetattr1 r3,1,r2
    .srcstep 8 8 33 "inline_test_object_const_arg_mutation.crexx" 22 5 11 "    return"
    .traceevent "V" 6 "R" "O" "r" 3 8 8 0 "§factory" ""
    copy r0,r3
@@ -39,28 +37,26 @@ main() .locals=7
    .srcstep 17 17 17 "inline_test_object_const_arg_mutation.crexx" 6 3 22 "  call mutateBox(box)"
    .srcstep 10 10 33 "inline_test_object_const_arg_mutation.crexx" 6 18 21 "  call mutateBox(box)"
    .traceevent "V" 6 "R" "O" "r" 0 10 10 0 "box" ""
-   copy r5,r0
-   .traceevent "A" 6 "R" "O" "r" 5 10 10 0 "__inline_value_arg_12_0" ""
+   copy r4,r0
+   .traceevent "A" 6 "R" "O" "r" 4 10 10 0 "__inline_value_arg_12_0" ""
    .srcstep 11 11 6 "inline_test_object_const_arg_mutation.crexx" 12 7 12 "  arg value = .Box"
-   .traceevent "V" 6 "R" "O" "r" 5 0 0 0 "__inline_value_arg_12_0" ""
-   move r6,r5
+   .traceevent "V" 6 "R" "O" "r" 4 0 0 0 "__inline_value_arg_12_0" ""
+   move r5,r4
    .srcstep 16 16 17 "inline_test_object_const_arg_mutation.crexx" 13 3 32 "  call value.setName(\"changed\")"
    .srcstep 12 12 33 "inline_test_object_const_arg_mutation.crexx" 13 22 31 "  call value.setName(\"changed\")"
-   load r4,"changed"
-   .traceevent "L" 4 "R" "S" "r" 4 12 12 0 "" ""
-   .traceevent "A" 6 "R" "S" "r" 4 12 12 0 "__inline_value_arg_31_0" ""
+   load r2,"changed"
+   .traceevent "L" 4 "R" "S" "r" 2 12 12 0 "" ""
+   .traceevent "A" 6 "R" "S" "r" 2 12 12 0 "__inline_value_arg_31_0" ""
    .srcstep 13 13 6 "inline_test_object_const_arg_mutation.crexx" 24 3 26 "  setName: method = .void"
-   .traceevent "V" 6 "R" "O" "r" 6 0 0 0 "§this" ""
-   assertinitialized r6
+   .traceevent "V" 6 "R" "O" "r" 5 0 0 0 "§this" ""
+   assertinitialized r5
    .srcstep 14 14 33 "inline_test_object_const_arg_mutation.crexx" 25 9 13 "    arg next = .string"
-   .traceevent "V" 6 "R" "S" "r" 4 14 14 0 "__inline_value_arg_31_0" ""
-   scopy r2,r4
-   .traceevent "A" 6 "R" "S" "r" 2 14 14 0 "next" ""
-   .srcstep 15 15 17 "inline_test_object_const_arg_mutation.crexx" 26 5 16 "    name = next"
-   .traceevent "V" 6 "R" "S" "r" 2 15 15 0 "next" ""
-   linkattr1 r1,r6,1
+   .traceevent "V" 6 "R" "S" "r" 2 14 14 0 "__inline_value_arg_31_0" ""
    scopy r1,r2
-   unlink r1
+   .traceevent "A" 6 "R" "S" "r" 1 14 14 0 "next" ""
+   .srcstep 15 15 17 "inline_test_object_const_arg_mutation.crexx" 26 5 16 "    name = next"
+   .traceevent "V" 6 "R" "S" "r" 1 15 15 0 "next" ""
+   ssetattr1 r5,1,r1
    .srcstep 21 21 17 "inline_test_object_const_arg_mutation.crexx" 7 3 18 "  say box.getName()"
    .meta "inline_test_object_const_arg_mutation.main.box"="b" ".box" r0
    .srcstep 20 20 17 "inline_test_object_const_arg_mutation.crexx" 7 7 10 "  say box.getName()"
@@ -68,10 +64,8 @@ main() .locals=7
    .traceevent "V" 6 "R" "O" "r" 0 21 21 0 "§this" ""
    assertinitialized r0
    .srcstep 19 19 17 "inline_test_object_const_arg_mutation.crexx" 30 5 16 "    return name"
-   linkattr1 r4,r0,1
-   .traceevent "V" 6 "R" "S" "r" 4 21 21 0 "name" ""
-   scopy r2,r4
-   unlink r4
+   sgetattr1 r2,1,r0
+   .traceevent "V" 6 "R" "S" "r" 2 21 21 0 "name" ""
 l131bexprend:
    say r2
    .srcstep 22 22 17 "inline_test_object_const_arg_mutation.crexx" 8 3 56 "  say \"Object const-arg mutation inline test finished.\""
@@ -80,7 +74,7 @@ l131bexprend:
    ret 0
    .meta "inline_test_object_const_arg_mutation.main.box"
 
-§inline_test_object_const_arg_mutation.box.§factory() .locals=3
+§inline_test_object_const_arg_mutation.box.§factory() .locals=2
    .meta "inline_test_object_const_arg_mutation.box.§factory"="b" ".inline_test_object_const_arg_mutation..box" §inline_test_object_const_arg_mutation.box.§factory() "initial=.string"
    .srcstep 35 35 17 "inline_test_object_const_arg_mutation.crexx" 19 3 13 "  *: factory"
    null r1
@@ -98,16 +92,14 @@ l42c:
 l42d:
    .srcstep 33 33 17 "inline_test_object_const_arg_mutation.crexx" 21 5 19 "    name = initial"
    .traceevent "V" 6 "R" "S" "r" 0 33 33 0 "initial" ""
-   linkattr1 r2,r1,1
-   scopy r2,r0
-   unlink r2
+   ssetattr1 r1,1,r0
    .srcstep 34 34 17 "inline_test_object_const_arg_mutation.crexx" 22 5 11 "    return"
    .traceevent "V" 6 "R" "O" "r" 1 34 34 0 "§factory" ""
    ret r1
    .meta "inline_test_object_const_arg_mutation.box.§factory.initial"
    .meta "inline_test_object_const_arg_mutation.box.§factory.§factory"
 
-§inline_test_object_const_arg_mutation.box.setname() .locals=3
+§inline_test_object_const_arg_mutation.box.setname() .locals=2
    .meta "inline_test_object_const_arg_mutation.box.setname"="b" ".void" §inline_test_object_const_arg_mutation.box.setname() "next=.string"
    .srcstep 39 39 17 "inline_test_object_const_arg_mutation.crexx" 24 3 26 "  setName: method = .void"
    assertinitialized a1
@@ -123,9 +115,7 @@ l52c:
 l52d:
    .srcstep 37 37 17 "inline_test_object_const_arg_mutation.crexx" 26 5 16 "    name = next"
    .traceevent "V" 6 "R" "S" "r" 0 37 37 0 "next" ""
-   linkattr1 r2,a1,1
-   scopy r2,r0
-   unlink r2
+   ssetattr1 a1,1,r0
    .srcstep 38 38 17 "inline_test_object_const_arg_mutation.crexx" 27 5 11 "    return"
    ret
    .meta "inline_test_object_const_arg_mutation.box.setname.next"
@@ -138,7 +128,7 @@ l52d:
    numsci 18,1,1
    .srcstep 40 40 17 "inline_test_object_const_arg_mutation.crexx" 30 5 16 "    return name"
    .meta "inline_test_object_const_arg_mutation.box.getname.§this"="b" ".box" a1
-   linkattr1 r1,a1,1
+   sgetattr1 r1,1,a1
    .traceevent "V" 6 "R" "S" "r" 1 40 40 0 "name" ""
    ret r1
    .meta "inline_test_object_const_arg_mutation.box.getname.§this"

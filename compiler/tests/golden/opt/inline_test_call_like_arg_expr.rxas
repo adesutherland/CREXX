@@ -89,16 +89,15 @@ l136bexprend:
    icopy r9,r10
    .traceevent "A" 6 "R" "I" "r" 9 23 23 0 "amount" ""
    .srcstep 24 24 17 "inline_test_call_like_arg_expr.crexx" 26 5 24 "    return val + amount"
-   linkattr1 r8,r0,1
+   igetattr1 r8,1,r0
    .traceevent "V" 6 "R" "I" "r" 8 26 26 0 "val" ""
    .traceevent "V" 6 "R" "I" "r" 9 26 26 0 "amount" ""
-   iadd r7,r8,r9
-   unlink r8
-   .traceevent "O" 4 "R" "I" "r" 7 26 26 0 "" ""
-   icopy r5,r7
+   iadd r8,r8,r9
+   .traceevent "O" 4 "R" "I" "r" 8 26 26 0 "" ""
+   icopy r7,r8
 l132bexprend:
-   itos r5
-   say r5
+   itos r7
+   say r7
 l8doinc:
    .srcstep 4 4 17 "inline_test_call_like_arg_expr.crexx" 5 6 7 "  do i = 1 to 3"
    inc r1
@@ -113,7 +112,7 @@ l8doend:
    .srcstep 30 30 17 "inline_test_call_like_arg_expr.crexx" 10 3 11 "  return 0"
    ret 0
 
-§inline_test_call_like_arg_expr.box.§factory() .locals=3
+§inline_test_call_like_arg_expr.box.§factory() .locals=2
    .meta "inline_test_call_like_arg_expr.box.§factory"="b" ".inline_test_call_like_arg_expr..box" §inline_test_call_like_arg_expr.box.§factory() "initialvalue=.int"
    .srcstep 37 37 17 "inline_test_call_like_arg_expr.crexx" 19 3 13 "  *: factory"
    null r1
@@ -133,7 +132,7 @@ l8doend:
    .meta "inline_test_call_like_arg_expr.box.§factory.initialvalue"
    .meta "inline_test_call_like_arg_expr.box.§factory.§factory"
 
-§inline_test_call_like_arg_expr.box.bump() .locals=4
+§inline_test_call_like_arg_expr.box.bump() .locals=3
    .meta "inline_test_call_like_arg_expr.box.bump"="b" ".int" §inline_test_call_like_arg_expr.box.bump() "amount=.int"
    .srcstep 40 40 17 "inline_test_call_like_arg_expr.crexx" 24 3 22 "  bump: method = .int"
    assertinitialized a1
@@ -143,12 +142,11 @@ l8doend:
    .meta "inline_test_call_like_arg_expr.box.bump.§this"="b" ".box" a1
    icopy r0,a2
    .srcstep 39 39 17 "inline_test_call_like_arg_expr.crexx" 26 5 24 "    return val + amount"
-   linkattr1 r2,a1,1
+   igetattr1 r2,1,a1
    .traceevent "V" 6 "R" "I" "r" 2 39 39 0 "val" ""
    .traceevent "V" 6 "R" "I" "r" 0 39 39 0 "amount" ""
-   iadd r3,r2,r0
-   unlink r2
-   .traceevent "O" 4 "R" "I" "r" 3 39 39 0 "" ""
-   ret r3
+   iadd r2,r2,r0
+   .traceevent "O" 4 "R" "I" "r" 2 39 39 0 "" ""
+   ret r2
    .meta "inline_test_call_like_arg_expr.box.bump.amount"
    .meta "inline_test_call_like_arg_expr.box.bump.§this"

@@ -130,6 +130,12 @@ clears its result before target resolution; counted and fixed forms do not.
 Fixed `CALL1` through `CALL4` require a bytecode target. The generated Level L
 catalogue projects these native contracts rather than maintaining another
 instruction admission table.
+`rxop_attribute_contract()` separately identifies strict one-based typed child
+accesses. Its generated Level L queries are `attributekind`, `attributeobject`,
+`attributeindex`, `attributevalue`, `attributecomponent` and `attributeflags`
+(appended columns 134–139). Selectors are one-based; kind is 0 outside this
+family, 1 for GET and 2 for SET. Container ATTRIBUTE_COUNT and register-index
+INTEGER reads do not stand in for the selected child's typed access.
 Shared flow reports a reached fixed call's encoded arity independently of
 pointer-identity precision. Each captured argument still reports unknown active
 storage/slot bindings when its snapshot cannot prove them. Counted windows keep
@@ -656,6 +662,29 @@ accepts an index in `0..num_attributes` (`1..num_attributes+1` for `*1`) and
 inserts before that position. Bulk delete is strict: the requested range must
 fit inside the current attributes. Passing a count of zero is a no-op, but the
 index still must be in range. Invalid ranges raise `OUT_OF_RANGE`.
+
+Typed scalar access uses `igetattr1`, `fgetattr1`, `sgetattr1`
+`destination,index,object` and `isetattr1`, `fsetattr1`, `ssetattr1`
+`object,index,source`. Indexes are integer literals or registers; SET sources
+are registers or matching typed literals. All forms check `1..num_attributes`
+before any write and raise `OUT_OF_RANGE` without growing or rebinding a slot.
+Index and source are captured before a destination can overwrite either.
+I/F access changes only the selected integer/float component. S access owns
+bytes and logical metrics, resets its private lookup cache, and transfers only
+UTF-valid/count and normalization certificates; it preserves object-init and
+all unrelated status, native/reference, numeric and child state. There is no
+whole-value cleanup or native COPY hook. Existing opcode 406 retains its
+literal-index/register-source integer execution; other forms occupy 665–681.
+
+Consumers must retain hidden child reads/writes and string-status effects.
+The native use owner currently records GET as an opaque observation, which
+can conservatively refuse optional whole-procedure cleanup. Level L profiles
+publish an `attribute1` addressed reference; unresolved addresses retain the
+selected component/flag uncertainty. Cleanup also observes its coarse
+whole-value content shadow, so unrelated whole-value edits can be retained
+even when component domains are masked. This does not imply identity,
+lifetime or native-payload exposure. Compact local/aggregate rewrites stop at
+these accesses. These are precision limits, not extra runtime effects.
 
 ### Reference Helpers
 

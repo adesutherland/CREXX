@@ -490,6 +490,22 @@ static enum native_stem_call_kind native_stem_call_kind(ASTNode *node) {
     return kind;
 }
 
+/* Counted LIVE slots can remain linked until after RETURN assigns its result.
+ * A deferred parent destination must not reuse that window. Reuse the actual
+ * call-route decision: fixed calls and direct stem operations have no borrowed
+ * window, while dynamic selection also needs a private cell before dispatch. */
+int call_result_needs_private_register(ASTNode *node) {
+    ASTNode *argument;
+
+    if (is_interface_member_call(node) || is_interface_factory_call(node)) return 1;
+    if (native_stem_call_kind(node) != NATIVE_STEM_CALL_NONE ||
+        fixed_call_eligible(node)) return 0;
+    for (argument = node->child; argument; argument = argument->sibling) {
+        if (ast_argument_passing_mode(node, argument) == AST_ARGUMENT_LIVE) return 1;
+    }
+    return 0;
+}
+
 /* All physical call routes use the same evaluation boundary. Ordinary actuals
  * own values before later actuals run; live receiver/EXPOSE selections keep
  * their existing linked storage and cleanup. */

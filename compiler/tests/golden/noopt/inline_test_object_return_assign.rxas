@@ -120,7 +120,7 @@ replaceBoxRef() .locals=3
    ret
    .meta "inline_test_object_return_assign.replaceboxref.value"
 
-§inline_test_object_return_assign.box.§factory() .locals=3
+§inline_test_object_return_assign.box.§factory() .locals=2
    .meta "inline_test_object_return_assign.box.§factory"="b" ".inline_test_object_return_assign..box" §inline_test_object_return_assign.box.§factory() "initial=.string"
    .srcstep 25 25 17 "inline_test_object_return_assign.crexx" 31 3 13 "  *: factory"
    null r1
@@ -138,9 +138,7 @@ l74c:
 l74d:
    .srcstep 23 23 17 "inline_test_object_return_assign.crexx" 33 5 19 "    name = initial"
    .traceevent "V" 6 "R" "S" "r" 0 23 23 0 "initial" ""
-   linkattr1 r2,r1,1
-   scopy r2,r0
-   unlink r2
+   ssetattr1 r1,1,r0
    .srcstep 24 24 17 "inline_test_object_return_assign.crexx" 34 5 11 "    return"
    .traceevent "V" 6 "R" "O" "r" 1 24 24 0 "§factory" ""
    ret r1
@@ -154,7 +152,7 @@ l74d:
    numsci 18,1,1
    .srcstep 26 26 17 "inline_test_object_return_assign.crexx" 37 5 16 "    return name"
    .meta "inline_test_object_return_assign.box.getname.§this"="b" ".box" a1
-   linkattr1 r1,a1,1
+   sgetattr1 r1,1,a1
    .traceevent "V" 6 "R" "S" "r" 1 26 26 0 "name" ""
    ret r1
    .meta "inline_test_object_return_assign.box.getname.§this"

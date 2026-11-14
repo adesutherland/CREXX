@@ -225,6 +225,12 @@ static void check_target_contract(const OpInfo *op) {
               "normal definition is outside conservative may-write coverage", op);
         if (rxop_effect_writes_operand(&effects, i)) {
             RxOpFlagContract flag = rxop_flag_contract(op->opcode);
+            RxOpAttributeContract attribute = rxop_attribute_contract(op->opcode);
+            unsigned int expected_components =
+                    rxop_component_write_is_known(op->opcode, i) &&
+                    rxop_component_writes(op->opcode, i) == RXOP_COMPONENT_NONE &&
+                    rxop_component_clears(op->opcode, i) == RXOP_COMPONENT_NONE
+                            ? RXOP_COMPONENT_NONE : RXOP_COMPONENT_ALL;
             uint32_t expected_flags = RXFLAG_READABLE_MASK;
             if (flag.target_operand == i + 1u) {
                 if (flag.rule == RXOP_FLAG_MASKED_READ) expected_flags = UINT32_C(0);
@@ -232,11 +238,15 @@ static void check_target_contract(const OpInfo *op) {
                     expected_flags = rxop_value_writer(op->opcode, i) == RXOP_VALUE_WRITER_SETTER
                             ? RXFLAG_READABLE_MASK : RXFLAG_PUBLIC_WRITABLE_MASK;
             }
+            /* The selected-child descriptor publishes a complete exact
+             * component/flag transfer, independently checked below for all
+             * six family members. It has no setter cleanup or native hook. */
+            if (attribute.kind == RXOP_ATTRIBUTE_GET && attribute.value_operand == i + 1u) {
+                expected_components = attribute.component;
+                expected_flags = attribute.flag_mask;
+            }
             check(rxop_component_may_writes(op->opcode, i) ==
-                      (rxop_component_write_is_known(op->opcode, i) &&
-                       rxop_component_writes(op->opcode, i) == RXOP_COMPONENT_NONE &&
-                       rxop_component_clears(op->opcode, i) == RXOP_COMPONENT_NONE
-                          ? RXOP_COMPONENT_NONE : RXOP_COMPONENT_ALL) &&
+                      expected_components &&
                       rxop_flag_may_writes(op->opcode, i) == expected_flags,
                   "explicit write lacks conservative component/flag coverage", op);
         }
@@ -557,6 +567,104 @@ static void check_abi_contracts(void) {
               !strcmp(rxop_abi_mode_name(RXOP_ABI_SCOPE_LEAVE), "scope-leave") &&
               !strcmp(rxop_abi_role_name((RxOpAbiRole)-1), "unknown"),
           "ABI absence is distinct from invalid instructions; nested rows retain their parent premise", NULL);
+}
+
+/* Handwritten family oracle: hidden child access is a typed projection, while
+ * the explicit container access reads only selection/count state. */
+static void check_typed_attribute_contracts(void) {
+    static const struct {
+        int opcode;
+        RxOpAttributeKind kind;
+        unsigned int component;
+    } cases[] = {
+        { OP_IGETATTR1_REG_INT_REG, RXOP_ATTRIBUTE_GET, RXOP_COMPONENT_INTEGER },
+        { OP_IGETATTR1_REG_REG_REG, RXOP_ATTRIBUTE_GET, RXOP_COMPONENT_INTEGER },
+        { OP_FGETATTR1_REG_INT_REG, RXOP_ATTRIBUTE_GET, RXOP_COMPONENT_FLOAT },
+        { OP_FGETATTR1_REG_REG_REG, RXOP_ATTRIBUTE_GET, RXOP_COMPONENT_FLOAT },
+        { OP_SGETATTR1_REG_INT_REG, RXOP_ATTRIBUTE_GET, RXOP_COMPONENT_STRING },
+        { OP_SGETATTR1_REG_REG_REG, RXOP_ATTRIBUTE_GET, RXOP_COMPONENT_STRING },
+        { OP_ISETATTR1_REG_INT_REG, RXOP_ATTRIBUTE_SET, RXOP_COMPONENT_INTEGER },
+        { OP_ISETATTR1_REG_REG_REG, RXOP_ATTRIBUTE_SET, RXOP_COMPONENT_INTEGER },
+        { OP_ISETATTR1_REG_INT_INT, RXOP_ATTRIBUTE_SET, RXOP_COMPONENT_INTEGER },
+        { OP_ISETATTR1_REG_REG_INT, RXOP_ATTRIBUTE_SET, RXOP_COMPONENT_INTEGER },
+        { OP_FSETATTR1_REG_INT_REG, RXOP_ATTRIBUTE_SET, RXOP_COMPONENT_FLOAT },
+        { OP_FSETATTR1_REG_REG_REG, RXOP_ATTRIBUTE_SET, RXOP_COMPONENT_FLOAT },
+        { OP_FSETATTR1_REG_INT_FLOAT, RXOP_ATTRIBUTE_SET, RXOP_COMPONENT_FLOAT },
+        { OP_FSETATTR1_REG_REG_FLOAT, RXOP_ATTRIBUTE_SET, RXOP_COMPONENT_FLOAT },
+        { OP_SSETATTR1_REG_INT_REG, RXOP_ATTRIBUTE_SET, RXOP_COMPONENT_STRING },
+        { OP_SSETATTR1_REG_REG_REG, RXOP_ATTRIBUTE_SET, RXOP_COMPONENT_STRING },
+        { OP_SSETATTR1_REG_INT_STRING, RXOP_ATTRIBUTE_SET, RXOP_COMPONENT_STRING },
+        { OP_SSETATTR1_REG_REG_STRING, RXOP_ATTRIBUTE_SET, RXOP_COMPONENT_STRING }
+    };
+    size_t i, operand;
+    check(OP_ISETATTR1_REG_INT_REG == 406 &&
+              OP_IGETATTR1_REG_INT_REG > OP_RESERVED_664 &&
+              rxop_attribute_contract(OP_ICOPY_REG_REG).kind == RXOP_ATTRIBUTE_NONE &&
+              rxop_attribute_contract(-1).kind == RXOP_ATTRIBUTE_NONE,
+          "typed attributes append opcodes and do not claim unrelated instructions", NULL);
+    for (i = 0u; i < sizeof(cases) / sizeof(cases[0]); ++i) {
+        int code = cases[i].opcode;
+        const OpInfo *op = &op_table[code];
+        RxOpAttributeContract attribute = rxop_attribute_contract(code);
+        RxOpEffects effects = rxop_effects(code);
+        RxOpSignalContract signal = rxop_execution_signal_contract(code);
+        int getter = cases[i].kind == RXOP_ATTRIBUTE_GET;
+        unsigned int object = getter ? 3u : 1u;
+        unsigned int value_operand = getter ? 1u : 3u;
+        uint32_t flag_mask = cases[i].component == RXOP_COMPONENT_STRING
+                ? RXFLAG_VM_UTF8_VALID | RXFLAG_VM_UTF8_COUNT_VALID |
+                  RXFLAG_LANG_NORMAL_FORM_MASK : 0u;
+        check(attribute.kind == cases[i].kind &&
+                  attribute.object_operand == object && attribute.index_operand == 2u &&
+                  attribute.value_operand == value_operand &&
+                  attribute.component == cases[i].component &&
+                  attribute.flag_mask == flag_mask,
+              "typed attribute selected-child projection differs from its authored contract", op);
+        check(signal.state == RXOP_SIGNAL_STATE_KNOWN &&
+                  signal.phase == RXOP_SIGNAL_PHASE_BEFORE_WRITES &&
+                  signal.static_names && !strcmp(signal.static_names, "OUT_OF_RANGE") &&
+                  signal.failure_writes == RXOP_OP_NONE &&
+                  signal.failure_component_writes == RXOP_COMPONENT_NONE &&
+                  signal.failure_context_writes == RXOP_CONTEXT_NONE &&
+                  (signal.properties & RXOP_SIGNAL_PROP_SUCCESS_STABLE),
+              "typed attribute bounds failure must precede all writes", op);
+        check(effects.state == RXOP_EFFECT_CLASSIFIED &&
+                  effects.callback_inventory_complete && !rxop_callback_obligations(code) &&
+                  !(effects.semantics & (RXOP_SEM_ALIAS_CREATE | RXOP_SEM_ALIAS_RELEASE |
+                        RXOP_SEM_REFERENCE_CREATE | RXOP_SEM_REFERENCE_RELEASE |
+                        RXOP_SEM_LIFETIME_END | RXOP_SEM_OPAQUE)) &&
+                  rxop_binding_action(code) == RXOP_BINDING_NONE &&
+                  !rxop_context_read_mask(code) && !rxop_context_write_mask(code),
+              "typed attribute transfer has no binding, native hook or numeric-context duty", op);
+        check(rxop_component_reads(code, object - 1u) == RXOP_COMPONENT_ATTRIBUTE_COUNT &&
+                  rxop_component_writes(code, object - 1u) == RXOP_COMPONENT_NONE &&
+                  rxop_component_reads(code, 1u) ==
+                        (rxop_format_operand_type(op->format, 1u) == OP_REG
+                         ? RXOP_COMPONENT_INTEGER : RXOP_COMPONENT_NONE),
+              "typed attribute root/count and register index are distinct from the selected child", op);
+        if (getter) {
+            check(rxop_component_writes(code, value_operand - 1u) == cases[i].component &&
+                      rxop_value_writer(code, value_operand - 1u) == RXOP_VALUE_WRITER_FIELD &&
+                      rxop_definition_components(code, value_operand - 1u) == RXOP_COMPONENT_NONE,
+                  "typed attribute getter replaces only the destination component", op);
+        } else {
+            check(rxop_component_reads(code, value_operand - 1u) ==
+                        (rxop_format_operand_type(op->format, value_operand - 1u) == OP_REG
+                         ? cases[i].component : RXOP_COMPONENT_NONE) &&
+                      (effects.semantics & RXOP_SEM_INDIRECT_WRITE),
+                  "typed attribute setter reads its typed source and writes through the selected child", op);
+        }
+        for (operand = 0u; operand < 3u; ++operand) {
+            check(rxop_component_clears(code, operand) == RXOP_COMPONENT_NONE,
+                  "typed attribute transfer must preserve other destination facets", op);
+            check(rxop_flag_may_reads(code, operand) ==
+                        (!getter && operand + 1u == value_operand &&
+                         rxop_format_operand_type(op->format, operand) == OP_REG ? flag_mask : 0u) &&
+                      rxop_flag_may_writes(code, operand) ==
+                        (getter && operand + 1u == value_operand ? flag_mask : 0u),
+                  "typed attribute string facts are distinct from unrelated status", op);
+        }
+    }
 }
 
 static void check_retired_inline_opcodes(void) {
@@ -1421,6 +1529,7 @@ int main(void) {
     const OpInfo *op;
 
     failures = 0;
+    check_typed_attribute_contracts();
     check_retired_inline_opcodes();
     check_value_writer_inventory();
     check_output_intrinsic_footprints();
@@ -2225,6 +2334,8 @@ int main(void) {
               signal.failure_component_writes == RXOP_COMPONENT_NONE &&
               (signal.properties & RXOP_SIGNAL_PROP_SUCCESS_STABLE) &&
               rxop_component_writes(OP_ISETATTR1_REG_INT_REG, 0) ==
+                    RXOP_COMPONENT_NONE &&
+              rxop_attribute_contract(OP_ISETATTR1_REG_INT_REG).component ==
                     RXOP_COMPONENT_INTEGER,
           "direct integer attribute store contract regression",
           &op_table[OP_ISETATTR1_REG_INT_REG]);
