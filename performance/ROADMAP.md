@@ -700,8 +700,13 @@ are recorded here or appeared in the completed programme ledger:
   both concrete VMs and installed consumers. No gain is claimed; this entry
   approves no implementation, format or architecture change.
 - `PERF-ISA-01`: file-I/O call migration and measured RXAS instruction-family
-  review. These remain post-Release-1 design studies; no opcode or RXBIN change
-  follows from the old ledger alone.
+  review remain design studies; no opcode or RXBIN change follows from the old
+  ledger alone. The user selected the
+  [typed attribute-access direction](NR-09-MAPPING-REGISTER.md#perf-isa-01--typed-attribute-access-direction)
+  after the actual-tool performance repair, with exact contract review before
+  product edits. The existing
+  [RECV action](../research/level-l/toolchain/PLAN.md#current-action--receiver-and-argument-semantics)
+  owns the ordered work; no speedup is established by recording it.
 - `PERF-JIT-01`: MIR/JIT/LLVM-style backend research. This remains exploratory
   and outside the interpreter and bytecode release contract.
 - `RXAS-MAINT-01`: proposed incremental proof/typed-plan/application

@@ -14,6 +14,31 @@ N=2/3/4 windows. Windows overlap, so counts must not be added to estimate a
 dispatch reduction. Exact current-image occurrences and operands must be
 re-mined before instruction forms are frozen.
 
+## PERF-ISA-01 — typed attribute-access direction
+
+User-proposed family: `igetattr1`, `fgetattr1`, `sgetattr1` with
+`destination,index,object`, and `isetattr1`, `fsetattr1`, `ssetattr1` with
+`object,index,source`; consider register/literal indexes and typed SET literals.
+Hypothesis: direct component access can avoid temporary LINK/copy/UNLINK work.
+The existing `isetattr1` is a strict one-based literal-index/register-source
+integer store; preserve its contract. Proposed bounds are checked before any
+write, getters never grow, and growth remains explicit through `minattrs`.
+Transfers affect only the selected component and create no LINK. Define
+evaluation/alias behavior, including destination equal to object or index and
+linked child storage, in the shared opcode/effect/signal catalogue; do not add
+an opcode-specific proof framework. The exact string bytes/metrics,
+normalization, status and private-cache contract needs review: current SCOPY
+private-flag copying is not automatically the desired new contract. Compare
+against existing `isetattr1`, `igetunlink` and private R2 copy-attribute handling
+using independent value/alias/bounds controls and current emitted consumers,
+then matched ordinary Release cost evidence. **Direction selected after the
+actual-tool regression is resolved; exact contract review precedes ISA product
+edits. No performance claim.** The existing
+[RECV action](../research/level-l/toolchain/PLAN.md#current-action--receiver-and-argument-semantics)
+owns that ordering and implementation/qualification; this ledger is not a
+second plan. The [roadmap](ROADMAP.md#candidate-detail-and-deferred-ideas) retains
+the related performance idea.
+
 ## Approved corrected production disposition
 
 Adrian approved the overlap-corrected disposition on 2026-07-19. The
