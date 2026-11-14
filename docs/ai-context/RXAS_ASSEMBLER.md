@@ -3,15 +3,39 @@
 The `rxas` assembler is responsible for translating human-readable Intermediate Representation (IR) assembly (`.rxas`) into packed executable bytecode (`.rxbin`) consumed by the `rxvm` interpreter.
 
 The separate optional research command `llrxas` implements the current public
-RXAS syntax with optimization OFF. It uses the prepared Level L grammar and
+RXAS syntax, defaulting to optimization OFF. It uses the prepared Level L grammar and
 generated opcode catalogue, preserves physical procedures/aliases/fallthrough,
 and owns operand binding, constants, metadata, layout and fixups in Level B.
 Its private `rxllbincodec` provider passes only resolved cells and existing
 RXC7/RXD7 records to the common binutils semantic-graph/codec owner. It invokes
-no native RXAS parser or assembler, no optional analysis and no register
-renaming. Existing native tools bootstrap its image; ordinary invocation needs
-no native assembler. This does not implement legacy-equivalent optimization or
-replace the native tool. The [service contract](../../langtools/doc/rxas-design.md#assemble-physical-rxas-with-optimization-off)
+no native RXAS parser or assembler. The OFF route constructs no optional
+analysis or register renaming; explicit optimization routes are described by
+the Level L service. Level 1 runs the compact legacy families; explicit level 2
+then adds the bounded aggregate-copy consumer. Its selected local macOS ARM64
+qualification includes affected/installed consumers and the actual 64-module
+two-generation closure with image/four-ledger identity and independent G.
+The scalar getter benefits; the inspected actual assembler module retains all
+candidates, and actual-source analysis remains expensive and memory-heavy.
+There is no general throughput/resource-readiness or production claim.
+Neither route constructs the rich `current`/SSA adapter. Defaults
+and ordinary assembly/optimization allowances remain unchanged.
+Its aggregate consumer distinguishes whole-procedure backing exposure from a
+private child pointer slot: ordinary CALL actual and result handles can expose
+backing even before a candidate COPY, while a private slot rebind need not
+write its old pointee. Call indexing captures guard/count tokens once, freezes
+coarse exposure before private-count refinement, then builds the final index;
+initializers remain before count capture, and unknown counts keep coarse
+windows. Canonical binding recipes establish successful captured-descendant
+provenance without an additional exact-path identity demand. Owned slot,
+alias, bounds, lifetime and borrow-closure checks remain required; different
+paths alone prove no physical heap independence.
+Ordinary signal resumption is separate from COPY-hook callbacks. An inherited
+SIGCALL may mutate the original after capture and resume past a failed check;
+such a window must retain its snapshot. Pointer cleanup does not establish
+captured-value stability, and checks retain their authored positions.
+Existing native tools bootstrap its image; ordinary
+invocation needs no native assembler and does not replace the native tool.
+The [service contract](../../langtools/doc/rxas-design.md#assemble-physical-rxas-with-optimization-off)
 and [qualified milestone](../../research/level-l/toolchain/PLAN.md#current-action--research-rxas-milestone-1-optimization-off)
 own its optional package, bounds and qualification scope. The native pipeline
 and encoding profiles described below remain native-tool contracts.
@@ -873,27 +897,41 @@ fusion or reproduce the former fall-through defect.
 - Callback inventory is independent of intrinsic signals and opaque-effect
   barriers. `RXOP_EFFECT_KNOWN` rows certify a complete route inventory;
   ordinary rows retain an unknown route. `rxop_callback_obligations()` combines
-  that completeness with source-copy, selector, host, invocation and hidden
-  ABI/departure hooks. Destination and retained-capacity cleanup alone add no
-  Rexx callback route. ABI-3 numeric synchronization is total and non-reentrant,
+  that completeness with selector, host, invocation and other executable
+  callback routes. Transparent native COPY hooks only clone/retain payload
+  value and ownership: private allocation/refcounts and destination installation
+  are allowed; source/other program-visible mutation, copy-count dependence,
+  Rexx reentry and queued/catchable signals are forbidden. COPY/BCOPY source
+  hooks, RETURN result/root copyback and retained-capacity cleanup therefore add
+  no Rexx callback route. Actual component, reference, readable-flag,
+  native-handle/value and lifetime transfers remain binding. Full COPY
+  preserves the complete source status word across native payload installation;
+  standalone setters and BCOPY retain their existing flag behavior. Native
+  PARSE cursor/handle identity
+  keeps its type-defined semantics; the VM-private UTF8 lookup cache is never
+  RXAS-visible and supplies no cache-reset proof obligation.
+  ABI-3 numeric synchronization is total and non-reentrant,
   so it adds no callback cause at numeric setters or call ingress. Zero proves
   no Rexx callback; a
   nonzero mask is an obligation, not permission to discard or reorder work.
-  Return-source COPY and root external copyback retain real hooks, but their
-  pending events dispatch after departure in the resumed parent or external
-  context. A return therefore has no same-procedure post-RET skip or handler
-  continuation; outward uncertainty and normal return remain represented.
+  Return-source and root external copyback retain value/ownership effects,
+  without a hook-generated pending event or post-RET handler/skip route.
+  The shared rich ABI certificate still describes physical RETURN/retirement,
+  not the separate ROOT_RETURN active-argument copyback-read program. An
+  unproved root certificate reports
+  `target.abi.root.copyback.footprint.unrepresented`; consumers retain that
+  actual storage/liveness boundary. It is not COPY-hook reentry uncertainty.
+  A checked internal invocation can discharge the external-root classification
+  without changing the physical ABI rows or their order.
   The three EXIT forms finish the execution directly after selecting the
   integer process status. Their complete inventory has no Rexx callback or
   caller-result COPY; the VM still performs its ordinary once-only frame and
   native-resource cleanup. EXIT does not acquire RETURN semantics or a local
   skip/handler continuation from that cleanup.
-  The native C point query `rxas_flow_callback_resources_at_instruction()` can
-  prove native-payload and zero-child absence for an explicitly cleared source.
-  Native transformations currently retain their conservative hook effects;
-  they do not consume this point predicate to refine SSA or signal edges.
-  COPY/BCOPY-dependent reuse therefore remains unproved at that boundary,
-  while the shared Level L flow owns its more precise conditional effects.
+  The native C point query `rxas_flow_callback_resources_at_instruction()`
+  reports no COPY/BCOPY callback obligations or recursive source-absence demand,
+  even for unknown or populated source trees. Explicit host, selection,
+  invocation and unresolved-provider routes retain their separate obligations.
   Counted-call bounds likewise require an owned local count and unchanged
   entry alias/reference effects to exclude initializer mutation. A later
   scalar write does not restore that coarse no-escape proof; encoded fixed
@@ -903,7 +941,7 @@ fusion or reproduce the former fall-through defect.
   `rxop_callback_preserves_signal_policy()` and generated catalogue
   `callbackpreservessignalpolicy` separately describe complete public callback
   routes that preserve the suspended physical frame's structural handler table.
-  Resource-only and SAY/SAYX bytes-output routes qualify; the latter can still
+  SAY/SAYX bytes-output routes qualify; they can still
   reenter through a new public VM entry and queue an interrupt. This fact does
   not preserve register values/bindings, remove HOST/observer/output effects,
   suppress pending signals or replace explicit instruction policy writes.
@@ -924,16 +962,16 @@ fusion or reproduce the former fall-through defect.
   Output locale/external dependencies, reference ownership and callback
   envelopes remain separate; Level L still includes a possible callback's
   complete numeric footprint. Unreviewed context access stays unknown.
-  `rxop_execution_signal_contract()` additionally accounts for hooks that may
+  `rxop_execution_signal_contract()` additionally accounts for ordinary callbacks that may
   request an interrupt in the active context. Native CFG snapshots retain both
   contracts; operation-caused callback edges use unknown names/checkpoints.
   Callback normal and failure continuations invalidate current storage/value,
   policy and effect versions. No post-setter constant or clear is attached to
   a potentially rebound register. Local ENTRY provenance does not establish
-  absent resources on recycled backing. A future point no-hook proof must use
-  callback-aware incoming facts for real source COPY hooks. Resource-release
-  obligations stay independent, including ownership in inactive capacity.
-  The bounded normal-return resource-only public-ABI profile preserves the
+  absent resources on recycled backing. Transparent COPY is not a callback
+  source; native payload presence still carries value/ownership duties.
+  Resource-release obligations stay independent, including ownership in inactive capacity.
+  The bounded normal-return public-ABI profile for reviewed callbacks preserves the
   suspended frame's pointer coordinates and structural handler policy while
   invalidating pointees and retaining pending interrupt/control uncertainty.
   The former cleanup-only setter postwrite callback profile is empty: conforming
@@ -1006,9 +1044,11 @@ ordered canonical capture/action program. Absence of a callback does not permit
 skipping argument/result capture or retained-child state restoration. The catalogue remains the one
 instruction-behavior owner. Owned-root retirement facts follow the VM surface: previous owned reference
 roots and finalizing payload obligations have retired. Non-finalizing native
-payloads may still be dirty, so entry alone cannot suppress their real COPY
-hooks. Current contents, attributes and capacity are not invented empty. Actual COPY hooks,
-native/host calls and root external copyback retain their published effects.
+payloads may still be dirty, so entry alone cannot declare value copies or
+ownership transfers unnecessary. Current contents, attributes and capacity are
+not invented empty. Transparent COPY hooks and root external copyback retain
+actual value/ownership effects; ordinary native/host calls retain their separate
+execution effects.
 
 Checked body `records()/record(n)` queries use the target module's prepared
 procedure-record index. `profile.localdependency()` supplies exact static local
@@ -1109,14 +1149,18 @@ incoming paths separate. The native catalogue supplies `policybindingoperand`,
 `deliverytype`, `deliveryattributes` and `deliveryinitializedflag`; Level L does
 not infer this contract from an opcode name.
 
-Pending raw payload COPY observations and native hooks remain a separate edge
-effect. `flow.deliverycallbackat(edgeid)` reports the unresolved obligation as
-`target.flow.delivery.copy.hook.unproved`, independently of the guaranteed shell
-postcondition. That obligation also limits observation/normalization coverage
-and call sites whose incoming cone crosses delivery; earlier sites stay exact.
-The VM completes raw COPY effects before final shell publication;
-cleanup-only finalizers do not acquire COPY callbacks. Missing owner/slot facts
-remain conservative, without declaring a handler label unconditionally typed.
+The VM completes raw payload value COPY before final shell publication.
+Transparent ownership hooks and cleanup-only finalizers add no reentry or
+signal route during that construction. `flow.deliverycallbackat(edgeid)` keeps
+its checked edge/owner boundary; native payload COPY alone provides
+no executable callback or recursive hook-absence obligation. Actual payload,
+reference and lifetime observations remain separate. Publication zeroes the
+destination and resizes its owned child storage before installing the shell.
+The rich owner retains its existing conservative reset/resize invalidation and
+continuation pin for those actual child/lifetime effects, then publishes the
+known shell facts. This is not a callback or signal-world proof demand. Missing
+owner/slot/layout facts remain conservative, without declaring a handler label
+unconditionally typed.
 
 The [inlining architecture](../../research/level-l/toolchain/doc/inlining.md)
 owns intended semantics. Qualification remains governed by LLF-AC01–04 in
@@ -1254,11 +1298,11 @@ The raw optimizer graph and its default callers remain unchanged.
 
 `assembler/rxas_flow_policy_view.c` solves structural policy reachability from
 that seed before SSA. A bounded monotone worklist joins per-name policy classes
-and revisits backedges; authored handlers, unknown policy writes and nonresource
+and revisits backedges; authored handlers, unknown policy writes and genuine
 callbacks retain conservative alternatives. Failure, stale/foreign ownership
 or exhausted work returns no view, leaving the raw graph usable. Edge causes
 separate intrinsic failure from callback delivery and retain the producer,
-checkpoint and policy response. Complete public resource-only callbacks can
+checkpoint and policy response. Ordinary public callbacks such as SAY/SAYX can
 queue an interrupt for dispatch after opcode completion in an ordinary frame.
 Their HALT alternative is terminal; IGNORE resumes with the normal posthook
 state. The checkpoint precedes delivered-handler effects: CALL/action handler
@@ -1679,8 +1723,8 @@ fact engine:
   setter after the unique/unescaped storage, complete use, TRACE, signal and
   call-window proofs pass. The canonical callback inventory must be empty;
   descriptor/native cleanup may wait for physical retirement without declaring
-  dirty components absent. Source COPY and unknown callback routes remain
-  effects; and
+  dirty components absent. Actual source COPY value/ownership effects and
+  genuine unknown callback routes remain distinct; and
 - general dead-result deletion remains disabled: numeric liveness alone does
   not establish those storage, observation and cleanup obligations.
 
@@ -1766,8 +1810,9 @@ by `acopy rA,rB` is reduced to the full copy for hand-written or legacy RXAS.
 This is the closed K06 classification, not a proof-service consumer. Opcode
 metadata records full `COPY` as reading/writing every component and `ACOPY` as
 reading/writing only `RXOP_COMPONENT_ATTRIBUTES`; both are non-signalling. The
-VM handlers confirm `copy_value()` assigns `status.all_type_flags` before
-`ACOPY` would repeat that exact assignment. The declarative rule captures the
+VM handlers confirm `copy_value()` preserves the complete source status word,
+including across native payload cloning, so `ACOPY` would repeat that exact
+assignment. The declarative rule captures the
 same source/destination pair and permits no intervening executable instruction.
 `test_rxop_metadata` locks the subset/non-signalling invariant, while the
 focused optimizer fixture locks different-source, different-target and

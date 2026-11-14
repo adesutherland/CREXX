@@ -23,7 +23,7 @@ endif()
 # every refusal must preserve the already published destination.
 set(_destination "${WORK}/last-good.rxbin")
 file(WRITE "${_destination}" "last-good")
-foreach(_options IN ITEMS "--opt-level;2" "--opt-level;1;-n" "--opt-work;0" "--opt-bytes;0")
+foreach(_options IN ITEMS "--opt-level;3" "--opt-level;1;-n" "--opt-work;0" "--opt-bytes;0")
   execute_process(COMMAND "${COMMAND_FILE}" ${_options} -o "${_destination}" "${WORK}/missing.rxas"
     RESULT_VARIABLE _status OUTPUT_VARIABLE _out ERROR_VARIABLE _err)
   file(READ "${_destination}" _retained)

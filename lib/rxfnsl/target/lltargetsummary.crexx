@@ -807,11 +807,6 @@ analysis: class
   abiaction: method = .int
     arg action = .lltargettransfer..action
     return action.effectkind() = 'callback' & wordpos(action.detail(),'catalog.callback.abi catalog.callback.departure') > 0
-  /** Event population is a deferred slot write and may COPY a raw payload.
-   * Immediate installer precision does not prove those later hooks absent. */
-  deliverymay: method = .int
-    arg edge = .lltargetcfg..edge
-    return wordpos(edge.exposure(),'event-binding event-binding-async') > 0
   abiedge: method = .int
     arg edge = .lltargetcfg..edge, cfg = .lltargetcfg..graph
     if edge.regioncomplete() = 0 then return 1
@@ -861,7 +856,6 @@ analysis: class
       else if spend(i + 1) = 0 then return 1
       edge = cfg.outedge(sourceop,i)
       if cfg.edgefeasible(edge.id()) = 0 then iterate
-      if deliverymay(edge) then return 1
       if hiddenabi = 0 & abiedge(edge,cfg) = 0 then iterate
       proof = flow.abicallbackat(sourceop,edge.id())
       if flow.status() <> 'ok' then do; ignored = fail(flow.status(),flow.reason()); return 1; end
@@ -914,7 +908,6 @@ analysis: class
       else do
         edge = cfg.outedge(sourceop,i); edgeid = edge.id()
         if cfg.edgefeasible(edge.id()) = 0 then iterate
-        if deliverymay(edge) then return 'target.footprint.signal.event.delivery.unproved'
         if hiddenabi = 0 & abiedge(edge,cfg) = 0 then iterate
       end
       abi = flow.abicallbackat(sourceop,edgeid)
@@ -1725,7 +1718,7 @@ analysis: class
     literals = .lltarget..operand[]; saveordinals = .int[]; exits = .int[]
     return .restorationfact.bound(.siteproof(reference self,state,reason),sourceop,procedureid,domains,modes,getters,setters,literals,saveordinals,0,exits)
   /** Reuse the exact shared value identity after adequate authored/generated
-   * restoration. Normal returns include source-COPY-hook proof; outward edges
+   * restoration. Normal returns preserve actual context/value effects; outward edges
    * include their existing cold actions. Terminal snapshots need no restore. */
   numericpreserved: method = .int
     arg points = reference .lltargetflow..analysis, domainid = .int, exits = .int[], coldexits = .int[]
@@ -1745,7 +1738,7 @@ analysis: class
     return flow.status() = 'ok'
   /** A numeric delta is independent of call-removal permission. Retained
    * child frames isolate their own changes. Explicit unknown numeric effects
-   * remain unknown; hooks conservatively include every represented numeric
+   * remain unknown; genuine callbacks include every represented numeric
    * field. Potential outward edges use the same fields in cold metadata, while
    * internal/resuming handlers retain the current view. Async timing does not
    * demand an instruction-by-instruction restoration proof. Structural mode
@@ -1758,8 +1751,6 @@ analysis: class
     i = .int; j = .int; k = .int; d = .int; ordinal = .int; field = .int; code = .int; saves = 0
     name = .string
     potentialcold = 0; unknowncold = 0; representedcold = .int; overlap = .int; coldmask = .int; sourceregion = .int; preserved = .int
-    copyneeded = .int; copyview = .lltargettransfer..refview; returnedvalue = .lltarget..operand
-    ownership = .lltargettransfer..ownershipfact
     result = .restorationfact
     providerfunction = 0; item = .lltarget..record; domain = .lltargettransfer..domain
     if wordpos(mode,'precise structural') = 0 then return restorationfailure(sourceop,0,'target.context.restore.mode.invalid','invalid')
@@ -1780,11 +1771,6 @@ analysis: class
     bodyflow = view.points(); flow = dereference bodyflow; source = dereference provider_ref
     profile_ref = view.transfers(); profile = dereference profile_ref; cfg_ref = view.cfg(); cfg = dereference cfg_ref
     body = view.body()
-    if mode = 'structural' then do
-      ownership = flow.ownershipinventory(providerfunction)
-      if flow.status() <> 'ok' then return restorationfailure(sourceop,providerfunction,flow.reason(),flow.status())
-      if ownership.status() = 'limit' then return restorationfailure(sourceop,providerfunction,ownership.reason(),'limit')
-    end
     if sitespend(body.records() * 8 + max(0,sourceop - _restorepresent[0]) + 1) = 0 | sitereserve(body.records() * 24 + max(0,sourceop - _restorepresent[0]) * 24 + 192) = 0 then return restorationfailure(sourceop,providerfunction,_sitefailure,'limit')
     do i = 1 to body.records()
       item = body.record(i)
@@ -1813,14 +1799,6 @@ analysis: class
         if mode = 'structural' then allfields = 1
         else return restorationfailure(sourceop,providerfunction,'target.context.restore.effects.unproved')
       end
-      if mode = 'structural' & item.kind() = 'instruction' then do
-        /* Register RETURN performs source COPY before restoring the parent
-         * numeric view. This genuine hook differs from F5 finalization. */
-        if catalog.returnkind(item.opcode()) = 2 then do
-          returnedvalue = item.operand(catalog.returnsource(item.opcode()))
-          if ownership.rootcopyfree(returnedvalue.bank(),returnedvalue.index()) = 0 then allfields = 1
-        end
-      end
       do j = 1 to instruction.actions()
         if sitespend(1) = 0 then return restorationfailure(sourceop,providerfunction,_sitefailure,'limit')
         action = instruction.action(j)
@@ -1830,16 +1808,7 @@ analysis: class
            * unrelated callbacks, delivery edges and concrete writes below
            * retain their own numeric restoration obligations. */
           if numericisolated = 0 then do
-            if mode = 'structural' then do
-              copyneeded = 1
-              if action.subject() > 0 then do
-                copyview = profile.ref(action.subject())
-                if copyview.kind() = 'explicit' & copyview.extentknown() & copyview.extent() = 1 then do
-                  if ownership.rootcopyfree(copyview.bank(),copyview.index()) then copyneeded = 0
-                end
-              end
-              if copyneeded then allfields = 1
-            end
+            if mode = 'structural' then allfields = 1
             else if callbackmay(item.id(),j,1,bodyflow) then allfields = 1
             if _sitefailure <> '' then return restorationfailure(sourceop,providerfunction,_sitefailure,'limit')
           end
@@ -1865,7 +1834,6 @@ analysis: class
         if sitespend(j + 1) = 0 then return restorationfailure(sourceop,providerfunction,_sitefailure,'limit')
         edge = cfg.outedge(item.id(),j)
         if flow.edgefeasible(edge.id()) = 0 then iterate
-        if deliverymay(edge) then allfields = 1
         if edge.regioncomplete() = 0 then do
           sourceregion = source.regionat(item.id())
           if sourceregion <> 0 then do

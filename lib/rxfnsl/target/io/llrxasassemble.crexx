@@ -10,6 +10,7 @@ import llrxascatalog
 import llrxasmachine
 import llrxaslegacy
 import llbincodec
+import llgraphobserve
 
 /** Complete binary result. No failure has a publishable replacement. Assembly
  * and optional optimization retain separate bounded owners. Total usage sums
@@ -241,17 +242,20 @@ key: procedure = .string
 
 /** A reusable prepared syntax owner. Every assembly owns fresh symbols, pool,
  * fixups and output. Level 0 constructs no optimizer owner and retains its
- * original physical allowance; level 1 has a separate explicit allowance. */
+ * original physical allowance; positive levels share a separate explicit
+ * optimizer allowance. Level 2 adds compact aggregate snapshots after legacy.
+ * An optional borrowed observer records bounded diagnostics with its own
+ * allowance; it changes no decision, image or public producer ledger. */
 service: class
   _reader = .llrxasinput..reader
   *: factory
     _reader = .llrxasinput..reader()
     return
   assemble: method = .llrxasassemble..result
-    arg source = .binary, name = .string, artifact = .string, work = 1000000, bytes = 67108864, ?limits = .lllimits..policy, level = 0, optwork = 1000000, optbytes = 67108864
+    arg source = .binary, name = .string, artifact = .string, work = 1000000, bytes = 67108864, ?limits = .lllimits..policy, level = 0, optwork = 1000000, optbytes = 67108864, ?observer = reference .llgraphobserve..session
     physical = .llrxasrecords..module
-    if level <> 0 & level <> 1 then return .result('invalid','optimization level must be 0 or 1',0,0,0)
-    if level = 1 & (optwork < 1 | optbytes < 1) then return .result('limit','positive optimization allowances required',0,0,0)
+    if level <> 0 & level <> 1 & level <> 2 then return .result('invalid','optimization level must be 0, 1 or 2',0,0,0)
+    if level > 0 & (optwork < 1 | optbytes < 1) then return .result('limit','positive optimization allowances required',0,0,0)
     readerref = reference _reader; reader = dereference readerref
     if ?limits then physical = reader.records(source,name,artifact,limits,1000000,bytes,work)
     else physical = reader.records(source,name,artifact,,1000000,bytes,work)
@@ -260,6 +264,7 @@ service: class
       return .result(status,physical.error(),physical.offset(),physical.usedwork(),physical.usedbytes())
     end
     request = .binding(physical,work,bytes,level,optwork,optbytes)
+    if ?observer then ignored = request.observe(observer)
     return request.assemble()
 
 /* Physical binding has one source inventory and one emission pass. Shared
@@ -308,6 +313,8 @@ binding: class
   _rowaddress = .int[]
   _fastready = .int
   _admission = .allowance
+  _observer = reference .llgraphobserve..session
+  _observerid = .int
   *: factory
     arg source = .llrxasrecords..module, work = .int, bytes = .int, level = 0, optwork = 1000000, optbytes = 67108864
     _source = source; _fuel = .allowance(work,bytes,source.usedwork(),source.usedbytes())
@@ -316,6 +323,16 @@ binding: class
     _procedurehead = -1; _exposurehead = -1; _metadatahead = -1
     _proceduretail = -1; _exposuretail = -1; _metadatatail = -1
     return
+  /** Diagnostic reference only: recording owns its own bounds and never
+   * changes the assembly/optimizer allowances or requests a proof fact. */
+  observe: method = .int
+    arg observer = reference .llgraphobserve..session
+    if <refvalid>(observer) = 0 then return 0
+    recorder = dereference observer
+    if initialized(recorder) = 0 then return 0
+    if recorder.enabled() = 0 then return 0
+    _observer = observer; _observerid = recorder.identity()
+    return 1
   add: method = .int
     arg kind = .int, bytes = .binary
     if _fuel.take(1,<blen>(bytes) + 32) = 0 then return -1
@@ -423,7 +440,7 @@ binding: class
         end
         when item.kind() = 'label' then do
           field = item.operand(1)
-          if _level = 1 then call _symbols.put('l|' || field.text(),i + 1)
+          if _level > 0 then call _symbols.put('l|' || field.text(),i + 1)
           else call _symbols.put('l|' || field.text(),codeaddress + 1)
         end
         when item.kind() = 'instruction' then do; codeaddress = codeaddress + item.operands() + 1; code[item.procedure()] = 1; end
@@ -548,7 +565,7 @@ binding: class
     /* Bind interior borrowers only after this request is received by its live
      * owner; copying a factory result must not preserve references to locals. */
     _symbols = .symbols(reference _fuel); _leaves = .symbols(reference _fuel); _cells = .buffer(reference _fuel)
-    if _level = 1 then return fastassemble()
+    if _level > 0 then return fastassemble()
     do
     call inventory()
     call instructions()
@@ -688,7 +705,7 @@ binding: class
     end
     return
   /** The single constructor/alias/literal interpretation, shared by both
-   * assembly routes. Level 1 labels are stable source IDs until final layout. */
+   * assembly routes. Positive-level labels are stable source IDs until final layout. */
   resolvevalue: method = .int
     arg field = .llrxasrecords..operand, actual = .string, procedureid = .int
     bytes = .binary; name = .string; found = .int; tableid = .int; value = 0
@@ -846,6 +863,12 @@ binding: class
     do
       _machine = .llrxasmachine..stream(reference _source,_optworklimit,_optbytelimit); _fastready = 1
       machine_ref = reference _machine; machine = dereference machine_ref
+      if <refvalid>(_observer) then do
+        recorder = dereference _observer
+        if initialized(recorder) then do
+          if recorder.identity() = _observerid then ignored = machine.observe(_observer,'rxas.assemble')
+        end
+      end
       if machine.prepare() = 0 then return fastfailure()
       call inventory()
       call instructions(0)
@@ -859,7 +882,7 @@ binding: class
       if machine.seal() = 0 then return fastfailure()
       call fastcoordinates()
       if machine.status() <> 'ok' then return fastfailure()
-      optimized = llrxaslegacy..optimise(machine)
+      optimized = llrxaslegacy..optimise(machine,_level)
       ignored = machine.releasepool()
       state = optimized.status()
       if (state \== 'changed' & state \== 'keep') then do
@@ -1300,7 +1323,7 @@ binding: class
         when item.kind() = '.inlinemap' | item.kind() = '.inlinerange' then do
           kind = 24; if item.kind() = '.inlinerange' then kind = 28
           begin = lookup('l|' || textfield(item,1)); finish = lookup('l|' || textfield(item,2))
-          if _level = 1 then do
+          if _level > 0 then do
             if _metacapture then do
               if _fuel.status() <> 'ok' then return
               if _address[begin] >= _address[finish] then do; call _fuel.fail('inline address range must be nonempty'); return; end
@@ -1320,7 +1343,7 @@ binding: class
         end
         when item.kind() = '.inlineexit' then do
           kind = 29; begin = lookup('l|' || textfield(item,2)); finish = lookup('l|' || textfield(item,3))
-          if _level = 1 then do
+          if _level > 0 then do
             if _metacapture then do
               if _fuel.status() <> 'ok' then return
               if _address[begin] >= _address[finish] then do; call _fuel.fail('inline exit range must be nonempty'); return; end

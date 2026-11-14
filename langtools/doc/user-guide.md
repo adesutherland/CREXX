@@ -3222,7 +3222,8 @@ instructions, literal bits and metadata. No native assembler, optimizer,
 point-flow analysis or register assignment runs on that default route.
 The native toolchain bootstraps the research implementation.
 
-`--opt-level 0|1` explicitly selects OFF or the fast shared Level L optimizer;
+`--opt-level 0|1|2` explicitly selects OFF, the fast shared Level L optimizer,
+or legacy optimization followed by aggregate-copy optimization;
 `-n` is an alias for 0. Repeated/conflicting level selectors are errors.
 Level 1 preserves physical source admission and uses symbolic resolved records
 before final layout; it does not delegate to native RXAS. Its local/CFG/semantic
@@ -3243,11 +3244,52 @@ receiver fixes, completion of the general inliner or wider platform assurance.
 The separate text optimizer's `current|ssa` engines retain their explicit names;
 they are not implied higher numeric levels.
 
+Explicit level 2 runs the legacy optimizer first, then
+a bounded consumer of captured COPY/attribute/use facts. It removes a stable
+read-only getter's whole-parent snapshot while retaining any required owned
+child copy. Locally constructed, unexposed owned updates can replace
+copy/update/same-parent writeback with the direct child update. Genuine
+independent value copies, linked child topology, source changes and unresolved
+alias/control obligations keep their copies. A temporary borrow must close on
+every actual exit; a handler that skips normal restoration is not safe.
+Resuming SIGCALL handlers also matter: if one can change the source after
+snapshot capture, the COPY remains necessary even when pointers are restored.
+An initialization check keeps its authored position relative to capture.
+An ordinary call may retain references to its actual or result cells, so an
+earlier call can require a later COPY to keep writing the same backing cell.
+The exposure check covers the whole procedure, including loops. Private child
+pointer slots may still rebind under their separate ownership, alias and
+closure checks. Counted-call windows narrow only after a complete coarse
+exposure check proves the count private; unknown counts remain conservative,
+and initialization stays before count capture. Supported canonical child
+bindings need no additional exact-path identity proof.
+This is a separate opt-in research increment, not the text optimizer's
+`current|ssa` route or a restart of general inlining. The selected local macOS
+ARM64 qualification covers independent hand/code-shape, affected lifecycle and
+installed-consumer checks, and both generations of the actual 64-module closure
+with identical module images/four public ledgers and independent G execution.
+The scalar getter shows useful runtime benefit; the inspected actual assembler
+module retains all candidates and gains no emitted-code benefit. Actual-source
+analysis remains expensive and memory-heavy, with no general self-build speed
+or resource-readiness claim. The
+[aggregate plan](../../research/level-l/toolchain/PLAN.md#current-action--aggregate-copy-optimization)
+owns the reviewed scope and recovery boundary.
+
+Native COPY hooks uniformly clone/retain payload value and ownership only.
+They cannot mutate other program-visible state, expose copy-count behavior,
+reenter Rexx or queue/raise catchable signals. Required value independence,
+readable flags, reference lifetimes and native-handle/PARSE semantics remain.
+Full COPY preserves the complete source status word across native payload
+installation; standalone setters and BCOPY keep their existing flag semantics.
+The VM-private UTF8 lookup cache is not an observable cursor state.
+
 `--work N` and `--bytes N` select positive decimal construction caps, defaulting
 to 1,000,000 work units and 64MiB logical bytes. A larger authored input may
 need an explicit larger cap; a refusal never retries with another allowance.
-`--opt-work N` and `--opt-bytes N` separately bound a complete level-1 optimizer
-request, also defaulting to 1M/64MiB. They do not raise or consume the assembly
+`--opt-work N` and `--opt-bytes N` separately bound a complete level-1 or level-2
+optimizer request, also defaulting to 1M/64MiB. Level 2 shares that same allowance
+across the legacy and aggregate stages and their immutable epochs; it does not
+renew fuel between them. They do not raise or consume the assembly
 owner's cap, and no optimizer owner runs at level 0. Command diagnostics report
 both owners and their summed totals; an optimizer refusal has no OFF fallback.
 Grammar/parser policy and the common codec's format/graph checks remain separate.
@@ -3263,8 +3305,11 @@ directory with the VM's `--provider-path`; the packed `llrxas` command already
 contains its providers.
 The research [OFF milestone](../../research/level-l/toolchain/PLAN.md#current-action--research-rxas-milestone-1-optimization-off)
 and the completed selected local [level-1 increment](../../research/level-l/toolchain/PLAN.md#current-action--fast-legacy-equivalent-rxas-level-1)
-have distinct qualification scopes. Advanced optimization, new platforms and
-production replacement remain separate future work.
+have distinct qualification scopes. Level 2 has the separate selected aggregate
+qualification above. Rebuild its changed private library layouts, import metadata
+and dependent callers together, using the matching corrected VM/core; do not mix
+older compiled layouts. Wider optimization, new platforms and production replacement
+remain separate future work.
 
 <a id="rxas-cleanup-and-analysis-strategies"></a>
 

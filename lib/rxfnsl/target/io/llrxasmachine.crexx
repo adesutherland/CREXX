@@ -719,14 +719,16 @@ stream: class
   observerscope: method = .string
     return _scope
   /** Passive bounded event, only after a real candidate/edit. No source or
-   * opcode text is built on the ordinary observer-off path. */
+   * opcode text is built on the ordinary observer-off path. Optional details
+   * use the bounded witness payload rather than the short lifecycle outcome. */
   recordevent: method = .void
-    arg family = .string, row = .int, outcome = 'changed'
+    arg family = .string, row = .int, outcome = 'changed', details = ''
     if _observing = 0 | <refvalid>(_observer) = 0 then return
     recorder = dereference _observer
     if recorder.identity() <> _observerid then return
     handle = recorder.reserve('phase',_parent,'rxas.legacy',_scope,family,_identity,_revision,0,row as .string,opcode(row))
     call recorder.detail(handle,'record',original(row) as .string)
+    if details \== '' then call recorder.detail(handle,'witness',details)
     call recorder.finish(handle,outcome,_work,_bytes)
     return
   counter: method = .void
@@ -1458,12 +1460,14 @@ epoch: class
     end
     return addedge(from,target,row,kind,phase)
   /** Native-like natural blocks. Signalling operations are exact block ends;
-   * source/TRACE rows preceding them belong to that same source point. */
+   * source/TRACE rows preceding them belong to that same source point.
+   * Synchronous handler resumption is distinct from handler-free IGNORE. */
   buildgraph: method = .int
     rowkind = .string
     i = .int; j = .int; n = .int; row = .int; op = .int; target = .int; back = .int
     first = .int; current = .int; blockid = .int; following = .int; targets = .int
     phase = .string; continuation = .int; state = .int; flow = .int; registration = .int
+    handlerkind = .string
     mask = .int; table = .int; ordinal = .int; ignored = .int; count = .int; newblock = .int; extent = .int
     failure = .string
     point = .llir..opdraft; observed = .llir..opview; descriptor = .llir..operation
@@ -1569,6 +1573,14 @@ epoch: class
       op = source.opcode(row); flow = source.corefact(op,0); continuation = source.corefact(op,7)
       state = source.corefact(op,5); phase = word('none before after partial unknown',source.corefact(op,6) + 1)
       mask = source.corefact(op,14); registration = (source.corefact(op,8) <and> 8) <> 0
+      handlerkind = 'handler'
+      if registration & mask <> 0 then do
+        policy_ref = source.descriptor(op)
+        if <refvalid>(policy_ref) = 0 then return 0
+        policy = dereference policy_ref
+        if source.spend(26) = 0 then return 0
+        if (word(policy,26) as .int) = 9 then handlerkind = 'handler-call'
+      end
       targets = 0; table = 0
       do j = 1 to source.arity(row)
         if source.fieldtype(row,j) = 'B' & source.bank(row,j) = 1 then table = source.value(row,j)
@@ -1579,7 +1591,7 @@ epoch: class
           iterate
         end
         if registration then do
-          if labeledge(2,source.value(row,j),0,'handler') = 0 then return 0
+          if labeledge(2,source.value(row,j),0,handlerkind) = 0 then return 0
         end
         else if (flow = 1 | flow = 2) & (continuation <and> 1) then do
           if labeledge(blockid,source.value(row,j),row,'branch') = 0 then return 0
@@ -1619,8 +1631,16 @@ epoch: class
           ignored = source.corefact(op,15)
           if ignored >= 0 then do
             if labeledge(blockid,source.value(row,ignored + 1),row,'skip',phase) = 0 then return 0
+            if (continuation <and> 4) <> 0 then do
+              if labeledge(blockid,source.value(row,ignored + 1),row,'resumed',phase) = 0 then return 0
+            end
           end
-          else do; if addedge(blockid,following,row,'skip',phase) = 0 then return 0; end
+          else do
+            if addedge(blockid,following,row,'skip',phase) = 0 then return 0
+            if (continuation <and> 4) <> 0 then do
+              if addedge(blockid,following,row,'resumed',phase) = 0 then return 0
+            end
+          end
         end
         if (continuation <and> 4) then do; if addedge(blockid,2,row,'handler',phase) = 0 then return 0; end
         if (continuation <and> 8) then do; if addedge(blockid,5,row,'unwind',phase,1,'unwind') = 0 then return 0; end
@@ -1746,11 +1766,12 @@ epoch: class
   edgecause: method = .string
     arg id = .int
     if _ekind[id] = 'async' then return 'async'
-    if (_ekind[id] == 'skip' | _ekind[id] == 'handler' | _ekind[id] == 'unwind' | _ekind[id] == 'terminal') & _erow[id] > 0 & _ephase[id] <> 'none' then return 'combined'
+    if (_ekind[id] == 'skip' | _ekind[id] == 'resumed' | _ekind[id] == 'handler' | _ekind[id] == 'unwind' | _ekind[id] == 'terminal') & _erow[id] > 0 & _ephase[id] <> 'none' then return 'combined'
     return 'normal'
   edgeresponse: method = .string
     arg id = .int
     if _ekind[id] = 'skip' then return 'ignore'
+    if (_ekind[id] == 'resumed' | _ekind[id] == 'handler-call') then return 'handled'
     if (_ekind[id] == 'unwind' | _ekind[id] == 'terminal') then return 'exit'
     if (_ekind[id] == 'normal' | _ekind[id] == 'branch' | _ekind[id] == 'entry') then return 'none'
     return 'unknown'

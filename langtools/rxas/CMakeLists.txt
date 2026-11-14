@@ -67,6 +67,35 @@ configure_linker_for_static_lib(llrxas llrxbin_codec PROVIDER_ID rxllbincodec)
 target_link_libraries(llrxas rxvml rxpashim rxbin)
 crexx_install_targets(llrxas)
 
+# Maintained one-module driver; the coordinator owns corpus/generation runs.
+# This target only prepares the public-service client and never launches it.
+set(_self_assemble "${CMAKE_CURRENT_BINARY_DIR}/self-assemble")
+crexx_add_fixture_command(OUTPUT "${_self_assemble}-linked.rxbin"
+  BYPRODUCTS "${_self_assemble}.rxas" "${_self_assemble}.rxbin"
+  COMMAND $<TARGET_FILE:rxc> -x --no-exe-import
+    -i "${CMAKE_CURRENT_BINARY_DIR}/assembler-imports" -o "${_self_assemble}"
+    "${CMAKE_CURRENT_SOURCE_DIR}/tests/self-assemble.crexx"
+  COMMAND $<TARGET_FILE:rxas> "${_self_assemble}"
+  COMMAND $<TARGET_FILE:rxlink> -s -o "${_self_assemble}-linked"
+    "${_self_assemble}.rxbin" ${_assembler_images}
+  DEPENDS rxc rxas rxlink llrxas_command_imports ${_assembler_imports}
+    "${CMAKE_CURRENT_SOURCE_DIR}/tests/self-assemble.crexx" VERBATIM)
+add_custom_target(llrxas_self_assemble DEPENDS "${_self_assemble}-linked.rxbin")
+
+# Optional bounded public-service census client, never auto-run.
+set(_aggregate_observe "${CMAKE_CURRENT_BINARY_DIR}/aggregate-observe")
+crexx_add_fixture_command(OUTPUT "${_aggregate_observe}-linked.rxbin"
+  BYPRODUCTS "${_aggregate_observe}.rxas" "${_aggregate_observe}.rxbin"
+  COMMAND $<TARGET_FILE:rxc> -x --no-exe-import
+    -i "${CMAKE_CURRENT_BINARY_DIR}/assembler-imports" -o "${_aggregate_observe}"
+    "${CMAKE_CURRENT_SOURCE_DIR}/tests/aggregate-observe.crexx"
+  COMMAND $<TARGET_FILE:rxas> "${_aggregate_observe}"
+  COMMAND $<TARGET_FILE:rxlink> -s -o "${_aggregate_observe}-linked"
+    "${_aggregate_observe}.rxbin" ${_assembler_images}
+  DEPENDS rxc rxas rxlink llrxas_command_imports ${_assembler_imports}
+    "${CMAKE_CURRENT_SOURCE_DIR}/tests/aggregate-observe.crexx" VERBATIM)
+add_custom_target(llrxas_aggregate_observe DEPENDS "${_aggregate_observe}-linked.rxbin")
+
 if(BUILD_TESTING AND TARGET rxbvm)
   find_package(Python3 REQUIRED COMPONENTS Interpreter)
   set(_service "${CMAKE_CURRENT_BINARY_DIR}/optimizer-service")
@@ -150,6 +179,18 @@ if(BUILD_TESTING AND TARGET rxbvm)
     TIMEOUT 300 RUN_SERIAL TRUE LABELS "level-l;research;rxas;fast;component")
   crexx_register_test_prep_targets(TESTS llrxas_fast_service_rxbvm
     TARGETS llrxas_assembly_service llrxas rxbvm)
+  add_test(NAME llrxas_aggregate_copy_rxbvm COMMAND ${CMAKE_COMMAND}
+    "-DRXAS=$<TARGET_FILE:llrxas>" "-DRXDAS=$<TARGET_FILE:rxdas>"
+    "-DRXLINK=$<TARGET_FILE:rxlink>" "-DVM=$<TARGET_FILE:rxbvm>"
+    "-DLIBRARY=${CMAKE_BINARY_DIR}/bin/library.rxbin"
+    "-DSOURCE_ROOT=${CMAKE_CURRENT_SOURCE_DIR}/tests/aggregate-copy"
+    "-DWORK=${CMAKE_CURRENT_BINARY_DIR}/checks/aggregate-copy"
+    -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/check-aggregate-copy.cmake")
+  set_tests_properties(llrxas_aggregate_copy_rxbvm PROPERTIES
+    PASS_REGULAR_EXPRESSION "RXAS_AGGREGATE_COPY[|]PASS"
+    TIMEOUT 600 RUN_SERIAL TRUE LABELS "level-l;research;rxas;aggregate;component")
+  crexx_register_test_prep_targets(TESTS llrxas_aggregate_copy_rxbvm
+    TARGETS llrxas rxdas rxlink rxbvm library)
   foreach(_fast_group IN ITEMS local control storage components comparison mapping guards joined)
     set(_fast_test "llrxas_fast_${_fast_group}_rxbvm")
     add_test(NAME "${_fast_test}" COMMAND ${CMAKE_COMMAND}

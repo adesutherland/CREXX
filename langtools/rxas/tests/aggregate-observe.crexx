@@ -1,0 +1,100 @@
+/* cREXX License (MIT). One-module public assembly with passive cost counters.
+ * Usage: aggregate-observe input.rxas output.rxbin 0|1|2
+ * Match self-assemble's explicit allowances and logical artifact identity.
+ * Diagnostic bounds and dropped observations never select an assembly result. */
+options levelb
+import rxfnsb
+import llir
+import lllimits
+import llrxasassemble
+import llfileoutput
+import llgraphobserve
+
+main: procedure = .int
+  arg argv = .string[]
+  if argv[0] <> 3 then do; call usage(); return 2; end
+  if argv[3] == '0' then level = 0
+  else if argv[3] == '1' then level = 1
+  else if argv[3] == '2' then level = 2
+  else do; call usage(); return 2; end
+  sourcefile = argv[1]; destination = argv[2]
+  if sourcefile == '' | destination == '' | sourcefile == destination then do; call usage(); return 2; end
+  work = 9223372036854775807; bytes = 9223372036854775807
+  optwork = 9223372036854775807; optbytes = 9223372036854775807
+  limits = .lllimits..policy()
+  if limits.set('source.bytes',2147483647) = 0 then do; say 'FAIL|policy|' || limits.error(); return 1; end
+  if limits.set('scan.work',2147483647) = 0 then do; say 'FAIL|policy|' || limits.error(); return 1; end
+  if limits.set('parse.work',2147483647) = 0 then do; say 'FAIL|policy|' || limits.error(); return 1; end
+  if limits.set('tree.entries',2147483647) = 0 then do; say 'FAIL|policy|' || limits.error(); return 1; end
+  /* Counters are request-wide. A nonproducer focus omits event history and
+   * nested proof tracing while retaining the bounded existing cost ledger. */
+  filter = .llgraphobserve..focus('rxas.legacy.counters-only')
+  recorder = .llgraphobserve..session(filter,128,262144,65536,2,128)
+  do
+    source = readbinary(sourcefile); name = basename(sourcefile)
+    assembler_service = .llrxasassemble..service()
+    say 'AGGREGATE_OBSERVE_INPUT|module=' || name || '|input_bytes=' || <blen>(source) || '|level=' || level
+    assembled = assembler_service.assemble(source,name,'selfassemble:' || name,work,bytes,limits,level,optwork,optbytes,reference recorder)
+    /* Never sum independently bounded owners at maximum signed64 requests. */
+    say 'AGGREGATE_OBSERVE_RESULT|module=' || name || '|status=' || assembled.status() || '|assembly_work=' || assembled.assemblywork() || '|assembly_bytes=' || assembled.assemblybytes() || '|optimization_work=' || assembled.optimizationwork() || '|optimization_bytes=' || assembled.optimizationbytes()
+    if assembled.status() \== 'ok' then do
+      say 'FAIL|assembly|offset=' || assembled.erroroffset() || '|' || assembled.diagnostic()
+      call proofout(reference recorder)
+      return 1
+    end
+    output = assembled.output()
+    if output.bytes() < 8 | output.chunks() < 1 | output.error() \== '' then do
+      say 'FAIL|incomplete output'; call proofout(reference recorder); return 1
+    end
+    remaining = output.bytes()
+    do i = 1 to output.chunks()
+      part = output.chunk(i); size = <blen>(part)
+      if size > remaining then do; say 'FAIL|output extent'; call proofout(reference recorder); return 1; end
+      remaining = remaining - size
+      if i = 1 then do
+        if size < 8 then do; say 'FAIL|short header'; call proofout(reference recorder); return 1; end
+        headerstart = 0; headerlength = 8; magic = .binary; same = .int
+        assembler bslice magic,part,headerstart,headerlength
+        expected = '6352655878303037'x as .binary
+        assembler bineq same,magic,expected
+        if same = 0 then do; say 'FAIL|RXBIN 007 header'; call proofout(reference recorder); return 1; end
+      end
+    end
+    if remaining <> 0 then do; say 'FAIL|output extent'; call proofout(reference recorder); return 1; end
+    message = llfileoutput..publish(output,destination)
+    if message \== '' then do; say 'FAIL|publication|' || message; call proofout(reference recorder); return 1; end
+    say 'AGGREGATE_OBSERVE_OUTPUT|module=' || name || '|output_bytes=' || output.bytes()
+  on signal as problem
+    say 'FAIL|' || problem.name() || '|' || problem.message()
+    call proofout(reference recorder)
+    return 1
+  end
+  call proofout(reference recorder)
+  say 'AGGREGATE_OBSERVE|PASS'
+  return 0
+
+/** Bounded passive rendering is best effort, independent of job success. */
+proofout: procedure = .void
+  arg owner = reference .llgraphobserve..session
+  do
+    if <refvalid>(owner) = 0 then do; say 'AGGREGATE_OBSERVER|unavailable'; return; end
+    recorder = dereference owner
+    lines = recorder.text()
+    say 'AGGREGATE_OBSERVER|status=' || recorder.status() || '|counters=' || recorder.counters() || '|events=' || recorder.events() || '|dropped=' || recorder.dropped() || '|truncated=' || recorder.truncated()
+    do i = 1 to lines[0]; say lines[i]; end
+  on signal
+    say 'AGGREGATE_OBSERVER|unavailable'
+  end
+  return
+
+usage: procedure = .void
+  say 'Usage: aggregate-observe input.rxas output.rxbin level'
+  say 'One module; level is 0, 1 or 2. Explicit maximum request allowances; bounded counters only.'
+  return
+
+basename: procedure = .string
+  arg path = .string
+  do i = length(path) to 1 by -1
+    if substr(path,i,1) == '/' | substr(path,i,1) == '\' then return substr(path,i + 1)
+  end
+  return path

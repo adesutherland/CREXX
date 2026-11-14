@@ -1,0 +1,80 @@
+/* cREXX License (MIT). One-module public-service self-assembly QA client.
+ * Usage: self-assemble input.rxas output.rxbin 0|1|2
+ * Explicit maximum request allowances leave product defaults unchanged.
+ * The caller selects the module closure, generations and process timeout. */
+options levelb
+import rxfnsb
+import llir
+import lllimits
+import llrxasassemble
+import llfileoutput
+
+main: procedure = .int
+  arg argv = .string[]
+  if argv[0] <> 3 then do; call usage(); return 2; end
+  if argv[3] == '0' then level = 0
+  else if argv[3] == '1' then level = 1
+  else if argv[3] == '2' then level = 2
+  else do; call usage(); return 2; end
+  sourcefile = argv[1]; destination = argv[2]
+  if sourcefile == '' | destination == '' | sourcefile == destination then do; call usage(); return 2; end
+  work = 9223372036854775807; bytes = 9223372036854775807
+  optwork = 9223372036854775807; optbytes = 9223372036854775807
+  limits = .lllimits..policy()
+  if limits.set('source.bytes',2147483647) = 0 then do; say 'FAIL|policy|' || limits.error(); return 1; end
+  if limits.set('scan.work',2147483647) = 0 then do; say 'FAIL|policy|' || limits.error(); return 1; end
+  if limits.set('parse.work',2147483647) = 0 then do; say 'FAIL|policy|' || limits.error(); return 1; end
+  if limits.set('tree.entries',2147483647) = 0 then do; say 'FAIL|policy|' || limits.error(); return 1; end
+  do
+    source = readbinary(sourcefile); sourcebytes = <blen>(source); name = basename(sourcefile)
+    assembler_service = .llrxasassemble..service()
+    say 'SELFASSEMBLE_INPUT|module=' || name || '|input_bytes=' || sourcebytes || '|level=' || level
+    say 'SELFASSEMBLE_LIMITS|source.bytes=2147483647|scan.work=2147483647|parse.work=2147483647|tree.entries=2147483647|assembly.work=' || work || '|assembly.bytes=' || bytes || '|optimization.work=' || optwork || '|optimization.bytes=' || optbytes
+    assembled = assembler_service.assemble(source,name,'selfassemble:' || name,work,bytes,limits,level,optwork,optbytes)
+    /* Separate counters avoid overflowing a sum of two independent owners. */
+    say 'SELFASSEMBLE_RESULT|module=' || name || '|status=' || assembled.status() || '|assembly_work=' || assembled.assemblywork() || '|assembly_bytes=' || assembled.assemblybytes() || '|optimization_work=' || assembled.optimizationwork() || '|optimization_bytes=' || assembled.optimizationbytes()
+    if assembled.status() \== 'ok' then do
+      say 'FAIL|assembly|offset=' || assembled.erroroffset() || '|' || assembled.diagnostic()
+      return 1
+    end
+    output = assembled.output()
+    if output.bytes() < 8 | output.chunks() < 1 | output.error() \== '' then do
+      say 'FAIL|incomplete output'; return 1
+    end
+    remaining = output.bytes()
+    do i = 1 to output.chunks()
+      part = output.chunk(i); size = <blen>(part)
+      if size > remaining then do; say 'FAIL|output extent'; return 1; end
+      remaining = remaining - size
+      if i = 1 then do
+        if size < 8 then do; say 'FAIL|short header'; return 1; end
+        headerstart = 0; headerlength = 8; magic = .binary; same = .int
+        assembler bslice magic,part,headerstart,headerlength
+        expected = '6352655878303037'x as .binary
+        assembler bineq same,magic,expected
+        if same = 0 then do; say 'FAIL|RXBIN 007 header'; return 1; end
+      end
+    end
+    if remaining <> 0 then do; say 'FAIL|output extent'; return 1; end
+    message = llfileoutput..publish(output,destination)
+    if message \== '' then do; say 'FAIL|publication|' || message; return 1; end
+    say 'SELFASSEMBLE_OUTPUT|module=' || name || '|output_bytes=' || output.bytes()
+  on signal as problem
+    say 'FAIL|' || problem.name() || '|' || problem.message()
+    return 1
+  end
+  say 'SELFASSEMBLE|PASS'
+  return 0
+
+usage: procedure = .void
+  say 'Usage: self-assemble input.rxas output.rxbin level'
+  say 'Exactly one module; level is 0, 1 or 2. Maximum representable public request allowances; no elapsed-time limit.'
+  return
+
+/** Stable logical source identity, independent of candidate output paths. */
+basename: procedure = .string
+  arg path = .string
+  do index = length(path) to 1 by -1
+    if substr(path,index,1) == '/' | substr(path,index,1) == '\' then return substr(path,index + 1)
+  end
+  return path

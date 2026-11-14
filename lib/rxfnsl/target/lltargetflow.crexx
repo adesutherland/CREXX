@@ -4334,8 +4334,8 @@ analysis: class
     if reserve(128 + length(phase) + cursor.bytes()) = 0 then do; call releasecheckpoint(retained); return result; end
     call replays.put(instruction.opid(),exceptional,phase,retained,cursor)
     return result
-  /** A CALL's provider route is separate from its typed resource-only frame
-   * event. Returning resource hooks preserve the suspended pointer tables. */
+  /** A CALL's executable provider route is separate from transparent frame
+   * ownership work. An explicitly described callback keeps its own effects. */
   derivedid: method = .int
     arg instruction = .lltargettransfer..instruction, action = .lltargettransfer..action, current = .state, capturedids = .int[], capturedvalues = .int[], fallback = .int
     definition = _arena.semantic(fallback)
@@ -4497,8 +4497,8 @@ analysis: class
         if action.sourcekind() = 'captured' then valueid = capturedid(capturedids,capturedvalues,action.sourceid())
         if callbackpossibleid(instruction,action,valueid,incoming) then do
           callbackpending = 1
-          /* Fixed CALL pointers precede frame preparation. A returning
-           * resource hook can change their pointees before the provider,
+          /* Fixed CALL pointers precede frame preparation. A described
+           * returning callback can change pointees before the provider,
            * without replacing the captured pointer identities. */
           if exceptional = 0 & _premise = 'canonical' & callprepared & action.detail() = 'catalog.callback.call-frame' then callincoming = foreignresume(callincoming,instruction.function())
           /* A child invocation can change borrowed values, but its normal
@@ -4965,7 +4965,7 @@ analysis: class
     end
     return binding
   /** Compositional bound on current owned writes for a fixed local call.
-   * It proves no dirty payload or caller-result hook absent. Narrow caller
+   * It proves no whole-payload or descriptor absence. Narrow caller
    * transfer requires its own footprint; returned resources stay unknown. */
   isolatedcallbody: method = .int
     arg functionid = .int, stack = ''
@@ -5084,8 +5084,8 @@ analysis: class
     end
     return 1
   /** Existing child point facts prove this closure, never a provisional own
-   * result or a synthetic finite argument count. Resource COPY hooks, raw
-   * parents, descriptor/attribute indirection and recursive cones stay unknown.
+   * result or a synthetic finite argument count. Raw parents, actual callbacks,
+   * descriptor/attribute indirection and recursive cones stay unknown.
    * Ordinary numeric setters affect only the child's real frame. */
   referencecallbody: method = .int
     arg functionid = .int, stack = ''
@@ -5161,9 +5161,7 @@ analysis: class
       if catalog.returnkind(code) = 2 then do
         storage = refstorage(instruction,operandref(instruction,catalog.returnsource(code)),before)
         resource = abiresourcepoint(before,storage)
-        /* Stage1 owns COPY's source-hook and cleanup-only destination rule. */
         if resource.referenceabsent() = 0 then return 0
-        if abicondition('return-register',resource,resource,'copy',1,0,1) <> '' then return 0
       end
     end
     return returns > 0
@@ -5303,15 +5301,6 @@ analysis: class
       current = edgevalue(edgeid)
     end
     if current.ready() = 0 | _status <> 'ok' then return 0
-    if edgeid = 0 then do
-      catalog = .llrxascatalog..catalog()
-      if item.kind() = 'instruction' then do; if catalog.returnkind(item.opcode()) = 2 then do
-        instruction = profile.instruction(operation)
-        returned = refstorage(instruction,operandref(instruction,catalog.returnsource(item.opcode())),current)
-        resource = abiresourcepoint(current,returned)
-        if abicondition('return-register',resource,resource,'copy',1,0,1) <> '' then return 0
-      end; end
-    end
     reg = findregister(item.procedureid(),'context',0)
     if reg = 0 then return 0
     actual = cellat(current,_bases[reg],domainid); expected = contextentry(item.procedureid(),domainid)
@@ -5651,11 +5640,6 @@ analysis: class
      * retain those independent obligations, including unknown indirection. */
     before = checkpoint(_before[operation])
     if catalog.returnkind(item.opcode()) > 0 & catalog.contextsynccontract() <> 'value-only-nonreentrant.v1' then return 'target.ownedtree.return.numeric.callback.unproved'
-    if catalog.returnkind(item.opcode()) = 2 then do
-      storage = refstorage(instruction,operandref(instruction,catalog.returnsource(item.opcode())),before)
-      resource = abiresourcepoint(before,storage)
-      if abicondition('return-register',resource,resource,'copy',1,0,1) <> '' then return 'target.ownedtree.return.copy.hook.unproved'
-    end
     resources = catalog.componentmask('reference'); bit = catalog.componentmask('attribute-count'); assembler ior resources,resources,bit
     do j = 1 to instruction.actions()
       if spend(1) = 0 then return message()
@@ -5663,9 +5647,8 @@ analysis: class
       if wordpos(kind,'unknown call resize lifetime select') > 0 then return 'target.ownedtree.indirect.effect.unproved'
       if kind = 'external' & action.intrinsicfootprint() = 0 then return 'target.ownedtree.external.effect.unproved'
       if kind = 'callback' then do
-        /* The existing physical return contract has cleanup-only retirement
-         * and result-destination release. A register source still needs its
-         * independent no-COPY-hook checkpoint above. */
+        /* Physical return ownership hooks are transparent; actual reference,
+         * transport and lifetime effects remain in their independent actions. */
         if catalog.returnkind(item.opcode()) > 0 & wordpos(action.detail(),'catalog.callback.abi catalog.callback.departure') > 0 then iterate
         if callbackpossibleat(operation,j) then return 'target.ownedtree.callback.unproved'
         do k = 1 to cfg.outedges(operation)
@@ -5788,9 +5771,8 @@ analysis: class
       when 'return-register' then do
         if transfermode = 'ignored' | transfermode = 'same-storage' then return ''
         if transfermode <> 'copy' then return 'target.abi.return.mode.unproved'
-        /* Source COPY hooks remain. Destination resource release, references
-         * and conforming finalizers cannot reenter Rexx or raise a signal. */
-        if sourcepoint.live() = 0 | sourcepoint.nativeabsent() = 0 | sourcepoint.activeempty() = 0 then return 'target.abi.return.copy.hook.unproved'
+        /* COPY preserves payload value/ownership without Rexx reentry or
+         * signals. Resource/reference transfer is separate from callbacks. */
       end
       when 'return-string' then nop
       when 'retire-frame' then nop
@@ -5848,7 +5830,10 @@ analysis: class
     arg instruction = .lltargettransfer..instruction
     item = instruction.record(); catalog = .llrxascatalog..catalog()
     if item.kind() <> 'instruction' then return 0
-    if _premise = 'canonical' then return catalog.abicallbacks(item.opcode()) | catalog.departurecallbacks(item.opcode())
+    /* Physical ABI programs carry reads, value transfer and retirement even
+     * when all native ownership hooks are transparent. Unknown stays a producer
+     * so abimode retains its existing program-refusal boundary. */
+    if _premise = 'canonical' then return catalog.abistate(item.opcode(),'physical-return') \== 'none'
     do i = 1 to instruction.actions()
       if spend(1) = 0 then return 1
       action = instruction.action(i)
@@ -5861,11 +5846,11 @@ analysis: class
     reason = abimode(item,current,mode,0,invocation,rows)
     if mode = 'physical-return' | mode = 'frame-unwind' then nextreason = abimode(item,current,'frame-retire',0,invocation,rows)
     call _abicurrent.putrows(rows)
-    /* An unknown physical entry may be an embedding root with external COPY
-     * back obligations. Cleanup-only retirement is harmless, but it cannot
-     * stand in for the separate root program or prove those copies absent. */
+    /* This certificate has no ROOT_RETURN program for active external-argument
+     * reads. Keep that physical footprint gap; transparent ownership hooks do
+     * not make those real copyback reads disappear or add Rexx callbacks. */
     if mode = 'physical-return' then do
-      if abiinternalparent(item.procedureid(),0,invocation) = 0 then call _abicurrent.reject('target.abi.root.copyback.unproved')
+      if abiinternalparent(item.procedureid(),0,invocation) = 0 then call _abicurrent.reject('target.abi.root.copyback.footprint.unrepresented')
     end
     if reason <> '' & rows[0] = 0 then call _abicurrent.reject(reason)
     return
@@ -5982,8 +5967,9 @@ analysis: class
       rows[rows[0] + 1] = .abirow(row.mode(),row.operation(),row.checkpoint(),row.sourcerole(),row.destinationrole(),row.sourceextent(),row.destinationextent(),sourcepoint,destination,reason <> '',mode,row.slotknown(),row.slotbank(),row.slotindex(),row.slotfunction(),reason,row.cause())
     end
     intrinsicreason = sealed.intrinsicstructuralreason(); ambientreason = sealed.ambientreason()
-    if intrinsicreason = 'target.abi.root.copyback.unproved' then intrinsicreason = ''
-    if ambientreason = 'target.abi.root.copyback.unproved' then ambientreason = ''
+    /* An exact internal caller has no external root-copyback footprint. */
+    if intrinsicreason = 'target.abi.root.copyback.footprint.unrepresented' then intrinsicreason = ''
+    if ambientreason = 'target.abi.root.copyback.footprint.unrepresented' then ambientreason = ''
     return .abicallbackfact.sealed(reference self,intrinsicreason,ambientreason,rows,invocation)
   /** One owner-qualified ABI proof for the normal path or an exact source
    * edge. An invocation context is derived by its caller flow, never asserted. */
@@ -6519,7 +6505,7 @@ analysis: class
     before = .state; value = .cell; projected = .cell; observeddomain = .lltargettransfer..domain
     child = .lltarget..body; source = .int; storage = .int; reg = .int; origin = .int; edge = .lltargetcfg..edge
     firstdomain = .int; lastdomain = .int; observationdomain = .int
-    j = .int; k = .int; d = .int; e = .int; index = .int; familyindex = .int; actuals = .string
+    j = .int; k = .int; d = .int; index = .int; familyindex = .int; actuals = .string
     childframes = .object[]; childfunctions = .int[]; childarguments = .string[]; single = .int[]
     rootincoming = frames[1] as .state; calleeid = callee.functionid()
     if cfg.normalizationcomplete(calleeid) = 0 then return 0
@@ -6531,16 +6517,6 @@ analysis: class
       if item.procedureid() <> calleeid then iterate
       if item.kind() = 'procedure' | _beforepresent[item.id()] = 0 then iterate
       described = profile.instruction(item.id()); before = checkpoint(_before[item.id()])
-      /* A callee's precommit event COPY can observe a caller alias even
-       * though its final delivered shell has no prior entry origin. */
-      do e = 1 to cfg.outedges(item.id())
-        if spend(e + 1) = 0 then return 0
-        edge = cfg.outedge(item.id(),e)
-        if currentedgepossible(edge) = 0 | edge.targetblock() = 0 then iterate
-        if wordpos(edge.exposure(),'event-binding event-binding-async') = 0 then iterate
-        _entrycomplete[root.function()] = 0; _entrydemandcomplete[root.function()] = 0
-        _entryreason[root.function()] = 'target.flow.delivery.copy.hook.unproved'; return 0
-      end
       iscall = 0
       if item.kind() = 'instruction' then iscall = catalog.callinvokes(item.opcode())
       if iscall then do
@@ -6868,16 +6844,16 @@ analysis: class
       return findregister(edge.function(),ref.bank(),ref.index())
     end
     return 0
-  /** Raw-event COPY runs first and retains its independent observation/hook
-   * uncertainty. Native normal completion then commits the initialized shell,
-   * killing the old destination origin without changing saved slot identity. */
+  /** Publication resets/resizes destination-owned children before committing
+   * the initialized shell. Keep the existing conservative resize invalidation,
+   * not a COPY callback, without changing the saved slot identity. */
   deliverytransfer: method = .state
     arg incoming = .state, edge = .lltargetcfg..edge
     bit = .int
     if spend(incoming.count() + incoming.registers() + _domains * 4 + 1) = 0 | scratch(incoming.bytes() + _domains * 192 + 64,2) = 0 then return incoming
     result = incoming.copy(); reg = deliveryregister(edge); storage = 0
     if reg > 0 then storage = incoming.mapping(reg)
-    call callbackbarrier(result,edge.function(),0,1)
+    call result.clobber()
     if storage = 0 then return result
     source = dereference _owner; installed = source.at(edge.policyinstallation()); catalog = .llrxascatalog..catalog(); profile = dereference _transfers
     typename = catalog.deliverytype(installed.opcode()); attributes = catalog.deliveryattributes(installed.opcode()); initializedflag = catalog.deliveryinitializedflag(installed.opcode())
@@ -7340,12 +7316,6 @@ analysis: class
           edge = cfg.outedge(op,j)
           _workstage = 7; _workedge = edge.id()
           if currentedgepossible(edge) = 0 then iterate
-          /* Frozen reached delivery may observe escaped old aliases during
-           * raw COPY, before the final shell write kills their origins. */
-          if edge.targetblock() > 0 & wordpos(edge.exposure(),'event-binding event-binding-async') > 0 then do
-            _entrycomplete[instruction.function()] = 0; _entrydemandcomplete[instruction.function()] = 0
-            if _entryreason[instruction.function()] = '' then _entryreason[instruction.function()] = 'target.flow.delivery.copy.hook.unproved'
-          end
           exceptional = edge.phase() <> 'none' & edge.role() <> 'normal' & edge.role() <> 'table' & right(edge.exposure(),6) <> '-async'
           if publishabi = 0 then do
             if exceptional then next = replaytransfer(instruction,before,1,1,edge.phase(),replays)
@@ -8784,8 +8754,8 @@ analysis: class
     reg = findregister(edge.function(),bank,number); storage = current.mapping(reg)
     if domain < 1 | domain > _domains then return conversionquery(current,.cell())
     return conversionquery(current,cellat(current,storage,domain))
-  /** Event-tree COPY is an edge effect, separate from guaranteed shell
-   * publication. No pending-payload absence is inferred from a defined shell. */
+  /** Event-tree COPY retains value/ownership effects without a Rexx callback.
+   * This does not infer payload absence from the defined delivery shell. */
   deliverycallbackat: method = .lltargetflow..callbackfact
     arg edgeid = .int
     call run()
@@ -8793,8 +8763,7 @@ analysis: class
     cfg = dereference _cfg
     if edgeid < 1 | edgeid > cfg.edges() then return .callbackfact(reference self,'unknown','target.flow.delivery.edge.unavailable',0,0,edgeid)
     edge = cfg.edge(edgeid)
-    if currentedgepossible(edge) = 0 | wordpos(edge.exposure(),'event-binding event-binding-async') = 0 then return .callbackfact(reference self,'proved','',edge.sourceop(),0,edgeid,0,edge.function())
-    return .callbackfact(reference self,'unknown','target.flow.delivery.copy.hook.unproved',edge.sourceop(),0,edgeid,1,edge.function())
+    return .callbackfact(reference self,'proved','',edge.sourceop(),0,edgeid,0,edge.function())
   policiesat: method = .int
     arg operation = .int
     call run(); cfg = dereference _cfg; return cfg.policiesat(operation)
@@ -9180,9 +9149,9 @@ analysis: class
            * local destination. Keep that control gap independently pinned. */
           if spend(1) = 0 then leave
           if edge.complete() = 0 & edge.outwardboundary() = 0 then call _projection.pincontinuation(projected)
-          /* Bound-event delivery overwrites the then-active saved slot and
-           * can COPY native payloads into its event tree. This is a future
-           * continuation effect, never an install-time value observation. */
+          /* Delivery resets/resizes the saved destination and its owned
+           * child lifetimes. Pin that real continuation effect, independently
+           * of transparent payload COPY and install-time observations. */
           if wordpos(edge.exposure(),'event-binding event-binding-async') > 0 then call _projection.pincontinuation(projected)
           exceptional = edge.phase() <> 'none' & edge.role() <> 'normal' & edge.role() <> 'table' & right(edge.exposure(),6) <> '-async'
           row = projectpath(instruction,before,exceptional,edge.phase(),edge.id())

@@ -232,30 +232,34 @@ floatconversion: procedure = .int
 
 sourcehooks: procedure = .int
   arg cleared = 0
-  i = .int; failures = 0; nl = '0a'x; reader = .llrxasinput..reader(); catalog = .llrxascatalog..catalog()
+  i = .int; failures = 0; native = 0; transported = 0; nl = '0a'x; reader = .llrxasinput..reader(); catalog = .llrxascatalog..catalog()
   text = 'main() .locals=2' || nl
   if cleared then text = text || 'null r0' || nl
   text = text || 'getnumdgts r0' || nl || 'copy r1,r0' || nl || 'ret 0' || nl
   parsed = reader.parse(text as .binary,'source-hooks.rxas','fixture:source-hooks.' || cleared)
-  failures = failures + check(parsed.status() = 0,'ordinary source COPY-hook carrier parses ' || cleared)
+  failures = failures + check(parsed.status() = 0,'ordinary source COPY carrier parses ' || cleared)
   if parsed.status() <> 0 then do; say parsed.error(); return failures; end
   source = parsed.result(); profile = .lltargettransfer..profile.closedmain(reference source,source.procedureid('main'),'closed-main-default-halt.v1')
   cfg = .lltargetcfg..graph(reference source,reference profile); flow = .lltargetflow..analysis(reference source,reference profile,reference cfg)
-  failures = failures + check(flow.status() = 'ok','source COPY-hook flow completes ' || cleared)
+  failures = failures + check(flow.status() = 'ok','source COPY flow completes ' || cleared)
   if flow.status() <> 'ok' then do; say flow.message(); return failures; end
+  do i = 1 to profile.domains()
+    domain = profile.domain(i)
+    if domain.kind() = 'component' & domain.nativebit() = catalog.componentmask('native-payload') then native = i
+  end
+  failures = failures + check(native > 0,'COPY profile retains the native-payload component domain')
+  if native = 0 then return failures
   copied = findop(source,'copy'); instruction = profile.instruction(copied); found = 0
   do i = 1 to instruction.actions()
     action = instruction.action(i)
-    if action.kind() <> 'callback' | action.detail() <> 'catalog.callback.payload' | action.domain() = 0 then iterate
-    domain = profile.domain(action.domain())
-    if domain.nativebit() <> catalog.componentmask('native-payload') then iterate
-    found = found + 1; possible = flow.callbackpossibleat(copied,i)
-    failures = failures + check(possible = (cleared = 0),'dirty native source retains real COPY hook; explicit clear supplies absence ' || cleared)
-    component = flow.componentat(copied,'r',0,action.domain())
-    if cleared then failures = failures + check(component.presence() = 'absent','executed clear establishes native absence')
-    else failures = failures + check(component.availability() = 'entry' & component.presence() = 'unknown','prior retirement does not declare non-finalizing native payload absent')
+    if action.kind() = 'callback' & action.detail() = 'catalog.callback.payload' then found = found + 1
+    if action.effectkind() = 'transport' & action.domain() = native & action.sourcekind() = 'reference' then transported = transported + 1
   end
-  failures = failures + check(found > 0,'source COPY hook is represented independently of cleanup-only finalizers')
+  failures = failures + check(found = 0,'transparent COPY has no native-payload callback even for an unknown source')
+  failures = failures + check(transported > 0,'COPY retains its actual native-payload transport')
+  component = flow.componentat(copied,'r',0,native)
+  if cleared then failures = failures + check(component.presence() = 'absent','executed clear establishes native absence')
+  else failures = failures + check(component.availability() = 'entry' & component.presence() = 'unknown','prior retirement does not declare non-finalizing native payload absent')
   return failures
 
 /** Delivery facts are conditional on the precise edge and saved slot.
@@ -326,7 +330,7 @@ delivery: procedure = .int
     failures = failures + check(shell.known() & literal.kind() = 'S' & literal.text() = 'rxfnsb.runtime_signal' & layout.known() & count.index() = 6 & init.known() & flag.index() = 0,'delivered shell has exact initialized type and layout ' || mode)
     failures = failures + check(contents.availability() = 'defined' & contents.dirty() = 0 & contents.entrydependent() = 0 & contents.known() = 0,'delivery defines unknown contents and kills old entry origins ' || mode)
     copy = flow.deliverycallbackat(edge.id())
-    failures = failures + check(copy.status() = 'unknown' & copy.possible() & copy.reason() = 'target.flow.delivery.copy.hook.unproved','real event-tree COPY obligation remains separate from guaranteed shell ' || mode)
+    failures = failures + check(copy.status() = 'proved' & copy.possible() = 0 & copy.reason() = '','transparent event-tree COPY adds no callback while shell/value duties remain ' || mode)
     if mode = 1 then do
       target = flow.storageon(edge.id(),'r',1); alias = flow.storageon(edge.id(),'r',2)
       old = flow.componenton(edge.id(),'r',3,typeid)
@@ -367,8 +371,8 @@ deliverycoverage: procedure = .int
   aftercall = 2; if incallee then aftercall = 3
   after = flow.entrycoverageat(findop(source,'call',aftercall),1000000)
   failures = failures + check(before.status() = 'proved','site preceding installation retains exact observation coverage')
-  failures = failures + check(after.status() = 'unknown' & after.reason() = 'target.flow.delivery.copy.hook.unproved','site reached through delivery retains the separate precommit COPY observation obligation')
-  failures = failures + check(flow.complete(root,'entry-normalization') = 0 & flow.unknownreason(root,'entry-normalization') = 'target.flow.delivery.copy.hook.unproved','function normalization does not claim a complete inventory across unknown payload hooks ' || incallee)
+  failures = failures + check(after.status() = 'proved','transparent delivery retains exact observation coverage at later sites')
+  failures = failures + check(flow.complete(root,'entry-normalization') & flow.unknownreason(root,'entry-normalization') = '','transparent delivery adds no fabricated entry-normalization gap ' || incallee)
   return failures
 
 cold: procedure = .int

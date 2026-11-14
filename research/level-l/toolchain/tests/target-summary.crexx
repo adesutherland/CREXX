@@ -42,7 +42,7 @@ stalequery: procedure = .int
   end
   return 0
 
-/** A precise installer does not prove its deferred raw-payload COPY empty. */
+/** Deferred raw-payload COPY is transparent; actual event publication remains. */
 eventdelivery: procedure = .int
   failures = 0; ignored = .int; i = .int; fields = .object[]
   edge = .lltargetcfg..edge; delivered = 0
@@ -76,13 +76,11 @@ eventdelivery: procedure = .int
     if edge.exposure() <> 'event-binding' then iterate
     delivered = delivered + 1
     copy = flow.deliverycallbackat(edge.id())
-    failures = failures + check(edge.policyinstallation() = installed & copy.status() = 'unknown' & copy.possible() & copy.reason() = 'target.flow.delivery.copy.hook.unproved','summary premise contains the actual unproved deferred native COPY edge')
+    failures = failures + check(edge.policyinstallation() = installed & copy.status() = 'proved' & copy.possible() = 0 & copy.reason() = '','exact installer identity and transparent deferred COPY have no callback obligation')
   end
   failures = failures + check(delivered = 1,'one feasible synchronous bound-event delivery exists')
   footprint = summaries.footprint(raised)
-  /* A canonical terminal alternative also has an ABI resource obligation.
-   * The footprint need not prioritize one valid unknown over the other. */
-  failures = failures + check(footprint.status() = 'unknown' & footprint.reason() <> '','known installer cannot publish an empty deferred native COPY footprint: ' || footprint.reason())
+  failures = failures + check(footprint.status() = 'unknown' & footprint.reason() == 'target.footprint.abi.resource.unproved','known instruction/ABI footprint has no hook-only veto, but unresolved physical resource endpoints remain')
   return failures
 
 main: procedure = .int

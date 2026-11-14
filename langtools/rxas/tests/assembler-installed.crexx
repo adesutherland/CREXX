@@ -1,6 +1,7 @@
 /* cREXX License (MIT). Installed library consumer with an explicit provider. */
 options levelb
 import llrxasassemble
+import llgraphobserve
 
 main: procedure = .int
   arg files = .string[]
@@ -41,7 +42,34 @@ main: procedure = .int
   if fastshort.status() <> 'limit' | fastshort.output().bytes() <> 0 then do; say 'FAIL|one-short fast work publishes no image'; return 1; end
   fastbytes = assembler_service.assemble(source as .binary,'installed-service.rxas','installed:service',,,,1,,1)
   if fastbytes.status() <> 'limit' | fastbytes.output().bytes() <> 0 then do; say 'FAIL|fast bytes publish no image'; return 1; end
-  invalidlevel = assembler_service.assemble(source as .binary,'installed-service.rxas','installed:service',,,,2)
+  aggregate = assembler_service.assemble(source as .binary,'installed-service.rxas','installed:service',,,,2)
+  if aggregate.status() <> 'ok' | aggregate.optimizationwork() < optwork then do; say 'FAIL|explicit aggregate level'; return 1; end
+  aggregatework = aggregate.optimizationwork()
+  focus = .llgraphobserve..focus('rxas.legacy')
+  recorder = .llgraphobserve..session(focus)
+  observed = assembler_service.assemble(source as .binary,'installed-service.rxas','installed:service',,,,2,,,reference recorder)
+  if observed.status() <> 'ok' | observed.assemblywork() <> aggregate.assemblywork() | observed.assemblybytes() <> aggregate.assemblybytes() | observed.optimizationwork() <> aggregatework | observed.optimizationbytes() <> aggregate.optimizationbytes() then do
+    say 'FAIL|observer changes decision or public ledgers'; return 1
+  end
+  aggregateoutput = aggregate.output(); aggregateimage = aggregateoutput.chunk(1)
+  observedoutput = observed.output(); observedimage = observedoutput.chunk(1)
+  assembler bineq same,aggregateimage,observedimage
+  if same = 0 | aggregateoutput.bytes() <> observedoutput.bytes() then do; say 'FAIL|observer changes image'; return 1; end
+  saturated = .llgraphobserve..session(focus,1,512,256,1,16)
+  ignored = saturated.counter('saturation.prefill'); ignored = saturated.counter('saturation.overflow')
+  if saturated.status() <> 'truncated' then do; say 'FAIL|recorder saturation setup'; return 1; end
+  saturatedresult = assembler_service.assemble(source as .binary,'installed-service.rxas','installed:service',,,,2,,,reference saturated)
+  if saturatedresult.status() <> 'ok' | saturatedresult.assemblywork() <> aggregate.assemblywork() | saturatedresult.assemblybytes() <> aggregate.assemblybytes() | saturatedresult.optimizationwork() <> aggregatework | saturatedresult.optimizationbytes() <> aggregate.optimizationbytes() then do
+    say 'FAIL|saturated observer changes decision or public ledgers'; return 1
+  end
+  saturatedoutput = saturatedresult.output(); saturatedimage = saturatedoutput.chunk(1)
+  assembler bineq same,aggregateimage,saturatedimage
+  if same = 0 | aggregateoutput.bytes() <> saturatedoutput.bytes() then do; say 'FAIL|saturated observer changes image'; return 1; end
+  aggregateexact = assembler_service.assemble(source as .binary,'installed-service.rxas','installed:service',,,,2,aggregatework)
+  if aggregateexact.status() <> 'ok' | aggregateexact.optimizationwork() <> aggregatework then do; say 'FAIL|exact cumulative aggregate allowance'; return 1; end
+  aggregateshort = assembler_service.assemble(source as .binary,'installed-service.rxas','installed:service',,,,2,aggregatework - 1)
+  if aggregateshort.status() <> 'limit' | aggregateshort.output().bytes() <> 0 then do; say 'FAIL|one-short aggregate work publishes no image'; return 1; end
+  invalidlevel = assembler_service.assemble(source as .binary,'installed-service.rxas','installed:service',,,,3)
   if invalidlevel.status() <> 'invalid' | invalidlevel.output().bytes() <> 0 then do; say 'FAIL|invalid assembly level'; return 1; end
   fastinvalid = assembler_service.assemble(malformed as .binary,'invalid.rxas','installed:invalid',,,,1)
   if fastinvalid.status() <> 'invalid' | fastinvalid.output().bytes() <> 0 then do; say 'FAIL|fast validates before optional deletion'; return 1; end

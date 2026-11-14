@@ -405,6 +405,22 @@ resume after that RET or enter its departed procedure's handler; normal return,
 outward exits and ABI/COPY/lifetime effects remain. This is native execution
 contract integration, not a RET opcode permission list or scalar/flag coupling.
 
+For synchronous handler recovery, the compact epoch adds one `resumed` edge
+with a `handled` response to the canonical skip successor. `CALL_BRANCH`
+retains its handler-call target edge. Named policy tokens keep their enum
+identity; their separate truth facet asks whether a handler call may resume,
+not whether that enum is nonzero. A supported handler return preserves caller
+pointer mappings, numeric context and structural policy, while reachable
+pointees and real effects may change. A charged scan-time caller-exposure
+summary distinguishes possible export from ordinary indirect-write/effect
+clocks. A canonical zero-handle CALL exports no owned backing;
+actual/result/window handles, alias/reference ingress and
+unknown or protected frame/callback access remain conservative. With no
+possible export, resumed handlers preserve owned BASEs and caller alias/ref
+clocks 14/15, while external/dynamic values still invalidate. Otherwise the
+existing pre-edge guard applies. Unresolved proofs keep the original
+instructions; edge facts do not borrow a later consumer's exposure census.
+
 ## Assemble physical RXAS with optimization OFF
 
 The optional `rxfnsl-rxas-assemble.rxbin` image supplies
@@ -424,7 +440,7 @@ else say assembled.diagnostic()
 ```
 
 `service.assemble(source,name,artifact,work=1000000,bytes=67108864,?limits,
-level=0,optwork=1000000,optbytes=67108864)`
+level=0,optwork=1000000,optbytes=67108864,?observer)`
 requires explicit stable logical source and artifact identities. A result owns
 `status` (`ok`, `invalid` or `limit`), `diagnostic`, `usedwork`, `usedbytes` and
 an `llir.output`. Only `ok` supplies publishable binary output. Independent or
@@ -433,6 +449,21 @@ output through `llfileoutput`; failures preserve the previous destination.
 `assemblywork/assemblybytes` and `optimizationwork/optimizationbytes` report the
 separate owners; the existing totals sum them. These are cumulative logical
 reservations, not CPU clocks or RSS.
+
+Optional argument 10 is a borrowed `reference .llgraphobserve..session`.
+The binding forwards only a live, identity-matching observer to its compact
+stream. Omission keeps the ordinary observer-off route; stale, disabled or
+dropped diagnostics cannot change assembly decisions, output or producer
+allowances. Existing bounded counters use
+`rxas.legacy:rxas.assemble:agcopy.*` keys. The maintained build-only
+`llrxas_aggregate_observe` client renders a bounded counter census; it adds no
+public command flag or second analysis route.
+A focused `rxas.exposure` event records the first scan-time row that makes
+owned export possible, including its held row/original record, opcode/mnemonic
+and catalogue classification, observation, callback and call-handle fields.
+It adds no proof queries or ordinary producer-ledger charges. Bounded event
+and rendered text may truncate fields; a focused witness needs sufficient
+per-event payload bytes, for example an explicit 2048-byte allowance.
 
 The assembler request retains its factory-owned immutable source module.
 Module-name and global-count scalar reads use lexical borrowed receivers so
@@ -478,6 +509,69 @@ records the selected local macOS ARM64 qualification: fixed family/physical,
 independent runtime, limit/reuse and installed command/library consumers. This
 does not establish whole-compiler, other-platform, sanitizer or release coverage.
 
+The selected explicit level-2 contract runs the legacy families first, then a
+bounded aggregate-snapshot consumer over the same physical stream. It does not
+construct the rich `current`/SSA adapter or restart general inlining. Cheap
+COPY/attribute/use discovery precedes demanded facts in an exact immutable
+epoch; the shared persistent kernel owns captured-path ancestry/overlap.
+
+Each procedure stages its call index once: capture guard/count tokens, freeze
+the complete coarse exposure census, refine private counts, then build the
+final use/exposure index after all refinements. Ordinary calls can retain both
+actual and result value handles. Only a known nonnegative integer count with
+owned, unexposed backing, no frame observation and an unchanged canonical
+prefix can narrow a counted window; initialization still precedes count
+capture. Unknown counts keep the coarse window, and one refinement cannot
+justify another. Explicit-actual calls without counted
+windows retain their actual/result exposure without a count query.
+
+A snapshot destination's old backing must be unexposed across the whole
+procedure, including loop iterations. A child pointer slot has a different
+duty: it may rebind without writing its old pointee, but still needs an owned
+local BASE, safe frame table,
+no current alias and complete borrow closure. A supported canonical binding
+recipe establishes descendant provenance from a live captured view on normal
+success; it needs no additional exact-path identity demand. This leaves the
+shared kernel's identity rules and range, lifetime and control checks intact.
+
+A read-only getter can redirect attribute-owner operands to the stable source
+and remove the unobserved ancestor COPY. When the original source coordinate
+can be rebound, a bounded LINK at capture can preserve that coordinate's old
+binding, with UNLINK only after every captured child alias is closed. Every
+actual control exit must discharge the introduced borrow; a local handler that
+skips normal restoration is not safe. A requested owned child still requires
+its selected-child value copy. Actual source-value mutation before use retains
+the snapshot; pointer capture does not turn a value snapshot into an alias.
+Source stability includes ordinary resuming signal handlers: an inherited
+SIGCALL can mutate the original while resuming after a post-capture check.
+That window retains its snapshot even when borrowed-pointer cleanup is
+complete. Checks stay at their authored positions; moving a check before
+capture to obtain elision would change this behavior.
+
+Copy/update/same-parent writeback additionally requires dominating owned
+construction, preserved child bindings/topology and no observation of the old
+parent through commit. Distinct captured paths alone prove no physical heap
+disjointness. Linked twin slots, escaping/unknown aliases, genuine independent
+copies and unresolved control retain their copy duties. Existing range and
+initialization checks, readable flags, native-handle value semantics, reference
+lifetimes and source/TRACE observations stay at their required positions.
+Full COPY preserves the complete source status word across native payload
+installation; standalone setters and BCOPY keep their existing flag semantics.
+The VM-private UTF8 lookup cache is not an observable cursor state.
+
+This aggregate increment has completed its selected local macOS ARM64 source,
+code-shape, affected functional/installed-consumer and actual-source two-generation
+qualification. The frozen 64-module closure agrees in every image and all four
+public ledgers; independent G passes through both generated commands with
+identical images. The scalar getter has useful runtime benefit, while the
+inspected actual assembler module retains all candidates and gains no emitted-code
+benefit. Actual-source analysis remains expensive and memory-heavy; this is no
+general throughput/resource-readiness or production-replacement verdict.
+The [toolchain plan](../../research/level-l/toolchain/PLAN.md#current-action--aggregate-copy-optimization)
+owns the exact scope and local delivery status. Adoption/reversal rebuilds changed
+private persistent/proof/binding layouts, import metadata and dependent
+native-inlined callers together, with the matching corrected VM/core.
+
 Reverse-use observations are prepared once per actually requested payload
 domain, independently of the domains needed by transfer/absence/lifetime facts.
 The cheap reachable direct-reference escape census remains at the existing
@@ -508,11 +602,16 @@ source/TRACE/private/cold observations retain
 their published optimized duties. Pool borrows end before final pool growth.
 Level 1 may retain unused canonical literal-pool entries after removing their
 instruction or TRACE users; it does not compact that pool.
-Each level-1 request has one separate `optwork/optbytes` allowance across all
-procedures and epochs; failure publishes no partial image, retries no cap and
+Each level-1 or level-2 request has one separate `optwork/optbytes` allowance
+across all procedures and epochs. Level 2 shares it between its legacy and
+aggregate stages; failure publishes no partial image, retries no cap and
 does not fall back to OFF. Level 0 constructs no optimizer owner and retains its
 existing assembly accounting. The costly `llrxasopt` current/SSA strategies
 remain independent explicit choices, not numeric quality levels.
+The service accepts only levels 0, 1 and 2; the command uses
+`--opt-level 0|1|2`, with `-n` selecting 0. Repeated/conflicting selectors refuse.
+Default level 0, the 1M/64MiB assembly allowance and the separate 1M/64MiB
+optimizer allowance are unchanged, as are grammar/parser policy defaults.
 Usage reported after an interrupted child proof can be only the last settled
 parent ledger: child queries transfer their cumulative delta after returning.
 Do not interpret a cancellation's parent work total as live proof progress or
@@ -904,8 +1003,9 @@ solver. Actual/window/ancestor/callback/escape support keeps its scoped duties;
 unused departure post-state is omitted without dropping outward control.
 
 Canonical host `bytes-snapshot` callbacks omit only live-value observation.
-Their execution, guards, control, invalidation and output remain; resource COPY,
-preclear, custom and unknown callbacks retain observation duties. The native
+Their execution, guards, control, invalidation and output remain; actual COPY
+value/ownership transfers and genuine custom/unknown callbacks retain their
+separate duties. Transparent ownership hooks add no callback observation. The native
 COPY/PHI and unique-base proofs replace the old producer/stability searches.
 The completed functional emission matches the hand instructions: safe alias
 snapshots disappear, modified aliases retain the old-value carrier, and unrelated
@@ -1052,6 +1152,11 @@ Point settlement retains the original frozen checkpoints and applies physical
 return/ABI barriers without constructing unused final ABI or entry certificates.
 `abicallbackat` materializes only the requested
 source and feasible executor-equivalent path class through the same executor.
+Its physical RETURN/retirement certificate does not contain the separate
+ROOT_RETURN active-argument copyback-read program. A raw/external-root result
+therefore keeps `target.abi.root.copyback.footprint.unrepresented` and its
+storage/liveness boundary; this structural gap is not COPY-hook reentry.
+Checked internal invocation instantiation can discharge that root classification.
 The existing ABI tables retain completed plans, including normal/departure class
 sharing; exact edge identity, failure phase, unwind and asynchronous cause still
 qualify each request. Invocation instantiation retains its original native row
@@ -1110,6 +1215,11 @@ Known local handlers keep control and visible effects; returning-handler effects
 apply at continuation. Procedure-exiting sinks can retain frozen checkpoints and
 reconstruct detailed edge state on demand, without dropping mandatory final
 observations. Unknown local destinations retain conservative reachability.
+Bound signal publication has no native COPY callback, but it zeroes/resizes
+destination-owned children before installing the defined runtime-signal shell.
+The rich owner retains its existing conservative reset/resize invalidation and
+continuation pin for those actual child/lifetime effects; known shell type,
+layout and initialization are then published independently.
 Valid omitted action/callback queries return unknown/possible; invalid source,
 action and edge contracts remain checked. Ordinary full clients are unchanged.
 
@@ -1119,8 +1229,9 @@ helpers have defined but unknown inherited context, not the root defaults.
 Numeric GET effects capture the context value into the integer component;
 ordinary SET transports that identity back. `flow.contextpreservedat(operation,
 domainid,edgeid=0)` checks the entry value at a normal before-point or after an
-edge's existing cold actions. A normal register return additionally retains its
-real source-COPY-hook obligation. `summary.contextrestoration()` omits a field
+edge's existing cold actions. A normal register return retains its actual value,
+reference and ownership transfer; transparent COPY hooks add no numeric-context
+mutation or Rexx callback. `summary.contextrestoration()` omits a field
 only when every reached normal return and required outward continuation
 preserves it; partial or unknown restoration still needs ordinary GET/SET work.
 Numeric delta construction inventories the selected procedure's validated
@@ -1136,8 +1247,10 @@ construction may-change mask, without point-value or signal-route solving.
 Unchanged fields need no save; possibly changed fields use ordinary GET before
 the clone and SET on required exits. The default `precise` mode remains available
 for later optimization, including literal restoration and redundant-save removal.
-Unproved native COPY callbacks may still widen the numeric save set. This is
-not an exact alias or scalar summary. UNKNOWN512 is a dependency-top sentinel,
+Native payload presence alone does not widen numeric saves or require recursive
+hook-absence proof: structural restoration follows actual numeric writes and
+genuine executable callbacks. This is not an exact alias or scalar summary.
+UNKNOWN512 is a dependency-top sentinel,
 not a sixth public setting; structural restoration widens it to the existing
 five fields. Its direct field oracle belongs to affected baseline QA. Unused
 coarse procedure-query wrappers are excluded from the baseline; the qualified
@@ -1206,9 +1319,12 @@ The same inventory provides `rootidentity(bank,index)` and `rootpayload(bank,ind
 when both are absent for an original-owned local or the owned `a0` count cell.
 The identity target of MKREF and its descriptor carrier have independent duties;
 an unrelated scalar root is not pinned by their existence. `rootcopyfree(bank,index)` and
-the coarse `returnpayload()`/`returncopyfree()` facets separately describe native
-COPY hooks and returned descriptor payload. They do not imply native finalization
-or arbitrary scalar contents absent. `flow.ownershipinventory(functionid)` reuses
+the coarse `returnpayload()`/`returncopyfree()` facets separately classify
+physical native-copy presence and returned descriptor payload. They do not
+imply native finalization or arbitrary scalar contents absent, and an unresolved
+physical-copy facet does not establish COPY-hook reentry or signal effects.
+The approved transparent hook contract needs no transitive hook-absence proof
+for a read-only getter. `flow.ownershipinventory(functionid)` reuses
 this exact profile-bound inventory without invoking the point solver; stale,
 limited or unresolved selectors cannot license a retirement omission.
 Preparation checks the existing native producer before looking for facts that
@@ -1334,7 +1450,8 @@ queries use ordinary construction; no input is sealed just to obtain a key.
 A hit leaves the prefix ABI cursor untouched. Binding delivery, asynchronous
 clobber and physical retirement remain edge-specific, and direct call/preparation
 havoc is unchanged. Lexical borrowed receivers avoid full cache/checkpoint copies
-for scalar reads; owned cursor forks and cache reset retain their copies.
+for scalar reads; owned analysis-state/ABI-cursor forks and cache resets retain
+their required snapshots.
 Fixed observer counters report eligibility, hits, misses,
 bypasses and performed lookup/construction work; they claim no counterfactual
 avoided cost.

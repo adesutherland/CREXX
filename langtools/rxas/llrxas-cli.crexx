@@ -41,7 +41,8 @@ main: procedure = .int
           leveloption = 1
           if argv[i] == '0' then level = 0
           else if argv[i] == '1' then level = 1
-          else do; say 'LL_RXAS_OPTIONS: --opt-level requires 0 or 1'; return 2; end
+          else if argv[i] == '2' then level = 2
+          else do; say 'LL_RXAS_OPTIONS: --opt-level requires 0, 1 or 2'; return 2; end
         end
         when '--opt-work' then do
           if optworkoption then do; say 'LL_RXAS_OPTIONS: repeated --opt-work'; return 2; end
@@ -79,8 +80,8 @@ main: procedure = .int
   return 0
 
 usage: procedure = .void
-  say 'Usage: llrxas [-n | --opt-level 0|1] [--work N] [--bytes N] [--opt-work N] [--opt-bytes N] -o output.rxbin input.rxas'
-  say 'Research RXAS: 0 is optimization OFF (default); 1 is fast legacy-equivalent optimization.'
+  say 'Usage: llrxas [-n | --opt-level 0|1|2] [--work N] [--bytes N] [--opt-work N] [--opt-bytes N] -o output.rxbin input.rxas'
+  say 'Research RXAS: 0 is optimization OFF (default); 1 is compact legacy optimization; 2 adds aggregate views.'
   say 'Current/SSA analysis strategies remain separate explicit llrxasopt choices.'
   return
 

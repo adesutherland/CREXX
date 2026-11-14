@@ -58,8 +58,8 @@ sample: procedure = .int
     ignored = label(body,'handler',at)
     ignored = one(body,'sigpop',.lltarget..operand.string('OTHER' as .binary),at)
     if variant = 3 then do
-      /* The delivered shell is initialized; its unknown fields and the
-       * separate precommit payload-hook observations remain distinct. */
+      /* The delivered shell is initialized with defined unknown fields.
+       * Transparent payload cloning adds no callback/dirty-entry observation. */
       ignored = one(body,'sighalt',.lltarget..operand.string('OTHER' as .binary),at)
       ignored = one(body,'null',body.reg('r',0),at)
       ignored = policyfixturestring(body,0,'payload',at)
@@ -114,10 +114,10 @@ sample: procedure = .int
       end
     end
     when 2 then do
-      failures = failures + check(normalized.status() = 'keep' & normalized.complete(root) = 0 & normalized.warnings() = 0 & normalized.unknownreason(root) = 'target.flow.delivery.copy.hook.unproved','ambient bound delivery retains its separate payload-hook observation obligation')
+      failures = failures + check(normalized.status() = 'keep' & normalized.complete(root) & normalized.warnings() = 0 & normalized.unknownreason(root) = '','bound delivery has complete clean entry coverage without COPY-hook reentry')
     end
     when 3 then do
-      failures = failures + check(normalized.status() = 'keep' & normalized.complete(root) = 0 & normalized.warnings() = 0 & normalized.unknownreason(root) = 'target.flow.delivery.copy.hook.unproved','precommit payload-hook observations remain unknown without resurrecting old shell origins')
+      failures = failures + check(normalized.status() = 'keep' & normalized.complete(root) & normalized.warnings() = 0 & normalized.unknownreason(root) = '','defined shell and payload retain complete coverage through SIGNALORIGIN')
     end
     otherwise failures = failures + check(normalized.status() = 'keep' & normalized.complete(root) & normalized.warnings() = 0,'G/C-shaped policy with no dirty observation needs no clear ' || variant || ': status=' || normalized.status() || ',complete=' || normalized.complete(root) || ',warnings=' || normalized.warnings() || ',reason=' || normalized.unknownreason(root))
   end

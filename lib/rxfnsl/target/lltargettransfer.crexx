@@ -779,7 +779,6 @@ ownershipfact: class
       if reason = '' then reason = 'target.ownedtree.transfer.unproved'
     end
     if returnkind > 0 & catalog.contextsynccontract() <> 'value-only-nonreentrant.v1' & reason = '' then reason = 'target.ownedtree.return.numeric.callback.unproved'
-    if returnkind = 2 & reason = '' then reason = 'target.ownedtree.return.copy.hook.unproved'
     resources = catalog.componentmask('reference'); bit = catalog.componentmask('attribute-count'); assembler ior resources,resources,bit
     do i = 1 to instruction.actions()
       if charge(1) = 0 then return ''

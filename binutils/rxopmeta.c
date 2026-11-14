@@ -1532,16 +1532,17 @@ int rxop_intrinsic_value_footprint_is_known(int opcode) {
 }
 
 int rxop_abi_callbacks(int opcode) {
-    /* Register assignment invokes real source native COPY hooks, including
-     * active attributes. String setters only run conforming native cleanup. */
-    return rxop_return_kind(opcode) == 2;
+    /* Result assignment retains type-defined COPY ownership/value semantics.
+     * Conforming copy/cleanup hooks cannot reenter Rexx or publish signals. */
+    (void)opcode;
+    return 0;
 }
 
 int rxop_departure_callbacks(int opcode) {
-    /* A physical root can copy external arguments through real COPY hooks.
-     * Ordinary owned backing retirement only runs cleanup-only finalizers.
-     * An internal-parent fact can discharge the separate root obligation. */
-    return !!(rxop_effects(opcode).semantics & RXOP_SEM_RETURN);
+    /* External-argument copyback and owned retirement keep their value,
+     * lifetime and resource effects, without a Rexx callback from their hooks. */
+    (void)opcode;
+    return 0;
 }
 
 /* Hidden ABI ordering mirrors the ordinary RET handlers. These rows describe
@@ -1855,19 +1856,11 @@ static unsigned int signal_payload_operand(int opcode) {
 }
 
 unsigned int rxop_callback_inputs(int opcode, size_t operand_index) {
-    unsigned int source = rxop_transport_source_operand(opcode);
-    if (signal_payload_operand(opcode) && signal_payload_operand(opcode) == operand_index + 1u)
-        return RXOP_COMPONENT_NATIVE_PAYLOAD | RXOP_COMPONENT_ATTRIBUTE_COUNT;
-    if (callback_binding_only(opcode)) return RXOP_COMPONENT_NONE;
-    /* MOVE transfers ownership and never invokes the source copy hook. */
-    if (opcode == OP_MOVE_REG_REG) return RXOP_COMPONENT_NONE;
-    if (source && operand_index + 1u == source) {
-        unsigned int components = rxop_transport_components(opcode);
-        /* BCOPY carries native binary ownership through copy_binary_value,
-         * even though its ordinary component transport is named BINARY. */
-        if (components & RXOP_COMPONENT_BINARY) components |= RXOP_COMPONENT_NATIVE_PAYLOAD;
-        return components & (RXOP_COMPONENT_NATIVE_PAYLOAD | RXOP_COMPONENT_ATTRIBUTE_COUNT);
-    }
+    /* Native hooks clone/retain private value ownership only, including nested
+     * attributes and pending-signal payloads. Actual reads, writes, private
+     * flag/cursor changes and explicit signal/callback actions stay separate. */
+    (void)opcode;
+    (void)operand_index;
     return RXOP_COMPONENT_NONE;
 }
 
@@ -1883,7 +1876,7 @@ unsigned int rxop_callback_outputs(int opcode, size_t operand_index) {
 
 int rxop_callback_capacity(int opcode, size_t operand_index) {
     /* Inactive capacity can retain resources, never a Rexx callback solely
-     * through conforming finalization. Source COPY hooks remain inputs. */
+     * through conforming finalization or transparent COPY ownership hooks. */
     (void)opcode;
     (void)operand_index;
     return 0;

@@ -379,7 +379,7 @@ static void check_root_abi_contracts(void) {
         retire = abi_operation_index(contract, RXOP_ABI_RETIRE_FRAME, 0u);
         check(abi_operation_index(contract, RXOP_ABI_DEACTIVATE_ROOT, 0u) < copy_count &&
                   copy_count < copy && copy < free_count && free_count < release && release < retire,
-              "root copyback hooks precede the independent later free-count snapshot", &op_table[opcode]);
+              "root value copyback precedes the independent later free-count snapshot", &op_table[opcode]);
         if (copy_count < contract.count && free_count < contract.count && copy < contract.count && release < contract.count) {
             check(contract.steps[copy_count].source == RXOP_ABI_ROOT_ORIGINAL_A0 &&
                       contract.steps[copy_count].destination == RXOP_ABI_ROOT_COPYBACK_COUNT_VALUE &&
@@ -755,6 +755,7 @@ static void check_callback_execution_contracts(void) {
         OP_RET, OP_RET_REG, OP_RET_INT, OP_RET_FLOAT, OP_RET_STRING
     };
     static const int exits[] = { OP_EXIT, OP_EXIT_REG, OP_EXIT_INT };
+    static const int byte_appends[] = { OP_APPEND_REG_REG, OP_SAPPEND_REG_REG };
     size_t member;
     check(rxop_ignored_successor_operand(OP_BCTP_ID_REG) == 0 &&
               rxop_ignored_successor_operand(OP_INC_REG) == -1,
@@ -774,9 +775,8 @@ static void check_callback_execution_contracts(void) {
         for (operand = 0; operand < count; operand++) {
             check(!rxop_callback_outputs(opcode, operand) && !rxop_callback_capacity(opcode, operand),
                   "conforming destination and retained-capacity cleanup never add Rexx callbacks", &op_table[opcode]);
-            if (rxop_callback_inputs(opcode, operand))
-                check(obligations & RXOP_CALLBACK_INPUT,
-                      "copy-source resource hooks remain obligations", &op_table[opcode]);
+            check(!rxop_callback_inputs(opcode, operand),
+                  "transparent source ownership hooks add no Rexx callback route", &op_table[opcode]);
         }
         if (obligations)
             check(execution.state == RXOP_SIGNAL_STATE_UNKNOWN &&
@@ -796,6 +796,20 @@ static void check_callback_execution_contracts(void) {
                       execution.continuations == intrinsic.continuations,
                   "complete no-hook inventory preserves intrinsic execution control", &op_table[opcode]);
     }
+    for (member = 0; member < sizeof(byte_appends) / sizeof(byte_appends[0]); ++member) {
+        opcode = byte_appends[member];
+        intrinsic = rxop_signal_contract(opcode);
+        execution = rxop_execution_signal_contract(opcode);
+        check(rxop_effects(opcode).callback_inventory_complete &&
+                  rxop_callback_obligations(opcode) == RXOP_CALLBACK_NONE,
+              "byte append helpers have complete no-callback inventories", &op_table[opcode]);
+        check(intrinsic.state == RXOP_SIGNAL_STATE_UNKNOWN &&
+                  execution.state == intrinsic.state && execution.phase == intrinsic.phase &&
+                  execution.source == intrinsic.source &&
+                  execution.continuations == intrinsic.continuations &&
+                  execution.policy_effect == intrinsic.policy_effect,
+              "byte append callback completeness preserves unknown intrinsic signals", &op_table[opcode]);
+    }
     for (member = 0; member < sizeof(calls) / sizeof(calls[0]); ++member) {
         opcode = calls[member];
         obligations = rxop_callback_obligations(opcode);
@@ -808,16 +822,16 @@ static void check_callback_execution_contracts(void) {
         opcode = returns[member];
         obligations = rxop_callback_obligations(opcode);
         check(rxop_effects(opcode).callback_inventory_complete &&
-                  !(obligations & RXOP_CALLBACK_UNKNOWN) &&
-                  (obligations & RXOP_CALLBACK_DEPARTURE) &&
-                  !!(obligations & RXOP_CALLBACK_ABI) ==
-                      (opcode == OP_RET_REG),
-              "complete RET inventory retains departure and conditional result hooks", &op_table[opcode]);
+                  obligations == RXOP_CALLBACK_NONE &&
+                  !rxop_abi_callbacks(opcode) && !rxop_departure_callbacks(opcode),
+              "RET result/copyback ownership and cleanup add no Rexx callback", &op_table[opcode]);
+        intrinsic = rxop_signal_contract(opcode);
         execution = rxop_execution_signal_contract(opcode);
-        check(execution.state == RXOP_SIGNAL_STATE_UNKNOWN &&
-                  execution.continuations == (RXOP_SIGNAL_CONT_NORMAL |
-                      RXOP_SIGNAL_CONT_UNWIND | RXOP_SIGNAL_CONT_TERMINAL),
-              "return hooks dispatch after departure without a local skip or handler route", &op_table[opcode]);
+        check(execution.state == intrinsic.state && execution.phase == intrinsic.phase &&
+                  execution.source == intrinsic.source &&
+                  execution.continuations == intrinsic.continuations &&
+                  execution.policy_effect == intrinsic.policy_effect,
+              "transparent return hooks preserve intrinsic departure control", &op_table[opcode]);
     }
     for (member = 0; member < sizeof(exits) / sizeof(exits[0]); ++member) {
         RxOpEffects effects;
@@ -839,10 +853,9 @@ static void check_callback_execution_contracts(void) {
                   execution.policy_effect == intrinsic.policy_effect,
               "EXIT cleanup invents no resumable callback or handler policy", &op_table[opcode]);
     }
-    check(rxop_execution_signal_contract(OP_COPY_REG_REG).continuations ==
-              RXOP_SIGNAL_CONT_ALL &&
-              (rxop_callback_obligations(OP_COPY_REG_REG) & RXOP_CALLBACK_INPUT),
-          "ordinary COPY retains its in-frame hook continuations", NULL);
+    check(rxop_execution_signal_contract(OP_COPY_REG_REG).state == RXOP_SIGNAL_STATE_NONE &&
+              rxop_callback_obligations(OP_COPY_REG_REG) == RXOP_CALLBACK_NONE,
+          "ordinary COPY adds no catchable source-hook continuation", NULL);
     {
         static const int pure[] = {
             OP_BPON_FUNC, OP_BPON, OP_BPOFF, OP_SIGIGNORE_STRING,
@@ -902,12 +915,12 @@ static void check_callback_execution_contracts(void) {
     check(rxop_signal_contract(OP_FTOI_REG).state == RXOP_SIGNAL_STATE_KNOWN &&
               rxop_execution_signal_contract(OP_FTOI_REG).state == RXOP_SIGNAL_STATE_KNOWN,
           "float-to-integer conversion retains its intrinsic error after callback audit", NULL);
-    check((rxop_callback_obligations(OP_COPY_REG_REG) & RXOP_CALLBACK_INPUT) &&
+    check(rxop_callback_obligations(OP_COPY_REG_REG) == RXOP_CALLBACK_NONE &&
               !(rxop_callback_obligations(OP_COPY_REG_REG) & RXOP_CALLBACK_CAPACITY) &&
               (rxop_callback_obligations(OP_SAYX_STRING) & RXOP_CALLBACK_HOST) &&
               (rxop_callback_obligations(OP_CALL_FUNC) & RXOP_CALLBACK_INVOCATION) &&
-              (rxop_callback_obligations(OP_RET_REG) & RXOP_CALLBACK_ABI),
-          "source copy and subjectless callbacks survive while cleanup-only capacity adds no route", NULL);
+              rxop_callback_obligations(OP_RET_REG) == RXOP_CALLBACK_NONE,
+          "explicit host/invocation callbacks survive transparent copy/return hooks", NULL);
     check((rxop_callback_obligations(OP_SWAPCALL_REG_FUNC_REG_REG_REG) & RXOP_CALLBACK_INVOCATION) &&
               rxop_execution_signal_contract(OP_SWAPCALL_REG_FUNC_REG_REG_REG).state == RXOP_SIGNAL_STATE_UNKNOWN,
           "pointer-only call prefix cannot suppress the fused invocation hook", NULL);
@@ -929,15 +942,15 @@ static void check_callback_execution_contracts(void) {
               rxop_signal_contract(OP_LOAD_REG_BINARY).state == RXOP_SIGNAL_STATE_UNKNOWN,
           "binary literal retains its independent intrinsic uncertainty without a cleanup callback", NULL);
     check(!rxop_callback_normal_preserves_frame(OP_LOAD_REG_INT) &&
-              rxop_callback_normal_preserves_frame(OP_COPY_REG_REG) &&
+              !rxop_callback_normal_preserves_frame(OP_COPY_REG_REG) &&
               rxop_callback_normal_preserves_frame(OP_SAYX_STRING) &&
               rxop_callback_normal_preserves_frame(OP_SAY_REG) &&
               !rxop_callback_normal_preserves_frame(OP_SWAPCALL_REG_FUNC_REG_REG_REG) &&
               !rxop_callback_normal_preserves_frame(OP_RESERVED_661) &&
               !rxop_callback_normal_preserves_frame(-1),
-          "normal callback frame-table premise covers reviewed resource and bytes-output routes", NULL);
+          "callback frame-table premise covers bytes-output routes, not absent COPY callbacks", NULL);
     check(!rxop_callback_preserves_signal_policy(OP_LOAD_REG_INT) &&
-              rxop_callback_preserves_signal_policy(OP_COPY_REG_REG) &&
+              !rxop_callback_preserves_signal_policy(OP_COPY_REG_REG) &&
               rxop_callback_preserves_signal_policy(OP_SAY_REG) &&
               rxop_callback_preserves_signal_policy(OP_SAYX_REG) &&
               rxop_callback_preserves_signal_policy(OP_SAYX_STRING) &&
@@ -945,7 +958,7 @@ static void check_callback_execution_contracts(void) {
               rxop_callback_preserves_signal_policy(OP_SAY_FLOAT) &&
               rxop_callback_preserves_signal_policy(OP_SAY_STRING) &&
               rxop_callback_preserves_signal_policy(OP_SAY_CHAR),
-          "reviewed resource and public bytes-output routes preserve structural signal policy", NULL);
+          "public bytes-output callbacks preserve policy; COPY needs no callback premise", NULL);
     check(!rxop_callback_preserves_signal_policy(-1) &&
               !rxop_callback_preserves_signal_policy(OP_MAX_INSTRUCTIONS) &&
               !rxop_callback_preserves_signal_policy(OP_RESERVED_088) &&
@@ -1021,13 +1034,15 @@ static void check_callback_value_surfaces(void) {
         OP_SAY_INT, OP_SAY_FLOAT, OP_SAY_CHAR
     };
     static const int unknown[] = {
-        OP_COPY_REG_REG, OP_BCOPY_REG_REG,
         OP_CALL3_REG_FUNC_REG_REG_REG, OP_DCALL_REG_REG_REG,
         OP_RESERVED_661, OP_SRCFPROCSEL_REG_STRING_REG,
         OP_RESERVED_088
     };
     size_t index, byte_routes = 0u;
     int opcode;
+    check(rxop_callback_value_surface(OP_COPY_REG_REG) == RXOP_CALLBACK_VALUES_NONE &&
+              rxop_callback_value_surface(OP_BCOPY_REG_REG) == RXOP_CALLBACK_VALUES_NONE,
+          "transparent COPY/BCOPY expose no callback value handles", NULL);
     for (index = 0u; index < sizeof(bytes) / sizeof(*bytes); ++index) {
         opcode = bytes[index];
         check(rxop_callback_value_surface(opcode) == RXOP_CALLBACK_VALUES_BYTES_SNAPSHOT &&
@@ -2168,18 +2183,18 @@ int main(void) {
               rxop_context_write_mask(OP_MKREF_REG_REG) == RXOP_CONTEXT_READ_NONE &&
               rxop_signal_contract(OP_MKREF_REG_REG).state == RXOP_SIGNAL_STATE_UNKNOWN,
           "MKREF creates a reference identity without numeric access or a COPY hook while retaining unresolved intrinsic control", NULL);
-    check((rxop_callback_inputs(OP_COPY_REG_REG, 1) & RXOP_COMPONENT_NATIVE_PAYLOAD) &&
-              (rxop_callback_inputs(OP_BCOPY_REG_REG, 1) & RXOP_COMPONENT_NATIVE_PAYLOAD) &&
+    check(!rxop_callback_inputs(OP_COPY_REG_REG, 1) &&
+              !rxop_callback_inputs(OP_BCOPY_REG_REG, 1) &&
               !rxop_callback_inputs(OP_MOVE_REG_REG, 1) &&
               !rxop_callback_outputs(OP_MOVE_REG_REG, 0) &&
               !rxop_callback_outputs(OP_LOAD_REG_INT, 0) &&
               !rxop_callback_outputs(OP_ICOPY_REG_REG, 0),
-          "source COPY hooks remain real while destination cleanup adds no Rexx callback", NULL);
+          "transparent source COPY hooks and destination cleanup add no Rexx callback", NULL);
     check(rxop_callback_obligations(OP_BCOPY_REG_REG) ==
-              RXOP_CALLBACK_INPUT &&
-              (rxop_callback_inputs(OP_BCOPY_REG_REG, 1) & RXOP_COMPONENT_NATIVE_PAYLOAD) &&
+              RXOP_CALLBACK_NONE &&
+              (rxop_component_reads(OP_BCOPY_REG_REG, 1) & RXOP_COMPONENT_NATIVE_PAYLOAD) &&
               !rxop_callback_outputs(OP_BCOPY_REG_REG, 0),
-          "binary copy retains its source COPY hook and no cleanup-only callback", NULL);
+          "binary copy retains native ownership reads without a Rexx callback", NULL);
     check(!rxop_callback_inputs(OP_LOAD_REG_REG, 1) &&
               !rxop_callback_outputs(OP_LOAD_REG_REG, 0) &&
               !rxop_callback_inputs(OP_LINK_REG_REG, 1) &&
@@ -2196,11 +2211,11 @@ int main(void) {
               rxop_component_clears(OP_NULL_REG, 0) == RXOP_COMPONENT_ALL,
           "cleanup-only output/capacity routes are empty without erasing resource effects", NULL);
     check(!rxop_abi_callbacks(OP_RET) && !rxop_abi_callbacks(OP_RET_INT) &&
-              !rxop_abi_callbacks(OP_RET_FLOAT) && rxop_abi_callbacks(OP_RET_REG) &&
+              !rxop_abi_callbacks(OP_RET_FLOAT) && !rxop_abi_callbacks(OP_RET_REG) &&
               !rxop_abi_callbacks(OP_RET_STRING) && !rxop_abi_callbacks(OP_RESERVED_661) &&
-              rxop_departure_callbacks(OP_RET) && rxop_departure_callbacks(OP_RET_INT) &&
+              !rxop_departure_callbacks(OP_RET) && !rxop_departure_callbacks(OP_RET_INT) &&
               !rxop_departure_callbacks(OP_ICOPY_REG_REG),
-          "result copyback hooks remain distinct from frame/external-argument departure obligations", NULL);
+          "result/copyback ownership hooks do not turn departure into Rexx reentry", NULL);
     signal = rxop_signal_contract(OP_ISETATTR1_REG_INT_REG);
     check(signal.state == RXOP_SIGNAL_STATE_KNOWN &&
               signal.phase == RXOP_SIGNAL_PHASE_BEFORE_WRITES &&
@@ -2495,10 +2510,12 @@ int main(void) {
         check((rxop_callback_obligations(OP_DTOS_REG) & RXOP_CALLBACK_UNKNOWN) &&
                   (rxop_callback_obligations(OP_LOAD_REG_DECIMAL) & RXOP_CALLBACK_UNKNOWN),
               "decimal conversion providers retain their unresolved callback contract", NULL);
-        check(rxop_callback_inputs(OP_COPY_REG_REG, 1) &&
-                  rxop_callback_inputs(OP_BCOPY_REG_REG, 1) &&
-                  !rxop_callback_inputs(OP_ACOPY_REG_REG, 1),
-              "COPY/BCOPY retain source hooks while ACOPY copies status flags only", NULL);
+        check(!rxop_callback_inputs(OP_COPY_REG_REG, 1) &&
+                  !rxop_callback_inputs(OP_BCOPY_REG_REG, 1) &&
+                  !rxop_callback_inputs(OP_ACOPY_REG_REG, 1) &&
+                  rxop_transport_components(OP_COPY_REG_REG) == RXOP_COMPONENT_ALL &&
+                  rxop_transport_components(OP_ACOPY_REG_REG) == RXOP_COMPONENT_ATTRIBUTES,
+              "transparent hooks preserve distinct whole-value and status-only transfers", NULL);
     }
     signal = rxop_signal_contract(OP_FREADCDPT_REG_REG);
     check(signal.state == RXOP_SIGNAL_STATE_KNOWN &&
@@ -2909,14 +2926,19 @@ int main(void) {
         for (ordinal = 0; ordinal < sizeof(payload_signal) / sizeof(payload_signal[0]); ++ordinal) {
             int code = payload_signal[ordinal];
             RxOpEffects payload = rxop_effects(code);
+            RxOpSignalContract requested = rxop_signal_contract(code);
+            RxOpSignalContract actual = rxop_execution_signal_contract(code);
             check(payload.callback_inventory_complete &&
-                      rxop_callback_obligations(code) == RXOP_CALLBACK_INPUT &&
-                      rxop_callback_inputs(code, 1) == rxop_callback_inputs(OP_COPY_REG_REG, 1) &&
+                      rxop_callback_obligations(code) == RXOP_CALLBACK_NONE &&
+                      !rxop_callback_inputs(code, 1) &&
                       !rxop_callback_inputs(code, 0) && !rxop_callback_outputs(code, 1) &&
                       rxop_intrinsic_value_footprint_is_known(code) &&
                       rxop_observed_components(code, 1) == RXOP_COMPONENT_NONE &&
-                      rxop_observation_is_known(code, 1) && payload.optimizer_barrier,
-                  "signal payload transports ordinary COPY hooks independently of cleanup and event validation", &op_table[code]);
+                      rxop_observation_is_known(code, 1) && payload.optimizer_barrier &&
+                      actual.state == requested.state && actual.phase == requested.phase &&
+                      actual.source == requested.source &&
+                      actual.continuations == requested.continuations,
+                  "signal payload retains validation/control without COPY-hook reentry", &op_table[code]);
         }
         check(rxop_observed_components(OP_SIGNAL_REG, 0) == RXOP_COMPONENT_STRING &&
                   rxop_observed_components(OP_SIGNALT_STRING_REG, 1) == RXOP_COMPONENT_INTEGER &&

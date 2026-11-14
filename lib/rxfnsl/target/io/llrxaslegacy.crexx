@@ -10,11 +10,13 @@ import llrxaslegacyproof
  * layout remain owned by the binding service. There is one cumulative
  * optimizer allowance, including every epoch and declined proof query.
  * @param stream Stable resolved physical queue, already sealed.
+ * @param level Level 1 compact legacy family; level 2 adds aggregate views.
  * @return Scalar completion; no queue/source snapshot is returned. */
 optimise: procedure = .llrxasmachine..result
-  arg expose stream = .llrxasmachine..stream
+  arg expose stream = .llrxasmachine..stream, level = 1
   worker = .runner(reference stream)
   ignored = worker.run()
+  if level = 2 & stream.status() == 'ok' then ignored = worker.aggregatepass()
   return stream.completion()
 
 /* The mechanical matcher consumes the same declarative patterns as native
@@ -453,6 +455,54 @@ runner: class
       if selected <> label then ignored = source.redirectlabel(label,selected)
     end
     return source.status() = 'ok'
+  /** Cheap physical discovery precedes CFG/history construction. A single
+   * immutable session stages all compatible windows for each procedure. */
+  aggregatepass: method = .int
+    source = dereference _stream
+    catalog_ref = reference _catalog; catalog = dereference catalog_ref
+    entry = .int; procedureid = .int; row = .int; nextprocedure = .int
+    copyopcode = catalog.find('copy','RR'); hascopy = .int; hasattribute = .int
+    changed = .int; ignored = .int; opcode = .int; recipe = .string; work = .int
+    epoch = .llrxasmachine..epoch; plans = .llrxasmachine..edits; proof = .llrxaslegacyproof..session
+    do entry = 1 to source.entries()
+      procedureid = source.entryprocedure(entry); hascopy = 0; hasattribute = 0
+      row = source.firstrow(procedureid)
+      do while row > 0
+        if source.spend(1) = 0 then return 0
+        nextprocedure = source.procedureid(row)
+        if nextprocedure > 0 then do
+          if source.proclocals(nextprocedure) >= 0 & source.leader(nextprocedure) <> source.leader(procedureid) then leave
+        end
+        if source.alive(row) then do
+          if source.kind(row) == 'instruction' then do
+            opcode = source.opcode(row)
+            if opcode = copyopcode then hascopy = 1
+            recipe = catalog.bindingrecipe(opcode)
+            if pos('attribute',recipe) > 0 then hasattribute = 1
+          end
+        end
+        row = source.nextrow(row)
+      end
+      if hascopy = 0 | hasattribute = 0 then iterate
+      call source.counter('agcopy.procedures')
+      work = source.usedwork()
+      epoch = .llrxasmachine..epoch(_stream,procedureid)
+      if epoch.prepare() = 0 then return 0
+      if epoch.complete() = 0 then do; call source.counter('agcopy.skipped.incomplete-control'); iterate; end
+      plans = .llrxasmachine..edits(reference epoch)
+      if plans.prepare() = 0 then return 0
+      proof = .llrxaslegacyproof..session(reference epoch)
+      if source.observing() then ignored = proof.observe(source.observerref(),source.observerscope())
+      if proof.prepare() = 0 then return 0
+      call source.counter('agcopy.epoch.work',source.usedwork() - work)
+      changed = proof.aggregate(reference plans)
+      if source.status() \== 'ok' then return 0
+      if changed = 0 then iterate
+      work = source.usedwork(); changed = plans.commit()
+      if source.status() \== 'ok' then return 0
+      call source.counter('agcopy.edit.work',source.usedwork() - work)
+    end
+    return source.status() == 'ok'
   run: method = .int
     entry = .int; procedureid = .int; i = .int; row = .int; before = .int; iteration = .int; changed = .int
     admitted = .int; registers = .int; words = .int; ignored = .int

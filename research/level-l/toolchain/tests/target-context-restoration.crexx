@@ -390,14 +390,8 @@ fusedchild: procedure = .int
   end
   failures = failures + check(profile.callnumericisolated(nested) & instruction.complete('numeric') & swapordinal > 0 & captureordinal > swapordinal,'checked SWAP remains before capture while only numeric propagation is deprojected ' || mode)
   if mode = 1 then failures = failures + check(flagordinal > 0 & flagordinal < swapordinal,'genuine fused status write stays ordered before its pointer swap')
-  if mode = 3 then do
-    failures = failures + check(plan.allowed(),'unrelated callback retains a represented numeric plan: ' || plan.reason())
-    if plan.allowed() then failures = failures + check(plan.fields() > 0,'numeric isolation never suppresses another operation callback in the relay')
-  end
-  else do
-    failures = failures + check(plan.allowed(),'fused retained child has a proved outer numeric plan ' || mode || ': ' || plan.reason())
-    if plan.allowed() then failures = failures + check(plan.fields() = 0 & plan.saves() = 0 & plan.exits() = 0,'pointer/status preparation adds no enclosing numeric restoration ' || mode)
-  end
+  failures = failures + check(plan.allowed(),'fused retained child has a proved outer numeric plan ' || mode || ': ' || plan.reason())
+  if plan.allowed() then failures = failures + check(plan.fields() = 0 & plan.saves() = 0 & plan.exits() = 0,'pointer/status preparation and transparent COPY add no enclosing numeric restoration ' || mode)
   childplan = summaries.contextrestoration(nested)
   failures = failures + check(childplan.allowed(),'fused invocation still exposes its child own numeric duty ' || mode || ': ' || childplan.reason())
   if childplan.allowed() then failures = failures + check(childplan.fields() = 1 & childplan.setter(1) = 'setnumdgts' & childplan.exit(1) = ended,'child digits write is not erased by numeric isolation ' || mode)

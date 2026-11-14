@@ -613,7 +613,7 @@ entrydependencies: procedure = .int
   canonicalcoverage = canonicalflow.entrycoverage(callerid)
   sourcecopy = canonicalflow.abicallbackat(returned)
   failures = failures + check(checkpoint = 0,'canonical result cleanup does not manufacture a Rexx callback')
-  failures = failures + check(sourcecopy.intrinsicpossible() & canonicalcoverage.complete() = 0 & canonicalcoverage.unresolved(),'real dirty-source RETURN COPY hooks retain independent uncertainty: ' || sourcecopy.intrinsicreason() || ':' || canonicalcoverage.reason())
+  failures = failures + check(sourcecopy.intrinsicstatus() == 'proved' & sourcecopy.intrinsicpossible() = 0 & canonicalcoverage.complete() = 0 & canonicalcoverage.unresolved() & canonicalcoverage.reason() == 'target.flow.entry.demand.unproved','transparent RETURN has no intrinsic callback; the real dirty-entry demand remains unresolved')
   flow = .lltargetflow..analysis(reference source,reference profile,reference cfg); ignoredstatus = flow.status()
   failures = failures + check(callercoverage.status() = 'invalid' & dependencyblocked(callercoverage,0) & dependencyblocked(callercoverage,1),'dependency count and IDs expire with the exact flow owner')
   return failures

@@ -523,7 +523,7 @@ abiqueries: procedure = .int
     return failures
   end
   raw = flow.abicallbackat(returned)
-  failures = failures + check(raw.possible() & raw.reason() = 'target.abi.root.copyback.unproved','raw physical return retains unknown external root COPY-back')
+  failures = failures + check(raw.possible() & raw.reason() = 'target.abi.root.copyback.footprint.unrepresented','raw physical certificate retains unrepresented active-argument root-copyback reads')
   exact = flow.abicallbackat(returned,0,context)
   failures = failures + check(exact.status() = 'proved' & exact.possible() = 0 & exact.rows() = 10,'sealed void return rows are instantiated only by its checked caller')
   if exact.status() = 'proved' & exact.rows() = 10 then do
@@ -590,7 +590,7 @@ abiqueries: procedure = .int
   repeatedexact = projected.abicallbackat(returned,0,projectedcontext)
   failures = failures + check(repeatedexact.status() = 'proved' & repeatedexact.rows() = 10 & projected.usedbytes() = beforebytes,'repeated checked invocation reuses its completed contextual ABI rows')
   projectedroot = projected.abicallbackat(callerret)
-  failures = failures + check(projectedroot.possible() & projectedroot.reason() = 'target.abi.root.copyback.unproved','the declared execution root retains its independent external COPY-back uncertainty')
+  failures = failures + check(projectedroot.possible() & projectedroot.reason() = 'target.abi.root.copyback.footprint.unrepresented','execution-root certificate does not invent coverage of external copyback reads')
   bounded = .lltargetflow..analysis.projected(reference source,reference canonicalprofile,reference canonicalcfg,requestedfunctions,requestedroots,'bindings lifetime resources numeric')
   failures = failures + check(bounded.status() = 'ok','bounded projected ABI owner settles before its first certificate query')
   ignored = bounded.limitremaining(0,67108864)
@@ -647,7 +647,7 @@ abicauses: procedure = .int
   failures = failures + check(access.known(cfg.projectedop(converted)),'known conversion and terminal cleanup retain complete operation-local component accesses')
   rootreturn = flow.abicallbackat(returned)
   live = flow.liveness()
-  failures = failures + check(rootreturn.possible() & rootreturn.reason() = 'target.abi.root.copyback.unproved' & live.status() = 'ok' & live.complete(source.procedureid('main')) = 0,'separate physical-root COPY-back uncertainty pins whole-procedure liveness explicitly')
+  failures = failures + check(rootreturn.possible() & rootreturn.reason() = 'target.abi.root.copyback.footprint.unrepresented' & live.status() = 'ok' & live.complete(source.procedureid('main')) = 0,'unrepresented active-argument root reads retain the real liveness boundary')
   return failures
 
 /** The native unwind descriptor is conditional nested retirement. A root

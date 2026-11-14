@@ -53,6 +53,345 @@ threshold, not a newly commissioned benchmark or optimization campaign. Shared
 repairs may help a future lightweight linker; this bounded assessment does not
 establish that future design.
 
+<a id="current-action--aggregate-copy-optimization"></a>
+
+## Current action — shared aggregate-copy optimization
+
+**Done — qualified selected research increment and reviewed local delivery.**
+Source/emitted review, affected functional and installed-consumer checks, the
+bounded practical checkpoint and actual-source two-generation integration are
+complete. Starting from
+`b0dd8a9d0`, `RXAS-AGGREGATE-COPY-01` provides one shared Level L capability
+with a research RXAS consumer. Remove complete-parent receiver copies needed
+only to read a child, and prove eligible copy-update-writeback equivalent to a
+direct update. A requested owned child remains a value copy; a genuine copy
+such as `b = a; b.child = 3` must leave `a` independent. High-quality generated
+code and feasible selectable analysis cost are joint outcomes, not a COPY-count
+or functionally correct prototype alone. The completed SCALE and COSTNEXT
+steps 1–2 remain qualified within their recorded boundaries; the general inliner
+stays stopped and all eight unrelated WIP paths remain untouched.
+
+Before product edits, select the exact semantic premises, shared fact/rewrite
+owner, adapter protocol and opt-in cost selector with independent design review.
+Use canonical persistent storage/version, definition/use, component, alias,
+effect and ownership facts already owned by the shared libraries; extend that
+owner only for a demonstrated missing fact. Cheap candidate/observation census
+precedes point solving. Unknown retains the affected copy, without a private
+solver, per-opcode permission framework or exhaustive signal-world model.
+Preserve evaluation order, selected storage identity, flags/cursors, source/TRACE
+metadata, reference lifetimes, approved native COPY value/ownership semantics, real failures and
+VM-owned signal/unwind behavior. Establish the weakest fact for the actual edit,
+not absence of every possible payload or signal.
+
+The initial design checkpoint selects explicit level 2 after legacy optimization,
+while retaining 0/1/default routes, `current|ssa` selection and ordinary allowance
+policy. The approved COPY contract applies uniformly at every level: central
+catalogue callback facts may improve old conservative proof decisions in any
+consumer. Preserve the routes/policy, not their former optimization decisions;
+judge changed code against independent targets without a duplicate parity rule.
+Compact COPY/attribute-use and copy-update-writeback discovery precedes shared
+demand. The approved contract removes recursive hook-absence proof from getter
+elision; do not implement the limited transitive plain-tree hook solver. The
+admission census must cover actual receiver-read sites, including imported
+factory/normalization paths and variable-sized containers, not only hand cases.
+Exact update-visibility/lifetime premises, shared representation and selector
+plumbing are selected below. No native frontend,
+value ABI, ISA or borrow-language change is selected; the narrowly scoped
+published full-COPY status correction is specified below. Any other VM change
+retains its separate user decision. The coordinator owns all execution and commits.
+
+<a id="agcopy-copy-hook-contract-decision"></a>
+
+**Approved native COPY-hook contract.** Require
+transparent logical-value cloning/retention only: private allocation, reference
+counts and destination installation are allowed; source and logical value are
+preserved under the type's existing copy semantics, including shared native
+handle identity where defined. Forbid Rexx reentry, signals/queue interruption,
+other program-visible state mutation and copy-count-observable APIs. The rule
+is uniform across providers/levels; redundant-copy count/timing/signals are not
+program observations. Existing unrecoverable-allocation
+and finalizer-timing SHRUGs remain. Genuine independent value copies remain
+mandatory where observable; no new opcode or compiler annotation is proposed.
+An existing-provider copy counter distinguishes the original getter from its
+direct hand target, confirming a real current-contract difference. The production
+provider audit found no implementation repair. Explicit user approval covers
+this native API behavioral change and migration of copy-counter/reentry tests
+to explicit ordinary callbacks. Native API comments, owning runtime/library
+docs and those test migrations form the separate contract closure; ordinary
+native callback effects and value/handle/lifetime/resource oracles remain.
+Private destination flag/cursor installation does not erase actual transfer
+actions. The full-COPY status correction below changes only the helper's
+accidental loss of copied private flags, with no new opcode or ISA change.
+The native contract/test migration and central catalogue reconciliation have
+passed their focused checks. Shared consumer emission, selected affected checks,
+the bounded practical checkpoint and actual-source integration are qualified.
+
+**Selected full-COPY status correction.** The existing K06/full-value COPY
+contract preserves the complete value status word, including initialization.
+`copy_value` assigns source flags before a conforming native copy hook installs
+its payload; nonempty installation currently clears the copied private band
+through the ordinary binary setter. Restore that band from the unchanged
+source immediately after the actual native hook. Keep standalone
+`SETNATIVEPAYLOAD`, binary setters, BCOPY, logical payload/handle semantics and
+private UTF8 lookup-cache reset behavior unchanged. The existing return/retirement
+fixture established the failure and the correction passes focused affected
+native checks.
+Remove only the compact consumer's now-obsolete native-absence prerequisite
+for preserving observed COPY flags; actual authored flag writes, source
+stability and check/control positions remain obligations. No flag solver or
+payload-tree absence solver is selected. The AGCOPY two-generation criterion
+is qualified on the renewed compatible closure.
+
+The compact writer inventory continues to distinguish actual component or
+canonical flag-band writes from pointer-table actions. Getter snapshots retain
+real writes; updates route them only under the existing owned/writeback proof.
+An actual operand write with unknown component projection remains unknown unless
+the ordered canonical recipe proves only a mechanically handled binding/reset.
+Attribute transport that also consumes the source's attributes retains the
+update without a separate owned-source proof: MOVE can import linked topology,
+whereas deep COPY into existing owned bindings preserves it.
+
+Read-only getter elision can use stable parent/selected-component,
+exact-use and identity facts without recursive hook-absence proof. Updates still
+need owned attribute topology and an old parent unobserved through commit:
+linked attributes sharing one cell are a concrete counterexample to purity alone.
+Unknown linked/cross-call updates retain COPY. Product proof/selector edits follow
+the architecture checkpoint below. Reconcile central catalogue facts with the
+approved contract, rather than add an opcode-specific inliner whitelist.
+
+**Selected architecture.** Level 2 runs legacy optimization followed by one
+aggregate-snapshot consumer on exact immutable compact epochs; it constructs no
+rich `current`/SSA adapter. `llirssa.persistent` owns captured-path ancestry and
+overlap queries (`no/yes/unknown`), reusing its charged generation-marked
+storage-ID queue. ATTR owners and PHI alternatives retain uncertainty; path
+ancestry grants neither range nor owned topology, and distinct root paths are
+not independent physical heaps without the separate topology/exposure premise.
+For a supported canonical link/attribute action from a live captured view,
+the ordered recipe itself proves captured descendant provenance on normal
+success. The consumer does not additionally demand exact count/effect storage
+identity for that relationship. Authored index/range checks, private target
+prebinding, complete use closure and local-failure restoration remain binding;
+the shared owner's stronger exact-path identity rules remain unchanged.
+The consumer discovers COPY/attribute candidates before shared facts and closes
+all root/descendant/metadata uses in a bounded ordered normal-success region
+across exact signalling blocks, without ordinary branches/joins. Represented
+local/cold exits must restore/reset the affected borrowed pointer before any
+observation or reuse; unknown retains that candidate, not the whole procedure.
+Normal fallthrough crosses restoration inserted before the next physical row,
+including labels/metadata before the successor's first instruction. Branch,
+explicit skip and handler entries retain their separate cold-path checks.
+An authored reset cuts this duty only before relevant reads/writes in canonical
+recipe order; ENDLIFE and write-then-UNLINK do not. Nonlocal frame-retiring sinks
+need no surviving-pointer propagation.
+Before update writeback, a cold exit may traverse synthetic routing only to
+frame-retiring sinks; reaching real local code retains the update copies.
+Pointer restoration alone does not preserve the old parent observed by a local
+handler. No rollback or transactional value proof is introduced.
+
+**Qualified shared correction — synchronous handler resumption.** An inherited
+SIGCALL/action handler can change the original after capture and resume the
+getter; it is not an outward sink or an asynchronous-timing SHRUG. The compact
+epoch must publish one bounded handled-resumption continuation at an admitted
+synchronous failure checkpoint. Shared histories retain the producer's actual
+failure effects, then invalidate handler-visible pointee/effect facts while
+preserving the caller's restored pointer mappings and structural context.
+Existing named-policy versions and no-failure predicates may exclude this
+continuation; unknown policy remains possible. The snapshot consumer must
+either exclude it, retain COPY, or prove the exact before-binding failure leaves
+no later observation of any pre-instruction captured family view. A newly
+bound normal-success child is not a pre-failure view. Updates retain their
+separate old-parent duty. This uses the existing phase, binding and complete-use
+facts, with no handler-body solver, global installer scan or per-row async fanout.
+The owned-child hand target that removed COPY before an authored post-copy
+ASSERT omitted a real recovery obligation and is corrected to retain it; the
+pre-capture scalar check and eligible private owned update remain independent
+positive duties. The shared correction and maintained synchronous recovery
+regression are qualified within the completed selected integration.
+One scan-time no-export scalar, charged as eight bytes in the shared scan,
+distinguishes caller backing exposure
+from ordinary alias/reference effect-clock changes. Canonical pointer/reference
+actions, call actual/result/window handles, unknown callbacks and implicit frame
+access conservatively admit exposure; a resultless zero-actual/window CALL and
+an indirect value write alone do not. A no-export procedure omits impossible
+owned-value and alias/reference-clock handler effects; dynamic/external values
+remain invalidated. Otherwise the existing pre-edge clock guard remains, with
+its named per-owned-root precision limit. Authored effect clocks, pointer
+mappings, numeric state and named policy retain their separate duties. No
+aggregate census, new state domain or lazy cyclic exposure proof is introduced.
+The initial no-failure predicate is the existing literal attribute-count
+check. Proven ASSERT removal remains with the preceding legacy guard family;
+this repair adds no initialization, type, range or per-handler solver.
+An installed CALL_BRANCH's existing synthetic-handler-to-local-target edge
+retains its actual callback effects before that target; ordinary branch and
+branch-value delivery gain no invented callback or extra destination.
+The paired APPEND/SAPPEND byte-string helpers have complete no-callback
+inventories in the owning catalogue. Their checked allocation, byte movement
+and private-cache/status actions do not invoke Rexx; their independent intrinsic
+signal contracts remain UNKNOWN. Local concatenation cleanup therefore adds
+no fictional frame export, without an L opcode exception or weaker writer rule.
+
+The compact descriptor keeps execution-signal state separate from callback
+obligations: signalling alone is not an opaque region. Apply the canonical
+callback inventory and represented CFG continuations independently.
+Call-window projection is demanded only for an existing counted window;
+zero unsafe/count IDs with base `-1` mean no window, not valid value IDs to
+project. Explicit actual operands and external coordinates keep their existing
+observation/exposure duties without that irrelevant projection.
+Counted initialization still precedes count capture. Prepare a complete coarse
+root-exposure census, including encoded actuals, result value handles and possible coarse windows,
+before refining any window. An exact owned count with a known nonnegative
+integer, no procedure-wide backing exposure/frame observation and an unchanged
+canonical prefix may narrow the final use window. Unknown/escaped counts keep
+the coarse window and shared history/clobber facts remain conservative. Actual
+exposure uses the successful post-prefix mapping; count privacy uses its
+prepoint. Rebuild the final use/exposure census only after all refinements, so
+one refinement cannot circularly justify another. Snapshot roots use complete
+procedure-wide exposure, including possible prior loop iterations. A private
+child pointer slot may rebind without mutating its old exposed backing; retain
+its owned BASE/frame-table/current-alias and complete closure obligations.
+The existing row barrier/capture scratch temporarily holds guard/count tokens;
+the root-exposure array's reserved slot after real coordinate locations stores
+the used unresolved-record count, preserving capacity across the two censuses.
+Synthetic/out-of-range locations remain unresolved and cannot use that slot.
+If the original
+source coordinate is stable and the temporary needs no named value observation,
+redirect existing attribute-owner operands and remove the ancestor COPY.
+Otherwise replace it with one scoped LINK at capture and restore the root with
+UNLINK at the verified closure, after every captured child-alias use. This keeps
+source-coordinate UNLINK and named value TRACE observations without an enduring
+borrow. Close borrowed pointers before destructive root/child retirement,
+clear, descriptor release or resizing, or retain COPY; ENDLIFE alone is no value
+kill. Retain required selected-child copies and original check positions.
+Actual component/observed-flag/cursor reads and original check
+positions govern compatibility; `flag_may_reads` is not a proof demand.
+Updates additionally need
+dominating owned construction, preserved bindings, same-parent writeback and
+unobserved old parent through commit. LINKTOATTR/unknown ingress retains them.
+No rebased-path arena, private solver, exhaustive signal model or whole-owner
+receiver copy is introduced.
+
+The compact snapshot session charges its nineteen primitive scratch-array
+handles, four scalar cursors/generations and reason string as 192 fixed bytes.
+The shared scan charges its separate no-export scalar once for either level.
+Coordinate-use entries retain 24 bytes, unresolved captured exposure records
+retain 8 bytes, and action/family/CFG capacity is charged before growth.
+Unresolved exposure is checked against each candidate's captured path across
+the complete procedure; unknown keeps that candidate. Captured child views
+require a private owned local slot whose prior pointee is its owned BASE;
+rebinding does not write that old backing, so its exposure is separate from
+slot/frame safety. Other private bindings remain a named precision limit pending
+actual admission evidence. One immutable epoch/index serves all disjoint windows and
+one atomic batch, with no per-COPY reconstruction.
+
+The public assembly service accepts an optional tenth, borrowed
+`llgraphobserve.session` reference. The binding forwards only a live matching
+recorder identity to the compact stream (`rxas.legacy`, scope `rxas.assemble`);
+the diagnostic owner's bounded counters/events expose admission and retention
+without extra fact demand or changes to image, decisions or four public
+ledgers. Omitted, stale, disabled or saturated observation cannot affect proof,
+ordinary allowances or atomic publication. One existing service case checks
+observer-off/on and saturation equivalence; this adds no CLI flag framework.
+
+<a id="agcopy-uniform-hook-owner-repair"></a>
+
+The approved uniform hook contract also removes the shared rich owners'
+hook-only register-return, bound-delivery and entry-certificate vetoes in
+`lltargetflow`, `lltargetsummary` and `lltargettransfer`. Numeric restoration
+follows actual context writes and genuine executable callbacks, without a
+recursive COPY-resource absence prerequisite. Preserve physical `rootcopyfree`
+facts, reference absence/expiry, owned topology, ABI row order and actual
+handler/lifetime effects. Migrate only affected existing activation-ABI,
+site-facet, flow/context-restoration, generic-flow, signal-normalization and
+summary controls; the coordinator owns their finite shared build/QA. This is
+the same contract repair, with no new solver or inliner restart.
+
+Implementation ownership is the persistent owner/fixture, compact
+`llrxaslegacyproof`/`llrxaslegacy` consumer, `llrxasassemble`/CLI selection,
+finite hand/service fixtures and owning L docs. Central `rxopmeta` callback
+facts and their metadata/flow assertions follow the approved uniform contract;
+actual transfer flags/cursors remain. Native API comments/runtime guides and
+callback-test migration have a disjoint owner. These edits rebuild through
+owning metadata/dependent-callers before the coordinated checks. The real
+receiver-site census uses existing passive observer counters and reports
+admission/refusal reasons, without claiming every site qualifies.
+
+Start with independent handwritten getter, direct-update and retained-copy
+negative targets, including required metadata. Review source and representative
+emission before broadening: remove the whole-parent copy only when its duties
+are discharged, retain required child/result copies, and account for helper,
+frame and preparation cost. After minimum meaningful correctness, freeze an
+early ordinary profiling-off Release comparison of generated runtime, inclusive
+tool time and physical memory on unchanged representative inputs. Report an
+adverse or inconclusive result before extending the implementation; do not
+substitute lower logical fees or hidden fallback for practical benefit.
+
+The bounded comparison confirms useful parent-copy removal and runtime benefit
+for the independent scalar getter, with additional opt-in analysis cost. The
+inspected actual assembler module retains every candidate under the documented
+scratch-exposure and resuming-handler limits, so it gains no emitted-code
+benefit. Actual-source level-2 analysis remains expensive and memory-heavy;
+the two generations establish no material self-build speedup or general
+throughput/resource-readiness verdict.
+
+**Qualified integration and bounded storage-history repair.** Self-assembly
+of the compact proof owner exposed a shared persistent resolution-depth refusal
+under explicit maximum work/byte requests. The bounded owner controls and the
+same formerly refused actual-source job pass. That bounded repair result is not
+a same-work speed comparison. The renewed compatible actual-source closure
+also completes both generations. Reuse outputs only where their dependencies
+remain valid: private-layout or algorithm changes can change inputs and ledgers.
+The bounded trace identifies a short mapped-prefix query entering a long
+unchanged binding history for a never-remapped location. The selected generic
+repair records whether either mapping publisher ever targets each location and
+the nearest ENTRY/JOIN of every state. A frozen never-mapped storage query
+normalizes only TRANSFER ancestry before descent/cache lookup; JOIN guards,
+provisional cycles and all-false/leafless unknown remain unchanged. This is not
+an unconditional BASE shortcut or an effect-location exception. Two private
+arrays cost sixteen fixed bytes plus eight per location and state, charged
+before growth; existing request/parent/join/cache metrics expose the actual
+reduction without invented cache hits. Ordinary allowances and the remaining
+mixed-query depth guard stay unchanged. The extended deep component graph's
+separate storage demand, reentry/refusal oracles and existing dead-join/cycle
+controls pass. The renewed integration rebuilt the changed persistent
+layout/import closure rather than assuming earlier outputs were compatible.
+
+The selected shared-kernel, RXAS/service/selector, independent family/hand and
+installed-consumer checks pass, including atomic limit/stale-owner refusal and
+last-good reuse. The frozen actual 64-module closure completes native-built
+generation 1 and self-applied generation 2: every module image and all four
+public ledgers agree. Independent G links/runs through both generated commands
+pass with identical G images. This is local macOS ARM64 research qualification,
+not production replacement, general inliner completion, broader platform or
+sanitizer assurance. Reviewed scoped delivery is committed locally.
+
+**Recovery boundary.** Retain the separate native COPY-contract/status commit
+`5dd988ffc` and shared persistent-path/history commit `5676f5997` before the
+consumer delivery. Adoption or reversal rebuilds the changed private
+persistent/proof/binding layouts, import metadata and dependent native-inlined
+callers together; the native correction requires its matching rebuilt VM/core.
+Do not mix old bytecode/import layouts or an older VM with this feature closure.
+Earlier SCALE/COSTNEXT qualification and the eight unrelated inliner WIP paths
+retain their separate boundaries. Keep only contracts, limits and todo/done
+here, without a new plan, run report, timing table or output archive.
+
+| Stable criterion | Observable acceptance / current status |
+|---|---|
+| **AGCOPY-AC01 — semantic and useful code shape** | Independent getter/update/retained-copy hand targets establish required behavior, metadata and ownership observations; selected positives remove whole-parent copying, while genuine independent value copies and native hooks remain correct. **Done for the selected family and independent hand targets.** |
+| **AGCOPY-AC02 — shared demand-first mechanism** | One exact-owner/revision-qualified fact/rewrite implementation serves generic L and research RXAS through bounded adapters; only demanded facts are solved, with unknowns scoped to the actual edit and no private solver. **Done: coherent shared mechanism and affected owner qualification.** |
+| **AGCOPY-AC03 — explicit feasible cost selection** | Reviewed opt-in level-2 mapping exposes the capability without changing existing routes, defaults or ordinary allowances; invalid/conflicting requests and atomic refusal retain defined behavior. **Done: selected service, CLI, refusal and installed-consumer checks.** |
+| **AGCOPY-AC04 — early practical checkpoint** | Minimum correctness and source/emitted review precede an unchanged-input profiling-off Release comparison of useful emitted runtime, inclusive tool time and physical memory, with logical work/bytes separate and adverse/noisy results explicit. **Done for the bounded comparison: useful scalar-getter benefit; inspected actual module retains all candidates and has no emitted-code benefit.** |
+| **AGCOPY-AC05 — affected correctness/lifecycle** | Selected shared-kernel, service, family and hand controls pass for changed behavior, alias/retained-copy negatives, limits, stale owners, publication and reuse; no unsupported copy deletion or source/TRACE regression. **Done for the selected affected functional scope.** |
+| **AGCOPY-AC06 — complete actual-source integration** | Frozen actual candidate closure and selected profile complete both self-assembly generations, link/run independent G and agree in module images/public ledgers. Changed installed command/library/package paths also pass their affected checks. **Done: renewed actual 64-module closure, both generations, all module images/four ledgers and independent G agree; selected installed consumers pass.** |
+| **AGCOPY-AC07 — recoverable reviewed delivery** | Owning contracts, selector/cost limits, import/dependency rebuild and adoption/reversal boundaries match the independently reviewed scoped local commit; unrelated WIP and wider inliner/platform/production exclusions remain explicit. **Done: source review, qualification, documentation and scoped local delivery complete.** |
+
+| Stable step | Status and dependencies |
+|---|---|
+| **AGCOPY-STEP01** | **Done:** published duties, transparent COPY-hook approval, independent hand targets and exact shared architecture/ownership/cost selector selected; serves AC01–03/07 without closing implementation qualification. |
+| **AGCOPY-STEP02** | **Done for the bounded increment:** coherent implementation, minimum correctness, source/emitted review and early Release runtime/tool-time/memory checkpoint complete, with the actual-module no-benefit limit explicit; depends STEP01, serves AC01–04. |
+| **AGCOPY-STEP03** | **Done for selected affected checks:** kernel/service/family/hand, failure/lifecycle and changed installed consumers are qualified; depends STEP02, serves AC03/05. |
+| **AGCOPY-STEP04** | **Done:** bounded shared storage-history repair and renewed frozen actual-source/dependency closure qualify through both generations plus independent G; depends STEP03, serves AC06. |
+| **AGCOPY-STEP05** | **Done:** owning docs/cost limits, exact frozen inputs and recovery boundaries are reviewed; diagnostic scratch is removed and authorized paths are committed locally. Depends STEP04, serves AC07 without wider replacement/publication claims. |
+
 <a id="current-action--bounded-cost-and-inliner-feasibility"></a>
 
 ## Completed action — bounded cost repair and old-inliner feasibility
@@ -123,7 +462,8 @@ Retain reviewed checkpoints `b638c65de` and `68196aaed`; adoption/reversal refre
 affected import metadata and native-inlined callers together. The isolated
 assessment image used unchanged inliner WIP; all eight WIP paths remain outside
 baseline qualification. No inliner source was repaired; the full-corpus/two-generation
-gate was not rerun at this head. Stage 3 remains uncommissioned.
+gate was not rerun for steps 1–2. Aggregate copying is now separately commissioned
+under the AGCOPY criteria above, without reopening the general inliner.
 
 Reuse current exact baselines and prepared dependencies. For a selected repair,
 review source and representative emitted RXAS early, then run only affected
@@ -148,7 +488,7 @@ owning contracts, without timing tables, log archives or new run reports.
 |---|---|
 | **COSTNEXT-STEP01** | **Done:** fresh two-input diagnosis/LFAST-BIF audit, one coherent closed-tag repair, independent source/emitted review, matched Release comparison and finite affected QA; serves AC01–02/04. |
 | **COSTNEXT-STEP02** | **Done:** the three existing old-inliner targets pass their runtime oracles; the loop matches the executable hand target, while root staging and crossed cleanup refusal support continued stop. Construction/cleanup boundaries and remaining attribution limits are explicit; serves AC03–04 without restarting the wider programme. |
-| **COSTNEXT-STEP03** | **Future; not commissioned:** the next aggregate getter/copy capability checkpoint remains [RXAS-AGGREGATE-COPY-01](../../../performance/ROADMAP.md#candidate-detail-and-deferred-ideas), separate from native [LB-COPY-01](../../../docs/ROADMAP.md#level-b-aggregate-copying-and-checked-borrows-proposal). Select its design/implementation and independent positive/retained-copy duties separately. Reserve complete actual-source two-generation qualification for that later checkpoint; it is not an exit criterion or implementation request for STEP01–02. |
+| **COSTNEXT-STEP03** | **Done for the selected local qualification and delivery:** [shared aggregate-copy optimization](#current-action--aggregate-copy-optimization) has its own completed actual-source two-generation integration gate and AGCOPY delivery boundary. It is separate from native [LB-COPY-01](../../../docs/ROADMAP.md#level-b-aggregate-copying-and-checked-borrows-proposal) and does not reopen the closed STEP01–02 assessment or general inliner. |
 
 <a id="current-action--shared-scaling-investigation"></a>
 

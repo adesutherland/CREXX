@@ -192,9 +192,9 @@ target after label renaming; root staging and crossed candidate-render refusal
 remain. The exact label subguard, exclusive subphase CPU and refused-child
 actual work are unresolved; failed child caps are not measured work or RAM.
 The separate reviewed source checkpoints and unchanged inliner WIP retain their
-recovery/qualification boundaries in the plan. Wider INL/DEMAND/CP acceptance,
-aggregate getter/copy implementation and full self-build qualification at this
-head are not established or selected by this bounded closeout.
+recovery/qualification boundaries in the plan. Wider INL/DEMAND/CP acceptance and
+full self-build qualification at that checkpoint were not established by this
+bounded closeout. Aggregate copying is separately commissioned below.
 
 The native H01 all-alias common-delta/frame-rebasing repair and VM BCTP
 ignored-overflow continuation repair are locally qualified by independent
@@ -564,20 +564,37 @@ are recorded here or appeared in the completed programme ledger:
   finalisation, hoisting, and late-inlining consumers. Start from a current
   profile and reuse the graph/proof service; do not broaden an unsupported
   inline shape as a shortcut.
-- `RXAS-AGGREGATE-COPY-01` (under `PERF-COMPILER-01`; priority, implementation
-  deferred): remove whole-aggregate receiver copies used only for a child read
+- `RXAS-AGGREGATE-COPY-01` (under `PERF-COMPILER-01`; selected local research
+  qualification and scoped local delivery complete): the existing
+  [AGCOPY plan](../research/level-l/toolchain/PLAN.md#current-action--aggregate-copy-optimization)
+  owns one shared L fact/rewrite and research RXAS consumer with explicit opt-in
+  level 2 after legacy, preserving 0/1/default routes and allowance policy.
+  The approved transparent COPY contract applies uniformly; central fact
+  improvements may legitimately change earlier conservative proof decisions.
+  Remove whole-aggregate
+  receiver copies used only for a child read
   or a proved copy-update-writeback, especially in Level G containers. Reuse
   shared IR/RXAS definition/use, alias, component and effect facts. Getters can
   read the parent and produce only the required owned child; direct updates
   require an unobserved, nonescaping temporary/old parent and equivalent copy
   effects. Preserve genuine value-copy independence, evaluation order,
-  cursors/flags, reference lifetime and observable native COPY hooks. Independent
+  cursors/flags, reference lifetime and native COPY value/ownership semantics. Independent
   getter/update targets and a retained-copy negative precede measured elapsed
   and memory comparisons; emitted COPY counts alone do not prove physical cost.
   This downstream consumer is distinct from compiler
   [LB-COPY-01](../docs/ROADMAP.md#level-b-aggregate-copying-and-checked-borrows-proposal).
-  Recording it selects no pass, default optimization level, language, ISA or VM
-  change; the current shared SSA increment supplies facts, not this rewrite.
+  Existing optimization meanings, defaults and ordinary allowances remain.
+  Independent source/emitted review, the bounded ordinary Release checkpoint,
+  affected/installed consumers and complete actual 64-module two-generation
+  self-build with image/public-ledger identity and independent G are qualified.
+  The scalar getter has useful runtime benefit; the inspected actual assembler
+  module retains every candidate and gains no emitted-code benefit. Actual-source
+  analysis remains expensive and memory-heavy, without a general self-build
+  speedup or throughput/resource-readiness claim. The plan owns compatible
+  dependency/VM rebuild and recovery boundaries;
+  the plan also owns the narrow correctness repair preserving full-COPY status
+  after native payload installation. No native compiler, language, ISA or wider
+  VM implementation change is selected.
 - `RXAS-COMPONENT-PACK-01` (under `PERF-COMPILER-01`; deferred): consider
   sharing a physical register between overlapping live ranges whose published
   component sets are disjoint. Canonical read/write/kill facts must prove every

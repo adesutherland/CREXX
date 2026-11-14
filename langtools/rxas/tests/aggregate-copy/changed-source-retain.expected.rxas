@@ -1,0 +1,55 @@
+/* cREXX License (MIT). Independent retained target: the child read stays
+ * after the real source mutation, so it needs the earlier value snapshot. */
+.globals=1
+main() .locals=4 .entry=program-default
+  null r0
+  setattrs r0,1
+  linkattr1 r2,r0,1
+  load r2,7
+  unlink r2
+  copy r1,r0
+  linkattr1 r2,r0,1
+  load r2,9
+  unlink r2
+  linkattr1 r2,r1,1
+  icopy r3,r2
+  unlink r2
+  itos r3
+  say r3
+  linkattr1 r2,r0,1
+  icopy r3,r2
+  unlink r2
+  itos r3
+  say r3
+  null g0
+  setattrs g0,1
+  setobjtype g0,"box"
+  linkattr1 r0,g0,1
+  load r0,7
+  unlink r0
+  setobjuninit r2,"box"
+  acopy g0,r2
+  sigcall mutate_original(),"OBJECT_NOT_INITIALIZED"
+  call1 r3,recovering_getter(),g0
+  itos r3
+  say r3
+  ret 0
+
+/* Retain the snapshot: SIGCALL changes only the original and resumes after
+ * ASSERTINITIALIZED. The captured child remains 7, not the changed value 9. */
+recovering_getter() .locals=3
+  null r1
+  copy r0,a1
+  assertinitialized r0
+  linkattr1 r1,r0,1
+  icopy r2,r1
+  unlink r1
+  ret r2
+
+mutate_original() .locals=1
+  null r0
+  acopy g0,r0
+  linkattr1 r0,g0,1
+  load r0,9
+  unlink r0
+  ret 0
