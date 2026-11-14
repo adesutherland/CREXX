@@ -2671,9 +2671,11 @@ capacity. Bytecode procedure timing reuses the existing instruction
 timestamps; native-call and frame-entry phase timing add dedicated timer reads,
 and exceptional stack unwinds add a timestamp outside the ordinary path.
 
-The complete census has a separate scalability limit: branch-site and call-row
-lookup currently scan their accumulated rows linearly on each event. Activation
-traces and call-window attribution also allocate temporary storage, even when
+Branch sites use a private hash index of stable row ordinals; reporting retains
+first-observation order, and allocation refusal marks the branch census partial.
+The complete census still has a separate scalability limit: call-row lookup
+scans accumulated rows linearly on each event. Activation traces and
+call-window attribution also allocate temporary storage, even when
 the VM reuses the underlying bytecode frame. This bookkeeping can strongly
 perturb call-heavy programs. It is included in instrumented procedure self and
 instruction/transition times; for example, branch-row lookup after the retire

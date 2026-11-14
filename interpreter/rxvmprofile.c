@@ -642,23 +642,94 @@ void rxvm_profile_record_frame_phase(rxvm_profile_frame_phase phase,
 }
 
 static int rxvm_profile_is_branch_opcode(int opcode) {
-    RxOpEffects effects;
+    FlowType flow;
     if (opcode < 0 || opcode >= OP_MAX_INSTRUCTIONS) return 0;
-    effects = rxop_effects(opcode);
-    return effects.flow == FLOW_JUMP || effects.flow == FLOW_COND;
+    flow = op_table[opcode].flow;
+    return flow == FLOW_JUMP || flow == FLOW_COND;
+}
+
+static size_t rxvm_profile_branch_row_hash(size_t module_id,
+                                           size_t instruction_index,
+                                           int opcode, size_t capacity) {
+    uint64_t bits = (uint64_t)module_id;
+    bits ^= (uint64_t)instruction_index + UINT64_C(0x9e3779b97f4a7c15) +
+            (bits << 6u) + (bits >> 2u);
+    bits ^= (uint64_t)(unsigned int)opcode + UINT64_C(0x9e3779b97f4a7c15) +
+            (bits << 6u) + (bits >> 2u);
+    bits ^= bits >> 30u;
+    bits *= UINT64_C(0xbf58476d1ce4e5b9);
+    bits ^= bits >> 27u;
+    return (size_t)bits & (capacity - 1u);
+}
+
+static int rxvm_profile_branch_row_rehash(rxvm_profile_state *state,
+                                          size_t capacity) {
+    size_t *index;
+    size_t ordinal;
+    if (!capacity || (capacity & (capacity - 1u)) ||
+            capacity <= state->branch_row_count ||
+            capacity > SIZE_MAX / sizeof(*index)) {
+        state->branch_tracking_unavailable = 1;
+        return 0;
+    }
+    index = (size_t *)calloc(capacity, sizeof(*index));
+    if (!index) {
+        state->branch_tracking_unavailable = 1;
+        return 0;
+    }
+    for (ordinal = 0; ordinal < state->branch_row_count; ordinal++) {
+        const rxvm_profile_branch_row *row = &state->branch_rows[ordinal];
+        size_t position = rxvm_profile_branch_row_hash(
+                row->module_id, row->instruction_index, row->opcode, capacity);
+        while (index[position]) position = (position + 1u) & (capacity - 1u);
+        index[position] = ordinal + 1u;
+    }
+    free(state->branch_row_index);
+    state->branch_row_index = index;
+    state->branch_row_index_capacity = capacity;
+    return 1;
 }
 
 static rxvm_profile_branch_row *rxvm_profile_branch_row_for_active(
         rxvm_profile_state *state) {
-    size_t i;
+    size_t position;
+    size_t start;
     rxvm_profile_branch_row *rows;
     size_t capacity;
-    for (i = 0; i < state->branch_row_count; i++) {
-        rxvm_profile_branch_row *row = &state->branch_rows[i];
+    if (!state->branch_row_index_capacity &&
+            !rxvm_profile_branch_row_rehash(state, (size_t)128u)) return 0;
+    capacity = state->branch_row_index_capacity;
+    position = rxvm_profile_branch_row_hash(
+            state->active_module_id, state->active_instruction_index,
+            state->active_opcode, capacity);
+    start = position;
+    while (state->branch_row_index[position]) {
+        size_t ordinal = state->branch_row_index[position] - 1u;
+        rxvm_profile_branch_row *row = &state->branch_rows[ordinal];
         if (row->module_id == state->active_module_id &&
                 row->instruction_index == state->active_instruction_index &&
                 row->opcode == state->active_opcode)
             return row;
+        position = (position + 1u) & (capacity - 1u);
+        if (position == start) {
+            state->branch_tracking_unavailable = 1;
+            return 0;
+        }
+    }
+    /* Grow only for a new key. Existing rows remain usable after any failed
+     * allocation; the sticky unavailable marker reports the partial census. */
+    if (state->branch_row_count >= capacity - capacity / 4u) {
+        if (capacity > SIZE_MAX / 2u) {
+            state->branch_tracking_unavailable = 1;
+            return 0;
+        }
+        capacity *= 2u;
+        if (!rxvm_profile_branch_row_rehash(state, capacity)) return 0;
+        position = rxvm_profile_branch_row_hash(
+                state->active_module_id, state->active_instruction_index,
+                state->active_opcode, capacity);
+        while (state->branch_row_index[position])
+            position = (position + 1u) & (capacity - 1u);
     }
     if (state->branch_row_count == state->branch_row_capacity) {
         capacity = state->branch_row_capacity
@@ -683,6 +754,7 @@ static rxvm_profile_branch_row *rxvm_profile_branch_row_for_active(
     rows[state->branch_row_count].instruction_index =
             state->active_instruction_index;
     rows[state->branch_row_count].opcode = state->active_opcode;
+    state->branch_row_index[position] = state->branch_row_count + 1u;
     return &rows[state->branch_row_count++];
 }
 
@@ -1610,11 +1682,13 @@ void rxvm_profile_destroy(rxvm_profile_state *state) {
     free(state->activations);
     free(state->call_rows);
     free(state->branch_rows);
+    free(state->branch_row_index);
     free(state->value_census_entries);
     state->procedures = 0;
     state->activations = 0;
     state->call_rows = 0;
     state->branch_rows = 0;
+    state->branch_row_index = 0;
     state->value_census_entries = 0;
     state->procedure_count = 0;
     state->procedure_capacity = 0;
@@ -1624,6 +1698,7 @@ void rxvm_profile_destroy(rxvm_profile_state *state) {
     state->call_row_capacity = 0;
     state->branch_row_count = 0;
     state->branch_row_capacity = 0;
+    state->branch_row_index_capacity = 0;
     state->value_census_count = 0;
     state->value_census_capacity = 0;
     if (rxvm_active_allocation_profile == state)

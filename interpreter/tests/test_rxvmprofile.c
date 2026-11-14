@@ -335,8 +335,15 @@ static void test_restoration_sequence_accounting(void) {
 
 static void test_branch_site_accounting(void) {
     rxvm_profile_state state;
+    size_t site;
+    unsigned int pass;
+    int opcode;
 
     memset(&state, 0, sizeof(state));
+    state.active_opcode = OP_BLT_ID_REG_REG;
+    rxvm_profile_record_branch_at(&state, 3, 80, RXVM_TRANSITION_BRANCH);
+    assert(state.branch_row_count == 0);
+    assert(!state.branch_row_index);
     state.enabled = 1;
     rxvm_profile_instruction_begin_at(
             &state, 3, 100, OP_BLT_ID_REG_REG, 0, 10);
@@ -355,7 +362,78 @@ static void test_branch_site_accounting(void) {
     assert(state.branch_rows[0].fallthrough == 1);
     assert(state.branch_rows[0].backward == 1);
     assert(state.branch_rows[0].cross_module == 0);
-    free(state.branch_rows);
+
+    /* Each instruction coordinate occurs in two modules with two opcodes.
+     * Discover in source order, then revisit backwards after row/index growth. */
+    for (site = 0; site < 512; site++) {
+        state.active_module_id = 3 + site % 2;
+        state.active_instruction_index = 100 + site / 4;
+        state.active_opcode = site % 4 < 2 ? OP_BLT_ID_REG_REG : OP_BR_ID;
+        rxvm_profile_record_branch_at(
+                &state, state.active_module_id,
+                state.active_instruction_index + 1,
+                RXVM_TRANSITION_SEQUENTIAL);
+    }
+    for (pass = 0; pass < 3; pass++) {
+        for (site = 512; site-- > 0;) {
+            state.active_module_id = 3 + site % 2;
+            state.active_instruction_index = 100 + site / 4;
+            state.active_opcode = site % 4 < 2 ? OP_BLT_ID_REG_REG : OP_BR_ID;
+            rxvm_profile_record_branch_at(
+                    &state, state.active_module_id + (pass == 2),
+                    state.active_instruction_index - 1,
+                    pass ? RXVM_TRANSITION_BRANCH : RXVM_TRANSITION_SEQUENTIAL);
+        }
+    }
+    assert(state.branch_row_count == 512);
+    assert(state.branch_row_capacity >= 512);
+    assert(state.branch_row_index_capacity > state.branch_row_count);
+    for (site = 0; site < 512; site++) {
+        const rxvm_profile_branch_row *row = &state.branch_rows[site];
+        assert(row->module_id == 3 + site % 2);
+        assert(row->instruction_index == 100 + site / 4);
+        assert(row->opcode == (site % 4 < 2 ? OP_BLT_ID_REG_REG : OP_BR_ID));
+        assert(row->executions == (site ? 4 : 6));
+        assert(row->taken == (site ? 2 : 3));
+        assert(row->fallthrough == (site ? 2 : 3));
+        assert(row->backward == (site ? 1 : 2));
+        assert(row->cross_module == 1);
+    }
+    assert(!state.branch_tracking_unavailable);
+    assert(!state.overflowed);
+    assert(state.invalid_events == 0);
+
+    /* Direct flow lookup preserves the canonical effects classification,
+     * including reserved catalogue entries and both invalid boundaries. */
+    for (opcode = -1; opcode <= OP_MAX_INSTRUCTIONS; opcode++) {
+        RxOpEffects effects = rxop_effects(opcode);
+        size_t previous = state.branch_row_count;
+        int branch = effects.flow == FLOW_JUMP || effects.flow == FLOW_COND;
+        state.active_module_id = 5;
+        state.active_instruction_index = 200;
+        state.active_opcode = opcode;
+        rxvm_profile_record_branch_at(&state, 5, 201, RXVM_TRANSITION_SEQUENTIAL);
+        assert(state.branch_row_count == previous + (size_t)branch);
+    }
+
+    /* Partial reporting does not stop updates to already recorded sites. */
+    state.branch_tracking_unavailable = 1;
+    state.active_module_id = 3;
+    state.active_instruction_index = 100;
+    state.active_opcode = OP_BLT_ID_REG_REG;
+    rxvm_profile_record_branch_at(&state, 3, 101, RXVM_TRANSITION_SEQUENTIAL);
+    assert(state.branch_rows[0].executions == 7);
+    assert(state.branch_tracking_unavailable);
+    rxvm_profile_destroy(&state);
+    assert(!state.branch_rows && !state.branch_row_index);
+    assert(state.branch_row_count == 0);
+    assert(state.branch_row_capacity == 0);
+    assert(state.branch_row_index_capacity == 0);
+    rxvm_profile_begin(&state, 0, NULL);
+    rxvm_profile_record_branch_at(&state, 3, 80, RXVM_TRANSITION_BRANCH);
+    assert(!state.branch_rows && !state.branch_row_index);
+    assert(!state.branch_tracking_unavailable);
+    rxvm_profile_destroy(&state);
 }
 
 int main(void) {

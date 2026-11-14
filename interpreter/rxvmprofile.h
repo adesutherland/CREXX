@@ -409,6 +409,9 @@ typedef struct rxvm_profile_state {
     rxvm_profile_branch_row *branch_rows;
     size_t branch_row_count;
     size_t branch_row_capacity;
+    /* Private lookup buckets retain row ordinals + 1 across row realloc. */
+    size_t *branch_row_index;
+    size_t branch_row_index_capacity;
 
     struct rxvm_context *context;
     rxvm_profile_call_row *call_rows;

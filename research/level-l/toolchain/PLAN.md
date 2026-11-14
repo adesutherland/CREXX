@@ -170,7 +170,22 @@ hypothesis, not an established cause: any EXPOSE correction needs the actual
 ownership/lifetime contract and attributable copy evidence, not a blanket
 signature rewrite.
 
-After that repair and its accepted comparison, introduce the user-selected
+The qualified profiling prerequisite repairs the private branch-row collector: its linear
+search across all accumulated rows on each branch can dominate counts-mode
+diagnostics. Use a private hash index keyed by module, instruction and opcode
+to find the existing append-order row ordinal. Preserve counters, row order,
+CSV/CLI/ABI, completeness/overflow/allocation-refusal tracking, collector
+lifecycle and profiling-off behavior. This changes no product ISA/API and is
+not the actual-tool regression repair. Direct catalogue flow classification
+avoids constructing the full effect record for that one query. The existing
+accounting unit covers growth, repeated keys, module/opcode distinctions,
+partial status, cleanup and compatibility with canonical opcode effects; the
+CSV consumer and unchanged counts-profile control pass. This closes the
+selected local profiling prerequisite, with no broader platform or sanitizer
+claim. Partial counts are not completed workload evidence, and the
+ordinary-execution cause remains open.
+
+After the actual-tool regression repair and its accepted comparison, introduce the user-selected
 one-based `igetattr1`/`fgetattr1`/`sgetattr1` and
 `isetattr1`/`fsetattr1`/`ssetattr1` family with compiler emission. Review the exact
 shared catalogue/VM contract before product edits: operand ordering,
@@ -200,7 +215,7 @@ selected by this ordering. Report measurements in conversation, not Git.
 | **RECV-AC05 — affected finite QA** | Coordinator-owned checks cover changed legacy ordinary/inlined and admitted research routes, relevant imports and existing regressions, including negative/state/cleanup duties. Stale goldens are corrected from independent semantics, without weakening material value/error observations. **Done for the selected local correctness baseline; no whole-suite, CI, installation, platform or SAN claim.** |
 | **RECV-AC06 — early practical comparison** | The required profiling-off Release receiver and initial actual-tool comparisons are reported, with useful runtime, preparation/tool cost, memory and structural copies kept distinct. Receiver improvement does not establish a general boost; the adverse initial actual-tool result has no established cause. **Done for the initial reporting checkpoint only.** The latest frozen actual-tool retest and causal repair remain open under AC08. |
 | **RECV-AC07 — reviewed local delivery** | The coherent native/research/docs/fixture correctness scope is frozen and reviewed for atomic authorized local delivery, reusing valid affected checks and preserving all eight unrelated inliner WIP paths. **Done for the reviewed local correctness baseline.** This increment does not close AC08–10, wider publication or unrelated language/ISA scope. |
-| **RECV-AC08 — actual-tool performance repair** | Retest the latest frozen exact workload first. Establish any remaining regression's source-to-runtime cause using bounded copy/call/byte evidence and ordinary execution attribution; repair it without weakening VALUE/LIVE semantics. If current source no longer reproduces it, report that recovery without inventing a cause or further repair. Independently correct output/status and resource ledgers accompany the same-input profiling-off Release comparison and owning verdict. No blanket EXPOSE conversion or unsupported CPU attribution. **Todo.** |
+| **RECV-AC08 — actual-tool performance repair** | Retest the latest frozen exact workload first. Qualify the selected private branch-row index prerequisite without changing profiling counters/output/failure or profiling-off behavior. Establish any remaining ordinary regression's source-to-runtime cause using bounded copy/call/byte evidence and ordinary execution attribution; repair it without weakening VALUE/LIVE semantics. The diagnostic collector repair and partial counts do not establish that cause. If current source no longer reproduces it, report that recovery without inventing a cause or further repair. Independently correct output/status and resource ledgers accompany the same-input profiling-off Release comparison and owning verdict. No blanket EXPOSE conversion or unsupported CPU attribution. **Todo.** |
 | **RECV-AC09 — typed attribute contract and implementation** | After AC08, source-review the exact six-mnemonic contract, then implement the shared opcode/catalogue/assembler/VM family and compiler emission. Independent hand controls cover component preservation, literal/register forms, bounds with no failure writes, aliases, string/status semantics and required observations; affected code-quality/runtime checks pass. Preserve the existing setter contract and exclude an unrelated ISA expansion. **Todo.** |
 | **RECV-AC10 — integrated follow-up delivery** | After AC08/09 and their applicable first Release verdicts, review and qualify the selected integration, reconcile owning docs/ledger and make the authorized local delivery. Include an L RXAS rewrite only if demonstrated useful and separately recorded within this action. No general performance, platform or release claim follows from the bounded checks. **Todo.** |
 
@@ -214,7 +229,7 @@ selected by this ordering. Report measurements in conversation, not Git.
 | **RECV-STEP04** | **Done for the initial checkpoint:** selected correctness checks and early unchanged-input comparisons reported, including the adverse actual-tool observation without a general boost or causal claim. Depends STEP02/03; serves AC04–06. |
 | **RECV-STEP05** | **Done for reviewed local correctness delivery:** material repairs, affected checks, independent golden review, owning docs/limits and coherent scope are frozen for the atomic authorized local commit. Depends STEP04; serves AC01–07. Performance/ISA follow-up and wider publication remain open. |
 | **RECV-STEP06** | **Todo:** retest the latest frozen exact actual-tool workload before using older candidate timings; if still adverse, reconcile bounded profiler counts/bytes/procedure attribution with emitted sites and profiling-off CPU evidence. Depends the coherent correctness freeze; serves AC08. |
-| **RECV-STEP07** | **Todo:** for a remaining regression, record the attributable cause and narrow owner repair, preserve canonical VALUE/LIVE and independent controls, then run minimum focused correctness and the owning first Release comparison/verdict. If STEP06 already establishes recovery, retain current source and report its bounded qualification. Depends STEP06; serves AC08. |
+| **RECV-STEP07** | **Current:** the selected private branch-row index and direct flow classification are qualified for the local profiling profile, preserving append-order rows and existing status/failure contracts. The latest ordinary retest remains adverse. Complete attributable diagnosis and the narrow owner repair, preserve canonical VALUE/LIVE and independent controls, and run minimum focused correctness and the owning first Release comparison/verdict. Depends STEP06; serves AC08. |
 | **RECV-STEP08** | **Todo:** source-review/freeze the typed attribute family contract, then implement shared catalogue/VM/assembler and compiler emission with independent hand controls. Depends accepted STEP07; serves AC09. No typed ISA product edit precedes that ordering. |
 | **RECV-STEP09** | **Todo:** apply the applicable minimum correctness/first Release verdict sequence, then finish affected integration/docs/local delivery. Consider an L RXAS rewrite only from evidence; otherwise retain direct compiler emission alone. Depends STEP08; serves AC09/10. |
 
