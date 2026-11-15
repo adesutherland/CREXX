@@ -776,11 +776,13 @@ else say transformed.diagnostic()
 ```
 
 `service.optimise(source,module,artifact,?affected,engine='current',work=1000000,
-bytes=67108864,entries=1000000,?limits,preparationwork=5000000)` requires explicit logical module and
+bytes=67108864,entries=1000000,?limits,preparationwork=5000000,capabilities='all')` requires explicit logical module and
 artifact identities. `affected` is a `.string[]` of local procedure names; its
 absence selects all declared local bodies once. Imports are not local bodies.
 An explicit empty selection, unknown local name, duplicate selection or unknown
 engine is an error. Ordinary names use the existing ASCII-folding symbol owner.
+`capabilities` forwards the [shared cleanup selector](#operational-cleanup);
+it changes no numeric assembler level or allowance.
 `current` remains the default; explicit `ssa` uses the established alternative
 without retrying another engine after refusal. `none` performs input validation,
 profile/selection admission and rendering without constructing cleanup,
@@ -834,6 +836,20 @@ boundaries. The service rejects those exact shapes before requesting cleanup;
 it never inserts an executable RET to make a different model. Ordinary pointer,
 argument and global aliases remain governed by the shared target owners.
 Existing unsupported directives likewise retain the reader's profile errors.
+
+Descriptive class/interface, attribute, implements and member `.meta` records
+use their existing native envelopes. `llrxas..metadataform(signature,marker,
+context)` is the shared shape/context authority for physical input, rich input
+and typed metadata validation: context0 is a module header, context1 an import,
+context2 a local body. Physical marker tokens normalize to the existing symbol
+role `L`; no target operand tag or RXBIN encoding changes. Only validated
+metadata roles accept leading-dot markers. They remain unquoted on output and
+are not executable labels or remapped control targets. Record-leading unknown
+directives, malformed marker/type/arity and unsupported source contexts still
+fail atomically. Callable, opaque string/binary and local register metadata keep
+their existing forms; `.initializer` and `.inline` retain their additional
+profile checks. The records convey no class-resolution, entry, purity or effect
+proof; native contract/type/link owners retain those responsibilities.
 
 LP1 descriptors and normal callable signatures remain separate metadata.
 Supported edits retain procedure/provider names and prepared-body bindings,
@@ -1522,6 +1538,8 @@ initialization proof. Fresh affine placement preserves a dynamic window without
 requiring its runtime length to be constant. Distinct placement is valid when
 optional lifetime sharing is unproved.
 
+<a id="operational-cleanup"></a>
+
 `lltargetcleanup..cleanup(reference owner,affected,work=1000000,bytes=67108864,
 entries=1000000,?observer=reference .llgraphobserve..session,parent=0,engine='current',
 capabilities='all',?providers=.lltargettransfer..linkedproviders,member=0)` runs
@@ -1561,20 +1579,24 @@ with the unchanged `all` default; `llrxaspost.optimise` accepts that string as
 its trailing optional argument. The caller records the deliberately selected
 panel alongside its separate preparation and cleanup budgets.
 The trailing `capabilities` selector supports bounded capability assessment;
-existing argument positions, defaults and the full `all` schedule/accounting
-are unchanged. Accept `all` or `none` alone, or a space-separated subset of
-`values control dead copies assign`. Unknown names, duplicates and mixed
+existing argument positions, the `all` default and ordinary allowances remain
+unchanged. Accept `all` or `none` alone, or a space-separated subset of
+`values control layout dead copies assign`. Unknown names, duplicates and mixed
 `all`/`none` lists are invalid before edits. Other token-list spellings pay a
 bounded admission scan from the same work allowance. The groups select existing
 mechanisms, not numeric levels or mutually exclusive effects:
 
 - `values`: permutations, ordinary component forwarding and aliases, including
   their existing revisit.
-- `control`: pruning, predicate branches and unconditional branches to the next
-  live operation at every existing visit.
+- `control`: pruning, predicate branches and structural layout at the existing
+  visits. Predicate queries can demand the selected point producer.
+- `layout`: structural next-live deletion, quiet chain threading and admitted
+  complementary integer fallthroughs, without runtime predicate production or
+  block movement.
 - `dead`: dead-value cleanup at every visit; this can also discard instructions
   proved point-unreachable.
-- `copies`: whole-COPY coalescing and late forwarding.
+- `copies`: whole-COPY and compatible component-lifeline coalescing, plus late
+  forwarding.
 - `assign`: final register/frame assignment.
 
 `none` still performs initial facts and affected-procedure admission, then
@@ -1583,8 +1605,14 @@ analysis-only control, distinct from `llrxasopt` engine `none`, which bypasses
 cleanup. Required ownership, quietness, cold/LP1, liveness and binding premises,
 dependent rebuilds, effective-signature validation and empty-map coherence
 remain in force. Disabling a group does not turn off shared initial analysis
-or prove the isolated cost of its underlying kernel. No pass flags or numeric
-optimization levels are added to the text-optimizer CLI.
+or prove the isolated cost of its underlying kernel. No numeric optimization
+levels are added to the text-optimizer CLI.
+The text service's trailing optional `capabilities='all'` and CLI
+`--capabilities GROUPS` forward the same selector. Its explicit rich-cleanup
+composition followed by Level L assembly OFF is separate from numeric O1/O2
+compact optimization. The maintained self-assembly client names that `shared`
+route and its module-wide allowances; no per-procedure budget reset or hidden
+fallback makes the rich pass appear successful.
 `engine` accepts `current` (the preferred default) or `ssa`; invalid values are
 rejected. SSA selection uses its persistent provider for the requested point
 facts and never retries the retained producer after refusal. Stages with no
@@ -1770,10 +1798,48 @@ materialization, and may refuse under the ordinary allowance. The post-link
 consumer neither increases that allowance nor silently retries a smaller panel.
 Selecting `dead assign` or `dead copies assign` is explicit and does not waive a real returned-root,
 binding, reference, callback or resource obligation encountered by those edits.
+Structural branch candidates consume complete canonical purity in addition to
+normal successor shape: a value/status output, UNLINK or another compound
+effect is retained even when its control target is next. Prefix-free quiet
+chains cache their endpoints; aliases/cycles do not imply progress. Conditional
+inversion uses the existing signed-integer relation contract only when the
+original taken target becomes the same physical next instruction. Metadata
+prefixes and independently labelled entries protect the removed branch. Labels,
+source/clause records and inline ranges stay in place; this pass does not
+schedule blocks. Physical executable observers keep their existing boundary.
+
+Component coalescing uses move-sensitive matching-component interference from
+the same sealed access/liveness owner. A pure complete field transport can
+equalize versions that remain live together after the move. Every original
+member pair of a proposed physical family must pass all represented component
+and status def/live and entry-live checks; only that move's equal source
+component is excluded. Other fields, metadata/permanent roots, real lifetime
+effects, return/window/binding/resource pins and ordered prefixes retain their
+duties. Ordinary canonical incoming reads precede writes; an unqualified fused
+prefix/selected address supplies no such shortcut. Non-definite arithmetic
+writes preserve old temporaries on ignored failures, so a scalar type or
+normal-path assignment never licenses their removal. Sparse writer incidences,
+pair caches and final renaming debit the same request, and no partial family
+escapes on refusal. Families connect only through actual transports; packing
+arbitrary unrelated cells by disjoint component demand remains deferred.
+The existing observer reports the rejected component and
+source writer/entry cause without producing another fact.
+The shared component census and retained access rows use the same complete
+direct write/clear coverage, including separately described failure writes.
+Typed known observations use their published flag contract; a complete FIELD
+transport with no independent status duty does not read or write unrelated
+flags. Whole COPY, RET, signal payload, binding and invocation surfaces retain
+their broad status/lifetime envelopes. Native may-effects remain available for
+alias/resource reasoning; they are not extra writes or flag observations of an
+already isolated scalar field.
+
 The selected prepared-stream transport consumer removes whole argument/result
-COPY staging, count/status setup and the window reset. Typed scalar commit/merge
-copies, extra layout branches and a larger frame than the independent in-place
-target remain current coalescing/control-layout limits. Preparation remains
+COPY staging, count/status setup and the window reset. Structural layout also
+removes the two immediate-successor jumps and compatible typed commits. The
+terminal-output block placement remains an admitted layout cost, alongside
+five typed scalar commits and a larger frame than the independent in-place
+target. Real ignored-failure old values remain represented; retention alone
+does not establish an ABI requirement. Preparation remains
 substantial and is accounted separately; the bounded code/runtime result is
 not general optimizer throughput or default-replacement qualification.
 Catalogue accesses use original operand ordinals, with typed TRACE references

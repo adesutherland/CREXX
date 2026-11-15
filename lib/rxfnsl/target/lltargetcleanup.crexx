@@ -299,6 +299,15 @@ request: class
   _live = .llirgraph..live
   _access = .llirgraph..access
   _readcensus = .llirgraph..readcensus
+  _mergeheads = .int[]
+  _mergenext = .int[]
+  _mergeoperations = .int[]
+  _mergemasks = .int[]
+  _mergesources = .int[]
+  _mergedestinations = .int[]
+  _mergeorders = .int[]
+  _mergepairs = .stem
+  _mergereason = .string
   _windowfacts = .llrxasssa..analysis
   _windowready = .int
   _windowcounts = .int[]
@@ -333,16 +342,17 @@ request: class
   _carriers = .int[]
   _values = .int
   _control = .int
+  _layout = .int
   _deadvalues = .int
   _copies = .int
   _assign = .int
   *: factory
     arg owner = reference .lltarget..module, affected = .string[], work = .int, bytes = .int, entries = .int, ?observer = reference .llgraphobserve..session, parent = 0, engine = 'current', capabilities = 'all', ?providers = .lltargettransfer..linkedproviders, member = 0
-    i = .int; count = .int; fee = .int; name = .string; seen = .string
+    i = .int; j = .int; count = .int; fee = .int; name = .string; seen = .string[]
     _entries = entries; _engine = engine
     _status = 'ok'; _worklimit = work; _bytelimit = bytes; _affected = affected
     if ?providers then do; _providers = providers; _member = member; _linked = 1; end
-    _values = 1; _control = 1; _deadvalues = 1; _copies = 1; _assign = 1
+    _values = 1; _control = 1; _layout = 1; _deadvalues = 1; _copies = 1; _assign = 1
     _observing = 0; _observersession = 0; _observerparent = parent; _observerfacts = 0; _observerrule = 0
     if ?observer then do
       if <refvalid>(observer) then do
@@ -359,27 +369,34 @@ request: class
     /* Preserve the existing default frontier. Other token lists pay their
      * bounded admission scan before WORDS/WORD inspect the supplied text. */
     if capabilities == 'all' then return
-    _values = 0; _control = 0; _deadvalues = 0; _copies = 0; _assign = 0
+    _values = 0; _control = 0; _layout = 0; _deadvalues = 0; _copies = 0; _assign = 0
     if capabilities == 'none' then return
-    fee = length(capabilities) + 6
+    fee = length(capabilities) + 42
     if fee > _worklimit - _work then do; _status = 'limit'; _reason = 'cleanup.capabilities.work'; return; end
     _work = _work + fee
-    count = words(capabilities); seen = ''
-    if count < 1 | count > 5 then do; _status = 'invalid'; _reason = 'cleanup.capabilities.invalid'; return; end
+    count = words(capabilities)
+    if count < 1 | count > 6 then do; _status = 'invalid'; _reason = 'cleanup.capabilities.invalid'; return; end
+    fee = length(capabilities) + count * 8
+    if fee > _bytelimit - _bytes then do; _status = 'limit'; _reason = 'cleanup.capabilities.bytes'; return; end
+    _bytes = _bytes + fee
     do i = 1 to count
       name = word(capabilities,i)
       if count = 1 & name == 'all' then do
-        _values = 1; _control = 1; _deadvalues = 1; _copies = 1; _assign = 1
+        _values = 1; _control = 1; _layout = 1; _deadvalues = 1; _copies = 1; _assign = 1
         return
       end
       if count = 1 & name == 'none' then return
-      if wordpos(name,'values control dead copies assign') = 0 | wordpos(name,seen) > 0 then do
+      if name \== 'values' & name \== 'control' & name \== 'layout' & name \== 'dead' & name \== 'copies' & name \== 'assign' then do
         _status = 'invalid'; _reason = 'cleanup.capabilities.invalid'; return
       end
-      seen = seen || ' ' || name
+      do j = 1 to seen[0]
+        if seen[j] == name then do; _status = 'invalid'; _reason = 'cleanup.capabilities.invalid'; return; end
+      end
+      seen[seen[0] + 1] = name
       select
         when name == 'values' then _values = 1
-        when name == 'control' then _control = 1
+        when name == 'control' then do; _control = 1; _layout = 1; end
+        when name == 'layout' then _layout = 1
         when name == 'dead' then _deadvalues = 1
         when name == 'copies' then _copies = 1
         when name == 'assign' then _assign = 1
@@ -1961,6 +1978,30 @@ request: class
       end
     end
     return settle()
+  /** Value/status observations are distinct from the native alias/lifetime
+   * may-flags envelope. Full transports and invocation/binding surfaces keep
+   * that envelope; complete typed observations and pure FIELD transports use
+   * their existing precise contracts. No resource absence is inferred. */
+  readflagmask: method = .int
+    arg item = .lltarget..record, ordinal = .int, expose values = .object[]
+    catalog = .llrxascatalog..catalog(); code = item.opcode(); mask = .int; selected = .int
+    value = .lltarget..operand
+    if catalog.callinvokes(code) | catalog.selectionkind(code) > 0 | catalog.returnkind(code) > 0 | catalog.binding(code) <> 0 | catalog.bindingrecipe(code) <> '' | catalog.callprefix(code) <> '' then return catalog.mayreadflags(code,ordinal)
+    if catalog.observationcomplete(code,ordinal) = 0 then return catalog.mayreadflags(code,ordinal)
+    mask = catalog.observedflags(code,ordinal)
+    if mask <> 0 then do
+      selected = catalog.observedflagmaskoperand(code)
+      if selected > 0 & selected <= values[0] then do
+        value = values[selected] as .lltarget..operand
+        if value.kind() = 'I' then do; selected = value.index(); assembler iand mask,mask,selected; end
+      end
+      return mask
+    end
+    if catalog.observedcomponents(code,ordinal) <> 0 then return 0
+    if catalog.transportsource(code) > 0 & catalog.transportcomponents(code) <> catalog.componentmask('all') then do
+      if catalog.writecomplete(code,1) & catalog.valuewriter(code,1) = 'field' & catalog.flagrule(code) = 'none' & catalog.attributeflags(code) = 0 then return 0
+    end
+    return catalog.mayreadflags(code,ordinal)
   /** The existing graph solver receives a closed owned-cell projection. No
    * unresolved borrowed pointee can name these cells: reference ingress,
    * captures, pointer subjects and physical observers were excluded above.
@@ -1974,7 +2015,7 @@ request: class
     item = .lltarget..record; values = .object[]; body = .lltarget..body
     reads = .int[]; writes = .int[]; kills = .int[]; observes = .int[]
     catalog = .llrxascatalog..catalog(); indexref = _cfg.index(); index = dereference indexref
-    if charge(_renderwork + _current.records() * 2 + _localwork,_current.records() * 32) = 0 then return 0
+    if charge(_renderwork * 3 + _current.records() * 2 + _localwork,_current.records() * 32) = 0 then return 0
     /* A retained metadata use is an exact obligation, not an instruction
      * at its lexical position. Pin its cell before constructing the domains. */
     do i = 1 to _current.records()
@@ -2026,10 +2067,13 @@ request: class
         else part = catalog.maywritecomponents(item.opcode(),j)
         assembler ior mask,mask,part
         part = catalog.clearcomponents(item.opcode(),j); assembler ior mask,mask,part
+        if catalog.failurewrites(item.opcode(),j) then do
+          part = catalog.failurecomponents(item.opcode()); assembler ior mask,mask,part
+        end
         /* Canonical ATTRIBUTES is VM status, not child-count backing. The
          * broad may-flag inventory remains conservative for readers/setters. */
         fieldwrite = catalog.writecomplete(item.opcode(),j) & catalog.valuewriter(item.opcode(),j) = 'field' & catalog.flagrule(item.opcode()) = 'none' & catalog.attributeflags(item.opcode()) = 0
-        if catalog.mayreadflags(item.opcode(),j) <> 0 | (fieldwrite = 0 & catalog.maywriteflags(item.opcode(),j) <> 0) then do
+        if readflagmask(item,j,values) <> 0 | (fieldwrite = 0 & catalog.maywriteflags(item.opcode(),j) <> 0) then do
           part = catalog.componentmask('attributes'); assembler ior mask,mask,part
         end
         part = catalog.componentmask('all'); assembler iand represented,mask,part
@@ -2163,12 +2207,21 @@ request: class
             mask = _frames[f].components(value.index())
             if mask = 0 then iterate
             readmask = catalog.mayreadcomponents(item.opcode(),j)
-            if catalog.mayreadflags(item.opcode(),j) <> 0 then do
+            if readflagmask(item,j,values) <> 0 then do
               part = catalog.componentmask('attributes'); assembler ior readmask,readmask,part
             end
-            writemask = catalog.maywritecomponents(item.opcode(),j); part = catalog.clearcomponents(item.opcode(),j)
+            /* The complete direct write/clear projection is the same one
+             * admitted by the domain census. The broader alias envelope is
+             * not another scalar write. Real failure writes remain separate. */
+            if catalog.writecomplete(item.opcode(),j) then writemask = catalog.writecomponents(item.opcode(),j)
+            else writemask = catalog.maywritecomponents(item.opcode(),j)
+            part = catalog.clearcomponents(item.opcode(),j)
             assembler ior writemask,writemask,part
-            if catalog.maywriteflags(item.opcode(),j) <> 0 then do
+            if catalog.failurewrites(item.opcode(),j) then do
+              part = catalog.failurecomponents(item.opcode()); assembler ior writemask,writemask,part
+            end
+            fieldwrite = catalog.writecomplete(item.opcode(),j) & catalog.valuewriter(item.opcode(),j) = 'field' & catalog.flagrule(item.opcode()) = 'none' & catalog.attributeflags(item.opcode()) = 0
+            if fieldwrite = 0 & catalog.maywriteflags(item.opcode(),j) <> 0 then do
               part = catalog.componentmask('attributes'); assembler ior writemask,writemask,part
             end
             bit = 1
@@ -2378,6 +2431,271 @@ request: class
       end
     end
     return settle()
+  /** A pure field transport equalizes exactly its declared components. Extra
+   * status, resource, binding or compound outputs are not silently dropped. */
+  componentmove: method = .int
+    arg item = .lltarget..record
+    catalog = .llrxascatalog..catalog(); mask = .int; written = .int; cleared = .int
+    if item.kind() <> 'instruction' | item.operands() <> 2 then return 0
+    if _edited[item.id()] then do; if _edits[item.id()].name() \== item.mnemonic() then return 0; end
+    if catalog.transportsource(item.opcode()) <> 2 then return 0
+    mask = catalog.transportcomponents(item.opcode())
+    if mask = 0 | mask = catalog.componentmask('all') then return 0
+    if catalog.writecomplete(item.opcode(),1) = 0 | catalog.writes(item.opcode(),2) then return 0
+    written = catalog.writecomponents(item.opcode(),1); cleared = catalog.clearcomponents(item.opcode(),1)
+    assembler ior written,written,cleared
+    if written <> mask then return 0
+    /* Native may-flags is a lifetime/alias envelope even for FIELD ICOPY.
+     * Reuse the exact field facet already consumed by dead()/liveness(). */
+    if catalog.valuewriter(item.opcode(),1) <> 'field' | catalog.flagrule(item.opcode()) <> 'none' | catalog.attributeflags(item.opcode()) <> 0 then do
+      if catalog.maywriteflags(item.opcode(),1) <> 0 then return 0
+    end
+    if quiet(item) = 0 then return 0
+    return mask
+  mergewrite: method = .int
+    arg operation = .int, domain = .int
+    head = _mergeheads[domain]
+    if head > 0 then do; if _mergeoperations[head] = operation then return 1; end
+    if charge(1,16) = 0 then return 0
+    n = _mergeoperations[0] + 1
+    _mergeoperations[n] = operation; _mergenext[n] = head; _mergeheads[domain] = n
+    return 1
+  /** Direct canonical explicit reads precede normal writes. A prefix/selected
+   * address is not that contract; keep its simultaneous pair interference. */
+  mergeincoming: method = .int
+    arg operation = .int
+    if _mergeorders[operation] <> 0 then return _mergeorders[operation] = 1
+    if charge(1) = 0 then return 0
+    _mergeorders[operation] = -1
+    sourceop = _cfg.sourceop(operation); item = _current.at(sourceop)
+    catalog = .llrxascatalog..catalog()
+    if catalog.bindingrecipe(item.opcode()) <> '' | catalog.callprefix(item.opcode()) <> '' | catalog.binding(item.opcode()) <> 0 | catalog.attributekind(item.opcode()) <> 0 then return 0
+    instruction = _profile.instruction(sourceop)
+    if instruction.complete('order') = 0 then return 0
+    _mergeorders[operation] = 1
+    return 1
+  /** Matching-component interference for two ORIGINAL cells. Equal versions
+   * may remain live together after a pure move. No redirected/fresh owner is
+   * used as a premise, and all other fields/status retain their own checks. */
+  componentpair: method = .int
+    arg functionid = .int, left = .int, right = .int
+    ordinal = .int; bit = .int; a = .int; b = .int; side = .int; writer = .int
+    written = .int; other = .int; entry = .int; operation = .int; sourceop = .int
+    equal = .int; overlap = .int; allowed = .int
+    key = functionid || ':' || min(left,right) || ':' || max(left,right)
+    if charge(length(key) + 1) = 0 then return 0
+    cached = _mergepairs.get(key)
+    if cached <> '' then do; _mergereason = substr(cached,3); return substr(cached,1,1) = '1'; end
+    index = dereference _cfg.index(); entry = index.firstop(index.functionentry(functionid))
+    allowed = 1; bit = 1; _mergereason = ''
+    do ordinal = 1 to _frames[functionid].componentwidth()
+      a = _frames[functionid].componentdomain(left,ordinal)
+      b = _frames[functionid].componentdomain(right,ordinal)
+      if charge(1) = 0 then return 0
+      if a > 0 & b > 0 then do
+        if _live.domainbefore(entry,a) & _live.domainbefore(entry,b) then do
+          allowed = 0; _mergereason = 'entry-live.component.' || bit
+        end
+        do side = 1 to 2
+          written = a; other = b
+          if side = 2 then do; written = b; other = a; end
+          writer = _mergeheads[written]
+          do while writer > 0 & allowed
+            if charge(1) = 0 then return 0
+            operation = _mergeoperations[writer]; writer = _mergenext[writer]
+            sourceop = _cfg.sourceop(operation)
+            if _drop[sourceop] then iterate
+            /* Only the original pure equalizing move removes its source's
+             * interference. It grants no equality for another component. */
+            equal = 0
+            assembler iand overlap,_mergemasks[operation],bit
+            if overlap then do
+              if side = 1 then equal = _mergedestinations[operation] = left + 1 & _mergesources[operation] = right + 1
+              else equal = _mergedestinations[operation] = right + 1 & _mergesources[operation] = left + 1
+            end
+            if equal then iterate
+            if _live.domainafter(operation,other) then do
+              allowed = 0; _mergereason = 'matching-write.component.' || bit || '.operation.' || sourceop; leave
+            end
+            if charge(_access.accesses(operation) + 1) = 0 then return 0
+            if _access.reads(operation,other) | _access.observes(operation,other) then do
+              if mergeincoming(operation) = 0 then do
+                allowed = 0; _mergereason = 'ordered-read.component.' || bit || '.operation.' || sourceop; leave
+              end
+            end
+          end
+        end
+      end
+      if allowed = 0 then leave
+      bit = bit * 2
+    end
+    if charge(length(key) + length(_mergereason) + 1,length(key) + length(_mergereason) + 42) = 0 then return 0
+    call _mergepairs.set(key,allowed || ':' || _mergereason)
+    return allowed
+  /** Standard move-sensitive component coalescing over the already sealed
+   * access/liveness owner. Sparse write incidences and cached original pairs
+   * add no value solver. Physical, resource, metadata and lifetime pins win. */
+  componentcoalesce: method = .int
+    beforework = _work; beforebytes = _bytes
+    answer = componentcoalescebody()
+    if _observing then call observerusage('subset.component.coalesce',_work - beforework,_bytes - beforebytes)
+    return answer
+  componentcoalescebody: method = .int
+    i = .int; j = .int; k = .int; f = .int; d = .int; op = .int; n = .int
+    ordinal = .int; domains = .int; operations = .int; left = .int; right = .int
+    sourceindex = .int; destinationindex = .int; allowed = .int; mask = .int
+    ignored = .int; edgeordinal = .int; terminal = .int; kind = .string; count = .int
+    item = .lltarget..record; body = .lltarget..body; value = .lltarget..operand
+    source = .lltarget..operand; destination = .lltarget..operand; values = .object[]
+    action = .lltargettransfer..action; eligible = .int[]; roots = .int[]
+    heads = .int[]; tails = .int[]; following = .int[]; selected = .int[]
+    catalog = .llrxascatalog..catalog(); index = dereference _cfg.index()
+    if settle() = 0 then return 0
+    if _access.valid() = 0 | _live.valid() = 0 then return stop('cleanup.coalesce.owner','invalid')
+    /* No incidence graph is built without an actual eligible transport.
+     * Reject pinned/whole/compound candidates before quiet or profile work. */
+    if charge(_current.records() + _current.procedures(),_current.procedures() * 8 + 16) = 0 then return 0
+    count = 0
+    do i = 1 to _current.procedures(); body = _current.procedure(i); selected[body.functionid()] = 0; end
+    do i = 1 to _current.records()
+      item = _current.record(i); f = item.procedureid()
+      if item.kind() <> 'instruction' | f < 2 | _drop[item.id()] then iterate
+      if _frames[f].allowed() = 0 | _access.complete(f) = 0 then iterate
+      mask = catalog.transportcomponents(item.opcode())
+      if mask = 0 | mask = catalog.componentmask('all') | catalog.transportsource(item.opcode()) <> 2 | item.operands() <> 2 then iterate
+      values = fields(item); destination = values[1] as .lltarget..operand; source = values[2] as .lltarget..operand
+      if destination.kind() <> 'R' | source.kind() <> 'R' | destination.bank() <> 'r' | source.bank() <> 'r' then iterate
+      if _frames[f].kind(destination.index()) <> 1 | _frames[f].kind(source.index()) <> 1 then iterate
+      if _frames[f].family(destination.index()) | _frames[f].family(source.index()) then iterate
+      if _frames[f].components(destination.index()) = 0 | _frames[f].components(source.index()) = 0 then iterate
+      mask = componentmove(item)
+      if _status <> 'ok' then return 0
+      if mask = 0 then iterate
+      selected[f] = 1; count = count + 1
+    end
+    if _status <> 'ok' then return 0
+    if count = 0 then return 1
+    domains = _access.domains(); operations = index.operations()
+    if charge(domains + operations + _localwork * 3,domains * 24 + operations * 32 + _localwork * 24) = 0 then return 0
+    assembler setattrs _mergeheads,0; assembler setattrs _mergenext,0; assembler setattrs _mergeoperations,0
+    assembler setattrs _mergemasks,0; assembler setattrs _mergesources,0; assembler setattrs _mergedestinations,0
+    assembler setattrs _mergeorders,0
+    _mergepairs = .stem()
+    do i = 1 to domains; _mergeheads[i] = 0; eligible[i] = 0; roots[i] = 0; end
+    do i = 1 to operations; _mergemasks[i] = 0; _mergesources[i] = 0; _mergedestinations[i] = 0; _mergeorders[i] = 0; end
+    do i = 1 to _current.procedures()
+      body = _current.procedure(i); f = body.functionid()
+      if selected[f] = 0 then iterate
+      do j = 0 to body.locals() - 1
+        if _frames[f].kind(j) <> 1 | _frames[f].family(j) then iterate
+        if _frames[f].components(j) = 0 then iterate
+        d = _frames[f].domain(j); if d = 0 then iterate
+        eligible[d] = 1
+        do ordinal = 1 to _frames[f].componentwidth()
+          d = _frames[f].componentdomain(j,ordinal)
+          if d > 0 then roots[d] = j + 1
+        end
+      end
+    end
+    do i = 1 to _current.records()
+      item = _current.record(i); f = item.procedureid(); op = _cfg.projectedop(item.id())
+      if f < 2 | op = 0 | _drop[item.id()] then iterate
+      if selected[f] = 0 then iterate
+      if item.kind() = 'instruction' then do
+        instruction = _profile.instruction(item.id())
+        if charge(instruction.actions() + 1) = 0 then return 0
+        do j = 1 to instruction.actions()
+          action = instruction.action(j); kind = action.effectkind()
+          if kind <> 'lifetime' & kind <> 'resize' then iterate
+          if charge(item.registerrefs() + 1) = 0 then return 0
+          do k = 1 to item.registerrefs()
+            value = item.registerref(k)
+            if value.bank() = 'r' then do
+              d = _frames[f].domain(value.index()); if d > 0 then eligible[d] = 0
+            end
+          end
+        end
+        mask = componentmove(item)
+        if _status <> 'ok' then return 0
+        if mask > 0 then do
+          values = fields(item); destination = values[1] as .lltarget..operand; source = values[2] as .lltarget..operand
+          if destination.kind() = 'R' & source.kind() = 'R' then do
+            if destination.bank() = 'r' & source.bank() = 'r' then do
+              _mergemasks[op] = mask; _mergedestinations[op] = destination.index() + 1; _mergesources[op] = source.index() + 1
+            end
+          end
+        end
+      end
+      if charge(_access.accesses(op) + 1) = 0 then return 0
+      do j = 1 to _access.accesses(op)
+        d = _access.accessdomain(op,j)
+        if _access.accesskind(op,j) = 2 then do
+          eligible[d] = 0
+          if roots[d] > 0 then do; n = _frames[f].domain(roots[d] - 1); eligible[n] = 0; end
+        end
+        if _access.accesskind(op,j) = 4 & roots[d] > 0 then do; if mergewrite(op,d) = 0 then return 0; end
+      end
+      terminal = index.lastop(index.opblock(op)) = op
+      if terminal then do edgeordinal = 1 to index.successors(index.opblock(op))
+        if charge(_access.edgeaccesses(op,edgeordinal) + 1) = 0 then return 0
+        do j = 1 to _access.edgeaccesses(op,edgeordinal)
+          d = _access.edgeaccessdomain(op,edgeordinal,j)
+          if _access.edgeaccesskind(op,edgeordinal,j) = 2 then do
+            eligible[d] = 0
+            if roots[d] > 0 then do; n = _frames[f].domain(roots[d] - 1); eligible[n] = 0; end
+          end
+          if _access.edgeaccesskind(op,edgeordinal,j) = 4 & roots[d] > 0 then do; if mergewrite(op,d) = 0 then return 0; end
+        end
+      end
+    end
+    do i = 1 to _current.procedures()
+      body = _current.procedure(i); f = body.functionid()
+      if selected[f] = 0 then iterate
+      assembler setattrs heads,0; assembler setattrs tails,0; assembler setattrs following,0
+      do j = 0 to body.locals() - 1; heads[j + 1] = j + 1; tails[j + 1] = j + 1; following[j + 1] = 0; end
+      do j = _current.bodyrecords(f) to 1 by -1
+        item = _current.bodyrecord(f,j); op = _cfg.projectedop(item.id())
+        if op = 0 | _drop[item.id()] then iterate
+        mask = _mergemasks[op]; if mask = 0 then iterate
+        sourceindex = _mergesources[op] - 1; destinationindex = _mergedestinations[op] - 1
+        d = _frames[f].domain(sourceindex); if d = 0 then iterate
+        if eligible[d] = 0 then iterate
+        d = _frames[f].domain(destinationindex); if d = 0 then iterate
+        if eligible[d] = 0 then iterate
+        sourceindex = _frames[f].redirect(sourceindex); destinationindex = _frames[f].redirect(destinationindex)
+        if sourceindex = destinationindex then do
+          _drop[item.id()] = 1; _changes = _changes + 1
+          iterate
+        end
+        allowed = 1; left = heads[sourceindex + 1]
+        do while left > 0 & allowed
+          right = heads[destinationindex + 1]
+          do while right > 0
+            if componentpair(f,left - 1,right - 1) = 0 then do; allowed = 0; leave; end
+            right = following[right]
+          end
+          left = following[left]
+        end
+        if _status <> 'ok' then return 0
+        if allowed = 0 then do; if _observing then ignored = observergate('component-coalesce',item.id(),_mergereason); iterate; end
+        if sourceindex <> destinationindex then do
+          left = heads[sourceindex + 1]
+          do while left > 0
+            if charge(1) = 0 then return 0
+            call _frames[f].redirectto(left - 1,destinationindex)
+            call _frames[f].familymark(left - 1)
+            left = following[left]
+          end
+          following[tails[destinationindex + 1]] = heads[sourceindex + 1]
+          tails[destinationindex + 1] = tails[sourceindex + 1]
+          heads[sourceindex + 1] = 0; tails[sourceindex + 1] = 0
+          call _frames[f].familymark(destinationindex)
+        end
+        _drop[item.id()] = 1; _changes = _changes + 1
+        if _observing then ignored = observergate('component-coalesce',item.id(),'matching component lifelines','accept')
+      end
+    end
+    return settle()
   /** Connected COPY chains share one final destination. Each eliminated
    * source has one complete initialized lifetime; the final destination's old
    * whole value is dead before that lifetime on the frozen graph, including
@@ -2440,6 +2758,7 @@ request: class
       _drop[item.id()] = 1; _changes = _changes + 1
     end
     _observerrule = 0
+    if componentcoalesce() = 0 then return 0
     /* Redirect only this connected whole-result lifetime, never all producers
      * opportunistically read from other staged edits. */
     do i = 1 to _current.records()
@@ -2648,7 +2967,11 @@ request: class
         if value.kind() <> 'L' then iterate
         first = labeloperation(item.procedureid(),value.text())
         if first > 0 then do
-          if _nextcode[first] = _nextcode[item.id()] then do; _drop[item.id()] = 1; _changes = _changes + 1; end
+          /* A compound branch can also unlink, restore or mutate a view.
+           * Normal successor shape alone never authorizes its deletion. */
+          if _nextcode[first] = _nextcode[item.id()] then do
+            if layoutpure(item) then do; _drop[item.id()] = 1; _changes = _changes + 1; end
+          end
         end
       end
     end
@@ -2667,6 +2990,164 @@ request: class
       if cumulative[first] = cumulative[last] then do; _drop[item.id()] = 1; _changes = _changes + 1; end
     end
     return 1
+  /** Branch removal changes no VALUE/status/context output, even when that
+   * output would otherwise be a quiet scalar definition. */
+  layoutpure: method = .int
+    arg item = .lltarget..record
+    if quiet(item) = 0 then return 0
+    instruction = _profile.instruction(item.id()); kind = .string
+    if instruction.complete('order') = 0 | instruction.complete('bindings') = 0 then return 0
+    if charge(instruction.actions() + 1) = 0 then return 0
+    do j = 1 to instruction.actions()
+      action = instruction.action(j); kind = action.effectkind()
+      if kind <> 'read' & kind <> 'observe' & kind <> 'capture' & kind <> 'edge' then return 0
+    end
+    return 1
+  /** Structural successor shape is only candidate discovery. Canonical
+   * purity excludes compound value/binding/context/lifetime branches. */
+  layoutbranch: method = .int
+    arg item = .lltarget..record
+    if item.kind() <> 'instruction' then return 0
+    catalog = .llrxascatalog..catalog(); code = item.opcode(); ordinal = 0; j = .int; ignored = .int
+    values = fields(item); signature = ''; value = .lltarget..operand
+    if _edited[item.id()] then do
+      do j = 1 to values[0]; value = values[j] as .lltarget..operand; signature = signature || value.kind(); end
+      code = catalog.find(_edits[item.id()].name(),signature)
+    end
+    if code < 0 then do; ignored = stop('cleanup.layout.signature','invalid'); return 0; end
+    if lltarget..normalsuccessors(code) <> 1 | lltarget..normalfallthrough(code) then return 0
+    if charge(values[0] + 1) = 0 then return 0
+    do j = 1 to values[0]
+      if catalog.branch(code,j) = 0 then iterate
+      value = values[j] as .lltarget..operand
+      if value.kind() <> 'L' | ordinal <> 0 then return 0
+      ordinal = j
+    end
+    if ordinal = 0 then return 0
+    if layoutpure(item) = 0 then return 0
+    return ordinal
+  /** No value query or block movement. Source/entry prefixes remain attached
+   * to their original live instruction; only prefix-free chains are bypassed.
+   * A cycle has no endpoint and keeps every original target. */
+  layout: method = .int
+    i = .int; j = .int; f = .int; id = .int; next = .int; ordinal = .int
+    start = .int; current = .int; prefix = .int; labelprefix = .int; endpoint = .int; inverse = .int
+    relation = .int; code = .int; other = .int; ignored = .int; extent = .int
+    item = .lltarget..record; candidate = .lltarget..record; value = .lltarget..operand
+    destination = .lltarget..operand; values = .object[]; otherfields = .object[]
+    path = .int[]; state = .int[]; targets = .lltarget..operand[]; blocked = .int[]; labelled = .int[]
+    inverses = .int[]; catalog = .llrxascatalog..catalog(); signature = .string
+    if emptymaps(1) = 0 then return 0
+    graphref = _current.ir(); graph = dereference graphref; extent = graph.operations()
+    if charge(_current.records() * 2 + extent,extent * 48 + catalog.count() * 8) = 0 then return 0
+    prefix = 1; labelprefix = 1
+    do i = 1 to _current.records()
+      item = _current.record(i)
+      if _drop[item.id()] then iterate
+      if item.kind() = 'procedure' then do; prefix = 1; labelprefix = 1; iterate; end
+      if item.kind() <> 'instruction' then do
+        if item.kind() = 'label' then labelprefix = 1
+        else prefix = 1
+        iterate
+      end
+      blocked[item.id()] = prefix; labelled[item.id()] = labelprefix; prefix = 0; labelprefix = 0
+    end
+    /* Cache each prefix-free chain endpoint once. State one is only the
+     * current walk, state two includes a cached cyclic/unavailable endpoint. */
+    do i = 1 to _current.records()
+      item = _current.record(i); f = item.procedureid()
+      if item.kind() <> 'instruction' | f < 2 | _drop[item.id()] then iterate
+      if _frames[f].allowed() = 0 then iterate
+      values = fields(item)
+      do j = 1 to values[0]
+        if catalog.branch(item.opcode(),j) = 0 then iterate
+        value = values[j] as .lltarget..operand
+        if value.kind() <> 'L' then iterate
+        start = labeloperation(f,value.text()); if start = 0 then iterate
+        current = _nextcode[start]; destination = value
+        assembler setattrs path,0
+        endpoint = 0
+        do while current > 0
+          if charge(1) = 0 then return 0
+          if _drop[current] then do; current = _nextcode[current]; iterate; end
+          if state[current] = 2 then do
+            destination = targets[current]
+            if destination.kind() = 'L' then endpoint = 1
+            leave
+          end
+          if state[current] = 1 then leave
+          candidate = _current.at(current)
+          if blocked[current] | candidate.procedureid() <> f then do; endpoint = 1; leave; end
+          ordinal = layoutbranch(candidate)
+          if _status <> 'ok' then return 0
+          if ordinal = 0 then do; endpoint = 1; leave; end
+          state[current] = 1; path[path[0] + 1] = current
+          otherfields = fields(candidate); destination = otherfields[ordinal] as .lltarget..operand
+          id = labeloperation(f,destination.text())
+          if id = 0 then leave
+          current = _nextcode[id]
+          if current = 0 then endpoint = 1
+        end
+        do current = 1 to path[0]
+          id = path[current]; state[id] = 2
+          if endpoint then targets[id] = destination
+          else targets[id] = .lltarget..operand()
+        end
+        if endpoint then do
+          if destination.text() \== value.text() then do
+            values[j] = destination as .object
+            if replace(item,values) = 0 then return 0
+            if _observing then ignored = observergate('layout',item.id(),'quiet branch chain','accept')
+          end
+        end
+      end
+    end
+    if emptymaps(1) = 0 then return 0
+    /* The existing relation contract identifies complementary signed integer
+     * predicates. No mnemonic list, literal production or policy inference. */
+    do i = 1 to _current.records()
+      item = _current.record(i); f = item.procedureid()
+      if item.kind() <> 'instruction' | f < 2 | _drop[item.id()] then iterate
+      if _frames[f].allowed() = 0 | _edited[item.id()] then iterate
+      relation = catalog.integerbranchrelation(item.opcode())
+      if relation = 0 then iterate
+      next = _nextcode[item.id()]; if next = 0 then iterate
+      candidate = _current.at(next)
+      if blocked[next] | labelled[next] then iterate
+      ordinal = layoutbranch(candidate); if _status <> 'ok' then return 0
+      if ordinal = 0 then iterate
+      values = fields(item); start = 0
+      do j = 1 to values[0]
+        if catalog.branch(item.opcode(),j) then do
+          value = values[j] as .lltarget..operand
+          if value.kind() = 'L' then start = labeloperation(f,value.text())
+        end
+      end
+      if start = 0 then iterate
+      if _nextcode[start] <> _nextcode[next] then iterate
+      if layoutpure(item) = 0 then iterate
+      inverse = inverses[item.opcode() + 1]
+      if inverse = 0 then do
+        inverse = -1; signature = catalog.signature(item.opcode())
+        if charge(catalog.count()) = 0 then return 0
+        do code = 0 to catalog.count() - 1
+          other = catalog.integerbranchrelation(code)
+          if other <> 7 - relation | catalog.signature(code) \== signature then iterate
+          if catalog.integerbranchleft(code) <> catalog.integerbranchleft(item.opcode()) | catalog.integerbranchright(code) <> catalog.integerbranchright(item.opcode()) then iterate
+          inverse = code + 1; leave
+        end
+        inverses[item.opcode() + 1] = inverse
+      end
+      if inverse < 1 then iterate
+      otherfields = fields(candidate); destination = otherfields[ordinal] as .lltarget..operand
+      do j = 1 to values[0]
+        if catalog.branch(item.opcode(),j) then values[j] = destination as .object
+      end
+      if replace(item,values,catalog.mnemonic(inverse - 1)) = 0 then return 0
+      _drop[next] = 1; _changes = _changes + 1
+      if _observing then ignored = observergate('layout',item.id(),'complementary fallthrough','accept')
+    end
+    return emptymaps(1)
   render: method = .int
     i = .int; j = .int; f = .int; n = .int; ignored = .int; at = .llir..origin; name = .string
     value = .lltarget..operand; sources = .object[]; origins = .object[]; bodies = .object[]; replacements = .object[]
@@ -2733,7 +3214,7 @@ request: class
       do 1
         _phase = 'initial.facts'
         if facts() = 0 then leave
-        if _values + _control + _deadvalues + _copies + _assign = 0 then return .result('keep','cleanup.analysis.only',_original,_work,_bytes)
+        if _values + _control + _layout + _deadvalues + _copies + _assign = 0 then return .result('keep','cleanup.analysis.only',_original,_work,_bytes)
         _phase = 'components'; watermark = _changes
         if _control then do; if prune() = 0 then leave; end
         if _values then do
@@ -2792,6 +3273,7 @@ request: class
         end
         if emptymaps(_control) = 0 then leave
         if _assign then do; if assignment() = 0 then leave; end
+        if _layout then do; if layout() = 0 then leave; end
         if _changes <> materializedchanges then do; if render() = 0 then leave; end
         if _changes = 0 then return .result('keep','cleanup.no.change',_original,_work,_bytes)
         return .result('changed','cleanup.checked',_current,_work,_bytes)
@@ -2805,7 +3287,7 @@ request: class
 /** Optional, bounded cleanup over exact validated target owners. The caller
  * names affected procedures and debits returned work/bytes even on refusal.
  * Capabilities are 'all' (the unchanged default), 'none' for analysis only,
- * or a subset of values/control/dead/copies/assign. Proof and metadata duties
+ * or a subset of values/control/layout/dead/copies/assign. Proof and metadata duties
  * remain mandatory; these mechanism groups can have overlapping effects.
  * Failure returns the original owner; callers need no partial rollback. */
 cleanup: procedure = .lltargetcleanup..result

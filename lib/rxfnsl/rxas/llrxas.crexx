@@ -1,6 +1,6 @@
 /* cREXX License (MIT). Optional typed RXAS records and whole-cell assignment. */
 options levelb
-namespace llrxas expose program allocation assignment assignmentresult typedreset symbolkey
+namespace llrxas expose program allocation assignment assignmentresult typedreset symbolkey metadataform
 import rxfnsb
 import llrxascatalog
 
@@ -14,6 +14,26 @@ symbolkey: procedure = .string
     if c >= 65 & c <= 90 then <at..u8>(i) bytes = c + 32
   end
   return bytes as .string
+
+/** Existing nonexecuting RXAS metadata envelope. Directive markers use the
+ * ordinary symbol role L; physical token adapters normalize their K marker.
+ * This validates shape/context, not class resolution, callable ABI or effects.
+ * @param signature Operand-kind sequence, including the leading name string.
+ * @param marker Exact normalized metadata marker, or empty for unmarked forms.
+ * @param context Zero for module header, one for import, two for local body.
+ * @return One for an existing admitted envelope, otherwise zero.
+ */
+metadataform: procedure = .int
+  arg signature = .string, marker = .string, context = .int
+  if context < 0 | context > 2 then return 0
+  if signature == 'SSSPS' | signature == 'SSS' | signature == 'SSB' then return 1
+  if context = 1 then return 0
+  if signature == 'SSSL' & (marker == '.class' | marker == '.interface') then return 1
+  if signature == 'SSSLI' & marker == '.attr' then return 1
+  if signature == 'SSL' & marker == '.implements' then return 1
+  if signature == 'SSSSSL' & marker == '.member' then return 1
+  if context = 2 & (signature == 'S' | signature == 'SSSR' | signature == 'SSSS') then return 1
+  return 0
 
 fail: procedure = .void
   arg message = .string

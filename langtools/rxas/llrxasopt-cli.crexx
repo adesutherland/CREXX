@@ -6,18 +6,22 @@ import llfileoutput
 
 main: procedure = .int
   arg argv = .string[]
-  sourcefile = ''; destination = ''; engine = 'current'; affected = .string[]; i = 1
+  sourcefile = ''; destination = ''; engine = 'current'; capabilities = 'all'; capabilityoption = 0; affected = .string[]; i = 1
   preparationwork = 5000000; preparationoption = 0; work = 1000000; workoption = 0
   bytes = 67108864; bytesoption = 0
   transformed = .llrxasopt..result
   do while i <= argv[0]
     option = argv[i]
-    if option = '-o' | option = '--engine' | option = '--procedure' | option = '--prepare-work' | option = '--work' | option = '--bytes' then do
+    if option = '-o' | option = '--engine' | option = '--procedure' | option = '--prepare-work' | option = '--work' | option = '--bytes' | option = '--capabilities' then do
       if i = argv[0] then do; say 'LL_RXAS_OPT_OPTIONS: missing value for ' || option; return 2; end
       i = i + 1
       select option
         when '-o' then destination = argv[i]
         when '--engine' then engine = argv[i]
+        when '--capabilities' then do
+          if capabilityoption then do; say 'LL_RXAS_OPT_OPTIONS: repeated --capabilities'; return 2; end
+          capabilityoption = 1; capabilities = argv[i]
+        end
         when '--procedure' then affected[affected[0] + 1] = argv[i]
         when '--prepare-work' then do
           if preparationoption then do; say 'LL_RXAS_OPT_OPTIONS: repeated --prepare-work'; return 2; end
@@ -37,23 +41,23 @@ main: procedure = .int
       end
     end
     else if left(option,1) = '-' | sourcefile <> '' then do
-      say 'Usage: llrxasopt [--engine none|current|ssa] [--procedure NAME ...] [--work N] [--prepare-work N] [--bytes N] -o output.rxas input.rxas'
+      say 'Usage: llrxasopt [--engine none|current|ssa] [--capabilities GROUPS] [--procedure NAME ...] [--work N] [--prepare-work N] [--bytes N] -o output.rxas input.rxas'
       return 2
     end
     else sourcefile = option
     i = i + 1
   end
   if sourcefile = '' | destination = '' | (engine <> 'none' & engine <> 'current' & engine <> 'ssa') then do
-    say 'Usage: llrxasopt [--engine none|current|ssa] [--procedure NAME ...] [--work N] [--prepare-work N] [--bytes N] -o output.rxas input.rxas'
+    say 'Usage: llrxasopt [--engine none|current|ssa] [--capabilities GROUPS] [--procedure NAME ...] [--work N] [--prepare-work N] [--bytes N] -o output.rxas input.rxas'
     return 2
   end
   do
     source = readbinary(sourcefile); name = basename(sourcefile)
     optimizer = .llrxasopt..service()
-    if affected[0] then transformed = optimizer.optimise(source,name,'llrxasopt:' || name,affected,engine,work,bytes,,,preparationwork)
-    else transformed = optimizer.optimise(source,name,'llrxasopt:' || name,,engine,work,bytes,,,preparationwork)
+    if affected[0] then transformed = optimizer.optimise(source,name,'llrxasopt:' || name,affected,engine,work,bytes,,,preparationwork,capabilities)
+    else transformed = optimizer.optimise(source,name,'llrxasopt:' || name,,engine,work,bytes,,,preparationwork,capabilities)
     say transformed.diagnostic()
-    if wordpos(transformed.status(),'changed keep') = 0 then return 1
+    if transformed.status() \== 'changed' & transformed.status() \== 'keep' then return 1
     message = llfileoutput..publish(transformed.output(),destination)
     if message <> '' then do; say message; return 1; end
   on signal as problem

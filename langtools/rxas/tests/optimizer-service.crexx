@@ -5,6 +5,7 @@ import llrxasopt
 import llrxasinput
 import llrxasoutput
 import lltargetcleanup
+import lltarget
 
 main: procedure = .int expose checks failures
   checks = 0; failures = 0; nl = '0a'x
@@ -91,6 +92,7 @@ main: procedure = .int expose checks failures
   valid = engine.optimise(source as .binary,'owner.rxas','fixture:optimizer')
   call check(valid.status() = 'changed' & first.output().text() == text,'valid request after refusals preserves earlier owned result')
   call typedattributechecks(engine,nl)
+  call metadatachecks(engine,nl)
   say 'RXAS_OPT_SERVICE|checks=' || checks || '|failures=' || failures
   return failures
 
@@ -99,6 +101,68 @@ check: procedure = .void expose checks failures
   checks = checks + 1
   if condition then return
   failures = failures + 1; say 'FAIL|' || label
+  return
+
+/** Independent native metadata envelopes, retained descriptively through rich
+ * target input/output. No marker supplies class, callable or effect proof. */
+metadatachecks: procedure = .void
+  arg expose engine = .llrxasopt..service, nl = .string
+  lines = .string[]; i = .int; ignored = .int
+  lines[1] = '.meta "metafixture.box"="b" ".unknown" .class'
+  lines[2] = '.meta "metafixture.face"="b" ".unknown" .interface'
+  lines[3] = '.meta "metafixture.box.value"="b" ".int" .attr 7'
+  lines[4] = '.meta "metafixture.box"="metafixture.face" .implements'
+  lines[5] = '.meta "metafixture.face"="method" "read" ".int" "" .member'
+  lines[6] = '.meta "metafixture.opaque"="b" 0x00AB'
+  source = '.globals=0' || nl
+  do i = 1 to lines[0]; source = source || lines[i] || nl; end
+  source = source || 'main() .locals=1 .entry=program-default' || nl
+  callable = '.meta "metafixture.main"="b" ".int" main() ""'
+  source = source || callable || nl || 'load r0,7' || nl || 'ret 0' || nl
+  reader = .llrxasinput..reader()
+  physical = reader.records(source as .binary,'metadata.rxas','fixture:metadata-physical')
+  call check(physical.status() = 0,'independent metadata forms remain admitted by physical source owner')
+  parsed = reader.parse(source as .binary,'metadata.rxas','fixture:metadata-target')
+  call check(parsed.status() = 0,'existing class/interface/attr/implements/member metadata enters the rich typed target')
+  if parsed.status() <> 0 then do; say parsed.diagnostic(); return; end
+  model = parsed.result(); rendered = llrxasoutput..render(reference model)
+  call check(rendered.error() = '','descriptive metadata renders without changing operand codec')
+  if rendered.error() <> '' then return
+  text = rendered.output().text()
+  plain = engine.optimise(source as .binary,'metadata.rxas','fixture:metadata-none',,'none')
+  rich = engine.optimise(source as .binary,'metadata.rxas','fixture:metadata-rich',,'current',1000000,67108864,1000000,,5000000,'layout dead copies assign')
+  call check(plain.status() = 'keep' & (rich.status() = 'keep' | rich.status() = 'changed'),'disabled and shared cleanup metadata routes remain usable')
+  if plain.status() <> 'keep' | (rich.status() <> 'keep' & rich.status() <> 'changed') then do; say rich.diagnostic(); return; end
+  richtext = rich.output().text()
+  do i = 1 to lines[0]
+    call check(pos(lines[i],text) > 0 & pos(lines[i],plain.output().text()) > 0 & pos(lines[i],richtext) > 0,'metadata field bytes and unquoted marker survive all routes: ' || i)
+  end
+  call check(pos(callable,richtext) > 0,'ordinary callable metadata survives alongside descriptive class fields')
+  reparsed = reader.parse(richtext as .binary,'metadata-output.rxas','fixture:metadata-reparse')
+  call check(reparsed.status() = 0,'rich metadata output is ordinary reparsable RXAS')
+  bad = .string[]
+  bad[1] = '.meta "bad"="b" ".unknown" .not_metadata' || nl
+  bad[2] = '.meta "bad"="b" ".unknown" .class 1' || nl
+  bad[3] = '.meta "bad"="b" ".int" .attr "7"' || nl
+  bad[4] = 'foreign() .expose=foreign' || nl || '.meta "bad"="b" ".unknown" .class' || nl
+  bad[5] = '.class "bad"' || nl
+  bad[6] = 'main() .locals=1' || nl || 'load r0,.class' || nl || 'ret 0' || nl
+  do i = 1 to bad[0]
+    refused = reader.parse(bad[i] as .binary,'bad-metadata.rxas','fixture:metadata-refusal')
+    call check(refused.status() <> 0,'malformed marker/arity/context or executable directive remains invalid: ' || i)
+  end
+  draft = .lltarget..draft('metadata-schema','fixture:metadata-schema',0)
+  at = draft.synthetic('independent rejected metadata marker')
+  fields = .object[]
+  fields[1] = .lltarget..operand.string('bad' as .binary) as .object
+  fields[2] = .lltarget..operand.string('b' as .binary) as .object
+  fields[3] = .lltarget..operand.string('.unknown' as .binary) as .object
+  fields[4] = .lltarget..operand.symbol('.not_metadata') as .object
+  ignored = draft.record('.meta',fields,at)
+  invalid = draft.finish()
+  call check(invalid.valid() = 0,'direct typed construction cannot bypass the shared metadata-form guard')
+  repeated = reader.parse(source as .binary,'metadata.rxas','fixture:metadata-reuse')
+  call check(repeated.status() = 0 & rich.output().text() == richtext,'refusals neither poison reader reuse nor mutate completed metadata output')
   return
 
 /* Independent retained target: the hidden reads consume linked child writes,

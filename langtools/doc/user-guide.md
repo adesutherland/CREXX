@@ -3330,6 +3330,13 @@ or omit it to select all local bodies. `--engine none` validates and renders the
 basic route without cleanup or assignment. `--engine current|ssa` selects the
 established cleanup strategy described below, with `current` still the default
 when no engine option is present.
+`--capabilities GROUPS` selects the shared mechanisms explicitly. For example,
+`--capabilities "layout dead copies assign"` requests structural branches,
+component/COPY cleanup and assignment without runtime predicate solving.
+`all` remains the default; `control` also enables structural layout. This rich
+text route can feed `llrxas -n -o program.rxbin optimized.rxas`, using Level L
+assembly OFF. It is separate from numeric O1/O2; those selectors do not imply
+that rich target cleanup ran.
 Input preparation has a separate 5M-work profile. `--prepare-work N` selects
 a positive decimal work limit for that stage; it does not change the 1M cleanup
 or rendering allowance. Each stage retains its own 64MiB logical-byte cap.

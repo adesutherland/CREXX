@@ -445,13 +445,13 @@ recordshape: procedure = .string
       end
     end
     when kind = '.meta' then do
-      if signature = 'S' & body > 1 then return ''
-      if signature = 'SSS' then do
-        option = item.operand(2)
-        if option.text() = '.inline' then return ''
+      marker = ''; context = 0
+      if body > 1 then context = 2
+      do i = 1 to item.operands()
+        field = item.operand(i)
+        if field.kind() = 'L' then marker = field.text()
       end
-      if (signature = 'SSSR' | signature = 'SSSS') & body > 1 then return ''
-      if signature = 'SSSPS' then return ''
+      if llrxas..metadataform(signature,marker,context) then return ''
       return 'metadata shape/profile'
     end
     otherwise return 'record kind'
@@ -2424,8 +2424,12 @@ preparemodule: procedure = .void
         else if (field.bank() = 'r' & field.index() >= localcount[fn]) | (field.bank() = 'g' & field.index() >= _globals) then _error = 'LL_TARGET_REGISTER: bank bounds'
         if _error <> '' then return
       end
-      if wordpos(field.kind(),'L P') > 0 then do
-        if field.kind() = 'P' & item.kind() = 'instruction' & qualifiedprocedure(field.text()) then nop
+      if field.kind() = 'L' | field.kind() = 'P' then do
+        /* Metadata markers are symbols in one validated record role, not
+         * executable labels or procedure identifiers. recordshape already
+         * checked their exact form/marker against the shared owner. */
+        if field.kind() = 'L' & item.kind() = '.meta' then nop
+        else if field.kind() = 'P' & item.kind() = 'instruction' & qualifiedprocedure(field.text()) then nop
         else if namesafe(field.text(),item.kind() = 'procedure' & j = 3) = 0 then _error = 'LL_TARGET_NAME: unsupported identifier spelling'
         if _error <> '' then return
       end

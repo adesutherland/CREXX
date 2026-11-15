@@ -1652,7 +1652,7 @@ cleanupcontract: procedure = .int
   failures = failures + check(limited.status() = 'limit' & preserved.identity() = source.identity(),'optional limited cleanup retains exact validated input')
   return failures
 
-/* The branch names its immediate successor. Only CONTROL may delete it;
+/* The branch names its immediate successor. CONTROL or LAYOUT may delete it;
  * only ASSIGN may shrink the two unused locals. Every variant returns 0. */
 capabilityshape: procedure = .int
   arg owner = reference .lltarget..module, branch = .int, locals = .int
@@ -1698,6 +1698,9 @@ cleanupcapabilities: procedure = .int
   control = lltargetcleanup..cleanup(reference source,affected,1000000,67108864,1000000,,0,'current','control')
   target = control.result()
   failures = failures + check(control.status() = 'changed' & capabilityshape(reference target,0,2),'control removes BR to the next operation without frame assignment')
+  layout = lltargetcleanup..cleanup(reference source,affected,1000000,67108864,1000000,,0,'current','layout')
+  target = layout.result()
+  failures = failures + check(layout.status() = 'changed' & capabilityshape(reference target,0,2),'structural layout removes next-live BR without predicate production or assignment')
   assigned = lltargetcleanup..cleanup(reference source,affected,1000000,67108864,1000000,,0,'current','assign')
   target = assigned.result()
   failures = failures + check(assigned.status() = 'changed' & capabilityshape(reference target,1,0),'assign shrinks unused locals without hidden BR cleanup')
@@ -1717,6 +1720,141 @@ cleanupcapabilities: procedure = .int
   explicitall = lltargetcleanup..cleanup(reference source,affected,1000000,67108864,1000000,,0,'current','all')
   target = explicitall.result()
   failures = failures + check(explicitall.status() = ordinary.status() & explicitall.usedwork() = ordinary.usedwork() & explicitall.usedbytes() = ordinary.usedbytes() & capabilityshape(reference target,0,0),'explicit all preserves default output and accounting after refusal')
+  return failures
+
+/** A structural code comparison, independent of owner IDs/origin allocation. */
+cleanupshape: procedure = .string
+  arg owner = reference .lltarget..module
+  target = dereference owner; text = ''; item = .lltarget..record; value = .lltarget..operand
+  do i = 1 to target.records()
+    item = target.record(i)
+    if item.kind() <> 'instruction' then iterate
+    text = text || item.mnemonic() || '('
+    do j = 1 to item.operands()
+      value = item.operand(j); text = text || value.kind() || ':'
+      if value.kind() = 'R' then text = text || value.bank() || value.index()
+      else if value.kind() = 'L' then text = text || value.text()
+      else text = text || value.index()
+      text = text || ','
+    end
+    text = text || ')'
+  end
+  return text
+
+/** Independent targets: a quiet chain reaches target directly; a cycle keeps
+ * its backedge; UNLINKBR retains its binding effect; inversion keeps any
+ * independently labelled entry to the following branch. */
+branchlayout: procedure = .int
+  arg mode = .int
+  ignored = .int; failures = .int; branches = 0; unlinks = 0; equalities = 0; inequalities = 0
+  firstbranch = ''; value = .lltarget..operand; item = .lltarget..record; fields = .object[]
+  draft = .lltarget..draft('cleanup.layout','fixture:cleanup.layout',0)
+  at = draft.synthetic('independent structural successor and alternate-entry targets')
+  body = draft.procedure('main',1,at,'',1)
+  if mode = 0 then do
+    ignored = one(body,'br',.lltarget..operand.symbol('alias'),at)
+    ignored = label(body,'filler',at); ignored = one(body,'ret',.lltarget..operand.integer(9),at)
+    ignored = label(body,'target',at); ignored = one(body,'ret',.lltarget..operand.integer(0),at)
+    ignored = label(body,'alias',at); ignored = one(body,'br',.lltarget..operand.symbol('target'),at)
+  end
+  else if mode = 1 then do
+    ignored = one(body,'br',.lltarget..operand.symbol('alpha'),at)
+    ignored = label(body,'alpha',at); ignored = one(body,'br',.lltarget..operand.symbol('beta'),at)
+    ignored = label(body,'beta',at); ignored = one(body,'br',.lltarget..operand.symbol('alpha'),at)
+  end
+  else if mode = 2 then do
+    ignored = two(body,'unlinkbr',body.reg('r',0),.lltarget..operand.symbol('next'),at)
+    ignored = label(body,'next',at); ignored = one(body,'ret',.lltarget..operand.integer(0),at)
+  end
+  else do
+    if mode = 4 then do
+      fields[1] = .lltarget..operand.symbol('separate') as .object; fields[2] = body.reg('a',0) as .object
+      fields[3] = .lltarget..operand.integer(0) as .object; ignored = body.emit('bne',fields,at)
+    end
+    fields[1] = .lltarget..operand.symbol('taken') as .object; fields[2] = body.reg('a',0) as .object
+    fields[3] = .lltarget..operand.integer(0) as .object; ignored = body.emit('bne',fields,at)
+    if mode = 4 then ignored = label(body,'separate',at)
+    ignored = one(body,'br',.lltarget..operand.symbol('other'),at)
+    ignored = label(body,'taken',at); ignored = one(body,'ret',.lltarget..operand.integer(1),at)
+    ignored = label(body,'other',at); ignored = one(body,'ret',.lltarget..operand.integer(0),at)
+  end
+  source = draft.finish(); failures = check(source.valid(),'layout authored source validates ' || mode)
+  if source.valid() = 0 then return failures
+  affected = .string[]; affected[1] = 'main'
+  cleaned = lltargetcleanup..cleanup(reference source,affected,1000000,67108864,1000000,,0,'current','layout')
+  failures = failures + check(cleaned.status() = 'keep' | cleaned.status() = 'changed','structural layout completes under ordinary caps ' || mode || ': ' || cleaned.message())
+  if cleaned.status() <> 'keep' & cleaned.status() <> 'changed' then return failures
+  target = cleaned.result()
+  do i = 1 to target.records()
+    item = target.record(i)
+    if item.kind() <> 'instruction' then iterate
+    if item.mnemonic() = 'br' then do
+      branches = branches + 1; value = item.operand(1)
+      if firstbranch = '' then firstbranch = value.text()
+    end
+    if item.mnemonic() = 'unlinkbr' then unlinks = unlinks + 1
+    if item.mnemonic() = 'beq' then equalities = equalities + 1
+    if item.mnemonic() = 'bne' then inequalities = inequalities + 1
+  end
+  if mode = 0 then failures = failures + check(firstbranch = 'target','quiet nonadjacent branch chain reaches its terminal target directly')
+  if mode = 1 then failures = failures + check(branches > 0 & firstbranch = 'alpha','alias cycle retains its semantic backedge without claiming progress')
+  if mode = 2 then failures = failures + check(unlinks = 1,'normal successor shape cannot discard UNLINKBR binding output')
+  if mode = 3 then do
+    failures = failures + check(equalities = 1 & inequalities = 0 & branches = 0,'inverse integer predicate falls through to the same target without a value query')
+    focus = .llgraphobserve..focus('','cleanup.','cost-only')
+    recorder = .llgraphobserve..session(focus)
+    observed = lltargetcleanup..cleanup(reference source,affected,1000000,67108864,1000000,reference recorder,0,'current','layout')
+    watched = observed.result()
+    failures = failures + check(observed.status() = cleaned.status() & observed.usedwork() = cleaned.usedwork() & observed.usedbytes() = cleaned.usedbytes() & cleanupshape(reference watched) = cleanupshape(reference target),'layout observer preserves structural result and resource accounting')
+  end
+  if mode = 4 then failures = failures + check(inequalities = 2 & branches = 1 & equalities = 0,'alternate label entry retains the following branch independently of conditional fallthrough')
+  return failures
+
+/** The I7/I9 diamond may share one component carrier. A real explicit
+ * lifetime operation retains its original cell/transport independently. */
+componentcoalescing: procedure = .int
+  arg lifetime = 0
+  ignored = .int; failures = .int; copies = 0; lifetimes = 0; item = .lltarget..record
+  draft = .lltarget..draft('cleanup.coalescing','fixture:cleanup.coalescing',0)
+  at = draft.synthetic('independent component diamond and lifetime boundary')
+  body = draft.procedure('main',3,at,'',1)
+  ignored = two(body,'load',body.reg('r',0),.lltarget..operand.integer(7),at)
+  ignored = two(body,'icopy',body.reg('r',1),body.reg('r',0),at)
+  if lifetime then ignored = one(body,'endlife',body.reg('r',0),at)
+  else do
+    fields = .object[]; fields[1] = .lltarget..operand.symbol('joined') as .object; fields[2] = body.reg('a',0) as .object
+    fields[3] = .lltarget..operand.integer(0) as .object; ignored = body.emit('bne',fields,at)
+    ignored = two(body,'load',body.reg('r',2),.lltarget..operand.integer(9),at)
+    ignored = two(body,'icopy',body.reg('r',1),body.reg('r',2),at)
+    ignored = label(body,'joined',at)
+  end
+  ignored = one(body,'itos',body.reg('r',1),at); ignored = one(body,'say',body.reg('r',1),at)
+  ignored = one(body,'ret',.lltarget..operand.integer(0),at)
+  source = draft.finish(); failures = check(source.valid(),'component coalescing source validates ' || lifetime)
+  if source.valid() = 0 then return failures
+  affected = .string[]; affected[1] = 'main'
+  cleaned = lltargetcleanup..cleanup(reference source,affected,1000000,67108864,1000000,,0,'current','layout dead copies assign')
+  failures = failures + check(cleaned.status() = 'changed' | cleaned.status() = 'keep','component cleanup completes under ordinary caps ' || lifetime || ': ' || cleaned.message())
+  if cleaned.status() <> 'changed' & cleaned.status() <> 'keep' then return failures
+  target = cleaned.result()
+  do i = 1 to target.records()
+    item = target.record(i)
+    if item.kind() <> 'instruction' then iterate
+    if item.mnemonic() = 'icopy' then copies = copies + 1
+    if item.mnemonic() = 'endlife' then lifetimes = lifetimes + 1
+  end
+  if lifetime then failures = failures + check(copies = 1 & lifetimes = 1,'explicit lifetime effect retains the original distinct component transport')
+  else do
+    failures = failures + check(copies = 0 & target.procedure(1).locals() = 1,'independent diamond defines and observes one carrier without typed commits')
+    focus = .llgraphobserve..focus('','cleanup.','cost-only')
+    recorder = .llgraphobserve..session(focus)
+    observed = lltargetcleanup..cleanup(reference source,affected,1000000,67108864,1000000,reference recorder,0,'current','layout dead copies assign')
+    watched = observed.result()
+    failures = failures + check(observed.status() = cleaned.status() & observed.usedwork() = cleaned.usedwork() & observed.usedbytes() = cleaned.usedbytes() & cleanupshape(reference watched) = cleanupshape(reference target),'component coalescing observer preserves output and charges')
+    limited = lltargetcleanup..cleanup(reference source,affected,cleaned.usedwork() - 1,67108864,1000000,,0,'current','layout dead copies assign')
+    preserved = limited.result()
+    failures = failures + check(limited.status() = 'limit' & preserved.identity() = source.identity(),'component-family refusal publishes no partially redirected owner')
+  end
   return failures
 
 /** A dead integer overwrite shares a cell with live float/status components.
@@ -2144,6 +2282,8 @@ main: procedure = .int
   failures = failures + cleanupcontract(0) + cleanupcontract(1) + cleanupcontract(2) + cleanupcontract(3)
   failures = failures + cleanupcapabilities()
   failures = failures + componentcleanup() + componentinterval() + componentinterval(0)
+  failures = failures + branchlayout(0) + branchlayout(1) + branchlayout(2) + branchlayout(3) + branchlayout(4)
+  failures = failures + componentcoalescing() + componentcoalescing(1)
   failures = failures + cleanupprotocol(0) + cleanupprotocol(1) + cleanupprotocol(2) + cleanupprotocol(3)
   if failures = 0 then say 'TARGET_FLOW|failures=0'
   else say 'TARGET_FLOW|failures=' || failures

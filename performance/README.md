@@ -156,6 +156,97 @@ adds a separate cap/usage row for its optimizer owner; assembly caps stay 1M/
 64MiB. These counters do not isolate optimizer CPU time, and subtraction of
 unmatched service samples is not an optimizer phase clock.
 
+`tools/run_llrxas_selfbuild.crexx` is the maintained actual-tool workload for
+the [shared branch/component increment](../research/level-l/toolchain/PLAN.md#current-increment--structural-branches-and-component-coalescing).
+It explicitly composes rich `llrxasopt` cleanup with Level L physical assembly
+OFF. Numeric `llrxas` levels 0/1/2 keep their existing physical, compact-legacy
+and aggregate-copy meanings; an unchanged numeric-level self-build does not
+establish that the rich passes ran. The separate text command and the binary
+assembler share owners through this explicit composition. This is assembler/
+tool self-optimisation of native-B-produced RXAS, not a new B frontend or B
+source self-hosting.
+
+The finite harness contracts are qualified. The actual corpus checkpoint
+remains open: rich text admission does not yet represent `.jtable`/`.jcase`,
+so the first `lllimits` module refuses before optimisation. Physical assembly
+already supports these records; the missing shared typed-table adapter needs
+its own scope decision and qualification. Neither G0-to-G1-to-G2 completion nor
+the actual-tool counts profile or throughput outcome is established.
+
+The command below names the intended serial job with a fresh temporary
+directory. It currently reproduces that admission refusal, rather than a
+completed corpus route:
+
+```sh
+cmake --build cmake-build-debug --target performance_llrxas_selfbuild_preparation
+cmake --build cmake-build-release --target rxbvm
+cmake -S . -B cmake-build-profile -DCMAKE_BUILD_TYPE=Release -DCREXX_VM_PROFILING=ON
+cmake --build cmake-build-profile --target rxbvm
+cmake-build-release/bin/rxbvm \
+  cmake-build-debug/tests/performance/llrxas-selfbuild/run_llrxas_selfbuild-linked.rxbin -a \
+  --source "$PWD" --tools "$PWD/cmake-build-debug" \
+  --build "$PWD/cmake-build-release" --profile-build "$PWD/cmake-build-profile" \
+  --work "/absolute/new/task-directory" --capabilities 'layout dead copies assign'
+```
+
+The prepared tools build needs target I/O and the admitted research G compiler.
+The preparation target never runs the workload. Ordinary CTest registers only
+finite runner protocol, timer, profile-completeness and argument/refusal controls.
+The actual full job is manual; it prints progress before each module and profile.
+Reuse valid prepared producers and unchanged fixtures rather than rebuilding
+them for each generation.
+
+The runner freezes native-built module RXAS/images from the six owning package
+control files: base, analysis, RXAS, target, target I/O and physical assembly.
+The two common modules, self-assembly client and assembler/text-command entries
+complete the inventory. G0 is that native-built candidate. G0's rich worker
+produces G1, and the generated G1 worker processes the identical frozen G0 RXAS
+to produce G2. Each generation's packages and commands link only that
+generation's L images plus the unchanged frozen standard library. Workers use
+`--no-autoload` and the explicitly named matching native codec package at its
+original adjacent-dependency path; keep those prepared native inputs unchanged
+for the job. There is no native optimizer or native encoder fallback.
+
+`langtools/rxas/tests/self-assemble.crexx` retains its three-argument numeric
+interface and adds `INPUT OUTPUT shared CAPABILITIES [WORK [BYTES [PREPWORK]]]`.
+The rich route names 1T work/preparation and 1GiB logical bytes per owner;
+the orchestrator's `--rich-work`, `--rich-bytes` and `--prepare-work` override
+these explicit research requests. Parser source/scan/parse/tree and target-entry
+allowances are explicitly 2147483647; the existing physical assembly request
+retains its maximum representable allowances. Product defaults stay unchanged.
+One request covers the whole module, without per-procedure resets, automatic
+cap escalation, retry or strategy fallback. Refusal stops the job for diagnosis.
+
+Every generated module must agree between G1/G2 in binary bytes and deterministic
+public result/usage rows. The existing local/provider/caller G fixtures are
+compiled once with the frozen research compiler; each generated assembler
+encodes the same resulting RXAS. Their exact runtime outputs follow the
+maintained independent local/cross hand targets, including argument order,
+ordinary-value independence and retained caller state.
+
+`modules.csv` reports each worker's native process elapsed/user/system time and
+RSS, rich result/usage, physical usage and separate rich parse/cleanup/render
+receive, materialisation and OFF-encoding clocks. `generations.csv` separates
+whole-generation orchestration/link/verification elapsed from sums of worker
+process/CPU times, peak worker RSS, changed-module count and worst module.
+The existing `run_cross_runtime` controller captures each serial worker once;
+nested native timing includes worker launch/load/publication/exit and excludes
+the controller. There are no warmups or repeated statistical samples in this
+full-workload checkpoint. These observations do not establish a production
+performance verdict.
+
+After both generations pass, a separate profiling-enabled Release VM replays
+the most expensive G1 input using the G1 worker and identical options. Its image
+and public ledgers must match G2. The runner requires counts mode, schema-5
+complete domains, zero invalid/overflow events and agreement between exact call,
+call-path and arity inventories. A fixed top-ten summary gives executed opcode,
+exact call-site and branch-site counts with their module/site context. Counts
+are diagnostic, not ordinary CPU shares;
+profiling bookkeeping can materially perturb call-heavy tools. Raw argv,
+stdout/stderr, generation files and profiles remain only in the supplied task
+directory. Inspect and report the selected findings, then delete it; commit no
+logs, images, timings, profiles or hash bundles.
+
 `tests/performance/levell_rxas_optimise.crexx` is the manual existing-capability
 consumer, built with target `levell_rxas_optimise`. Its retained-metadata image is
 `BUILD/research/level-l/toolchain/levell-rxas-optimise-linked.rxbin`; invoke the

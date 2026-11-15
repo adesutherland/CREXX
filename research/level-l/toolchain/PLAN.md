@@ -27,6 +27,16 @@ baseline. Diagnosis precedes product edits; do not invent another proof framewor
 new opcode matrix, ISA or native frontend. Existing ordinary work/memory limits
 and independent handwritten/runtime/atomicity oracles remain binding.
 
+The strategic optimization outcome is a powerful `llrxas` front door with
+explicitly selectable policies over reusable shared algorithms. Standalone
+text cleanup remains a useful API/consumer, rather than a second optimizer
+algorithm. New options and proofs should follow actual performance/code gaps
+in the Level L tools, compilers and assemblers, whose complex language usage
+forms an enduring qualification and profiling corpus. The current increment
+uses explicit rich text cleanup followed by Level L assembly OFF; a unified
+front-door policy is later integration work, without inventing numeric-level
+meaning, changing defaults or claiming that existing O1/O2 run those passes.
+
 The completed selected milestone delivers a research RXAS assembler implemented
 in L/B with optimization OFF, including compatible RXBIN 007 output. It reuses
 the prepared source grammar and generated catalogue, and does not invoke the
@@ -2974,7 +2984,7 @@ cleanup, replacement and wider performance acceptance remain open.
 | **CIR-PSTEP02 — done for the bounded foundation** | Shared effect/cleanup, immutable lazy cohort and mechanical native graph adapter are implemented and cross-reviewed. The actual-stream useful-code/resource and matched Release checkpoints qualify the explicit terminal panel, with no elapsed-gain claim; depends PSTEP01, CIR-PAC01–03. |
 | **CIR-PSTEP03 — done for scoped foundation delivery** | Product source is frozen; affected source/hand-target review, independent controls, assertion-only observer replay, runner qualification and enduring docs are reconciled for the authorized local commit with task scratch removed and unrelated WIP excluded; depends PSTEP02, CIR-PAC01/03/04 and the foundation's verified PAC02 subset. General cleanup and initiative/hosted qualification remain open. |
 
-### Current increment — transport components and exact packed windows
+### Qualified increment — transport components and exact packed windows
 
 Adrian selected this continuation from `7e2f2ccf2`: use shared Level L analysis
 to remove retained argument/result transport and flag setup, and preserve only
@@ -3038,6 +3048,126 @@ the selected result does not qualify every input or a default replacement.
 | **CIR-TSTEP01 — done** | Read-only catalogue/VM/native/shared-owner diagnosis, independent hand-target selection and the concrete count-producer/component-demand/surviving-read design received internal source/coordinator clearance before product edits; CIR-TAC01/02. |
 | **CIR-TSTEP02 — done** | Shared demand/transport/window, ordinary-read retirement and intrinsic-failure metadata repairs are implemented, independently reviewed and frozen. Actual stream/hand inspection and ordinary resource/correctness controls qualify the selected outcome; depends TSTEP01, CIR-TAC01/02. |
 | **CIR-TSTEP03 — done for selected local delivery** | Affected qualification, assertion-only oracle replay, independent hand review, the matched Release comparison and enduring contracts/residuals are reconciled for the authorized local commit; depends TSTEP02, CIR-TAC01–04. Central delivery excludes unrelated WIP and removes task scratch. Wider initiative/hosted/platform and replacement gates remain open. |
+
+### Current increment — structural branches and component coalescing
+
+Adrian selected one coherent shared cleanup increment from `20151add5`:
+remove structurally redundant branches and coalesce compatible component
+lifelines, then assess optimization time by rebuilding/self-optimizing the
+Level L tools and `llrxas`. The tiny stream preparation time is not the next
+throughput target. Keep the ordinary 1M-work/64MiB defaults, independent hand
+targets and source/TRACE, error, status, binding and lifetime duties. This
+selects no ISA/VM change, native optimization, private inliner, second value
+solver, new numeric assembler level or restart of the stopped inliner.
+
+**Accepted implementation checkpoint.** `lltargetcleanup` remains the shared
+algorithm owner. A structural `layout` capability is independent of runtime
+predicate production; `control` includes layout, and `all` retains both.
+Candidate-first, canonical-quiet next-live deletion and branch-chain threading
+preserve real compound effects, label cycles and source/control-entry metadata.
+Integer conditional inversion uses the existing catalogue relation contract
+only when the changed fallthrough is the same executable destination. This
+increment does not move blocks: the stream's two immediate-successor jumps
+are candidates; terminal-output placement remains a named layout limit.
+
+Component coalescing uses the existing sealed access/liveness owner and
+move-sensitive matching-component def/live interference. Every original
+member of a proposed family participates; only an equalizing pure transport's
+source component is excluded at that move. Other fields/status, entry and
+permanent roots, conditional failure writes and actual handler/cold paths
+remain interference. Isolated owned cells and existing physical/resource pins
+are required, with explicit lifetime effects retained. No integer equality
+asserts native-payload absence, and no range solver is added to force a merge.
+Bounded incidence/candidate accounting and one final materialization reuse the
+current terminal schedule; refusal returns the original exact owner.
+
+The tool checkpoint must actually invoke these shared algorithms. The existing
+`llrxasopt` text service/CLI forwards the selected capabilities, and the maintained
+self-assembly consumer composes that text pass with Level L assembly OFF.
+Numeric O1/O2 remain separate compact consumers and comparison controls. One
+module-wide cleanup allowance covers each invocation; larger tool inputs name
+explicit existing parser/entry/preparation/cleanup allowances in the research
+client without changing product defaults or resetting a cap per procedure.
+Owning contracts belong to [RXAS design](../../../langtools/doc/rxas-design.md)
+and [generic IR design](../../../langtools/doc/ir-design.md).
+
+The selected shared algorithms are qualified on independent source/hand
+targets, ordinary resource/refusal and observer controls, and the maintained
+stream. Layout removes both immediate-successor jumps; component coalescing
+removes compatible scalar commits while retaining ignored-overflow old values,
+distinct observed status and explicit lifetimes. The stream still has five
+typed commits and one extra block-layout branch relative to the direct hand
+target, plus its larger frame. This is useful bounded code reduction, without
+an additional elapsed-gain claim for this increment. Arbitrary unrelated
+component packing, block movement and richer range proofs remain open.
+The real-tool rebuild/self-optimization and profiling checkpoint remains
+separate from those completed component checks.
+
+**Accepted real-tool metadata boundary repair.** The rich reader/typed target
+must transport the existing class/interface, attribute, implements and member
+metadata used by the frozen tools. One lower `llrxas` metadata-form owner checks
+the existing marker/type/arity/context contract for both input paths and the
+typed schema. Existing symbol operands retain validated metadata markers;
+record-leading directives remain distinct from metadata operands. No new operand
+tag, RXBIN/ISA, semantic class inference, unchecked text escape or native
+fallback is introduced. Reuse the existing optimizer-service roundtrip and
+malformed/context controls, then retry the unchanged real-tool corpus. This is
+part of BSTEP03 admission, not another optimization or a competing plan.
+
+**BSTEP03 scope decision — proposed declared-table adapter; not implemented.**
+The full frozen tool-corpus audit identifies one remaining input family:
+procedure-local `.jtable`/same-line `.jcase` and symbolic JUMPS/JUMPR/JUMPI.
+No additional static record/instruction-family mismatch was found; this audit
+is not full rich admission or cost qualification. Completing tables is a material shared
+control/API extension, rather than another directive-admission patch:
+
+1. **One binding/key owner.** Reuse the existing physical assembler's mode and
+   canonical-key rules in a lower shared owner. Add a descriptive body-level
+   table predeclaration from the reader's complete source inventory, checked
+   against emitted declarations/cases. Context-qualified existing symbol
+   operands name procedure-local tables; catalogue relocation roles distinguish
+   them from labels and packed B operands. Reject unresolved/cross-procedure
+   cases, incompatible modes and duplicate canonical keys. No new operand tag,
+   packed format, lookup/packing algorithm or native fallback is proposed.
+2. **Actual control.** Extend the checked target control contract beyond its
+   current two-successor bound and retain one immutable owner/revision-bound
+   case index. Every admitted dispatch has all declared case successors plus
+   its mandatory miss/fallthrough successor. Keep opcode-level indirect `-2`
+   unknown for raw/unbound tables; do not manufacture completeness. Raw packed
+   tables contain physical addresses and must retain executable layout or
+   refuse cleanup, without adding a packed-table decoder or value solver.
+3. **Lossless adapters.** Extend typed records, source binding, validation,
+   rendering and checked remapping coherently. Preserve keys, algorithms,
+   source/TRACE and same-line label/case association; table and label namespaces
+   remain distinct. Reassembly still uses the existing Level L OFF owner to
+   rebuild packed addresses. Broader unqualified cloning stays an explicit
+   refusal, not an assumed new inliner capability.
+4. **Finite qualification/cost.** Use existing table/input/CFG owners for
+   independent case/miss and alias targets, canonical-key/mode/context failures,
+   owner/refusal and source roundtrips, on one normal Debug/rxbvm cell. Expect
+   one shared-closure rebuild and a small selected component panel, then the
+   unchanged first tool input and the original two-generation corpus/profile.
+   Actual corpus elapsed/cost remains unmeasured; this adds no platform or
+   sanitizer campaign. Ordinary product defaults remain unchanged.
+
+The decision is either to commission that complete shared adapter and continue
+BAC03, or to deliver the already qualified layout/coalescing block with BAC03
+explicitly open and defer the real-tool checkpoint. The latter requires an
+explicit scope change; passing component checks is not tool self-optimization
+or throughput qualification. No table implementation begins before that choice.
+
+| Stable criterion | Observable acceptance / current status |
+|---|---|
+| **CIR-BAC01 — shared structural layout** | Quiet immediate-successor/chain and admitted inverse-conditional edits require no runtime value production. Cycles, compound binding branches, source/control-entry and unsupported flow retain their duties. Independent authored branch targets and affected control/observer checks pass. **Done for selected normal Debug/rxbvm scope:** pure-chain/cycle, compound-output, alternate-entry, inverse and observer targets pass; the actual stream removes the two immediate jumps under ordinary caps. |
+| **CIR-BAC02 — component lifeline coalescing** | Compatible pure component transports coalesce through shared matching-component interference, preserving old destination fields, flags, real errors, aliases/native/lifetime and cold/handler roots. Independent diamond/loop and retained failure/subvalue controls qualify the API; inspect actual stream residuals without forcing hand parity. **Done for selected scope:** independent direct-carrier diamond, exact call ingress, ignored-overflow/status/lifetime, observer/refusal and existing affected controls pass. Actual stream/hand review qualifies compatible commit removal under ordinary caps and preserves the remaining failure/layout duties. |
+| **CIR-BAC03 — actual consumer and optimization-time checkpoint** | Rich text cleanup is explicitly used before Level L OFF assembly in the maintained tool rebuild/self-optimization path. Freeze/reuse prepared inputs, verify independent functional/code targets, then profile that actual tool workload. Distinguish preparation, cleanup, encoding and runtime; compare legacy RXAS/RXC coverage without claiming an unused pass ran. **Open at the declared-table scope decision above:** the maintained rich route is prepared and descriptive metadata is qualified, but actual tool admission stops at tables before optimization. No two-generation/profile or throughput result is claimed. |
+| **CIR-BAC04 — bounded local delivery** | Selected normal Debug/rxbvm and hand checks, ordinary-limit/refusal/stale/observer controls and the agreed tool checkpoint pass; owning contracts and actual limits are current, scratch is removed and reviewed paths are committed locally with the eight unrelated WIP paths excluded. Broader initiative/platform/hosted/replacement gates remain open. **Todo.** |
+
+| Stable step | Status, dependencies and criteria served |
+|---|---|
+| **CIR-BSTEP01 — done** | Owning-source diagnosis, edit duties/weakest facts, independent target scope and explicit rich-consumer boundary received coordinator and independent design clearance before product edits; CIR-BAC01–03. |
+| **CIR-BSTEP02 — done for selected scope** | Shared layout/coalescing, precise matching-component access, capability forwarding and independent hand controls are implemented, reviewed and frozen. The affected component panel and maintained stream qualify the bounded outcome; conditional-write/lifetime duties and named residuals remain; depends BSTEP01, CIR-BAC01/02. |
+| **CIR-BSTEP03 — in progress** | Root qualifies the actual rich tool self-optimization/profile, reconciles truthful legacy capability limits and makes the authorized local commit. Selected component checks are complete. Reuse valid inputs/results and avoid polishing the tiny Debug case first; depends BSTEP02, CIR-BAC01–04. |
 
 <a id="coherent-level-l-baseline-review"></a>
 

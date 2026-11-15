@@ -63,7 +63,7 @@ service: class
     _reader = .llrxasinput..reader()
     return
   optimise: method = .llrxasopt..result
-    arg source = .binary, name = .string, artifact = .string, ?affected = .string[], engine = 'current', work = 1000000, bytes = 67108864, entries = 1000000, ?limits = .lllimits..policy, preparationwork = 5000000
+    arg source = .binary, name = .string, artifact = .string, ?affected = .string[], engine = 'current', work = 1000000, bytes = 67108864, entries = 1000000, ?limits = .lllimits..policy, preparationwork = 5000000, capabilities = 'all'
     usedwork = 0; usedbytes = 0; selected = .string[]; selectedids = .int[]
     i = .int; j = .int; functionid = .int; previous = .int; opcode = .int
     fee = .int; namesize = .int; status = .string; state = .string; reason = .string; parsed = .llrxasinput..parsed
@@ -136,7 +136,7 @@ service: class
       else do
         /* Admission and selection above debit only the input owner's remainder.
          * One cleanup allowance covers every selected procedure and rebuild. */
-        cleaned = lltargetcleanup..cleanup(reference module,selected,work,bytes,entries,,0,engine)
+        cleaned = lltargetcleanup..cleanup(reference module,selected,work,bytes,entries,,0,engine,capabilities)
         usedwork = usedwork + cleaned.usedwork(); usedbytes = usedbytes + cleaned.usedbytes()
         status = cleaned.status(); reason = cleaned.message()
         if wordpos(status,'changed keep') = 0 then return .result(status,reason,name,engine,usedwork,usedbytes)

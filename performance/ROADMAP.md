@@ -613,6 +613,26 @@ are recorded here or appeared in the completed programme ledger:
   the plan also owns the narrow correctness repair preserving full-COPY status
   after native payload installation. No native compiler, language, ISA or wider
   VM implementation change is selected.
+- `LLRXAS-SELFOPT-01` (under `PERF-COMPILER-01`; finite harness contracts
+  qualified, actual corpus/profile checkpoint open): the existing
+  [shared branch/component increment](../research/level-l/toolchain/PLAN.md#current-increment--structural-branches-and-component-coalescing)
+  owns structural layout and matching-component coalescing followed by actual
+  Level L tool/assembler self-optimisation. The maintained Level B
+  [runner](tools/run_llrxas_selfbuild.crexx) freezes the native-built candidate
+  RXAS/package closure, explicitly applies rich cleanup before L OFF encoding,
+  relinks generated tools and repeats over the identical corpus. Image/public-
+  ledger identity and independent G controls precede interpretation of generation
+  elapsed, worker CPU/RSS and the separate completed counts profile. Numeric
+  0/1/2 meanings, ordinary allowances and source/TRACE remain unchanged; larger
+  actual-tool jobs name finite parser/admission/module caps without retries or
+  per-procedure resets. Current rich admission refuses the first `lllimits`
+  module's `.jtable`/`.jcase` records before optimisation; the shared typed-table
+  adapter requires a separate scope decision. The documented command is not yet
+  a completed full-corpus route, and neither two-generation completion nor the
+  actual-tool profile/throughput gate is qualified. This is no B frontend/self-hosting, general speedup,
+  default-unification, platform or production-replacement claim. The authoritative
+  plan retains acceptance and local-delivery status; no raw result archive is
+  maintained here.
 - `RXAS-COMPONENT-PACK-01` (under `PERF-COMPILER-01`; deferred): consider
   sharing a physical register between overlapping live ranges whose published
   component sets are disjoint. Canonical read/write/kill facts must prove every
