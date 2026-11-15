@@ -213,6 +213,10 @@ analysis: class
   _cfg = reference .lltargetcfg..graph
   _index = reference .llirgraph..index
   _ownerid = .int
+  _inputowner = .int; _inputprofile = .int; _inputcfg = .int
+  _windowrequested = .int[]
+  _windowrequesting = .int; _windowrequests = .int; _ordinaryrequests = .int
+  _windowconeactive = .int; _windowcone = .int[]; _windowconeblocks = .int
   _profileid = .int
   _cfgid = .int
   _identity = .int
@@ -357,6 +361,13 @@ analysis: class
     arg owner = reference .lltarget..module, profile = reference .lltargettransfer..profile, cfg = reference .lltargetcfg..graph, functions = .int[], roots = .object[], families = .string, work = 1000000, bytes = 67108864
     _owner = owner; _profile = profile; _cfg = cfg; _functions = functions; _roots = roots; _families = families
     _identity = nextidentity(); _status = 'building'; _worklimit = work; _bytelimit = bytes
+    if <refvalid>(owner) & <refvalid>(profile) & <refvalid>(cfg) then do
+      inputsource = dereference owner; inputprofile = dereference profile; inputcfg = dereference cfg
+      if initialized(inputsource) & initialized(inputprofile) & initialized(inputcfg) then do
+        _inputowner = inputsource.pendingidentity(); _inputprofile = inputprofile.pendingidentity(); _inputcfg = inputcfg.pendingidentity()
+      end
+    end
+    if _inputowner < 1 | _inputprofile < 1 | _inputcfg < 1 then do; _status = 'invalid'; _message = 'rxas.ssa.factory.inputs.unavailable'; end
     _nativecapturedefinite = .stem(); _nativecopyroots = .stem(); _nativecopyreads = .stem()
     _requests = .stem(); _copyrequested = .stem(); _copyreadlookup = .stem(); _callsupport = .stem()
     return
@@ -374,6 +385,7 @@ analysis: class
   request: method = .int
     arg kind = .int, operation = .int, bank = .string, number = .int, domain = 0, after = 0, edge = 0, anchor = 'active'
     if _status <> 'building' | _graphready then return 0
+    if _windowrequesting = 0 then _ordinaryrequests = 1
     name = kind || ':' || operation || ':' || bank || ':' || number || ':' || domain || ':' || after || ':' || edge || ':' || anchor
     if _requests.get(name) <> '' then return 1
     if charge(length(name) + 1,96 + length(name)) = 0 then return 0
@@ -386,6 +398,35 @@ analysis: class
     arg operation = .int, bank = .string, number = .int, domain = .int, after = 0
     if domain < 1 then return 0
     return request(1,operation,bank,number,domain,after)
+  /** Independent captured-window consumer, used with either cleanup point
+   * strategy. The existing sparse kernel owns the integer/binding production.
+   * This never retries a refused producer or grants a fresh allowance. */
+  requestwindow: method = .int
+    arg operation = .int
+    if _status <> 'building' | _graphready | inputvalid() = 0 then return 0
+    source = dereference _owner; profile = dereference _profile; catalog = .llrxascatalog..catalog()
+    graph = dereference source.ir()
+    if operation < 1 | operation > graph.operations() then return 0
+    item = source.at(operation)
+    if item.valid() = 0 | item.kind() <> 'instruction' then return 0
+    ordinal = catalog.callcount(item.opcode())
+    if ordinal < 1 | catalog.callwindow(item.opcode()) < 1 then return 0
+    value = item.operand(ordinal); integer = 0
+    if value.kind() <> 'R' | value.bank() <> 'r' then return 0
+    do d = 1 to profile.domains()
+      if charge(1) = 0 then return 0
+      domain = profile.domain(d)
+      if domain.kind() = 'component' & domain.nativebit() = catalog.componentmask('I') then integer = d
+    end
+    if integer = 0 then return 0
+    _windowrequesting = 1
+    accepted = requestvalue(operation,value.bank(),value.index(),integer) & requeststorage(operation,value.bank(),value.index()) & requeststorage(operation,value.bank(),value.index(),1)
+    _windowrequesting = 0
+    if accepted = 0 then return 0
+    growth = max(0,operation - _windowrequested[0])
+    if charge(growth + 1,growth * 8) = 0 then return 0
+    if _windowrequested[operation] = 0 then _windowrequests = _windowrequests + 1
+    _windowrequested[operation] = 1; return 1
   requeststorage: method = .int
     arg operation = .int, bank = .string, number = .int, after = 0
     return request(2,operation,bank,number,0,after)
@@ -419,6 +460,7 @@ analysis: class
     arg operation = .int
     j = .int; operand = .lltarget..operand
     if _status <> 'building' | _graphready | inputvalid() = 0 then return 0
+    _ordinaryrequests = 1
     name = operation as .string
     if _copyrequested.get(name) <> '' then return 1
     source = dereference _owner; profile = dereference _profile; catalog = .llrxascatalog..catalog()
@@ -796,7 +838,7 @@ analysis: class
       if profile.premise() = 'canonical' then preserve = catalog.callbacknormalpreservesframe(opcode)
       return nativehavoc(state,previous,functionid,guard,preserve = 0)
     end
-    if wordpos(kind,'read observe callcapture') > 0 then return nativeobservation(previous,instruction.opid(),action.ordinal(),edge)
+    if kind = 'read' | kind = 'observe' | kind = 'callcapture' then return nativeobservation(previous,instruction.opid(),action.ordinal(),edge)
     if wordpos(kind,'return edge raise external policy select capture') > 0 then return 1
     if wordpos(kind,'link unlink swap') > 0 then do
       r = refregister(instruction,action.subject()); other = refregister(instruction,action.sourceid())
@@ -1123,32 +1165,39 @@ analysis: class
     return versions.truth(guard) <> 0
   nativereach: method = .int
     b = .int; f = .int; e = .int; typed = .int; head = .int; target = .int; sourceblock = .int
+    edge = .lltargetcfg..edge
     index = dereference _index; cfg = dereference _cfg; pendingblocks = .int[]
     if charge(index.blocks(),index.blocks() * 16 + cfg.edges() * 8) = 0 then return 0
     do f = 2 to _scope[0]
       if _scope[f] = 0 then iterate
-      b = index.functionentry(f); _nativereached[b] = 1; pendingblocks[pendingblocks[0] + 1] = b
+      b = index.functionentry(f)
+      if _windowconeactive then do; if _windowcone[b] = 0 then iterate; end
+      _nativereached[b] = 1; pendingblocks[pendingblocks[0] + 1] = b
     end
     do e = 1 to cfg.edges()
       if charge(1) = 0 then return 0
+      if _windowconeactive then do
+        edge = cfg.edge(e)
+        if edge.targetblock() < 1 then iterate
+        if _windowcone[edge.sourceblock()] = 0 | _windowcone[edge.targetblock()] = 0 then iterate
+      end
       _nativeedgetruth[e] = nativeedgepossible(e)
     end
     head = 1
     do while head <= pendingblocks[0]
       if charge(1) = 0 then return 0
       sourceblock = pendingblocks[head]; head = head + 1
-      op = index.firstop(sourceblock)
-      do while op > 0
-        do i = 1 to index.successors(op)
-          if charge(1) = 0 then return 0
-          e = index.edgeid(op,i); typed = _generictyped[e]
-          if typed = 0 then iterate
-          if _nativeedgetruth[typed] = 0 then iterate
-          edge = cfg.edge(typed); target = edge.targetblock()
-          if target = 0 then iterate
-          if _nativereached[target] = 0 then do; _nativereached[target] = 1; pendingblocks[pendingblocks[0] + 1] = target; end
-        end
-        op = index.nextop(op)
+      /* Successor count belongs to the block; its edge IDs belong to the
+       * terminator, distinct from the first custom source-point operation. */
+      do i = 1 to index.successors(sourceblock)
+        if charge(1) = 0 then return 0
+        e = index.edgeid(index.lastop(sourceblock),i); typed = _generictyped[e]
+        if typed = 0 then iterate
+        if _nativeedgetruth[typed] = 0 then iterate
+        edge = cfg.edge(typed); target = edge.targetblock()
+        if target = 0 then iterate
+        if _windowconeactive then do; if _windowcone[target] = 0 then iterate; end
+        if _nativereached[target] = 0 then do; _nativereached[target] = 1; pendingblocks[pendingblocks[0] + 1] = target; end
       end
     end
     return 1
@@ -1176,6 +1225,8 @@ analysis: class
     if _observing = 0 | _graphready = 0 | <refvalid>(_observer) = 0 then return
     recorder_ref = _observer; recorder = dereference recorder_ref
     if recorder.interested('ir.ssa',_observerscope) = 0 then return
+    ignored = recorder.counter('ir.ssa:' || _observerscope || ':window.cone.active',_windowconeactive)
+    ignored = recorder.counter('ir.ssa:' || _observerscope || ':window.cone.blocks',_windowconeblocks)
     versions_ref = reference _versions; versions = dereference versions_ref
     names = 'states locations map.updates value.updates clobbers storages values storage.cache value.cache storage.phis value.phis storage.requests value.requests storage.cache.hits storage.cache.misses value.cache.hits value.cache.misses storage.parents value.parents storage.join.inputs value.join.inputs storage.walk.visits proof.visits projection.visits cache.probes may.values storage.phi.operands value.phi.operands'
     do i = 1 to words(names)
@@ -1186,6 +1237,7 @@ analysis: class
   inputvalid: method = .int
     if <refvalid>(_owner) = 0 | <refvalid>(_profile) = 0 | <refvalid>(_cfg) = 0 then return 0
     source = dereference _owner; profile = dereference _profile; cfg = dereference _cfg
+    if source.pendingidentity() <> _inputowner | profile.pendingidentity() <> _inputprofile | cfg.pendingidentity() <> _inputcfg then return 0
     if source.valid() = 0 | profile.matches(_owner) = 0 | cfg.matches(_owner,_profile) = 0 then return 0
     if _ownerid > 0 then do
       if source.identity() <> _ownerid | profile.identity() <> _profileid | cfg.identity() <> _cfgid then return 0
@@ -1473,6 +1525,42 @@ analysis: class
   pointkey: method = .string
     arg operation = .int, regid = .int, domain = .int, anchor = 'active', after = 0, edge = 0
     return operation || ':' || regid || ':' || domain || ':' || anchor || ':' || after || ':' || edge
+  /** A window-only endpoint needs its complete predecessor cone, not states
+   * for descendants that cannot affect that endpoint. Structural alias and
+   * effect inventories remain complete. Unrepresented local/foreign ingress
+   * retains the existing full scope; ordinary point/COPY requests do too. */
+  preparewindowcone: method = .int
+    f = .int; i = .int; block = .int; previous = .int; head = .int; at = .int
+    if _windowrequests = 0 | _ordinaryrequests | _copyoperations[0] > 0 then return 1
+    cfg = dereference _cfg; index = dereference _index
+    do f = 2 to _scope[0]
+      if charge(1) = 0 then return 0
+      if _scope[f] = 0 then iterate
+      if cfg.localcomplete(f) = 0 | _foreignentry[f] then return 1
+    end
+    if charge(1,index.blocks() * 16) = 0 then return 0
+    pending = .int[]
+    do i = 1 to _requestoperation[0]
+      if charge(1) = 0 then return 0
+      block = cfg.projectedblock(_requestoperation[i])
+      if block < 1 then return 1
+      if _windowcone[block] then iterate
+      _windowcone[block] = 1; pending[pending[0] + 1] = block
+    end
+    head = 1
+    do while head <= pending[0]
+      if charge(1) = 0 then return 0
+      block = pending[head]; head = head + 1; f = index.blockfunction(block)
+      do at = 1 to index.predecessors(block)
+        if charge(1) = 0 then return 0
+        previous = index.predecessor(block,at)
+        if index.blockfunction(previous) <> f then return 1
+        if _windowcone[previous] then iterate
+        _windowcone[previous] = 1; pending[pending[0] + 1] = previous
+      end
+    end
+    _windowconeactive = 1; _windowconeblocks = pending[0]
+    return 1
   declarestates: method = .int
     b = .int; f = .int; r = .int; i = .int; n = .int; op = .int; operation = .int; state = .int; e = .int; typed = .int; value = .int; d = .int; external = .int
     domain = .lltargettransfer..domain; edge = .lltargetcfg..edge
@@ -1525,6 +1613,7 @@ analysis: class
     do b = 1 to index.blocks()
       if charge(1) = 0 then return 0
       f = index.blockfunction(b); if f < 2 | _scope[f] = 0 then iterate
+      if _windowconeactive then do; if _windowcone[b] = 0 then iterate; end
       n = b = index.functionentry(f); e = index.firstincoming(b)
       do while e > 0
         if charge(1) = 0 then return 0
@@ -1872,30 +1961,9 @@ analysis: class
    * that the selected child's conservative footprint is empty. */
   invocationowned: method = .int
     arg expose instruction = .lltargettransfer..instruction, expose action = .lltargettransfer..action
-    i = .int; child = .int; invocation = .int; kind = .string
-    profile = dereference _profile; catalog = .llrxascatalog..catalog(); item = instruction.record()
-    if profile.premise() <> 'canonical' | item.kind() <> 'instruction' then return 0
-    kind = action.effectkind(); invocation = catalog.callbackmask('invocation')
-    if action.subject() <> 0 | action.domain() <> 0 | action.sourcekind() <> 'none' then return 0
-    if kind = 'callback' then do
-      if action.detail() <> 'catalog.callback.residual.' || invocation | action.certainty() <> 'may' | action.path() <> 'all' | action.phase() <> 'unknown' then return 0
-    end
-    else if kind = 'external' then do
-      if action.detail() <> 'catalog.opaque' | action.intrinsicfootprint() <> 0 | action.certainty() <> 'may' | action.path() <> 'all' | action.phase() <> 'none' then return 0
-    end
-    else if kind = 'call' then do
-      if action.detail() <> 'catalog.call.callee.unknown' | action.certainty() <> 'unknown' | action.path() <> 'all' | action.phase() <> 'after' then return 0
-    end
-    else return 0
+    profile = dereference _profile
     if charge(8) = 0 then return 0
-    if catalog.callinvokes(item.opcode()) = 0 | catalog.callkind(item.opcode()) <> 1 | catalog.callcausestate(item.opcode()) <> 'known' then return 0
-    if catalog.contextsynccontract() <> 'value-only-nonreentrant.v1' | profile.callbackobligations(item.id()) <> invocation then return 0
-    child = profile.calllocaltarget(item.id())
-    if child < 2 | child <> profile.localdependency(item.id()) | profile.callinitializeringress(item.id()) = 0 then return 0
-    do i = 1 to 5
-      if instruction.complete(word('references effects components bindings order',i)) = 0 then return 0
-    end
-    return 1
+    return profile.invocationeffectowned(instruction.opid(),action.ordinal())
   /** No public after-state or local continuation consumes the post-retirement
    * state. Incoming captures and callback predicates remain real demands. */
   departuresink: method = .int
@@ -2057,17 +2125,23 @@ analysis: class
         f = _regfunction[r]
         if _targettop[f] | _foreignentry[f] then do; _rebound[r] = 1; _targettop[f] = 1; end
       end
-      if nativecollect() = 0 then return
+      if nativecollect() = 0 | preparewindowcone() = 0 then return
       _versions = .llirssa..persistent(_index,'rxas.persistent.v1',_worklimit - _work,_bytelimit - _bytes); _graphready = 1
       versions_ref = reference _versions; versions = dereference versions_ref
       if declarestates() = 0 | seedrequests() = 0 then return
       do edgeid = 1 to cfg.edges()
         edge = cfg.edge(edgeid)
         if _scope[edge.function()] = 0 | edge.targetblock() = 0 then iterate
+        if _windowconeactive then do
+          if _windowcone[edge.sourceblock()] = 0 | _windowcone[edge.targetblock()] = 0 then iterate
+        end
         ignored = edgestate(edgeid); ignored = nativeedgeguard(edgeid)
       end
       if versions.freeze() = 0 then do; ignored = fail(versions.status(),versions.message()); return; end
-      if nativereach() = 0 | nativeuses() = 0 | seedcopyobservations() = 0 | indexuses() = 0 then return
+      if nativereach() = 0 then return
+      if _windowconeactive = 0 then do
+        if nativeuses() = 0 | seedcopyobservations() = 0 | indexuses() = 0 then return
+      end
       if versions.status() <> 'ok' then do; ignored = fail(versions.status(),versions.message()); return; end
       if inputvalid() = 0 then do; ignored = fail('invalid','rxas.ssa.inputs.changed'); return; end
       _status = 'ok'
@@ -2234,6 +2308,8 @@ analysis: class
     if cfg.localcomplete(item.procedureid()) = 0 then return 1
     block = cfg.projectedblock(operation)
     if block = 0 then return 1
+    /* An unrequested descendant was not analyzed, never proved dead. */
+    if _windowconeactive then do; if _windowcone[block] = 0 then return 1; end
     return _nativereached[block]
   storageat: method = .storage
     arg operation = .int, bank = .string, number = .int, after = 0
@@ -2255,6 +2331,46 @@ analysis: class
     if reached(operation) = 0 then return .value.native(reference self,0,0,'rxas.ssa.point.unreached')
     state = endpointstate(operation,after); versions_ref = reference _versions; versions = dereference versions_ref
     return .value.native(reference self,node,versions.storage(state,_activelocations[r]))
+  /** Defined captured nonnegative count, or -1 for unavailable precision.
+   * Before-state equality with capture is proved from ordered canonical prefix
+   * actions, exact initializer-free selection and a closed, unexposed BASE.
+   * Prefix I/binding changes stay unknown; flags-only preparation is neutral. */
+  windowcount: method = .int
+    arg operation = .int
+    call run()
+    if valid() = 0 | operation < 1 | operation > _windowrequested[0] then return -1
+    if _windowrequested[operation] = 0 then return -1
+    source = dereference _owner; profile = dereference _profile; catalog = .llrxascatalog..catalog()
+    item = source.at(operation); instruction = profile.instruction(operation)
+    value = item.operand(catalog.callcount(item.opcode())); r = operationregister(operation,value.bank(),value.index())
+    if r = 0 | _closedroots[r] <> 1 | _rebound[r] | _targettop[item.procedureid()] then return -1
+    if profile.callexacttarget(operation) = 0 | profile.callinitializerfree(operation) = 0 | copybindingstable(operation,value.bank(),value.index()) = 0 then return -1
+    if callaffected(instruction,r) then return -1
+    captured = 0; i = .int; overlap = .int
+    do i = 1 to instruction.actions()
+      if charge(1) = 0 then return -1
+      action = instruction.action(i); kind = action.effectkind()
+      if kind = 'callcapture' then do; captured = 1; leave; end
+      if kind = 'unknown' then return -1
+      if action.subject() < 1 then iterate
+      view = profile.ref(action.subject())
+      if view.kind() <> 'explicit' | view.bank() <> value.bank() | view.index() <> value.index() then iterate
+      if kind = 'link' | kind = 'unlink' | kind = 'swap' | kind = 'resize' | kind = 'lifetime' then return -1
+      if kind <> 'write' & kind <> 'clear' & kind <> 'transport' & kind <> 'derive' then iterate
+      if action.domain() < 1 then return -1
+      domain = profile.domain(action.domain())
+      if domain.kind() = 'whole' then return -1
+      if domain.kind() = 'component' then do
+        bit = domain.nativebit(); integerbit = catalog.componentmask('I'); assembler iand overlap,bit,integerbit
+        if overlap then return -1
+      end
+    end
+    if captured = 0 then return -1
+    fact = componentat(operation,value.bank(),value.index(),_integer)
+    if fact.known() = 0 | fact.availability() <> 'defined' then return -1
+    literal = fact.literal()
+    if literal.kind() <> 'I' | literal.index() < 0 then return -1
+    return literal.index()
   /** Identity-only consumers retain scalar IDs; they do not materialize a
    * cell/fact facade or demand constant/presence reduction. */
   identityat: method = .int

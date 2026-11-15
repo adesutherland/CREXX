@@ -9,7 +9,7 @@ records() .expose=streaminput.records
   .meta "streaminput.records"="b" ".int" records() ""
 seed() .expose=streaminput.seed
   .meta "streaminput.seed"="b" ".int" seed() ""
-main() .locals=8
+main() .locals=8 .entry=program-default
   .srcstep 1 0 65 "stream-caller-g.crexx" 12 1 35 "remaining = streaminput..records()"
   load r7,0
   call r0,records(),r7

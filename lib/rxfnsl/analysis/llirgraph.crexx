@@ -1,6 +1,6 @@
 /* cREXX License (MIT). Indexed, bounded analysis of frozen executable IR. */
 options levelb
-namespace llirgraph expose edgeprofile index cycles access live
+namespace llirgraph expose edgeprofile index cycles access readcensus live
 import rxfnsb
 import llir
 import llgraphobserve
@@ -612,143 +612,144 @@ index: class
     call require(); return _values
   slots: method = .int
     call require(); return _slots
+  /** Internal bounds only. Accessors validate/prepare the owner before
+   * capturing a field or indexed-array bound for this helper. */
   checkid: method = .void
     arg id = .int, count = .int
-    call require()
     if id < 1 | id > count then call bad('LL_IR_GRAPH_ID: entity outside index')
     return
   blockfunction: method = .int
     arg b = .int
-    call checkid(b,_blocks); return _blockfn[b]
+    call require(); call checkid(b,_blocks); return _blockfn[b]
   functionentry: method = .int
     arg f = .int
-    call checkid(f,_functions); return _fnentry[f]
+    call require(); call checkid(f,_functions); return _fnentry[f]
   functionblocks: method = .int
     arg f = .int
-    call checkid(f,_functions); return _fnblockcount[f]
+    call require(); call checkid(f,_functions); return _fnblockcount[f]
   functionblock: method = .int
     arg f = .int, i = .int
-    call checkid(f,_functions); call checkid(i,_fnblockcount[f]); return _fnblocks[_fnblockstart[f] + i - 1]
+    call require(); call checkid(f,_functions); call checkid(i,_fnblockcount[f]); return _fnblocks[_fnblockstart[f] + i - 1]
   functionslots: method = .int
     arg f = .int
-    call checkid(f,_functions); return _fnslotcount[f]
+    call require(); call checkid(f,_functions); return _fnslotcount[f]
   functionslot: method = .int
     arg f = .int, i = .int
-    call checkid(f,_functions); call checkid(i,_fnslotcount[f]); return _fnslots[_fnslotstart[f] + i - 1]
+    call require(); call checkid(f,_functions); call checkid(i,_fnslotcount[f]); return _fnslots[_fnslotstart[f] + i - 1]
   functionoperations: method = .int
     arg f = .int
-    call checkid(f,_functions); return _fnopcount[f]
+    call require(); call checkid(f,_functions); return _fnopcount[f]
   functionoperation: method = .int
     arg f = .int, i = .int
-    call checkid(f,_functions); call checkid(i,_fnopcount[f]); return _fnops[_fnopstart[f] + i - 1]
+    call require(); call checkid(f,_functions); call checkid(i,_fnopcount[f]); return _fnops[_fnopstart[f] + i - 1]
   opblock: method = .int
     arg op = .int
-    call checkid(op,_operations); return _opblock[op]
+    call require(); call checkid(op,_operations); return _opblock[op]
   opposition: method = .int
     arg op = .int
-    call checkid(op,_operations); return _opposition[op]
+    call require(); call checkid(op,_operations); return _opposition[op]
   opcode: method = .int
     arg op = .int
-    call checkid(op,_operations); return _opcode[op]
+    call require(); call checkid(op,_operations); return _opcode[op]
   opslot: method = .int
     arg op = .int
-    call checkid(op,_operations); return _opslot[op]
+    call require(); call checkid(op,_operations); return _opslot[op]
   firstop: method = .int
     arg b = .int
-    call checkid(b,_blocks); return _firstop[b]
+    call require(); call checkid(b,_blocks); return _firstop[b]
   lastop: method = .int
     arg b = .int
-    call checkid(b,_blocks); return _lastop[b]
+    call require(); call checkid(b,_blocks); return _lastop[b]
   nextop: method = .int
     arg op = .int
-    call checkid(op,_operations); return _nextop[op]
+    call require(); call checkid(op,_operations); return _nextop[op]
   successors: method = .int
     arg b = .int
-    call checkid(b,_blocks); return _succcount[b]
+    call require(); call checkid(b,_blocks); return _succcount[b]
   successor: method = .int
     arg b = .int, i = .int
-    call checkid(b,_blocks); call checkid(i,_succcount[b]); return _edgeto[_succstart[b] + i - 1]
+    call require(); call checkid(b,_blocks); call checkid(i,_succcount[b]); return _edgeto[_succstart[b] + i - 1]
   edges: method = .int
     call require(); return _edgeto[0]
   edgeid: method = .int
     arg op = .int, ordinal = .int
-    call checkid(op,_operations); b = _opblock[op]
+    call require(); call checkid(op,_operations); b = _opblock[op]
     if _lastop[b] <> op then call bad('LL_IR_EDGE_ID: operation is not a block terminator')
     call checkid(ordinal,_succcount[b]); return _succstart[b] + ordinal - 1
   edgeop: method = .int
     arg edge = .int
-    call checkid(edge,_edgeto[0]); return _lastop[_edgefrom[edge]]
+    call require(); call checkid(edge,_edgeto[0]); return _lastop[_edgefrom[edge]]
   edgeordinal: method = .int
     arg edge = .int
-    call checkid(edge,_edgeto[0]); return edge - _succstart[_edgefrom[edge]] + 1
+    call require(); call checkid(edge,_edgeto[0]); return edge - _succstart[_edgefrom[edge]] + 1
   /** Exact incoming edge IDs, including parallel alternatives. Cursor order
    * follows the existing predecessor chain and is not a phi-input ordinal. */
   firstincoming: method = .int
     arg block = .int
-    call checkid(block,_blocks); return _predhead[block]
+    call require(); call checkid(block,_blocks); return _predhead[block]
   nextincoming: method = .int
     arg edge = .int
-    call checkid(edge,_edgeto[0]); return _prednext[edge]
+    call require(); call checkid(edge,_edgeto[0]); return _prednext[edge]
   predecessors: method = .int
     arg b = .int
-    call checkid(b,_blocks); return _predcount[b]
+    call require(); call checkid(b,_blocks); return _predcount[b]
   predecessor: method = .int
     arg b = .int, i = .int
-    call checkid(b,_blocks); call checkid(i,_predcount[b]); return _preds[_predstart[b] + i - 1]
+    call require(); call checkid(b,_blocks); call checkid(i,_predcount[b]); return _preds[_predstart[b] + i - 1]
   reachable: method = .int
     arg b = .int
-    call checkid(b,_blocks); return _reachable[b]
+    call require(); call checkid(b,_blocks); return _reachable[b]
   rposize: method = .int
     call require(); return _rpo[0]
   rpo: method = .int
     arg i = .int
-    call checkid(i,_rpo[0]); return _rpo[i]
+    call require(); call checkid(i,_rpo[0]); return _rpo[i]
   idom: method = .int
     arg b = .int
-    call checkid(b,_blocks)
+    call require(); call checkid(b,_blocks)
     if _idom[b] = b then return 0
     return _idom[b]
   dominates: method = .int
     arg a = .int, b = .int
-    call checkid(a,_blocks); call checkid(b,_blocks)
+    call require(); call checkid(a,_blocks); call checkid(b,_blocks)
     if _reachable[a] = 0 | _reachable[b] = 0 | _blockfn[a] <> _blockfn[b] then return 0
     return _dompre[a] <= _dompre[b] & _dompost[b] <= _dompost[a]
   definition: method = .int
     arg v = .int
-    call checkid(v,_values); return _definition[v]
+    call require(); call checkid(v,_values); return _definition[v]
   uses: method = .int
     arg v = .int
-    call checkid(v,_values); return _usecount[v]
+    call require(); call checkid(v,_values); return _usecount[v]
   use: method = .int
     arg v = .int, i = .int
-    call checkid(v,_values); call checkid(i,_usecount[v]); return _uses[_usestart[v] + i - 1]
+    call require(); call checkid(v,_values); call checkid(i,_usecount[v]); return _uses[_usestart[v] + i - 1]
   lastuse: method = .int
     arg v = .int
-    call checkid(v,_values); return _lastuse[v]
+    call require(); call checkid(v,_values); return _lastuse[v]
   slotfunction: method = .int
     arg s = .int
-    call checkid(s,_slots); return _slotfn[s]
+    call require(); call checkid(s,_slots); return _slotfn[s]
   slotreads: method = .int
     arg s = .int
-    call checkid(s,_slots); return _readcount[s]
+    call require(); call checkid(s,_slots); return _readcount[s]
   slotread: method = .int
     arg s = .int, i = .int
-    call checkid(s,_slots); call checkid(i,_readcount[s]); return _reads[_readstart[s] + i - 1]
+    call require(); call checkid(s,_slots); call checkid(i,_readcount[s]); return _reads[_readstart[s] + i - 1]
   slotwrites: method = .int
     arg s = .int
-    call checkid(s,_slots); return _writecount[s]
+    call require(); call checkid(s,_slots); return _writecount[s]
   slotwrite: method = .int
     arg s = .int, i = .int
-    call checkid(s,_slots); call checkid(i,_writecount[s]); return _writes[_writestart[s] + i - 1]
+    call require(); call checkid(s,_slots); call checkid(i,_writecount[s]); return _writes[_writestart[s] + i - 1]
   pinnedfunction: method = .int
     arg f = .int
-    call checkid(f,_functions); return _pinned[f]
+    call require(); call checkid(f,_functions); return _pinned[f]
   pinnedslot: method = .int
     arg s = .int
-    call checkid(s,_slots); return _pinned[_slotfn[s]]
+    call require(); call checkid(s,_slots); return _pinned[_slotfn[s]]
   pinnedvalue: method = .int
     arg v = .int
-    call checkid(v,_values); return _pinned[_blockfn[_opblock[_definition[v]]]]
+    call require(); call checkid(v,_values); return _pinned[_blockfn[_opblock[_definition[v]]]]
   loops: method = .llirgraph..cycles
     arg work = 1000000, bytes = 67108864
     call require(); return .llirgraph..cycles(reference self,work,bytes)
@@ -1393,6 +1394,9 @@ access: class
   boundaryaccesses: method = .int
     arg op = .int
     call checkid(op,_operations); return _boundarycount[op]
+  boundarydomain: method = .int
+    arg op = .int, ordinal = .int
+    call checkid(op,_operations); call checkid(ordinal,_boundarycount[op]); return _boundarydomain[_boundarystart[op] + ordinal - 1]
   boundaryobserves: method = .int
     arg op = .int, d = .int
     i = .int
@@ -1401,6 +1405,175 @@ access: class
       if _boundarydomain[i] = d then return 1
     end
     return 0
+
+/** Surviving ordinary-read census over one sealed descriptive access owner.
+ * Retirement is supplied only after the consumer independently proves a row
+ * removable. Observations, edge reads and boundary roots never retire here.
+ * Construction prepays bounded retirement/wakeup work and queue storage: at
+ * most one retirement per ordinary row/read and two wakes per writer incidence.
+ * This is bookkeeping over explicit staged rows, never a value/CFG solver. */
+readcensus: class
+  _owner = reference .llirgraph..index
+  _access = reference .llirgraph..access
+  _identity = .int; _accessid = .int
+  _status = .string; _message = .string; _prepared = .int
+  _work = .int; _bytes = .int; _worklimit = .int; _bytelimit = .int
+  _counts = .int[]; _readerxor = .int[]; _start = .int[]; _count = .int[]; _reads = .int[]
+  _writerhead = .int[]; _writernext = .int[]; _writerop = .int[]
+  _retired = .int[]; _queued = .int[]; _queue = .int[]; _head = .int
+  _queuecap = .int
+  *: factory
+    arg owner = reference .llirgraph..index, rows = reference .llirgraph..access, work = 1000000, bytes = 67108864
+    _owner = owner; _access = rows; _status = 'building'; _worklimit = work; _bytelimit = bytes
+    if work < 1 | bytes < 1 then do; _status = 'limit'; _message = 'LL_RESOURCE_LIMIT: ir.readcensus budgets must be positive'; return; end
+    if <refvalid>(owner) = 0 | <refvalid>(rows) = 0 then do; _status = 'invalid'; _message = 'ir.readcensus.owner.expired'; return; end
+    graph = dereference owner; projection = dereference rows
+    if graph.valid() = 0 | projection.matches(owner) = 0 then do; _status = 'invalid'; _message = 'ir.readcensus.owner.unavailable'; return; end
+    _identity = graph.identity(); _accessid = projection.identity()
+    return
+  ownerlive: method = .int
+    if <refvalid>(_owner) = 0 | <refvalid>(_access) = 0 then return 0
+    graph = dereference _owner; rows = dereference _access
+    return graph.valid() & graph.identity() = _identity & rows.matches(_owner) & rows.identity() = _accessid
+  debit: method = .int
+    arg work = .int, bytes = 0
+    if work < 0 | bytes < 0 | work > _worklimit - _work | bytes > _bytelimit - _bytes then do
+      _status = 'limit'; _message = 'LL_RESOURCE_LIMIT: ir.readcensus.work.or.bytes'; return 0
+    end
+    _work = _work + work; _bytes = _bytes + bytes; return 1
+  prepay: method = .int
+    arg count = .int, workwidth = .int, bytewidth = .int
+    if count < 0 | workwidth < 0 | bytewidth < 0 then do
+      _status = 'invalid'; _message = 'ir.readcensus.accounting.invalid'; return 0
+    end
+    if workwidth > 0 then do
+      if count > (_worklimit - _work) <idiv> workwidth then do
+        _status = 'limit'; _message = 'LL_RESOURCE_LIMIT: ir.readcensus.work.or.bytes'; return 0
+      end
+    end
+    if bytewidth > 0 then do
+      if count > (_bytelimit - _bytes) <idiv> bytewidth then do
+        _status = 'limit'; _message = 'LL_RESOURCE_LIMIT: ir.readcensus.work.or.bytes'; return 0
+      end
+    end
+    return debit(count * workwidth,count * bytewidth)
+  build: method = .void
+    if _prepared | _status \== 'building' then return
+    _prepared = 1
+    if ownerlive() = 0 then do; _status = 'invalid'; _message = 'ir.readcensus.owner.stale'; return; end
+    d = .int; op = .int; i = .int; j = .int; n = .int; kind = .int
+    accesses = .int; boundaries = .int; edgeaccesses = .int; readers = .int
+    graph = dereference _owner; rows = dereference _access
+    operations = graph.operations(); domains = rows.domains(); slots = graph.slots()
+    if debit(0,128) = 0 then return
+    if prepay(operations,4,56) = 0 then return
+    if prepay(domains,2,24) = 0 then return
+    if prepay(slots,1,0) = 0 then return
+    _queuecap = operations
+    do d = 1 to domains
+      _counts[d] = rows.complete(rows.domainfunction(d)) = 0; _readerxor[d] = 0; _writerhead[d] = 0
+      if d <= slots then do; if graph.pinnedslot(d) then _counts[d] = 1; end
+    end
+    do op = 1 to operations
+      _start[op] = _reads[0] + 1; _count[op] = 0; _retired[op] = 0; _queued[op] = 1; _queue[op] = op
+      accesses = rows.accesses(op)
+      if prepay(accesses,4,0) = 0 then return
+      do i = 1 to accesses
+        d = rows.accessdomain(op,i); kind = rows.accesskind(op,i)
+        if kind = 1 | kind = 2 then _counts[d] = _counts[d] + 1
+        if kind = 1 then do
+          if debit(5,8) = 0 then return
+          readers = _readerxor[d]; assembler ixor readers,readers,op; _readerxor[d] = readers
+          _reads[_reads[0] + 1] = d; _count[op] = _count[op] + 1
+        end
+        if kind = 4 then do
+          if debit(6,64) = 0 then return
+          /* Base rows prepay the initial queue; each writer incidence
+           * prepays wakes, entries and dequeues at counts one and zero.
+           * Operations + twice incidences cannot exceed charged work,
+           * so this capacity addition cannot overflow. */
+          _queuecap = _queuecap + 2
+          n = _writerop[0] + 1; _writerop[n] = op; _writernext[n] = _writerhead[d]; _writerhead[d] = n
+        end
+      end
+      boundaries = rows.boundaryaccesses(op)
+      if prepay(boundaries,1,0) = 0 then return
+      if debit(1) = 0 then return
+      if boundaries > 0 then do
+        do i = 1 to boundaries
+          d = rows.boundarydomain(op,i); _counts[d] = _counts[d] + 1
+        end
+      end
+      if graph.nextop(op) <> 0 then iterate
+      do j = 1 to graph.successors(graph.opblock(op))
+        edgeaccesses = rows.edgeaccesses(op,j)
+        if prepay(edgeaccesses,3,0) = 0 then return
+        if debit(1) = 0 then return
+        do i = 1 to edgeaccesses
+          kind = rows.edgeaccesskind(op,j,i)
+          if kind <> 1 & kind <> 2 then iterate
+          d = rows.edgeaccessdomain(op,j,i); _counts[d] = _counts[d] + 1
+        end
+      end
+    end
+    _head = 1; _status = 'ok'; return
+  valid: method = .int
+    call build()
+    if _status \== 'ok' then return 0
+    return ownerlive()
+  status: method = .string
+    call build()
+    if _status == 'ok' & valid() = 0 then return 'invalid'
+    return _status
+  message: method = .string
+    call build()
+    if _status == 'ok' & ownerlive() = 0 then return 'ir.readcensus.owner.stale'
+    return _message
+  usedwork: method = .int
+    call build(); return _work
+  usedbytes: method = .int
+    call build(); return _bytes
+  needed: method = .int
+    arg domain = .int
+    if valid() = 0 | domain < 1 | domain > _counts[0] then return 1
+    return _counts[domain] <> 0
+  /** Prospective removal ignores only this active row's ordinary self-read.
+   * A sole permanent root has count one and XOR zero, so never cancels. */
+  neededwithout: method = .int
+    arg operation = .int, domain = .int
+    if valid() = 0 | operation < 1 | operation > _retired[0] | domain < 1 | domain > _counts[0] then return 1
+    if _retired[operation] then return 1
+    if _counts[domain] = 0 then return 0
+    if _counts[domain] = 1 & _readerxor[domain] = operation then return 0
+    return 1
+  next: method = .int
+    if valid() = 0 then return 0
+    do while _head <= _queue[0]
+      op = _queue[_head]; _head = _head + 1; _queued[op] = 0
+      if _retired[op] = 0 then return op
+    end
+    return 0
+  retire: method = .int
+    arg operation = .int
+    i = .int; d = .int; writer = .int; op = .int; readers = .int
+    if valid() = 0 | operation < 1 | operation > _retired[0] then return 0
+    if _retired[operation] then return 1
+    _retired[operation] = 1
+    do i = _start[operation] to _start[operation] + _count[operation] - 1
+      d = _reads[i]; _counts[d] = _counts[d] - 1
+      readers = _readerxor[d]; assembler ixor readers,readers,operation; _readerxor[d] = readers
+      if _counts[d] > 1 then iterate
+      writer = _writerhead[d]
+      do while writer > 0
+        op = _writerop[writer]
+        if _retired[op] = 0 & _queued[op] = 0 then do
+          if _queue[0] >= _queuecap then do; _status = 'invalid'; _message = 'ir.readcensus.queue.capacity'; return 0; end
+          _queued[op] = 1; _queue[_queue[0] + 1] = op
+        end
+        writer = _writernext[writer]
+      end
+    end
+    return 1
 
 /** Backwards finite slot liveness, plus block-local value use intervals.
  * Every slot/value storage in protected or opaque functions is conservatively

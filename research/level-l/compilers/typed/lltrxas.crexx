@@ -481,7 +481,7 @@ compilation: class
       call _target.window(_callbase,_locals - _callbase)
 
       if store.text(store.get(1,1,1)) = '$MAIN' then do
-      call emit('main()','.locals=' || _locals)
+      call emit('main()','.locals=' || _locals || ' .entry=program-default')
       call clearsource()
       do
         call invoke('r0','llf1',0); call emit('ret','r0')

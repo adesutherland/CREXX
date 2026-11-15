@@ -183,8 +183,62 @@ census: procedure = .int
 /** One existing may-binding/domain-isolation pattern and the existing ordered
  * COPY capture pattern. The empty-hook counterexample is an independent
  * function entry, so a possible earlier callback cannot donate its facts. */
+/** Captured count duty: a nonadjacent copied integer is a fact, while an
+ * actual alias or a binding-changing fused prefix cannot reuse its pre-value.
+ * Flags-only preparation is independent. No callee value graph is required. */
+windowfacts: procedure = .int
+  arg mode = .int
+  failures = 0; ignored = .int; i = .int
+  draft = .lltarget..draft('ssa.window.' || mode,'fixture:ssa.window',0)
+  at = draft.synthetic('exact count, actual alias, prefix mutation and flags-only preparation')
+  body = draft.procedure('main',8,at,'',1)
+  ignored = two(body,'load',body.reg('r',0),.lltarget..operand.integer(2),at)
+  ignored = two(body,'icopy',body.reg('r',3),body.reg('r',0),at)
+  ignored = two(body,'load',body.reg('r',4),.lltarget..operand.integer(7),at)
+  ignored = two(body,'load',body.reg('r',5),.lltarget..operand.integer(9),at)
+  ignored = two(body,'load',body.reg('r',6),.lltarget..operand.integer(1),at)
+  if mode = 1 then ignored = two(body,'link',body.reg('r',4),body.reg('r',3),at)
+  fields = .object[]
+  fields[1] = body.reg('r',7) as .object; fields[2] = .lltarget..operand.procedure('callee') as .object; fields[3] = body.reg('r',3) as .object
+  name = 'call'
+  if mode = 2 then do; name = 'swapcall'; fields[4] = body.reg('r',3) as .object; fields[5] = body.reg('r',6) as .object; end
+  if mode = 3 then do; name = 'settpcall'; fields[4] = body.reg('r',3) as .object; fields[5] = .lltarget..operand.integer(768) as .object; end
+  called = body.emit(name,fields,at)
+  unrequested = one(body,'ret',.lltarget..operand.integer(0),at)
+  body = draft.procedure('callee',0,at); ignored = one(body,'ret',.lltarget..operand.integer(0),at)
+  source = draft.finish(); failures = failures + check(source.valid(),'captured-window source validates ' || mode)
+  if source.valid() = 0 then return failures
+  profile = .lltargettransfer..profile(reference source); cfg = .lltargetcfg..graph(reference source,reference profile)
+  if profile.status() <> 'ok' | cfg.status() <> 'ok' then return failures + check(0,'captured-window structural inputs prepare')
+  functions = .int[]; roots = .object[]; functions[1] = source.procedureid('main')
+  item = source.at(called); roots[1] = item.operand(3) as .object
+  ownership = profile.ownedtreeeffects(functions[1]); ownershipstatus = ownership.status()
+  flow = .llrxasssa..analysis(reference source,reference profile,reference cfg,functions,roots,'bindings integer')
+  admitted = flow.ownership(functions[1],ownership) & flow.requestwindow(called)
+  failures = failures + check(admitted & flow.status() = 'ok','captured-window narrow request settles ' || mode || ': ' || flow.message())
+  if flow.status() <> 'ok' then return failures
+  count = flow.windowcount(called)
+  if mode = 0 | mode = 3 then failures = failures + check(count = 2,'nonadjacent count and neutral flags retain captured integer2 ' || mode)
+  else failures = failures + check(count = -1,'actual alias or fused binding change retains unknown capture ' || mode)
+  if mode = 0 then do
+    failures = failures + check(flow.reached(unrequested),'window-only omitted descendants remain possibly reached')
+    limited = .llrxasssa..analysis(reference source,reference profile,reference cfg,functions,roots,'bindings integer',1)
+    ignored = limited.requestwindow(called)
+    failures = failures + check(limited.status() = 'limit' & limited.windowcount(called) = -1,'count refusal publishes no window bound or fallback')
+    pending = .llrxasssa..analysis(reference source,reference profile,reference cfg,functions,roots,'bindings integer')
+    ignored = pending.requestwindow(called); pendingwork = pending.usedwork()
+    replacement = .lltarget..draft('ssa.window.replacement','fixture:ssa.window.replacement',0)
+    replacementat = replacement.synthetic('independent replacement tuple'); replacementbody = replacement.procedure('main',0,replacementat,'',1)
+    ignored = one(replacementbody,'ret',.lltarget..operand.integer(0),replacementat)
+    source = replacement.finish(); profile = .lltargettransfer..profile(reference source); cfg = .lltargetcfg..graph(reference source,reference profile)
+    profilestatus = profile.status(); cfgstatus = cfg.status()
+    failures = failures + check(flow.valid() = 0 & flow.windowcount(called) = -1,'completed captured facts reject source/profile/CFG replacement')
+    failures = failures + check(pending.status() = 'invalid' & pending.usedwork() = pendingwork & pending.windowcount(called) = -1,'pending sparse factory cannot reenroll a compatible replacement tuple')
+  end
+  return failures
+
 main: procedure = .int
-  failures = phases() + borrowedcall() + census(); ignored = .int; i = .int; subject = .int; origin = .int; capture = .int
+  failures = phases() + borrowedcall() + census() + windowfacts(0) + windowfacts(1) + windowfacts(2) + windowfacts(3); ignored = .int; i = .int; subject = .int; origin = .int; capture = .int
   record = .lltarget..record
   draft = .lltarget..draft('target.ssa','fixture:target.ssa',0)
   at = draft.synthetic('finite alias and pre-effect callback facts')

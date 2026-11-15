@@ -2910,6 +2910,8 @@ analysis: class
   _index = reference .llirgraph..index
   _revision = .int
   _inputrevision = .int
+  _intervalvisits = .int
+  _intervalreason = .string
   _inputprofile = .int
   _inputcfg = .int
   _identity = .int
@@ -8374,10 +8376,214 @@ analysis: class
   usedbytes: method = .int
     if _projected then return _bytes + _projection.usedbytes()
     return _bytes
+  /** Component snapshot stability over an exact closed owned slot. This
+   * consumes only already prepared structural owners and a matching ownership
+   * inventory; it never runs scalar flow. CFG coverage is a conservative
+   * superset, and unknown local/handler/cold effects keep the edit. */
+  componentstable: method = .int
+    arg first = .int, last = .int, value = .lltarget..operand, components = .int, flags = 0, ?inventory = reference .lltargettransfer..ownershipfact
+    beforework = _work; beforebytes = _bytes; handle = 0; _intervalvisits = 0; _intervalreason = 'inputs'
+    if _observing then do
+      handle = traceevent('enter','component-interval','lltargetflow.componentstable',first)
+      if handle > 0 then do
+        recorder = dereference _observer
+        call recorder.detail(handle,'last.operation',last as .string)
+        call recorder.detail(handle,'root.index',value.index() as .string)
+        call recorder.detail(handle,'components',components as .string)
+        call recorder.detail(handle,'flags',flags as .string)
+      end
+    end
+    answer = .int
+    if ?inventory then answer = componentstablebody(first,last,value,components,flags,inventory)
+    else answer = componentstablebody(first,last,value,components,flags)
+    if _observing then do
+      call observercost('component.interval.calls',1)
+      call observercost('component.interval.completed.work',max(0,_work - beforework))
+      call observercost('component.interval.visited.operations',_intervalvisits)
+      if _status = 'limit' then _intervalreason = 'resource'
+      call observercost('component.interval.result.' || _intervalreason,1)
+      if handle > 0 then do
+        resultrecorder = dereference _observer
+        call resultrecorder.detail(handle,'reason',_intervalreason)
+      end
+      call tracenote('result',handle,answer as .string,max(0,_work - beforework),max(0,_bytes - beforebytes))
+      call tracenote('querydone',handle,'componentstable',max(0,_work - beforework))
+    end
+    return answer
+  componentstablebody: method = .int
+    arg first = .int, last = .int, value = .lltarget..operand, components = .int, flags = 0, ?inventory = reference .lltargettransfer..ownershipfact
+    state = accountingstatus()
+    if state <> 'building' & state <> 'ok' then return 0
+    target = dereference _owner; profile = dereference _transfers; cfg = dereference _cfg
+    graph = dereference target.ir()
+    _intervalreason = 'coordinates'
+    if first < 1 | last < 1 | first >= last | first > graph.operations() | last > graph.operations() then return 0
+    catalog = .llrxascatalog..catalog(); available = catalog.componentmask('all'); selected = .int
+    _intervalreason = 'mask'
+    assembler iand selected,available,components
+    if components < 0 | selected <> components then return 0
+    available = catalog.flagmask('readable'); assembler iand selected,available,flags
+    if flags < 0 | selected <> flags then return 0
+    localproof = .lltargettransfer..ownershipfact
+    local_inventory_ref = reference localproof
+    a = target.at(first); z = target.at(last)
+    _intervalreason = 'owner'
+    if a.valid() = 0 | z.valid() = 0 then return 0
+    functionid = a.procedureid()
+    if functionid < 2 | z.procedureid() <> functionid then return 0
+    if value.kind() <> 'R' | value.owner() <> target.identity() | value.procedureid() <> functionid then return 0
+    if value.bank() <> 'r' & (value.bank() <> 'a' | value.index() <> 0) then return 0
+    if ?inventory then do
+      if <refvalid>(inventory) = 0 then return 0
+      local_inventory_ref = inventory
+    end
+    else localproof = ownershipinventory(functionid)
+    proof = dereference local_inventory_ref
+    _intervalreason = 'isolation'
+    if proof.matches(_transfers,functionid) = 0 | proof.rootisolated(value.bank(),value.index()) = 0 then return 0
+    _intervalreason = 'local-coverage'
+    if cfg.localcomplete(functionid) = 0 then return 0
+    index = dereference cfg.index(); firstblock = cfg.projectedblock(first); lastblock = cfg.projectedblock(last)
+    _intervalreason = 'dominance'
+    if firstblock < 1 | lastblock < 1 | index.dominates(firstblock,lastblock) = 0 then return 0
+    if scratch(index.edges() + index.blocks() + 1,24) = 0 then return 0
+    pending = .int[]; seen = .int[]; pending[1] = lastblock; head = 1
+    block = .int; op = .int; sourceop = .int; i = .int; previous = .int; j = .int
+    do while head <= pending[0]
+      block = pending[head]; head = head + 1
+      if seen[block] then iterate
+      seen[block] = 1
+      if spend(1) = 0 then return 0
+      op = index.firstop(block)
+      do while op > 0
+        sourceop = cfg.sourceop(op)
+        if sourceop > 0 then do
+          if (block <> firstblock | sourceop > first) & (block <> lastblock | sourceop < last) then do
+            if _observing then _intervalvisits = _intervalvisits + 1
+            _intervalreason = 'write-or-effect'
+            if componenttouches(sourceop,value,components,flags) then return 0
+          end
+        end
+        op = index.nextop(op)
+      end
+      if block = firstblock then iterate
+      _intervalreason = 'missing-ingress'
+      if index.predecessors(block) = 0 then return 0
+      do i = 1 to index.predecessors(block)
+        if spend(1) = 0 then return 0
+        previous = index.predecessor(block,i)
+        _intervalreason = 'foreign-ingress'
+        if index.blockfunction(previous) <> functionid then return 0
+        sourceop = cfg.sourceop(index.firstop(previous))
+        _intervalreason = 'missing-source'
+        if sourceop < 1 then return 0
+        do j = 1 to cfg.outedges(sourceop)
+          if spend(1) = 0 then return 0
+          edge = cfg.outedge(sourceop,j)
+          if edge.targetblock() <> block | cfg.edgefeasible(edge.id()) = 0 then iterate
+          _intervalreason = 'cold-or-incomplete'
+          if edge.regioncomplete() = 0 | edge.coldactions() > 0 then return 0
+          exposure = edge.exposure()
+          _intervalreason = 'foreign-resume'
+          if exposure = 'inherited' | exposure = 'inherited-async' | exposure = 'handler-call' | exposure = 'handler-call-async' | exposure = 'event-binding' | exposure = 'event-binding-async' then return 0
+        end
+        pending[pending[0] + 1] = previous
+      end
+    end
+    _intervalreason = 'proved'; return 1
+  /** Canonical may-writes intersect only the requested component/status
+   * observation. Closed-slot ownership excludes unrelated indirect aliases;
+   * invocation ownership still retains actual/result/window mutation. */
+  componenttouches: method = .int
+    arg operation = .int, value = .lltarget..operand, components = .int, flags = .int
+    operand = .lltarget..operand; view = .lltargettransfer..refview; domain = .lltargettransfer..domain
+    target = dereference _owner; profile = dereference _transfers; item = target.at(operation)
+    if item.kind() <> 'instruction' then return 0
+    instruction = profile.instruction(operation); catalog = .llrxascatalog..catalog()
+    if spend(item.operands() + instruction.actions() + instruction.references() + 1) = 0 then return 1
+    if instruction.complete('effects') = 0 | instruction.complete('components') = 0 | instruction.complete('bindings') = 0 | instruction.complete('references') = 0 then return 1
+    i = .int; bit = .int; overlap = .int; packed = .int; start = .int
+    /* ATTRIBUTES is the complete status component when no narrower flag
+     * observation is requested. Explicit flag bits retain their own mask. */
+    bit = catalog.componentmask('attributes'); assembler iand overlap,bit,components
+    if overlap & flags = 0 then flags = catalog.flagmask('readable')
+    if flags <> 0 & instruction.complete('flags') = 0 then return 1
+    if catalog.callinvokes(item.opcode()) then do
+      actuals = translate(catalog.callactuals(item.opcode()),' ',',')
+      do i = 1 to words(actuals)
+        operand = item.operand(word(actuals,i) as .int)
+        if operand.kind() = 'R' & operand.bank() = value.bank() & operand.index() = value.index() then return 1
+      end
+      body = target.body(item.procedureid()); packed = value.index()
+      if value.bank() = 'a' then packed = packed + body.locals() + target.globals()
+      do i = 1 to instruction.references()
+        view = instruction.ref(i)
+        if view.kind() <> 'window' then iterate
+        start = view.index()
+        if view.bank() = 'g' then start = start + body.locals()
+        else if view.bank() = 'a' then start = start + body.locals() + target.globals()
+        else if view.bank() <> 'r' then return 1
+        if packed > start then do
+          if view.extentknown() = 0 then return 1
+          if packed - start <= view.extent() then return 1
+        end
+      end
+    end
+    do i = 1 to instruction.actions()
+      action = instruction.action(i); kind = action.effectkind()
+      if kind = 'external' & action.intrinsicfootprint() <> 0 then iterate
+      if kind = 'callback' | kind = 'external' | kind = 'call' then do
+        if profile.invocationeffectowned(operation,i) = 0 then return 1
+        iterate
+      end
+      if kind = 'unknown' then return 1
+      if kind = 'write' | kind = 'clear' | kind = 'transport' | kind = 'derive' | kind = 'flagwrite' | kind = 'status' then do
+        if action.subject() < 1 then return 1
+        view = profile.ref(action.subject())
+        if view.kind() <> 'explicit' | view.bank() <> value.bank() | view.index() <> value.index() then iterate
+        /* Complete compound recipes already describe each real write. The
+         * opcode's broader operand may-write envelope is not another write. */
+        if action.kind() = 'flagmask' then do
+          bit = action.flagmask(); assembler iand overlap,bit,flags
+          if overlap then return 1
+          iterate
+        end
+        if action.domain() < 1 then return 1
+        domain = profile.domain(action.domain())
+        if domain.kind() = 'component' then do
+          bit = domain.nativebit()
+          if bit = 0 then return 1
+          /* A whole status-component write also changes requested flag
+           * bits; grouped/singleton flag writes above retain finer masks. */
+          if bit = catalog.componentmask('attributes') & flags <> 0 then return 1
+          assembler iand overlap,bit,components
+          if overlap then return 1
+        end
+        else if domain.kind() = 'flag' then do
+          bit = domain.maskbit()
+          if bit = 0 & flags <> 0 then return 1
+          assembler iand overlap,bit,flags
+          if overlap then return 1
+        end
+        else return 1
+        iterate
+      end
+      if kind <> 'link' & kind <> 'unlink' & kind <> 'swap' & kind <> 'resize' & kind <> 'lifetime' then iterate
+      if action.subject() > 0 then do
+        view = profile.ref(action.subject())
+        if view.kind() = 'explicit' & view.bank() = value.bank() & view.index() = value.index() then return 1
+      end
+      if kind = 'swap' & action.sourcekind() = 'reference' then do
+        view = profile.ref(action.sourceid())
+        if view.kind() = 'explicit' & view.bank() = value.bank() & view.index() = value.index() then return 1
+      end
+    end
+    return 0
   /** Passive accounting over an exact factory tuple. Prepared structural
    * inputs are required; this method never prepares a profile/CFG or executes
    * scalar flow. 'building' is not proof-ready and grants no point facts. */
   accountingstatus: method = .string
+    ignored = .int
     if _status <> 'building' & _status <> 'ok' then return _status
     if <refvalid>(_owner) = 0 | <refvalid>(_transfers) = 0 | <refvalid>(_cfg) = 0 then do
       ignored = fail('invalid','target.flow.accounting.owner.expired'); return _status

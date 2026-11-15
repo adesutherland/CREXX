@@ -49,6 +49,12 @@ including parallel alternatives; their cursor order is not a phi-input ordinal.
 `matchesstamp(indexid,revision,schemaid)` checks the current owner once, then
 compares that index's immutable stamp; it does not replace exact-reference
 binding for dependent analysis owners.
+Index data queries validate and, when needed, finish lazy construction before
+capturing dimensions for ID bounds or array access. A direct first bounded
+query is supported; unavailable or stale owners signal instead of supplying a
+graph fact. Single-bound queries retain one owner guard, and queries with
+several bounds share that guard before checking each dimension. Checking
+`status()` first lets a caller handle bounded construction failure explicitly.
 `loops(work,bytes)` adds SCCs, cyclic/irreducible classification, backedges and
 natural-loop header/membership queries. It does not claim a nesting forest for
 irreducible control. `liveness(work,bytes)` supplies slot entry/exit and operation
@@ -299,8 +305,9 @@ policy engine is implemented. The current forced-SSA comparison cannot hide
 refusal through fallback. L-versus-L measurements do not establish native-C
 performance or memory scaling; logical bytes are distinct from heap/RSS.
 
-Both demands have independent retry budgets. Check `status()` before querying;
-`message()` describes invalid input or resource exhaustion. Failed construction
+Both demands have independent retry budgets. Check `status()` to handle
+construction failure explicitly; `message()` describes invalid input or resource
+exhaustion. Guarded data queries signal when their owner is unavailable. Failed construction
 publishes no usable facts. `valid()` and `matches(reference graph)` reject an
 expired, copied or replaced owner even when its saved bytes are identical.
 Budgets count declared work and logical retained storage, rather than VM heap
@@ -362,6 +369,71 @@ summary neither invents local edges nor discharges that uncertainty. Missing
 operation descriptions, core escapes and explicit continuation pins remain
 pinned independently. Boundary identities and completeness remain unchanged in
 the typed edge owner, and ordinary liveness retains its existing policy.
+`boundaryaccesses(operation_id)` and `boundarydomain(operation_id,ordinal)`
+enumerate that sealed observation union without deriving new facts.
+
+`llirgraph.readcensus(reference index,reference projection,work=1000000,
+bytes=67108864)` counts surviving ordinary-read memberships over one sealed
+access projection. It is scheduling bookkeeping for independently authorized
+row retirement, not another liveness, value, reachability or effect solver.
+The constructor captures the exact index and access identities; lazy construction
+checks both live references and captured identities before reading rows or
+debiting its allowance. Keep both variables and their frozen module alive.
+
+`status()`, `message()`, `valid()`, `usedwork()` and `usedbytes()` describe the
+request. `needed(domain_id)` is false only when the complete surviving ordinary
+read count and every permanent demand for that domain are zero. Ordinary
+observations, edge reads/observations and boundary observations remain permanent.
+Every domain in an incomplete or pinned function is permanently needed. This
+includes the index's original pinned core-slot domains even when a complete
+semantic projection refines extension-domain pinning. This global census
+deliberately keeps reads on all declared paths; it does not prove
+that a writer or path executes, that a value is available, or that an operation
+is quiet or safely removable.
+
+`neededwithout(operation_id,domain_id)` is the constant-time prospective form
+for an active row. It ignores that row's one ordinary read only when the total
+remaining count is one and the XOR of ordinary reader operation IDs identifies
+that same row. A zero total is also unneeded. This query changes no count or
+owner and grants no removal authority. Permanent roots contribute to the total
+but never to the XOR, so a sole observation, edge, boundary or pinned root
+cannot cancel as a self-read. Other ordinary readers still keep the domain.
+Retired, invalid or out-of-range rows/domains and stale/refused owners return
+conservative true, including a retired row querying a globally unused domain.
+
+`next()` initially schedules each operation and subsequently schedules writers
+when an output domain's remaining count falls to one or zero. The count-one
+frontier permits reconsidering a writer that reads its own otherwise unused
+output. Zero from `next()` ends the current queue; callers must distinguish
+exhaustion from failure through `status()`.
+Only after its own semantic, ownership and all-output checks authorize a staged
+deletion may the consumer call `retire(operation_id)`. Retirement removes that
+row's ordinary reads once; repeating it changes no count. It never retires
+observations, edge/boundary roots, incomplete-function pinning or source IR.
+Invalid/stale/refused requests return conservative true from `needed`, zero
+from `next` and zero from `retire`; invalid domain IDs also remain needed.
+No partial census can supply absence.
+
+Construction reserves a conservative prepaid work/byte ledger for the initial
+queue, one retirement per row/read and two wakes per writer incidence. Each
+domain crosses count one and zero at most once, so total queue entries are
+bounded by operation count plus twice the writer incidences; queued duplicates
+are suppressed. Count/width
+products are checked against remaining allowances before multiplication or
+retention, and append checks enforce the reserved capacity. The ledger includes
+56 logical bytes per operation, 24 per domain, eight per ordinary read, 64 per
+writer incidence and a 128-byte fixed allowance; object overhead is excluded.
+Domain initialization and each ordinary read prepay the extra XOR construction
+and retirement work; prospective queries add no traversal or new query budget.
+`usedwork()` includes the bounded future retirement/wakeup reservation, not just
+completed visits, and is neither a CPU counter nor an elapsed-time measurement.
+The consumer debits this request once, including refusal, before consuming it.
+Queries and retirements do not rearm the allowance or mutate earlier owners.
+The existing generic graph fixture covers an authored cascading/self-read chain,
+count-one and count-zero wakes of the same writer, foreign-reader retention,
+permanent observations/edges/boundaries, incomplete/pinned functions, exact and
+one-short allowances, foreign/unsealed inputs and stale tuples before/after
+construction.
 
 `index.accessliveness(reference projection,work=1000000,bytes=67108864)` reuses
 the same bounded backward solver and predecessor worklist as `liveness()`.

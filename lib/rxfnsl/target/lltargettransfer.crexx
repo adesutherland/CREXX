@@ -310,6 +310,7 @@ ownershipfact: class
   _rootowned = .int[]
   _rootidentity = .int[]
   _rootpayload = .int[]
+  _rootbindings = .int[]
   _rootvalues = .int[]
   _copyvalues = .int[]
   _copywrites = .int[]
@@ -376,10 +377,10 @@ ownershipfact: class
       if charge(1) = 0 then return 0
       if _rootbanks[i] = bank & _rootindices[i] = index then return i
     end
-    if charge(1,104 + length(bank)) = 0 then return 0
+    if charge(1,112 + length(bank)) = 0 then return 0
     i = _rootbanks[0] + 1; _rootbanks[i] = bank; _rootindices[i] = index
     _rootowned[i] = (bank = 'r' & index >= 0 & index < _ownedlocals) | (bank = 'a' & index = 0)
-    _rootidentity[i] = 0; _rootpayload[i] = 0; _rootvalues[i] = 0
+    _rootidentity[i] = 0; _rootpayload[i] = 0; _rootvalues[i] = 0; _rootbindings[i] = 0
     _copyvalues[i] = 2; _copywrites[i] = 0; _copyseen[i] = 0
     if _rootowned[i] = 0 then _rootvalues[i] = 2
     return i
@@ -395,6 +396,7 @@ ownershipfact: class
       n = _payloadfrom[0] + 1; _payloadfrom[n] = source; _payloadto[n] = destination
     end
     else do
+      _rootbindings[destination] = 1; _rootbindings[source] = 1
       n = _aliasfrom[0] + 1; _aliasfrom[n] = destination; _aliasto[n] = source
     end
     return
@@ -859,6 +861,14 @@ ownershipfact: class
     ordinal = rootordinal(bank,index)
     if ordinal = 0 then return 2
     return _rootpayload[ordinal]
+  /** Exact direct owned slot, with no pointer binding incidence or observed
+   * identity/descriptor. This proves slot isolation, not a scalar value or
+   * native-payload absence. */
+  rootisolated: method = .int
+    arg bank = .string, index = .int
+    ordinal = rootordinal(bank,index)
+    if ordinal = 0 then return 0
+    return _rootowned[ordinal] & _layoutobserved = 0 & _rootidentity[ordinal] = 0 & _rootpayload[ordinal] = 0 & _rootbindings[ordinal] = 0
   rootretirementneeded: method = .int
     arg bank = .string, index = .int
     ordinal = rootordinal(bank,index)
@@ -919,6 +929,12 @@ ownershipfact: class
     return _work
   usedbytes: method = .int
     call build()
+    return _bytes
+  /** Passive coarse-effect ledger usage. These getters neither build the
+   * ownership inventory nor grant any proof from an unprepared fact. */
+  accountedwork: method = .int
+    return _work
+  accountedbytes: method = .int
     return _bytes
 
 /** One canonical CALL cause at an exact frozen operation. These are checked
@@ -1254,6 +1270,7 @@ profile: class
   _executionroot = .int
   _executioncontext = .string
   _executioncalls = .int
+  _contextchecking = .int
   _executionmembers = .int[]
   _executionreason = .string
   _programdefaultroot = .int
@@ -1352,14 +1369,12 @@ profile: class
     _prepared = 1
     call prepare(_owner,_premise,_worklimit,_bytelimit)
     if _status = 'building' & _executioncontext <> '' then call checkcontext()
-    if _status = 'building' & _executioncalls then call checkcalls()
     if _status = 'building' & _premise = 'canonical' & _executioncontext = '' then do
       target = dereference _owner; root = target.procedureid('main')
       if root > 1 then do
         body = target.body(root)
         if body.entrykind() = 1 then do
           _programdefaultroot = root
-          if _initializerfree then call checkcalls(root)
         end
       end
     end
@@ -1479,16 +1494,28 @@ profile: class
    * program-default projection separately checks private/external ingress. */
   checkcalls: method = .void
     arg rootfunction = 0
+    if rootfunction = 0 then rootfunction = _executionroot
+    account = .lltargettransfer..ownershipfact(reference self,rootfunction,_worklimit - _work,_bytelimit - _bytes)
+    call checkcallsbody(rootfunction,reference account)
+    /* Includes every unknown/early return and a refused coarse summary.
+     * Passive usage must not commission a root ownership inventory. */
+    if reserve(account.accountedbytes(),account.accountedwork()) = 0 then return
+    if account.charge(0) = 0 then call reject('limit','LL_RESOURCE_LIMIT: target.context.call.observations')
+    if _status = 'ok' & valid() = 0 then call reject('invalid','target.context.call.owner.changed')
+    return
+  checkcallsbody: method = .void
+    arg rootfunction = .int, budget = reference .lltargettransfer..ownershipfact
+    account = dereference budget
     target = dereference _owner; catalog = .llrxascatalog..catalog()
     item = .lltarget..record; called = .lltarget..operand; body = .lltarget..body
     pending = .int[]; seen = .int[]; indegree = .int[]; heads = .int[]; nextedge = .int[]; destinations = .int[]; ready = .int[]
-    i = .int; fn = .int; destination = .int; edge = .int; code = .int; operandordinal = .int
-    if reserve(target.procedures() * 64 + 64,target.procedures() + 1) = 0 then return
+    i = .int; fn = .int; destination = .int; edge = .int; code = .int; operandordinal = .int; observation = .int; name = .string
+    providers = _linkedproviders
+    if account.charge(target.procedures() + 1,target.procedures() * 64 + 64) = 0 then return
     do i = 1 to target.procedures()
       body = target.procedure(i); fn = body.functionid()
       seen[fn] = 0; indegree[fn] = 0; heads[fn] = 0; _executionmembers[fn] = 0
     end
-    if rootfunction = 0 then rootfunction = _executionroot
     pending[1] = rootfunction; seen[rootfunction] = 1; position = 1
     do while position <= pending[0]
       fn = pending[position]; position = position + 1; body = target.body(fn)
@@ -1496,7 +1523,7 @@ profile: class
         _executionreason = 'target.context.call.external.entry.unproved'; return
       end
       do i = 1 to body.records()
-        if reserve(0,1) = 0 then return
+        if account.charge(1) = 0 then return
         item = body.record(i)
         if item.kind() <> 'instruction' then iterate
         code = item.opcode()
@@ -1512,9 +1539,17 @@ profile: class
           iterate
         end
         if catalog.callkind(code) <> 1 then do; _executionreason = 'target.context.call.dynamic.unproved'; return; end
-        called = item.operand(catalog.calltarget(code)); destination = target.procedureid(called.text())
-        if destination = 0 then do; _executionreason = 'target.context.call.foreign.unproved'; return; end
-        if reserve(32,1) = 0 then return
+        destination = localcalltarget(item.id())
+        if destination = 0 then do
+          if account.charge(catalog.callcauses(code) + 3) = 0 then return
+          if callexacttarget(item.id()) = 0 | callinitializerfree(item.id()) = 0 | callbackpolicyunknown(item.id()) then do
+            _executionreason = 'target.context.call.foreign.unproved'; return
+          end
+          observation = callobservations(item.id(),budget)
+          if observation <> 0 then do; _executionreason = 'target.context.call.foreign.observations.unproved'; return; end
+          iterate
+        end
+        if account.charge(1,32) = 0 then return
         edge = destinations[0] + 1; destinations[edge] = destination; nextedge[edge] = heads[fn]; heads[fn] = edge
         indegree[destination] = indegree[destination] + 1
         if seen[destination] = 0 then do; pending[pending[0] + 1] = destination; seen[destination] = 1; end
@@ -1525,19 +1560,41 @@ profile: class
        * defaults. Unknown calls/selection outside the checked cone may enter
        * private code as well; the typed root still retains its own contract. */
       do i = 1 to target.records()
-        if reserve(0,1) = 0 then return
+        if account.charge(1) = 0 then return
         item = target.record(i)
         if item.kind() <> 'instruction' then iterate
-        if seen[item.procedureid()] then iterate
         code = item.opcode()
+        if seen[item.procedureid()] then do
+          /* A private P used as data can reenter under another caller's
+           * policy. The ordinary direct CALL target is the checked edge. */
+          do operandordinal = 1 to item.operands()
+            if account.charge(1) = 0 then return
+            called = item.operand(operandordinal)
+            if called.kind() <> 'P' then iterate
+            if catalog.callinvokes(code) & operandordinal = catalog.calltarget(code) then iterate
+            destination = target.procedureid(called.text())
+            if destination < 2 & _linked then do
+              name = providers.localname(_linkedmember,called.text())
+              if name <> '' then destination = target.procedureid(name)
+            end
+            if destination > 1 then do
+              if seen[destination] then do; _executionreason = 'target.context.call.private.address.unproved'; return; end
+            end
+          end
+          iterate
+        end
         if catalog.selectionkind(code) <> 0 | (catalog.callinvokes(code) & catalog.callkind(code) <> 1) then do
           _executionreason = 'target.context.call.external.entry.unproved'; return
         end
         do operandordinal = 1 to item.operands()
-          if reserve(0,1) = 0 then return
+          if account.charge(1) = 0 then return
           called = item.operand(operandordinal)
           if called.kind() <> 'P' then iterate
           destination = target.procedureid(called.text())
+          if destination < 2 & _linked then do
+            name = providers.localname(_linkedmember,called.text())
+            if name <> '' then destination = target.procedureid(name)
+          end
           if destination > 1 then do
             if seen[destination] then do; _executionreason = 'target.context.call.external.entry.unproved'; return; end
           end
@@ -1552,7 +1609,7 @@ profile: class
     do while position <= ready[0]
       fn = ready[position]; position = position + 1; edge = heads[fn]
       do while edge > 0
-        if reserve(0,1) = 0 then return
+        if account.charge(1) = 0 then return
         destination = destinations[edge]; indegree[destination] = indegree[destination] - 1
         if indegree[destination] = 0 then ready[ready[0] + 1] = destination
         edge = nextedge[edge]
@@ -1565,7 +1622,7 @@ profile: class
     return
   reserve: method = .int
     arg bytes = .int, work = .int
-    if _status <> 'building' then return 0
+    if _status <> 'building' & (_status <> 'ok' | _contextchecking = 0) then return 0
     if bytes < 0 | work < 0 | bytes > _bytelimit - _bytes | work > _worklimit - _work then do
       call reject('limit','LL_RESOURCE_LIMIT: target.transfer work/bytes'); return 0
     end
@@ -1573,7 +1630,7 @@ profile: class
     return 1
   reject: method = .void
     arg state = .string, message = .string
-    if _status = 'building' then do; _status = state; _message = message; end
+    if _status = 'building' | (_status = 'ok' & _contextchecking) then do; _status = state; _message = message; end
     return
   operation: method = .int
     arg opid = .int
@@ -2640,7 +2697,14 @@ profile: class
     if _sealed then return _status = 'ok'
     if _status <> 'building' then return 0
     _sealed = 1; _status = 'ok'
-    return 1
+    /* Canonical descriptors are now immutable and ready for the existing
+     * derived entry/caller cache. Recursive require() observes this sealed
+     * graph, and cannot restart derivation or borrow unfinished membership. */
+    _contextchecking = 1
+    if _executioncalls then call checkcalls()
+    else if _programdefaultroot > 0 & _initializerfree then call checkcalls(_programdefaultroot)
+    _contextchecking = 0
+    return _status = 'ok'
   sealed: method = .int
     return _sealed
   status: method = .string
@@ -3117,6 +3181,39 @@ profile: class
     if source.valid() = 0 | graph.identity() <> _revision then return 0
     actual = source.ir()
     return (actual <refsame> _graph) & _initializerfree
+  /** The canonical invocation effect is executed once by CALL. Ownership
+   * of that category is not purity: actual/result/global support remains the
+   * invocation consumer's clobber set. Exact foreign identity/initializer
+   * facts use the same selection owner as local calls. */
+  invocationeffectowned: method = .int
+    arg operation = .int, ordinal = .int
+    described = .lltargettransfer..instruction; action = .lltargettransfer..action; kind = .string; invocation = .int
+    call require()
+    if _premise <> 'canonical' then return 0
+    source = dereference _owner
+    graph = dereference source.ir()
+    if operation < 1 | operation > graph.operations() then return 0
+    item = source.at(operation); catalog = .llrxascatalog..catalog()
+    if item.valid() = 0 | item.kind() <> 'instruction' then return 0
+    profile_ref = reference self; profile = dereference profile_ref
+    described = profile.instruction(operation)
+    if ordinal < 1 | ordinal > described.actions() then return 0
+    action = described.action(ordinal); kind = action.effectkind(); invocation = catalog.callbackmask('invocation')
+    if action.subject() <> 0 | action.domain() <> 0 | action.sourcekind() <> 'none' then return 0
+    if kind = 'callback' then do
+      if action.detail() <> 'catalog.callback.residual.' || invocation | action.certainty() <> 'may' | action.path() <> 'all' | action.phase() <> 'unknown' then return 0
+    end
+    else if kind = 'external' then do
+      if action.detail() <> 'catalog.opaque' | action.intrinsicfootprint() <> 0 | action.certainty() <> 'may' | action.path() <> 'all' | action.phase() <> 'none' then return 0
+    end
+    else if kind = 'call' then do
+      if action.detail() <> 'catalog.call.callee.unknown' | action.certainty() <> 'unknown' | action.path() <> 'all' | action.phase() <> 'after' then return 0
+    end
+    else return 0
+    if catalog.callinvokes(item.opcode()) = 0 | catalog.callkind(item.opcode()) <> 1 | catalog.callcausestate(item.opcode()) <> 'known' then return 0
+    if catalog.contextsynccontract() <> 'value-only-nonreentrant.v1' | callbackobligations(operation) <> invocation then return 0
+    if callexacttarget(operation) = 0 | callinitializerfree(operation) = 0 then return 0
+    return described.complete('references') & described.complete('effects') & described.complete('components') & described.complete('bindings') & described.complete('order')
   /** Exact bytecode target selection is separate from initializer ingress.
    * Only the native-enrolled tuple can supply a foreign executable body. */
   callexacttarget: method = .int

@@ -2868,7 +2868,7 @@ RXAS call rewrite or a new language failure rule.
 | **CIR-CSTEP02 — done** | Common-selector construction is implemented and independently reviewed. Generated stream values, direct branches, literals, frame reduction and inline-source mapping pass; the frozen product completes bounded qualification. Shared cleanup candidates are unadopted; CIR-CAC01/02. |
 | **CIR-CSTEP03 — done for scoped local delivery** | The finite affected CIR/allocator/metadata/native-link panel, authored immediate-left/reused-value generated/hand runtime witnesses and genuine register refusal pass. Matched Release comparison, residual useful-code limits and enduring docs complete this locally qualified increment. Broader acceptance remains open; CIR-CAC02–04. |
 
-### Current increment — exact-provider post-link cleanup and repeatable loop
+### Completed bounded foundation — exact-provider post-link cleanup and repeatable loop
 
 Adrian selected this development increment and reviewed local delivery after
 the common-selector repair. Complete a reusable matched off/on/hand loop runner
@@ -2952,40 +2952,92 @@ consumer's remaining whole-COPY/status/ownership and call-window duties.
 Shared cleanup owns the demonstrated liveness/coalescing opportunity, rather
 than adding another tactical opcode rewrite or a second native algorithm.
 
-The explicit terminal `dead assign` panel removes proved dead setup in one
-sweep; it does not promise cascading fixed-point deletion or whole-value COPY
-elimination. Initial values used only by a just-deleted writer can therefore
-remain. Packed call-window anchors retain their bounded suffix, including
-unproved members, so dead stores do not imply a smaller frame. Further window
-precision remains with shared target value/count and assignment owners: closure
-requires exact shared point counts and authored packed-layout/unknown-count
-controls under the same allowance, rather than recognizing a nearby literal.
-The retained hand target continues to distinguish necessary ownership/ABI work
-from this conservative setup and whole-value transport. Wider cleanup and
-replacement/performance acceptance remain open.
-
-This increment establishes a useful-code foundation: the selected terminal
-panel removes proved startup definitions and one redundant per-record clone
-initialization. The frame and substantial whole-value/scalar staging remain.
-The bounded matched Release comparison establishes no elapsed-time improvement
-over prepared expansion alone; no speedup or replacement readiness is claimed.
-Further residual cleanup belongs to the existing shared ownership/value/window
-owners and requires a separately selected increment, independent hand targets
-and useful-code/resource checks. It is not an unfinished permission to extend
-this frozen local-delivery increment.
+The foundation's explicit terminal `dead assign` panel establishes a useful
+one-sweep deletion capability, without a fixed-point or whole-COPY elimination
+promise. Its frozen scope alone established no elapsed improvement. The
+transport increment below now supplies the selected shared count/window and
+surviving-read precision under the same allowance; unknown packed counts still
+retain their bounded suffix. The independent hand target continues to separate
+required ownership/ABI work from conservative scalar and control costs. General
+cleanup, replacement and wider performance acceptance remain open.
 
 | Stable criterion | Observable acceptance / current status |
 |---|---|
 | **CIR-PAC01 — exact shared ownership effects** | The reviewed native linked-graph adapter supplies actual selected-provider identity to shared transfer/cleanup, with exact owner/revision invalidation, bounded accounting and no duplicate solver. Actual parent observers and unavailable/recursive providers retain their affected observations. **Done for selected normal Debug/rxbvm scope:** reviewed exact-provider closure and ordinary shared flow/SSA/budget controls, authored quiet/frame/code providers, stale factory/root ownership and resource/publication refusal controls qualify this bounded input contract. |
-| **CIR-PAC02 — useful bounded cleanup** | The unchanged stream source and handwritten target explain a material reduction in executed residual setup/copies/resets/control or frame work after prepared expansion under 1M work/64MiB. Inspect applicable legacy RXAS families and use existing shared owners for applicable general improvements. Preserve values, source/TRACE, ownership and ordinary provider entries. **Partially done:** the explicit terminal panel's useful-code foundation removes proved startup definitions and one per-record initialization under unchanged allowances, with independent values and hand-target review. Material elapsed improvement is not established; unchanged frame/transport residuals and the wider cleanup/cost goal remain open. |
+| **CIR-PAC02 — useful bounded cleanup** | The unchanged stream source and handwritten target explain a material reduction in executed residual setup/copies/resets/control or frame work after prepared expansion under 1M work/64MiB. Inspect applicable legacy RXAS families and use existing shared owners for applicable general improvements. Preserve values, source/TRACE, ownership and ordinary provider entries. **Done for the bounded stream outcome through CIR-TAC01–03:** shared transport/count/deletion facts remove the whole argument/result COPY staging, flags and window reset, reduce the frame, and establish a matched elapsed gain in the selected research screen. General scalar coalescing, control layout, preparation cost and replacement/performance qualification remain open. |
 | **CIR-PAC03 — repeatable matched comparison** | One maintained Level B runner builds or reuses named frozen inputs, validates count3/seed7 and carry/byte-wrap/long controls, and serially compares off/on/shared-cleanup/hand with balanced profiling-off Release samples and separate preparation/static/runtime/resource ledgers. Refusal is explicit and atomic. **Done for the selected nonrepresentative research screen:** the maintained Level B command reproduces the frozen-object four-arm comparison and independent output/resource controls; its method records the explicit cleanup panel. |
-| **CIR-PAC04 — finite qualification and local delivery** | Independent design/source/hand-target review and the smallest affected positive, parent-observer, stale-owner, refusal and runtime controls pass. Reconcile owning docs and limits, preserve unrelated WIP, delete scratch and commit authorized paths locally. Wider initiative and hosted qualification remain open. **Done for the selected reviewed local increment:** warning-free preparation, affected shared/post-link/runner controls, observer parity, atomic public refusal, fixture integrity and independent hand-target review pass. The pre-existing observer reason oracle is reconciled with its actual documented root-copyback footprint refusal; no product ABI semantics changed. Owning docs retain PAC02's open limit and unrelated WIP is excluded from delivery. |
+| **CIR-PAC04 — finite qualification and local delivery** | Independent design/source/hand-target review and the smallest affected positive, parent-observer, stale-owner, refusal and runtime controls pass. Reconcile owning docs and limits, preserve unrelated WIP, delete scratch and commit authorized paths locally. Wider initiative and hosted qualification remain open. **Done for the selected reviewed foundation:** warning-free preparation, affected shared/post-link/runner controls, observer parity, atomic public refusal, fixture integrity and independent hand-target review pass. The pre-existing observer reason oracle is reconciled with its actual documented root-copyback footprint refusal; no product ABI semantics changed. Owning docs distinguish PAC02's bounded outcome from wider cleanup/replacement limits, and unrelated WIP is excluded from delivery. |
 
 | Stable step | Status, dependencies and criteria served |
 |---|---|
 | **CIR-PSTEP01 — done** | Current tools/plan, independent hand targets, exact-provider adapter, shared observation/ownership duties, budgets and finite legacy-family scope received coordinator and independent source clearance before/with the coherent implementation. Runner source is separately bounded orchestration over existing producers; CIR-PAC01–03. |
 | **CIR-PSTEP02 — done for the bounded foundation** | Shared effect/cleanup, immutable lazy cohort and mechanical native graph adapter are implemented and cross-reviewed. The actual-stream useful-code/resource and matched Release checkpoints qualify the explicit terminal panel, with no elapsed-gain claim; depends PSTEP01, CIR-PAC01–03. |
-| **CIR-PSTEP03 — done for scoped local delivery** | Product source is frozen; affected source/hand-target review, independent controls, assertion-only observer replay, runner qualification and enduring docs are reconciled for the authorized local commit with task scratch removed and unrelated WIP excluded; depends PSTEP02, CIR-PAC01/03/04 and PAC02's verified useful-code subset. PAC02's wider cost goal and initiative/hosted qualification remain open. |
+| **CIR-PSTEP03 — done for scoped foundation delivery** | Product source is frozen; affected source/hand-target review, independent controls, assertion-only observer replay, runner qualification and enduring docs are reconciled for the authorized local commit with task scratch removed and unrelated WIP excluded; depends PSTEP02, CIR-PAC01/03/04 and the foundation's verified PAC02 subset. General cleanup and initiative/hosted qualification remain open. |
+
+### Current increment — transport components and exact packed windows
+
+Adrian selected this continuation from `7e2f2ccf2`: use shared Level L analysis
+to remove retained argument/result transport and flag setup, and preserve only
+the actual packed call windows. The useful-code outcome must go beyond the
+foundation's single per-record initialization removal. Reuse the maintained
+stream source, independent direct hand target, linked cohort and repeatable
+runner. Keep the ordinary 1M-work/64MiB allowance, source/TRACE, value snapshots,
+complete status, references/native payloads, errors, handlers and module/frame
+boundaries. This selects no new ISA, VM/native optimization, private inliner,
+second solver, automatic strategy fallback or broader compiler/platform scope.
+
+**Accepted implementation checkpoint.** Shared owners prove only the demanded
+component/status snapshot over isolated owned locals or a0, and the captured
+count for a real packed-window consumer. Candidate-first transport discovery
+avoids optional literal production; complete ordered actions preserve actual
+flag/binding/callback duties. The independent sparse count producer serves both
+point selectors under one cumulative allowance, with no retry or fallback.
+Its checked endpoint cone retains full structural alias and predecessor
+coverage. Unknown, escaped, initializer-modified, cross-bank or stale cases
+retain the corresponding obligations.
+
+Finite windows remain atomic placement groups with explicit real-actual roots;
+unknown windows retain the physical suffix/bank boundary. Value eligibility
+stays separate from placement and never asserts resource absence. A terminal
+batch uses sealed access/liveness plus bounded relative ordinary-read
+retirement, then one checked materialization. Quietness, all outputs,
+ownership, metadata and permanent roots still authorize each edit.
+
+The admitted G producer marks only its language-owned fresh `$MAIN` wrapper
+with the existing program-default entry contract. Checked private caller and
+selected-provider closure is derived after canonical readiness; open entry,
+handler and address ingress remains unknown. The shared index prepares before
+capturing a lazy coordinate bound. Reviewed SAY/SAYX metadata separates an empty
+intrinsic failure-write footprint from unknown callback/signal delivery; the
+native execution envelope remains conservative. These are owning repairs,
+without a new VM/ISA, signal solver, count normalizer or private certificate.
+
+Detailed contracts and reusable APIs belong to [RXAS design](../../../langtools/doc/rxas-design.md),
+[generic IR design](../../../langtools/doc/ir-design.md), the [opcode owner](../../../docs/ai-context/RXAS_ASSEMBLER.md)
+and the [admitted compiler entry design](../compilers/doc/design-decisions.md).
+
+The selected transport outcome is qualified under the ordinary allowance:
+whole argument/result COPY staging, fused count/status setup and the window
+reset are removed, while ordinary provider entries and source/TRACE mappings
+remain. The matched research screen establishes a material elapsed gain, with
+preparation reported separately. Remaining typed scalar commit/merge copies,
+three extra layout branches and a larger frame than the independent in-place
+hand target are named scalar-coalescing/control-layout costs, not proved ABI
+requirements. Broader cleanup and throughput/resource readiness remain open;
+the selected result does not qualify every input or a default replacement.
+
+| Stable criterion | Observable acceptance / current status |
+|---|---|
+| **CIR-TAC01 — compositional transport and window facts** | Shared owners provide demanded component/flag interval identity and captured count bounds with exact owner/revision rejection. Unknown, escaped, initializer/prefix-modified or cross-bank cases retain their actual obligations; no new solver or native algorithm. **Done for selected normal Debug/rxbvm scope:** shared ownership/flow/SSA/census, stale/refusal, callback/metadata and exact/unknown-window controls qualify the bounded contracts. |
+| **CIR-TAC02 — useful code under ordinary cost** | The unchanged prepared stream shows explained removal of argument/result transport and flag/window setup beyond the foundation's one per-record instruction, under 1M work/64MiB. Independent direct/compact hand targets preserve real value, status, alias/native, call and layout duties. **Done for the selected stream and authored targets:** explained whole transport/status/reset removal and frame reduction meet the ordinary allowance; independent hand review retains typed scalar/control/allocation residuals explicitly. |
+| **CIR-TAC03 — bounded qualification and matched comparison** | Review the coherent source and first representative RXAS, then run selected existing flow/SSA/allocator/observer controls plus compact authored component/native-alias and exact/unknown-window witnesses. Verify independent small/carry/long outputs and use the maintained balanced profiling-off Release comparison with frozen object inputs. Report code shape, preparation and elapsed separately; no unearned speed claim. **Done for the selected research panel:** coherent source/hand review, affected controls and independent small/carry/long values pass; the matched serial comparison establishes the bounded elapsed gain with separate preparation. Hosted/platform and broader performance gates remain open. |
+| **CIR-TAC04 — local delivery and accurate residuals** | Reconcile owning API/known limits, preserve the eight unrelated old-inliner WIP paths, delete task scratch and commit reviewed authorized paths locally after selected checks. General cleanup and all unverified initiative/hosted/platform gates remain open unless actually earned. **Done for selected reviewed local delivery:** affected checks and the assertion-only hand-oracle replay pass, contracts/residuals are current, and authorized paths are qualified for the local commit with unrelated WIP excluded. Scratch cleanup and commit are centrally owned. |
+
+| Stable step | Status, dependencies and criteria served |
+|---|---|
+| **CIR-TSTEP01 — done** | Read-only catalogue/VM/native/shared-owner diagnosis, independent hand-target selection and the concrete count-producer/component-demand/surviving-read design received internal source/coordinator clearance before product edits; CIR-TAC01/02. |
+| **CIR-TSTEP02 — done** | Shared demand/transport/window, ordinary-read retirement and intrinsic-failure metadata repairs are implemented, independently reviewed and frozen. Actual stream/hand inspection and ordinary resource/correctness controls qualify the selected outcome; depends TSTEP01, CIR-TAC01/02. |
+| **CIR-TSTEP03 — done for selected local delivery** | Affected qualification, assertion-only oracle replay, independent hand review, the matched Release comparison and enduring contracts/residuals are reconciled for the authorized local commit; depends TSTEP02, CIR-TAC01–04. Central delivery excludes unrelated WIP and removes task scratch. Wider initiative/hosted/platform and replacement gates remain open. |
 
 <a id="coherent-level-l-baseline-review"></a>
 

@@ -88,6 +88,7 @@ frame: class
   _returnpins = .int[]
   _families = .int[]
   _bindingunsafe = .int[]
+  _windowmovable = .int[]
   _componentwidth = .int
   _componentmasks = .int[]
   _componentids = .int[]
@@ -116,14 +117,25 @@ frame: class
   pin: method = .void
     arg index = .int
     if index >= 0 & index < _locals then do
-      _kind[index + 1] = 0; _returncomponents[index + 1] = 0
+      _kind[index + 1] = 0; _returncomponents[index + 1] = 0; _windowmovable[index + 1] = 0
     end
     return
+  /** A finite wholly local ABI group is distinct, but may relocate as a
+   * unit. An earlier ownership/metadata pin cannot be relaxed by this fact. */
+  windowmember: method = .void
+    arg index = .int
+    if index < 0 | index >= _locals then return
+    if _kind[index + 1] = 1 then do; _kind[index + 1] = 0; _windowmovable[index + 1] = 1; end
+    return
+  windowmovable: method = .int
+    arg index = .int
+    if index < 0 | index >= _locals then return 0
+    return _windowmovable[index + 1]
   pinreturn: method = .void
     arg index = .int
     if index >= 0 & index < _locals then do
       if _kind[index + 1] = 1 then _returncomponents[index + 1] = 1
-      _kind[index + 1] = 0; _returnpins[index + 1] = 1
+      _kind[index + 1] = 0; _returnpins[index + 1] = 1; _windowmovable[index + 1] = 0
     end
     return
   /** Return COPY uncertainty still pins physical allocation and motion.
@@ -132,14 +144,20 @@ frame: class
   componenteligible: method = .int
     arg index = .int
     if index < 0 | index >= _locals then return 0
-    return _kind[index + 1] = 1 | _returncomponents[index + 1]
+    return valuescalar(index) | _returncomponents[index + 1]
+  /** A finite ABI placement group preserves the original scalar provenance.
+   * This grants value analysis only, never slot merging or resource absence. */
+  valuescalar: method = .int
+    arg index = .int
+    if index < 0 | index >= _locals then return 0
+    return _kind[index + 1] = 1 | _windowmovable[index + 1]
   returnpinned: method = .int
     arg index = .int
     return _returnpins[index + 1]
   binding: method = .void
     arg index = .int
     if index >= 0 & index < _owned then do
-      _returncomponents[index + 1] = 0
+      _returncomponents[index + 1] = 0; _windowmovable[index + 1] = 0
       if _kind[index + 1] <> 0 then _kind[index + 1] = 2
     end
     return
@@ -280,6 +298,10 @@ request: class
   _engine = .string
   _live = .llirgraph..live
   _access = .llirgraph..access
+  _readcensus = .llirgraph..readcensus
+  _windowfacts = .llrxasssa..analysis
+  _windowready = .int
+  _windowcounts = .int[]
   _flowwork = .int
   _flowbytes = .int
   _flowready = .int /* 0 absent, 1 accounted, 2 query may have added usage. */
@@ -604,7 +626,8 @@ request: class
     arg pointvalues = 1
     i = .int; j = .int; f = .int; mainfunction = .int; roots = .int[]; domain = .lltargettransfer..domain
     body = .lltarget..body; catalog = .llrxascatalog..catalog
-    _flowready = 0; _ssaready = 0; _ssacollecting = 0
+    _flowready = 0; _ssaready = 0; _ssacollecting = 0; _windowready = 0
+    assembler setattrs _windowcounts,0
     if _observing then _observerfacts = observergate('facts',0,'fresh selected owner','enter')
     assembler setattrs roots,0
     if charge((_affected[0] + 1) * (_current.procedures() * 2 + 1),_affected[0] * 8 + 8) = 0 then return 0
@@ -655,7 +678,7 @@ request: class
         if overlap <> 0 then return stop('cleanup.linked.executable.observation','keep')
       end
     end
-    if _engine = 'ssa' then assembler setattrs _ssaownership,0
+    assembler setattrs _ssaownership,0
     assembler setattrs _frames,0; assembler setattrs _selected,0; assembler setattrs _permutedfunctions,0
     assembler setattrs _edited,0; assembler setattrs _edits,0; assembler setattrs _drop,0
     assembler setattrs _previousview,0; assembler setattrs _viewops,0
@@ -679,6 +702,7 @@ request: class
     end
     if carrierinventory() = 0 then return 0
     if inventory() = 0 then return 0
+    if windows() = 0 then return 0
     if pointvalues = 0 then return 1
     beforepoints = _work; beforepointbytes = _bytes
     prepared = pointfacts()
@@ -730,6 +754,83 @@ request: class
       return stop(problem.name() || ': ' || problem.message(),'invalid')
     end
     return 1
+  /** One independent narrow count producer, shared by both point strategies.
+   * Only actual counted windows seed integer/binding requests. Its immutable
+   * facts use original coordinates through final assignment and never retry. */
+  windows: method = .int
+    functions = .int[]; roots = .object[]; operations = .int[]
+    i = .int; f = .int; ordinal = .int; j = .int; count = .int; last = .int; start = .int
+    beforework = .int; beforebytes = .int; prepared = .int; ignored = .int; body = .lltarget..body; fact = .lltargettransfer..ownershipfact; values = .object[]
+    catalog = .llrxascatalog..catalog(); item = .lltarget..record; value = .lltarget..operand
+    graph = dereference _current.ir()
+    if charge(graph.operations() + _current.records() * 2,graph.operations() * 8 + 64) = 0 then return 0
+    do i = 1 to graph.operations(); _windowcounts[i] = -1; end
+    do i = 1 to _current.records()
+      item = _current.record(i); f = item.procedureid()
+      if item.kind() <> 'instruction' | f < 2 | _selected[f] = 0 then iterate
+      if _frames[f].allowed() = 0 then iterate
+      values = fields(item); start = localwindow(item.opcode(),values)
+      if start < 0 then iterate
+      ordinal = catalog.callcount(item.opcode())
+      if ordinal < 1 then iterate
+      value = item.operand(ordinal)
+      if value.kind() <> 'R' | value.bank() <> 'r' then iterate
+      if charge(functions[0] + 2,96) = 0 then return 0
+      call unique functions,f
+      roots[roots[0] + 1] = value as .object; operations[operations[0] + 1] = item.id()
+    end
+    if operations[0] > 0 then do
+      if settle() = 0 then return 0
+      _windowfacts = .llrxasssa..analysis(reference _current,reference _profile,reference _cfg,functions,roots,'bindings integer',_worklimit - _work,_bytelimit - _bytes)
+      if _observing then ignored = _windowfacts.observe(_observer,'cleanup.window')
+      do i = 1 to functions[0]
+        fact = _ssaownership[functions[i]]
+        if _windowfacts.ownership(functions[i],fact) = 0 then do
+          if charge(_windowfacts.usedwork(),_windowfacts.usedbytes()) = 0 then return 0
+          return stop(_windowfacts.message(),_windowfacts.status())
+        end
+      end
+      do i = 1 to operations[0]
+        if _windowfacts.requestwindow(operations[i]) = 0 then do
+          if charge(_windowfacts.usedwork(),_windowfacts.usedbytes()) = 0 then return 0
+          return stop(_windowfacts.message(),_windowfacts.status())
+        end
+      end
+      prepared = _windowfacts.prepare()
+      if charge(_windowfacts.usedwork(),_windowfacts.usedbytes()) = 0 then return 0
+      if prepared = 0 then return stop(_windowfacts.message(),_windowfacts.status())
+      _windowready = 1
+      do i = 1 to operations[0]
+        beforework = _windowfacts.usedwork(); beforebytes = _windowfacts.usedbytes()
+        if _windowfacts.limitremaining(_worklimit - _work,_bytelimit - _bytes) = 0 then return stop(_windowfacts.message(),_windowfacts.status())
+        _windowcounts[operations[i]] = _windowfacts.windowcount(operations[i])
+        if charge(_windowfacts.usedwork() - beforework,_windowfacts.usedbytes() - beforebytes) = 0 then return 0
+        if _windowfacts.status() <> 'ok' then return stop(_windowfacts.message(),_windowfacts.status())
+      end
+    end
+    do i = 1 to _current.records()
+      item = _current.record(i); f = item.procedureid()
+      if item.kind() <> 'instruction' | f < 2 | _selected[f] = 0 then iterate
+      if _frames[f].allowed() = 0 then iterate
+      values = fields(item); start = localwindow(item.opcode(),values)
+      if start < 0 then iterate
+      body = _current.body(f); count = windowcount(item.id()); last = body.locals() - 1
+      if count >= 0 & count <= last - start then do
+        if charge(count + 1) = 0 then return 0
+        do j = start to start + count; call _frames[f].windowmember(j); end
+      end
+      else do
+        if charge(last - start + 1) = 0 then return 0
+        do j = start to last; call _frames[f].pin(j); end
+      end
+    end
+    return 1
+  windowcount: method = .int
+    arg operation = .int
+    if _windowready = 0 then return -1
+    if _windowfacts.valid() = 0 then do; ignored = stop('cleanup.window.owner.stale','invalid'); return -1; end
+    if operation < 1 | operation > _windowcounts[0] then return -1
+    return _windowcounts[operation]
   /** Root/family point projection is separate from structural ownership.
    * Only actual flag/context readers add those fact families; producer-only
    * writes do not seed them. Omitted projected facts remain unknown. */
@@ -1151,10 +1252,8 @@ request: class
       status = ownership.status()
       if status = 'limit' | status = 'invalid' then return stop(ownership.reason(),status)
       if ownership.valid() = 0 then return stop('cleanup.ownership.owner.stale','invalid')
-      if _engine = 'ssa' then do
-        if charge(1,16) = 0 then return 0
-        _ssaownership[f] = ownership
-      end
+      if charge(1,16) = 0 then return 0
+      _ssaownership[f] = ownership
       call _frames[f].allow(1)
       if ownership.layoutobserved() then call _frames[f].allow(0)
       do j = 0 to body.ownedlocals() - 1
@@ -1179,15 +1278,6 @@ request: class
         if value.bank() = 'r' then call _frames[f].touch(value.index(),i)
       end
       if item.kind() <> 'instruction' | _selected[f] = 0 then iterate
-      values = fields(item); windowstart = localwindow(item.opcode(),values)
-      if windowstart >= 0 then do
-        body = _current.body(f)
-        if charge(body.locals() - windowstart + 1) = 0 then return 0
-        /* Without a captured finite extent the real packed window reaches
-         * the local-bank boundary. Preserve only this physical suffix, not
-         * the unrelated prefix or the whole procedure's optimization. */
-        do j = windowstart to body.locals() - 1; call _frames[f].pin(j); end
-      end
       if catalog.returnsource(item.opcode()) > 0 & _cfg.physicaldeparture(item.id()) then do
         if charge(1,8) = 0 then return 0
         departures[departures[0] + 1] = item.id()
@@ -1274,8 +1364,24 @@ request: class
    * A closed owned scalar cannot be reached through an unresolved borrowed
    * pointer: no identity ingress/address capture/physical observer was admitted. */
   stable: method = .int
-    arg first = .int, last = .int, value = .lltarget..operand, writes = 1
-    ignored = .int
+    arg first = .int, last = .int, value = .lltarget..operand, writes = 1, components = -1, flags = 0
+    ignored = .int; f = .int; structural = .int; requested = .int; requestedflags = .int; catalog = .llrxascatalog..catalog
+    item = _current.at(last); f = item.procedureid()
+    if writes = 1 & value.kind() = 'R' & f > 1 then do
+      structural = value.bank() = 'a' & value.index() = 0
+      if value.bank() = 'r' then structural = _frames[f].kind(value.index()) = 1
+      if structural then do
+        catalog = .llrxascatalog..catalog()
+        requested = components; requestedflags = flags
+        if components < 0 then do; requested = catalog.componentmask('all'); requestedflags = catalog.flagmask('readable'); end
+        if settle(1) = 0 then return 0
+        fact_ref = reference _ssaownership[f]
+        answer = _flow.componentstable(first,last,value,requested,requestedflags,fact_ref)
+        if settle() = 0 then return 0
+        if answer | components >= 0 then return answer
+      end
+    end
+    if components >= 0 then return 0
     index = dereference _cfg.index(); firstblock = _cfg.projectedblock(first); lastblock = _cfg.projectedblock(last)
     if index.dominates(firstblock,lastblock) = 0 then do; if _observing then ignored = observergate('stable',last,'not-dominated'); return 0; end
     if writes <> 2 | _ssaready = 0 then do
@@ -1286,7 +1392,7 @@ request: class
     assembler setattrs pending,0; assembler setattrs seen,0
     pending[1] = lastblock; head = 1
     catalog = .llrxascatalog..catalog(); edge = .lltargetcfg..edge; operand = .lltarget..operand
-    i = .int; j = .int; p = .int; op = .int; block = .int; f = .int; overlap = .int
+    i = .int; j = .int; p = .int; op = .int; block = .int; overlap = .int
     item = _current.at(last); f = item.procedureid()
     do while head <= pending[0]
       block = pending[head]; head = head + 1
@@ -1423,7 +1529,7 @@ request: class
   currentforward: method = .int
     arg whole = 0, wholeonly = 0
     i = .int; j = .int; k = .int; sourceordinal = .int; mask = .int; overlap = .int
-    flags = .int; flagordinal = .int; bits = .int; flagliteral = .lltarget..operand; visited = .int[]
+    flags = .int; flagordinal = .int; bits = .int; windowordinal = .int; flagliteral = .lltarget..operand; visited = .int[]
     catalog = .llrxascatalog..catalog(); value = .lltarget..operand; replacement = .lltarget..operand
     candidate = .lltarget..record; destination = .lltarget..operand; copied = .lltarget..operand
     if charge(_current.records()) = 0 then return 0
@@ -1439,6 +1545,9 @@ request: class
         value = values[j] as .lltarget..operand
         if value.kind() <> 'R' | catalog.reads(item.opcode(),j) = 0 | catalog.writes(item.opcode(),j) then iterate
         if value.bank() <> 'r' then iterate
+        windowordinal = catalog.callwindow(item.opcode())
+        if catalog.selectionkind(item.opcode()) > 0 then windowordinal = catalog.selectionwindow(item.opcode())
+        if j = windowordinal & catalog.implicitrecipe(item.opcode()) = 'windowafter:' || windowordinal then iterate
         if _frames[f].kind(value.index()) <> 1 then iterate
         mask = catalog.readcomponents(item.opcode(),j); replacement = value
         flags = catalog.observedflags(item.opcode(),j); flagordinal = catalog.observedflagmaskoperand(item.opcode())
@@ -1459,21 +1568,6 @@ request: class
           mask = bits
         end
         if mask = 0 then iterate
-        if mask = catalog.componentmask('I') then do
-          if settle(1) = 0 then return 0
-          fact = pointvalue(item.id(),value.bank(),value.index(),_integer)
-          if fact.known() then do
-            literal = fact.literal()
-            signature = ''
-            if charge(values[0]) = 0 then return 0
-            do k = 1 to values[0]
-              operand = values[k] as .lltarget..operand
-              if k = j then operand = literal
-              signature = signature || operand.kind()
-            end
-            if literal.kind() = 'I' & catalog.find(item.mnemonic(),signature) >= 0 then replacement = literal
-          end
-        end
         /* The producer inventory is frozen. Read substitutions never become
          * producer proofs for another substitution in this batch. */
         assembler setattrs visited,0
@@ -1489,17 +1583,32 @@ request: class
             sourceordinal = catalog.transportsource(candidate.opcode())
             bits = catalog.transportcomponents(candidate.opcode())
             if wholeonly & bits <> catalog.componentmask('all') then iterate
-            if whole = 0 & bits = catalog.componentmask('all') then iterate
             assembler iand overlap,mask,bits
             if overlap <> mask | quiet(candidate) = 0 then iterate
             destination = candidate.operand(1); copied = candidate.operand(sourceordinal)
             if copied.kind() <> 'R' | candidate.id() = item.id() then iterate
             if copied.bank() = replacement.bank() & copied.index() = replacement.index() then iterate
             if catalog.writes(candidate.opcode(),sourceordinal) then iterate
-            if stable(candidate.id(),item.id(),replacement) = 0 | stable(candidate.id(),item.id(),copied) = 0 then iterate
+            if stable(candidate.id(),item.id(),replacement,1,mask,flags) = 0 | stable(candidate.id(),item.id(),copied,1,mask,flags) = 0 then iterate
             visited[candidate.id()] = 1; replacement = copied; found = 1; leave
           end
           if found = 0 then leave
+        end
+        if _values & whole = 0 & mask = catalog.componentmask('I') & replacement.bank() = value.bank() & replacement.index() = value.index() then do
+          signature = ''
+          do k = 1 to values[0]
+            operand = values[k] as .lltarget..operand
+            if k = j then signature = signature || 'I'
+            else signature = signature || operand.kind()
+          end
+          if catalog.find(item.mnemonic(),signature) >= 0 then do
+            if settle(1) = 0 then return 0
+            fact = pointvalue(item.id(),value.bank(),value.index(),_integer)
+            if fact.known() then do
+              literal = fact.literal()
+              if literal.kind() = 'I' then replacement = literal
+            end
+          end
         end
         if replacement.kind() <> value.kind() | replacement.bank() <> value.bank() | replacement.index() <> value.index() then do
           values[j] = replacement as .object; changed = 1
@@ -1859,6 +1968,7 @@ request: class
   liveness: method = .int
     i = .int; j = .int; f = .int; d = .int; op = .int; binding = .int; ignored = .int
     width = .int; extent = .int; ordinal = .int; bit = .int; mask = .int; part = .int; represented = .int
+    windowstart = .int; windowlength = .int
     readmask = .int; writemask = .int; maximumfields = .int; fieldwrite = .int
     value = .lltarget..operand; action = .lltargettransfer..action; ref = .lltargettransfer..refview
     item = .lltarget..record; values = .object[]; body = .lltarget..body
@@ -1895,6 +2005,15 @@ request: class
       if f < 2 | item.kind() <> 'instruction' | _drop[item.id()] then iterate
       if _frames[f].allowed() = 0 then iterate
       values = fields(item); maximumfields = max(maximumfields,values[0])
+      /* The reused observation vector also holds implicit exact actuals,
+       * including each member's represented component domains. */
+      if charge(1) = 0 then return 0
+      windowstart = localwindow(item.opcode(),values)
+      if windowstart >= 0 then do
+        windowlength = windowcount(item.id())
+        if _status <> 'ok' then return 0
+        if windowlength >= 0 & windowlength < _current.body(f).locals() - windowstart then maximumfields = max(maximumfields,values[0] + windowlength)
+      end
       do j = 1 to values[0]
         value = values[j] as .lltarget..operand
         if value.kind() <> 'R' | value.bank() <> 'r' then iterate
@@ -1968,6 +2087,29 @@ request: class
       assembler setattrs reads,0; assembler setattrs writes,0
       assembler setattrs kills,0; assembler setattrs observes,0
       if f >= 2 & _drop[item.id()] = 0 then do
+        values = fields(item)
+        /* A finite window is an implicit whole-value use. Its physical
+         * placement pin no longer suppresses scalar domains, so retain every
+         * actual's value/status/resource reads explicitly at the real CALL. */
+        if item.kind() = 'instruction' then do
+          if _access.spend(1) = 0 then return livefailed()
+          windowstart = localwindow(item.opcode(),values)
+          if windowstart >= 0 then do
+            windowlength = windowcount(item.id())
+            if _status <> 'ok' then return 0
+            if windowlength >= 0 & windowlength < _current.body(f).locals() - windowstart then do
+              if _access.spend(windowlength * (width + 1) + 1) = 0 then return livefailed()
+              do j = windowstart + 1 to windowstart + windowlength
+                d = _frames[f].domain(j)
+                if d > 0 then do; if liveadd(observes,d) = 0 then return livefailed(); end
+                do ordinal = 1 to width
+                  d = _frames[f].componentdomain(j,ordinal)
+                  if d > 0 then do; if liveadd(observes,d) = 0 then return livefailed(); end
+                end
+              end
+            end
+          end
+        end
         /* Selected-child addresses are not direct frame coordinates. Keep
          * masked component may-access and the coarse whole-value content
          * shadow, which can retain unrelated whole-value edits. This grants
@@ -1999,7 +2141,6 @@ request: class
             end
           end
         end
-        values = fields(item)
         do j = 1 to values[0]
           value = values[j] as .lltarget..operand
           if value.kind() <> 'R' | value.bank() <> 'r' then iterate
@@ -2056,6 +2197,10 @@ request: class
     ignored = _access.seal()
     if charge(_access.usedwork(),_access.usedbytes()) = 0 then return 0
     if _access.valid() = 0 then return stop(_access.message(),_access.status())
+    _readcensus = .llirgraph..readcensus(indexref,reference _access,_worklimit - _work,_bytelimit - _bytes)
+    censusstate = _readcensus.status()
+    if charge(_readcensus.usedwork(),_readcensus.usedbytes()) = 0 then return 0
+    if censusstate <> 'ok' then return stop(_readcensus.message(),censusstate)
     _live = index.accessliveness(reference _access,_worklimit - _work,_bytelimit - _bytes)
     if _observing then call observerlive()
     if charge(_live.usedwork(),_live.usedbytes()) = 0 then return 0
@@ -2114,6 +2259,21 @@ request: class
       if ref.kind() = 'explicit' & ref.bank() = value.bank() & ref.index() = value.index() then return 1
     end
     return 0
+  /** Zero surviving reads is relative to explicitly retired ordinary
+   * rows, not absence in the original graph. Permanent roots never retire. */
+  deadneeded: method = .int
+    arg operation = .int, domain = .int
+    if _readcensus.valid() = 0 then do; ignored = stop(_readcensus.message(),'invalid'); return 1; end
+    if _readcensus.neededwithout(operation,domain) = 0 then return 0
+    return _live.domainafter(operation,domain)
+  retiredead: method = .int
+    arg item = .lltarget..record
+    _drop[item.id()] = 1; _changes = _changes + 1
+    op = _cfg.projectedop(item.id())
+    if op > 0 then do
+      if _readcensus.retire(op) = 0 then return stop(_readcensus.message(),_readcensus.status())
+    end
+    return 1
   dead: method = .int
     i = .int; j = .int; d = .int; f = .int; op = .int; removable = .int; writes = .int
     mask = .int; part = .int; bit = .int; ordinal = .int; width = .int; flags = .int; fieldwrite = .int
@@ -2124,13 +2284,17 @@ request: class
     assembler ior resources,resources,part
     part = catalog.componentmask('attribute-count'); assembler ior resources,resources,part
     if charge(_current.records() * 2 + _links[0]) = 0 then return 0
-    do i = 1 to _current.records()
-      item = _current.record(i); f = item.procedureid()
+    do forever
+      projected = _readcensus.next()
+      if projected = 0 then leave
+      sourceop = _cfg.sourceop(projected)
+      if sourceop < 1 then iterate
+      item = _current.at(sourceop); f = item.procedureid()
       if item.kind() <> 'instruction' | f < 2 | _drop[item.id()] then iterate
       if _frames[f].allowed() = 0 then iterate
       width = _frames[f].componentwidth()
       if charge(item.operands() * (width + 3) + 1) = 0 then return 0
-      if deadreached(item) = 0 then do; _drop[item.id()] = 1; _changes = _changes + 1; iterate; end
+      if deadreached(item) = 0 then do; if retiredead(item) = 0 then return 0; iterate; end
       values = fields(item); removable = 1; writes = 0; op = _cfg.projectedop(item.id())
       if op = 0 then iterate
       do j = 1 to values[0]
@@ -2142,8 +2306,8 @@ request: class
         d = _frames[f].domain(value.index())
         if d = 0 then do; removable = 0; iterate; end
         if _frames[f].components(value.index()) = 0 then do
-          if _frames[f].kind(value.index()) <> 1 then removable = 0
-          else if _live.domainafter(op,d) then removable = 0
+          if _frames[f].valuescalar(value.index()) = 0 then removable = 0
+          else if deadneeded(op,d) then removable = 0
           iterate
         end
         /* Value components and public status are independent effects. The
@@ -2151,12 +2315,12 @@ request: class
         fieldwrite = catalog.writecomplete(item.opcode(),j) & catalog.valuewriter(item.opcode(),j) = 'field' & catalog.flagrule(item.opcode()) = 'none' & catalog.attributeflags(item.opcode()) = 0
         flags = 0
         if fieldwrite = 0 then flags = catalog.maywriteflags(item.opcode(),j)
-        if flags <> 0 then do; if _live.domainafter(op,d) then removable = 0; end
+        if flags <> 0 then do; if deadneeded(op,d) then removable = 0; end
         if catalog.writecomplete(item.opcode(),j) then mask = catalog.writecomponents(item.opcode(),j)
         else mask = catalog.maywritecomponents(item.opcode(),j)
         part = catalog.clearcomponents(item.opcode(),j)
         assembler ior mask,mask,part
-        if _frames[f].kind(value.index()) <> 1 then do
+        if _frames[f].valuescalar(value.index()) = 0 then do
           assembler iand overlap,mask,resources
           if fieldwrite = 0 | overlap <> 0 then do; removable = 0; iterate; end
         end
@@ -2167,15 +2331,16 @@ request: class
           if part then do
             d = _frames[f].componentdomain(value.index(),ordinal)
             if d = 0 then removable = 0
-            else if _live.domainafter(op,d) then removable = 0
+            else if deadneeded(op,d) then removable = 0
           end
           bit = bit * 2
         end
       end
       if removable & writes > 0 then do
-        if quiet(item) then do; _drop[item.id()] = 1; _changes = _changes + 1; end
+        if quiet(item) then do; if retiredead(item) = 0 then return 0; end
       end
     end
+    if _readcensus.status() <> 'ok' then return stop(_readcensus.message(),_readcensus.status())
     /* Binding definitions are effects on pointer views. Only unconsumed
      * metadata-paired retirements and unused static views are optional here. */
     do i = 1 to _links[0]
@@ -2226,7 +2391,7 @@ request: class
     do i = _current.records() to 1 by -1
       item = _current.record(i); f = item.procedureid()
       if item.kind() <> 'instruction' | f < 2 then iterate
-      if _frames[f].allowed() = 0 | _drop[item.id()] then iterate
+      if _frames[f].allowed() = 0 | _drop[item.id()] | _edited[item.id()] then iterate
       ordinal = catalog.transportsource(item.opcode())
       if ordinal < 1 | catalog.transportcomponents(item.opcode()) <> catalog.componentmask('all') then iterate
       destination = item.operand(1); source = item.operand(ordinal)
@@ -2242,7 +2407,7 @@ request: class
       if _frames[f].last(source.index()) <> i then do; if _observing then ignored = observergate('coalesce',item.id(),'source-not-last'); iterate; end
       first = _frames[f].first(source.index()); if first = 0 | first >= i then do; if _observing then ignored = observergate('coalesce',item.id(),'missing-initializer'); iterate; end
       writer = _current.record(first); start = writer.id()
-      if writer.kind() <> 'instruction' | _drop[writer.id()] then do; if _observing then ignored = observergate('coalesce',item.id(),'initializer-effects'); iterate; end
+      if writer.kind() <> 'instruction' | _drop[writer.id()] | _edited[writer.id()] then do; if _observing then ignored = observergate('coalesce',item.id(),'initializer-effects'); iterate; end
       value = writer.operand(1)
       if value.kind() <> 'R' | value.bank() <> 'r' | value.index() <> source.index() then do; if _observing then ignored = observergate('coalesce',item.id(),'not-source-definition'); iterate; end
       if wholedefinition(writer,1) = 0 then do; if _observing then ignored = observergate('coalesce',item.id(),'not-whole-definition'); iterate; end
@@ -2356,7 +2521,7 @@ request: class
     value = .lltarget..operand; item = .lltarget..record; catalog = .llrxascatalog..catalog()
     ids = .int[]; refs = .int[]; reads = .int[]
     writes = .int[]; kills = .int[]; observations = .int[]; seen = .int[]; values = .object[]
-    name = .string; signature = .string; code = .int; windowstart = .int
+    name = .string; signature = .string; code = .int; windowstart = .int; count = .int
     do i = 1 to _current.procedures()
       body = _current.procedure(i); f = body.functionid()
       if _frames[f].allowed() = 0 then iterate
@@ -2389,7 +2554,10 @@ request: class
       do j = 0 to body.locals() - 1
         call kernel.retain(j,0)
         if seen[j + 1] = 0 then iterate
-        if _frames[f].kind(j) = 0 then call kernel.fixed(j)
+        if _frames[f].kind(j) = 0 then do
+          if _frames[f].windowmovable(j) then call kernel.pin(j)
+          else call kernel.fixed(j)
+        end
         else if _frames[f].kind(j) = 2 & _frames[f].bindingunsafe(j) = 0 then call kernel.candidate(j,'binding')
         else call kernel.pin(j)
       end
@@ -2410,8 +2578,12 @@ request: class
           /* The existing kernel retains implicit members and validates the
            * entire adjacency group. Fixing its anchor also preserves the
            * local/global boundary for an open packed count. */
-          call kernel.window(windowstart,body.locals() - windowstart)
-          call kernel.fixed(windowstart)
+          count = windowcount(item.id())
+          if count >= 0 & count < body.locals() - windowstart then call kernel.window(windowstart,count + 1)
+          else do
+            call kernel.window(windowstart,body.locals() - windowstart)
+            call kernel.fixed(windowstart)
+          end
         end
         do k = 1 to values[0]
           value = values[k] as .lltarget..operand
@@ -2548,7 +2720,7 @@ request: class
     _current = candidate; return 1
   run: method = .lltargetcleanup..result
     watermark = .int; branchmark = .int; reconsider = 0; materializedchanges = 0
-    refine = _values | _control | _copies
+    refine = _values | _control
     if _status <> 'ok' then return .result(_status,_reason,_original,_work,_bytes)
     if _affected[0] = 0 then return .result('keep','cleanup.no.change',_original,_work,_bytes)
     /* Executable/module observation is a real edit boundary, separate from
@@ -2572,6 +2744,7 @@ request: class
         branchmark = _changes
         if _control then do; if branches() = 0 then leave; end
         reconsider = _changes <> branchmark
+        if _copies & _values = 0 then do; if forward(1) = 0 then leave; end
         if _deadvalues | _copies then do; if liveness() = 0 then leave; end
         if _deadvalues then do; if dead() = 0 then leave; end
         if emptymaps(_control) = 0 then leave
@@ -2612,7 +2785,7 @@ request: class
         _phase = 'assignment'
         /* Keep the exact frozen point owner. Only disjoint late COPY reads
          * use it; renamed families proceed through structural rows only. */
-        if _copies then do; if forward(1) = 0 then leave; end
+        if _copies & refine then do; if forward(1) = 0 then leave; end
         if refine then do
           if _deadvalues | _copies then do; if liveness() = 0 then leave; end
           if _deadvalues then do; if dead() = 0 then leave; end

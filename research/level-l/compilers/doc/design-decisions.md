@@ -24,6 +24,13 @@ contracts. The current independent C and typed/G owners use shared Level L IR,
 writer and tool helpers; no common language-selecting main remains. Runtime
 error timing is covered by reached/dead-path arithmetic regressions.
 
+The admitted G lowerer marks only its synthetic language-owned `$MAIN`
+startup wrapper with the existing `.entry=program-default` target contract.
+That wrapper executes at fresh VM entry; ordinary function bodies, prepared
+forms and provider/library graphs remain callable procedures. Shared analysis
+can use the declared entry after its ordinary ingress checks; an unmarked
+RXAS procedure named `main` does not imply the same closed entry.
+
 Proper B implementation and convergence under IR-D11 remain STEP07B, outside
 the accepted C-only increment. The current
 [C architecture](levelc-architecture.md) and

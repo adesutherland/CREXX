@@ -1624,6 +1624,36 @@ its child frontier before delegation; refusal cannot leave a pending producer
 free to spend afterward.
 Pure scans leave the child cap unchanged
 only because another spending query must pass the refreshed frontier first.
+
+`analysis.componentstable(first,last,operand,components,flags=0,?inventory)`
+is a separate structural proof on prepared target/profile/CFG owners. It does
+not run scalar flow or infer a literal. It checks the exact factory tuple,
+owned direct-slot isolation (local r or the owned count cell a0),
+component/status masks, dominance and all relevant
+paths in the conservative checked CFG. A matching prepared ownership inventory
+can be borrowed through its reference; otherwise the existing ownership owner
+supplies it. `ownershipfact.rootisolated(bank,index)` requires original-owned
+backing with no binding incidence, frame observation or exposed reference/
+descriptor duty. It proves neither point availability nor native-payload
+emptiness, nor absence of an inherited observing handler. The existing checked
+default-entry/caller closure supplies that separate delivery authority; an
+unmarked main or open ingress retains inherited-resume uncertainty.
+Borrowed a1+ cells cannot use this premise. Counted-call overlap compares the
+published packed local/global/argument coordinates, retaining an unknown suffix
+that may include the owned count cell. A sufficient structural whole-value
+proof can avoid a retained query; structural uncertainty does not replace the
+existing whole/native proof path, producer selector or cumulative allowance.
+Complete canonical action domains project writes onto the requested components
+and flag bits. A compound operand's broader may-write envelope is not an
+additional write. Grouped flag writes use their sealed mask; matching
+unrepresented/domain-zero value writes remain unknown. ATTRIBUTES requests
+whole readable status when no explicit flag mask narrows it.
+Genuine alias, unknown, call/handler and cold effects retain their
+separate boundaries. A flags-only write does not clobber an integer snapshot.
+One means proved stability; zero includes unsupported/unknown/invalid input.
+Resource failure remains terminal on the owning analysis. Ordinary point
+readiness is unchanged. Existing passive counters report query calls, logical
+work and visited operations; counts are not CPU shares.
 Ready-state binding/reachability and completed fact getters retain their own
 validation without adding flow usage. Warm-proof, access/kernel and render
 handoffs still settle their budgets before publication or owner replacement.
@@ -1632,17 +1662,70 @@ zero deltas; they are neither proof-query counts nor CPU measurements.
 Scalar storage remains distinct; only checked binding pairs with complete arrival and
 retirement coverage share without a whole-value reset.
 An implicit canonical `windowafter:N` operand is location-sensitive, not merely
-an integer count. Cleanup retains its local anchor and bounded suffix, including
-unseen members, and supplies the allocation kernel's existing window/fixed-anchor
-constraints. Scalar substitutions cannot shift that window independently of its
-actuals or the local/global boundary; unrelated prefix cells remain eligible.
-An unproved finite extent retains that bounded local suffix; it does not claim
-the smallest possible packed window.
+an integer count. Scalar forwarding never substitutes its anchor. The shared
+sparse producer's independent `requestwindow(operation)` / `windowcount(operation)`
+consumer requests only count-integer and binding facts, using original source
+coordinates. It serves both cleanup point selectors without changing their
+requested strategy or retrying another producer. Its source/profile/CFG tuple
+is fixed at factory construction, including before a first query. No callee
+value graph is constructed merely for the count.
+For a window-only request inventory, the existing state producer follows the
+complete backwards CFG predecessor cone of the requested endpoints. Its full
+structural register/alias census and all location semantics remain intact;
+unrelated descendant states and COPY-use indexing are not commissioned.
+Incomplete local destinations or foreign ingress retain the existing complete
+scope, as do ordinary point/COPY request inventories. Unanalyzed descendants
+remain possibly reached. Cone construction, including a refused request,
+shares the producer's cumulative allowance and exact factory tuple.
+The existing default-entry caller cache is derived once after canonical
+descriptor sealing. Exact selected foreign leaves additionally require no
+initializer, preserved callback policy and a known zero observation closure.
+Private/exposed/dynamic/address ingress checks remain; publishing a checked
+private P as data cannot borrow another caller's defaults. The existing coarse
+effect ledger reports passive `accountedwork()` / `accountedbytes()` without
+constructing its ownership inventory. Success, unknown and refusal debit the
+same profile allowance; no incomplete membership or extra budget is published.
+Finite capture requires a defined nonnegative integer in a closed unexposed
+owned BASE, no actual/result alias, exact selected target and initializer-free
+ingress. Canonical ordered preparation must leave count integer/binding intact;
+flags-only preparation is neutral, while a fused clear/swap or unavailable
+capture retains unknown. `-1` means no bound; consumers separately propagate
+producer `limit`/`invalid` rather than treating refusal as free uncertainty.
+The canonical `profile.invocationeffectowned(operation,ordinal)` predicate owns
+the invocation callback/external/call category once. Exact foreign selection
+uses the same predicate as local selection. This is not purity or callback
+absence: actual/result/global/unknown support remains clobbered; only closed
+nonactual storage can survive that invocation path.
+An exact wholly local count supplies the existing allocator's ordered
+anchor-plus-actual group, with distinct cells allowed to relocate together.
+Unknown, negative, escaped or cross-bank extents preserve the original bounded
+suffix and fixed local/global boundary, including unseen members. Ownership,
+metadata and return/resource pins always override finite-window relocation.
+The finite-window placement marker preserves its prior isolated scalar value
+provenance for component deadness. It grants neither resource absence nor cell
+merging. Real binding and physical/return pins clear that provenance; retained
+count/actual reads and complete quiet/all-output/lifetime duties still govern
+every deletion. Allocation continues to place the original group atomically.
+Retained CALL access rows explicitly observe every exact implicit actual's
+whole-value shadow and represented component/status domains. These roots stay
+permanent in surviving-read accounting. Thus movable placement never erases a
+real actual; the count anchor remains its ordinary explicit use.
+Intrinsic failure writes remain distinct from callback/signal delivery. The
+owning SAY/SAYX rows retain unknown delivery but explicitly write no operand,
+component or numeric context intrinsically on failure. Canonical HOST callback,
+external observations and handler effects remain represented. This prevents
+false late descriptor ingress from pinning earlier COPY lifetimes through a
+whole-procedure resource closure; it supplies no general resource-absence fact.
+Count construction, queries and refused partial requests debit the same
+cumulative allowance. Cached bounds are valid only against their exact original
+producer and are discarded when canonical facts are rebuilt.
 The stopped inliner2 experiment's request/CLI integration is closed research,
 not an active baseline tool or a completed general inlining capability. Its
 separate boundary belongs to the [research architecture](../../research/level-l/toolchain/doc/inlining.md).
-Component/count forwarding preserves whole-COPY boundaries until whole-result
-coalescing. Before that terminal batch, the frozen owner supplies binding
+Component forwarding may project a typed read through a whole COPY when its
+exact source component and destination snapshot remain stable. The complete
+COPY stays until ordinary all-output liveness/ownership or whole-result
+coalescing proves its removal. Before that terminal batch, the frozen owner supplies binding
 arrival/retirement eligibility. Mark every coalesced source and actual,
 intermediate and final destination. Late COPY forwarding remains available for
 disjoint receivers/producers/source chains; renamed scalar values receive no
@@ -1661,18 +1744,38 @@ Root/family projection and genuine callback/COPY/binding/lifetime duties remain.
 Canonical liveness/dead cleanup and checked assignment consume effective
 staged operands and retained rows without a third scalar solve. Binding/slot
 identity checks remain invariant because coalescing never rebinds pointers.
-When no value/control/COPY consumer needs a fresh canonical owner, terminal
-deletion/assignment performs one liveness/dead sweep, consumes staged retained
+When no value/control consumer needs a fresh canonical owner, terminal
+transport/deletion/assignment performs one liveness/dead sweep, consumes staged retained
 rows against the exact checked original CFG/profile, and materializes once at
-the end. The original CFG remains a conservative supergraph of quiet deletions.
+the end. A bounded surviving-read census over the same sealed access rows
+allows independently quiet/dead owned writers to retire their ordinary reads
+once and wake affected producers. Zero means no remaining read in that staged
+census, not absence in the original graph. Metadata, observations, edge/boundary
+roots and incomplete/pinned protection remain permanent. Complete component/
+status, quiet/error, ownership and lifetime checks still authorize every removal.
+`neededwithout(operation,domain)` excludes only that active row's own ordinary
+old-value read. A per-domain ordinary-reader XOR identifies the single-reader
+case; count-one and count-zero transitions wake affected writers. Permanent
+roots never cancel, and invalid/stale/refused queries remain needed. This
+supports a stranded read/modify/write row after its downstream reader retires
+without rerunning liveness or weakening its all-output/quietness proof.
+The census prepays a conservative bound for retirement and wakeup work/storage;
+that debit is not a report of completed visits. It adds no dataflow solver.
+The original CFG remains a conservative supergraph of quiet deletions.
 The full `all` revisit schedule is unchanged; no fixed-point dead elimination
 is promised. Tracking actual materialization ensures initial-only deletions
 also reach the checked final output. No liveness cache or second solver is added.
 Higher-demand panels can still require scalar production and repeated canonical
 materialization, and may refuse under the ordinary allowance. The post-link
 consumer neither increases that allowance nor silently retries a smaller panel.
-Selecting `dead assign` is explicit and does not waive a real returned-root,
+Selecting `dead assign` or `dead copies assign` is explicit and does not waive a real returned-root,
 binding, reference, callback or resource obligation encountered by those edits.
+The selected prepared-stream transport consumer removes whole argument/result
+COPY staging, count/status setup and the window reset. Typed scalar commit/merge
+copies, extra layout branches and a larger frame than the independent in-place
+target remain current coalescing/control-layout limits. Preparation remains
+substantial and is accounted separately; the bounded code/runtime result is
+not general optimizer throughput or default-replacement qualification.
 Catalogue accesses use original operand ordinals, with typed TRACE references
 handled as metadata observations.
 

@@ -1515,8 +1515,8 @@ unknownvaluewrite: procedure = .int
  * retains the whole NULL-defined result (including non-I fields/flags).
  * The HOST hand target caches argc before SAY7, then returns that complete
  * value: NULL C; ICOPY C,a0; NULL A; LOAD A,7; ITOS A; SAY A; COPY A,C;
- * RET A. Current unknown native-COPY facts retain the extra whole COPY;
- * removing the dead post-assignment integer transport is independent.
+ * RET A. An independent cached carrier must survive until the post-SAY COPY;
+ * a separate returned carrier is an admitted third-cell allocation cost.
  * The pure connected-chain hand target (alpha-renaming allowed) is NULL C;
  * ICOPY C,a0; NULL A; LOAD A,42; ITOS C; SCOPY g0,C; COPY C,A;
  * ITOS C; SCOPY g1,C; RET 0. The old global string observes argc and
@@ -1528,6 +1528,7 @@ cleanupcontract: procedure = .int
   newdestination = -1; observerid = 0; copyid = 0; globals = 0; expected = 'changed'
   newobserver = -1; newobserverid = 0
   firstcopydestination = -1; firstcopysource = -1; firstcopyid = 0
+  firstnull = -1; secondnull = -1
   returned = -1; counttransports = 0; says = 0
   workcap = .int; shortcap = .int
   preserved = .lltarget..module
@@ -1627,15 +1628,24 @@ cleanupcontract: procedure = .int
       if value.index() = 0 then do; value = item.operand(2); oldobserver = value.index(); observerid = item.id(); end
       else do; value = item.operand(2); newobserver = value.index(); newobserverid = item.id(); end
     end
-    if item.mnemonic() = 'null' then nulls = nulls + 1
+    if item.mnemonic() = 'null' then do
+      nulls = nulls + 1; value = item.operand(1)
+      if nulls = 1 then firstnull = value.index()
+      else if nulls = 2 then secondnull = value.index()
+    end
     if item.mnemonic() = 'setnumdgts' then do
       value = item.operand(1)
       failures = failures + check(value.kind() = 'I' & value.index() = 18,'known GET specializes only its integer consumer')
     end
   end
-  if mode = 0 then failures = failures + check(instructions = 'null icopy setnumdgts ret ' & nulls = 1 & target.procedure(1).locals() = 1,'hand target keeps one complete initialized result and direct a0 transport')
+  if mode = 0 then failures = failures + check(instructions = 'null icopy setnumdgts ret ' & nulls = 1 & target.procedure(1).locals() = 1,'hand target keeps one complete initialized result and direct a0 transport |actual=' || instructions || '|locals=' || target.procedure(1).locals() || '|nulls=' || nulls)
   if mode = 1 then failures = failures + check(instructions = 'null icopy ret ' & nulls = 1 & copies = 0 & target.procedure(1).locals() = 1,'hand target coalesces a complete clean result lifetime')
-  if mode = 2 then failures = failures + check(instructions = 'null load null icopy itos say copy copy ret ' & target.procedure(1).locals() = 3 & copies = 2 & counttransports = 1 & says = 1 & newdestination = newobserver & newobserver = oldobserver & oldobserver = firstcopydestination & olddestination = firstcopysource & firstcopydestination = copysource & copydestination = returned & observerid < firstcopyid & firstcopyid < copyid,'HOST cleanup preserves SAY7 and the cached complete count through unproved whole COPYs while dropping only dead integer transport')
+  if mode = 2 then do
+    hostshape = instructions = 'null load null icopy itos say copy ret ' & target.procedure(1).locals() <= 3 & nulls = 2 & copies = 1 & counttransports = 1 & says = 1
+    hostvalues = firstnull = newdestination & newdestination = newobserver & newobserver = oldobserver & secondnull = olddestination & olddestination = firstcopysource & firstcopysource = copysource & olddestination <> oldobserver
+    hostresult = firstcopydestination = copydestination & copydestination = returned & copydestination <> olddestination & observerid < firstcopyid & firstcopyid = copyid
+    failures = failures + check(hostshape & hostvalues & hostresult,'HOST hand keeps SAY7 and a complete independent argc capture, then copies that value into the returned carrier |actual=' || instructions || '|locals=' || target.procedure(1).locals() || '|copies=' || copies || '|counttransports=' || counttransports || '|says=' || says || '|nulls=' || firstnull || '/' || secondnull || '|new/oldobserver=' || newobserver || '/' || oldobserver || '|newdestination=' || newdestination || '|firstcopydest/source=' || firstcopydestination || '/' || firstcopysource || '|olddestination=' || olddestination || '|copydest/source=' || copydestination || '/' || copysource || '|returned=' || returned || '|order=' || observerid || '/' || firstcopyid || '/' || copyid)
+  end
   if mode = 3 then failures = failures + check(copies = 1 & instructions = 'null icopy null load itos scopy copy itos scopy ret ' & olddestination = oldobserver & oldobserver = copydestination & newdestination = copysource & newobserver = copydestination & observerid < copyid & copyid < newobserverid,'pure hand target observes old and assigned connected values around its required COPY')
   limited = lltargetcleanup..cleanup(reference source,affected,1)
   preserved = limited.result()
@@ -1915,6 +1925,54 @@ projectedentry: procedure = .int
   failures = failures + check(coverage.complete() = 0 & coverage.unresolved() & projected.complete(functions[1],'entry-observation') = 0,'materialized partial witnesses do not become projected coverage')
   return failures
 
+/** Opaque integer snapshot equality needs no literal or native-payload
+ * absence. A real status observer and a real LINK alias retain their duties. */
+componentinterval: procedure = .int
+  arg marked = 1
+  ignored = .int; failures = 0
+  draft = .lltarget..draft('component.interval','fixture:component.interval',0)
+  at = draft.synthetic('integer snapshot, independent flags and alias mutation')
+  body = draft.procedure('main',4,at,'',marked)
+  countcapture = two(body,'icopy',body.reg('r',3),body.reg('a',0),at)
+  ignored = two(body,'load',body.reg('r',0),.lltarget..operand.integer(11),at)
+  ignored = two(body,'link',body.reg('r',2),body.reg('r',0),at)
+  first = two(body,'copy',body.reg('r',1),body.reg('r',0),at)
+  ignored = two(body,'load',body.reg('r',2),.lltarget..operand.integer(99),at)
+  ignored = two(body,'settp',body.reg('r',1),.lltarget..operand.integer(768),at)
+  fields = .object[]
+  fields[1] = body.reg('r',3) as .object; fields[2] = .lltarget..operand.integer(2) as .object
+  fields[3] = body.reg('r',1) as .object; fields[4] = .lltarget..operand.integer(768) as .object
+  ignored = body.emit('loadsettp2',fields,at)
+  last = two(body,'icopy',body.reg('r',3),body.reg('r',1),at)
+  borrowedread = two(body,'icopy',body.reg('r',0),body.reg('a',1),at)
+  ignored = one(body,'ret',.lltarget..operand.integer(0),at)
+  source = draft.finish(); failures = failures + check(source.valid(),'component interval source validates')
+  if source.valid() = 0 then return failures
+  profile = .lltargettransfer..profile(reference source); cfg = .lltargetcfg..graph(reference source,reference profile)
+  if profile.status() <> 'ok' | cfg.status() <> 'ok' then return failures + check(0,'component interval structural owners prepare')
+  fact = profile.ownedtreeeffects(source.procedureid('main')); factstatus = fact.status()
+  flow = .lltargetflow..analysis.contracts(reference source,reference profile,reference cfg)
+  observed = .lltargetflow..analysis.contracts(reference source,reference profile,reference cfg)
+  focus = .llgraphobserve..focus('target.flow','component-interval')
+  recorder = .llgraphobserve..session(focus); ignored = observed.observe(reference recorder,'component-interval')
+  item = source.at(last); value = item.operand(2); catalog = .llrxascatalog..catalog(); mask = catalog.componentmask('I')
+  plain = flow.componentstable(first,last,value,mask,0,reference fact)
+  watched = observed.componentstable(first,last,value,mask,0,reference fact)
+  failures = failures + check(plain = marked & watched = marked & flow.accountingstatus() = 'building' & observed.accountingstatus() = 'building','typed entry admits isolated integer interval; unmarked inherited handler remains unknown without scalar solving ' || marked)
+  failures = failures + check(flow.usedwork() = observed.usedwork() & flow.usedbytes() = observed.usedbytes(),'component interval observer preserves work and bytes')
+  item = source.at(countcapture); ownedcount = item.operand(2)
+  failures = failures + check(flow.componentstable(countcapture,last,ownedcount,mask,0,reference fact) = marked,'owned opaque a0 count snapshot retains its component without scalar solving ' || marked)
+  item = source.at(borrowedread); borrowed = item.operand(2)
+  failures = failures + check(flow.componentstable(countcapture,last,borrowed,mask,0,reference fact) = 0,'borrowed a1 cannot use owned count/slot interval authority')
+  failures = failures + check(flow.componentstable(first,last,value,mask,768,reference fact) = 0,'a real flag observation retains SETTP writes')
+  failures = failures + check(flow.componentstable(first,last,value,catalog.componentmask('attributes'),0,reference fact) = 0,'whole status component demand retains canonical grouped flag writes')
+  item = source.at(first); alias = item.operand(2)
+  failures = failures + check(flow.componentstable(first,last,alias,mask,0,reference fact) = 0,'actual alias mutation is not a closed owned interval')
+  failures = failures + check(flow.componentstable(-1,last,value,mask,0,reference fact) = 0 & flow.componentstable(first,last,value,catalog.componentmask('all') * 2 + 1,0,reference fact) = 0,'invalid coordinates and component masks publish no interval proof')
+  limited = .lltargetflow..analysis.contracts(reference source,reference profile,reference cfg,0,1)
+  failures = failures + check(limited.componentstable(first,last,value,mask,0,reference fact) = 0 & limited.accountingstatus() = 'limit','bounded interval refusal cannot start scalar production or grant a proof')
+  return failures
+
 main: procedure = .int
   failures = 0; ignored = .int; i = .int; normaledge = .int; beforeedge = .int; partialedge = .int; afteredge = .int
   haswitness = 0
@@ -2085,7 +2143,7 @@ main: procedure = .int
   failures = failures + unknownvaluewrite() + projectedentry()
   failures = failures + cleanupcontract(0) + cleanupcontract(1) + cleanupcontract(2) + cleanupcontract(3)
   failures = failures + cleanupcapabilities()
-  failures = failures + componentcleanup()
+  failures = failures + componentcleanup() + componentinterval() + componentinterval(0)
   failures = failures + cleanupprotocol(0) + cleanupprotocol(1) + cleanupprotocol(2) + cleanupprotocol(3)
   if failures = 0 then say 'TARGET_FLOW|failures=0'
   else say 'TARGET_FLOW|failures=' || failures

@@ -99,14 +99,17 @@ Debug producers does not establish Release producer speed. The runner copies
 one fixture/compiler/capture/library cohort, compiles the provider and caller
 once, assembles with ordinary native optimization, and links the same object
 inputs off/on. Only `CREXX_L_INLINER_HOT=0/llf1/3` selects the prepared hot call;
-the normal provider and source/TRACE records remain.
+the normal provider and source/TRACE records remain. The G producer's synthetic
+`$MAIN` wrapper and the independent hand entry use the existing
+`.entry=program-default` startup contract.
 
 Append `--cleanup-image "$PWD/cmake-build-debug/langtools/rxas/llrxaspost-command-linked.rxbin"`
 to include the shared post-link cleanup arm. Repeated `--cleanup-provider ABS`
-arguments supply any matching runtime providers. `--cleanup-capabilities 'dead assign'`
-selects the existing cleanup groups explicitly; omission retains the generic
-`all` default. The shared CLI validates this selector, which is recorded in
-`method.txt`. The command receives the exact
+arguments supply any matching runtime providers. For the transport-cleanup
+comparison, also append `--cleanup-capabilities 'dead copies assign'`.
+`dead assign` remains the deletion/assignment control; omitting the selector
+retains the generic `all` default. The shared CLI validates this selector, which
+is recorded in `method.txt`. The command receives the exact
 `on.rxbin` image and uses `TOOLS/linker/llrxaspost-image` plus the ordinary
 assembler to replace only the selected `llf1` body. It retains the linked cohort
 and ordinary 1M-work/64MiB limits; cleanup cost is a separate stage. A refusal

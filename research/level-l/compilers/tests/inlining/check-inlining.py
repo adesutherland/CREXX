@@ -61,6 +61,11 @@ def main():
             assembly = work / (name + '.rxas')
             run([tool(args.vm), compiler, '-a', *([] if inline else ['-n']),
                  '-i', runtime, '-o', assembly, source])
+            # Only the language-owned fresh executable wrapper has VM entry
+            # defaults; ordinary procedures and provider graphs stay callable.
+            headers = re.findall(r'^(\w+)\(\)([^\n]*)', assembly.read_text(encoding='utf-8'), re.M)
+            for procedure, attributes in headers:
+                assert ('.entry=program-default' in attributes) == (procedure == 'main'), (procedure, attributes)
             run([tool('rxas'), '-n', assembly])
             return assembly
 
