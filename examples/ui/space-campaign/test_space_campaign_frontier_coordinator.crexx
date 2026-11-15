@@ -39,6 +39,43 @@ previous_record = previous.journal_record()
 call check(restore_frontier_coordinator(previous_record).journal_record() = previous_record, "version-six journal changed before courier-duty upgrade")
 call check(previous.activate_policy_v7() = 1, "version-six journal could not adopt courier duty policy")
 call check(restore_frontier_coordinator(previous.journal_record()).journal_record() = previous.journal_record(), "courier duty marker did not replay")
+previous = .frontier_coordinator(0, "", "", 7)
+previous_record = previous.journal_record()
+call check(restore_frontier_coordinator(previous_record).journal_record() = previous_record, "version-seven journal changed before command charter upgrade")
+call check(previous.activate_policy_v8() = 1, "version-seven journal could not adopt command charters")
+call check(restore_frontier_coordinator(previous.journal_record()).journal_record() = previous.journal_record(), "command charter marker did not replay")
+old_charter = .frontier_coordinator(0, "", "", 7)
+call check(old_charter.begin_turn() = 1, "older command policy opening unavailable")
+old_request = old_charter.request(old_charter.decision_ticket(1))
+call check(pos("Command charter:", jsonget(old_request, "prompt")) = 0, "older command policy changed before upgrade")
+
+charter_campaign = .frontier_coordinator(0, "", "", 8)
+charter_index = .int; charter_ticket = .int; charter_request = .string
+call check(charter_campaign.begin_turn() = 1, "charter opening unavailable")
+do charter_index = 1 to charter_campaign.decision_count()
+  charter_ticket = charter_campaign.decision_ticket(charter_index)
+  charter_request = charter_campaign.request(charter_ticket)
+  call check(pos("Command charter: set the operational purpose", jsonget(charter_request, "prompt")) > 0, "headquarters charter missing from actual prompt")
+  charter_order = '{"orders":[{"squadron":3,"mission":"survey","destination":4,"reason":"Survey the near claim"}]}'
+  if charter_index = 2 then charter_order = '{"orders":[{"squadron":4,"mission":"survey","destination":3,"reason":"Survey the central claim"}]}'
+  call check(charter_campaign.accept_response(charter_ticket, jsonget(charter_request, "attempt") as .int, charter_order) = 1, "charter opening decision refused")
+end
+call check(charter_campaign.tick() = 1 & charter_campaign.resolving(), "charter opening did not reach the first officer turn")
+seen_commodore = 0; seen_captain = 0
+do charter_index = 1 to charter_campaign.decision_count()
+  charter_ticket = charter_campaign.decision_ticket(charter_index)
+  charter_request = charter_campaign.request(charter_ticket)
+  charter_prompt = jsonget(charter_request, "prompt")
+  if pos("You are the travelling commodore", charter_prompt) > 0 then do
+    seen_commodore = seen_commodore + 1
+    call check(pos("Command charter: translate HQ purpose", charter_prompt) > 0 & pos("Command charter: execute the latest", charter_prompt) = 0, "commodore prompt has the wrong charter")
+  end
+  if pos("You are this ship's captain", charter_prompt) > 0 then do
+    seen_captain = seen_captain + 1
+    call check(pos("Command charter: execute the latest delivered duty", charter_prompt) > 0 & pos("Command charter: translate HQ purpose", charter_prompt) = 0, "captain prompt has the wrong charter")
+  end
+end
+call check(seen_commodore > 0 & seen_captain > 0, "first officer turn omitted command roles")
 
 report_book = .frontier_report_ledger()
 urgent_receipt = '{"post":"formation-1","officer_id":"commodore-old","packet":{"id":7,"id_scope":"post","receipt_post":3,"from":7,"kind":"captain_report","author_officer":"captain-7","observed_tick":1,"dispatched_tick":2,"received_tick":3,"text":"Hostile contact observed","report_sources":[]},"attention":"critical","attention_reason":"Enemy sighted"}'

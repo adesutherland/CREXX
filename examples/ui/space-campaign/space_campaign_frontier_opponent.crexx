@@ -91,7 +91,10 @@ league_decision: procedure = .int
   arg client = .frontier_client, staff = .frontier_staff_client, view = .string, provider = .string, model = .string, timeout_ms = .int
   result = .string
   briefing = jsonget(view, "briefing")
-  instruction_prompt = "You command the League in The Three Claims. Use only this side briefing and its dated evidence. Decide what question or instruction to give your staff now. Return one JSON object with instruction (1-512 characters) and brief reason. Preserve your forces while contesting Union catalyst production and transport. Do not claim current remote positions from old reports. Side briefing: " || substr(briefing, 1, min(24000, length(briefing)))
+  chat_reply = client.request("chat.page", '{"before":0,"limit":12}')
+  if jsonget(chat_reply, "status") \= "ok" then return league_problem("private command history")
+  instruction_prompt = "You command the League in The Three Claims. Use only this side briefing and its dated evidence. Command charter: set campaign priorities, allocate scarce ships and supplies, keep a reasoned reserve, and delegate local tactics to commodores. Dispose of material reports by acting, inquiring, supporting or explicitly withholding action for an operational reason. Continue the strategy visible in your private orders and staff conversation; change it when new evidence warrants. A sent order does not prove arrival. Decide what question or instruction to give your staff now. Return one JSON object with instruction (1-512 characters) and brief reason. Preserve your forces while contesting Union catalyst production and transport. Do not claim current remote positions from old reports. Side briefing: " || substr(briefing, 1, min(24000, length(briefing)))
+  instruction_prompt = instruction_prompt || " Recent side-private command conversation: " || left(jsonget(chat_reply, "result"), 5000)
   answer = league_json(league_model(provider, model, timeout_ms, instruction_prompt))
   if answer = "" then return league_problem("commander instruction format or provider")
   instruction = jsonget(answer, "instruction")

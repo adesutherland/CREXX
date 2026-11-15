@@ -8,6 +8,9 @@ import space_campaign_frontier_client_ui
 
 client = .frontier_client("127.0.0.1", 1, "union-ui-background-test", 1000)
 staff = .frontier_staff_client(client)
+staff_prompt = staff.make_prompt('[]')
+call check(pos("Staff charter: maintain the commander's", staff_prompt) > 0, "client staff prompt omitted the command charter")
+call check(pos("only the commander may approve dispatch", staff_prompt) > 0, "client staff charter granted current dispatch authority")
 feature = .frontier_client_feature(client, staff)
 ready = feature.update(.uimessage("ui.ready", .uipayload()))
 seen_clock = 0; seen_request = 0

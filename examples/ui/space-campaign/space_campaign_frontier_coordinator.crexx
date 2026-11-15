@@ -519,6 +519,7 @@ frontier_coordinator: class
   _courier_policy = .int
   _courier_duty_policy = .int
   _model_defaults_policy = .int
+  _charter_policy = .int
   _held_ticket = .int[]
   _held_attempt = .int[]
   _conversation = .frontier_conversation
@@ -624,7 +625,7 @@ frontier_coordinator: class
   _client_chat_count = .int[]
 
   *: factory
-    arg variant = .int, contacts = .string, scenario = "", policy_version = 7
+    arg variant = .int, contacts = .string, scenario = "", policy_version = 8
     local = .string
     _game = .frontier_campaign(variant)
     if scenario \= "" then do
@@ -649,6 +650,7 @@ frontier_coordinator: class
     _courier_policy = policy_version >= 6
     _courier_duty_policy = policy_version >= 7
     _model_defaults_policy = policy_version >= 7
+    _charter_policy = policy_version >= 8
     if _courier_policy then rc = _game.enable_urgent_courier()
     _conversation = .frontier_conversation()
     _staff_conversation = .frontier_conversation()
@@ -756,6 +758,12 @@ frontier_coordinator: class
     _courier_duty_policy = 1
     _model_defaults_policy = 1
     rc = _journal.append("policy_v7", '{"version":7}')
+    return 1
+
+  activate_policy_v8: method = .int
+    if _charter_policy then return 1
+    _charter_policy = 1
+    rc = _journal.append("policy_v8", '{"version":8}')
     return 1
 
   /* Replayed as an ordinary command, before any new process emits an effect.
@@ -2102,6 +2110,7 @@ frontier_coordinator: class
     if _current_role = 1 then do
       role_input = model_input_window(_inputs[slot], 8)
       prompt = "You are the League headquarters commander. Use only your side's received briefing. "
+      if _charter_policy then prompt = prompt || "Command charter: set the operational purpose and priorities across claims, allocate limited ships and supplies, retain a reasoned reserve, and give travelling commodores freedom to act within your intent. For each material report, decide whether to act, inquire, support or deliberately defer with an operational reason; a summary is not a disposition. State the evidence date and uncertainty in your reason. A sent order does not prove delivery. "
       prompt = prompt || "Return one JSON object, no Markdown: "
       prompt = prompt || '{"reason":"operational judgment","orders":[{"squadron":3,"mission":"survey","destination":4,"reason":"intent and limits"}]}. '
       prompt = prompt || "Use your own formations in the briefing; at most one opening order in this decision; mission hold, survey, mine, defend, haul, withdraw, reinforce or raid; "
@@ -2115,6 +2124,7 @@ frontier_coordinator: class
       role_input = model_input_window(_inputs[slot], 12)
       if _report_policy then role_input = model_input_window(_inputs[slot], 10)
       prompt = "You are the travelling commodore of this squadron. Use only your delivered orders, inbox and flagship state. "
+      if _charter_policy then prompt = prompt || "Command charter: translate HQ purpose into distinct ship duties and choose local action without waiting for a reply when the situation changes. Balance the claim, escort and courier needs against fuel, ammunition and damage; preserve a viable force. Forward material enemy contact and reinforcement need through the normal route promptly. Record which local observation or delivered order supports your decision and what would make you reconsider. You may decide tactics locally; do not assume HQ knows until a report arrives. "
       prompt = prompt || 'Return one JSON object, no Markdown: {"directives":[],"report_handling":[]}. '
       prompt = prompt || 'When command.id is nonzero and order_handling.status is provisional, act on newly delivered HQ intent now: issue a directive to at least one listed member; for a hold mission you may explicitly adopt the existing dispositions with order_handling; or record inquiry, inability or suspension with an outward message explaining the delay. An unexplained empty directives list is rejected for correction in this same tick. Choose which ships to task and which to retain or protect; you command the formation locally. Each directive has ship,parent_order_id,parent_version,duty,mission,destination,ammunition_reserve,preservation_threshold,reporting_triggers,context_refs,reason. Match command.id/version exactly. Duties hold/escort/survey/transport/courier/defend/raid/haul/withdraw/reinforce; reserve 0-12; preservation threshold 1-3; unique nonempty reporting triggers arrival/damage/contact/mission/scheduled. Select context_refs only from command.disclosures allowed for that ship; never copy raw HQ intent or another ship directive into private context. '
       prompt = prompt || "Mission hold, survey, mine, defend, haul, withdraw, reinforce or raid. Use a listed frontier site; withdraw names your own home system. "
@@ -2128,6 +2138,7 @@ frontier_coordinator: class
       role_input = model_input_window(_inputs[slot], 12)
       if _report_policy then role_input = model_input_window(_inputs[slot], 10)
       prompt = "You are this ship's captain. Use only the ship state, received orders and messages, local contacts and diary. "
+      if _charter_policy then prompt = prompt || "Command charter: execute the latest delivered duty and its purpose, exercise local judgment over course and posture, conserve finite fuel and ammunition, and preserve the hull unless the mission warrants risk. A real courier assignment takes precedence over an older survey or hold plan. Report new contact, material damage, mission completion or inability to the commodore; continue lawful action while a reply travels. Give a concise reason grounded in what this ship actually observed or received. "
       prompt = prompt || 'Return one JSON object, no Markdown: {"course":"hold","posture":"scan","destination":0,"target":0,"reason":"decision and constraint","report":""}. '
       prompt = prompt || "Course hold, inward, outward or jump; posture scan, quiet, screen, engage or evade. "
       prompt = prompt || _game.captain_help(ship, "actions") || " "
@@ -3068,6 +3079,7 @@ frontier_coordinator: class
         when kind = "policy_v5" then rc = activate_policy_v5()
         when kind = "policy_v6" then rc = activate_policy_v6()
         when kind = "policy_v7" then rc = activate_policy_v7()
+        when kind = "policy_v8" then rc = activate_policy_v8()
         when kind = "retry_after_restart" then rc = retry_after_restart(1)
         when kind = "staff_restarted" then request_text = retry_staff_after_restart()
         when kind = "staff_request" then request_text = staff_request(jsonget(data, "text"), jsonget(data, "reply_to") as .int, jsonget(data, "revise_id") as .int, jsonget(data, "revise_revision") as .int)

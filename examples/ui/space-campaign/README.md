@@ -655,6 +655,33 @@ The first playable should establish these observable behaviours:
     error. Check a single contact, bundled contacts, one-tick
     deferral, a second deferral refusal, routine-report discretion and replay
     of saves written before and after the rule takes effect.
+51. Every model-backed command role has an explicit, short charter in its
+    actual decision prompt: headquarters sets priorities, allocates resources
+    and disposes of material reports; staff dates evidence, offers feasible
+    choices and drafts the complete instructed set without issuing it;
+    commodores translate intent into ship duties and act locally; captains
+    execute delivered duties, preserve their ships and report material changes.
+    Each role distinguishes observed facts from inference, states the reason
+    for a consequential choice, and acts within its own authority and
+    information. Both client-side staffs use the same charter, and the Union
+    test player and League commander receive equivalent HQ duties. A prompt
+    change to journalled officer decisions is versioned so older saves replay
+    their original policy. Check role-specific prompt presence and separation,
+    one valid decision under the new policy, and old-journal replay.
+52. An optional paced delegation mode may let a player's staff act when the
+    player misses a headquarters decision deadline. The player first grants a
+    bounded standing mandate: campaign priorities, protected reserves,
+    permitted order types and escalation limits. At the deadline, a side-bound
+    headless staff client uses only that side's received briefing, private
+    conversation, prior approved orders and mandate to propose and issue a
+    reasonable decision through the normal proposal and receipt path. The
+    server arbitrates a single winner between a timely player command and the
+    delegated command, records authority, evidence cutoff, reason and timing,
+    and rejects stale or duplicate issue. Undelivered orders remain uncertain;
+    the staff cannot consult referee truth. If no mandate or staff response
+    exists, existing delivered standing orders continue and the paced game
+    follows its configured hold/fallback policy without freezing. Check missed
+    and near-deadline turns, reconnect, replay, revocation and both sides.
 
 ### The Three Claims: expanded campaign contract
 
@@ -1206,15 +1233,12 @@ packet's text remains with the referee; a courier sees its routing header and
 the addressee sees the text only after delivery. The deterministic captain
 policies do not yet choose these packet operations.
 
-The [agent skill](skills/space-campaign-agents/SKILL.md) defines the public
-player, staff and captain action contract. The [captain action reference](skills/space-campaign-agents/references/captain-actions.md)
-gives the exact packet and movement proposal shapes. A ship order DSL can later
-compile standing orders into these proposals without changing the referee's
-admission checks.
-The [SO1 standing-order draft](skills/space-campaign-agents/references/standing-orders.md)
-now names mission, engagement discretion, ammunition reserve, withdrawal and
-reporting triggers within the present 160-character packet limit. It is a
-model-policy contract, not yet a referee-enforced doctrine. The fixture names
+The [agent skill](skills/space-campaign-agents/SKILL.md) gives the current
+headquarters, staff, commodore and captain charters and information boundaries.
+Its First Prospect references record the earlier three-system prototype;
+current action and packet admission are owned by the campaign implementation.
+A ship order DSL can later compile standing orders into these proposals without
+changing the referee's admission checks. The fixture names
 each hull and captain, Vale and Voss Squadrons after their commodores, and a
 ranked operations officer for each staff. Stable IDs continue to own orders
 and replay. The trusted witness includes both sides' order status and baseline
@@ -1650,6 +1674,8 @@ playable's acceptance conditions. The development sequence is:
 | SC-STEP33 | Extend the shared UI contracts and ANSI/browser projections for responsive groups, decks, documents, collections, composer and presentation observations; replace the game menus with the side-bound chat workspace. Serve 32-33, 37 and 48. | done for shared ANSI and semantic projection development slice; hosted browser client and human acceptance open |
 | SC-STEP34 | Run focused server/client/role/resize checks, a witnessed LLM player journey and a human game; put newly received dated reports before the witness player's long briefing, require fresh staff consultation, permit bounded follow-up dialogue and acknowledge reviewed alerts; bound live candidate validation, side-read projection and replay cost so a long campaign remains responsive; make interrupted startup close safely; then complete the previously open campaign and host acceptance gates at the agreed milestone. Serve 25-33, 39-49. | in progress: cREXX LLM witness reached tick 51 and reacted to eight received reports with two dispatched inquiries; side polling, asynchronous client requests, interrupted-startup closure and midturn recovery repaired locally; long replay/resource cost, intermittent native VM crash diagnosis, human play and full campaign/host gates remain open |
 | SC-STEP35 | Require prompt source-preserving commodore forwarding of actionable hostile-contact reports, permit one short reasoned deferral and bundling, and version this rule together with the queued-step repair so old journals still replay exactly. At the model boundary, fill omitted neutral report fields while keeping missing sources, invalid references, urgent disposition and dispatch text as real errors. Let urgent packets take a scout courier before survey completion; make its courier duty supersede an older survey or hold plan when movement is legal, with same-tick correction and bounded fallback. Ordinary traffic retains survey priority. Version these repairs for replay. Check valid and refused dispositions, physical dispatch, courier movement, and restart across the policy change. Serves 24, 38, 40 and 50. | done for local development slice: focused dispositions and replay passed; the live urgent packets left by scout, reached HQ at tick 45, and prompted Union inquiries at tick 50; campaign and human acceptance remain open |
+| SC-STEP36 | Add concise role charters to the actual HQ, staff, commodore and captain model prompts, align the maintained agent skill, and version coordinator prompt changes for saved campaigns. Review the frozen role inputs and one representative prompt for each role, then run focused prompt, decision and replay checks without expanding to full campaign QA. Serves 17, 38, 47 and 51. | done for local development slice: version-eight officer prompts, shared client staff charter, both headless HQ charters, focused prompt/decision/replay checks; live model behaviour and human acceptance remain open |
+| SC-STEP37 | Add an optional paced staff-delegation mode with explicit player mandate, a client-side headless staff worker, deadline arbitration and journalled authority/evidence. Keep the present turn-based mode unchanged; qualify missed, simultaneous, revoked, disconnected and replayed decisions before enabling delegation in multiplayer. Serves 47 and 52. | todo |
 
 SC-STEP28 also owns the bounded linked-game resource screen at agreed acceptance.
 The maintained long frontier regression exceeded the development check's
