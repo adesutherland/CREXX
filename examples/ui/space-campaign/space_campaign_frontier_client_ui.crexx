@@ -215,10 +215,12 @@ frontier_client_session: procedure = .uisession
     rc = session.register_event("campaign." || action || ".requested")
     rc = session.register_command(.uicommand("campaign." || action, action, "root", "campaign." || action || ".requested", ""))
   end
-  rc = session.register_event("campaign.staff.interpreted", '{"response":{"type":"string","required":true,"maxLength":8192}}', "completion")
-  rc = session.register_effect("campaign.staff.interpret", "campaign.llm", '{"prompt":{"type":"string","required":true,"maxLength":32768}}', "campaign.staff.interpreted")
+  rc = session.register_event("campaign.staff.consulted", '{"result":{"type":"string","required":true}}', "completion")
+  rc = session.register_effect("campaign.staff.consult", "campaign.llm", '{"instruction":{"type":"string","required":true,"maxLength":512},"revise_id":{"type":"integer","required":true},"revise_revision":{"type":"integer","required":true}}', "campaign.staff.consulted")
   rc = session.register_event("campaign.clock.pulsed", "{}", "completion")
   rc = session.register_effect("campaign.clock.wait", "campaign.clock", "{}", "campaign.clock.pulsed")
+  rc = session.register_event("campaign.client.replied", '{"kind":{"type":"string","required":true},"response":{"type":"string","required":true}}', "completion")
+  rc = session.register_effect("campaign.client.request", "campaign.client", '{"kind":{"type":"string","required":true},"payload":{"type":"string","required":true},"command_id":{"type":"string","required":true}}', "campaign.client.replied")
   return session
 
 frontier_client_feature: class implements .uicomponent
@@ -244,6 +246,13 @@ frontier_client_feature: class implements .uicomponent
   _review_id = .string
   _review_text = .string
   _review_seen = .int
+  _net_kind = .string[]
+  _net_payload = .string[]
+  _net_id = .string[]
+  _net_head = .int
+  _net_tail = .int
+  _net_busy = .int
+  _net_active = .string
 
   *: factory
     arg client = .frontier_client, staff = .frontier_staff_client
@@ -254,10 +263,48 @@ frontier_client_feature: class implements .uicomponent
     _chat_before = 0; _chat_stack_count = 0
     _docket_active = "hq.orders"; _region_active = "hq.chat"
     _review_id = ""; _review_text = ""; _review_seen = 1
+    _net_head = 1; _net_tail = 0; _net_busy = 0; _net_active = ""
     return
 
+  queue_request: method = .void
+    arg kind = .string, payload = "{}", command_id = ""
+    if wordpos(kind, "snapshot events chat.page") > 0 then do
+      if _net_busy & _net_active = kind then return
+      do item = _net_head to _net_tail
+        if _net_kind[item] = kind then return
+      end
+    end
+    if _net_tail - _net_head >= 15 then do
+      _notice = "Headquarters request queue is full; try again shortly."
+      return
+    end
+    _net_tail = _net_tail + 1
+    _net_kind[_net_tail] = kind; _net_payload[_net_tail] = payload
+    _net_id[_net_tail] = command_id
+    return
+
+  finish: method = .uieffects
+    arg effects = .uieffects
+    if _net_busy | _net_head > _net_tail then return effects
+    body = .uipayload()
+    _net_active = _net_kind[_net_head]
+    call body.put_text("kind", _net_active)
+    call body.put_text("payload", _net_payload[_net_head])
+    call body.put_text("command_id", _net_id[_net_head])
+    _net_head = _net_head + 1
+    if _net_head > _net_tail then do
+      _net_head = 1; _net_tail = 0
+    end
+    _net_busy = 1
+    call effects.add(.uimessage("campaign.client.request", body, "root", "effect"))
+    return effects
+
   refresh: method = .void
-    reply = _client.request("snapshot")
+    call queue_request("snapshot")
+    return
+
+  apply_snapshot: method = .void
+    arg reply = .string
     if jsonget(reply, "status") \= "ok" then do
       _notice = "Headquarters link unavailable: " || jsonget(reply, "code") || ". Refresh to reconnect."
       return
@@ -273,8 +320,7 @@ frontier_client_feature: class implements .uicomponent
       end
       _alert_latest = max(_alert_latest, latest)
     end
-    page = _client.request("chat.page", '{"before":' || _chat_before || ',"limit":4}')
-    if jsonget(page, "status") = "ok" then _chat = jsonget(page, "result")
+    call queue_request("chat.page", '{"before":' || _chat_before || ',"limit":4}')
     proposal = jsonget(_snapshot, "proposal")
     id = ""
     if jsontype(proposal, "") = "object" & jsonget(proposal, "status") = "ready" then
@@ -296,12 +342,7 @@ frontier_client_feature: class implements .uicomponent
       call refresh()
       return
     end
-    events = _client.request("events", '{"after":' || _cursor || ',"limit":8}')
-    if jsonget(events, "status") \= "ok" then do
-      _notice = "Headquarters link interrupted. Refresh to reconnect."
-      return
-    end
-    if (jsonget(events, "result.latest_cursor") as .int) > _cursor then call refresh()
+    call queue_request("events", '{"after":' || _cursor || ',"limit":8}')
     return
 
   clock_wait: method = .uieffects
@@ -311,27 +352,51 @@ frontier_client_feature: class implements .uicomponent
     _clock_pending = 1
     return effects
 
-  staff_effect: method = .uieffects
-    arg prompt = .string
+  consult_effect: method = .uieffects
+    arg instruction = .string, revise_id = .int, revise_revision = .int
     effects = .uieffects()
     body = .uipayload()
-    call body.put_text("prompt", prompt)
-    call effects.add(.uimessage("campaign.staff.interpret", body, "root", "effect"))
+    call body.put_text("instruction", instruction)
+    call body.put_integer("revise_id", revise_id)
+    call body.put_integer("revise_revision", revise_revision)
+    call effects.add(.uimessage("campaign.staff.consult", body, "root", "effect"))
     return effects
 
   update: method = .uieffects
     arg event = .uimessage
-    payload = .string; receipt = .string
+    payload = .string; receipt = .string; result = .string; panel = .string
     effects = .uieffects()
     name = event.name()
     if name = "ui.ready" then do
       call refresh()
-      return clock_wait()
+      return finish(clock_wait())
     end
     if name = "campaign.clock.pulsed" then do
       _clock_pending = 0
       call poll()
-      return clock_wait()
+      return finish(clock_wait())
+    end
+    if name = "campaign.client.replied" then do
+      _net_busy = 0; _net_active = ""
+      kind = event.body().text("kind")
+      receipt = event.body().text("response")
+      select
+        when kind = "snapshot" then call apply_snapshot(receipt)
+        when kind = "chat.page" then do
+          if jsonget(receipt, "status") = "ok" then _chat = jsonget(receipt, "result")
+        end
+        when kind = "events" then do
+          if jsonget(receipt, "status") \= "ok" then _notice = "Headquarters link interrupted. Refresh to reconnect."
+          else if (jsonget(receipt, "result.latest_cursor") as .int) > _cursor then call refresh()
+        end
+        otherwise do
+          if jsonget(receipt, "status") = "ok" then _notice = "Headquarters accepted " || kind || "."
+          else if jsonget(receipt, "code") = "transport_error" then _notice = "Headquarters reply unavailable for " || kind || "; outcome unknown. Checking the board."
+          else _notice = "Headquarters refused " || kind || ": " || jsonget(receipt, "result.error")
+          call refresh()
+        end
+      end
+      return finish(effects)
     end
     if name = "widget.value.changed" | name = "widget.value.committed" then do
       if event.body().text("node") = "hq.composer" then _draft = event.body().text("value")
@@ -363,40 +428,32 @@ frontier_client_feature: class implements .uicomponent
           revise_id = jsonget(active, "id") as .int
           revise_revision = jsonget(active, "revision") as .int
         end
-        request = _staff.consult(_draft, 0, revise_id, revise_revision)
-        if jsonget(request, "status") \= "request" then _notice = "Staff consultation unavailable: " || jsonget(request, "code")
-        else do
-          _sent_draft = _draft; _staff_pending = 1
-          _chat_before = 0; _chat_stack_count = 0
-          _notice = "Staff is considering the message; the game clock remains independent."
-          call refresh()
-          return staff_effect(jsonget(request, "prompt"))
-        end
+        _sent_draft = _draft; _staff_pending = 1
+        _chat_before = 0; _chat_stack_count = 0
+        _notice = "Staff is considering the message; the game clock remains independent."
+        return finish(consult_effect(_draft, revise_id, revise_revision))
       end
     end
-    else if name = "campaign.staff.interpreted" then do
+    else if name = "campaign.staff.consulted" then do
       if _staff_pending then do
-        result = _staff.accept(event.body().text("response"))
-        if jsonget(result, "status") = "request" then return staff_effect(jsonget(result, "prompt"))
+        result = event.body().text("result")
         _staff_pending = 0
         if jsonget(result, "status") = "reply" then do
           if _draft = _sent_draft then _draft = ""
           panel = jsonget(result, "response.display.panel")
           if panel = "disposition" then _region_active = "hq.disposition"
           else if wordpos(panel, "orders reports alerts") > 0 then do
-            _region_active = "hq.dockets"
-            _docket_active = "hq." || panel
+            _region_active = "hq.dockets"; _docket_active = "hq." || panel
           end
           _notice = "Staff answered."
           if jsonget(result, "proposal") \= "null" then _notice = "Staff proposed orders. Read the exact proposal before approval."
         end
-        else _notice = "Staff reply could not be admitted: " || jsonget(result, "code")
+        else _notice = "Staff consultation unavailable: " || jsonget(result, "code")
         call refresh()
       end
     end
     else if name = "ui.effect.failed" then do
       if _staff_pending then do
-        call _staff.cancel()
         _staff_pending = 0
         _notice = "Staff model unavailable. Your draft remains in the composer; retry when ready."
       end
@@ -409,10 +466,8 @@ frontier_client_feature: class implements .uicomponent
         type = "proposal.approve"
         if name = "campaign.discard.requested" then type = "proposal.discard"
         payload = '{"id":' || jsonget(proposal, "id") || ',"revision":' || jsonget(proposal, "revision") || '}'
-        receipt = _client.request(type, payload, rxid..uuid4())
-        if jsonget(receipt, "status") = "ok" then _notice = "Proposal " || jsonget(receipt, "result.status") || "."
-        else _notice = "Proposal refused: " || jsonget(receipt, "code")
-        call refresh()
+        call queue_request(type, payload, rxid..uuid4())
+        _notice = "Sending proposal decision to headquarters."
       end
     end
     else if wordpos(name, "campaign.step.requested campaign.pause.requested campaign.resume.requested") > 0 then do
@@ -420,9 +475,8 @@ frontier_client_feature: class implements .uicomponent
       if name = "campaign.pause.requested" then operation = "clock.pause"
       if name = "campaign.resume.requested" then operation = "clock.resume"
       payload = '{"revision":' || jsonget(_snapshot, "clock.revision") || '}'
-      receipt = _client.request(operation, payload, rxid..uuid4())
-      if jsonget(receipt, "status") \= "ok" then _notice = "Clock request refused: " || jsonget(receipt, "code")
-      call refresh()
+      call queue_request(operation, payload, rxid..uuid4())
+      _notice = "Sending clock request to headquarters."
     end
     else if name = "campaign.refresh.requested" then call refresh()
     else if name = "campaign.acknowledge.requested" then do
@@ -431,10 +485,8 @@ frontier_client_feature: class implements .uicomponent
       else if jsonget(alert, "acknowledged") = "true" then _notice = "That alert is already acknowledged."
       else do
         payload = '{"id":' || jsonget(alert, "id") || ',"revision":' || jsonget(alert, "revision") || '}'
-        receipt = _client.request("alerts.ack", payload, rxid..uuid4())
-        if jsonget(receipt, "status") = "ok" then _notice = "Alert acknowledged; staff and headquarters can continue."
-        else _notice = "Alert acknowledgement refused: " || jsonget(receipt, "code")
-        call refresh()
+        call queue_request("alerts.ack", payload, rxid..uuid4())
+        _notice = "Sending alert acknowledgement."
       end
     end
     else if name = "campaign.older_chat.requested" then do
@@ -454,7 +506,7 @@ frontier_client_feature: class implements .uicomponent
       end
     end
     else if name = "ui.close.requested" then call effects.add(.uimessage("ui.close", .uipayload(), event.target(), "effect"))
-    return effects
+    return finish(effects)
 
   view: method = .uiview
     result = .uiview_impl("The Three Claims | Headquarters")
@@ -463,9 +515,13 @@ frontier_client_feature: class implements .uicomponent
     label = "Union"
     if side = "2" then label = "League"
     mode = jsonget(_snapshot, "clock.mode")
-    clock = "Tick " || jsonget(_snapshot, "tick") || " | " || mode
-    if jsonget(_snapshot, "clock.running") = "true" then clock = clock || " | running"
-    else clock = clock || " | paused"
+    clock = "Link unavailable"
+    if _notice = "Connecting to headquarters." then clock = "Connecting"
+    if _snapshot \= "" then do
+      clock = "Tick " || jsonget(_snapshot, "tick") || " | " || mode
+      if jsonget(_snapshot, "clock.running") = "true" then clock = clock || " | running"
+      else clock = clock || " | paused"
+    end
     open_alerts = 0
     do index = 1 to jsoncount(_snapshot, "alerts.alerts")
       if jsonget(_snapshot, "alerts.alerts[" || index || "].acknowledged") = "false" then open_alerts = open_alerts + 1

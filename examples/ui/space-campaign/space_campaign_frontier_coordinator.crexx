@@ -1,6 +1,6 @@
 /* UI-free campaign decisions. Referee and private journal remain host-owned. */
 options levelg
-namespace space_campaign_frontier_coordinator expose frontier_coordinator restore_frontier_coordinator build_campaign_history ingest_campaign_history
+namespace space_campaign_frontier_coordinator expose frontier_coordinator restore_frontier_coordinator build_campaign_history ingest_campaign_history frontier_urgent_report_feedback frontier_report_action_defaults
 import rxfnsb
 import rxjson
 import rxid
@@ -246,15 +246,86 @@ packet_value: procedure = .int
   if value < 0 then return fallback
   return value
 
+/* Obligation to dispatch is local; the packet still follows the courier route. */
+frontier_urgent_report_feedback: procedure = .string
+  arg report = .string, action = .string, tick = .int, revisit = .int
+  if jsonget(report, "id") = "" then return "Report reference is unavailable."
+  attention = jsonget(report, "attention")
+  body = translate(jsonget(report, "packet.text"))
+  urgent = attention = "action_required" | attention = "critical" | pos("HOSTILE CONTACT OBSERVED", body) > 0
+  if \urgent | action = "forward" then return ""
+  received = jsonget(report, "received_tick") as .int
+  if action = "defer" & jsonget(report, "state") = "pending" & tick = received & revisit = received + 1 then return ""
+  return "Actionable contact or other urgent news must be forwarded with its source, possibly bundled. One operational deferral to the next local tick is permitted; note, act and group alone do not inform headquarters."
+
+/* Fill only neutral omissions in a model draft. Source identity, a forward
+ * synopsis and a chosen deferral time remain mandatory. A forwarded alert
+ * cannot be downgraded below the highest attention of its source reports. */
+frontier_report_action_defaults: procedure = .string
+  arg actions = .string, ledger = .frontier_report_ledger, post = .string, modern_missing = 1
+  members = .string[]
+  absent = ""
+  if modern_missing then absent = "missing"
+  if jsontype(actions, "") \= "array" then return actions
+  result = '['
+  do index = 1 to jsoncount(actions, "")
+    source = jsonget(actions, '[' || index || ']')
+    if jsontype(source, "") \= "object" then return actions
+    member_count = jsonmembers(source, "", members)
+    if member_count < 0 then return actions
+    do member = 1 to member_count
+      if wordpos(members[member], "action reports reason text revisit_tick attention") = 0 then return actions
+    end
+    if jsontype(source, "action") \= "string" | jsontype(source, "reports") \= "array" | jsontype(source, "reason") \= "string" then return actions
+    state = jsonget(source, "action")
+    refs = jsonget(source, "reports")
+    reason = jsonget(source, "reason")
+    text_value = ""
+    if jsontype(source, "text") = "string" then text_value = jsonget(source, "text")
+    else if jsontype(source, "text") \= absent then return actions
+    revisit = "0"
+    if jsontype(source, "revisit_tick") = "number" then revisit = jsonget(source, "revisit_tick")
+    else if jsontype(source, "revisit_tick") \= absent then return actions
+    attention = "routine"
+    if jsontype(source, "attention") = "string" then attention = jsonget(source, "attention")
+    else if jsontype(source, "attention") \= absent then return actions
+    if state = "forward" then do ref_index = 1 to jsoncount(refs, "")
+      ref = jsonget(refs, '[' || ref_index || ']')
+      id_text = jsonget(ref, "id")
+      if jsontype(ref, "") \= "object" | jsontype(ref, "id") \= "number" | \datatype(id_text, "W") then return actions
+      original = ledger.report(post, id_text as .int)
+      source_attention = jsonget(original, "attention")
+      if source_attention = "critical" then attention = "critical"
+      else if source_attention = "action_required" & attention = "routine" then attention = "action_required"
+    end
+    if index > 1 then result = result || ','
+    result = result || '{"action":' || jsonquote(state) || ',"reports":' || refs || ',"reason":' || jsonquote(reason) || ',"text":' || jsonquote(text_value) || ',"revisit_tick":' || revisit || ',"attention":' || jsonquote(attention) || '}'
+  end
+  return result || ']'
+
+/* Policy v2 was used by both builds of the queued-step repair. The next
+ * accepted clock command or advance identifies the effect of this particular
+ * in-flight step without consulting hidden world state or changing its receipt. */
+replay_queued_step: procedure = .int
+  arg document = .jsondocument, entries_node = .int, current_entry = .int
+  do following = current_entry + 1 to document.node_count(entries_node)
+    node = document.element(entries_node, following)
+    kind = document.node_get(document.member(node, "kind"))
+    if kind = "client_advance" then return 1
+    if kind = "client_clock" then return 0
+  end
+  return 0
+
 /* Construct first, then invoke instance replay after the factory has returned. */
 restore_frontier_coordinator: procedure = .frontier_coordinator
   arg record = .string
-  if jsonvalid(record) \= 1 then call raise "INVALID_STATE", "Invalid campaign journal", ""
+  if jsonvalid(record) \= 1 then call raise "ERROR", "Invalid campaign journal", ""
   if jsonget(record, "schema") \= "SC-COORD-1" | jsonget(record, "entries[1].kind") \= "init" then
-    call raise "INVALID_STATE", "Unsupported campaign journal", ""
+    call raise "ERROR", "Unsupported campaign journal", ""
   result = .frontier_coordinator(jsonget(record, "entries[1].data.variant") as .int, jsonget(record, "entries[1].data.contacts"), jsonget(record, "entries[1].data.scenario"), packet_value(jsonget(record, "entries[1].data"), "policy_version", 1))
   rc = result.replay_commands(record)
-  if rc \= 1 then call raise "INVALID_STATE", "Campaign journal does not match replay", ""
+  if rc < 0 then call raise "ERROR", "Campaign journal differs at entry " || -rc, ""
+  if rc \= 1 then call raise "ERROR", "Campaign journal does not match replay", ""
   return result
 
 /* Physical role slots stay private; institutional names use stable scenario
@@ -310,7 +381,7 @@ build_campaign_history: procedure = .frontier_history
     assignments = assignments || ',{"officer_id":' || jsonquote(officer) || ',"post_id":"captain:' || ship || '","hull_id":"hull-' || game.ship_id(ship) || '","formation_id":"squadron-' || jsonget(local, "squadron") || '"}'
   end
   rc = archive.assign(assignments || ']', 0)
-  if rc \= 1 then call raise "INVALID_STATE", "Cannot establish campaign history assignments", ""
+  if rc \= 1 then call raise "ERROR", "Cannot establish campaign history assignments", ""
   do ship = 1 to game.ship_count()
     fact = archive.record("initial:hull:" || ship, "hull", "hull-" || game.ship_id(ship), "initial_status", 0, game.ship_record(ship))
     rc = archive.publish(fact, 0, '[]')
@@ -393,7 +464,7 @@ learn_transport_history: procedure = .void
 
 history_admitted: procedure = .void
   arg result = .int
-  if result < 0 then call raise "INVALID_STATE", "Campaign history boundary failed", ""
+  if result < 0 then call raise "ERROR", "Campaign history boundary failed", ""
   return
 
 /* Actual shared ingress used by coordinator and trusted import fixtures.
@@ -441,6 +512,15 @@ frontier_coordinator: class
   _pause_latched = .int
   _pause_pending = .int
   _report_candidate_pause = .int
+  _report_policy = .int
+  _step_policy = .int
+  _window_policy = .int
+  _shape_policy = .int
+  _courier_policy = .int
+  _courier_duty_policy = .int
+  _model_defaults_policy = .int
+  _held_ticket = .int[]
+  _held_attempt = .int[]
   _conversation = .frontier_conversation
   _conversation_candidate = .frontier_conversation
   _conversation_cursor = .int
@@ -544,24 +624,32 @@ frontier_coordinator: class
   _client_chat_count = .int[]
 
   *: factory
-    arg variant = .int, contacts = .string, scenario = "", policy_version = 2
+    arg variant = .int, contacts = .string, scenario = "", policy_version = 7
     local = .string
     _game = .frontier_campaign(variant)
     if scenario \= "" then do
       problem = frontier_bootstrap_error(scenario)
-      if problem \= "" then call raise "INVALID_STATE", "Invalid resolved campaign scenario: " || problem, ""
+      if problem \= "" then call raise "ERROR", "Invalid resolved campaign scenario: " || problem, ""
       _game = create_frontier_campaign(jsonget(scenario, "manifest"))
     end
     if contacts = "" then contacts = contact_map(_game.contact_count())
     rc = _game.configure_contacts(contacts)
-    if rc \= 1 then call raise "INVALID_STATE", "Cannot establish private contact map", ""
+    if rc \= 1 then call raise "ERROR", "Cannot establish private contact map", ""
     _journal = .frontier_journal()
     _history = build_campaign_history(_game)
     _reports = .frontier_report_ledger()
-    if _reports.configure_roster(campaign_report_roster(_game)) \= 1 then call raise "INVALID_STATE", "Cannot establish scenario report posts", ""
+    if _reports.configure_roster(campaign_report_roster(_game)) \= 1 then call raise "ERROR", "Cannot establish scenario report posts", ""
     _frozen_reports = _reports
     _staff_reports = _reports
     _report_cursor = 0; _report_candidate_cursor = 0; _pause_latched = 0; _pause_pending = 0; _report_candidate_pause = 0
+    _report_policy = policy_version >= 3
+    _step_policy = policy_version >= 3
+    _window_policy = policy_version >= 4
+    _shape_policy = policy_version >= 5
+    _courier_policy = policy_version >= 6
+    _courier_duty_policy = policy_version >= 7
+    _model_defaults_policy = policy_version >= 7
+    if _courier_policy then rc = _game.enable_urgent_courier()
     _conversation = .frontier_conversation()
     _staff_conversation = .frontier_conversation()
     _conversation_cursor = 0; _conversation_candidate_cursor = 0
@@ -579,7 +667,7 @@ frontier_coordinator: class
     _staff_instruction = ""; _staff_briefing = ""
     initial = '{"variant":' || variant || ',"contacts":' || contacts
     if scenario \= "" then initial = initial || ',"scenario":' || scenario
-    if policy_version >= 2 then initial = initial || ',"policy_version":2'
+    if policy_version >= 2 then initial = initial || ',"policy_version":' || policy_version
     rc = _journal.append("init", initial || '}')
     _phase = 0; _league_opening = 0; _league_reports = 0; _league_correspondence = 0
     _count = 0; _next_ticket = 0; _role_error = ""; _notice = ""; _replaying = 0
@@ -636,6 +724,39 @@ frontier_coordinator: class
     officers = 0
     if _phase \= 0 then officers = 1
     return '{"staff":' || _staff_resumable || ',"officers":' || officers || '}'
+
+  activate_policy_v3: method = .int
+    if _report_policy & _step_policy then return 1
+    _report_policy = 1; _step_policy = 1
+    rc = _journal.append("policy_v3", '{"version":3}')
+    return 1
+
+  activate_policy_v4: method = .int
+    if _window_policy then return 1
+    _window_policy = 1
+    rc = _journal.append("policy_v4", '{"version":4}')
+    return 1
+
+  activate_policy_v5: method = .int
+    if _shape_policy then return 1
+    _shape_policy = 1
+    rc = _journal.append("policy_v5", '{"version":5}')
+    return 1
+
+  activate_policy_v6: method = .int
+    if _courier_policy then return 1
+    _courier_policy = 1
+    rc = _game.enable_urgent_courier()
+    if _phase \= 0 then rc = _candidate.enable_urgent_courier()
+    rc = _journal.append("policy_v6", '{"version":6}')
+    return 1
+
+  activate_policy_v7: method = .int
+    if _courier_duty_policy then return 1
+    _courier_duty_policy = 1
+    _model_defaults_policy = 1
+    rc = _journal.append("policy_v7", '{"version":7}')
+    return 1
 
   /* Replayed as an ordinary command, before any new process emits an effect.
    * Staged answers and frozen inputs survive; abandoned attempts cannot win. */
@@ -1451,13 +1572,24 @@ frontier_coordinator: class
   apply_report_handling: method = .int
     arg slot = .int, actions = .string
     action_index = .int; ref_index = .int; index = .int
-    ref = .string
+    ref = .string; frozen = .string
     post = decision_post(_roles[slot])
     if post = "" then return 0
+    if _shape_policy & _roles[slot] > 1 then actions = frontier_report_action_defaults(actions, _frozen_reports, post, _model_defaults_policy)
     do action_index = 1 to jsoncount(actions, "")
       if _roles[slot] = 1 & jsonget(actions, action_index || ".action") = "forward" then do
         _role_error = "Headquarters forwards operational context through approved command disclosures."
         return 0
+      end
+      if _report_policy & _roles[slot] > 1 then do
+        action = jsonget(actions, action_index || ".action")
+        revisit = packet_value(jsonget(actions, action_index || ""), "revisit_tick", -1)
+        do ref_index = 1 to jsoncount(actions, action_index || ".reports")
+          ref = jsonget(actions, action_index || ".reports[" || ref_index || "]")
+          frozen = _frozen_reports.report(post, packet_value(ref, "id", 0))
+          _role_error = frontier_urgent_report_feedback(frozen, action, _game.tick(), revisit)
+          if _role_error \= "" then return 0
+        end
       end
     end
     officer = jsonget(_inputs[slot], "history.officer_id")
@@ -1655,7 +1787,7 @@ frontier_coordinator: class
       call history_admitted(fact)
       officer = game.role_officer(side)
       sources = _history_candidate.archive_sources(_history_candidate.entity("officer", officer), '[' || fact || ']')
-      if sources = "" then call raise "INVALID_STATE", "Delivered conversation source is unavailable", ""
+      if sources = "" then call raise "ERROR", "Delivered conversation source is unavailable", ""
       if views[side] = 0 then views[side] = _history_candidate.freeze(officer, game.tick())
       input_id = "hq-" || side || ":receipt:" || jsonget(data, "id")
       message = "Delivered report: " || jsonget(data, "text")
@@ -1750,7 +1882,7 @@ frontier_coordinator: class
       data = '{"input_id":' || jsonquote(input_id) || ',"mission":' || jsonquote(jsonget(_inputs[index], "mission")) || ',"proposal":' || _answers[index] || '}'
       fact = _history_candidate.record("decision:" || _tickets[index], "officer", officer, "officer_decision", _game.tick(), data)
       rc = _history_candidate.learn(officer, fact, _game.tick(), '[]')
-      if rc < 0 then call raise "INVALID_STATE", "Campaign decision history admission failed", ""
+      if rc < 0 then call raise "ERROR", "Campaign decision history admission failed", ""
     end
     return
 
@@ -1819,7 +1951,7 @@ frontier_coordinator: class
 
   add_role: method = .void
     arg role = .int, input = .string
-    if _game.role_officer(role_principal(role)) = "" then call raise "INVALID_STATE", "Required campaign post is vacant", ""
+    if _game.role_officer(role_principal(role)) = "" then call raise "ERROR", "Required campaign post is vacant", ""
     _count = _count + 1
     _next_ticket = _next_ticket + 1
     _roles[_count] = role; _tickets[_count] = _next_ticket
@@ -1963,6 +2095,7 @@ frontier_coordinator: class
     slot = ticket_slot(ticket)
     if slot = 0 then return ""
     if _phase = 0 | _answers[slot] \= "" | _pending[slot] then return ""
+    if _window_policy & _held_ticket[slot] = ticket & _held_attempt[slot] = _attempts[slot] then return ""
     _current_role = _roles[slot]
     role_input = .string
     prompt = .string
@@ -1980,33 +2113,53 @@ frontier_coordinator: class
     else if _current_role < 200 then do
       squad = _current_role - 100
       role_input = model_input_window(_inputs[slot], 12)
+      if _report_policy then role_input = model_input_window(_inputs[slot], 10)
       prompt = "You are the travelling commodore of this squadron. Use only your delivered orders, inbox and flagship state. "
       prompt = prompt || 'Return one JSON object, no Markdown: {"directives":[],"report_handling":[]}. '
       prompt = prompt || 'When command.id is nonzero and order_handling.status is provisional, act on newly delivered HQ intent now: issue a directive to at least one listed member; for a hold mission you may explicitly adopt the existing dispositions with order_handling; or record inquiry, inability or suspension with an outward message explaining the delay. An unexplained empty directives list is rejected for correction in this same tick. Choose which ships to task and which to retain or protect; you command the formation locally. Each directive has ship,parent_order_id,parent_version,duty,mission,destination,ammunition_reserve,preservation_threshold,reporting_triggers,context_refs,reason. Match command.id/version exactly. Duties hold/escort/survey/transport/courier/defend/raid/haul/withdraw/reinforce; reserve 0-12; preservation threshold 1-3; unique nonempty reporting triggers arrival/damage/contact/mission/scheduled. Select context_refs only from command.disclosures allowed for that ship; never copy raw HQ intent or another ship directive into private context. '
       prompt = prompt || "Mission hold, survey, mine, defend, haul, withdraw, reinforce or raid. Use a listed frontier site; withdraw names your own home system. "
-      prompt = prompt || 'Consider every ref in report_docket.pending.reports with report_handling actions. Each exact action is {"action":"note","reports":[{"id":N,"revision":R}],"reason":"decision","text":"","revisit_tick":0,"attention":"routine"}. Actions act/forward/group/defer/note; up to32 refs overall, no repeats. Group is a local assessment only; forward explicitly sends 1–32 immutable originals and a synopsis (text1–160) to HQ. Group needs2+ refs and text. Defer needs a future revisit_tick; all other actions use0. Act/note/defer use empty text. Attention routine/action_required/critical is a judgment from received evidence. Handling reasons stay local; only forwarded text/originals travel. '
+      if _report_policy then prompt = prompt || 'Handle every report_docket.pending.reports ref. For actionable or hostile contact, forward 1–32 source refs now with a 1–160 character synopsis, bundling sightings to conserve couriers, or defer once to exactly the next tick with a concrete reason. Note, act or group alone do not inform HQ. Include reinforcement need in the synopsis; request a monitor or ships if the claim is threatened. Review recent unforwarded contacts. Exact action fields: action,reports:[{"id":N,"revision":R}],reason,text,revisit_tick,attention. Forward uses nonempty text and revisit_tick 0; defer uses empty text and a future revisit_tick. Routine reports may be acted on, noted or grouped; group needs 2+ refs and text. Attention is routine/action_required/critical. Reasons stay local; only forwarded text and sources travel. '
+      else prompt = prompt || 'Consider every ref in report_docket.pending.reports with report_handling actions. Each exact action is {"action":"note","reports":[{"id":N,"revision":R}],"reason":"decision","text":"","revisit_tick":0,"attention":"routine"}. Actions act/forward/group/defer/note; up to32 refs overall, no repeats. Group is a local assessment only; forward explicitly sends 1–32 immutable originals and a synopsis (text1–160) to HQ. Group needs2+ refs and text. Defer needs a future revisit_tick; all other actions use0. Act/note/defer use empty text. Attention routine/action_required/critical is a judgment from received evidence. Handling reasons stay local; only forwarded text/originals travel. '
       prompt = prompt || "Other captains should move to execute delivered orders. Receipt of HQ intent does not task any captain. Give different escort, transport and courier duties where needed; captains retain their last delivered standing plans during silence. Treat reports as dated; allow for movement since then, and seek confirmation when it matters. "
       prompt = prompt || "Preserve nuanced headquarters intent, conserve scarce ammunition and report through physical couriers. Local view: "
     end
     else do
       ship = _current_role - 200
       role_input = model_input_window(_inputs[slot], 12)
+      if _report_policy then role_input = model_input_window(_inputs[slot], 10)
       prompt = "You are this ship's captain. Use only the ship state, received orders and messages, local contacts and diary. "
       prompt = prompt || 'Return one JSON object, no Markdown: {"course":"hold","posture":"scan","destination":0,"target":0,"reason":"decision and constraint","report":""}. '
       prompt = prompt || "Course hold, inward, outward or jump; posture scan, quiet, screen, engage or evade. "
       prompt = prompt || _game.captain_help(ship, "actions") || " "
       prompt = prompt || "Only jump names a destination. Engage only a same-zone observed hostile contact by its opaque ID; otherwise target 0. "
       prompt = prompt || "Conserve finite fuel and ammunition; follow delivered orders including their reasons. To reach another system, move outward to zone 3, then jump when the route and fuel permit; do not hold at home without a reason. If unable to execute the mission, choose a legal safe action and report why to your commodore. Reports travel by physical courier off-system. "
+      if _courier_duty_policy then prompt = prompt || "If courier_destination is nonzero, you have an active packet-delivery duty that supersedes an older hold or survey plan. Move outward or jump toward that destination at the next legal opportunity; an evasive posture can protect the cargo under contact. If fuel, damage or route prevents movement, report the inability to your commodore. "
       prompt = prompt || 'Optional attention is routine/action_required/critical with attention_reason (at most240 characters), and only accompanies a nonempty report; classify structured material evidence, not rhetorical urgency. '
+      if _report_policy then prompt = prompt || 'Mark a first hostile contact action_required or critical so the commodore knows it must be forwarded. '
       prompt = prompt || 'Use the optional report only for a new threat, fulfilled or impossible order, material ship change or significant discovery; otherwise use an empty report. The report is at most 160 characters. Ask tactical help with {"help":"jump"}, "engage" or "orders"; request an older page with {"help":"messages","before":N} or {"help":"diary","before":N}, using the first index shown minus one. Ship view: '
     end
     if _current_role \= 1 then prompt = prompt || ' A delivered strategic order may be impossible or need clarification. Optional order_handling is exactly {"status":"provisional","reason":"private local judgment","correspondence":"","text":""}. Status adopted/provisional/inquiry/unable/suspended/completed. Correspondence is empty/inquiry/unable; nonempty correspondence needs explicitly disclosed text1–160 and travels through the normal command chain. Keep private reasoning out of text. Choose a lawful tactical action or retain captains standing plans while awaiting a reply; strategic ambiguity never freezes movement. Local syntax/tactical correction is private at this same snapshot and is not a headquarters refusal. '
     if _current_role \= 1 then prompt = prompt || ' Optional packet_actions has at most8 entries/4096 chars. Exact forms: inquiry {action,recipient,route,topic,reason}; reply {action,reply_to,reply_scope,route,topic,reason}; transfer {action,handle,to_ship,reason}; deliver {action,handle,reason}; retransmit {action,message_id,reason}. Topic position/readiness/status generates public text from frozen own physical facts; reason stays private. Recipient is an officer id in addresses.officers; to_ship is in addresses.ships. Use only frozen held handles with status held/waiting, own outbox IDs, or messages with explicit post/officer reply_scope. Never reference an ID created in this response. Requests use frozen available=1 and resolve next tick, before the new tactical posture. Sealed cargo reveals kind/local status, never body. '
     prompt = prompt || 'All roles may request an authorised frozen history page instead of a decision: {"history":{"stream":"messages","subject":"","before":0,"limit":6,"query":""}}. Command roles may inspect their frozen report ledger with {"report_history":{"id":N}} or before/limit/offset. Its optional kind is report, handling (report id), expectations, expectation (id/revision), alerts or alert (id/revision); these are fixed to your authorised post. Streams all, officer, hull, office, messages, decisions, service; use an entry id for exact retrieval. Never supply a role, officer, post or view handle. History stays at this input cutoff. Large exact results return text pieces; repeat identical filters with next_offset as offset until it is zero. '
-    prompt = prompt || role_input
-    if _errors[slot] \= "" then prompt = prompt || " Referee response to your previous answer: " || _errors[slot] || " Previous answer: " || jsonquote(_last_replies[slot]) || ". Give a corrected legal action or ask for help."
+    correction = ""
+    if _errors[slot] \= "" then correction = " Referee response to your previous answer: " || _errors[slot] || " Previous answer: " || jsonquote(_last_replies[slot]) || ". Give a corrected legal action or ask for help."
+    if _window_policy & _current_role \= 1 then do
+      /* The fixed officer facts and correction must fit before recent traffic.
+       * Exact older traffic remains available through indexed history pages. */
+      window = 10
+      if _current_role > 200 then window = 10
+      do while length(prompt) + length(role_input) + length(correction) > 32768 & window > 0
+        window = max(0, window - 2)
+        role_input = model_input_window(_inputs[slot], window)
+      end
+    end
+    prompt = prompt || role_input || correction
     if length(prompt) > 32768 then do
       _notice = "Officer briefing exceeds the model limit; tick held for review."
+      if _window_policy then do
+        _held_ticket[slot] = ticket
+        _held_attempt[slot] = _attempts[slot]
+      end
       rc = _journal.append("request_held", '{"ticket":' || ticket || ',"message":' || jsonquote(_notice) || '}')
       return ""
     end
@@ -2048,7 +2201,8 @@ frontier_coordinator: class
     do other = 1 to _count
       if _answers[other] = "" then return 1
     end
-    return commit_turn()
+    /* The complete candidate was just validated with these exact answers. */
+    return commit_turn(1)
 
   reject_slot: method = .int
     arg slot = .int, decision = .int
@@ -2083,7 +2237,18 @@ frontier_coordinator: class
     required = jsonget(_inputs[index], "report_docket.pending.reports")
     do item = 1 to jsoncount(required, "")
       if item > 1 then handling = handling || ','
-      handling = handling || '{"action":"defer","reports":[' || jsonget(required, item || "") || '],"reason":"Standing-plan fallback; reconsider at the next local decision","text":"","revisit_tick":' || _game.tick() + 1 || ',"attention":"routine"}'
+      ref = jsonget(required, item || "")
+      action = "defer"; reason = "Standing-plan fallback; reconsider at the next local decision"
+      synopsis = ""; revisit = _game.tick() + 1
+      if _report_policy & role > 1 then do
+        frozen = _frozen_reports.report(decision_post(role), packet_value(ref, "id", 0))
+        if frontier_urgent_report_feedback(frozen, "defer", _game.tick(), revisit) \= "" then do
+          action = "forward"; reason = "Urgent report due under standing reporting policy"
+          synopsis = "Urgent captain report forwarded; HQ reinforcement assessment requested"
+          revisit = 0
+        end
+      end
+      handling = handling || '{"action":' || jsonquote(action) || ',"reports":[' || ref || '],"reason":' || jsonquote(reason) || ',"text":' || jsonquote(synopsis) || ',"revisit_tick":' || revisit || ',"attention":"routine"}'
     end
     reply = left(reply, length(reply) - 1) || ',"report_handling":' || handling || ']}'
     rc = _journal.append("decision_fallback", '{"ticket":' || ticket || ',"attempt":' || attempt || ',"reason":' || jsonquote(reason) || '}')
@@ -2103,7 +2268,7 @@ frontier_coordinator: class
     do other = 1 to _count
       if _answers[other] = "" then return 1
     end
-    return commit_turn()
+    return commit_turn(1)
 
   build_candidate: method = .int
     item = .int
@@ -2135,7 +2300,10 @@ frontier_coordinator: class
     return 1
 
   commit_turn: method = .int
-    if build_candidate() \= 1 then return -2
+    arg candidate_ready = 0
+    if \candidate_ready then do
+      if build_candidate() \= 1 then return -2
+    end
     if _phase = 2 then do
       if _candidate.resolve_tick() \= 1 then return -2
     end
@@ -2360,6 +2528,10 @@ frontier_coordinator: class
     end
     _role_error = _game.captain_action_feedback(_current_role - 200, course, posture, destination_text as .int, target_text as .int, reason)
     if jsonget(_role_error, "code") \= "" then return 0
+    if _courier_duty_policy then do
+      _role_error = _game.courier_duty_feedback(_current_role - 200, course, destination_text as .int)
+      if jsonget(_role_error, "code") \= "" then return 0
+    end
     _role_error = ""
     report = jsonget(reply, "report")
     attention = jsonget(reply, "attention")
@@ -2564,7 +2736,10 @@ frontier_coordinator: class
 
   client_snapshot: method = .string
     arg side = .int
-    state = client_state(side)
+    /* Mutations publish the side projection and cursor together. Reuse that
+     * exact view for polling instead of regenerating a long staff briefing. */
+    state = _client_public[side]
+    if state = "" then state = client_state(side)
     return left(state, length(state) - 1) || ',"cursor":' || _client_cursor[side] || '}'
 
   client_events: method = .string
@@ -2757,7 +2932,9 @@ frontier_coordinator: class
       if jsonget(clock, "can_step") \= "true" | _client_steps > 0 then return '{"error":"Clock step unavailable."}'
       if _phase = 0 & _reports.pause_required("hq-" || side) then return '{"error":"Acknowledge current alerts before stepping."}'
       _pause_latched = 0
-      if _phase = 0 then _client_steps = 1
+      /* Policy v3 queues an accepted step during officer resolution. Older
+       * journals replay their original acceptance effect until upgrade. */
+      if _phase = 0 | _step_policy then _client_steps = 1
     end
     else if kind = "clock.pause" then do
       if jsonget(clock, "can_pause") \= "true" then return '{"error":"Clock pause unavailable in this mode."}'
@@ -2846,16 +3023,23 @@ frontier_coordinator: class
   replay_commands: method = .int
     arg record = .string
     data = .string
+    side = .int; entry = .int
     rc = .int
     request_text = .string
+    document = .jsondocument(record)
+    if \document.valid() then return 0
+    entries_node = document.member(document.root(), "entries")
+    if entries_node < 1 then return 0
     /* Version-one journals retain their acceptance rules and effects. The
      * current policy replays current journals exactly and applies after old
      * campaigns recover. */
-    _replaying = jsontype(record, "entries[1].data.policy_version") = "missing"
-    do entry = 2 to jsoncount(record, "entries")
-      path = "entries[" || entry || "]"
-      kind = jsonget(record, path || ".kind")
-      data = jsonget(record, path || ".data")
+    first_entry = document.element(entries_node, 1)
+    first_data = document.member(first_entry, "data")
+    _replaying = document.member(first_data, "policy_version") = 0
+    do entry = 2 to document.node_count(entries_node)
+      entry_node = document.element(entries_node, entry)
+      kind = document.node_get(document.member(entry_node, "kind"))
+      data = document.node_get(document.member(entry_node, "data"))
       select
         when kind = "client_mode" then rc = configure_client_mode(jsonget(data, "mode"), packet_value(data, "decision_deadline_ms", 120000))
         when kind = "client_registered" then request_text = client_register(packet_value(data, "side", 0), jsonget(data, "payload"))
@@ -2864,17 +3048,26 @@ frontier_coordinator: class
         when kind = "client_chat" then request_text = client_append_chat(packet_value(data, "side", 0), jsonget(data, "payload"))
         when kind = "client_reports" then request_text = client_handle_reports(packet_value(data, "side", 0), jsonget(data, "payload"))
         when kind = "client_alert" then request_text = client_acknowledge(packet_value(data, "side", 0), jsonget(data, "payload"))
-        when kind = "client_clock" then request_text = client_clock_command(packet_value(data, "side", 0), jsonget(data, "type"), jsonget(data, "payload"))
+        when kind = "client_clock" then do
+          inferred_step = _phase \= 0 & \_step_policy & jsonget(data, "type") = "clock.step" & replay_queued_step(document, entries_node, entry)
+          if inferred_step then _step_policy = 1
+          request_text = client_clock_command(packet_value(data, "side", 0), jsonget(data, "type"), jsonget(data, "payload"))
+          if inferred_step then _step_policy = 0
+        end
         when kind = "client_advance" then rc = server_advance(1)
         when kind = "client_history" then request_text = client_history(packet_value(data, "side", 0), jsonget(data, "payload"))
         when kind = "client_receipt" then call remember_client_receipt(packet_value(data, "side", 0), jsonget(data, "id"), jsonget(data, "payload"), jsonget(data, "receipt"))
         when kind = "client_event" then do
           side = packet_value(data, "side", 0)
           _client_cursor[side] = packet_value(data, "event.cursor", 0)
-          _client_public[side] = client_state(side)
           call remember_client_event(side, jsonget(data, "event"))
         end
         when kind = "decision_fallback" then rc = fallback_decision(packet_value(data, "ticket", 0), packet_value(data, "attempt", 0), jsonget(data, "reason"))
+        when kind = "policy_v3" then rc = activate_policy_v3()
+        when kind = "policy_v4" then rc = activate_policy_v4()
+        when kind = "policy_v5" then rc = activate_policy_v5()
+        when kind = "policy_v6" then rc = activate_policy_v6()
+        when kind = "policy_v7" then rc = activate_policy_v7()
         when kind = "retry_after_restart" then rc = retry_after_restart(1)
         when kind = "staff_restarted" then request_text = retry_staff_after_restart()
         when kind = "staff_request" then request_text = staff_request(jsonget(data, "text"), jsonget(data, "reply_to") as .int, jsonget(data, "revise_id") as .int, jsonget(data, "revise_revision") as .int)
@@ -2901,5 +3094,15 @@ frontier_coordinator: class
         otherwise nop
       end
     end
+    /* Replayed event cursors are durable. The final side projection is needed
+     * once, after all accepted commands, rather than at every historic event. */
+    if _client_mode \= "" then do side = 1 to 2
+      _client_public[side] = client_state(side)
+    end
     _replaying = 0
+    expected_count = document.node_count(entries_node)
+    do entry = 1 to min(expected_count, _journal.count())
+      if _journal.entry(entry) \= document.node_get(document.element(entries_node, entry)) then return -entry
+    end
+    if _journal.count() \= expected_count then return -(min(expected_count, _journal.count()) + 1)
     return _journal.record() = record

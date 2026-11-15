@@ -177,15 +177,15 @@ if(UNIX)
     set(_frontier_effect_model_import_dir "${CMAKE_CURRENT_BINARY_DIR}/frontier-effect-model-imports")
     crexx_add_import_root(example_ui_frontier_effect_model_imports
             DIRECTORY "${_frontier_effect_model_import_dir}"
-            FILES "${_frontier_model}"
-            DEPENDS example_ui_space_campaign_frontier_model
+            FILES "${_frontier_model}" "${_frontier_client}" "${_frontier_staff_client}"
+            DEPENDS example_ui_space_campaign_frontier_model example_ui_space_campaign_frontier_client example_ui_space_campaign_frontier_staff_client
             OUTPUT_VARIABLE _frontier_effect_model_import_files)
     add_custom_command(OUTPUT "${_frontier_effects}"
             COMMAND $<TARGET_FILE:rxc> --no-exe-import
                     -i "${_frontier_effect_model_import_dir}" -i "${CMAKE_BINARY_DIR}/bin"
                     -o space_campaign_frontier_effects "${CMAKE_CURRENT_SOURCE_DIR}/space_campaign_frontier_effects.crexx"
             COMMAND $<TARGET_FILE:rxas> -o space_campaign_frontier_effects space_campaign_frontier_effects
-            DEPENDS rxc rxas compiler_exit_bin example_ui_frontier_effect_model_imports ${_frontier_effect_model_import_files} ui_ansi rxfnsg example_ui_space_campaign_frontier_model "${_frontier_model}"
+            DEPENDS rxc rxas compiler_exit_bin example_ui_frontier_effect_model_imports ${_frontier_effect_model_import_files} ui_ansi rxfnsg example_ui_space_campaign_frontier_model "${_frontier_model}" "${_frontier_client}" "${_frontier_staff_client}"
                     "${CMAKE_CURRENT_SOURCE_DIR}/space_campaign_frontier_effects.crexx"
             BYPRODUCTS "${CMAKE_CURRENT_BINARY_DIR}/space_campaign_frontier_effects.rxas"
             WORKING_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}" VERBATIM)
@@ -194,9 +194,9 @@ if(UNIX)
     set(_frontier_effects_import_stamp "${_frontier_effects_imports}/current.stamp")
     add_custom_command(OUTPUT "${_frontier_effects_import_stamp}"
             COMMAND ${CMAKE_COMMAND} -E make_directory "${_frontier_effects_imports}"
-            COMMAND ${CMAKE_COMMAND} -E copy_if_different "${_frontier_effects}" "${_frontier_model}" "${_frontier_effects_imports}/"
+            COMMAND ${CMAKE_COMMAND} -E copy_if_different "${_frontier_effects}" "${_frontier_model}" "${_frontier_client}" "${_frontier_staff_client}" "${_frontier_effects_imports}/"
             COMMAND ${CMAKE_COMMAND} -E touch "${_frontier_effects_import_stamp}"
-            DEPENDS example_ui_space_campaign_frontier_effects "${_frontier_effects}" "${_frontier_model}"
+            DEPENDS example_ui_space_campaign_frontier_effects "${_frontier_effects}" "${_frontier_model}" "${_frontier_client}" "${_frontier_staff_client}"
             VERBATIM)
     add_custom_target(example_ui_space_campaign_frontier_effects_imports DEPENDS "${_frontier_effects_import_stamp}")
 
@@ -283,6 +283,17 @@ if(BUILD_TESTING)
     add_custom_target(example_ui_space_campaign_tests)
     if(UNIX)
         crexx_add_rexx_opt_matrix(
+                NAME ui_space_campaign_frontier_client_ui RUNNER rxvm
+                SOURCE ${CMAKE_CURRENT_SOURCE_DIR}/test_space_campaign_frontier_client_ui.crexx
+                TARGET_GROUP example_ui_space_campaign_tests
+                IMPORT_PATHS ${CMAKE_CURRENT_BINARY_DIR} ${CMAKE_BINARY_DIR}/bin
+                RXC_FLAGS --no-exe-import
+                DEPENDS example_ui_space_campaign_frontier_client_ui "${_frontier_client_ui}" "${_frontier_client}" "${_frontier_staff_client}" ui ui_contract
+                RUNTIME_ARGS ${_frontier_client_ui} ${_frontier_client} ${_frontier_staff_client} ${_frontier_link_inputs}
+                TEST_LABELS "examples;ui;game;campaign;concurrency"
+                REQUIRED_OUTPUT_REGEX "PASS: side UI schedules network and staff work without blocking the editor"
+                FORBIDDEN_OUTPUT_REGEX "FAIL:|PANIC:")
+        crexx_add_rexx_opt_matrix(
                 NAME ui_space_campaign_frontier_effects RUNNER rxvm
                 SOURCE ${CMAKE_CURRENT_SOURCE_DIR}/test_space_campaign_frontier_effects.crexx
                 TARGET_GROUP example_ui_space_campaign_tests
@@ -290,7 +301,7 @@ if(BUILD_TESTING)
                 RXC_FLAGS --no-exe-import
                 DEPENDS example_ui_space_campaign_frontier_effects_imports "${_frontier_effects_import_stamp}"
                         "${_frontier_effects}" ${_frontier_link_inputs} ui_ansi rxfnsg fs fs_static
-                RUNTIME_ARGS ${_frontier_effects} ${_frontier_model} ${_frontier_link_inputs}
+                RUNTIME_ARGS ${_frontier_effects} ${_frontier_model} ${_frontier_client} ${_frontier_staff_client} ${_frontier_link_inputs}
                 TEST_LABELS "examples;ui;game;campaign;concurrency"
                 REQUIRED_OUTPUT_REGEX "PASS: bounded model executor slots and correlated local outcomes"
                 FORBIDDEN_OUTPUT_REGEX "FAIL:|PANIC:")
@@ -692,6 +703,22 @@ add_custom_command(OUTPUT "${_three_claims_opponent}"
                 rxfnsg classlib library id id_static _platform _platform_static
         VERBATIM)
 add_custom_target(example_ui_three_claims_opponent DEPENDS "${_three_claims_opponent}")
+
+set(_frontier_test_player "${CMAKE_CURRENT_BINARY_DIR}/space_campaign_frontier_test_player.rxbin")
+_campaign_support_module(space_campaign_frontier_test_player
+        example_ui_space_campaign_frontier_client "${_frontier_client}"
+        example_ui_space_campaign_frontier_staff_client "${_frontier_staff_client}"
+        example_ui_space_campaign_frontier_model "${_frontier_model}" rxfnsg _platform _platform_static)
+set(_three_claims_test_player "${CMAKE_CURRENT_BINARY_DIR}/three_claims_test_player.rxbin")
+add_custom_command(OUTPUT "${_three_claims_test_player}"
+        COMMAND $<TARGET_FILE:rxlink> -o "${_three_claims_test_player}"
+                "${_frontier_test_player}" "${_frontier_client}" "${_frontier_staff_client}" "${_frontier_model}"
+                "${CMAKE_BINARY_DIR}/bin/rxfnsg.rxbin" "${CMAKE_BINARY_DIR}/bin/classlib.rxbin" "${CMAKE_BINARY_DIR}/bin/library.rxbin"
+        DEPENDS rxlink example_ui_space_campaign_frontier_test_player
+                "${_frontier_test_player}" "${_frontier_client}" "${_frontier_staff_client}" "${_frontier_model}"
+                rxfnsg classlib library id id_static _platform _platform_static
+        VERBATIM)
+add_custom_target(example_ui_three_claims_test_player DEPENDS "${_three_claims_test_player}")
 
 if(BUILD_TESTING)
     set(_scenario_bootstrap_import_dir "${CMAKE_CURRENT_BINARY_DIR}/scenario-bootstrap-imports")

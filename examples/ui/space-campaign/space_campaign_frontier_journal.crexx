@@ -1,6 +1,7 @@
 /* Private campaign command/event journal. Never a role or player projection. */
 options levelg
 namespace space_campaign_frontier_journal expose frontier_journal
+import rxfnsb
 import rxjson
 
 frontier_journal: class
@@ -25,9 +26,13 @@ frontier_journal: class
     return _entries[index]
 
   record: method = .string
-    result = '{"schema":"SC-COORD-1","entries":['
+    result_bytes = '{"schema":"SC-COORD-1","entries":[' as .binary
+    separator = ',' as .binary
+    closing = ']}' as .binary
     do index = 1 to _entries[0]
-      if index > 1 then result = result || ','
-      result = result || _entries[index]
+      if index > 1 then call binappend result_bytes,separator
+      entry_bytes = _entries[index] as .binary
+      call binappend result_bytes,entry_bytes
     end
-    return result || ']}'
+    call binappend result_bytes,closing
+    return result_bytes as .string

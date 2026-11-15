@@ -60,6 +60,7 @@ frontier_service: class
   _ready = .int
   _pool = .taskpool
   _scope = .taskscope
+  _tasks_open = .int
   _tasks = .task[]
   _busy = .int[]
   _expired = .int[]
@@ -75,7 +76,7 @@ frontier_service: class
 
   *: factory
     arg path = .string, mode = .string, union_token = .string, league_token = .string, debug = 0, provider = "ollama", model = "gemma4:latest", timeout_ms = 120000, scenario = ""
-    _ready = 0; _debug = debug; _debug_cursor = 0; _mode = mode
+    _ready = 0; _tasks_open = 0; _debug = debug; _debug_cursor = 0; _mode = mode
     _provider = provider; _model = model; _timeout_ms = timeout_ms
     _tokens[1] = union_token; _tokens[2] = league_token
     if length(union_token) < 16 | length(league_token) < 16 | union_token = league_token then return
@@ -85,16 +86,22 @@ frontier_service: class
     if _campaign.configure_client_mode(mode, timeout_ms) \= 1 then return
     _pool = .taskpool.local(2, 4)
     _scope = .taskscope.collectall(_pool, -1)
+    _tasks_open = 1
     do slot = 1 to 2
       _busy[slot] = 0; _expired[slot] = 0; _ticket[slot] = 0; _attempt[slot] = 0; _started[slot] = 0
     end
     _last_tick = time("us"); _turn_started = _last_tick; _technical_hold = 0; _ready = 1
-    if mode = "single-player-turnbased" & _campaign.resolving() then _technical_hold = 1
+    /* The control has reissued pending officer tickets. Resume that same
+     * turn after recovery; only a real provider failure creates a hold. */
     return
 
   ready: method = .int
     if \_ready then return 0
     return _campaign.ready()
+
+  startup_notice: method = .string
+    if initialized(_campaign) then return _campaign.storage_notice()
+    return "Invalid server mode or side credentials."
 
   diagnostic: method = .void
     arg kind = .string, ticket = .int, attempt = .int, reason = .string, command_id = ""
@@ -253,9 +260,10 @@ frontier_service: class
     return
 
   close: method = .int
-    if initialized(_pool) then do
+    if _tasks_open then do
       call _scope.abort(.channelvalue.string_value("server closed"))
       call _pool.close()
+      _tasks_open = 0
     end
     _ready = 0
     if initialized(_campaign) then return _campaign.close()

@@ -11,6 +11,7 @@ import space_campaign_frontier_model
 /* This driver is rejected by llmconfig.validate before any provider or HTTP
  * object is constructed. The task failure still traverses the real executor. */
 executor = .frontier_model_executor("invalid-test-driver", "no-model", 1000)
+reply = .uimessage
 first = role_effect(101, 7, "executor-first", "first-target")
 second = role_effect(202, 8, "executor-second", "second-target")
 third = role_effect(303, 9, "executor-third", "third-target")
@@ -87,6 +88,29 @@ call check(executor.start(third) = 1, "closed executor failed to report an offic
 rejected = executor.poll()
 call correlated(rejected, third)
 call check(rejected.name() = "campaign.role.decided" & rejected.body().text("error") \= "" & executor.poll().name() = "", "closed officer request was admitted or repeated")
+
+/* The same executor owns transport and whole staff consultations off the UI
+ * event loop. A closed local port gives a bounded negative completion. */
+executor = .frontier_model_executor("invalid-test-driver", "no-model", 1000, "127.0.0.1", 1, "union-background-test")
+body = .uipayload()
+call body.put_text("kind", "snapshot")
+call body.put_text("payload", "{}")
+call body.put_text("command_id", "")
+network = .uimessage("campaign.client.request", body, "network-target", "effect", "network-request", "executor-session")
+call check(executor.start(network) = 1, "network request was not admitted asynchronously")
+reply = next_outcome(executor)
+call correlated(reply, network)
+call check(reply.name() = "campaign.client.replied" & jsonget(reply.body().text("response"), "code") = "transport_error", "network worker lost its bounded transport result")
+body = .uipayload()
+call body.put_text("instruction", "Assess the local situation")
+call body.put_integer("revise_id", 0)
+call body.put_integer("revise_revision", 0)
+consult = .uimessage("campaign.staff.consult", body, "staff-target", "effect", "staff-request", "executor-session")
+call check(executor.start(consult) = 1, "staff consultation was not admitted asynchronously")
+reply = next_outcome(executor)
+call correlated(reply, consult)
+call check(reply.name() = "campaign.staff.consulted" & jsonget(reply.body().text("result"), "status") = "error", "staff worker did not return a typed offline result")
+call executor.close()
 
 call check(frontier_model_timeout("") = 120000 & frontier_model_timeout("1000") = 1000 & frontier_model_timeout("600000") = 600000, "model timeout defaults or boundary values changed")
 call check(frontier_model_timeout("0") = 0 & frontier_model_timeout("999") = 0 & frontier_model_timeout("600001") = 0, "model timeout accepted an out-of-range value")

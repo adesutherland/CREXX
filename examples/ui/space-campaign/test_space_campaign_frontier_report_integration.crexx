@@ -44,7 +44,9 @@ call check(jsonget(dated_packet, "received_tick") = "4" & jsoncount(dated_packet
 call check(jsonget(dated.staff_input(1), "sites[1].observed_tick") = "1", "later old packet regressed known site date")
 
 /* Force real captain tickets without changing their physically local state. */
-owner = .frontier_coordinator(0, mapping())
+/* This fixture exercises the older grouping lifecycle; current urgent-contact
+ * duties are covered by the versioned coordinator and live courier checks. */
+owner = .frontier_coordinator(0, mapping(), "", 2)
 swap = '[{"officer_id":"captain-1","post_id":"captain:2","hull_id":"hull-2"},{"officer_id":"captain-2","post_id":"captain:1","hull_id":"hull-1"},{"officer_id":"captain-7","post_id":"captain:8","hull_id":"hull-8"},{"officer_id":"captain-8","post_id":"captain:7","hull_id":"hull-7"}]'
 call check(owner.assign_officers(swap) = 1, "captain ticket setup refused")
 call check(owner.begin_turn() = 1, "opening turn unavailable")
@@ -216,7 +218,12 @@ finish_turn: procedure = .void
       end
       response = '{"orders":' || orders || ',"report_handling":' || actions || ']}'
     end
+    if jsontype(input, "command.id") = "number" then do
+      if (jsonget(input, "command.id") as .int) > 0 & jsonget(input, "command.mission") = "hold" & jsonget(input, "order_handling.status") = "provisional" then
+        response = left(response, length(response) - 1) || ',"order_handling":{"status":"adopted","reason":"Retain existing hold dispositions under the delivered order","correspondence":"","text":""}}'
+    end
     rc = campaign.accept_response(ticket, jsonget(request, "attempt") as .int, response)
+    if rc \= 1 then say "REPORT FIXTURE REFUSAL | ticket" ticket "squadron" jsonget(input, "squadron") "command" jsonget(input, "command") "|" campaign.journal_entry(campaign.journal_count())
     call check(rc = 1, "report fixture officer envelope refused")
   end
   call check(0, "report fixture exceeded bounded decisions")

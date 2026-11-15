@@ -5,6 +5,56 @@ import rxfnsb
 import rxjson
 import space_campaign_frontier
 import space_campaign_frontier_coordinator
+import space_campaign_frontier_reports
+
+urgent = '{"id":7,"attention":"action_required","packet":{"text":"Hostile contact observed"},"received_tick":5,"state":"pending"}'
+call check(frontier_urgent_report_feedback(urgent, "note", 5, 0) \= "", "urgent contact was silently noted")
+call check(frontier_urgent_report_feedback(urgent, "group", 5, 0) \= "", "local grouping discharged urgent contact")
+call check(frontier_urgent_report_feedback(urgent, "forward", 5, 0) = "", "urgent forward was refused")
+call check(frontier_urgent_report_feedback(urgent, "defer", 5, 6) = "", "one-tick operational deferral was refused")
+call check(frontier_urgent_report_feedback(urgent, "defer", 6, 7) \= "", "late second deferral was accepted")
+routine = '{"id":8,"attention":"routine","packet":{"text":"Routine fuel account"},"received_tick":5,"state":"pending"}'
+call check(frontier_urgent_report_feedback(routine, "note", 5, 0) = "", "routine report lost local discretion")
+legacy = .frontier_coordinator(0, "", "", 2)
+legacy = restore_frontier_coordinator(legacy.journal_record())
+call check(legacy.activate_policy_v3() = 1, "older journal could not adopt current policy")
+call check(restore_frontier_coordinator(legacy.journal_record()).journal_record() = legacy.journal_record(), "policy marker did not replay")
+previous = .frontier_coordinator(0, "", "", 3)
+previous_record = previous.journal_record()
+call check(restore_frontier_coordinator(previous_record).journal_record() = previous_record, "version-three journal changed before prompt upgrade")
+call check(previous.activate_policy_v4() = 1, "version-three journal could not adopt bounded prompt policy")
+call check(restore_frontier_coordinator(previous.journal_record()).journal_record() = previous.journal_record(), "bounded prompt marker did not replay")
+previous = .frontier_coordinator(0, "", "", 4)
+previous_record = previous.journal_record()
+call check(restore_frontier_coordinator(previous_record).journal_record() = previous_record, "version-four journal changed before report-shape upgrade")
+call check(previous.activate_policy_v5() = 1, "version-four journal could not adopt report-shape policy")
+call check(restore_frontier_coordinator(previous.journal_record()).journal_record() = previous.journal_record(), "report-shape marker did not replay")
+previous = .frontier_coordinator(0, "", "", 5)
+previous_record = previous.journal_record()
+call check(restore_frontier_coordinator(previous_record).journal_record() = previous_record, "version-five journal changed before courier upgrade")
+call check(previous.activate_policy_v6() = 1, "version-five journal could not adopt urgent courier policy")
+call check(restore_frontier_coordinator(previous.journal_record()).journal_record() = previous.journal_record(), "urgent courier marker did not replay")
+previous = .frontier_coordinator(0, "", "", 6)
+previous_record = previous.journal_record()
+call check(restore_frontier_coordinator(previous_record).journal_record() = previous_record, "version-six journal changed before courier-duty upgrade")
+call check(previous.activate_policy_v7() = 1, "version-six journal could not adopt courier duty policy")
+call check(restore_frontier_coordinator(previous.journal_record()).journal_record() = previous.journal_record(), "courier duty marker did not replay")
+
+report_book = .frontier_report_ledger()
+urgent_receipt = '{"post":"formation-1","officer_id":"commodore-old","packet":{"id":7,"id_scope":"post","receipt_post":3,"from":7,"kind":"captain_report","author_officer":"captain-7","observed_tick":1,"dispatched_tick":2,"received_tick":3,"text":"Hostile contact observed","report_sources":[]},"attention":"critical","attention_reason":"Enemy sighted"}'
+call check(report_book.ingest('[' || urgent_receipt || ']') = 1, "report-shape fixture receipt refused")
+compact = '[{"action":"note","reports":[{"id":7,"revision":0}],"reason":"Consider the sighting"}]'
+filled = frontier_report_action_defaults(compact, report_book, "formation-1")
+call check(jsonget(filled, "[1].text") = "" & jsonget(filled, "[1].revisit_tick") = "0" & jsonget(filled, "[1].attention") = "routine", "neutral report fields were not filled")
+call check(frontier_report_action_defaults(compact, report_book, "formation-1", 0) = compact, "old journal report normalization changed")
+compact = '[{"action":"forward","reports":[{"id":7,"revision":0}],"reason":"Warn headquarters","text":"Enemy contact at Nadir","attention":"routine"}]'
+filled = frontier_report_action_defaults(compact, report_book, "formation-1")
+call check(jsonget(filled, "[1].attention") = "critical" & jsonget(filled, "[1].revisit_tick") = "0", "forwarded source urgency was downgraded")
+compact = '[{"action":"forward","reports":[{"id":7,"revision":0}],"reason":"Warn headquarters"}]'
+filled = frontier_report_action_defaults(compact, report_book, "formation-1")
+call check(jsonget(filled, "[1].text") = "", "missing forward synopsis was fabricated")
+compact = '[{"action":"note","reports":[{"id":7,"revision":0}],"reason":"Consider","secret":1}]'
+call check(frontier_report_action_defaults(compact, report_book, "formation-1") = compact, "unknown model field was silently discarded")
 
 left = .frontier_coordinator(0, "")
 initial_record = left.journal_record()
@@ -181,6 +231,40 @@ cursor = radio.observer_event_count()
 call check(radio.captain_actions('[{"ship":7,"course":"hold","posture":"scan","destination":0,"target":0,"reason":"Resume transmission","report":"Material readiness update"}]') = 1, "quiet-to-scan decision could not report")
 events = radio.observer_events_since(cursor)
 call check(jsoncount(events, "") = 2 & jsonget(events, "2.kind") = "packet_issued", "transmitting decision omitted its report")
+
+/* A step during officer resolution must queue the next turn, rather than
+ * returning an accepted receipt that leaves the server permanently idle. */
+clock_campaign = .frontier_coordinator(0, "")
+call check(clock_campaign.configure_client_mode("single-player-turnbased", 120000) = 1, "clock fixture mode unavailable")
+call check(clock_campaign.dispatch_order(1, "survey", 2, "Move Vale for the clock fixture") > 0, "clock fixture order unavailable")
+clock = clock_campaign.client_clock(1)
+receipt = clock_campaign.client_clock_command(1, "clock.step", '{"revision":' || jsonget(clock, "revision") || '}')
+call check(jsonget(receipt, "error") = "" & clock_campaign.server_advance() = 1 & clock_campaign.resolving(), "first clock step did not start an officer turn")
+clock = clock_campaign.client_clock(1)
+receipt = clock_campaign.client_clock_command(1, "clock.step", '{"revision":' || jsonget(clock, "revision") || '}')
+call check(jsonget(receipt, "error") = "", "step during officer resolution was refused")
+call finish_turn(clock_campaign)
+call check(clock_campaign.server_should_start() = 1, "accepted step during officer resolution was lost")
+call check(clock_campaign.server_advance() = 1, "queued step did not start the next turn")
+new_style_v2 = changestr('"policy_version":3', clock_campaign.journal_record(), '"policy_version":2')
+call check(restore_frontier_coordinator(new_style_v2).journal_record() = new_style_v2, "version-two queued-step journal did not replay")
+
+old_clock = .frontier_coordinator(0, "", "", 2)
+call check(old_clock.configure_client_mode("single-player-turnbased", 120000) = 1, "legacy clock fixture mode unavailable")
+call check(old_clock.dispatch_order(1, "survey", 2, "Move Vale for legacy clock replay") > 0, "legacy clock order unavailable")
+clock = old_clock.client_clock(1)
+receipt = old_clock.client_clock_command(1, "clock.step", '{"revision":' || jsonget(clock, "revision") || '}')
+call check(jsonget(receipt, "error") = "" & old_clock.server_advance() = 1, "legacy first step failed")
+clock = old_clock.client_clock(1)
+receipt = old_clock.client_clock_command(1, "clock.step", '{"revision":' || jsonget(clock, "revision") || '}')
+call check(jsonget(receipt, "error") = "", "legacy accepted step fixture failed")
+call finish_turn(old_clock)
+call check(old_clock.server_should_start() = 0, "legacy clock unexpectedly used the new step policy")
+old_record = old_clock.journal_record()
+old_clock = restore_frontier_coordinator(old_record)
+call check(old_clock.journal_record() = old_record, "legacy accepted-step replay changed its journal")
+call check(old_clock.activate_policy_v3() = 1, "legacy clock policy upgrade failed")
+call check(restore_frontier_coordinator(old_clock.journal_record()).journal_record() = old_clock.journal_record(), "upgraded legacy clock replay changed its journal")
 
 say "PASS: three claims frozen coordinator and journal"
 exit 0

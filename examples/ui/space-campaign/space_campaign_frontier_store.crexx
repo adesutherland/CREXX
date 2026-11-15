@@ -188,12 +188,16 @@ frontier_journal_store: class
     if _torn then status = "torn"
     if _failed | _closed | \_loaded | _appended then status = "error"
     if status \= "error" & _count > 0 then do
-      record = '{"schema":"SC-COORD-1","entries":['
+      record_bytes = '{"schema":"SC-COORD-1","entries":[' as .binary
+      separator = ',' as .binary
+      closing = ']}' as .binary
       do index = 1 to _count
-        if index > 1 then record = record || ','
-        record = record || _entries[index]
+        if index > 1 then assembler bappend record_bytes,separator
+        entry_bytes = _entries[index] as .binary
+        assembler bappend record_bytes,entry_bytes
       end
-      record = record || ']}'
+      assembler bappend record_bytes,closing
+      record = record_bytes as .string
     end
     return '{"schema":"SC-STORE-LOAD-1","status":' || jsonquote(status) || ',"record":' || record || ',"sequence":' || _sequence || ',"count":' || _count || ',"valid_bytes":' || _valid_bytes || ',"tail_bytes":' || _tail_bytes || ',"message":' || jsonquote(_error) || '}'
 

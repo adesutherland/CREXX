@@ -2,7 +2,6 @@
 options levelg
 namespace space_campaign_frontier_client_ansi
 import rxfnsb
-import rxjson
 import rxid
 import ui_ansi
 import space_campaign_frontier_client
@@ -38,17 +37,13 @@ if model = "" then model = "gemma4:latest"
 timeout_ms = frontier_model_timeout(getenv("SPACE_CAMPAIGN_TIMEOUT_MS"))
 if timeout_ms = 0 then exit 1
 client = .frontier_client("127.0.0.1", port, token, timeout_ms)
-connected = client.request("connect")
-if jsonget(connected, "status") \= "ok" | jsonget(connected, "result.side") \= (side || "") then do
-  say "Headquarters connection unavailable. Start the game server first."
-  exit 1
-end
 staff = .frontier_staff_client(client)
 caps = ui_ansi..capabilities()
 call caps.enable("campaign.llm")
 call caps.enable("campaign.clock")
+call caps.enable("campaign.client")
 session = frontier_client_session("ansi-three-claims-" || side_name || "-" || rxid..uuid4(), caps, client, staff)
 driver = .ansidriver()
-executor = .frontier_model_executor(provider, model, timeout_ms)
+executor = .frontier_model_executor(provider, model, timeout_ms, "127.0.0.1", port, token)
 if driver.set_executor(executor) \= 0 then exit 1
 exit driver.run(session)

@@ -1,0 +1,324 @@
+/* Witnessed Union LLM player. Every game input is the Union client projection. */
+options levelg
+namespace space_campaign_frontier_test_player
+import rxfnsb
+import rxjson
+import rxid
+import rxfnsg
+import rxplatform
+import space_campaign_frontier_client
+import space_campaign_frontier_staff_client
+import space_campaign_frontier_model
+
+token = getenv("SPACE_CAMPAIGN_UNION_TOKEN")
+if length(token) < 16 then do
+  say "Set SPACE_CAMPAIGN_UNION_TOKEN to the Union client token."
+  exit 1
+end
+port_text = getenv("SPACE_CAMPAIGN_PORT")
+if port_text = "" then port_text = "32165"
+if \datatype(port_text, "W") then exit 1
+port = port_text as .int
+if port < 1 | port > 65535 then exit 1
+stop_text = getenv("SPACE_CAMPAIGN_TEST_STOP_TICK")
+if stop_text = "" then stop_text = "100"
+if \datatype(stop_text, "W") then exit 1
+stop_tick = stop_text as .int
+if stop_tick < 1 | stop_tick > 10000 then exit 1
+provider = getenv("SPACE_CAMPAIGN_TEST_PLAYER_PROVIDER")
+model = getenv("SPACE_CAMPAIGN_TEST_PLAYER_MODEL")
+if provider = "" then provider = getenv("SPACE_CAMPAIGN_PROVIDER")
+if model = "" then model = getenv("SPACE_CAMPAIGN_MODEL")
+if provider = "" then provider = "ollama"
+if model = "" then model = "gemma4:latest"
+timeout_ms = frontier_model_timeout(getenv("SPACE_CAMPAIGN_TIMEOUT_MS"))
+if timeout_ms = 0 then exit 1
+client = .frontier_client("127.0.0.1", port, token, timeout_ms)
+connected = client.request("connect")
+if jsonget(connected, "status") \= "ok" | jsonget(connected, "result.side") \= "1" then do
+  say "Union connection unavailable: " || jsonget(connected, "code")
+  exit 1
+end
+staff = .frontier_staff_client(client)
+last_decision_tick = -1; last_reports = -1
+delay = .int
+say "THREE CLAIMS | Union LLM player witness | stop at tick" stop_tick
+do forever
+  reply = client.request("snapshot")
+  if jsonget(reply, "status") \= "ok" then do
+    say "Headquarters link unavailable; test player stopped."
+    exit 1
+  end
+  view = jsonget(reply, "result")
+  tick = jsonget(view, "tick") as .int
+  briefing = jsonget(view, "briefing")
+  call show_board(briefing)
+  if jsonget(briefing, "outcome") \= "" then do
+    say "CAMPAIGN OUTCOME:" jsonget(briefing, "outcome")
+    exit 0
+  end
+  if tick >= stop_tick then do
+    call pause_clock(client, view)
+    say "TEST STOP at tick" tick "(campaign has no test tick limit)."
+    exit 0
+  end
+  reports = jsoncount(briefing, "received_reports")
+  new_reports = reports - max(0, last_reports)
+  if tick = 0 | reports > last_reports | tick >= last_decision_tick + 8 then do
+    decided = 0
+    do attempt = 1 to 3
+      if player_decision(client, staff, view, provider, model, timeout_ms, new_reports) = 1 then do
+        decided = 1
+        leave
+      end
+      say "PLAYER RETRY | decision unavailable at tick" tick "attempt" attempt
+      delay = rxplatform..sleep(2000)
+    end
+    if \decided then do
+      call pause_clock(client, view)
+      say "TEST STOP: Union player or staff decision unresolved at tick" tick
+      exit 1
+    end
+    last_decision_tick = tick
+  end
+  last_reports = reports
+  if acknowledge_alerts(client, view) \= 1 then do
+    say "TEST STOP: a received alert was not acknowledged after review."
+    exit 1
+  end
+  reply = client.request("snapshot")
+  if jsonget(reply, "status") \= "ok" then exit 1
+  view = jsonget(reply, "result")
+  payload = '{"revision":' || jsonget(view, "clock.revision") || '}'
+  step = client.request("clock.step", payload, rxid..uuid4())
+  if jsonget(step, "status") \= "ok" then do
+    if jsonget(step, "result.error") \= "Clock step unavailable." then do
+      say "Clock step refused:" jsonget(step, "result.error")
+      exit 1
+    end
+    say "CLOCK | a prior step is queued; waiting for the officer turn"
+  end
+  else say "CLOCK | requested next tick"
+  advanced = 0
+  do wait_count = 1 to 300
+    delay = rxplatform..sleep(2000)
+    reply = client.request("snapshot")
+    if jsonget(reply, "status") \= "ok" then iterate
+    view = jsonget(reply, "result")
+    if (jsonget(view, "tick") as .int) > tick then do
+      advanced = 1
+      leave
+    end
+    if wait_count % 15 = 0 then say "WAIT | officer decisions pending at tick" tick
+  end
+  if \advanced then do
+    call pause_clock(client, view)
+    say "TEST STOP: tick did not close within ten minutes."
+    exit 1
+  end
+end
+
+show_board: procedure = .void
+  arg briefing = .string
+  index = .int; path = .string
+  say ""
+  say "BOARD | tick" jsonget(briefing, "tick") "| Union material" jsonget(briefing, "score") "| orders" jsoncount(briefing, "sent_orders") "| received reports" jsoncount(briefing, "received_reports")
+  do index = 1 to jsoncount(briefing, "squadrons")
+    path = "squadrons[" || index || "]"
+    say "FRIENDLY |" jsonget(briefing, path || ".name") "last reported system" jsonget(briefing, path || ".system") "at t" || jsonget(briefing, path || ".observed_tick") "| ordered destination" jsonget(briefing, path || ".destination")
+  end
+  do index = 1 to jsoncount(briefing, "movement_assessments")
+    path = "movement_assessments[" || index || "].assessment"
+    if jsonget(briefing, path) \= "" then say "ASSESSMENT |" jsonget(briefing, path)
+  end
+  if jsoncount(briefing, "ships") = 0 then say "ENEMY | no received contact; opening baseline only"
+  do index = 1 to jsoncount(briefing, "ships")
+    path = "ships[" || index || "]"
+    if jsonget(briefing, path || ".side") = "1" then iterate
+    enemy_name = jsonget(briefing, path || ".name")
+    if enemy_name = "" then enemy_name = "Unidentified hostile contact"
+    say "ENEMY |" enemy_name "reported at system" jsonget(briefing, path || ".system") "at t" || jsonget(briefing, path || ".observed_tick")
+  end
+  do index = 1 to jsoncount(briefing, "received_reports")
+    path = "received_reports[" || index || "]"
+    if index > 3 then iterate
+    report_text = jsonget(briefing, path || ".text")
+    if length(report_text) > 320 then report_text = substr(report_text, 1, 320)
+    say "REPORT | #" || jsonget(briefing, path || ".id") "|" report_text
+  end
+  return
+
+pause_clock: procedure = .void
+  arg client = .frontier_client, view = .string
+  if jsonget(view, "clock.can_pause") \= "true" then return
+  payload = '{"revision":' || jsonget(view, "clock.revision") || '}'
+  receipt = client.request("clock.pause", payload, rxid..uuid4())
+  return
+
+acknowledge_alerts: procedure = .int
+  arg client = .frontier_client, view = .string
+  alert_page = jsonget(view, "alerts")
+  do alert_index = 1 to jsoncount(alert_page, "alerts")
+    path = "alerts[" || alert_index || "]"
+    if jsonget(alert_page, path || ".acknowledged") = "true" then iterate
+    id = jsonget(alert_page, path || ".id")
+    revision = jsonget(alert_page, path || ".revision")
+    say "ALERT | #" || id "| report #" || jsonget(alert_page, path || ".report_id") "|" jsonget(alert_page, path || ".attention") "|" jsonget(alert_page, path || ".reason")
+    receipt = client.request("alerts.ack", '{"id":' || id || ',"revision":' || revision || '}', rxid..uuid4())
+    if jsonget(receipt, "status") \= "ok" | jsonget(receipt, "result.error") \= "" then return 0
+    say "ALERT ACKNOWLEDGED | #" || id
+  end
+  return 1
+
+player_model: procedure = .string
+  arg provider = .string, model = .string, timeout_ms = .int, prompt = .string
+  config = .llmconfig(provider, model)
+  call config.set_int("timeout", timeout_ms)
+  model_client = .llm.open(config)
+  answer = model_client.generate(prompt)
+  status = model_client.status()
+  call model_client.close()
+  if status \= 0 | length(answer) > 8192 then do
+    say "MODEL | provider unavailable or response exceeded limit; status" status
+    return ""
+  end
+  return answer
+
+player_json: procedure = .string
+  arg answer = .string
+  if jsonvalid(answer) = 1 & jsontype(answer, "") = "object" then return answer
+  first = pos("{", answer); last = lastpos("}", answer)
+  if first = 0 | last < first then return ""
+  candidate = substr(answer, first, last - first + 1)
+  if jsonvalid(candidate) = 1 & jsontype(candidate, "") = "object" then return candidate
+  return ""
+
+short_instruction: procedure = .string
+  arg provider = .string, model = .string, timeout_ms = .int, instruction = .string
+  if length(instruction) <= 512 then return instruction
+  prompt = 'Rewrite this one instruction to the staff in at most 400 characters. Preserve every named unit and immediate task, but remove checklist phrasing and background. Return only JSON {"instruction":"..."}. Instruction: ' || jsonquote(instruction)
+  answer = player_json(player_model(provider, model, timeout_ms, prompt))
+  result = jsonget(answer, "instruction")
+  if result = "" | length(result) > 512 then return ""
+  return result
+
+report_docket: procedure = .string
+  arg briefing = .string
+  index = .int; path = .string
+  count = jsoncount(briefing, "received_reports")
+  result = ""
+  do index = max(1, count - 11) to count
+    path = "received_reports[" || index || "]"
+    report_text = jsonget(briefing, path || ".text")
+    if length(report_text) > 160 then report_text = substr(report_text, 1, 160)
+    result = result || " #" || jsonget(briefing, path || ".id") || " observed t" || jsonget(briefing, path || ".observed_tick") || " received t" || jsonget(briefing, path || ".received_tick") || ": " || report_text || ";"
+  end
+  if result = "" then result = "none"
+  return result
+
+player_decision: procedure = .int
+  arg client = .frontier_client, staff = .frontier_staff_client, view = .string, provider = .string, model = .string, timeout_ms = .int, new_reports = .int
+  result = .string; review_prompt = .string; verdict = .string; decision = .string
+  proposal = jsonget(view, "proposal")
+  if jsonget(proposal, "status") = "ready" then do
+    say "PLAYER | reviewing pending staff proposal before giving new instructions"
+    return player_review_proposal(client, view, proposal, jsonget(proposal, "original_instruction"), "Prior staff draft awaiting decision", provider, model, timeout_ms)
+  end
+  briefing = jsonget(view, "briefing")
+  chat_reply = client.request("chat.page", '{"before":0,"limit":12}')
+  if jsonget(chat_reply, "status") \= "ok" then do
+    say "PLAYER ERROR | chat unavailable:" jsonget(chat_reply, "code") jsonget(chat_reply, "result.error")
+    return -1
+  end
+  prompt = 'You are the Union player in The Three Claims. Use only your dated Union briefing and private chat. ' || new_reports || ' headquarters report(s) arrived since your last review. If this number is positive, WAIT is unavailable: ask Major Ward to assess the new reports, their dates and sources, enemy strength, reinforcement needs and possible orders. New report docket: ' || report_docket(briefing) || ' Decide a short natural-language question or instruction to give Major Ward now. At the opening consider both Vale and Arden squadrons; later react to reports and uncertainty. If an earlier staff review found no new traffic, do not ask for the same review again without fresh evidence. Otherwise consider a concrete follow-up order or inquiry, or return instruction exactly WAIT to advance one tick without consulting staff. Do not ask staff to remember a future condition or monitor for several ticks; you will review the next board. A long silence after expected arrival calls for orders that tell commodores when to forward captain reports, while preserving their local tactical discretion. An HQ issue receipt proves dispatch only, not commodore receipt or acknowledgment. A staff proposal is dispatchable immediately: approval sends it now. Do not ask staff to draft or hold a future conditional order; if the condition has not occurred, ask for advice or wait. State operational intent and local discretion. Do not claim old locations are current. Return one JSON object with keys instruction (1-512 characters) and reason. Union briefing: ' || left(briefing, 24000) || ' Recent private chat: ' || left(jsonget(chat_reply, "result"), 5000)
+  if new_reports > 0 then prompt = prompt || ' Commander duty: a newly received hostile-contact report asking for reinforcement assessment requires a recorded HQ disposition. Ask Ward to propose immediate status inquiries and any feasible support orders for affected commodores, or give a specific operational reason to withhold them. A summary alone does not dispose of the request. Keep the instruction under 400 characters.'
+  answer = player_json(player_model(provider, model, timeout_ms, prompt))
+  if answer = "" then do
+    say "PLAYER | instruction response was not a JSON object"
+    return -1
+  end
+  instruction = short_instruction(provider, model, timeout_ms, jsonget(answer, "instruction"))
+  if instruction = "" | length(instruction) > 512 then do
+    say "PLAYER ERROR | instruction length" length(instruction)
+    return -1
+  end
+  say "PLAYER |" instruction
+  say "REASON |" jsonget(answer, "reason")
+  if translate(strip(instruction)) = "WAIT" then do
+    if new_reports > 0 then do
+      say "PLAYER CORRECTION | newly received reports require a staff consultation"
+      return -1
+    end
+    return 1
+  end
+  do followup_round = 1 to 3
+    request = staff.consult(instruction)
+    if jsonget(request, "status") \= "request" then return -1
+    do exchange = 1 to 16
+      answer = player_model(provider, model, timeout_ms, jsonget(request, "prompt"))
+      if answer = "" then do
+        call staff.cancel()
+        return -1
+      end
+      result = staff.accept(answer)
+      if jsonget(result, "status") = "reply" then leave
+      if jsonget(result, "status") \= "request" then do
+        say "STAFF ERROR |" jsonget(result, "code") jsonget(result, "message")
+        return -1
+      end
+      correction = jsonget(result, "prompt")
+      marker = lastpos("Staff draft correction:", correction)
+      if marker > 0 then correction = substr(correction, marker, 420)
+      else correction = "additional side record requested"
+      say "STAFF | clarifying or correcting draft, exchange" exchange "|" correction
+      request = result
+    end
+    if jsonget(result, "status") \= "reply" then return -1
+    say "STAFF |" jsonget(result, "response")
+    proposal = jsonget(result, "proposal")
+    if proposal \= "" & proposal \= "null" then return player_review_proposal(client, view, proposal, instruction, jsonget(result, "response"), provider, model, timeout_ms)
+    review_prompt = 'You command the Union. Staff returned advice but proposed no outbound order or packet. Decide whether this satisfies your exact instruction. A question or request for staff advice can be accepted without a proposal. If a received hostile-contact report asked HQ for reinforcement assessment, the commander must make an operational disposition: issue an inquiry or support order, or explicitly decide to withhold action for a concrete reason. Advice saying merely to prepare or wait does not make that decision. If you directed a remote commodore or squadron to do something now, no direction was sent and you must choose followup. A future conditional idea is not an order now; accept and revisit it yourself after the next board. Return JSON {"decision":"accept|followup","reason":"..."}. Original instruction: ' || jsonquote(instruction) || ' Staff advice: ' || jsonget(result, "response")
+    verdict = player_json(player_model(provider, model, timeout_ms, review_prompt))
+    if verdict = "" then return -1
+    decision = jsonget(verdict, "decision")
+    say "PLAYER REVIEW |" decision "|" jsonget(verdict, "reason")
+    if decision = "accept" then return 1
+    if decision \= "followup" then return -1
+    followup_prompt = 'Your staff answered but sent no outbound order or packet, and you chose followup. Give Major Ward one concrete instruction or question now, at most 512 characters; do not repeat the previous request for a summary. Keep remote commanders free to act on local threats. Return JSON {"instruction":"...","reason":"..."}. Previous instruction: ' || jsonquote(instruction) || ' Staff advice: ' || left(jsonget(result, "response"), 8000)
+    followup = player_json(player_model(provider, model, timeout_ms, followup_prompt))
+    instruction = short_instruction(provider, model, timeout_ms, jsonget(followup, "instruction"))
+    if instruction = "" | length(instruction) > 512 | translate(strip(instruction)) = "WAIT" then return -1
+    say "PLAYER FOLLOWUP |" instruction
+    say "REASON |" jsonget(followup, "reason")
+  end
+  return -1
+
+player_review_proposal: procedure = .int
+  arg client = .frontier_client, view = .string, proposal = .string, instruction = .string, advice = .string, provider = .string, model = .string, timeout_ms = .int
+  say "EXACT PROPOSAL |" proposal
+  review_prompt = 'You command the Union. Approval sends every order and packet in this exact proposal immediately. In military usage, issue an order means send it now; a condition inside an order governs the recipient later and does not postpone dispatch. Only a separate explicit instruction to prepare and hold the draft calls for discard. Do not infer a hold from reporting triggers or a proposal awaiting approval. Review the actual targets, mission, intent and constraints against your original instruction and dated Union briefing. Return JSON {"decision":"approve|discard","reason":"..."}. Original instruction: ' || jsonquote(instruction) || ' Staff advice: ' || advice || ' Dated briefing: ' || left(jsonget(view, "briefing"), 12000) || ' Exact proposal: ' || proposal
+  verdict = player_json(player_model(provider, model, timeout_ms, review_prompt))
+  if verdict = "" then return -1
+  decision = jsonget(verdict, "decision")
+  say "PLAYER REVIEW |" decision "|" jsonget(verdict, "reason")
+  id = jsonget(proposal, "id"); revision = jsonget(proposal, "revision")
+  if id = "" | revision = "" then return -1
+  payload = '{"id":' || id || ',"revision":' || revision || '}'
+  if decision = "approve" then receipt = client.request("proposal.approve", payload, rxid..uuid4())
+  else if decision = "discard" then receipt = client.request("proposal.discard", payload, rxid..uuid4())
+  else return -1
+  if decision = "approve" & jsonget(receipt, "result.error") = "Order admission awaits the closed turn boundary." then do
+    say "ORDER | waiting for the current officer turn to close before dispatch"
+    do wait_count = 1 to 300
+      delay = rxplatform..sleep(2000)
+      receipt = client.request("proposal.approve", payload, rxid..uuid4())
+      if jsonget(receipt, "status") = "ok" & jsonget(receipt, "result.error") = "Order admission awaits the closed turn boundary." then iterate
+      leave
+    end
+  end
+  if jsonget(receipt, "status") \= "ok" | jsonget(receipt, "result.error") \= "" then do
+    say "ORDER ERROR |" jsonget(receipt, "code") jsonget(receipt, "result.error")
+    return -1
+  end
+  say "ORDER RECEIPT |" jsonget(receipt, "result.status")
+  return 1

@@ -5,6 +5,7 @@ import rxfnsb
 import rxjson
 import rxid
 import rxfs
+import space_campaign_frontier_control
 import space_campaign_frontier_service
 
 base = getenv("TMPDIR")
@@ -55,12 +56,38 @@ call check(restored.handle(packet(union_token, "chat.append", "chat-1", chat)) =
 events = restored.handle(packet(union_token, "events", "", '{"after":0,"limit":1}'))
 call check(jsoncount(events, "result.events") = 1 & jsonget(events, "result.events[1].cursor") = "1", "bounded side event cursor unavailable")
 call check(restored.close() = 1, "restored service did not close")
+mid_path = base || "/crexx-client-midturn-" || rxid..uuid4()
+mid = .frontier_control(mid_path, 0, "")
+call check(mid.ready() & mid.configure_client_mode("single-player-turnbased", 120000) = 1, "midturn recovery fixture unavailable")
+mid_proposal = mid.client_command(1, "mid-proposal", "proposal.register", proposal(order(1, 2)))
+call check(jsonget(mid_proposal, "id") \= "", "midturn recovery proposal refused")
+mid_approval = '{"id":' || jsonget(mid_proposal, "id") || ',"revision":' || jsonget(mid_proposal, "revision") || '}'
+call check(jsonget(mid.client_command(1, "mid-approve", "proposal.approve", mid_approval), "status") = "issued", "midturn recovery order refused")
+mid_state = mid.client_read(1, "snapshot", '{}')
+mid_clock = '{"revision":' || jsonget(mid_state, "clock.revision") || '}'
+call check(jsonget(mid.client_command(1, "mid-step", "clock.step", mid_clock), "error") = "", "midturn recovery clock step refused")
+call check(mid.server_advance() = 1 & mid.resolving(), "midturn recovery fixture did not open an officer turn")
+call check(pos('"kind":"request"', readbinary(mid_path) as .string) = 0, "fixture issued a model request before service pulse")
+call check(mid.close() = 1, "midturn fixture did not release save")
+resumed = .frontier_service(mid_path, "single-player-turnbased", union_token, league_token, 0, "invalid", "none", 120000)
+call check(resumed.ready(), "midturn service did not reopen")
+call resumed.pulse()
+call check(pos('"kind":"request"', readbinary(mid_path) as .string) > 0, "restored officer turn stayed in a technical hold")
+call check(resumed.close() = 1, "midturn service did not close")
+call check(rxfs..delete(mid_path) = 0, "midturn service save cleanup failed")
+rc = rxfs..delete(mid_path || ".lock")
 paced = .frontier_service("", "multiplayer-paced", union_token, league_token)
 clock = paced.handle(packet(union_token, "snapshot", "", '{}'))
 call check(jsonget(clock, "result.clock.decision_failure") = "standing_plan" & jsonget(clock, "result.clock.can_pause") = "false", "multiplayer retained unilateral technical hold")
 refusal = paced.handle(packet(union_token, "clock.pause", "pause-1", '{"revision":1}'))
 call check(jsonget(refusal, "status") = "error", "multiplayer client paused authoritative clock")
 call check(paced.close() = 1, "paced fixture did not close")
+partial_path = base || "/crexx-client-partial-" || rxid..uuid4()
+partial = .frontier_service(partial_path, "invalid-mode", union_token, league_token)
+call check(\partial.ready(), "invalid mode unexpectedly opened a service")
+call check(partial.close() = 1, "partially opened service did not close")
+call check(rxfs..delete(partial_path) = 0, "partial service save cleanup failed")
+rc = rxfs..delete(partial_path || ".lock")
 call check(rxfs..delete(path) = 0, "service save cleanup failed")
 rc = rxfs..delete(path || ".lock")
 say "PASS: side-bound service, durable receipts, private chat and reconnect"

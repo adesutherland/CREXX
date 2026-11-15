@@ -62,19 +62,25 @@ frontier_control: class
     _saved_count = _store.count()
     if jsontype(loaded, "record") = "null" then _owner = .frontier_coordinator(variant, contacts, scenario)
     else do
-      restored_ok = 0
+      restored_ok = 0; recovery_problem = ""
       do
         _owner = restore_frontier_coordinator(jsonget(loaded, "record"))
         restored_ok = 1
-      on signal
+      on signal as problem
         restored_ok = 0
+        recovery_problem = left(problem.name() || " " || problem.message(), 240)
       end
       if \restored_ok then do
-        _storage_notice = "Campaign recovery refused an inconsistent journal. The save was preserved."
+        _storage_notice = "Campaign recovery refused an inconsistent journal. The save was preserved. " || recovery_problem
         return
       end
       _restored = 1
       rc = _owner.retry_after_restart()
+      rc = _owner.activate_policy_v3()
+      rc = _owner.activate_policy_v4()
+      rc = _owner.activate_policy_v5()
+      rc = _owner.activate_policy_v6()
+      rc = _owner.activate_policy_v7()
     end
     if frontier_persist_delta(_owner, _store, _saved_count) \= 1 then do
       _storage_notice = "Campaign save failed. Close and reopen before continuing: " || left(_store.error(), 240)
@@ -101,8 +107,9 @@ frontier_control: class
   /* A failed write poisons this control. No result, effect or subsequent
    * projection may expose the already-mutated but uncommitted owner. */
   save_changes: method = .int
+    arg publish = 1
     if \_ready | _closed then return -1
-    call _owner.publish_client_events()
+    if publish then call _owner.publish_client_events()
     if \_durable then return 1
     _ready = 0
     if frontier_persist_delta(_owner, _store, _saved_count) \= 1 then do
@@ -280,7 +287,9 @@ frontier_control: class
   next_request: method = .string
     if \_ready | _closed then return ''
     result = _owner.next_request()
-    if save_changes() \= 1 then return ''
+    /* Request/attempt bookkeeping is private to the server until a role
+     * decision commits. Persist it without rebuilding both side views. */
+    if save_changes(0) \= 1 then return ''
     return result
   accept_response: method = .int
     arg ticket = .int, attempt = .int, reply = .string
@@ -292,7 +301,7 @@ frontier_control: class
     arg ticket = .int, attempt = .int
     if \_ready | _closed then return -1
     result = _owner.fail_request(ticket, attempt)
-    if save_changes() \= 1 then return -1
+    if save_changes(0) \= 1 then return -1
     return result
 
   /* Private server facade. Authentication and side binding happen in service. */
@@ -306,7 +315,12 @@ frontier_control: class
     arg side = .int, kind = .string, payload = .string
     if \_ready | _closed then return '{"error":"Campaign storage held."}'
     result = _owner.client_read(side, kind, payload)
-    if save_changes() \= 1 then return '{"error":"Campaign storage held."}'
+    /* History reads journal an authorised lookup. Other side reads only
+     * observe the projection already published by the preceding mutation;
+     * polling must not rebuild both sides and write the save each time. */
+    if kind = "history.page" then do
+      if save_changes() \= 1 then return '{"error":"Campaign storage held."}'
+    end
     return result
   client_command: method = .string
     arg side = .int, id = .string, kind = .string, payload = .string

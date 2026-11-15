@@ -635,6 +635,26 @@ The first playable should establish these observable behaviours:
     and player event streams, and excludes credentials and raw prompts by
     default. Authoritative decisions remain in the game journal. Check that
     enabling diagnostics does not change game outcomes or either side's view.
+50. A commodore who receives an actionable or hostile-contact report must prepare
+    one source-preserving forward dispatch within that decision or explicitly
+    defer it for no more than one local tick with an operational reason. Several
+    sightings may share one aggregate to conserve courier capacity. The synopsis
+    assesses reinforcement need and requests a monitor or mobile support when
+    hostile forces threaten the claim or command; HQ decides the allocation.
+    Local note, act or group alone cannot discharge the duty; a later report may be grouped
+    with the first before forwarding. Physical delivery to HQ retains its normal
+    route and custody delay. An actionable or critical report may claim an
+    available scout courier before the local site survey is complete; ordinary
+    traffic retains the survey priority. Once aboard, the courier assignment
+    supersedes an older survey or hold plan when movement is legal. A captain
+    choosing to remain still receives private same-tick correction and then a
+    bounded standing-action fallback, without holding the campaign clock.
+    At the model boundary, omitted empty text, zero
+    revisit tick and attention classification may be filled from the report
+    sources; a missing forward synopsis or chosen deferral time remains an
+    error. Check a single contact, bundled contacts, one-tick
+    deferral, a second deferral refusal, routine-report discretion and replay
+    of saves written before and after the rule takes effect.
 
 ### The Three Claims: expanded campaign contract
 
@@ -767,6 +787,10 @@ broadcasts the headquarters plan or automatically forwards every report.
 Player approval binds the exact whole proposal revision; revision invalidates
 the earlier approval target. Retransmission retains message identity/content;
 changed intent creates a new order version rather than editing a sent packet.
+An instruction to a remote commodore or squadron requires a proposed order or
+outbound packet for every named recipient. Staff advice about watching the HQ
+inbox does not communicate that instruction; the player reviews the complete
+proposal before its messages enter the transport system.
 Vessel-originated orders, reports, inquiries and replies use this same record
 family and authority checks. Authored/approved/issued times precede the actual
 copy loading or dispatch event; receipt, interpretation and execution have their
@@ -932,7 +956,8 @@ A commodore's frozen decision names explicit `report_handling` actions alongside
 its directives: each action has `action`, `reports:[{id,revision}]`, `reason`,
 `text`, `revisit_tick` and `attention`. Actions are act, forward, group, defer or
 note; every report in the frozen pending workset requires consideration or
-explicit deferral, but none requires forwarding. The oldest 32 eligible reports
+explicit deferral. An actionable or hostile contact requires forward dispatch or
+a single operational deferral of at most one tick. The oldest 32 eligible reports
 form one bounded workset; any remainder stays queued and triggers a later
 decision. Up to 32 distinct sources form one atomic envelope;
 stale revisions or an invalid final member publish neither handling nor orders.
@@ -1452,6 +1477,27 @@ the turn-based game once; **Resume** runs paced turns and **Pause** stops later
 turns. Multiplayer-paced games advertise that pause is unavailable. Closing
 the client leaves the game server and save running.
 
+For an autonomous Union playtest, build `example_ui_three_claims_test_player`
+and run `cmake-build-ui/bin/rxvm
+cmake-build-ui/examples/ui/space-campaign/three_claims_test_player.rxbin` in a
+fourth terminal with the Union token, port and model settings above. The cREXX
+test player uses the Union side client and staff, prints its dated disposition,
+questions, staff replies, exact proposals, approvals and turn progress, and
+stops at `SPACE_CAMPAIGN_TEST_STOP_TICK` (default 100). That is a witness cutoff,
+not a campaign time limit. The ordinary ANSI UI can be opened alongside it to
+watch the same Union side. Use a separate save for each independent playtest.
+The witness player can choose `WAIT` without a staff exchange when no new
+report needs review. It brings newly received reports to the front of its
+briefing, rewrites an overlong instruction before sending it, asks bounded
+follow-up questions, and reviews an outstanding proposal before starting a new
+exchange. It retries admission against the same proposed order set while an
+officer turn closes, without requiring the tick number to change.
+The player-facing UI starts before a server reply and runs server polling,
+clock and proposal commands, and staff consultations on background tasks. It
+keeps editing and navigation available while a request is pending. Transport
+requests have a 15-second deadline; an uncertain command receipt needs
+reconciliation against the side snapshot before another command is sent.
+
 The League AI uses the same side-bound snapshot, staff consultation, proposal
 review and private chat protocol. To inspect that side in a separate terminal,
 set `SPACE_CAMPAIGN_CLIENT_SIDE=league` and the League token when launching the
@@ -1465,7 +1511,11 @@ briefing also carries per-ship movement assessments based on that traffic,
 dated reports, headquarters orders and public route times; each assessment
 labels local observation, received report or projection.
 Current model briefings carry a bounded recent window and the total and first
-index of each message, report and diary list. A captain can request older message or
+index of each message, report and diary list. New policy briefs shrink this
+recent window further when needed to fit the model input limit; a repeated
+oversized request is held once per officer attempt rather than filling the
+journal. Earlier policy versions replay their original briefing shape before
+the new policy is recorded. A captain can request older message or
 diary pages from the referee within the same tactical turn. This keeps long
 campaign prompts bounded without discarding the ship's earlier record.
 Complete officer/hull history, the persistent staff conversation and exact
@@ -1598,7 +1648,8 @@ playable's acceptance conditions. The development sequence is:
 | SC-STEP31 | Complete commander/captain order handling, delayed inquiry/unable reports and continuing lawful action; require an explicit local disposition when a commodore receives actionable HQ intent, correcting unexplained empty delegation within the same tick; unify both sides' staff as client-owned AI with private chat and proposal review. Serve 35-38, 41-45 and 47. | done for bounded development slice: both staff, live two-sided orders, same-tick commodore correction and ten moving hulls witnessed; longer received-report journey and human acceptance remain open |
 | SC-STEP32 | Load validated deterministic RexxScript manifests and remove fixed-shape referee assumptions; run two differing scenario shapes and atomic invalid-script cases through the same engine. Serve 46. | done for bounded development slice: default and alternate bootstrap, movement, report ownership, handover and replay pass; broader campaign acceptance open |
 | SC-STEP33 | Extend the shared UI contracts and ANSI/browser projections for responsive groups, decks, documents, collections, composer and presentation observations; replace the game menus with the side-bound chat workspace. Serve 32-33, 37 and 48. | done for shared ANSI and semantic projection development slice; hosted browser client and human acceptance open |
-| SC-STEP34 | Run focused server/client/role/resize checks, a witnessed LLM player journey and a human game, then complete the previously open campaign and host acceptance gates at the agreed milestone. Serve 25-33, 39-49. | in progress: focused service, socket, editor and opening LLM journey passed; an intermittent native VM crash in the coordinator fixture needs diagnosis despite a passing final rerun; full human/campaign/host gates open |
+| SC-STEP34 | Run focused server/client/role/resize checks, a witnessed LLM player journey and a human game; put newly received dated reports before the witness player's long briefing, require fresh staff consultation, permit bounded follow-up dialogue and acknowledge reviewed alerts; bound live candidate validation, side-read projection and replay cost so a long campaign remains responsive; make interrupted startup close safely; then complete the previously open campaign and host acceptance gates at the agreed milestone. Serve 25-33, 39-49. | in progress: cREXX LLM witness reached tick 51 and reacted to eight received reports with two dispatched inquiries; side polling, asynchronous client requests, interrupted-startup closure and midturn recovery repaired locally; long replay/resource cost, intermittent native VM crash diagnosis, human play and full campaign/host gates remain open |
+| SC-STEP35 | Require prompt source-preserving commodore forwarding of actionable hostile-contact reports, permit one short reasoned deferral and bundling, and version this rule together with the queued-step repair so old journals still replay exactly. At the model boundary, fill omitted neutral report fields while keeping missing sources, invalid references, urgent disposition and dispatch text as real errors. Let urgent packets take a scout courier before survey completion; make its courier duty supersede an older survey or hold plan when movement is legal, with same-tick correction and bounded fallback. Ordinary traffic retains survey priority. Version these repairs for replay. Check valid and refused dispositions, physical dispatch, courier movement, and restart across the policy change. Serves 24, 38, 40 and 50. | done for local development slice: focused dispositions and replay passed; the live urgent packets left by scout, reached HQ at tick 45, and prompted Union inquiries at tick 50; campaign and human acceptance remain open |
 
 SC-STEP28 also owns the bounded linked-game resource screen at agreed acceptance.
 The maintained long frontier regression exceeded the development check's

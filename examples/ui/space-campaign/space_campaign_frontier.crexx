@@ -68,7 +68,7 @@ frontier_standing_next_hop: procedure = .int
 create_frontier_campaign: procedure = .frontier_campaign
   arg manifest = .string
   problem = frontier_scenario_error(manifest)
-  if problem \= "" then call raise "INVALID_STATE", "Invalid scenario manifest: " || problem, ""
+  if problem \= "" then call raise "ERROR", "Invalid scenario manifest: " || problem, ""
   result = .frontier_campaign(0)
   call result.apply_manifest_tables(manifest)
   return result
@@ -106,6 +106,7 @@ frontier_campaign: class
   _staff_ranks = .string[]
   _tick = .int
   _prepared = .int
+  _urgent_courier_policy = .int
   _contacts_configured = .int
   _contact_handle = .int[]
   _known_enemy = .string[]
@@ -343,6 +344,7 @@ frontier_campaign: class
       _squad_flagships[squad] = (squad - 1) * 3 + 1
     end
     _prepared = 0
+    _urgent_courier_policy = 0
     _contacts_configured = 0
     _packet_count = 0
     _copy_count = 0; _leg_count = 0; _knowledge_count = 0
@@ -1748,6 +1750,10 @@ frontier_campaign: class
     _e_parent[_p_event[record]] = _p_receipt[first_source]
     return _p_id[record]
 
+  enable_urgent_courier: method = .int
+    _urgent_courier_policy = 1
+    return 1
+
   hq_inbox: method = .string
     arg side = .int
     result = '['; first = 1
@@ -2036,6 +2042,23 @@ frontier_campaign: class
       result = result || jsonget(source, index || "")
     end
     return result || '],"next_before":' || max(0, first - 1) || '}'
+
+  /* A physical courier assignment is an active ship duty. It displaces an
+   * older hold or survey plan while a route and legal movement remain. */
+  courier_duty_feedback: method = .string
+    arg ship = .int, course = .string, destination = .int
+    if ship < 1 | ship > _ship_count then return '{}'
+    if _role[ship] \= "scout" | _courier_destination[ship] = 0 then return '{}'
+    if _system[ship] = _courier_destination[ship] | _jump[ship] > 0 | _damage[ship] >= 2 then return '{}'
+    if _zone[ship] < 3 then do
+      if course \= "outward" then return frontier_action_feedback("tactical", "SC_COURIER_DUTY", "Courier duty is active. Move outward toward the jump zone; a prior hold or survey order does not suspend delivery.")
+      return '{}'
+    end
+    if _fuel[ship] < 1 then return '{}'
+    next_system = frontier_standing_next_hop(_route_table, _system_ids, _system_count, _system[ship], _courier_destination[ship])
+    if next_system = 0 then return '{}'
+    if course \= "jump" | destination \= system_id(next_system) then return frontier_action_feedback("tactical", "SC_COURIER_DUTY", "Courier duty is active. Jump toward the packet destination now; choose an evasive posture if threatened. A prior hold or survey order does not suspend delivery.")
+    return '{}'
 
   captain_action_feedback: method = .string
     arg ship = .int, course = .string, posture = .string, destination = .int, target = .int, reason = .string
@@ -2486,8 +2509,8 @@ frontier_campaign: class
         if _role[courier] \= "scout" then iterate
         if _side[courier] \= role_side(_p_from[record]) | \available(courier + 6) then iterate
         if _system[courier] \= origin_system | _fuel[courier] < 2 | _returning[courier] then iterate
-        if _site_flags[origin_system] then do
-          if \_survey_known[(courier - 1) * 8 + origin_system] then iterate
+        if _site_flags[origin_system] & \_survey_known[(courier - 1) * 8 + origin_system] then do
+          if \_urgent_courier_policy | _p_attention[record] = "routine" then iterate
         end
         if _courier_destination[courier] \= 0 & _courier_destination[courier] \= _p_route[record] then iterate
         if carrier_count(courier) >= 4 then iterate

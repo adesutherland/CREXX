@@ -31,35 +31,35 @@ main: procedure = .int
     if path = "" & getenv("HOME") \= "" then path = getenv("HOME") || "/.crexx-three-claims-server.campaign"
     port_text = getenv("SPACE_CAMPAIGN_PORT")
     if port_text = "" then port_text = "32165"
-    if length(port_text) > 5 | verify(port_text, "0123456789") \= 0 then call raise "INVALID_STATE", "Invalid SPACE_CAMPAIGN_PORT", ""
+    if length(port_text) > 5 | verify(port_text, "0123456789") \= 0 then call raise "ERROR", "Invalid SPACE_CAMPAIGN_PORT", ""
     port = port_text as .int
-    if port < 1 | port > 65535 then call raise "INVALID_STATE", "Invalid SPACE_CAMPAIGN_PORT", ""
+    if port < 1 | port > 65535 then call raise "ERROR", "Invalid SPACE_CAMPAIGN_PORT", ""
     mode = getenv("SPACE_CAMPAIGN_MODE")
     if mode = "" then mode = "single-player-turnbased"
     timeout_ms = frontier_model_timeout(getenv("SPACE_CAMPAIGN_TIMEOUT_MS"))
-    if timeout_ms = 0 then call raise "INVALID_STATE", "Invalid SPACE_CAMPAIGN_TIMEOUT_MS", ""
+    if timeout_ms = 0 then call raise "ERROR", "Invalid SPACE_CAMPAIGN_TIMEOUT_MS", ""
     provider = getenv("SPACE_CAMPAIGN_PROVIDER"); model = getenv("SPACE_CAMPAIGN_MODEL")
     if provider = "" then provider = "ollama"
     if model = "" then model = "gemma4:latest"
     debug = getenv("SPACE_CAMPAIGN_DEBUG") = "1"
-    if path = "" then call raise "INVALID_STATE", "Select a private SPACE_CAMPAIGN_SAVE", ""
+    if path = "" then call raise "ERROR", "Select a private SPACE_CAMPAIGN_SAVE", ""
     scenario_record = ""
     /* The saved resolved manifest is authoritative on recovery. Execute a
      * selected script only before constructing a fresh campaign. */
     if \rxfs..isfile(path) then do
       script_path = getenv("SPACE_CAMPAIGN_SCENARIO")
       if script_path = "" then script_path = "examples/ui/space-campaign/scenarios/three-claims.rxs"
-      if \rxfs..isfile(script_path) then call raise "INVALID_STATE", "Scenario script unavailable: " || script_path, ""
+      if \rxfs..isfile(script_path) then call raise "ERROR", "Scenario script unavailable: " || script_path, ""
       scenario = .frontier_scenario(readbinary(script_path), rxfs..abspath(script_path))
-      if \scenario.ready() then call raise "INVALID_STATE", "Scenario refused before opening save: " || scenario.error(), ""
+      if \scenario.ready() then call raise "ERROR", "Scenario refused before opening save: " || scenario.error(), ""
       scenario_record = scenario.record()
     end
     service = .frontier_service(path, mode, getenv("SPACE_CAMPAIGN_UNION_TOKEN"), getenv("SPACE_CAMPAIGN_LEAGUE_TOKEN"), debug, provider, model, timeout_ms, scenario_record)
-    if \service.ready() then call raise "INVALID_STATE", "Cannot open game server: check save, mode and distinct side tokens (16 or more characters)", ""
+    if \service.ready() then call raise "ERROR", "Cannot open game server: " || service.startup_notice(), ""
     call service.diagnostic("server.ready", 0, 0, "")
     listener = socketcreate()
-    if listener < 0 then call raise "INVALID_STATE", "Cannot create game listener", ""
-    if socketblocking(listener, 0) \= 0 | socketbind(listener, "127.0.0.1", port) \= 0 | socketlisten(listener, 8) \= 0 then call raise "INVALID_STATE", "Cannot bind loopback game listener", ""
+    if listener < 0 then call raise "ERROR", "Cannot create game listener", ""
+    if socketblocking(listener, 0) \= 0 | socketbind(listener, "127.0.0.1", port) \= 0 | socketlisten(listener, 8) \= 0 then call raise "ERROR", "Cannot bind loopback game listener", ""
     say "Three Claims server listening on 127.0.0.1:" || port || "; " || mode
     do while service.ready()
       call service.pulse()
@@ -121,7 +121,7 @@ main: procedure = .int
     end
     failed = 1
   on signal as problem
-    rc = lineout("stderr", "Three Claims server stopped: " || strip(left(problem.message(), 240)))
+    rc = lineout("stderr", "Three Claims server stopped: " || problem.name() || " " || strip(left(problem.message(), 240)))
     failed = 1
   end
   do slot = 1 to 8

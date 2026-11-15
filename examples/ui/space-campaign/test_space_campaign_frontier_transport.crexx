@@ -96,6 +96,41 @@ call check(jsonget(headquarters.staff_input(1), "sent_orders[1].confirmed_tick")
 call hold_tick(headquarters)
 call check(jsonget(headquarters.staff_input(1), "sent_orders[1].confirmed_tick") = "2", "local HQ confirmation missed normal radio delay")
 
+/* An urgent contact can take an available scout before a contested site's
+ * survey is complete; the former policy left it waiting. */
+urgent = fixture()
+do turn = 1 to 9
+  call check(urgent.prepare_tick() = 1, "urgent courier deployment did not prepare")
+  do index = 1 to 12
+    local = urgent.captain_input(index)
+    if jsonget(local, "jump_left") \= "0" then iterate
+    course = "hold"; destination = 0
+    if (index = 1 | index = 3) & jsonget(local, "system") = "1" then do
+      if jsonget(local, "zone") = "3" then do
+        course = "jump"; destination = 2
+      end
+      else course = "outward"
+    end
+    call check(urgent.captain_action(index, course, "scan", destination, 0, "Move the report source and courier") = 1, "urgent courier deployment action refused")
+  end
+  call check(urgent.resolve_tick() = 1, "urgent courier deployment did not resolve")
+  if jsonget(urgent.captain_input(1), "system") = "2" & jsonget(urgent.captain_input(3), "system") = "2" then leave
+end
+call check(jsonget(urgent.captain_input(1), "system") = "2" & jsonget(urgent.captain_input(3), "system") = "2", "report source and scout did not reach the frontier")
+call check(urgent.captain_report(1, "Hostile force threatens the claim", "First contact", "critical", "Enemy at frontier") > 0, "frontier contact report refused")
+call hold_tick(urgent)
+aggregate_id = urgent.commander_aggregate(1, "[1]", "Enemy contact; request a monitor or mobile support", "action_required")
+call check(aggregate_id > 0, "urgent commander forward refused")
+urgent_source = reference urgent
+routine = snapshot urgent_source
+call check(urgent.enable_urgent_courier() = 1, "urgent courier policy could not be enabled")
+call check(urgent.prepare_tick() = 1, "urgent courier policy did not prepare")
+call check(routine.prepare_tick() = 1, "former courier policy did not prepare")
+call check(copy_status(urgent, aggregate_id) = "relay", "urgent report did not claim the scout")
+call check(copy_status(routine, aggregate_id) = "waiting", "former courier policy did not wait for survey")
+call check(jsonget(urgent.courier_duty_feedback(3, "hold", 0), "code") = "SC_COURIER_DUTY", "scout was allowed to ignore its active courier assignment")
+call check(urgent.courier_duty_feedback(3, "jump", 1) = '{}', "legal courier jump was refused")
+
 /* Retransmission is a new copy, not another logical order or inbox delivery. */
 duplicate = fixture()
 order_payload = '{"text":"Hold this station","reason":"Preserve the transport","mission":"hold","destination":1}'
@@ -185,6 +220,21 @@ held_for: procedure = .int
     if jsonget(input, path || ".to_officer") = recipient then return jsonget(input, path || ".handle") as .int
   end
   return 0
+
+copy_status: procedure = .string
+  arg game = .frontier_campaign, message = .int
+  item = .int; path = .string
+  transport = game.observer_transport()
+  record = 0
+  do item = 1 to jsoncount(transport, "messages")
+    path = "messages[" || item || "]"
+    if jsonget(transport, path || ".kind") = "aggregate" & (jsonget(transport, path || ".author_id") as .int) = message then record = jsonget(transport, path || ".id") as .int
+  end
+  do item = 1 to jsoncount(transport, "copies")
+    path = "copies[" || item || "]"
+    if (jsonget(transport, path || ".message") as .int) = record then return jsonget(transport, path || ".state")
+  end
+  return ""
 
 fixture: procedure = .frontier_campaign
   game = .frontier_campaign(0)
