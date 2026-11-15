@@ -1,4 +1,4 @@
-/* cREXX License (MIT). Checked C/G IR selection; all output uses llir.writer. */
+/* cREXX License (MIT). Checked typed G IR selection through llir.writer. */
 options levelb
 namespace lltrxas expose compilation
 import rxfnsb
@@ -9,6 +9,7 @@ import llsource
 import llrxastext
 import llrxas
 import llrxasinline
+import llrxascatalog
 import llirgraph
 import llirinline
 
@@ -32,6 +33,15 @@ compilation: class
   _fn = .int
   _registers = .int[]
   _deferred = .int[]
+  _omitted = .int[]
+  _immediates = .string[]
+  _branchcompare = .int[]
+  _branchcode = .int[]
+  _branchleft = .int[]
+  _branchright = .int[]
+  _branchinverse = .int[]
+  _selectionwork = .int
+  _catalog = .llrxascatalog..catalog
   _slots = .int[]
   _callbase = .int
   _scratch = .int
@@ -118,6 +128,149 @@ compilation: class
     arg op = .llir..opview
     if op.results() = 0 then return ''
     return reg(_registers[op.result().id()])
+  /** The same verified constant codec owns materialized and immediate forms. */
+  constanttext: method = .string
+    arg value = .llir..valuehandle
+    type = typename(value.type().id()); bytes = value.bytes()
+    schema = dereference _canonical.data(); typeid = schema.typeindex(type)
+    if typeid = 0 then do; call fail('LOWERING: unsupported constant type ' || type); return ''; end
+    codec = schema.codec(typeid) as .llir..typecodec
+    problem = codec.check(bytes)
+    if problem <> '' then do; call fail('LOWERING: invalid constant bytes: ' || problem); return ''; end
+    literal = codec.format(bytes)
+    if type = 'core.boolean' then literal = (literal = 'true') as .string
+    if type = 'crexx.g.text' then literal = llrxastext..quote(bytes)
+    if type = 'crexx.g.decimal' then literal = literal || 'd'
+    return literal
+  /** Language selection owns these names; the catalogue owns legal shapes. */
+  binaryname: method = .string
+    arg name = .string
+    if name = 'iadd' then name = 'int64.add'
+    parts = changestr('.',name,' '); type = word(parts,1); operation = word(parts,2)
+    if operation \== 'add' & operation \== 'sub' & operation \== 'mul' & operation \== 'div' & operation \== 'eq' & operation \== 'ne' & operation \== 'lt' & operation \== 'le' & operation \== 'gt' & operation \== 'ge' & operation \== 'strict' then return ''
+    prefix = ''
+    select type
+      when 'int64' then prefix = 'i'
+      when 'boolean' then prefix = 'i'
+      when 'float64' then prefix = 'f'
+      when 'decimal' then prefix = 'd'
+      when 'text' then do; prefix = 'r'; if operation = 'strict' then prefix = 's'; end
+      otherwise return ''
+    end
+    target = operation
+    if operation = 'mul' then target = 'mult'
+    if operation = 'le' then target = 'lte'
+    if operation = 'ge' then target = 'gte'
+    if operation = 'strict' then target = 'eq'
+    return prefix || target
+  selectioncharge: method = .int
+    arg amount = 1
+    if amount > _selectionwork then do; call fail('LIMIT: target selection work'); return 0; end
+    _selectionwork = _selectionwork - amount
+    return 1
+  singleinteger: method = .string
+    arg value = .llir..valuehandle, consumer = .int
+    if selectioncharge() = 0 then return ''
+    if typename(value.type().id()) <> 'crexx.g.int64' | _index.uses(value.id()) <> 1 then return ''
+    producer = _index.definition(value.id())
+    if producer = 0 | _deferred[producer] > 0 then return ''
+    if _operationframes[producer] <> _operationframes[consumer] then return ''
+    operation = _graph.operation(producer)
+    if operation.name() <> 'core.constant' then return ''
+    return constanttext(value)
+  binaryinput: method = .string
+    arg op = .llir..opview, ordinal = .int
+    value = op.input(ordinal)
+    if _immediates[value.id()] <> '' then return _immediates[value.id()]
+    return input(op,ordinal)
+  /** Plan absent values before allocating cells. This uses exact immutable IR
+   * uses, not a target scalar solve, and never changes call/COPY/reset duties. */
+  planselection: method = .void
+    arg blocks = .int[]
+    i = .int; j = .int; id = .int; producer = .int; truthid = .int
+    compareid = .int; branch = .int; opcode = .int; fused = .int; nextblock = .int
+    adjacent = .int; compatible = .int; inverse = .int
+    op = .llir..opview; compare = .llir..opview; truth = .llir..opview
+    name = .string; mnemonic = .string; signature = .string; left = .string; right = .string
+    store = dereference _store; _selectionwork = 1000000
+    do i = 1 to _index.functionoperations(_fn)
+      if selectioncharge() = 0 then return
+      id = _index.functionoperation(_fn,i); op = _graph.operation(id)
+      _omitted[id] = 0; _branchcompare[id] = 0
+      do j = 1 to op.results(); _immediates[op.result(j).id()] = ''; end
+    end
+    /* Only one-use integer constants are considered. Unsupported operand
+     * positions and every other consumer keep their materialized definition. */
+    do i = 1 to _index.functionoperations(_fn)
+      if selectioncharge() = 0 then return
+      id = _index.functionoperation(_fn,i); op = _graph.operation(id); name = op.name()
+      if left(name,14) <> 'crexx.g.int64.' & name <> 'crexx.g.iadd' then iterate
+      mnemonic = binaryname(substr(name,9)); if mnemonic = '' | op.inputs() <> 2 then iterate
+      signature = 'RRR'; left = singleinteger(op.input(1),id); right = singleinteger(op.input(2),id)
+      if _error <> '' then return
+      if right <> '' then do
+        if _catalog.find(mnemonic,'RRI') >= 0 then do
+          signature = 'RRI'; _immediates[op.input(2).id()] = right
+          producer = _index.definition(op.input(2).id()); _omitted[producer] = 1
+        end
+      end
+      if left <> '' then do
+        if signature = 'RRI' then signature = 'RII'
+        else signature = 'RIR'
+        if _catalog.find(mnemonic,signature) >= 0 then do
+          _immediates[op.input(1).id()] = left
+          producer = _index.definition(op.input(1).id()); _omitted[producer] = 1
+        end
+      end
+    end
+    do i = 1 to blocks[0]
+      nextblock = 0; if i < blocks[0] then nextblock = blocks[i + 1]
+      id = store.get(2,blocks[i],2)
+      do while id > 0
+        if selectioncharge() = 0 then return
+        op = _graph.operation(id)
+        if op.name() = 'core.branch' then do
+          truthid = 0; compareid = _index.definition(op.input(1).id())
+          if compareid > 0 & _index.uses(op.input(1).id()) = 1 then do
+            compare = _graph.operation(compareid)
+            if compare.name() = 'crexx.g.truth' then do
+              truthid = compareid; truth = compare
+              compareid = _index.definition(truth.input(1).id())
+              if _index.uses(truth.input(1).id()) <> 1 then compareid = 0
+            end
+            if compareid > 0 then do
+              compare = _graph.operation(compareid); name = compare.name()
+              if name = 'crexx.g.int64.eq' | name = 'crexx.g.int64.ne' | name = 'crexx.g.int64.lt' | name = 'crexx.g.int64.le' | name = 'crexx.g.int64.gt' | name = 'crexx.g.int64.ge' | name = 'crexx.g.int64.strict' then do
+                adjacent = store.get(3,compareid,3) = id
+                if truthid > 0 then adjacent = store.get(3,compareid,3) = truthid & store.get(3,truthid,3) = id
+                compatible = compare.blockid() = op.blockid() & _operationframes[compareid] = _operationframes[id]
+                if truthid > 0 then compatible = compatible & truth.blockid() = op.blockid() & _operationframes[truthid] = _operationframes[id]
+                if adjacent & compatible then do
+                  mnemonic = binaryname(substr(name,9)); signature = 'R'
+                  do j = 1 to 2
+                    if _immediates[compare.input(j).id()] = '' then signature = signature || 'R'
+                    else signature = signature || 'I'
+                  end
+                  opcode = _catalog.find(mnemonic,signature); inverse = op.successor(1) = nextblock
+                  branch = _catalog.find('brt','LR'); if inverse then branch = _catalog.find('brf','LR')
+                  fused = _catalog.comparebranch(opcode,branch)
+                  if fused >= 0 then do
+                    if _catalog.signalstate(opcode) = 0 & _catalog.contextreadmask(opcode) = 0 & _catalog.contextwritemask(opcode) = 0 then do
+                      _branchcompare[id] = compareid; _branchcode[id] = fused; _branchinverse[id] = inverse
+                      _branchleft[id] = _catalog.comparebranch(opcode,branch,1) - 1
+                      _branchright[id] = _catalog.comparebranch(opcode,branch,2) - 1
+                      _omitted[compareid] = 1; if truthid > 0 then _omitted[truthid] = 1
+                    end
+                  end
+                end
+              end
+            end
+          end
+        end
+        id = store.get(3,id,3)
+      end
+    end
+    return
   typename: method = .string
     arg id = .int
     schema = dereference _schema.data()
@@ -303,7 +456,7 @@ compilation: class
       call checkfunctions()
       if _error <> '' then return
       canonical = .llir..schema(); call lltir..registerfamilies(reference canonical); expected = canonical.finish()
-      _canonical = expected
+      _canonical = expected; _catalog = .llrxascatalog..catalog()
       actualschema = dereference _schema.data()
       do i = 1 to actualschema.familycount()
         if actualschema.version(i) <> 1 then call fail('LOWERING: unsupported family version ' || actualschema.familyname(i))
@@ -403,17 +556,24 @@ compilation: class
       if _index.slotreads(i) = 0 then do; _slots[i] = 0; iterate; end
       _slots[i] = next; next = next + 1
     end
+    do blockindex = 1 to _index.functionblocks(_fn)
+      blocks[blockindex] = _index.functionblock(_fn,blockindex)
+    end
+    _phase = 'selection planning'; call planselection(blocks)
+    if _error <> '' then return
     _phase = 'value allocation'; emptycandidates = .int[]; _candidates = emptycandidates
     do blockindex = 1 to _index.functionblocks(_fn)
-      b = _index.functionblock(_fn,blockindex)
-      blocks[blockindex] = b
+      b = blocks[blockindex]
       id = store.get(2,b,2)
       do while id > 0
         op = _graph.operation(id)
         do r = 1 to op.results()
-          _registers[op.result(r).id()] = next; next = next + 1
-          valuetype = typename(op.result(r).type().id())
-          if valuetype = 'core.boolean' | valuetype = 'crexx.g.boolean' | valuetype = 'crexx.g.int64' then _candidates[_candidates[0] + 1] = _registers[op.result(r).id()]
+          _registers[op.result(r).id()] = -1
+          if _omitted[id] = 0 then do
+            _registers[op.result(r).id()] = next; next = next + 1
+            valuetype = typename(op.result(r).type().id())
+            if valuetype = 'core.boolean' | valuetype = 'crexx.g.boolean' | valuetype = 'crexx.g.int64' then _candidates[_candidates[0] + 1] = _registers[op.result(r).id()]
+          end
         end
         id = store.get(3,id,3)
       end
@@ -425,7 +585,7 @@ compilation: class
     /* Reuse checked admission for the selected-body context inventory. This
      * bounded draft is not finalized/allocated and contains no artificial
      * numeric entry setup. The selector remains the sole opcode producer. */
-    if _prepared then _target = .llrxas..program(1000000,_reglimit,1000000)
+    if _prepared then _target = .llrxas..program(_selectionwork,_reglimit,_selectionwork)
 
     do i = 1 to blocks[0] while _error = ''
       id = store.get(2,blocks[i],2)
@@ -437,7 +597,7 @@ compilation: class
     end
     _sizing = 0
     if _error <> '' then return
-    reads = 0; writes = 0; targetwork = 1000000
+    reads = 0; writes = 0; targetwork = _selectionwork
     if _prepared then do
       if _target.error() <> '' then do; call fail('TARGET: ' || _target.error()); return; end
       reads = _target.contextreadmask(); writes = _target.contextwritemask()
@@ -603,20 +763,15 @@ compilation: class
   selectop: method = .void
     arg op = .llir..opview
     constantview = .llir..valuehandle; returntext = .string
-    store = dereference _store; name = op.name(); dest = result(op); id = op.id()
-    if _deferred[id] > 0 then return
+    compared = .llir..opview; taken = .int; other = .int
+    store = dereference _store; name = op.name(); id = op.id()
+    if _deferred[id] > 0 | _omitted[id] then return
+    dest = result(op)
     select
       when name = 'core.constant' then do
         constantview = op.result(); type = typename(constantview.type().id()); bytes = constantview.bytes()
-        schema = dereference _canonical.data(); typeid = schema.typeindex(type)
-        if typeid = 0 then do; call fail('LOWERING: unsupported constant type ' || type); return; end
-        codec = schema.codec(typeid) as .llir..typecodec
-        problem = codec.check(bytes)
-        if problem <> '' then do; call fail('LOWERING: invalid constant bytes: ' || problem); return; end
-        literal = codec.format(bytes)
-        if type = 'core.boolean' then literal = (literal = 'true') as .string
-        if type = 'crexx.g.text' then literal = llrxastext..quote(bytes)
-        if type = 'crexx.g.decimal' then literal = literal || 'd'
+        literal = constanttext(constantview)
+        if _error <> '' then return
         if type = 'crexx.g.float64' then do
           /* Bit transport avoids decimal formatting loss, including -0. */
           call emit('load',dest || ',0x' || bin2x(bytes))
@@ -659,8 +814,17 @@ compilation: class
         if op.successor(1) <> _fallthrough then call emit('br',blocklabel(op.successor(1)))
       end
       when name = 'core.branch' then do
-        call emit('brt',blocklabel(op.successor(1)) || ',' || input(op))
-        if op.successor(2) <> _fallthrough then call emit('br',blocklabel(op.successor(2)))
+        if _branchcompare[id] > 0 then do
+          compared = _graph.operation(_branchcompare[id]); taken = 1; other = 2
+          if _branchinverse[id] then do; taken = 2; other = 1; end
+          mnemonic = word(_catalog.row(_branchcode[id]),1)
+          call emit(mnemonic,blocklabel(op.successor(taken)) || ',' || binaryinput(compared,_branchleft[id]) || ',' || binaryinput(compared,_branchright[id]))
+          if op.successor(other) <> _fallthrough then call emit('br',blocklabel(op.successor(other)))
+        end
+        else do
+          call emit('brt',blocklabel(op.successor(1)) || ',' || input(op))
+          if op.successor(2) <> _fallthrough then call emit('br',blocklabel(op.successor(2)))
+        end
       end
       when name = 'core.return' then do
         if _prepared & _sizing then do
@@ -748,7 +912,11 @@ compilation: class
   typed: method = .void
     arg op = .llir..opview, name = .string
     target = .string
-    dest = result(op); left = ''; if op.inputs() > 0 then left = input(op)
+    dest = result(op); mnemonic = binaryname(name)
+    if mnemonic <> '' then do
+      call emit(mnemonic,dest || ',' || binaryinput(op,1) || ',' || binaryinput(op,2)); return
+    end
+    left = ''; if op.inputs() > 0 then left = input(op)
     if name = 'fromtruth' then do; call emit(valuecopy(op.input(1).type().id()),dest || ',' || left); return; end
     if name = 'decimal.default' then do; call emit('null',dest); return; end
     if name = 'say' then do; call emit('say',left); return; end
@@ -780,11 +948,5 @@ compilation: class
       call emit('load',dest || ',' || zero)
       call emit(prefix || 'sub',dest || ',' || dest || ',' || left); return
     end
-    target = operation
-    if operation = 'mul' then target = 'mult'
-    if operation = 'le' then target = 'lte'
-    if operation = 'ge' then target = 'gte'
-    if operation = 'strict' then target = 'eq'
-    if wordpos(operation,'add sub mul div eq ne lt le gt ge strict') = 0 then do; call fail('LOWERING: unsupported typed operation ' || name); return; end
-    call emit(prefix || target,dest || ',' || left || ',' || input(op,2))
+    call fail('LOWERING: unsupported typed operation ' || name)
     return

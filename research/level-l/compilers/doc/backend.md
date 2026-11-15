@@ -104,6 +104,31 @@ dead-store framework. Loaded slots remain, and current G has no slot address,
 escape or local-variable TRACE binding that could observe an omitted store.
 Normal function numeric entry is separate from per-expansion cost.
 
+Before assigning cells, the common G selector uses the exact shared IR
+definition/use index to select supported single-use integer constants as
+immediate operands. The existing constant codec still validates/formats them,
+and the RXAS catalogue must admit the resulting operand signature. Multiuse,
+unsupported and cross-inline-frame constants keep their register definition.
+A total integer comparison whose sole adjacent same-block use is the branch,
+optionally through one single-use truth operation, can select a direct branch
+through the catalogue's comparison/branch mapping. Matching inline-frame
+ownership and source anchors are retained; true fallthrough selects the inverse
+branch. Other comparison families and reused/cross-region Boolean values keep
+ordinary materialization. Omitted producers receive no cell, so this construction
+does not remove or weaken the allocator's required scalar-reuse resets. The
+same plan feeds ordinary, local-inline and LP1 emission/context inventory, under
+the existing target-work allowance. Calls, whole-value ABI transport, optional
+presence and failure/result behavior remain separately selected.
+
+Selected local normal Debug/rxbvm qualification covers immediate-left operand
+normalization/inversion, reused Boolean/literal retention and a genuine counted
+call-window register refusal, alongside the existing G/LP1, allocator, metadata
+and native prepared-link controls. Generated and independently authored hand
+witnesses agree. The matched profiling-off Release stream comparison confirms
+useful instruction/frame and runtime reductions for that synthetic consumer.
+This is finite G construction research qualification; broader compiler,
+platform, installation and release acceptance remain separate.
+
 The maintained [stream caller](../tests/inlining/stream-caller-g.crexx),
 [provider](../tests/inlining/stream-provider-g.crexx) and
 [independent direct RXAS target](../tests/inlining/stream-hand.rxas) supply a
@@ -132,17 +157,21 @@ before generated output, and keep retained metadata/cold procedures distinct
 from executed per-record instructions.
 
 The qualified stream comparison demonstrates useful mechanical LP1 expansion,
-with the normal call boundary and provider numeric entry removed. It also
-exposes the current code-quality limit: outgoing argument capture/count/presence
-and window cleanup remain, as do the carrier's whole-value ingress/result COPY,
-clone-private scalar resets and a larger caller frame. Comparison temporaries,
-branch hops, repeated literals and private stores remain above the independent
-hand target; a typed-cell reset between comparison and branch can prevent native
-branch fusion. LP1 does no generic cleanup to remove producer/assignment costs.
-Shared target cleanup and register assignment own any future proved reduction;
+with the normal call boundary and provider numeric entry removed. The selected
+common-selector construction removes that consumer's single-use integer
+comparison/truth and literal backing, including its associated reuse resets.
+Outgoing argument capture/count/presence and window cleanup remain, as do the
+carrier's whole-value ingress/result COPY, private stores and a larger caller
+frame than the direct hand target. LP1 itself performs no generic cleanup of
+those producer/assignment costs.
+Shared target cleanup and register assignment own any further proved reduction;
 the G producer and ordinary whole-value ABI retain their semantic obligations.
-This observation selects no automatic COPY/reset removal, new proof machinery
-or general-inliner restart.
+Root-only target cleanup also lacks exact foreign-callee effects: a legitimate
+callee may inspect parent storage or continuation addresses, so an unavailable
+provider body retains frame observations. Exact provider-context integration
+remains separate work. The selected common-selector construction reduces only
+its independently proved literal/comparison machinery; it selects no automatic
+COPY/reset removal, new proof machinery or general-inliner restart.
 
 C additionally appends optional `providers:llcbindings.binding[]`,
 `routine_export:string` and `host_export:string` after those eight arguments.

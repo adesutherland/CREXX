@@ -2784,6 +2784,90 @@ the stopped general RXAS inliner. TGT and wider compiler criteria stay open.
 | **CIR-RSTEP02 — done** | The maintained finite panel, frozen stream objects and exact hot site are qualified. The only evidenced repair is the row-admission fixture's caller-owned EXPOSE formal; CIR-RAC01/02/03. |
 | **CIR-RSTEP03 — done for reviewed local delivery** | The bounded matched Release off/on comparison and generated/hand RXAS review are complete. Enduring conclusions and limits are reconciled for the coordinator's authorized scoped local commit; CIR-RAC03/04. |
 
+### Current increment — efficient common G selection for prepared expansion
+
+Adrian selected the optimizing cleanups needed for efficient inlining after
+the refreshed baseline. This development increment and its scoped local
+delivery are complete and locally qualified, not broader LL acceptance.
+Keep the independent `stream-hand.rxas` target, ordinary callable
+provider, existing G profile, LP1 splice and source/TRACE contracts. The native
+linker remains a mechanical structural owner; the common G selector owns
+construction and the shared target kernel owns assignment. Broader
+functional/platform/release QA remains open.
+
+**Edit and duty checkpoint.** Reuse exact `llirgraph` definitions/use counts,
+the canonical RXAS catalogue's legal immediate signatures/compare-branch
+mapping and the existing `llrxas.assignment` owner. Preserve logical
+values, required value isolation, whole status where observed, references,
+identity/lifetime, selected local handlers, ordinary calls and exact metadata.
+The weakest facts are exact single use, adjacent same-block total integer
+comparison/truth/branch structure, compatible inline provenance and canonical
+constant validation/target signatures.
+Exclude a private inliner solver, exhaustive signal-origin solving, native
+tactical opcode admission, new ISA/ABI/language/default changes and larger
+ordinary allowances; 1M work and 64MiB remain unchanged. The existing direct
+stream target supplies the independent useful-code expectation, not captured
+output or equality with a native optimizer.
+
+The post-link first gate is unavailable foreign-callee context: the root-only
+ownership inventory must allow imported bytecode to inspect parent storage or
+caller continuation addresses. It consequently retains frame-wide observations.
+This is a real METALINKPREG/METALOADCALLERADDR duty, not transparent COPY-hook
+conservatism. Do not clear that gate, add count machinery behind it, or claim
+root-only cleanup closes post-link optimization. Exact provider-context
+integration remains shared `lltargettransfer`/target-I/O work outside this
+increment: consume exact provider effects and qualify a real parent-observer
+retained control before claiming whole-program cleanup precision. The selected
+ordinary fast/rich cleanup requests do not close this useful-output gap under
+the unchanged ordinary caps; no larger allowance or new engine is selected.
+
+Source review identified candidate COPY-quietness simplification under the
+[approved transparent COPY contract](#agcopy-copy-hook-contract-decision), but
+the selected owner controls retain other real gates and establish no useful
+positive closure for that change. It is not adopted here. Scheduling-only
+changes are likewise absent; existing shared cleanup algorithms remain intact.
+Generic scalar-reuse reset publication and its checker remain unchanged.
+
+The selected material block is proper construction in the common G selector
+`lltrxas`, before register assignment. Use exact `llirgraph` definitions/use
+counts and the existing catalogue's compare-branch mapping and immediate
+signatures. Suppress a total integer comparison and its exact single-use truth
+wrapper only when their sole adjacent same-block consumer is the branch and
+their inline-frame provenance agrees. Emit the direct/inverse branch at the
+branch checkpoint, retaining source anchors; select the inverse form when the
+true successor is fallthrough. Other comparison types, effects, multiuse or
+cross-region values retain ordinary materialization. Supported single-use
+integer literals become immediate operands; unsupported or multiuse constants
+retain their register definition. Determine omitted producers before allocating
+their result cells, so there are no empty frame holes or waived allocator
+resets. One selector owns ordinary, local-inline and LP1 construction, including
+the prepared context-inventory pass. Preserve CALL, whole-COPY, optional/default
+and all failure/result semantics. No new public mode or cleanup strategy is
+introduced. The unproductive scheduling-only experiment is removed.
+
+**Unselected construction alternative.** Replacing a zero-arity counted CALL
+with the existing two-operand form would avoid its physical count window, but
+the latter clears its result before resolution. A private SSA virtual cell can
+repeat across loop iterations; an inherited resuming/IGNORE handler can make a
+failed call's incoming result relevant. Fresh lexical storage and absent local
+G handlers alone do not prove equivalence. Keep the current form until the
+owning source/IR failure-result contract discharges that defined-result duty.
+This is a named G-selector decision gap, not authorization for a raw
+RXAS call rewrite or a new language failure rule.
+
+| Stable criterion | Observable acceptance / current status |
+|---|---|
+| **CIR-CAC01 — reusable semantic owner** | Common-selector construction uses exact shared IR/catalogue facts and preserves the published CALL/COPY, value/status, reference/lifetime, handler and metadata duties. Independent source review precedes product edits. **Done:** common-selector source/first-RXAS review and selected contract checks clear the construction; shared cleanup algorithms and allocator reset contracts are unchanged. |
+| **CIR-CAC02 — useful code and practical cost** | The same maintained stream source, frozen selector/tool inputs and matching off/on objects show a material explained reduction in executed residual transport/setup/reset/control or frame work against the retained hand target, with correct count3/seed7 and carry/byte-wrap outputs. Requests retain ordinary 1M/64MiB caps; matched profiling-off Release elapsed is reported separately from static instruction counts. **Done for the bounded matched research comparison:** independent values, literal/direct-branch/frame reduction, inline-source review and matched Release elapsed/retired-instruction improvements pass. The direct hand target remains materially smaller/faster; no general production/platform claim follows. |
+| **CIR-CAC03 — bounded independent controls** | Reuse the finite CIR source/call/optional/numeric/lifecycle controls and the allocator's existing owner tests. Add only immediate-left reversal/inversion and reused Boolean/literal controls with authored hand targets; preserve a genuine register-budget refusal. Qualify on one selected normal VM/configuration without a reassurance matrix. **Done for the selected normal Debug/rxbvm scope:** existing CIR/allocator/metadata/native prepared-link controls, the genuine count-window refusal, and generated/hand immediate-left and retained-value runtime witnesses pass. Fixture-integrity checking is not sanitizer execution or wider compiler/platform qualification. |
+| **CIR-CAC04 — coherent local delivery** | Reconcile owning API/backend guidance and accepted residual gaps, preserve unrelated old-inliner WIP, delete scratch and commit reviewed authorized paths after selected checks. No publication or broader initiative closure is inferred. **Done for scoped local delivery:** selected qualification, owning guidance and residuals are reconciled, with unrelated WIP preserved. |
+
+| Stable step | Status, dependencies and criteria served |
+|---|---|
+| **CIR-CSTEP01 — done** | Ordinary fast/rich probes identify the real foreign-provider frame-observation gate; the published duty, independent target and selected common-selector construction received source/coordinator clearance; CIR-CAC01/02. |
+| **CIR-CSTEP02 — done** | Common-selector construction is implemented and independently reviewed. Generated stream values, direct branches, literals, frame reduction and inline-source mapping pass; the frozen product completes bounded qualification. Shared cleanup candidates are unadopted; CIR-CAC01/02. |
+| **CIR-CSTEP03 — done for scoped local delivery** | The finite affected CIR/allocator/metadata/native-link panel, authored immediate-left/reused-value generated/hand runtime witnesses and genuine register refusal pass. Matched Release comparison, residual useful-code limits and enduring docs complete this locally qualified increment. Broader acceptance remains open; CIR-CAC02–04. |
+
 <a id="coherent-level-l-baseline-review"></a>
 
 ## Coherent Level L baseline review and qualification

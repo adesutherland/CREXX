@@ -103,6 +103,14 @@ def main():
                     assert leaf[-1] == 'ret' and sum(line == 'ret' for line in leaf) == 1, leaf
                     assert any(line.startswith('copy a0,') for line in leaf), leaf
                     assert not any(re.match(r'(?:call[1-4]?|link|swap|numsci|numeng|getnum\w+|setnum\w+|endlife|null)\b', line) for line in leaf), leaf
+                    # The authored sumto hand target branches directly on its
+                    # integer operands and increments by the immediate one.
+                    # Check both construction routes before native assembly.
+                    for label in ('llf6', 'llp6'):
+                        loop = bodies[label]
+                        assert not any(re.match(r'i(?:eq|ne|gt|gte|lt|lte)\s', line) for line in loop), loop
+                        assert any(re.match(r'b(?:eq|ne|gt|ge|lt|le)\s', line) for line in loop), loop
+                        assert any(re.fullmatch(r'iadd r\d+,r\d+,1', line) for line in loop), loop
                     assert '.inlineframe ' in text and '.inlinemap ' in text
 
         if args.only in (None, 'cross'):
