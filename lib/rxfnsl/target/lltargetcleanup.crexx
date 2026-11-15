@@ -253,6 +253,7 @@ frame: class
 request: class
   _observer = reference .llgraphobserve..session
   _observing = .int; _observersession = .int; _observerparent = .int; _observerfacts = .int; _observerrule = .int
+  _observerfirstpoint = .int
   _original = .lltarget..module
   _current = .lltarget..module
   _affected = .string[]
@@ -263,6 +264,9 @@ request: class
   _worklimit = .int
   _bytelimit = .int
   _profile = .lltargettransfer..profile
+  _providers = .lltargettransfer..linkedproviders
+  _linked = .int
+  _member = .int
   _cfg = .lltargetcfg..graph
   _flow = .lltargetflow..analysis
   _sparse = .llrxasssa..analysis
@@ -311,10 +315,11 @@ request: class
   _copies = .int
   _assign = .int
   *: factory
-    arg owner = reference .lltarget..module, affected = .string[], work = .int, bytes = .int, entries = .int, ?observer = reference .llgraphobserve..session, parent = 0, engine = 'current', capabilities = 'all'
+    arg owner = reference .lltarget..module, affected = .string[], work = .int, bytes = .int, entries = .int, ?observer = reference .llgraphobserve..session, parent = 0, engine = 'current', capabilities = 'all', ?providers = .lltargettransfer..linkedproviders, member = 0
     i = .int; count = .int; fee = .int; name = .string; seen = .string
     _entries = entries; _engine = engine
     _status = 'ok'; _worklimit = work; _bytelimit = bytes; _affected = affected
+    if ?providers then do; _providers = providers; _member = member; _linked = 1; end
     _values = 1; _control = 1; _deadvalues = 1; _copies = 1; _assign = 1
     _observing = 0; _observersession = 0; _observerparent = parent; _observerfacts = 0; _observerrule = 0
     if ?observer then do
@@ -399,6 +404,31 @@ request: class
   observerlive: method = .void
     if _observing then ignored = _live.observe(_observer,'cleanup.' || _phase)
     return
+  observerusage: method = .void
+    arg key = .string, work = .int, bytes = 0
+    if _observing = 0 | <refvalid>(_observer) = 0 then return
+    recorder = dereference _observer
+    if recorder.identity() <> _observersession then return
+    ignored = recorder.counter('target.cleanup:' || _phase || ':' || key || '.work',max(0,work))
+    ignored = recorder.counter('target.cleanup:' || _phase || ':' || key || '.bytes',max(0,bytes))
+    return
+  /** One causal point demand before delegated production. Counters survive
+   * ordinary history focus/eviction and never request a semantic fact. */
+  observerpoint: method = .void
+    arg kind = .string, operation = .int, index = -1
+    if _observing = 0 | _observerfirstpoint | <refvalid>(_observer) = 0 then return
+    recorder = dereference _observer
+    if recorder.identity() <> _observersession then return
+    _observerfirstpoint = 1
+    ignored = recorder.counter('target.cleanup:first.point.kind.' || kind)
+    ignored = recorder.counter('target.cleanup:first.point.owner',_current.identity())
+    ignored = recorder.counter('target.cleanup:first.point.operation',operation)
+    if index >= 0 then ignored = recorder.counter('target.cleanup:first.point.index',index)
+    if operation > 0 then do
+      item = _current.at(operation)
+      ignored = recorder.counter('target.cleanup:first.point.opcode',item.opcode())
+    end
+    return
   charge: method = .int
     arg work = .int, bytes = 0
     if _status <> 'ok' then return 0
@@ -413,6 +443,7 @@ request: class
         _status = 'limit'; _reason = 'cleanup.flow.accounting'; return 0
       end
       _work = _work + flowwork; _bytes = _bytes + flowbytes
+      if _observing then call observerusage('charged.flow',flowwork,flowbytes)
       _flowwork = pendingwork; _flowbytes = pendingbytes; _flowready = 1
       if _observing & <refvalid>(_observer) then do
         observer_ref = _observer; recorder = dereference observer_ref
@@ -426,6 +457,7 @@ request: class
       _status = 'limit'; _reason = 'cleanup.work.or.bytes'; return 0
     end
     _work = _work + work; _bytes = _bytes + bytes
+    if _observing then call observerusage('charged.direct',work,bytes)
     if _ssacollecting then do
       /* Raw request accounting must not call status(), which seals the
        * explicit inventory. Tighten before either owner admits more work. */
@@ -448,7 +480,7 @@ request: class
     if _status <> 'ok' then return 0
     _flowready = 2
     if charge(0) = 0 then return 0
-    if _flow.limitremaining(_worklimit - _work,_bytelimit - _bytes) = 0 then do
+    if _flow.limitaccounting(_worklimit - _work,_bytelimit - _bytes) = 0 then do
       _flowready = 1
       return stop('cleanup.flow.frontier.owner.unavailable','invalid')
     end
@@ -458,18 +490,31 @@ request: class
     if query then _flowready = 2
     return 1
   factstatus: method = .string
-    status = _flow.status()
-    if status <> 'ok' then return status
+    status = _flow.accountingstatus()
+    if status <> 'ok' & status <> 'building' then return status
     if _ssaready then do
       if _ssacollecting then return 'ok'
       return _sparse.status()
     end
-    return status
+    return 'ok'
   factmessage: method = .string
     if _ssaready then do; if _sparse.status() <> 'ok' then return _sparse.message(); end
     return _flow.message()
+  /** A first retained query can now start the pending producer. Admit that
+   * work before delegation, just as explicit query sites do. A parent refusal
+   * makes the child terminal so its ordinary point API cannot spend afterward.
+   * Already admitted batches and the explicit SSA schedule remain unchanged. */
+  pointfrontier: method = .void
+    ignored = .int
+    if _ssaready then return
+    if _status <> 'ok' then do; ignored = _flow.fail(_status,_reason); return; end
+    if _flowready = 2 then return
+    if settle(1) = 0 then ignored = _flow.fail(_status,_reason)
+    return
   pointstorage: method = .llrxasssa..storage
     arg operation = .int, bank = .string, number = .int
+    if _observing then call observerpoint('storage',operation,number)
+    call pointfrontier()
     if _ssaready then do
       if settle(1) = 0 then return .llrxasssa..storage(reference _sparse,0,0,0,0,'cleanup.ssa.query.refused')
       return _sparse.storageat(operation,bank,number)
@@ -478,51 +523,87 @@ request: class
     return .llrxasssa..storage.legacy(reference _current,fact.active(),fact.base(),fact.entry(),fact.slotidentity())
   pointvalue: method = .llrxasssa..value
     arg operation = .int, bank = .string, number = .int, domain = .int
+    if _observing then call observerpoint('value',operation,number)
+    call pointfrontier()
     if _ssaready then return _sparse.componentat(operation,bank,number,domain)
     fact = _flow.componentat(operation,bank,number,domain)
     cell = .lltargetflow..cell(fact.kind(),fact.valueid(),0,fact.availability(),fact.presence(),fact.literal())
     return .llrxasssa..value.legacy(reference _current,cell,fact.storage())
   pointresource: method = .llrxasssa..resource
     arg operation = .int, bank = .string, number = .int, edge = 0, anchor = 'active'
+    if _observing then call observerpoint('resource',operation,number)
+    call pointfrontier()
     if _ssaready then return _sparse.resourceat(operation,bank,number,edge,anchor)
     fact = _flow.resourceat(operation,bank,number,edge,anchor)
     mask = fact.referenceabsent() + fact.nativeabsent() * 2 + fact.activeempty() * 4 + fact.capacityempty() * 8
     return .llrxasssa..resource.legacy(reference _current,fact.storage(),fact.generation(),fact.live(),mask)
   pointcallback: method = .int
     arg operation = .int, ordinal = .int
+    if _observing then call observerpoint('callback',operation)
+    call pointfrontier()
     if _ssaready then return _sparse.callbackpossibleat(operation,ordinal)
     return _flow.callbackpossibleat(operation,ordinal)
   pointedge: method = .int
     arg edge = .int
+    if _observing then call observerpoint('edge',0,edge)
+    call pointfrontier()
     if _ssaready then return _sparse.edgefeasible(edge)
     return _flow.edgefeasible(edge)
   pointignore: method = .int
     arg edge = .int
+    if _observing then call observerpoint('ignore',0,edge)
+    call pointfrontier()
     if _ssaready then return _sparse.defaultignore(edge)
     return _flow.defaultignore(edge)
   pointstable: method = .int
     arg instruction = .lltargettransfer..instruction, ordinal = .int
+    if _observing then call observerpoint('observation',instruction.opid())
+    call pointfrontier()
     if _ssaready then return _sparse.observationstable(instruction,ordinal)
     return _flow.observationstable(instruction,ordinal)
   pointinteger: method = .int
     arg operation = .int, bank = .string, number = .int, literal = .int
+    if _observing then call observerpoint('integer',operation,number)
+    call pointfrontier()
     if _ssaready then return _sparse.integerpredicateat(operation,bank,number,literal)
     return _flow.integerpredicateat(operation,bank,number,literal)
   pointflags: method = .int
     arg operation = .int, bank = .string, number = .int, mask = .int
+    if _observing then call observerpoint('flags',operation,number)
+    call pointfrontier()
     if _ssaready then return _sparse.anyflagsat(operation,bank,number,mask)
     return _flow.anyflagsat(operation,bank,number,mask)
   pointcold: method = .int
     arg operation = .int
+    if _observing then call observerpoint('cold',operation)
+    call pointfrontier()
     if _ssaready then return _sparse.coldactionused(operation)
     return _flow.coldactionused(operation)
   pointreached: method = .int
     arg operation = .int
+    if _observing then call observerpoint('reached',operation)
+    call pointfrontier()
     if _ssaready then return _sparse.reached(operation)
     return _flow.reached(operation)
+  /** Pending point production supplies no negative evidence. The already
+   * checked CFG is a conservative reachability superset, including known
+   * handler entries; unknown local destinations keep the instruction. Refined
+   * point reachability is used only after a real consumer produced it. */
+  deadreached: method = .int
+    arg item = .lltarget..record
+    if _ssaready then return pointreached(item.id())
+    state = _flow.accountingstatus()
+    if state = 'ok' then return pointreached(item.id())
+    if state <> 'building' then return 1
+    if _cfg.localcomplete(item.procedureid()) = 0 then return 1
+    block = _cfg.projectedblock(item.id())
+    if block < 1 then return 1
+    index = dereference _cfg.index()
+    return index.reachable(block)
   facts: method = .int
     arg pointvalues = 1
     i = .int; j = .int; f = .int; mainfunction = .int; roots = .int[]; domain = .lltargettransfer..domain
+    body = .lltarget..body; catalog = .llrxascatalog..catalog
     _flowready = 0; _ssaready = 0; _ssacollecting = 0
     if _observing then _observerfacts = observergate('facts',0,'fresh selected owner','enter')
     assembler setattrs roots,0
@@ -535,18 +616,45 @@ request: class
     if roots[0] = 0 then return stop('cleanup.affected.empty','invalid')
     mainfunction = _current.procedureid('main')
     if mainfunction > 1 then call unique roots,mainfunction
-    _profile = .lltargettransfer..profile(reference _current,_worklimit - _work,_bytelimit - _bytes)
+    if _linked then _profile = .lltargettransfer..profile.linked(reference _current,_providers,_member,_worklimit - _work,_bytelimit - _bytes)
+    else _profile = .lltargettransfer..profile(reference _current,_worklimit - _work,_bytelimit - _bytes)
     status = _profile.status()
+    if _observing then call observerusage('subset.profile',_profile.usedwork(),_profile.usedbytes())
     if charge(_profile.usedwork(),_profile.usedbytes()) = 0 then return 0
     if status <> 'ok' then return stop(_profile.message(),_profile.status())
     _cfg = .lltargetcfg..graph(reference _current,reference _profile,_worklimit - _work,_bytelimit - _bytes)
     status = _cfg.status()
+    if _observing then call observerusage('subset.cfg',_cfg.usedwork(),_cfg.usedbytes())
     if charge(_cfg.usedwork(),_cfg.usedbytes()) = 0 then return 0
     if status <> 'ok' then return stop(_cfg.message(),_cfg.status())
     _flow = .lltargetflow..analysis.contracts(reference _current,reference _profile,reference _cfg,0,_worklimit - _work,_bytelimit - _bytes)
     if _observing then call observerflow()
     _flowwork = 0; _flowbytes = 0; _flowready = 1
     if settle() = 0 then return 0
+    if _linked then do
+      /* A foreign METALOADCALLERADDR observes physical continuation offsets,
+       * so pinning register layout alone cannot authorize control/dead edits.
+       * Reuse the same structural inventory/cache needed by ownership below;
+       * no point solve is requested merely to close executable observations. */
+      catalog = .llrxascatalog..catalog(); observationmask = catalog.observationmask('code')
+      bit = catalog.observationmask('module'); assembler ior observationmask,observationmask,bit
+      bit = catalog.observationmask('unknown'); assembler ior observationmask,observationmask,bit
+      mask = .int; overlap = .int
+      do i = 1 to _current.procedures()
+        body = _current.procedure(i)
+        inventorywork = _work; inventorybytes = _bytes
+        if settle(1) = 0 then return 0
+        ownership = _flow.ownershipinventory(body.functionid())
+        if settle() = 0 then return 0
+        if _observing then call observerusage('subset.observation.inventory',_work - inventorywork,_bytes - inventorybytes)
+        status = ownership.status()
+        if status = 'limit' | status = 'invalid' then return stop(ownership.reason(),status)
+        mask = ownership.observations()
+        if mask < 0 then return stop('cleanup.linked.executable.observation.unproved','keep')
+        assembler iand overlap,mask,observationmask
+        if overlap <> 0 then return stop('cleanup.linked.executable.observation','keep')
+      end
+    end
     if _engine = 'ssa' then assembler setattrs _ssaownership,0
     assembler setattrs _frames,0; assembler setattrs _selected,0; assembler setattrs _permutedfunctions,0
     assembler setattrs _edited,0; assembler setattrs _edits,0; assembler setattrs _drop,0
@@ -572,7 +680,10 @@ request: class
     if carrierinventory() = 0 then return 0
     if inventory() = 0 then return 0
     if pointvalues = 0 then return 1
-    return pointfacts()
+    beforepoints = _work; beforepointbytes = _bytes
+    prepared = pointfacts()
+    if _observing then call observerusage('subset.pointfacts',_work - beforepoints,_bytes - beforepointbytes)
+    return prepared
   /** LP1 exports a body for a future physical owner. A proof about retirement
    * of this current frame cannot delete its promised cold restoration rows.
    * The shared descriptor reader grants no callable/signature proof. */
@@ -702,7 +813,7 @@ request: class
     action = .lltargettransfer..action
     sparse_ref = reference _sparse; sparse = dereference sparse_ref
     profile_ref = reference _profile; profile = dereference profile_ref
-    catalog = .llrxascatalog..catalog(); i = .int; overlap = .int; resources = .int; bit = .int
+    catalog = .llrxascatalog..catalog(); i = .int
     if catalog.signalstate(item.opcode()) <> 0 | catalog.callinvokes(item.opcode()) | catalog.contextwritemask(item.opcode()) <> 0 then return 1
     instruction = profile.instruction(item.id())
     if instruction.complete('effects') = 0 | instruction.complete('components') = 0 then return 1
@@ -716,18 +827,6 @@ request: class
       action = instruction.action(i)
       if action.kind() = 'callback' then do
         if sparse.requestcallback(item.id(),i) = 0 then return ssarefused()
-      end
-    end
-    ordinal = catalog.transportsource(item.opcode())
-    if ordinal > 0 then do
-      resources = catalog.componentmask('reference'); bit = catalog.componentmask('native-payload'); assembler ior resources,resources,bit
-      bit = catalog.componentmask('attribute-count'); assembler ior resources,resources,bit
-      transported = catalog.transportcomponents(item.opcode()); assembler iand overlap,resources,transported
-      if overlap > 0 then do
-        value = item.operand(ordinal)
-        if value.kind() = 'R' then do
-          if sparse.requestresource(item.id(),value.bank(),value.index()) = 0 then return ssarefused()
-        end
       end
     end
     return 1
@@ -1166,19 +1265,10 @@ request: class
       end
       if wordpos(action.kind(),'link unlink swap resize lifetime policy call') > 0 then return 0
     end
-    value = .lltarget..operand
-    ordinal = catalog.transportsource(item.opcode())
-    if ordinal > 0 then do
-      resources = catalog.componentmask('reference'); bit = catalog.componentmask('native-payload')
-      assembler ior resources,resources,bit
-      bit = catalog.componentmask('attribute-count'); assembler ior resources,resources,bit
-      transported = catalog.transportcomponents(item.opcode()); overlap = .int
-      assembler iand overlap,resources,transported
-      if overlap > 0 then do
-        value = item.operand(ordinal)
-        if value.kind() = 'R' then do; if emptyat(item.id(),value) = 0 then return 0; end
-      end
-    end
+    /* Transparent native payload copies add value/ownership effects, not
+     * executable callbacks or source mutations. Source emptiness is therefore
+     * not a quietness duty. Each edit still proves its actual deadness,
+     * alias/reference, status and complete lifetime obligations separately. */
     _quietvalue[item.id()] = 1; return 1
   /** Bounded backwards reachability over the existing CFG, not a value solver.
    * A closed owned scalar cannot be reached through an unresolved borrowed
@@ -2040,7 +2130,7 @@ request: class
       if _frames[f].allowed() = 0 then iterate
       width = _frames[f].componentwidth()
       if charge(item.operands() * (width + 3) + 1) = 0 then return 0
-      if pointreached(item.id()) = 0 then do; _drop[item.id()] = 1; _changes = _changes + 1; iterate; end
+      if deadreached(item) = 0 then do; _drop[item.id()] = 1; _changes = _changes + 1; iterate; end
       values = fields(item); removable = 1; writes = 0; op = _cfg.projectedop(item.id())
       if op = 0 then iterate
       do j = 1 to values[0]
@@ -2411,6 +2501,7 @@ request: class
     call objectarraydrop sources; call objectarraydrop origins; call objectarraydrop bodies
     _renderround = _renderround + 1
     if charge(_renderwork) = 0 then return 0
+    if _observing then call observerusage('render.' || _renderround || '.allowance',_worklimit - _work,_bytelimit - _bytes)
     draft = .lltarget..draft(_current.name(),_current.artifact(),_current.globals(),_entries,_bytelimit - _bytes,_worklimit - _work)
     graphref = _current.ir(); target = .lltarget..bodydraft
     do i = 1 to _current.records()
@@ -2447,6 +2538,7 @@ request: class
       else ignored = target.record(item.kind(),values,at)
     end
     candidate = draft.finish()
+    if _observing then call observerusage('render.' || _renderround || '.reserved.or.debited',draft.usedwork(),draft.usedbytes())
     if charge(draft.usedwork(),draft.usedbytes()) = 0 then return 0
     if candidate.valid() = 0 then do
       failure = candidate.error(); status = 'invalid'
@@ -2455,7 +2547,8 @@ request: class
     end
     _current = candidate; return 1
   run: method = .lltargetcleanup..result
-    watermark = .int; branchmark = .int; reconsider = 0
+    watermark = .int; branchmark = .int; reconsider = 0; materializedchanges = 0
+    refine = _values | _control | _copies
     if _status <> 'ok' then return .result(_status,_reason,_original,_work,_bytes)
     if _affected[0] = 0 then return .result('keep','cleanup.no.change',_original,_work,_bytes)
     /* Executable/module observation is a real edit boundary, separate from
@@ -2482,11 +2575,15 @@ request: class
         if _deadvalues | _copies then do; if liveness() = 0 then leave; end
         if _deadvalues then do; if dead() = 0 then leave; end
         if emptymaps(_control) = 0 then leave
-        if _changes <> watermark then do
+        /* Further value/control/COPY consumers need fresh canonical facts.
+         * Terminal deletion/assignment already consumes staged retained rows
+         * against this checked conservative CFG; materialize it only once. */
+        if _changes <> watermark & refine then do
           if render() = 0 then leave
+          materializedchanges = _changes
           if facts() = 0 then leave
         end
-        _phase = 'results'; watermark = _changes
+        _phase = 'results'
         if _values & _permuted then do; if forward() = 0 then leave; if aliases() = 0 then leave; end
         if _control & (_permuted | reconsider) then do
           /* The preceding render can make a downstream predicate known.
@@ -2501,12 +2598,14 @@ request: class
             if _deadvalues then do; if dead() = 0 then leave; end
             if emptymaps(_control) = 0 then leave
             if render() = 0 then leave
+            materializedchanges = _changes
             if facts(0) = 0 then leave
-            watermark = _changes
           end
         end
-        if _deadvalues | _copies then do; if liveness() = 0 then leave; end
-        if _deadvalues then do; if dead() = 0 then leave; end
+        if refine then do
+          if _deadvalues | _copies then do; if liveness() = 0 then leave; end
+          if _deadvalues then do; if dead() = 0 then leave; end
+        end
         if _copies | _assign then do; if assignmentbindings() = 0 then leave; end
         if _copies then do; if coalesce() = 0 then leave; end
         if emptymaps(_control) = 0 then leave
@@ -2514,17 +2613,19 @@ request: class
         /* Keep the exact frozen point owner. Only disjoint late COPY reads
          * use it; renamed families proceed through structural rows only. */
         if _copies then do; if forward(1) = 0 then leave; end
-        if _deadvalues | _copies then do; if liveness() = 0 then leave; end
-        if _deadvalues then do; if dead() = 0 then leave; end
+        if refine then do
+          if _deadvalues | _copies then do; if liveness() = 0 then leave; end
+          if _deadvalues then do; if dead() = 0 then leave; end
+        end
         if emptymaps(_control) = 0 then leave
         if _assign then do; if assignment() = 0 then leave; end
-        if _changes <> watermark then do; if render() = 0 then leave; end
+        if _changes <> materializedchanges then do; if render() = 0 then leave; end
         if _changes = 0 then return .result('keep','cleanup.no.change',_original,_work,_bytes)
         return .result('changed','cleanup.checked',_current,_work,_bytes)
       end
       return .result(_status,'cleanup.phase=' || _phase || '|render=' || _renderround || ': ' || _reason,_original,_work,_bytes)
-    on signal as problem
-      return .result('unknown','cleanup.failed|phase=' || _phase || '|render=' || _renderround || ': ' || problem.message(),_original,_worklimit,_bytelimit)
+    on signal error, syntax as problem
+      return .result('unknown','cleanup.failed|phase=' || _phase || '|render=' || _renderround || ': ' || problem.name() || ': ' || problem.message(),_original,_worklimit,_bytelimit)
     end
   return .result('unknown','cleanup.no.result',_original,_worklimit,_bytelimit)
 
@@ -2535,8 +2636,14 @@ request: class
  * remain mandatory; these mechanism groups can have overlapping effects.
  * Failure returns the original owner; callers need no partial rollback. */
 cleanup: procedure = .lltargetcleanup..result
-  arg owner = reference .lltarget..module, affected = .string[], work = 1000000, bytes = 67108864, entries = 1000000, ?observer = reference .llgraphobserve..session, parent = 0, engine = 'current', capabilities = 'all'
+  arg owner = reference .lltarget..module, affected = .string[], work = 1000000, bytes = 67108864, entries = 1000000, ?observer = reference .llgraphobserve..session, parent = 0, engine = 'current', capabilities = 'all', ?providers = .lltargettransfer..linkedproviders, member = 0
   request = .request
-  if ?observer then request = .request(owner,affected,work,bytes,entries,observer,parent,engine,capabilities)
-  else request = .request(owner,affected,work,bytes,entries,,0,engine,capabilities)
+  if ?providers then do
+    if ?observer then request = .request(owner,affected,work,bytes,entries,observer,parent,engine,capabilities,providers,member)
+    else request = .request(owner,affected,work,bytes,entries,,0,engine,capabilities,providers,member)
+  end
+  else do
+    if ?observer then request = .request(owner,affected,work,bytes,entries,observer,parent,engine,capabilities)
+    else request = .request(owner,affected,work,bytes,entries,,0,engine,capabilities)
+  end
   return request.run()

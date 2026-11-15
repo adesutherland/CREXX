@@ -404,7 +404,10 @@ targetcache: procedure = .int
   failures = failures + check(plainlate.usedwork() = pointwork & plainlate.usedbytes() = observedlate.usedbytes() & countervalue(reference laterecorder,'target.flow:late-cert:freeze') = 0,'point settlement constructs no deferred certificates and preserves exact accounting')
   plainabi = plainlate.abicallbackat(returned); observedabi = observedlate.abicallbackat(returned)
   finalwork = observedlate.usedwork()
-  failures = failures + check(plainabi.possible() & observedabi.possible() & plainabi.reason() = 'target.abi.root.copyback.unproved' & observedabi.reason() = plainabi.reason() & observedabi.rows() = plainabi.rows(),'late raw RET certificates retain the independent root COPY-back refusal')
+  /* Physical RETURN/retirement omits ROOT_RETURN's external-argument read
+   * footprint. Transparent COPY hooks do not remove that structural boundary;
+   * an unknown certificate exposes no proved public executor rows. */
+  failures = failures + check(plainabi.possible() & observedabi.possible() & plainabi.reason() = 'target.abi.root.copyback.footprint.unrepresented' & observedabi.reason() = plainabi.reason() & plainabi.rows() = 0 & observedabi.rows() = 0,'late raw RET certificates retain the independent root COPY-back footprint refusal')
   failures = failures + check(finalwork > pointwork & plainlate.usedwork() = finalwork & plainlate.usedbytes() = observedlate.usedbytes(),'late ABI construction consumes the same cumulative work and bytes off/on')
   reported = countervalue(reference laterecorder,'target.flow:late-cert:work')
   prepared = countervalue(reference laterecorder,'target.flow:late-cert:prepare')

@@ -1,6 +1,6 @@
 /* cREXX License (MIT). Checked operational target transfers, never proofs. */
 options levelb
-namespace lltargettransfer expose profile profiledraft instruction refview action domain bindingprogram selectionbinding callcausefact ownershipfact
+namespace lltargettransfer expose profile profiledraft instruction refview action domain bindingprogram selectionbinding callcausefact ownershipfact linkedproviders
 import rxfnsb
 import llir
 import lltarget
@@ -328,11 +328,12 @@ ownershipfact: class
   _returncopy = .int
   _outwardownership = .int
   _layoutobserved = .int
+  _observations = .int
   *: factory
     arg owner = reference .lltargettransfer..profile, functionid = .int, work = 1000000, bytes = 67108864
     _owner = owner; _function = functionid
     _status = 'building'; _worklimit = work; _bytelimit = bytes
-    _identityfree = 1; _ingressfree = 1
+    _identityfree = 1; _ingressfree = 1; _observations = -1
     if <refvalid>(owner) = 0 then do; _status = 'invalid'; _reason = 'target.ownership.owner.stale'; return; end
     profile = dereference owner; _identity = profile.identity()
     if profile.valid() = 0 then do; _status = 'invalid'; _reason = 'target.ownership.owner.stale'; return; end
@@ -349,6 +350,7 @@ ownershipfact: class
     if _function < 2 | _function > source.procedures() + 1 then do; _status = 'invalid'; _reason = 'target.ownership.procedure.invalid'; return; end
     body = source.body(_function); item = .lltarget..record; why = .string; i = .int
     if charge(1,256) = 0 then return
+    if profile.linkedcontext() then _observations = profile.procedureobservations(_function,reference self)
     do i = 1 to body.records()
       if charge(1) = 0 then return
       item = body.record(i); why = residualreason(item)
@@ -627,7 +629,7 @@ ownershipfact: class
       end
       if catalog.callinvokes(item.opcode()) then do
         k = _calloperations[0] + 1; _calloperations[k] = item.id()
-        _callflags[k] = childrootflags(profile.calllocaltarget(item.id()))
+        _callflags[k] = profile.ownershipcallflags(item.id(),reference self)
       end
       if charge(1) = 0 then return
       if (catalog.signalproperties(item.opcode()) <idiv> 8) % 2 then do
@@ -637,7 +639,7 @@ ownershipfact: class
           handler = profile.ownershiphandler(item.id(),j)
           if handler = 0 then iterate
           k = _calloperations[0] + 1; _calloperations[k] = item.id()
-          _callflags[k] = childrootflags(handler)
+          _callflags[k] = profile.ownershiphandlerflags(item.id(),j,reference self)
         end
       end
       if catalog.returnkind(item.opcode()) = 2 then do
@@ -816,7 +818,7 @@ ownershipfact: class
     call build()
     if wordpos(_status,'proved unknown') = 0 | <refvalid>(_owner) = 0 then return 0
     profile = dereference _owner
-    return profile.valid() & profile.identity() = _identity
+    return profile.ownershipvalid() & profile.identity() = _identity
   /** Reuse requires the already prepared fact for this exact profile and
    * procedure. Matching never starts another ownership construction. */
   matches: method = .int
@@ -888,6 +890,9 @@ ownershipfact: class
   layoutobserved: method = .int
     if valid() = 0 then return 1
     return _layoutobserved
+  observations: method = .int
+    if valid() = 0 then return -1
+    return _observations
   rootreason: method = .string
     arg bank = .string, index = .int
     ordinal = rootordinal(bank,index)
@@ -1217,6 +1222,25 @@ bindingbucket: class
     arg ordinal = .int
     return _bindings[ordinal]
 
+/** Descriptive selected-image input, not client-supplied effect conclusions.
+ * The owning target-I/O cohort binds immutable native graph snapshots and a
+ * checked exact target map. Names are relative to one original member; they
+ * are never resolved by a context-wide spelling search. The cohort lazily
+ * supplies ordinary canonical profiles under the requesting inventory's
+ * cumulative allowance. A stale loaded owner invalidates every cached fact. */
+linkedproviders: interface
+  valid: method = .int
+  selected: method = .int
+    arg member = .int, name = .string
+  localname: method = .string
+    arg member = .int, name = .string
+  initializerfree: method = .int
+    arg member = .int, name = .string
+  ownershipflags: method = .int
+    arg member = .int, name = .string, budget = reference .lltargettransfer..ownershipfact, depth = .int
+  observations: method = .int
+    arg member = .int, name = .string, budget = reference .lltargettransfer..ownershipfact, depth = .int
+
 /** Immutable operational profile bound to one exact published target owner.
  * Canonical profiles never infer missing mnemonic semantics. Rich profiles
  * supply independent operational premises, not asserted analysis results. */
@@ -1236,6 +1260,10 @@ profile: class
   _initializerfree = .int
   _nativebindings = .bindingbucket[]
   _nativepresent = .int[]
+  _linkedproviders = .lltargettransfer..linkedproviders
+  _linkedmember = .int
+  _linked = .int
+  _ownershipproofs = .lltargettransfer..selectionbinding[]
   _status = .string
   _message = .string
   _sealed = .int
@@ -1251,6 +1279,8 @@ profile: class
   _childready = .int[]
   _parentexposure = .int[]
   _parentready = .int
+  _observationready = .int[]
+  _observationmask = .int[]
   _boundaryobservations = .string[]
   _refs = .lltargettransfer..refview[]
   _acts = .lltargettransfer..action[]
@@ -1274,6 +1304,17 @@ profile: class
     arg owner = reference .lltarget..module, work = 1000000, bytes = 67108864
     _identity = nextidentity(); _owner = owner; _premise = 'canonical'
     _status = 'building'; _worklimit = work; _bytelimit = bytes
+    return
+  /** The original selected-image member identity survives optional target
+   * rewrites; operation ordinals and mutable caller profiles do not. */
+  linked: factory
+    arg owner = reference .lltarget..module, providers = .lltargettransfer..linkedproviders, member = .int, work = 1000000, bytes = 67108864
+    _identity = nextidentity(); _owner = owner; _premise = 'canonical'
+    _linkedproviders = providers; _linkedmember = member; _linked = 1
+    _status = 'building'; _worklimit = work; _bytelimit = bytes
+    if initialized(providers) = 0 | member < 0 then do
+      _status = 'invalid'; _message = 'LL_TARGET_LINKED: selected-image context unavailable'
+    end
     return
   /** Caller-declared standalone execution context, bound to this exact main
    * owner. It is not inferred from RXAS and does not describe arbitrary linker
@@ -1845,7 +1886,11 @@ profile: class
     if opid <= _nativepresent[0] then do; if _nativepresent[opid] then return 0; end
     selected = item.operand(catalog.calltarget(item.opcode()))
     if selected.kind() <> 'P' then return 0
-    return target.procedureid(selected.text())
+    local = target.procedureid(selected.text())
+    if local > 1 | _linked = 0 then return local
+    providers = _linkedproviders; name = providers.localname(_linkedmember,selected.text())
+    if name = '' then return 0
+    return target.procedureid(name)
   canonical: method = .void
     if _status <> 'building' then return
     j = .int; mask = .int; bit = .int; ordinal = .int; id = .int; refid = .int; flagmask = .int
@@ -2610,6 +2655,11 @@ profile: class
     if _sealed = 0 | _status <> 'ok' | <refvalid>(_owner) = 0 | <refvalid>(_graph) = 0 then return 0
     target = dereference _owner; graph = dereference _graph; catalog = .llrxascatalog..catalog()
     if target.valid() = 0 | graph.error() <> '' | graph.identity() <> _revision | catalog.fingerprint() <> _catalog then return 0
+    if _linked then do
+      if initialized(_linkedproviders) = 0 then return 0
+      providers = _linkedproviders
+      if providers.valid() = 0 then return 0
+    end
     other = target.ir(); return other <refsame> _graph
   matches: method = .int
     arg owner = reference .lltarget..module
@@ -2623,6 +2673,8 @@ profile: class
     return _owner
   pendingidentity: method = .int
     return _identity
+  pendingstatus: method = .string
+    return _status
   identity: method = .int
     return _identity
   revision: method = .int
@@ -2695,6 +2747,7 @@ profile: class
     arg functionid = .int, budget = reference .lltargettransfer..ownershipfact, depth = 64
     if functionid < 2 then return 63
     call require()
+    if ownershipvalid() = 0 then return 63
     account = dereference budget
     if account.charge(1) = 0 then return 63
     owner_ref = _owner; owner = dereference owner_ref
@@ -2739,7 +2792,7 @@ profile: class
         if domain.kind() = 'whole' | overlap > 0 then assembler ior result,result,32
       end
       if catalog.callinvokes(item.opcode()) then do
-        flags = ownershipchildflags(profile.calllocaltarget(item.id()),budget,depth - 1); assembler ior result,result,flags
+        flags = ownershipcallflags(item.id(),budget,depth - 1); assembler ior result,result,flags
         if account.charge(0) = 0 then do; _childready[functionid] = 0; return 63; end
       end
       if account.charge(1) = 0 then do; _childready[functionid] = 0; return 63; end
@@ -2749,7 +2802,7 @@ profile: class
           if account.charge(1) = 0 then do; _childready[functionid] = 0; return 63; end
           child = profile.ownershiphandler(item.id(),j)
           if child = 0 then iterate
-          flags = ownershipchildflags(child,budget,depth - 1); assembler ior result,result,flags
+          flags = ownershiphandlerflags(item.id(),j,budget,depth - 1); assembler ior result,result,flags
           if account.charge(0) = 0 then do; _childready[functionid] = 0; return 63; end
         end
       end
@@ -2771,6 +2824,139 @@ profile: class
     end
     _childflags[functionid] = result; _childready[functionid] = 2
     return result
+  /** Cached ownership conclusions retain every exact native binding consumed
+   * by this profile. The selected-image cohort validates all loaded sources
+   * independently in valid(); neither path accepts a replaced provider. */
+  ownershipvalid: method = .int
+    if valid() = 0 then return 0
+    do i = 1 to _ownershipproofs[0]
+      if _ownershipproofs[i].valid() = 0 then return 0
+    end
+    return 1
+  linkedname: method = .string
+    arg opid = .int
+    if _linked = 0 then return ''
+    source = dereference _owner; item = source.at(opid); catalog = .llrxascatalog..catalog()
+    if item.kind() <> 'instruction' | catalog.callinvokes(item.opcode()) = 0 | catalog.callkind(item.opcode()) <> 1 then return ''
+    target = item.operand(catalog.calltarget(item.opcode()))
+    if target.kind() <> 'P' then return ''
+    return target.text()
+  linkedcontext: method = .int
+    return _linked
+  ownershipcallflags: method = .int
+    arg opid = .int, budget = reference .lltargettransfer..ownershipfact, depth = 64
+    call require(); account = dereference budget
+    if account.charge(1) = 0 then return 63
+    selected = invocationtarget(opid)
+    if selected.procedure() > 0 then do
+      if selected.valid() = 0 | selected.typeoperation() <> 0 then return 63
+      provider = selected.provider(); points = selected.providerprofile()
+      if provider <refsame> _owner then return ownershipchildflags(selected.procedure(),budget,depth)
+      if callinitializerfree(opid) = 0 & callinitializeringress(opid) = 0 then return 63
+      if <refvalid>(points) = 0 then return 63
+      profile = dereference points
+      if profile.matches(provider) = 0 then return 63
+      if account.charge(1,96) = 0 then return 63
+      _ownershipproofs[_ownershipproofs[0] + 1] = selected
+      return profile.ownershipchildflags(selected.procedure(),budget,depth)
+    end
+    local = calllocaltarget(opid)
+    if local > 1 then return ownershipchildflags(local,budget,depth)
+    if _linked then do
+      name = linkedname(opid); providers = _linkedproviders
+      if name <> '' & providers.selected(_linkedmember,name) then do
+        if providers.initializerfree(_linkedmember,name) = 0 then return 63
+        return providers.ownershipflags(_linkedmember,name,budget,depth)
+      end
+    end
+    return 63
+  ownershiphandlerflags: method = .int
+    arg opid = .int, ordinal = .int, budget = reference .lltargettransfer..ownershipfact, depth = 64
+    handler = ownershiphandler(opid,ordinal)
+    if handler > 1 then return ownershipchildflags(handler,budget,depth)
+    if _linked & handler < 0 then do
+      source = dereference _owner; item = source.at(opid); value = item.operand(ordinal)
+      providers = _linkedproviders
+      if providers.selected(_linkedmember,value.text()) then do
+        if providers.initializerfree(_linkedmember,value.text()) = 0 then return 63
+        return providers.ownershipflags(_linkedmember,value.text(),budget,depth)
+      end
+    end
+    return 63
+  /** Canonical frame/code/module/unknown observation closure. No scalar,
+   * result-payload or reference solver is needed for this family. A negative
+   * mask is unknown (including a recursive dependency); it is never absence. */
+  procedureobservations: method = .int
+    arg functionid = .int, budget = reference .lltargettransfer..ownershipfact, depth = 64
+    if functionid < 2 | depth < 1 | ownershipvalid() = 0 then return -1
+    account = dereference budget; source = dereference _owner
+    if functionid > source.procedures() + 1 then return -1
+    if account.charge(1) = 0 then return -1
+    if functionid <= _observationready[0] then do
+      if _observationready[functionid] = 1 then return -1
+      if _observationready[functionid] = 2 then return _observationmask[functionid]
+    end
+    if account.charge(1,max(0,functionid - _observationready[0]) * 16) = 0 then return -1
+    _observationready[functionid] = 1
+    body = source.body(functionid); catalog = .llrxascatalog..catalog(); observes = 0; i = .int; j = .int; mask = .int
+    do i = 1 to body.records()
+      if account.charge(1) = 0 then do; _observationready[functionid] = 0; return -1; end
+      item = body.record(i)
+      if item.kind() <> 'instruction' then iterate
+      mask = catalog.observations(item.opcode()); assembler ior observes,observes,mask
+      if catalog.callinvokes(item.opcode()) then do
+        mask = callobservations(item.id(),budget,depth - 1)
+        assembler ior observes,observes,mask
+      end
+      if (catalog.signalproperties(item.opcode()) <idiv> 8) % 2 & catalog.policyeffect(item.opcode()) <> 15 then do j = 1 to item.operands()
+        if account.charge(1) = 0 then do; _observationready[functionid] = 0; return -1; end
+        if ownershiphandler(item.id(),j) = 0 then iterate
+        mask = handlerobservations(item.id(),j,budget,depth - 1)
+        assembler ior observes,observes,mask
+      end
+      if observes < 0 then leave
+    end
+    _observationmask[functionid] = observes; _observationready[functionid] = 2
+    return observes
+  callobservations: method = .int
+    arg opid = .int, budget = reference .lltargettransfer..ownershipfact, depth = 64
+    call require(); account = dereference budget
+    if account.charge(1) = 0 then return -1
+    selected = invocationtarget(opid)
+    if selected.procedure() > 0 then do
+      if selected.valid() = 0 | selected.typeoperation() <> 0 then return -1
+      provider = selected.provider(); points = selected.providerprofile()
+      if provider <refsame> _owner then return procedureobservations(selected.procedure(),budget,depth)
+      if callinitializerfree(opid) = 0 & callinitializeringress(opid) = 0 then return -1
+      if <refvalid>(points) = 0 then return -1
+      profile = dereference points
+      if profile.matches(provider) = 0 then return -1
+      if account.charge(1,96) = 0 then return -1
+      _ownershipproofs[_ownershipproofs[0] + 1] = selected
+      return profile.procedureobservations(selected.procedure(),budget,depth)
+    end
+    local = calllocaltarget(opid)
+    if local > 1 then return procedureobservations(local,budget,depth)
+    if _linked then do
+      name = linkedname(opid); providers = _linkedproviders
+      if name <> '' & providers.selected(_linkedmember,name) then do
+        if providers.initializerfree(_linkedmember,name) = 0 then return -1
+        return providers.observations(_linkedmember,name,budget,depth)
+      end
+    end
+    return -1
+  handlerobservations: method = .int
+    arg opid = .int, ordinal = .int, budget = reference .lltargettransfer..ownershipfact, depth = 64
+    handler = ownershiphandler(opid,ordinal)
+    if handler > 1 then return procedureobservations(handler,budget,depth)
+    if _linked & handler < 0 then do
+      source = dereference _owner; item = source.at(opid); value = item.operand(ordinal); providers = _linkedproviders
+      if providers.selected(_linkedmember,value.text()) then do
+        if providers.initializerfree(_linkedmember,value.text()) = 0 then return -1
+        return providers.observations(_linkedmember,value.text(),budget,depth)
+      end
+    end
+    return -1
   /** Select only ownership-relevant residual operations, without point facts.
    * The immutable result owns its bounded construction accounting; consumers
    * charge that work/storage once to their cumulative request allowance. */
@@ -2802,6 +2988,7 @@ profile: class
     arg functionid = .int, budget = reference .lltargettransfer..ownershipfact
     call require(); account = dereference budget; source = dereference _owner
     if functionid < 2 | functionid > source.procedures() + 1 then return 1
+    if ownershipvalid() = 0 then return 1
     if account.charge(1) = 0 then return 1
     if _parentready = 2 then return _parentexposure[functionid]
     if _parentready = 1 then return 1
@@ -2831,7 +3018,9 @@ profile: class
           if account.charge(1,16) = 0 then do; _parentready = 0; return 1; end
           n = parents[0] + 1; parents[n] = f; backnext[n] = backheads[child]; backheads[child] = n
         end
-        else observes[f] = 1
+        else do
+          if callobservations(item.id(),budget) then observes[f] = 1
+        end
       end
       if account.charge(1) = 0 then do; _parentready = 0; return 1; end
       if (catalog.signalproperties(item.opcode()) <idiv> 8) % 2 then do
@@ -2846,7 +3035,10 @@ profile: class
             if account.charge(1,16) = 0 then do; _parentready = 0; return 1; end
             n = parents[0] + 1; parents[n] = f; backnext[n] = backheads[child]; backheads[child] = n
           end
-          else observes[f] = 1
+          else do
+            if handlerobservations(item.id(),j,budget) then observes[f] = 1
+            else handlers[handlers[0]] = 0
+          end
         end
       end
     end
@@ -2865,7 +3057,8 @@ profile: class
     do i = 1 to handlers[0]
       if account.charge(1) = 0 then do; _parentready = 0; return 1; end
       child = handlers[i]
-      if child < 2 then _parentexposure[installers[i]] = 1
+      if child < 0 then _parentexposure[installers[i]] = 1
+      else if child = 0 then iterate
       else if observes[child] then _parentexposure[installers[i]] = 1
     end
     assembler setattrs pending,0
@@ -2909,7 +3102,7 @@ profile: class
     end
     value = item.operand(catalog.calltarget(item.opcode()))
     if value.kind() <> 'P' then return 0
-    return target.procedureid(value.text())
+    return localcalltarget(opid)
   /** Structural startup fact over the original checked module. Preparation
    * is sufficient; following a peer's complete effects here would recurse
    * while mutually selected profiles are being materialized. This does not
@@ -2929,6 +3122,10 @@ profile: class
   callexacttarget: method = .int
     arg opid = .int
     if calllocaltarget(opid) > 0 then return 1
+    if _linked then do
+      name = linkedname(opid); providers = _linkedproviders
+      if name <> '' & providers.selected(_linkedmember,name) then return 1
+    end
     selected = invocationtarget(opid)
     return selected.valid() & selected.typeoperation() = 0
   /** A no-initializer provider has no user-code startup work. This structural
@@ -2936,6 +3133,10 @@ profile: class
   callinitializerfree: method = .int
     arg opid = .int
     if calllocaltarget(opid) > 0 then return 1
+    if _linked then do
+      name = linkedname(opid); providers = _linkedproviders
+      if name <> '' & providers.selected(_linkedmember,name) then return providers.initializerfree(_linkedmember,name)
+    end
     selected = invocationtarget(opid)
     if selected.valid() = 0 | selected.typeoperation() <> 0 then return 0
     provider = selected.provider()
@@ -2947,6 +3148,10 @@ profile: class
   callinitializeringress: method = .int
     arg opid = .int
     if calllocaltarget(opid) > 0 then return 1
+    if _linked then do
+      name = linkedname(opid); providers = _linkedproviders
+      if name <> '' & providers.selected(_linkedmember,name) then return providers.initializerfree(_linkedmember,name)
+    end
     selected = invocationtarget(opid)
     if selected.valid() = 0 | selected.typeoperation() <> 0 then return 0
     provider = selected.provider()

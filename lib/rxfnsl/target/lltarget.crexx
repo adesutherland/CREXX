@@ -24,7 +24,7 @@ fuel: class
     store = dereference owner
     if store.error() <> '' then return 0
     if count < 0 | count > _left then do
-      call store.fail('LL_RESOURCE_LIMIT: target.work budget'); return 0
+      call store.fail('LL_RESOURCE_LIMIT: target.work budget|requested=' || count || '|remaining=' || _left); return 0
     end
     _left = _left - count
     return 1
@@ -2541,6 +2541,11 @@ module: class
     return _validationwork
   identity: method = .int
     call prepare()
+    graph_ref = reference _graph; graph = dereference graph_ref
+    return graph.identity()
+  /** Construction identity only; this grants no validated target facts. */
+  pendingidentity: method = .int
+    if initialized(_graph) = 0 then return 0
     graph_ref = reference _graph; graph = dereference graph_ref
     return graph.identity()
   ir: method = reference .llir..module

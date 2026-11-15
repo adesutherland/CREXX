@@ -1,0 +1,355 @@
+/* cREXX License (MIT). Demand-loaded exact linked-program input. */
+options levelb
+namespace llrxaspost expose cohort providers optimise
+import rxfnsb
+import llir
+import llrxas
+import lltarget
+import lltargettransfer
+import lltargetcleanup
+import llrxasinput
+import llrxasoutput
+import llrxasopt
+
+/** A small forwarding value keeps the cohort in its surviving owner. Passing
+ * this interface does not snapshot the cohort's immutable source trees. */
+providers: class implements .lltargettransfer..linkedproviders
+  _owner = reference .llrxaspost..cohort
+  *: factory
+    arg owner = reference .llrxaspost..cohort
+    _owner = owner
+    return
+  valid: method = .int
+    if <refvalid>(_owner) = 0 then return 0
+    owner = dereference _owner
+    return owner.valid()
+  selected: method = .int
+    arg member = .int, name = .string
+    if valid() = 0 then return 0
+    owner = dereference _owner
+    return owner.selected(member,name)
+  localname: method = .string
+    arg member = .int, name = .string
+    if valid() = 0 then return ''
+    owner = dereference _owner
+    return owner.localname(member,name)
+  initializerfree: method = .int
+    arg member = .int, name = .string
+    if valid() = 0 then return 0
+    owner = dereference _owner
+    return owner.initializerfree(member,name)
+  ownershipflags: method = .int
+    arg member = .int, name = .string, budget = reference .lltargettransfer..ownershipfact, depth = .int
+    if valid() = 0 then return 63
+    owner = dereference _owner
+    return owner.ownershipflags(member,name,budget,depth)
+  observations: method = .int
+    arg member = .int, name = .string, budget = reference .lltargettransfer..ownershipfact, depth = .int
+    if valid() = 0 then return -1
+    owner = dereference _owner
+    return owner.observations(member,name,budget,depth)
+
+/** One immutable demand-loaded body and its canonical structural profile.
+ * The source and profile remain distinct owners; profile creation is delayed
+ * until the cohort member has reached its persistent receiving slot. */
+unit: class
+  _source = .lltarget..module
+  _identity = .int
+  _profile = .lltargettransfer..profile
+  _ready = .int
+  *: factory
+    arg source = .lltarget..module
+    assembler move _source,source
+    _identity = _source.identity()
+    return
+  valid: method = .int
+    return _source.valid() & _source.identity() = _identity
+  prepare: method = .int
+    arg providers = .lltargettransfer..linkedproviders, member = .int, budget = reference .lltargettransfer..ownershipfact
+    if valid() = 0 then return 0
+    if _ready then return _ready = 2
+    _ready = 1; account = dereference budget
+    _profile = .lltargettransfer..profile.linked(reference _source,providers,member,account.remainingwork(),account.remainingbytes())
+    state = _profile.status()
+    if account.charge(_profile.usedwork(),_profile.usedbytes()) = 0 then return 0
+    if state <> 'ok' then do
+      ignored = account.constructionfailure(state,_profile.message())
+      return 0
+    end
+    _ready = 2
+    return 1
+  flags: method = .int
+    arg name = .string, budget = reference .lltargettransfer..ownershipfact, depth = .int
+    if valid() = 0 | _ready <> 2 then return 63
+    functionid = _source.procedureid(name)
+    if functionid < 2 then return 63
+    return _profile.ownershipchildflags(functionid,budget,depth)
+  observations: method = .int
+    arg name = .string, budget = reference .lltargettransfer..ownershipfact, depth = .int
+    if valid() = 0 | _ready <> 2 then return -1
+    functionid = _source.procedureid(name)
+    if functionid < 2 then return -1
+    return _profile.procedureobservations(functionid,budget,depth)
+  profilework: method = .int
+    if _ready <> 2 then return 0
+    return _profile.usedwork()
+
+/** A native snapshot manifest describes one actual selected program. It
+ * supplies procedure identities, never claimed purity or analysis results.
+ * Member-local target names bind only through its exact frozen target rows.
+ * Root and demand-loaded sources are validated independently of profiles,
+ * avoiding recursive validity while preserving stale-owner refusal. */
+cohort: class
+  _root = reference .lltarget..module
+  _rootidentity = .int
+  _helper = .string
+  _image = .string
+  _directory = .string
+  _imagehash = .string
+  _ready = .int
+  _status = .string
+  _message = .string
+  _preparation = .int
+  _preparationlimit = .int
+  _bytes = .int
+  _bytelimit = .int
+  _members = .int
+  _initializers = .int[]
+  _targets = .stem
+  _procedures = .stem
+  _names = .string[]
+  _member = .int[]
+  _ordinal = .int[]
+  _canonical = .int[]
+  _snapshot = .string[]
+  _units = .llrxaspost..unit[]
+  _loaded = .int[]
+  _reader = .llrxasinput..reader
+  *: factory
+    arg helper = .string, image = .string, directory = .string, preparationwork = 5000000, bytes = 67108864
+    _helper = helper; _image = image; _directory = directory
+    _preparationlimit = preparationwork; _bytelimit = bytes
+    _status = 'building'; _targets = .stem(); _procedures = .stem()
+    _reader = .llrxasinput..reader()
+    return
+  prepare: method = .int
+    arg root = reference .lltarget..module, usedwork = .int, usedbytes = .int
+    if _ready | <refvalid>(root) = 0 then return 0
+    _root = root; source = dereference root; _rootidentity = source.identity()
+    _preparation = usedwork; _bytes = usedbytes
+    rows = readlines(_directory || '/manifest.tsv')
+    if rows[0] < 3 | rows[1] <> 'LLPOST1' then return fail('invalid','linked manifest version')
+    i = .int; j = .int; count = .int; member = .int; ordinal = .int; canonical = .int; provider = .int
+    fields = .string[]; name = .string; key = .string; prior = .string
+    /* The complete small map precedes provider parsing. A map lookup has no
+     * effect authority unless the bound root/source cohort remains valid. */
+    do i = 2 to rows[0]
+      if preparecharge(length(rows[i]) + 1,length(rows[i]) + 64) = 0 then return 0
+      fields = splitrow(rows[i]); count = fields[0]
+      if count < 2 then return fail('invalid','linked manifest row')
+      select fields[1]
+        when 'image' then do
+          if count <> 2 | _imagehash <> '' | length(fields[2]) <> 64 then return fail('invalid','linked image identity')
+          _imagehash = fields[2]
+        end
+        when 'members' then do
+          if count <> 2 | _members <> 0 then return fail('invalid','linked member count')
+          _members = natural(fields[2]); if _members < 1 then return fail('invalid','linked member count')
+        end
+        when 'member' then do
+          if count <> 4 then return fail('invalid','linked member row')
+          member = natural(fields[2]); j = natural(fields[4])
+          if member < 0 | member >= _members | j < 0 | j > 1 then return fail('invalid','linked member identity')
+          _initializers[member + 1] = j
+        end
+        when 'procedure' then do
+          if count <> 6 then return fail('invalid','linked procedure row')
+          member = natural(fields[2]); ordinal = natural(fields[3]); canonical = natural(fields[5])
+          if member < 0 | member >= _members | ordinal < 0 | canonical < 0 then return fail('invalid','linked procedure identity')
+          name = llrxas..symbolkey(fields[4]); if name = '' then return fail('invalid','linked procedure name')
+          key = member || '|' || ordinal
+          if _procedures.get(key) <> '' then return fail('invalid','duplicate linked procedure')
+          j = _names[0] + 1
+          _names[j] = name; _member[j] = member; _ordinal[j] = ordinal; _canonical[j] = canonical
+          _snapshot[j] = fields[6]; _loaded[j] = 0
+          call _procedures.set(key,j as .string)
+        end
+        when 'target' then do
+          if count <> 5 then return fail('invalid','linked target row')
+          member = natural(fields[2]); provider = natural(fields[4]); ordinal = natural(fields[5])
+          if member < 0 | member >= _members | provider < 0 | provider >= _members | ordinal < 0 then return fail('invalid','linked target identity')
+          name = llrxas..symbolkey(fields[3]); key = member || '|' || name
+          prior = _targets.get(key); mapping = provider || '|' || ordinal
+          if prior <> '' & prior <> mapping then return fail('invalid','conflicting linked target')
+          call _targets.set(key,mapping)
+        end
+        otherwise return fail('invalid','unknown linked manifest row')
+      end
+    end
+    if _imagehash = '' | _members < 1 | _initializers[0] <> _members then return fail('invalid','incomplete linked manifest')
+    do i = 1 to _names[0]
+      key = _member[i] || '|' || _canonical[i]
+      prior = _procedures.get(key)
+      if prior = '' then return fail('invalid','missing canonical linked procedure')
+      _canonical[i] = prior as .int
+    end
+    /* Resolve all target rows only after the complete procedure inventory.
+     * Native/unavailable targets deliberately have no row and stay unknown. */
+    _ready = 1; _status = 'ok'
+    return valid()
+  fail: method = .int
+    arg status = .string, message = .string
+    _status = status; _message = message; _ready = 0
+    return 0
+  preparecharge: method = .int
+    arg work = .int, bytes = 0
+    if work > _preparationlimit - _preparation | bytes > _bytelimit - _bytes then return fail('limit','linked preparation allowance')
+    _preparation = _preparation + work; _bytes = _bytes + bytes
+    return 1
+  valid: method = .int
+    if _ready = 0 | _status <> 'ok' | <refvalid>(_root) = 0 then return 0
+    root = dereference _root
+    if root.valid() = 0 | root.identity() <> _rootidentity then return 0
+    do i = 1 to _loaded[0]
+      if _loaded[i] = 2 then do; if _units[i].valid() = 0 then return 0; end
+    end
+    return 1
+  target: method = .int
+    arg member = .int, name = .string
+    if valid() = 0 then return 0
+    key = _targets.get(member || '|' || llrxas..symbolkey(name))
+    if key = '' then return 0
+    found = _procedures.get(key)
+    if found = '' then return 0
+    return _canonical[found as .int]
+  selected: method = .int
+    arg member = .int, name = .string
+    return target(member,name) > 0
+  localname: method = .string
+    arg member = .int, name = .string
+    found = target(member,name)
+    if found = 0 then return ''
+    if _member[found] <> member then return ''
+    return _names[found]
+  initializerfree: method = .int
+    arg member = .int, name = .string
+    found = target(member,name)
+    if found = 0 then return 0
+    if _member[found] = member then return 1
+    return _initializers[_member[found] + 1]
+  ownershipflags: method = .int
+    arg member = .int, name = .string, budget = reference .lltargettransfer..ownershipfact, depth = .int
+    found = target(member,name); account = dereference budget
+    if found = 0 | depth < 1 then return 63
+    if account.charge(length(name) + 2) = 0 then return 63
+    if load(found,budget) = 0 then return 63
+    unit_ref = reference _units[found]; selected = dereference unit_ref
+    return selected.flags(_names[found],budget,depth)
+  observations: method = .int
+    arg member = .int, name = .string, budget = reference .lltargettransfer..ownershipfact, depth = .int
+    found = target(member,name); account = dereference budget
+    if found = 0 | depth < 1 then return -1
+    if account.charge(length(name) + 2) = 0 then return -1
+    if load(found,budget) = 0 then return -1
+    unit_ref = reference _units[found]; selected = dereference unit_ref
+    return selected.observations(_names[found],budget,depth)
+  load: method = .int
+    arg found = .int, budget = reference .lltargettransfer..ownershipfact
+    ignored = .int
+    account = dereference budget
+    if _loaded[found] = 1 | _loaded[found] = 3 then return 0
+    if _loaded[found] = 0 then do
+      _loaded[found] = 1
+      path = _directory || '/' || _snapshot[found]
+      argv = .string[]; argv[1] = _helper; argv[2] = 'procedure'; argv[3] = _image
+      argv[4] = _member[found] as .string; argv[5] = _ordinal[found] as .string
+      argv[6] = path; argv[7] = _imagehash
+      captured = .string[]; errors = .string[]
+      address crexx 'run :argv[]' output captured error errors
+      if rc <> 0 then do; _loaded[found] = 3; return 0; end
+      source = readbinary(path); reader_ref = reference _reader; reader = dereference reader_ref
+      parsed = reader.parse(source,'linked-procedure-' || _member[found] || '-' || _ordinal[found],'linked:procedure',,1000000,_bytelimit - _bytes,_preparationlimit - _preparation)
+      if preparecharge(parsed.usedwork(),parsed.usedbytes()) = 0 then do
+        ignored = account.constructionfailure('limit',_message); return 0
+      end
+      if parsed.status() <> 0 then do
+        _loaded[found] = 3
+        if parsed.status() = 2 then do
+          ignored = fail('limit',parsed.diagnostic())
+          ignored = account.constructionfailure('limit',parsed.diagnostic())
+        end
+        return 0
+      end
+      body = parsed.result()
+      _units[found] = .llrxaspost..unit(body)
+      unit_ref = reference _units[found]; selected = dereference unit_ref
+      facade = .llrxaspost..providers(reference self) as .lltargettransfer..linkedproviders
+      if selected.prepare(facade,_member[found],budget) = 0 then do; _loaded[found] = 3; return 0; end
+      _loaded[found] = 2
+    end
+    return 1
+  status: method = .string
+    return _status
+  message: method = .string
+    return _message
+  usedwork: method = .int
+    return _preparation
+  usedbytes: method = .int
+    return _bytes
+  imagehash: method = .string
+    return _imagehash
+  /** Diagnostic subset of already charged cleanup work. These completed
+   * profile constructions are not added to the enclosing total again. */
+  profilework: method = .int
+    work = 0
+    do i = 1 to _loaded[0]
+      if _loaded[i] = 2 then work = work + _units[i].profilework()
+    end
+    return work
+
+/** Optimize one root member using a native-exported descriptive cohort. The
+ * caller owns export and replacement publication. Parsing has one cumulative
+ * preparation allowance; all provider profiles/effects share cleanup's cap.
+ * Capabilities use the existing cleanup groups, with its unchanged all default. */
+optimise: procedure = .llrxasopt..result
+  arg helper = .string, image = .string, directory = .string, affected = .string[], work = 1000000, bytes = 67108864, preparationwork = 5000000, capabilities = 'all'
+  reader = .llrxasinput..reader()
+  source = readbinary(directory || '/member-0.rxas')
+  parsed = reader.parse(source,'linked-root','linked:root',,1000000,bytes,preparationwork)
+  if parsed.status() <> 0 then do
+    state = 'invalid'; if parsed.status() = 2 then state = 'limit'
+    return .llrxasopt..result(state,parsed.diagnostic(),'linked-root','current',parsed.usedwork(),parsed.usedbytes())
+  end
+  root = parsed.result()
+  context = .llrxaspost..cohort(helper,image,directory,preparationwork,bytes)
+  if context.prepare(reference root,parsed.usedwork(),parsed.usedbytes()) = 0 then return .llrxasopt..result(context.status(),context.message(),'linked-root','current',context.usedwork(),context.usedbytes())
+  facade = .llrxaspost..providers(reference context) as .lltargettransfer..linkedproviders
+  cleaned = lltargetcleanup..cleanup(reference root,affected,work,bytes,,,,,capabilities,facade,0)
+  usedwork = context.usedwork() + cleaned.usedwork(); usedbytes = context.usedbytes() + cleaned.usedbytes()
+  if context.status() <> 'ok' then return .llrxasopt..result(context.status(),context.message(),'linked-root','current',usedwork,usedbytes)
+  if cleaned.status() <> 'changed' & cleaned.status() <> 'keep' then return .llrxasopt..result(cleaned.status(),cleaned.message(),'linked-root','current',usedwork,usedbytes)
+  candidate = cleaned.result(); rendered = llrxasoutput..render(reference candidate,bytes,work)
+  usedwork = usedwork + rendered.usedwork(); usedbytes = usedbytes + rendered.usedbytes()
+  if rendered.error() <> '' then return .llrxasopt..result('invalid',rendered.error(),'linked-root','current',usedwork,usedbytes)
+  return .llrxasopt..result(cleaned.status(),cleaned.message(),'linked-root','current',usedwork,usedbytes,candidate,rendered.output())
+
+splitrow: procedure = .string[]
+  arg row = .string
+  fields = .string[]; first = 1
+  do i = 1 to length(row)
+    if substr(row,i,1) <> '09'x then iterate
+    fields[fields[0] + 1] = substr(row,first,i - first); first = i + 1
+  end
+  fields[fields[0] + 1] = substr(row,first)
+  return fields
+
+natural: procedure = .int
+  arg text = .string
+  if text = '' then return -1
+  value = 0
+  do i = 1 to length(text)
+    digit = pos(substr(text,i,1),'0123456789') - 1
+    if digit < 0 | value > (9223372036854775807 - digit) <idiv> 10 then return -1
+    value = value * 10 + digit
+  end
+  return value

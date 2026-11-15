@@ -37,6 +37,54 @@ configure_linker_for_static_lib(llrxasopt fs)
 target_link_libraries(llrxasopt rxvml rxpashim)
 crexx_install_targets(llrxasopt)
 
+# Narrow research post-link consumer. It composes shared L cleanup with a
+# separate mechanical native snapshot/replacement helper, selected explicitly.
+set(_post_stem "${CMAKE_CURRENT_BINARY_DIR}/llrxaspost-command")
+crexx_add_import_root(llrxaspost_command_imports
+  DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/postlink-imports"
+  OUTPUT_VARIABLE _post_imports
+  FILES ${_imports} "${CMAKE_BINARY_DIR}/bin/rxcexits.rxbin"
+  DEPENDS llrxasopt_imports compiler_exit_bin)
+crexx_add_fixture_command(OUTPUT "${_post_stem}-linked.rxbin"
+  BYPRODUCTS "${_post_stem}.rxas" "${_post_stem}.rxbin"
+  COMMAND $<TARGET_FILE:rxc> --no-exe-import
+    -i "${CMAKE_CURRENT_BINARY_DIR}/postlink-imports" -o "${_post_stem}"
+    "${CMAKE_CURRENT_SOURCE_DIR}/llrxaspost-cli.crexx"
+  COMMAND $<TARGET_FILE:rxas> "${_post_stem}"
+  COMMAND $<TARGET_FILE:rxlink> -s -o "${_post_stem}-linked" "${_post_stem}.rxbin" ${_images}
+  DEPENDS rxc rxas rxlink llrxaspost_command_imports ${_post_imports}
+    compiler_exit_bin "${CMAKE_BINARY_DIR}/bin/rxcexits.rxbin"
+    "${CMAKE_CURRENT_SOURCE_DIR}/llrxaspost-cli.crexx" VERBATIM)
+add_custom_target(llrxaspost_bytecode DEPENDS "${_post_stem}-linked.rxbin")
+if(BUILD_TESTING)
+  set(_post_owner "${CMAKE_CURRENT_BINARY_DIR}/postlink-owner")
+  crexx_add_fixture_command(OUTPUT "${_post_owner}-linked.rxbin"
+    BYPRODUCTS "${_post_owner}.rxas" "${_post_owner}.rxbin"
+    COMMAND $<TARGET_FILE:rxc> -x --no-exe-import
+      -i "${CMAKE_CURRENT_BINARY_DIR}/imports" -o "${_post_owner}"
+      "${CMAKE_CURRENT_SOURCE_DIR}/tests/postlink/cohort-owner.crexx"
+    COMMAND $<TARGET_FILE:rxas> "${_post_owner}"
+    COMMAND $<TARGET_FILE:rxlink> -s -o "${_post_owner}-linked" "${_post_owner}.rxbin" ${_images}
+    DEPENDS rxc rxas rxlink llrxasopt_imports ${_imports}
+      "${CMAKE_CURRENT_SOURCE_DIR}/tests/postlink/cohort-owner.crexx" VERBATIM)
+  add_custom_target(llrxaspost_owner DEPENDS "${_post_owner}-linked.rxbin")
+  if(TARGET rxbvm)
+    add_test(NAME llrxaspost_controls_rxbvm COMMAND ${CMAKE_COMMAND}
+      "-DVM=$<TARGET_FILE:rxbvm>" "-DASSEMBLER=$<TARGET_FILE:rxas>"
+      "-DLINKER=$<TARGET_FILE:rxlink>" "-DHELPER=$<TARGET_FILE:llrxaspost-image>"
+      "-DCOMMAND_IMAGE=${_post_stem}-linked.rxbin"
+      "-DOWNER_IMAGE=${_post_owner}-linked.rxbin"
+      "-DSOURCE=${CMAKE_CURRENT_SOURCE_DIR}/tests/postlink"
+      "-DWORK=${CMAKE_CURRENT_BINARY_DIR}/checks/postlink"
+      -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/postlink/check.cmake")
+    set_tests_properties(llrxaspost_controls_rxbvm PROPERTIES
+      PASS_REGULAR_EXPRESSION "RXAS_POSTLINK[|]PASS"
+      TIMEOUT 300 RUN_SERIAL TRUE LABELS "level-l;target;component")
+    crexx_register_test_prep_targets(TESTS llrxaspost_controls_rxbvm
+      TARGETS llrxaspost_bytecode llrxaspost_owner llrxaspost-image rxbvm rxas rxlink)
+  endif()
+endif()
+
 set(_assembler_images "${CMAKE_BINARY_DIR}/bin/rxfnsl-rxas-assemble.rxbin" ${_images})
 crexx_add_import_root(llrxas_command_imports
   DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/assembler-imports"

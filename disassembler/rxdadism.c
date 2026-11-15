@@ -995,13 +995,14 @@ static rxda_jtable *rxda_find_jtable(rxda_jtable *tables, size_t pool_index) {
     return NULL;
 }
 
-static rxda_jtable *rxda_collect_jtables(bin_space *pgm, code_line *source) {
+static rxda_jtable *rxda_collect_jtables(bin_space *pgm, code_line *source,
+                                       size_t first, size_t last) {
     rxda_jtable *tables = NULL;
     rxda_jtable *tail = NULL;
     size_t procedure_start = SIZE_MAX;
-    size_t i = 0;
+    size_t i = first;
 
-    while (i < pgm->inst_size) {
+    while (i < last) {
         size_t instruction = i;
         const OpInfo *op = &op_table[pgm->binary[i++].instruction.opcode];
         size_t operand_count = rxop_format_operand_count(op->format);
@@ -1055,12 +1056,13 @@ static int rxda_binary_needs_alias(bin_space *pgm, size_t pool_index) {
  * their own symbolic .jtable representation and do not need another alias. */
 static rxda_binary_alias *rxda_collect_binary_aliases(bin_space *pgm,
                                                       code_line *source,
-                                                      rxda_jtable *jump_tables) {
+                                                      rxda_jtable *jump_tables,
+                                                      size_t first, size_t last) {
     rxda_binary_alias *aliases = NULL;
     rxda_binary_alias *tail = NULL;
-    size_t i = 0;
+    size_t i = first;
 
-    while (i < pgm->inst_size) {
+    while (i < last) {
         size_t instruction = i;
         const OpInfo *op = source[instruction].op;
         size_t operand_count = rxop_format_operand_count(op->format);
@@ -1794,7 +1796,23 @@ static void output_meta(FILE *stream, module_file *module, bin_space *pgm, size_
 }
 
 /* Actual Disassembler */
-void disassemble(bin_space *pgm, module_file *module, FILE *stream, int print_all_constant_pool) {
+static int range_uses_procedure(bin_space *pgm, size_t first, size_t last,
+                                size_t procedure) {
+    size_t at = first;
+    while (at < last) {
+        const OpInfo *op = &op_table[pgm->binary[at].instruction.opcode];
+        size_t width = rxop_format_operand_count(op->format), j;
+        for (j = 0; j < width; ++j)
+            if (rxop_format_operand_type(op->format,j) == OP_FUNC &&
+                pgm->binary[at + j + 1u].index == procedure) return 1;
+        at += width + 1u;
+    }
+    return 0;
+}
+
+static int disassemble_range(bin_space *pgm, module_file *module, FILE *stream,
+                               int print_all_constant_pool, size_t first,
+                               size_t last, size_t selected_procedure) {
     size_t i, j;
     size_t program_entry = SIZE_MAX;
     chameleon_constant *entry;
@@ -1806,7 +1824,7 @@ void disassemble(bin_space *pgm, module_file *module, FILE *stream, int print_al
     rxda_binary_alias *binary_aliases;
 
     /* Prepare to Print Code */
-    i = 0;
+    i = first;
 
     /* calloc() so values will be zeroed */
     code_line *source = calloc(pgm->inst_size + 1u, sizeof(code_line));
@@ -1814,7 +1832,7 @@ void disassemble(bin_space *pgm, module_file *module, FILE *stream, int print_al
     if (!source || !inline_labels) {
         free(source); free(inline_labels);
         fputs("ERROR: out of memory preparing disassembly\n",stderr);
-        return;
+        return 0;
     }
 
     /* Module Header */
@@ -1823,7 +1841,7 @@ void disassemble(bin_space *pgm, module_file *module, FILE *stream, int print_al
                     "* DESCRIPTION - %s\n\n", module->name, module->description );
 
     /* Pass 1 - Go through the code, decode and flag destination labels */
-    while (i < pgm->inst_size) {
+    while (i < last) {
         j = i;
         int opcode = pgm->binary[i++].instruction.opcode;
         const OpInfo *op = &op_table[opcode];
@@ -1871,8 +1889,12 @@ void disassemble(bin_space *pgm, module_file *module, FILE *stream, int print_al
     }
 
     mark_module_procedure_sources(module, pgm, source);
-    jump_tables = rxda_collect_jtables(pgm, source);
-    binary_aliases = rxda_collect_binary_aliases(pgm, source, jump_tables);
+    if (selected_procedure != SIZE_MAX) {
+        source[first].flags = show_proc;
+        source[first].proc_index = selected_procedure;
+    }
+    jump_tables = rxda_collect_jtables(pgm, source,first,last);
+    binary_aliases = rxda_collect_binary_aliases(pgm, source, jump_tables,first,last);
 
     /* Pass 1b - Print Constant Pool and add Proc entry flags to the code listing */
     fprintf(stream, "* CONSTANT POOL - Size 0x%lx.  ", pgm->const_size);
@@ -2267,14 +2289,16 @@ void disassemble(bin_space *pgm, module_file *module, FILE *stream, int print_al
         entry = (chameleon_constant *)(pgm->const_pool + i);
         if (entry->type == EXPOSE_PROC_CONST) {
             eentry = (expose_proc_constant *)entry;
-            if (eentry->imported) {
+            if (eentry->imported && (selected_procedure == SIZE_MAX ||
+                range_uses_procedure(pgm,first,last,eentry->procedure))) {
                 pentry = (proc_constant *)(pgm->const_pool + eentry->procedure);
                 fprintf(stream,
                         "%s() .expose=%s\n",
                         pentry->name,
                         eentry->index
                 );
-                output_imported_proc_meta(stream, module, pgm, eentry->procedure);
+                if (selected_procedure == SIZE_MAX)
+                    output_imported_proc_meta(stream, module, pgm, eentry->procedure);
             }
             i = eentry->next;
         } else if (entry->type == EXPOSE_REG_CONST) {
@@ -2289,9 +2313,23 @@ void disassemble(bin_space *pgm, module_file *module, FILE *stream, int print_al
         }
     }
 
+    if (selected_procedure != SIZE_MAX) {
+        /* The projection retains exact P spellings but imports their bodies
+         * from its descriptive cohort. It is never assembled for execution. */
+        int procedure = module->header.proc_head;
+        while (procedure != -1) {
+            pentry = (proc_constant *)(pgm->const_pool + procedure);
+            if ((size_t)procedure != selected_procedure &&
+                range_uses_procedure(pgm,first,last,(size_t)procedure)) {
+                fprintf(stream,"%s() .expose=%s\n",pentry->name,pentry->name);
+            }
+            procedure = pentry->next;
+        }
+    }
+
     /* Pass 2c - The assembler code itself */
-    i = 0;
-    while (i < pgm->inst_size) {
+    i = first;
+    while (i < last) {
         if (source[i].flags == show_proc) {
             output_meta_pre_proc(stream, module, pgm, i, globals, locals);
             pentry = (proc_constant *)(pgm->const_pool +
@@ -2300,7 +2338,7 @@ void disassemble(bin_space *pgm, module_file *module, FILE *stream, int print_al
                 locals = pentry->locals;
                 snprintf(line_buffer, MAX_LINE_SIZE, "%s()", pentry->name);
                 fprintf(stream, "\n%-15s .locals=%d%s\n", line_buffer, locals,
-                        source[i].proc_index == program_entry ? " .entry=program-default" : "");
+                        selected_procedure == SIZE_MAX && source[i].proc_index == program_entry ? " .entry=program-default" : "");
                 line_buffer[0] = 0;
             }
             else {
@@ -2312,7 +2350,7 @@ void disassemble(bin_space *pgm, module_file *module, FILE *stream, int print_al
                         line_buffer,
                         locals,
                         eentry->index,
-                        source[i].proc_index == program_entry ? " .entry=program-default" : "");
+                        selected_procedure == SIZE_MAX && source[i].proc_index == program_entry ? " .entry=program-default" : "");
                 line_buffer[0] = 0;
             }
             output_meta_post_proc(stream, module, pgm, i, globals, locals);
@@ -2400,7 +2438,8 @@ void disassemble(bin_space *pgm, module_file *module, FILE *stream, int print_al
     if (inline_labels[i]) fprintf(stream,"lb_%lx:\n",(unsigned long)i);
 
     /* Final Meta entries at the code address + 1 */
-    output_meta(stream, module, pgm, i, globals, locals);
+    if (selected_procedure == SIZE_MAX)
+        output_meta(stream, module, pgm, i, globals, locals);
 
     fprintf(stream, "*******************************************************************************\n\n");
 
@@ -2409,4 +2448,39 @@ void disassemble(bin_space *pgm, module_file *module, FILE *stream, int print_al
     rxda_free_jtables(jump_tables);
     free(inline_labels);
     free(source);
+    return !ferror(stream);
+}
+
+void disassemble(bin_space *pgm, module_file *module, FILE *stream,
+                  int print_all_constant_pool) {
+    (void)disassemble_range(pgm,module,stream,print_all_constant_pool,0,
+                            pgm->inst_size,SIZE_MAX);
+}
+
+int disassemble_procedure(bin_space *pgm, module_file *module, FILE *stream,
+                          size_t procedure_offset) {
+    const proc_constant *selected;
+    size_t last, at;
+    int tail = -1;
+    int current;
+    if (!pgm || !module || !stream || procedure_offset >= pgm->const_size) return 0;
+    selected = (const proc_constant *)(pgm->const_pool + procedure_offset);
+    if (selected->base.type != PROC_CONST || selected->start >= pgm->inst_size) return 0;
+    last = pgm->inst_size;
+    current = module->header.proc_head;
+    while (current != -1) {
+        const proc_constant *other = (const proc_constant *)(pgm->const_pool + current);
+        if (other->start > selected->start && other->start < last) last = other->start;
+        current = other->next;
+    }
+    at = selected->start;
+    while (at < last) {
+        tail = pgm->binary[at].instruction.opcode;
+        at += rxop_format_operand_count(rxbin_opcode_format(tail)) + 1u;
+    }
+    /* A single-body analysis input cannot invent a terminal boundary where
+     * the physical image falls into the next procedure or off its image. */
+    if (at != last || tail < 0 || rxop_normal_successors(tail) == -1 ||
+        rxop_normal_fallthrough(tail)) return 0;
+    return disassemble_range(pgm,module,stream,0,selected->start,last,procedure_offset);
 }

@@ -1,0 +1,15 @@
+/* Independent linked caller: probe may read physical caller r1 or code PC.
+ * The scalar arithmetic is useful; r1's value is locally unread but observable
+ * by the real parent-provider witness. Assemble this source with -n. */
+.globals=0
+probe() .expose=postlink.probe
+  .meta "postlink.probe"="b" ".int" probe() ""
+main() .locals=4 .entry=program-default
+  load r0,7
+  load r1,9
+  load r2,0
+  call r3,probe(),r2
+  iadd r0,r0,1
+  itos r0
+  say r0
+  ret 0

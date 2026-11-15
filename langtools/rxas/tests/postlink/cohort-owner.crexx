@@ -1,0 +1,138 @@
+/* cREXX License (MIT). Independent exact-source lifecycle/resource control. */
+options levelb
+import rxfnsb
+import lltarget
+import lltargettransfer
+import lltargetcfg
+import lltargetflow
+import lltargetcleanup
+import llrxascatalog
+import llrxasinput
+import llrxasoutput
+import llrxaspost
+import llgraphobserve
+
+check: procedure = .int
+  arg condition = .int, message = .string
+  if condition then return 0
+  say 'FAIL: ' || message
+  return 1
+
+/** Reuse the authored quiet target for both requested schedules. Independent
+ * cohorts make observer parity compare equal cold inputs, including profiles. */
+quietpanel: procedure = .int
+  arg helper = .string, image = .string, directory = .string, root = reference .lltarget..module, capabilities = .string
+  failures = 0; affected = .string[]; affected[1] = 'main'; i = .int; same = .int
+  firstcontext = .llrxaspost..cohort(helper,image,directory)
+  secondcontext = .llrxaspost..cohort(helper,image,directory)
+  if firstcontext.prepare(root,0,0) = 0 | secondcontext.prepare(root,0,0) = 0 then return check(0,'independent quiet comparison cohorts prepare')
+  firstfacade = .llrxaspost..providers(reference firstcontext) as .lltargettransfer..linkedproviders
+  secondfacade = .llrxaspost..providers(reference secondcontext) as .lltargettransfer..linkedproviders
+  focus = .llgraphobserve..focus('','cleanup.','cost-only')
+  recorder = .llgraphobserve..session(focus,4096,8388608,1048576,8,128)
+  plain = lltargetcleanup..cleanup(root,affected,1000000,67108864,1000000,,0,'current',capabilities,firstfacade,0)
+  observed = lltargetcleanup..cleanup(root,affected,1000000,67108864,,reference recorder,0,'current',capabilities,secondfacade,0)
+  failures = failures + check(plain.status() = 'changed' & observed.status() = plain.status(),'quiet ' || capabilities || ' publishes useful cleanup with observer on/off')
+  if plain.status() <> 'changed' | observed.status() <> 'changed' then return failures
+  failures = failures + check(plain.usedwork() = observed.usedwork() & plain.usedbytes() = observed.usedbytes(),'observer preserves quiet schedule accounting')
+  first = plain.result(); second = observed.result()
+  firstrender = llrxasoutput..render(reference first); secondrender = llrxasoutput..render(reference second)
+  failures = failures + check(firstrender.error() = '' & secondrender.error() = '','quiet comparison results render')
+  if firstrender.error() <> '' | secondrender.error() <> '' then return failures
+  firstoutput = firstrender.output(); secondoutput = secondrender.output()
+  same = firstoutput.bytes() = secondoutput.bytes() & firstoutput.chunks() = secondoutput.chunks()
+  if same then do i = 1 to firstoutput.chunks()
+    firstchunk = firstoutput.chunk(i); secondchunk = secondoutput.chunk(i)
+    assembler bineq same,firstchunk,secondchunk
+    if same = 0 then leave
+  end
+  failures = failures + check(same,'observer preserves the exact quiet output structure')
+  do i = 1 to first.records()
+    item = first.record(i)
+    if item.kind() <> 'instruction' | item.mnemonic() <> 'load' then iterate
+    value = item.operand(2)
+    if value.kind() = 'I' & value.index() = 9 then failures = failures + check(0,'independent quiet target excludes the dead literal9 store')
+  end
+  return failures
+
+main: procedure = .int
+  arg argv = .string[]
+  if argv[0] < 4 | argv[0] > 6 then do; say 'Usage: cohort-owner HELPER IMAGE EXPORTED_DIRECTORY quiet|frame|code|observe [PROCEDURE [CAPABILITIES]]'; return 2; end
+  helper = argv[1]; image = argv[2]; directory = argv[3]; kind = argv[4]
+  failures = 0; reader = .llrxasinput..reader()
+  parsed = reader.parse(readbinary(directory || '/member-0.rxas'),'postlink-owner','fixture:postlink-owner')
+  failures = failures + check(parsed.status() = 0,'independent root parses')
+  if parsed.status() <> 0 then do; say parsed.diagnostic(); return failures; end
+  root = parsed.result(); original = root.identity(); functionid = root.procedureid('main')
+  context = .llrxaspost..cohort(helper,image,directory)
+  prepared = context.prepare(reference root,parsed.usedwork(),parsed.usedbytes())
+  failures = failures + check(prepared & context.valid(),'exact exported root cohort binds')
+  if prepared = 0 then do; say context.message(); return failures; end
+  affected = .string[]; facade = .lltargettransfer..linkedproviders
+  if kind = 'observe' then do
+    affected[1] = 'llf1'
+    if argv[0] >= 5 then affected[1] = argv[5]
+    capabilities = 'all'; if argv[0] = 6 then capabilities = argv[6]
+    facade = .llrxaspost..providers(reference context) as .lltargettransfer..linkedproviders
+    /* Coarse interest enables existing aggregate counters. Focused ancestry
+     * may remain in the bounded observer; it is not execution evidence. */
+    focus = .llgraphobserve..focus('','cleanup.','cost-only')
+    recorder = .llgraphobserve..session(focus,4096,8388608,1048576,8,128)
+    cleaned = lltargetcleanup..cleanup(reference root,affected,1000000,67108864,,reference recorder,0,'current',capabilities,facade,0)
+    say 'POSTLINK_COST|status=' || cleaned.status() || '|cleanup_work=' || cleaned.usedwork() || '|cleanup_bytes=' || cleaned.usedbytes() || '|preparation_work=' || context.usedwork() || '|provider_profile_work_subset=' || context.profilework()
+    say cleaned.message()
+    lines = recorder.text()
+    say 'POSTLINK_OBSERVER|counters=' || recorder.counters() || '|events=' || recorder.events() || '|dropped=' || recorder.dropped() || '|truncated=' || recorder.truncated()
+    do i = 1 to lines[0]; say lines[i]; end
+    return 0
+  end
+  failures = failures + check(context.selected(0,'probe'),'actual foreign graph callable is selected')
+  facade = .llrxaspost..providers(reference context) as .lltargettransfer..linkedproviders
+  profile = .lltargettransfer..profile.linked(reference root,facade,0)
+  failures = failures + check(profile.status() = 'ok','linked canonical profile builds')
+  if profile.status() <> 'ok' then do; say profile.message(); return failures; end
+  cfg = .lltargetcfg..graph(reference root,reference profile)
+  failures = failures + check(cfg.status() = 'ok','independent structural CFG prepares')
+  if cfg.status() <> 'ok' then do; say cfg.message(); return failures; end
+  pending = .lltargetflow..analysis(reference root,reference profile,reference cfg)
+  failures = failures + check(pending.accountingstatus() = 'building' & pending.usedwork() = 0,'pending accounting does not solve or publish point facts')
+  failures = failures + check(pending.limitremaining(0,0) = 0 & pending.usedwork() = 0,'proof-ready quota API remains unavailable before proof production')
+  failures = failures + check(pending.limitaccounting(0,0) & pending.accountingstatus() = 'building','passive zero quota tightens without solving')
+  failures = failures + check(pending.status() = 'limit' & pending.valid() = 0,'the actual consumer observes tightened refusal without a fallback')
+  stale = .lltargetflow..analysis(reference root,reference profile,reference cfg)
+  stalestructural = .lltargetflow..analysis(reference root,reference profile,reference cfg)
+  fact = profile.ownedtreeeffects(functionid)
+  failures = failures + check(fact.valid(),'structural inventory belongs to the exact source')
+  observations = fact.observations(); catalog = .llrxascatalog..catalog(); bit = .int; selected = .int
+  select kind
+    when 'quiet' then failures = failures + check(observations = 0,'ordinary scalar provider has no physical observations')
+    when 'frame' then do
+      bit = catalog.observationmask('frame'); assembler iand selected,observations,bit
+      failures = failures + check(observations >= 0 & selected <> 0,'real parent-register provider observes frame coordinates')
+    end
+    when 'code' then do
+      bit = catalog.observationmask('code'); assembler iand selected,observations,bit
+      failures = failures + check(observations >= 0 & selected <> 0,'real caller-address provider observes executable offsets')
+    end
+    otherwise return 2
+  end
+  affected[1] = 'main'
+  if kind = 'quiet' then do
+    failures = failures + quietpanel(helper,image,directory,reference root,'all')
+    failures = failures + quietpanel(helper,image,directory,reference root,'dead assign')
+  end
+  refused = lltargetcleanup..cleanup(reference root,affected,1,,,,,,'all',facade,0)
+  failures = failures + check(refused.status() = 'limit' & refused.result().identity() = original,'one-work refusal publishes the original source')
+  replacement = reader.parse(('.globals=0' || '0a'x || 'main() .locals=0' || '0a'x || 'ret 0' || '0a'x) as .binary,'replacement','fixture:postlink-replaced')
+  failures = failures + check(replacement.status() = 0,'independent replacement source parses')
+  if replacement.status() <> 0 then return failures
+  root = replacement.result()
+  failures = failures + check(context.valid() = 0 & profile.valid() = 0 & fact.valid() = 0,'replacing the enrolled source invalidates cohort, profile and cached facts')
+  profile = .lltargettransfer..profile(reference root)
+  cfg = .lltargetcfg..graph(reference root,reference profile)
+  failures = failures + check(profile.status() = 'ok' & cfg.status() = 'ok','replacement tuple is independently valid')
+  failures = failures + check(stale.accountingstatus() = 'invalid' & stale.usedwork() = 0 & stale.status() = 'invalid','compatible tuple replacement before the first query cannot reenroll pending analysis')
+  unavailable = stalestructural.ownershipinventory(functionid)
+  failures = failures + check(stalestructural.status() = 'invalid' & stalestructural.usedwork() = 0,'direct structural inventory cannot bypass the captured pending tuple')
+  if failures = 0 then say 'POSTLINK_OWNER|PASS|' || kind
+  return failures

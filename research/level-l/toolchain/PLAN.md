@@ -2868,6 +2868,125 @@ RXAS call rewrite or a new language failure rule.
 | **CIR-CSTEP02 — done** | Common-selector construction is implemented and independently reviewed. Generated stream values, direct branches, literals, frame reduction and inline-source mapping pass; the frozen product completes bounded qualification. Shared cleanup candidates are unadopted; CIR-CAC01/02. |
 | **CIR-CSTEP03 — done for scoped local delivery** | The finite affected CIR/allocator/metadata/native-link panel, authored immediate-left/reused-value generated/hand runtime witnesses and genuine register refusal pass. Matched Release comparison, residual useful-code limits and enduring docs complete this locally qualified increment. Broader acceptance remains open; CIR-CAC02–04. |
 
+### Current increment — exact-provider post-link cleanup and repeatable loop
+
+Adrian selected this development increment and reviewed local delivery after
+the common-selector repair. Complete a reusable matched off/on/hand loop runner
+and useful shared cleanup of the selected linked caller with its actual provider
+context. Preserve the existing prepared expansion, ordinary provider entries,
+source/TRACE, 1M-work/64MiB cleanup allowance and eight unrelated old-inliner WIP
+paths. This does not restart the stopped general inliner, change RXBIN/ISA or
+close wider TGT, compiler, platform, production or publication acceptance.
+
+**Edit and observable-duty checkpoint.** Exact provider identity comes from
+the ordinary native linked graph, never a client purity assertion. Shared
+`lltargettransfer` owns compositional procedure effects; shared target cleanup
+owns scalar/component forwarding, liveness, COPY coalescing and assignment.
+The weakest new fact is one canonical observation-mask closure over the exact
+selected callee and declared-handler graph: frame, executable, module and
+unknown observations. Parent-frame and executable-code gates project that same
+cached family; argument/result ownership effects remain separate. In particular,
+METALOADCALLERADDR exposes a real numeric caller continuation offset, so frame
+pinning alone cannot license control or dead-instruction edits. Reuse existing
+checked target owners and revision-bound summaries;
+unknown, recursive or unavailable providers keep their affected duties. Preserve
+real METALINKPREG/METALOADCALLERADDR, handlers, initializer ingress, references,
+native payloads, windows and numeric context. No exhaustive signal solver,
+private inliner proof, new optimization level or larger allowance is selected.
+The existing direct `stream-hand.rxas` remains the independent useful-code target;
+add a real parent-observing provider retained control before precision is claimed.
+The coordinator cleared the reviewed descriptive linked-cohort input and narrow
+research consumer within this increment. A separate mechanical native helper
+uses the common linked-image reader, graph/QPR identities, disassembler and
+writer; it exports exact member/procedure/target bindings, never inferred
+effects. Shared target-I/O owns immutable snapshots and a frozen binding map.
+Demand-load only provider procedures requested by a real effect consumer, not
+an entire large library. Rebuild current caller profiles against stable target
+spellings and selected procedure identities after cleanup rewrites. Validate
+all loaded source identities before cached facts are reused; unavailable or
+stale input never supplies absence. Keep runtime modules distinct and preserve
+their globals, initializer and frame boundaries. This input contract adds no
+runtime selection metadata, native effect algorithm or stopped-service host.
+
+Shared flow accounting is separate from scalar proof readiness. The exact
+target/profile/CFG tuple is captured without solving at factory construction;
+passive usage/refusal checks and monotone quota tightening cannot enroll a
+replacement tuple or start projected scalar production. Actual point consumers
+still require ordinary proof-ready APIs. This removes eager solve from
+bookkeeping, preserving structural observations, ownership, stale-input and
+zero-delta refusal duties under the same ordinary allowances.
+
+The reviewed demand repair follows the published transparent payload-copy
+contract. Otherwise complete, quiet value transports do not need an empty
+source merely to prove absence of executable callbacks; deadness, reference,
+alias, full-value and ownership duties remain with the actual edit consumer.
+While point production is pending, dead-code discovery uses the existing
+checked CFG reachability superset, retaining unknown local flow. A genuine
+first point query must first admit its frontier under the remaining cumulative
+quota. No COPY is removed solely by this quietness classification, and ordinary
+shared cleanup retains its existing `all` default and 1M-work/64MiB limits.
+The post-link consumer forwards the same optional capability string without
+inventing an engine or level. The bounded already-optimized-module comparison
+selects `dead assign`, with its useful-code and resource outcome qualified under
+the unchanged ordinary allowances.
+Terminal deletion/assignment consumers retain the exact checked original
+profile/CFG and staged retained rows through one liveness/dead sweep and final
+assignment, then materialize once. Additional value/control/COPY consumers
+retain their existing fresh-fact and revisit schedule. No fixed-point dead
+elimination is promised, and no cache or alternate solver is added. Every
+actual render is tracked so even initial-only deletions publish; refusals
+still return the original owner under the unchanged cumulative allowance.
+
+The maintained runner freezes compiler-produced ordinary/prepared objects,
+uses the same prepared objects for off/on, and adds shared cleanup as a distinct
+arm after prepared expansion. It validates independent small/wrap/long outputs,
+keeps normal provider bodies, and reports preparation, executed shape and serial
+profiling-off Release samples separately. No captured output becomes an oracle,
+and task scratch/results remain outside maintained Git assets.
+
+The bounded legacy comparison reassembles the already spliced stream through
+the ordinary native RXAS optimizer. Its executable listing remains unchanged;
+only metadata/pool representation compacts. Existing native typed substitution,
+repetition removal and branch-fusion families therefore do not remove this
+consumer's remaining whole-COPY/status/ownership and call-window duties.
+Shared cleanup owns the demonstrated liveness/coalescing opportunity, rather
+than adding another tactical opcode rewrite or a second native algorithm.
+
+The explicit terminal `dead assign` panel removes proved dead setup in one
+sweep; it does not promise cascading fixed-point deletion or whole-value COPY
+elimination. Initial values used only by a just-deleted writer can therefore
+remain. Packed call-window anchors retain their bounded suffix, including
+unproved members, so dead stores do not imply a smaller frame. Further window
+precision remains with shared target value/count and assignment owners: closure
+requires exact shared point counts and authored packed-layout/unknown-count
+controls under the same allowance, rather than recognizing a nearby literal.
+The retained hand target continues to distinguish necessary ownership/ABI work
+from this conservative setup and whole-value transport. Wider cleanup and
+replacement/performance acceptance remain open.
+
+This increment establishes a useful-code foundation: the selected terminal
+panel removes proved startup definitions and one redundant per-record clone
+initialization. The frame and substantial whole-value/scalar staging remain.
+The bounded matched Release comparison establishes no elapsed-time improvement
+over prepared expansion alone; no speedup or replacement readiness is claimed.
+Further residual cleanup belongs to the existing shared ownership/value/window
+owners and requires a separately selected increment, independent hand targets
+and useful-code/resource checks. It is not an unfinished permission to extend
+this frozen local-delivery increment.
+
+| Stable criterion | Observable acceptance / current status |
+|---|---|
+| **CIR-PAC01 — exact shared ownership effects** | The reviewed native linked-graph adapter supplies actual selected-provider identity to shared transfer/cleanup, with exact owner/revision invalidation, bounded accounting and no duplicate solver. Actual parent observers and unavailable/recursive providers retain their affected observations. **Done for selected normal Debug/rxbvm scope:** reviewed exact-provider closure and ordinary shared flow/SSA/budget controls, authored quiet/frame/code providers, stale factory/root ownership and resource/publication refusal controls qualify this bounded input contract. |
+| **CIR-PAC02 — useful bounded cleanup** | The unchanged stream source and handwritten target explain a material reduction in executed residual setup/copies/resets/control or frame work after prepared expansion under 1M work/64MiB. Inspect applicable legacy RXAS families and use existing shared owners for applicable general improvements. Preserve values, source/TRACE, ownership and ordinary provider entries. **Partially done:** the explicit terminal panel's useful-code foundation removes proved startup definitions and one per-record initialization under unchanged allowances, with independent values and hand-target review. Material elapsed improvement is not established; unchanged frame/transport residuals and the wider cleanup/cost goal remain open. |
+| **CIR-PAC03 — repeatable matched comparison** | One maintained Level B runner builds or reuses named frozen inputs, validates count3/seed7 and carry/byte-wrap/long controls, and serially compares off/on/shared-cleanup/hand with balanced profiling-off Release samples and separate preparation/static/runtime/resource ledgers. Refusal is explicit and atomic. **Done for the selected nonrepresentative research screen:** the maintained Level B command reproduces the frozen-object four-arm comparison and independent output/resource controls; its method records the explicit cleanup panel. |
+| **CIR-PAC04 — finite qualification and local delivery** | Independent design/source/hand-target review and the smallest affected positive, parent-observer, stale-owner, refusal and runtime controls pass. Reconcile owning docs and limits, preserve unrelated WIP, delete scratch and commit authorized paths locally. Wider initiative and hosted qualification remain open. **Done for the selected reviewed local increment:** warning-free preparation, affected shared/post-link/runner controls, observer parity, atomic public refusal, fixture integrity and independent hand-target review pass. The pre-existing observer reason oracle is reconciled with its actual documented root-copyback footprint refusal; no product ABI semantics changed. Owning docs retain PAC02's open limit and unrelated WIP is excluded from delivery. |
+
+| Stable step | Status, dependencies and criteria served |
+|---|---|
+| **CIR-PSTEP01 — done** | Current tools/plan, independent hand targets, exact-provider adapter, shared observation/ownership duties, budgets and finite legacy-family scope received coordinator and independent source clearance before/with the coherent implementation. Runner source is separately bounded orchestration over existing producers; CIR-PAC01–03. |
+| **CIR-PSTEP02 — done for the bounded foundation** | Shared effect/cleanup, immutable lazy cohort and mechanical native graph adapter are implemented and cross-reviewed. The actual-stream useful-code/resource and matched Release checkpoints qualify the explicit terminal panel, with no elapsed-gain claim; depends PSTEP01, CIR-PAC01–03. |
+| **CIR-PSTEP03 — done for scoped local delivery** | Product source is frozen; affected source/hand-target review, independent controls, assertion-only observer replay, runner qualification and enduring docs are reconciled for the authorized local commit with task scratch removed and unrelated WIP excluded; depends PSTEP02, CIR-PAC01/03/04 and PAC02's verified useful-code subset. PAC02's wider cost goal and initiative/hosted qualification remain open. |
+
 <a id="coherent-level-l-baseline-review"></a>
 
 ## Coherent Level L baseline review and qualification

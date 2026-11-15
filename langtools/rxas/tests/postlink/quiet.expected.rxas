@@ -1,0 +1,13 @@
+/* Independently handwritten useful target for root+quiet: preserve the real
+ * call/result/count convention, eliminate locally dead r1 and scalar setup.
+ * A smaller frame/register renaming is equivalent; source metadata is absent. */
+.globals=0
+probe() .expose=postlink.probe
+  .meta "postlink.probe"="b" ".int" probe() ""
+main() .locals=3 .entry=program-default
+  load r1,0
+  call r2,probe(),r1
+  load r0,8
+  itos r0
+  say r0
+  ret 0

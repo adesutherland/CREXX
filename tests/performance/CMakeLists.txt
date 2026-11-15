@@ -5,6 +5,49 @@ set(CMAKE_ARCHIVE_OUTPUT_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR})
 set(LIBRPATH ${CMAKE_BINARY_DIR}/bin/library)
 set(CLASSLIBRPATH ${CMAKE_BINARY_DIR}/bin/classlib)
 
+# Manual research screen; ordinary CTest runs only finite runner contracts.
+# ADDRESS is a certified compiler exit, so these two tools must not use -x.
+set(_prepared_runner_dir "${CMAKE_CURRENT_BINARY_DIR}/prepared-inlining")
+file(MAKE_DIRECTORY "${_prepared_runner_dir}")
+set(_prepared_runner_images)
+foreach(_prepared_tool IN ITEMS run_cross_runtime run_prepared_inlining)
+    set(_prepared_stem "${_prepared_runner_dir}/${_prepared_tool}")
+    set(_prepared_source "${CMAKE_SOURCE_DIR}/performance/tools/${_prepared_tool}.crexx")
+    crexx_add_fixture_command(OUTPUT "${_prepared_stem}-linked.rxbin"
+        BYPRODUCTS "${_prepared_stem}.rxas" "${_prepared_stem}.rxbin"
+        COMMAND $<TARGET_FILE:rxc> --no-exe-import -i "${CMAKE_BINARY_DIR}/bin"
+            -o "${_prepared_stem}" "${_prepared_source}"
+        COMMAND $<TARGET_FILE:rxas> "${_prepared_stem}"
+        COMMAND $<TARGET_FILE:rxlink> -o "${_prepared_stem}-linked"
+            "${_prepared_stem}.rxbin" "${CMAKE_BINARY_DIR}/bin/library.rxbin"
+        DEPENDS rxc rxas rxlink library compiler_exit_bin
+            "${CMAKE_BINARY_DIR}/bin/library.rxbin"
+            "${CMAKE_BINARY_DIR}/bin/rxcexits.rxbin" "${_prepared_source}"
+        VERBATIM)
+    list(APPEND _prepared_runner_images "${_prepared_stem}-linked.rxbin")
+endforeach()
+add_custom_target(performance_prepared_inlining_runner DEPENDS ${_prepared_runner_images})
+if(TARGET rxbvm)
+    set(_prepared_runner "${_prepared_runner_dir}/run_prepared_inlining-linked.rxbin")
+    add_test(NAME prepared_inlining_runner_contract
+        COMMAND $<TARGET_FILE:rxbvm> "${_prepared_runner}" -a --self-test)
+    set_tests_properties(prepared_inlining_runner_contract PROPERTIES
+        PASS_REGULAR_EXPRESSION "PREPARED_INLINING_CONTRACT[|]PASS"
+        TIMEOUT 60 LABELS "performance;qualification;qa-fixture")
+    add_test(NAME prepared_inlining_runner_missing_argument
+        COMMAND $<TARGET_FILE:rxbvm> "${_prepared_runner}" -a --build)
+    add_test(NAME prepared_inlining_runner_existing_work
+        COMMAND $<TARGET_FILE:rxbvm> "${_prepared_runner}" -a
+            --source "${CMAKE_SOURCE_DIR}" --build "${CMAKE_BINARY_DIR}"
+            --work "${CMAKE_CURRENT_BINARY_DIR}")
+    set_tests_properties(prepared_inlining_runner_missing_argument
+        prepared_inlining_runner_existing_work PROPERTIES
+        WILL_FAIL TRUE TIMEOUT 30 LABELS "performance;qualification;qa-fixture")
+    crexx_register_test_prep_targets(TESTS prepared_inlining_runner_contract
+        prepared_inlining_runner_missing_argument prepared_inlining_runner_existing_work
+        TARGETS performance_prepared_inlining_runner rxbvm)
+endif()
+
 # One pure fixture-oracle owner, shared by the workload guards and tiny
 # ordinary wrong-result/nonfinite controls. It contains no timed kernel.
 set(_perf_smoke_oracle_base "${CMAKE_CURRENT_BINARY_DIR}/perfsmokeoracles")

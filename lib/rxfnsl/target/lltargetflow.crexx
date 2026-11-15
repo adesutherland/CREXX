@@ -2909,6 +2909,9 @@ analysis: class
   _cfg = reference .lltargetcfg..graph
   _index = reference .llirgraph..index
   _revision = .int
+  _inputrevision = .int
+  _inputprofile = .int
+  _inputcfg = .int
   _identity = .int
   _profileid = .int
   _cfgid = .int
@@ -3038,6 +3041,16 @@ analysis: class
     _observing = 0; _observerrun = 0; _observerparent = 0; _observersession = 0
     _observerchange = 0; _observermaxcells = 0; _observermaxindex = 0; _observermaxcopy = 0; _observerdepth = 0; _observerreported = 0
     _worklimit = work; _bytelimit = bytes; _status = 'building'; _message = ''; _workstage = 1
+    /* Capture the factory's exact tuple without preparing any analysis. */
+    if <refvalid>(owner) & <refvalid>(transfers) & <refvalid>(cfg) then do
+      target = dereference owner; profile = dereference transfers; control = dereference cfg
+      if initialized(target) & initialized(profile) & initialized(control) then do
+        _inputrevision = target.pendingidentity(); _inputprofile = profile.pendingidentity(); _inputcfg = control.pendingidentity()
+      end
+    end
+    if _inputrevision < 1 | _inputprofile < 1 | _inputcfg < 1 then do
+      _status = 'invalid'; _message = 'target.flow.factory.owner.unavailable'
+    end
     return
   /** Run the same solver over one caller's exact structural dependency cone.
    * Ancestors preserve observer/handler ingress; their forward dependencies
@@ -3278,6 +3291,16 @@ analysis: class
     _observerchange = 0; _observermaxcells = 0; _observermaxindex = 0; _observermaxcopy = 0; _observerdepth = 0; _observerreported = 0
     _scoped = 1; _scoperoots[1] = functionid
     _worklimit = work; _bytelimit = bytes; _status = 'building'; _message = ''; _workstage = 1
+    /* Capture the factory's exact tuple without preparing any analysis. */
+    if <refvalid>(owner) & <refvalid>(transfers) & <refvalid>(cfg) then do
+      target = dereference owner; profile = dereference transfers; control = dereference cfg
+      if initialized(target) & initialized(profile) & initialized(control) then do
+        _inputrevision = target.pendingidentity(); _inputprofile = profile.pendingidentity(); _inputcfg = control.pendingidentity()
+      end
+    end
+    if _inputrevision < 1 | _inputprofile < 1 | _inputcfg < 1 then do
+      _status = 'invalid'; _message = 'target.flow.factory.owner.unavailable'
+    end
     if functionid < 2 then do; _status = 'invalid'; _message = 'target.flow.scope.procedure'; end
     return
   /** Checked construction contracts, without scalar execution or point
@@ -3289,6 +3312,16 @@ analysis: class
     _contractmode = 1
     if functionid > 0 then do; _scoped = 1; _scoperoots[1] = functionid; end
     _worklimit = work; _bytelimit = bytes; _status = 'building'; _message = ''; _workstage = 1
+    /* Capture the factory's exact tuple without preparing any analysis. */
+    if <refvalid>(owner) & <refvalid>(transfers) & <refvalid>(cfg) then do
+      target = dereference owner; profile = dereference transfers; control = dereference cfg
+      if initialized(target) & initialized(profile) & initialized(control) then do
+        _inputrevision = target.pendingidentity(); _inputprofile = profile.pendingidentity(); _inputcfg = control.pendingidentity()
+      end
+    end
+    if _inputrevision < 1 | _inputprofile < 1 | _inputcfg < 1 then do
+      _status = 'invalid'; _message = 'target.flow.factory.owner.unavailable'
+    end
     return
   contractsonly: method = .int
     return _contractmode
@@ -3301,6 +3334,16 @@ analysis: class
     _projectedfacts = 1; _scoped = 1; _scoperoots = functionids
     _demandroots = roots; _demandfamilies = families
     _worklimit = work; _bytelimit = bytes; _status = 'building'; _message = ''; _workstage = 1
+    /* Capture the factory's exact tuple without preparing any analysis. */
+    if <refvalid>(owner) & <refvalid>(transfers) & <refvalid>(cfg) then do
+      target = dereference owner; profile = dereference transfers; control = dereference cfg
+      if initialized(target) & initialized(profile) & initialized(control) then do
+        _inputrevision = target.pendingidentity(); _inputprofile = profile.pendingidentity(); _inputcfg = control.pendingidentity()
+      end
+    end
+    if _inputrevision < 1 | _inputprofile < 1 | _inputcfg < 1 then do
+      _status = 'invalid'; _message = 'target.flow.factory.owner.unavailable'
+    end
     if functionids[0] = 0 then do; _status = 'invalid'; _message = 'target.flow.scope.empty'; end
     return
   requested: method = .int
@@ -3445,6 +3488,16 @@ analysis: class
     _observerchange = 0; _observermaxcells = 0; _observermaxindex = 0; _observermaxcopy = 0; _observerdepth = 0; _observerreported = 0
     _scoped = 1; _scoperoots = functionids
     _worklimit = work; _bytelimit = bytes; _status = 'building'; _message = ''; _workstage = 1
+    /* Capture the factory's exact tuple without preparing any analysis. */
+    if <refvalid>(owner) & <refvalid>(transfers) & <refvalid>(cfg) then do
+      target = dereference owner; profile = dereference transfers; control = dereference cfg
+      if initialized(target) & initialized(profile) & initialized(control) then do
+        _inputrevision = target.pendingidentity(); _inputprofile = profile.pendingidentity(); _inputcfg = control.pendingidentity()
+      end
+    end
+    if _inputrevision < 1 | _inputprofile < 1 | _inputcfg < 1 then do
+      _status = 'invalid'; _message = 'target.flow.factory.owner.unavailable'
+    end
     if functionids[0] = 0 then do; _status = 'invalid'; _message = 'target.flow.scope.empty'; end
     return
   /** Compatibility factory for the current analysis mode. It adds no
@@ -3457,6 +3510,16 @@ analysis: class
     _observing = 0; _observerrun = 0; _observerparent = 0; _observersession = 0
     _observerchange = 0; _observermaxcells = 0; _observermaxindex = 0; _observermaxcopy = 0; _observerdepth = 0; _observerreported = 0
     _worklimit = work; _bytelimit = bytes; _status = 'building'; _message = ''; _workstage = 1
+    /* Capture the factory's exact tuple without preparing any analysis. */
+    if <refvalid>(owner) & <refvalid>(transfers) & <refvalid>(cfg) then do
+      target = dereference owner; profile = dereference transfers; control = dereference cfg
+      if initialized(target) & initialized(profile) & initialized(control) then do
+        _inputrevision = target.pendingidentity(); _inputprofile = profile.pendingidentity(); _inputcfg = control.pendingidentity()
+      end
+    end
+    if _inputrevision < 1 | _inputprofile < 1 | _inputcfg < 1 then do
+      _status = 'invalid'; _message = 'target.flow.factory.owner.unavailable'
+    end
     return
   fail: method = .int
     arg status = .string, message = .string
@@ -5534,11 +5597,15 @@ analysis: class
     result = .lltargettransfer..ownershipfact
     ignored = .int; growth = .int; entries = .int
     if _status <> 'building' & _status <> 'ok' then return result
-    if <refvalid>(_owner) = 0 | <refvalid>(_transfers) = 0 then do
+    if <refvalid>(_owner) = 0 | <refvalid>(_transfers) = 0 | <refvalid>(_cfg) = 0 then do
       ignored = fail('invalid','target.ownership.owner.expired'); return result
     end
     owner_ref = _owner; source = dereference owner_ref
     profile_ref = _transfers; profile = dereference profile_ref
+    cfg = dereference _cfg
+    if source.pendingidentity() <> _inputrevision | profile.pendingidentity() <> _inputprofile | cfg.pendingidentity() <> _inputcfg then do
+      ignored = fail('invalid','target.flow.factory.inputs.changed'); return result
+    end
     if source.valid() = 0 | profile.matches(_owner) = 0 then do
       ignored = fail('invalid','target.ownership.owner.stale'); return result
     end
@@ -7428,6 +7495,7 @@ analysis: class
       if <refvalid>(_owner) = 0 | <refvalid>(_transfers) = 0 | <refvalid>(_cfg) = 0 then do; ignored = fail('invalid','target.flow.owner.expired'); return; end
       owner_ref = _owner; transfers_ref = _transfers; cfg_ref = _cfg
       target = dereference owner_ref; profile = dereference transfers_ref; cfg = dereference cfg_ref
+      if target.pendingidentity() <> _inputrevision | profile.pendingidentity() <> _inputprofile | cfg.pendingidentity() <> _inputcfg then do; ignored = fail('invalid','target.flow.factory.inputs.changed'); return; end
       if target.valid() = 0 | profile.matches(_owner) = 0 | cfg.matches(_owner,_transfers) = 0 then do; ignored = fail('invalid','target.flow.owner.mismatch'); return; end
       if reserve(24) = 0 then return
       _arena = .cellarena(); call _arena.bind(reference self)
@@ -8306,6 +8374,43 @@ analysis: class
   usedbytes: method = .int
     if _projected then return _bytes + _projection.usedbytes()
     return _bytes
+  /** Passive accounting over an exact factory tuple. Prepared structural
+   * inputs are required; this method never prepares a profile/CFG or executes
+   * scalar flow. 'building' is not proof-ready and grants no point facts. */
+  accountingstatus: method = .string
+    if _status <> 'building' & _status <> 'ok' then return _status
+    if <refvalid>(_owner) = 0 | <refvalid>(_transfers) = 0 | <refvalid>(_cfg) = 0 then do
+      ignored = fail('invalid','target.flow.accounting.owner.expired'); return _status
+    end
+    target = dereference _owner; profile = dereference _transfers; cfg = dereference _cfg
+    if target.pendingidentity() <> _inputrevision | profile.pendingidentity() <> _inputprofile | cfg.pendingidentity() <> _inputcfg then do
+      ignored = fail('invalid','target.flow.factory.inputs.changed'); return _status
+    end
+    state = profile.pendingstatus()
+    if state <> 'ok' then do
+      if state = 'building' then state = 'invalid'
+      ignored = fail(state,'target.flow.accounting.profile.unprepared.or.failed'); return _status
+    end
+    state = cfg.pendingstatus()
+    if state <> 'ok' then do
+      if state = 'building' then state = 'invalid'
+      ignored = fail(state,'target.flow.accounting.cfg.unprepared.or.failed'); return _status
+    end
+    if target.valid() = 0 | profile.matches(_owner) = 0 | cfg.matches(_owner,_transfers) = 0 then do
+      ignored = fail('invalid','target.flow.accounting.owner.mismatch'); return _status
+    end
+    return _status
+  /** Tighten only the existing quota. No status()/run(), restart or proof
+   * readiness is implied, including when the retained producer is pending. */
+  limitaccounting: method = .int
+    arg work = .int, bytes = .int
+    state = accountingstatus()
+    if (state <> 'building' & state <> 'ok') | work < 0 | bytes < 0 then return 0
+    /* Enclosing accounting has already debited any separate projection.
+     * Tighten this core ledger exactly as the proof-ready frontier does. */
+    _worklimit = min(_worklimit,_work + work)
+    _bytelimit = min(_bytelimit,_bytes + bytes)
+    return 1
   /** Cap retained lazy queries by the enclosing request's current allowance.
    * A limit can only tighten, never restart an earlier round's budget. */
   limitremaining: method = .int

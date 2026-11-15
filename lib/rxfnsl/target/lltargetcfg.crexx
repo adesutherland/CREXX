@@ -8,6 +8,14 @@ import lltarget
 import lltargettransfer
 import llrxascatalog
 
+boot: initialiser expose construction_serial
+  construction_serial = 0
+  return
+nextconstruction: procedure = .int expose construction_serial
+  if construction_serial = 9223372036854775807 then assembler signal "ERROR","LL_TARGET_CFG: identities exhausted"
+  construction_serial = construction_serial + 1
+  return construction_serial
+
 bad: procedure = .void
   arg message = .string
   assembler signal "ERROR",message
@@ -440,6 +448,7 @@ policyfact: class
     call checksave(ordinal); return _state.savedmarker(ordinal)
 
 graph: class
+  _construction = .int
   _owner = reference .lltarget..module
   _profile = reference .lltargettransfer..profile
   _profileid = .int
@@ -502,6 +511,7 @@ graph: class
   _rows = .lltargetcfg..edge[]
   *: factory
     arg owner = reference .lltarget..module, profile = reference .lltargettransfer..profile, work = 1000000, bytes = 67108864
+    _construction = nextconstruction()
     _owner = owner; _profile = profile; _worklimit = work; _bytelimit = bytes; _status = 'building'
     return
   reserve: method = .int
@@ -1299,6 +1309,11 @@ graph: class
     call run()
     if _status <> 'ok' then return 0
     return _index.identity()
+  /** A non-solving wrapper stamp, distinct from the eventual graph/index ID. */
+  pendingidentity: method = .int
+    return _construction
+  pendingstatus: method = .string
+    return _status
   revision: method = .int
     return _revision
   owner: method = reference .lltarget..module

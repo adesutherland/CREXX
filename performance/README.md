@@ -37,6 +37,7 @@ merely to preserve investigation history.
 | Tool | Purpose |
 | --- | --- |
 | `tools/run_cross_runtime.crexx` | Serial correctness-gated capture for one workload/runtime cell |
+| `tools/run_prepared_inlining.crexx` | Frozen stream off/on/hand research build and native-process timing loop |
 | `tools/run_cross_runtime_matrix.crexx` | Formal timing/RSS matrix, summaries and aggregate reporting |
 | `tools/run_lifecycle.crexx` | Compile/translate and cold load-to-first-result capture |
 | `tools/run_evidence_bundle.crexx` | Exact-image timing, profiling and RXSEQ orchestration |
@@ -68,6 +69,71 @@ For tiny native-tool comparisons, keep this lifecycle explicitly labelled and
 use a matched direct-shell timing control with independent output correctness;
 the bounded RXAS diagnosis used zsh `TIMEFMT='%*E'` for that control. Do not
 interpret a ratio dominated by controller overhead as an assembler-kernel ratio.
+
+`tools/run_prepared_inlining.crexx` reuses the maintained
+`research/level-l/compilers/tests/inlining/stream-*` workload and independent hand
+target. Prepare `performance_prepared_inlining_runner` and the ordinary optimized
+G compiler (`llcompiler_llrxc-g_opt`) in the source-producer build. The runner
+target builds itself and the existing `run_cross_runtime` capture controller;
+it does not execute the benchmark. Its three ordinary CTest contracts cover the
+arithmetic/output/order predicates, a missing option value and refusal to reuse
+an existing work directory. They run no timed workload.
+
+With those tools and an ordinary profiling-off Release `rxbvm` already prepared:
+
+```sh
+task_dir=$(mktemp -d)
+cmake-build-release/bin/rxbvm \
+  cmake-build-debug/tests/performance/prepared-inlining/run_prepared_inlining-linked.rxbin -a \
+  --source "$PWD" --build "$PWD/cmake-build-release" \
+  --tools "$PWD/cmake-build-debug" --work "$task_dir/stream"
+```
+
+`--tools` defaults to `--build`; `--compiler` and `--capture` can name explicitly
+prepared images. Native executables retain their original adjacent provider
+paths. G compilation and cleanup use the source-producer build's `rxbvm`;
+timed generated images use the Release build's `rxbvm`. Source-producer
+configuration and preparation/compile, assembly, link
+and cleanup controller costs stay separate from Release VM execution; using
+Debug producers does not establish Release producer speed. The runner copies
+one fixture/compiler/capture/library cohort, compiles the provider and caller
+once, assembles with ordinary native optimization, and links the same object
+inputs off/on. Only `CREXX_L_INLINER_HOT=0/llf1/3` selects the prepared hot call;
+the normal provider and source/TRACE records remain.
+
+Append `--cleanup-image "$PWD/cmake-build-debug/langtools/rxas/llrxaspost-command-linked.rxbin"`
+to include the shared post-link cleanup arm. Repeated `--cleanup-provider ABS`
+arguments supply any matching runtime providers. `--cleanup-capabilities 'dead assign'`
+selects the existing cleanup groups explicitly; omission retains the generic
+`all` default. The shared CLI validates this selector, which is recorded in
+`method.txt`. The command receives the exact
+`on.rxbin` image and uses `TOOLS/linker/llrxaspost-image` plus the ordinary
+assembler to replace only the selected `llf1` body. It retains the linked cohort
+and ordinary 1M-work/64MiB limits; cleanup cost is a separate stage. A refusal
+fails the screen, preserving already prepared images for diagnosis.
+
+Every arm must produce exactly the two independent expected lines for count
+3/seed 7 and the 257/65535 carry/byte-wrap control, and reject count zero with
+the expected exit/diagnostic. Each timed count-5M/seed-7 sample must produce
+`19239` and `163836823616`. A closed-form completed-state oracle and the joint
+131072-record period derive that checksum independently of generated/hand
+execution. Defaults are one warmup and three recorded serial samples per arm;
+`--runs` accepts 1–12. Consecutive orders reverse and rotate between pairs,
+including hand. Odd sample counts leave an unmatched order; this is a bounded
+nonrepresentative research screen, with no formal performance verdict or
+RexxCPS comparison.
+
+`execution.csv`/`summary.csv` contain nested `/usr/bin/time` VM-process seconds
+and RSS, including VM launch, load and exit. These measurements exclude the
+capture controller. `stages.csv` and each capture's `samples.csv` contain the
+separate ADDRESS child lifecycle, which includes provider/controller overhead.
+`static.csv` separates main-body and hot-loop instruction categories, locals and
+source markers. Hot-loop coverage is the union of source-mapped physical blocks,
+including inline argument ingress and byte-wrap/decrement blocks emitted after the output block; it is not
+a dynamic per-iteration count. These static counts do not measure native retired
+instructions or speed. Full argv, compiler/linker output and raw native timer stderr remain
+under the supplied fresh work directory. Inspect them, report the selected
+observations, then delete that directory; do not commit or archive it.
 
 `tests/performance/levell_rxas_assemble.crexx` is a manual public-service
 consumer for the research assembler. Compile it once, then relink the same

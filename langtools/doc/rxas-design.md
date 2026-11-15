@@ -1360,6 +1360,31 @@ The approved transparent hook contract needs no transitive hook-absence proof
 for a read-only getter. `flow.ownershipinventory(functionid)` reuses
 this exact profile-bound inventory without invoking the point solver; stale,
 limited or unresolved selectors cannot license a retirement omission.
+
+An explicit selected-image consumer can construct
+`profile.linked(owner,providers,member,work,bytes)` with the target-I/O cohort's
+small `linkedproviders` facade. This describes the actual program exported from
+the native linked graph; it does not assert callee purity, startup defaults or
+effect conclusions. Exact target spellings are member-relative, with QPR and
+ordinary imported identities supplied by the graph. The cohort owns frozen
+procedure identities and lazily parsed selected-body snapshots. Native projection
+checks the original image digest once per requested body; ordinary reuse checks
+loaded owner/revision identities without rereading the image or recursively
+validating profiles. Replacing or expiring the source cohort invalidates facts.
+Qualified calls back into the current original member map to their canonical
+procedure name and then the current rewritten owner. They never borrow an old
+root-body summary after that owner changes.
+
+One shared `procedureobservations(functionid,budget,depth)` family computes the
+canonical frame/code/module/unknown observation mask over exact static callees
+and declared procedure handlers. A negative result is unknown, including a
+recursive or unavailable dependency. The existing ownership inventory retains
+that mask separately from argument/result descriptor and native-payload effects.
+`METALINKPREG` keeps physical caller slots; `METALOADCALLERADDR` also exposes a
+numeric continuation offset and therefore keeps caller instruction-cell layout.
+Foreign initializer work remains unknown unless the selected target is in an
+already active member or has no initializers. No inherited default-HALT context,
+signal-route solving, scalar solve or private inliner algorithm is implied.
 Preparation checks the existing native producer before looking for facts that
 cannot occur: handler-operand resolution requires `POLICY_WRITE` with an effect
 other than 15. Canonical CFG policy names reuse their original native inventory,
@@ -1499,7 +1524,7 @@ optional lifetime sharing is unproved.
 
 `lltargetcleanup..cleanup(reference owner,affected,work=1000000,bytes=67108864,
 entries=1000000,?observer=reference .llgraphobserve..session,parent=0,engine='current',
-capabilities='all')` runs
+capabilities='all',?providers=.lltargettransfer..linkedproviders,member=0)` runs
 optional bounded cleanup after construction on a validated
 exact target module. `affected` is a `.string[]` of procedure names. It rebuilds
 the affected canonical profile/CFG/flow premises after dependent rewrite batches;
@@ -1507,6 +1532,34 @@ callee facts from before cloning never authorize caller omission. The owned
 result exposes `status()` (`changed`, `keep`, `unknown`, `invalid` or `limit`),
 `message()`, `result()`, `usedwork()` and `usedbytes()`. On optional refusal or
 failure, `result()` is the original validated module; no partial edit escapes.
+The diagnostic exception boundary catches synchronous `ERROR`/`SYNTAX` tags
+and includes the actual tag in its reason. Analysis-process notifications,
+cancellation and unrelated out-of-band signals retain ordinary inherited VM
+handling; their occurrence is not a target-program effect or budget exhaustion.
+The optional trailing selected-image facade preserves existing argument
+positions/defaults. Every rebuilt current caller profile rebinds stable target
+spellings against the same immutable cohort, rather than reusing old operation
+ordinals. It projects executable/module/unknown observations before optional
+edits and reuses the same structural inventories for ownership and layout.
+Provider-body parsing debits one cumulative text-preparation allowance; lazy
+provider profiles and summaries debit the enclosing cleanup allowance. There is
+no per-provider cap reset and no eager whole-library target construction.
+
+The explicit research bytecode consumer `llrxaspost-command-linked.rxbin`
+composes that path with `llrxaspost-image`: native export describes member zero
+and the exact linked target map, shared L cleans named procedures, native RXAS
+assembles the resulting text with optimization OFF, and the common graph/codec
+owner repacks the original image members. The helper preserves procedure and
+exposure identities, globals, ordered initializers, original module identity
+and sealed foreign targets. It writes only scratch. Final binary publication
+uses the existing `llfileoutput.publish` atomic owner. Call it with explicit
+`--helper`, `--rxas`, `--image`, existing `--scratch` directory, one or more
+`--procedure` names and `-o` destination. This selected root-member consumer is
+separate from numeric assembler levels and the stopped general inliner.
+Its optional `--capabilities GROUPS` forwards the existing cleanup selector,
+with the unchanged `all` default; `llrxaspost.optimise` accepts that string as
+its trailing optional argument. The caller records the deliberately selected
+panel alongside its separate preparation and cleanup budgets.
 The trailing `capabilities` selector supports bounded capability assessment;
 existing argument positions, defaults and the full `all` schedule/accounting
 are unchanged. Accept `all` or `none` alone, or a space-separated subset of
@@ -1554,7 +1607,22 @@ spending flow query, cleanup settles pending work, checks status/owner and
 refreshes the child cap from the parent's current remaining allowance. Pending
 usage and zero-delta refusal are handled before further direct work; local
 failure and owner replacement cannot discard it. This private accounting
-readiness grants no proof authority. Pure scans leave the child cap unchanged
+readiness grants no proof authority. Shared flow's `accountingstatus()` checks
+the exact factory-captured target/profile/CFG tuple and already prepared
+structural inputs without running the scalar producer. `building` is only an
+accounting state. `limitaccounting(work,bytes)` tightens the existing core
+ledger; separately charged projection work is not added back. The ordinary
+`status()`, `valid()`, point queries and proof-ready `limitremaining()` retain
+their existing contracts. Actual point consumers initiate production; quota
+bookkeeping alone does not. A replaced tuple fails even before its first
+scalar solve, including the independently useful structural-inventory path.
+While scalar production remains pending, dead-code discovery uses the checked
+CFG reachability superset, including known handler entries; unresolved local
+destinations retain code. Refined point reachability is used once an actual
+consumer has produced it. A first retained point query refreshes and admits
+its child frontier before delegation; refusal cannot leave a pending producer
+free to spend afterward.
+Pure scans leave the child cap unchanged
 only because another spending query must pass the refreshed frontier first.
 Ready-state binding/reachability and completed fact getters retain their own
 validation without adding flow usage. Warm-proof, access/kernel and render
@@ -1583,10 +1651,28 @@ render. Before constructing liveness access with its remaining allowance, cleanu
 warms optional quiet proofs only for eligible, unpinned local definite definitions.
 Its existing per-operation/generation cache remains; structural branch/dead/
 coalesce gates and catalogue vetoes precede optional detailed proof requests.
+Transparent native payload clone/retain hooks add value and ownership effects,
+without executable callbacks or source mutation. An otherwise complete quiet
+transport therefore needs no source-emptiness query merely to prove quietness.
+Both point adapters omit that obsolete demand. Actual deadness, reference/
+alias, full-status, owned-result and lifetime obligations remain with the edit;
+returned roots and explicit binding/resource operations keep their proofs.
 Root/family projection and genuine callback/COPY/binding/lifetime duties remain.
 Canonical liveness/dead cleanup and checked assignment consume effective
 staged operands and retained rows without a third scalar solve. Binding/slot
 identity checks remain invariant because coalescing never rebinds pointers.
+When no value/control/COPY consumer needs a fresh canonical owner, terminal
+deletion/assignment performs one liveness/dead sweep, consumes staged retained
+rows against the exact checked original CFG/profile, and materializes once at
+the end. The original CFG remains a conservative supergraph of quiet deletions.
+The full `all` revisit schedule is unchanged; no fixed-point dead elimination
+is promised. Tracking actual materialization ensures initial-only deletions
+also reach the checked final output. No liveness cache or second solver is added.
+Higher-demand panels can still require scalar production and repeated canonical
+materialization, and may refuse under the ordinary allowance. The post-link
+consumer neither increases that allowance nor silently retries a smaller panel.
+Selecting `dead assign` is explicit and does not waive a real returned-root,
+binding, reference, callback or resource obligation encountered by those edits.
 Catalogue accesses use original operand ordinals, with typed TRACE references
 handled as metadata observations.
 

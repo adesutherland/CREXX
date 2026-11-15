@@ -79,9 +79,11 @@ if(CREXX_LEVEL_L_NOOPT)
   list(APPEND _flags -n)
 endif()
 set(_bins "${CMAKE_CURRENT_BINARY_DIR}/llrxasgrammar.rxbin")
-set(_modules llrxasrecords llrxasprojection llrxasinput llrxasoutput llrxasopt)
+set(_modules llrxasrecords llrxasprojection llrxasinput llrxasoutput llrxasopt llrxaspost)
 foreach(_module IN LISTS _modules)
   set(_deps)
+  set(_exit_flag -x)
+  set(_module_import_path "${CMAKE_CURRENT_BINARY_DIR}/imports;${CMAKE_CURRENT_BINARY_DIR}")
   if(NOT _module STREQUAL "llrxasrecords" AND NOT _module STREQUAL "llrxasprojection")
     list(APPEND _deps "${CMAKE_CURRENT_BINARY_DIR}/llrxasrecords.rxbin")
   endif()
@@ -94,9 +96,25 @@ foreach(_module IN LISTS _modules)
   if(_module STREQUAL "llrxasopt")
     list(APPEND _deps "${CMAKE_CURRENT_BINARY_DIR}/llrxasoutput.rxbin")
   endif()
+  if(_module STREQUAL "llrxaspost")
+    list(APPEND _deps "${CMAKE_CURRENT_BINARY_DIR}/llrxasinput.rxbin"
+      "${CMAKE_CURRENT_BINARY_DIR}/llrxasoutput.rxbin"
+      "${CMAKE_CURRENT_BINARY_DIR}/llrxasopt.rxbin"
+      compiler_exit_bin "${CMAKE_BINARY_DIR}/bin/rxcexits.rxbin")
+    # Only this explicit orchestration adapter uses the certified ADDRESS exit.
+    # All other target-I/O modules retain their exit-free owning build.
+    set(_exit_flag)
+    set(_post_import_root "${CMAKE_CURRENT_BINARY_DIR}/postlink-imports")
+    crexx_add_import_root(llrxaspost_module_imports
+      DIRECTORY "${_post_import_root}" OUTPUT_VARIABLE _post_import_files
+      FILES ${_imports} ${_bins} "${CMAKE_BINARY_DIR}/bin/rxcexits.rxbin"
+      DEPENDS rxfnsl_target_io_imports compiler_exit_bin ${_deps})
+    list(APPEND _deps llrxaspost_module_imports ${_post_import_files})
+    set(_module_import_path "${_post_import_root}")
+  endif()
   crexx_add_fixture_command(OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/${_module}.rxbin"
-    COMMAND $<TARGET_FILE:rxc> ${_flags} -x --no-exe-import
-      -i "${CMAKE_CURRENT_BINARY_DIR}/imports;${CMAKE_CURRENT_BINARY_DIR}"
+    COMMAND $<TARGET_FILE:rxc> ${_flags} ${_exit_flag} --no-exe-import
+      -i "${_module_import_path}"
       -o "${CMAKE_CURRENT_BINARY_DIR}/${_module}"
       "${CMAKE_CURRENT_SOURCE_DIR}/${_module}.crexx"
     COMMAND $<TARGET_FILE:rxas> ${_flags} "${CMAKE_CURRENT_BINARY_DIR}/${_module}"

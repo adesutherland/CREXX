@@ -12,6 +12,11 @@ add_executable(rxlink $<TARGET_OBJECTS:rxlink_main_object>
         rxlink_prepared_inline.c rxlink_prepared_inline.h
         ../binutils/include/rxbin.h ../binutils/include/rxsignature.h)
 target_link_libraries(rxlink rxdaslib rxvml)
+# Narrow research adapter; the shared Level L owners perform all analysis.
+add_executable(llrxaspost-image EXCLUDE_FROM_ALL rxlink_post_image.c)
+target_link_libraries(llrxaspost-image PRIVATE rxdaslib)
+set_target_properties(llrxaspost-image PROPERTIES
+        RUNTIME_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}")
 include("${CMAKE_SOURCE_DIR}/cmake/CrexxRxasCatalog.cmake")
 get_property(_rxlink_catalog_fingerprint GLOBAL PROPERTY CREXX_RXAS_CATALOG_FINGERPRINT)
 target_compile_definitions(rxlink PRIVATE LL_RXAS_CATALOG_FINGERPRINT="${_rxlink_catalog_fingerprint}")
