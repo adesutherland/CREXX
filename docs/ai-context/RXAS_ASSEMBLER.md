@@ -988,6 +988,11 @@ fusion or reproduce the former fall-through defect.
   getters/setters, SAY/SAYX and MKREF have declared intrinsic context access.
   SAY/SAYX byte output and MKREF reference identity work access no numeric
   fields even while their intrinsic signal inventory remains unresolved.
+  The reviewed SAY/SAYX family also has no intrinsic operand/component writes
+  on failure. Its explicit empty failure footprint keeps unknown names,
+  delivery and checkpoints; unknown delivery alone cannot invent a descriptor
+  write into the input value. The execution wrapper's conservative callback
+  footprint remains unchanged.
   Output locale/external dependencies, reference ownership and callback
   envelopes remain separate; Level L still includes a possible callback's
   complete numeric footprint. Unreviewed context access stays unknown.

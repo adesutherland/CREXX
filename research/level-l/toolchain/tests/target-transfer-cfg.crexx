@@ -153,7 +153,7 @@ domaincontracts: procedure = .int
  * only for its two register forms. No callback is proved absent here. */
 outputfootprints: procedure = .int
   failures = 0; i = .int; j = .int; external = .int; callbacks = .int; reads = .int; observations = .int; writes = .int
-  exceptionalwrites = .int; failuremask = .int; expectedfailure = .int; bit = .int
+  exceptionalwrites = .int
   operations = .int[]; value = .lltarget..operand; action = .lltargettransfer..action; row = .lltargettransfer..instruction
   domain = .lltargettransfer..domain; selected = .lltargettransfer..refview
   catalog = .llrxascatalog..catalog(); draft = .lltarget..draft('output.footprints','fixture:output.footprints',0)
@@ -176,7 +176,7 @@ outputfootprints: procedure = .int
   if profile.status() <> 'ok' then do; say profile.message(); return failures; end
   do i = 1 to operations[0]
     row = profile.instruction(operations[i]); item = row.record(); external = 0; callbacks = 0; reads = 0; observations = 0; writes = 0
-    exceptionalwrites = 0; failuremask = 0
+    exceptionalwrites = 0
     failures = failures + check(catalog.intrinsicfootprint(item.opcode()) & catalog.opaqueeffects(item.opcode()) & catalog.hostcallbacks(item.opcode()) & catalog.residualobservable(item.opcode()) & catalog.signalstate(item.opcode()) <> 0,'output metadata separates complete intrinsic footprint from retained residual ' || i)
     failures = failures + check(row.complete('effects') & row.complete('components') & row.complete('observations') & row.complete('references') & row.complete('bindings'),'output typed value inventory is complete without removing host uncertainty ' || i)
     do j = 1 to row.actions()
@@ -201,22 +201,18 @@ outputfootprints: procedure = .int
           end
         end
       end
-      if wordpos(action.effectkind(),'write clear transport derive flagwrite link unlink swap lifetime resize status') > 0 then do
-        /* RXSC_UNKNOWN retains conservative writes on exceptional paths.
-         * Those signal/host residuals are not intrinsic normal value writes. */
-        if action.kind() = 'write' & action.path() = 'failure' then do
-          exceptionalwrites = exceptionalwrites + 1; domain = profile.domain(action.domain()); selected = profile.ref(action.subject())
-          failures = failures + check(action.certainty() = 'may' & action.phase() = 'unknown' & domain.kind() = 'component' & selected.operandordinal() = 1,'known intrinsic output retains conservative signal-path value writes ' || i)
-          bit = domain.nativebit(); assembler ior failuremask,failuremask,bit
-        end
-        else writes = writes + 1
+      effect = action.effectkind()
+      if effect = 'write' | effect = 'clear' | effect = 'transport' | effect = 'derive' | effect = 'flagwrite' | effect = 'link' | effect = 'unlink' | effect = 'swap' | effect = 'lifetime' | effect = 'resize' | effect = 'status' then do
+        writes = writes + 1
+        if action.path() = 'failure' then exceptionalwrites = exceptionalwrites + 1
       end
     end
     expected = 0; if i <= 2 then expected = 1
     failures = failures + check(external = 1 & callbacks = 1 & writes = 0 & reads = expected & observations = expected & row.references() = expected,'whole output family has exact intrinsic value footprint and retained effects ' || i)
-    expectedfailure = 0; if expected then expectedfailure = catalog.componentmask('whole')
-    failures = failures + check(failuremask = expectedfailure & (exceptionalwrites > 0) = expected,'unknown signal residual retains all possible component writes only on register forms ' || i)
+    failures = failures + check(exceptionalwrites = 0 & catalog.failurewrites(item.opcode(),1) = 0 & catalog.failurecomponents(item.opcode()) = 0 & catalog.failurecontext(item.opcode()) = 0,'read-only intrinsic failure retains unknown delivery without fictitious value/context writes ' || i)
   end
+  unchecked = catalog.find('readline','R')
+  failures = failures + check(unchecked >= 0 & catalog.failurewrites(unchecked,1) & catalog.failurecomponents(unchecked) = catalog.componentmask('all'),'unreviewed input failure footprint remains explicitly unknown')
   independent = .lltargettransfer..profiledraft(reference source,'unknown.external.footprint')
   ignored = independent.event(operations[3],'external',0,0); unknown = independent.finish()
   row = unknown.instruction(operations[3]); action = row.action(1)

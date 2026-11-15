@@ -1079,6 +1079,32 @@ static void check_callback_execution_contracts(void) {
               rxop_callback_obligations(OP_SAYX_STRING) == RXOP_CALLBACK_HOST &&
               rxop_execution_signal_contract(OP_SAYX_STRING).state == RXOP_SIGNAL_STATE_UNKNOWN,
           "policy-only premise leaves unknown routes, ABI, host observations and queued signals independent", NULL);
+    {
+        static const int byte_output[] = {
+            OP_SAY_REG, OP_SAYX_REG, OP_SAYX_STRING, OP_SAY_INT,
+            OP_SAY_FLOAT, OP_SAY_STRING, OP_SAY_CHAR
+        };
+        for (member = 0; member < sizeof(byte_output) / sizeof(byte_output[0]); member++) {
+            opcode = byte_output[member];
+            intrinsic = rxop_signal_contract(opcode);
+            execution = rxop_execution_signal_contract(opcode);
+            check(intrinsic.state == RXOP_SIGNAL_STATE_UNKNOWN &&
+                      intrinsic.phase == RXOP_SIGNAL_PHASE_UNKNOWN &&
+                      intrinsic.source == RXOP_SIGNAL_SOURCE_UNKNOWN &&
+                      intrinsic.static_names == NULL &&
+                      intrinsic.failure_writes == RXOP_OP_NONE &&
+                      intrinsic.failure_component_writes == RXOP_COMPONENT_NONE &&
+                      intrinsic.failure_context_writes == RXOP_CONTEXT_NONE &&
+                      !rxop_signal_failure_writes_operand(&intrinsic, 0),
+                  "unknown byte-output delivery does not invent intrinsic data writes", &op_table[opcode]);
+            check(execution.state == RXOP_SIGNAL_STATE_UNKNOWN &&
+                      execution.failure_writes == RXOP_OP_ALL &&
+                      execution.failure_component_writes == RXOP_COMPONENT_ALL &&
+                      rxop_callback_obligations(opcode) == RXOP_CALLBACK_HOST &&
+                      (rxop_effects(opcode).semantics & RXOP_SEM_OPAQUE),
+                  "byte-output callback execution retains its conservative independent envelope", &op_table[opcode]);
+        }
+    }
     check(rxop_callback_obligations(-1) == RXOP_CALLBACK_UNKNOWN &&
               rxop_callback_obligations(OP_MAX_INSTRUCTIONS) == RXOP_CALLBACK_UNKNOWN &&
               (rxop_callback_obligations(OP_RESERVED_088) & RXOP_CALLBACK_UNKNOWN),
