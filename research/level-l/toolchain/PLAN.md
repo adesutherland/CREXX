@@ -3417,7 +3417,7 @@ not exclusive CPU attribution. Consumers of the changed class layout must
 compile and link against one coherent version of each owning namespace;
 unchanged producer tools and unrelated packages remain reusable.
 
-**Current prioritized module — `llirssa`; mandatory validation and cleanup-entry attribution.**
+**Current prioritized module — `llirssa`; shared validation and preparation repairs.**
 The optional body-register hint cache is withdrawn. Source/emission review,
 affected functional controls and the complete frozen request preserved its
 output, but the cumulative actual-module comparison showed no material elapsed
@@ -3427,31 +3427,20 @@ repair. Keep the two committed shared repairs; restore the previous draft
 lookup and its maintained controls. Do not select another loop repair from
 logical counters alone; the full pipeline criteria remain open.
 
-The diagnostic separates ordinary input preparation and a bounded cleanup
-prefix. Use the maintained lossless generic IR
-binary boundary to retain the complete module tables, pool and provenance;
-reconstruct and validate the target before selecting every procedure in the
-original order. The reconstructed owner is fresh and excludes draft-only
+Attribution separates ordinary input preparation and a bounded cleanup prefix.
+The maintained lossless generic IR binary boundary retains the complete module
+tables, pool and provenance; validate its fresh target owner before selecting
+every procedure in original order. Reconstruction excludes draft-only
 reservation/cache charges, so its input ledger and timing are not the original
-end-to-end comparator. Keep ordinary request ceilings except for an explicit
-diagnostic cleanup work allowance; expected work refusal must return normally.
-Fresh target validation is a material measured owner. The initial cleanup
-probe reached its watchdog before returning, so it establishes neither a
-cleanup frontier nor a hang. A work allowance does not bound owner copying
-or otherwise uncharged entry preparation in wall time. The selected follow-up
-uses scratch-only coarse clocks and flushed markers around validation scans
-and indexes, cleanup owner copies, code observation and initial facts. Keep
-the complete input, algorithms, allowances and single facts call unchanged;
-reuse unchanged packages after checking metadata and external-call boundaries.
-This identifies actual validation reentry and completed phase cost without
-per-record probes or a new native sampler. Remove the scratch instrumentation
-after diagnosis. The diagnostic retains the frozen hint-candidate packages for
-input continuity; that does not retain the withdrawn product change or make
-its timings the next candidate's end-to-end comparator. Only a materially
-informative prefix justifies a bounded
-existing-VM timing profile. That profiler reports instrumented wall time and
-includes its own overhead; it cannot establish ordinary whole-run CPU shares.
-No full corpus or uncalibrated hour-long profile is selected.
+end-to-end comparator. Keep ordinary ceilings except an explicit diagnostic
+cleanup work allowance; expected refusal must return normally. Work is not an
+elapsed-time bound or CPU census. Scratch-only coarse clocks and flushed markers
+preserve the input, algorithms, allowances and single existing calls; check
+metadata and external-call boundaries before reusing prepared packages, and
+delete instrumentation/output after diagnosis. Nested intervals are not additive
+shares. Existing-VM timing profiles also include material profiler overhead and
+cannot establish ordinary whole-run CPU shares. No full corpus, uncalibrated
+hour-long profile or new native sampler is selected.
 
 **Mandatory-label repair — locally qualified.**
 The ordinary coarse probe attributes the material validation cost to the second
@@ -3491,18 +3480,59 @@ global and nonowned support duties cannot be pruned by a function-only index.
 The completed full-width cleanup prefix also establishes a material initial-facts
 cost before the projected flow admits registers or solves point states. Its
 scope-preparation refusal includes conservative lookup precharges, not measured
-procedure visits. The next causal split must distinguish canonical profile,
-operational CFG, structural inventories/windows and projected point preparation;
-a nested scope timer is part of the last phase, not an additive CPU share.
-After committing the label repair, select that bounded scratch-only split on
-the same exact saved IR and current coherent packages. Keep the complete module,
-single existing calls, ordinary work/byte ceilings and expected natural work
-refusal; use only coarse local clocks/markers and no product instrumentation.
-Inspect the source/probe diff and external-call boundaries before the run. No
-further preparation repair is selected until the completed phases identify its
-actual owner and duty; public API changes retain their decision gate.
+procedure visits. The scratch-only split of canonical profile, operational CFG,
+structural inventories/windows and projected point preparation is complete on
+the same exact saved IR and current
+coherent packages, with unchanged full-module scope, calls and allowances and
+normal expected work refusal. Canonical profile, operational CFG and structural
+preparation are material measured owners; projected point/scope preparation is
+small at this refusal frontier. No solve/query cost is established. Source and
+RXAS review verified the coarse instrumentation before execution. Public API
+changes retain their decision gate.
 Select further edits from the remaining matched phase/observer evidence, then
 qualify each coherent repair before advancing by module divergence priority.
+
+**CFG construction repair — locally qualified.**
+The operational CFG creates one generated block per body record through the
+generic builder. Eager block admission scans all earlier block rows even though
+mandatory publication already performs independent complete name verification.
+Expose the existing immutable arena policy through the named factory
+`builder.deferrednames(contract,entries=1000000,bytes=67108864)` and select it
+for CFG projection. Adrian approved this bounded API addition and continuation
+of the overall performance mission. The named factory directly constructs the same arena with its
+existing `deferrednames=1` flag; it adds no builder algorithm, class field, name
+identity, serialized format or verification exemption. Keep the ordinary
+three-argument factory body and descriptor unchanged, preserving eager admission
+and immediate duplicate diagnostics. The linker requires exact known callable
+arity, so an optional fourth argument would not preserve existing compiled
+imports. A distinct named entry preserves that contract without changing the
+linker, introducing a mutable toggle or changing defaults.
+
+Coordinator/source and independent design reviews support the bounded shape.
+Both modes already run the same complete freeze and name-scratch admission;
+this flag alone requires no new caller fee or credit for the removed unmetered
+constructor visits. Preserve current CFG allowances and charges. The existing
+work ledger is not a census of every generic-constructor or verifier operation.
+Selecting the flag adds no verification structure; generic entry/byte refusal
+and mandatory verification remain real.
+
+The independent two-block jump/return target has equal eager/deferred published
+rows, image, provenance and logical bytes. The extended maintained fixture
+preserves default eager duplicate refusal and proves deferred provisional
+admission followed by invalid/no-graph finish. Invalid-flag rejection remains
+the arena's responsibility; the named factory exposes no flag. Existing raw-
+arena/name-verifier cases remain intact. Source/RXAS review, the preserved
+prechange compiled three-argument consumer and selected normal generic IR/CFG/
+handler/table controls pass. The ordinary factory descriptor and emitted body
+are unchanged. CFG compiles against updated owning metadata in one coherent
+package closure; unchanged analysis, IO and assembler packages remain valid.
+The complete frozen `llirssa` request is materially faster than the qualified
+label-repair baseline, with identical output and unchanged rich/physical
+work and byte ledgers. This qualifies the bounded improvement. Only `llir` and
+`lltargetcfg` needed rebuilding, followed by core/target/worker relinks; no full
+module corpus or native rebuild was required.
+Profile construction and structural preparation are separate measured residuals;
+new effort/deadline policy and broader qualification remain outside this increment.
 
 **CIR-BSTEP04 optional-effort proposal — design reviewed; implementation unapproved.**
 Adrian requested a parallel review of practical bounded/anytime optimization.

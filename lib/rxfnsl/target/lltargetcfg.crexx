@@ -489,7 +489,7 @@ graph: class
     end
     do i = 1 to source.operations() + 1; _outfirst[i] = 0; _outlast[i] = 0; _outcount[i] = 0; end
     do i = 1 to source.blocks(); _group[i] = 0; end
-    schema = contract(); builder = .llir..builder(schema,_worklimit,_bytelimit)
+    schema = contract(); builder = .llir..builder.deferrednames(schema,_worklimit,_bytelimit)
     origin = builder.synthetic('checked target analysis projection')
     fn = builder.function('$target.catalogue',schema.voidtype()); sentinel = fn.block('catalogue'); call sentinel.returnvoid(origin)
     do n = 1 to target.procedures()

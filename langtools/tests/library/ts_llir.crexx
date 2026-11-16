@@ -175,6 +175,35 @@ deferredadmission: procedure = .int
   firstid = guarded.function('guarded',contract.voidtype()); firstfn = .llir..function(reference guarded,firstid)
   call firstfn.exportas('first'); call firstfn.exportas('second')
   failures = failures + check(guarded.error() == 'LL_IR_EXPORT: function already exported','bulk export never defers the same-function overwrite guard')
+  /* Independent target: one jump from point.1 to point.2, then return. Name
+   * admission changes neither the published graph nor its source identity. */
+  ordinary = .llir..builder(contract,1000000,67108864)
+  ordinaryat = ordinary.synthetic('builder name admission'); ordinaryfn = ordinary.function('main',contract.voidtype())
+  ordinaryentry = ordinaryfn.block('point.1'); ordinaryexit = ordinaryfn.block('point.2')
+  call ordinaryentry.jump(ordinaryexit,ordinaryat); call ordinaryexit.returnvoid(ordinaryat)
+  ordinarygraph = ordinary.finish()
+  deferred = .llir..builder.deferrednames(contract,1000000,67108864)
+  deferredat = deferred.synthetic('builder name admission'); deferredfn = deferred.function('main',contract.voidtype())
+  deferredentry = deferredfn.block('point.1'); deferredexit = deferredfn.block('point.2')
+  call deferredentry.jump(deferredexit,deferredat); call deferredexit.returnvoid(deferredat)
+  deferredgraph = deferred.finish()
+  failures = failures + check(ordinarygraph.error() = '' & deferredgraph.error() = '','ordinary and deferred builders publish the two-block hand target')
+  if ordinarygraph.error() = '' & deferredgraph.error() = '' then do
+    jump = deferredgraph.operation(1); finish = deferredgraph.operation(2)
+    failures = failures + check(deferredgraph.functions() = 1 & deferredgraph.blocks() = 2 & deferredgraph.operations() = 2 & jump.name() = 'core.jump' & jump.successors() = 1 & jump.successor(1) = 2 & finish.name() = 'core.return' & finish.successors() = 0,'deferred builder retains the independently authored jump and return')
+    failures = failures + check(bin2x(ordinarygraph.binary()) == bin2x(deferredgraph.binary()) & ordinarygraph.bytes() = deferredgraph.bytes(),'name admission preserves exact rows, payloads, provenance and logical bytes')
+  end
+  eagerbuilder = .llir..builder(contract,1000000,67108864)
+  eagerfn = eagerbuilder.function('main',contract.voidtype())
+  eagerfirst = eagerfn.block('point.1'); eagersecond = eagerfn.block('point.1')
+  failures = failures + check(eagerfirst.id() > 0 & eagersecond.id() = 0 & eagerbuilder.error() == 'LL_IR_BLOCK: duplicate block name point.1','ordinary three-argument builder retains immediate duplicate refusal')
+  deferredduplicate = .llir..builder.deferrednames(contract,1000000,67108864)
+  duplicateat = deferredduplicate.synthetic('deferred builder duplicate'); duplicatefn = deferredduplicate.function('main',contract.voidtype())
+  duplicatefirst = duplicatefn.block('point.1'); duplicatesecond = duplicatefn.block('point.1')
+  call duplicatefirst.returnvoid(duplicateat); call duplicatesecond.returnvoid(duplicateat)
+  failures = failures + check(duplicatefirst.id() > 0 & duplicatesecond.id() > 0 & deferredduplicate.error() = '','deferred builder names remain provisional before finish')
+  rejected = deferredduplicate.finish()
+  failures = failures + check(rejected.error() == 'LL_IR_BLOCK: duplicate block point.1' & rejected.functions() = 0 & <blen>(rejected.binary()) = 0,'mandatory deferred builder finish rejects duplicates without publishing a graph')
   return failures
 
 /* Local names retain their owning function and loose Rexx identity; exports

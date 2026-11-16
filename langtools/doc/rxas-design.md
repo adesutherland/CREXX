@@ -999,6 +999,10 @@ Source review or a small table control does not establish that corpus gate.
 This shared layer is independent of an inliner. It owns module records and
 providers, typed relocation, normal/cold graph and exit analysis, storage and subvalue
 facts, bounded procedure summaries and ordinary dirty-read normalization.
+The operational CFG constructs its generic projection with
+`llir.builder.deferrednames`: generated point blocks avoid repeated eager name
+scans while the unchanged complete freeze still verifies every name and record.
+Projection ownership, entry/byte admission and CFG work/byte charges are unchanged.
 The [target-analysis consumer map](../../docs/ai-context/RXAS_ASSEMBLER.md#level-l-target-analysis-consumer-map)
 names APIs, maintained controls and uncertainty boundaries. The
 [authoritative plan](../../research/level-l/toolchain/PLAN.md#phase-2--complete-the-shared-level-l-foundation)

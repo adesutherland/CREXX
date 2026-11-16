@@ -1099,7 +1099,11 @@ original loose comparisons against all relevant prior rows, including
 cross-bucket pairs. Exports keep strict text
 identity. This is not an all-name n-log-n claim: exceptional comparisons and
 ordinary eager constructor scans remain bounded separately. Bulk consumers may
-construct `arena(contract,entries,bytes,deferrednames=1)`: this immutable option
+construct `arena(contract,entries,bytes,deferrednames=1)` or
+`builder.deferrednames(contract,entries=1000000,bytes=67108864)`. The ordinary
+three-argument builder factory retains eager admission and its existing
+callable contract. The named factory selects the same immutable arena option;
+it adds no separate construction or verification algorithm. This option
 defers only cross-row function/block/slot/export duplicate scans to mandatory
 freeze. Ordinary construction defaults to eager rejection. Types, ownership,
 lifecycle, reservations, empty-name checks and the already-exported guard remain

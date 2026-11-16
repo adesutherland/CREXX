@@ -2224,6 +2224,16 @@ builder: class
     arg contract = .llir..contract, entries = 1000000, bytes = 67108864
     _store = .llir..arena(contract,entries,bytes)
     return
+  /** Defer only cross-row name admission to mandatory finish validation.
+   * @param contract Frozen schema and semantic services.
+   * @param entries Logical record and pool-entry allowance.
+   * @param bytes Logical record/payload and validation-scratch allowance.
+   * @return A draft with immutable deferred name admission.
+   */
+  deferrednames: factory
+    arg contract = .llir..contract, entries = 1000000, bytes = 67108864
+    _store = .llir..arena(contract,entries,bytes,1)
+    return
   function: method = .llir..function
     arg name = .string, type = .llir..typeid
     id = _store.function(name,type)
