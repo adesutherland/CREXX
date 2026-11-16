@@ -134,8 +134,8 @@ main: procedure = .int expose checks failures
   call check(invalid.status() <> 0,'register outside declared frame refused')
   invalid = frontend.parse(('main() .locals=0' || nl || 'madeup' || nl) as .binary,'opcode','fixture:negative')
   call check(invalid.status() <> 0,'unknown canonical instruction refused')
-  invalid = frontend.parse(('.jtable table' || nl) as .binary,'profile','fixture:negative')
-  call check(invalid.status() <> 0 & pos('PROFILE',invalid.error()) > 0,'unimplemented structural directive explicitly refused')
+  invalid = frontend.parse(('.unsupported' || nl) as .binary,'profile','fixture:negative')
+  call check(invalid.status() <> 0 & invalid.error() == 'LL_RXAS_PROFILE: unsupported directive .unsupported','unsupported structural directive explicitly refused')
   limits = .lllimits..policy(); ok = limits.set('source.bytes',4)
   invalid = frontend.parse(source as .binary,'limited','fixture:negative',limits)
   call check(invalid.status() = 2,'input allowance refuses before target publication')
@@ -204,7 +204,7 @@ boxedchecks: procedure = .llrxasrecords..module
  * typed rows survive the same reader/writer as ordinary callable metadata. */
 initializerchecks: procedure = .void
   arg frontend = .llrxasinput..reader, nl = .string
-  mode = .int; registration = .string
+  mode = .int; registration = .string; expected = .string
   text = '.globals=0' || nl
   do mode = 1 to 2
     name = word('boot_a boot_b',mode)
@@ -235,7 +235,11 @@ initializerchecks: procedure = .void
       otherwise registration = '.meta "fixture.boot"=".initializer" ".void" "boot" ""'
     end
     invalid = frontend.parse(('boot() .locals=0' || nl || registration || nl || 'ret' || nl) as .binary,'initializer-invalid-' || mode,'fixture:initializer-invalid')
-    call check(invalid.status() <> 0 & pos('initializer metadata requires',invalid.error()) > 0,'malformed initializer arity/type/arguments/target refuses ' || mode || ': ' || invalid.error())
+    expected = 'LL_RXAS_BINDING: initializer metadata requires a no-argument .void callable'
+    /* A quoted target makes SSSSS, rejected by the shared shape contract
+     * before the initializer's callable/type checks. */
+    if mode = 4 then expected = 'LL_RXAS_BINDING: unsupported metadata shape at this source position'
+    call check(invalid.status() <> 0 & invalid.error() == expected,'malformed initializer arity/type/arguments/target refuses ' || mode || ': ' || invalid.error())
   end
   return
 

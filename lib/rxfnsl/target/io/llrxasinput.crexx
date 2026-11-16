@@ -183,7 +183,9 @@ reader: class
       /* A marker operand in .meta is not a record directive. The grammar and
        * role-specific binder validate it after this leading-token preflight. */
       if recordstart & original.symbol(i) = directive then do
-        spelling = lower(binsubstr(source,first + 1,last - first) as .string)
+        /* Successful lexing supplies a checked token span; copy only that
+         * slice rather than capturing the complete source as a VALUE input. */
+        spelling = lower((<at..binary>(first,last - first) source) as .string)
         if (spelling \== '.globals' & spelling \== '.locals' & spelling \== '.expose' & spelling \== '.entry' & spelling \== '.meta' & spelling \== '.const' & spelling \== '.srcstep' & spelling \== '.traceevent' & spelling \== '.inlineframe' & spelling \== '.inlinemap' & spelling \== '.inlineregion' & spelling \== '.inlinerange' & spelling \== '.inlineexit' & spelling \== '.inlinedprivate' & spelling \== '.jtable' & spelling \== '.jcase') then return .parsed(source,logicalModule,1,'LL_RXAS_PROFILE: unsupported directive ' || spelling,first,,max(0,work),max(0,bytes))
       end
       ok = tokens.append(original.symbol(i),first,last)

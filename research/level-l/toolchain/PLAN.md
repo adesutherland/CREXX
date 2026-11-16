@@ -3352,7 +3352,7 @@ allowances, preserved WIP and wider initiative/platform/replacement gates remain
 | **CIR-BSTEP01 — done** | Owning-source diagnosis, edit duties/weakest facts, independent target scope and explicit rich-consumer boundary received coordinator and independent design clearance before product edits; CIR-BAC01–03. |
 | **CIR-BSTEP02 — done for selected scope** | Shared layout/coalescing, precise matching-component access, capability forwarding and independent hand controls are implemented, reviewed and frozen. The affected component panel and maintained stream qualify the bounded outcome; conditional-write/lifetime duties and named residuals remain; depends BSTEP01, CIR-BAC01/02. |
 | **CIR-BSTEP03 — component qualification complete; full checkpoint open** | Shared normal/cold, exact-history withdrawal, optimizer effects and state compaction are implemented and qualified for the selected source/functional/hand scope; the native retirement fast path has its accepted bounded local verdict. The practical first-generation cost checkpoint failed and the full job is cancelled. Commit the reviewed performance-failed baseline now; full two-generation/profile acceptance remains open. Preserve unrelated WIP; CIR-BAC03/04. |
-| **CIR-BSTEP04 — todo; selected successor** | After the baseline commit, approved Astra review prioritizes the largest observed per-module cost divergences from prior runs, qualifies configuration/input comparability, attributes actual shared work and makes reviewed shared-algorithm repairs. Qualify and commit each bounded module increment before advancing to the next; no automatic full restart. CIR-BAC03/04 remain open. |
+| **CIR-BSTEP04 — in progress; selected successor** | Approved Astra review prioritizes the largest observed per-module cost divergences from prior runs, qualifies configuration/input comparability, attributes actual shared work and makes reviewed shared-algorithm repairs. Qualify and commit each bounded module increment before advancing to the next; no automatic full restart. CIR-BAC03/04 remain open. |
 
 **CIR-BSTEP04 execution contract.** Rank modules by the largest observed
 before/after cost divergences, retaining prior configuration distinctions.
@@ -3372,6 +3372,54 @@ next prioritized module. Native production changes retain the mandatory first
 Release verdict gate. Broader QA, a full selfbuild restart and full-criterion
 completion require their own selection and successful evidence; retain all
 unverified acceptance criteria.
+
+**Selected first module — `llir`; input-span repair qualified locally.** The rich
+reader's leading-directive preflight needs only the lexer's checked token span.
+Passing the complete immutable source by value to `binsubstr` creates a whole
+source snapshot at every directive. Use the existing checked binary-span
+extraction pattern before the unchanged text conversion, lowercase and directive
+validation. Successful lexing already supplies nonempty in-range byte spans;
+no new validation cache, parser, fallback or allowance is needed. The independent
+emitted target is bounded span extraction with no whole-source copy or substring
+call. Metadata-operand context, Unicode/case behavior, diagnostics and source
+offsets are preserved. Independent source/emission review, affected reader and
+optimizer-service controls and the frozen full rich `llir` request pass. The
+output image and logical ledgers are unchanged; the single ordinary Release
+comparison shows only a modest elapsed difference, with no memory improvement
+or practical pipeline-cost closure established. Reader negative oracles now
+reflect admitted jump tables and the shared metadata-shape validation order.
+This pre-existing rich-path cost is distinct from later table-admission changes
+and from unmatched compact-optimizer timings. Shared-flow namespace scans remain
+candidate costs pending the bounded observer and phase evidence; neither this
+increment nor its local commit completes CIR-BAC03/04.
+
+**Next bounded `llir` repair — function-local register admission/lookup; todo.**
+The passive observer reaches the point-flow preparation allowance before any
+solver transfer. Each coordinate admission currently searches all previously
+admitted module registers, although its exact key already names one function.
+After the input-span increment, retain append-ordered per-function head/tail
+and register-next rows in the shared flow owner. Registration and lookup must
+work during inventory as well as after catalogue sealing. Preserve original
+global IDs, duplicate reuse, shared global backing and custom/window/handler
+admissions; absent or invalid function lookups still return zero. This is an
+index of existing coordinates, not a new fact, solver or canonical-only route.
+Fund the actual shared vectors and construction work once under the same owner;
+retain existing conservative caller lookup fees. Do not add per-state indexes,
+change storage support or broaden this repair into unrelated filtered loops.
+The independent target resolves an identical local key regardless of unrelated
+functions admitted earlier. Review source/RXAS, existing custom/scoped/cold and
+refusal controls, and marginal preparation work before the matched ordinary
+`llir` comparison. Observer-on elapsed and logical counters are diagnostic,
+not exclusive CPU attribution.
+
+Remaining cost candidates stay with their existing owners. Rich input binding
+calls `lltarget.bodydraft.reg`, which repeatedly searches accumulated module
+slots for one function/register key; a later repair must preserve mutable-owner
+validation and stable slot/descriptor identities. Flow support construction and
+borrowed-write enumeration remain with `lltargetflow`; their concrete foreign,
+global and nonowned support duties cannot be pruned by a function-only index.
+Select further edits from the remaining matched phase/observer evidence, then
+qualify each coherent repair before advancing by module divergence priority.
 
 <a id="coherent-level-l-baseline-review"></a>
 
