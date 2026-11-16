@@ -3389,14 +3389,14 @@ comparison shows only a modest elapsed difference, with no memory improvement
 or practical pipeline-cost closure established. Reader negative oracles now
 reflect admitted jump tables and the shared metadata-shape validation order.
 This pre-existing rich-path cost is distinct from later table-admission changes
-and from unmatched compact-optimizer timings. Shared-flow namespace scans remain
-candidate costs pending the bounded observer and phase evidence; neither this
-increment nor its local commit completes CIR-BAC03/04.
+and from unmatched compact-optimizer timings. The following shared-flow repair
+qualifies its own namespace-search reduction; neither increment nor its local
+commit completes CIR-BAC03/04.
 
-**Next bounded `llir` repair — function-local register admission/lookup; todo.**
+**Second bounded `llir` repair — function-local register admission/lookup; locally qualified.**
 The passive observer reaches the point-flow preparation allowance before any
-solver transfer. Each coordinate admission currently searches all previously
-admitted module registers, although its exact key already names one function.
+solver transfer. Each coordinate admission searched the accumulated module
+registers, although its exact key already names one function.
 After the input-span increment, retain append-ordered per-function head/tail
 and register-next rows in the shared flow owner. Registration and lookup must
 work during inventory as well as after catalogue sealing. Preserve original
@@ -3407,10 +3407,15 @@ Fund the actual shared vectors and construction work once under the same owner;
 retain existing conservative caller lookup fees. Do not add per-state indexes,
 change storage support or broaden this repair into unrelated filtered loops.
 The independent target resolves an identical local key regardless of unrelated
-functions admitted earlier. Review source/RXAS, existing custom/scoped/cold and
-refusal controls, and marginal preparation work before the matched ordinary
-`llir` comparison. Observer-on elapsed and logical counters are diagnostic,
-not exclusive CPU attribution.
+functions admitted earlier. Independent source/RXAS review, the selected
+full/scoped/custom flow and refusal controls, and the marginal preparation-work
+regression pass. The matched ordinary `llir` request preserves the exact output
+image and lowers charged search work, but shows no material elapsed improvement.
+This closes the bounded lookup-scaling repair, not the severe pipeline-cost
+defect or CIR-BAC03/04. Observer-on elapsed and logical counters are diagnostic,
+not exclusive CPU attribution. Consumers of the changed class layout must
+compile and link against one coherent version of each owning namespace;
+unchanged producer tools and unrelated packages remain reusable.
 
 Remaining cost candidates stay with their existing owners. Rich input binding
 calls `lltarget.bodydraft.reg`, which repeatedly searches accumulated module

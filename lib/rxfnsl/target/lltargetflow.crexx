@@ -3366,6 +3366,9 @@ analysis: class
   _regfunction = .int[]
   _regbank = .string[]
   _regindex = .int[]
+  _regheads = .int[]
+  _regtails = .int[]
+  _regnext = .int[]
   _bases = .int[]
   _storefunction = .int[]
   _storebank = .string[]
@@ -4206,11 +4209,14 @@ analysis: class
     arg functionid = .int, bank = .string, number = .int
     storage = .int; i = .int
     if _statecataloguefrozen then return fail('invalid','target.flow.state.catalogue.frozen')
-    do i = 1 to _regfunction[0]
+    if functionid < 2 | functionid > _regheads[0] then return fail('invalid','target.flow.register.function')
+    i = _regheads[functionid]
+    do while i > 0
       if spend(1) = 0 then return 0
-      if _regfunction[i] = functionid & _regbank[i] = bank & _regindex[i] = number then return i
+      if _regbank[i] = bank & _regindex[i] = number then return i
+      i = _regnext[i]
     end
-    if reserve(64) = 0 then return 0
+    if reserve(72) = 0 | spend(3) = 0 then return 0
     n = _regfunction[0] + 1
     _regfunction[n] = functionid; _regbank[n] = bank; _regindex[n] = number
     storage = 0
@@ -4230,6 +4236,11 @@ analysis: class
       end
     end
     _bases[n] = storage
+    /* Preserve global admission IDs and their order within each function. */
+    _regnext[n] = 0
+    if _regtails[functionid] > 0 then _regnext[_regtails[functionid]] = n
+    else _regheads[functionid] = n
+    _regtails[functionid] = n
     return n
   /** Borrowed catalogue access never prepares a point fact or copies its
    * owning arrays. State entries snapshot extents after this inventory seals. */
@@ -4261,8 +4272,11 @@ analysis: class
     return _storebank[storage] == 'g'
   findregister: method = .int
     arg functionid = .int, bank = .string, number = .int
-    do i = 1 to _regfunction[0]
-      if _regfunction[i] = functionid & _regbank[i] = bank & _regindex[i] = number then return i
+    if functionid < 2 | functionid > _regheads[0] then return 0
+    i = _regheads[functionid]
+    do while i > 0
+      if _regbank[i] = bank & _regindex[i] = number then return i
+      i = _regnext[i]
     end
     return 0
   capturedid: method = .int
@@ -8214,6 +8228,12 @@ analysis: class
         _status = 'ok'
         return
       end
+      /* One analysis-owned membership index; point states retain global IDs
+       * without copying these function chains. All later admissions append. */
+      if scaledwork(index.functions(),2) = 0 | reserve(96) = 0 then return
+      if scratch(index.functions(),16) = 0 then return
+      if reserve(index.functions() * 16) = 0 then return
+      do f = 1 to index.functions(); _regheads[f] = 0; _regtails[f] = 0; end
       if graph.operations() > _bytelimit / 88 | index.blocks() > _bytelimit / 40 then do; ignored = fail('limit','target.flow.index.bytes'); return; end
       if reserve(graph.operations() * 88 + index.blocks() * 40 + index.functions() * 8) = 0 then return
       /* Canonical ABI table and the empty reusable action-path builder. */

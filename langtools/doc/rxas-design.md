@@ -2097,6 +2097,13 @@ arrays. An implicit default does not erase explicit membership, and existing
 snapshot retention protects predecessor and sibling states. No additional
 solver, weaker equality or changed request default follows from this reuse.
 
+Register admission and exact lookup use one analysis-owned, append-ordered
+index per function. The index preserves original global coordinate IDs,
+shared global backing and every custom, window and handler admission; it
+works while the catalogue is being built as well as after sealing. Its vectors
+and construction work are charged once, without adding indexes to point states
+or reducing the existing conservative public lookup fees.
+
 Point states borrow one frozen register/storage catalogue. Binding and lifetime
 backgrounds independently preserve full operational entries, scoped entries,
 shared globals or unknown cold ingress. Sorted rows retain only control

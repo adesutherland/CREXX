@@ -374,6 +374,95 @@ indexedbudget: procedure = .int
   failures = failures + check(pos('target.flow.work|stage=prepare|',limited.message()) = 1 & pos('|debit.count=',limited.message()) > 0 & pos('|debit.width=',limited.message()) > 0 & pos('|limit=1|',limited.message()) > 0,'exhausted fuel retains its exact phase and bounded debit cause')
   return failures
 
+/** Duplicate operational references add no coordinate or value effect.
+ * Their marginal admission work must not grow with unrelated procedures.
+ * Hand graph: each padding body LOAD r0,n; ICOPY r1,g0; RET 0, followed by
+ * focus LOAD r0,63; ICOPY r1,g0; RET 0. All bodies remain in the full scope. */
+registrationadmission: procedure = .int
+  failures = 0; ignored = .int; padding = .int; mode = .int; i = .int; j = .int; n = .int
+  focuswrite = .int; focuscopy = .int; focusreturn = .int; subject = .int; origin = .int; prepared = .int; baselinework = .int
+  source = .lltarget..module; body = .lltarget..bodydraft; item = .lltarget..record; literal = .lltarget..operand; binding = .lltargetflow..storagefact
+  deltas = .int[]; baselineids = .int[]; baselinebases = .int[]; baselineactive = .int[]; padcopies = .int[]
+  catalog = .llrxascatalog..catalog()
+  do padding = 0 to 4 by 4
+    draft = .lltarget..draft('flow.registration.' || padding,'fixture:flow.registration',1)
+    /* Synthetic descriptions become bounded observer source names. */
+    at = draft.synthetic('fixture:flow.registration')
+    do i = 1 to padding
+      body = draft.procedure('padding' || i,2,at)
+      ignored = two(body,'load',body.reg('r',0),.lltarget..operand.integer(i),at)
+      padcopies[i] = two(body,'icopy',body.reg('r',1),body.reg('g',0),at)
+      ignored = one(body,'ret',.lltarget..operand.integer(0),at)
+    end
+    body = draft.procedure('focus',2,at)
+    focuswrite = two(body,'load',body.reg('r',0),.lltarget..operand.integer(63),at)
+    focuscopy = two(body,'icopy',body.reg('r',1),body.reg('g',0),at)
+    focusreturn = one(body,'ret',.lltarget..operand.integer(0),at)
+    source = draft.finish()
+    failures = failures + check(source.valid(),'registration-width hand graph validates ' || padding)
+    if source.valid() = 0 then return failures
+    do mode = 0 to 1
+      premise = .lltargettransfer..profiledraft(reference source,'fixture.registration.v1')
+      integer = premise.domain('component','fixture.registration.integer',catalog.componentmask('I'))
+      do i = 1 to source.records()
+        item = source.record(i)
+        if item.kind() == 'procedure' then iterate
+        ignored = premise.operation(item.id())
+        select item.mnemonic()
+          when 'load' then do
+            subject = premise.ref(item.id(),1); literal = item.operand(2)
+            ignored = premise.event(item.id(),'write',subject,integer,'literal',0,literal)
+            /* Only unused duplicate ref IDs differ between these profiles. */
+            if item.id() = focuswrite then do j = 1 to mode * 16
+              ignored = premise.ref(item.id(),1)
+            end
+          end
+          when 'icopy' then do
+            subject = premise.ref(item.id(),1); origin = premise.ref(item.id(),2)
+            ignored = premise.event(item.id(),'transport',subject,integer,'reference',origin)
+          end
+          when 'ret' then ignored = premise.event(item.id(),'return',0,integer,'literal',0,.lltarget..operand.integer(0))
+          otherwise failures = failures + check(0,'unexpected registration-width hand instruction')
+        end
+      end
+      profile = premise.finish(); cfg = .lltargetcfg..graph(reference source,reference profile)
+      failures = failures + check(profile.status() == 'ok' & cfg.status() == 'ok','registration-width operational premises validate ' || padding || '.' || mode)
+      if profile.status() \== 'ok' | cfg.status() \== 'ok' then return failures
+      filter = .llgraphobserve..focus('target.flow','registration.width')
+      recorder = .llgraphobserve..session(filter,512,1048576,65536,8,1024)
+      flow = .lltargetflow..analysis(reference source,reference profile,reference cfg)
+      attached = flow.observe(reference recorder,'registration.width')
+      failures = failures + check(attached & flow.status() == 'ok','registration-width full flow completes ' || padding || '.' || mode || ': ' || flow.message())
+      if flow.status() \== 'ok' then return failures
+      prepared = observercounter(reference recorder,'target.flow:registration.width:prepare')
+      failures = failures + check(prepared > 0 & recorder.dropped() = 0 & recorder.truncated() = 0,'registration-width preparation evidence is complete ' || padding || '.' || mode)
+      if mode = 0 then baselinework = prepared
+      else deltas[(padding <idiv> 4) + 1] = prepared - baselinework
+      failures = failures + check(flow.includes(source.procedureid('focus')),'registration-width full scope includes focus')
+      do i = 1 to padding
+        failures = failures + check(flow.includes(source.procedureid('padding' || i)),'registration-width full scope retains unrelated padding ' || i)
+      end
+      value = flow.componentat(focusreturn,'r',0,integer); literal = value.literal()
+      failures = failures + check(value.known() & literal.kind() == 'I' & literal.index() = 63,'unused references preserve the hand value 63 ' || padding || '.' || mode)
+      do n = 1 to 3
+        if n < 3 then binding = flow.storageat(focusreturn,'r',n - 1)
+        else binding = flow.storageat(focusreturn,'g',0)
+        failures = failures + check(binding.status() == 'ok' & binding.slotidentity() > 0 & binding.base() > 0 & binding.active() = binding.base(),'registration-width hand binding remains exact ' || n)
+        if mode = 0 then do
+          baselineids[n] = binding.slotidentity(); baselinebases[n] = binding.base(); baselineactive[n] = binding.active()
+        end
+        else failures = failures + check(binding.slotidentity() = baselineids[n] & binding.base() = baselinebases[n] & binding.active() = baselineactive[n],'duplicate references retain global register and storage identities ' || n)
+      end
+      globalbinding = flow.storageat(focuscopy,'g',0)
+      do i = 1 to padding
+        binding = flow.storageat(padcopies[i],'g',0)
+        failures = failures + check(globalbinding.base() > 0 & binding.base() = globalbinding.base(),'different procedure register views share one global backing ' || i)
+      end
+    end
+  end
+  failures = failures + check(deltas[1] > 0 & deltas[2] > 0 & deltas[1] = deltas[2],'duplicate-reference marginal preparation work excludes unrelated procedure namespaces')
+  return failures
+
 /* An unknown component and a defined component join to unknown in either
  * incoming-edge order; intact bindings distinguish this from alias havoc. */
 unknownmeet: procedure = .int
@@ -2295,7 +2384,7 @@ main: procedure = .int
   failures = failures + callavailability('defined',1) + callavailability('dirty',1) + callavailability('constant',1) + callavailability('unknown',1) + callavailability('unknown-observe',1)
   failures = failures + callbackfreetransfer(0) + callbackfreetransfer(1) + ownedreferenceabsence() + ownedreferenceabsence(1) + ownedreferenceabsence(2) + ownedreferenceabsence(3) + ownedreferenceabsence(4) + ownedreferenceabsence(5)
   failures = failures + ownedtreeexposure(0) + ownedtreeexposure(1) + ownedtreeexposure(2) + descriptorcollision() + originlimitconversion()
-  failures = failures + callhookreturn(0) + callhookreturn(1) + callhookreturn(2) + callresultorigins() + aliaslimit() + indexedbudget() + unknownmeet(0) + unknownmeet(1) + contextnamespace() + summaryrevisit() + summaryworklist(0) + summaryworklist(1) + privatecertificate(0) + privatecertificate(1) + ownedreturn(0) + ownedreturn(1) + ownedreturn(2) + fullresetcount() + idempotentjoins() + sinkbudget()
+  failures = failures + callhookreturn(0) + callhookreturn(1) + callhookreturn(2) + callresultorigins() + aliaslimit() + indexedbudget() + registrationadmission() + unknownmeet(0) + unknownmeet(1) + contextnamespace() + summaryrevisit() + summaryworklist(0) + summaryworklist(1) + privatecertificate(0) + privatecertificate(1) + ownedreturn(0) + ownedreturn(1) + ownedreturn(2) + fullresetcount() + idempotentjoins() + sinkbudget()
   failures = failures + unknownvaluewrite() + projectedentry()
   failures = failures + cleanupcontract(0) + cleanupcontract(1) + cleanupcontract(2) + cleanupcontract(3)
   failures = failures + cleanupcapabilities()
