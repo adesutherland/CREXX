@@ -1083,6 +1083,23 @@ This is a priority for future Level G/container code and the research L/B RXAS
 assembler's measured optimization levels, not another pass in the current SSA
 implementation or approval of new borrow syntax.
 
+#### Native Level B imported-result inference
+
+**LB-INFER-01 — owner: native Level B compiler; todo.** The maintained
+[`optimizer-service.crexx`](../langtools/rxas/tests/optimizer-service.crexx)
+retains four explicit `.lltargetremap..recordchange` result declarations in
+`tableremapchecks`. Removing those declarations while retaining the call from
+`tablechecks` reproduces `INTERNAL_CONVERGENCE_ERROR` with validation flags
+`0x00A2` at the first result `status()` access. Bounded statement-prefix controls
+compile the same rewrite assignments without that access, or the same access
+with an explicit result type. A standalone implicit-result probe compiles, so
+the established defect is context-specific rather than a general rewrite API
+failure. Repair the native inference/diagnostic boundary; the explicit types
+are the current source workaround. Closure requires the complete maintained
+fixture to compile with those four results inferred, both ordinarily and with
+`rxc -n`, then pass its existing assertions. No native compiler repair is
+included in the shared table-adapter increment.
+
 ### Evidence-gated performance follow-ons
 
 - CD, DeltaBlue, Towers and Havlak receive bounded mechanism reviews. NBody

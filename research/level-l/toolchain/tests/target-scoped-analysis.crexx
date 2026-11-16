@@ -1,6 +1,7 @@
 /* cREXX License (MIT). Independent explicit procedure analysis scopes. */
 options levelb
 import llir
+import llgraphobserve
 import lltarget
 import lltargettransfer
 import lltargetcfg
@@ -42,10 +43,9 @@ rejectedsummary: procedure = .int
   end
   return 0
 
-/** Independent public-API target: an inherited resuming handler may replace
- * current/global/borrowed values while retaining their slot bindings. The
- * global is first materialized by another procedure. No mutable private
- * analysis-state API is part of this consumer contract. */
+/** Without an authored handler, signal possibility alone cannot havoc the
+ * caller's scalar values. Shared globals still have one canonical backing;
+ * unknown borrowed input stays unknown independently of normal literals. */
 resumesupport: procedure = .int
   failures = 0; integer = 0; i = .int; ignored = .int
   draft = .lltarget..draft('resume.support','fixture:resume.support',1)
@@ -87,11 +87,15 @@ resumesupport: procedure = .int
     edge = cfg.outedge(called,i)
     if edge.targetblock() > 0 & wordpos(edge.exposure(),'inherited inherited-async') > 0 then resuming = resuming + 1
   end
-  failures = failures + check(resuming > 0,'ordinary CALL retains an inherited resuming route')
+  failures = failures + check(resuming = 0,'ordinary CALL does not enumerate unauthored inherited handler routes')
   currentvalue = flow.componentat(observed,'r',0,integer)
   globalvalue = flow.componentat(observed,'g',0,integer)
   borrowedvalue = flow.componentat(observed,'a',1,integer)
-  failures = failures + check(currentvalue.known() = 0 & globalvalue.known() = 0 & borrowedvalue.known() = 0,'resuming routes cannot preserve current/global/borrowed literals')
+  currentliteral = currentvalue.literal(); globalliteral = globalvalue.literal()
+  beforecurrentvalue = flow.componentat(called,'r',0,integer); beforeglobalvalue = flow.componentat(called,'g',0,integer)
+  beforecurrentliteral = beforecurrentvalue.literal(); beforegloballiteral = beforeglobalvalue.literal()
+  beforeownedstorage = flow.storageat(called,'r',0); beforeglobalstorage = flow.storageat(called,'g',0)
+  failures = failures + check(currentvalue.known() & currentliteral.kind() = 'I' & currentliteral.index() = 31 & globalvalue.known() & globalliteral.kind() = 'I' & globalliteral.index() = 41 & borrowedvalue.known() = 0,'handler-free normal continuation preserves local31/global41 and leaves unknown borrowed input unknown |local=' || currentvalue.kind() || '/' || currentvalue.availability() || '/' || currentvalue.known() || '/' || currentliteral.index() || '|global=' || globalvalue.kind() || '/' || globalvalue.availability() || '/' || globalvalue.known() || '/' || globalliteral.index() || '|borrowed.known=' || borrowedvalue.known() || '|before.local=' || beforecurrentvalue.known() || '/' || beforecurrentliteral.index() || '/' || beforeownedstorage.active() || '/' || beforeownedstorage.base() || '|before.global=' || beforeglobalvalue.known() || '/' || beforegloballiteral.index() || '/' || beforeglobalstorage.active() || '/' || beforeglobalstorage.base() || '|exact=' || profile.callexacttarget(called) || '|deferred=' || profile.callframedeferred(called))
   afterowned = flow.storageat(observed,'r',0)
   afterborrow = flow.storageat(observed,'a',1)
   failures = failures + check(afterowned.base() = currentowned.base() & afterowned.active() = currentowned.active() & afterborrow.base() = currentborrow.base() & afterborrow.active() = currentborrow.active(),'resuming value havoc does not invent a different pointer binding')
@@ -130,11 +134,30 @@ main: procedure = .int
   cfg = .lltargetcfg..graph(reference source,reference profile,10000000)
   eager = .lltargetflow..analysis(reference source,reference profile,reference cfg,10000000)
   scoped = .lltargetflow..analysis.scoped(reference source,reference profile,reference cfg,source.procedureid('worker'),10000000)
+  geometryfocus = .llgraphobserve..focus('target.flow','scope.geometry','state.geometry',leafvalue)
+  eagerrecorder = .llgraphobserve..session(geometryfocus,512,1048576,65536,8,1024)
+  scopedrecorder = .llgraphobserve..session(geometryfocus,512,1048576,65536,8,1024)
+  ignored = eager.observe(reference eagerrecorder,'scope.geometry.eager')
+  ignored = scoped.observe(reference scopedrecorder,'scope.geometry.scoped')
   failures = failures + check(eager.status() = 'ok' & scoped.status() = 'ok','eager and scoped shared solvers build')
   if eager.status() <> 'ok' | scoped.status() <> 'ok' then do; say eager.message(); say scoped.message(); return failures; end
   failures = failures + check(profile.localdependency(rootcall) = source.procedureid('worker') & profile.localdependency(childcall) = source.procedureid('leaf'),'static dependency inventory names exact local bodies without point evaluation')
   failures = failures + check(scoped.includes(source.procedureid('main')) & scoped.includes(source.procedureid('worker')) & scoped.includes(source.procedureid('leaf')) & scoped.includes(source.procedureid('handler')),'scope closes caller ancestors, returns and procedure handlers')
   failures = failures + check(scoped.includes(source.procedureid('unrelated')) = 0 & eager.includes(source.procedureid('unrelated')),'unrelated retained body is omitted only by explicit scope')
+  /* Compare actual control rows, independently of scalar value projection.
+   * The larger eager namespace must not widen this same small leaf payload.
+   * Passive geometry borrows a retained checkpoint without detaching it. */
+  eagergeometry = eager.observestate(leafvalue); scopedgeometry = scoped.observestate(leafvalue)
+  eagerpoint = eagerrecorder.event(eagergeometry); scopedpoint = scopedrecorder.event(scopedgeometry)
+  widthproved = 0
+  if eagerpoint.status() = 'ok' & scopedpoint.status() = 'ok' then do
+    if eagerpoint.field('namespace.registers') <> '' & scopedpoint.field('namespace.registers') <> '' & eagerpoint.field('control.registers') <> '' & scopedpoint.field('control.registers') <> '' & eagerpoint.field('control.stores') <> '' & scopedpoint.field('control.stores') <> '' then do
+      eagernamespace = eagerpoint.field('namespace.registers') as .int
+      scopednamespace = scopedpoint.field('namespace.registers') as .int
+      widthproved = eagernamespace > scopednamespace & eagerpoint.field('control.registers') = scopedpoint.field('control.registers') & eagerpoint.field('control.stores') = scopedpoint.field('control.stores')
+    end
+  end
+  failures = failures + check(widthproved,'unrelated coordinates do not widen the retained leaf control payload |eager=' || eagerpoint.field('namespace.registers') || '/' || eagerpoint.field('control.registers') || '/' || eagerpoint.field('control.stores') || '|scoped=' || scopedpoint.field('namespace.registers') || '/' || scopedpoint.field('control.registers') || '/' || scopedpoint.field('control.stores'))
   /* The disconnected observer becomes demanded only when explicitly selected.
    * Reuse the same owner and its existing caller/handler dependency oracle. */
   assembler setattrs roots,0

@@ -1,0 +1,123 @@
+/* Independently handwritten target, authored before generated output.
+ * SHRUG permits dropping deaddivide's IDIV. It grants no definite write to
+ * retaineddivide, no deletion of authored SIGNAL/policy/I/O, and no removal
+ * of handler bodies or their real value/parent-cell effects.
+ * Registers/labels may be renamed; required instruction duties remain. */
+.globals=1
+main() .locals=2 .entry=program-default
+  call r0,deaddivide()
+  itos r0
+  say r0
+  load r1,0
+  call1 r0,retaineddivide(),r1
+  itos r0
+  say r0
+  load r1,1
+  call1 r0,retaineddivide(),r1
+  itos r0
+  say r0
+  call r0,overflowtarget()
+  itos r0
+  say r0
+  call r0,branchread()
+  itos r0
+  say r0
+  call r0,bounddelivery()
+  itos r0
+  say r0
+  call r0,poll()
+  itos r0
+  say r0
+  call r0,parentobserve()
+  itos r0
+  say r0
+  ret 0
+deaddivide() .locals=0
+  sigignore "DIVISION_BY_ZERO"
+  ret 5
+retaineddivide() .locals=1
+  sigignore "DIVISION_BY_ZERO"
+  load r0,41
+  idiv r0,7,a1
+  ret r0
+overflowtarget() .locals=1
+  sigignore "OVERFLOW_UNDERFLOW"
+  load r0,9223372036854775807
+  bctp overflow_caught,r0
+  ret 0
+overflow_caught:
+  ret r0
+branchread() .locals=6
+  load r0,7
+  setnumdgts 23
+  sigbr branch_internal,"OTHER"
+branch_begin:
+  .inlineregion 1,0
+  .inlinerange branch_begin,branch_done,1
+  .inlineexit 1,branch_ready,branch_done,0,"digits",23
+  .inlineexit 1,branch_ready,branch_done,1,"endlife",r3
+  setnumdgts 7
+  load r3,17
+  mkref r4,r3
+branch_ready:
+  signal "OTHER","internal catch retains region"
+branch_internal:
+  getnumdgts r1
+  bne branch_failed,r1,7
+  refvalid r5,r4
+  brf branch_failed,r5
+  sigbr branch_caught,"OTHER"
+  signal "OTHER","real departure restores and expires"
+branch_done:
+  ret 0
+branch_caught:
+  getnumdgts r1
+  bne branch_failed,r1,23
+  refvalid r5,r4
+  brt branch_failed,r5
+  ret r0
+branch_failed:
+  ret 0
+bounddelivery() .locals=5
+  load r0,41
+  load r1,73
+  sigbrv bound_caught,r0,"OTHER"
+  ieq r3,r0,41
+  brf bound_failed,r3
+  link r2,r0
+  link r0,r1
+  signal "OTHER","initialized typed shell"
+  ret 0
+bound_caught:
+  istype r3,r0,"rxfnsb.runtime_signal"
+  brf bound_failed,r3
+  istype r3,r1,"rxfnsb.runtime_signal"
+  brf bound_failed,r3
+  ieq r3,r2,41
+  brf bound_failed,r3
+  isinitialized r4,r0
+  ret r4
+bound_failed:
+  ret 0
+poll() .locals=0
+  load g0,0
+  sigcall setflag(),"OTHER"
+poll_again:
+  beq poll_done,g0,1
+  signal "OTHER","returning handler changes continuation"
+  br poll_again
+poll_done:
+  ret g0
+setflag() .locals=0
+  load g0,1
+  ret
+parentobserve() .locals=1
+  load r0,41
+  sigcall parentwrite(),"OTHER"
+  signal "OTHER","handler may mutate interrupted parent cell"
+  ret r0
+parentwrite() .locals=2
+  load r0,0
+  metalinkpreg r1,r0
+  load r1,77
+  ret

@@ -227,7 +227,7 @@ unpack: procedure = .operand
   return .operand.decoded(kind,bank,<at..i64>(at + 8) bits,bytes,owner,<at..u32>(at + 16) bits,<at..u32>(at + 20) bits)
 
 schema: procedure = .llir..contract
-  registry = .llir..schema(); family = registry.family('rxas.target',2)
+  registry = .llir..schema(); family = registry.family('rxas.target',3)
   integer = family.type('integer',.llir..intcodec() as .object)
   bytes = family.type('bytes',.llir..bytescodec() as .object)
   vector = family.type('operands',.operandcodec() as .object)
@@ -244,7 +244,7 @@ schema: procedure = .llir..contract
   descriptor = family.operation('control')
   call descriptor.attribute('kind',bytes); call descriptor.attribute('body',integer)
   call descriptor.attribute('opcode',integer); call descriptor.attribute('operands',vector)
-  call descriptor.control('terminal',0,2)
+  call descriptor.control('terminal',0,65536)
   /* No generic executable optimization may consume this target profile. */
   return registry.finish()
 
@@ -351,6 +351,14 @@ recordshape: procedure = .string
       type = item.operand(2)
       if (signature = 'LLS' & type.text() <> 'string') | (signature = 'LLB' & type.text() <> 'binary') then return 'constant type'
     end
+    when kind = '.jtable' then do
+      if signature <> 'LL' | body < 2 then return 'jump table declaration shape'
+      name = item.operand(1); field = item.operand(2)
+      if namesafe(name.text()) = 0 | llrxas..tablealgorithm(field.text()) = 0 then return 'jump table declaration fields'
+    end
+    when kind = '.jcase' then do
+      if body < 2 | (signature <> 'LS' & signature <> 'LI' & signature <> 'LB') then return 'jump table case shape'
+    end
     when kind = '.srcfile' then do
       if signature <> 'S' | body < 2 then return 'source file shape'
     end
@@ -451,7 +459,15 @@ recordshape: procedure = .string
         field = item.operand(i)
         if field.kind() = 'L' then marker = field.text()
       end
-      if llrxas..metadataform(signature,marker,context) then return ''
+      if llrxas..metadataform(signature,marker,context) then do
+        if signature == 'SSS' | signature == 'SSB' then do
+          option = item.operand(2); field = item.operand(3)
+          if left(option.text(),1) = '.' then do
+            payload = field.bytes(); return llrxas..metadatatransport(option.text(),field.kind(),payload)
+          end
+        end
+        return ''
+      end
       return 'metadata shape/profile'
     end
     otherwise return 'record kind'
@@ -545,7 +561,29 @@ appendrecord: procedure = .int
   arg owner = reference .llir..arena, fuel_ref = reference .fuel, block = .llir..block, bodyid = .int, kind = .string, opcode = .int, fields = .object[], at = .llir..origin, ?edges = .object[], ?constants_ref = reference .attributeconstants
   store = dereference owner; work = dereference fuel_ref
   if work.take(owner,fields[0] + 1) = 0 then return 0
-  kindindex = wordpos(kind,'procedure instruction label .meta .srcfile .srcline .srcstep .traceevent .inlineframe .inlinemap .inlineregion .inlinerange .inlineexit .inlinedprivate .const .import .globalexpose')
+  kindindex = 0
+  select kind
+    when 'procedure' then kindindex = 1
+    when 'instruction' then kindindex = 2
+    when 'label' then kindindex = 3
+    when '.meta' then kindindex = 4
+    when '.srcfile' then kindindex = 5
+    when '.srcline' then kindindex = 6
+    when '.srcstep' then kindindex = 7
+    when '.traceevent' then kindindex = 8
+    when '.inlineframe' then kindindex = 9
+    when '.inlinemap' then kindindex = 10
+    when '.inlineregion' then kindindex = 11
+    when '.inlinerange' then kindindex = 12
+    when '.inlineexit' then kindindex = 13
+    when '.inlinedprivate' then kindindex = 14
+    when '.const' then kindindex = 15
+    when '.import' then kindindex = 16
+    when '.globalexpose' then kindindex = 17
+    when '.jtable' then kindindex = 18
+    when '.jcase' then kindindex = 19
+    otherwise nop
+  end
   if kindindex = 0 then do
     call store.fail('LL_TARGET_RECORD: unsupported record kind ' || kind); return 0
   end
@@ -556,7 +594,8 @@ appendrecord: procedure = .int
   do i = 1 to fields[0]
     if fields[i] is .operand then item = fields[i] as .operand
     else do; call store.fail('LL_TARGET_OPERAND: expected typed operand'); return 0; end
-    if wordpos(item.kind(),'R I S L P F D C B') = 0 then do
+    operandkind = item.kind()
+    if operandkind \== 'R' & operandkind \== 'I' & operandkind \== 'S' & operandkind \== 'L' & operandkind \== 'P' & operandkind \== 'F' & operandkind \== 'D' & operandkind \== 'C' & operandkind \== 'B' then do
       call store.fail('LL_TARGET_OPERAND: invalid operand kind'); return 0
     end
     if item.kind() = 'R' then do
@@ -613,9 +652,14 @@ bodycursor: class
   _sequence = .int
   _after = .int
   _ended = .int
+  _tables = .stem
+  _tableheads = .int[]
+  _tablecounts = .int[]
+  _tablelabels = .string[]
+  _tablefallthrough = .int
   *: factory
     arg owner = reference .llir..arena, work = reference .fuel, functionview = .llir..function, entry = .llir..block
-    _owner = owner; _fuel = work; _function = functionview; _current = entry; _sequence = 1
+    _owner = owner; _fuel = work; _function = functionview; _current = entry; _sequence = 1; _tables = .stem()
     return
   rebind: method = .void
     arg owner = reference .llir..arena, work = reference .fuel
@@ -673,10 +717,49 @@ bodycursor: class
     if _defined[_lastlabel] then do; call store.fail('LL_TARGET_BINDING: duplicate label definition ' || name); return; end
     call thunk.jump(_current,at); _defined[_lastlabel] = 1
     return
+  /** Forward case-label inventory is construction data, not authority.
+   * Final record-derived validation must agree before the module is valid. */
+  declaretable: method = .int
+    arg name = .string, expose targets = .string[]
+    i = .int
+    store = dereference _owner; work = dereference _fuel
+    if store.error() <> '' then return 0
+    if namesafe(name) = 0 | targets[0] < 1 | targets[0] >= 65536 then do; call store.fail('LL_TARGET_TABLE: invalid declaration extent/name'); return 0; end
+    if work.take(_owner,length(name) + targets[0] + 1) = 0 then return 0
+    name = llrxas..symbolkey(name)
+    if _tables.get(name) <> '' then do; call store.fail('LL_TARGET_TABLE: duplicate construction declaration'); return 0; end
+    bytes = length(name) + 64
+    do i = 1 to targets[0]
+      if namesafe(targets[i]) = 0 then do; call store.fail('LL_TARGET_TABLE: invalid case label'); return 0; end
+      if length(targets[i]) > 9223372036854775807 - bytes - 16 then do; call store.fail('LL_RESOURCE_LIMIT: target table declaration'); return 0; end
+      bytes = bytes + length(targets[i]) + 16
+    end
+    if work.take(_owner,bytes) = 0 | store.reserve(0,bytes) = 0 then return 0
+    id = _tableheads[0] + 1; _tableheads[id] = _tablelabels[0] + 1; _tablecounts[id] = targets[0]
+    do i = 1 to targets[0]; _tablelabels[_tablelabels[0] + 1] = targets[i]; end
+    call _tables.set(name,id as .string)
+    return 1
   targets: method = .object[]
     arg opcode = .int, fields = .object[]
     edges = .object[]; field = .operand; i = .int
-    arity = normalsuccessors(opcode); catalog = .llrxascatalog..catalog()
+    arity = normalsuccessors(opcode); catalog = .llrxascatalog..catalog(); _tablefallthrough = 0
+    tableposition = catalog.tableoperand(opcode)
+    if tableposition > 0 then do
+      field = fields[tableposition] as .operand
+      if field.kind() = 'L' then do
+        key = llrxas..symbolkey(field.text()); selected = _tables.get(key)
+        if selected = '' then do; store = dereference _owner; call store.fail('LL_TARGET_TABLE: symbolic table is not predeclared'); return edges; end
+        tableid = selected as .int; first = _tableheads[tableid]
+        store = dereference _owner; work = dereference _fuel
+        if work.take(_owner,_tablecounts[tableid] + 1) = 0 | store.reserve(0,(_tablecounts[tableid] + 1) * 32) = 0 then return edges
+        do i = first to first + _tablecounts[tableid] - 1
+          edges[edges[0] + 1] = labelentry(_tablelabels[i]) as .object
+        end
+        _fallthrough = newgroup(); _hasfallthrough = 1; _tablefallthrough = 1
+        edges[edges[0] + 1] = _fallthrough as .object
+        return edges
+      end
+    end
     if arity > 0 then do
       do i = 1 to fields[0]
         if catalog.branch(opcode,i) = 0 then iterate
@@ -691,7 +774,7 @@ bodycursor: class
   after: method = .void
     arg opcode = .int
     if normalsuccessors(opcode) = -1 then do; _after = 1; return; end
-    if normalfallthrough(opcode) then do
+    if normalfallthrough(opcode) | _tablefallthrough then do
       _current = _fallthrough; _after = 0; _ended = 0
     end
     else do; _ended = 1; _after = 0; end
@@ -903,6 +986,17 @@ draft: class
       if finishproduct(count,levels + 1,width + 8,'names.sort',table) = 0 then return 0
       if finishproduct(bounds[3],count,width,'names.exceptional',table) = 0 then return 0
     end
+    /* Additional declared-table retained/index scratch is charged by actual
+     * source rows; raw packed data is never decoded into a fabricated index. */
+    if finishfee(_store.count(3),1,'table.index.inventory') = 0 then return 0
+    do row = 1 to _store.count(3)
+      if isrecord(_store.opname(_store.get(3,row,1))) = 0 then iterate
+      tablerecord = .llir..opview(reference _store,row)
+      tablekind = tablerecord.attribute('kind') as .string
+      if tablekind = '.jtable' | tablekind = '.jcase' then do
+        if finishbytes(1,256) = 0 then return 0
+      end
+    end
     /* Logical capacity + a checked envelope for target indexes, sorting and
      * verification vectors/codec scratch; this is not an RSS measurement. */
     if finishbytes(1,4096) = 0 | finishbytes(_store.count(3),512) = 0 then return 0
@@ -1010,12 +1104,22 @@ bodydraft: class
     if <refvalid>(_owner) = 0 then return 0
     signature = ''; item = .operand; store = dereference _owner; work = dereference _fuel
     if store.error() <> '' then return 0
+    catalog = .llrxascatalog..catalog(); tableposition = 0; symbolic = 0
+    do i = 1 to fields[0]
+      if fields[i] is .operand then item = fields[i] as .operand
+      else do; call store.fail('LL_TARGET_OPERAND: expected typed operand'); return 0; end
+      signature = signature || item.kind(); symbolic = symbolic | item.kind() = 'L'
+    end
+    tablecode = -1
+    if symbolic then tablecode = catalog.tablevariant(mnemonic,signature)
+    if tablecode >= 0 then tableposition = catalog.tableoperand(tablecode)
+    signature = ''
     do i = 1 to fields[0]
       if fields[i] is .operand then item = fields[i] as .operand
       else do; call store.fail('LL_TARGET_OPERAND: expected typed operand'); return 0; end
       /* A .const declaration is bound by the target owner, never by a reader's
        * second symbol framework. Keep its declaration; use its exact value. */
-      if item.kind() = 'L' then do
+      if item.kind() = 'L' & i <> tableposition then do
         do j = 1 to store.count(3)
           if work.take(_owner,1) = 0 then return 0
           existing = .llir..opview(_owner,j)
@@ -1032,7 +1136,8 @@ bodydraft: class
       end
       signature = signature || item.kind()
     end
-    catalog = .llrxascatalog..catalog(); opcode = catalog.find(mnemonic,signature)
+    opcode = catalog.find(mnemonic,signature)
+    if opcode < 0 then opcode = catalog.tablevariant(mnemonic,signature)
     if opcode < 0 then do
       call store.fail('LL_TARGET_OPCODE: unknown source-visible instruction/signature ' || mnemonic || '/' || signature); return 0
     end
@@ -1042,6 +1147,44 @@ bodydraft: class
     else id = appendrecord(_owner,_fuel,block,_function,'instruction',opcode,fields,at,edges)
     call cursor.after(opcode)
     return id
+  /** Declare all case labels before the first symbolic dispatch. The target
+   * owner rechecks the actual declarations/cases and exact edges on finish.
+   * @param name Procedure-local table name.
+   * @param targets Read-only source-order case labels; copied once by cursor.
+   * @return One on success, zero after bounded refusal or invalid data.
+   */
+  declaretable: method = .int
+    arg name = .string, expose targets = .string[]
+    if <refvalid>(_owner) = 0 then return 0
+    cursor_ref = _cursor; cursor = dereference cursor_ref
+    return cursor.declaretable(name,targets)
+  /** Reconstruct forward case labels from an immutable same-name source
+   * body before emitting its first dispatch. This copies descriptive records;
+   * final publication independently checks the new records and graph edges.
+   * Renaming clients instead supply their own declaretable inventory.
+   */
+  copytables: method = .int
+    arg owner = reference .lltarget..module, functionid = .int
+    if <refvalid>(_owner) = 0 | <refvalid>(_fuel) = 0 then return 0
+    store = dereference _owner
+    if <refvalid>(owner) = 0 then do; call store.fail('LL_TARGET_OWNER: table reconstruction source expired'); return 0; end
+    source = dereference owner; work = dereference _fuel
+    if source.valid() = 0 then do; call store.fail('LL_TARGET_OWNER: table reconstruction source'); return 0; end
+    n = .int; j = .int
+    declaration = .lltarget..record; labelrecord = .lltarget..record
+    tablefield = .operand; label = .operand
+    if work.take(_owner,1) = 0 then return 0
+    do n = 1 to source.bodytables(functionid)
+      declaration = source.at(source.bodytable(functionid,n)); tablefield = declaration.operand(1); targets = .string[]
+      if work.take(_owner,1) = 0 then return 0
+      do j = 1 to source.tablecases(declaration.id())
+        labelrecord = source.at(source.tabletarget(declaration.id(),j)); label = labelrecord.operand(1)
+        if work.take(_owner,label.length() + 1) = 0 | store.reserve(0,label.length() + 16) = 0 then return 0
+        targets[targets[0] + 1] = label.text()
+      end
+      if declaretable(tablefield.text(),targets) = 0 then return 0
+    end
+    return 1
   record: method = .int
     arg kind = .string, fields = .object[], at = .llir..origin
     source = .operand; bank = .operand; number = .operand; registered = .operand
@@ -1275,15 +1418,28 @@ cfgcheck: class
   _bodies = .int[]
   _entries = .int[]
   _groups = .int[]
+  _bodytableheads = .int[]
+  _bodytablecounts = .int[]
+  _tabledecls = .int[]
+  _tablenames = .string[]
+  _tablebodies = .int[]
+  _tableheads = .int[]
+  _tablecounts = .int[]
+  _tabletargets = .int[]
+  _tableentries = .int[]
+  _sites = .stem
+  _rawtables = .int
   _usedwork = .int
   *: factory
+    return
+  prepare: method = .void
     arg owner = reference .llir..module, records_ref = reference .int[], work = .int, ?diagnostics = .inlineindex
     initialwork = work; _usedwork = work
     i = .int; j = .int; b = .int; f = .int; id = .int; at = .int; prior = .int
-    arity = .int; found = .int; operand = .int; code = .int; first = .int; last = .int; ordinal = .int; activefn = .int
+    arity = .int; tableslot = .int; targetid = .int; found = .int; operand = .int; code = .int; first = .int; last = .int; ordinal = .int; activefn = .int
     name = .string; expectedname = .string; blockname = .string; bits = .binary
     metadataend = .int
-    item = .record; field = .operand; op = .llir..opview
+    item = .record; caseview = .record; field = .operand; op = .llir..opview
     blockkind = .int[]; nextgroup = .int[]; lastgroup = .int[]; sequence = .int[]
     firstrecord = .int[]; lastrecord = .int[]; firstmachine = .int[]; machines = .int[]; priorrecord = .int[]
     do
@@ -1294,11 +1450,12 @@ cfgcheck: class
        * sparse vector can grow to a block/function/operation identifier. */
       if work < 1 | graph.blocks() > work / 16 then do; _error = 'LL_RESOURCE_LIMIT: target.cfg work'; return; end
       work = work - graph.blocks() * 16
-      if graph.functions() > work / 8 then do; _error = 'LL_RESOURCE_LIMIT: target.cfg work'; return; end
-      work = work - graph.functions() * 8
+      if graph.functions() > work / 16 then do; _error = 'LL_RESOURCE_LIMIT: target.cfg work'; return; end
+      work = work - graph.functions() * 16
       if graph.operations() > work / 8 then do; _error = 'LL_RESOURCE_LIMIT: target.cfg work'; return; end
       work = work - graph.operations() * 8
       do f = 1 to graph.functions()
+        _bodytablecounts[f] = 0; _bodytableheads[f] = 0
         _complete[f] = f > 1; _endobservations[f] = 0; machines[f] = 0; sequence[f] = 0; lastgroup[f] = 0; priorrecord[f] = 0
       end
       do b = 1 to graph.blocks()
@@ -1322,6 +1479,7 @@ cfgcheck: class
         else do; _error = 'LL_TARGET_CFG: unknown target block'; return; end
       end
       activefn = 0
+      _sites = .stem()
       do i = 1 to records[0]
         if work < 1 then do; _error = 'LL_RESOURCE_LIMIT: target.cfg work'; return; end
         work = work - 1; id = records[i]; item = .record(owner,id); f = item.procedureid()
@@ -1374,6 +1532,8 @@ cfgcheck: class
         if found = 0 then do; _error = 'LL_TARGET_CFG: label has no entry block'; return; end
         at = _names[0] + 1; _names[at] = name; _bodies[at] = f; _entries[at] = found; _groups[at] = b
       end
+      work = tableindex(owner,records_ref,work)
+      if _error <> '' then return
       do i = 1 to records[0]
         if work < 1 then do; _error = 'LL_RESOURCE_LIMIT: target.cfg work'; return; end
         work = work - 1; id = records[i]; item = .record(owner,id); f = item.procedureid()
@@ -1389,7 +1549,8 @@ cfgcheck: class
           end
           iterate
         end
-        arity = normalsuccessors(item.opcode())
+        arity = normalsuccessors(item.opcode()); tableslot = sitenumber(id)
+        if tableslot > 0 then arity = _tablecounts[tableslot] + 1
         if arity = -1 then do
           if op.name() <> 'rxas.target.record' | op.successors() <> 0 then do; _error = 'LL_TARGET_CFG: fallthrough instruction edges'; return; end
           iterate
@@ -1398,10 +1559,19 @@ cfgcheck: class
         if store.get(2,b,3) <> id then do; _error = 'LL_TARGET_CFG: control instruction is not last in its block'; return; end
         if arity = -2 then do; _complete[f] = 0; iterate; end
         ordinal = 0
+        if tableslot > 0 then do
+          do j = 1 to _tablecounts[tableslot]
+            if work < 1 then do; _error = 'LL_RESOURCE_LIMIT: target.cfg table edges'; return; end
+            work = work - 1; targetid = _tabletargets[_tableheads[tableslot] + j - 1]; caseview = .record(owner,targetid)
+            if firstmachine[caseview.blockid()] = 0 then do; _error = 'LL_TARGET_TABLE: case has no physical instruction'; return; end
+            if op.successor(j) <> _tableentries[_tableheads[tableslot] + j - 1] then do; _error = 'LL_TARGET_CFG: table case edge'; return; end
+          end
+          ordinal = _tablecounts[tableslot]
+        end
         do operand = 1 to item.operands()
           if work < 1 then do; _error = 'LL_RESOURCE_LIMIT: target.cfg work'; return; end
           work = work - 1
-          if catalog.branch(item.opcode(),operand) = 0 then iterate
+          if catalog.branch(item.opcode(),operand) = 0 | catalog.tableoperand(item.opcode()) = operand then iterate
           ordinal = ordinal + 1
           field = item.operand(operand); found = 0
           name = field.text()
@@ -1414,9 +1584,12 @@ cfgcheck: class
           if found = 0 then do; _error = 'LL_TARGET_BINDING: unresolved branch label ' || field.text(); return; end
           if op.successor(ordinal) <> _entries[found] then do; _error = 'LL_TARGET_CFG: branch edge disagrees with label'; return; end
         end
-        if normalfallthrough(item.opcode()) then do
+        if normalfallthrough(item.opcode()) | tableslot > 0 then do
           if nextgroup[b] = 0 | op.successor(ordinal + 1) <> nextgroup[b] then do; _error = 'LL_TARGET_CFG: conditional fallthrough edge'; return; end
-          if firstmachine[nextgroup[b]] = 0 then _complete[f] = 0
+          if firstmachine[nextgroup[b]] = 0 then do
+            if tableslot > 0 then do; _error = 'LL_TARGET_TABLE: missing physical miss instruction'; return; end
+            _complete[f] = 0
+          end
         end
       end
       do b = 1 to graph.blocks()
@@ -1470,6 +1643,134 @@ cfgcheck: class
     end
     if _error = '' then _usedwork = initialwork - work
     return
+  /* A source-derived index, not a second graph. Cases retain label-record
+   * identities; the caller verifies every graph successor against these rows. */
+  tableindex: method = .int
+    arg owner = reference .llir..module, records_ref = reference .int[], work = .int
+    graph = dereference owner; records = dereference records_ref; catalog = .llrxascatalog..catalog()
+    lookup = .stem(); modes = .string[]; keykinds = .string[]; heads = .int[]; tails = .int[]
+    nextcase = .int[]; caseids = .int[]; labels = .int[]
+    i = .int; j = .int; t = .int; n = .int; f = .int; priorlabel = .int; row = .int; width = .int; found = .int; slot = .int
+    item = .record; field = .operand; prior = .record; key = .operand
+    name = .string; token = .string; mode = .string; message = .string; data = .binary
+    do i = 1 to records[0]
+      if work < 1 then do; _error = 'LL_RESOURCE_LIMIT: target.table declarations'; return 0; end
+      work = work - 1; item = .record(owner,records[i])
+      if item.kind() <> '.jtable' then iterate
+      field = item.operand(1); name = llrxas..symbolkey(field.text()); token = item.procedureid() || '|' || name
+      if work < length(token) + 1 then do; _error = 'LL_RESOURCE_LIMIT: target.table declarations'; return 0; end
+      work = work - length(token) - 1
+      if lookup.get(token) <> '' then do; _error = 'LL_TARGET_TABLE: duplicate declaration'; return work; end
+      t = _tabledecls[0] + 1; call lookup.set(token,t as .string)
+      f = item.procedureid()
+      if _bodytablecounts[f] = 0 then _bodytableheads[f] = t
+      _bodytablecounts[f] = _bodytablecounts[f] + 1
+      call _sites.set(item.id() as .string,t as .string)
+      _tabledecls[t] = item.id(); _tablenames[t] = name; _tablebodies[t] = item.procedureid()
+      _tablecounts[t] = 0; heads[t] = 0; tails[t] = 0; modes[t] = ''; keykinds[t] = ''
+    end
+    do i = 1 to records[0]
+      if work < 1 then do; _error = 'LL_RESOURCE_LIMIT: target.table uses'; return 0; end
+      work = work - 1; item = .record(owner,records[i])
+      if item.kind() <> 'instruction' then iterate
+      j = catalog.tableoperand(item.opcode())
+      if j = 0 then iterate
+      field = item.operand(j)
+      if field.kind() <> 'L' then do; _rawtables = 1; iterate; end
+      token = item.procedureid() || '|' || llrxas..symbolkey(field.text())
+      if work < length(token) + 1 then do; _error = 'LL_RESOURCE_LIMIT: target.table uses'; return 0; end
+      work = work - length(token) - 1
+      if lookup.get(token) == '' then do; _error = 'LL_TARGET_TABLE: unresolved local declaration'; return work; end
+      t = lookup.get(token) as .int; mode = llrxas..tablemode(item.mnemonic())
+      if mode = '' then do; _error = 'LL_TARGET_TABLE: unavailable key mode'; return work; end
+      mode = llrxas..tableuse(modes[t],mode)
+      if mode = 'unknown' then do; _error = 'LL_TARGET_TABLE: incompatible use modes'; return work; end
+      modes[t] = mode; call _sites.set(item.id() as .string,t as .string)
+    end
+    priorlabel = 0
+    do i = 1 to records[0]
+      if work < 1 then do; _error = 'LL_RESOURCE_LIMIT: target.table cases'; return 0; end
+      work = work - 1; item = .record(owner,records[i])
+      if item.kind() = '.jcase' then do
+        if priorlabel = 0 then do; _error = 'LL_TARGET_TABLE: case must follow a label'; return work; end
+        prior = .record(owner,priorlabel)
+        if prior.procedureid() <> item.procedureid() then do; _error = 'LL_TARGET_TABLE: foreign case label'; return work; end
+        field = item.operand(1); token = item.procedureid() || '|' || llrxas..symbolkey(field.text())
+        if work < length(token) + 1 then do; _error = 'LL_RESOURCE_LIMIT: target.table cases'; return 0; end
+        work = work - length(token) - 1
+        if lookup.get(token) == '' then do; _error = 'LL_TARGET_TABLE: undeclared case table'; return work; end
+        t = lookup.get(token) as .int; n = caseids[0] + 1
+        caseids[n] = item.id(); labels[n] = priorlabel; nextcase[n] = 0
+        if tails[t] > 0 then nextcase[tails[t]] = n
+        else heads[t] = n
+        tails[t] = n; _tablecounts[t] = _tablecounts[t] + 1
+        if _tablecounts[t] >= 65536 then do; _error = 'LL_TARGET_TABLE: too many cases'; return work; end
+      end
+      priorlabel = 0
+      if item.kind() = 'label' then priorlabel = item.id()
+    end
+    do t = 1 to _tabledecls[0]
+      if _tablecounts[t] = 0 then do; _error = 'LL_TARGET_TABLE: empty declaration'; return work; end
+      _tableheads[t] = _tabletargets[0] + 1; row = heads[t]; seenkeys = .stem(); width = -1
+      do while row > 0
+        item = .record(owner,caseids[row]); key = item.operand(2)
+        if work < key.length() * 8 + 64 then do; _error = 'LL_RESOURCE_LIMIT: target.table keys'; return 0; end
+        work = work - key.length() * 8 - 64
+        if keykinds[t] <> '' & keykinds[t] <> key.kind() then do; _error = 'LL_TARGET_TABLE: mixed key kinds'; return work; end
+        keykinds[t] = key.kind(); data = key.bytes()
+        if key.kind() = 'I' then do; call binresize data,8; <at..i64>(0) data = key.index(); end
+        if key.kind() = 'B' then data = x2bin(substr(key.text(),3))
+        message = llrxas..tablekey(modes[t],key.kind(),data)
+        if message <> '' then do; _error = 'LL_TARGET_TABLE: ' || message; return work; end
+        token = key.kind() || '|' || bin2x(data)
+        if seenkeys.get(token) <> '' then do; _error = 'LL_TARGET_TABLE: duplicate key'; return work; end
+        call seenkeys.set(token,'1')
+        if modes[t] = 'X' then do
+          if <blen>(data) = 0 | (width >= 0 & width <> <blen>(data)) then do; _error = 'LL_TARGET_TABLE: fixed key width'; return work; end
+          width = <blen>(data)
+        end
+        prior = .record(owner,labels[row]); field = prior.operand(1); name = llrxas..symbolkey(field.text()); found = 0
+        if _names[0] > work <idiv> (length(name) + 1) then do; _error = 'LL_RESOURCE_LIMIT: target.table label binding'; return 0; end
+        work = work - _names[0] * (length(name) + 1)
+        do j = 1 to _names[0]
+          if _bodies[j] = prior.procedureid() & _names[j] == name then found = j
+        end
+        if found = 0 then do; _error = 'LL_TARGET_TABLE: unbound case label'; return work; end
+        slot = _tabletargets[0] + 1; _tabletargets[slot] = labels[row]; _tableentries[slot] = _entries[found]; row = nextcase[row]
+      end
+    end
+    return work
+  bodytables: method = .int
+    arg functionid = .int
+    if functionid < 2 | functionid > _bodytablecounts[0] then do; call bad('LL_TARGET_TABLE: procedure identity'); return 0; end
+    return _bodytablecounts[functionid]
+  bodytable: method = .int
+    arg functionid = .int, ordinal = .int
+    count = bodytables(functionid)
+    if ordinal < 1 | ordinal > count then do; call bad('LL_TARGET_TABLE: declaration ordinal'); return 0; end
+    return _tabledecls[_bodytableheads[functionid] + ordinal - 1]
+  sitenumber: method = .int
+    arg operation = .int
+    if _sites.get(operation as .string) == '' then return 0
+    return _sites.get(operation as .string) as .int
+  tablesite: method = .int
+    arg operation = .int
+    t = sitenumber(operation)
+    if t = 0 then return 0
+    return _tabledecls[t]
+  tablecases: method = .int
+    arg operation = .int
+    t = sitenumber(operation)
+    if t = 0 then return 0
+    return _tablecounts[t]
+  tabletarget: method = .int
+    arg operation = .int, ordinal = .int
+    t = sitenumber(operation)
+    if t = 0 then do; call bad('LL_TARGET_TABLE: operation has no declared table'); return 0; end
+    if ordinal < 1 | ordinal > _tablecounts[t] then do; call bad('LL_TARGET_TABLE: case ordinal'); return 0; end
+    return _tabletargets[_tableheads[t] + ordinal - 1]
+  rawtables: method = .int
+    return _rawtables
   usedwork: method = .int
     return _usedwork
   valid: method = .int
@@ -2327,6 +2628,14 @@ preparemodule: procedure = .void
       end
       position = position + 28 + payloadbytes
     end
+    if item.kind() = '.meta' & item.operands() = 3 then do
+      transportoption = item.operand(2); transportvalue = item.operand(3)
+      if left(transportoption.text(),1) = '.' then do
+        cost = transportvalue.length() * 2 + transportoption.length() + 1
+        if cost > work then do; _error = 'LL_RESOURCE_LIMIT: target.metadata.transport work'; return; end
+        work = work - cost
+      end
+    end
     shape = recordshape(item)
     if shape <> '' then do; _error = 'LL_TARGET_RECORD: ' || shape; return; end
     fn = item.procedureid()
@@ -2477,7 +2786,9 @@ preparemodule: procedure = .void
     if item.kind() = 'instruction' then do
       opcode = item.opcode()
       if opcode < 0 | opcode >= catalog.count() then _error = 'LL_TARGET_OPCODE: outside canonical catalog'
-      else if catalog.find(catalog.field(opcode,1),signature) <> opcode then _error = 'LL_TARGET_OPCODE: canonical signature mismatch'
+      else if catalog.find(catalog.field(opcode,1),signature) <> opcode then do
+        if catalog.tablevariant(catalog.field(opcode,1),signature) <> opcode then _error = 'LL_TARGET_OPCODE: canonical signature mismatch'
+      end
     end
     if _error <> '' then return
   end
@@ -2487,7 +2798,8 @@ preparemodule: procedure = .void
   _cold = .coldindex(graph_ref,records_ref,_inline,_globals,work)
   if _cold.error() <> '' then do; _error = _cold.error(); return; end
   work = work - _cold.usedwork()
-  _cfg = .cfgcheck(graph_ref,records_ref,work,_inline)
+  _cfg = .cfgcheck()
+  call _cfg.prepare(graph_ref,records_ref,work,_inline)
   if _cfg.error() <> '' then _error = _cfg.error()
   else _validationwork = initialwork - work + _cfg.usedwork()
   on signal as problem
@@ -2730,6 +3042,43 @@ module: class
     end
     if _error <> '' | step < 1 then return 0
     return _inline.sourcerecord(step)
+  /** Procedure-local declaration inventory from the same frozen case index.
+   * Case getters accept either a declared dispatch or its declaration ID. */
+  bodytables: method = .int
+    arg functionid = .int
+    call prepare
+    if _error <> '' | _cfg.identity() <> _graph.identity() then do; call bad('LL_TARGET_OWNER: stale table index'); return 0; end
+    return _cfg.bodytables(functionid)
+  bodytable: method = .int
+    arg functionid = .int, ordinal = .int
+    call prepare
+    if _error <> '' | _cfg.identity() <> _graph.identity() then do; call bad('LL_TARGET_OWNER: stale table index'); return 0; end
+    return _cfg.bodytable(functionid,ordinal)
+  /** Return a declared dispatch's .jtable record ID, or zero for raw/non-table
+   * input. A declaration ID itself is also a supported case-query key. */
+  tablesite: method = .int
+    arg operation = .int
+    call prepare
+    if _error <> '' | _cfg.identity() <> _graph.identity() then do; call bad('LL_TARGET_OWNER: stale table index'); return 0; end
+    return _cfg.tablesite(operation)
+  tablecases: method = .int
+    arg operation = .int
+    call prepare
+    if _error <> '' | _cfg.identity() <> _graph.identity() then do; call bad('LL_TARGET_OWNER: stale table index'); return 0; end
+    return _cfg.tablecases(operation)
+  /** Source-ordered case LABEL record ID; the mandatory miss is the final
+   * successor of the dispatch operation, not an invented source case. */
+  tabletarget: method = .int
+    arg operation = .int, ordinal = .int
+    call prepare
+    if _error <> '' | _cfg.identity() <> _graph.identity() then do; call bad('LL_TARGET_OWNER: stale table index'); return 0; end
+    return _cfg.tabletarget(operation,ordinal)
+  /** Packed table addresses are module-absolute. Their presence prevents
+   * executable layout edits until a relocation owner is available. */
+  rawtables: method = .int
+    call prepare
+    if _error <> '' | _cfg.identity() <> _graph.identity() then return 1
+    return _cfg.rawtables()
   normalcfgcomplete: method = .int
     arg functionid = .int
     call prepare()

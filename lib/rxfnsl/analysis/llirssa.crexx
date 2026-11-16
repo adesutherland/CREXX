@@ -147,11 +147,13 @@ graph: class
     _bytes = need; _work = _blocks + _functions + _edges * 2 + 127
     do b = 1 to _blocks
       _blockfunction[b] = index.blockfunction(b); _predstart[b] = 0; _predcount[b] = 0
-      _isentry[b] = 0; _blocklive[b] = 0; _blockhead[b] = 0; _succstart[b] = 0; _succcount[b] = 0
+      _isentry[b] = index.entryblock(b)
+      if index.coldentryblock(b) & b = index.functionentry(_blockfunction[b]) then _isentry[b] = 2
+      _blocklive[b] = 0; _blockhead[b] = 0; _succstart[b] = 0; _succcount[b] = 0
       _readactive[b] = 0
     end
     do f = 1 to _functions
-      b = index.functionentry(f); _entryblock[f] = b; if b > 0 then _isentry[b] = 1
+      b = index.functionentry(f); _entryblock[f] = b
     end
     do e = 1 to _edges
       source = index.opblock(index.edgeop(e)); destination = index.successor(source,index.edgeordinal(e))
@@ -236,7 +238,7 @@ graph: class
   newnode: method = .int
     arg kind = .int, block = .int, tag = .int, arity = .int, token = 0
     if mutable() = 0 then return 0
-    if kind < 1 | kind > 3 | (_closed & kind <> 3) then return reject('invalid','LL_IR_SSA: node construction phase')
+    if kind < 1 | kind > 3 | (_closed & kind <> 3 & kind <> 1) then return reject('invalid','LL_IR_SSA: node construction phase')
     if block < 0 | block > _blocks | arity < 0 then return reject('invalid','LL_IR_SSA: node descriptor')
     if arity > (_bytelimit - _bytes) <idiv> 32 then return reject('limit','LL_RESOURCE_LIMIT: ir.ssa operands')
     if reserve(96 + arity * 32,arity + 1) = 0 then return 0
@@ -282,7 +284,7 @@ graph: class
     arg kind = .int, where = .int, key = .int, value = .int
     i = .int; bucket = .int
     if mutable() = 0 then return 0
-    if kind < 1 | kind > 3 | (_closed & kind <> 3) then return reject('invalid','LL_IR_SSA: definition construction phase')
+    if kind < 1 | kind > 4 | (_closed & kind <> 3 & kind <> 4) then return reject('invalid','LL_IR_SSA: definition construction phase')
     i = findmap(kind,where,key)
     if i > 0 then do
       if _mvalue[i] <> value then return reject('invalid','LL_IR_SSA: definition already bound')
@@ -367,6 +369,17 @@ graph: class
     end
     if same > 0 then _alias[node] = same
     return canonical(node)
+  /** A cold root is an unknown value input, independent of the ordinary
+   * function-entry definition. The existing final pending-to-unknown rule
+   * supplies the adapter token; zero never donates a hot predecessor value. */
+  rootinput: method = .int
+    arg block = .int, key = .int, ordinal = 1
+    if _isentry[block] = 0 | (block = _entryblock[_blockfunction[block]] & ordinal = 1) then return _entry[key]
+    found = findmap(4,block,key)
+    if found > 0 then return _mvalue[found]
+    node = newnode(1,0,key,0,0)
+    if node = 0 | putmap(4,block,key,node) = 0 then return 0
+    return node
   readentry: method = .int
     arg block = .int, key = .int
     found = .int; ignored = .int; need = .int; root = .int; top = .int; b = .int; node = .int
@@ -376,7 +389,7 @@ graph: class
     if _blockfunction[block] <> _keyfunction[key] then return reject('invalid','LL_IR_SSA: foreign entry key')
     found = findmap(3,block,key)
     if found > 0 then return canonical(_mvalue[found])
-    if _predcount[block] = 0 then do; ignored = putmap(3,block,key,_entry[key]); return _entry[key]; end
+    if _predcount[block] = 0 & _isentry[block] < 2 then do; value = rootinput(block,key); if value = 0 then return 0; ignored = putmap(3,block,key,value); return value; end
     need = _blocks * 24
     if need > _stackbytes then do; if reserve(need - _stackbytes,0) = 0 then return 0; _stackbytes = need; end
     stackblocks = .int[]; stacknodes = .int[]; positions = .int[]
@@ -396,9 +409,10 @@ graph: class
         ignored = trivial(node); if (_status == 'invalid' | _status == 'limit') then return 0
         _readactive[b] = 0; top = top - 1; iterate
       end; end
-      if _isentry[b] & ordinal = 1 then do
-        at = _start[node]; _inputnode[at] = _entry[key]; _inputedge[at] = 0
-        positions[top] = 2; iterate
+      if ordinal <= _isentry[b] then do
+        at = _start[node] + ordinal - 1; _inputnode[at] = rootinput(b,key,ordinal); _inputedge[at] = 0
+        if _inputnode[at] = 0 then return 0
+        positions[top] = ordinal + 1; iterate
       end
       edge = _prededges[_predstart[b] + ordinal - _isentry[b] - 1]; from = _edgefrom[edge]
       value = 0; found = findmap(2,edge,key)
@@ -411,7 +425,7 @@ graph: class
       if value = 0 then do
         found = findmap(3,from,key)
         if found > 0 then value = _mvalue[found]
-        else if _predcount[from] = 0 then do; value = _entry[key]; if putmap(3,from,key,value) = 0 then return 0; end
+        else if _predcount[from] = 0 & _isentry[from] < 2 then do; value = rootinput(from,key); if value = 0 | putmap(3,from,key,value) = 0 then return 0; end
         else do
           child = 0
           if _readactive[from] > 0 | _predcount[from] <> 1 | _isentry[from] then do
@@ -588,8 +602,9 @@ graph: class
       if reserve(width * 8 - _valuesbytes,0) = 0 then do; _reducing = 0; return 0; end
       _valuesbytes = width * 8
     end
-    do f = 1 to _functions
-      if _entryblock[f] > 0 then do; if activateblock(_entryblock[f]) = 0 then do; _reducing = 0; return 0; end; end
+    if reserve(0,_blocks) = 0 then do; _reducing = 0; return 0; end
+    do b = 1 to _blocks
+      if _isentry[b] then do; if activateblock(b) = 0 then do; _reducing = 0; return 0; end; end
     end
     pending = 1; values = .int[]
     do while pending

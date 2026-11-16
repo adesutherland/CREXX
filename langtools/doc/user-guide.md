@@ -3344,6 +3344,29 @@ or rendering allowance. Each stage retains its own 64MiB logical-byte cap.
 job. The 1M default remains useful as a regression sentinel; a larger authored
 module may need an explicitly larger allowance. The command never retries with
 a different cap after refusal.
+
+Ordinary shared analysis uses the accepted SHRUG: authored normal control and
+retained cold handler entries, with scoped handler reads/writes and actual
+parent-frame observations. It does not enumerate implicit fault origins,
+ambient delivery checkpoints or saved-policy histories. Authored SIGNAL and
+payloads, handler bodies, normal values/aliases, real lifetimes, ABI and numeric
+context behavior remain binding. Returning-handler writes affect their normal
+continuation; signal possibility alone does not havoc the whole frame.
+The [control contract](rxas-design.md#ordinary-control-and-the-accepted-shrug)
+describes the API and uncertainty boundaries.
+
+Dead-operation removal and retained writes have different obligations. An
+unobserved pure division may disappear under the SHRUG. A retained divide by
+zero that is ignored still preserves the old destination; a normal-success
+write is not a definite kill. I/O, authored SIGNAL, pending/policy changes and
+real ownership/context effects remain independently observable. Bound-handler
+installation leaves its saved slot unchanged, while delivery defines its typed,
+initialized value through the slot's then-active binding. Missing physical
+identity precision does not erase those delivery-value facts or create owned
+storage. Required executable cold restoration/expiry metadata stays unless a
+cheap exact-owner structural check proves it unused; no unused-handler proof
+is attempted.
+
 `--bytes N` selects the logical-byte cap for each owner. For example, an explicit
 larger advanced job can use `--engine current --work 200000000 --bytes 268435456`;
 this changes neither the defaults nor the ordinary regression sentinel.
@@ -3366,6 +3389,64 @@ Release qualification. Higher cleanup removes redundant instructions and reduces
 frames, but loop staging/branch work remains and large compiler cleanup cost is
 an open shared-owner algorithmic defect. No generated-program speed or practical
 analysis-cost claim follows.
+
+Rich cleanup preserves the existing loader transport metadata descriptively:
+opaque `.inline` strings, portable `.autoload`/`.provider` IDs (including the
+required/optional aliases), and `.task1`–`.task3` 80-byte binary placeholders.
+It validates their payload shapes without loading artifacts, selecting a
+provider, binding a task or treating inline text as an effect proof. Unknown
+dot options and malformed payloads reject atomically; the separate
+`.initializer` form still requires a no-argument `.void` callable. These are
+existing native metadata envelopes, with unchanged RXBIN encoding.
+
+#### Declared jump tables in rich cleanup
+
+The rich reader now represents procedure-local `.jtable` declarations and
+same-line `.jcase` labels. For example, this exact-string dispatch distinguishes
+`"A"` from `"A "` and has a real miss path:
+
+```rxas
+.globals=0
+main() .locals=1 .entry=program-default
+  .jtable route linear
+  load r0,"A"
+  jumps r0,route
+  say "miss"
+  ret 0
+route: .jcase route "A"
+  say "first"
+  ret 0
+second: .jcase route "A "
+  say "second"
+  ret 0
+```
+
+The table and the first ordinary label may both be called `route`; their
+namespaces are distinct. Tables are local to a procedure, while ordinary labels
+remain unique across the module. `jumpr` uses Rexx trailing-space equivalence,
+so these two keys would be duplicates under that mode. `jumpi` uses signed
+integer keys. Algorithms and key canonicalization use the existing shared
+physical rules; the adapter adds no packing implementation or numeric level.
+
+Every admitted symbolic dispatch carries all declared case successors plus
+its lexical miss through checked target and operational graphs, including
+AFTER asynchronous resumption. The opcode alone remains indirect/unknown;
+declaration binding supplies this precision. Raw packed binary targets contain
+module-absolute addresses, so cleanup preserves the entire module's executable
+layout and relocation can explicitly keep/refuse the request. Use declared
+symbolic tables when code must be rebuilt and reassembled.
+
+Programmatic `bodydraft` producers predeclare the complete source-ordered label
+list with `declaretable(name,targets)` before emitting a symbolic dispatch.
+Publication rechecks it against the actual records and edges. Same-name
+rebuilders can use `copytables(owner_ref,functionid)`; table renaming uses the
+separate source-procedure-qualified remap binding. The
+[typed-table reference](rxas-design.md#declared-tables-in-the-typed-target)
+documents the immutable index queries and remaining cloning limits. The target
+family is now version 3; RXAS, RXBIN, ISA, defaults and ordinary allowances are
+unchanged. Selected normal Debug/rxbvm table runtime/API qualification is
+complete; the full two-generation tool/profile checkpoint remains pending in
+the authoritative plan.
 
 Choose the service for the question your application needs answered:
 

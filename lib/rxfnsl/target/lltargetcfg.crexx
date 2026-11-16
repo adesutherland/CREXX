@@ -1,6 +1,6 @@
 /* cREXX License (MIT). One checked, split machine CFG over shared L IR. */
 options levelb
-namespace lltargetcfg expose graph edge ingresscone policyfact
+namespace lltargetcfg expose graph edge ingresscone
 import rxfnsb
 import llir
 import llirgraph
@@ -210,7 +210,9 @@ ingresscone: class
     pending[1] = _operation; _members[_operation] = 1; head = 1
     do while head <= pending[0]
       if spend(1) = 0 then return
-      point = pending[head]; head = head + 1; row = heads[point]
+      point = pending[head]; head = head + 1
+      if cfg.coldroot(cfg.projectedblock(point)) then do; ignored = fail('unknown','target.cfg.ingress.cold.input.unproved'); return; end
+      row = heads[point]
       do while row > 0
         if spend(1) = 0 then return
         previous = sources[row]
@@ -219,11 +221,6 @@ ingresscone: class
         end
         row = next[row]
       end
-    end
-    if spend(cfg.edges()) = 0 then return
-    do i = 1 to cfg.edges()
-      edge = cfg.edge(i)
-      if edge.function() <> _function | edge.targetblock() = 0 then iterate
     end
     if spend(source.records()) = 0 then return
     do i = 1 to source.records()
@@ -268,185 +265,6 @@ ingresscone: class
   usedbytes: method = .int
     return _bytes
 
-/** One complete path's handler table and ordered source-owned named saves.
- * Handler zero is an inherited parameter, not an absent/default handler. */
-policystate: class
-  _function = .int
-  _handlers = .int[]
-  _markers = .int[]
-  _savetags = .int[]
-  _saveops = .int[]
-  _savehandlers = .int[]
-  _savemarkers = .int[]
-  _depth = .int
-  _reason = .string
-  *: factory
-    arg functionid = 0, tags = 0
-    _function = functionid
-    do i = 1 to tags; _handlers[i] = 0; _markers[i] = 0; end
-    return
-  function: method = .int
-    return _function
-  reason: method = .string
-    return _reason
-  unknown: method = .void
-    arg reason = .string
-    _reason = reason
-    return
-  tags: method = .int
-    return _handlers[0]
-  installation: method = .int
-    arg tag = .int
-    return _handlers[tag]
-  marker: method = .int
-    arg tag = .int
-    return _markers[tag]
-  install: method = .void
-    arg tag = .int, operation = .int
-    _handlers[tag] = operation; _markers[tag] = _depth
-    return
-  saves: method = .int
-    return _depth
-  savetag: method = .int
-    arg ordinal = .int
-    return _savetags[ordinal]
-  saveop: method = .int
-    arg ordinal = .int
-    return _saveops[ordinal]
-  savedinstallation: method = .int
-    arg ordinal = .int
-    return _savehandlers[ordinal]
-  savedmarker: method = .int
-    arg ordinal = .int
-    return _savemarkers[ordinal]
-  push: method = .void
-    arg tag = .int, operation = .int
-    _depth = _depth + 1; _savetags[_depth] = tag; _saveops[_depth] = operation
-    _savehandlers[_depth] = _handlers[tag]; _savemarkers[_depth] = _markers[tag]
-    return
-  remove: method = .void
-    arg ordinal = .int
-    i = .int
-    tag = _savetags[ordinal]; _handlers[tag] = _savehandlers[ordinal]; _markers[tag] = _savemarkers[ordinal]
-    /* A marker names the newest still-live saved node. Removing a named save
-     * in the middle rebases current and saved entries to its older neighbour. */
-    do i = 1 to _handlers[0]
-      if _markers[i] >= ordinal then _markers[i] = _markers[i] - 1
-    end
-    do i = 1 to _depth
-      if _savemarkers[i] >= ordinal then _savemarkers[i] = _savemarkers[i] - 1
-    end
-    do i = ordinal to _depth - 1
-      _savetags[i] = _savetags[i + 1]; _saveops[i] = _saveops[i + 1]
-      _savehandlers[i] = _savehandlers[i + 1]; _savemarkers[i] = _savemarkers[i + 1]
-    end
-    _depth = _depth - 1
-    return
-  pop: method = .int
-    arg tag = .int
-    do i = _depth to 1 by -1
-      if _savetags[i] = tag then do; call remove(i); return 1; end
-    end
-    return 0
-  unwind: method = .void
-    arg marker = .int
-    do while _depth > marker; call remove(_depth); end
-    return
-  copy: method = .lltargetcfg..policystate
-    i = .int
-    result = .policystate(_function,_handlers[0])
-    do i = 1 to _handlers[0]; call result.setentry(i,_handlers[i],_markers[i]); end
-    do i = 1 to _depth; call result.addsave(_savetags[i],_saveops[i],_savehandlers[i],_savemarkers[i]); end
-    call result.unknown(_reason)
-    return result
-  setentry: method = .void
-    arg tag = .int, operation = .int, marker = .int
-    _handlers[tag] = operation; _markers[tag] = marker
-    return
-  addsave: method = .void
-    arg tag = .int, operation = .int, installation = .int, marker = .int
-    _depth = _depth + 1; _savetags[_depth] = tag; _saveops[_depth] = operation
-    _savehandlers[_depth] = installation; _savemarkers[_depth] = marker
-    return
-  bytes: method = .int
-    return 64 + _handlers[0] * 16 + _depth * 32 + length(_reason)
-  key: method = .string
-    if _reason <> '' then return '?' || _reason
-    i = .int
-    result = _function as .string
-    do i = 1 to _handlers[0]; result = result || ':' || _handlers[i] || '.' || _markers[i]; end
-    do i = 1 to _depth; result = result || '/' || _savetags[i] || '.' || _saveops[i] || '.' || _savehandlers[i] || '.' || _savemarkers[i]; end
-    return result
-
-/** Immutable owner-checked correlated policy alternative. Saves are oldest
- * first. Each save belongs to this source procedure's initially empty stack;
- * an unmatched POP cannot consume a caller's or a later consumer's saves. */
-policyfact: class
-  _owner = reference .lltargetcfg..graph
-  _identity = .int
-  _state = .policystate
-  *: factory
-    arg owner = reference .lltargetcfg..graph, state = .policystate
-    _owner = owner; _state = state; cfg = dereference owner; _identity = cfg.identity()
-    return
-  valid: method = .int
-    if <refvalid>(_owner) = 0 then return 0
-    cfg = dereference _owner; return cfg.valid() & cfg.identity() = _identity
-  status: method = .string
-    if valid() = 0 then return 'invalid'
-    if _state.reason() <> '' then return 'unknown'
-    return 'proved'
-  reason: method = .string
-    if valid() = 0 then return 'target.cfg.policy.owner.expired.or.replaced'
-    return _state.reason()
-  require: method = .void
-    if valid() = 0 then call bad('LL_TARGET_CFG: expired policy fact')
-    return
-  function: method = .int
-    call require(); return _state.function()
-  tags: method = .int
-    call require(); return _state.tags()
-  tag: method = .string
-    arg ordinal = .int
-    call require(); cfg = dereference _owner; return cfg.policytag(ordinal)
-  installation: method = .int
-    arg tag = .string
-    call require(); cfg = dereference _owner; ordinal = cfg.policytagid(tag)
-    if ordinal = 0 | status() <> 'proved' then return 0
-    return _state.installation(ordinal)
-  action: method = .int
-    arg tag = .string
-    installedop = installation(tag)
-    if installedop = 0 then return 0
-    cfg = dereference _owner; return cfg.policyeffect(installedop,tag)
-  marker: method = .int
-    arg tag = .string
-    call require(); cfg = dereference _owner; ordinal = cfg.policytagid(tag)
-    if ordinal = 0 | status() <> 'proved' then return 0
-    return _state.marker(ordinal)
-  saves: method = .int
-    call require(); return _state.saves()
-  checksave: method = .void
-    arg ordinal = .int
-    call require()
-    if status() <> 'proved' | ordinal < 1 | ordinal > _state.saves() then call bad('LL_TARGET_CFG: policy save ordinal or unknown state')
-    return
-  saveop: method = .int
-    arg ordinal = .int
-    call checksave(ordinal); return _state.saveop(ordinal)
-  savetag: method = .string
-    arg ordinal = .int
-    call checksave(ordinal); cfg = dereference _owner; return cfg.policytag(_state.savetag(ordinal))
-  saveowner: method = .int
-    arg ordinal = .int
-    call checksave(ordinal); return _state.function()
-  savedinstallation: method = .int
-    arg ordinal = .int
-    call checksave(ordinal); return _state.savedinstallation(ordinal)
-  savedmarker: method = .int
-    arg ordinal = .int
-    call checksave(ordinal); return _state.savedmarker(ordinal)
-
 graph: class
   _construction = .int
   _owner = reference .lltarget..module
@@ -458,6 +276,7 @@ graph: class
   _index = .llirgraph..index
   _status = .string
   _message = .string
+  _phase = .string
   _work = .int
   _bytes = .int
   _worklimit = .int
@@ -472,24 +291,13 @@ graph: class
   _async = .int[]
   _local = .int[]
   _localreason = .string[]
-  _policyexact = .int[]
-  _tags = .string[]
-  _policystates = .policystate[]
-  _policypoints = .int[]
-  _policynext = .int[]
-  _policyheads = .int[]
-  _policylasts = .int[]
-  _edgepolicyheads = .int[]
-  _edgepolicylasts = .int[]
-  _edgepolicynext = .int[]
-  _edgepolicystates = .policystate[]
+  _terminaldefault = .int[]
   _edgeinstall = .int[]
   _edgecallbacks = .int[]
   _edgecallcauses = .int[]
-  _edgepossible = .int[]
-  _policyops = .int[]
-  _policyfunction = .int[]
-  _policynames = .string[]
+  _coldentries = .int[]
+  _coldinstallers = .int[]
+  _coldblocks = .int[]
   _from = .int[]
   _stagefirst = .int[]
   _stagelast = .int[]
@@ -512,13 +320,22 @@ graph: class
   *: factory
     arg owner = reference .lltarget..module, profile = reference .lltargettransfer..profile, work = 1000000, bytes = 67108864
     _construction = nextconstruction()
-    _owner = owner; _profile = profile; _worklimit = work; _bytelimit = bytes; _status = 'building'
+    _owner = owner; _profile = profile; _worklimit = work; _bytelimit = bytes; _status = 'building'; _phase = 'pending'
     return
   reserve: method = .int
     arg bytes = .int, work = .int
     if _status <> 'building' then return 0
     if bytes < 0 | work < 0 | bytes > _bytelimit - _bytes | work > _worklimit - _work then do
-      call reject('limit','LL_RESOURCE_LIMIT: target.cfg work/bytes'); return 0
+      /* A refusal is the only diagnostic construction path. Extents are
+       * direct retained vector sizes, possibly partial; no facts are queried
+       * or policy histories enumerated after an allowance is exhausted. */
+      message = 'LL_RESOURCE_LIMIT: target.cfg work/bytes|cfg.phase=' || _phase
+      message = message || '|requested.work=' || work || '|remaining.work=' || max(0,_worklimit - _work)
+      message = message || '|requested.bytes=' || bytes || '|remaining.bytes=' || max(0,_bytelimit - _bytes)
+      message = message || '|source.operation.extent=' || _projected[0] || '|source.block.extent=' || _group[0] || '|source.function.extent=' || _normal[0]
+      message = message || '|projected.operation.extent=' || _source[0] || '|staged.edges=' || _from[0]
+      message = message || '|cold.entries=' || _coldentries[0]
+      call reject('limit',message); return 0
     end
     _bytes = _bytes + bytes; _work = _work + work
     return 1
@@ -565,7 +382,7 @@ graph: class
     if reserve(184 + length(boundaryid) + length(signalname) + length(reason),1) = 0 then return
     id = _from[0] + 1; _from[id] = source; _to[id] = target; _roles[id] = role; _phases[id] = phase
     _bounds[id] = boundary; _boundids[id] = boundaryid; _signals[id] = signalname; _known[id] = complete; _reasons[id] = reason
-    _exposures[id] = exposure; _asynchronous[id] = asynchronous; _edgeinstall[id] = policyinstallation; _edgecallbacks[id] = callbackorigin; _edgecallcauses[id] = callcauseordinal; _edgepossible[id] = 1; _edgepolicyheads[id] = 0; _edgepolicylasts[id] = 0
+    _exposures[id] = exposure; _asynchronous[id] = asynchronous; _edgeinstall[id] = policyinstallation; _edgecallbacks[id] = callbackorigin; _edgecallcauses[id] = callcauseordinal
     _stagenext[id] = 0
     if _stagelast[source] > 0 then _stagenext[_stagelast[source]] = id
     else _stagefirst[source] = id
@@ -590,22 +407,6 @@ graph: class
       oldblock = op.successor(1)
     end
     return 0
-  /** All authored policies are possible until a path-sensitive policy meet
-   * proves otherwise. This procedure-local union is a conservative control
-   * interpretation, never an assertion that a policy is active at this point.
-   * Inherited handlers remain separate foreign resume/departure alternatives. */
-  policyname: method = .string
-    arg item = .lltarget..record
-    catalog = .llrxascatalog..catalog(); code = item.opcode()
-    if catalog.policysource(code) = 1 then return catalog.policyname(code)
-    if catalog.policysource(code) = 2 then do
-      index = catalog.policysourceoperand(code) + 1
-      if index > 0 & index <= item.operands() then do
-        value = item.operand(index)
-        if value.kind() = 'S' then return upper(value.text())
-      end
-    end
-    return '*'
   raisednames: method = .string
     arg item = .lltarget..record
     catalog = .llrxascatalog..catalog(); code = item.opcode()
@@ -629,253 +430,6 @@ graph: class
       end
     end
     return '*'
-  /** Committed receiver of a policy response. An asynchronous safe point is
-   * after the instruction: entry has committed and a logical RET has already
-   * left its innermost owner. Synchronous failure never commits a new entry. */
-  signalpaths: method = .void
-    arg item = .lltarget..record, phase = .string, names = .string, asynchronous = 0, callback = 0, policyunknown = 0, causeid = '', callcauseordinal = 0
-    exposure = .string; localexposure = .string; boundaryid = .string
-    target = dereference _owner; catalog = .llrxascatalog..catalog()
-    id = item.id(); f = item.procedureid(); cause = causeid
-    if callback then cause = '.callback'
-    /* An independent ambient event is not restricted by an intrinsic NONE
-     * contract. Hook/CALL producers use the execution contract, including
-     * its physical-departure restrictions; intrinsic events retain theirs. */
-    continuations = catalog.continuationmask('all')
-    if callback | callcauseordinal > 0 then continuations = catalog.executioncontinuations(item.opcode())
-    else if asynchronous = 0 then continuations = catalog.continuations(item.opcode())
-    /* Inherited CALL/action handlers can resume after the signal point. An
-     * unknown outward destination does not remove that local successor. */
-    profile = dereference _profile
-    if profile.defaulthalt(f) & policyunknown = 0 then do
-      /* An exact root or checked call-closure member has an explicit inherited
-       * HALT contract. Authored policy alternatives below remain possible. */
-      exposure = 'inherited'; boundaryid = id || cause || '.sync.' || phase
-      if asynchronous then do; exposure = 'inherited-async'; boundaryid = id || cause || '.async.' || phase; end
-      /* Boundary annotations have no successor ordinal. Keep synchronous and
-       * asynchronous alternatives distinct even when role/name/phase match. */
-      call stage(id,0,'terminal',phase,'closed-main-default-halt',boundaryid,names,1,'',exposure,asynchronous,0,callback,callcauseordinal,continuations)
-    end
-    else if profile.programdefaultresponse(f,'ERROR') <> 'unknown' & policyunknown = 0 then do
-      /* The VM owns the complete mixed entry table. Split wildcard producers
-       * by response instead of turning IGNORE into a foreign handler or HALT.
-       * Authored policy correlation below still filters inherited names. */
-      defaultnames = catalog.programdefaultsignals()
-      ignorednames = ''; haltnames = ''; silentnames = ''
-      do defaultordinal = 1 to words(defaultnames)
-        if reserve(0,1) = 0 then return
-        defaultname = word(defaultnames,defaultordinal)
-        if names <> '*' & wordpos(defaultname,translate(names,' ','|')) = 0 then iterate
-        response = profile.programdefaultresponse(f,defaultname)
-        if response = 'IGNORE' then ignorednames = ignorednames || ' ' || defaultname
-        else if response = 'HALT' then haltnames = haltnames || ' ' || defaultname
-        else if response = 'SILENT_HALT' then silentnames = silentnames || ' ' || defaultname
-      end
-      if ignorednames <> '' then call resumepaths(id,'skip',phase,translate(strip(ignorednames),'|',' '),'program-default-ignore',asynchronous,0,callback,callcauseordinal,continuations)
-      exposure = 'inherited'; boundaryid = id || cause || '.default.sync.' || phase
-      if asynchronous then do; exposure = 'inherited-async'; boundaryid = id || cause || '.default.async.' || phase; end
-      if haltnames <> '' then call stage(id,0,'terminal',phase,'program-default-halt',boundaryid,translate(strip(haltnames),'|',' '),1,'',exposure,asynchronous,0,callback,callcauseordinal,continuations)
-      if silentnames <> '' then call stage(id,0,'terminal',phase,'program-default-silent-halt',boundaryid,translate(strip(silentnames),'|',' '),1,'',exposure,asynchronous,0,callback,callcauseordinal,continuations)
-    end
-    else do
-      call resumepaths(id,'resumed',phase,names,'inherited',asynchronous,0,callback,callcauseordinal,continuations)
-      role = 'unwind'; boundary = 'inherited-signal-policy'; reason = 'signal.inherited.destination.unknown'
-      if asynchronous then do; role = 'async'; boundary = 'asynchronous-policy'; reason = 'asynchronous.policy.unknown'; end
-      call stage(id,0,role,phase,boundary,(id as .string) || cause,names,0,reason,'inherited',asynchronous,0,callback,callcauseordinal,continuations)
-    end
-    if policyunknown then do
-      /* An unproved callback route may replace the receiver policy.
-       * A complete public callback structural-policy contract preserves the
-       * suspended frame's structural handler table before interrupt dispatch.
-       * Both retain their separate signal producers and handler effects. */
-      call policygap(item,phase,names,asynchronous,'.callback',0,callback,callcauseordinal,continuations)
-    end
-    localexposure = 'local'
-    if asynchronous then localexposure = 'local-async'
-    do p = 1 to _policyops[0]
-      if reserve(0,1) = 0 then return
-      if _policyfunction[p] <> f then iterate
-      tag = _policynames[p]
-      if tag <> '*' & names <> '*' & wordpos(tag,translate(names,' ','|')) = 0 then iterate
-      installed = target.at(_policyops[p]); effect = catalog.policyeffect(installed.opcode())
-      policyid = installed.id() || cause || '.sync.' || phase
-      if asynchronous then policyid = installed.id() || cause || '.async.' || phase
-      if effect = 4 then do
-        call resumepaths(id,'skip',phase,tag,'local',asynchronous,installed.id(),callback,callcauseordinal,continuations)
-      end
-      else if effect = 5 | effect = 6 then call stage(id,0,'terminal',phase,'policy-halt',policyid,tag,1,'',localexposure,asynchronous,installed.id(),callback,callcauseordinal,continuations)
-      else if effect = 7 | effect = 9 | effect = 14 then do
-        handlerbit = catalog.continuationmask('handler'); handlerallowed = .int
-        assembler iand handlerallowed,continuations,handlerbit
-        if handlerallowed = 0 then iterate
-        dest = 0
-        do operand = 1 to installed.operands()
-          value = installed.operand(operand)
-          if value.kind() = 'L' then do
-            dest = resolveblock(target.labelblock(f,value.text())); leave
-          end
-        end
-        if dest > 0 then do
-          exposure = 'local'
-          if effect = 9 then exposure = 'handler-call'
-          if effect = 14 then exposure = 'event-binding'
-          if asynchronous then exposure = exposure || '-async'
-          call stage(id,dest,'handler',phase,'','',tag,1,'',exposure,asynchronous,installed.id(),callback,callcauseordinal,continuations)
-        end
-        else do
-          call stage(id,0,'unknown',phase,'local-policy',policyid,tag,0,'signal.local.target.unknown',localexposure,asynchronous,installed.id(),callback,callcauseordinal,continuations)
-          _local[f] = 0
-        end
-      end
-      else if effect = 1 | effect = 2 | effect = 8 | effect = 11 then do
-        call resumepaths(id,'resumed',phase,tag,'handler-call',asynchronous,installed.id(),callback,callcauseordinal,continuations)
-        if effect = 11 then call stage(id,0,'terminal',phase,'policy-action-fail',policyid,tag,1,'',localexposure,asynchronous,installed.id(),callback,callcauseordinal,continuations)
-      end
-    end
-    return
-  /** A complete inventory keeps each possible cause distinct, even when its
-   * propagated names are unknown. Only an exact source-name proof admits its
-   * literal names; fallback text such as FAILURE is not that proof. Unknown
-   * inventory retains the independent unattributed aggregate producer. */
-  callcausepaths: method = .void
-    arg item = .lltarget..record
-    profile = dereference _profile; catalog = .llrxascatalog..catalog(); code = item.opcode()
-    if catalog.callcausestate(code) <> 'known' then return
-    do ordinal = 1 to catalog.callcauses(code)
-      if reserve(0,1) = 0 then return
-      cause = profile.callcause(item.id(),ordinal)
-      if cause.possible() = 0 then iterate
-      state = cause.status()
-      if state <> 'proved' & state <> 'unknown' then do; call reject('invalid','LL_TARGET_CFG: CALL cause owner invalid'); return; end
-      names = '*'; if state = 'proved' then names = cause.names()
-      call signalpaths(item,cause.phase(),names,0,0,0,'.call-cause.' || ordinal,ordinal)
-      if state = 'unknown' & profile.defaulthalt(item.procedureid()) = 0 then _exceptional[item.procedureid()] = 0
-    end
-    return
-  /** Additional alternatives after a reachable non-resource callback may
-   * have replaced the suspended policy. Existing HALT/authored alternatives
-   * remain possible; their destinations do not close this new policy gap. */
-  policygap: method = .void
-    arg item = .lltarget..record, phase = .string, names = .string, asynchronous = .int, cause = .string, inherited = 1, callbackorigin = 0, callcauseordinal = 0, continuations = -1
-    if continuations < 0 then do; catalog = .llrxascatalog..catalog(); continuations = catalog.continuationmask('all'); end
-    id = item.id(); identity = id || cause || '.sync.' || phase
-    exposure = 'inherited'; localexposure = 'local'
-    if asynchronous then do
-      identity = id || cause || '.async.' || phase
-      exposure = 'inherited-async'; localexposure = 'local-async'
-    end
-    if inherited then do
-      call resumepaths(id,'resumed',phase,names,'inherited',asynchronous,0,callbackorigin,callcauseordinal,continuations)
-      role = 'unwind'; boundary = 'inherited-signal-policy'
-      if asynchronous then do; role = 'async'; boundary = 'asynchronous-policy'; end
-      call stage(id,0,role,phase,boundary,identity,names,0,'signal.callback.policy.destination.unknown',exposure,asynchronous,0,callbackorigin,callcauseordinal,continuations)
-    end
-    call resumepaths(id,'skip',phase,names,'inherited',asynchronous,0,callbackorigin,callcauseordinal,continuations)
-    call stage(id,0,'terminal',phase,'callback-policy-halt',identity || '.halt',names,1,'',exposure,asynchronous,0,callbackorigin,callcauseordinal,continuations)
-    call stage(id,0,'unknown',phase,'callback-policy',identity || '.policy',names,0,'signal.callback.policy.destination.unknown',localexposure,asynchronous,0,callbackorigin,callcauseordinal,continuations)
-    return
-  /** Expand only this reachable producer. Intrinsic, operation callback and
-   * ambient events retain their own names, phases and boundary identities. */
-  policyproducers: method = .void
-    arg item = .lltarget..record, owncallback = .int
-    catalog = .llrxascatalog..catalog(); code = item.opcode(); id = item.id(); f = item.procedureid()
-    /* Initial staging also describes unreachable source operations. Only a
-     * reachable producer may contribute these callback completeness gaps. */
-    _exceptional[f] = 0; _policyexact[f] = 0
-    continuations = catalog.executioncontinuations(code)
-    if catalog.flow(code) <> 3 then continuations = catalog.continuationmask('all')
-    handlerbit = catalog.continuationmask('handler'); handlerallowed = .int
-    if reserve(0,1) = 0 then return
-    assembler iand handlerallowed,continuations,handlerbit
-    if handlerallowed > 0 then do
-      _local[f] = 0
-      if _localreason[f] = '' then do
-        profile = dereference _profile
-        if catalog.callinvokes(code) then _localreason[f] = profile.callcausereason(id)
-        if _localreason[f] = '' then _localreason[f] = 'signal.callback.policy.destination.unknown'
-      end
-    end
-    if catalog.signalstate(code) <> 0 then do
-      phase = word('none before after partial unknown',catalog.signalphase(code) + 1)
-      names = raisednames(item)
-      terminalstatic = catalog.signalproperties(code) <idiv> 64 % 2
-      if terminalstatic = 0 | catalog.signalsource(code) <> 1 then do
-        if names <> '' then call policygap(item,phase,names,0,'.reachable-callback.intrinsic',1,0,0,catalog.continuations(code))
-      end
-    end
-    /* A direct non-resource callback already has its own unknown-policy
-     * alternatives. A resource-only callback needs the incoming policy gap. */
-    if catalog.callbackobligations(code) <> 0 & owncallback = 0 then call policygap(item,'unknown','*',0,'.reachable-callback.callback',1,0,0,catalog.executioncontinuations(code))
-    if catalog.flow(code) <> 3 then do
-      call policygap(item,'after','*',1,'.reachable-callback.ambient',1,0,0,catalog.continuationmask('all')); _async[f] = 0
-    end
-    return
-  /** Joint reachability/policy fixed point over staged local successors.
-   * State grows only unreachable -> reachable -> policy-unknown, so every
-   * source point enters the worklist at most twice. New resumed/skip edges
-   * are visited before publishing the checked graph, including backedges.
-   * Unknown local destinations remain explicit incomplete boundaries. */
-  propagatepolicy: method = .void
-    arg seeds = .int[], roots = .int[]
-    states = .int[]; expanded = .int[]; workpoints = .int[]
-    i = .int; id = .int; row = .int; destination = .int; incoming = .int; cursor = .int
-    item = .lltarget..record; target = dereference _owner
-    nodes = _projected[0]
-    if _bytelimit - _bytes < 192 then do; call reject('limit','LL_RESOURCE_LIMIT: target.cfg policy worklist'); return; end
-    if nodes > (_bytelimit - _bytes - 192) <idiv> 32 then do; call reject('limit','LL_RESOURCE_LIMIT: target.cfg policy worklist'); return; end
-    if reserve(nodes * 32 + 192,nodes) = 0 then return
-    do i = 1 to nodes; states[i] = 0; expanded[i] = 0; end
-    do i = 2 to roots[0]
-      if reserve(0,1) = 0 then return
-      id = roots[i]
-      if id > 0 then do; states[id] = 1; workpoints[workpoints[0] + 1] = id; end
-    end
-    cursor = 1
-    do while cursor <= workpoints[0]
-      if reserve(0,1) = 0 then return
-      id = workpoints[cursor]; cursor = cursor + 1
-      incoming = states[id] = 2 | seeds[id]
-      if incoming & expanded[id] = 0 then do
-        expanded[id] = 1; item = target.at(id)
-        if item.kind() = 'instruction' then call policyproducers(item,seeds[id])
-        if _status <> 'building' then return
-      end
-      row = _stagefirst[id]
-      do while row > 0
-        if reserve(0,1) = 0 then return
-        destination = _to[row]
-        if destination > 0 then do
-          if states[destination] < incoming + 1 then do
-            states[destination] = incoming + 1
-            if workpoints[0] >= nodes * 2 then do; call reject('limit','LL_RESOURCE_LIMIT: target.cfg policy worklist'); return; end
-            workpoints[workpoints[0] + 1] = destination
-          end
-        end
-        row = _stagenext[row]
-      end
-    end
-    return
-  resumepaths: method = .void
-    arg id = .int, role = .string, phase = .string, name = .string, exposure = .string, asynchronous = .int, policyinstallation = 0, callbackorigin = 0, callcauseordinal = 0, continuations = -1
-    if asynchronous then do
-      exposure = exposure || '-async'
-      /* An interrupt after a branch resumes its selected successor, not the
-       * lexical next instruction. Preserve every normal successor alternative. */
-      row = _stagefirst[id]; stop = _stagelast[id]
-      do while row > 0
-        if reserve(0,1) = 0 then return
-        following = _stagenext[row]
-        if _roles[row] = 'normal' & _to[row] > 0 then call stage(id,_to[row],role,phase,'','',name,1,'',exposure,asynchronous,policyinstallation,callbackorigin,callcauseordinal,continuations)
-        if row = stop then leave
-        row = following
-      end
-    end
-    else do
-      successor = _next[id]
-      if successor > 0 then call stage(id,successor,role,phase,'','',name,1,'',exposure,asynchronous,policyinstallation,callbackorigin,callcauseordinal,continuations)
-    end
-    return
-  /** Project one canonical boundary and its lexical cold-region duties. */
   edgerow: method = .lltargetcfg..edge
     arg row = .int, projected = .int, ordinal = .int, destblock = .int
     target = dereference _owner; id = _from[row]; destination = _to[row]; item = target.at(id)
@@ -911,196 +465,27 @@ graph: class
     end
     if regioncomplete = 0 then do; regionexits = ''; assembler setattrs coldactions,0; end
     return .lltargetcfg..edge(row,id,projected,_block[id],item.procedureid(),_roles[row],ordinal,destblock,_bounds[row],_boundids[row],_signals[row],_phases[row],_known[row],_reasons[row],_exposures[row],destination,_asynchronous[row],strip(regionexits),regioncomplete,regionreason,coldactions,_edgeinstall[row],_edgecallbacks[row],_edgecallcauses[row])
-  /** Append each distinct whole path once. No tag-wise meet invents a
-   * handler/save combination, and every comparison/copy consumes this budget. */
-  addpolicypoint: method = .int
-    arg operation = .int, state = .policystate
-    cursor = _policyheads[operation]; key = state.key()
-    do while cursor > 0
-      previous = _policystates[cursor]
-      if reserve(0,previous.tags() + previous.saves() + 1) = 0 then return 0
-      if previous.key() == key then return cursor
-      cursor = _policynext[cursor]
-    end
-    if reserve(state.bytes() + length(key) + 32,state.tags() + state.saves() + 1) = 0 then return 0
-    cursor = _policystates[0] + 1; _policystates[cursor] = state; _policypoints[cursor] = operation; _policynext[cursor] = 0
-    if _policylasts[operation] > 0 then _policynext[_policylasts[operation]] = cursor
-    else _policyheads[operation] = cursor
-    _policylasts[operation] = cursor
-    if state.reason() <> '' then _policyexact[state.function()] = 0
-    return cursor
-  addedgepolicy: method = .int
-    arg edgeid = .int, state = .policystate
-    cursor = _edgepolicyheads[edgeid]; key = state.key()
-    do while cursor > 0
-      previous = _edgepolicystates[cursor]
-      if reserve(0,previous.tags() + previous.saves() + 1) = 0 then return 0
-      if previous.key() == key then return cursor
-      cursor = _edgepolicynext[cursor]
-    end
-    if reserve(state.bytes() + length(key) + 16,state.tags() + state.saves() + 1) = 0 then return 0
-    cursor = _edgepolicystates[0] + 1; _edgepolicystates[cursor] = state; _edgepolicynext[cursor] = 0
-    if _edgepolicylasts[edgeid] > 0 then _edgepolicynext[_edgepolicylasts[edgeid]] = cursor
-    else _edgepolicyheads[edgeid] = cursor
-    _edgepolicylasts[edgeid] = cursor; _edgepossible[edgeid] = 1
-    return cursor
-  tagindex: method = .int
-    arg name = .string
-    do i = 1 to _tags[0]
-      if reserve(0,1) = 0 then return 0
-      if _tags[i] == name then return i
-    end
-    return 0
-  policytransfer: method = .lltargetcfg..policystate
-    arg operation = .int, incoming = .policystate
-    result = incoming.copy(); source = dereference _owner; profile = dereference _profile
-    item = source.at(operation); catalog = .llrxascatalog..catalog()
-    if result.reason() <> '' | item.kind() <> 'instruction' then return result
-    if profile.premise() = 'canonical' then do
-      if profile.callbackpolicyunknown(operation) then call result.unknown('target.cfg.policy.callback.write.unknown')
-      if reserve(0,1) = 0 then return result
-      /* The canonical producer emits policy actions only for POLICY_WRITE.
-       * A possible callback policy mutation above remains independently unknown. */
-      if (catalog.signalproperties(item.opcode()) <idiv> 8) % 2 = 0 then return result
-    end
-    view = profile.instruction(operation)
-    do ordinal = 1 to view.actions()
-      action = view.action(ordinal)
-      if action.kind() = 'callback' & profile.premise() <> 'canonical' then call result.unknown('target.cfg.policy.independent.callback.unknown')
-      if action.kind() <> 'policy' then iterate
-      effect = action.policyeffect(); name = '*'; value = action.literal()
-      if action.sourcekind() = 'literal' & value.kind() = 'S' then name = upper(value.text())
-      tag = tagindex(name)
-      if name <> '*' & (wordpos(name,catalog.programdefaultsignals()) = 0 | (name = 'KILL' & wordpos(effect as .string,'5 6') = 0)) then do
-        call result.unknown('target.cfg.policy.invalid.signal.instruction'); return result
-      end
-      if tag = 0 | name = '*' | effect = 0 | effect = 15 | action.certainty() <> 'must' | action.path() = 'failure' then do
-        call result.unknown('target.cfg.policy.dynamic.tag.or.effect'); return result
-      end
-      if effect = 12 then call result.push(tag,operation)
-      else if effect = 13 then do
-        if result.pop(tag) = 0 then do; call result.unknown('target.cfg.policy.pop.without.source.save'); return result; end
-      end
-      else call result.install(tag,operation)
-    end
-    return result
-  policyedgeaccepts: method = .int
-    arg row = .int, state = .policystate
-    i = .int
-    if state.reason() <> '' then return 1
-    if _roles[row] = 'normal' | _roles[row] = 'table' | _bounds[row] = 'instruction-self-error' then return 1
-    if _edgeinstall[row] = 0 & wordpos(_exposures[row],'inherited inherited-async program-default-ignore program-default-ignore-async') = 0 then return 1
-    names = translate(_signals[row],' ','|')
-    if _signals[row] = '*' then do
-      /* Unauthored names retain their inherited parameter. */
-      if _edgeinstall[row] = 0 then return 1
-      do i = 1 to state.tags()
-        if reserve(0,1) = 0 then return 0
-        if state.installation(i) = _edgeinstall[row] then return 1
-      end
-      return 0
-    end
-    do i = 1 to words(names)
-      tag = tagindex(word(names,i)); installation = 0
-      if tag > 0 then installation = state.installation(tag)
-      if installation = _edgeinstall[row] then return 1
-    end
-    return 0
-  correlatepolicy: method = .void
-    arg first = .int[]
-    source = dereference _owner; profile = dereference _profile; catalog = .llrxascatalog..catalog()
-    state = .policystate; incoming = .policystate; outgoing = .policystate; selected = .policystate
-    item = .lltarget..record; installed = .lltarget..record
-    ignored = .int; tag = .int; row = .int; head = .int; id = .int; f = .int; i = .int; ordinal = .int
-    name = .string; view = .lltargettransfer..instruction; action = .lltargettransfer..action; value = .lltarget..operand
-    /* Stable tag order is the first canonical policy-source occurrence. */
-    do i = 1 to _policynames[0]
-      name = _policynames[i]
-      if name = '*' | tagindex(name) > 0 then iterate
-      if reserve(length(name) + 16,1) = 0 then return
-      _tags[_tags[0] + 1] = name
-    end
-    if reserve(0,1) = 0 then return
-    /* Canonical tags were admitted above from the same native source/literal
-     * decoder. Independently supplied action streams still discover theirs. */
-    if profile.premise() <> 'canonical' then do
-      do i = 1 to source.records()
-        item = source.record(i)
-        if item.kind() = 'procedure' then iterate
-        view = profile.instruction(item.id())
-        do ordinal = 1 to view.actions()
-          if reserve(0,1) = 0 then return
-          action = view.action(ordinal); value = action.literal()
-          if action.kind() <> 'policy' | action.sourcekind() <> 'literal' | value.kind() <> 'S' then iterate
-          name = upper(value.text())
-          if name = '*' | tagindex(name) > 0 then iterate
-          if reserve(length(name) + 16,1) = 0 then return
-          _tags[_tags[0] + 1] = name
-        end
-      end
-    end
-    if reserve(_from[0] * 8,_from[0]) = 0 then return
-    do row = 1 to _from[0]; _edgepossible[row] = 0; end
-    do f = 2 to first[0]
-      if first[f] = 0 then iterate
-      state = .policystate(f,_tags[0]); ignored = addpolicypoint(first[f],state)
-      if _status <> 'building' then return
-    end
-    head = 1
-    do while head <= _policystates[0]
-      id = _policypoints[head]; incoming = _policystates[head]; head = head + 1
-      if reserve(incoming.bytes(),incoming.tags() + incoming.saves() + 1) = 0 then return
-      outgoing = policytransfer(id,incoming); item = source.at(id); row = _stagefirst[id]
-      do while row > 0
-        if reserve(incoming.bytes(),incoming.tags() + incoming.saves() + 1) = 0 then return
-        selected = incoming.copy()
-        if _roles[row] = 'normal' | _roles[row] = 'table' | _asynchronous[row] | _phases[row] = 'after' then selected = outgoing.copy()
-        if _bounds[row] = 'instruction-self-error' then selected = incoming.copy()
-        if _phases[row] = 'partial' | _phases[row] = 'unknown' then do
-          if incoming.key() <> outgoing.key() then call selected.unknown('target.cfg.policy.failure.phase.unproved')
-        end
-        /* Source POP failure has no successful continuation. It never uses
-         * an inherited save stack even when inherited policy is unknown. */
-        feasible = 1
-        if wordpos(outgoing.reason(),'target.cfg.policy.pop.without.source.save target.cfg.policy.invalid.signal.instruction') > 0 & (_roles[row] = 'normal' | _asynchronous[row]) then feasible = 0
-        if feasible & policyedgeaccepts(row,selected) then do
-          if _edgeinstall[row] > 0 & selected.reason() = '' then do
-            installed = source.at(_edgeinstall[row]); effect = catalog.policyeffect(installed.opcode())
-            if wordpos(effect as .string,'7 9 14') > 0 then do
-              tag = tagindex(_signals[row])
-              if tag > 0 then call selected.unwind(selected.marker(tag))
-            end
-          end
-          ignored = addedgepolicy(row,selected)
-          if _status <> 'building' then return
-          if _to[row] > 0 then ignored = addpolicypoint(_to[row],selected)
-          if _status <> 'building' then return
-        end
-        row = _stagenext[row]
-      end
-    end
-    return
   run: method = .void
     if _status <> 'building' then return
     i = .int; j = .int; n = .int; id = .int; f = .int; row = .int; ordinal = .int; dest = .int; code = .int
-    resources = .int; bit = .int; obligations = .int; overlap = .int
+    resources = .int; bit = .int; obligations = .int; overlap = .int; cold = .int; effect = .int; b = .int
+    value = .lltarget..operand; normalrole = .string
     phase = .string; signalname = .string; role = .string; reason = .string; known = .int
     body = .lltarget..body; item = .lltarget..record; field = .lltarget..operand
     action = .lltargettransfer..action; ref = .lltargettransfer..refview
     fn = .llir..function; point = .llir..opdraft; result = .llir..opview
     blocks = .llir..block[]; functions = .llir..function[]; first = .int[]; last = .int[]
-    policyseeds = .int[]
     if _worklimit < 1 | _bytelimit < 1 then do; call reject('limit','LL_RESOURCE_LIMIT: target.cfg budgets'); return; end
     if <refvalid>(_owner) = 0 | <refvalid>(_profile) = 0 then do; call reject('invalid','LL_TARGET_OWNER: expired CFG input'); return; end
     target = dereference _owner; profile = dereference _profile
     if target.valid() = 0 | profile.matches(_owner) = 0 then do; call reject('invalid','LL_TARGET_OWNER: CFG profile mismatch'); return; end
+    _phase = 'projection-inventory'
     _revision = target.identity(); _profileid = profile.identity(); source_ref = target.ir(); source = dereference source_ref; store_ref = source.storage(); store = dereference store_ref
     if source.operations() > (_bytelimit - _bytes) <idiv> 512 then do; call reject('limit','LL_RESOURCE_LIMIT: target.cfg projection'); return; end
     if reserve(source.operations() * 512 + source.blocks() * 16 + source.functions() * 48,source.operations() + source.blocks() + source.functions()) = 0 then return
     if reserve(source.operations() * 8 + 64,source.operations()) = 0 then return
     do i = 1 to source.operations()
       _projected[i] = 0; _block[i] = 0; _next[i] = 0; _stagefirst[i] = 0; _stagelast[i] = 0
-      policyseeds[i] = 0; _policyheads[i] = 0; _policylasts[i] = 0
     end
     do i = 1 to source.operations() + 1; _outfirst[i] = 0; _outlast[i] = 0; _outcount[i] = 0; end
     do i = 1 to source.blocks(); _group[i] = 0; end
@@ -1109,7 +494,7 @@ graph: class
     fn = builder.function('$target.catalogue',schema.voidtype()); sentinel = fn.block('catalogue'); call sentinel.returnvoid(origin)
     do n = 1 to target.procedures()
       body = target.procedure(n); f = body.functionid(); fn = builder.function(body.name(),schema.voidtype()); functions[f] = fn
-      _normal[f] = target.normalcfgcomplete(f); _exceptional[f] = 1; _async[f] = 1; _local[f] = _normal[f]; _localreason[f] = ''; _policyexact[f] = 1; first[f] = 0; last[f] = 0
+      _normal[f] = target.normalcfgcomplete(f); _exceptional[f] = profile.premise() <> 'canonical'; _async[f] = profile.premise() <> 'canonical'; _local[f] = _normal[f]; _localreason[f] = ''; _terminaldefault[f] = profile.defaulthalt(f); first[f] = 0; last[f] = 0
       do j = 1 to body.records()
         if reserve(0,1) = 0 then return
         item = body.record(j)
@@ -1125,24 +510,37 @@ graph: class
         _normal[f] = 0; _exceptional[f] = 0; _async[f] = 0; _local[f] = 0
       end
     end
+    /* Retain authored local handler entries once. The VM selects delivery;
+     * ordinary analysis does not enumerate potential fault sites or histories. */
+    _phase = 'cold-entry-inventory'
     catalog = .llrxascatalog..catalog()
     do n = 1 to target.procedures()
       body = target.procedure(n); f = body.functionid()
       do j = 1 to body.records()
         if reserve(0,1) = 0 then return
-        item = body.record(j); id = item.id()
+        item = body.record(j)
         if item.kind() <> 'instruction' then iterate
         code = item.opcode()
-        /* A typed effect can describe pending-bit control without changing
-         * the structural handler table. Only POLICY_WRITE installs policy. */
-        if (catalog.signalproperties(code) <idiv> 8) % 2 then do
-          name = policyname(item)
-          if reserve(32 + length(name),1) = 0 then return
-          p = _policyops[0] + 1; _policyops[p] = id; _policyfunction[p] = f; _policynames[p] = name
-          if catalog.policyeffect(code) = 15 then _local[f] = 0
+        if _terminaldefault[f] & catalog.callbackobligations(code) <> 0 then do
+          if reserve(0,target.procedures() * 3 + catalog.callcauses(code) + 1) = 0 then return
+          if profile.callbackpolicyunknown(item.id()) then _terminaldefault[f] = 0
         end
+        if (catalog.signalproperties(code) <idiv> 8) % 2 = 0 then iterate
+        effect = catalog.policyeffect(code)
+        if effect <> 5 & effect <> 6 then _terminaldefault[f] = 0
+        if effect = 15 then do; _local[f] = 0; _localreason[f] = 'signal.local.installation.unproved'; iterate; end
+        if effect <> 7 & effect <> 9 & effect <> 14 then iterate
+        dest = 0
+        do ordinal = 1 to item.operands()
+          value = item.operand(ordinal)
+          if value.kind() = 'L' then do; dest = resolveblock(target.labelblock(f,value.text())); leave; end
+        end
+        if dest = 0 then do; _local[f] = 0; _localreason[f] = 'signal.local.target.unknown'; iterate; end
+        if reserve(16,1) = 0 then return
+        cold = _coldentries[0] + 1; _coldentries[cold] = dest; _coldinstallers[cold] = item.id()
       end
     end
+    _phase = 'edge-staging'
     do n = 1 to target.records()
       if reserve(0,1) = 0 then return
       item = target.record(n); id = item.id(); f = item.procedureid()
@@ -1153,7 +551,7 @@ graph: class
         iterate
       end
       op = source.operation(id); code = item.opcode(); arity = lltarget..normalsuccessors(code)
-      if arity = -2 then do
+      if arity = -2 & target.tablesite(id) = 0 then do
         call stage(id,0,'unknown','unknown','normal-target',id as .string,'',0,'normal.successor.unknown'); _normal[f] = 0
       end
       else if op.successors() > 0 then do
@@ -1162,7 +560,11 @@ graph: class
           if dest = 0 then do
             call stage(id,0,'unknown','none','normal-target',id || '.' || ordinal,'',0,'normal.target.unavailable'); _normal[f] = 0
           end
-          else call stage(id,dest,'normal')
+          else do
+            normalrole = 'normal'
+            if target.tablesite(id) > 0 & ordinal <= target.tablecases(id) then normalrole = 'table'
+            call stage(id,dest,normalrole)
+          end
         end
       end
       else if arity = -1 | lltarget..normalfallthrough(code) then do
@@ -1173,34 +575,15 @@ graph: class
       end
       else call stage(id,0,'terminal','none','departure',id as .string)
       if profile.premise() = 'canonical' then do
-        if catalog.callinvokes(code) then call callcausepaths(item)
-        aggregate = 1
-        if catalog.callinvokes(code) then aggregate = catalog.callcausestate(code) <> 'known'
-        if catalog.signalstate(code) <> 0 & aggregate then do
-          phase = word('none before after partial unknown',catalog.signalphase(code) + 1)
-          if catalog.signalproperties(code) <idiv> 64 % 2 then do
-            call stage(id,0,'terminal',phase,'instruction-self-error',id as .string,catalog.signalnames(code))
-            if catalog.signalsource(code) <> 1 then do
-              names = raisednames(item)
-              if names <> '' then call signalpaths(item,phase,names)
-            end
-          end
-          else call signalpaths(item,phase,raisednames(item))
-          if profile.defaulthalt(f) = 0 then _exceptional[f] = 0
+        /* Authored SIGNAL remains an observable explicit control boundary.
+         * Implicit failures and ambient checkpoints are owned by the VM. */
+        /* STATIC_NAMES_TERMINAL also describes policy-name validation.
+         * Only a dynamic primary request denotes an authored event here. */
+        if (catalog.signalproperties(code) <idiv> 64) % 2 & (catalog.signalsource(code) = 2 | catalog.signalsource(code) = 3) then do
+          if _terminaldefault[f] then call stage(id,0,'terminal','before','authored-signal-terminal',id as .string,raisednames(item))
+          else call stage(id,0,'unwind','before','authored-signal',id as .string,raisednames(item),0,'signal.authored.destination.unproved')
+          _exceptional[f] = 0
         end
-        /* A finalizer/native hook can queue a signal during this operation
-         * even when its intrinsic contract is NONE. Its names and checkpoint
-         * are unknown; an ambient after-operation interrupt is a distinct
-         * producer and cannot stand in for these synchronous alternatives. */
-        if profile.callbackobligations(id) <> 0 then do
-          /* This exact whole-operation inventory, including UNKNOWN, is the
-           * same public resource-route premise used by native flow. It says
-           * nothing about pointee values or absence of queued interrupts. */
-          policyseeds[id] = profile.callbackpolicyunknown(id)
-          call signalpaths(item,'unknown','*',0,1,policyseeds[id])
-        end
-        if catalog.flow(code) <> 3 then call signalpaths(item,'after','*',1)
-        if profile.defaulthalt(f) = 0 then _async[f] = 0
       end
       else do
         view = profile.instruction(id)
@@ -1232,12 +615,7 @@ graph: class
         end
       end
     end
-    if profile.premise() = 'canonical' then do
-      call propagatepolicy(policyseeds,first)
-      if _status <> 'building' then return
-    end
-    call correlatepolicy(first)
-    if _status <> 'building' then return
+    _phase = 'point-materialization'
     do n = 1 to target.records()
       item = target.record(n); id = item.id(); f = item.procedureid()
       if f < 2 | item.kind() = 'procedure' then iterate
@@ -1254,8 +632,13 @@ graph: class
     if builder.error() <> '' then do; call reject('invalid',builder.error()); return; end
     _ir = builder.finish()
     if _ir.error() <> '' then do; call reject('invalid',_ir.error()); return; end
+    _phase = 'edge-projection'
     _edges = .llirgraph..edgeprofile(reference _ir,_worklimit - _work,_bytelimit - _bytes)
     ordinals = .int[]
+    do b = 1 to _ir.blocks(); _coldblocks[b] = 0; end
+    do cold = 1 to _coldentries[0]
+      b = _block[_coldentries[cold]]; call _edges.putroot(b); _coldblocks[b] = 1
+    end
     do i = 1 to _ir.operations(); ordinals[i] = 0; end
     do row = 1 to _from[0]
       id = _from[row]; projected = _projected[id]; ordinal = 0; dest = 0
@@ -1283,6 +666,7 @@ graph: class
     end
     if _edges.seal() = 0 then do; call reject(_edges.status(),_edges.message()); return; end
     _work = _work + _edges.usedwork(); _bytes = _bytes + _edges.usedbytes()
+    _phase = 'graph-index'
     _index = .llirgraph..index.typed(reference _ir,reference _edges,_worklimit - _work,_bytelimit - _bytes)
     if _index.status() <> 'ok' then do; call reject(_index.status(),_index.message()); return; end
     _work = _work + _index.usedwork(); _bytes = _bytes + _index.usedbytes(); _status = 'ok'
@@ -1389,11 +773,6 @@ graph: class
   localcomplete: method = .int
     arg functionid = .int
     call require(); return _normal[functionid] & _local[functionid]
-  /** Exact policy/path correlation is independent of conservative local
-   * destination coverage. Zero never means that no policy is installed. */
-  policycorrelationcomplete: method = .int
-    arg functionid = .int
-    call require(); return _policyexact[functionid]
   /** Entry-read normalization uses a may-read proof over this complete local
    * supergraph. All inherited, resumed and unknown outward effects remain on
    * their existing edges; value/origin/binding completeness belongs to flow. */
@@ -1408,62 +787,26 @@ graph: class
       return 'signal.local.destinations.unproved'
     end
     return ''
-  /** Query completeness at a source point without upgrading function facts. */
-  /** Full correlated alternatives; zero alternatives denotes unreachable.
-   * Inherited handler entries are symbolic inputs even on proved paths. */
-  policyeffect: method = .int
-    arg operation = .int, tag = .string
-    call checksource(operation); profile = dereference _profile; view = profile.instruction(operation); result = 0
-    do i = 1 to view.actions()
-      action = view.action(i); value = action.literal()
-      if action.kind() <> 'policy' | action.sourcekind() <> 'literal' | value.kind() <> 'S' then iterate
-      if upper(value.text()) == upper(tag) then result = action.policyeffect()
-    end
-    return result
-  policytag: method = .string
+  /** Retained cold ingress is an independent input, never a delivery edge
+   * from its installer. Ordinals retain the exact authored installation. */
+  coldentries: method = .int
+    call require(); return _coldentries[0]
+  coldentry: method = .int
     arg ordinal = .int
     call require()
-    if ordinal < 1 | ordinal > _tags[0] then call bad('LL_TARGET_CFG: policy tag ordinal')
-    return _tags[ordinal]
-  policytagid: method = .int
-    arg tag = .string
-    call require(); name = upper(tag)
-    do i = 1 to _tags[0]; if _tags[i] == name then return i; end
-    return 0
-  policiesat: method = .int
-    arg operation = .int
-    call checksource(operation)
-    if operation = 0 then call bad('LL_TARGET_CFG: policy point requires a source record')
-    cursor = _policyheads[operation]; count = 0
-    do while cursor > 0; count = count + 1; cursor = _policynext[cursor]; end
-    return count
-  policyat: method = .lltargetcfg..policyfact
-    arg operation = .int, ordinal = 1
-    call checksource(operation)
-    if operation = 0 then call bad('LL_TARGET_CFG: policy point requires a source record')
-    cursor = _policyheads[operation]
-    do i = 2 to ordinal; if cursor > 0 then cursor = _policynext[cursor]; end
-    if cursor = 0 | ordinal < 1 then call bad('LL_TARGET_CFG: policy point alternative')
-    return .policyfact(reference self,_policystates[cursor])
-  policieson: method = .int
-    arg edgeid = .int
-    checked = edge(edgeid); count = 0
-    if edgeid > _edgepolicyheads[0] then return 0
-    cursor = _edgepolicyheads[edgeid]
-    do while cursor > 0; count = count + 1; cursor = _edgepolicynext[cursor]; end
-    return count
-  policyon: method = .lltargetcfg..policyfact
-    arg edgeid = .int, ordinal = 1
-    checked = edge(edgeid); cursor = 0
-    if edgeid <= _edgepolicyheads[0] then cursor = _edgepolicyheads[edgeid]
-    do i = 2 to ordinal; if cursor > 0 then cursor = _edgepolicynext[cursor]; end
-    if cursor = 0 | ordinal < 1 then call bad('LL_TARGET_CFG: policy edge alternative')
-    return .policyfact(reference self,_edgepolicystates[cursor])
+    if ordinal < 1 | ordinal > _coldentries[0] then call bad('LL_TARGET_CFG: cold entry ordinal')
+    return _coldentries[ordinal]
+  coldinstaller: method = .int
+    arg ordinal = .int
+    checked = coldentry(ordinal); return _coldinstallers[ordinal]
+  coldroot: method = .int
+    arg block = .int
+    call require()
+    if block < 1 | block > _coldblocks[0] then call bad('LL_TARGET_CFG: cold block ordinal')
+    return _coldblocks[block]
   edgefeasible: method = .int
     arg edgeid = .int
-    checked = edge(edgeid)
-    if edgeid > _edgepossible[0] then return 1
-    return _edgepossible[edgeid]
+    checked = edge(edgeid); return 1
   /** Resolve an edge's ordinal through this exact checked profile/source.
    * Unattributed edges return an invalid cause fact, not an inferred allocator
    * or provider cause. Replacing the owner expires both graph and cause fact. */

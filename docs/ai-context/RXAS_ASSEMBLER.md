@@ -218,12 +218,15 @@ Owned locals begin semantically dirty on every normal procedure entry, even
 when recycled storage contains physical bytes. A defined component with
 unknown contents is distinct from dirty entry-dependent state. Argument
 binding borrows the caller's availability and never initializes a dirty actual.
-Whole register return observes the transported components; a dirty returned
-component needs the standard diagnostic/clear or an explicit unproved result.
+Whole register return transports components; the caller's typed use observes
+them. A dirty observed component needs the standard diagnostic/clear or an
+explicit unproved result.
 Shared normalization clears only proved dirty reads at the owning entry.
-Canonical policy target unions establish destination coverage, not feasible
-policy paths; until the correlated policy-state worklist proves those paths,
-normalization retains such input with `signal.policy.path.state.unproved`.
+Shared Level L normalization uses bounded normal control, retained handler cold
+entries and scoped handler may-read effects. It does not enumerate exact policy
+or saved-handler histories. Relevant unresolved values, bindings and physical
+owners remain unknown; an unavailable implicit-signal route census alone does
+not invalidate an independently proved normal value or owned-entry observation.
 
 ```c
 // Example buffer size handling in gen_instr()
@@ -1065,8 +1068,8 @@ in the shared baseline.
 |---|---|---|
 | `lltarget` and target IO | Checked owned records, truthful source identity, `.entry`, `.inlinedprivate`, diagnostic frames and executable regions/ranges/phased exits. Owned local extent excludes the borrowed private-global suffix. Region ancestry, half-open ranges and action ordering are validated before publication. | `target-cold-metadata`, `target-program-defaults`, `io-service` |
 | `lltargettransfer..profile` | Canonical typed references and ordered component/flag/context/policy/callback effects. Numeric reads and writes are separate. Terminal signal-instruction misuse is distinct from a requested catchable event. Cleanup-only finalizers and ABI-3 numeric synchronization are not Rexx callbacks. | `target-transfer-cfg`, `target-canonical-flow`, `target-activation-abi` |
-| `lltargetcfg..graph` | Normal/table/call/return/signal/resume/unwind/terminal and explicit unknown paths, checked handler/save owners, correlated policy alternatives and feasible edges. Cold edges name crossed lexical regions and phase-active actions. | `target-cfg`, `target-signal-cfg`, `target-generic-flow` |
-| `lltargetflow..analyse` | Separate slot/active/base/entry/storage identities; published subvalues and individual flags; conversion dependencies, aliases, ownership, reference lifetimes and liveness. `policiesat/policyat` and `policieson/policyon` retain whole handler/save-stack alternatives. `conversionat/conversionon` check captured source component/context identities. | `target-flow`, `target-generic-flow`, `target-binding-recipe`, `target-site-facets` |
+| `lltargetcfg..graph` | Bounded normal/table/call/return control, owner-qualified retained handler cold roots and authored SIGNAL terminal/unwind boundaries. Generic indexing includes cold ingress; independent operational profiles retain their explicit event edges. Static region/exit metadata preserves real cold-cleanup duties without per-origin implicit routing or saved-history enumeration. | `target-cfg`, `target-signal-cfg`, `target-generic-flow` |
+| `lltargetflow..analyse` | Separate slot/active/base/entry/storage identities; published subvalues and individual flags; conversion dependencies, aliases, ownership, reference lifetimes and liveness. Cold roots receive independent incoming state; scoped handler reads and returning-handler writes preserve relevant observations and normal continuations. Whole-policy/save-stack query APIs and their flow forwarders are retired; unavailable information is unknown. `conversionat/conversionon` check captured source component/context identities. | `target-flow`, `target-generic-flow`, `target-binding-recipe`, `target-site-facets` |
 | `lltargetsummary..analyse` | Direct/transitive may/must/unknown procedure effects, finite normal-return existence, independent call layout and storage footprints. `outwardeffect` describes an actual retained call after normal return. `contextrestoration` reports changed fields, literal/saved GET/SET choices, ordinary return sites and potential cold edges; it grants no CALL deletion permission. Cold actions contribute edge effects, not reads at metadata declarations. | `target-summary`, `target-context-restoration`, `target-execution-context` |
 | `lltargetnormalize..normalize/explicit/bindings/placement` | Atomic owned-local dirty-read clear/warnings, original-layout explicit-index decoding, and canonical compound borrowed-binding lowering. `bindings` selects multi-step g/a1+ UNLINK recipes by typed effects, preserves ordered scalar capture and field/setter behavior, and leaves unrelated catchable fused instructions intact. Shared `placement` checks reachable ordinary child and feasible signal-handler physical observers, optionally reusing exact flow. Checked main and its private exact descendants use a closed source call/handler inventory, including ancestor-installed handlers, without solving inherited destinations; signal CFG/cleanup uncertainty remains separate. Exposed/additional ingress, initializers and unclosed callback/foreign routes retain unknown. Unknown, invalid and exhausted requests retain the exact input. | `foundation-normalize`, `target-normalization-site`, `target-normalization-preservation` |
 | `lltargetremap` | Checked typed register/reference/source/metadata relocation, exact module/global providers, affine register growth and `mapping.banks(function,prefix,suffix)` for an owned prefix plus borrowed suffix. Bank mapping preserves argument-relative addressed references; packed windows still require a separate call-layout proof. Generic same-activation event correspondence is independent of inlining admission. | `target-module-remap`, `target-bank-remap`, `target-cold-metadata`, `target-correspondence` |
@@ -1222,6 +1225,11 @@ from an alias that is merely possible. The same component-write helper owns
 fresh queries and cached-query revalidation. Exact private-local identities and
 the existing dynamic/reference effect model remain separate. The
 `entry_alias_runtime` optimized/unoptimized regression covers this boundary.
+Native sparse-storage diagnostics can report an exact symbolic SITE without
+resolving its physical pointee or proving it disjoint from BASE storage. Full
+COPY and other resource/lifetime operations conservatively invalidate such
+dynamic identity proofs even without Rexx callbacks; this is an existing native
+precision limit, not a change to the VM's pointer table.
 
 The [maintainability review](../planning/release-1/optimization-maintainability-and-fusion-ownership.md)
 describes the existing fact/proof/typed-plan/transaction interfaces and proposed

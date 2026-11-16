@@ -6,6 +6,13 @@ import llrxasinput
 import llrxasoutput
 import lltargetcleanup
 import lltarget
+import llir
+import llrxascatalog
+import lltargettransfer
+import lltargetcfg
+import lltargetremap
+import llgraphobserve
+import llrxas
 
 main: procedure = .int expose checks failures
   checks = 0; failures = 0; nl = '0a'x
@@ -93,6 +100,7 @@ main: procedure = .int expose checks failures
   call check(valid.status() = 'changed' & first.output().text() == text,'valid request after refusals preserves earlier owned result')
   call typedattributechecks(engine,nl)
   call metadatachecks(engine,nl)
+  call tablechecks(engine,nl)
   say 'RXAS_OPT_SERVICE|checks=' || checks || '|failures=' || failures
   return failures
 
@@ -101,6 +109,240 @@ check: procedure = .void expose checks failures
   checks = checks + 1
   if condition then return
   failures = failures + 1; say 'FAIL|' || label
+  return
+
+/** Independent table graph: two ordered cases plus lexical miss per family.
+ * Dispatch operands are unknown formal values; no case may be pruned merely
+ * because another case was encountered first. All physical labels are unique. */
+tablesource: procedure = .string
+  arg nl = .string
+  names = .string[]; names[1] = 'exact'; names[2] = 'padded'; names[3] = 'integer'
+  opnames = .string[]; opnames[1] = 'jumps'; opnames[2] = 'jumpr'; opnames[3] = 'jumpi'
+  algorithms = .string[]; algorithms[1] = 'openhash'; algorithms[2] = 'acph'; algorithms[3] = 'linear'
+  firstkeys = .string[]; firstkeys[1] = '"A"'; firstkeys[2] = '"A   "'; firstkeys[3] = '-7'
+  secondkeys = .string[]; secondkeys[1] = '"A "'; secondkeys[2] = '"B"'; secondkeys[3] = '42'
+  source = '.globals=0' || nl || 'main() .locals=1 .entry=program-default' || nl
+  source = source || 'load r0,99' || nl || 'br main_done' || nl || 'main_done:' || nl || 'ret 0' || nl
+  i = .int
+  do i = 1 to names[0]
+    name = names[i]
+    source = source || name || '() .locals=0 .expose=tablefixture.' || name || nl || '.jtable Route ' || algorithms[i] || nl || 'br ' || name || '_dispatch' || nl
+    if i == 1 then source = source || 'Route:' || nl
+    source = source || name || '_first: .jcase rOuTe ' || firstkeys[i] || nl
+    if i == 1 then source = source || '.srcstep 71 71 17 "table.fixture" 1 1 11 "table cases"' || nl
+    source = source || 'ret ' || (i * 10 + 1) || nl
+    source = source || name || '_second: .jcase Route ' || secondkeys[i] || nl || 'ret ' || (i * 10 + 2) || nl
+    source = source || name || '_dispatch:' || nl || opnames[i] || ' a1,ROUTE' || nl || 'ret ' || (i * 10 + 9) || nl
+  end
+  return source
+
+tablechecks: procedure = .void
+  arg expose engine = .llrxasopt..service, nl = .string
+  model = .lltarget..module; graph = .llir..module
+  source = tablesource(nl); reader = .llrxasinput..reader(); catalog = .llrxascatalog..catalog()
+  parsed = reader.parse(source as .binary,'table.rxas','fixture:tables')
+  call check(parsed.status() = 0,'declared exact/padded/integer tables enter the rich target')
+  if parsed.status() <> 0 then do; say parsed.diagnostic(); return; end
+  model = parsed.result(); graph_ref = model.ir(); graph = dereference graph_ref; image = graph.binary()
+  dispatches = .int[]; misses = .int[]; declarations = 0; cases = 0; route_label = 0; i = .int; j = .int; dispatch = .int
+  item = .lltarget..record; target = .lltarget..record; body = .lltarget..body
+  do i = 1 to model.records()
+    item = model.record(i)
+    if item.kind() == '.jtable' then declarations = declarations + 1
+    if item.kind() == '.jcase' then cases = cases + 1
+    if item.kind() == 'label' then do
+      if llrxas..symbolkey(item.operand(1).text()) == 'route' then route_label = item.id()
+    end
+    if item.kind() \== 'instruction' then iterate
+    ordinal = catalog.tableoperand(item.opcode()); if ordinal == 0 then iterate
+    dispatch = item.id(); dispatches[dispatches[0]+1] = dispatch; body = model.body(item.procedureid())
+    call check(model.normalcfgcomplete(item.procedureid()) & body.normalcfgcomplete(),'declared table supplies complete normal control: ' || item.mnemonic())
+    call check(model.tablecases(dispatch) = 2 & model.tablesite(dispatch) > 0,'bound dispatch owns exactly its two cases and declaration')
+    op = graph.operation(dispatch)
+    call check(op.successors() = 3,'all case successors plus mandatory miss exceed the former binary bound')
+    if op.successors() <> 3 | model.tablecases(dispatch) <> 2 | model.tablesite(dispatch) < 1 then return
+    do j = 1 to 2
+      target = model.at(model.tabletarget(dispatch,j))
+      call check(target.kind() == 'label' & target.procedureid() = item.procedureid(),'case index resolves a same-procedure label record')
+      if target.kind() \== 'label' | target.procedureid() <> item.procedureid() then return
+      call check(op.successor(j) = body.labelblock(target.operand(1).text()),'case successor order agrees with independent declaration order')
+    end
+    miss = model.record(i+1)
+    misses[dispatches[0]] = miss.id()
+    call check(miss.mnemonic() == 'ret' & op.successor(3) = miss.blockid(),'miss is real lexical RET, not another case or invented edge')
+    declaration = model.at(model.tablesite(dispatch)); table_name = item.operand(ordinal)
+    call check(declaration.kind() == '.jtable' & llrxas..symbolkey(declaration.operand(1).text()) == 'route' & llrxas..symbolkey(table_name.text()) == 'route','mixed-case table binding uses canonical symbol identity')
+  end
+  call check(dispatches[0] = 3 & declarations = 3 & cases = 6,'one finite fixture covers all three catalogue-driven dispatch families')
+  if dispatches[0] <> 3 then return
+  call check(route_label > 0,'ordinary Route alias is retained separately from its table declaration')
+  if route_label < 1 then return
+  target = model.at(model.tabletarget(dispatches[1],1)); alias = model.at(route_label)
+  call check(route_label > 0 & alias.addressid() = target.addressid(),'ordinary Route label aliases the first case without becoming the table namespace')
+  rendered = llrxasoutput..render(reference model)
+  call check(rendered.error() == '','declared table/source records render losslessly')
+  if rendered.error() <> '' then return
+  text = rendered.output().text()
+  call check(pos('exact_first: .jcase route "A"',text) > 0 & pos('exact_second: .jcase route "A "',text) > 0,'same-line canonical case labels and exact trailing-space keys survive rendering')
+  call check(pos('.jtable route openhash',text) > 0 & pos('.jtable route acph',text) > 0 & pos('.jtable route linear',text) > 0 & pos('table.fixture',text) > 0,'algorithms and source anchors retain authored data')
+  reparsed = reader.parse(text as .binary,'table-output.rxas','fixture:tables-output')
+  call check(reparsed.status() = 0,'rendered symbolic tables re-enter ordinary rich RXAS')
+  plain = engine.optimise(source as .binary,'table.rxas','fixture:tables',,'none')
+  rich = engine.optimise(source as .binary,'table.rxas','fixture:tables',,'current',1000000,67108864,1000000,,5000000,'layout dead copies assign')
+  call check(plain.status() == 'keep' & rich.status() == 'changed','rich tables permit the independently dead main99/next-hop cleanup')
+  if plain.status() \== 'keep' | rich.status() \== 'changed' then do; say rich.diagnostic(); return; end
+  richtext = rich.output().text()
+  call check(pos(',99',richtext) = 0 & pos('.jcase ',richtext) > 0,'useful cleanup preserves declared dispatch instead of retaining an entire unknown procedure')
+  after = reader.parse(richtext as .binary,'table-cleaned.rxas','fixture:tables-cleaned')
+  call check(after.status() = 0,'cleaned table text remains admissible')
+  selected = .string[]; selected[1] = 'main'; selected[2] = 'exact'; selected[3] = 'padded'; selected[4] = 'integer'
+  filter = .llgraphobserve..focus(); recorder = .llgraphobserve..session(filter,2048,262144)
+  unobserved = lltargetcleanup..cleanup(reference model,selected,1000000,67108864,1000000,,0,'current','layout dead copies assign')
+  observed = lltargetcleanup..cleanup(reference model,selected,1000000,67108864,1000000,reference recorder,0,'current','layout dead copies assign')
+  candidate = unobserved.result(); observedcandidate = observed.result()
+  ordinarytext = llrxasoutput..render(reference candidate); observedtext = llrxasoutput..render(reference observedcandidate)
+  call check(unobserved.status() == 'changed' & observed.status() == unobserved.status() & observed.usedwork() = unobserved.usedwork() & observed.usedbytes() = unobserved.usedbytes() & ordinarytext.error() == '' & observedtext.error() == '' & ordinarytext.output().text() == observedtext.output().text(),'table cleanup observer preserves output and ordinary ledgers')
+  limited = engine.optimise(source as .binary,'table.rxas','fixture:tables',,'current',1,67108864,1000000,,5000000,'layout dead copies assign')
+  call check(limited.status() == 'limit' & limited.output().bytes() = 0 & rich.output().text() == richtext,'table resource refusal publishes nothing and preserves last good output')
+  bad = .string[]
+  bad[1] = changestr('padded_second: .jcase Route "B"',source,'padded_second: .jcase Route "A"')
+  bad[2] = changestr('exact_second: .jcase Route "A "',source,'exact_second: .jcase Route "A"')
+  bad[3] = changestr('jumps a1,ROUTE' || nl,source,'jumps a1,ROUTE' || nl || 'jumpr a1,Route' || nl)
+  bad[4] = changestr('integer_second: .jcase Route 42',source,'integer_second: .jcase Route "42"')
+  bad[5] = changestr('.jtable Route openhash',source,'.jtable Route fancy')
+  bad[6] = changestr('exact_first: .jcase rOuTe',source,'exact_first: .jcase absent')
+  bad[7] = changestr('main_done:' || nl,source,'main_done:' || nl || 'jumps r0,Route' || nl)
+  bad[8] = '.jtable outside linear' || nl || source
+  bad[9] = changestr('exact_first: .jcase',source,'exact_first:' || nl || '.jcase')
+  bad[10] = changestr('jumpi a1,ROUTE' || nl || 'ret 39' || nl,source,'jumpi a1,ROUTE' || nl)
+  do i = 1 to bad[0]
+    refused = reader.parse(bad[i] as .binary,'bad-table.rxas','fixture:table-refusal')
+    call check(refused.status() <> 0,'canonical key/mode/algorithm/context/same-line/miss table refusal: ' || i)
+  end
+  call tabledeclarationchecks()
+  call tableremapchecks(model,dispatches[1],route_label)
+  profile = .lltargettransfer..profile(reference model); cfg = .lltargetcfg..graph(reference model,reference profile)
+  call check(profile.status() == 'ok' & cfg.status() == 'ok','operational CFG admits the same complete table owner')
+  if profile.status() == 'ok' & cfg.status() == 'ok' then call tableoperationalchecks(model,cfg,dispatches,misses)
+  boundedcfg = .lltargetcfg..graph(reference model,reference profile,1,1)
+  call check(boundedcfg.status() == 'limit' & boundedcfg.valid() = 0,'table CFG owner refuses a tiny budget before publishing facts')
+  call check(bin2x(graph.binary()) == bin2x(image),'table roundtrip/remap/refusal checks never mutate the frozen input graph')
+  replacement = reader.parse(('main() .locals=0' || nl || 'ret 0' || nl) as .binary,'replacement.rxas','fixture:table-replacement')
+  if replacement.status() <> 0 then do; call check(0,'independent replacement owner validates'); return; end
+  model = replacement.result()
+  call check(cfg.valid() = 0 & profile.matches(reference model) = 0,'replacing the exact table owner invalidates cached operational edges')
+  call check(rich.output().text() == richtext,'owner replacement preserves the earlier owned table output')
+  return
+
+/** Predeclaration is owned descriptive input, not authority to omit a case.
+ * Mutating the caller's names later must not rewrite a completed inventory. */
+tabledeclarationchecks: procedure = .void
+  variant = .int; ignored = .int; targets = .string[]; fields = .object[]
+  draft = .lltarget..draft; body = .lltarget..bodydraft
+  do variant = 1 to 2
+    draft = .lltarget..draft('table.declaration.' || variant,'fixture:table.declaration',0)
+    at = draft.synthetic('independent declared-case inventory'); body = draft.procedure('main',0,at)
+    targets[1] = 'case_label'; if variant == 2 then targets[1] = 'not_the_case'
+    ignored = body.declaretable('Table',targets)
+    targets[1] = 'changed_after_declaration'
+    call objectarraydrop fields
+    fields[1] = .lltarget..operand.symbol('Table') as .object; fields[2] = .lltarget..operand.symbol('linear') as .object
+    ignored = body.record('.jtable',fields,at)
+    call objectarraydrop fields; fields[1] = .lltarget..operand.symbol('dispatch') as .object; ignored = body.emit('br',fields,at)
+    call objectarraydrop fields; fields[1] = .lltarget..operand.symbol('case_label') as .object; ignored = body.record('label',fields,at)
+    call objectarraydrop fields
+    fields[1] = .lltarget..operand.symbol('Table') as .object; fields[2] = .lltarget..operand.string('A' as .binary) as .object
+    ignored = body.record('.jcase',fields,at)
+    call objectarraydrop fields; fields[1] = .lltarget..operand.integer(1) as .object; ignored = body.emit('ret',fields,at)
+    if variant == 2 then do
+      call objectarraydrop fields; fields[1] = .lltarget..operand.symbol('not_the_case') as .object; ignored = body.record('label',fields,at)
+      call objectarraydrop fields; fields[1] = .lltarget..operand.integer(2) as .object; ignored = body.emit('ret',fields,at)
+    end
+    call objectarraydrop fields; fields[1] = .lltarget..operand.symbol('dispatch') as .object; ignored = body.record('label',fields,at)
+    call objectarraydrop fields
+    fields[1] = body.reg('a',1) as .object; fields[2] = .lltarget..operand.symbol('Table') as .object; ignored = body.emit('jumps',fields,at)
+    call objectarraydrop fields; fields[1] = .lltarget..operand.integer(0) as .object; ignored = body.emit('ret',fields,at)
+    result = draft.finish()
+    if variant == 1 then call check(result.valid(),'declared-case inventory owns its snapshot after caller-array mutation')
+    else call check(result.valid() = 0,'final target refuses a predeclaration that disagrees with actual cases')
+  end
+  return
+
+/** Ordinary control retains every selected case/miss without enumerating
+ * ambient resumption. Alias labels are compared by machine address. */
+tableoperationalchecks: procedure = .void
+  arg expose model = .lltarget..module, expose cfg = .lltargetcfg..graph, expose dispatches = .int[], expose misses = .int[]
+  i = .int; j = .int; bit = .int; normalmask = .int; resumedmask = .int
+  row = .lltargetcfg..edge; target = .lltarget..record
+  do i = 1 to dispatches[0]
+    first = model.at(model.tabletarget(dispatches[i],1)); second = model.at(model.tabletarget(dispatches[i],2)); miss = model.at(misses[i])
+    normalmask = 0; resumedmask = 0
+    do j = 1 to cfg.outedges(dispatches[i])
+      row = cfg.outedge(dispatches[i],j)
+      normal = row.role() == 'normal' | row.role() == 'table'
+      resumed = row.role() == 'resumed' & row.asynchronous() & row.phase() == 'after'
+      if normal == 0 & resumed == 0 then iterate
+      bit = 0
+      if row.targetop() > 0 then do
+        target = model.at(row.targetop())
+        if target.addressid() = first.addressid() then bit = 1
+        else if target.addressid() = second.addressid() then bit = 2
+        else if target.addressid() = miss.addressid() then bit = 4
+      end
+      call check(bit > 0 & row.complete(),'operational table continuation belongs to an authored case or miss address')
+      if normal then normalmask = normalmask <or> bit
+      if resumed then resumedmask = resumedmask <or> bit
+    end
+    call check(normalmask = 7,'operational normal/table edges retain both case groups and miss')
+    call check(resumedmask = 0,'ordinary table CFG does not enumerate ambient AFTER resumption')
+  end
+  return
+
+/** A table binding and a same-spelled ordinary label need independent maps.
+ * This checks records only; it does not claim broad insertion/clone support. */
+tableremapchecks: procedure = .void
+  arg expose model = .lltarget..module, dispatch = .int, label = .int
+  newdeclaration = .lltargetremap..recordchange; newlabel = .lltargetremap..recordchange
+  newcase = .lltargetremap..recordchange; newdispatch = .lltargetremap..recordchange
+  destination = .lltarget..draft('tables.map','fixture:tables.map',0)
+  at = destination.synthetic('independent table and label relocation')
+  body = destination.procedure('mapped',0,at)
+  targets = .string[]; targets[1] = 'mapped_first'; targets[2] = 'mapped_second'
+  ignored = body.declaretable('mapped_table',targets)
+  profile = .lltargettransfer..profile(reference model)
+  profile_state = profile.status()
+  call check(profile_state == 'ok','canonical remap profile is sealed for the table owner')
+  if profile_state \== 'ok' then do; say profile.message(); return; end
+  map = .lltargetremap..mapping(reference model,reference body)
+  ignored = map.useprofile(reference profile)
+  row = model.at(dispatch)
+  ignored = map.table('Route','mapped_table',row.procedureid()); ignored = map.label('Route','mapped_label')
+  ignored = map.label('exact_first','mapped_first'); ignored = map.label('exact_second','mapped_second')
+  ignored = map.bind(row.operand(1),body.reg('a',1)); ignored = map.origin(row.origin(),at)
+  declaration = model.at(model.tablesite(dispatch)); ignored = map.origin(declaration.origin(),at)
+  oldlabel = model.at(label); ignored = map.origin(oldlabel.origin(),at)
+  caseid = 0
+  i = .int
+  do i = 1 to model.records()
+    item = model.record(i)
+    if item.procedureid() == row.procedureid() & item.kind() == '.jcase' then do; caseid = item.id(); leave; end
+  end
+  call check(caseid > 0,'independent remap source contains a keyed case record')
+  if caseid == 0 then return
+  oldcase = model.at(caseid); ignored = map.origin(oldcase.origin(),at)
+  newdeclaration = map.rewrite(declaration.id()); newlabel = map.rewrite(label); newcase = map.rewrite(caseid); newdispatch = map.rewrite(dispatch)
+  call check(newdeclaration.status() == 'ok' & newlabel.status() == 'ok' & newcase.status() == 'ok' & newdispatch.status() == 'ok','checked table/label/dispatch record remapping is supported')
+  if newdeclaration.status() \== 'ok' | newlabel.status() \== 'ok' | newcase.status() \== 'ok' | newdispatch.status() \== 'ok' then do; say map.message(); return; end
+  fields = newdeclaration.fields(); value = fields[1] as .lltarget..operand
+  call check(value.text() == 'mapped_table','table declaration uses the table map')
+  fields = newlabel.fields(); value = fields[1] as .lltarget..operand
+  call check(value.text() == 'mapped_label','ordinary same-spelled label uses its separate label map')
+  fields = newcase.fields(); value = fields[1] as .lltarget..operand; key = fields[2] as .lltarget..operand
+  keydata = key.bytes(); oldkey = oldcase.operand(2); oldkeydata = oldkey.bytes(); samekey = 0
+  assembler bineq samekey,keydata,oldkeydata
+  call check(value.text() == 'mapped_table' & samekey,'case remapping preserves exact key bytes and uses only the table namespace')
+  fields = newdispatch.fields(); value = fields[2] as .lltarget..operand
+  call check(value.text() == 'mapped_table','catalogue table operand maps as table rather than ordinary label')
   return
 
 /** Independent native metadata envelopes, retained descriptively through rich
@@ -114,16 +356,26 @@ metadatachecks: procedure = .void
   lines[4] = '.meta "metafixture.box"="metafixture.face" .implements'
   lines[5] = '.meta "metafixture.face"="method" "read" ".int" "" .member'
   lines[6] = '.meta "metafixture.opaque"="b" 0x00AB'
+  lines[7] = '.meta "metafixture.main"=".inline" "opaque-inline-transport"'
+  lines[8] = '.meta "metafixture.main"=".autoload" "9fixture_lib-1"'
+  lines[9] = '.meta "metafixture.main"=".provider" "9Provider.ID_1-2"'
+  lines[10] = '.meta "metafixture.required"=".provider.required" "required-provider"'
+  lines[11] = '.meta "metafixture.optional"=".provider.optional" "optional.provider"'
+  lines[12] = '.meta "metafixture.task1"=".task1" 0x' || copies('11',80)
+  lines[13] = '.meta "metafixture.task2"=".task2" 0x' || copies('22',80)
+  lines[14] = '.meta "metafixture.task3"=".task3" 0x' || copies('33',80)
   source = '.globals=0' || nl
   do i = 1 to lines[0]; source = source || lines[i] || nl; end
   source = source || 'main() .locals=1 .entry=program-default' || nl
   callable = '.meta "metafixture.main"="b" ".int" main() ""'
   source = source || callable || nl || 'load r0,7' || nl || 'ret 0' || nl
+  importloader = '.meta "metafixture.dependency"=".autoload" "fixture-import"'
+  source = source || 'dependency() .expose=metafixture.dependency' || nl || importloader || nl
   reader = .llrxasinput..reader()
   physical = reader.records(source as .binary,'metadata.rxas','fixture:metadata-physical')
   call check(physical.status() = 0,'independent metadata forms remain admitted by physical source owner')
   parsed = reader.parse(source as .binary,'metadata.rxas','fixture:metadata-target')
-  call check(parsed.status() = 0,'existing class/interface/attr/implements/member metadata enters the rich typed target')
+  call check(parsed.status() = 0,'existing descriptive and loader transport metadata enters the rich typed target')
   if parsed.status() <> 0 then do; say parsed.diagnostic(); return; end
   model = parsed.result(); rendered = llrxasoutput..render(reference model)
   call check(rendered.error() = '','descriptive metadata renders without changing operand codec')
@@ -138,6 +390,7 @@ metadatachecks: procedure = .void
     call check(pos(lines[i],text) > 0 & pos(lines[i],plain.output().text()) > 0 & pos(lines[i],richtext) > 0,'metadata field bytes and unquoted marker survive all routes: ' || i)
   end
   call check(pos(callable,richtext) > 0,'ordinary callable metadata survives alongside descriptive class fields')
+  call check(pos(importloader,text) > 0 & pos(importloader,plain.output().text()) > 0 & pos(importloader,richtext) > 0,'loader transport is preserved in its valid import context')
   reparsed = reader.parse(richtext as .binary,'metadata-output.rxas','fixture:metadata-reparse')
   call check(reparsed.status() = 0,'rich metadata output is ordinary reparsable RXAS')
   bad = .string[]
@@ -147,6 +400,12 @@ metadatachecks: procedure = .void
   bad[4] = 'foreign() .expose=foreign' || nl || '.meta "bad"="b" ".unknown" .class' || nl
   bad[5] = '.class "bad"' || nl
   bad[6] = 'main() .locals=1' || nl || 'load r0,.class' || nl || 'ret 0' || nl
+  bad[7] = '.meta "bad"=".inline" 0x00' || nl
+  bad[8] = '.meta "bad"=".autoload" "../not-portable"' || nl
+  bad[9] = '.meta "bad"=".provider.required" "not/portable"' || nl
+  bad[10] = '.meta "bad"=".task1" "not-binary"' || nl
+  bad[11] = '.meta "bad"=".task2" 0x00' || nl
+  bad[12] = '.meta "bad"=".not_transport" "opaque"' || nl
   do i = 1 to bad[0]
     refused = reader.parse(bad[i] as .binary,'bad-metadata.rxas','fixture:metadata-refusal')
     call check(refused.status() <> 0,'malformed marker/arity/context or executable directive remains invalid: ' || i)

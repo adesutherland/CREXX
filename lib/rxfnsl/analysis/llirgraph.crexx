@@ -46,6 +46,7 @@ edgeprofile: class
   _boundaryid = .string[]
   _complete = .int[]
   _reason = .string[]
+  _roots = .int[]
   *: factory
     arg owner = reference .llir..module, work = 1000000, bytes = 67108864
     _owner = owner; _identity = nextidentity(); _status = 'building'; _worklimit = work; _bytelimit = bytes
@@ -55,9 +56,12 @@ edgeprofile: class
     if graph.error() <> '' then do; _status = 'invalid'; _message = graph.error(); return; end
     if graph.operations() > bytes <idiv> 8 then do; _status = 'limit'; _message = 'LL_RESOURCE_LIMIT: ir.edges index exhausted'; return; end
     _bytes = graph.operations() * 8
-    if graph.operations() > work then do; _status = 'limit'; _message = 'LL_RESOURCE_LIMIT: ir.edges.work exhausted'; return; end
-    _work = graph.operations()
+    if graph.blocks() > (bytes - _bytes) <idiv> 8 then do; _status = 'limit'; _message = 'LL_RESOURCE_LIMIT: ir.edges roots exhausted'; return; end
+    _bytes = _bytes + graph.blocks() * 8
+    if graph.operations() + graph.blocks() > work then do; _status = 'limit'; _message = 'LL_RESOURCE_LIMIT: ir.edges.work exhausted'; return; end
+    _work = graph.operations() + graph.blocks()
     do op = 1 to graph.operations(); _head[op] = 0; end
+    do block = 1 to graph.blocks(); _roots[block] = 0; end
     return
   reject: method = .void
     arg status = .string, message = .string
@@ -84,6 +88,21 @@ edgeprofile: class
     arg op = .int, role = .string, phase = .string, kind = .string, id = .string, signalname = '', complete = 1, reason = ''
     call append(op,0,role,phase,kind,id,signalname,complete,reason)
     return
+  /** Retained non-normal ingress belongs to this exact frozen owner. It is
+   * not an edge from the installing operation or from the ordinary entry. */
+  putroot: method = .void
+    arg block = .int
+    if mutable() = 0 then return
+    graph = dereference _owner
+    if block < 1 | block > graph.blocks() then do; call reject('invalid','LL_IR_EDGE_ID: root outside owner'); return; end
+    if spend(1) = 0 then return
+    _roots[block] = 1
+    return
+  isroot: method = .int
+    arg block = .int
+    call require()
+    if block < 1 | block > _roots[0] then call bad('LL_IR_EDGE_ID: root outside owner')
+    return _roots[block]
   append: method = .void
     arg op = .int, successor = .int, role = .string, phase = .string, kind = .string, id = .string, signalname = .string, complete = .int, reason = .string
     i = .int; row = .int; amount = .int
@@ -264,6 +283,7 @@ index: class
   _edgeto = .int[]
   _prednext = .int[]
   _reachable = .int[]
+  _entry = .int[]
   _rpo = .int[]
   _rank = .int[]
   _idom = .int[]
@@ -333,7 +353,7 @@ index: class
     /* Charge every retained array before constructing it. The coefficients
      * include bounded traversal scratch, so low budgets cannot allocate first. */
     if reserve(_functions,96) = 0 then return
-    if reserve(_blocks,240) = 0 then return
+    if reserve(_blocks,248) = 0 then return
     if reserve(_operations,112) = 0 then return
     if reserve(_values,72) = 0 then return
     if reserve(_slots,104) = 0 then return
@@ -347,6 +367,8 @@ index: class
       _blockfn[b] = store.get(2,b,1); _firstop[b] = store.get(2,b,2); _lastop[b] = store.get(2,b,3)
       _succcount[b] = 0; _predhead[b] = 0; _predcount[b] = 0
       _reachable[b] = 0; _rank[b] = 0; _idom[b] = 0; _dompre[b] = 0; _dompost[b] = 0
+      _entry[b] = b = _fnentry[_blockfn[b]]
+      if _typed then do; if profile.isroot(b) then _entry[b] = 1; end
       f = _blockfn[b]; _fnblockcount[f] = _fnblockcount[f] + 1
     end
     do v = 1 to _values
@@ -462,8 +484,8 @@ index: class
     end
     /* Iterative DFS: no native stack growth with graph depth. */
     stack = .int[]; cursor = .int[]; post = .int[]; count = 0
-    do f = 1 to _functions
-      root = _fnentry[f]
+    do root = 1 to _blocks
+      if _entry[root] = 0 then iterate
       if _reachable[root] then iterate
       top = 1; stack[top] = root; cursor[root] = 0; _reachable[root] = 1
       do while top > 0
@@ -484,14 +506,16 @@ index: class
       if spend(1) = 0 then return
       b = post[count - i + 1]; _rpo[i] = b; _rank[b] = i
     end
-    do f = 1 to _functions; root = _fnentry[f]; _idom[root] = root; end
+    /* -1 denotes the implicit root above this dominance forest; zero stays
+     * unvisited. Distinct cold inputs never acquire hot-path domination. */
+    do root = 1 to _blocks; if _entry[root] then _idom[root] = -1; end
     changed = 1
     do while changed
       changed = 0
       do i = 1 to count
         if spend(1) = 0 then return
         b = _rpo[i]; f = _blockfn[b]
-        if b = _fnentry[f] then iterate
+        if _entry[b] then iterate
         candidate = 0; link = _predhead[b]
         do while link > 0
           if spend(1) = 0 then return
@@ -502,6 +526,7 @@ index: class
             a = candidate; c = p
             do while a <> c
               if spend(1) = 0 then return
+              if a = -1 | c = -1 then do; a = -1; leave; end
               if _rank[a] > _rank[c] then a = _idom[a]
               else c = _idom[c]
             end
@@ -517,11 +542,12 @@ index: class
     do i = 1 to count
       if spend(1) = 0 then return
       b = _rpo[i]; parent = _idom[b]
-      if parent <> b then do; sibling[b] = children[parent]; children[parent] = b; end
+      if parent > 0 then do; sibling[b] = children[parent]; children[parent] = b; end
     end
     clock = 0
-    do f = 1 to _functions
-      root = _fnentry[f]; top = 1; stack[top] = root; cursor[root] = children[root]
+    do root = 1 to _blocks
+      if _reachable[root] = 0 | _idom[root] > 0 then iterate
+      top = 1; stack[top] = root; cursor[root] = children[root]
       clock = clock + 1; _dompre[root] = clock
       do while top > 0
         if spend(1) = 0 then return
@@ -624,6 +650,18 @@ index: class
   functionentry: method = .int
     arg f = .int
     call require(); call checkid(f,_functions); return _fnentry[f]
+  /** Ordinary function entry or adapter-declared retained cold ingress. */
+  entryblock: method = .int
+    arg block = .int
+    call require(); call checkid(block,_blocks); return _entry[block]
+  /** Adapter-declared cold ingress, distinct from an ordinary entry that
+   * happens to use the same block. No profile is copied for this query. */
+  coldentryblock: method = .int
+    arg block = .int
+    call require(); call checkid(block,_blocks)
+    if _typed = 0 then return 0
+    profile_ref = _edgeprofile; profile = dereference profile_ref
+    return profile.isroot(block)
   functionblocks: method = .int
     arg f = .int
     call require(); call checkid(f,_functions); return _fnblockcount[f]
@@ -707,7 +745,7 @@ index: class
   idom: method = .int
     arg b = .int
     call require(); call checkid(b,_blocks)
-    if _idom[b] = b then return 0
+    if _idom[b] < 1 then return 0
     return _idom[b]
   dominates: method = .int
     arg a = .int, b = .int
@@ -822,7 +860,7 @@ cycles: class
       if spend(1) = 0 then return
       if graph.reachable(b) = 0 then iterate
       component = _component[b]
-      if graph.functionentry(graph.blockfunction(b)) = b then entry[b] = 1
+      if graph.entryblock(b) then entry[b] = 1
       do p = 1 to graph.predecessors(b)
         if spend(1) = 0 then return
         source = graph.predecessor(b,p)

@@ -7,7 +7,7 @@ import llirssa
 import llirssair
 
 main: procedure = .int
-  failures = orderedjoins() + guardedjoin() + projections() + componentcontinuations() + cycles() + symbolicjoins() + straightchain() + roots() + typedslots() + attributepaths() + refusal()
+  failures = orderedjoins() + guardedjoin() + projections() + componentcontinuations() + cycles() + symbolicjoins() + straightchain() + roots() + coldroots() + typedslots() + attributepaths() + refusal()
   say 'failures=' || failures
   return failures
 
@@ -459,6 +459,48 @@ roots: procedure = .int
   if ssa.status() <> 'ok' then do; say ssa.message(); return failures; end
   failures = failures + check(ssa.fact(initial) = 3,'entry seed and backedge version both reach function entry')
   failures = failures + check(ssa.fact(arrived) = 11,'disconnected predecessor cannot poison a reachable fact')
+  return failures
+
+/** A retained input joins a normal predecessor; it cannot inherit that
+ * predecessor's definition or be dominated by the hot entry. One graph is
+ * shared by the generic overlay and actual typed persistent adapter. */
+coldroots: procedure = .int
+  schema = .llir..schema(); family = schema.family('cold.fixture',1)
+  integer = family.type('integer',.llir..intcodec() as .object); contract = schema.finish()
+  draft = .llir..builder(contract); at = draft.synthetic('independent cold input and normal definition')
+  fn = draft.function('cold',contract.voidtype()); slot = fn.slot('value',integer)
+  entry = fn.block('entry'); joined = fn.block('cold.and.normal')
+  eleven = entry.constant(integer,'11',at); call entry.store(slot,eleven,at); call entry.jump(joined,at)
+  loaded = joined.load(slot,at); call joined.returnvoid(at)
+  source = draft.finish(); saved = source.binary()
+  plain = .llirgraph..index(reference source)
+  failures = check(source.error() = '' & plain.status() = 'ok','cold-input source graph verifies')
+  if plain.status() <> 'ok' then return failures
+  edges = .llirgraph..edgeprofile(reference source)
+  call edges.put(plain.lastop(entry.id()),1,'normal','none')
+  call edges.boundary(plain.lastop(joined.id()),'terminal','none','fixture','cold.return')
+  call edges.putroot(joined.id()); sealed = edges.seal()
+  index = .llirgraph..index.typed(reference source,reference edges)
+  failures = failures + check(sealed & index.status() = 'ok','typed cold-root graph verifies')
+  if index.status() <> 'ok' then do; say index.message(); return failures; end
+  failures = failures + check(index.entryblock(joined.id()) & index.reachable(joined.id()) & index.dominates(entry.id(),joined.id()) = 0,'cold input is reachable independently of the normal predecessor')
+  overlay = .llirssa..graph(reference index,'fixture.cold')
+  key = overlay.key(fn.id(),'value'); unknown = overlay.atom(entry.id(),1); known = overlay.atom(entry.id(),11)
+  call overlay.entry(key,unknown); call overlay.define(entry.id(),key,known)
+  ignored = overlay.close(); value = overlay.readentry(joined.id(),key)
+  ignored = overlay.seal(); reducer = .handfacts(); solved = overlay.solve(reducer)
+  failures = failures + check(ignored & solved & overlay.status() = 'ok','generic overlay includes the retained input')
+  if overlay.status() = 'ok' then failures = failures + check(overlay.fact(value) = 3,'cold input and normal11 cannot become a constant definition')
+  persistent = .llirssair..persistentanalysis(reference index)
+  failures = failures + check(persistent.status() = 'ok','typed persistent adapter includes the retained input: ' || persistent.message())
+  if persistent.status() = 'ok' then do
+    storeop = index.nextop(index.definition(eleven.id()))
+    hot = persistent.slotafter(storeop,slot.id()); cold = persistent.value(loaded.id())
+    kernel = dereference persistent.graph(); hotsymbol = kernel.constant(hot); coldsymbol = kernel.constant(cold)
+    failures = failures + check(hotsymbol > 0 & coldsymbol = 0,'hot store remains known while cold/normal LOAD retains unknown input')
+    if hotsymbol > 0 then do; bits = persistent.constant(hot); failures = failures + check(<at..i64>(0) bits = 11,'normal store retains independent value11'); end
+  end
+  failures = failures + check(bin2x(saved) == bin2x(source.binary()),'cold-root analyses leave source IR unchanged')
   return failures
 
 /** These facts come through the real typed-slot adapter, not hand-inserted

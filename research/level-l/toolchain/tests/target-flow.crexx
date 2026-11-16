@@ -118,9 +118,25 @@ callavailability: procedure = .int
   /* The normal call result is separate from failure/skip paths joining at
    * the later observation; normalization must retain every dirty origin. */
   value = flow.componentat(called,'r',2,integer,1)
-  if rawcase then failures = failures + check(value.availability() = 'unknown' & value.known() = 0,'raw resource/unknown-reference paths cannot prove a normal borrowed or literal result ' || mode)
+  detail = ''
+  if mode = 'join' | (rawcase & (mode = 'defined' | mode = 'constant' | mode = 'unknown-observe')) then do
+    literal = value.literal(); resultstorage = flow.storageat(called,'r',2)
+    detail = '|kind=' || value.kind() || '|availability=' || value.availability() || '|known=' || value.known() || '|dirty=' || value.dirty() || '|entryknown=' || value.originscomplete() || '|literal=' || literal.kind() || ':' || literal.index() || '|active=' || resultstorage.active() || '|base=' || resultstorage.base()
+  end
+  if rawcase & mode = 'defined' then do
+    literal = value.literal()
+    failures = failures + check(value.availability() = 'defined' & value.known() & literal.kind() = 'I' & literal.index() = 11,'transparent whole COPY preserves actual11 independently of the different actual overwritten by the child ' || detail)
+  end
+  else if rawcase & mode = 'dirty' then failures = failures + check(value.availability() = 'entry' & value.dirty() & value.known() = 0,'the untouched dirty actual retains its exact returned entry origin')
+  else if rawcase & (mode = 'constant' | mode = 'unknown-observe') then do
+    /* On an actual normal return, RET7 writes the unchanged owned r2 result
+     * independently of unresolved actual bindings or entry coverage. */
+    literal = value.literal()
+    failures = failures + check(value.availability() = 'defined' & value.known() & literal.kind() = 'I' & literal.index() = 7,'normal literal return retains7 independently of unresolved LINKREF entry coverage ' || mode || detail)
+  end
+  else if rawcase then failures = failures + check(value.availability() = 'unknown' & value.known() = 0,'unresolved LINKREF binding retains its independent result uncertainty ' || mode)
   else if mode = 'defined' | mode = 'repeated' then do
-    failures = failures + check(value.availability() = 'unknown','raw frame callback can replace even defined/repeated actual components ' || mode || ': ' || value.availability() || ' / ' || value.reason())
+    failures = failures + check(value.availability() = 'defined','callback-free actual updates retain defined return components ' || mode || ': ' || value.availability() || ' / ' || value.reason())
     failures = failures + check(value.known() = 0,'may-alias availability never invents return literal ' || mode)
   end
   else if mode = 'constant' | mode = 'unknown-observe' then do
@@ -128,7 +144,8 @@ callavailability: procedure = .int
     failures = failures + check(value.availability() = 'defined' & value.known() & literal.index() = 7,'literal return is precise with unknown actual values and a checked result binding: ' || value.availability() || ' / ' || value.reason())
   end
   else if mode = 'unknown' then failures = failures + check(value.availability() = 'unknown','unresolved alias remains unknown')
-  else failures = failures + check(value.availability() = 'unknown' & value.known() = 0,'raw frame callback prevents an exhaustive dirty-origin proof ' || mode || ': ' || value.availability() || ' / ' || value.reason())
+  else if mode = 'join' then failures = failures + check(value.availability() = 'mixed' & value.dirty() & value.known() = 0,'conditional actual definition retains both its defined and dirty return possibilities ' || detail)
+  else failures = failures + check(value.availability() = 'entry' & value.dirty() & value.known() = 0,'untouched actual retains its dirty entry origin ' || mode)
   if mode = 'constant' & rawcase = 0 then do
     /* The authored RET7 is independent of its unknown actual values. A
      * selected result integer must survive without requesting S or flags. */
@@ -156,7 +173,8 @@ callavailability: procedure = .int
   normalized = lltargetnormalize..normalize(reference target,reference flow)
   failures = failures + check(wordpos(normalized.status(),'changed keep') > 0,'partial normalization remains a valid result ' || mode)
   failures = failures + check(normalized.complete(target.procedureid('unrelated')) = 0,'unrelated incomplete body is not certified ' || mode)
-  failures = failures + check(normalized.complete(target.procedureid('main')) = 0 & normalized.unknownreason(target.procedureid('main')) <> '','point-value precision cannot discharge raw whole-function callbacks/policy ' || mode || '.' || rawcase)
+  if rawcase & mode <> 'defined' & mode <> 'dirty' then failures = failures + check(normalized.complete(target.procedureid('main')) = 0 & normalized.unknownreason(target.procedureid('main')) <> '','unresolved LINKREF still cannot publish a whole-function entry certificate ' || mode)
+  else failures = failures + check(normalized.complete(target.procedureid('main')),'known normal/call observations permit entry coverage without an implicit handler census ' || mode || '.' || rawcase)
   return failures
 
 /* The corresponding callback-free transfer retains precise availability.
@@ -227,9 +245,13 @@ callhookreturn: procedure = .int
     action = instruction.action(i)
     if action.kind() = 'callback' & action.detail() = 'catalog.callback.call-frame' then hook = flow.callbackpossibleat(called,i)
   end
-  failures = failures + check(hook = 0 & flow.complete(target.procedureid('main'),'entry-observation') = 0,'prior-frame finalizer hook is absent while raw entry observation remains incomplete: hook=' || hook || ' complete=' || flow.complete(target.procedureid('main'),'entry-observation'))
+  failures = failures + check(hook = 0,'prior-frame finalizer hook remains absent independently of the function-wide observation facet')
   value = flow.componentat(called,'r',1,integer,1)
-  failures = failures + check(value.availability() = 'unknown' & value.known() = 0,'raw call-return projection retains its independent value-precision boundary ' || recover || ': ' || value.availability() || ' / ' || value.reason())
+  failures = failures + check(value.availability() = 'defined','a normal retained CALL returns its defined actual ' || recover || ': ' || value.availability() || ' / ' || value.reason())
+  if recover <> 1 then do
+    literal = value.literal()
+    failures = failures + check(value.known() & literal.kind() = 'I' & literal.index() = 11,'ordinary returned literal11 is independent of raw signal routing ' || recover)
+  end
   if redefined > 0 then do
     value = flow.componentat(redefined,'r',1,integer,1)
     failures = failures + check(value.availability() = 'defined' & value.known() = 0,'a callback-free write after the last callback genuinely restores scalar availability')
@@ -243,11 +265,12 @@ callhookreturn: procedure = .int
     failures = failures + check(value.known() = 0,'exceptional call checkpoint cannot borrow the successful return projection')
     failureschecked = failureschecked + 1
   end
-  failures = failures + check(failureschecked > 0,'raw call control retains separate exceptional alternatives')
+  failures = failures + check(failureschecked = 0,'ordinary call control does not enumerate implicit exceptional routes')
   return failures
 
-/* This raw service shape has real setter/frame hooks. An exhaustive owned
- * clear list is unproved until callback/handler preservation is supplied. */
+/* The helper's conditional integer write can retain dirty entry components.
+ * Its generic summary need not specialize the caller's actual integer5.
+ * Whole RET transports those components; it is not a typed local read. */
 callresultorigins: procedure = .int
   failures = 0; ignored = .int
   draft = .lltarget..draft('availability.service','fixture:availability.service',1)
@@ -274,9 +297,9 @@ callresultorigins: procedure = .int
   failures = failures + check(flow.status() = 'ok','service-shaped call result flow: ' || flow.message())
   if flow.status() <> 'ok' then return failures
   maincoverage = flow.entrycoverage(target.procedureid('main')); helpercoverage = flow.entrycoverage(target.procedureid('helper'))
-  failures = failures + check(maincoverage.complete() = 0 & maincoverage.unresolved() & helpercoverage.complete() = 0 & helpercoverage.unresolved(),'raw setter/frame callbacks retain unresolved service-shaped owned-entry coverage')
+  failures = failures + check(maincoverage.complete() = 0 & maincoverage.reason() = 'target.flow.call.observation.availability.unproved' & helpercoverage.complete(),'generic conditional return retains a scoped caller gap and complete helper observation coverage |main=' || maincoverage.reason() || '|helper=' || helpercoverage.reason())
   normalized = lltargetnormalize..normalize(reference target,reference flow)
-  failures = failures + check(normalized.complete(target.procedureid('main')) = 0 & normalized.complete(target.procedureid('helper')) = 0,'raw service callbacks cannot publish whole-function entry certificates')
+  failures = failures + check(normalized.complete(target.procedureid('main')) = 0 & normalized.unknownreason(target.procedureid('main')) = 'target.flow.call.observation.availability.unproved' & normalized.complete(target.procedureid('helper')),'normalization preserves the scoped caller gap and complete helper certificate |main=' || normalized.unknownreason(target.procedureid('main')) || '|helper=' || normalized.unknownreason(target.procedureid('helper')))
   return failures
 
 /* Sixty-five possible writes cannot be silently dropped from a bounded
@@ -648,11 +671,12 @@ ownedreturn: procedure = .int
     failures = failures + check(value.availability() = 'unknown' & value.dirty() = 0,'unresolved raw return binding cannot invent a private origin')
   end
   else do
-    if mode = 2 then failures = failures + check(value.availability() = 'unknown' & value.known() = 0,'raw ambient handler may import an unnamed dirty origin into the private RET: ' || value.availability())
+    if mode = 2 then failures = failures + check(value.availability() = 'entry' & value.dirty() & value.known() = 0,'independent dirty flag observation does not erase the private RET entry origin')
     else failures = failures + check(value.availability() = 'entry' & value.dirty(),'raw private RET retains its local dirty origin despite the caller coverage gap ' || mode)
     if mode = 2 then failures = failures + check(normalized.complete(target.procedureid('private')) & normalized.warnings() > 0,'typed flag observation gives the private dirty read a clear and warning')
   end
-  failures = failures + check(normalized.complete(target.procedureid('main')) = 0 & normalized.unknownreason(target.procedureid('main')) <> '','raw caller callback/handler uncertainty remains an explicit entry-certificate refusal ' || mode)
+  if mode = 1 then failures = failures + check(normalized.complete(target.procedureid('main')) = 0 & normalized.unknownreason(target.procedureid('main')) <> '','unresolved LINKREF retains the caller entry-certificate refusal')
+  else failures = failures + check(normalized.complete(target.procedureid('main')),'known returned private provenance permits caller normalization ' || mode)
   return failures
 
 fullresetcount: procedure = .int
@@ -716,10 +740,8 @@ fullresetcount: procedure = .int
     if action.kind() = 'callback' then possible = possible | flow.callbackpossibleat(cleared,i)
   end
   failures = failures + check(possible = 0,'dirty-entry reset cannot finalize a payload from a retired prior activation')
-  /* FLOW_NEXT has a normal/none successor and a distinct terminal ambient
-   * after/inherited-async edge under this fixture's closed HALT entry. Both
-   * action prefixes use (copied,exceptional=0,phase=unknown); the ambient event
-   * is external to COPY's independently absent source native-payload hook. */
+  /* Ordinary COPY has its authored normal continuation. Repeated checked
+   * action queries reuse that same prefix without an invented ambient edge. */
   do i = 1 to cfg.outedges(copied)
     edge = cfg.outedge(copied,i)
     if cfg.edgefeasible(edge.id()) = 0 then iterate
@@ -727,12 +749,10 @@ fullresetcount: procedure = .int
     if edge.role() = 'terminal' & edge.asynchronous() & edge.phase() = 'after' & edge.exposure() = 'inherited-async' then ambientedge = edge.id()
   end
   failures = failures + check(hook = 0 & transport > 0,'COPY has a real value-transport checkpoint and no native-payload callback')
-  failures = failures + check(normaledge > 0 & ambientedge > 0 & normaledge <> ambientedge,'COPY normal and ambient edges have one shared action-prefix key')
-  if transport > 0 & normaledge > 0 & ambientedge > 0 & normaledge <> ambientedge then do
-    /* Prepare the larger edge index first; the second query needs no growth. */
-    firstedge = max(normaledge,ambientedge); secondedge = min(normaledge,ambientedge)
-    firststorage = flow.actionstorage(copied,transport,transportref,firstedge); beforebytes = flow.usedbytes()
-    secondstorage = flow.actionstorage(copied,transport,transportref,secondedge)
+  failures = failures + check(normaledge > 0 & ambientedge = 0,'ordinary COPY retains normal control without ambient-route enumeration')
+  if transport > 0 & normaledge > 0 then do
+    firststorage = flow.actionstorage(copied,transport,transportref,normaledge); beforebytes = flow.usedbytes()
+    secondstorage = flow.actionstorage(copied,transport,transportref,normaledge)
     failures = failures + check(firststorage.valid() & secondstorage.valid() & firststorage.active() > 0 & firststorage.active() = secondstorage.active() & firststorage.base() = secondstorage.base() & firststorage.slotidentity() = secondstorage.slotidentity(),'equivalent edge prefixes retain the same physical value-transport target')
     failures = failures + check(flow.usedbytes() = beforebytes,'equivalent edge prefixes retain one shared action checkpoint table')
   end
@@ -847,7 +867,7 @@ ownedreferenceabsence: procedure = .int
   end
   if mode > 0 & mode < 4 then do
     if mode = 2 then do
-      failures = failures + check(observercounter(reference recorder,'target.flow:resume-owner:resume.replay.hit') > 0,'parallel inherited handler routes reuse an exact foreign-resume checkpoint')
+      failures = failures + check(observercounter(reference recorder,'target.flow:resume-owner:resume.replay.hit') = 0,'ordinary handler effects need no synthetic foreign-resume replay')
       value = flow.componentat(mainseed,'r',0,integerid,1); literal = value.literal()
       failures = failures + check(value.known() & literal.kind() = 'I' & literal.index() = 4,'foreign-resume reuse leaves the frozen normal LOAD result intact')
       do j = 1 to cfg.outedges(maincall)
@@ -857,20 +877,18 @@ ownedreferenceabsence: procedure = .int
         if flow.edgefeasible(edge.id()) = 0 then iterate
         resumededge = edge.id(); leave
       end
-      failures = failures + check(resumededge > 0,'retained child has a complete returning inherited handler route')
-      if resumededge > 0 then do
-        sourcebinding = flow.storageat(maincall,'r',0)
-        resumedbinding = flow.storageon(resumededge,'r',0)
-        failures = failures + check(sourcebinding.active() > 0 & resumedbinding.active() = sourcebinding.active() & resumedbinding.base() = sourcebinding.base() & resumedbinding.slotidentity() = sourcebinding.slotidentity(),'foreign-resume reuse preserves each returning route pointer binding')
-      end
+      failures = failures + check(resumededge = 0,'retained procedure handler uses its shared effects without origin-by-installer routes')
+      sourcebinding = flow.storageat(maincall,'r',0)
+      resumedbinding = flow.storageat(maincall,'r',0,1)
+      failures = failures + check(sourcebinding.active() > 0 & resumedbinding.active() = sourcebinding.active() & resumedbinding.base() = sourcebinding.base() & resumedbinding.slotidentity() = sourcebinding.slotidentity(),'read-free returning handler preserves the normal continuation pointer binding')
       value = flow.componentat(mainseed,'r',0,integerid,1); literal = value.literal()
       failures = failures + check(value.known() & literal.kind() = 'I' & literal.index() = 4,'resumed sibling query does not mutate the frozen LOAD checkpoint')
     end
     do n = 1 to 2
       resource = flow.resourceat(points[8],'r',n,0,'base')
-      failures = failures + check(resource.referenceabsent() = 0,'unknown inherited policy cannot certify owned reference absence ' || mode || ' r' || n)
+      failures = failures + check(resource.referenceabsent(),'implicit handler possibility alone does not create owned descriptors ' || mode || ' r' || n)
       tree = flow.ownedtreeat(points[8],'r',n)
-      failures = failures + check(tree.valid() & tree.status() = 'unknown' & tree.absent() = 0,'unknown inherited/handler routes retain owned-tree cleanup ' || mode || ' r' || n || ': ' || tree.reason())
+      failures = failures + check(tree.valid() & tree.absent(),'scalar work and the retained read-free handler create no owned identity/descriptor duty ' || mode || ' r' || n || ': ' || tree.reason())
     end
     failures = failures + check(profile.programdefaultresponse(target.procedureid('leaf'),'OVERFLOW_UNDERFLOW') = 'unknown','unknown invocation context cannot borrow program defaults ' || mode)
     return failures
@@ -899,7 +917,7 @@ ownedreferenceabsence: procedure = .int
     end
     if edge.boundarykind() = 'program-default-halt' & wordpos('ERROR',translate(edge.signalname(),' ','|')) > 0 then halted = halted + 1
   end
-  failures = failures + check(ignoreedge = 1 & halted > 0,'default IGNORE and asynchronous HALT alternatives remain separate')
+  failures = failures + check(ignoreedge = 0 & halted = 0 & cfg.outedges(points[5]) = 1,'normal scalar continuation preserves effects without default-policy route enumeration')
   do i = 1 to points[0]
     item = target.at(points[i])
     do n = 1 to 2
@@ -2096,10 +2114,10 @@ componentinterval: procedure = .int
   item = source.at(last); value = item.operand(2); catalog = .llrxascatalog..catalog(); mask = catalog.componentmask('I')
   plain = flow.componentstable(first,last,value,mask,0,reference fact)
   watched = observed.componentstable(first,last,value,mask,0,reference fact)
-  failures = failures + check(plain = marked & watched = marked & flow.accountingstatus() = 'building' & observed.accountingstatus() = 'building','typed entry admits isolated integer interval; unmarked inherited handler remains unknown without scalar solving ' || marked)
+  failures = failures + check(plain & watched & flow.accountingstatus() = 'building' & observed.accountingstatus() = 'building','isolated normal integer interval needs no implicit inherited-handler census ' || marked)
   failures = failures + check(flow.usedwork() = observed.usedwork() & flow.usedbytes() = observed.usedbytes(),'component interval observer preserves work and bytes')
   item = source.at(countcapture); ownedcount = item.operand(2)
-  failures = failures + check(flow.componentstable(countcapture,last,ownedcount,mask,0,reference fact) = marked,'owned opaque a0 count snapshot retains its component without scalar solving ' || marked)
+  failures = failures + check(flow.componentstable(countcapture,last,ownedcount,mask,0,reference fact),'owned opaque a0 count snapshot retains its normal component without scalar solving ' || marked)
   item = source.at(borrowedread); borrowed = item.operand(2)
   failures = failures + check(flow.componentstable(countcapture,last,borrowed,mask,0,reference fact) = 0,'borrowed a1 cannot use owned count/slot interval authority')
   failures = failures + check(flow.componentstable(first,last,value,mask,768,reference fact) = 0,'a real flag observation retains SETTP writes')

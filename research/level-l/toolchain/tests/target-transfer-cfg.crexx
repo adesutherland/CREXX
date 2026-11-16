@@ -392,10 +392,10 @@ main: procedure = .int
   end
   else say graph.message()
   canonicalgraph = .lltargetcfg..graph(reference original,reference canonical)
-  failures = failures + check(canonicalgraph.status() = 'ok','canonical graph keeps unknown boundaries explicitly')
+  failures = failures + check(canonicalgraph.status() = 'ok','canonical graph retains authored normal/cold control')
   if canonicalgraph.status() = 'ok' then do
-    failures = failures + check(canonicalgraph.exceptionalcomplete(original.procedureid('catalogue_gaps')) = 0,'unknown synchronous targets remain incomplete')
-    failures = failures + check(canonicalgraph.asynchronouscomplete(original.procedureid('main')) = 0,'body without SIGNAL does not certify inherited asynchronous policy')
+    failures = failures + check(canonicalgraph.normalcomplete(original.procedureid('catalogue_gaps')),'unknown intrinsic fault inventory does not invalidate known normal control')
+    failures = failures + check(canonicalgraph.normalcomplete(original.procedureid('main')),'ordinary normal completeness does not require inherited asynchronous-policy enumeration')
   end
   tinygraph = .lltargetcfg..graph(reference original,reference rich,1,1)
   failures = failures + check(tinygraph.status() = 'limit','tiny CFG allowance refuses atomically')

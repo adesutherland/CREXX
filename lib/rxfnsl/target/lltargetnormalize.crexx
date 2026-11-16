@@ -387,6 +387,7 @@ explicit: procedure = .lltargetnormalize..change
       at = lltargetremap..copyorigin(graph_ref,item.origin(),reference draft,reference sources,reference origins)
       if item.kind() = 'procedure' then do
         body = source.body(item.procedureid()); target = draft.procedure(body.name(),body.locals(),at,body.expose(),body.entrykind())
+        ignored = target.copytables(reference source,item.procedureid())
         bodies[item.procedureid()] = target as .object; mapping[item.id()] = target.headerid(); iterate
       end
       if item.procedureid() = 0 then do
@@ -675,6 +676,7 @@ codeview: procedure = .lltargetnormalize..change
   source = dereference owner
   if source.valid() = 0 then return .change.resolved('invalid',source.error(),source)
   if work < 1 | bytes < 1 then return .change.resolved('limit','normalization.budgets.must.be.positive',source)
+  if source.rawtables() then return .change.resolved('unknown','normalization.codeview.raw.table.addresses.unrelocatable',source,,,1,0)
   catalog = .llrxascatalog..catalog(); code = catalog.observationmask('code'); unknown = catalog.observationmask('unknown'); publication = catalog.observationmask('module')
   if code = 0 | unknown = 0 | publication = 0 then return .change.resolved('invalid','normalization.codeview.catalogue.categories.missing',source)
   do i = 1 to source.records()
@@ -950,7 +952,7 @@ placementchecked: procedure = .lltargetnormalize..change
   pendingfunctions = .int[]; pendingowners = .int[]; seen = .int[]; peerwork = .int[]; peerbytes = .int[]; peerids = .int[]; unknown = ''; inheritedunknown = ''; status = .string
   programroot = 0; rooted = 0; callbackclosed = 1; helperaffected = 0
   i = .int; j = .int; k = .int; e = .int; p = .int; fn = .int; child = .int; cursor = .int; installedop = .int; n = .int; found = .int; currentowner = .int; childowner = .int; next = .int
-  flowwork = .int; flowbytes = .int; flowid = .int; profileid = .int; cfgid = .int
+  flowwork = .int; flowbytes = .int; flowid = .int; profileid = .int; cfgid = .int; code = .int
   item = .lltarget..record; installed = .lltarget..record; body = .lltarget..body; value = .lltarget..operand
   instruction = .lltargettransfer..instruction; action = .lltargettransfer..action; edge = .lltargetcfg..edge
   do
@@ -1080,35 +1082,29 @@ placementchecked: procedure = .lltargetnormalize..change
           if found then iterate
           next = pendingfunctions[0] + 1; pendingfunctions[next] = child; pendingowners[next] = childowner
         end
-        do e = 1 to walkcfg.outedges(item.id())
-          /* outedge follows e linked rows; charge that shared query's scan. */
-          work = work - e - 1
-          if work < 1 then return .change.resolved('limit','normalization.placement.work',source)
-          edge = walkcfg.outedge(item.id(),e)
-          if walkcfg.edgefeasible(edge.id()) = 0 then iterate
-          installedop = edge.policyinstallation()
-          if installedop > 0 then do
-            installed = walksource.at(installedop)
-            do p = 1 to installed.operands()
-              work = work - walksource.procedures() - 1
-              if work < 1 then return .change.resolved('limit','normalization.placement.work',source)
-              value = installed.operand(p); if value.kind() <> 'P' then iterate
-              child = walksource.procedureid(value.text())
-              if child < 2 then do
-                if unknown = '' then unknown = 'normalization.placement.handler.body.unavailable|procedure=' || body.name() || '|installation=' || installedop || '|target=' || value.text()
-                iterate
-              end
-              found = 0; work = work - pendingfunctions[0] - 1
-              if work < 1 then return .change.resolved('limit','normalization.placement.work',source)
-              do n = 1 to pendingfunctions[0]
-                if pendingowners[n] = currentowner & pendingfunctions[n] = child then found = 1
-              end
-              if found then iterate
-              next = pendingfunctions[0] + 1; pendingfunctions[next] = child; pendingowners[next] = currentowner
-            end
+        /* Handler dependencies come from authored installations once, not
+         * from a potential signal origin crossed with every installer. */
+        code = item.opcode()
+        if (catalog.signalproperties(code) <idiv> 8) % 2 then do
+          if catalog.policyeffect(code) = 15 then do
+            if unknown = '' then unknown = 'normalization.placement.handler.installation.unproved|procedure=' || body.name()
           end
-          else if edge.complete() = 0 & wordpos(edge.boundarykind(),'inherited-signal-policy asynchronous-policy callback-policy') > 0 then do
-            if inheritedunknown = '' then inheritedunknown = 'normalization.placement.policy.context.unproved|procedure=' || body.name() || '|operation=' || item.id() || '|reason=' || edge.unknownreason() || '|entry=' || walkprofile.executionreason()
+          else do p = 1 to item.operands()
+            work = work - walksource.procedures() - pendingfunctions[0] - 2
+            if work < 1 then return .change.resolved('limit','normalization.placement.work',source)
+            value = item.operand(p)
+            if value.kind() <> 'P' then iterate
+            child = walksource.procedureid(value.text())
+            if child < 2 then do
+              if unknown = '' then unknown = 'normalization.placement.handler.body.unavailable|procedure=' || body.name() || '|installation=' || item.id() || '|target=' || value.text()
+              iterate
+            end
+            found = 0
+            do n = 1 to pendingfunctions[0]
+              if pendingowners[n] = currentowner & pendingfunctions[n] = child then found = 1
+            end
+            if found then iterate
+            next = pendingfunctions[0] + 1; pendingfunctions[next] = child; pendingowners[next] = currentowner
           end
         end
       end
@@ -1247,6 +1243,7 @@ bindings: procedure = .lltargetnormalize..change
       if item.kind() = 'procedure' then do
         body = source.body(item.procedureid()); prefix = prefixes[body.functionid()]
         target = draft.procedure(body.name(),body.locals() + prefix,at,body.expose(),body.entrykind())
+        ignored = target.copytables(reference source,item.procedureid())
         bodies[item.procedureid()] = target as .object; stagedmap[item.id()] = target.headerid(); iterate
       end
       call objectarraydrop fields

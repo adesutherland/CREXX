@@ -436,6 +436,7 @@ persistentanalysis: class
   _bytelimit = .int
   _location = .int[]
   _entry = .int[]
+  _coldentry = .int[]
   _blockin = .int[]
   _blockout = .int[]
   _before = .int[]
@@ -490,14 +491,14 @@ persistentanalysis: class
     if _status <> 'building' then return
     do
       f = .int; s = .int; b = .int; op = .int; i = .int; e = .int; n = .int; state = .int; code = .int
-      ignored = .int; origin = .int; token = .int; truth = .int
+      ignored = .int; origin = .int; token = .int; truth = .int; coldroot = .int
       statement = .llir..opview; result = .llir..valuehandle; input = .llir..valuehandle; type = .llir..typeid
       if _worklimit < 1 | _bytelimit < 1 then do; ignored = fail('limit','LL_RESOURCE_LIMIT: persistent IR budgets'); return; end
       if inputvalid() = 0 then do; ignored = fail('invalid','LL_IR_PERSISTENT_IR: index'); return; end
       index = dereference _owner
       _indexid = index.identity(); _revision = index.revision(); _schema = index.schemaid()
       source = dereference index.owner()
-      if charge(index.slots() + index.functions() + index.blocks() + index.operations() + index.values(),index.slots() * 8 + index.functions() * 16 + index.blocks() * 16 + index.operations() * 16 + index.values() * 8 + 192) = 0 then return
+      if charge(index.slots() + index.functions() + index.blocks() + index.operations() + index.values(),index.slots() * 8 + index.functions() * 16 + index.blocks() * 24 + index.operations() * 16 + index.values() * 8 + 192) = 0 then return
       _kernel = .llirssa..persistent(_owner,'ir.typed.persistent.v1',_worklimit - _work,_bytelimit - _bytes); _ready = 1
       if wordpos(_kernel.status(),'invalid limit') > 0 then do; ignored = fail(_kernel.status(),_kernel.message()); return; end
       do s = 1 to index.slots(); _location[s] = _kernel.location(index.slotfunction(s)); end
@@ -513,7 +514,13 @@ persistentanalysis: class
         if charge(1) = 0 then return
         _blockin[b] = 0; _blockout[b] = 0
         if index.reachable(b) = 0 then iterate
-        f = index.blockfunction(b); n = b = index.functionentry(f)
+        f = index.blockfunction(b); n = index.entryblock(b); _coldentry[b] = 0
+        coldroot = index.coldentryblock(b)
+        if coldroot then do
+          if b = index.functionentry(f) then n = n + 1
+          _coldentry[b] = _kernel.transfer(_entry[f],b)
+          ignored = _kernel.clobber(_coldentry[b],0,0,1)
+        end
         e = index.firstincoming(b)
         do while e > 0
           if charge(1) = 0 then return
@@ -542,6 +549,7 @@ persistentanalysis: class
         if _blockin[b] = 0 then iterate
         f = index.blockfunction(b); n = 0
         if b = index.functionentry(f) then do; n = 1; ignored = _kernel.incoming(_blockin[b],n,_entry[f]); end
+        if _coldentry[b] > 0 then do; n = n + 1; ignored = _kernel.incoming(_blockin[b],n,_coldentry[b]); end
         e = index.firstincoming(b)
         do while e > 0
           if charge(1) = 0 then return

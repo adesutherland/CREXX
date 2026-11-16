@@ -54,6 +54,7 @@ main: procedure = .int expose source build tools work vm profile_vm capture comp
   required[5] = codec; required[6] = tools || '/bin/rxlink'; required[7] = tools || '/bin/rxas'
   required[8] = tools || '/bin/library.rxbin'; required[9] = tools || '/bin/rxbvm'
   required[10] = '/usr/bin/time'; required[11] = '/usr/bin/env'
+  required[12] = tools || '/bin/providers/rxfs.rxplugin'
   do i = 1 to required[0]
     if \file_exists(required[i]) then return argument_error('missing prepared input: ' || required[i])
   end
@@ -73,12 +74,12 @@ main: procedure = .int expose source build tools work vm profile_vm capture comp
   policy = .string[]
   policy[1] = 'Actual Level L tool self-optimisation; not B source-frontend self-hosting or production qualification.'
   policy[2] = 'source=' || source || '; producer_build=' || tools || '; producer_config=' || cache_value(tools || '/CMakeCache.txt','CMAKE_BUILD_TYPE')
-  policy[3] = 'timed_vm=' || vm || '; profile_vm=' || profile_vm || '; codec_original_path=' || codec
+  policy[3] = 'timed_vm=' || vm || '; profile_vm=' || profile_vm || '; provider_path=' || tools || '/bin/providers; codec_original_path=' || codec
   policy[4] = 'rich_engine=current; capabilities=' || capabilities || '; encoding_level=0; native_optimizer_fallback=none'
   policy[5] = 'rich_work=' || richwork || '; rich_bytes=' || richbytes || '; preparation_work=' || preparework || '; entries=2147483647'
   policy[6] = 'source/scan/parse/tree limits=2147483647; physical assembly caps=9223372036854775807; ordinary defaults unchanged'
   policy[7] = 'G0 native-built modules; G0->G1 and G1->G2 use identical frozen G0 RXAS, panel and caps; all jobs serial'
-  policy[8] = 'Generation workers load only generation L packages plus unchanged frozen standard library and explicit native codec; --no-autoload'
+  policy[8] = 'Generation workers load only generation L bytecode plus unchanged frozen standard library; declared native providers use the prepared directory and explicit codec; --no-autoload'
   policy[9] = 'Native process real/user/system/RSS include worker launch/load/run/publication/exit; exclude capture controller; generation elapsed includes orchestration/link/control checks'
   policy[10] = 'One full job per generation, no warmups/repeats; workload comparison, not a statistical speed verdict. Source/TRACE retained.'
   policy[11] = 'Counts profile replays the most expensive G1 input with G1 worker; instrumentation is diagnostic, never ordinary timing or exclusive CPU attribution.'
@@ -237,13 +238,14 @@ link_generation: procedure = .int expose tools work names packages inputs includ
   end
   return 0
 
-worker_command: procedure = .string[] expose work vm codec capabilities richwork richbytes preparework names
+worker_command: procedure = .string[] expose tools work vm codec capabilities richwork richbytes preparework names
   arg generation = .int, id = .int, destination = .string
   command = .string[]
-  command[1] = vm; command[2] = '--no-autoload'; command[3] = work || '/G' || generation || '/commands/self-assemble.rxbin'
-  command[4] = codec; command[5] = '-a'; command[6] = work || '/G0/source/' || names[id] || '.rxas'
-  command[7] = destination; command[8] = 'shared'; command[9] = capabilities
-  command[10] = richwork; command[11] = richbytes; command[12] = preparework
+  command[1] = vm; command[2] = '--no-autoload'; command[3] = '--provider-path'; command[4] = tools || '/bin/providers'
+  command[5] = work || '/G' || generation || '/commands/self-assemble.rxbin'
+  command[6] = codec; command[7] = '-a'; command[8] = work || '/G0/source/' || names[id] || '.rxas'
+  command[9] = destination; command[10] = 'shared'; command[11] = capabilities
+  command[12] = richwork; command[13] = richbytes; command[14] = preparework
   return command
 
 /* The existing capture controller records the native process boundary. */
@@ -654,7 +656,15 @@ has_text: procedure = .int
   do i = 1 to rows[0]; if pos(text,rows[i]) > 0 then return 1; end
   return 0
 
-self_test: procedure = .int expose capabilities richwork richbytes preparework
+self_test: procedure = .int expose tools work vm codec names capabilities richwork richbytes preparework
+  tools = '/prepared'; work = '/task'; vm = '/release/bin/rxbvm'; codec = '/prepared/bin/providers/rxllbincodec.rxplugin'
+  names = .string[]; names[1] = 'control'
+  worker = worker_command(1,1,'/task/result.rxbin')
+  if worker[0] <> 14 then return 1
+  if worker[1] \== vm | worker[2] \== '--no-autoload' | worker[3] \== '--provider-path' | ,
+      worker[4] \== '/prepared/bin/providers' | worker[5] \== '/task/G1/commands/self-assemble.rxbin' | ,
+      worker[6] \== codec | worker[7] \== '-a' | worker[8] \== '/task/G0/source/control.rxas' | ,
+      worker[9] \== '/task/result.rxbin' | worker[10] \== 'shared' then return 1
   if positive('0') <> 0 | positive('1x') <> 0 | positive('9223372036854775808') <> 0 | positive('12') <> 12 then return 1
   if \absolute_path('/tmp/work') | absolute_path('relative') | absolute_path('/tmp' || '0a'x) then return 1
   if \decimal('1.25') | decimal('1.2.3') | decimal('.') | \is_digits('0') then return 1

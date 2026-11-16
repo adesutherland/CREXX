@@ -24,6 +24,10 @@ nextidentity: procedure = .int expose serial
 hashnumber: procedure = .int
   arg hash = .int, number = .int
   return (hash * 131 + (number % 2147483647 + 2147483647) % 2147483647) % 2147483647
+/** Conservative fixed scalar/reference/array-handle charge shared by every
+ * state and its retained empty checkpoint shell. Payload rows add separately. */
+stateheaderbytes: procedure = .int
+  return 384
 /** Exact typed operand identity, shared by immutable literal/token owners. */
 sameoperand: procedure = .int
   arg expose left = .lltarget..operand, expose right = .lltarget..operand
@@ -752,6 +756,19 @@ cellarena: class
       if answer then call owner.observercost('materialize.payload.bytes',bytes)
     end
     return answer
+  /** Search and scalar-array movement belong to representation accounting,
+   * independently of immutable value descriptor interning. */
+  searchwork: method = .int
+    arg rows = .int
+    owner = dereference _budget; levels = 1
+    do while rows > 0; levels = levels + 1; rows = rows <idiv> 2; end
+    return owner.scaledwork(levels,12)
+  vectorwork: method = .int
+    arg rows = .int, width = .int, space = .int, payload = .int
+    owner = dereference _budget
+    if owner.scaledwork(rows,width * 2 + 2) = 0 then return 0
+    if space = 0 then return 1
+    return owner.vectorscratch(payload,space,width * 8)
   /** Defaults are exact immutable templates, independent of explicit sparse
    * membership. Entry value IDs are the checked storage/domain coordinate;
    * caching their descriptor IDs does not turn them into arena identities. */
@@ -1064,69 +1081,66 @@ cellarena: class
     end
     return result
 
-/** Physical procedure state; slot rebinding never merges independently owned bases.
- * Sealed handles borrow an immutable analysis checkpoint. First mutation
- * explicitly detaches every mutable array; B COPY itself is a deep copy. */
+/** Physical state keeps global semantic coordinates and packed deviations.
+ * Entry backgrounds borrow the analysis's frozen catalogue. Sealed handles
+ * share immutable checkpoints; mutations detach only represented rows. */
 state: class
   _arena = reference .cellarena
   _source = reference .lltargetflow..state
+  _catalogue = reference .lltargetflow..analysis
   _checkpoint = .int
   _ready = .int
+  _domains = .int
+  _unknown = .int
+  _registerextent = .int
+  _storeextent = .int
+  _entryregisters = .int
+  _lifedefextent = .int
+  _bindingmode = .int
+  _lifetimemode = .int
+  _capacityextent = .int
+  _invalidextent = .int
+  _regkeys = .int[]
   _map = .int[]
   _base = .int[]
   _slots = .int[]
-  _storage = .int[]
-  _domain = .int[]
-  _cells = .int[]
-  _lookup = .int[]
-  _domains = .int
-  _unknown = .int
+  _storekeys = .int[]
   _lifetime = .string[]
   _generation = .int[]
   _capacityclean = .int[]
+  _storage = .int[]
+  _domain = .int[]
+  _cells = .int[]
+  _invalidkeys = .int[]
   _invalid = .int[]
   _lookuprows = reference .int[]
   _lookupcolumns = reference .int[]
   _lookupwidth = .int
   *: factory
-    arg ?bases = .int[], domains = 0, ?arena = reference .cellarena
-    if ?arena then do
-      _arena = arena; layout_ref = arena; layout = dereference layout_ref
-      _lookuprows = layout.lookuprows(); _lookupcolumns = layout.lookupcolumns(); _lookupwidth = layout.lookupwidth()
+    _bindingmode = -2; _lifetimemode = -2
+    return
+  /** -1 is the full legacy entry, zero globals only, positive a projected
+   * procedure plus globals, and -2 unknown. Bindings and lifetimes differ. */
+  entry: factory
+    arg catalogue = reference .analysis, arena = reference .cellarena, domains = .int, functionid = 0
+    _catalogue = catalogue; _arena = arena; _domains = domains
+    owner = dereference catalogue
+    if owner.statecataloguefrozen() = 0 then do
+      ignored = owner.fail('invalid','target.flow.state.catalogue.unfrozen')
+      return
     end
-    _domains = domains
-    if ?bases then do
-      _ready = 1
-      do i = 1 to bases[0]
-        _map[i] = bases[i]; _base[i] = bases[i]; _slots[i] = i
-        _lifetime[i] = 'live'; _generation[i] = i
-      end
+    _ready = 1; _registerextent = owner.stateregisterextent(); _entryregisters = _registerextent
+    _storeextent = owner.statestoreextent(); _bindingmode = -1; _lifetimemode = -1
+    _lifedefextent = _registerextent
+    if functionid > 0 then do
+      _bindingmode = functionid; _lifetimemode = functionid; _lifedefextent = _storeextent
     end
+    layout_ref = arena; layout = dereference layout_ref
+    _lookuprows = layout.lookuprows(); _lookupcolumns = layout.lookupcolumns(); _lookupwidth = layout.lookupwidth()
     return
   sealed: factory
     arg source = reference .lltargetflow..state, arena = reference .cellarena, id = .int
     _source = source; _arena = arena; _checkpoint = id
-    layout_ref = arena; layout = dereference layout_ref
-    _lookuprows = layout.lookuprows(); _lookupcolumns = layout.lookupcolumns(); _lookupwidth = layout.lookupwidth()
-    return
-  /** Canonical IDs stay stable, but unrelated procedure slots carry no
-   * binding/lifetime fact in a projected procedure entry. */
-  scopedentry: factory
-    arg bases = .int[], domains = .int, arena = reference .cellarena, regfunctions = .int[], storefunctions = .int[], storebanks = .string[], functionid = .int
-    i = .int
-    _arena = arena; _domains = domains; _ready = 1
-    layout_ref = arena; layout = dereference layout_ref
-    _lookuprows = layout.lookuprows(); _lookupcolumns = layout.lookupcolumns(); _lookupwidth = layout.lookupwidth()
-    do i = 1 to bases[0]
-      present = regfunctions[i] = functionid
-      if bases[i] > 0 then do; if storebanks[bases[i]] = 'g' then present = 1; end
-      _map[i] = 0; _base[i] = 0; _slots[i] = 0
-      if present then do; _map[i] = bases[i]; _base[i] = bases[i]; _slots[i] = i; end
-    end
-    do i = 1 to storefunctions[0]
-      _lifetime[i] = 'unknown'; _generation[i] = 0
-      if storefunctions[i] = functionid | storebanks[i] = 'g' then do; _lifetime[i] = 'live'; _generation[i] = i; end
-    end
     return
   checkpointid: method = .int
     return _checkpoint
@@ -1150,6 +1164,24 @@ state: class
     return _lookupwidth
   arenaref: method = reference .cellarena
     return _arena
+  catalogueref: method = reference .analysis
+    if _checkpoint > 0 then do; source = dereference _source; return source.catalogueref(); end
+    return _catalogue
+  bindingmode: method = .int
+    if _checkpoint > 0 then do; source = dereference _source; return source.bindingmode(); end
+    return _bindingmode
+  lifetimemode: method = .int
+    if _checkpoint > 0 then do; source = dereference _source; return source.lifetimemode(); end
+    return _lifetimemode
+  entryregisters: method = .int
+    if _checkpoint > 0 then do; source = dereference _source; return source.entryregisters(); end
+    return _entryregisters
+  lifedefextent: method = .int
+    if _checkpoint > 0 then do; source = dereference _source; return source.lifedefextent(); end
+    return _lifedefextent
+  stores: method = .int
+    if _checkpoint > 0 then do; source = dereference _source; return source.stores(); end
+    return _storeextent
   detached: method = .state
     result = self
     call result.materialize()
@@ -1164,18 +1196,28 @@ state: class
   copyinto: method = .void
     arg destination = reference .lltargetflow..state
     target = dereference destination
-    call target.loadarrays(_ready,_unknown,_domains,_map,_base,_slots,_storage,_domain,_cells,_lookup,_lifetime,_generation,_capacityclean,_invalid)
+    call target.loadbackground(_catalogue,_ready,_unknown,_domains,_registerextent,_storeextent,_entryregisters,_lifedefextent,_bindingmode,_lifetimemode,_capacityextent,_invalidextent)
+    call target.loadarrays(_regkeys,_map,_base,_slots,_storekeys,_lifetime,_generation,_capacityclean,_storage,_domain,_cells,_invalidkeys,_invalid)
+    return
+  loadbackground: method = .void
+    arg catalogue = reference .analysis, readyvalue = .int, unknownvalue = .int, domaincount = .int, registers = .int, stores = .int, entryregisters = .int, lifedefextent = .int, bindingmode = .int, lifetimemode = .int, capacityextent = .int, invalidextent = .int
+    _catalogue = catalogue; _ready = readyvalue; _unknown = unknownvalue; _domains = domaincount
+    _registerextent = registers; _storeextent = stores; _entryregisters = entryregisters; _lifedefextent = lifedefextent
+    _bindingmode = bindingmode; _lifetimemode = lifetimemode; _capacityextent = capacityextent; _invalidextent = invalidextent
     return
   loadarrays: method = .void
-    arg readyvalue = .int, unknownvalue = .int, domaincount = .int, expose maps = .int[], expose bases = .int[], expose slots = .int[], expose storages = .int[], expose domainids = .int[], expose cells = .int[], expose lookups = .int[], expose lifetimes = .string[], expose generations = .int[], expose capacities = .int[], expose invalids = .int[]
-    _ready = readyvalue; _unknown = unknownvalue; _domains = domaincount
-    _map = maps; _base = bases; _slots = slots; _storage = storages; _domain = domainids; _cells = cells; _lookup = lookups
-    _lifetime = lifetimes; _generation = generations; _capacityclean = capacities; _invalid = invalids
+    arg expose regkeys = .int[], expose maps = .int[], expose bases = .int[], expose slots = .int[], expose storekeys = .int[], expose lifetimes = .string[], expose generations = .int[], expose capacities = .int[], expose storages = .int[], expose domainids = .int[], expose cells = .int[], expose invalidkeys = .int[], expose invalids = .int[]
+    _regkeys = regkeys; _map = maps; _base = bases; _slots = slots
+    _storekeys = storekeys; _lifetime = lifetimes; _generation = generations; _capacityclean = capacities
+    _storage = storages; _domain = domainids; _cells = cells; _invalidkeys = invalidkeys; _invalid = invalids
     call usearena(_arena)
     return
   copywork: method = .int
     if _checkpoint > 0 then return 1
-    return 19 + _map[0] * 3 + _storage[0] * 3 + _lookup[0] + _lifetime[0] + _generation[0] + _capacityclean[0] + _invalid[0]
+    return 32 + _regkeys[0] * 4 + _storekeys[0] * 4 + _cells[0] * 3 + _invalidkeys[0] * 2
+  traversalwork: method = .int
+    if _checkpoint > 0 then do; source = dereference _source; return source.traversalwork(); end
+    return 8 + _regkeys[0] * 4 + _storekeys[0] * 4 + _cells[0] * 3 + _invalidkeys[0] * 2
   ready: method = .int
     if _checkpoint > 0 then do; source = dereference _source; return source.ready(); end
     return _ready
@@ -1184,7 +1226,7 @@ state: class
     return _cells[0]
   registers: method = .int
     if _checkpoint > 0 then do; source = dereference _source; return source.registers(); end
-    return _map[0]
+    return _registerextent
   domains: method = .int
     if _checkpoint > 0 then do; source = dereference _source; return source.domains(); end
     return _domains
@@ -1195,12 +1237,25 @@ state: class
     arg readyvalue = .int, unknownvalue = .int, domaincount = 0
     if ready() = readyvalue & isunknown() = unknownvalue & domains() = domaincount then return
     call materialize()
+    if _checkpoint > 0 then return
     _ready = readyvalue; _unknown = unknownvalue; _domains = domaincount
     return
-  copy: method = .lltargetflow..state
-    /* A sealed handle has no array payload. A working value uses ordinary
-     * deep COPY, including every mapping, lifetime and sparse index array. */
+  copy: method = .state
     return self
+  controlregisters: method = .int
+    if _checkpoint > 0 then do; source = dereference _source; return source.controlregisters(); end
+    return _regkeys[0]
+  controlregister: method = .int
+    arg ordinal = .int
+    if _checkpoint > 0 then do; source = dereference _source; return source.controlregister(ordinal); end
+    return _regkeys[ordinal]
+  controlstores: method = .int
+    if _checkpoint > 0 then do; source = dereference _source; return source.controlstores(); end
+    return _storekeys[0]
+  controlstore: method = .int
+    arg ordinal = .int
+    if _checkpoint > 0 then do; source = dereference _source; return source.controlstore(ordinal); end
+    return _storekeys[ordinal]
   cellstorage: method = .int
     arg ordinal = .int
     if _checkpoint > 0 then do; source = dereference _source; return source.cellstorage(ordinal); end
@@ -1209,99 +1264,287 @@ state: class
     arg ordinal = .int
     if _checkpoint > 0 then do; source = dereference _source; return source.celldomain(ordinal); end
     return _domain[ordinal]
-  cellat: method = .lltargetflow..cell
+  cellat: method = .cell
     arg ordinal = .int
     if _checkpoint > 0 then do; source = dereference _source; return source.cellat(ordinal); end
     arena = dereference _arena
-    if _invalid[0] > 0 then do
-      self_ref = reference self; point = dereference self_ref
-      if point.invalidated(_storage[ordinal],_domain[ordinal]) then return arena.at(arena.defaultid(1,0,0))
-    end
-    return arena.at(_cells[ordinal])
+    return arena.at(cellid(ordinal))
+  /** The sorted row already identifies this explicit value coordinate. */
+  cellid: method = .int
+    arg ordinal = .int
+    if _checkpoint > 0 then do; source = dereference _source; return source.cellid(ordinal); end
+    if invalidated(_storage[ordinal],_domain[ordinal]) then do; arena = dereference _arena; return arena.defaultid(1,0,0); end
+    return _cells[ordinal]
   bytes: method = .int
     if _checkpoint > 0 then do; source = dereference _source; return source.bytes(); end
-    return 152 + _map[0] * 24 + _lifetime[0] * 24 + _generation[0] * 8 + _cells[0] * 24 + _lookup[0] * 8 + _capacityclean[0] * 8 + _invalid[0] * 8
+    return stateheaderbytes() + _regkeys[0] * 32 + _storekeys[0] * 48 + _cells[0] * 24 + _invalidkeys[0] * 16
   indexbytes: method = .int
     if _checkpoint > 0 then do; source = dereference _source; return source.indexbytes(); end
-    return (_lookup[0] + _invalid[0]) * 8
+    return (_regkeys[0] + _storekeys[0] + _cells[0] * 2 + _invalidkeys[0] * 2) * 8
+  /** Bound searches and scalar-vector shifts under the same analysis budget. */
+  searchwork: method = .int
+    arg rows = .int
+    if rows = 0 | <refvalid>(_arena) = 0 then return 1
+    arena = dereference _arena
+    return arena.searchwork(rows)
+  vectorwork: method = .int
+    arg rows = .int, width = .int, space = 0
+    if <refvalid>(_arena) = 0 then return 1
+    arena = dereference _arena
+    return arena.vectorwork(rows,width,space,bytes())
+  regposition: method = .int
+    arg key = .int
+    low = .int; high = .int; middle = .int
+    if searchwork(_regkeys[0]) = 0 then return 0
+    low = 1; high = _regkeys[0]
+    do while low <= high
+      middle = low + (high - low) <idiv> 2
+      if _regkeys[middle] = key then return middle
+      if _regkeys[middle] < key then low = middle + 1
+      else high = middle - 1
+    end
+    return -low
+  storeposition: method = .int
+    arg key = .int
+    low = .int; high = .int; middle = .int
+    if searchwork(_storekeys[0]) = 0 then return 0
+    low = 1; high = _storekeys[0]
+    do while low <= high
+      middle = low + (high - low) <idiv> 2
+      if _storekeys[middle] = key then return middle
+      if _storekeys[middle] < key then low = middle + 1
+      else high = middle - 1
+    end
+    return -low
+  valueposition: method = .int
+    arg storage = .int, domain = .int
+    if _checkpoint > 0 then do; source = dereference _source; return source.valueposition(storage,domain); end
+    low = .int; high = .int; middle = .int
+    if searchwork(_cells[0]) = 0 then return 0
+    low = 1; high = _cells[0]
+    do while low <= high
+      middle = low + (high - low) <idiv> 2
+      if _storage[middle] = storage & _domain[middle] = domain then return middle
+      if _storage[middle] < storage | (_storage[middle] = storage & _domain[middle] < domain) then low = middle + 1
+      else high = middle - 1
+    end
+    return -low
+  invalidposition: method = .int
+    arg key = .int
+    low = .int; high = .int; middle = .int
+    if searchwork(_invalidkeys[0]) = 0 then return 0
+    low = 1; high = _invalidkeys[0]
+    do while low <= high
+      middle = low + (high - low) <idiv> 2
+      if _invalidkeys[middle] = key then return middle
+      if _invalidkeys[middle] < key then low = middle + 1
+      else high = middle - 1
+    end
+    return -low
+  defaultbase: method = .int
+    arg reg = .int
+    if reg < 1 | reg > _entryregisters | _bindingmode = -2 | <refvalid>(_catalogue) = 0 then return 0
+    owner = dereference _catalogue
+    if _bindingmode <> -1 then do
+      if owner.stateregfunction(reg) <> _bindingmode & owner.stateregglobal(reg) = 0 then return 0
+    end
+    return owner.statebase(reg)
+  defaultslot: method = .int
+    arg reg = .int
+    if defaultbase(reg) = 0 then return 0
+    return reg
+  defaultlifetime: method = .string
+    arg storage = .int
+    if storage < 1 | storage > _lifedefextent | _lifetimemode = -2 then return 'unknown'
+    if _lifetimemode = -1 then return 'live'
+    if <refvalid>(_catalogue) = 0 then return 'unknown'
+    owner = dereference _catalogue
+    if owner.statestorefunction(storage) = _lifetimemode | owner.statestoreglobal(storage) then return 'live'
+    return 'unknown'
+  defaultgeneration: method = .int
+    arg storage = .int
+    if defaultlifetime(storage) = 'live' then return storage
+    return 0
   mapping: method = .int
     arg reg = .int
     if _checkpoint > 0 then do; source = dereference _source; return source.mapping(reg); end
-    if reg < 1 | reg > _map[0] then return 0
-    return _map[reg]
+    if reg < 1 | reg > _registerextent then return 0
+    row = regposition(reg)
+    if row > 0 then return _map[row]
+    if row = 0 then return 0
+    return defaultbase(reg)
   base: method = .int
     arg reg = .int
     if _checkpoint > 0 then do; source = dereference _source; return source.base(reg); end
-    if reg < 1 | reg > _base[0] then return 0
-    return _base[reg]
-  bindbase: method = .void
-    arg reg = .int, storage = .int, reason = 2
-    old = base(reg)
-    if old = storage then return
-    call materialize()
-    _base[reg] = storage
-    if storage = 0 & _checkpoint = 0 then call bindingloss(2,reg,old,storage,reason)
-    return
+    if reg < 1 | reg > _registerextent then return 0
+    row = regposition(reg)
+    if row > 0 then return _base[row]
+    if row = 0 then return 0
+    return defaultbase(reg)
   slot: method = .int
     arg reg = .int
     if _checkpoint > 0 then do; source = dereference _source; return source.slot(reg); end
-    if reg < 1 | reg > _slots[0] then return 0
-    return _slots[reg]
+    if reg < 1 | reg > _registerextent then return 0
+    row = regposition(reg)
+    if row > 0 then return _slots[row]
+    if row = 0 then return 0
+    return defaultslot(reg)
+  regrow: method = .int
+    arg reg = .int
+    row = regposition(reg); i = .int
+    if row >= 0 then return row
+    row = -row
+    if vectorwork(_regkeys[0] - row + 2,4,_regkeys[0] + 1) = 0 then return 0
+    do i = _regkeys[0] to row by -1
+      _regkeys[i + 1] = _regkeys[i]; _map[i + 1] = _map[i]; _base[i + 1] = _base[i]; _slots[i + 1] = _slots[i]
+    end
+    _regkeys[row] = reg; _map[row] = defaultbase(reg); _base[row] = _map[row]; _slots[row] = defaultslot(reg)
+    return row
+  normalizereg: method = .void
+    arg row = .int
+    i = .int
+    if row < 1 then return
+    reg = _regkeys[row]; expected = defaultbase(reg)
+    if _map[row] <> expected | _base[row] <> expected | _slots[row] <> defaultslot(reg) then return
+    count = _regkeys[0]
+    if vectorwork(count - row + 1,4) = 0 then return
+    do i = row to count - 1
+      _regkeys[i] = _regkeys[i + 1]; _map[i] = _map[i + 1]; _base[i] = _base[i + 1]; _slots[i] = _slots[i + 1]
+    end
+    count = count - 1
+    assembler setattrs _regkeys,count
+    assembler setattrs _map,count
+    assembler setattrs _base,count
+    assembler setattrs _slots,count
+    return
   bind: method = .void
     arg reg = .int, storage = .int, reason = 1
+    if reg < 1 then return
     old = mapping(reg)
     if old = storage then return
     call materialize()
-    _map[reg] = storage
-    if storage = 0 & _checkpoint = 0 then call bindingloss(1,reg,old,storage,reason)
+    if _checkpoint > 0 then return
+    row = regrow(reg)
+    if row < 1 then return
+    _registerextent = max(_registerextent,reg); _map[row] = storage
+    call normalizereg(row)
+    if storage = 0 then call bindingloss(1,reg,old,storage,reason)
+    return
+  bindbase: method = .void
+    arg reg = .int, storage = .int, reason = 2
+    if reg < 1 then return
+    old = base(reg)
+    if old = storage then return
+    call materialize()
+    if _checkpoint > 0 then return
+    row = regrow(reg)
+    if row < 1 then return
+    _registerextent = max(_registerextent,reg); _base[row] = storage
+    call normalizereg(row)
+    if storage = 0 then call bindingloss(2,reg,old,storage,reason)
     return
   bindsidentity: method = .void
     arg reg = .int, identity = .int, reason = 3
+    if reg < 1 then return
     old = slot(reg)
     if old = identity then return
     call materialize()
-    _slots[reg] = identity
-    if identity = 0 & _checkpoint = 0 then call bindingloss(3,reg,old,identity,reason)
+    if _checkpoint > 0 then return
+    row = regrow(reg)
+    if row < 1 then return
+    _registerextent = max(_registerextent,reg); _slots[row] = identity
+    call normalizereg(row)
+    if identity = 0 then call bindingloss(3,reg,old,identity,reason)
+    return
+  lifetime: method = .string
+    arg storage = .int
+    if _checkpoint > 0 then do; source = dereference _source; return source.lifetime(storage); end
+    row = storeposition(storage)
+    if row > 0 then return _lifetime[row]
+    if row = 0 then return 'unknown'
+    return defaultlifetime(storage)
+  generation: method = .int
+    arg storage = .int
+    if _checkpoint > 0 then do; source = dereference _source; return source.generation(storage); end
+    row = storeposition(storage)
+    if row > 0 then return _generation[row]
+    if row = 0 then return 0
+    return defaultgeneration(storage)
+  capacityextent: method = .int
+    if _checkpoint > 0 then do; source = dereference _source; return source.capacityextent(); end
+    return _capacityextent
+  capacityclean: method = .int
+    arg storage = .int
+    if _checkpoint > 0 then do; source = dereference _source; return source.capacityclean(storage); end
+    row = storeposition(storage)
+    if row > 0 then return _capacityclean[row]
+    return 0
+  storerow: method = .int
+    arg storage = .int
+    row = storeposition(storage); i = .int
+    if row >= 0 then return row
+    row = -row
+    if vectorwork(_storekeys[0] - row + 2,6,_storekeys[0] + 1) = 0 then return 0
+    do i = _storekeys[0] to row by -1
+      _storekeys[i + 1] = _storekeys[i]; _lifetime[i + 1] = _lifetime[i]
+      _generation[i + 1] = _generation[i]; _capacityclean[i + 1] = _capacityclean[i]
+    end
+    _storekeys[row] = storage; _lifetime[row] = defaultlifetime(storage)
+    _generation[row] = defaultgeneration(storage); _capacityclean[row] = 0
+    return row
+  normalizestore: method = .void
+    arg row = .int
+    i = .int
+    if row < 1 then return
+    storage = _storekeys[row]
+    if _lifetime[row] <> defaultlifetime(storage) | _generation[row] <> defaultgeneration(storage) | _capacityclean[row] then return
+    count = _storekeys[0]
+    if vectorwork(count - row + 1,6) = 0 then return
+    do i = row to count - 1
+      _storekeys[i] = _storekeys[i + 1]; _lifetime[i] = _lifetime[i + 1]
+      _generation[i] = _generation[i + 1]; _capacityclean[i] = _capacityclean[i + 1]
+    end
+    count = count - 1
+    assembler setattrs _storekeys,count
+    assembler setattrs _lifetime,count
+    assembler setattrs _generation,count
+    assembler setattrs _capacityclean,count
     return
   setlifetime: method = .void
     arg storage = .int, lifetimevalue = .string, generationvalue = .int
     if storage < 1 then return
     if lifetime(storage) = lifetimevalue & generation(storage) = generationvalue then return
     call materialize()
-    if storage > 0 then do; _lifetime[storage] = lifetimevalue; _generation[storage] = generationvalue; end
+    if _checkpoint > 0 then return
+    row = storerow(storage)
+    if row < 1 then return
+    _storeextent = max(_storeextent,storage); _lifetime[row] = lifetimevalue; _generation[row] = generationvalue
+    call normalizestore(row)
     return
-  lifetime: method = .string
-    arg storage = .int
-    if _checkpoint > 0 then do; source = dereference _source; return source.lifetime(storage); end
-    if storage < 1 | storage > _lifetime[0] then return 'unknown'
-    return _lifetime[storage]
-  generation: method = .int
-    arg storage = .int
-    if _checkpoint > 0 then do; source = dereference _source; return source.generation(storage); end
-    if storage < 1 | storage > _generation[0] then return 0
-    return _generation[storage]
-  capacityextent: method = .int
-    if _checkpoint > 0 then do; source = dereference _source; return source.capacityextent(); end
-    return _capacityclean[0]
-  capacityclean: method = .int
-    arg storage = .int
-    if _checkpoint > 0 then do; source = dereference _source; return source.capacityclean(storage); end
-    if storage < 1 | storage > _capacityclean[0] then return 0
-    return _capacityclean[storage]
   setcapacity: method = .void
     arg storage = .int, clean = .int
     if storage < 1 then return
     if clean = 0 & storage > capacityextent() then return
-    if storage <= capacityextent() then do; if capacityclean(storage) = (clean <> 0) then return; end
+    if capacityclean(storage) = (clean <> 0) then return
     call materialize()
-    if storage > 0 then _capacityclean[storage] = clean <> 0
+    if _checkpoint > 0 then return
+    row = storerow(storage)
+    if row < 1 then return
+    _storeextent = max(_storeextent,storage); _capacityextent = max(_capacityextent,storage); _capacityclean[row] = clean <> 0
+    call normalizestore(row)
     return
   forgetcapacity: method = .void
     if capacityextent() = 0 then return
     call materialize()
-    assembler setattrs _capacityclean,0
+    if _checkpoint > 0 then return
+    if vectorwork(_storekeys[0],6) = 0 then return
+    do row = _storekeys[0] to 1 by -1
+      _capacityclean[row] = 0
+      call normalizestore(row)
+    end
+    _capacityextent = 0
     return
-  bindingcontext: method = reference .lltargetflow..analysis
+  bindingcontext: method = reference .analysis
     empty = reference .lltargetflow..analysis
     arena_ref = _arena
     if <refvalid>(arena_ref) = 0 then return empty
@@ -1318,69 +1561,74 @@ state: class
     return
   clobberbindings: method = .void
     arg reason = 16
-    i = .int; active = .int; base = .int; slot = .int
+    i = .int; row = .int; active = .int; base = .int; slot = .int; inspected = 0
     activefound = 0; basefound = 0; slotfound = 0
     call materialize()
+    if _checkpoint > 0 then return
     self_ref = reference self; point = dereference self_ref
     context = point.bindingcontext()
-    if <refvalid>(context) = 0 | _checkpoint > 0 then do
-      do i = 1 to _map[0]; _map[i] = 0; _base[i] = 0; _slots[i] = 0; end
-      return
+    /* Only an attached observer needs the first original global coordinate.
+     * Ordinary clobber is one background change and packed-row retirement. */
+    if <refvalid>(context) then do
+      parent = dereference context
+      row = 1
+      do i = 1 to _registerextent
+        /* Diagnostics inspect raw deviations and frozen backgrounds, without
+         * spending the observed producer's work or scratch allowance. */
+        active = defaultbase(i); base = active; slot = defaultslot(i)
+        if row <= _regkeys[0] then do
+          if _regkeys[row] = i then do
+            active = _map[row]; base = _base[row]; slot = _slots[row]; row = row + 1
+          end
+        end
+        inspected = inspected + 1
+        if activefound = 0 then do
+          if active > 0 then do; call parent.observerfirst(1,reason,i,active,0); activefound = 1; end
+        end
+        if basefound = 0 then do
+          if base > 0 then do; call parent.observerfirst(2,reason,i,base,0); basefound = 1; end
+        end
+        if slotfound = 0 then do
+          if slot > 0 then do; call parent.observerfirst(3,reason,i,slot,0); slotfound = 1; end
+        end
+        if activefound & basefound & slotfound then leave
+      end
+      call parent.observercost('binding.first.inspected',inspected)
     end
-    parent = dereference context
-    do i = 1 to _map[0]
-      active = 0; base = 0; slot = 0
-      if activefound = 0 then active = _map[i]
-      if basefound = 0 then base = _base[i]
-      if slotfound = 0 then slot = _slots[i]
-      _map[i] = 0; _base[i] = 0; _slots[i] = 0
-      if active > 0 then do; call parent.observerfirst(1,reason,i,active,0); activefound = 1; end
-      if base > 0 then do; call parent.observerfirst(2,reason,i,base,0); basefound = 1; end
-      if slot > 0 then do; call parent.observerfirst(3,reason,i,slot,0); slotfound = 1; end
-    end
+    if vectorwork(_regkeys[0],4) = 0 then return
+    _bindingmode = -2
+    assembler setattrs _regkeys,0
+    assembler setattrs _map,0
+    assembler setattrs _base,0
+    assembler setattrs _slots,0
     return
   exchange: method = .void
     arg first = .int, second = .int
-    if mapping(first) = mapping(second) & slot(first) = slot(second) then return
-    call materialize()
-    value = _map[first]; incoming = _map[second]; _map[first] = incoming; _map[second] = value
-    if _checkpoint = 0 then do
-      if incoming = 0 then call bindingloss(1,first,value,incoming,4)
-      if value = 0 then call bindingloss(1,second,incoming,value,4)
-    end
-    value = _slots[first]; incoming = _slots[second]; _slots[first] = incoming; _slots[second] = value
-    if _checkpoint = 0 then do
-      if incoming = 0 then call bindingloss(3,first,value,incoming,4)
-      if value = 0 then call bindingloss(3,second,incoming,value,4)
-    end
+    left = mapping(first); right = mapping(second); leftslot = slot(first); rightslot = slot(second)
+    if left = right & leftslot = rightslot then return
+    call bind(first,right,4)
+    call bind(second,left,4)
+    call bindsidentity(first,rightslot,4)
+    call bindsidentity(second,leftslot,4)
     return
-  at: method = .lltargetflow..cell
+  admitted: method = .int
+    arg storage = .int, domain = .int
+    if _checkpoint > 0 then do; source = dereference _source; return source.admitted(storage,domain); end
+    if storage < 1 then return 0
+    if _lookupwidth = 0 then return 1
+    rows = dereference _lookuprows; columns = dereference _lookupcolumns
+    if storage > rows[0] | domain < 1 | domain > columns[0] then return 0
+    return rows[storage] > 0 & columns[domain] > 0
+  at: method = .cell
     arg storage = .int, domain = .int, entryvalue = .int
     if _checkpoint > 0 then do; source = dereference _source; return source.at(storage,domain,entryvalue); end
     if storage = 0 then return .cell()
     arena = dereference _arena
-    if _invalid[0] > 0 then do
-      self_ref = reference self; point = dereference self_ref
-      if point.invalidated(storage,domain) then return arena.at(arena.defaultid(1,0,0))
-    end
-    if _domains > 0 & domain >= 1 & domain <= _domains then do
-      key = (storage - 1) * _domains + domain
-      if _lookupwidth > 0 then do
-        rows = dereference _lookuprows; columns = dereference _lookupcolumns
-        if storage < 1 | storage > rows[0] | domain > columns[0] then return arena.defaultcell(1,0,0)
-        if rows[storage] = 0 | columns[domain] = 0 then return arena.defaultcell(1,0,0)
-        key = (rows[storage] - 1) * _lookupwidth + columns[domain]
-      end
-      if key <= _lookup[0] then do
-        ordinal = _lookup[key]
-        if ordinal > 0 then return arena.at(_cells[ordinal])
-      end
-      return arena.defaultcell(_unknown,storage,entryvalue)
-    end
-    if _lookupwidth > 0 then return arena.defaultcell(1,0,0)
-    do i = 1 to _cells[0]
-      if _storage[i] = storage & _domain[i] = domain then return arena.at(_cells[i])
-    end
+    if admitted(storage,domain) = 0 then return arena.defaultcell(1,0,0)
+    if invalidated(storage,domain) then return arena.at(arena.defaultid(1,0,0))
+    row = valueposition(storage,domain)
+    if row > 0 then return arena.at(_cells[row])
+    if row = 0 then return .cell()
     return arena.defaultcell(_unknown,storage,entryvalue)
   put: method = .void
     arg storage = .int, domain = .int, value = .cell
@@ -1390,92 +1638,114 @@ state: class
     return
   putid: method = .void
     arg storage = .int, domain = .int, id = .int
-    key = .int
-    if idat(storage,domain) = id then return
+    i = .int; row = .int
+    if admitted(storage,domain) = 0 then return
+    row = valueposition(storage,domain)
+    if row = 0 then return
+    if row > 0 then do; if cellid(row) = id then return; end
+    else if invalidated(storage,domain) then do
+      arena = dereference _arena
+      if arena.defaultid(1,0,0) = id then return
+    end
+    /* The immutable checkpoint and its exact detached copy have identical
+     * sorted rows. Reuse this ordinal instead of searching the key again. */
     call materialize()
-    key = 0
-    if _domains > 0 & storage > 0 & domain >= 1 & domain <= _domains then do
-      key = (storage - 1) * _domains + domain
-      if _lookupwidth > 0 then do
-        rows = dereference _lookuprows; columns = dereference _lookupcolumns
-        if storage > rows[0] | domain > columns[0] then return
-        if rows[storage] = 0 | columns[domain] = 0 then return
-        key = (rows[storage] - 1) * _lookupwidth + columns[domain]
-      end
+    if _checkpoint > 0 then return
+    call clearinvalid(storage,domain)
+    if row > 0 then do; _cells[row] = id; return; end
+    row = -row
+    if vectorwork(_cells[0] - row + 2,3,_cells[0] + 1) = 0 then return
+    do i = _cells[0] to row by -1
+      _storage[i + 1] = _storage[i]; _domain[i + 1] = _domain[i]; _cells[i + 1] = _cells[i]
     end
-    if _lookupwidth > 0 & key = 0 then return
-    if _invalid[0] > 0 then call clearinvalid(storage,domain)
-    ordinal = idat(storage,domain)
-    if ordinal > 0 then do
-      if key > 0 then ordinal = _lookup[key]
-      else do i = 1 to _cells[0]
-        if _storage[i] = storage & _domain[i] = domain then do; ordinal = i; leave; end
-      end
-      _cells[ordinal] = id
-      return
-    end
-    ordinal = _cells[0] + 1; _storage[ordinal] = storage; _domain[ordinal] = domain; _cells[ordinal] = id
-    if key > 0 then _lookup[key] = ordinal
+    _storage[row] = storage; _domain[row] = domain; _cells[row] = id
     return
   idat: method = .int
     arg storage = .int, domain = .int
     if _checkpoint > 0 then do; source = dereference _source; return source.idat(storage,domain); end
-    if _invalid[0] > 0 then do
-      self_ref = reference self; point = dereference self_ref
-      if point.invalidated(storage,domain) then do; arena = dereference _arena; return arena.defaultid(1,0,0); end
-    end
-    if _domains > 0 & storage > 0 & domain >= 1 & domain <= _domains then do
-      key = (storage - 1) * _domains + domain
-      if _lookupwidth > 0 then do
-        rows = dereference _lookuprows; columns = dereference _lookupcolumns
-        if storage > rows[0] | domain > columns[0] then return 0
-        if rows[storage] = 0 | columns[domain] = 0 then return 0
-        key = (rows[storage] - 1) * _lookupwidth + columns[domain]
-      end
-      if key > _lookup[0] then return 0
-      ordinal = _lookup[key]
-      if ordinal = 0 then return 0
-      return _cells[ordinal]
-    end
-    if _lookupwidth > 0 then return 0
-    do i = 1 to _cells[0]
-      if _storage[i] = storage & _domain[i] = domain then return _cells[i]
-    end
+    if admitted(storage,domain) = 0 then return 0
+    if invalidated(storage,domain) then do; arena = dereference _arena; return arena.defaultid(1,0,0); end
+    row = valueposition(storage,domain)
+    if row > 0 then return _cells[row]
     return 0
-  /** Thirty-bit words avoid signed shift/overflow assumptions. Invalidation
-   * is optional-flow loss of precision, never a defined or absent value. */
+  invalidkey: method = .int
+    arg storage = .int, domain = .int
+    if _checkpoint > 0 then do; source = dereference _source; return source.invalidkey(storage,domain); end
+    if storage < 1 | domain < 1 | domain > _domains then return 0
+    return (storage - 1) * ((_domains + 29) <idiv> 30) + ((domain - 1) <idiv> 30) + 1
   invalidated: method = .int
     arg storage = .int, domain = .int
     if _checkpoint > 0 then do; source = dereference _source; return source.invalidated(storage,domain); end
-    if storage < 1 | domain < 1 | domain > _domains then return 0
-    words = (_domains + 29) <idiv> 30
-    key = (storage - 1) * words + ((domain - 1) <idiv> 30) + 1
-    if key > _invalid[0] then return 0
+    key = invalidkey(storage,domain)
+    if key = 0 then return 0
+    row = invalidposition(key)
+    if row < 1 then return 0
     shift = (domain - 1) % 30; bit = .int; overlap = .int
     bit = 1; assembler ishl bit,bit,shift
-    assembler iand overlap,_invalid[key],bit
+    assembler iand overlap,_invalid[row],bit
     return overlap <> 0
+  putinvalid: method = .void
+    arg key = .int, mask = .int
+    i = .int
+    if key < 1 then return
+    if invalidword(key) = mask then return
+    call materialize()
+    if _checkpoint > 0 then return
+    row = invalidposition(key)
+    if row = 0 then return
+    if row < 0 & mask = 0 then return
+    _invalidextent = max(_invalidextent,key)
+    if row > 0 then do
+      if _invalid[row] = mask then return
+      if mask <> 0 then do; _invalid[row] = mask; return; end
+      count = _invalidkeys[0]
+      if vectorwork(count - row + 1,2) = 0 then return
+      do i = row to count - 1
+        _invalidkeys[i] = _invalidkeys[i + 1]; _invalid[i] = _invalid[i + 1]
+      end
+      count = count - 1
+      assembler setattrs _invalidkeys,count
+      assembler setattrs _invalid,count
+      return
+    end
+    row = -row
+    if vectorwork(_invalidkeys[0] - row + 2,2,_invalidkeys[0] + 1) = 0 then return
+    do i = _invalidkeys[0] to row by -1
+      _invalidkeys[i + 1] = _invalidkeys[i]; _invalid[i + 1] = _invalid[i]
+    end
+    _invalidkeys[row] = key; _invalid[row] = mask
+    return
   clearinvalid: method = .void
     arg storage = .int, domain = .int
-    if storage < 1 | domain < 1 | domain > _domains then return
-    words = (_domains + 29) <idiv> 30
-    key = (storage - 1) * words + ((domain - 1) <idiv> 30) + 1
-    if key > _invalid[0] then return
+    key = invalidkey(storage,domain)
+    if key = 0 then return
+    mask = invalidword(key)
+    if mask = 0 then return
     shift = (domain - 1) % 30; bit = .int; keep = .int
     bit = 1; assembler ishl bit,bit,shift
     keep = 1073741823 - bit
-    assembler iand _invalid[key],_invalid[key],keep
+    assembler iand mask,mask,keep
+    call putinvalid(key,mask)
     return
   invalidextent: method = .int
     if _checkpoint > 0 then do; source = dereference _source; return source.invalidextent(); end
-    return _invalid[0]
-  invalidword: method = .int
+    return _invalidextent
+  invalidationrows: method = .int
+    if _checkpoint > 0 then do; source = dereference _source; return source.invalidationrows(); end
+    return _invalidkeys[0]
+  invalidationkey: method = .int
     arg ordinal = .int
-    if _checkpoint > 0 then do; source = dereference _source; return source.invalidword(ordinal); end
-    if ordinal < 1 | ordinal > _invalid[0] then return 0
-    return _invalid[ordinal]
+    if _checkpoint > 0 then do; source = dereference _source; return source.invalidationkey(ordinal); end
+    return _invalidkeys[ordinal]
+  invalidword: method = .int
+    arg key = .int
+    if _checkpoint > 0 then do; source = dereference _source; return source.invalidword(key); end
+    row = invalidposition(key)
+    if row > 0 then return _invalid[row]
+    return 0
   invalidate: method = .void
     arg expose supported = .int[], expose masks = .int[]
+    storage = .int; word = .int; key = .int; mask = .int
     call materialize()
     if _checkpoint > 0 then return
     words = (_domains + 29) <idiv> 30
@@ -1483,111 +1753,180 @@ state: class
       if supported[storage] = 0 then iterate
       do word = 1 to masks[0]
         if masks[word] = 0 then iterate
-        key = (storage - 1) * words + word
-        if key > _invalid[0] then _invalid[key] = 0
-        assembler ior _invalid[key],_invalid[key],masks[word]
+        key = (storage - 1) * words + word; mask = invalidword(key)
+        assembler ior mask,mask,masks[word]
+        call putinvalid(key,mask)
       end
     end
     return
   mergeinvalid: method = .void
-    arg other = .state
-    self_ref = reference self; point = dereference self_ref
-    do i = 1 to other.invalidextent()
-      incoming = other.invalidword(i)
-      if incoming = 0 then iterate
-      if i <= point.invalidextent() then do; if point.invalidword(i) = incoming then iterate; end
-      call materialize()
-      if _checkpoint > 0 then return
-      if i > _invalid[0] then _invalid[i] = 0
-      assembler ior _invalid[i],_invalid[i],incoming
+    arg expose other = .state
+    i = .int; key = .int; mask = .int; incoming = .int
+    do i = 1 to other.invalidationrows()
+      if vectorwork(1,2) = 0 then return
+      key = other.invalidationkey(i); incoming = other.invalidword(key); mask = invalidword(key)
+      assembler ior mask,mask,incoming
+      call putinvalid(key,mask)
     end
     return
-  /** Explicit membership is stronger than an unknown default at that key.
-   * Exact join equality must also preserve the retained sparse coordinates. */
+  /** Explicit VALUE membership survives even if its descriptor equals entry. */
   hascell: method = .int
     arg storage = .int, domain = .int
     if _checkpoint > 0 then do; source = dereference _source; return source.hascell(storage,domain); end
-    if _domains > 0 & storage > 0 & domain >= 1 & domain <= _domains then do
-      key = (storage - 1) * _domains + domain
-      if _lookupwidth > 0 then do
-        rows = dereference _lookuprows; columns = dereference _lookupcolumns
-        if storage > rows[0] | domain > columns[0] then return 0
-        if rows[storage] = 0 | columns[domain] = 0 then return 0
-        key = (rows[storage] - 1) * _lookupwidth + columns[domain]
-      end
-      if key > _lookup[0] then return 0
-      return _lookup[key] > 0
-    end
-    if _lookupwidth > 0 then return 0
-    do i = 1 to _cells[0]
-      if _storage[i] = storage & _domain[i] = domain then return 1
-    end
-    return 0
+    if admitted(storage,domain) = 0 then return 0
+    return valueposition(storage,domain) > 0
   putwork: method = .int
     arg storage = .int, domain = .int
     if _checkpoint > 0 then do; source = dereference _source; return source.putwork(storage,domain); end
-    if storage = 0 then return _cells[0] + _lookup[0] + _lifetime[0] + 1
-    if _domains > 0 & domain >= 1 & domain <= _domains then do
-      key = (storage - 1) * _domains + domain
-      if _lookupwidth > 0 then do
-        rows = dereference _lookuprows; columns = dereference _lookupcolumns
-        if storage < 1 | storage > rows[0] | domain > columns[0] then return 1
-        if rows[storage] = 0 | columns[domain] = 0 then return 1
-        key = (rows[storage] - 1) * _lookupwidth + columns[domain]
-      end
-      return max(0,key - _lookup[0]) + 2
-    end
-    if _lookupwidth > 0 then return 1
-    return _cells[0] + 2
+    /* Searches and actual insertion shifts account themselves. The caller
+     * still owns this fixed admission and any immutable descriptor work. */
+    return 2
   append: method = .void
     arg storage = .int, domain = .int, value = .cell
     call put(storage,domain,value)
     return
   clobber: method = .void
     call materialize()
-    _unknown = 1
+    if _checkpoint > 0 then return
+    if vectorwork(_storekeys[0] * 6 + _cells[0] * 3 + _invalidkeys[0] * 2,1) = 0 then return
+    _unknown = 1; _lifetimemode = -2; _capacityextent = 0; _invalidextent = 0
+    assembler setattrs _storekeys,0
+    assembler setattrs _lifetime,0
+    assembler setattrs _generation,0
+    assembler setattrs _capacityclean,0
     assembler setattrs _cells,0
     assembler setattrs _storage,0
     assembler setattrs _domain,0
-    assembler setattrs _lookup,0
-    assembler setattrs _capacityclean,0
+    assembler setattrs _invalidkeys,0
     assembler setattrs _invalid,0
-    do i = 1 to _lifetime[0]; _lifetime[i] = 'unknown'; _generation[i] = 0; end
     return
-  /** Layout refs are private lookup authority, not semantic cell IDs. */
   samelookup: method = .int
     arg expose other = .state
+    i = .int
     self_ref = reference self; point = dereference self_ref
     other_ref = reference other; incoming = dereference other_ref
     if point.lookupwidth() <> incoming.lookupwidth() then return 0
     if point.lookupwidth() = 0 then return 1
     leftrows = point.lookuprows(); rightrows = incoming.lookuprows()
     leftcolumns = point.lookupcolumns(); rightcolumns = incoming.lookupcolumns()
-    return (leftrows <refsame> rightrows) & (leftcolumns <refsame> rightcolumns)
-  merge: method = .lltargetflow..state
-    arg other = .state, domains = .int
-    value = .cell; incoming = .cell; id = .int; otherid = .int
-    i = .int; storage = .int; domain = .int
+    if (leftrows <refsame> rightrows) & (leftcolumns <refsame> rightcolumns) then return 1
+    a = dereference leftrows; b = dereference rightrows
+    if a[0] <> b[0] then return 0
+    do i = 1 to a[0]
+      if vectorwork(1,2) = 0 then return 0
+      if (a[i] > 0) <> (b[i] > 0) then return 0
+    end
+    c = dereference leftcolumns; d = dereference rightcolumns
+    if c[0] <> d[0] then return 0
+    do i = 1 to c[0]
+      if vectorwork(1,2) = 0 then return 0
+      if (c[i] > 0) <> (d[i] > 0) then return 0
+    end
+    return 1
+  samecatalogue: method = .int
+    arg expose other = .state
+    left = catalogueref(); right = other.catalogueref()
+    return (left <refsame> right) & entryregisters() = other.entryregisters()
+  defaultmeet: method = .int
+    arg left = .int, right = .int
+    if left = right then return left
+    if left = -2 | right = -2 then return -2
+    if left = -1 then return right
+    if right = -1 then return left
+    return 0
+  setdefaults: method = .void
+    arg bindings = .int, lifetimes = .int, lifetimeextent = .int
+    if bindingmode() = bindings & lifetimemode() = lifetimes & lifedefextent() = lifetimeextent then return
+    call materialize()
+    if _checkpoint > 0 then return
+    _bindingmode = bindings; _lifetimemode = lifetimes; _lifedefextent = lifetimeextent
+    return
+  merge: method = .state
+    arg expose other = .state, domains = .int
+    i = .int; a = .int; b = .int; key = .int; reg = .int; storage = .int; domain = .int
+    id = .int; otherid = .int; leftvalue = .int; rightvalue = .int; limit = .int
+    generation = .int; life = .string; bindings = .int; lifetimes = .int; lifetimeextent = .int; sharedcatalogue = .int; sharedarena = .int
     if ready() = 0 then return other.copy()
     if other.ready() = 0 then return copy()
-    /* Keep an immutable handle until a setter/putid actually changes the
-     * meet. Absorption then needs no mutable array copy or dense index copy. */
     result = copy()
     self_ref = reference self; point = dereference self_ref
     if point.samelookup(other) = 0 then do; call result.clobber(); call result.clobberbindings(5); return result; end
     if registers() <> other.registers() then do; call result.clobber(); call result.clobberbindings(5); return result; end
-    do i = 1 to registers()
-      if mapping(i) <> other.mapping(i) then call result.bind(i,0,5)
-      if base(i) <> other.base(i) then call result.bindbase(i,0,5)
-      if slot(i) <> other.slot(i) then call result.bindsidentity(i,0,5)
-      if lifetime(i) <> other.lifetime(i) | generation(i) <> other.generation(i) then call result.setlifetime(i,'unknown',0)
+    sharedcatalogue = point.samecatalogue(other)
+    if sharedcatalogue then do
+      bindings = defaultmeet(bindingmode(),other.bindingmode())
+      lifetimes = defaultmeet(lifetimemode(),other.lifetimemode())
+      lifetimeextent = min(lifedefextent(),other.lifedefextent())
+      call result.setdefaults(bindings,lifetimes,lifetimeextent)
+      /* Read both original backgrounds before publishing each translated row.
+       * A global key need not be represented by both inputs. */
+      a = 1; b = 1
+      do while a <= controlregisters() | b <= other.controlregisters()
+        if a > controlregisters() then do; key = other.controlregister(b); b = b + 1; end
+        else if b > other.controlregisters() then do; key = controlregister(a); a = a + 1; end
+        else if controlregister(a) < other.controlregister(b) then do; key = controlregister(a); a = a + 1; end
+        else if controlregister(a) > other.controlregister(b) then do; key = other.controlregister(b); b = b + 1; end
+        else do; key = controlregister(a); a = a + 1; b = b + 1; end
+        if vectorwork(1,4) = 0 then return result
+        leftvalue = mapping(key); rightvalue = other.mapping(key)
+        if leftvalue <> rightvalue then leftvalue = 0
+        call result.bind(key,leftvalue,5)
+        leftvalue = base(key); rightvalue = other.base(key)
+        if leftvalue <> rightvalue then leftvalue = 0
+        call result.bindbase(key,leftvalue,5)
+        leftvalue = slot(key); rightvalue = other.slot(key)
+        if leftvalue <> rightvalue then leftvalue = 0
+        call result.bindsidentity(key,leftvalue,5)
+        call result.normalizeregister(key)
+      end
+      a = 1; b = 1
+      do while a <= controlstores() | b <= other.controlstores()
+        if a > controlstores() then do; key = other.controlstore(b); b = b + 1; end
+        else if b > other.controlstores() then do; key = controlstore(a); a = a + 1; end
+        else if controlstore(a) < other.controlstore(b) then do; key = controlstore(a); a = a + 1; end
+        else if controlstore(a) > other.controlstore(b) then do; key = other.controlstore(b); b = b + 1; end
+        else do; key = controlstore(a); a = a + 1; b = b + 1; end
+        if vectorwork(1,4) = 0 then return result
+        life = lifetime(key); generation = point.generation(key)
+        if life <> other.lifetime(key) | generation <> other.generation(key) then do; life = 'unknown'; generation = 0; end
+        call result.setlifetime(key,life,generation)
+        call result.setcapacity(key,capacityclean(key) & other.capacityclean(key))
+        call result.normalizestorage(key)
+      end
+    end
+    else do
+      /* Distinct catalogues have no shared background authority. Preserve
+       * the old numeric-coordinate comparison by translating it explicitly;
+       * normal same-owner checkpoints never pay this namespace traversal. */
+      call result.setdefaults(-2,-2,0)
+      limit = registers()
+      if vectorwork(limit,4) = 0 then return result
+      do reg = 1 to limit
+        leftvalue = mapping(reg); rightvalue = other.mapping(reg)
+        if leftvalue <> rightvalue then leftvalue = 0
+        call result.bind(reg,leftvalue,5)
+        leftvalue = base(reg); rightvalue = other.base(reg)
+        if leftvalue <> rightvalue then leftvalue = 0
+        call result.bindbase(reg,leftvalue,5)
+        leftvalue = slot(reg); rightvalue = other.slot(reg)
+        if leftvalue <> rightvalue then leftvalue = 0
+        call result.bindsidentity(reg,leftvalue,5)
+        call result.normalizeregister(reg)
+      end
+      limit = max(stores(),other.stores(),entryregisters(),other.entryregisters())
+      if vectorwork(limit,4) = 0 then return result
+      do storage = 1 to limit
+        life = lifetime(storage); generation = point.generation(storage)
+        if life <> other.lifetime(storage) | generation <> other.generation(storage) then do; life = 'unknown'; generation = 0; end
+        call result.setlifetime(storage,life,generation)
+        call result.setcapacity(storage,capacityclean(storage) & other.capacityclean(storage))
+        call result.normalizestorage(storage)
+      end
     end
     call result.initialize(ready(),isunknown() | other.isunknown(),domains)
-    do i = 1 to capacityextent(); call result.setcapacity(i,capacityclean(i) & other.capacityclean(i)); end
     arena = dereference _arena; otherarena = other.arenaref(); sharedarena = _arena <refsame> otherarena
-    /* Each coordinate is merged exactly once. The second traversal adds only
-     * right-only explicit keys; an absent side still contributes its default. */
     do i = 1 to count()
+      if vectorwork(1,3) = 0 then return result
       storage = cellstorage(i); domain = celldomain(i); id = idat(storage,domain); otherid = other.idat(storage,domain)
       if sharedarena & id = otherid then iterate
       if sharedarena = 0 & otherid > 0 then otherid = arena.intern(other.at(storage,domain,0))
@@ -1598,6 +1937,7 @@ state: class
       call result.putid(storage,domain,id)
     end
     do i = 1 to other.count()
+      if vectorwork(1,3) = 0 then return result
       storage = other.cellstorage(i); domain = other.celldomain(i)
       if hascell(storage,domain) then iterate
       id = arena.defaultid(isunknown(),storage,(storage - 1) * domains + domain); otherid = other.idat(storage,domain)
@@ -1610,6 +1950,20 @@ state: class
     call result.mergeinvalid(self)
     call result.mergeinvalid(other)
     return result
+  normalizeregister: method = .void
+    arg key = .int
+    call materialize()
+    if _checkpoint > 0 then return
+    row = regposition(key)
+    if row > 0 then call normalizereg(row)
+    return
+  normalizestorage: method = .void
+    arg key = .int
+    call materialize()
+    if _checkpoint > 0 then return
+    row = storeposition(key)
+    if row > 0 then call normalizestore(row)
+    return
   reportdifference: method = .void
     arg contextid = .int, field = .string, storage = .int, domain = .int, old = .int, fresh = .int, oldtext = '', newtext = ''
     arena_ref = arenaref()
@@ -1617,9 +1971,35 @@ state: class
     arena = dereference arena_ref
     call arena.observedifference(contextid,field,storage,domain,old,fresh,oldtext,newtext)
     return
+  sameregister: method = .int
+    arg expose other = .state, key = .int, observation = .int
+    old = mapping(key); fresh = other.mapping(key)
+    if old <> fresh then do; if observation > 0 then call reportdifference(observation,'active',key,0,old,fresh); return 0; end
+    old = base(key); fresh = other.base(key)
+    if old <> fresh then do; if observation > 0 then call reportdifference(observation,'base',key,0,old,fresh); return 0; end
+    old = slot(key); fresh = other.slot(key)
+    if old <> fresh then do; if observation > 0 then call reportdifference(observation,'slot',key,0,old,fresh); return 0; end
+    return 1
+  samestorage: method = .int
+    arg expose other = .state, key = .int, observation = .int
+    oldtext = lifetime(key); freshtext = other.lifetime(key)
+    if oldtext <> freshtext then do; if observation > 0 then call reportdifference(observation,'lifetime',key,0,0,0,oldtext,freshtext); return 0; end
+    old = generation(key); fresh = other.generation(key)
+    if old <> fresh then do; if observation > 0 then call reportdifference(observation,'generation',key,0,old,fresh); return 0; end
+    old = capacityclean(key); fresh = other.capacityclean(key)
+    if old <> fresh then do; if observation > 0 then call reportdifference(observation,'capacity',key,0,old,fresh); return 0; end
+    return 1
+  comparework: method = .int
+    arg expose other = .state
+    result = traversalwork() + other.traversalwork()
+    sharedcatalogue = samecatalogue(other)
+    if sharedcatalogue = 0 | bindingmode() <> other.bindingmode() then result = result + registers() * 4
+    if sharedcatalogue = 0 | lifetimemode() <> other.lifetimemode() | (lifetimemode() <> -2 & lifedefextent() <> other.lifedefextent()) then result = result + max(stores(),other.stores(),entryregisters(),other.entryregisters()) * 4
+    return result
   same: method = .int
-    arg other = .state, exact = 0, observation = 0
-    i = .int; oldnumber = .int; newnumber = .int; oldtext = .string; newtext = .string
+    arg expose other = .state, exact = 0, observation = 0
+    i = .int; a = .int; b = .int; key = .int; limit = .int; oldnumber = .int; newnumber = .int
+    storage = .int; domain = .int; incomingstorage = .int; incomingdomain = .int
     if _checkpoint > 0 & _checkpoint = other.checkpointid() then do
       if other.sealedby(_source) then return 1
     end
@@ -1631,43 +2011,75 @@ state: class
     if oldnumber <> newnumber then do; if observation > 0 then call reportdifference(observation,'register.extent',0,0,oldnumber,newnumber); return 0; end
     self_ref = reference self; point = dereference self_ref
     if point.samelookup(other) = 0 then return 0
-    oldnumber = point.invalidextent(); newnumber = other.invalidextent()
-    if oldnumber <> newnumber then return 0
-    do i = 1 to oldnumber
-      if point.invalidword(i) <> other.invalidword(i) then return 0
-    end
-    oldnumber = count(); newnumber = other.count()
-    if oldnumber <> newnumber then do; if observation > 0 then call reportdifference(observation,'cell.extent',0,0,oldnumber,newnumber); return 0; end
     if exact then do
       oldnumber = domains(); newnumber = other.domains()
       if oldnumber <> newnumber then do; if observation > 0 then call reportdifference(observation,'domain.extent',0,0,oldnumber,newnumber); return 0; end
     end
-    do i = 1 to registers()
-      oldnumber = mapping(i); newnumber = other.mapping(i)
-      if oldnumber <> newnumber then do; if observation > 0 then call reportdifference(observation,'active',i,0,oldnumber,newnumber); return 0; end
-      oldnumber = base(i); newnumber = other.base(i)
-      if oldnumber <> newnumber then do; if observation > 0 then call reportdifference(observation,'base',i,0,oldnumber,newnumber); return 0; end
-      oldnumber = slot(i); newnumber = other.slot(i)
-      if oldnumber <> newnumber then do; if observation > 0 then call reportdifference(observation,'slot',i,0,oldnumber,newnumber); return 0; end
-      oldtext = lifetime(i); newtext = other.lifetime(i)
-      if oldtext <> newtext then do; if observation > 0 then call reportdifference(observation,'lifetime',i,0,0,0,oldtext,newtext); return 0; end
-      oldnumber = generation(i); newnumber = other.generation(i)
-      if oldnumber <> newnumber then do; if observation > 0 then call reportdifference(observation,'generation',i,0,oldnumber,newnumber); return 0; end
+    if count() <> other.count() then do; if observation > 0 then call reportdifference(observation,'cell.extent',0,0,count(),other.count()); return 0; end
+    sharedcatalogue = point.samecatalogue(other)
+    if sharedcatalogue & bindingmode() = other.bindingmode() then do
+      a = 1; b = 1
+      do while a <= controlregisters() | b <= other.controlregisters()
+        if a > controlregisters() then do; key = other.controlregister(b); b = b + 1; end
+        else if b > other.controlregisters() then do; key = controlregister(a); a = a + 1; end
+        else if controlregister(a) < other.controlregister(b) then do; key = controlregister(a); a = a + 1; end
+        else if controlregister(a) > other.controlregister(b) then do; key = other.controlregister(b); b = b + 1; end
+        else do; key = controlregister(a); a = a + 1; b = b + 1; end
+        if vectorwork(1,4) = 0 then return 0
+        if sameregister(other,key,observation) = 0 then return 0
+      end
     end
-    do i = 1 to max(capacityextent(),other.capacityextent())
-      oldnumber = capacityclean(i); newnumber = other.capacityclean(i)
-      if oldnumber <> newnumber then do; if observation > 0 then call reportdifference(observation,'capacity',i,0,oldnumber,newnumber); return 0; end
+    else do
+      limit = registers()
+      if vectorwork(limit,4) = 0 then return 0
+      do key = 1 to limit; if sameregister(other,key,observation) = 0 then return 0; end
     end
+    if sharedcatalogue & lifetimemode() = other.lifetimemode() & (lifetimemode() = -2 | lifedefextent() = other.lifedefextent()) then do
+      a = 1; b = 1
+      do while a <= controlstores() | b <= other.controlstores()
+        if a > controlstores() then do; key = other.controlstore(b); b = b + 1; end
+        else if b > other.controlstores() then do; key = controlstore(a); a = a + 1; end
+        else if controlstore(a) < other.controlstore(b) then do; key = controlstore(a); a = a + 1; end
+        else if controlstore(a) > other.controlstore(b) then do; key = other.controlstore(b); b = b + 1; end
+        else do; key = controlstore(a); a = a + 1; b = b + 1; end
+        if vectorwork(1,4) = 0 then return 0
+        if samestorage(other,key,observation) = 0 then return 0
+      end
+    end
+    else do
+      limit = max(stores(),other.stores(),entryregisters(),other.entryregisters())
+      if vectorwork(limit,4) = 0 then return 0
+      do key = 1 to limit; if samestorage(other,key,observation) = 0 then return 0; end
+    end
+    if invalidextent() <> other.invalidextent() then return 0
+    if invalidationrows() <> other.invalidationrows() then return 0
+    do i = 1 to invalidationrows()
+      if vectorwork(1,2) = 0 then return 0
+      key = invalidationkey(i)
+      if key <> other.invalidationkey(i) then return 0
+      if invalidword(key) <> other.invalidword(key) then return 0
+    end
+    otherarena = other.arenaref()
     do i = 1 to count()
+      if vectorwork(1,6) = 0 then return 0
       storage = cellstorage(i); domain = celldomain(i)
-      if other.hascell(storage,domain) = 0 then do; if observation > 0 then call reportdifference(observation,'explicit-key',storage,domain,1,0); return 0; end
-      otherarena = other.arenaref()
+      incomingstorage = other.cellstorage(i); incomingdomain = other.celldomain(i)
+      /* Equal counts and sorted global key pairs establish row alignment.
+       * Do not binary-search those same explicit coordinates three times. */
+      if storage <> incomingstorage | domain <> incomingdomain then do
+        if observation > 0 then do
+          if storage < incomingstorage | (storage = incomingstorage & domain < incomingdomain) then
+            call reportdifference(observation,'explicit-key',storage,domain,1,0)
+          else call reportdifference(observation,'explicit-key',incomingstorage,incomingdomain,0,1)
+        end
+        return 0
+      end
       if _arena <refsame> otherarena then do
-        oldnumber = idat(storage,domain); newnumber = other.idat(storage,domain)
+        oldnumber = cellid(i); newnumber = other.cellid(i)
         if oldnumber <> newnumber then do; if observation > 0 then call reportdifference(observation,'descriptor',storage,domain,oldnumber,newnumber); return 0; end
       end
       else do
-        value = cellat(i); incoming = other.at(storage,domain,0)
+        value = cellat(i); incoming = other.cellat(i)
         if value.same(incoming) = 0 then do; if observation > 0 then call reportdifference(observation,'cross-arena.descriptor',storage,domain,0,0); return 0; end
       end
     end
@@ -1739,6 +2151,7 @@ valuefact: class
     arg owner = reference .analysis, value = .cell, storage = .int, domain = .int
     _owner = owner; _value = value; _storage = storage; _domain = domain
     parent = dereference owner; _analysisid = parent.identity()
+    _storage = parent.physicalstorage(storage)
     if parent.requested(storage,domain) = 0 then do
       _value = .cell(); _reason = 'target.flow.value.not.requested'
     end
@@ -1813,6 +2226,9 @@ storagefact: class
     arg owner = reference .analysis, active = .int, base = .int, entry = .int, slot = .int
     _owner = owner; _active = active; _base = base; _entry = entry; _slot = slot
     parent = dereference owner; _analysisid = parent.identity()
+    if parent.physicalstorage(active) <> active then do
+      _active = 0; _base = 0; _entry = 0; _slot = 0; _reason = 'target.flow.delivery.value.only'
+    end
     if parent.bindingrequested(entry) = 0 then do
       _active = 0; _base = 0; _entry = 0; _slot = 0
       _reason = 'target.flow.binding.not.requested'
@@ -1949,6 +2365,7 @@ lifetimefact: class
     arg owner = reference .analysis, storage = .int, lifetime = .string, generation = .int, reason = ''
     _owner = owner; parent = dereference owner; _analysisid = parent.identity()
     _storage = storage; _lifetime = lifetime; _generation = generation; _reason = reason
+    if parent.physicalstorage(storage) <> storage then do; _storage = 0; _lifetime = 'unknown'; _generation = 0; _reason = 'target.flow.delivery.value.only'; end
     if parent.lifetimerequested(storage) = 0 then do
       _storage = 0; _lifetime = 'unknown'; _generation = 0; _reason = 'target.flow.lifetime.not.requested'
     end
@@ -2505,7 +2922,7 @@ abiresource: class
     _owner = owner; parent = dereference owner; _identity = parent.identity()
     _storage = storage; _generation = generation; _live = live
     _referenceabsent = referenceabsent; _nativeabsent = nativeabsent; _activeempty = activeempty; _capacityempty = capacityempty
-    if parent.resourcerequested(storage) = 0 then do
+    if parent.resourcerequested(storage) = 0 | parent.physicalstorage(storage) <> storage then do
       _storage = 0; _generation = 0; _live = 0
       _referenceabsent = 0; _nativeabsent = 0; _activeempty = 0; _capacityempty = 0
     end
@@ -2920,6 +3337,7 @@ analysis: class
   _schema = .int
   _catalog = .string
   _premise = .string
+  _statecataloguefrozen = .int
   _status = .string
   _message = .string
   _work = .int
@@ -3024,6 +3442,9 @@ analysis: class
   _ownershippresent = .int[]
   _ownedtreereasons = .string[]
   _ownedtreeinventories = .lltargettransfer..ownershipfact[]
+  _handlerfacts = .lltargettransfer..handlerfact[]
+  _handlerwrites = .int[]
+  _deliverystores = .int[]
   _abicurrent = .abicursor
   _abifreezing = .int
   /* These immutable objects have exactly one retained owner. Normal/edge
@@ -3072,6 +3493,46 @@ analysis: class
     return _observing
   observeractive: method = .int
     return _observing
+  /** Record physical storage geometry of one already retained point state.
+   * This passive diagnostic never prepares inputs, solves, copies or detaches
+   * a state, and spends only the attached recorder's allowance. Missing or
+   * stale points return zero and grant no state or precision authority.
+   * @param operation Exact owning target record ID.
+   * @param after Select the retained output rather than input checkpoint.
+   * @return Existing observer event handle, or zero when unavailable.
+   */
+  observestate: method = .int
+    arg operation = .int, after = 0
+    if _status <> 'ok' | _observing = 0 | operation < 1 then return 0
+    if <refvalid>(_owner) = 0 | <refvalid>(_transfers) = 0 | <refvalid>(_cfg) = 0 | <refvalid>(_observer) = 0 then return 0
+    target = dereference _owner; profile = dereference _transfers; cfg = dereference _cfg
+    if target.pendingidentity() <> _inputrevision | profile.pendingidentity() <> _inputprofile | cfg.pendingidentity() <> _inputcfg then return 0
+    if profile.pendingstatus() <> 'ok' | cfg.pendingstatus() <> 'ok' then return 0
+    recorder = dereference _observer
+    if recorder.identity() <> _observersession then return 0
+    id = 0; site = 'lltargetflow.observestate.before'
+    if after then do
+      site = 'lltargetflow.observestate.after'
+      if operation <= _afterpresent[0] then do; if _afterpresent[operation] then id = _after[operation]; end
+    end
+    else if operation <= _beforepresent[0] then do; if _beforepresent[operation] then id = _before[operation]; end
+    if id < 1 | id > _checkpointrefs[0] then return 0
+    if _checkpointrefs[id] = 0 then return 0
+    state_ref = reference _checkpoints[id]; geometrypoint = dereference state_ref
+    if geometrypoint.ready() = 0 then return 0
+    handle = recorder.reserve('snapshot',0,'target.flow',_observerscope,'state.geometry',_revision,_revision,_identity,site,operation,0,0,0,0,1)
+    if handle = 0 then return 0
+    /* Five fixed keys and nonnegative count/byte texts require at most756 recorder
+     * bytes, including four bytes per character and field overhead. Refusal
+     * is wholly diagnostic and leaves the producer untouched. */
+    if recorder.room(handle) < 768 then do; call recorder.loss(); call recorder.finish(handle,'unavailable'); return 0; end
+    call recorder.detail(handle,'namespace.registers',geometrypoint.registers() as .string)
+    call recorder.detail(handle,'control.registers',geometrypoint.controlregisters() as .string)
+    call recorder.detail(handle,'control.stores',geometrypoint.controlstores() as .string)
+    call recorder.detail(handle,'payload.bytes',geometrypoint.bytes() as .string)
+    call recorder.detail(handle,'index.bytes',geometrypoint.indexbytes() as .string)
+    call recorder.seal(handle); call recorder.finish(handle,'ready')
+    return handle
   observerwork: method = .int
     return _work
   observercost: method = .void
@@ -3646,6 +4107,16 @@ analysis: class
     if count < 0 | width < 1 then return fail('invalid','target.flow.scratch.dimensions')
     if count > (_bytelimit - _bytes) / width then return fail('limit','target.flow.scratch.bytes|count=' || count || '|width=' || width || '|retained=' || _bytes || '|allowance=' || _bytelimit || '|remaining=' || (_bytelimit - _bytes))
     return 1
+  /** Check the existing mutable payload and a packed-vector resize together,
+   * before multiplying or growing any array. No logical namespace tail is
+   * allocated merely because the inserted key has a high global ID. */
+  vectorscratch: method = .int
+    arg payload = .int, rows = .int, width = .int
+    if payload < 0 | rows < 0 | width < 1 then return fail('invalid','target.flow.state.vector.dimensions')
+    available = (_bytelimit - _bytes) <idiv> 2
+    if payload > available then return scratch(payload,2)
+    if rows > (available - payload) <idiv> width then return fail('limit','target.flow.state.vector.bytes|payload=' || payload || '|rows=' || rows || '|width=' || width || '|retained=' || _bytes || '|allowance=' || _bytelimit)
+    return scratch(payload + rows * width,2)
   scaledwork: method = .int
     arg count = .int, width = .int
     if count < 0 | width < 1 then return fail('invalid','target.flow.work.dimensions')
@@ -3685,7 +4156,7 @@ analysis: class
     if spend(2) = 0 | reserve(payloadbytes + 24) = 0 then return 0
     /* Relocation retains the same payload allocation. Only the replacement
      * handle's factory/return temporaries add simultaneous scratch here. */
-    if scratch(152,2) = 0 then do; _bytes = _bytes - payloadbytes - 24; return 0; end
+    if scratch(stateheaderbytes(),2) = 0 then do; _bytes = _bytes - payloadbytes - 24; return 0; end
     id = _checkpoints[0] + 1
     assembler move _checkpoints[id],value
     _checkpointrefs[id] = 1
@@ -3699,7 +4170,7 @@ analysis: class
     if _checkpointrefs[id] = 0 then do
       /* The monotone slot retains its empty state shell after its arrays
        * are dropped. It remains charged along with the permanent indexes. */
-      _bytes = _bytes - (_checkpoints[id].bytes() - 152)
+      _bytes = _bytes - (_checkpoints[id].bytes() - stateheaderbytes())
       _checkpoints[id] = .state()
     end
     return
@@ -3734,6 +4205,7 @@ analysis: class
   registerslot: method = .int
     arg functionid = .int, bank = .string, number = .int
     storage = .int; i = .int
+    if _statecataloguefrozen then return fail('invalid','target.flow.state.catalogue.frozen')
     do i = 1 to _regfunction[0]
       if spend(1) = 0 then return 0
       if _regfunction[i] = functionid & _regbank[i] = bank & _regindex[i] = number then return i
@@ -3759,6 +4231,34 @@ analysis: class
     end
     _bases[n] = storage
     return n
+  /** Borrowed catalogue access never prepares a point fact or copies its
+   * owning arrays. State entries snapshot extents after this inventory seals. */
+  statecataloguefrozen: method = .int
+    return _statecataloguefrozen
+  stateregisterextent: method = .int
+    return _regfunction[0]
+  statestoreextent: method = .int
+    return _storefunction[0]
+  statebase: method = .int
+    arg reg = .int
+    if reg < 1 | reg > _bases[0] then return 0
+    return _bases[reg]
+  stateregfunction: method = .int
+    arg reg = .int
+    if reg < 1 | reg > _regfunction[0] then return 0
+    return _regfunction[reg]
+  stateregglobal: method = .int
+    arg reg = .int
+    if reg < 1 | reg > _regbank[0] then return 0
+    return _regbank[reg] == 'g'
+  statestorefunction: method = .int
+    arg storage = .int
+    if storage < 1 | storage > _storefunction[0] then return 0
+    return _storefunction[storage]
+  statestoreglobal: method = .int
+    arg storage = .int
+    if storage < 1 | storage > _storebank[0] then return 0
+    return _storebank[storage] == 'g'
   findregister: method = .int
     arg functionid = .int, bank = .string, number = .int
     do i = 1 to _regfunction[0]
@@ -3989,7 +4489,7 @@ analysis: class
   compactwrite: method = .int
     arg expose current = .state, expose supported = .int[], first = .int, last = .int, onlyflags = 0, flagmask = 0
     masks = .int[]; selected = .int[]; profile_ref = _transfers; profile = dereference profile_ref
-    domain = .lltargettransfer..domain; d = .int; word = .int; shift = .int; bit = .int; i = .int; count = 0; stores = 0; resources = 0; nativebit = .int; overlap = .int
+    domain = .lltargettransfer..domain; d = .int; word = .int; shift = .int; bit = .int; i = .int; count = 0; stores = 0; resources = 0; nativebit = .int; overlap = .int; available = .int; growth = .int
     words = (_domains + 29) <idiv> 30
     if spend(last - first + supported[0] + words + 2) = 0 | scratch(supported[0] * 8 + words * 8,2) = 0 then return 0
     do word = 1 to words; masks[word] = 0; end
@@ -4023,8 +4523,11 @@ analysis: class
     end
     if stores = 0 then return 1
     if scaledwork(stores,words) = 0 then return 0
-    growth = max(0,supported[0] * words - current.invalidextent())
-    if spend(growth) = 0 | scratch(current.bytes() + growth * 8,2) = 0 then return 0
+    available = (_bytelimit - _bytes) <idiv> 2 - current.bytes()
+    if available < 0 then return fail('limit','target.flow.write.compact.bytes')
+    if stores > available <idiv> 16 <idiv> words then return fail('limit','target.flow.write.compact.bytes')
+    growth = stores * words
+    if scratch(current.bytes() + growth * 16,2) = 0 then return 0
     call current.invalidate(selected,masks)
     if resources then do
       if spend(stores) = 0 then return 0
@@ -4168,28 +4671,40 @@ analysis: class
     return cellat(incoming,storage,domain)
   instantiatealias: method = .cell
     arg value = .cell, functionid = .int, actuals = .string, incoming = .state, domain = .int
-    proof = value.alias(); result = .cell; replacement = .cell
+    proof = value.alias(); result = .cell; replacement = .cell; unchanged = .int
     if proof.limited() | left(actuals,1) = '~' then return .cell()
     if scaledwork(proof.rows() + 1,words(actuals) + _storefunction[0] + 1) = 0 then return .cell()
     root = actualstorage(proof.root(),functionid,actuals,incoming)
     if root = 0 then return .cell()
     result = availabilityleaf(proof.basekind(),proof.basesource(),functionid,actuals,incoming,domain)
+    unchanged = 1
     do i = 1 to proof.rows()
       writer = actualstorage(proof.writer(i),functionid,actuals,incoming)
       if writer = 0 then do
+        unchanged = 0
         /* Unknown alias loses value identity. Availability can still be
          * defined when both the untouched and written alternatives are. */
         replacement = availabilityleaf(proof.kind(i),proof.source(i),functionid,actuals,incoming,domain)
         result = result.merged(replacement)
         iterate
       end
-      if writer <> root then iterate
+      if writer <> root then do
+        /* Distinct owned BASEs are concrete cells. Distinct borrowed IDs
+         * can still alias and cannot donate a literal or nonalias proof. */
+        if ownedbase(root) & ownedbase(writer) then iterate
+        unchanged = 0
+        replacement = availabilityleaf(proof.kind(i),proof.source(i),functionid,actuals,incoming,domain)
+        result = result.merged(replacement)
+        iterate
+      end
+      unchanged = 0
       replacement = availabilityleaf(proof.kind(i),proof.source(i),functionid,actuals,incoming,domain)
       if proof.definite(i) then result = replacement
       else result = result.merged(replacement)
     end
-    /* This summary proves only availability and dirty provenance, never a
-     * literal or equality with a borrowed value after a possible write. */
+    if unchanged then return result
+    /* A potentially affected result proves only availability and provenance,
+     * never a literal or equality after a possible borrowed write. */
     returned = .cell('returned',0,result.entry(),result.availability(),'unknown',.lltarget..operand(),result.entryknown())
     return returned.withorigins(result.origins())
   windowvalue: method = .lltarget..operand
@@ -4462,6 +4977,7 @@ analysis: class
     _worktransfers = _worktransfers + 1
     current = incoming.copy(); action = .lltargettransfer..action; domain = .lltargettransfer..domain
     value = .cell; prior = .cell; valueid = .int; literal = .lltarget..operand; catalog = .llrxascatalog..catalog
+    record = .lltarget..record; conditionalcommit = .int
     postvalues = .int[]; postdomains = .int[]; postvalue = .int
     writesupport = .int[]; supportready = .int; writeanswer = .int
     normalcallback = 0; poststorage = 0; postmask = 0; postcaptured = 0; postbytes = 64
@@ -4886,7 +5402,60 @@ analysis: class
       current = isolatedcallstate(instruction,callincoming,current)
     if callentry & callbackpending = 0 & deferredabi = 0 then
       current = callreferences(instruction,callincoming,current)
+    if exceptional = 0 & _premise == 'canonical' then do
+      record = instruction.record()
+      if record.kind() == 'instruction' then do
+        conditionalcommit = llrxas..commitconditional(record.opcode())
+        if conditionalcommit then do; if contextcommitvalid(instruction,current) then conditionalcommit = 0; end
+        if conditionalcommit then do
+          if spend(current.traversalwork() + incoming.traversalwork() + 1) = 0 | scratch(current.bytes() + incoming.bytes(),3) = 0 then return current
+          current = current.merge(incoming,_domains)
+        end
+        if _handlerwrites[instruction.function()] then call handlercontinuation(current,instruction.function())
+      end
+    end
     return current
+  /** Discharge only the numeric-field validation named by an intrinsic
+   * INVALID_ARGUMENTS contract. Valid literals and saved same-field GET
+   * identities cannot fail that validation; unknown sources retain the
+   * ordinary conditional join. No expression/range solver is introduced. */
+  contextcommitvalid: method = .int
+    arg instruction = .lltargettransfer..instruction, current = .state
+    catalog = .llrxascatalog..catalog(); profile = dereference _transfers; record = instruction.record()
+    mask = .int; bit = .int; overlap = .int; covered = .int; reg = .int; d = .int; ordinal = .int; valid = .int; number = .int
+    domain = .lltargettransfer..domain; value = .cell; expected = .cell; literal = .lltarget..operand
+    if record.kind() \== 'instruction' then return 0
+    code = record.opcode(); mask = catalog.contextwritemask(code)
+    if mask < 1 | mask > 31 | catalog.signalsource(code) <> 1 | catalog.signalnames(code) \== 'INVALID_ARGUMENTS' then return 0
+    if catalog.signaldependencies(code) <> 0 | catalog.failurecontext(code) <> 0 | catalog.callinvokes(code) | catalog.selectionkind(code) <> 0 then return 0
+    if catalog.contextsynccontract() \== 'value-only-nonreentrant.v1' then return 0
+    do ordinal = 1 to record.operands()
+      if catalog.writes(code,ordinal) then return 0
+    end
+    reg = findregister(instruction.function(),'context',0)
+    if reg = 0 then return 0
+    covered = 0
+    do d = 1 to _domains
+      if spend(1) = 0 then return 0
+      domain = profile.domain(d)
+      if domain.kind() \== 'context' then iterate
+      bit = domain.nativebit(); assembler iand overlap,mask,bit
+      if overlap = 0 then iterate
+      value = cellat(current,_bases[reg],d); literal = value.literal(); valid = 0
+      if value.known() & literal.kind() == 'I' then do
+        number = literal.index()
+        if bit = 1 then valid = number >= 1
+        else if bit = 2 then valid = number >= 0
+        else if bit = 4 | bit = 8 | bit = 16 then valid = number >= 1 & number <= 2
+      end
+      else if value.kind() == 'context' & value.value() > 0 then do
+        expected = contextentry(instruction.function(),d)
+        valid = value.value() = expected.value()
+      end
+      if valid = 0 then return 0
+      assembler ior covered,covered,bit
+    end
+    return covered = mask
   capacitywrites: method = .void
     arg instruction = .lltargettransfer..instruction, incoming = .state, expose current = .state, exceptional = .int
     item = instruction.record(); catalog = .llrxascatalog..catalog()
@@ -4998,7 +5567,7 @@ analysis: class
     return found = 0
   callbackbarrier: method = .void
     arg expose current = .state, functionid = .int, observe = .int, preservebindings = 0
-    if spend(current.count() + current.registers() + _storefunction[0] + 1) = 0 then return
+    if spend(current.traversalwork() + 1) = 0 then return
     call current.clobber()
     if preservebindings = 0 then call current.clobberbindings(12)
     if observe then do
@@ -5033,14 +5602,20 @@ analysis: class
    * It proves no whole-payload or descriptor absence. Narrow caller
    * transfer requires its own footprint; returned resources stay unknown. */
   isolatedcallbody: method = .int
-    arg functionid = .int, stack = ''
-    i = .int; mask = .int; bit = .int; overlap = .int; child = .int
-    if functionid < 2 | words(stack) >= 32 | wordpos(functionid as .string,stack) > 0 then do
+    arg functionid = .int, stack = '', privateonly = 0
+    i = .int; j = .int; mask = .int; bit = .int; overlap = .int; child = .int
+    if functionid < 2 | functionid > _scope[0] then return 0
+    if _scope[functionid] = 0 then return 0
+    if words(stack) >= 32 | wordpos(functionid as .string,stack) > 0 then do
       if _observing then call tracenote('guard',_observerparent,'reference-call.recursion-or-depth')
       return 0
     end
     target = dereference _owner; profile = dereference _transfers; catalog = .llrxascatalog..catalog()
     body = target.body(functionid); stack = strip(stack || ' ' || functionid)
+    /* Authored returning handlers are part of the existing finite effect
+     * envelope. A private normal body cannot erase their real writes. */
+    if privateonly & _handlerwrites[functionid] then return 0
+    instruction = .lltargettransfer..instruction; view = .lltargettransfer..refview
     if spend(body.records() * 4 + 1) = 0 then return 0
     do i = 1 to body.records()
       item = body.record(i)
@@ -5052,9 +5627,19 @@ analysis: class
       if overlap then return 0
       bit = catalog.framecontrolmasknamed('unknown'); assembler iand overlap,mask,bit
       if overlap then return 0
+      if privateonly then do
+        instruction = profile.instruction(item.id())
+        if instruction.complete('references') = 0 | instruction.complete('effects') = 0 | instruction.complete('bindings') = 0 then return 0
+        if spend(instruction.references() + 1) = 0 then return 0
+        do j = 1 to instruction.references()
+          view = instruction.ref(j)
+          if view.kind() == 'address' | view.kind() == 'window' | view.bank() == 'g' | view.bank() == 'a' then return 0
+        end
+        if catalog.callinvokes(code) = 0 & catalog.callbackobligations(code) <> 0 then return 0
+      end
       if catalog.callinvokes(code) then do
         child = profile.calllocaltarget(item.id())
-        if child < 2 | isolatedcallbody(child,stack) = 0 then return 0
+        if child < 2 | isolatedcallbody(child,stack,privateonly) = 0 then return 0
       end
     end
     return 1
@@ -5066,17 +5651,22 @@ analysis: class
     arg instruction = .lltargettransfer..instruction, incoming = .state, after = .state
     ownership_ref = reference self; ownership = dereference ownership_ref
     i = .int; d = .int; reg = .int; storage = .int; bit = .int; overlap = .int
-    resources = .int; resultstorage = .int; ordinal = .int
+    resources = .int; resultstorage = .int; ordinal = .int; privateonly = .int; globalstable = .int
     domain = .lltargettransfer..domain
     result = after.copy()
     if _premise <> 'canonical' then return result
     item = instruction.record(); catalog = .llrxascatalog..catalog(); profile = dereference _transfers
     target = dereference _owner
-    if item.kind() <> 'instruction' | target.globals() > 0 then return result
+    if item.kind() <> 'instruction' then return result
     if catalog.callinvokes(item.opcode()) = 0 | profile.callexacttarget(item.id()) = 0 then return result
     child = profile.calllocaltarget(item.id())
-    if child < 2 | isolatedcallbody(child) = 0 then return result
-    actuals = callactuals(instruction,incoming,1)
+    privateonly = target.globals() > 0
+    if child < 2 | isolatedcallbody(child,'',privateonly) = 0 then return result
+    globalstable = privateonly
+    /* The private closure never reads an argument/global selector. Its
+     * captured argument tail therefore grants no route to caller storage. */
+    actuals = ''
+    if privateonly = 0 then actuals = callactuals(instruction,incoming,1)
     if actuals = '?' | left(actuals,1) = '~' then return result
     if spend(words(actuals) * _domains * 4 + _storefunction[0] + _domains * 8 + 1) = 0 then return result
     if scratch(_storefunction[0] * 8 + 64,1) = 0 then return result
@@ -5086,6 +5676,7 @@ analysis: class
     do i = 1 to words(actuals)
       reg = word(actuals,i) as .int; storage = incoming.mapping(reg)
       if storage < 1 | storage > _storefunction[0] then return result
+      if ownership.ownedbase(storage) = 0 then globalstable = 0
       exposed[storage] = 1
       /* The shared capacity fact covers an empty attribute tree as well as
        * direct reference and native payload absence. A scalar setter can
@@ -5101,7 +5692,10 @@ analysis: class
       end
     end
     resultstorage = 0; ordinal = catalog.callresult(item.opcode())
-    if ordinal > 0 then resultstorage = refstorage(instruction,operandref(instruction,ordinal),incoming)
+    if ordinal > 0 then do
+      resultstorage = refstorage(instruction,operandref(instruction,ordinal),incoming)
+      if ownership.ownedbase(resultstorage) = 0 then globalstable = 0
+    end
     caller = target.body(instruction.function())
     do i = 0 to caller.locals() - 1
       reg = findregister(instruction.function(),'r',i)
@@ -5112,6 +5706,18 @@ analysis: class
       do d = 1 to _domains
         domain = profile.domain(d)
         if wordpos(domain.kind(),'component flag') = 0 then iterate
+        call result.putid(storage,d,readid(incoming,storage,d))
+      end
+      call result.setlifetime(storage,incoming.lifetime(storage),incoming.generation(storage))
+      call result.setcapacity(storage,incoming.capacityclean(storage))
+    end
+    if globalstable then do storage = 1 to _storefunction[0]
+      if spend(1) = 0 then return result
+      if _storebank[storage] \== 'g' | exposed[storage] | storage = resultstorage then iterate
+      do d = 1 to _domains
+        domain = profile.domain(d)
+        if domain.kind() \== 'component' & domain.kind() \== 'flag' then iterate
+        if spend(result.putwork(storage,d) + 1) = 0 then return result
         call result.putid(storage,d,readid(incoming,storage,d))
       end
       call result.setlifetime(storage,incoming.lifetime(storage),incoming.generation(storage))
@@ -5310,11 +5916,10 @@ analysis: class
     ownership_ref = reference self; ownership = dereference ownership_ref
     d = .int; domain = .lltargettransfer..domain
     current = .state
-    if _projectedfacts then do
-      if spend(_bases[0] + _storefunction[0]) = 0 then return current
-      current = .state.scopedentry(_bases,_domains,reference _arena,_regfunction,_storefunction,_storebank,functionid)
-    end
-    else current = .state(_bases,_domains,reference _arena)
+    if spend(16) = 0 | scratch(stateheaderbytes(),3) = 0 then return current
+    entryfunction = 0
+    if _projectedfacts then entryfunction = functionid
+    current = .state.entry(reference self,reference _arena,_domains,entryfunction)
     profile = dereference _transfers; catalog = .llrxascatalog..catalog()
     if _premise <> 'canonical' then return current
     do i = 1 to _storefunction[0]
@@ -5331,6 +5936,103 @@ analysis: class
       end
     end
     return current
+  /** Unknown cold bindings preserve no invented owned storage. A distinct
+   * borrowed coordinate can nevertheless carry the delivered active value;
+   * it is hidden by every public physical-identity fact. Other active slots
+   * stay unknown, so an unresolved alias write invalidates that coordinate. */
+  coldentryvalue: method = .state
+    arg block = .int, functionid = .int
+    cfg = dereference _cfg; source = dereference _owner; profile = dereference _transfers; catalog = .llrxascatalog..catalog()
+    result = .state(); incoming = .state; value = .cell; domain = .lltargettransfer..domain
+    installed = .lltarget..record; operand = .lltarget..operand
+    ordinal = .int; bindingoperand = .int; reg = .int; storage = .int; d = .int; bit = .int; overlap = .int; valueid = .int; initializedmask = .int
+    do ordinal = 1 to cfg.coldentries()
+      if spend(1) = 0 then return result
+      if cfg.projectedblock(cfg.coldentry(ordinal)) <> block then iterate
+      if spend(16) = 0 | scratch(stateheaderbytes(),3) = 0 then return result
+      incoming = .state.entry(reference self,reference _arena,_domains); call incoming.clobber(); call incoming.clobberbindings()
+      installed = source.at(cfg.coldinstaller(ordinal)); bindingoperand = catalog.policybindingoperand(installed.opcode())
+      if bindingoperand > 0 then do
+        operand = installed.operand(bindingoperand); reg = findregister(functionid,operand.bank(),operand.index()); storage = _deliverystores[ordinal]
+        if reg > 0 & storage > 0 then do
+          call incoming.bind(reg,storage)
+          do d = 1 to _domains
+            if spend(1) = 0 then return result
+            domain = profile.domain(d)
+            if domain.kind() <> 'component' & domain.kind() <> 'flag' then iterate
+            valueid = 0
+            value = .cell('event',valueid,0,'defined','unknown')
+            if domain.kind() == 'component' then do
+              bit = domain.nativebit()
+              if bit = catalog.componentmask('object-type') then value = .cell('constant',valueid,0,'defined','present',.lltarget..operand.string(catalog.deliverytype(installed.opcode()) as .binary))
+              else if bit = catalog.componentmask('attribute-count') then value = .cell('constant',valueid,0,'defined','present',.lltarget..operand.integer(catalog.deliveryattributes(installed.opcode())))
+              else if bit = catalog.componentmask('reference') | bit = catalog.componentmask('native-payload') then value = .cell('absent',valueid,0,'defined','absent')
+            end
+            else do
+              bit = domain.nativebit(); initializedmask = catalog.deliveryinitializedflag(installed.opcode()); assembler iand overlap,bit,initializedmask
+              if overlap > 0 then value = .cell('constant',valueid,0,'defined','present',.lltarget..operand.integer(0))
+            end
+            if writecell(incoming,storage,d,value,1,functionid) = 0 then return result
+          end
+        end
+      end
+      if result.ready() then do
+        if spend(result.traversalwork() + incoming.traversalwork() + 1) = 0 | scratch(result.bytes() + incoming.bytes(),3) = 0 then return result
+        result = result.merge(incoming,_domains)
+      end
+      else result = incoming
+    end
+    return result
+  /** Returning handler effects are a finite may-write envelope, applied at
+   * normal continuations without origin edges or policy histories. */
+  handlercontinuation: method = .void
+    arg expose current = .state, functionid = .int
+    profile = dereference _transfers; handlers_ref = reference _handlerfacts[functionid]; handlers = dereference handlers_ref
+    domain = .lltargettransfer..domain; d = .int; row = .int; reg = .int; storage = .int; mask = .int; overlap = .int; bit = .int
+    supported = .int[]; foreign = .int; i = .int; bank = .string; old = .int; joined = .int
+    if handlers.rows() = 0 & handlers.unknownwrites('r') = 0 & handlers.unknownwrites('g') = 0 & handlers.unknownwrites('a') = 0 & handlers.unknownwrites('context') = 0 then return
+    foreign = foreignid()
+    do reg = 1 to _regfunction[0]
+      if _regfunction[reg] <> functionid then iterate
+      if handlers.bindings(_regbank[reg]) then do
+        call current.bind(reg,0); call current.bindbase(reg,0); call current.bindsidentity(reg,0)
+      end
+    end
+    do row = 1 to handlers.rows()
+      if spend(1) = 0 then return
+      bank = handlers.bank(row); reg = findregister(functionid,bank,handlers.index(row)); storage = current.mapping(reg)
+      /* A procedure handler gets its own global pointer views, initially
+       * linked to module backing. It does not inherit a suspended g rebind. */
+      if bank == 'g' & reg > 0 then storage = _bases[reg]
+      if handlers.lifetime(row) & storage > 0 then do; call current.setlifetime(storage,'unknown',0); call current.setcapacity(storage,0); end
+      do d = 1 to _domains
+        domain = profile.domain(d); mask = 0
+        if domain.kind() == 'component' then mask = handlers.writecomponents(row)
+        else if domain.kind() == 'flag' then mask = handlers.writeflags(row)
+        else if domain.kind() == 'context' & bank == 'context' then mask = handlers.writecomponents(row)
+        bit = domain.nativebit(); assembler iand overlap,mask,bit
+        if overlap = 0 then iterate
+        if writeid(current,storage,d,foreign,0,functionid) = 0 then return
+      end
+    end
+    do i = 1 to _storefunction[0]
+      bank = _storebank[i]
+      if bank == 'delivery' then bank = 'r'
+      if bank <> 'g' & _storefunction[i] <> functionid then iterate
+      if handlers.unknownwrites(bank) = 0 then iterate
+      call current.setlifetime(i,'unknown',0); call current.setcapacity(i,0)
+      do d = 1 to _domains
+        if spend(1) = 0 then return
+        domain = profile.domain(d)
+        if domain.kind() <> 'component' & domain.kind() <> 'flag' & bank <> 'context' then iterate
+        /* Scope unresolved parent selectors to this physical procedure;
+         * direct storage update must not widen into every borrowed bank. */
+        old = readid(current,i,d); joined = _arena.joined(old,foreign,7)
+        if joined = 0 | spend(current.putwork(i,d)) = 0 then return
+        call current.putid(i,d,joined)
+      end
+    end
+    return
   /** Numeric entry is defined even when its value is unknown. The canonical
    * checked root alone supplies VM-owned literals; ordinary helpers retain a
    * distinct entry identity that GET/SET can preserve without evaluation. */
@@ -6179,6 +6881,9 @@ analysis: class
       else result = result.merged(actual)
     end
     if first then return .cell()
+    /* Entry origins name only dirty alternatives. A defined predecessor
+     * remains an independent possibility after substituting caller entries. */
+    if value.availability() == 'mixed' then result = result.merged(.cell('defined',0,0,'defined','unknown'))
     if value.kind() = 'entry' & value.origincount() = 1 & conditional = 0 then return result
     returned = .cell('returned',0,result.entry(),result.availability(),'unknown',.lltarget..operand(),result.entryknown())
     return returned.withorigins(result.origins())
@@ -6842,7 +7547,7 @@ analysis: class
       unknown = incoming.copy(); call unknown.clobber(); call unknown.clobberbindings(13); return unknown
     end
     if edge.coldactions() = 0 then return incoming
-    if spend(incoming.count() + incoming.registers() + edge.coldactions() + 1) = 0 | scratch(incoming.bytes(),1) = 0 then return incoming
+    if spend(incoming.copywork() + edge.coldactions() + 1) = 0 | scratch(incoming.bytes(),1) = 0 then return incoming
     result = incoming.copy(); action = .lltarget..record; operand = .lltarget..operand
     profile = dereference _transfers; catalog = .llrxascatalog..catalog(); domain = .lltargettransfer..domain
     reg = .int; second = .int; storage = .int; value = .cell; bit = .int; i = .int; d = .int; ordinal = .int
@@ -6850,6 +7555,7 @@ analysis: class
       action = edge.coldaction(ordinal); kind = action.action(); operand = action.operand(6)
       reg = 0; storage = 0
       if operand.kind() = 'R' then do
+        if spend(_regfunction[0]) = 0 then return result
         reg = findregister(edge.function(),operand.bank(),operand.index())
         if reg > 0 then storage = result.mapping(reg)
       end
@@ -6859,6 +7565,7 @@ analysis: class
         value = .cell()
         if operand.kind() = 'I' then value = .cell('constant',0,0,'defined','present',operand)
         else if reg > 0 then value = integercell(result,_bases[reg])
+        if spend(_regfunction[0] + _domains + 1) = 0 then return result
         context = findregister(edge.function(),'context',0)
         if context > 0 then do d = 1 to _domains
           domain = profile.domain(d)
@@ -6871,6 +7578,7 @@ analysis: class
         if reg > 0 then storage = _bases[reg]
         if ownership.ownedbase(storage) then do
           call result.setlifetime(storage,'ended',_storefunction[0] + action.id() * 2 + 1)
+          if spend(_domains) = 0 then return result
           do d = 1 to _domains
             domain = profile.domain(d)
             if domain.kind() = 'component' & domain.nativebit() = catalog.componentmask('reference') then do
@@ -6885,6 +7593,7 @@ analysis: class
         else call result.clobberbindings(14)
       end
       else if kind = 'swap' | kind = 'link' then do
+        if spend(_regfunction[0]) = 0 then return result
         operand = action.operand(7); second = findregister(edge.function(),operand.bank(),operand.index())
         if reg = 0 | second = 0 then call result.clobberbindings(15)
         else if kind = 'swap' then call result.exchange(reg,second)
@@ -6919,7 +7628,7 @@ analysis: class
   deliverytransfer: method = .state
     arg incoming = .state, edge = .lltargetcfg..edge
     bit = .int
-    if spend(incoming.count() + incoming.registers() + _domains * 4 + 1) = 0 | scratch(incoming.bytes() + _domains * 192 + 64,2) = 0 then return incoming
+    if spend(incoming.copywork() + incoming.traversalwork() + _domains * 4 + 1) = 0 | scratch(incoming.bytes() + _domains * 192 + 64,2) = 0 then return incoming
     result = incoming.copy(); reg = deliveryregister(edge); storage = 0
     if reg > 0 then storage = incoming.mapping(reg)
     call result.clobber()
@@ -7037,7 +7746,7 @@ analysis: class
     if foreign = 0 then return result
     supported = .int[]; selecteddomains = .int[]; storage = .int; count = 0; supportcount = 0
     d = .int; ordinal = .int; id = .int; domain = .lltargettransfer..domain; temporary = 0
-    maximum = 0; domaincount = 0; lastdomain = 0; growth = .int; footprint = .int; available = .int; ignored = .int
+    domaincount = 0; footprint = .int; available = .int; ignored = .int
     supported = valuesupport(incoming,functionid)
     if _status <> 'building' & _status <> 'ok' then return result
     if _projectedfacts then do
@@ -7048,7 +7757,7 @@ analysis: class
       if supported[storage] = 0 | _storebank[storage] = 'context' then iterate
       supportcount = supportcount + 1
       if _projectedfacts then do; if _demandstores[storage] = 0 then iterate; end
-      count = count + 1; maximum = storage
+      count = count + 1
     end
     if spend(_domains) = 0 then return result
     do d = 1 to _domains
@@ -7058,34 +7767,19 @@ analysis: class
         if _demanddomains[d] = 0 then iterate
         selecteddomains[selecteddomains[0] + 1] = d
       end
-      domaincount = domaincount + 1; lastdomain = d
+      domaincount = domaincount + 1
     end
-    if _projectedfacts then do
-      available = (_bytelimit - _bytes - temporary) <idiv> 2
-      footprint = result.bytes() + _storefunction[0] * 32
-      if footprint > available then do; ignored = fail('limit','target.flow.resume.state.bytes'); return result; end
-    end
+    /* Packed lifetime and explicit value rows have no global-ID-sized tail.
+     * Bound all possible new rows, including foreign support, before mutation. */
+    available = (_bytelimit - _bytes - temporary) <idiv> 2; footprint = result.bytes()
+    if footprint > available then do; ignored = fail('limit','target.flow.resume.state.bytes'); return result; end
+    if supportcount > (available - footprint) <idiv> 48 then do; ignored = fail('limit','target.flow.resume.state.bytes'); return result; end
+    footprint = footprint + supportcount * 48
     if count > 0 & domaincount > 0 then do
-      /* Preflight the actual lookup offset. Public/entry IDs keep the
-       * canonical stride; projected lookup offsets use immutable ranks. */
-      growth = max(0,(maximum - 1) * _domains + lastdomain - result.indexbytes() <idiv> 8)
-      if _projectedfacts then do
-        layout_ref = reference _arena; layout = dereference layout_ref
-        rows_ref = layout.lookuprows(); columns_ref = layout.lookupcolumns()
-        rows = dereference rows_ref; columns = dereference columns_ref
-        growth = max(0,(rows[maximum] - 1) * layout.lookupwidth() + columns[lastdomain] - (result.indexbytes() <idiv> 8 - result.invalidextent()))
-      end
-      available = (_bytelimit - _bytes - temporary) <idiv> 2; footprint = result.bytes()
-      /* Lifetime/generation changes still cover complete reachable support,
-       * including a manually supplied sparse point's missing vector tails. */
-      if _projectedfacts then footprint = footprint + _storefunction[0] * 32
-      if footprint > available then do; ignored = fail('limit','target.flow.resume.state.bytes'); return result; end
-      if growth > (available - footprint) <idiv> 8 then do; ignored = fail('limit','target.flow.resume.index.bytes'); return result; end
-      footprint = footprint + growth * 8
       if count > (available - footprint) <idiv> 24 <idiv> domaincount then do; ignored = fail('limit','target.flow.resume.cells.bytes'); return result; end
       footprint = footprint + count * domaincount * 24
-      if scratch(footprint,2) = 0 | spend(growth) = 0 then return result
     end
+    if scratch(footprint,2) = 0 then return result
     if _projectedfacts then do
       if scaledwork(supportcount,2) = 0 | scaledwork(count,max(1,domaincount) * 3) = 0 then return result
     end
@@ -7485,6 +8179,7 @@ analysis: class
     normalcursor = .abicursor; replays = .replaycache; body = .lltarget..body
     helperwork = .int; helperkey = .string; helpercode = .int; helperrecord = .lltarget..record
     value = .lltarget..operand; selected = .lltarget..operand; catalog = .llrxascatalog..catalog
+    handlers = .lltargettransfer..handlerfact; handlerstatus = .string; installed = .lltarget..record; bindingoperand = .int; storage = .int
     comparison = .int; visit = .int; visitwork = .int; visitbytes = .int; sameinput = .int; edgechanged = .int; queueevent = .int; stamp = .int
     windowfunctions = .int[]
     pendingblocks = .int[]; pendingreturns = .int[]; callheads = .int[]; callnext = .int[]; callblocks = .int[]
@@ -7659,6 +8354,33 @@ analysis: class
           end
         end
       end
+      if _premise == 'canonical' then do
+        do f = 2 to index.functions()
+          if _scope[f] = 0 then iterate
+          handlers = profile.handlereffects(f,_worklimit - _work,_bytelimit - _bytes)
+          handlerstatus = handlers.status()
+          if spend(handlers.usedwork()) = 0 | reserve(handlers.usedbytes() + 8) = 0 then return
+          if handlerstatus <> 'proved' then do; ignored = fail(handlerstatus,handlers.reason()); return; end
+          _handlerfacts[f] = handlers
+          _handlerwrites[f] = handlers.unknownwrites('r') | handlers.unknownwrites('g') | handlers.unknownwrites('a') | handlers.unknownwrites('context') | handlers.bindings('r') | handlers.bindings('g') | handlers.bindings('a')
+          do j = 1 to handlers.rows()
+            if handlers.writecomponents(j) <> 0 | handlers.writeflags(j) <> 0 | handlers.lifetime(j) then _handlerwrites[f] = 1
+            ignored = registerslot(f,handlers.bank(j),handlers.index(j))
+            if _status <> 'building' then return
+          end
+        end
+      end
+      catalog = .llrxascatalog..catalog()
+      do n = 1 to cfg.coldentries()
+        _deliverystores[n] = 0; installed = target.at(cfg.coldinstaller(n)); f = installed.procedureid()
+        if _scope[f] = 0 then iterate
+        bindingoperand = catalog.policybindingoperand(installed.opcode())
+        if bindingoperand < 1 then iterate
+        if spend(3) = 0 | reserve(56) = 0 then return
+        storage = _storefunction[0] + 1; _storefunction[storage] = f
+        _storebank[storage] = 'delivery'; _storeindex[storage] = n; _storeowned[storage] = 0
+        _deliverystores[n] = storage
+      end
       _workstage = 2; _workblock = 0; _workop = 0; _workedge = 0
       if prepareprojection() = 0 then return
       if prepareresources() = 0 then return
@@ -7670,6 +8392,7 @@ analysis: class
         identityroom = identityroom - _definitionbound
         if cfg.edges() > identityroom then do; ignored = fail('limit','target.flow.value.identity'); return; end
       end
+      _statecataloguefrozen = 1
       do e = 1 to cfg.edges()
         _workedge = e
         if spend(1) = 0 | reserve(32) = 0 then return
@@ -7701,6 +8424,14 @@ analysis: class
           end
           f = index.blockfunction(b); joined = .state()
           if b = index.functionentry(f) then joined = resourceentry(f)
+          if cfg.coldroot(b) then do
+            current = coldentryvalue(b,f)
+            if joined.ready() then do
+              if spend(joined.traversalwork() + current.traversalwork() + 1) = 0 | scratch(joined.bytes() + current.bytes(),3) = 0 then return
+              joined = joined.merge(current,_domains)
+            end
+            else joined = current
+          end
           e = _edgehead[b]
           do while e > 0
             _workedge = e
@@ -7718,7 +8449,7 @@ analysis: class
                   _observermaxindex = max(_observermaxindex,joined.indexbytes(),current.indexbytes())
                   ignored = tracenote('counter',0,'join.calls',1)
                 end
-                size = joined.count() + current.count() + _regfunction[0] + 1
+                size = joined.traversalwork() + current.traversalwork() + 1
                 /* Equality and a changed sparse union visit scalar IDs.
                  * Detachment and descriptor unions charge their own work. */
                 if joined.ready() then do
@@ -7795,7 +8526,7 @@ analysis: class
           end
           if _incomingpresent[b] & revisit = 0 then do
             previous = checkpoint(_incoming[b])
-            if spend(joined.count() + previous.count() + joined.registers() + 1) = 0 then return
+            if spend(joined.comparework(previous)) = 0 then return
             comparison = 0
             if _observing then do
               _observerchange = 0
@@ -7839,7 +8570,7 @@ analysis: class
                     if _observing then _observerchange = 0
                     if _beforepresent[op] then do
                       previous = checkpoint(_before[op])
-                      if spend(before.count() + previous.count() + before.registers() + 1) = 0 then return
+                      if spend(before.comparework(previous)) = 0 then return
                       comparison = 0
                       if _observing then do
                         _observerchange = 0
@@ -7981,89 +8712,40 @@ analysis: class
     cfg = dereference _cfg; edge = cfg.edge(edgeid)
     if _scope[edge.function()] = 0 then return 1
     return currentedgepossible(edge)
-  /** A cold row belongs to the selected surviving physical frame, not every
-   * frame crossed on the way to it. One feasible consumer returns 1, proved
-   * absence 0, and uncertainty -1. Query only this exact constructed owner;
-   * a callee fact cannot authorize omission after cloning into its caller. */
+  /** Unused-handler elimination is outside the accepted SHRUG. Retain a
+   * cold row whenever its physical owner has an authored branch installer or
+   * an unresolved installation; absence needs only this structural check. */
   coldactionused: method = .int
     arg actionOperation = .int
-    i = .int; j = .int; operation = .int; functionid = .int; first = -1; last = -1; phaseAddress = .int
-    uncertain = 0; policies = .int; exactpolicy = .int; ordinal = .int
-    item = .lltarget..record; candidate = .lltarget..record; installed = .lltarget..record
-    action = .lltarget..record; destination = .lltarget..record; value = .lltarget..operand
-    edge = .lltargetcfg..edge; policy = .lltargetcfg..policyfact
-    beginname = .string; endname = .string; labelkey = .string; inherited = .int
-    call run()
-    if valid() = 0 | _contractmode | _premise <> 'canonical' | actionOperation < 1 then return -1
-    if spend(8) = 0 | scratch(2048,1) = 0 then return -1
-    source = dereference _owner; cfg = dereference _cfg
-    item = source.at(actionOperation)
-    if item.valid() = 0 then return -1
-    if item.kind() <> '.inlineexit' then return -1
+    i = .int
+    if <refvalid>(_owner) = 0 | <refvalid>(_transfers) = 0 | actionOperation < 1 then return -1
+    if _status <> 'building' & _status <> 'ok' then return -1
+    source = dereference _owner; profile = dereference _transfers
+    if source.pendingidentity() <> _inputrevision | profile.pendingidentity() <> _inputprofile then return -1
+    if source.valid() = 0 | profile.matches(_owner) = 0 | profile.premise() <> 'canonical' then return -1
+    if _scoped & _status <> 'ok' then return -1
+    source = dereference _owner; item = source.at(actionOperation)
+    if item.valid() = 0 | item.kind() <> '.inlineexit' then return -1
     functionid = item.procedureid()
-    if functionid < 2 | functionid > _scope[0] then return -1
-    if _scope[functionid] = 0 then return -1
-    value = item.operand(2); beginname = value.text()
-    value = item.operand(3); endname = value.text()
-    body = source.body(functionid)
-    if scaledwork(body.records(),length(beginname) + length(endname) + 4) = 0 then return -1
-    if scratch(length(beginname) + length(endname) + 2048,1) = 0 then return -1
-    beginname = llrxas..symbolkey(beginname); endname = llrxas..symbolkey(endname)
+    if functionid < 2 then return -1
+    if _scoped then do; if functionid > _scope[0] then return -1; if _scope[functionid] = 0 then return -1; end
+    profile = dereference _transfers; catalog = .llrxascatalog..catalog()
+    if spend(profile.handleroperations() + 1) = 0 then return -1
+    do i = 1 to profile.handleroperations()
+      installed = source.at(profile.handleroperation(i))
+      if installed.procedureid() <> functionid then iterate
+      effect = catalog.policyeffect(installed.opcode())
+      if effect = 7 | effect = 9 | effect = 14 | effect = 15 then return -1
+    end
+    body = source.body(functionid); candidate = .lltarget..record
+    if spend(body.records()) = 0 then return -1
     do i = 1 to body.records()
       candidate = body.record(i)
-      if candidate.kind() <> 'label' then iterate
-      value = candidate.operand(1)
-      if spend(value.length()) = 0 then return -1
-      labelkey = llrxas..symbolkey(value.text())
-      if labelkey == beginname then first = source.inlineaddress(candidate.id())
-      if labelkey == endname then last = source.inlineaddress(candidate.id())
+      if candidate.kind() <> 'instruction' then iterate
+      if catalog.callbackobligations(candidate.opcode()) = 0 then iterate
+      if spend(source.procedures() * 3 + catalog.callcauses(candidate.opcode()) + 1) = 0 then return -1
+      if profile.callbackpolicyunknown(candidate.id()) then return -1
     end
-    if first < 0 | last <= first then return -1
-    do i = 1 to cfg.edges()
-      if spend(4) = 0 then return -1
-      edge = cfg.edge(i)
-      if edge.function() <> functionid then iterate
-      /* Includes the CFG's certified source-less synthetic-end terminal.
-       * None of these roles can consume a row, regardless of source phase. */
-      if wordpos(edge.role(),'normal table terminal resumed skip') > 0 then iterate
-      operation = edge.sourceop()
-      if operation < 1 | operation > _beforepresent[0] then return -1
-      if _beforepresent[operation] = 0 then iterate
-      phaseAddress = source.inlineaddress(operation)
-      if phaseAddress < 0 then return -1
-      if phaseAddress < first | phaseAddress >= last then iterate
-      if currentedgepossible(edge) = 0 then iterate
-      if _status <> 'ok' then return -1
-      inherited = edge.policyinstallation() = 0 & wordpos(edge.exposure(),'inherited inherited-async') > 0 & wordpos(edge.role(),'unwind async') > 0
-      if inherited = 0 then do
-        if edge.role() <> 'handler' | edge.complete() = 0 | edge.regioncomplete() = 0 | edge.targetop() < 1 | edge.policyinstallation() < 1 then do; uncertain = 1; iterate; end
-        installed = source.at(edge.policyinstallation()); destination = source.at(edge.targetop())
-        if installed.valid() = 0 | destination.valid() = 0 then do; uncertain = 1; iterate; end
-        if installed.procedureid() <> functionid | destination.procedureid() <> functionid then do; uncertain = 1; iterate; end
-        /* An internal handler does not cross this row, even if another row
-         * or an inner lexical region is retired on the same departure. */
-        if spend(edge.coldactions()) = 0 | scratch(edge.coldactions() + 128,16) = 0 then return -1
-        ordinal = 0
-        do j = 1 to edge.coldactions()
-          action = edge.coldaction(j)
-          if action.id() = actionOperation then ordinal = j
-        end
-        if ordinal = 0 then iterate
-      end
-      /* A symbolic inherited table is exact ownership: any selected branch
-       * lives in an ancestor. A callback/dynamic policy gap is not that fact. */
-      policies = cfg.policieson(edge.id()); exactpolicy = policies > 0
-      if spend(policies + 1) = 0 then return -1
-      do j = 1 to policies
-        if spend(j + 1) = 0 then return -1
-        policy = cfg.policyon(edge.id(),j)
-        if spend(policy.tags() + policy.saves() + 1) = 0 | scratch(policy.tags() + policy.saves() + 128,32) = 0 then return -1
-        if policy.status() <> 'proved' then exactpolicy = 0
-      end
-      if exactpolicy = 0 then do; uncertain = 1; iterate; end
-      if inherited = 0 then return 1
-    end
-    if _status <> 'ok' | uncertain then return -1
     return 0
   /** A default IGNORE after dispatch resumes the already selected normal
    * successor without a handler or cold action. This describes delivery
@@ -8093,7 +8775,7 @@ analysis: class
     cfg = dereference _cfg; index = dereference _index; source = dereference _owner
     item = source.at(operation); previous = cfg.projectedblock(operation)
     i = .int; normals = 0; edge = .lltargetcfg..edge
-    if block = index.functionentry(item.procedureid()) then return 0
+    if index.entryblock(block) then return 0
     if index.predecessors(block) = 0 then return 0
     if spend(index.predecessors(block) + cfg.outedges(operation) + 1) = 0 then return 0
     do i = 1 to index.predecessors(block)
@@ -8327,6 +9009,12 @@ analysis: class
     return _profileid
   cfgid: method = .int
     return _cfgid
+  /** A delivery coordinate carries values, never a physical identity. */
+  physicalstorage: method = .int
+    arg storage = .int
+    if storage < 1 | storage > _storebank[0] then return 0
+    if _storebank[storage] == 'delivery' then return 0
+    return storage
   storagefunction: method = .int
     arg storage = .int
     if valid() = 0 | storage < 1 | storage > _storefunction[0] then return 0
@@ -9075,18 +9763,6 @@ analysis: class
     if edgeid < 1 | edgeid > cfg.edges() then return .callbackfact(reference self,'unknown','target.flow.delivery.edge.unavailable',0,0,edgeid)
     edge = cfg.edge(edgeid)
     return .callbackfact(reference self,'proved','',edge.sourceop(),0,edgeid,0,edge.function())
-  policiesat: method = .int
-    arg operation = .int
-    call run(); cfg = dereference _cfg; return cfg.policiesat(operation)
-  policyat: method = .lltargetcfg..policyfact
-    arg operation = .int, ordinal = 1
-    call run(); cfg = dereference _cfg; return cfg.policyat(operation,ordinal)
-  policieson: method = .int
-    arg edgeid = .int
-    call run(); cfg = dereference _cfg; return cfg.policieson(edgeid)
-  policyon: method = .lltargetcfg..policyfact
-    arg edgeid = .int, ordinal = 1
-    call run(); cfg = dereference _cfg; return cfg.policyon(edgeid,ordinal)
   lifetimeat: method = .lltargetflow..lifetimefact
     arg operation = .int, bank = .string, number = .int, after = 0
     if _projectedfacts & wordpos('lifetime',_demandfamilies) = 0 then return .lifetimefact(reference self,0,'unknown',0,'target.flow.lifetime.not.requested')
@@ -9282,6 +9958,7 @@ analysis: class
     arg instruction = .lltargettransfer..instruction, incoming = .state, exceptional = .int, phase = 'unknown', edgeid = 0
     ownership_ref = reference self; ownership = dereference ownership_ref
     action = .lltargettransfer..action; ordinal = .int; dependency = .int; dependencies = .int; contextstorage = .int; overlap = .int; requiredmask = .int; represented = .int
+    committed = .int; item = .lltarget..record
     row = .accessrow(); current = incoming.copy()
     if callprojectable(instruction) then return callaccess(instruction,incoming)
     profile = dereference _transfers
@@ -9372,7 +10049,9 @@ analysis: class
           call row.add('write',id)
           /* Borrowed/global may aliases prohibit an exact external kill. */
           if action.certainty() = 'must' & applicable = 1 & target > 0 then do
-            if ownership.ownedbase(target) then call row.add('kill',id)
+            committed = 1
+            if _premise == 'canonical' then do; item = instruction.record(); if item.kind() == 'instruction' then committed = llrxas..commitcomplete(item.opcode()); end
+            if committed & ownership.ownedbase(target) then call row.add('kill',id)
           end
           if target > 0 then do
             if ownership.ownedbase(target) = 0 then do s = 1 to _storefunction[0]
@@ -9382,7 +10061,46 @@ analysis: class
         end
       end
     end
+    call handleraccess(row,current,instruction.function())
     return row
+  handleraccess: method = .void
+    arg expose row = .accessrow, expose incoming = .state, functionid = .int
+    if _premise <> 'canonical' then return
+    handlers_ref = reference _handlerfacts[functionid]; handlers = dereference handlers_ref; profile = dereference _transfers
+    domain = .lltargettransfer..domain; d = .int; i = .int; reg = .int; storage = .int; mask = .int; overlap = .int; bit = .int; id = .int; bank = .string; base = .int
+    do i = 1 to handlers.rows()
+      if spend(_domains + 1) = 0 then return
+      bank = handlers.bank(i); reg = findregister(functionid,bank,handlers.index(i)); storage = incoming.mapping(reg); base = storage
+      if bank == 'g' & reg > 0 then base = _bases[reg]
+      do d = 1 to _domains
+        domain = profile.domain(d); mask = 0
+        if domain.kind() == 'component' then mask = handlers.readcomponents(i)
+        else if domain.kind() == 'flag' then mask = handlers.readflags(i)
+        bit = domain.nativebit(); assembler iand overlap,mask,bit
+        if overlap > 0 then do
+          /* Combined reads include local active views and procedure-handler
+           * module backing; distinct roots remain distinct observations. */
+          call row.add('observe',accessdomain(functionid,storage,d))
+          if base <> storage then call row.add('observe',accessdomain(functionid,base,d))
+        end
+      end
+    end
+    do reg = 1 to _regfunction[0]
+      if spend(1) = 0 then return
+      if _regfunction[reg] <> functionid then iterate
+      bank = _regbank[reg]
+      if handlers.unknownreads(bank) = 0 then iterate
+      if spend(_domains) = 0 then return
+      storage = incoming.mapping(reg); base = storage
+      if bank == 'g' then base = _bases[reg]
+      do d = 1 to _domains
+        domain = profile.domain(d)
+        if domain.kind() <> 'component' & domain.kind() <> 'flag' then iterate
+        call row.add('observe',accessdomain(functionid,storage,d))
+        if base <> storage then call row.add('observe',accessdomain(functionid,base,d))
+      end
+    end
+    return
   coldedgeaccess: method = .void
     arg expose row = .accessrow, current = .state, edge = .lltargetcfg..edge
     profile = dereference _transfers; catalog = .llrxascatalog..catalog()

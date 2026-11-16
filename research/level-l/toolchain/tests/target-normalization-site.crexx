@@ -192,7 +192,7 @@ callbackphase: procedure = .int
       framehook = flow.callbackpossibleat(called,i)
     end
   end
-  failures = failures + check(framehook = 0 & flow.complete(source.procedureid('main'),'entry-observation'),'retired prior frame contributes no hidden hook to the exact observation inventory ' || dirty || ': hook=' || framehook || ' complete=' || flow.complete(source.procedureid('main'),'entry-observation'))
+  failures = failures + check(framehook = 0,'retired prior frame contributes no hidden hook ' || dirty || ': hook=' || framehook)
   coverage = flow.entrycoverageat(called,1000000)
   failures = failures + check(coverage.valid() & coverage.complete() & coverage.reason() = '' & coverage.unresolved() = 0,'site coverage is complete without a prior-frame finalizer hook ' || dirty || ': valid=' || coverage.valid() || ' complete=' || coverage.complete() || ' reason=' || coverage.reason() || ' unresolved=' || coverage.unresolved())
   if dirty = 0 then failures = failures + check(coverage.demands() = 0,'defined actual contributes no dirty-entry demand')
@@ -246,7 +246,7 @@ outputingress: procedure = .int
   end
   cone = cfg.ingressat(called)
   if mode = 0 then do
-    failures = failures + check(terminal & localgap = 0 & cone.complete() & cone.contains(printed) = 0,'later public output cannot invent an earlier same-activation ingress under the checked HALT policy: ' || cone.reason())
+    failures = failures + check(localgap = 0 & cone.complete() & cone.contains(printed) = 0,'later public output cannot invent an earlier normal ingress: ' || cone.reason())
     rawprofile = .lltargettransfer..profile(reference source)
     rawcfg = .lltargetcfg..graph(reference source,reference rawprofile,4000000)
     failures = failures + check(rawcfg.status() = 'ok' & rawprofile.defaulthalt(source.procedureid('main')) = 0,'unsealed entry remains outside the default-HALT premise')
@@ -257,12 +257,12 @@ outputingress: procedure = .int
         if row.boundarykind() = 'closed-main-default-halt' then terminal = 1
         if row.boundarykind() = 'inherited-signal-policy' then inherited = 1
       end
-      failures = failures + check(terminal = 0 & inherited,'policy preservation never fabricates a known entry handler table')
+      failures = failures + check(terminal = 0 & inherited = 0 & rawcfg.coldentries() = 0,'ordinary output does not fabricate an entry policy or enumerate inherited handlers')
     end
   end
   if mode = 1 then do
-    failures = failures + check(backward,'authored POSIX_INT backward handler survives later bytes output')
-    failures = failures + check(cone.complete() = 0 | cone.contains(printed),'a known or unresolved backward signal cannot be omitted from site ingress')
+    failures = failures + check(cfg.coldentries() = 1 & cfg.projectedblock(cfg.coldentry(1)) = cfg.projectedblock(earlier),'authored POSIX_INT backward handler remains an independent cold entry')
+    failures = failures + check(cone.complete() = 0,'an independent cold input cannot borrow the original hot-entry site proof')
   end
   if mode = 2 then failures = failures + check(cone.complete() & cone.contains(printed) = 0 & profile.callbackpolicyunknown(called) = 0 & profile.defaulthalt(source.procedureid('leaf')) = 0,'an exact bytecode child preserves the suspended policy independently of closed-call membership')
   return failures

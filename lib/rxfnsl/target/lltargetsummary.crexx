@@ -10,6 +10,7 @@ import lltargetflow
 import lltargetbodyview
 import lltargetremap
 import llrxascatalog
+import llrxas
 
 boot: initialiser expose serial
   serial = 0
@@ -1050,6 +1051,12 @@ analysis: class
       otherwise do; ignored = rowunknown(result,'effects'); return; end
     end
     definite = action.certainty() = 'must' & action.path() <> 'failure'
+    if definite & profile.premise() == 'canonical' then do
+      record = instruction.record()
+      if record.kind() == 'instruction' then do
+        if llrxas..commitcomplete(record.opcode()) = 0 then definite = 0
+      end
+    end
     if definite & action.path() = 'normal' then do
       cfg_ref = flow.cfg(); cfg = dereference cfg_ref
       do e = 1 to cfg.outedges(instruction.opid())
@@ -1205,7 +1212,7 @@ analysis: class
           direct = _direct[f] as .row; ignored = rowunknown(direct,'*'); _direct[f] = direct as .object
           _returnunknown[f] = 1
         end
-        if cfg.normalcomplete(f) = 0 | cfg.exceptionalcomplete(f) = 0 | cfg.asynchronouscomplete(f) = 0 then _returnunknown[f] = 1
+        if cfg.normalcomplete(f) = 0 | cfg.localcomplete(f) = 0 then _returnunknown[f] = 1
       end
       do i = 1 to source.records()
         if spend(1) = 0 then return
@@ -1213,7 +1220,7 @@ analysis: class
         if f < 2 | record.kind() = 'procedure' then iterate
         if flow.includes(f) = 0 then iterate
         instruction = profile.instruction(record.id()); direct = _direct[f] as .row
-        if cfg.projectedop(record.id()) = 0 then do; ignored = rowunknown(direct,'control'); _direct[f] = direct as .object; iterate; end
+        if cfg.projectedop(record.id()) = 0 then do; ignored = rowunknown(direct,'control'); _returnunknown[f] = 1; _direct[f] = direct as .object; iterate; end
         if flow.reached(record.id()) = 0 then do; _direct[f] = direct as .object; iterate; end
         do familyordinal = 1 to 12
           family = word('effects references components flags numeric signals order control values observations ownership calls',familyordinal)
@@ -1257,7 +1264,9 @@ analysis: class
         end
         end
         if _status <> 'building' then return
-        if direct.isunknown('control') | direct.isunknown('signals') then _returnunknown[f] = 1
+        /* Signal identity stays in its own family. Only unresolved actual
+         * control/return obligations can invalidate normal/cold return facts. */
+        if direct.isunknown('control') | direct.isunknown('return') then _returnunknown[f] = 1
         _direct[f] = direct as .object
       end
       do f = 2 to index.functions()
@@ -1332,10 +1341,16 @@ analysis: class
     return
   finitepath: method = .int
     arg functionid = .int, cfg = .lltargetcfg..graph, index = .llirgraph..index
-    reachable = .int[]; pending = .int[]; head = 1; b = .int
+    reachable = .int[]; pending = .int[]; head = 1; b = .int; ordinal = .int
     if index.blocks() > (_bytelimit - _bytes - _sitebytes) / 16 then do; ignored = fail('limit','target.summary.path.bytes'); return 0; end
     do b = 1 to index.blocks(); reachable[b] = 0; end
-    entry = index.functionentry(functionid); reachable[entry] = 1; pending[1] = entry
+    /* A retained cold RET is a possible normal return even when the hot
+     * continuation loops. Roots grant reachability, never fresh resources. */
+    do ordinal = 1 to index.functionblocks(functionid)
+      b = index.functionblock(functionid,ordinal)
+      if index.entryblock(b) = 0 then iterate
+      reachable[b] = 1; pending[pending[0] + 1] = b
+    end
     do while head <= pending[0]
       if spend(1) = 0 then return 0
       b = pending[head]; head = head + 1
@@ -1448,7 +1463,7 @@ analysis: class
     flow = dereference _flow; owner = flow.owner(); source = dereference owner; item = source.at(sourceop)
     profile_ref = flow.transfers(); profile = dereference profile_ref; cfg_ref = flow.cfg(); cfg = dereference cfg_ref
     catalog = .llrxascatalog..catalog(); instruction = profile.instruction(sourceop)
-    state = 'proved'; reason = ''; safe = 1; residual = 0; ownershiprequired = 0; ownershipproved = 1
+    state = 'proved'; reason = ''; safe = 1; ownershipproved = 1
     if item.kind() <> 'instruction' then do; state = 'unknown'; reason = 'target.discard.not.instruction'; safe = 0; end
     else do
       do i = 1 to 7
@@ -1456,9 +1471,7 @@ analysis: class
         if instruction.complete(family) = 0 then do; state = 'unknown'; reason = instruction.unknownreason(family); safe = 0; end
       end
       if catalog.flow(item.opcode()) <> 0 | catalog.callinvokes(item.opcode()) | catalog.selectionkind(item.opcode()) <> 0 then do; state = 'unknown'; reason = 'target.discard.control.or.selection'; safe = 0; end
-      if catalog.signalstate(item.opcode()) <> 0 then do; state = 'unknown'; reason = 'target.discard.signal.unproved'; safe = 0; end
-      residual = catalog.residualobservable(item.opcode())
-      if catalog.opaqueeffects(item.opcode()) then do; state = 'unknown'; reason = 'target.discard.external.observable'; safe = 0; end
+      if llrxas..localeffecteligible(item.opcode()) = 0 then do; state = 'unknown'; reason = 'target.discard.external.observable'; safe = 0; end
     end
     do i = 1 to instruction.actions()
       if sitespend(instruction.references() + 1) = 0 then return .discardfact(.siteproof(reference self,'limit',_sitefailure),0,outputs)
@@ -1488,7 +1501,6 @@ analysis: class
             assembler ior writesmask,writesmask,clearedmask
             assembler iand overlap,writesmask,nativebit
             if overlap = 0 then iterate
-            ownershiprequired = ownershiprequired + 1
             if sitespend(flow.lookupcost() * 2) = 0 then return .discardfact(.siteproof(reference self,'limit',_sitefailure),0,outputs)
             value = flow.componentat(sourceop,ref.bank(),ref.index(),d)
             destination = flow.storageat(sourceop,ref.bank(),ref.index())
@@ -1503,7 +1515,6 @@ analysis: class
             end
           end
           else do
-            ownershiprequired = ownershiprequired + 1
             value = flow.actioncomponent(sourceop,i,action.subject(),d)
           end
           if value.presence() <> 'absent' then ownershipproved = 0
@@ -1513,7 +1524,6 @@ analysis: class
     if abiintrinsicmay(sourceop,1) then do; state = 'unknown'; reason = 'target.discard.abi.unproved'; safe = 0; end
     if _sitefailure <> '' then return .discardfact(.siteproof(reference self,'limit',_sitefailure),0,outputs)
     if ownershipproved = 0 then do; state = 'unknown'; reason = 'target.discard.ownership.unproved'; safe = 0; end
-    if residual & ownershiprequired = 0 & safe then do; state = 'unknown'; reason = 'target.discard.residual.unproved'; safe = 0; end
     access_ref = flow.projection(); access = dereference access_ref; projected = cfg.projectedop(sourceop)
     if access.status() <> 'ok' then return .discardfact(.siteproof(reference self,'limit',access.message()),0,outputs)
     if projected = 0 then do; state = 'unknown'; reason = 'target.discard.access.unavailable'; safe = 0; end
@@ -2008,7 +2018,7 @@ analysis: class
     if active[functionid] then return 0
     active[functionid] = 1
     flow = dereference _flow; cfg_ref = flow.cfg(); cfg = dereference cfg_ref; index_ref = cfg.index(); index = dereference index_ref
-    if cfg.normalcomplete(functionid) = 0 | cfg.exceptionalcomplete(functionid) = 0 then return 0
+    if cfg.normalcomplete(functionid) = 0 | cfg.localcomplete(functionid) = 0 then return 0
     direct = _direct[functionid] as .row
     if direct.isunknown(family) then return 0
     returns = 0

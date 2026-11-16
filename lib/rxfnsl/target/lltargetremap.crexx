@@ -175,6 +175,9 @@ mapping: class
   _bytes = .int
   _worklimit = .int
   _bytelimit = .int
+  _tableold = .string[]
+  _tablenew = .string[]
+  _tablefunctions = .int[]
   _old = .lltarget..operand[]
   _new = .lltarget..operand[]
   _originpresent = .int[]
@@ -349,6 +352,36 @@ mapping: class
   label: method = .int
     arg old = .string, replacement = .string
     return bind(.lltarget..operand.symbol(old),.lltarget..operand.symbol(replacement))
+  /** Bind one procedure-local declared table. This namespace is independent
+   * of ordinary module labels, including an identically spelled label.
+   * @param functionid Exact source procedure identity, never destination ID.
+   */
+  table: method = .int
+    arg old = .string, replacement = .string, functionid = .int
+    i = .int
+    if valid() = 0 | _started then do; call reject('invalid','LL_TARGET_REMAP: table binding must precede rewrite'); return 0; end
+    source = dereference _owner; graph_ref = source.ir(); graph = dereference graph_ref
+    if functionid < 2 | functionid > graph.functions() | old = '' | replacement = '' then do; call reject('invalid','LL_TARGET_REMAP: table binding context'); return 0; end
+    if reserve(length(old) + length(replacement) + 32,length(old) + length(replacement) + 1) = 0 then return 0
+    old = llrxas..symbolkey(old)
+    do i = 1 to _tableold[0]
+      if reserve(0,length(old) + 1) = 0 then return 0
+      if _tablefunctions[i] = functionid & _tableold[i] == old then do
+        if _tablenew[i] <> replacement then call reject('invalid','LL_TARGET_REMAP: conflicting table binding')
+        return _status = 'ok'
+      end
+    end
+    i = _tableold[0] + 1; _tableold[i] = old; _tablenew[i] = replacement; _tablefunctions[i] = functionid
+    return 1
+  mappedtable: method = .lltarget..operand
+    arg value = .lltarget..operand, functionid = .int
+    name = llrxas..symbolkey(value.text())
+    do i = 1 to _tableold[0]
+      if reserve(0,length(name) + 1) = 0 then return value
+      if _tablefunctions[i] = functionid & _tableold[i] == name then return .lltarget..operand.symbol(_tablenew[i])
+    end
+    call reject('keep','remap.table.binding.missing')
+    return value
   procedure: method = .int
     arg old = .string, replacement = .string
     return bind(.lltarget..operand.procedure(old),.lltarget..operand.procedure(replacement))
@@ -505,6 +538,10 @@ mapping: class
       return .lltargetremap..recordchange(status(),message(),'instruction',-1,fields,at)
     end
     source = dereference _owner; destination = dereference _target; item = source.at(opid)
+    if source.rawtables() then do
+      call reject('keep','remap.raw.table.module.layout.unrelocatable')
+      return .lltargetremap..recordchange(status(),message(),item.kind(),item.opcode(),fields,at)
+    end
     if item.valid() = 0 then do; call reject('invalid','LL_TARGET_REMAP: invalid source operation'); return .lltargetremap..recordchange(status(),message(),'',-1,fields,at); end
     if item.procedureid() < 2 | item.kind() = 'procedure' then do
       call reject('keep','remap.module.declaration.requires.module.map')
@@ -517,10 +554,16 @@ mapping: class
     if reserve(96,item.operands() + item.registerrefs() + 1) = 0 then return .lltargetremap..recordchange(status(),message(),item.kind(),item.opcode(),fields,at)
     do i = 1 to item.registerrefs(); registers[i] = mapped(item.registerref(i)) as .object; end
     if status() = 'ok' then fields = lltarget..remapregisters(item,registers)
+    catalog = .llrxascatalog..catalog()
     do i = 1 to fields[0]
       value = fields[i] as .lltarget..operand
       if value.kind() = 'P' then fields[i] = mapped(value) as .object
-      if value.kind() = 'L' & (item.kind() = 'instruction' | item.kind() = 'label' | wordpos(item.kind(),'.inlinemap .inlinerange .inlineexit') > 0) then fields[i] = mapped(value) as .object
+      if value.kind() = 'L' then do
+        tablerole = (item.kind() = '.jtable' | item.kind() = '.jcase') & i = 1
+        if item.kind() = 'instruction' then tablerole = catalog.tableoperand(item.opcode()) = i
+        if tablerole then fields[i] = mappedtable(value,item.procedureid()) as .object
+        else if item.kind() = 'instruction' | item.kind() = 'label' | item.kind() = '.inlinemap' | item.kind() = '.inlinerange' | item.kind() = '.inlineexit' then fields[i] = mapped(value) as .object
+      end
     end
     if item.kind() = '.srcstep' | item.kind() = '.traceevent' then do
       step = 1; clause = 2
@@ -687,6 +730,7 @@ change: class
     if _relocation.valid() = 0 then do; _status = 'invalid'; _message = 'LL_TARGET_OWNER: insertion relocation profile replaced'; return; end
     source = dereference _owner
     if source.identity() <> _revision then do; _status = 'invalid'; _message = 'LL_TARGET_OWNER: insertion owner replaced'; return; end
+    if source.rawtables() then do; _status = 'keep'; _message = 'remap.raw.table.module.layout.unrelocatable'; return; end
     if _anchors[0] = 0 then do; _status = 'keep'; _message = 'remap.no.change'; return; end
     remaining = (_worklimit - _stagingwork) <idiv> 2; remainingbytes = (_bytelimit - _stagingbytes) <idiv> 2
     draft = .lltarget..draft(source.name(),source.artifact(),source.globals(),remaining,remainingbytes,remaining)
@@ -698,6 +742,7 @@ change: class
       if item.kind() = 'procedure' then do
         activefunction = f
         body = source.body(f); bodies[f] = draft.procedure(body.name(),body.locals(),at,body.expose(),body.entrykind())
+        targetbody = bodies[f]; ignored = targetbody.copytables(_owner,f)
         body_ref = reference bodies[f]
         mapper = .lltargetremap..mapping(_owner,body_ref,remaining,remainingbytes)
         if _relocation.provided() then do
@@ -705,6 +750,12 @@ change: class
           ignored = mapper.useprofile(profile_ref)
         end
         if mapper.status() <> 'ok' then do; _status = mapper.status(); _message = mapper.message(); return; end
+        if draft.preflight(body.records(),0) = 0 then leave
+        do j = 1 to body.records()
+          tableitem = body.record(j)
+          if tableitem.kind() <> '.jtable' then iterate
+          tablename = tableitem.operand(1); ignored = mapper.table(tablename.text(),tablename.text(),f)
+        end
         mapwork = mapper.usedwork(); mapbytes = mapper.usedbytes()
         remaining = remaining - mapwork; remainingbytes = remainingbytes - mapbytes
         if remaining < 1 | remainingbytes < 1 then do; _status = 'limit'; _message = 'LL_RESOURCE_LIMIT: target.remap mapper'; return; end
@@ -742,7 +793,13 @@ change: class
       end
       do j = 1 to item.operands()
         value = item.operand(j)
-        if value.kind() = 'L' then ignored = mapper.label(value.text(),value.text())
+        if value.kind() = 'L' then do
+          ordinarylabel = item.kind() = 'label' | item.kind() = '.inlinemap' | item.kind() = '.inlinerange' | item.kind() = '.inlineexit'
+          if item.kind() = 'instruction' then do
+            tablecatalog = .llrxascatalog..catalog(); ordinarylabel = tablecatalog.tableoperand(item.opcode()) <> j
+          end
+          if ordinarylabel then ignored = mapper.label(value.text(),value.text())
+        end
         if value.kind() = 'P' then ignored = mapper.procedure(value.text(),value.text())
       end
       if item.kind() = '.srcstep' | item.kind() = '.traceevent' then do
@@ -1580,8 +1637,13 @@ modulemap: class
     source = dereference owner
     if source.valid() = 0 then return .lltargetremap..mappedrecord(owner,_receiver,'invalid','LL_TARGET_OWNER: source module unavailable','',-1,fields,globals,positions,providers,at,'')
     item = source.at(opid)
+    if source.rawtables() then return .lltargetremap..mappedrecord(owner,_receiver,'keep','remap.raw.table.module.layout.unrelocatable',item.kind(),item.opcode(),fields,globals,positions,providers,at,'')
     if item.valid() = 0 then return .lltargetremap..mappedrecord(owner,_receiver,'invalid','LL_TARGET_REMAP: source record identity','',-1,fields,globals,positions,providers,at,'')
     at = item.origin()
+    catalog = .llrxascatalog..catalog()
+    declaredfamily = item.kind() = '.jtable' | item.kind() = '.jcase'
+    if item.kind() = 'instruction' then declaredfamily = catalog.tableoperand(item.opcode()) > 0
+    if declaredfamily then return .lltargetremap..mappedrecord(owner,_receiver,'keep','remap.table.module.insertion.unqualified',item.kind(),item.opcode(),fields,globals,positions,providers,at,'')
     moduleid = selected(owner)
     if moduleid = 0 then return .lltargetremap..mappedrecord(owner,_receiver,status(),message(),item.kind(),item.opcode(),fields,globals,positions,providers,at,'')
     if reserve((item.operands() + item.registerrefs()) * 160 + 96,item.operands() + item.registerrefs()) = 0 then return .lltargetremap..mappedrecord(owner,_receiver,status(),message(),item.kind(),item.opcode(),fields,globals,positions,providers,at,'')

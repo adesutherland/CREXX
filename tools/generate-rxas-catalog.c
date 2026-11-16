@@ -683,6 +683,22 @@ int main(int argc, char **argv) {
           "    return word(translate(field(opcode,74),' ',','),operand) as .int\n"
           "  observationcomplete: method = .int\n    arg opcode = .int, operand = .int\n"
           "    return word(translate(field(opcode,76),' ',','),operand) as .int\n", out);
+    fprintf(out,
+          "  /* Symbolic declarations qualify the existing native table role. */\n"
+          "  tableoperand: method = .int\n    arg opcode = .int\n"
+          "    if opcode < 0 | opcode >= count() then return 0\n"
+          "    if normalsuccessors(opcode) <> -2 then return 0\n"
+          "    do i = 1 to length(signature(opcode))\n"
+          "      if relocation(opcode,i) = %u then return i\n    end\n    return 0\n",
+          (unsigned int)RXOP_RELOC_JUMP_TABLE);
+    fputs("  tablevariant: method = .int\n    arg mnemonic = .string, signature = .string\n"
+          "    opcode = find(mnemonic,signature)\n"
+          "    if opcode >= 0 then do\n      if tableoperand(opcode) > 0 then return opcode\n      return -1\n    end\n"
+          "    do i = 1 to length(signature)\n"
+          "      if substr(signature,i,1) \\== 'L' then iterate\n"
+          "      wanted = overlay('B',signature,i)\n      opcode = find(mnemonic,wanted)\n"
+          "      if opcode >= 0 then do\n        if tableoperand(opcode) = i then return opcode\n      end\n"
+          "    end\n    return -1\n", out);
     fputs("  /* Hidden ABI rows use native enums. Unknown is never an empty proof.\n"
           "   * owned-begin..owned-end repeats one body per slot: clear/restore\n"
           "   * slot0, then clear/restore slot1; never two whole-array phases.\n"

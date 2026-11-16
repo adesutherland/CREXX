@@ -83,6 +83,7 @@ render: procedure = .llrxasoutput..emission
             text = text || operandtext(item.operand(j))
           end
         end
+        when kind = '.jtable' | kind = '.jcase' then text = kind || ' ' || operandtext(item.operand(1)) || ' ' || operandtext(item.operand(2))
         when kind = '.const' then do
           name = item.operand(1); type = item.operand(2)
           text = '.const ' || name.text() || ' ' || type.text() || ' ' || operandtext(item.operand(3))
@@ -108,7 +109,14 @@ render: procedure = .llrxasoutput..emission
         when kind = '.inlinemap' then text = kind || ' ' || operandtext(item.operand(1)) || ',' || operandtext(item.operand(2)) || ',' || operandtext(item.operand(3))
         otherwise return failed(module,'LL_RXAS_PROFILE: unsupported rendered record ' || kind,max(0,initialwork),max(0,initialbytes))
       end
-      call output.line(text,at.id())
+      samecase = 0
+      if kind = 'label' & i < module.records() then do
+        work = work - 1
+        if work < 0 then return failed(module,'LL_RESOURCE_LIMIT: RXAS rendering work',max(0,initialwork),max(0,initialbytes))
+        following = module.record(i + 1); samecase = following.kind() = '.jcase'
+      end
+      if samecase then call output.write(text || ' ',at.id())
+      else call output.line(text,at.id())
       if output.error() <> '' then return failed(module,output.error(),max(0,initialwork),max(0,initialbytes))
       used = used + size
     end
@@ -165,6 +173,8 @@ recordbytes: procedure = .int
       size = 7
       if count > 1 then size = size + 1 + max(0,count - 2)
     end
+    when kind = '.jtable' then size = 10
+    when kind = '.jcase' then size = 9
     when kind = '.const' then size = 10
     when kind = '.srcstep' | kind = '.traceevent' | kind = '.inlineframe' | kind = '.inlinemap' | kind = '.inlineregion' | kind = '.inlinerange' | kind = '.inlineexit' then size = 1 + <blen>(kind as .binary) + count
     when kind = '.inlinedprivate' then size = 2 + <blen>(kind as .binary) + count

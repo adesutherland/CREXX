@@ -7,6 +7,7 @@ import lllimits
 import llrxasinput
 import llrxasrecords
 import llrxascatalog
+import llrxas
 import llrxasmachine
 import llrxaslegacy
 import llbincodec
@@ -594,7 +595,7 @@ binding: class
     arg emit = 1
     item = .llrxasrecords..record; field = .llrxasrecords..operand; table = .jumptable
     signature = .string; wanted = .string; actual = .string; name = .string; label = .string
-    opcode = .int; found = .int; tableid = .int; position = .int; mode = .string; value = .int; i = .int; j = .int; candidate = .int; bytes = .binary
+    opcode = .int; found = .int; tableid = .int; tablecode = .int; position = .int; mode = .string; value = .int; i = .int; j = .int; candidate = .int; bytes = .binary
     do i = 1 to _source.records()
       if _fuel.status() <> 'ok' then return
       item = _source.record(i); call _fuel.at(item.start())
@@ -607,15 +608,12 @@ binding: class
         call addcase(reference _tables[tableid],field,lookup('l|' || label))
       end
       if item.kind() <> 'instruction' then iterate
-      signature = ''; tableid = 0; position = 2; mode = ''
-      select
-        when item.mnemonic() = 'jumps' then mode = 'S'
-        when item.mnemonic() = 'jumpb' then mode = 'B'
-        when item.mnemonic() = 'jumpbs' then do; mode = 'X'; position = 3; end
-        when item.mnemonic() = 'jumpi' then mode = 'I'
-        when item.mnemonic() = 'jumpr' then mode = 'P'
-        when item.mnemonic() = 'jumpn' then mode = 'N'
-        otherwise nop
+      signature = ''; tableid = 0; position = 0; mode = llrxas..tablemode(item.mnemonic())
+      if mode <> '' then do
+        do j = 1 to item.operands(); field = item.operand(j); signature = signature || field.kind(); end
+        tablecode = _catalog.tablevariant(item.mnemonic(),signature)
+        if tablecode < 0 then do; call _fuel.fail('invalid declared table instruction shape'); return; end
+        position = _catalog.tableoperand(tablecode); signature = ''
       end
       do j = 1 to item.operands()
         field = item.operand(j); actual = field.kind()
@@ -1472,22 +1470,24 @@ binding: class
       end
       when signature = 'SSS' | signature = 'SSB' then do
         option = textfield(item,2); call body.number(string(textfield(item,1))); field = item.operand(3)
+        if _fuel.take(field.length() * 2 + length(option) + 1,field.length()) = 0 then return
+        payload = field.bytes(); diagnostic = llrxas..metadatatransport(option,field.kind(),payload)
+        if diagnostic <> '' then do; call _fuel.fail(diagnostic); return; end
         select
           when option = '.inline' then do
-            kind = 16; if field.kind() <> 'S' then call _fuel.fail('inline metadata requires a string')
+            kind = 16
             call body.number(literal(field))
           end
           when option = '.autoload' then do
-            kind = 22; if field.kind() <> 'S' | portableid(field.text()) = 0 then call _fuel.fail('invalid autoload artifact stem')
+            kind = 22
             call body.number(literal(field))
           end
           when (option == '.provider' | option == '.provider.required' | option == '.provider.optional') then do
-            kind = 20; if field.kind() <> 'S' | portableid(field.text()) = 0 then call _fuel.fail('invalid provider ID')
+            kind = 20
             call body.number(literal(field)); call body.number(option <> '.provider.optional')
           end
           when (option == '.task1' | option == '.task2' | option == '.task3') then do
             kind = 19
-            if field.kind() <> 'B' | <blen>(field.bytes()) <> 162 then call _fuel.fail('task metadata requires an 80-byte binary placeholder')
             call body.number(literal(field)); call body.number(right(option,1) as .int)
           end
           otherwise call _fuel.fail('unknown callable metadata option: ' || option)
@@ -1497,18 +1497,6 @@ binding: class
     end
     if _fuel.status() = 'ok' then id = chained(kind,body.bytes(),at)
     return
-  portableid: method = .int
-    arg name = .string
-    bytes = name as .binary; n = <blen>(bytes)
-    if n = 0 then return 0
-    if _fuel.take(n + 1,n) = 0 then return 0
-    do i = 0 to n - 1
-      c = <at..u8>(i) bytes
-      if (c >= 65 & c <= 90) | (c >= 97 & c <= 122) | (c >= 48 & c <= 57) then iterate
-      if i > 0 & (c = 46 | c = 95 | c = 45) then iterate
-      return 0
-    end
-    return 1
   section: method = .binary
     arg metadata = .int
     out = .buffer(reference _fuel); count = 0; kind = .int
@@ -1605,7 +1593,7 @@ jumptable: class
     arg fuel = reference .allowance, algorithm = .string
     _fuel = fuel; _algorithm = algorithm; _poolid = -1; _duplicates = .symbols(fuel)
     owner = dereference fuel
-    if (algorithm \== 'auto' & algorithm \== 'linear' & algorithm \== 'openhash' & algorithm \== 'open-hash' & algorithm \== 'acph') then call owner.fail('unknown jump table algorithm')
+    if llrxas..tablealgorithm(algorithm) = 0 then call owner.fail('unknown jump table algorithm')
     return
   poolid: method = .int
     arg ?value = .int
@@ -1619,11 +1607,9 @@ jumptable: class
   use: method = .void
     arg mode = .string
     owner = dereference _fuel
-    if _mode <> '' & _mode <> mode then do
-      if (_mode = 'B' & mode = 'X') | (_mode = 'X' & mode = 'B') then _mode = 'X'
-      else call owner.fail('incompatible jump table use modes')
-    end
-    else _mode = mode
+    combined = llrxas..tableuse(_mode,mode)
+    if combined == 'unknown' then call owner.fail('incompatible jump table use modes')
+    else _mode = combined
     return
   add: method = .void
     arg field = .llrxasrecords..operand, codeaddress = .int
@@ -1659,32 +1645,13 @@ jumptable: class
   normalize: method = .void
     if _normalized then return
     _normalized = 1
-    owner = dereference _fuel; bytes = .binary; text = .string; number = .float; bits = .int
+    owner = dereference _fuel; bytes = .binary; message = .string
     if _keys[0] = 0 then do; call owner.fail('jump table has no cases'); return; end
-    expected = _mode
-    if expected = 'P' | expected = 'N' then expected = 'S'
-    if expected = 'X' then expected = 'B'
-    if expected <> '' & expected <> _keykind then do; call owner.fail('jump table key type does not match instruction'); return; end
     do i = 1 to _keys[0]
       bytes = _keys[i]
       if owner.take(<blen>(bytes) + 16,<blen>(bytes) + 32) = 0 then return
-      if _mode = 'P' then do
-        size = <blen>(bytes)
-        do while size > 0
-          if <at..u8>(size - 1) bytes <> 32 then leave
-          size = size - 1
-        end
-        bytes = binsubstr(bytes,1,size)
-      end
-      if _mode = 'N' then do
-        text = bytes as .string
-        /* STOF uses string2float -> rx_string_to_double, the same checked
-         * conversion as rx_numeric_key_from_text. No datatype() dialect gate. */
-        number = text as .float; call binresize bytes,8; <at..f64>(0) bytes = number
-        bits = <at..i64>(0) bytes
-        if (bits <and> 9218868437227405312) = 9218868437227405312 & (bits <and> 4503599627370495) <> 0 then do; call owner.fail('jumpn case must be a non-NaN numeric string'); return; end
-        if number = 0 then <at..i64>(0) bytes = 0
-      end
+      message = llrxas..tablekey(_mode,_keykind,bytes)
+      if message <> '' then do; call owner.fail(message); return; end
       name = bin2x(bytes)
       if _duplicates.lookup(name) then do; call owner.fail('duplicate jump table case after canonicalization'); return; end
       call _duplicates.put(name,i); _keys[i] = bytes

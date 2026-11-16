@@ -1,6 +1,6 @@
 /* cREXX License (MIT). Optional typed RXAS records and whole-cell assignment. */
 options levelb
-namespace llrxas expose program allocation assignment assignmentresult typedreset symbolkey metadataform
+namespace llrxas expose program allocation assignment assignmentresult typedreset symbolkey localeffecteligible commitcomplete commitconditional metadataform metadatatransport tablemode tableuse tablekey tablealgorithm
 import rxfnsb
 import llrxascatalog
 
@@ -14,6 +14,69 @@ symbolkey: procedure = .string
     if c >= 65 & c <= 90 then <at..u8>(i) bytes = c + 32
   end
   return bytes as .string
+
+/** Shared normal-effect category for optional local edits. Implicit fault
+ * occurrence alone is not an observable under the accepted SHRUG. This is
+ * not a deadness, ownership, callback, control or definite-write proof.
+ * @param opcode Existing native catalogue identity.
+ * @return One when the descriptor adds no independent normal observable.
+ */
+localeffecteligible: procedure = .int
+  arg opcode = .int
+  catalog = .llrxascatalog..catalog(); properties = .int; reads = .int
+  if opcode < 0 | opcode >= catalog.count() then return 0
+  if catalog.classification(opcode) <> 0 | catalog.barrier(opcode) then return 0
+  if catalog.callinvokes(opcode) | catalog.selectionkind(opcode) <> 0 | catalog.contextwritemask(opcode) <> 0 then return 0
+  if catalog.policyeffect(opcode) <> 0 | catalog.observations(opcode) <> 0 then return 0
+  if catalog.opaqueeffects(opcode) then do
+    /* A complete typed footprint plus numeric-only context reads discharges
+     * abstract value-computation opacity. External/locale/plugin/unknown
+     * reads and every context writer retain their independent effects. */
+    reads = catalog.contextreadmask(opcode)
+    if catalog.intrinsicfootprint(opcode) = 0 | reads < 1 | reads > 31 then return 0
+  end
+  properties = catalog.signalproperties(opcode)
+  /* Native POLICY_WRITE and PENDING_WRITE are separate normal effects. */
+  assembler iand properties,properties,40
+  return properties = 0
+
+/** Intrinsic continuation timing, independent of operation discardability.
+ * BEFORE/PARTIAL/UNKNOWN cannot establish a complete commit. A consumer must
+ * also prove its exact target/action coverage and callback/binding duties.
+ * @param opcode Existing native catalogue identity.
+ * @return One when every intrinsic continuation follows completed writes.
+ * @note Zero is unavailable must-write precision, not operation impurity or
+ * a claim that the known normal value access conditionally failed.
+ */
+commitcomplete: procedure = .int
+  arg opcode = .int
+  catalog = .llrxascatalog..catalog(); state = .int
+  if opcode < 0 | opcode >= catalog.count() then return 0
+  state = catalog.signalstate(opcode)
+  if state = 0 then return 1
+  if state = 1 then return catalog.signalphase(opcode) = 2
+  return 0
+
+/** A published intrinsic failure can retain pre/partial output on the
+ * ordinary skip continuation. An UNKNOWN signal census does not itself add
+ * a conditional value write; complete normal access remains its own fact.
+ * Propagated CALL failure belongs to the call/return owner, whose actual
+ * normal return commits its result. This predicate grants no must-kill.
+ * @param opcode Existing native catalogue identity.
+ * @return One for a known intrinsic incomplete commit that can SKIP locally.
+ */
+commitconditional: procedure = .int
+  arg opcode = .int
+  catalog = .llrxascatalog..catalog(); phase = .int; continuations = .int; skip = .int
+  if opcode < 0 | opcode >= catalog.count() then return 0
+  if catalog.signalstate(opcode) <> 1 then return 0
+  /* Native PROPAGATED_CALL is an invocation cause, not a scalar setter. */
+  if catalog.signalsource(opcode) = 6 then return 0
+  phase = catalog.signalphase(opcode)
+  if phase <> 1 & phase <> 3 & phase <> 4 then return 0
+  continuations = catalog.continuations(opcode); skip = catalog.continuationmask('skip')
+  assembler iand continuations,continuations,skip
+  return continuations <> 0
 
 /** Existing nonexecuting RXAS metadata envelope. Directive markers use the
  * ordinary symbol role L; physical token adapters normalize their K marker.
@@ -34,6 +97,101 @@ metadataform: procedure = .int
   if signature == 'SSSSSL' & marker == '.member' then return 1
   if context = 2 & (signature == 'S' | signature == 'SSSR' | signature == 'SSSS') then return 1
   return 0
+
+/** Validate only the existing three-field callable transport payload.
+ * Loading, provider selection, task binding and inline interpretation retain
+ * their existing downstream owners; this does not infer execution effects.
+ * @param option Exact existing dot option.
+ * @param kind Source payload kind S or B.
+ * @param payload Borrowed bytes; B retains its validated 0x literal spelling.
+ * @return Empty on success, otherwise a payload/option diagnostic.
+ * @note The caller funds payload copy and this bounded scan before calling.
+ */
+metadatatransport: procedure = .string
+  arg option = .string, kind = .string, expose payload = .binary
+  if option == '.inline' then do
+    if kind \== 'S' then return 'inline metadata requires a string'
+    return ''
+  end
+  if option == '.autoload' | option == '.provider' | option == '.provider.required' | option == '.provider.optional' then do
+    message = 'invalid provider ID'
+    if option == '.autoload' then message = 'invalid autoload artifact stem'
+    if kind \== 'S' | <blen>(payload) = 0 then return message
+    do i = 0 to <blen>(payload) - 1
+      c = <at..u8>(i) payload
+      if (c >= 65 & c <= 90) | (c >= 97 & c <= 122) | (c >= 48 & c <= 57) then iterate
+      if i > 0 & (c = 46 | c = 95 | c = 45) then iterate
+      return message
+    end
+    return ''
+  end
+  if option == '.task1' | option == '.task2' | option == '.task3' then do
+    if kind \== 'B' | <blen>(payload) <> 162 then return 'task metadata requires an 80-byte binary placeholder'
+    return ''
+  end
+  return 'unknown callable metadata option: ' || option
+
+/** Source key interpretation shared by declared-table consumers. Operand
+ * discovery independently requires the catalogue JUMP_TABLE relocation role.
+ * @param mnemonic Canonical source mnemonic.
+ * @return Existing physical key mode, or empty for a non-table instruction.
+ */
+tablemode: procedure = .string
+  arg mnemonic = .string
+  if mnemonic == 'jumps' then return 'S'
+  if mnemonic == 'jumpr' then return 'P'
+  if mnemonic == 'jumpn' then return 'N'
+  if mnemonic == 'jumpi' then return 'I'
+  if mnemonic == 'jumpb' then return 'B'
+  if mnemonic == 'jumpbs' then return 'X'
+  return ''
+
+/** Merge uses of one declaration, preserving the existing B/slice-compatible
+ * contract. Empty denotes unused; 'unknown' is incompatible input. */
+tableuse: procedure = .string
+  arg current = .string, requested = .string
+  if current = '' then return requested
+  if requested = '' | current == requested then return current
+  if (current == 'B' & requested == 'X') | (current == 'X' & requested == 'B') then return 'X'
+  return 'unknown'
+
+/** Existing physical encoding algorithms; this query performs no packing. */
+tablealgorithm: procedure = .int
+  arg name = .string
+  return name == 'auto' | name == 'linear' | name == 'openhash' | name == 'open-hash' | name == 'acph'
+
+/** Canonicalize one owned, decoded key buffer with the existing physical
+ * assembler rules. No table layout/hash/packing algorithm runs here.
+ * @param mode Existing S/P/N/I/B/X mode; empty retains an unused table's key.
+ * @param kind Source key kind S/I/B.
+ * @param bytes Caller-owned in/out buffer. Integer keys are signed i64 bytes.
+ * @return Empty on success, otherwise an existing declaration diagnostic.
+ * @note Callers prepay key scan/copy/storage in their enclosing allowance.
+ */
+tablekey: procedure = .string
+  arg mode = .string, kind = .string, expose bytes = .binary
+  expected = mode; size = .int; number = .float; bits = .int
+  if mode == 'P' | mode == 'N' then expected = 'S'
+  if mode == 'X' then expected = 'B'
+  if kind \== 'S' & kind \== 'I' & kind \== 'B' then return 'invalid jump table key kind'
+  if expected <> '' & expected \== kind then return 'jump table key type does not match instruction'
+  if kind == 'I' then do; if <blen>(bytes) <> 8 then return 'invalid integer jump table key'; end
+  if mode == 'P' then do
+    size = <blen>(bytes)
+    do while size > 0
+      if <at..u8>(size - 1) bytes <> 32 then leave
+      size = size - 1
+    end
+    bytes = binsubstr(bytes,1,size)
+  end
+  if mode == 'N' then do
+    /* STOF is the shared checked parser used by the physical assembler. */
+    text = bytes as .string; number = text as .float
+    call binresize bytes,8; <at..f64>(0) bytes = number; bits = <at..i64>(0) bytes
+    if (bits <and> 9218868437227405312) = 9218868437227405312 & (bits <and> 4503599627370495) <> 0 then return 'jumpn case must be a non-NaN numeric string'
+    if number = 0 then <at..i64>(0) bytes = 0
+  end
+  return ''
 
 fail: procedure = .void
   arg message = .string

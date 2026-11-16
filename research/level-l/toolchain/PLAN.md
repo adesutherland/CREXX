@@ -3114,12 +3114,200 @@ fallback is introduced. Reuse the existing optimizer-service roundtrip and
 malformed/context controls, then retry the unchanged real-tool corpus. This is
 part of BSTEP03 admission, not another optimization or a competing plan.
 
-**BSTEP03 scope decision — proposed declared-table adapter; not implemented.**
-The full frozen tool-corpus audit identifies one remaining input family:
+**BSTEP03 loader-metadata preservation prerequisite; implemented.** Actual
+real-tool admission also requires the existing three-field `.inline`, `.autoload`,
+`.provider`/`.provider.required`/`.provider.optional` and `.task1`–`.task3`
+transport family. One lower `llrxas` payload validator is shared by rich input,
+physical admission and the existing encoder: inline strings remain opaque;
+provider/autoload IDs retain their portable-ASCII rule; task bindings retain
+the encoded 80-byte binary envelope. Preserve metadata order and all existing
+loader/provider/initializer semantics, without claiming resolution or effects.
+Unknown dot options and malformed payloads remain invalid; the strict five-field
+no-argument `.void` initializer contract is unchanged. Maintained metadata
+roundtrip/negative controls own this existing input family; the full real-tool
+checkpoint remains separate. No new runtime API is introduced.
+
+The actual-tool worker also names the existing prepared `TOOLS/bin/providers`
+directory through the VM's `--provider-path` for both ordinary and counts
+execution; the counts wrapper forwards the identical worker arguments. Its
+preflight requires the prepared `rxfsplugin`; one maintained pure argv assertion
+owns the routing contract. This restores declared native-provider resolution
+without copying libraries, changing the loader ABI or altering selectors/resource
+policy.
+
+**BSTEP03 approved coherent SHRUG repair — selected qualification complete.**
+Adrian approved updating this existing step, implementing the reviewed shared
+repair as one coherent block, qualifying independent handwritten targets, then
+running the original full two-generation actual-tool selfbuild/profile and
+reviewed local commit. The earlier design hold is revoked. The declared-table
+adapter remains qualified for its selected component and handwritten-target
+scope; neither that result nor source review completes BAC03/04. The practical
+first-generation cost checkpoint failed and Adrian cancelled the full job.
+An explicitly performance-failed local baseline commit is now authorized;
+full generation/profile acceptance remains unverified.
+
+Ordinary analysis uses a bounded normal CFG with retained cold entries, scoped
+handler read/write and actual parent-observer effects. It does not enumerate
+signal origins against installers or structural-policy/save histories. Shared
+cheap structural handler summaries and cold incoming-state integration belong
+to this block; removing correlation alone is insufficient. Withdraw exact-history
+APIs and forwarding wrappers with their callers/tests, returning honest scoped
+unknowns for unavailable precision rather than zero alternatives or unreachable.
+Preserve exact owner/revision checks, bounded accounting and atomic refusal.
+Retain cold rows unless cheap structural facts prove them unused for the exact
+physical owner; cloning invalidates an omission claim. No lazy history framework,
+new VM opcode or separate proof engine is commissioned. The separately approved
+native retirement fast path below has its own production performance gate.
+
+The accepted SHRUG preserves handler bodies, explicit local flow, selected
+continuations, SIGBRV definitions and real handler/cold-visible values, aliases,
+lifetimes, ABI, context, policy and binding effects. VM delivery/unwind remains
+runtime-owned. Ordinary optimization does not preserve an implicit-error census,
+unused-handler removal, exhaustive policy/save histories or signal/checkpoint
+timing. Signal possibility alone creates neither scalar havoc nor a frame veto;
+unrepresented behavior is unknown only for its actual obligation. Native COPY
+is transparent; undefined finalizers and log/ignore eventual retirement timing
+create no invented native-callback/policy duty. The optional SIGCALLA native
+source/document-consistency candidate is outside this repair unless a required
+failure demonstrates otherwise.
+
+Whole-dead-operation discardability is distinct from definite writes and each
+replacement/motion/coalescing duty. One canonical descriptor-derived predicate
+admits a dead pure implicit-faulting operation without treating its conditional
+write as a must-kill. In particular, retained ignored divide-by-zero must retain
+the destination's old value, while a wholly dead IDIV may disappear. Explicit
+SIGNAL, I/O, policy/pending mutation, context, binding and real ownership remain
+observable; bounded intrinsic value access does not establish purity. Reuse
+existing catalogue facets without an opcode permission list or new proof metadata.
+Known recoverable intrinsic pre/partial SKIP writes preserve the old/new join;
+missing signal inventory alone does not weaken published normal value access.
+An actual normal CALL return commits its owned result. Unavailable must-write
+precision may retain an old definition or a particular retained-result rewrite,
+but is neither whole-operation impurity nor a manufactured conditional write.
+Checked transparent clearing of a CALL result shares the existing exact local
+invocation envelope when its complete callback inventory contains only
+invocation. Preserve the clear, capture and child effects; that modeled result
+prefix alone does not create another callback. Fused pointer/status preparation
+retains its separate resource and capture contract.
+The existing LINKREF pointer primitive has a complete no-callback inventory:
+its VM handler validates the reference target and changes only the destination
+pointer. Correct the owning opcode effect row, preserving REFERENCE_INVALID,
+unknown destination binding and pointee aliases. This is a canonical descriptor
+repair, with no VM/ISA or native optimization change; an invented frame-wide
+callback must not erase unrelated captured CALL-result bindings.
+
+Selected source, functional and independent handwritten qualification is complete:
+dead-IDIV and retained conditional writes; explicit SIGNAL/I/O/policy retention;
+local handler observations, continuation effects and cold-root preservation;
+exact-owner/revision, scoped unknown and resource-refusal controls; and affected
+existing hand targets. The frozen SHRUG output retains the reviewed independent
+instruction shape and verified runtime results. The original full actual-tool
+two-generation checkpoint and profile remain open. All build/test execution is
+centrally owned and follows coherent source review/freeze. Ordinary product
+limits remain 1M work/64MiB. The full job retains its explicit 1T rich and
+preparation work and a 1GiB logical-byte cap for each separately bounded input,
+cleanup and output owner. Reported rich usage sums those owner charges and may
+exceed one owner's cap; neither that sum nor an owner ledger is process RSS or
+a whole-run memory limit. One cleanup invocation never resets its cap per
+procedure. The runner's first-generation `llir` module supplies the early
+same-input Release comparison without a separate replay; the remaining inputs,
+second generation and agreed profile still require their own completion. Preserve
+the eight unrelated inliner WIP paths. No automatic broad QA, platform or
+sanitizer campaign is selected. Both generations, profile, BAC03/04 and reviewed
+local delivery remain open until their own checks pass.
+
+The full job is cancelled for practical cost. Preserve completed first-generation
+results and captured inputs for comparison; incomplete first-generation work,
+the second generation and full profile have not passed. Commit the reviewed
+performance-failed baseline before the selected CIR-BSTEP04 analysis/repair
+sequence. This commit does not waive or complete BAC03/04. No automatic full-job
+restart or first-generation rebuild is selected.
+
+**BSTEP03 native retirement fast path — bounded local qualification complete.**
+Adrian selected `VM-FINALIZER-SCAN-01` to remove the native owned-payload scan
+when a thread has never admitted native payload operations. One never-reset TLS
+latch has one native data owner; setters and existing rare native COPY/BCOPY
+and hook branches record admission. While the latch is false, `free_frame`
+skips only its owned-local and `a0` payload loops. After any native operations
+descriptor is admitted, the original scan remains enabled for that thread.
+Ordinary dispatch, scalar operations, owner-local MOVE and attribute loops gain
+no new tracking. Preserve all signal, reference, invocation and other frame
+cleanup, once-only payload ownership, and existing finalizer timing semantics;
+there is no ABI, ISA or value/frame layout change. Unknown ingress cannot grant
+a clean certificate. The selected mechanism, rejected alternatives and limits
+belong to [the performance decision](../../../performance/DECISIONS.md#vm-finalizer-scan-01--selected-tls-admission-gate).
+
+The shared implementation and focused admission/retirement correctness are
+complete. Adrian accepted the first matched ordinary profiling-off Release
+improvement for the selected call-heavy workload and authorized continuation.
+Retain the fast path. Directly affected native and public embedding controls
+complete its bounded local source/functional qualification; this acceptance
+is neither a general throughput claim nor platform, sanitizer or release
+qualification. It does not close the separate practical full-tool cost
+checkpoint. Both actual-tool generations, the full profile,
+BAC03/04 and reviewed local delivery remain open.
+
+**BSTEP03 approved shared state compaction — implementation and affected qualification complete.**
+Coherent source review is complete. The original full two-generation actual-tool
+checkpoint and profile remain open after cancellation; CIR-BSTEP04 is next.
+Adrian approved a representation-only repair of the shared point-flow control
+vectors under the existing per-owner cap. A procedure state must not copy
+module-wide binding and lifetime arrays merely because its global coordinate
+IDs are large. Keep public register/storage/entry identities, implicit defaults
+and exact-owner/revision semantics unchanged. One immutable analysis-owned
+coordinate/default catalogue is shared once. Store actual mutable controls as
+sorted global-key deviation rows; bounded binary search supplies their local
+row rank without per-procedure rank objects or a procedure-by-module matrix.
+Snapshot global namespace extents after the complete inventory; never extend
+the catalogue during solving.
+
+The representation must preserve current procedure r/a/context/delivery rows,
+canonical shared global backing, concrete foreign/imported storage and the
+existing nonowned/unknown support closure. Cold entries retain their unknown
+bindings and value-only delivery shell. Independently authored operational
+profiles and their explicit cross-procedure edges/actions retain their full
+semantics; canonical-frame assumptions cannot remove custom coordinates or
+silently make them unknown. Independent binding and lifetime defaults preserve
+the full-entry, projected function-plus-globals, globals-only and unknown
+backgrounds: value/lifetime clobbering does not clobber bindings, and binding
+clobbering does not clobber lifetimes. Capacity defaults remain false. State
+joins meet backgrounds and union deviation keys through each original state's
+getters; equality compares semantic coordinates/defaults, not layout reference
+identity. Sealing, detach/reuse, call/ABI translation and public queries retain
+the same catalogue, snapshot extents, default modes and global keys.
+
+Keep explicit sparse value membership even when its ID equals an implicit
+default. Sorted value-coordinate and invalidation-word rows replace flat
+max-ID-sized lookup arrays; logical public extents remain scalar namespaces.
+Projection admission and unknown defaults are unchanged. This changes storage,
+not precision, solver behavior, emitted-code obligations or handwritten targets.
+Sorted value rows reuse known ordinals across exact detach and paired equality
+comparison, avoiding repeated searches without reducing actual search charges.
+
+Charge actual compact arrays, sparse indexes, rank metadata and retained
+checkpoints against the same analysis owner. Immutable metadata is charged
+once; mutable and simultaneous scratch payloads retain their actual charges.
+No cap increase or per-procedure allowance reset is authorized. Independent
+design, coherent source review and affected qualification are complete for the
+existing value/binding/lifetime/cold/custom/refusal/stale controls and maintained
+multi-procedure width assertion. Passing the same frozen full-tool input under
+the unchanged allowance, both generations and the agreed full profile remains
+required; source-level width reduction alone does not establish cap closure.
+
+Logical work and byte ledgers do not establish CPU cost attribution or VM
+footprint. CIR-BSTEP04 requires matched input/configuration controls before
+attributing preparation, cleanup, encoding or native execution cost.
+
+**BSTEP03 approved continuation — declared-table adapter; selected QA qualified.**
+Adrian approved the complete shared adapter and the original two-generation
+tool selfbuild/profile checkpoint from `d67ce81a0`. The four boundaries below
+govern the adapter and its qualification. Selected checks qualify the adapter;
+the full actual-tool and performance checkpoint remains open during the coherent repair.
+The frozen tool-corpus audit identified the required declared-table family:
 procedure-local `.jtable`/same-line `.jcase` and symbolic JUMPS/JUMPR/JUMPI.
 No additional static record/instruction-family mismatch was found; this audit
-is not full rich admission or cost qualification. Completing tables is a material shared
-control/API extension, rather than another directive-admission patch:
+is not full rich admission or cost qualification. Tables are a shared control/API
+extension, with these accepted boundaries:
 
 1. **One binding/key owner.** Reuse the existing physical assembler's mode and
    canonical-key rules in a lower shared owner. Add a descriptive body-level
@@ -3129,10 +3317,10 @@ control/API extension, rather than another directive-admission patch:
    them from labels and packed B operands. Reject unresolved/cross-procedure
    cases, incompatible modes and duplicate canonical keys. No new operand tag,
    packed format, lookup/packing algorithm or native fallback is proposed.
-2. **Actual control.** Extend the checked target control contract beyond its
-   current two-successor bound and retain one immutable owner/revision-bound
-   case index. Every admitted dispatch has all declared case successors plus
-   its mandatory miss/fallthrough successor. Keep opcode-level indirect `-2`
+2. **Actual control.** The checked target contract admits declared variable
+   successors and retains one immutable owner/revision-bound case index. Every
+   admitted dispatch has all declared case successors plus its mandatory
+   miss/fallthrough successor. Keep opcode-level indirect `-2`
    unknown for raw/unbound tables; do not manufacture completeness. Raw packed
    tables contain physical addresses and must retain executable layout or
    refuse cleanup, without adding a packed-table decoder or value solver.
@@ -3142,32 +3330,48 @@ control/API extension, rather than another directive-admission patch:
    remain distinct. Reassembly still uses the existing Level L OFF owner to
    rebuild packed addresses. Broader unqualified cloning stays an explicit
    refusal, not an assumed new inliner capability.
-4. **Finite qualification/cost.** Use existing table/input/CFG owners for
-   independent case/miss and alias targets, canonical-key/mode/context failures,
-   owner/refusal and source roundtrips, on one normal Debug/rxbvm cell. Expect
-   one shared-closure rebuild and a small selected component panel, then the
-   unchanged first tool input and the original two-generation corpus/profile.
-   Actual corpus elapsed/cost remains unmeasured; this adds no platform or
-   sanitizer campaign. Ordinary product defaults remain unchanged.
+4. **Finite qualification/cost.** Selected normal Debug/rxbvm table/input/CFG
+   and independent case/miss/alias targets are qualified, including key/mode/
+   context failures, ownership/refusal and source roundtrips. The original
+   two-generation corpus/profile remains open during the coherent repair. This adds
+   no platform or sanitizer campaign; ordinary product defaults are unchanged.
 
-The decision is either to commission that complete shared adapter and continue
-BAC03, or to deliver the already qualified layout/coalescing block with BAC03
-explicitly open and defer the real-tool checkpoint. The latter requires an
-explicit scope change; passing component checks is not tool self-optimization
-or throughput qualification. No table implementation begins before that choice.
+BAC03 remains open until actual rich admission, both tool generations and the agreed profile are qualified; passing
+component checks does not substitute for that checkpoint. Existing ordinary
+allowances, preserved WIP and wider initiative/platform/replacement gates remain.
 
 | Stable criterion | Observable acceptance / current status |
 |---|---|
 | **CIR-BAC01 — shared structural layout** | Quiet immediate-successor/chain and admitted inverse-conditional edits require no runtime value production. Cycles, compound binding branches, source/control-entry and unsupported flow retain their duties. Independent authored branch targets and affected control/observer checks pass. **Done for selected normal Debug/rxbvm scope:** pure-chain/cycle, compound-output, alternate-entry, inverse and observer targets pass; the actual stream removes the two immediate jumps under ordinary caps. |
 | **CIR-BAC02 — component lifeline coalescing** | Compatible pure component transports coalesce through shared matching-component interference, preserving old destination fields, flags, real errors, aliases/native/lifetime and cold/handler roots. Independent diamond/loop and retained failure/subvalue controls qualify the API; inspect actual stream residuals without forcing hand parity. **Done for selected scope:** independent direct-carrier diamond, exact call ingress, ignored-overflow/status/lifetime, observer/refusal and existing affected controls pass. Actual stream/hand review qualifies compatible commit removal under ordinary caps and preserves the remaining failure/layout duties. |
-| **CIR-BAC03 — actual consumer and optimization-time checkpoint** | Rich text cleanup is explicitly used before Level L OFF assembly in the maintained tool rebuild/self-optimization path. Freeze/reuse prepared inputs, verify independent functional/code targets, then profile that actual tool workload. Distinguish preparation, cleanup, encoding and runtime; compare legacy RXAS/RXC coverage without claiming an unused pass ran. **Open at the declared-table scope decision above:** the maintained rich route is prepared and descriptive metadata is qualified, but actual tool admission stops at tables before optimization. No two-generation/profile or throughput result is claimed. |
-| **CIR-BAC04 — bounded local delivery** | Selected normal Debug/rxbvm and hand checks, ordinary-limit/refusal/stale/observer controls and the agreed tool checkpoint pass; owning contracts and actual limits are current, scratch is removed and reviewed paths are committed locally with the eight unrelated WIP paths excluded. Broader initiative/platform/hosted/replacement gates remain open. **Todo.** |
+| **CIR-BAC03 — actual consumer and optimization-time checkpoint** | Rich text cleanup is explicitly used before Level L OFF assembly in the maintained tool rebuild/self-optimization path. Freeze/reuse prepared inputs, verify independent functional/code targets, then profile that actual tool workload. Distinguish preparation, cleanup, encoding and runtime; compare legacy RXAS/RXC coverage without claiming an unused pass ran. **Open:** selected rich-route, metadata/table, coherent SHRUG/state and independent handwritten qualification are complete. The practical first-generation cost checkpoint failed and the full job is cancelled; neither complete generation nor full profile acceptance is established. CIR-BSTEP04 owns the selected follow-up. |
+| **CIR-BAC04 — bounded local delivery** | Selected normal Debug/rxbvm and hand checks, ordinary-limit/refusal/stale/observer controls and the agreed tool checkpoint pass; owning contracts and actual limits are current, scratch is removed and reviewed paths are committed locally with the eight unrelated WIP paths excluded. Broader initiative/platform/hosted/replacement gates remain open. **Open:** Adrian authorizes the performance-failed baseline commit now; that bounded commit does not complete this criterion or the full tool checkpoint. |
 
 | Stable step | Status, dependencies and criteria served |
 |---|---|
 | **CIR-BSTEP01 — done** | Owning-source diagnosis, edit duties/weakest facts, independent target scope and explicit rich-consumer boundary received coordinator and independent design clearance before product edits; CIR-BAC01–03. |
 | **CIR-BSTEP02 — done for selected scope** | Shared layout/coalescing, precise matching-component access, capability forwarding and independent hand controls are implemented, reviewed and frozen. The affected component panel and maintained stream qualify the bounded outcome; conditional-write/lifetime duties and named residuals remain; depends BSTEP01, CIR-BAC01/02. |
-| **CIR-BSTEP03 — in progress** | Root qualifies the actual rich tool self-optimization/profile, reconciles truthful legacy capability limits and makes the authorized local commit. Selected component checks are complete. Reuse valid inputs/results and avoid polishing the tiny Debug case first; depends BSTEP02, CIR-BAC01–04. |
+| **CIR-BSTEP03 — component qualification complete; full checkpoint open** | Shared normal/cold, exact-history withdrawal, optimizer effects and state compaction are implemented and qualified for the selected source/functional/hand scope; the native retirement fast path has its accepted bounded local verdict. The practical first-generation cost checkpoint failed and the full job is cancelled. Commit the reviewed performance-failed baseline now; full two-generation/profile acceptance remains open. Preserve unrelated WIP; CIR-BAC03/04. |
+| **CIR-BSTEP04 — todo; selected successor** | After the baseline commit, approved Astra review prioritizes the largest observed per-module cost divergences from prior runs, qualifies configuration/input comparability, attributes actual shared work and makes reviewed shared-algorithm repairs. Qualify and commit each bounded module increment before advancing to the next; no automatic full restart. CIR-BAC03/04 remain open. |
+
+**CIR-BSTEP04 execution contract.** Rank modules by the largest observed
+before/after cost divergences, retaining prior configuration distinctions.
+FAST1, later aggregate-copy levels and explicit rich cleanup are different
+workloads; an unmatched timing difference is not an attributed regression.
+The approved Astra review uses frozen matched inputs, modes, limits and tool/
+provider closures to separate input/model preparation, cleanup, encoding and
+native execution costs. Reuse existing evidence and completed outputs; run only
+the smallest matched module controls needed to establish the actual cause.
+
+Before each product edit, review the concrete duty and weakest shared fact in
+the owning algorithm. Preserve values, emitted-code targets, handlers,
+ownership, metadata and allowances; no module-specific bypass or second proof
+engine is selected. Batch a coherent repair, run affected correctness and
+matched cost checks, then make its reviewed local commit before taking the
+next prioritized module. Native production changes retain the mandatory first
+Release verdict gate. Broader QA, a full selfbuild restart and full-criterion
+completion require their own selection and successful evidence; retain all
+unverified acceptance criteria.
 
 <a id="coherent-level-l-baseline-review"></a>
 

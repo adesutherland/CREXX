@@ -5,6 +5,9 @@ import llir
 import llirgraph
 import lltarget
 import llrxascatalog
+import lltargetcleanup
+import lltargettransfer
+import lltargetcfg
 
 check: procedure = .int
   arg condition = .int, message = .string
@@ -212,6 +215,13 @@ shapes: procedure = .int
   failures = failures + check(rejected.valid() = 0 & rejected.records() = 0 & pos('LL_RESOURCE_LIMIT',rejected.error()) > 0,'validation fuel refusal publishes no partial target')
   decoded = llir..loadbinary(contract,image,1000000,1)
   failures = failures + check(decoded.error() <> '' & decoded.operations() = 0,'image byte refusal publishes no partial graph')
+  /* A negative CFG request reports its exact refusal frontier without
+   * publishing a partial graph or inspecting policy histories. */
+  budgetprofile = .lltargettransfer..profile(reference original)
+  budgetcfg = .lltargetcfg..graph(reference original,reference budgetprofile,1,67108864)
+  failures = failures + check(budgetcfg.status() = 'limit' & budgetcfg.valid() = 0,'CFG work refusal publishes no partial analysis')
+  budgetreason = budgetcfg.message()
+  failures = failures + check(pos('LL_RESOURCE_LIMIT: target.cfg work/bytes|cfg.phase=projection-inventory',budgetreason) = 1 & pos('|requested.work=',budgetreason) > 0 & pos('|remaining.work=1',budgetreason) > 0 & pos('|requested.bytes=',budgetreason) > 0 & pos('|remaining.bytes=',budgetreason) > 0 & pos('|source.operation.extent=',budgetreason) > 0 & pos('|projected.operation.extent=',budgetreason) > 0 & pos('|staged.edges=0',budgetreason) > 0 & pos('|cold.entries=0',budgetreason) > 0,'CFG resource diagnostic identifies the coarse phase and retained normal/cold construction dimensions')
   failures = failures + check(bin2x(graph.binary()) = bin2x(image),'decoded mutations and limits preserve the original owner')
   return failures
 
@@ -370,6 +380,11 @@ incomplete: procedure = .int
   if original.valid() = 0 then do; say original.error(); return failures; end
   failures = failures + check(original.normalcfgcomplete(original.procedureid('main')) = 0,'unknown indirect successors make normal proof incomplete')
   graph = dereference original.ir(); image = graph.binary()
+  selected = .string[]; selected[1] = 'main'
+  result = lltargetcleanup..cleanup(reference original,selected,1000000,67108864,1000000,,0,'current','layout dead copies assign')
+  failures = failures + check(result.status() \== 'changed','raw packed dispatch never obtains relocation permission from opcode-level unknown control')
+  kept = result.result(); keptgraph = dereference kept.ir()
+  failures = failures + check(bin2x(keptgraph.binary()) = bin2x(image),'unknown packed-address control retains the exact authored executable layout')
   return failures
 
 main: procedure = .int

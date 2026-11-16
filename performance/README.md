@@ -166,16 +166,16 @@ assembler share owners through this explicit composition. This is assembler/
 tool self-optimisation of native-B-produced RXAS, not a new B frontend or B
 source self-hosting.
 
-The finite harness contracts are qualified. The actual corpus checkpoint
-remains open: rich text admission does not yet represent `.jtable`/`.jcase`,
-so the first `lllimits` module refuses before optimisation. Physical assembly
-already supports these records; the missing shared typed-table adapter needs
-its own scope decision and qualification. Neither G0-to-G1-to-G2 completion nor
-the actual-tool counts profile or throughput outcome is established.
+The finite harness contracts and selected normal Debug/rxbvm table runtime/API
+checks are qualified. The actual-corpus checkpoint remains open. Declared
+`.jtable`/same-line `.jcase` records now have source-local case/miss control and checked symbolic
+reconstruction before OFF encoding. Raw packed-address inputs retain the
+whole-module layout boundary. Neither G0-to-G1-to-G2 completion nor the
+actual-tool counts profile or throughput outcome is established.
 
-The command below names the intended serial job with a fresh temporary
-directory. It currently reproduces that admission refusal, rather than a
-completed corpus route:
+The command below names the maintained serial checkpoint with a fresh temporary
+directory. It remains an unqualified full-corpus route until both generations
+and the profile complete:
 
 ```sh
 cmake --build cmake-build-debug --target performance_llrxas_selfbuild_preparation
@@ -202,10 +202,13 @@ The two common modules, self-assembly client and assembler/text-command entries
 complete the inventory. G0 is that native-built candidate. G0's rich worker
 produces G1, and the generated G1 worker processes the identical frozen G0 RXAS
 to produce G2. Each generation's packages and commands link only that
-generation's L images plus the unchanged frozen standard library. Workers use
-`--no-autoload` and the explicitly named matching native codec package at its
-original adjacent-dependency path; keep those prepared native inputs unchanged
-for the job. There is no native optimizer or native encoder fallback.
+generation's L images plus the unchanged frozen standard library. Both ordinary
+and counts workers use `--no-autoload`, `--provider-path TOOLS/bin/providers`
+and the explicitly named matching native codec package at its original
+adjacent-dependency path. That prepared directory must include `rxfs.rxplugin`;
+keep these native inputs unchanged for the job, including when the counts VM's
+own provider directory is empty. There is no native optimizer or native encoder
+fallback.
 
 `langtools/rxas/tests/self-assemble.crexx` retains its three-argument numeric
 interface and adds `INPUT OUTPUT shared CAPABILITIES [WORK [BYTES [PREPWORK]]]`.

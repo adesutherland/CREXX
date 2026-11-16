@@ -30,6 +30,9 @@ operand: class
     return _bank
   index: method = .int
     return _index
+  /** Payload byte extent without copying; B measures its source spelling. */
+  length: method = .int
+    return <blen>(_bytes)
   bytes: method = .binary
     return _bytes
   text: method = .string

@@ -517,7 +517,7 @@ immediate work; January/February is not a reason to postpone their repair.
 | PERF-COMPILE-LATENCY-01 | Can a no-optimizer assembler build and in-memory RXC-to-RXAS handoff materially shorten compile/load/first-result without losing diagnostics or correctness? | Compare current `rxc -n`/`rxas -n` and file-based `crexx` against in-memory text and, only if justified, typed handoff; report cold/repeated latency, RSS, artifact/package size and later execution cost separately. The [compiler-profile roadmap](../docs/ROADMAP.md#compiler-profiles-and-low-latency-compilation--comp-pipe-01) owns language and architecture decisions. |
 | PERF-RUNTIME-01 / PERF-REVIEW-01 / PERF-NEXT-02 | Which numeric/conversion, string-copy, signal or object/graph costs remain material? | Current profiles and representative workloads, including C/G/L and real consumers; equivalent semantics, ownership and exact negative controls. |
 | VM-PROFILER-COST-01 | Can exact census lookup, catalogue refresh and temporary trace storage avoid disproportionate profiling overhead on call-heavy or initializer-heavy programs? | Preserve counts, identities, status/overflow and unwind/restoration accounting; compare instrumentation perturbation against ordinary execution before trusting CPU attribution. Repeated initializer catalogue refresh materially perturbs the selected llrxas diagnostic. Deferred; no implementation selected. |
-| VM-FINALIZER-SCAN-01 | Can frame retirement skip its owned-payload scan when no finalizer-bearing payload could have entered that activation? | Prove clean owned backing at entry and a conservative no-false-negative change indicator across payload set/copy/move, nested and inactive attributes, native callbacks, ancestor aliases and worker transfer. Preserve once-only cleanup on every exit. Bounded call-heavy Level L evidence establishes material scan cost; no mechanism is selected. |
+| VM-FINALIZER-SCAN-01 | Can frame retirement skip its owned-payload scan before a thread has admitted native payload operations? | **Bounded local qualification complete; first Release verdict accepted:** retain the never-reset TLS admission latch gating only the payload scan, with conservative fallback across host entry, copies, nested attributes and worker isolation. The selected call-heavy improvement is accepted; no general throughput, sanitizer, platform or release claim follows. |
 | PERF-LINK-01 | Can loading, binding, dead-code or artifact work improve real application lifecycle? | Separate startup/steady-state/memory/artifact verdicts with late-load, plugin and installed-application correctness. |
 
 The candidate descriptions below remain the detailed idea ledger. Inclusion
@@ -613,8 +613,8 @@ are recorded here or appeared in the completed programme ledger:
   the plan also owns the narrow correctness repair preserving full-COPY status
   after native payload installation. No native compiler, language, ISA or wider
   VM implementation change is selected.
-- `LLRXAS-SELFOPT-01` (under `PERF-COMPILER-01`; finite harness contracts
-  qualified, actual corpus/profile checkpoint open): the existing
+- `LLRXAS-SELFOPT-01` (under `PERF-COMPILER-01`; selected component qualification
+  complete, practical full-job cost checkpoint failed/cancelled): the existing
   [shared branch/component increment](../research/level-l/toolchain/PLAN.md#current-increment--structural-branches-and-component-coalescing)
   owns structural layout and matching-component coalescing followed by actual
   Level L tool/assembler self-optimisation. The maintained Level B
@@ -625,11 +625,24 @@ are recorded here or appeared in the completed programme ledger:
   elapsed, worker CPU/RSS and the separate completed counts profile. Numeric
   0/1/2 meanings, ordinary allowances and source/TRACE remain unchanged; larger
   actual-tool jobs name finite parser/admission/module caps without retries or
-  per-procedure resets. Current rich admission refuses the first `lllimits`
-  module's `.jtable`/`.jcase` records before optimisation; the shared typed-table
-  adapter requires a separate scope decision. The documented command is not yet
-  a completed full-corpus route, and neither two-generation completion nor the
-  actual-tool profile/throughput gate is qualified. This is no B frontend/self-hosting, general speedup,
+  per-procedure resets. The approved shared typed-table adapter is qualified
+  for the selected normal Debug/rxbvm scope: declared case/miss CFG and symbolic
+  reconstruction feed OFF encoding, while raw packed addresses retain
+  whole-module layout. The coherent SHRUG/state repairs have selected source,
+  functional and handwritten qualification; the native retirement fast path
+  retains its accepted bounded local verdict. Adrian cancelled the practical
+  first-generation attempt for cost and authorized committing the reviewed
+  performance-failed baseline before further work. Completed first-generation
+  outputs remain comparison inputs; neither full generation nor the actual-tool
+  profile checkpoint has passed. The plan's stable `CIR-BSTEP04` now selects
+  Astra review and shared-algorithm repair module by module, prioritizing the
+  largest observed divergences from previous per-module costs. Distinguish
+  FAST1/aggregate-copy/rich modes and establish matched frozen input, settings
+  and provider controls before attributing a difference. Each bounded repair
+  receives affected correctness/cost checks and a reviewed local commit before
+  the next module. No automatic full restart is selected; ordinary allowances,
+  native first-Release gates and open full acceptance remain binding.
+  This is no B frontend/self-hosting, general speedup,
   default-unification, platform or production-replacement claim. The authoritative
   plan retains acceptance and local-delivery status; no raw result archive is
   maintained here.
@@ -683,7 +696,7 @@ are recorded here or appeared in the completed programme ledger:
   Require unchanged accounting and a bounded ordinary-versus-instrumented
   comparison before claiming better attribution. No profiler, VM, API or mode
   change is selected; current counts remain diagnostic, not CPU percentages.
-- `VM-FINALIZER-SCAN-01` (deferred, unselected; evidence updated 8 November 2026):
+- `VM-FINALIZER-SCAN-01` (bounded local qualification complete; first Release verdict accepted):
   native finalizers are expected to be uncommon, while ordinary frame retirement
   currently scans owned locals, `a0` and owned attribute backing. Bounded
   profiling-off native sampling of the frozen
@@ -692,18 +705,28 @@ are recorded here or appeared in the completed programme ledger:
   not establish actual finalizer callbacks. Nested object copies and grown
   helper scratch arrays leave retained backing that later returns revisit;
   exact per-helper CPU weights remain unresolved. This is workload-specific
-  cost evidence, not a portfolio gain or implementation selection. Consider a
-  sticky conservative frame indication or a monotonic payload-generation
-  counter captured at clean frame entry. An unchanged counter may skip only
-  that payload scan; any possible insertion, copy or move of a finalizer-bearing
-  value, including nested/inactive attributes and writes through an ancestor
-  alias, must force the scan. Opaque native mutation and cross-worker transfer
-  need a conservative fallback; counter saturation must never permit a false
-  clean result. Signal, reference, invocation and other frame cleanup still run.
-  Focused normal/nonlocal/recycle, transfer and once-only-finalization controls
-  precede a representative call-retirement cost check and any production
-  performance verdict. This candidate is independent of, and does not gate,
-  the current signal-semantics repair or Level L inliner proof.
+  cost evidence, not a portfolio gain. Adrian selected one never-reset TLS
+  latch recording admission of any native operations descriptor, with one data
+  owner and marks confined to rare native ingress/hook branches. A false latch
+  permits only the owned-local and `a0` payload loops to be skipped; first
+  admission permanently restores the original scan for that thread. Ordinary
+  dispatch, scalar operations, owner-local MOVE and attribute loops gain no
+  tracking. Signal, reference, invocation and all other frame cleanup still run.
+  There is no ABI/ISA, value/frame layout, ownership or finalizer timing change.
+  Exact allocation-owner lookup is unsuitable for interior frame/attribute
+  values; per-frame flags, live counts and generations add proof/accounting
+  machinery not selected for this first candidate. Unknown ingress must retain
+  a conservative fallback. The [durable decision](DECISIONS.md#vm-finalizer-scan-01--selected-tls-admission-gate)
+  owns the alternatives and capability limits. The shared implementation and
+  focused admission, normal/nonlocal/recycle, transfer and once-only cleanup
+  controls are qualified. Adrian accepted the first matched ordinary
+  profiling-off Release improvement for the selected call-heavy workload and
+  authorized retention. Directly affected native and public embedding controls
+  complete bounded local source/functional qualification. This does not
+  establish general throughput or platform, sanitizer or release qualification.
+  The separate Level L practical full-job cost checkpoint failed and was
+  cancelled; its unchanged caps and two-generation/profile acceptance remain
+  open under the selected module-by-module follow-up.
 - `VM-MEMO-01`: user-proposed procedure-result memoization, captured
   18 September. Hypothesis: repeated runtime argument values at expensive pure
   procedures justify a bounded result cache even when RXAS cannot fold the

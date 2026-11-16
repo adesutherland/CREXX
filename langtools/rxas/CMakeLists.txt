@@ -82,6 +82,18 @@ if(BUILD_TESTING)
       TIMEOUT 300 RUN_SERIAL TRUE LABELS "level-l;target;component")
     crexx_register_test_prep_targets(TESTS llrxaspost_controls_rxbvm
       TARGETS llrxaspost_bytecode llrxaspost_owner llrxaspost-image rxbvm rxas rxlink)
+    add_test(NAME llrxaspost_shrug_rxbvm COMMAND ${CMAKE_COMMAND}
+      "-DVM=$<TARGET_FILE:rxbvm>" "-DASSEMBLER=$<TARGET_FILE:rxas>"
+      "-DLINKER=$<TARGET_FILE:rxlink>" "-DHELPER=$<TARGET_FILE:llrxaspost-image>"
+      "-DCOMMAND_IMAGE=${_post_stem}-linked.rxbin"
+      "-DSOURCE=${CMAKE_CURRENT_SOURCE_DIR}/tests/postlink"
+      "-DWORK=${CMAKE_CURRENT_BINARY_DIR}/checks/postlink-shrug"
+      -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/postlink/shrug.cmake")
+    set_tests_properties(llrxaspost_shrug_rxbvm PROPERTIES
+      PASS_REGULAR_EXPRESSION "RXAS_POSTLINK_SHRUG[|]PASS"
+      TIMEOUT 300 RUN_SERIAL TRUE LABELS "level-l;target;component")
+    crexx_register_test_prep_targets(TESTS llrxaspost_shrug_rxbvm
+      TARGETS llrxaspost_bytecode llrxaspost-image rxbvm rxas rxlink)
   endif()
 endif()
 

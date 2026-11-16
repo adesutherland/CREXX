@@ -326,15 +326,15 @@ placementforms: procedure = .int
   end
   foreign = safe; checked = lltargetnormalize..placement(reference foreign,affected,10000000,67108864,reference flow)
   failures = failures + check(checked.status() = 'invalid' & checked.result().identity() = foreign.identity(),'placement rejects flow belonging to a distinct module owner')
-  /* An unmarked root has genuinely unspecified inherited policy. It cannot
-   * be declared observer-free merely because it names no handler itself. */
+  /* An unmarked root does not assert program defaults. Absence of an
+   * authored physical observer still permits this ordinary layout edit. */
   text = '.globals=0' || nl || 'main() .locals=1' || nl || 'load r0,5' || nl || 'call1 r0,mutate(),r0' || nl || 'ret 0' || nl
   text = text || 'mutate() .locals=0' || nl || 'igetunlink a1,a1' || nl || 'ret a1' || nl
   parsed = reader.parse(text as .binary,'inherited-placement.rxas','fixture:placement.inherited')
   failures = failures + check(parsed.status() = 0,'symbolic inherited-policy control parses')
   if parsed.status() <> 0 then return failures
   inherited = parsed.result(); checked = lltargetnormalize..bindings(reference inherited)
-  failures = failures + check(checked.status() = 'unknown' & pos('policy.context.unproved',checked.message()) > 0 & checked.result().identity() = inherited.identity(),'unknown inherited handler context preserves the original layout')
+  failures = failures + check(checked.status() = 'changed' & checked.result().valid(),'ordinary layout need not solve an unauthored inherited-policy census')
   /* The same reached handler inventory is safe for ordinary event access,
    * but a physical-parent read must still veto changing checked main. */
   do mode = 0 to 2
@@ -482,8 +482,8 @@ codeviewforms: procedure = .int
       if edge.policyinstallation() = installed & edge.exposure() = 'handler-call-async' & cfg.edgefeasible(edge.id()) then actualhandler = 1
     end
   end
-  policy = cfg.policyat(probe)
-  failures = failures + check(pendingwrites = 1 & policywrites = 0 & policy.installation('BREAKPOINT') = installed & actualhandler,'bare BPON preserves the exact earlier SIGCALL policy and feasible pending delivery')
+  effects = profile.handlereffects(pending.procedureid('main'))
+  failures = failures + check(pendingwrites = 1 & policywrites = 0 & installed > 0 & effects.valid() & effects.unknownreads('r'),'bare BPON remains a pending write while the authored handler retains its actual parent-register observation')
   affected[1] = pending.procedureid('main'); pendingplacement = lltargetnormalize..placement(reference pending,affected)
   failures = failures + check(pendingplacement.status() = 'unknown' & pos('physical.observation',pendingplacement.message()) > 0 & pos('procedure=observe',pendingplacement.message()) > 0,'pending delivery retains the actual parent-register observer')
   text = '.globals=0' || nl || 'main() .locals=0 .entry=program-default' || nl || 'bpon handler()' || nl || 'ret 0' || nl || 'handler() .locals=0' || nl || 'ret' || nl
@@ -541,12 +541,13 @@ privateforms: procedure = .int
   end
   return failures
 
-/** Own callback edges use captured resource conditions; intrinsic and ambient
- * producers remain independent, including policy gaps from an earlier hook. */
+/** Real callback/conditional-write duties remain separate from excluded
+ * implicit route enumeration. Unknown native invocation remains unknown. */
 callbackforms: procedure = .int
   arg mode = .int
-  failures = 0; i = .int; produced = 0; own = 0; dead = 0; live = 0; intrinsic = 0; ambient = 0; propagated = 0; dirty = 0
+  failures = 0; i = .int; produced = 0; own = 0; dead = 0; live = 0; intrinsic = 0; ambient = 0; propagated = 0; dirty = 0; callbackpossible = 0; dynamic = 0
   item = .lltarget..record; edge = .lltargetcfg..edge
+  instruction = .lltargettransfer..instruction; action = .lltargettransfer..action
   nl = '0a'x; reader = .llrxasinput..reader()
   text = '.globals=0' || nl || 'main() .locals=3 .entry=program-default' || nl
   if mode = 3 then text = text || 'dcall r2,a1,a0' || nl
@@ -569,6 +570,7 @@ callbackforms: procedure = .int
   do i = 1 to source.records()
     item = source.record(i)
     if item.kind() <> 'instruction' then iterate
+    if item.mnemonic() = 'dcall' then dynamic = item.id()
     if (mode < 2 & item.mnemonic() = 'copy') | (mode >= 2 & item.mnemonic() = 'idiv') then produced = item.id()
   end
   do i = 1 to cfg.outedges(produced)
@@ -585,20 +587,25 @@ callbackforms: procedure = .int
     if edge.phase() = 'before' & wordpos('DIVISION_BY_ZERO',translate(edge.signalname(),' ','|')) > 0 then intrinsic = intrinsic + 1
     if edge.boundarykind() = 'callback-policy' & pos('.reachable-callback.intrinsic',edge.boundaryid()) > 0 then propagated = propagated + 1
   end
+  instruction = profile.instruction(produced)
+  do i = 1 to instruction.actions()
+    action = instruction.action(i)
+    if action.kind() = 'callback' then callbackpossible = callbackpossible | flow.callbackpossibleat(produced,i)
+  end
   normalized = lltargetnormalize..normalize(reference source,reference flow)
   if mode = 0 then do
-    failures = failures + check(own > 0 & dead = own & ambient > 0,'clean COPY removes only its own callback paths and retains ambient delivery')
+    failures = failures + check(callbackpossible = 0 & own = 0 & ambient = 0,'clean COPY has no executable callback and needs no ambient-route enumeration')
     failures = failures + check(normalized.status() = 'keep' & normalized.warnings() = 0,'whole-value COPY defines dirty destination before ITOS/SAY without entry NULL')
   end
-  else if mode = 1 then failures = failures + check(own > 0 & live > 0 & normalized.complete(source.procedureid('main')) = 0,'unknown source COPY hooks retain feasible callback and dirty-state uncertainty')
+  else if mode = 1 then failures = failures + check(callbackpossible = 0 & normalized.complete(source.procedureid('main')) & normalized.status() = 'keep' & normalized.warnings() = 0,'transparent borrowed COPY retains borrowed value provenance without a Rexx callback or owned dirty clear')
   else if mode = 2 then do
     do i = 1 to normalized.warnings()
       warning = normalized.warning(i)
       if warning.local() = 1 then dirty = 1
     end
-    failures = failures + check(intrinsic > 0 & normalized.status() = 'changed' & dirty,'real before-write IDIV failure/IGNORE still diagnoses and clears dirty r1')
+    failures = failures + check(intrinsic = 0 & normalized.status() = 'changed' & dirty,'real before-write IDIV retains and clears dirty r1 without a failure-edge census')
   end
-  else failures = failures + check(intrinsic > 0 & ambient > 0 & propagated > 0,'earlier dynamic callback cannot be erased by later intrinsic no-hook proof')
+  else failures = failures + check(dynamic > 0 & profile.callbackpolicyunknown(dynamic) & normalized.complete(source.procedureid('main')) = 0,'actual unknown dynamic invocation retains its callback/entry-coverage uncertainty')
   return failures
 
 /** A clone supplies mapped values and stable entry anchors to the shared

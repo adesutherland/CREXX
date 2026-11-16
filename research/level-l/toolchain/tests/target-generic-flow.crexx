@@ -6,6 +6,7 @@ import lltarget
 import lltargettransfer
 import lltargetcfg
 import lltargetflow
+import lltargetcleanup
 
 check: procedure = .int
   arg condition = .int, message = .string
@@ -25,7 +26,7 @@ findop: procedure = .int
   return 0
 
 policy: procedure = .int
-  i = .int; edge = .lltargetcfg..edge; after = .lltargetcfg..policyfact
+  i = .int; edge = .lltargetcfg..edge
   failures = 0; nl = '0a'x
   reader = .llrxasinput..reader()
   text = 'main() .locals=0' || nl || 'sigpush "ERROR"' || nl || 'sigbr caught,"ERROR"' || nl || 'sigpush "FAILURE"' || nl || 'signal "ERROR"' || nl || 'ret 0' || nl || 'caught:' || nl || 'sigpop "ERROR"' || nl || 'ret 1' || nl
@@ -34,33 +35,22 @@ policy: procedure = .int
   if parsed.status() <> 0 then do; say parsed.error(); return failures; end
   source = parsed.result(); profile = .lltargettransfer..profile(reference source)
   cfg = .lltargetcfg..graph(reference source,reference profile,10000000)
-  failures = failures + check(cfg.status() = 'ok','named policy worklist completes')
+  failures = failures + check(cfg.status() = 'ok','named policy records retain bounded normal/cold control')
   if cfg.status() <> 'ok' then do; say cfg.message(); return failures; end
   raised = findop(source,'signal'); installed = findop(source,'sigbr'); pushed = findop(source,'sigpush'); popped = findop(source,'sigpop')
-  failures = failures + check(cfg.policiesat(raised) = 1,'ordinary path retains one complete correlated handler/save state')
-  incoming = cfg.policyat(raised)
-  failures = failures + check(incoming.status() = 'proved' & incoming.action('ERROR') = 7 & incoming.installation('ERROR') = installed & incoming.saves() = 2,'requested ERROR sees its branch and both ordered source saves')
-  failures = failures + check(incoming.saveop(1) = pushed & incoming.savetag(1) = 'ERROR' & incoming.saveowner(1) = source.procedureid('main'),'source save retains exact PUSH and procedure ownership')
-  branch = 0; terminal = 0
+  failures = failures + check(cfg.coldentries() = 1 & cfg.coldinstaller(1) = installed,'authored branch body remains a cold entry without a saved-policy history')
+  terminal = 0
   do i = 1 to cfg.outedges(raised)
     edge = cfg.outedge(raised,i)
     if cfg.edgefeasible(edge.id()) = 0 | edge.asynchronous() then iterate
-    if edge.boundarykind() = 'instruction-self-error' then do
-      terminal = terminal + 1
-      failures = failures + check(edge.role() = 'terminal' & edge.signalname() <> 'ERROR','static self-errors bypass the requested handler')
-    end
-    if edge.role() = 'handler' & edge.signalname() = 'ERROR' then do
-      branch = branch + 1; after = cfg.policyon(edge.id())
-      failures = failures + check(after.status() = 'proved' & after.saves() = 1 & after.savetag(1) = 'ERROR','branch marker discards younger FAILURE save and retains handler-owned ERROR save')
-    end
+    if edge.targetblock() = 0 & (edge.role() = 'terminal' | edge.role() = 'unwind') then terminal = terminal + 1
   end
-  failures = failures + check(branch = 1 & terminal = 1,'requested event and terminal validation alternatives stay separate')
+  failures = failures + check(terminal > 0,'authored SIGNAL retains its terminal/nonlocal boundary sink')
   normalpop = 0
   do i = 1 to cfg.outedges(popped)
     edge = cfg.outedge(popped,i)
     if edge.role() <> 'normal' | cfg.edgefeasible(edge.id()) = 0 then iterate
-    after = cfg.policyon(edge.id()); normalpop = 1
-    failures = failures + check(after.saves() = 0 & after.installation('ERROR') = 0,'authored named POP restores inherited policy and drains only its own save')
+    normalpop = 1
   end
   failures = failures + check(normalpop,'matching source POP has a successful normal continuation')
   limited = .lltargetcfg..graph(reference source,reference profile,1,1)
@@ -68,9 +58,9 @@ policy: procedure = .int
   text = 'main() .locals=0' || nl || 'sigpop "ERROR"' || nl || 'ret 0' || nl
   badparse = reader.parse(text as .binary,'bad-pop.rxas','fixture:bad-pop'); badsource = badparse.result()
   badprofile = .lltargettransfer..profile(reference badsource); badcfg = .lltargetcfg..graph(reference badsource,reference badprofile)
-  failures = failures + check(badcfg.status() = 'ok' & badcfg.policiesat(findop(badsource,'ret')) = 0,'unmatched POP cannot consume an inherited or protective save')
-  old = incoming; source = badsource
-  failures = failures + check(old.valid() = 0 & old.status() = 'invalid','replacing source expires borrowed policy alternatives')
+  failures = failures + check(badcfg.status() = 'ok','unmatched runtime POP does not demand a compile-time saved-stack census')
+  source = badsource
+  failures = failures + check(cfg.valid() = 0 & cfg.status() = 'invalid','replacing source expires the exact normal/cold graph owner')
   return failures
 
 /** This non-inliner operational client supplies field semantics independently
@@ -100,9 +90,7 @@ constructedpolicy: procedure = .int
   profile = draft.finish(); cfg = .lltargetcfg..graph(reference source,reference profile)
   failures = failures + check(cfg.status() = 'ok','constructed policy client uses generic ordered actions ' || unknown)
   if cfg.status() <> 'ok' then do; say cfg.message(); return failures; end
-  fact = cfg.policyat(findop(source,'ret'))
-  if unknown then failures = failures + check(fact.status() = 'unknown' & fact.reason() = 'target.cfg.policy.dynamic.tag.or.effect','missing policy effect remains explicit unknown')
-  else failures = failures + check(fact.status() = 'proved' & fact.saves() = 0 & fact.action('ERROR') = 0 & cfg.policycorrelationcomplete(source.procedureid('main')),'constructed named PUSH/IGNORE/POP restores the inherited parameter')
+  failures = failures + check(cfg.coldentries() = 0 & cfg.edges() <= source.records() * 2,'independently authored policy actions do not imply an exhaustive history solve ' || unknown)
   return failures
 
 policybounds: procedure = .int
@@ -110,19 +98,18 @@ policybounds: procedure = .int
   failures = 0; nl = '0a'x; reader = .llrxasinput..reader()
   text = 'main() .locals=0' || nl || 'again:' || nl || 'sigpush "ERROR"' || nl || 'br again' || nl
   parsed = reader.parse(text as .binary,'growing-saves.rxas','fixture:growing-saves'); source = parsed.result()
-  profile = .lltargettransfer..profile(reference source); cfg = .lltargetcfg..graph(reference source,reference profile,30000,1048576)
-  failures = failures + check(cfg.status() = 'limit','unbounded source save growth terminates at cumulative work or bytes')
+  profile = .lltargettransfer..profile(reference source); cfg = .lltargetcfg..graph(reference source,reference profile)
+  failures = failures + check(cfg.status() = 'ok' & cfg.edges() <= source.records() * 2,'runtime save growth has a finite ordinary graph under default allowances')
   text = 'main() .locals=0' || nl || 'again:' || nl || 'sigpush "ERROR"' || nl || 'sigpop "ERROR"' || nl || 'br again' || nl
   parsed = reader.parse(text as .binary,'balanced-saves.rxas','fixture:balanced-saves'); balanced = parsed.result()
   balancedprofile = .lltargettransfer..profile(reference balanced); balancedcfg = .lltargetcfg..graph(reference balanced,reference balancedprofile)
-  failures = failures + check(balancedcfg.status() = 'ok','balanced policy loop converges after an exhausted request')
+  failures = failures + check(balancedcfg.status() = 'ok','balanced policy loop retains its finite normal control')
   text = 'main() .locals=0' || nl || 'sigignore "ERROR"' || nl || 'call leaf()' || nl || 'ret 0' || nl || 'leaf() .locals=0' || nl || 'sigignore "FAILURE"' || nl || 'call main()' || nl || 'ret 0' || nl
   parsed = reader.parse(text as .binary,'recursive-policy.rxas','fixture:recursive-policy'); recursive = parsed.result()
   recursiveprofile = .lltargettransfer..profile(reference recursive); recursivecfg = .lltargetcfg..graph(reference recursive,reference recursiveprofile)
   failures = failures + check(recursivecfg.status() = 'ok','real-child recursion does not recursively evaluate policy bodies')
   if recursivecfg.status() = 'ok' then do
-    fact = recursivecfg.policyat(findop(recursive,'ret'))
-    failures = failures + check(fact.status() = 'proved' & fact.action('ERROR') = 4 & fact.action('FAILURE') = 0,'real child policy and source saves cannot change the suspended caller table')
+    failures = failures + check(recursivecfg.coldentries() = 0 & recursivecfg.edges() <= recursive.records() * 2,'real-child recursion does not enumerate suspended policy histories')
   end
   return failures
 
@@ -262,8 +249,8 @@ sourcehooks: procedure = .int
   else failures = failures + check(component.availability() = 'entry' & component.presence() = 'unknown','prior retirement does not declare non-finalizing native payload absent')
   return failures
 
-/** Delivery facts are conditional on the precise edge and saved slot.
- * Ordinary ingress to the same label supplies no event type declaration. */
+/** Delivery value facts belong to the saved slot, separately from physical
+ * identity precision. Ordinary ingress to the same label is a real join. */
 delivery: procedure = .int
   arg mode = 0
   failures = 0; nl = '0a'x; i = .int; typeid = .int; attrsid = .int; stringid = .int; initid = .int
@@ -315,42 +302,33 @@ delivery: procedure = .int
     copy = flow.deliverycallbackat(edge.id())
     failures = failures + check(old.known() & literal.text() = 'old' & copy.status() = 'proved' & copy.possible() = 0,'normal installation preserves the old value and performs no event COPY ' || mode)
   end
-  do i = 1 to cfg.edges()
-    edge = cfg.edge(i)
-    if edge.asynchronous() | edge.role() <> 'handler' | cfg.edgefeasible(edge.id()) = 0 then iterate
-    item = source.at(edge.sourceop())
-    if item.kind() <> 'instruction' | item.mnemonic() <> 'signal' then iterate
-    if edge.exposure() <> 'event-binding' then iterate
-    delivered = delivered + 1; installation = source.at(edge.policyinstallation()); selected = installation.operand(2)
-    failures = failures + check(installation.procedureid() = edge.function() & selected.kind() = 'R','edge retains exact owning installation and saved slot ' || mode)
-    shell = flow.componenton(edge.id(),selected.bank(),selected.index(),typeid); literal = shell.literal()
-    layout = flow.componenton(edge.id(),selected.bank(),selected.index(),attrsid); count = layout.literal()
-    init = flow.flagon(edge.id(),selected.bank(),selected.index(),initid); flag = init.literal()
-    contents = flow.componenton(edge.id(),selected.bank(),selected.index(),stringid)
-    failures = failures + check(shell.known() & literal.kind() = 'S' & literal.text() = 'rxfnsb.runtime_signal' & layout.known() & count.index() = 6 & init.known() & flag.index() = 0,'delivered shell has exact initialized type and layout ' || mode)
-    failures = failures + check(contents.availability() = 'defined' & contents.dirty() = 0 & contents.entrydependent() = 0 & contents.known() = 0,'delivery defines unknown contents and kills old entry origins ' || mode)
-    copy = flow.deliverycallbackat(edge.id())
-    failures = failures + check(copy.status() = 'proved' & copy.possible() = 0 & copy.reason() = '','transparent event-tree COPY adds no callback while shell/value duties remain ' || mode)
-    if mode = 1 then do
-      target = flow.storageon(edge.id(),'r',1); alias = flow.storageon(edge.id(),'r',2)
-      old = flow.componenton(edge.id(),'r',3,typeid)
-      failures = failures + check(target.active() = alias.active() & old.known() = 0,'saved slot resolves its then-active alias rather than installation-time storage')
+  do i = 1 to cfg.coldentries()
+    installation = source.at(cfg.coldinstaller(i))
+    if installation.mnemonic() <> 'sigbrv' then iterate
+    delivered = delivered + 1; selected = installation.operand(2); incoming = cfg.coldentry(i); incomingitem = source.at(incoming)
+    failures = failures + check(installation.procedureid() = incomingitem.procedureid() & selected.kind() = 'R','cold entry retains the authored owning installation and saved slot ' || mode)
+    shell = flow.componentat(incoming,selected.bank(),selected.index(),typeid); literal = shell.literal()
+    layout = flow.componentat(incoming,selected.bank(),selected.index(),attrsid); count = layout.literal()
+    init = flow.flagat(incoming,selected.bank(),selected.index(),initid); flag = init.literal()
+    contents = flow.componentat(incoming,selected.bank(),selected.index(),stringid)
+    if mode <> 3 & mode <> 4 then do
+      failures = failures + check(shell.known() & literal.kind() = 'S' & literal.text() = 'rxfnsb.runtime_signal' & layout.known() & count.index() = 6 & init.known() & flag.index() = 0,'delivered shell has exact initialized type and layout independently of binding precision ' || mode)
+      failures = failures + check(contents.availability() = 'defined' & contents.dirty() = 0 & contents.entrydependent() = 0 & contents.known() = 0,'delivery defines unknown contents and kills old entry origins ' || mode)
     end
-    if mode = 2 then do
-      target = flow.storageon(edge.id(),'r',1); alias = flow.storageon(edge.id(),'r',3)
-      old = flow.componenton(edge.id(),'r',2,typeid)
-      failures = failures + check(edge.regionexits() = 2 & edge.regionexit(1) = 12 & edge.regionexit(2) = 11 & target.active() = target.base() & target.active() = alias.active() & old.known() = 0,'nested cold SWAP/UNLINK precedes saved-slot resolution and shell assignment')
+    if mode = 1 | mode = 2 then do
+      old = flow.componentat(incoming,'r',3,typeid)
+      failures = failures + check(old.known() = 0,'unknown interrupted binding never writes a manufactured installation-time physical base ' || mode)
     end
   end
   expected = 1; if mode = 4 then expected = 2
-  failures = failures + check(normal > 0 & delivered = expected,'each requested delivery retains its own installer identity ' || mode)
+  failures = failures + check(normal > 0 & delivered = expected,'each retained delivery keeps its authored installer without origin enumeration ' || mode)
   if mode = 3 | mode = 4 then do
     joined = flow.componentat(caught,'r',1,typeid)
     failures = failures + check(joined.known() = 0,'mixed handler ingress never becomes an unconditional event declaration ' || mode)
   end
   return failures
 
-/** Delivery observations affect only sites whose incoming cone crosses it. */
+/** Independent cold ingress cannot borrow an ordinary entry certificate. */
 deliverycoverage: procedure = .int
   arg incallee = 0
   failures = 0; nl = '0a'x; reader = .llrxasinput..reader()
@@ -371,47 +349,45 @@ deliverycoverage: procedure = .int
   aftercall = 2; if incallee then aftercall = 3
   after = flow.entrycoverageat(findop(source,'call',aftercall),1000000)
   failures = failures + check(before.status() = 'proved','site preceding installation retains exact observation coverage')
-  failures = failures + check(after.status() = 'proved','transparent delivery retains exact observation coverage at later sites')
+  if incallee then failures = failures + check(after.status() = 'proved','later ordinary caller site retains exact observation coverage')
+  else failures = failures + check(after.status() = 'unknown' & after.reason() = 'target.cfg.ingress.cold.input.unproved','independent cold input retains its scoped site-certificate gap without borrowing hot entry facts')
   failures = failures + check(flow.complete(root,'entry-normalization') & flow.unknownreason(root,'entry-normalization') = '','transparent delivery adds no fabricated entry-normalization gap ' || incallee)
   return failures
 
 cold: procedure = .int
-  arg inheritedunknown = 0
-  i = .int
+  i = .int; item = .lltarget..record
   failures = 0; nl = '0a'x; reader = .llrxasinput..reader()
   text = 'main() .locals=3' || nl || 'getnumdgts r0' || nl || 'sigbr caught,"ERROR"' || nl || 'begin:' || nl || '.inlineregion 1,0' || nl || '.inlinerange begin,done,1' || nl || 'setnumdgts 5' || nl || 'saved:' || nl || '.inlineexit 1,saved,done,0,"digits",r0' || nl || '.inlineexit 1,saved,done,1,"endlife",r1' || nl || '.inlineexit 1,saved,done,2,"unlink",r2' || nl || 'signal "ERROR"' || nl || 'done:' || nl || 'ret 0' || nl || 'caught:' || nl || 'ret 1' || nl
   parsed = reader.parse(text as .binary,'cold.rxas','fixture:generic-cold')
   failures = failures + check(parsed.status() = 0,'ordinary executable-region source parses')
   if parsed.status() <> 0 then do; say parsed.error(); return failures; end
-  source = parsed.result(); profile = .lltargettransfer..profile
-  if inheritedunknown then profile = .lltargettransfer..profile(reference source)
-  else profile = .lltargettransfer..profile.closedmain(reference source,source.procedureid('main'),'closed-main-default-halt.v1')
+  source = parsed.result(); profile = .lltargettransfer..profile(reference source)
   cfg = .lltargetcfg..graph(reference source,reference profile,10000000)
   flow = .lltargetflow..analysis(reference source,reference profile,reference cfg,10000000)
   failures = failures + check(flow.status() = 'ok','cold numeric/reference/binding flow completes')
   if flow.status() <> 'ok' then do; say flow.message(); return failures; end
-  raised = findop(source,'signal'); matched = 0; numericdomain = 0
-  do i = 1 to profile.domains()
-    domain = profile.domain(i)
-    if domain.kind() = 'context' & domain.nativebit() = 1 then numericdomain = i
+  rows = 0
+  do i = 1 to source.records()
+    item = source.record(i)
+    if item.kind() <> '.inlineexit' then iterate
+    rows = rows + 1
+    failures = failures + check(flow.coldactionused(item.id()) <> 0,'a retained local handler cannot authorize omission of an executable cold duty')
   end
-  do i = 1 to cfg.outedges(raised)
-    edge = cfg.outedge(raised,i)
-    if edge.role() <> 'handler' | edge.asynchronous() | cfg.edgefeasible(edge.id()) = 0 then iterate
-    matched = matched + 1
-    failures = failures + check(edge.regioncomplete() & edge.regionexits() = 1 & edge.regionexit(1) = 1 & edge.coldactions() = 3,'cold edge records crossed lexical region and ordered active duties')
-    expiry = flow.lifetimeon(edge.id(),'r',1)
-    failures = failures + check(expiry.state() = 'ended','cold ENDLIFE ends the owned root without a finalizer callback')
-    bound = flow.storageon(edge.id(),'r',2)
-    failures = failures + check(bound.active() = bound.base(),'cold UNLINK restores only its introduced slot binding')
-    contextvalue = flow.componenton(edge.id(),'context',0,numericdomain)
-    if inheritedunknown then failures = failures + check(contextvalue.valueid() = 0 & contextvalue.availability() = 'unknown','raw inherited handler can invalidate a saved numeric value before the restore phase')
-    else failures = failures + check(contextvalue.valueid() > 0,'cold numeric restoration reads the saved owned base under the exact entry policy')
+  failures = failures + check(cfg.coldentries() = 1 & source.regions() = 1 & rows = 3,'one retained handler owns the authored numeric/reference/binding cold metadata')
+  affected = .string[]; affected[1] = 'main'
+  changed = lltargetcleanup..cleanup(reference source,affected)
+  failures = failures + check(changed.status() = 'keep' | changed.status() = 'changed','shared L cleanup admits the cold metadata consumer: ' || changed.message())
+  if changed.status() = 'keep' | changed.status() = 'changed' then do
+    result = changed.result(); rows = 0
+    do i = 1 to result.records()
+      item = result.record(i)
+      if item.kind() = '.inlineexit' then rows = rows + 1
+    end
+    failures = failures + check(result.regions() = 1 & rows = 3,'shared L pruning retains all three executable cold duties')
   end
-  failures = failures + check(matched = 1,'one feasible synchronous owner-directed cold edge exists')
   return failures
 
 main: procedure = .int
-  failures = policy() + constructedpolicy() + constructedpolicy(1) + policybounds() + conversion() + conversion(1) + floatconversion() + sourcehooks() + sourcehooks(1) + delivery() + delivery(1) + delivery(2) + delivery(3) + delivery(4) + deliverycoverage() + deliverycoverage(1) + cold() + cold(1)
+  failures = policy() + constructedpolicy() + constructedpolicy(1) + policybounds() + conversion() + conversion(1) + floatconversion() + sourcehooks() + sourcehooks(1) + delivery() + delivery(1) + delivery(2) + delivery(3) + delivery(4) + deliverycoverage() + deliverycoverage(1) + cold()
   say 'TARGET_GENERIC_FLOW|failures=' || failures
   return failures

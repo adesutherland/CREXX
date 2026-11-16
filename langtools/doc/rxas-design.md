@@ -847,16 +847,29 @@ metadata roles accept leading-dot markers. They remain unquoted on output and
 are not executable labels or remapped control targets. Record-leading unknown
 directives, malformed marker/type/arity and unsupported source contexts still
 fail atomically. Callable, opaque string/binary and local register metadata keep
-their existing forms; `.initializer` and `.inline` retain their additional
-profile checks. The records convey no class-resolution, entry, purity or effect
-proof; native contract/type/link owners retain those responsibilities.
+their existing forms.
+
+`llrxas..metadatatransport(option,kind,expose payload)` is the shared payload
+guard for the existing three-field `SSS`/`SSB` transport family in physical and
+rich admission, typed validation and physical encoding. `.inline` carries an
+opaque string. `.autoload`, `.provider`, `.provider.required` and
+`.provider.optional` carry nonempty portable IDs: ASCII letter/digit first,
+then ASCII letters/digits, `.`, `_` or `-`. `.task1`, `.task2` and `.task3` carry
+an 80-byte binary placeholder; this source-level guard borrows its already
+validated `0x` literal spelling. Callers fund the payload copy and bounded scan.
+Unknown dot options, wrong payload kinds and malformed extents remain invalid.
+The separate five-field `.initializer` profile still requires a no-argument
+`.void` callable. These records convey no class-resolution, entry, purity or
+effect proof. Loading, provider selection, task binding, inline interpretation
+and native contract/type/link checks retain their existing owners.
 
 LP1 descriptors and normal callable signatures remain separate metadata.
 Supported edits retain procedure/provider names and prepared-body bindings,
 source/TRACE identities, diagnostic frames/maps and executable cold actions.
 Existing typed assignment remaps their register associations; it does not infer
-a language's activation or numeric policy. Output is RXAS text, not a linked
-image or a completed Level L assembler. Post-link binary cleanup is separate.
+a language's activation or numeric policy. This text service emits RXAS;
+the separate Level L OFF assembler encodes that output. Post-link binary
+cleanup is separate.
 
 ## Shared typed target analysis
 
@@ -898,8 +911,87 @@ and literal bytes remain intact; the text reader retains its established
 ordinary-symbol normalization. This rule does not change quoted-name,
 procedure-provider or literal identity.
 
+### Declared tables in the typed target
+
+The target IR family is `rxas.target` version 3. Its control record permits
+the variable successor count needed by declared tables: up to 65535 cases and
+one lexical miss. This is a typed-schema change, not a new RXAS operand kind,
+instruction, packed-table format or RXBIN version. Rebuild the changed target
+images, import metadata and dependent callers together.
+
+`bodydraft.declaretable(name,targets)` supplies a procedure-local table name and
+an exposed, read-only `.string[]` of source-ordered case-label names before the
+first symbolic dispatch. The cursor copies that descriptive inventory; later
+caller-array mutation cannot change it. It contains 1–65535 targets. The actual
+`.jtable` and `.jcase` records, labels and graph edges must independently agree
+at `draft.finish()`; a predeclaration is no proof of control completeness.
+`bodydraft.copytables(owner_ref,functionid)` reconstructs the same names from
+the immutable source index for same-name rebuilders, under their existing
+construction allowance. A renaming producer supplies its own predeclaration.
+
+A typed `.jtable` record has two symbol operands: table name and algorithm.
+A `.jcase` has the table symbol and an existing `I`, `S` or `B` literal key,
+immediately following its label record. The reader inventories the complete
+source first and enforces the same-line `label: .jcase` association. Table names
+are procedure-local and separate from ordinary module-wide label names; the
+same spelling may therefore name both. Existing ASCII symbol normalization
+applies, while key bytes, source/TRACE data and the chosen algorithm survive
+rendering. The renderer joins the label and case on one line.
+
+`catalog.tableoperand(opcode)` identifies the native `JUMP_TABLE` relocation
+role. Only that operand may bind an ordinary symbol as a table; an arbitrary
+binary operand does not gain this meaning. Lower shared `llrxas` helpers own
+the physical source rules: `tablemode(mnemonic)` returns the existing
+`S/P/N/I/B/X` mode or empty, `tableuse(current,requested)` merges compatible
+uses or returns `unknown`, and `tablealgorithm(name)` checks the existing
+algorithm spellings. `tablekey(mode,kind,bytes)` canonicalizes the caller-owned
+decoded binary buffer in place and returns empty or a diagnostic. Integer keys
+are signed i64 bytes; padded text trims trailing spaces, and numeric text uses
+the shared checked numeric conversion. Consumers prepay these scans/copies in
+their enclosing owner. Duplicate canonical keys, incompatible modes, malformed
+algorithms and foreign or unresolved cases are invalid. Packing, hashing and
+final addresses remain owned by the physical assembler and common codec.
+
+One immutable case index is tied to the validated module's IR identity. Its
+module queries are:
+
+| Query | Meaning |
+|---|---|
+| `bodytables(functionid)` | Number of procedure-local declarations. |
+| `bodytable(functionid,ordinal)` | Declaration record ID, one-based ordinal. |
+| `tablesite(operation)` | Dispatch's declaration record ID; zero for raw/non-table input. A declaration ID is also accepted. |
+| `tablecases(operation)` | Source-ordered case count for a dispatch or declaration; zero does not certify raw control. |
+| `tabletarget(operation,ordinal)` | Case LABEL record ID, not an address, block or miss edge. |
+| `rawtables()` | Raw packed-address presence; invalid/stale state remains conservatively true. |
+
+Indexed queries check the exact frozen identity and reject stale inputs. A bound
+dispatch's normal IR successors are all declared cases in source order, followed
+by its real lexical miss. Aliased labels may share a machine address. The
+operational CFG preserves case edges with role `table`, the miss as normal
+control, and retained local handler entries independently of implicit delivery.
+Opcode-only `lltarget.normalsuccessors(opcode)` still reports `-2` for indirect
+control: only a validated source-local declaration supplies the additional
+precision. No value solver, guessed packed target or omitted miss is involved.
+
+`lltargetremap.mapping.table(old,replacement,functionid)` binds a table in its
+exact source procedure before rewriting, independently of `label(old,new)`.
+Declaration, case and catalogue table-operand fields use that table map; keys
+and algorithms are not ordinary label references. General selected-module
+insertion/cloning of this family remains an explicit unqualified keep. A raw
+packed table has module-absolute addresses: cleanup keeps the entire module's
+executable layout, even when another procedure was selected, and relocation
+refuses rather than decoding or guessing those addresses. Same-name symbolic
+reconstruction instead lets ordinary Level L OFF assembly rebuild the packed
+addresses after checked edits.
+
+The independent table/hand and API controls are qualified for the selected
+normal Debug/rxbvm scope. Complete actual-tool admission, both self-optimisation
+generations and the separate counts profile remain pending in the
+[owning increment](../../research/level-l/toolchain/PLAN.md#current-increment--structural-branches-and-component-coalescing).
+Source review or a small table control does not establish that corpus gate.
+
 This shared layer is independent of an inliner. It owns module records and
-providers, typed relocation, graph/policy/exit analysis, storage and subvalue
+providers, typed relocation, normal/cold graph and exit analysis, storage and subvalue
 facts, bounded procedure summaries and ordinary dirty-read normalization.
 The [target-analysis consumer map](../../docs/ai-context/RXAS_ASSEMBLER.md#level-l-target-analysis-consumer-map)
 names APIs, maintained controls and uncertainty boundaries. The
@@ -919,6 +1011,77 @@ not a general scaling or production-performance verdict, and no default-ready
 optimizer is claimed.
 The plan's source/API inventory separates retained capabilities from excluded
 experiments and final baseline qualification.
+
+### Ordinary control and the accepted SHRUG
+
+The shared library defaults to authored normal control plus retained cold
+handler entries. It does not enumerate implicit fault origins, ambient
+checkpoints, origin-by-installer routes or saved-policy histories. The VM owns
+delivery and unwinding. This scope excludes prediction of implicit faults,
+asynchronous/checkpoint timing, resource pressure and finalizer scheduling, and
+does not perform unused-handler elimination. Authored SIGNAL/control/payload,
+handler bodies, normal values and aliases, real lifetimes, ABI and numeric
+context duties remain observable.
+
+`cfg.coldentries()`, `coldentry(ordinal)` and `coldinstaller(ordinal)` enumerate
+the retained source entry and its authored installation. `coldroot(block)`
+identifies the corresponding projected block. The generic index roots those
+entries without an edge from every possible signal origin. Their incoming state
+is unknown; normal scalar state is affected only by actual scoped handler
+effects. An ingress cone crossing such an independent input reports
+`target.cfg.ingress.cold.input.unproved`, rather than borrowing the original
+hot-entry proof. Terminal and nonlocal departures remain boundary sinks.
+
+`profile.handlereffects(functionid,work,bytes)` returns an exact-profile
+`handlerfact`: checked status/reason/accounting, coordinate rows with component
+and flag read/write masks, `lifetime(row)`, and per-bank `bindings`,
+`unknownreads` and `unknownwrites`. It describes retained local handlers and
+procedure handlers inherited through known static callers. Procedure-handler
+locals are private; actual parent-frame reflection is a separate scoped
+boundary. Returning-handler may writes apply at normal continuations and never
+supply must kills. Read masks protect all relevant retained handlers. Write,
+lifetime and binding masks describe handlers that can resume the interrupted
+normal continuation; local branch-handler bodies execute through their cold
+CFG instead. A call-and-branch helper likewise contributes its writes at that
+cold continuation. The same procedure used in both roles has separate bounded
+read-only and returning closure visits. Known procedure-handler LINK/SWAP views
+belong to its private pointer table; actual writes through borrowed/global or
+parent aliases remain pointee effects on the interrupted continuation. A
+procedure handler's `gN` starts at the original module backing, so its continuation
+writes target that BASE even if the suspended caller rebound its active `gN`
+view. Combined read masks conservatively retain both active and original global
+roots when distinct, covering local cold-handler views and procedure-handler
+backing without claiming they are equal. One unknown root or borrowed selector does not grant a
+module-wide scalar havoc or unrelated frame-layout veto. Construction remains
+bounded by the enclosing work/logical-byte allowance and refuses atomically.
+
+The exact saved-history APIs `policyfact`, `policyat`, `policyon`, `policiesat`,
+`policieson` and `policycorrelationcomplete` are retired, including flow
+forwarders. There is no replacement history solver. Unavailable, unrequested,
+stale or refused precision is unknown, never zero alternatives or unreachable.
+Completeness of represented control does not certify exhaustive runtime signal
+occurrence or timing.
+
+Whole-operation discardability is separate from a retained operation's definite
+write. Shared `llrxas.localeffecteligible(opcode)` excludes independent normal
+observables using the existing descriptor; it is not a deadness, alias,
+ownership or callback certificate. An unobserved pure IDIV can disappear under
+the SHRUG. A known typed footprint with only public numeric-context reads can
+discharge coarse value-computation opacity; its context read, output writes and
+callback/resource duties remain represented. External, locale, plugin, unknown
+and context-writing effects keep their independent guards.
+`llrxas.commitcomplete(opcode)` separately describes intrinsic commit
+timing, and every edit retains its exact action/target coverage duties. A
+retained pre-write IDIV failure still keeps the old destination: initializing
+it to 41, ignoring division by zero and dividing 7 by an input must retain 41
+for input zero and produce 7 for input one. Explicit SIGNAL, I/O, pending/policy
+changes and real resource/context effects remain independently observable.
+`llrxas.commitconditional(opcode)` separately identifies a published known
+intrinsic pre/partial/unknown-phase failure with local SKIP continuation. It
+joins the old and successful value where required; propagated CALL failure
+keeps its existing call/normal-return owner. An UNKNOWN signal inventory alone
+does not make a complete normal value access conditional or erase a literal.
+It still supplies no must-write, ownership absence or instruction-removal proof.
 
 The native [RXAS optimizer](../../docs/ai-context/RXAS_ASSEMBLER.md#level-l-target-analysis-consumer-map)
 uses per-procedure demand routing and sparse identity/SSA proofs. This L pipeline
@@ -1260,17 +1423,21 @@ qualified capability claims; the [research disposition](../../research/level-l/t
 retains the stopped experiment's scope. No missing projected fact may become an
 absence, dirty-read, point/ABI or entry-observation certificate.
 
-Known local handlers keep control and visible effects; returning-handler effects
+Known local handlers keep cold entries and visible effects; returning-handler effects
 apply at continuation. Procedure-exiting sinks can retain frozen checkpoints and
 reconstruct detailed edge state on demand, without dropping mandatory final
 observations. Unknown local destinations retain conservative reachability.
 Bound signal publication has no native COPY callback, but it zeroes/resizes
 destination-owned children before installing the defined runtime-signal shell.
-The rich owner retains its existing conservative reset/resize invalidation and
-continuation pin for those actual child/lifetime effects; known shell type,
-layout and initialization are then published independently.
+Known shell type, layout, initialization and defined non-dirty contents are
+published independently of physical storage identity. With unknown interrupted
+bindings, a value-only coordinate carries that shell; it is not fresh owned
+storage or an alias-disjoint cell. Storage, identity, lifetime and resource APIs
+retain unknown physical authority, and a possibly aliased write invalidates the
+value through the existing shared transfer rules. Installation itself does not
+write the saved slot; delivery resolves its then-active binding.
 Valid omitted action/callback queries return unknown/possible; invalid source,
-action and edge contracts remain checked. Ordinary full clients are unchanged.
+action and edge contracts remain checked.
 
 `profile.entrynumeric(functionid,contextbit)` supplies a VM-owned integer
 literal only for the checked program-default root's entry. Ordinary callable
@@ -1319,20 +1486,15 @@ observer's failure event includes the cached request reason within its existing
 payload bound, with visible truncation. These snapshots add no proof queries,
 charges or per-row trace events.
 
-`flow.coldactionused(actionOperation)` queries one exact current-owner
-`.inlineexit` record: 1 means a feasible handler route may consume it, 0 proves
-no consumer, and -1 retains unknown, stale, omitted-scope or limited analysis.
-Only 0 licenses omission; 1 does not promise signal delivery in any given run.
-The query uses the row's source-PC phase and the existing feasible CFG routes.
-Only a selected branch handler's surviving physical frame consumes its crossed
-region rows. An inherited ancestor handler retires the current frame; terminal
-departure uses physical cleanup, while internal, resuming and IGNORE routes
-retain the activation. These routes do not consume the current frame's row.
-Unknown callback policy, owner or destination keeps the result unknown. Work
-and temporary storage use the ordinary flow allowances and preserve limit
-status. This fact does not omit normal numeric restoration. It applies only
-after construction in that exact owner: cloning changes the physical owner, so
-a caller must rebuild its profile, CFG and flow before querying its rows.
+`flow.coldactionused(actionOperation)` checks one exact current-owner
+`.inlineexit` record without starting point solving. Only 0 licenses omission,
+from cheap structural absence of a possible current-frame consumer. Retained
+branch handlers and unresolved installation/control keep -1; no unused-handler
+or exhaustive route proof is attempted. Stale, omitted-scope or limited requests
+also retain -1. Work uses the ordinary allowance and a refusal publishes no
+omission fact. An inherited ancestor handler retires the current physical frame;
+this cannot prove a row unnecessary after cloning into a different surviving
+owner. This fact neither omits normal numeric restoration nor overrides LP1.
 
 Cleanup also preserves the future use promised by an existing LP1 declaration.
 Its paid structural inventory resolves the shared descriptor's carrier name
@@ -1402,15 +1564,13 @@ Foreign initializer work remains unknown unless the selected target is in an
 already active member or has no initializers. No inherited default-HALT context,
 signal-route solving, scalar solve or private inliner algorithm is implied.
 Preparation checks the existing native producer before looking for facts that
-cannot occur: handler-operand resolution requires `POLICY_WRITE` with an effect
-other than 15. Canonical CFG policy names reuse their original native inventory,
-and policy transfer skips non-producers only after retaining callback-policy
-uncertainty. Independently authored profiles still discover and execute their
-own policy actions, including on otherwise non-policy instructions. Cleanup's
+cannot occur. A finite exact-profile static caller/handler inventory is prepared
+once and published atomically; a failed preparation supplies no membership.
+Independently authored profiles retain their explicit operational edges and
+effects without acquiring canonical delivery conclusions. Cleanup's
 binding-action inventory uses the canonical recipe/binding/CALL producer
 condition, preserving other metadata, window, return and value-definition work.
-These charged checks avoid unused traversals and facades; they add no facts,
-cache, readiness state or new API.
+These charged checks avoid unused traversals and facades.
 Persistent exact-profile structural summaries charge their actual cold
 construction once. Observer OFF/ON accounting comparisons use matching initial
 profile-cache states; a cold construction and a warm lookup do different work.
@@ -1849,8 +2009,9 @@ The same generic access/liveness solver tracks demanded canonical components
 of independently owned scalar cells. Its coarse whole-cell domain remains for
 whole-COPY coalescing, pointer views, status fallbacks and existing consumers.
 Metadata pins, uncertain cells and staged mnemonic changes retain that coarse
-model. A component kill requires complete write/clear coverage and the existing
-every-continuation quiet proof; a may-write never supplies a kill. Dead transport
+model. A component kill requires complete write/clear coverage, intrinsic commit
+on every retained continuation and the edit's independent effect/resource proof;
+a may-write never supplies a kill. Dead transport
 checks only its actual written/cleared components. Complete canonical FIELD
 writers with no separate flag rule use that precise projection; setter/unknown
 flag effects also require the coarse domain to be dead. Canonical ATTRIBUTES
@@ -1866,7 +2027,7 @@ isolated scalar, it retains only component-dead eligibility. Ordinary ownership,
 metadata and binding pins clear that eligibility and repeated return pins cannot
 restore it. Such a cell permits deletion only of a complete canonical FIELD
 write with no separate flag rule, no reference/native-payload/child-count write
-or clear, the existing quiet proof, and every affected component dead. Missing
+or clear, whole-operation discardability, and every affected component dead. Missing
 or blocked component maps keep the instruction; they never fall back to coarse
 whole-cell deletion. The actual return and its complete COPY/native-resource
 duties remain unchanged. This does not manufacture a stronger point-resource
@@ -1936,6 +2097,19 @@ arrays. An implicit default does not erase explicit membership, and existing
 snapshot retention protects predecessor and sibling states. No additional
 solver, weaker equality or changed request default follows from this reuse.
 
+Point states borrow one frozen register/storage catalogue. Binding and lifetime
+backgrounds independently preserve full operational entries, scoped entries,
+shared globals or unknown cold ingress. Sorted rows retain only control
+deviations, explicit value coordinates and nonzero invalidation words, keyed by
+the original global IDs. Unrelated namespace coordinates do not allocate point
+payload rows. A merge meets the backgrounds and combines deviation keys through
+the original getters; distinct backgrounds do not themselves erase supported
+facts. Explicit value membership survives even when its descriptor equals an
+entry default, and omitted projected coordinates remain unknown. Search,
+movement, resize scratch and retained-byte charges follow the represented rows;
+the shared catalogue is charged once. The existing observer keeps diagnostic
+inspection separate from the producer's work allowance.
+
 ## Focused proof observer
 
 The shared observer is locally qualified independently of inliner completion.
@@ -1998,6 +2172,15 @@ loss and first writer on different registers establish no causal connection.
 `max.index` is bytes, `max.cells` is explicit
 rows and a sealed state's `max.copy` can be one until its first mutation detaches
 the mutable arrays. None of these counters changes producer charging.
+
+`analysis.observestate(operation,after=0)` records a `state.geometry` snapshot
+only for an already completed, unchanged owner with an attached observer and a
+retained checkpoint. It returns an ordinary observer event handle, or zero when
+unavailable. The event reports `namespace.registers`, `control.registers`,
+`control.stores`, `payload.bytes` and `index.bytes`; namespace extent and actual
+packed rows are distinct. This inspection borrows the frozen checkpoint without
+running analysis, detaching a state or charging producer work. Its event and
+integer fields remain subject to the session's existing observation bounds.
 
 API consumers construct the typed focus/session described by the IR guide and
 inspect owned bounded snapshots after the ordinary request, including refusal

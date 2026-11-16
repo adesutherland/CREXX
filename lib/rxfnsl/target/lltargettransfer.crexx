@@ -1,10 +1,11 @@
 /* cREXX License (MIT). Checked operational target transfers, never proofs. */
 options levelb
-namespace lltargettransfer expose profile profiledraft instruction refview action domain bindingprogram selectionbinding callcausefact ownershipfact linkedproviders
+namespace lltargettransfer expose profile profiledraft instruction refview action domain bindingprogram selectionbinding callcausefact ownershipfact handlerfact linkedproviders
 import rxfnsb
 import llir
 import lltarget
 import llrxascatalog
+import llrxas
 import _rxlinkinline
 
 /* Typed masks can overlap. Remove only their intersection, once. */
@@ -1257,6 +1258,378 @@ linkedproviders: interface
   observations: method = .int
     arg member = .int, name = .string, budget = reference .lltargettransfer..ownershipfact, depth = .int
 
+/** Finite structural may-effects of retained handlers for one physical
+ * procedure. No signal-origin, policy-history or point-value solver is used.
+ * This envelope grants no closed-world or inherited-observer absence fact.
+ * Read masks protect all retained handler observations; write, binding and
+ * lifetime facets describe only handlers that may resume a normal continuation.
+ * Rows name the interrupted procedure's coordinates. Procedure-handler local
+ * registers are private; actual parent reflection adds only scoped unknowns.
+ * @param owner Exact immutable transfer profile.
+ * @param functionid Interrupted physical procedure.
+ * @param work Maximum construction work.
+ * @param bytes Maximum logical retained/scratch bytes.
+ */
+handlerfact: class
+  _owner = reference .lltargettransfer..profile
+  _identity = .int
+  _revision = .int
+  _function = .int
+  _status = .string
+  _reason = .string
+  _work = .int
+  _bytes = .int
+  _worklimit = .int
+  _bytelimit = .int
+  _banks = .string[]
+  _indices = .int[]
+  _readcomponents = .int[]
+  _writecomponents = .int[]
+  _readflags = .int[]
+  _writeflags = .int[]
+  _lifetimes = .int[]
+  _unknownreads = .int[]
+  _unknownwrites = .int[]
+  _bindings = .int[]
+  *: factory
+    arg owner = reference .lltargettransfer..profile, functionid = .int, work = 1000000, bytes = 67108864
+    _owner = owner; _function = functionid; _worklimit = work; _bytelimit = bytes; _status = 'building'
+    do i = 1 to 4; _unknownreads[i] = 0; _unknownwrites[i] = 0; _bindings[i] = 0; end
+    return
+  charge: method = .int
+    arg work = 1, bytes = 0
+    if _status <> 'building' then return 0
+    if work < 0 | bytes < 0 | work > _worklimit - _work | bytes > _bytelimit - _bytes then do
+      _status = 'limit'; _reason = 'LL_RESOURCE_LIMIT: target.handlers work/bytes'; return 0
+    end
+    _work = _work + work; _bytes = _bytes + bytes; return 1
+  bankcode: method = .int
+    arg bank = .string
+    if bank == 'r' then return 1
+    if bank == 'g' then return 2
+    if bank == 'a' then return 3
+    if bank == 'context' then return 4
+    return 0
+  unknown: method = .void
+    arg bank = .string, reads = .int, writes = .int
+    code = bankcode(bank)
+    if code = 0 then return
+    if reads then _unknownreads[code] = 1
+    if writes then _unknownwrites[code] = 1
+    return
+  add: method = .void
+    arg bank = .string, index = .int, reads = .int, writes = .int, readflags = .int, writeflags = .int, lifetime = 0
+    if reads = 0 & writes = 0 & readflags = 0 & writeflags = 0 & lifetime = 0 then return
+    if index < 0 then do; call unknown(bank,reads <> 0 | readflags <> 0,writes <> 0 | writeflags <> 0); return; end
+    row = 0
+    do i = 1 to _banks[0]
+      if charge() = 0 then return
+      if _banks[i] == bank & _indices[i] = index then do; row = i; leave; end
+    end
+    if row = 0 then do
+      if charge(1,64 + length(bank)) = 0 then return
+      row = _banks[0] + 1; _banks[row] = bank; _indices[row] = index
+      _readcomponents[row] = 0; _writecomponents[row] = 0; _readflags[row] = 0; _writeflags[row] = 0; _lifetimes[row] = 0
+    end
+    if lifetime then _lifetimes[row] = 1
+    assembler ior _readcomponents[row],_readcomponents[row],reads
+    assembler ior _writecomponents[row],_writecomponents[row],writes
+    assembler ior _readflags[row],_readflags[row],readflags
+    assembler ior _writeflags[row],_writeflags[row],writeflags
+    return
+  /** Addressed/reflected cells are not private handler locals. Unresolved
+   * borrowed access stays in external closures; parent access stays local. */
+  referenceeffect: method = .void
+    arg refid = .int, reads = .int, writes = .int, readflags = .int, writeflags = .int, local = .int, parent = .int, lifetime = 0, returning = 1, external = 0
+    if returning = 0 then do; writes = 0; writeflags = 0; lifetime = 0; end
+    if refid < 1 then return
+    profile = dereference _owner; view = profile.ref(refid)
+    reading = reads <> 0 | readflags <> 0; writing = writes <> 0 | writeflags <> 0
+    if view.kind() == 'address' then do
+      if view.addresskind() == 'parent' then call unknown('r',reading,writing)
+      else do; call unknown('g',reading,writing); call unknown('a',reading,writing); if local then call unknown('r',reading,writing); end
+      return
+    end
+    bank = view.bank()
+    if bank == '' then return
+    if local = 0 & bank == 'r' then do
+      if parent then call unknown('r',reading,writing)
+      if external then do; call unknown('g',reading,writing); call unknown('a',reading,writing); end
+      return
+    end
+    /* Handler a1+ denotes its signal arguments, not the interrupted window. */
+    if local = 0 & bank == 'a' then return
+    if view.extentknown() = 0 then do; call unknown(bank,reading,writing); return; end
+    if charge(view.extent()) = 0 then return
+    do index = view.index() to view.index() + view.extent() - 1
+      call add(bank,index,reads,writes,readflags,writeflags,lifetime)
+    end
+    return
+  instructioneffects: method = .void
+    arg operation = .int, local = .int, parent = .int, returning = 1, external = 0
+    profile = dereference _owner; instruction = profile.instruction(operation); catalog = .llrxascatalog..catalog()
+    action = .lltargettransfer..action; domain = .lltargettransfer..domain
+    reads = .int; writes = .int; readflags = .int; writeflags = .int; mask = .int; bit = .int
+    sourceid = .int; view = .lltargettransfer..refview
+    if instruction.complete('effects') = 0 | instruction.complete('references') = 0 then do
+      call unknown('g',1,returning); call unknown('a',1,returning)
+      if local | parent then call unknown('r',1,returning)
+    end
+    if instruction.complete('bindings') = 0 & returning then do
+      if local then do; _bindings[1] = 1; _bindings[2] = 1; _bindings[3] = 1; end
+      else if parent then _bindings[1] = 1
+    end
+    do i = 1 to instruction.actions()
+      if charge() = 0 then return
+      action = instruction.action(i); kind = action.effectkind()
+      if kind == 'link' | kind == 'swap' | kind == 'unlink' then do
+        /* Known procedure-handler bindings, including its g views, live
+         * in the handler frame's pointer table. Actual pointee effects below
+         * use the finite external/parent alias envelope, not caller rebinding. */
+        if local then do; call unknown('r',1,returning); if returning then _bindings[1] = 1; end
+        sourceid = action.sourceid()
+        if action.sourcekind() == 'reference' & sourceid > 0 then do
+          view = profile.ref(sourceid)
+          if view.bank() == 'g' | view.bank() == 'a' | view.kind() == 'address' then do
+            call unknown('g',1,0); call unknown('a',1,0)
+            if returning & local then do; _bindings[2] = 1; _bindings[3] = 1; end
+          end
+        end
+        iterate
+      end
+      if kind == 'call' then do
+        call unknown('g',1,returning); call unknown('a',1,returning)
+        if local | parent then call unknown('r',1,returning)
+        iterate
+      end
+      if kind <> 'read' & kind <> 'observe' & kind <> 'transport' & kind <> 'write' & kind <> 'clear' & kind <> 'derive' & kind <> 'flagwrite' & kind <> 'lifetime' & kind <> 'resize' & kind <> 'status' & kind <> 'context' then iterate
+      reads = 0; writes = 0; readflags = 0; writeflags = 0; mask = catalog.componentmask('all')
+      if action.kind() == 'flagmask' then mask = 0
+      if action.domain() > 0 then do
+        domain = profile.domain(action.domain())
+        if domain.kind() == 'context' then do
+          /* Returning procedure handlers restore their numeric context in
+           * the VM; a local branch handler retains this physical frame. */
+          if local then do
+            if kind == 'read' | kind == 'observe' then call add('context',0,domain.nativebit(),0,0,0)
+            else if returning then call add('context',0,0,domain.nativebit(),0,0)
+          end
+          iterate
+        end
+        if domain.kind() == 'component' then mask = domain.nativebit()
+        else if domain.kind() == 'flag' then mask = 0
+      end
+      if kind == 'lifetime' | kind == 'resize' then do
+        reads = mask; writes = catalog.componentmask('reference'); bit = catalog.componentmask('native-payload'); assembler ior writes,writes,bit
+        bit = catalog.componentmask('attribute-count'); assembler ior writes,writes,bit
+      end
+      else if kind == 'read' | kind == 'observe' then do
+        reads = mask
+        if action.kind() == 'flagmask' then readflags = action.flagmask()
+        else if action.domain() > 0 then do; if domain.kind() == 'flag' then readflags = domain.nativebit(); end
+      end
+      else do
+        writes = mask
+        if action.kind() == 'flagmask' then writeflags = action.flagmask()
+        else if action.domain() > 0 then do; if domain.kind() == 'flag' then writeflags = domain.nativebit(); end
+        if kind == 'status' then do; reads = writes; readflags = writeflags; end
+      end
+      call referenceeffect(action.subject(),reads,writes,readflags,writeflags,local,parent,kind == 'lifetime' | kind == 'resize',returning,external)
+      if action.sourcekind() == 'reference' & kind <> 'derive' then call referenceeffect(action.sourceid(),mask,0,writeflags,0,local,parent,0,1,external)
+    end
+    return
+  run: method = .void
+    if _status <> 'building' then return
+    if _worklimit < 1 | _bytelimit < 1 then do; _status = 'limit'; _reason = 'LL_RESOURCE_LIMIT: target.handlers budgets'; return; end
+    if <refvalid>(_owner) = 0 then do; _status = 'invalid'; _reason = 'target.handlers.owner.expired'; return; end
+    profile = dereference _owner
+    if profile.valid() = 0 then do; _status = 'invalid'; _reason = 'target.handlers.profile.unavailable'; return; end
+    if profile.premise() <> 'canonical' then do; _status = 'unknown'; _reason = 'target.handlers.canonical.profile.required'; return; end
+    source_ref = profile.owner(); source = dereference source_ref
+    _identity = profile.identity(); _revision = source.identity()
+    if _function < 2 | _function > source.procedures() + 1 then do; _status = 'invalid'; _reason = 'target.handlers.function.invalid'; return; end
+    if charge(1,192) = 0 then return
+    applicable = profile.handlerapplicable(_function,reference self)
+    if applicable < 0 then do; if _status == 'building' then do; _status = 'unknown'; _reason = 'target.handlers.preparation.unavailable'; end; return; end
+    if applicable = 0 then do; _status = 'proved'; return; end
+    graph_ref = source.ir(); graph = dereference graph_ref; store_ref = graph.storage(); store = dereference store_ref
+    catalog = .llrxascatalog..catalog(); item = .lltarget..record; installed = .lltarget..record; operand = .lltarget..operand
+    body = .lltarget..body; instruction = .lltargettransfer..instruction; view = .lltargettransfer..refview
+    ancestors = .int[]; pending = .int[]
+    seenblocks = .int[]; localblocks = .int[]; handlerseen = .int[]; handlers = .int[]; handlermodes = .int[]
+    i = .int; j = .int; f = .int; child = .int; edge = .int; cursor = .int; block = .int; operation = .int
+    effect = .int; parent = .int; flags = .int; structural = .llir..opview
+    returning = .int; modebit = .int; seen = .int; row = .int; external = .int; actionordinal = .int
+    action = .lltargettransfer..action; selector = .lltargettransfer..refview
+    if charge(graph.functions() * 3 + graph.blocks(),graph.functions() * 64 + graph.blocks() * 24 + 256) = 0 then return
+    do f = 1 to graph.functions(); ancestors[f] = 0; handlerseen[f] = 0; end
+    do block = 1 to graph.blocks(); seenblocks[block] = 0; end
+    ancestors[_function] = 1; cursor = 1
+    do f = 2 to graph.functions(); if ancestors[f] then pending[pending[0] + 1] = f; end
+    do while cursor <= pending[0]
+      f = pending[cursor]; cursor = cursor + 1; edge = profile.firsthandlercaller(f)
+      do while edge > 0
+        if charge() = 0 then return
+        child = profile.handlercaller(edge)
+        if ancestors[child] = 0 then do; ancestors[child] = 1; pending[pending[0] + 1] = child; end
+        edge = profile.nexthandlercaller(edge)
+      end
+    end
+    do i = 1 to profile.handleroperations()
+      if charge() = 0 then return
+      installed = source.at(profile.handleroperation(i)); f = installed.procedureid()
+      if ancestors[f] = 0 then iterate
+      effect = catalog.policyeffect(installed.opcode())
+      if effect = 15 then do; call unknown('g',1,1); call unknown('a',1,1); if f = _function then call unknown('r',1,1); iterate; end
+      do j = 1 to installed.operands()
+        if charge() = 0 then return
+        operand = installed.operand(j)
+        if operand.kind() == 'L' & f = _function & (effect = 7 | effect = 9 | effect = 14) then do
+          block = source.labelblock(f,operand.text())
+          if block > 0 then do; if seenblocks[block] = 0 then do; seenblocks[block] = 1; localblocks[localblocks[0] + 1] = block; end; end
+          else call unknown('r',1,0)
+        end
+        if operand.kind() == 'P' then do
+          /* CALL_BRANCH returns to its authored label after unwind. Its
+           * procedure work belongs to that cold control, not a hot resume. */
+          returning = effect = 1 | effect = 8 | effect = 11
+          child = profile.ownershiphandler(installed.id(),j)
+          if child < 2 then do; call unknown('g',1,returning); call unknown('a',1,returning); call unknown('r',1,returning); iterate; end
+          modebit = 1 + returning; assembler iand seen,handlerseen[child],modebit
+          if seen = 0 then do
+            assembler ior handlerseen[child],handlerseen[child],modebit
+            row = handlers[0] + 1; handlers[row] = child; handlermodes[row] = returning
+          end
+        end
+      end
+    end
+    /* One normal structural walk from the retained label roots. */
+    cursor = 1
+    do while cursor <= localblocks[0]
+      block = localblocks[cursor]; cursor = cursor + 1; operation = store.get(2,block,2)
+      do while operation > 0
+        if charge() = 0 then return
+        structural = graph.operation(operation)
+        if lltarget..isrecord(structural.name()) then do
+          item = source.at(operation)
+          if item.kind() == 'instruction' then call instructioneffects(operation,1,0,0)
+        end
+        operation = store.get(3,operation,3)
+      end
+      operation = store.get(2,block,3)
+      do j = 1 to store.get(3,operation,9)
+        if charge() = 0 then return
+        child = store.successor(operation,j)
+        if seenblocks[child] = 0 then do; seenblocks[child] = 1; localblocks[localblocks[0] + 1] = child; end
+      end
+    end
+    /* Procedure handlers and their ordinary callees own private r/a banks.
+     * A real parent-observer opcode grants only the interrupted frame scope. */
+    cursor = 1
+    do while cursor <= handlers[0]
+      f = handlers[cursor]; returning = handlermodes[cursor]; cursor = cursor + 1; body = source.body(f); parent = 0; external = 0
+      do i = 1 to body.records()
+        if charge() = 0 then return
+        item = body.record(i)
+        if item.kind() <> 'instruction' then iterate
+        flags = catalog.activation(item.opcode())
+        if (flags <idiv> 256) % 2 | (flags <idiv> 4096) % 2 then parent = 1
+        instruction = profile.instruction(item.id())
+        do actionordinal = 1 to instruction.actions()
+          if charge() = 0 then return
+          action = instruction.action(actionordinal)
+          if action.effectkind() <> 'link' & action.effectkind() <> 'swap' then iterate
+          if action.sourcekind() <> 'reference' | action.sourceid() < 1 then iterate
+          selector = profile.ref(action.sourceid())
+          if selector.bank() == 'g' | selector.bank() == 'a' then external = 1
+          if selector.kind() == 'address' & selector.addresskind() <> 'parent' then external = 1
+        end
+      end
+      do i = 1 to body.records()
+        if charge() = 0 then return
+        item = body.record(i)
+        if item.kind() <> 'instruction' then iterate
+        call instructioneffects(item.id(),0,parent,returning,external)
+        if catalog.callinvokes(item.opcode()) then do
+          if charge(source.procedures() + 1) = 0 then return
+          child = profile.calllocaltarget(item.id())
+          if child < 2 then do; call unknown('g',1,returning); call unknown('a',1,returning); if parent then call unknown('r',1,returning); end
+          else do
+            modebit = 1 + returning; assembler iand seen,handlerseen[child],modebit
+            if seen = 0 then do
+              assembler ior handlerseen[child],handlerseen[child],modebit
+              row = handlers[0] + 1; handlers[row] = child; handlermodes[row] = returning
+            end
+          end
+        end
+      end
+    end
+    if _status = 'building' then _status = 'proved'
+    return
+  valid: method = .int
+    call run()
+    if _status <> 'proved' | <refvalid>(_owner) = 0 then return 0
+    profile = dereference _owner
+    if profile.valid() = 0 | profile.identity() <> _identity then return 0
+    source_ref = profile.owner(); source = dereference source_ref; return source.identity() = _revision
+  status: method = .string
+    call run()
+    if _status = 'proved' & valid() = 0 then return 'invalid'
+    return _status
+  reason: method = .string
+    if status() = 'invalid' then return 'target.handlers.owner.expired.or.replaced'
+    return _reason
+  usedwork: method = .int
+    call run(); return _work
+  usedbytes: method = .int
+    call run(); return _bytes
+  require: method = .void
+    if valid() = 0 then call bad('LL_TARGET_HANDLERS: unavailable or stale envelope')
+    return
+  rows: method = .int
+    call require(); return _banks[0]
+  checkrow: method = .void
+    arg row = .int
+    call require()
+    if row < 1 | row > _banks[0] then call bad('LL_TARGET_HANDLERS: row ordinal')
+    return
+  bank: method = .string
+    arg row = .int
+    call checkrow(row); return _banks[row]
+  index: method = .int
+    arg row = .int
+    call checkrow(row); return _indices[row]
+  readcomponents: method = .int
+    arg row = .int
+    call checkrow(row); return _readcomponents[row]
+  writecomponents: method = .int
+    arg row = .int
+    call checkrow(row); return _writecomponents[row]
+  readflags: method = .int
+    arg row = .int
+    call checkrow(row); return _readflags[row]
+  writeflags: method = .int
+    arg row = .int
+    call checkrow(row); return _writeflags[row]
+  lifetime: method = .int
+    arg row = .int
+    call checkrow(row); return _lifetimes[row]
+  bindings: method = .int
+    arg bank = .string
+    call require(); code = bankcode(bank)
+    if code = 0 then return 1
+    return _bindings[code]
+  unknownreads: method = .int
+    arg bank = .string
+    call require(); code = bankcode(bank)
+    if code = 0 then return 1
+    return _unknownreads[code]
+  unknownwrites: method = .int
+    arg bank = .string
+    call require(); code = bankcode(bank)
+    if code = 0 then return 1
+    return _unknownwrites[code]
+
 /** Immutable operational profile bound to one exact published target owner.
  * Canonical profiles never infer missing mnemonic semantics. Rich profiles
  * supply independent operational premises, not asserted analysis results. */
@@ -1294,6 +1667,12 @@ profile: class
   _numericisolatedcalls = .int[]
   _childflags = .int[]
   _childready = .int[]
+  _handlerops = .int[]
+  _handlerready = .int
+  _handleraffects = .int[]
+  _handlercallerheads = .int[]
+  _handlercallers = .int[]
+  _handlercallnext = .int[]
   _parentexposure = .int[]
   _parentready = .int
   _observationready = .int[]
@@ -1529,7 +1908,7 @@ profile: class
         code = item.opcode()
         if (catalog.signalproperties(code) <idiv> 8) % 2 then do; _executionreason = 'target.context.call.policy.unproved'; return; end
         if (catalog.signalproperties(code) <idiv> 32) % 2 then do; _executionreason = 'target.context.call.pending.unproved'; return; end
-        if catalog.classification(code) <> 0 | lltarget..normalsuccessors(code) = -2 then do; _executionreason = 'target.context.call.effects.unproved'; return; end
+        if catalog.classification(code) <> 0 | (lltarget..normalsuccessors(code) = -2 & target.tablesite(item.id()) = 0) then do; _executionreason = 'target.context.call.effects.unproved'; return; end
         if catalog.callinvokes(code) = 0 then do
           if _programdefaultroot > 0 & noncallcallbackpolicyunknown(code) then do
             _executionreason = 'target.context.call.callback.policy.unproved'; return
@@ -1949,6 +2328,7 @@ profile: class
     if name = '' then return 0
     return target.procedureid(name)
   canonical: method = .void
+    handlereffect = .int
     if _status <> 'building' then return
     j = .int; mask = .int; bit = .int; ordinal = .int; id = .int; refid = .int; flagmask = .int
     resmask = .int; othermask = .int; allmask = .int; numericfield = .int; field = .lltarget..operand
@@ -2031,23 +2411,23 @@ profile: class
       end
       if catalog.classification(code) <> 0 then call unknown(opid,'effects','catalog.effects.unknown')
       if catalog.opaqueeffects(code) then do
-        /* A validated non-call binding program is the complete ordered
-         * projection of its compound operation. OPAQUE's legacy scalar row
-         * adds no residual external effect. Calls still retain their separate
-         * provider envelope, and recipe/callback unknowns remain explicit. */
-        if binding = 0 | callsite then ignored = event(opid,'external',0,0,'none',0,.lltarget..operand(),'may','all','none','catalog.opaque',0,'unknown',catalog.intrinsicfootprint(code))
+        /* Validated binding programs and the shared complete numeric getter
+         * category add no residual external effect. Typed reads/writes and
+         * every actual callback remain independently represented. Calls keep
+         * their provider envelope; unknown recipes retain their own refusal. */
+        if (binding = 0 | callsite) & llrxas..localeffecteligible(code) = 0 then ignored = event(opid,'external',0,0,'none',0,.lltarget..operand(),'may','all','none','catalog.opaque',0,'unknown',catalog.intrinsicfootprint(code))
       end
       if (catalog.semantics(code) <idiv> 8) % 2 then ignored = event(opid,'return',0,0)
       refs = .int[]
       do j = 1 to item.operands()
         value = item.operand(j); refid = 0
         if value.kind() = 'R' then refid = addref(opid,j)
-        else if value.kind() = 'L' then ignored = addref(opid,j,'label','symbolic')
+        else if value.kind() = 'L' & catalog.tableoperand(code) <> j then ignored = addref(opid,j,'label','symbolic')
         else if value.kind() = 'P' then ignored = addref(opid,j,'procedure','symbolic')
         refs[j] = refid
         relocation = catalog.relocation(code,j)
         if relocation = 9 then call unknown(opid,'relocation','catalog.relocation.unknown')
-        if (relocation = 7 | relocation = 8 | relocation = 10 | relocation = 11) & binding = 0 then call unknown(opid,'references','catalog.relocation.embedded.reference.pending')
+        if (relocation = 7 | (relocation = 8 & target.tablesite(opid) = 0) | relocation = 10 | relocation = 11) & binding = 0 then call unknown(opid,'references','catalog.relocation.embedded.reference.pending')
       end
       /* Resource conditions are captured before every executable write or
        * binding. The final barrier consumes these immutable cells, never a
@@ -2294,6 +2674,11 @@ profile: class
           end
         end
         ignored = event(opid,'policy',policysubject,0,'literal',0,.lltarget..operand.string(policytag as .binary),'must','normal','after','catalog.policy.' || catalog.policyeffect(code))
+        handlereffect = catalog.policyeffect(code)
+        if handlereffect = 1 | handlereffect = 2 | handlereffect = 7 | handlereffect = 8 | handlereffect = 9 | handlereffect = 11 | handlereffect = 14 | handlereffect = 15 then do
+          if reserve(8,1) = 0 then return
+          _handlerops[_handlerops[0] + 1] = opid
+        end
       end
       if (catalog.signalproperties(code) <idiv> 32) % 2 then do
         /* Pending delivery is an observable ambient effect, not a handler
@@ -2303,7 +2688,7 @@ profile: class
         if catalog.policysource(code) = 1 then pendingname = catalog.policyname(code)
         ignored = event(opid,'external',0,0,'literal',0,.lltarget..operand.string(pendingname as .binary),'may','all',phase,'catalog.signal.pending.' || catalog.policyeffect(code),0,'unknown',1)
       end
-      if lltarget..normalsuccessors(code) = -2 then call unknown(opid,'control','catalog.normal.successors.unknown')
+      if lltarget..normalsuccessors(code) = -2 & target.tablesite(opid) = 0 then call unknown(opid,'control','catalog.normal.successors.unknown')
       if catalog.unbounded(code) then call unknown(opid,'ownership','catalog.indirect.ownership.unknown')
       if catalog.observations(code) <> 0 then do
         call unknown(opid,'observations','catalog.physical.observation.unknown')
@@ -2317,32 +2702,46 @@ profile: class
     return
   deferredlocalcall: method = .int
     arg opid = .int
+    ordinal = .int; prefix = .string
     target = dereference _owner; item = target.at(opid); catalog = .llrxascatalog..catalog()
     if item.kind() <> 'instruction' then return 0
     code = item.opcode()
     /* An exact ordinary bytecode child owns its invocation effects. Count
-     * capture remains separate from this target/frame classification. */
-    return catalog.callinvokes(code) & catalog.callcausestate(code) = 'known' & catalog.callprefix(code) = '' & localcalltarget(opid) > 0 & catalog.contextsynccontract() = 'value-only-nonreentrant.v1'
+     * capture remains separate from this target/frame classification. A
+     * single transparent result clear retains its ordered value/resource
+     * events before capture. Other fused preparations need their stronger
+     * capture/resource proof even when they preserve numeric context. */
+    if catalog.callinvokes(code) = 0 | catalog.callcausestate(code) <> 'known' | localcalltarget(opid) < 1 | catalog.contextsynccontract() <> 'value-only-nonreentrant.v1' then return 0
+    prefix = catalog.callprefix(code)
+    if prefix == '' then return 1
+    if opid < 1 | opid > _numericisolatedcalls[0] then return 0
+    ordinal = catalog.callresult(code)
+    if ordinal < 1 | prefix \== ('clear:' || ordinal) then return 0
+    return _numericisolatedcalls[opid]
   /** Numeric isolation is independent of the stronger resource/capture fact.
-   * Only a checked pointer/status preparation and a complete invocation-only
-   * callback inventory identify the retained child's numeric envelope. */
+   * Only checked pointer/status steps or transparent value clears and a
+   * complete invocation-only callback inventory identify the retained child's
+   * numeric envelope. All concrete preparation effects remain represented. */
   numericlocalcall: method = .int
     arg opid = .int, program = .bindingprogram
+    step = .int; kind = .string
     target = dereference _owner; item = target.at(opid); catalog = .llrxascatalog..catalog(); code = item.opcode()
     if catalog.callinvokes(code) = 0 | catalog.callcausestate(code) <> 'known' | localcalltarget(opid) < 2 | catalog.contextsynccontract() <> 'value-only-nonreentrant.v1' then return 0
     if program.status() <> 'ok' then return 0
     do step = 1 to program.steps()
       if reserve(0,1) = 0 then return 0
-      if wordpos(program.kind(step),'link unlink swap flags') = 0 then return 0
+      kind = program.kind(step)
+      if kind <> 'link' & kind <> 'unlink' & kind <> 'swap' & kind <> 'flags' & kind <> 'clear' then return 0
     end
     /* No unknown, host, resource, selection, ABI or departure category can
      * borrow the child's frame restoration. A known invocation residue is
      * attributed by this typed mask, never by its diagnostic detail string. */
     return effectivecallbackobligations(code) = catalog.callbackmask('invocation')
   /** The exact retained ordinary child's numeric context is isolated from
-   * its caller after this fully checked pointer/status preparation. Concrete
-   * context actions remain current-frame duties. This does not certify value,
-   * resource, alias, callback absence or post-prefix capture facts.
+   * its caller after this fully checked pointer/status or transparent-clear
+   * preparation. Concrete context actions remain current-frame duties. This
+   * does not certify value, resource, alias, callback absence or post-prefix
+   * capture facts.
    * @param opid Exact source operation in this canonical profile.
    * @return One only for the cached invocation-only numeric envelope. */
   callnumericisolated: method = .int
@@ -2947,6 +3346,76 @@ profile: class
       end
     end
     return 63
+  /** Prepare the finite static handler/caller inventory once per exact
+   * profile. The requesting fact owns cold preparation cost; warm queries do
+   * not repeat source scans or charge work that was not performed. */
+  handlerapplicable: method = .int
+    arg functionid = .int, budget = reference .lltargettransfer..handlerfact
+    call require(); account = dereference budget
+    if account.charge() = 0 then return -1
+    if _handlerops[0] = 0 then return 0
+    if _handlerready = 2 then return _handleraffects[functionid]
+    if _handlerready = 1 then return -1
+    _handlerready = 1; source = dereference _owner; functions = source.procedures() + 1
+    heads = .int[]; targets = .int[]; links = .int[]; pending = .int[]
+    affects = .int[]; callerheads = .int[]; callers = .int[]; callnext = .int[]
+    item = .lltarget..record; catalog = .llrxascatalog..catalog()
+    i = .int; f = .int; child = .int; edge = .int; cursor = .int
+    if account.charge(functions * 2,functions * 48 + 192) = 0 then do; _handlerready = 0; return -1; end
+    do f = 1 to functions; affects[f] = 0; callerheads[f] = 0; heads[f] = 0; end
+    do i = 1 to _handlerops[0]
+      if account.charge() = 0 then do; _handlerready = 0; return -1; end
+      item = source.at(_handlerops[i]); f = item.procedureid()
+      if affects[f] = 0 then do; affects[f] = 1; pending[pending[0] + 1] = f; end
+    end
+    do i = 1 to source.records()
+      if account.charge() = 0 then do; _handlerready = 0; return -1; end
+      item = source.record(i); f = item.procedureid()
+      if f < 2 | item.kind() <> 'instruction' then iterate
+      if catalog.callinvokes(item.opcode()) = 0 then iterate
+      if account.charge(source.procedures() + 1) = 0 then do; _handlerready = 0; return -1; end
+      child = calllocaltarget(item.id())
+      if child < 2 then iterate
+      if account.charge(1,40) = 0 then do; _handlerready = 0; return -1; end
+      edge = callers[0] + 1; callers[edge] = f; callnext[edge] = callerheads[child]; callerheads[child] = edge
+      targets[edge] = child; links[edge] = heads[f]; heads[f] = edge
+    end
+    cursor = 1
+    do while cursor <= pending[0]
+      f = pending[cursor]; cursor = cursor + 1; edge = heads[f]
+      do while edge > 0
+        if account.charge() = 0 then do; _handlerready = 0; return -1; end
+        child = targets[edge]
+        if affects[child] = 0 then do; affects[child] = 1; pending[pending[0] + 1] = child; end
+        edge = links[edge]
+      end
+    end
+    _handleraffects = affects; _handlercallerheads = callerheads; _handlercallers = callers; _handlercallnext = callnext
+    _handlerready = 2; return _handleraffects[functionid]
+  firsthandlercaller: method = .int
+    arg functionid = .int
+    call require()
+    if _handlerready <> 2 | functionid < 2 | functionid > _handlercallerheads[0] then call bad('LL_TARGET_HANDLERS: caller inventory unavailable')
+    return _handlercallerheads[functionid]
+  nexthandlercaller: method = .int
+    arg row = .int
+    call require()
+    if _handlerready <> 2 | row < 1 | row > _handlercallnext[0] then call bad('LL_TARGET_HANDLERS: caller row unavailable')
+    return _handlercallnext[row]
+  handlercaller: method = .int
+    arg row = .int
+    checked = nexthandlercaller(row); return _handlercallers[row]
+  /** Cheap retained-handler envelopes are separate from point summaries. */
+  handlereffects: method = .lltargettransfer..handlerfact
+    arg functionid = .int, work = 1000000, bytes = 67108864
+    return .lltargettransfer..handlerfact(reference self,functionid,work,bytes)
+  handleroperations: method = .int
+    call require(); return _handlerops[0]
+  handleroperation: method = .int
+    arg ordinal = .int
+    call require()
+    if ordinal < 1 | ordinal > _handlerops[0] then call bad('LL_TARGET_HANDLERS: installation ordinal')
+    return _handlerops[ordinal]
   /** Canonical frame/code/module/unknown observation closure. No scalar,
    * result-payload or reference solver is needed for this family. A negative
    * mask is unknown (including a recursive dependency); it is never absence. */

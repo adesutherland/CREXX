@@ -55,30 +55,25 @@ eventdelivery: procedure = .int
   fields[3] = .lltarget..operand.string('ERROR' as .binary) as .object
   installed = body.emit('sigbrv',fields,at)
   raised = one(body,'signal',.lltarget..operand.string('ERROR' as .binary),at)
-  ignored = one(body,'ret',.lltarget..operand.integer(0),at)
+  ignored = label(body,'normal.loop',at)
+  ignored = one(body,'br',.lltarget..operand.symbol('normal.loop'),at)
   ignored = label(body,'caught',at)
   ignored = one(body,'sighalt',.lltarget..operand.string('ERROR' as .binary),at)
   ignored = one(body,'ret',.lltarget..operand.integer(1),at)
   source = draft.finish()
   failures = failures + check(source.valid(),'event delivery summary source validates')
   if source.valid() = 0 then do; say source.error(); return failures; end
-  /* Native deferred delivery belongs to the canonical profile. An
-   * independently described outward raise cannot stand in for that edge. */
+  /* Native deferred delivery belongs to its retained cold entry. Exact
+   * origin-by-installer routing is outside the ordinary analysis contract. */
   profile = .lltargettransfer..profile.closedmain(reference source,source.procedureid('main'),'closed-main-default-halt.v1')
   cfg = .lltargetcfg..graph(reference source,reference profile)
   flow = .lltargetflow..analysis(reference source,reference profile,reference cfg)
   summaries = .lltargetsummary..analysis(reference flow)
   failures = failures + check(summaries.status() = 'ok','event delivery shared summary builds')
   if summaries.status() <> 'ok' then do; say summaries.reason(); return failures; end
-  do i = 1 to cfg.outedges(raised)
-    edge = cfg.outedge(raised,i)
-    if cfg.edgefeasible(edge.id()) = 0 | edge.asynchronous() then iterate
-    if edge.exposure() <> 'event-binding' then iterate
-    delivered = delivered + 1
-    copy = flow.deliverycallbackat(edge.id())
-    failures = failures + check(edge.policyinstallation() = installed & copy.status() = 'proved' & copy.possible() = 0 & copy.reason() = '','exact installer identity and transparent deferred COPY have no callback obligation')
-  end
-  failures = failures + check(delivered = 1,'one feasible synchronous bound-event delivery exists')
+  failures = failures + check(cfg.coldentries() = 1 & cfg.coldinstaller(1) = installed,'bound-event summary retains its authored cold installer')
+  returned = summaries.returnpossible(source.procedureid('main'))
+  failures = failures + check(summaries.returns(source.procedureid('main')) = 1 & returned.may(),'the sole cold handler RET remains a possible return despite a looping hot continuation')
   footprint = summaries.footprint(raised)
   failures = failures + check(footprint.status() = 'unknown' & footprint.reason() == 'target.footprint.abi.resource.unproved','known instruction/ABI footprint has no hook-only veto, but unresolved physical resource endpoints remain')
   return failures

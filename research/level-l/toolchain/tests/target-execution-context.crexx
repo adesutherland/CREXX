@@ -53,7 +53,7 @@ main: procedure = .int
         inherited = inherited + 1
         failures = failures + check(edge.role() = 'terminal' & edge.complete(),'inherited signal edges retain their exact terminal contract')
       end
-      failures = failures + check(inherited > 0,'asynchronous/signal departures remain explicit')
+      failures = failures + check(inherited = 0 & cfg.normalcomplete(source.procedureid('main')),'invocation membership does not request implicit signal/checkpoint routes')
     end
     else do
       expected = 'target.context.call.policy.unproved'

@@ -49,6 +49,102 @@ parsed: class
     if _status <> 0 then assembler signal "ERROR","LL_RXAS_RESULT: failed input has no target module"
     return _module
 
+/** One funded AST inventory for forward declared case labels. The final
+ * target owner independently validates declarations, keys and exact edges. */
+inputtables: class
+  _lookup = .stem
+  _names = .string[]
+  _declared = .int[]
+  _bodyheads = .int[]
+  _nexttable = .int[]
+  _heads = .int[]
+  _tails = .int[]
+  _nextcase = .int[]
+  _labels = .string[]
+  _work = .int
+  _bytes = .int
+  _worklimit = .int
+  _bytelimit = .int
+  _error = .string
+  _offset = .int
+  *: factory
+    return
+  prepare: method = .void
+    arg root = .llast..node, expose source = .binary, work = .int, bytes = .int
+    _lookup = .stem(); _worklimit = work; _bytelimit = bytes
+    ordinal = 0; active = 0; label = ''; labelend = 0; t = .int; n = .int; j = .int
+    cursor = root.each('items')
+    do while cursor.next()
+      item = cursor.node(); _offset = item.start(); kind = item.kind()
+      if reserve(1,0) = 0 then return
+      if kind = 'Procedure' | kind = 'ExposedProcedure' | kind = 'ExposedEntryProcedure' then do; ordinal = ordinal + 1; active = 1; end
+      if kind = 'Import' then active = 0
+      if kind = 'JumpTable' | kind = 'JumpTableMode' | kind = 'JumpCase' then do
+        if active = 0 then do; _error = 'LL_RXAS_BINDING: table record outside a local procedure'; return; end
+        name = fold(item.text('name')); token = ordinal || '|' || name
+        if reserve(length(token) + 1,length(token) * 2 + 64) = 0 then return
+        selected = _lookup.get(token)
+        if selected = '' then do
+          if ordinal > _bodyheads[0] then do
+            if reserve(ordinal - _bodyheads[0],(ordinal - _bodyheads[0]) * 8) = 0 then return
+            do j = _bodyheads[0] + 1 to ordinal; _bodyheads[j] = 0; end
+          end
+          t = _names[0] + 1; call _lookup.set(token,t as .string); _names[t] = name; _declared[t] = 0
+          _heads[t] = 0; _tails[t] = 0; _nexttable[t] = 0
+          priorhead = 0; if ordinal <= _bodyheads[0] then priorhead = _bodyheads[ordinal]
+          _nexttable[t] = priorhead; _bodyheads[ordinal] = t
+        end
+        else t = number(selected)
+        if kind = 'JumpCase' then do
+          if lower(item.text('directive')) <> '.jcase' then do; _error = 'LL_RXAS_BINDING: expected .jcase'; return; end
+          if label = '' then do; _error = 'LL_RXAS_BINDING: .jcase requires a same-line label'; return; end
+          if reserve(item.start() - labelend + length(label) + 1,length(label) * 2 + 40) = 0 then return
+          do j = labelend to item.start() - 1
+            if <at..u8>(j) source = 10 | <at..u8>(j) source = 13 then do; _error = 'LL_RXAS_BINDING: .jcase requires a same-line label'; return; end
+          end
+          n = _labels[0] + 1; _labels[n] = label; _nextcase[n] = 0
+          if _tails[t] > 0 then _nextcase[_tails[t]] = n
+          else _heads[t] = n
+          _tails[t] = n
+        end
+        else do
+          if _declared[t] then do; _error = 'LL_RXAS_BINDING: duplicate table declaration'; return; end
+          _declared[t] = 1
+        end
+      end
+      label = ''
+      if kind = 'Label' then do; raw = item.text('name'); label = fold(left(raw,length(raw) - 1)); labelend = item.finish(); end
+    end
+    do t = 1 to _names[0]
+      if reserve(1,0) = 0 then return
+      if _declared[t] = 0 then do; _error = 'LL_RXAS_BINDING: unresolved case declaration'; return; end
+    end
+    return
+  reserve: method = .int
+    arg work = .int, bytes = .int
+    if work < 0 | bytes < 0 | work > _worklimit - _work | bytes > _bytelimit - _bytes then do; _error = 'LL_RESOURCE_LIMIT: RXAS table inventory'; return 0; end
+    _work = _work + work; _bytes = _bytes + bytes
+    return 1
+  declare: method = .void
+    arg ordinal = .int, owner = reference .lltarget..bodydraft
+    body = dereference owner
+    if ordinal > _bodyheads[0] then return
+    t = _bodyheads[ordinal]
+    do while t > 0
+      targets = .string[]; n = _heads[t]
+      do while n > 0; targets[targets[0] + 1] = _labels[n]; n = _nextcase[n]; end
+      ignored = body.declaretable(_names[t],targets); t = _nexttable[t]
+    end
+    return
+  usedwork: method = .int
+    return _work
+  usedbytes: method = .int
+    return _bytes
+  error: method = .string
+    return _error
+  offset: method = .int
+    return _offset
+
 /** One immutable prepared grammar and direct-record plan. Every request has
  * independent source and output. The strict typed adapter retains its AST path. */
 reader: class
@@ -88,7 +184,7 @@ reader: class
        * role-specific binder validate it after this leading-token preflight. */
       if recordstart & original.symbol(i) = directive then do
         spelling = lower(binsubstr(source,first + 1,last - first) as .string)
-        if (spelling \== '.globals' & spelling \== '.locals' & spelling \== '.expose' & spelling \== '.entry' & spelling \== '.meta' & spelling \== '.const' & spelling \== '.srcstep' & spelling \== '.traceevent' & spelling \== '.inlineframe' & spelling \== '.inlinemap' & spelling \== '.inlineregion' & spelling \== '.inlinerange' & spelling \== '.inlineexit' & spelling \== '.inlinedprivate') then return .parsed(source,logicalModule,1,'LL_RXAS_PROFILE: unsupported directive ' || spelling,first,,max(0,work),max(0,bytes))
+        if (spelling \== '.globals' & spelling \== '.locals' & spelling \== '.expose' & spelling \== '.entry' & spelling \== '.meta' & spelling \== '.const' & spelling \== '.srcstep' & spelling \== '.traceevent' & spelling \== '.inlineframe' & spelling \== '.inlinemap' & spelling \== '.inlineregion' & spelling \== '.inlinerange' & spelling \== '.inlineexit' & spelling \== '.inlinedprivate' & spelling \== '.jtable' & spelling \== '.jcase') then return .parsed(source,logicalModule,1,'LL_RXAS_PROFILE: unsupported directive ' || spelling,first,,max(0,work),max(0,bytes))
       end
       ok = tokens.append(original.symbol(i),first,last)
       recordstart = original.symbol(i) = terminator
@@ -115,10 +211,14 @@ reader: class
       end
     end
     if remaining < 1 then return .parsed(source,logicalModule,2,'LL_RESOURCE_LIMIT: RXAS binding work',failureOffset,,max(0,work),max(0,bytes))
-    draft = .lltarget..draft(logicalModule,artifact,globalcount,entries,bytes,remaining)
+    tables = .inputtables()
+    call tables.prepare(root,source,remaining,bytes)
+    if tables.error() <> '' then return bindingfailure(source,logicalModule,tables.error(),tables.offset(),work,bytes)
+    remaining = remaining - tables.usedwork()
+    draft = .lltarget..draft(logicalModule,artifact,globalcount,entries,bytes - tables.usedbytes(),remaining)
     file = draft.source(logicalModule,source)
     if draft.error() <> '' then return bindingfailure(source,logicalModule,draft.error(),failureOffset,work,bytes)
-    body = .lltarget..bodydraft; active = 0; functionsStarted = 0
+    body = .lltarget..bodydraft; active = 0; functionsStarted = 0; bodyordinal = 0
     cursor = root.each('items')
     do while cursor.next()
       item = cursor.node(); failureOffset = item.start(); at = file.origin(item.start(),item.finish())
@@ -148,6 +248,7 @@ reader: class
             entrykind = 1
           end
           body = draft.procedure(name,number(item.text('count')),at,fold(exposed),entrykind); active = 1; functionsStarted = 1
+          bodyordinal = bodyordinal + 1; call tables.declare(bodyordinal,reference body)
         end
         when kind = 'Import' then do
           if lower(item.text('expose')) <> '.expose' then return .parsed(source,logicalModule,1,'LL_RXAS_BINDING: import requires .expose',item.start(),,max(0,work),max(0,bytes))
@@ -176,6 +277,18 @@ reader: class
           raw = item.text('name'); fields[1] = .lltarget..operand.symbol(fold(left(raw,length(raw) - 1))) as .object
           ignored = body.record('label',fields,at)
         end
+        when kind = 'JumpTable' | kind = 'JumpTableMode' then do
+          if active = 0 | lower(item.text('directive')) <> '.jtable' then return .parsed(source,logicalModule,1,'LL_RXAS_BINDING: .jtable requires a local procedure',item.start(),,max(0,work),max(0,bytes))
+          fields[1] = .lltarget..operand.symbol(fold(item.text('name'))) as .object
+          algorithm = 'auto'; if kind = 'JumpTableMode' then algorithm = fold(item.text('algorithm'))
+          fields[2] = .lltarget..operand.symbol(algorithm) as .object
+          ignored = body.record('.jtable',fields,at)
+        end
+        when kind = 'JumpCase' then do
+          fields[1] = .lltarget..operand.symbol(fold(item.text('name'))) as .object
+          fields[2] = operand(item.child('value'),body,reference draft) as .object
+          ignored = body.record('.jcase',fields,at)
+        end
         when kind = 'Metadata' then do
           if lower(item.text('directive')) <> '.meta' then return .parsed(source,logicalModule,1,'LL_RXAS_PROFILE: unsupported metadata directive',item.start(),,max(0,work),max(0,bytes))
           fields[1] = .lltarget..operand.string(unquote(item.text('name'),reference draft,item.finish() - item.start())) as .object
@@ -191,6 +304,12 @@ reader: class
           metacontext = 0
           if active then metacontext = 2
           else if functionsStarted then metacontext = 1
+          if fields[0] = 3 then do
+            transportoption = fields[2] as .lltarget..operand; transportvalue = fields[3] as .lltarget..operand
+            if left(transportoption.text(),1) = '.' then do
+              if draft.preflight(transportvalue.length() * 2 + transportoption.length() + 1,transportvalue.length()) = 0 then return bindingfailure(source,logicalModule,draft.error(),failureOffset,work,bytes)
+            end
+          end
           message = metaprofile(fields,metacontext)
           if message <> '' then return .parsed(source,logicalModule,1,message,item.start(),,max(0,work),max(0,bytes))
           if active then ignored = body.record('.meta',fields,at)
@@ -294,7 +413,7 @@ reader: class
       if pos('LL_RESOURCE_LIMIT',result.error()) > 0 then status = 2
       return .parsed(source,logicalModule,status,result.error(),failureOffset,,max(0,work),max(0,bytes))
     end
-    return .parsed(source,logicalModule,0,'',0,result,work - remaining + draft.usedwork(),draft.usedbytes())
+    return .parsed(source,logicalModule,0,'',0,result,work - remaining + draft.usedwork(),tables.usedbytes() + draft.usedbytes())
     on signal as problem
       status = 1
       if pos('LL_RESOURCE_LIMIT',problem.message()) > 0 then status = 2
@@ -428,6 +547,12 @@ physicalparse: procedure = .llrxasrecords..module
             field = syntax.child(item,values,fieldindex); fieldkind = syntax.kind(field); j = j + 1
             fields[j] = physicalvalue(projection.kind(fieldkind),syntax.text(field,projection.slot(fieldkind,1)),reference builder,syntax.finish(field) - syntax.start(field)) as .object
           end
+          if fields[0] = 3 then do
+            transportoption = fields[2] as .llrxasrecords..operand; transportvalue = fields[3] as .llrxasrecords..operand
+            if left(transportoption.text(),1) = '.' then do
+              if builder.preflight(transportvalue.length() * 2 + transportoption.length() + 1,transportvalue.length()) = 0 then return builder.finish()
+            end
+          end
           message = physicalmetadata(fields,context)
           if message <> '' then do; call builder.fail(1,message,syntax.start(item)); return builder.finish(); end
           recordkind = '.meta'
@@ -552,7 +677,15 @@ physicalmetadata: procedure = .string
     if kind == 'K' then do; marker = value.text(); kind = 'L'; end
     signature = signature || kind
   end
-  if llrxas..metadataform(signature,marker,context) then return ''
+  if llrxas..metadataform(signature,marker,context) then do
+    if signature == 'SSS' | signature == 'SSB' then do
+      option = fields[2] as .llrxasrecords..operand; payload = fields[3] as .llrxasrecords..operand
+      if left(option.text(),1) = '.' then do
+        data = payload.bytes(); return llrxas..metadatatransport(option.text(),payload.kind(),data)
+      end
+    end
+    return ''
+  end
   if context = 1 then return 'LL_RXAS_SYNTAX: import metadata requires callable or opaque transport'
   return 'LL_RXAS_SYNTAX: unsupported metadata shape at this source position'
 
@@ -605,7 +738,7 @@ operand: procedure = .lltarget..operand
   return .lltarget..operand.symbol('')
 metaprofile: procedure = .string
   arg fields = .object[], context = .int
-  value = .lltarget..operand; signature = ''; marker = ''; i = .int
+  value = .lltarget..operand; signature = ''; marker = ''; i = .int; message = .string
   do i = 1 to fields[0]
     value = fields[i] as .lltarget..operand; signature = signature || value.kind()
     if value.kind() = 'L' then marker = value.text()
@@ -632,11 +765,11 @@ metaprofile: procedure = .string
     if value.kind() <> 'S' | value.length() <> 0 then return message
     return ''
   end
-  if left(text,1) = '.' & text <> '.inline' then return 'LL_RXAS_PROFILE: unsupported runtime metadata option ' || text
-  if text = '.inline' then do
-    value = fields[3] as .lltarget..operand
-    if fields[0] <> 3 | value.kind() <> 'S' then return 'LL_RXAS_BINDING: inline transport requires one opaque string'
-    return ''
+  if left(text,1) = '.' then do
+    if fields[0] <> 3 then return 'LL_RXAS_BINDING: transport metadata requires exactly one payload'
+    value = fields[3] as .lltarget..operand; payload = value.bytes()
+    message = llrxas..metadatatransport(text,value.kind(),payload)
+    if message <> '' then return 'LL_RXAS_BINDING: ' || message
   end
   return ''
 

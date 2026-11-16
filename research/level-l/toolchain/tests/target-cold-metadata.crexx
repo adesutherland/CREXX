@@ -78,10 +78,9 @@ ownerreturns: procedure = .int
   failures = failures + check(old.valid() = 0 & source.regions() = 0,'replacing receiving module expires its external view and uses new revision facts')
   return failures
 
-/** Independently constructed physical-owner controls. No captured generated
- * output is an oracle: terminal retirement and an ancestor's selected branch
- * cannot consume this frame's row; a same-frame branch crossing it must.
- * A real unknown callback policy retains uncertainty even in a closed root. */
+/** Independently constructed physical-owner controls. Structural absence may
+ * prove no current-frame consumer; a retained local handler or unknown dynamic
+ * control must keep the cold row. No exact signal route/history is required. */
 coldconsumer: procedure = .int
   arg mode = .int
   failures = 0; fields = .object[]; body = .lltarget..bodydraft
@@ -148,30 +147,15 @@ coldconsumer: procedure = .int
   failures = failures + check(flow.status() = 'ok','physical-owner flow completes ' || mode || ': ' || flow.message())
   if flow.status() <> 'ok' then return failures
   builtwork = flow.usedwork(); used = flow.coldactionused(cold)
-  if mode = 2 then expected = 1
-  if mode = 3 then expected = -1
-  failures = failures + check(used = expected & flow.status() = 'ok','cold consumer follows selected surviving frame ' || mode || ': ' || used)
+  if mode = 0 | mode = 1 then failures = failures + check(used = 0 & flow.status() = 'ok','cheap physical-owner absence proves this frame row unused ' || mode || ': ' || used)
+  else failures = failures + check(used <> 0 & flow.status() = 'ok','local/unknown consumer cannot authorize cold-row omission ' || mode || ': ' || used)
   do i = 1 to cfg.outedges(raised)
     edge = cfg.outedge(raised,i)
     if flow.edgefeasible(edge.id()) = 0 then iterate
     if edge.role() = 'terminal' then terminals = terminals + 1
-    if edge.role() = 'unwind' & edge.policyinstallation() = 0 & edge.coldactions() > 0 then inheritedrows = inheritedrows + 1
-    if edge.role() = 'handler' & edge.policyinstallation() > 0 & edge.coldactions() > 0 then do
-      localrows = localrows + 1
-      failures = failures + check(flow.defaultignore(edge.id()) = 0,'a real same-frame handler with cold duties is not a handler-free IGNORE continuation')
-    end
   end
   if mode = 0 then failures = failures + check(terminals > 0,'closed root has physical terminal cleanup without a cold consumer')
-  if mode = 1 then failures = failures + check(inheritedrows > 0,'inherited lexical row inventory alone does not imply native consumption')
-  if mode = 2 then do
-    failures = failures + check(localrows > 0,'same-frame selected branch crosses the exact active row')
-    limited = .lltargetflow..analysis(reference source,reference profile,reference cfg,builtwork + 1)
-    failures = failures + check(limited.status() = 'ok','cold query limit begins after unchanged ordinary solving')
-    if limited.status() = 'ok' then do
-      used = limited.coldactionused(cold)
-      failures = failures + check(used = -1 & limited.status() = 'limit','cold query exhaustion cannot publish an omission fact')
-    end
-  end
+  if mode = 2 then failures = failures + check(cfg.coldentries() = 1,'same-frame handler remains an explicit independent cold entry')
   failures = failures + check(flow.coldactionused(raised) = -1,'an instruction ID is not a cold-action record')
   replacement = .lltarget..draft('replacement','fixture:replacement',0); replacementat = replacement.synthetic('owner replacement')
   replacementbody = replacement.procedure('main',0,replacementat)

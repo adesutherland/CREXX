@@ -904,6 +904,17 @@ static void check_callback_execution_contracts(void) {
                       execution.continuations == intrinsic.continuations,
                   "complete no-hook inventory preserves intrinsic execution control", &op_table[opcode]);
     }
+    opcode = OP_LINKREF_REG_REG;
+    execution = rxop_execution_signal_contract(opcode);
+    check(rxop_effects(opcode).callback_inventory_complete &&
+              rxop_callback_obligations(opcode) == RXOP_CALLBACK_NONE &&
+              execution.state == RXOP_SIGNAL_STATE_KNOWN &&
+              execution.phase == RXOP_SIGNAL_PHASE_BEFORE_WRITES &&
+              execution.source == RXOP_SIGNAL_SOURCE_STATIC_NAMES &&
+              execution.static_names && !strcmp(execution.static_names, "REFERENCE_INVALID") &&
+              rxop_binding_recipe(opcode) && !strcmp(rxop_binding_recipe(opcode), "reference:1:2"),
+          "LINKREF pointer assignment has no callback and retains prewrite reference validation",
+          &op_table[opcode]);
     for (member = 0; member < sizeof(byte_appends) / sizeof(byte_appends[0]); ++member) {
         opcode = byte_appends[member];
         intrinsic = rxop_signal_contract(opcode);

@@ -11,6 +11,7 @@ import lltargettransfer
 import lltargetcfg
 import lltargetflow
 import llrxascatalog
+import llrxas
 
 boot: initialiser expose serial
   serial = 0
@@ -320,6 +321,10 @@ analysis: class
   _afterstates = .int[]
   _blockstates = .int[]
   _edgestates = .int[]
+  _coldstates = .int[]
+  _coldblockcounts = .int[]
+  _coldblockfirst = .int[]
+  _coldnext = .int[]
   _generictyped = .int[]
   _capturestates = .stem
   _callbackmap = .stem
@@ -356,6 +361,14 @@ analysis: class
   _ownershipfacts = .lltargettransfer..ownershipfact[]
   _ownershippresent = .int[]
   _closedroots = .int[]
+  _handlerreadcomponents = .int[]
+  _handlerwritecomponents = .int[]
+  _handlerreadflags = .int[]
+  _handlerwriteflags = .int[]
+  _handlerlifetimes = .int[]
+  _handlerbindings = .int[]
+  _handlerwritefirst = .int[]
+  _handlerwritenext = .int[]
   _callsupport = .stem
   *: factory
     arg owner = reference .lltarget..module, profile = reference .lltargettransfer..profile, cfg = reference .lltargetcfg..graph, functions = .int[], roots = .object[], families = .string, work = 1000000, bytes = 67108864
@@ -1077,9 +1090,15 @@ analysis: class
    * Literal field updates between checkpoints share one transfer delta. */
   nativesequence: method = .int
     arg block = .int, previous = .int, operation = .int, edge = 0, exceptional = 0, phase = 'none'
-    i = .int; id = .int; state = .int; applicable = .int; parent = .int
+    i = .int; id = .int; state = .int; applicable = .int; parent = .int; conditional = .int
+    record = .lltarget..record
     versions_ref = reference _versions; versions = dereference versions_ref
     profile = dereference _profile; instruction = profile.instruction(operation)
+    conditional = 0
+    if exceptional = 0 & profile.premise() == 'canonical' then do
+      record = instruction.record()
+      if record.kind() == 'instruction' then conditional = llrxas..commitconditional(record.opcode())
+    end
     state = 0; parent = previous
     do i = _nativefirstaction[operation] to _nativefirstaction[operation] + _nativeactioncounts[operation] - 1
       if charge(1) = 0 then return 0
@@ -1088,6 +1107,13 @@ analysis: class
       applicable = lltargetflow..eventapplies(effect,exceptional,phase)
       if applicable = 0 then iterate
       kind = effect.effectkind()
+      /* Only a published recoverable intrinsic failure adds an old/new
+       * join. Unknown signal identity does not weaken normal value access,
+       * and normal CALL results retain their own commit owner. Captures
+       * retain their ordered source certainty. */
+      if conditional & applicable = 1 then do
+        if kind == 'write' | kind == 'transport' | kind == 'derive' | kind == 'clear' | kind == 'flagwrite' | kind == 'context' | kind == 'status' | kind == 'lifetime' | kind == 'link' | kind == 'unlink' | kind == 'swap' then applicable = 2
+      end
       if kind = 'capture' then do
         name = id || ':' || edge
         if charge(1,64 + length(name) * 2) = 0 then return 0
@@ -1132,6 +1158,10 @@ analysis: class
         _stateblock[state] = block; previous = versions.finishtransfer(state)
       end
     end
+    if exceptional = 0 then do
+      record = instruction.record()
+      if record.kind() == 'instruction' & departuresink(operation) = 0 then return nativehandlers(previous,block,operation,instruction.function())
+    end
     return previous
   normalreuse: method = .int
     arg expose edge = .lltargetcfg..edge
@@ -1168,9 +1198,11 @@ analysis: class
     edge = .lltargetcfg..edge
     index = dereference _index; cfg = dereference _cfg; pendingblocks = .int[]
     if charge(index.blocks(),index.blocks() * 16 + cfg.edges() * 8) = 0 then return 0
-    do f = 2 to _scope[0]
-      if _scope[f] = 0 then iterate
-      b = index.functionentry(f)
+    do b = 1 to index.blocks()
+      if charge(1) = 0 then return 0
+      f = index.blockfunction(b)
+      if f < 2 | _scope[f] = 0 then iterate
+      if index.entryblock(b) = 0 then iterate
       if _windowconeactive then do; if _windowcone[b] = 0 then iterate; end
       _nativereached[b] = 1; pendingblocks[pendingblocks[0] + 1] = b
     end
@@ -1561,12 +1593,176 @@ analysis: class
     end
     _windowconeactive = 1; _windowconeblocks = pending[0]
     return 1
+  /** Match a finite handler envelope only against this requested register
+   * inventory. Ordinary aliases use the existing target components; a
+   * borrowed unknown does not reach an independently closed owned root. */
+  handlerinventory: method = .int
+    f = .int; r = .int; i = .int; other = .int; reads = .int; writes = .int; readflags = .int; writeflags = .int; lifetime = .int; matches = .int; writematches = .int; bindings = .int; root = .int; part = .int
+    fact = .lltargettransfer..handlerfact; catalog = .llrxascatalog..catalog(); profile = dereference _profile
+    allbits = catalog.componentmask('all'); allflags = catalog.flagmask('readable')
+    if profile.handleroperations() = 0 then return 1
+    do f = 2 to _scope[0]
+      if charge(1) = 0 then return 0
+      if _scope[f] = 0 then iterate
+      if charge(1,8) = 0 then return 0
+      fact = profile.handlereffects(f,_worklimit - _work,_bytelimit - _bytes)
+      state = fact.status()
+      if charge(fact.usedwork(),fact.usedbytes()) = 0 then return 0
+      if state == 'limit' | state == 'invalid' then return fail(state,fact.reason())
+      if fact.valid() = 0 then return fail('invalid','rxas.ssa.handlers.owner.stale')
+      /* Binding uncertainty must be inventoried before alias matching so
+       * register order cannot hide an affected alias component. */
+      do r = 1 to _regfunction[0]
+        if charge(1,8) = 0 then return 0
+        if _regfunction[r] <> f then iterate
+        _handlerbindings[r] = fact.bindings(_regbank[r])
+        if _handlerbindings[r] then do
+          _rebound[r] = 1; root = targetroot(r)
+          if root > 0 then _targetrootopaque[root] = 1
+        end
+      end
+      do r = 1 to _regfunction[0]
+        if charge(1) = 0 then return 0
+        if _regfunction[r] <> f then iterate
+        reads = 0; writes = 0; readflags = 0; writeflags = 0; lifetime = 0; bindings = _handlerbindings[r]
+        if fact.unknownreads(_regbank[r]) then do; reads = allbits; readflags = allflags; end
+        if fact.unknownwrites(_regbank[r]) then do; writes = allbits; writeflags = allflags; lifetime = 1; end
+        if _regbank[r] == 'r' & _closedroots[r] <> 1 then do
+          if fact.unknownreads('a') | fact.unknownreads('g') then do; reads = allbits; readflags = allflags; end
+          if fact.unknownwrites('a') | fact.unknownwrites('g') then do; writes = allbits; writeflags = allflags; lifetime = 1; end
+        end
+        do i = 1 to fact.rows()
+          if charge(1) = 0 then return 0
+          matches = fact.bank(i) == _regbank[r] & fact.index(i) = _regindex[r]
+          if matches = 0 & fact.bank(i) \== 'context' & _regbank[r] \== 'context' then do
+            other = reg(f,fact.bank(i),fact.index(i))
+            if other > 0 then matches = possiblebinding(r,other)
+            else if _closedroots[r] <> 1 then matches = 1
+          end
+          if matches = 0 then iterate
+          /* Reads cover both same-frame cold handlers and P handlers, so
+           * retain their conservative active/original alias union. Hot g
+           * writes are P-only: its fresh view names original global backing,
+           * never the suspended frame's active LINK gN,rN target. */
+          part = fact.readcomponents(i); assembler ior reads,reads,part
+          part = fact.readflags(i); assembler ior readflags,readflags,part
+          writematches = matches
+          if fact.bank(i) == 'g' then writematches = _regbank[r] == 'g' & fact.index(i) = _regindex[r]
+          if writematches then do
+            part = fact.writecomponents(i); assembler ior writes,writes,part
+            part = fact.writeflags(i); assembler ior writeflags,writeflags,part
+            lifetime = lifetime | fact.lifetime(i)
+          end
+        end
+        if charge(1,48) = 0 then return 0
+        _handlerreadcomponents[r] = reads; _handlerwritecomponents[r] = writes
+        _handlerreadflags[r] = readflags; _handlerwriteflags[r] = writeflags; _handlerlifetimes[r] = lifetime; _handlerbindings[r] = bindings
+        if writes <> 0 | writeflags <> 0 | lifetime | bindings then do
+          _handlerwritenext[r] = _handlerwritefirst[f]; _handlerwritefirst[f] = r
+        end
+      end
+    end
+    return 1
+  /** Resuming handler effects are scoped may writes on the ordinary
+   * continuation. They neither invent handler routes nor define must kills. */
+  nativehandlers: method = .int
+    arg previous = .int, block = .int, operation = .int, functionid = .int
+    r = .int; i = .int; d = .int; bit = .int; overlap = .int; matches = .int; state = .int; value = .int; targetstate = .int
+    domain = .lltargettransfer..domain; profile = dereference _profile
+    versions_ref = reference _versions; versions = dereference versions_ref
+    state = 0; r = _handlerwritefirst[functionid]
+    do while r > 0
+      if _handlerbindings[r] then do
+        if state = 0 then do
+          state = versions.transfer(previous,block,operation)
+          if state = 0 then return 0
+          _stateblock[state] = block
+        end
+        if versions.map(state,_activelocations[r],'unknown') = 0 | versions.map(state,_baselocations[r],'unknown') = 0 | versions.map(state,_slotlocations[r],'unknown') = 0 then return 0
+      end
+      do i = 1 to _nativedomains[0]
+        if charge(1) = 0 then return 0
+        if _nativedomainfunctions[i] <> functionid then iterate
+        d = _nativedomains[i]; matches = 0
+        if d = -1 | d = -2 then matches = _handlerlifetimes[r]
+        else if d > 0 then do
+          domain = profile.domain(d); bit = domain.nativebit()
+          if domain.kind() == 'component' | domain.kind() == 'context' then do
+            assembler iand overlap,bit,_handlerwritecomponents[r]; matches = overlap <> 0
+          end
+          else if domain.kind() == 'flag' then do
+            assembler iand overlap,bit,_handlerwriteflags[r]; matches = overlap <> 0
+          end
+        end
+        if matches = 0 then iterate
+        if state = 0 then do
+          state = versions.transfer(previous,block,operation)
+          if state = 0 then return 0
+          _stateblock[state] = block
+        end
+        value = versions.value('unknown',nativedomainid(d),0,0,0,0,operation)
+        targetstate = previous
+        /* P handler global views start at module backing. The ordinary entry
+         * mapping names that existing coordinate without a new identity or
+         * a nonalias claim about imported/external globals. */
+        if _regbank[r] == 'g' then targetstate = _entrystates[functionid]
+        if value = 0 | versions.write(state,targetstate,_activelocations[r],nativedomainid(d),value,1) = 0 then return 0
+      end
+      r = _handlerwritenext[r]
+    end
+    if state = 0 then return previous
+    return versions.finishtransfer(state)
+  /** Retained cold entries have unknown inherited values and mappings.
+   * The VM's delivered shell is a value on an opaque SITE, never a fresh
+   * owned BASE or an alias-disjoint physical cell. All other mappings stay
+   * unknown, so a possibly aliased write invalidates the shell normally. */
+  nativecoldentry: method = .int
+    arg block = .int, installer = .int
+    r = .int; i = .int; d = .int; state = .int; previous = .int; site = .int; value = .int; bit = .int; overlap = .int
+    source = dereference _owner; profile = dereference _profile; catalog = .llrxascatalog..catalog(); index = dereference _index
+    installed = .lltarget..record; target = .lltarget..operand; domain = .lltargettransfer..domain
+    versions_ref = reference _versions; versions = dereference versions_ref
+    f = index.blockfunction(block); previous = _entrystates[f]
+    state = versions.transfer(previous,block,installer)
+    if state = 0 | nativehavoc(state,previous,f,0,1) = 0 then return 0
+    _stateblock[state] = block
+    if installer < 1 then return versions.finishtransfer(state)
+    installed = source.at(installer)
+    ordinal = catalog.policybindingoperand(installed.opcode())
+    if ordinal < 1 | installed.procedureid() <> f then return versions.finishtransfer(state)
+    target = installed.operand(ordinal)
+    if target.kind() \== 'R' then return versions.finishtransfer(state)
+    r = reg(f,target.bank(),target.index())
+    typename = catalog.deliverytype(installed.opcode()); attributes = catalog.deliveryattributes(installed.opcode()); initializedflag = catalog.deliveryinitializedflag(installed.opcode())
+    if r < 1 | typename == '' | attributes < 1 | initializedflag = 0 then return versions.finishtransfer(state)
+    site = versions.site(_activelocations[r],installer)
+    if site = 0 | versions.map(state,_activelocations[r],'set',0,0,site) = 0 then return 0
+    do i = 1 to _nativedomains[0]
+      if charge(1) = 0 then return 0
+      if _nativedomainfunctions[i] <> f then iterate
+      d = _nativedomains[i]; if d < 1 then iterate
+      domain = profile.domain(d)
+      if domain.kind() \== 'component' & domain.kind() \== 'flag' then iterate
+      value = versions.value('write',nativedomainid(d),0,0,0,0,installer)
+      if domain.kind() == 'component' then do
+        bit = domain.nativebit()
+        if bit = catalog.componentmask('object-type') then value = nativeconstant(.lltarget..operand.string(typename as .binary),d,installer)
+        else if bit = catalog.componentmask('attribute-count') then value = nativeconstant(.lltarget..operand.integer(attributes),d,installer)
+        else if bit = catalog.componentmask('reference') | bit = catalog.componentmask('native-payload') then value = versions.value('absent',nativedomainid(d),0,0,0,0,installer)
+      end
+      else do
+        bit = domain.nativebit(); assembler iand overlap,initializedflag,bit
+        if overlap <> 0 then value = nativeconstant(.lltarget..operand.integer(0),d,installer)
+      end
+      if versions.write(state,state,_activelocations[r],nativedomainid(d),value) = 0 then return 0
+    end
+    return versions.finishtransfer(state)
   declarestates: method = .int
-    b = .int; f = .int; r = .int; i = .int; n = .int; op = .int; operation = .int; state = .int; e = .int; typed = .int; value = .int; d = .int; external = .int
+    b = .int; f = .int; r = .int; i = .int; n = .int; op = .int; operation = .int; state = .int; e = .int; typed = .int; value = .int; d = .int; external = .int; ignored = .int
     domain = .lltargettransfer..domain; edge = .lltargetcfg..edge
     index = dereference _index; cfg = dereference _cfg; source = dereference _owner; profile = dereference _profile
     versions_ref = reference _versions; versions = dereference versions_ref
-    if charge(1,source.records() * 16 + index.blocks() * 16 + cfg.edges() * 32 + _regfunction[0] * 32) = 0 then return 0
+    if charge(1,source.records() * 16 + index.blocks() * 32 + cfg.edges() * 32 + cfg.coldentries() * 16 + _regfunction[0] * 32) = 0 then return 0
     /* Location IDs precede state inventory. Active locations keep the entry
      * physical base IDs; base/slot views are separate mapping names. */
     do r = 1 to _regfunction[0]
@@ -1609,12 +1805,22 @@ analysis: class
       edge = cfg.edge(i)
       if edge.targetblock() > 0 & _scope[edge.function()] then _generictyped[index.edgeid(edge.projectedop(),edge.successorordinal())] = i
     end
+    do i = 1 to cfg.coldentries()
+      if charge(1) = 0 then return 0
+      b = cfg.projectedblock(cfg.coldentry(i)); f = index.blockfunction(b)
+      if _scope[f] = 0 then iterate
+      if _windowconeactive then do; if _windowcone[b] = 0 then iterate; end
+      _coldstates[i] = nativecoldentry(b,cfg.coldinstaller(i))
+      if _coldstates[i] = 0 then return 0
+      _coldblockcounts[b] = _coldblockcounts[b] + 1
+      _coldnext[i] = _coldblockfirst[b]; _coldblockfirst[b] = i
+    end
     /* All joins exist before transfers; backedges keep their exact ordinal. */
     do b = 1 to index.blocks()
       if charge(1) = 0 then return 0
       f = index.blockfunction(b); if f < 2 | _scope[f] = 0 then iterate
       if _windowconeactive then do; if _windowcone[b] = 0 then iterate; end
-      n = b = index.functionentry(f); e = index.firstincoming(b)
+      n = (b = index.functionentry(f)) + _coldblockcounts[b]; e = index.firstincoming(b)
       do while e > 0
         if charge(1) = 0 then return 0
         typed = _generictyped[e]; e = index.nextincoming(e)
@@ -1646,6 +1852,12 @@ analysis: class
       if _nativeblockentries[b] = 0 then iterate
       f = index.blockfunction(b); n = 0
       if b = index.functionentry(f) then do; n = 1; ignored = versions.incoming(_nativeblockentries[b],n,_entrystates[f]); end
+      i = _coldblockfirst[b]
+      do while i > 0
+        if charge(1) = 0 then return 0
+        n = n + 1; ignored = versions.incoming(_nativeblockentries[b],n,_coldstates[i])
+        i = _coldnext[i]
+      end
       e = index.firstincoming(b)
       do while e > 0
         if charge(1) = 0 then return 0
@@ -1893,6 +2105,7 @@ analysis: class
   seedcopyobservations: method = .int
     c = .int; i = .int; j = .int; r = .int; actual = .int; guard = .int; child = .int; edgeid = .int; state = .int; other = .int; at = .int; node = .int
     instruction = .lltargettransfer..instruction; edge = .lltargetcfg..edge
+    described = .lltargettransfer..domain; mask = .int; bit = .int; overlap = .int
     source = dereference _owner; profile = dereference _profile; cfg = dereference _cfg; catalog = .llrxascatalog..catalog()
     versions_ref = reference _versions; versions = dereference versions_ref
     do c = 1 to _copyoperations[0]
@@ -1941,6 +2154,14 @@ analysis: class
         if charge(1,32) = 0 then return 0
         at = _copyobservationnodes[0] + 1; _copyobservationnodes[at] = node; _copyobservationcopies[at] = c
         _copyobservationguards[at] = guard; _copyobservationedges[at] = edgeid
+      end
+      described = profile.domain(_copydomains[c]); mask = 0
+      if described.kind() == 'component' then mask = _handlerreadcomponents[r]
+      else if described.kind() == 'flag' then mask = _handlerreadflags[r]
+      bit = described.nativebit(); assembler iand overlap,mask,bit
+      if overlap <> 0 then do
+        _copycomplete[c] = 0
+        if _observing then call copywitness(_copyoperations[c],'retained-handler-observation')
       end
       do edgeid = 1 to cfg.edges()
         if charge(1) = 0 then return 0
@@ -2125,7 +2346,7 @@ analysis: class
         f = _regfunction[r]
         if _targettop[f] | _foreignentry[f] then do; _rebound[r] = 1; _targettop[f] = 1; end
       end
-      if nativecollect() = 0 | preparewindowcone() = 0 then return
+      if handlerinventory() = 0 | nativecollect() = 0 | preparewindowcone() = 0 then return
       _versions = .llirssa..persistent(_index,'rxas.persistent.v1',_worklimit - _work,_bytelimit - _bytes); _graphready = 1
       versions_ref = reference _versions; versions = dereference versions_ref
       if declarestates() = 0 | seedrequests() = 0 then return
@@ -2311,6 +2532,14 @@ analysis: class
     /* An unrequested descendant was not analyzed, never proved dead. */
     if _windowconeactive then do; if _windowcone[block] = 0 then return 1; end
     return _nativereached[block]
+  /** A sole BASE is a physical coordinate. Dynamic SITE/unknown/mixed
+   * storage may carry values, but cannot authorize public storage identity. */
+  physicalstorage: method = .int
+    arg storage = .int
+    versions_ref = reference _versions; versions = dereference versions_ref
+    if storage = 0 then return 0
+    if versions.uniquebase(storage) = 0 then return 0
+    return storage
   storageat: method = .storage
     arg operation = .int, bank = .string, number = .int, after = 0
     call run()
@@ -2321,7 +2550,9 @@ analysis: class
     if found = '' then return .storage(reference self,0,0,0,0,'rxas.ssa.binding.not.requested')
     state = found as .int; versions_ref = reference _versions; versions = dereference versions_ref
     active = versions.storage(state,_activelocations[r]); base = versions.storage(state,_baselocations[r]); slot = versions.storage(state,_slotlocations[r])
-    return .storage(reference self,active,base,_activelocations[r],slot)
+    active = physicalstorage(active); base = physicalstorage(base); slot = physicalstorage(slot)
+    entry = _activelocations[r]; if active = 0 then entry = 0
+    return .storage(reference self,active,base,entry,slot)
   componentat: method = .value
     arg operation = .int, bank = .string, number = .int, domain = .int, after = 0
     call run()
@@ -2330,7 +2561,7 @@ analysis: class
     if r = 0 | node = 0 then return .value.native(reference self,0,0,'rxas.ssa.value.not.requested')
     if reached(operation) = 0 then return .value.native(reference self,0,0,'rxas.ssa.point.unreached')
     state = endpointstate(operation,after); versions_ref = reference _versions; versions = dereference versions_ref
-    return .value.native(reference self,node,versions.storage(state,_activelocations[r]))
+    return .value.native(reference self,node,physicalstorage(versions.storage(state,_activelocations[r])))
   /** Defined captured nonnegative count, or -1 for unavailable precision.
    * Before-state equality with capture is proved from ordered canonical prefix
    * actions, exact initializer-free selection and a closed, unexposed BASE.
@@ -2377,7 +2608,11 @@ analysis: class
     arg operation = .int, bank = .string, number = .int, domain = .int, after = 0
     call run()
     if valid() = 0 | reached(operation) = 0 then return 0
-    return pointnode(operation,operationregister(operation,bank,number),domain,'active',after,0,1)
+    r = operationregister(operation,bank,number)
+    if r = 0 then return 0
+    state = endpointstate(operation,after); versions_ref = reference _versions; versions = dereference versions_ref
+    if physicalstorage(versions.storage(state,_activelocations[r])) = 0 then return 0
+    return pointnode(operation,r,domain,'active',after,0,1)
   copybindingstable: method = .int
     arg operation = .int, bank = .string, number = .int
     call run()
@@ -2407,6 +2642,8 @@ analysis: class
     if capacity.known() & literal.kind() = 'I' then clean = literal.index() = 1
     ref = pointcell(operation,r,_reference,anchor,0,edgeid); native = pointcell(operation,r,_native,anchor,0,edgeid); attributes = pointcell(operation,r,_attributes,anchor,0,edgeid)
     mask = lltargetflow..resourceabsence(live,clean,ref.presence(),native.presence(),attributes.presence(),attributes.known(),attributes.literal())
+    selected = physicalstorage(selected)
+    if selected = 0 then do; generation = 0; live = 0; mask = 0; end
     return .resource(reference self,selected,generation,live,mask)
   callbackpossibleat: method = .int
     arg operation = .int, ordinal = .int, edgeid = 0

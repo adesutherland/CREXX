@@ -60,6 +60,26 @@ natural-loop header/membership queries. It does not claim a nesting forest for
 irreducible control. `liveness(work,bytes)` supplies slot entry/exit and operation
 before/after facts, plus block-local value before/after facts.
 
+A typed `edgeprofile` can declare `putroot(block)` before sealing. The block
+belongs to that exact frozen module; `isroot(block)` checks the sealed
+declaration. `index.entryblock(block)` includes both ordinary function entries
+and these retained inputs. `index.coldentryblock(block)` identifies only the
+adapter-declared input, including when it shares the ordinary entry block; it
+returns false for an untyped index. Both queries validate the exact owner, and
+the cold query borrows its sealed profile without copying or retaining it.
+Reachability, RPO, dominance and SCC entry counting
+use all roots. An extra root has no invented predecessor from its installer or
+the ordinary entry, and that ordinary entry does not dominate its independent
+input. Adapters must supply the incoming state as well as the root: a graph
+declaration alone grants no value, binding or initialization fact. The RXAS
+persistent adapter supplies unknown interrupted state and the separately defined
+delivered-value shell described in [RXAS design](rxas-design.md).
+The generic sparse overlay adds an independent unknown input for each retained
+root/key; the typed persistent adapter uses the existing unknown-value transfer.
+A block that is both an ordinary entry and a retained root receives both inputs.
+Normal predecessors and their edge identities still join separately, so a hot
+definition cannot become the cold input's value.
+
 The definition/use index covers existing immutable IR values; slot access lists
 do not supply cross-block reaching definitions or version mutable storage.
 The shared sparse def/use and edge-labelled join **analysis overlay** is

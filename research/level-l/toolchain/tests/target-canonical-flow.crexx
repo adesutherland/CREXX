@@ -145,14 +145,10 @@ borrowed: procedure = .int
   failures = failures + check(flow.status() = 'ok','borrowed uncertainty canonical flow converges')
   if flow.status() <> 'ok' then do; say flow.message(); return failures; end
   normalized = .lltargetnormalize..change(reference target,reference flow,10000000)
-  if raw | mode = 2 then do
-    failures = failures + check(flow.complete(target.procedureid('main'),'entry-normalization') = 0 & flow.unknownreason(target.procedureid('main'),'entry-normalization') <> '','raw handlers or whole COPY retain an explicit owned-entry coverage gap')
-    failures = failures + check(normalized.status() = 'keep' & normalized.warnings() = 0,'unproved current-execution hooks publish no clears or warnings')
-    return failures
-  end
   select mode
     when 0 then failures = failures + check(flow.complete(target.procedureid('main'),'entry-normalization') & normalized.status() = 'keep' & normalized.warnings() = 0,'unknown borrowed argument does not demand an owned local clear: ' || flow.unknownreason(target.procedureid('main'),'entry-normalization'))
     when 1 then failures = failures + check(normalized.status() = 'changed' & normalized.warnings() > 0,'borrowed bank linked to an owned local still diagnoses that owned entry: ' || normalized.unknownreason(target.procedureid('main')))
+    when 2 then failures = failures + check(flow.complete(target.procedureid('main'),'entry-normalization') & normalized.complete(target.procedureid('main')) & normalized.status() = 'keep' & normalized.warnings() = 0,'transparent whole COPY transports borrowed provenance without an owned dirty-entry read')
     when 4 then do
       catalog = .llrxascatalog..catalog()
       do i = 1 to profile.domains()
@@ -235,14 +231,14 @@ calls: procedure = .int
   failures = failures + check(flow.status() = 'ok','canonical call profile converges ' || mode)
   if flow.status() = 'ok' then do
     if mode <> 0 then do
-      failures = failures + check(flow.complete(target.procedureid('main'),'entry-normalization') = 0 & flow.unknownreason(target.procedureid('main'),'entry-normalization') <> '','raw handlers or whole-COPY/host callbacks retain an explicit call coverage gap ' || mode)
+      failures = failures + check(flow.complete(target.procedureid('main'),'entry-normalization'),'normal calls and transparent COPY retain complete owned-entry coverage without implicit handler havoc ' || mode)
       normalized = .lltargetnormalize..change(reference target,reference flow,10000000)
       failures = failures + check(wordpos(normalized.status(),'keep changed') > 0,'per-procedure normalization retains a valid result with an incomplete caller ' || mode)
       if wordpos(normalized.status(),'keep changed') = 0 then return failures
       published = normalized.result(); mainid = published.procedureid('main')
-      failures = failures + check(normalized.complete(mainid) = 0 & normalized.unknownreason(mainid) <> '','unknown caller paths cannot publish an entry certificate ' || mode)
-      /* An incomplete caller cannot veto another procedure's proved clear.
-       * Its own rows and warning set must nevertheless remain unchanged. */
+      failures = failures + check(normalized.complete(mainid) & normalized.unknownreason(mainid) = '','known normal caller observations retain their entry certificate ' || mode)
+      /* Other procedures can need proved clears independently. This caller's
+       * defined actual/result requires no added NULL or warning. */
       originalmain = target.body(target.procedureid('main')); publishedmain = published.body(mainid)
       unchanged = originalmain.records() = publishedmain.records() & originalmain.locals() = publishedmain.locals()
       if unchanged then do i = 1 to originalmain.records()
@@ -253,7 +249,7 @@ calls: procedure = .int
           if originalfield.kind() <> publishedfield.kind() | originalfield.bank() <> publishedfield.bank() | originalfield.index() <> publishedfield.index() | bin2x(originalfield.bytes()) \== bin2x(publishedfield.bytes()) then unchanged = 0
         end
       end
-      failures = failures + check(unchanged,'unknown caller paths leave every caller row unchanged ' || mode)
+      failures = failures + check(unchanged,'defined normal caller values leave every caller row unchanged ' || mode)
       do i = 1 to normalized.warnings()
         warning = normalized.warning(i)
         failures = failures + check(warning.procedure() <> 'main' & flow.complete(target.procedureid(warning.procedure()),'entry-normalization'),'only independently complete procedures publish dirty-entry warnings ' || mode)
@@ -278,8 +274,10 @@ calls: procedure = .int
       failures = failures + check(literal.kind() = 'S' & literal.text() = 'already defined','any retained CALL literal is the independently authored actual')
     end
     value = flow.componentat(definedread,'r',1,stringdomain)
-    failures = failures + check(value.availability() = 'defined' & value.dirty() = 0,'closed terminal failure paths do not join a resumed dirty result')
-    failures = failures + check(flow.complete(target.procedureid('main'),'entry-normalization') & cfg.asynchronouscomplete(target.procedureid('main')),'closed entry proof retains its explicit terminal asynchronous policy: ' || flow.unknownreason(target.procedureid('main'),'entry-normalization'))
+    failures = failures + check(value.availability() = 'defined' & value.dirty() = 0,'later normal read retains the defined return without a dirty origin')
+    /* Entry proof covers authored normal/local control; implicit asynchronous
+     * scheduling is outside the accepted SHRUG contract. */
+    failures = failures + check(flow.complete(target.procedureid('main'),'entry-normalization') & cfg.localcomplete(target.procedureid('main')),'closed local control retains its owned-entry proof: ' || flow.unknownreason(target.procedureid('main'),'entry-normalization'))
     returneddirty = 0; borroweddirty = 0; directdirty = 0
     do i = 1 to flow.entryobservations()
       witness = flow.entryobservation(i)
@@ -302,9 +300,8 @@ calls: procedure = .int
   else say flow.message()
   return failures
 
-/* HELD: signal-policy correlation/return ownership is a separately selected
- * contract. Retain these original assertions for that signal increment; the
- * non-signal entry below deliberately does not claim their qualification. */
+/* A retained cold body is a scoped may-read consumer. It does not require
+ * exact installer reachability or saved-policy histories. */
 signalpolicy: procedure = .int
   failures = 0; fields = .object[]; i = .int; handlerread = .int
   policy_draft = .lltarget..draft('ambiguous.policy','fixture:ambiguous.policy',0)
@@ -330,7 +327,7 @@ signalpolicy: procedure = .int
   policy_cfg = .lltargetcfg..graph(reference policy_target,reference policy_profile)
   policy_flow = .lltargetflow..analysis(reference policy_target,reference policy_profile,reference policy_cfg,10000000)
   policy_normalized = .lltargetnormalize..change(reference policy_target,reference policy_flow,10000000)
-  failures = failures + check(policy_cfg.policycorrelationcomplete(policy_target.procedureid('main')) = 0 & policy_cfg.normalizationcomplete(policy_target.procedureid('main')),'possible local coverage preserves independent unknown policy correlation')
+  failures = failures + check(policy_cfg.coldentries() = 1 & policy_cfg.normalizationcomplete(policy_target.procedureid('main')),'retained cold-root coverage is independent of exact installer reachability')
   failures = failures + check(policy_normalized.status() = 'changed' & policy_normalized.warnings() > 0 & policy_normalized.complete(policy_target.procedureid('main')),'possible handler union preserves a finite dirty-entry may-read proof')
   do i = 1 to policy_normalized.warnings()
     warning = policy_normalized.warning(i)
@@ -443,7 +440,7 @@ integerpredicate: procedure = .int
       ignorededges = ignorededges + 1
       failures = failures + check(flow.defaultignore(delivery.id()) & flow.committedignore(delivery) = 0,'synchronous default IGNORE is handler-free without committing arithmetic')
     end
-    failures = failures + check(ignorededges > 0,'guarded arithmetic has a real synchronous default-IGNORE continuation')
+    failures = failures + check(ignorededges = 0,'ordinary arithmetic preserves conditional writes without enumerating implicit IGNORE routes')
   end
   catalog = .llrxascatalog..catalog(); guard = target.at(guarded); relation = 3
   if mode = 'zero' then relation = 5

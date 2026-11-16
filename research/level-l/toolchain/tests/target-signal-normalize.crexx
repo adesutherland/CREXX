@@ -1,4 +1,4 @@
-/* Entry-read coverage and policy correlation are independent proof families. */
+/* Entry-read coverage uses finite normal/cold roots, without policy histories. */
 options levelb
 import rxfnsb
 import llir
@@ -87,7 +87,8 @@ sample: procedure = .int
   cfg = .lltargetcfg..graph(reference target,reference profile,10000000)
   failures = failures + check(cfg.status() = 'ok','policy CFG builds ' || variant)
   if cfg.status() <> 'ok' then do; say cfg.message(); return failures; end
-  failures = failures + check(cfg.normalizationcomplete(root) & cfg.policycorrelationcomplete(root),'known named policy actions retain both local coverage and whole-path correlation ' || variant || ': normalization=' || cfg.normalizationcomplete(root) || ',correlation=' || cfg.policycorrelationcomplete(root))
+  expectedroots = 1; if variant = 1 then expectedroots = 0
+  failures = failures + check(cfg.normalizationcomplete(root) & cfg.coldentries() = expectedroots,'authored local handlers retain complete finite normal/cold coverage ' || variant)
   before = 0; inheritedhalt = 0; validationtags = 0; requestedtag = 0
   do i = 1 to cfg.edges()
     edge = cfg.edge(i)
@@ -99,8 +100,16 @@ sample: procedure = .int
       if wordpos('INVALID_SIGNAL_CODE',names) > 0 & wordpos('INVALID_ARGUMENTS',names) > 0 & edge.boundarykind() = 'instruction-self-error' & edge.role() = 'terminal' then validationtags = 1
     end
   end
-  failures = failures + check(before & inheritedhalt,'failure phases and terminal inherited alternatives are preserved ' || variant)
-  if relay > 0 then failures = failures + check(validationtags & requestedtag,'origin CFG separates requested event from terminal validation alternatives before input writes')
+  /* Implicit failure/routing alternatives are VM-owned. Explicit origin
+   * publication still has its checked profile and an outward boundary. */
+  if relay > 0 then do
+    outwardrelay = 0
+    do i = 1 to cfg.outedges(relay)
+      edge = cfg.outedge(relay,i)
+      if edge.targetblock() = 0 & edge.boundarykind() = 'authored-signal' then outwardrelay = 1
+    end
+    failures = failures + check(outwardrelay,'authored SIGNALORIGIN retains its outward boundary')
+  end
   flow = .lltargetflow..analysis(reference target,reference profile,reference cfg,10000000)
   failures = failures + check(flow.status() = 'ok','policy flow converges ' || variant)
   if flow.status() <> 'ok' then do; say flow.message(); return failures; end
@@ -131,7 +140,7 @@ sample: procedure = .int
       if edge.boundarykind() = 'inherited-signal-policy' & edge.complete() = 0 then outward = 1
       if edge.role() = 'resumed' & edge.exposure() = 'inherited' then resumed = 1
     end
-    failures = failures + check(outward & resumed & foreigncfg.exceptionalcomplete(root) = 0 & foreigncfg.policycorrelationcomplete(root),'unknown inherited destinations remain explicit while named policy correlation stays exact ' || variant)
+    failures = failures + check(foreigncfg.coldentries() = expectedroots & foreigncfg.normalizationcomplete(root),'ordinary canonical roots do not require inherited-policy destination enumeration ' || variant)
   end
   foreign = target
   failures = failures + check(cfg.matches(reference foreign,reference profile) = 0,'copied owner is not a normalization CFG owner')
