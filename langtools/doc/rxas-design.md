@@ -911,6 +911,12 @@ and literal bytes remain intact; the text reader retains its established
 ordinary-symbol normalization. This rule does not change quoted-name,
 procedure-provider or literal identity.
 
+Mandatory target publication binds every catalogue branch label through the
+same CFG label inventory, including handler registrations without normal branch
+edges. Represented normal control then checks its ordered successors against
+those resolved entries. Unresolved or foreign-procedure labels remain invalid;
+inline/cold diagnostic metadata supplies no executable-label authority.
+
 ### Declared tables in the typed target
 
 The target IR family is `rxas.target` version 3. Its control record permits

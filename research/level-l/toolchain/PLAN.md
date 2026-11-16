@@ -3417,14 +3417,165 @@ not exclusive CPU attribution. Consumers of the changed class layout must
 compile and link against one coherent version of each owning namespace;
 unchanged producer tools and unrelated packages remain reusable.
 
-Remaining cost candidates stay with their existing owners. Rich input binding
-calls `lltarget.bodydraft.reg`, which repeatedly searches accumulated module
-slots for one function/register key; a later repair must preserve mutable-owner
-validation and stable slot/descriptor identities. Flow support construction and
+**Current prioritized module — `llirssa`; mandatory validation and cleanup-entry attribution.**
+The optional body-register hint cache is withdrawn. Source/emission review,
+affected functional controls and the complete frozen request preserved its
+output, but the cumulative actual-module comparison showed no material elapsed
+improvement and increased charged storage. Its proved lookup-scaling reduction
+does not justify the added ownership/cache machinery for this elapsed-cost
+repair. Keep the two committed shared repairs; restore the previous draft
+lookup and its maintained controls. Do not select another loop repair from
+logical counters alone; the full pipeline criteria remain open.
+
+The diagnostic separates ordinary input preparation and a bounded cleanup
+prefix. Use the maintained lossless generic IR
+binary boundary to retain the complete module tables, pool and provenance;
+reconstruct and validate the target before selecting every procedure in the
+original order. The reconstructed owner is fresh and excludes draft-only
+reservation/cache charges, so its input ledger and timing are not the original
+end-to-end comparator. Keep ordinary request ceilings except for an explicit
+diagnostic cleanup work allowance; expected work refusal must return normally.
+Fresh target validation is a material measured owner. The initial cleanup
+probe reached its watchdog before returning, so it establishes neither a
+cleanup frontier nor a hang. A work allowance does not bound owner copying
+or otherwise uncharged entry preparation in wall time. The selected follow-up
+uses scratch-only coarse clocks and flushed markers around validation scans
+and indexes, cleanup owner copies, code observation and initial facts. Keep
+the complete input, algorithms, allowances and single facts call unchanged;
+reuse unchanged packages after checking metadata and external-call boundaries.
+This identifies actual validation reentry and completed phase cost without
+per-record probes or a new native sampler. Remove the scratch instrumentation
+after diagnosis. The diagnostic retains the frozen hint-candidate packages for
+input continuity; that does not retain the withdrawn product change or make
+its timings the next candidate's end-to-end comparator. Only a materially
+informative prefix justifies a bounded
+existing-VM timing profile. That profiler reports instrumented wall time and
+includes its own overhead; it cannot establish ordinary whole-run CPU shares.
+No full corpus or uncalibrated hour-long profile is selected.
+
+**Mandatory-label repair — locally qualified.**
+The ordinary coarse probe attributes the material validation cost to the second
+record scan, which repeatedly searches all records for each branch symbol.
+Consolidate that existing duty in `cfgcheck`'s canonical label inventory. The
+weakest fact is one current-function canonical-name/entry row, followed by the
+existing ordered successor check for represented normal control. Every catalogue
+branch operand must resolve before negative-arity exits: SIGBR, SIGCALLBR and
+SIGBRV name required cold labels while remaining lexical fallthrough. Keep
+table binding/case/miss handling, module-wide folded duplicate rejection, owner
+checks, complete input validation and incomplete-control classification.
+Canonical opcode/signature validation still precedes CFG; inline/cold builders
+do not follow executable branch destinations. Gate successor reads with a
+nested finite-arity condition, not an eagerly evaluated boolean expression.
+
+Remove the redundant all-record branch scan and its performed-work charge;
+retain the existing CFG lookup charge and fund the additional nonnormal label
+checks. No new index, fact family, cache, public API, allowance change or other
+binding optimization is selected. The independent target accepts a mixed-case
+local label, requires a handler's cold label without creating a normal edge,
+rejects folded duplicates module-wide and rejects a foreign-function label.
+Coordinator and independent pre-edit source/contract review are clear. Extend
+the maintained target-CFG fixture only for a missing nonnormal label without
+inline metadata and a decoded branch naming an existing foreign-function label.
+Independent source/RXAS review and the affected normal CFG/signal/cold/table
+controls pass, including both new negatives. The exact saved IR validates with
+a material reduction in ordinary validation time. The complete frozen `llirssa`
+request also completes materially faster and preserves the exact output image;
+its whole-run comparison includes the two previously committed shared repairs.
+Public metadata matches the reusable prepared owners; no full corpus, mode
+matrix or native rebuild was needed. This closes the bounded label-validation
+increment, not CIR-BAC03/04 or the parallel optional-effort proposal.
+
+Remaining cost candidates stay with their existing owners. Flow support construction and
 borrowed-write enumeration remain with `lltargetflow`; their concrete foreign,
 global and nonowned support duties cannot be pruned by a function-only index.
+The completed full-width cleanup prefix also establishes a material initial-facts
+cost before the projected flow admits registers or solves point states. Its
+scope-preparation refusal includes conservative lookup precharges, not measured
+procedure visits. The next causal split must distinguish canonical profile,
+operational CFG, structural inventories/windows and projected point preparation;
+a nested scope timer is part of the last phase, not an additive CPU share.
+After committing the label repair, select that bounded scratch-only split on
+the same exact saved IR and current coherent packages. Keep the complete module,
+single existing calls, ordinary work/byte ceilings and expected natural work
+refusal; use only coarse local clocks/markers and no product instrumentation.
+Inspect the source/probe diff and external-call boundaries before the run. No
+further preparation repair is selected until the completed phases identify its
+actual owner and duty; public API changes retain their decision gate.
 Select further edits from the remaining matched phase/observer evidence, then
 qualify each coherent repair before advancing by module divergence priority.
+
+**CIR-BSTEP04 optional-effort proposal — design reviewed; implementation unapproved.**
+Adrian requested a parallel review of practical bounded/anytime optimization.
+The useful first increment is an explicit best-effort completion policy around
+existing validated cleanup checkpoints, after reducing unnecessary work. It is
+not a replacement for the current cost repairs or a change to defaults,
+numeric optimization levels, public options or CIR-BAC03/04 acceptance.
+
+1. **Mandatory floor.** Parsing, binding, input/metadata/control validation and
+   final encoding/publication remain required. Slow branch-label validation
+   needs an algorithm repair; it cannot become UNKNOWN. The ordinary physical
+   assembler OFF route can bypass an optional rich model, whereas the text
+   service's `none` engine still prepares that model. Fallback requires valid
+   physical admission, not reinterpretation of a malformed-input result.
+2. **Atomic checkpoints first.** Retain the original module and advance a
+   checkpoint only after a complete rewrite batch passes its semantic gates,
+   metadata closure and `render`/`draft.finish` validation. Structural validity
+   alone does not establish equivalence. Optional exhaustion discards pending
+   edits; it may retain that completed checkpoint. Track committed changes
+   separately from pending changes and invalidate prior-revision fact authority.
+   Current strict cleanup instead returns the original on refusal; preserve it.
+3. **No unfinished proofs.** Initially treat existing analysis producers as
+   atomic. Only independently complete structural facts or facts with a fully
+   settled dependency closure may survive; intermediate bottom/optimistic state
+   is not proof. Scope unavailable precision to its dependent fact/root/body/
+   consumer while preserving alias, lifetime, conditional-write, ignored-failure,
+   numeric and authored cold-handler duties. Stronger-projection refusal that
+   preserves already frozen point facts is an existing ownership precedent,
+   not permission to reset arbitrary failed solvers. Resumption and partial
+   fixed-point salvage remain outside the first increment.
+4. **Cumulative optional effort.** One work/byte allowance must include optional
+   discovery, copies, profiles, CFG preparation, proof, rebuilds and retained
+   checkpoints. Mandatory input/output allowances remain explicit. Child owners
+   debit the same remaining allowance, including refusals; no hidden refill,
+   per-query reset or retry that repeats preparation. Cheap candidate discovery
+   precedes expensive facts; stable bounded shares may improve fairness only
+   while reusing exact-revision premises under the global allowance.
+5. **Spending decisions are not proofs.** No eligible candidates, repeated
+   UNKNOWN from the same dependency, poor proof yield, excessive state/alias
+   fanout and low potential savings can stop further effort. The algorithm owns
+   these cheap decisions; the passive observer only reports them. Keep distinct
+   typed reasons for unpromising work, work/deadline/byte exhaustion, unsupported
+   precision, invalid input and implementation error. Existing broad `unknown`
+   exception or `invalid` unsupported-profile classifications are insufficient
+   authority for successful fallback. Stale premises, mandatory failures and
+   implementation errors remain failures; cancellation keeps inherited handling.
+6. **Deadline decision gate.** Deterministic work/bytes remain the reproducible
+   baseline. A future monotonic deadline can be checked at amortized safe points,
+   but long copies/constructors need bounded chunks before a hard latency promise
+   is credible. Mandatory validation/output is an unavoidable floor; logical
+   bytes are not RSS. The current ordinary source-language time API does not
+   promise monotonic elapsed wall time; a deadline also needs a reviewed clock
+   contract rather than treating `time('US')` or CPU time as that authority.
+   Observer overhead can move an elapsed cutoff and change
+   optimization amount, so deadline mode needs an explicit exception to strict
+   ON/OFF decision equivalence or a deterministic replayed cutoff. Do not change
+   that contract silently or use the observer as scheduler.
+7. **Finite qualification and decisions.** Select the completion/checkpoint and
+   typed-stop contract before implementation; named effort presets, time limits
+   and numeric-level mappings remain unapproved. Reuse independent handwritten
+   targets across small/medium/large deterministic effort, with cuts before
+   preparation, during proof, after a validated batch and before publication.
+   Check stale/lifecycle/negative cases, quota continuity, prior-result and
+   destination preservation, and required runtime/diagnostic behavior. Enough
+   effort must retain the confirmed SHRUG cleanup gains; universal unchanged
+   fallback is not qualification. Successful partial output must disclose its
+   stop reason and must not claim completed optimization.
+
+Primary precedents are [MLIR's best-effort canonicalizer](https://mlir.llvm.org/docs/Canonicalization/#general-design),
+[LLVM Attributor's pessimistic handling of unfinished dependent facts](https://llvm.org/doxygen/Attributor_8cpp_source.html#l02301)
+and [GCC's bounded alias queries](https://gcc.gnu.org/onlinedocs/gccint/General-Parameters.html#index-sccvn-max-alias-queries-per-access).
+They support conservative local fallback in existing owners, not a new solver
+framework or publication of current unfinished Level L states.
 
 <a id="coherent-level-l-baseline-review"></a>
 

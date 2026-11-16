@@ -81,7 +81,7 @@ shapes: procedure = .int
   failures = 0; i = .int; direct = .int; falseexit = .int; trueexit = .int; sourceid = .int; traceid = .int
   aliasid = .int; labelid = .int; tailid = .int; clearid = .int; backward = .int; backexit = .int
   falsebranch = .int; dualbranch = .int; samebranch = .int; exitid = .int; cleartail = .int; edge = .int
-  statusbranch = .int; statusfall = .int
+  statusbranch = .int; statusfall = .int; attribute = .int; foreignconstant = .int
   headid = .int; loadid = .int; addid = .int; endret = .int
   original = .lltarget..module; restored = .lltarget..module; rejected = .lltarget..module
   draft = .lltarget..draft; root = .lltarget..bodydraft; leaf = .lltarget..bodydraft
@@ -190,6 +190,14 @@ shapes: procedure = .int
   failures = failures + check(body.endobservations() = 0 & item.addressid() = 0,'a harmless trailing metadata clear is not a register observation')
   decoded = llir..loadbinary(contract,image); restored = .lltarget..module(decoded)
   failures = failures + check(restored.valid(),'decoded direct CFG verifies independently')
+  /* The one-label vector is valid generic data, but main's real label cannot
+   * bind backward's branch. Loading bypasses the draft cursor's name checks. */
+  attribute = store.get(3,backward,10) + 3
+  foreignconstant = store.get(11,store.get(3,aliasid,10) + 3,4)
+  damaged = tablefield(image,11,attribute,4,foreignconstant); decoded = llir..loadbinary(contract,damaged)
+  failures = failures + check(decoded.error() = '','a foreign-function branch symbol remains well-formed generic IR')
+  rejected = .lltarget..module(decoded)
+  failures = failures + check(rejected.valid() = 0 & rejected.records() = 0 & rejected.error() == 'LL_TARGET_BINDING: unresolved branch label Taken_Alias','mandatory target validation rejects a real label owned by another function')
   op = graph.operation(direct); edge = store.get(3,direct,8)
   damaged = tablefield(image,7,edge,1,op.successor(2)); decoded = llir..loadbinary(contract,damaged)
   failures = failures + check(decoded.error() = '','wrong same-function edge remains structurally well-formed generic IR')
@@ -227,11 +235,12 @@ shapes: procedure = .int
 
 malformed: procedure = .int
   failures = 0; variant = .int; ignored = .int; result = .lltarget..module; name = .string
-  do variant = 1 to 3
+  do variant = 1 to 4
     draft = .lltarget..draft('cfg.invalid.' || variant,'fixture:cfg.invalid',0)
     at = draft.synthetic('malformed label is validation failure, not policy keep')
     root = draft.procedure('main',0,at)
     if variant = 1 | variant = 3 then ignored = namedlabel(root,'duplicate',at)
+    else if variant = 4 then ignored = two(root,'sigbr',.lltarget..operand.symbol('missing'),.lltarget..operand.string('OTHER' as .binary),at)
     else ignored = one(root,'br',.lltarget..operand.symbol('missing'),at)
     ignored = one(root,'ret',.lltarget..operand.integer(0),at)
     if variant = 1 | variant = 3 then do
@@ -242,6 +251,7 @@ malformed: procedure = .int
     end
     result = draft.finish()
     failures = failures + check(result.valid() = 0 & result.records() = 0 & pos('label',lower(result.error())) > 0,'duplicate/module-wide or missing label is invalid ' || variant)
+    if variant = 4 then failures = failures + check(result.error() == 'LL_TARGET_BINDING: unresolved branch label missing','a fallthrough handler installation requires its cold label without inline metadata')
   end
   return failures
 

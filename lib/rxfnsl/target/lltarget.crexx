@@ -1553,11 +1553,12 @@ cfgcheck: class
         if tableslot > 0 then arity = _tablecounts[tableslot] + 1
         if arity = -1 then do
           if op.name() <> 'rxas.target.record' | op.successors() <> 0 then do; _error = 'LL_TARGET_CFG: fallthrough instruction edges'; return; end
-          iterate
         end
-        if op.name() <> 'rxas.target.control' | op.successors() <> max(0,arity) then do; _error = 'LL_TARGET_CFG: canonical control arity'; return; end
-        if store.get(2,b,3) <> id then do; _error = 'LL_TARGET_CFG: control instruction is not last in its block'; return; end
-        if arity = -2 then do; _complete[f] = 0; iterate; end
+        else do
+          if op.name() <> 'rxas.target.control' | op.successors() <> max(0,arity) then do; _error = 'LL_TARGET_CFG: canonical control arity'; return; end
+          if store.get(2,b,3) <> id then do; _error = 'LL_TARGET_CFG: control instruction is not last in its block'; return; end
+          if arity = -2 then _complete[f] = 0
+        end
         ordinal = 0
         if tableslot > 0 then do
           do j = 1 to _tablecounts[tableslot]
@@ -1568,6 +1569,8 @@ cfgcheck: class
           end
           ordinal = _tablecounts[tableslot]
         end
+        /* Cold handler labels must bind even when installation has only
+         * lexical fallthrough. Normal edges use the same resolved entry. */
         do operand = 1 to item.operands()
           if work < 1 then do; _error = 'LL_RESOURCE_LIMIT: target.cfg work'; return; end
           work = work - 1
@@ -1582,8 +1585,11 @@ cfgcheck: class
             if _names[j] == name & _bodies[j] = f then found = j
           end
           if found = 0 then do; _error = 'LL_TARGET_BINDING: unresolved branch label ' || field.text(); return; end
-          if op.successor(ordinal) <> _entries[found] then do; _error = 'LL_TARGET_CFG: branch edge disagrees with label'; return; end
+          if arity >= 0 then do
+            if op.successor(ordinal) <> _entries[found] then do; _error = 'LL_TARGET_CFG: branch edge disagrees with label'; return; end
+          end
         end
+        if arity < 0 then iterate
         if normalfallthrough(item.opcode()) | tableslot > 0 then do
           if nextgroup[b] = 0 | op.successor(ordinal + 1) <> nextgroup[b] then do; _error = 'LL_TARGET_CFG: conditional fallthrough edge'; return; end
           if firstmachine[nextgroup[b]] = 0 then do
@@ -2549,9 +2555,9 @@ preparemodule: procedure = .void
   i = .int; j = .int; k = .int; fn = .int; slot = .int
   found = .int; n = .int; size = .int; cost = .int; index = .int
   position = .int; payloadbytes = .int
-  bits = .binary; vector = .binary; bank = .string; signature = .string; labelkey = .string
+  bits = .binary; vector = .binary; bank = .string; signature = .string
   item = .record; declaration = .record; op = .llir..opview
-  field = .operand; imported = .operand; label = .operand
+  field = .operand; imported = .operand
   trace_source = .operand; trace_bank = .operand; trace_value = .operand
   encoding = .llsource..prepared
   do
@@ -2761,25 +2767,6 @@ preparemodule: procedure = .void
           end
         end
         if found = 0 then _error = 'LL_TARGET_BINDING: unresolved procedure ' || field.text()
-        if _error <> '' then return
-      end
-      if item.kind() = 'instruction' & catalog.branch(item.opcode(),j) then do
-        found = 0
-        work = work - field.length()
-        if work < 0 then do; _error = 'LL_RESOURCE_LIMIT: target.binding work'; return; end
-        labelkey = llrxas..symbolkey(field.text())
-        do k = 1 to _records[0]
-          work = work - 1
-          if work < 0 then do; _error = 'LL_RESOURCE_LIMIT: target.binding work'; return; end
-          declaration = .record(graph_ref,_records[k])
-          if declaration.kind() = 'label' & declaration.procedureid() = item.procedureid() then do
-            label = declaration.operand(1)
-            work = work - label.length()
-            if work < 0 then do; _error = 'LL_RESOURCE_LIMIT: target.binding work'; return; end
-            if llrxas..symbolkey(label.text()) == labelkey then found = 1
-          end
-        end
-        if found = 0 then _error = 'LL_TARGET_BINDING: unresolved branch label ' || field.text()
         if _error <> '' then return
       end
     end
