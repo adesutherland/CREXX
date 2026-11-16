@@ -7,6 +7,23 @@ say "RXPA Native Payload Tests"
 
 call native_payload_reset
 
+/* The public SDK setter must be the first payload admission on this thread;
+ * earlier COPY operations must not mask a missing setter admission mark. */
+if retire_private_payload() \= 7 then do
+    say 'retired private payload call returned an unexpected value'
+    return 1
+end
+if native_payload_finalizers() \= 1 then do
+    say 'retired private payload was not finalized at return; actual=' || native_payload_finalizers()
+    return 1
+end
+if retire_private_payload() \= 7 | native_payload_finalizers() \= 2 then do
+    say 'reused private frame did not finalize its payload once'
+    return 1
+end
+
+call native_payload_reset
+
 payload = native_payload_make(77)
 copy = payload
 
@@ -41,20 +58,6 @@ end
 call native_payload_clear copy
 if native_payload_finalizers() < 2 then do
     say 'native payload finalizer was not called for copied payload'
-    return 1
-end
-
-call native_payload_reset
-if retire_private_payload() \= 7 then do
-    say 'retired private payload call returned an unexpected value'
-    return 1
-end
-if native_payload_finalizers() \= 1 then do
-    say 'retired private payload was not finalized at return'
-    return 1
-end
-if retire_private_payload() \= 7 | native_payload_finalizers() \= 2 then do
-    say 'reused private frame did not finalize its payload once'
     return 1
 end
 
@@ -108,8 +111,9 @@ physical_frame_controls: procedure expose PHYSICAL_FRAME_CONTROL
 /* These assertions inspect physical return/unwind retirement, so retain real
  * calls in both compiler modes using the existing exposed-control pattern. */
 retire_private_payload: procedure = .int expose PHYSICAL_FRAME_CONTROL
+    /* Keep one owned payload: a by-value ID query would create another owner.
+     * Factory and copied-value integrity are checked independently above. */
     private_payload = native_payload_make(101)
-    if native_payload_id(private_payload) \= 101 then return 0
     return 7
 
 return_private_payload: procedure = .binary expose PHYSICAL_FRAME_CONTROL

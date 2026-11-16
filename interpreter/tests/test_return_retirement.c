@@ -294,17 +294,23 @@ static void check_terminal_retirement(const char *path) {
 
 int main(int argc, char **argv) {
     if (argc != 2) return 2;
+    CHECK(!rxvm_native_payload_scan_required());
     rxvm_addfunc(seed, "returnretirement.seed", "b", ".void", "");
     check_references(argv[1], "returnretirement.identity");
     check_references(argv[1], "returnretirement.localref");
     check_references(argv[1], "returnretirement.globalref");
     check_references(argv[1], "returnretirement.relayref");
     check_nested_reference(argv[1]);
+    CHECK(!rxvm_native_payload_scan_required());
     check_borrowed_return(argv[1]);
+    /* The test's setter and the VM's free_frame share one TLS certificate.
+     * Destroying its first payload-bearing context must not reset it. */
+    CHECK(rxvm_native_payload_scan_required());
     check_retirement(argv[1], 0);
     check_retirement(argv[1], 1);
     check_retirement(argv[1], 2);
     check_terminal_retirement(argv[1]);
+    CHECK(rxvm_native_payload_scan_required());
     printf("RETURN_RETIREMENT|failures=%d\n", failures);
     return failures ? 1 : 0;
 }

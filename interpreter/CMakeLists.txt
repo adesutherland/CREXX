@@ -2362,7 +2362,7 @@ set_tests_properties(counted_call_snapshot PROPERTIES TIMEOUT 30
 
 add_executable(test_retired_native_payload EXCLUDE_FROM_ALL
         tests/test_retired_native_payload.c)
-target_link_libraries(test_retired_native_payload PRIVATE rxbvml)
+target_link_libraries(test_retired_native_payload PRIVATE rxbvml Threads::Threads)
 target_compile_definitions(test_retired_native_payload PRIVATE NTHREADED=1)
 target_include_directories(test_retired_native_payload PRIVATE
         . ./rxvmplugin ./rxvml ../assembler ../binutils/include ../rxpa

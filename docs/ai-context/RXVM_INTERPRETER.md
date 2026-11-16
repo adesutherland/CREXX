@@ -1787,7 +1787,8 @@ source offset and overwrite it with `-1`, `0`, or `1`.
 actual byte count read, not a C item count.
 
 On frame retirement, the VM scans owned local backing, `a0`, and owned
-attribute backing and finalizes any native payloads still carrying a finalizer.
+attribute backing when the execution thread has admitted a native payload ops
+descriptor, and finalizes any payloads still carrying a finalizer.
 It leaves other dirty components and reusable storage intact. Transferred
 return values have a new owner before this scan; incoming `a1+` arguments,
 globals and foreign private bindings remain borrowed and are not scanned as
@@ -1795,6 +1796,17 @@ callee-owned storage. A payload is finalized once when its ownership ends.
 Programs and provider hooks must not use incidental cleanup timing to order
 program work: an optimizer can change when a value is last retained or moved.
 Explicit value operations retain their documented effects and ordering.
+
+One private thread-local admission bit skips only those payload-scan loops
+while no native ops descriptor has entered that thread. Setters, receiving
+COPY/BCOPY paths and custom copy hooks mark every non-null descriptor, including
+one without a finalizer. The bit never resets on payload release, frame reuse,
+context teardown or worker changes; the first admission permanently restores
+the existing scan on that thread. Owner-local MOVE retains that history, and
+ordinary external arguments are copied on entry. Supported contexts and worker
+arenas remain bound to their owning thread; any future raw cross-thread value
+ingress must invalidate the certificate. Signal, reference, invocation and
+other frame cleanup still execute on every retirement.
 
 Native payload finalizers are last-resort resource cleanup. Their execution
 point and Rexx execution context are unspecified: an optimization may retain

@@ -279,3 +279,53 @@ fixture corrections (FORTRAN collection input and RexxScript dotted stem).
 AC-01–09 closed for that bounded repair. This does not establish a new sanitizer,
 release or platform result. Raw samples and the completed review worklist are
 removed; the lifecycle harness and regression sources remain reproducible.
+
+## VM-FINALIZER-SCAN-01 — selected TLS admission gate
+
+Adrian selected this bounded native repair and accepted its first matched
+ordinary profiling-off Release improvement for the selected call-heavy
+workload. Retain the implementation; directly affected native and public
+embedding controls complete bounded local source/functional qualification. The
+[toolchain plan](../research/level-l/toolchain/PLAN.md) owns the separate Level L
+two-generation/profile checkpoint; native scan savings do not resolve its FLOW
+logical-byte refusal or authorize a larger analysis cap.
+
+Retain one never-reset thread-local latch with one native data owner. Shared
+setters and existing rare native payload COPY/BCOPY and hook branches mark
+admission of any operations descriptor, including one whose current finalizer
+is null. A false latch certifies that native payload operations have never
+entered that thread; `free_frame` may then skip only its owned-local and `a0`
+payload scans. The first admission permanently enables the original scan for
+that thread, even after the last payload is cleared. It is a conservative
+optimization certificate, not observable VM state or an ownership count.
+
+The reviewed alternatives are:
+
+- **Status quo:** retain unconditional recursive scans. This remains the
+  conservative fallback after native descriptor admission.
+- **Worker sticky flag:** exact allocator-owner lookup does not identify
+  interior frame values or attribute-array elements. A conservative unattributed
+  fallback is sound but broadens contamination; owner indexing is outside the
+  minimal candidate.
+- **Per-frame flags, live counts or generations:** these can recover precision
+  after native payloads occur, but require ownership propagation, balancing or
+  clean-entry and transfer proofs. Their extra state and cost are not selected.
+- **TLS sticky admission:** selected because current raw MOVE is owner-local,
+  ordinary cross-worker transfer materializes receiver-owned values, and rare
+  payload installation/copy paths can record admission without new dispatch,
+  scalar, MOVE or attribute-loop tracking. Unknown whole-block ingress must
+  retain fallback rather than be treated as clean.
+
+Keep signal policy/unwind, reference lifetimes, invocation cleanup and other
+frame retirement work unconditional. Preserve once-only native cleanup and
+existing finalizer timing semantics. No ABI, ISA, value/frame layout or ownership
+change is selected. A thread that admits a native descriptor loses this fast
+path for the rest of its lifetime; the accepted benefit remains workload-specific.
+
+Focused admission/retirement and public embedding correctness, source review
+and the mandatory first Release verdict are complete for the selected local
+scope. Adrian authorized continuation with the separately owned Level L state
+compaction. Broad performance, platform and sanitizer campaigns are not
+implied. The accepted result establishes neither general throughput, platform,
+sanitizer or release qualification nor completion of the Level L
+two-generation/profile checkpoint.

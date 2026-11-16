@@ -1422,6 +1422,7 @@ RX_INLINE int set_native_payload(value *v,
                                  const rxvm_native_payload_ops *ops,
                                  unsigned int flags) {
     if (!v) return -1;
+    rxvm_native_payload_note_ops(ops);
 
     if (v->reference_payload) rxvm_reference_value_release_payload(v);
     clear_binary_payload(v);
@@ -1456,6 +1457,7 @@ RX_MOSTLYINLINE void copy_value(value *dest, value *source) {
     }
 
     if (rxvm_value_native_ops(dest) || rxvm_value_native_ops(source)) {
+        rxvm_native_payload_note_ops(rxvm_value_native_ops(source));
         clear_binary_payload(dest);
     }
 
@@ -1799,6 +1801,7 @@ RX_INLINE void copy_const_string_component(value *dest,
 
 /* Copy binary payload only. Public/compiler/library status flags are not copied. */
 RX_INLINE void copy_binary_value(value *dest, value *source) {
+    const rxvm_native_payload_ops *ops;
     if (dest == source) return;
 
     RXVM_PROFILE_RECORD_VALUE(RXVM_PROFILE_VALUE_BINARY_COPY, source);
@@ -1806,11 +1809,15 @@ RX_INLINE void copy_binary_value(value *dest, value *source) {
     if (dest->reference_payload) rxvm_reference_value_release_payload(dest);
     if (rxvm_value_native_ops(dest)) clear_binary_payload(dest);
 
-    if (rxvm_value_native_ops(source) &&
-        rxvm_value_native_ops(source)->copy) {
-        rxvm_native_payload_copy_call(rxvm_value_native_ops(source), dest, source);
+    ops = rxvm_value_native_ops(source);
+    if (ops) {
+        rxvm_native_payload_note_ops(ops);
+        if (ops->copy) {
+            rxvm_native_payload_copy_call(ops, dest, source);
+            return;
+        }
     }
-    else if (source->binary_length) {
+    if (source->binary_length) {
         if (prep_binary_buffer(dest, source->binary_length) != 0) abort();
         memcpy(dest->binary_value, source->binary_value, dest->binary_length);
         dest->native_payload_ops = source->native_payload_ops;

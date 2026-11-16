@@ -5128,13 +5128,15 @@ RX_INLINE void free_frame(stack_frame *frame) {
     /* Return results have already been assigned to their destination.
      * Only the frame's own backing is retired here; globals, foreign private
      * bindings and incoming argument pointers remain with their owners. */
-    for (i = 0; i < (size_t)rxvm_owned_local_count(frame->procedure); i++) {
-        finalize_retired_native_payloads(frame->baselocals[i]);
+    if (rxvm_native_payload_scan_required()) {
+        for (i = 0; i < (size_t)rxvm_owned_local_count(frame->procedure); i++) {
+            finalize_retired_native_payloads(frame->baselocals[i]);
+        }
+        a0_index = (size_t)frame->procedure->locals +
+                   (frame->procedure->binarySpace ?
+                    (size_t)frame->procedure->binarySpace->globals : 0);
+        finalize_retired_native_payloads(frame->baselocals[a0_index]);
     }
-    a0_index = (size_t)frame->procedure->locals +
-               (frame->procedure->binarySpace ?
-                (size_t)frame->procedure->binarySpace->globals : 0);
-    finalize_retired_native_payloads(frame->baselocals[a0_index]);
     /* Add to free list */
     frame->prev_free = *(frame->procedure->frame_free_list);
     *(frame->procedure->frame_free_list) = frame;
