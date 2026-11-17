@@ -297,6 +297,37 @@ findprocedure: procedure = .int
   end
   return 0
 
+/** The validator needs exact membership, independently of import placement
+ * and without treating an external export spelling as an internal name. */
+bindingnames: procedure = .void
+  arg owner = reference .llir..module, headers_ref = reference .int[], imports_ref = reference .int[], expose names = .string[]
+  headers = dereference headers_ref; imports = dereference imports_ref
+  declaration = .record; field = .operand; i = .int
+  do i = 1 to headers[0]
+    declaration = .record(owner,headers[i]); field = declaration.operand(1)
+    names[i] = field.text()
+  end
+  do i = 1 to imports[0]
+    declaration = .record(owner,imports[i]); field = declaration.operand(1)
+    names[names[0] + 1] = field.text()
+  end
+  ignored = arraysort(names)
+  return
+
+bindingpresent: procedure = .int
+  arg names_ref = reference .string[], name = .string
+  names = dereference names_ref
+  low = 1; high = names[0]; mid = .int; equal = .int; earlier = .int
+  do while low <= high
+    mid = low + ((high - low) <idiv> 2)
+    assembler seq equal,name,names[mid]
+    if equal then return 1
+    assembler slt earlier,name,names[mid]
+    if earlier then high = mid - 1
+    else low = mid + 1
+  end
+  return 0
+
 namesafe: procedure = .int
   arg text = .string, empty = 0
   if text = '' then return empty
@@ -2639,8 +2670,8 @@ preparemodule: procedure = .void
   found = .int; n = .int; size = .int; cost = .int; index = .int
   position = .int; payloadbytes = .int
   bits = .binary; vector = .binary; bank = .string; signature = .string
-  item = .record; declaration = .record; op = .llir..opview
-  field = .operand; imported = .operand
+  item = .record; op = .llir..opview
+  field = .operand
   trace_source = .operand; trace_bank = .operand; trace_value = .operand
   encoding = .llsource..prepared
   do
@@ -2663,6 +2694,10 @@ preparemodule: procedure = .void
   descriptor = 0
   slotfn = .int[]; slotbank = .string[]; slotindex = .int[]
   headerfn = .int[]; localcount = .int[]; type = contract.type('rxas.target.cell')
+  importrows = .int[]; bindings = .string[]; bindingready = 0
+  namebytes = 0; namewidth = 0; namedepth = 0
+  count = .int; extent = .int; scratch = .int; width = .int
+  kind = .string; operandkind = .string; spelling = .string; qualified = .int
   do i = 1 to _graph.operations()
     resource_debit = 1; if resource_debit < 0 | work < resource_debit - 9223372036854775807 - 1 then do; _error = 'LL_REPRESENTATION_LIMIT: target work balance'; return; end; work = work - resource_debit
     if (0 > work) then do
@@ -2739,8 +2774,8 @@ preparemodule: procedure = .void
     end
     shape = recordshape(item)
     if shape <> '' then do; _error = 'LL_TARGET_RECORD: ' || shape; return; end
-    fn = item.procedureid()
-    if item.kind() = 'procedure' then do
+    fn = item.procedureid(); kind = item.kind()
+    if kind == 'procedure' then do
       if fn > _graph.functions() | headerfn[fn] <> 0 then do; _error = 'LL_TARGET_OWNER: procedure/header mismatch'; return; end
       name = item.operand(1); number = item.operand(2); function_view = _graph.function(fn)
       if name.text() <> function_view.name() | store.get(2,op.blockid(),1) <> 1 then do; _error = 'LL_TARGET_OWNER: procedure identity'; return; end
@@ -2750,6 +2785,14 @@ preparemodule: procedure = .void
       _error = 'LL_TARGET_OWNER: record/function mismatch'; return
     end
     else if fn > 1 then _bodycounts[fn] = _bodycounts[fn] + 1
+    if kind == 'procedure' | kind == '.import' then do
+      /* The checked PL/PIL/PILI shape has a first operand. Account its
+       * encoded key length without decoding import names out of order. */
+      size = <at..u32>(28) vector
+      if size > 9223372036854775807 - namebytes then do; _error = 'LL_REPRESENTATION_LIMIT: target binding names'; return; end
+      namebytes = namebytes + size; namewidth = max(namewidth,size)
+      if kind == '.import' then importrows[importrows[0] + 1] = i
+    end
   end
   if descriptor <> 1 then _error = 'LL_TARGET_SCHEMA: expected one module descriptor'
   if _error <> '' then return
@@ -2776,7 +2819,7 @@ preparemodule: procedure = .void
     if (0 > work) then do
       if lllimits..admit('lltarget.work',work,0) = 0 then do; _error = 'LL_RESOURCE_LIMIT: target.body inventory work'; return; end
     end
-    item = .record(graph_ref,_records[i])
+    item = .record(graph_ref,_records[i]); kind = item.kind()
     signature = ''
     if item.procedureid() > 1 & headerfn[item.procedureid()] = 0 then do; _error = 'LL_TARGET_OWNER: missing procedure'; return; end
     fn = item.procedureid()
@@ -2833,49 +2876,59 @@ preparemodule: procedure = .void
       if (0 > work) then do
         if lllimits..admit('lltarget.work',work,0) = 0 then do; _error = 'LL_RESOURCE_LIMIT: target.validation work'; return; end
       end
-      field = item.operand(j)
-      signature = signature || field.kind()
-      if field.kind() = 'R' then do
+      field = item.operand(j); operandkind = field.kind()
+      signature = signature || operandkind
+      if operandkind == 'R' then do
         slot = field.slotid(); fn = item.procedureid()
         if slot < 1 | slot > store.count(5) then _error = 'LL_TARGET_REGISTER: invalid L slot'
         else if slotfn[slot] <> fn | field.procedureid() <> fn | slotbank[slot] <> field.bank() | slotindex[slot] <> field.index() then _error = 'LL_TARGET_OWNER: register/descriptor mismatch'
         else if (field.bank() = 'r' & field.index() >= localcount[fn]) | (field.bank() = 'g' & field.index() >= _globals) then _error = 'LL_TARGET_REGISTER: bank bounds'
         if _error <> '' then return
       end
-      if field.kind() = 'L' | field.kind() = 'P' then do
+      if operandkind == 'L' | operandkind == 'P' then do
         /* Metadata markers are symbols in one validated record role, not
          * executable labels or procedure identifiers. recordshape already
          * checked their exact form/marker against the shared owner. */
-        if field.kind() = 'L' & item.kind() = '.meta' then nop
-        else if field.kind() = 'P' & item.kind() = 'instruction' & qualifiedprocedure(field.text()) then nop
-        else if namesafe(field.text(),item.kind() = 'procedure' & j = 3) = 0 then _error = 'LL_TARGET_NAME: unsupported identifier spelling'
-        if _error <> '' then return
+        if operandkind == 'L' & kind == '.meta' then iterate
+        spelling = field.text(); qualified = 0
+        if operandkind == 'P' & kind == 'instruction' then qualified = qualifiedprocedure(spelling)
+        if qualified = 0 then do
+          if namesafe(spelling,kind == 'procedure' & j = 3) = 0 then do; _error = 'LL_TARGET_NAME: unsupported identifier spelling'; return; end
+          if operandkind == 'P' & kind == 'instruction' then do
+            if bindingready = 0 then do
+              count = _headers[0] + importrows[0]
+              extent = count
+              do while extent > 0
+                namedepth = namedepth + 1; extent = extent <idiv> 2
+              end
+              /* Count and maximum key width come from u32 arena dimensions.
+               * The draft's validation envelope includes row slots, sort
+               * keys and name temporaries; check their total extent here. */
+              scratch = count * 128 + (namewidth + 1) * 4
+              if namebytes > (9223372036854775807 - scratch) <idiv> 2 then do; _error = 'LL_REPRESENTATION_LIMIT: target binding index extent'; return; end
+              width = (namedepth + 1) * (namewidth + 1) * 8
+              if lllimits..admit('target.binding.work',work,0,count,width) = 0 then do; _error = 'LL_RESOURCE_LIMIT: target binding work'; return; end
+              work = lllimits..remaining(work,count * width)
+              call bindingnames(graph_ref,reference _headers,reference importrows,bindings)
+              bindingready = 1
+            end
+            /* Two strict comparisons per examined row, plus its key access.
+             * The widest stored key bounds the temporary as well as compare. */
+            width = (max(namewidth,field.length()) + 1) * 3
+            if lllimits..admit('target.binding.work',work,0,namedepth,width) = 0 then do; _error = 'LL_RESOURCE_LIMIT: target binding work'; return; end
+            work = lllimits..remaining(work,namedepth * width)
+            if bindingpresent(reference bindings,spelling) = 0 then do
+              _error = 'LL_TARGET_BINDING: unresolved procedure ' || spelling; return
+            end
+          end
+        end
       end
-      if wordpos(field.kind(),'F D C B') > 0 then do
+      if wordpos(operandkind,'F D C B') > 0 then do
         resource_debit = (field.length()); if resource_debit < 0 | work < resource_debit - 9223372036854775807 - 1 then do; _error = 'LL_REPRESENTATION_LIMIT: target work balance'; return; end; work = work - resource_debit
         if (0 > work) then do
           if lllimits..admit('lltarget.work',work,0) = 0 then do; _error = 'LL_RESOURCE_LIMIT: target.literal work'; return; end
         end
-        if literalerror(field.kind(),field.bytes()) <> '' then _error = 'LL_TARGET_LITERAL: invalid spelling'
-        if _error <> '' then return
-      end
-      if item.kind() = 'instruction' & field.kind() = 'P' then do
-        resource_debit = (_records[0]); if resource_debit < 0 | work < resource_debit - 9223372036854775807 - 1 then do; _error = 'LL_REPRESENTATION_LIMIT: target work balance'; return; end; work = work - resource_debit
-        if (0 > work) then do
-          if lllimits..admit('lltarget.work',work,0) = 0 then do; _error = 'LL_RESOURCE_LIMIT: target.binding work'; return; end
-        end
-        found = qualifiedprocedure(field.text()) | findprocedure(graph_ref,reference _headers,field.text()) > 0
-        do k = 1 to _records[0] while found = 0
-          resource_debit = 1; if resource_debit < 0 | work < resource_debit - 9223372036854775807 - 1 then do; _error = 'LL_REPRESENTATION_LIMIT: target work balance'; return; end; work = work - resource_debit
-          if (0 > work) then do
-            if lllimits..admit('lltarget.work',work,0) = 0 then do; _error = 'LL_RESOURCE_LIMIT: target.binding work'; return; end
-          end
-          declaration = .record(graph_ref,_records[k])
-          if declaration.kind() = '.import' & declaration.operands() > 0 then do
-            imported = declaration.operand(1); found = imported.text() == field.text()
-          end
-        end
-        if found = 0 then _error = 'LL_TARGET_BINDING: unresolved procedure ' || field.text()
+        if literalerror(operandkind,field.bytes()) <> '' then _error = 'LL_TARGET_LITERAL: invalid spelling'
         if _error <> '' then return
       end
     end

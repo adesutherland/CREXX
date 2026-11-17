@@ -32,6 +32,29 @@ sample: procedure = .lltarget..module
   leaf = draft.procedure('leaf',0,at); ignored = one(leaf,'ret',.lltarget..operand.integer(0),at)
   return draft.finish()
 
+binding: procedure = .int
+  arg target = .string, accepted = .int
+  draft = .lltarget..draft('execution.binding','fixture:execution.binding',0)
+  at = draft.synthetic('exact local or declared import spelling')
+  root = draft.procedure('main',1,at)
+  fields = .object[]
+  fields[1] = root.reg('r',0) as .object
+  fields[2] = .lltarget..operand.procedure(target) as .object
+  ignored = root.emit('call',fields,at)
+  ignored = one(root,'ret',.lltarget..operand.integer(0),at)
+  fields[1] = .lltarget..operand.procedure('External') as .object
+  fields[2] = .lltarget..operand.symbol('provider.exported') as .object
+  ignored = draft.record('.import',fields,at)
+  ignored = draft.record('.import',fields,at)
+  leaf = draft.procedure('Local',0,at)
+  ignored = one(leaf,'ret',.lltarget..operand.integer(0),at)
+  source = draft.finish()
+  if accepted then do
+    if source.valid() = 0 then return check(0,'accepted binding ' || target || ': ' || source.error())
+    return check(source.procedureid('Local') > 1 & source.procedureid('External') = 0,'lookup API retains local-only identity: ' || target)
+  end
+  return check(source.status() == 'invalid' & source.error() == ('LL_TARGET_BINDING: unresolved procedure ' || target),'missing exact internal spelling ' || target || ': ' || source.error())
+
 main: procedure = .int
   failures = 0; mode = .int; i = .int; inherited = 0; expected = .string
   source = .lltarget..module; profile = .lltargettransfer..profile; edge = .lltargetcfg..edge
@@ -73,5 +96,7 @@ main: procedure = .int
   failures = failures + check(limited.status() = 'limit','tiny witness allowance cannot publish partial membership')
   source = sample(1)
   failures = failures + check(profile.valid() = 0,'replacing the exact source invalidates its bound execution witness')
+  failures = failures + binding('External',1) + binding('Local',1) + binding('@1::2',1)
+  failures = failures + binding('external',0) + binding('provider.exported',0)
   say 'TARGET_EXECUTION_CONTEXT|failures=' || failures
   return failures
