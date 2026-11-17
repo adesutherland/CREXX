@@ -391,8 +391,15 @@ runner: class
       if (op = _br & targetop <> _brtf) | (op <> _br & op <> targetop) then do
         ordinal = epoch.ordinal(target); continuation = falllabels[ordinal]
         if continuation = 0 then do
-          continuation = source.newlabel(); if continuation = 0 then return 0
+          /* Removed rows keep their physical links but are not insertion
+           * boundaries. The first live row may be a source record or label. */
           next = source.nextrow(target)
+          do while next > 0
+            if source.alive(next) then leave
+            if source.spend(1) = 0 then return 0
+            next = source.nextrow(next)
+          end
+          continuation = source.newlabel(); if continuation = 0 then return 0
           ignored = plans.insertlabel(next,target,continuation)
           if ignored = 0 then return 0
           falllabels[ordinal] = continuation
