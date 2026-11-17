@@ -9,7 +9,7 @@ file(MAKE_DIRECTORY "${WORK}")
 # The hand targets own both values and necessary COPY duties. Native -n
 # execution of input/hand is an independent coordinator check; this finite
 # consumer test checks the actual optional pass without repeating that lane.
-set(_cases argument-scalar-getter owned-child-getter owned-update-writeback
+set(_cases argument-scalar-getter linked-scalar-getter owned-child-getter owned-update-writeback
   changed-source-retain independent-copy-retain linked-slots-retain handler-reuse-retain
   call-escape-retain)
 set(_line "(^|\n)([ \t]*[A-Za-z_][A-Za-z0-9_]*:[ \t]*)?[ \t]*")
@@ -43,6 +43,20 @@ foreach(_case IN LISTS _cases)
     list(LENGTH _actual_copies _found)
     if(NOT _found EQUAL _wanted)
       _record_failure("${_case}" copies "Expected ${_wanted} required COPYs from hand target, found ${_found}\n${_actual}")
+    endif()
+    if(_case STREQUAL "linked-scalar-getter")
+      string(REGEX MATCH "${_line}link[ \t]+r([0-9]+),[ \t]*a1([^A-Za-z0-9_]|$)" _link "${_actual}")
+      set(_view "${CMAKE_MATCH_3}")
+      string(REGEX MATCH "${_line}load[ \t]+r([0-9]+),[ \t]*42([^A-Za-z0-9_]|$)" _load "${_actual}")
+      set(_colliding "${CMAKE_MATCH_3}")
+      if(_link STREQUAL "" OR _load STREQUAL "")
+        _record_failure("${_case}" linked-view "Expected the incoming-parent LINK and its intervening colliding register load\n${_actual}")
+      else()
+        math(EXPR _distance "${_colliding} - ${_view}")
+        if(NOT _distance EQUAL 256)
+          _record_failure("${_case}" linked-view "Expected distinct local coordinates 256 positions apart\n${_actual}")
+        endif()
+      endif()
     endif()
     if(_case STREQUAL "argument-scalar-getter" OR _case STREQUAL "owned-child-getter")
       set(_getter scalar_getter)

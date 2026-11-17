@@ -455,6 +455,96 @@ runner: class
       if selected <> label then ignored = source.redirectlabel(label,selected)
     end
     return source.status() = 'ok'
+  /** Decode barriers and canonical view operand pairs from the same descriptor
+   * used by aggregateindex and aggregatebindings. A negative result leaves
+   * an unfamiliar descriptor on the ordinary proof path. Zero is uncached,
+   * one is a barrier, and larger values encode pairs of operand ordinals. */
+  aggregatefacts: method = .int
+    arg opcode = .int
+    source = dereference _stream
+    descriptor_ref = source.descriptor(opcode)
+    if <refvalid>(descriptor_ref) = 0 then return -1
+    descriptor = dereference descriptor_ref
+    if (word(descriptor,5) as .int) <> 0 | (word(descriptor,103) as .int) <> 0 | (word(descriptor,81) as .int) <> 0 | (word(descriptor,134) as .int) <> 0 then return 1
+    actions = translate(word(descriptor,53),' ',';')
+    step = .string; action = .string; left = .string; right = .string; pairs = 0
+    do i = 1 to words(actions)
+      step = translate(word(actions,i),' ',':'); action = word(step,1)
+      if action \== 'link' & action \== 'attribute' & action \== 'attribute1' & action \== 'attribute1add' & action \== 'attribute1captured' then iterate
+      left = word(step,2); right = word(step,3)
+      if length(left) <> 1 | length(right) <> 1 | verify(left || right,'123456789') <> 0 then return -1
+      pair = (left as .int) * 10 + (right as .int)
+      if pairs > (9223372036854775805 - pair) <idiv> 100 then return -1
+      pairs = pairs * 100 + pair
+    end
+    return pairs + 2
+  /** A first distinct view must read the copied local in the same region.
+   * Its next explicit occurrence belongs to the view's closure, even when
+   * that occurrence is its reset. A preceding definite reset would itself
+   * mention the coordinate. Only an exact nearest-use match can rule out
+   * a view; bucket collisions and unseen coordinates keep the proof path. */
+  aggregatewindow: method = .int
+    arg procedureid = .int, first = .int, last = .int, copyopcode = .int, expose properties = .int[]
+    source = dereference _stream
+    owner = source.leader(procedureid); minowned = source.minowned(procedureid)
+    possible = .int[]; nextlocal = .int[]; nextregion = .int[]
+    if minowned = 0 then return 0
+    buckets = min(256,minowned); region = 1; i = .int
+    if source.spend(buckets * 3,buckets * 24) = 0 then return 0
+    do i = 1 to buckets; possible[i] = 0; nextlocal[i] = 0; nextregion[i] = 0; end
+    row = last; id = .int; opcode = .int; facts = .int; coordinate = .int; kind = .string
+    left = .int; right = .int; pairs = .int; pair = .int
+    child = .int; parent = .int; slot = .int; arity = .int
+    do while row > 0
+      if source.spend(1) = 0 then return 0
+      id = source.procedureid(row)
+      if id > 0 & source.alive(row) then do
+        if source.leader(id) = owner then do
+          kind = source.kind(row)
+          if kind == 'instruction' then do
+            opcode = source.opcode(row); facts = properties[opcode + 1]
+            if facts = 0 then do
+              facts = aggregatefacts(opcode); properties[opcode + 1] = facts
+            end
+            if facts < 0 then return 1
+            if facts <> 1 then do
+              if opcode = copyopcode then do
+                coordinate = source.value(row,1)
+                if source.bank(row,1) = 0 & coordinate >= 0 & coordinate < minowned then do
+                  if possible[coordinate % buckets + 1] = region then return 1
+                end
+              end
+              pairs = facts - 2
+              do while pairs > 0
+                if source.spend(1) = 0 then return 0
+                pair = pairs % 100; pairs = pairs <idiv> 100
+                left = pair <idiv> 10; right = pair % 10
+                if source.fieldtype(row,left) <> 'R' | source.fieldtype(row,right) <> 'R' then return 1
+                if source.bank(row,left) <> 0 | source.bank(row,right) <> 0 then iterate
+                child = source.value(row,left); parent = source.value(row,right)
+                if child = parent | child < 0 | child >= minowned | parent < 0 | parent >= minowned then iterate
+                slot = child % buckets + 1
+                if nextregion[slot] = 0 | nextlocal[slot] <> child | nextregion[slot] = region then possible[parent % buckets + 1] = region
+              end
+            end
+            /* At a hard row, its operands lie past the barrier for earlier
+             * rows. Record them before advancing the reverse region. */
+            arity = source.arity(row)
+            if source.spend(arity) = 0 then return 0
+            do i = 1 to arity
+              if source.fieldtype(row,i) <> 'R' | source.bank(row,i) <> 0 then iterate
+              coordinate = source.value(row,i); if coordinate < 0 | coordinate >= minowned then iterate
+              slot = coordinate % buckets + 1; nextlocal[slot] = coordinate; nextregion[slot] = region
+            end
+            if facts = 1 then region = region + 1
+          end
+          else if kind <> 'label' & kind <> '.srcstep' & kind <> '.traceevent' then region = region + 1
+        end
+      end
+      if row = first then leave
+      row = source.previousrow(row)
+    end
+    return 0
   /** Cheap physical discovery precedes CFG/history construction. A single
    * immutable session stages all compatible windows for each procedure. */
   aggregatepass: method = .int
@@ -464,15 +554,17 @@ runner: class
     copyopcode = catalog.find('copy','RR'); hascopy = .int; hasattribute = .int
     changed = .int; ignored = .int; opcode = .int; recipe = .string; work = .int
     epoch = .llrxasmachine..epoch; plans = .llrxasmachine..edits; proof = .llrxaslegacyproof..session
+    properties = .int[]; count = catalog.count(); first = .int; last = .int
     do entry = 1 to source.entries()
       procedureid = source.entryprocedure(entry); hascopy = 0; hasattribute = 0
-      row = source.firstrow(procedureid)
+      first = source.firstrow(procedureid); last = 0; row = first
       do while row > 0
         if source.spend(1) = 0 then return 0
         nextprocedure = source.procedureid(row)
         if nextprocedure > 0 then do
           if source.proclocals(nextprocedure) >= 0 & source.leader(nextprocedure) <> source.leader(procedureid) then leave
         end
+        last = row
         if source.alive(row) then do
           if source.kind(row) == 'instruction' then do
             opcode = source.opcode(row)
@@ -484,6 +576,13 @@ runner: class
         row = source.nextrow(row)
       end
       if hascopy = 0 | hasattribute = 0 then iterate
+      if properties[0] = 0 then do
+        if source.spend(count,count * 8) = 0 then return 0
+        do i = 1 to count; properties[i] = 0; end
+      end
+      eligible = aggregatewindow(procedureid,first,last,copyopcode,properties)
+      if source.status() <> 'ok' then return 0
+      if eligible = 0 then do; call source.counter('agcopy.skipped.no-view-window'); iterate; end
       call source.counter('agcopy.procedures')
       work = source.usedwork()
       epoch = .llrxasmachine..epoch(_stream,procedureid)

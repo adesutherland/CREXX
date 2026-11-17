@@ -1,6 +1,6 @@
 # Aggregate value-copy hand targets
 
-These eight finite inputs and independently authored `.expected.rxas` targets
+These nine finite inputs and independently authored `.expected.rxas` targets
 exercise the shared aggregate-copy consumer. Each `.output` states exact default
 stdout, one value per line; successful execution returns zero. The targets
 preserve procedure inventories, signatures, frame extents and required guards.
@@ -9,6 +9,7 @@ They are semantic and code-shape oracles, not captured optimizer output.
 | Pair | Default stdout | Required copy/borrow duty |
 |---|---|---|
 | `argument-scalar-getter` | `21`, `caught` | The unknown incoming parent is stable during the scalar child read. Remove its whole-parent COPY, retain the real getter CALL and pre-read ASSERTINITIALIZED, and capture the integer child. The second call must still take the uninitialized-object cold exit. |
+| `linked-scalar-getter` | `7` | A plain LINK extends the captured view before the child read. Keep discovery conservative when different local registers share a bucket and remove the ancestor COPY. |
 | `owned-child-getter` | `7`, `9` | Retain both ancestor and selected-child COPYs: an inherited SIGCALL can change the original while resuming the authored post-capture initialization check. Keep the guard and owned return. Mutating the returned child still leaves the original nested value at 7. |
 | `owned-update-writeback` | `9`, `41` | The locally constructed parent and its child storage are owned. No observer sees the old parent during update/commit. Replace snapshot/update/same-parent writeback with the direct child update; preserve the unrelated root integer 41 and the later initialization check. |
 | `changed-source-retain` | `7`, `9`, `7` | Preserve the earlier snapshot when the source child changes before its read, both by an explicit write and by an inherited SIGCALL handler that mutates the original and resumes after the snapshot's initialization check. |
