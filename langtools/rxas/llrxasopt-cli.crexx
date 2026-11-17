@@ -1,6 +1,7 @@
 /* cREXX License (MIT). Opt-in command for the shared RXAS text optimizer. */
 options levelb
 import rxfnsb
+import lllimits
 import llrxasopt
 import llfileoutput
 
@@ -9,9 +10,9 @@ main: procedure = .int
   sourcefile = ''; destination = ''; engine = 'current'; capabilities = 'all'; capabilityoption = 0; affected = .string[]; i = 1
   preparationwork = 5000000; preparationoption = 0; work = 1000000; workoption = 0
   bytes = 67108864; bytesoption = 0
-  transformed = .llrxasopt..result
   do while i <= argv[0]
     option = argv[i]
+    if option = '-h' | option = '--help' then do; call usage(); return 0; end
     if option = '-o' | option = '--engine' | option = '--procedure' | option = '--prepare-work' | option = '--work' | option = '--bytes' | option = '--capabilities' then do
       if i = argv[0] then do; say 'LL_RXAS_OPT_OPTIONS: missing value for ' || option; return 2; end
       i = i + 1
@@ -41,16 +42,25 @@ main: procedure = .int
       end
     end
     else if left(option,1) = '-' | sourcefile <> '' then do
-      say 'Usage: llrxasopt [--engine none|current|ssa] [--capabilities GROUPS] [--procedure NAME ...] [--work N] [--prepare-work N] [--bytes N] -o output.rxas input.rxas'
+      call usage()
       return 2
     end
     else sourcefile = option
     i = i + 1
   end
   if sourcefile = '' | destination = '' | (engine <> 'none' & engine <> 'current' & engine <> 'ssa') then do
-    say 'Usage: llrxasopt [--engine none|current|ssa] [--capabilities GROUPS] [--procedure NAME ...] [--work N] [--prepare-work N] [--bytes N] -o output.rxas input.rxas'
+    call usage()
     return 2
   end
+  policytoken = lllimits..beginpolicy()
+  outcome = process(sourcefile,destination,engine,capabilities,affected,preparationwork,work,bytes)
+  call lllimits..endpolicy(policytoken)
+  return outcome
+
+/** All admitted work, lazy validation and publication settle inside this scope. */
+process: procedure = .int
+  arg sourcefile = .string, destination = .string, engine = .string, capabilities = .string, affected = .string[], preparationwork = .int, work = .int, bytes = .int
+  transformed = .llrxasopt..result
   do
     source = readbinary(sourcefile); name = basename(sourcefile)
     optimizer = .llrxasopt..service()
@@ -85,3 +95,10 @@ basename: procedure = .string
     if substr(path,i,1) = '/' | substr(path,i,1) = '\' then return substr(path,i + 1)
   end
   return path
+
+usage: procedure = .void
+  say 'Usage: llrxasopt [--engine none|current|ssa] [--capabilities GROUPS] [--procedure NAME ...] [--work N] [--prepare-work N] [--bytes N] -o output.rxas input.rxas'
+  say 'Work/byte options are advisory thresholds: deduplicated stderr warnings continue complete proof, validation and publication.'
+  say 'Invalid input, stale owners, incomplete proofs, representation overflow and publication failures still fail.'
+  say 'Direct library requests remain strict outside an explicit advisory policy scope.'
+  return

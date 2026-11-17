@@ -1,6 +1,7 @@
 /* cREXX License (MIT). Atomic composition with existing per-owner allowances. */
 options levelb
 import rxfnsb
+import lllimits
 import llrxasopt
 import llrxasinput
 import llrxasoutput
@@ -65,6 +66,24 @@ main: procedure = .int expose checks failures
   call check(shortwork.status() = 'limit' & shortwork.output().bytes() = 0,'one-short owning-stage work publishes no partial output')
   shortbytes = engine.optimise(source as .binary,'owner.rxas','fixture:optimizer',,'current',capwork,capbytes - 1,,,inputwork)
   call check(shortbytes.status() = 'limit' & shortbytes.output().bytes() = 0,'one-short owning-stage bytes publishes no partial output')
+  /* The threshold changes failure policy, never the independent branch target.
+   * Grammar preparation is reused; each optimizer request remains independent. */
+  policytoken = lllimits..beginpolicy()
+  do
+    advised = engine.optimise(source as .binary,'owner.rxas','fixture:optimizer',,'current',1,1,1,,1)
+    call check(advised.status() = 'changed' & advised.output().text() == text,'tiny advisory preparation/cleanup/render thresholds produce the same complete hand target')
+    call check(advised.usedwork() > 1 & advised.usedbytes() > 1,'advisory aggregate reports actual completed usage above thresholds')
+    malformed = engine.optimise(('main() .locals=0' || nl || 'load r0,42' || nl || 'ret 0' || nl) as .binary,'invalid.rxas','fixture:invalid',,'current',1,1,1,,1)
+    call check(malformed.status() = 'invalid' & pos('LL_TARGET_REGISTER',malformed.message()) > 0 & malformed.output().bytes() = 0,'exhausted advisory child retains the primary invalid-register error and publishes nothing')
+    call check(malformed.usedwork() >= 0 & malformed.usedbytes() >= 0 & pos('LL_REPRESENTATION_LIMIT',malformed.message()) = 0,'failed child reports nonnegative or unknown usage without replacing its primary error')
+    call lllimits..endpolicy(policytoken)
+  on signal as problem
+    call lllimits..endpolicy(policytoken)
+    say 'FAIL: advisory service signalled ' || problem.name() || ': ' || problem.message()
+    return 1
+  end
+  strictagain = engine.optimise(source as .binary,'owner.rxas','fixture:optimizer',,'current',1,1,1,,1)
+  call check(strictagain.status() = 'limit' & strictagain.output().bytes() = 0 & lllimits..advisory() = 0,'strict service refusal is restored after advisory publication')
   plaininput = changestr('load r0,42',source,'.srcstep 7 0 17 "none.crexx" 1 1 10 "load r0,42"' || nl || 'load r0,42')
   plain = engine.optimise(plaininput as .binary,'none.rxas','fixture:none',,'none')
   plainparsed = reader.parse(plaininput as .binary,'none.rxas','fixture:none',,,,5000000)

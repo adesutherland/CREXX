@@ -2,6 +2,7 @@
 options levelb
 namespace lltargettransfer expose profile profiledraft instruction refview action domain bindingprogram selectionbinding callcausefact ownershipfact handlerfact linkedproviders
 import rxfnsb
+import lllimits
 import llir
 import lltarget
 import llrxascatalog
@@ -734,9 +735,9 @@ ownershipfact: class
     end
     return
   remainingwork: method = .int
-    return max(0,_worklimit - _work)
+    return lllimits..remaining(_worklimit,_work)
   remainingbytes: method = .int
-    return max(0,_bytelimit - _bytes)
+    return lllimits..remaining(_bytelimit,_bytes)
   constructionfailure: method = .int
     arg state = .string, reason = .string
     _status = state; _reason = reason
@@ -744,8 +745,10 @@ ownershipfact: class
   charge: method = .int
     arg work = .int, bytes = 0
     if _status = 'limit' | _status = 'invalid' then return 0
-    if work < 0 | bytes < 0 | work > _worklimit - _work | bytes > _bytelimit - _bytes then do
-      _status = 'limit'; _reason = 'target.ownership.work.or.bytes'; return 0
+    if (_work < 0 | work < 0 | work > (9223372036854775807 - _work) | _work + work > _worklimit) | (_bytes < 0 | bytes < 0 | bytes > (9223372036854775807 - _bytes) | _bytes + bytes > _bytelimit) then do
+      if lllimits..admit('lltargettransfer.work',_worklimit,_work,work) = 0 | lllimits..admit('lltargettransfer.bytes',_bytelimit,_bytes,bytes) = 0 then do
+        _status = 'limit'; _reason = 'target.ownership.work.or.bytes'; return 0
+      end
     end
     _work = _work + work; _bytes = _bytes + bytes
     return 1
@@ -1082,7 +1085,9 @@ bindingprogram: class
     stepone = .int; steptwo = .int; stepthree = .int; stepfour = .int
     _status = 'ok'; first = 1; valuecapture = 0; indexcapture = 0
     _work = length(text) * 4 + 1; _bytes = length(text) * 128 + 64
-    if work < 1 | length(text) > work then do; _status = 'limit'; _reason = 'LL_RESOURCE_LIMIT: binding recipe validation'; return; end
+    if (1 > work) | ((length(text)) < 0 | (length(text)) > work) then do
+      if lllimits..admit('lltargettransfer.work',work,0,1) = 0 | lllimits..admit('lltargettransfer.work',work,length(text),0) = 0 then do; _status = 'limit'; _reason = 'LL_RESOURCE_LIMIT: binding recipe validation'; return; end
+    end
     if text = '' then do
       if allowempty = 0 then do; _status = 'unsupported'; _reason = 'catalog.binding.recipe.missing'; end
       return
@@ -1299,8 +1304,10 @@ handlerfact: class
   charge: method = .int
     arg work = 1, bytes = 0
     if _status <> 'building' then return 0
-    if work < 0 | bytes < 0 | work > _worklimit - _work | bytes > _bytelimit - _bytes then do
-      _status = 'limit'; _reason = 'LL_RESOURCE_LIMIT: target.handlers work/bytes'; return 0
+    if (_work < 0 | work < 0 | work > (9223372036854775807 - _work) | _work + work > _worklimit) | (_bytes < 0 | bytes < 0 | bytes > (9223372036854775807 - _bytes) | _bytes + bytes > _bytelimit) then do
+      if lllimits..admit('lltargettransfer.work',_worklimit,_work,work) = 0 | lllimits..admit('lltargettransfer.bytes',_bytelimit,_bytes,bytes) = 0 then do
+        _status = 'limit'; _reason = 'LL_RESOURCE_LIMIT: target.handlers work/bytes'; return 0
+      end
     end
     _work = _work + work; _bytes = _bytes + bytes; return 1
   bankcode: method = .int
@@ -1440,7 +1447,7 @@ handlerfact: class
     return
   run: method = .void
     if _status <> 'building' then return
-    if _worklimit < 1 | _bytelimit < 1 then do; _status = 'limit'; _reason = 'LL_RESOURCE_LIMIT: target.handlers budgets'; return; end
+    if lllimits..allowance(_worklimit) = 0 | lllimits..allowance(_bytelimit) = 0 then do; _status = 'limit'; _reason = 'LL_RESOURCE_LIMIT: target.handlers budgets'; return; end
     if <refvalid>(_owner) = 0 then do; _status = 'invalid'; _reason = 'target.handlers.owner.expired'; return; end
     profile = dereference _owner
     if profile.valid() = 0 then do; _status = 'invalid'; _reason = 'target.handlers.profile.unavailable'; return; end
@@ -1816,7 +1823,9 @@ profile: class
     arg owner = reference .lltarget..module, premiseid = .string, work = .int, bytes = .int
     i = .int
     _owner = owner; _premise = premiseid
-    if work < 1 | bytes < 1 then do; call reject('limit','LL_RESOURCE_LIMIT: target.transfer budgets'); return; end
+    if (1 > work) | (1 > bytes) then do
+      if lllimits..admit('lltargettransfer.work',work,0,1) = 0 | lllimits..admit('lltargettransfer.bytes',bytes,0,1) = 0 then do; call reject('limit','LL_RESOURCE_LIMIT: target.transfer budgets'); return; end
+    end
     if <refvalid>(owner) = 0 then do; call reject('invalid','LL_TARGET_OWNER: expired transfer owner'); return; end
     target = dereference owner
     if target.valid() = 0 then do; call reject('invalid',target.error()); return; end
@@ -1874,7 +1883,7 @@ profile: class
   checkcalls: method = .void
     arg rootfunction = 0
     if rootfunction = 0 then rootfunction = _executionroot
-    account = .lltargettransfer..ownershipfact(reference self,rootfunction,_worklimit - _work,_bytelimit - _bytes)
+    account = .lltargettransfer..ownershipfact(reference self,rootfunction,lllimits..remaining(_worklimit,_work),lllimits..remaining(_bytelimit,_bytes))
     call checkcallsbody(rootfunction,reference account)
     /* Includes every unknown/early return and a refused coarse summary.
      * Passive usage must not commission a root ownership inventory. */
@@ -2002,8 +2011,10 @@ profile: class
   reserve: method = .int
     arg bytes = .int, work = .int
     if _status <> 'building' & (_status <> 'ok' | _contextchecking = 0) then return 0
-    if bytes < 0 | work < 0 | bytes > _bytelimit - _bytes | work > _worklimit - _work then do
-      call reject('limit','LL_RESOURCE_LIMIT: target.transfer work/bytes'); return 0
+    if (_work < 0 | work < 0 | work > (9223372036854775807 - _work) | _work + work > _worklimit) | (_bytes < 0 | bytes < 0 | bytes > (9223372036854775807 - _bytes) | _bytes + bytes > _bytelimit) then do
+      if lllimits..admit('lltargettransfer.work',_worklimit,_work,work) = 0 | lllimits..admit('lltargettransfer.bytes',_bytelimit,_bytes,bytes) = 0 then do
+        call reject('limit','LL_RESOURCE_LIMIT: target.transfer work/bytes'); return 0
+      end
     end
     _bytes = _bytes + bytes; _work = _work + work
     return 1
@@ -2757,7 +2768,9 @@ profile: class
     if mode = 'preparation' then text = catalog.callprefix(item.opcode())
     else if mode = 'binding' then text = catalog.bindingrecipe(item.opcode())
     else return .bindingprogram.unavailable('invalid','target.binding.program.mode.invalid')
-    if length(text) * 4 + 1 > work | length(text) * 128 + 64 > bytes then return .bindingprogram.unavailable('limit','target.binding.program.work.or.bytes')
+    if ((length(text)) < 0 | (length(text)) > (9223372036854775807 - 1) <idiv> 4 | 1 + (length(text)) * 4 > work) | ((length(text)) < 0 | (length(text)) > (9223372036854775807 - 64) <idiv> 128 | 64 + (length(text)) * 128 > bytes) then do
+      if lllimits..admit('target.binding.program.work',work,1,length(text),4) = 0 | lllimits..admit('target.binding.program.bytes',bytes,64,length(text),128) = 0 then return .bindingprogram.unavailable('limit','target.binding.program.work.or.bytes')
+    end
     /* This read-only query cannot use the building-only reserve path. Its
      * caller consumes the same checked decoder envelope exactly once. */
     return .bindingprogram(item,text,length(text) + 1,1)

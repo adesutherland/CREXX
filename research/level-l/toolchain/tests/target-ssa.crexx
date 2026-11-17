@@ -1,6 +1,7 @@
 /* cREXX License (MIT). Independent sparse target support-fact controls. */
 options levelb
 import llir
+import lllimits
 import lltarget
 import llrxascatalog
 import lltargettransfer
@@ -81,6 +82,7 @@ phases: procedure = .int
   failures = failures + check(partial.known() = 0,'partial edge retains the incoming and written possibilities')
   after = flow.componentat(afterop,'r',0,integer); literal = after.literal()
   failures = failures + check(after.known() & literal.kind() = 'I' & literal.index() = 99,'after edge has the committed write')
+  failures = failures + scalarpolicy(reference source,reference profile,reference cfg,functions,roots,beforeop,integer)
   return failures
 
 /** The actual has value 11 before CALL1. The child writes 99 through a local
@@ -358,4 +360,39 @@ main: procedure = .int
   limited = .llrxasssa..analysis(reference source,reference profile,reference cfg,functions,roots,'bindings lifetime values resources',1)
   failures = failures + check(limited.status() = 'limit' & flow.valid(),'resource refusal preserves the completed owner')
   say 'TARGET_SSA|failures=' || failures
+  return failures
+
+/** Reuse the existing integer10 point to check the adapter's exact defensive
+ * boundary. The generic persistent fixture owns a real 1025-NOT traversal. */
+scalarpolicy: procedure = .int
+  arg owner = reference .lltarget..module, profile = reference .lltargettransfer..profile, cfg = reference .lltargetcfg..graph, functions = .int[], roots = .object[], operation = .int, domain = .int
+  failures = 0; literal = .lltarget..operand
+  strict = .llrxasssa..analysis(owner,profile,cfg,functions,roots,'bindings lifetime integer')
+  ignored = strict.requestvalue(operation,'r',0,domain)
+  failures = failures + check(strict.status() = 'ok','strict scalar boundary owner settles the existing hand point')
+  if strict.status() <> 'ok' then return failures
+  regid = strict.operationregister(operation,'r',0); node = strict.pointnode(operation,regid,domain)
+  failures = failures + check(node > 0,'scalar boundary point has an admitted native definition')
+  if node < 1 then return failures
+  projected = strict.nativeproject(node,1024)
+  failures = failures + check(projected = 0 & strict.status() = 'limit' & strict.message() = 'rxas.ssa.scalar.depth','strict adapter depth boundary retains its refusal')
+  policytoken = lllimits..beginpolicy()
+  do
+    advised = .llrxasssa..analysis(owner,profile,cfg,functions,roots,'bindings lifetime integer')
+    ignored = advised.requestvalue(operation,'r',0,domain)
+    failures = failures + check(advised.status() = 'ok','advisory scalar boundary owner settles the existing hand point')
+    if advised.status() = 'ok' then do
+      regid = advised.operationregister(operation,'r',0); node = advised.pointnode(operation,regid,domain)
+      priorwork = advised.usedwork()
+      projected = advised.nativeproject(node,1024); literal = advised.literalversion(node)
+      failures = failures + check(projected > 0 & advised.status() = 'ok' & advised.usedwork() > priorwork & literal.kind() = 'I' & literal.index() = 10,'advisory adapter depth preserves the independently authored integer10')
+      projected = advised.nativeproject(node,9223372036854775807)
+      failures = failures + check(projected = 0 & advised.status() = 'invalid' & advised.message() == 'LL_REPRESENTATION_LIMIT: rxas.ssa.scalar.depth','advisory adapter still refuses the actual integer depth bound')
+    end
+    call lllimits..endpolicy(policytoken)
+  on signal as problem
+    call lllimits..endpolicy(policytoken)
+    say 'FAIL|advisory scalar boundary signalled: ' || problem.name() || ': ' || problem.message()
+    return failures + 1
+  end
   return failures

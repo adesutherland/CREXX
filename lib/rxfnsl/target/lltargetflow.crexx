@@ -2,6 +2,7 @@
 options levelb
 namespace lltargetflow expose analysis analyse valuefact storagefact lifetimefact entryread entrycoveragefact entrydemand targetfact invocationfact abicallbackfact abirow abiresource ownedtreefact callbackfact conversionfact cell eventvalue eventapplies payloadcallback resourceabsence derivedvalue committedignoreedge defaultignoreedge flagprojection maskedflagvalue offsetvalue sameoperand
 import rxfnsb
+import lllimits
 import llgraphobserve
 import llir
 import llirgraph
@@ -2618,7 +2619,9 @@ siteentryquery: class
     return 0
   spend: method = .int
     arg work = 1, bytes = 0
-    if work < 0 | bytes < 0 | work > _worklimit - _work | bytes > _bytelimit - _bytes then return fail('limit','target.flow.site.work.or.bytes')
+    if (_work < 0 | work < 0 | work > (9223372036854775807 - _work) | _work + work > _worklimit) | (_bytes < 0 | bytes < 0 | bytes > (9223372036854775807 - _bytes) | _bytes + bytes > _bytelimit) then do
+      if lllimits..admit('lltargetflow.work',_worklimit,_work,work) = 0 | lllimits..admit('lltargetflow.bytes',_bytelimit,_bytes,bytes) = 0 then return fail('limit','target.flow.site.work.or.bytes')
+    end
     _work = _work + work; _bytes = _bytes + bytes; return 1
   flowcharge: method = .int
     owner = dereference _owner
@@ -2797,7 +2800,7 @@ siteentryquery: class
     captured = owner.sitecapture(_operation)
     if captured.ready() = 0 then do; ignored = fail('unknown','target.flow.site.capture.unproved'); return; end
     cfgref = owner.cfg(); cfg = dereference cfgref
-    _cone = cfg.ingressat(_operation,_worklimit - _work,_bytelimit - _bytes)
+    _cone = cfg.ingressat(_operation,lllimits..remaining(_worklimit,_work),lllimits..remaining(_bytelimit,_bytes))
     _hascone = 1
     if _cone.complete() = 0 then do; ignored = fail(_cone.status(),_cone.reason()); return; end
     if spend(_cone.usedwork(),_cone.usedbytes()) = 0 then return
@@ -4097,18 +4100,24 @@ analysis: class
     return fail('limit','target.flow.work|stage=' || stage || '|owner=' || _revision || '|flow=' || _identity || '|pass=' || _workpass || '|block=' || shownblock || '|op=' || shownop || '|edge=' || shownedge || '|used=' || _work || '|limit=' || _worklimit || '|debit.count=' || count || '|debit.width=' || width || '|prepare=' || prepared || '|solve=' || solved || '|freeze=' || frozen || '|query=' || queried || '|blocks=' || _workblocks || '|transfers=' || _worktransfers || '|replay.hit=' || _workreplayhits || '|replay.miss=' || _workreplaymisses || '|abi.shared=' || _workabishared || '|abi.plans=' || _abiplans[0] || '|join.left=' || _workjoinleft || '|join.right=' || _workjoinright || '|registers=' || _regfunction[0] || '|stores=' || _storefunction[0] || '|domains=' || _domains || '|bytes=' || _bytes)
   spend: method = .int
     arg amount = .int
-    if amount < 0 | amount > _worklimit - _work then return workfailure(amount)
+    if (_work < 0 | amount < 0 | amount > (9223372036854775807 - _work) | _work + amount > _worklimit) then do
+      if lllimits..admit('lltargetflow.work',_worklimit,_work,amount) = 0 then return workfailure(amount)
+    end
     _work = _work + amount
     return 1
   reserve: method = .int
     arg amount = .int
-    if amount < 0 | amount > _bytelimit - _bytes then return fail('limit','target.flow.bytes')
+    if (_bytes < 0 | amount < 0 | amount > (9223372036854775807 - _bytes) | _bytes + amount > _bytelimit) then do
+      if lllimits..admit('lltargetflow.bytes',_bytelimit,_bytes,amount) = 0 then return fail('limit','target.flow.bytes')
+    end
     _bytes = _bytes + amount
     return 1
   scratch: method = .int
     arg count = .int, width = .int
     if count < 0 | width < 1 then return fail('invalid','target.flow.scratch.dimensions')
-    if count > (_bytelimit - _bytes) / width then return fail('limit','target.flow.scratch.bytes|count=' || count || '|width=' || width || '|retained=' || _bytes || '|allowance=' || _bytelimit || '|remaining=' || (_bytelimit - _bytes))
+    if (_bytes < 0 | count < 0 | width < 1 | count > (9223372036854775807 - _bytes) <idiv> width | _bytes + count * width > _bytelimit) then do
+      if lllimits..admit('target.flow.scratch.bytes',_bytelimit,_bytes,count,width) = 0 then return fail('limit','target.flow.scratch.bytes|count=' || count || '|width=' || width || '|retained=' || _bytes || '|allowance=' || _bytelimit || '|remaining=' || (lllimits..remaining(_bytelimit,_bytes)))
+    end
     return 1
   /** Check the existing mutable payload and a packed-vector resize together,
    * before multiplying or growing any array. No logical namespace tail is
@@ -4116,14 +4125,16 @@ analysis: class
   vectorscratch: method = .int
     arg payload = .int, rows = .int, width = .int
     if payload < 0 | rows < 0 | width < 1 then return fail('invalid','target.flow.state.vector.dimensions')
-    available = (_bytelimit - _bytes) <idiv> 2
-    if payload > available then return scratch(payload,2)
-    if rows > (available - payload) <idiv> width then return fail('limit','target.flow.state.vector.bytes|payload=' || payload || '|rows=' || rows || '|width=' || width || '|retained=' || _bytes || '|allowance=' || _bytelimit)
+    if (payload < 0 | rows < 0 | width < 1 | rows > (9223372036854775807 - payload) <idiv> width) then do
+      if lllimits..admit('target.flow.state.vector.bytes',9223372036854775807,payload,rows,width) = 0 then return fail('limit','target.flow.state.vector.extent')
+    end
     return scratch(payload + rows * width,2)
   scaledwork: method = .int
     arg count = .int, width = .int
     if count < 0 | width < 1 then return fail('invalid','target.flow.work.dimensions')
-    if count > (_worklimit - _work) / width then return workfailure(count,width)
+    if (_work < 0 | count < 0 | width < 1 | count > (9223372036854775807 - _work) <idiv> width | _work + count * width > _worklimit) then do
+      if lllimits..admit('target.flow.work',_worklimit,_work,count,width) = 0 then return workfailure(count,width)
+    end
     return spend(count * width)
   /** A map owns one reference to a sealed state. IDs are monotone, so an
    * expired internal handle can never accidentally select a reused slot. */
@@ -4537,9 +4548,11 @@ analysis: class
     end
     if stores = 0 then return 1
     if scaledwork(stores,words) = 0 then return 0
-    available = (_bytelimit - _bytes) <idiv> 2 - current.bytes()
-    if available < 0 then return fail('limit','target.flow.write.compact.bytes')
-    if stores > available <idiv> 16 <idiv> words then return fail('limit','target.flow.write.compact.bytes')
+    if _bytes < 0 | _bytelimit < _bytes - 9223372036854775807 - 1 then return fail('invalid','LL_REPRESENTATION_LIMIT: compact byte balance')
+    available = (_bytelimit - _bytes) <idiv> 2
+    if ((current.bytes()) < 0 | stores < 0 | (16 * words) < 1 | stores > (9223372036854775807 - (current.bytes())) <idiv> (16 * words) | (current.bytes()) + stores * (16 * words) > available) then do
+      if lllimits..admit('target.flow.write.compact.bytes',available,current.bytes(),stores,16 * words) = 0 then return fail('limit','target.flow.write.compact.bytes')
+    end
     growth = stores * words
     if scratch(current.bytes() + growth * 16,2) = 0 then return 0
     call current.invalidate(selected,masks)
@@ -4781,7 +4794,9 @@ analysis: class
     end
     if scaledwork(needed[0],instruction.references() + _regfunction[0] + domains[0] + 1) = 0 then return 0
     width = 80 + domains[0] * 16
-    if needed[0] > (_bytelimit - _bytes) / width then return fail('limit','target.flow.action.bytes')
+    if (_bytes < 0 | (needed[0]) < 0 | width < 1 | (needed[0]) > (9223372036854775807 - _bytes) <idiv> width | _bytes + (needed[0]) * width > _bytelimit) then do
+      if lllimits..admit('target.flow.action.bytes',_bytelimit,_bytes,needed[0],width) = 0 then return fail('limit','target.flow.action.bytes')
+    end
     if reserve(64 + needed[0] * width) = 0 then return 0
     do i = 1 to needed[0]
       view = profile.ref(needed[i])
@@ -4866,7 +4881,9 @@ analysis: class
     growth = 0
     if edgeid > 0 then growth = max(0,edgeid - _edgeactionpresent[0])
     else growth = max(0,sourceop - _normalactionpresent[0])
-    if growth > (_bytelimit - _bytes) / 40 then do; ignored = fail('limit','target.flow.action.index.bytes'); return empty; end
+    if (_bytes < 0 | growth < 0 | growth > (9223372036854775807 - _bytes) <idiv> 40 | _bytes + growth * 40 > _bytelimit) then do
+      if lllimits..admit('target.flow.action.index.bytes',_bytelimit,_bytes,growth,40) = 0 then do; ignored = fail('limit','target.flow.action.index.bytes'); return empty; end
+    end
     if spend(growth + 1) = 0 | reserve(growth * 40) = 0 then return empty
     cached = 0
     if sourceop <= _actionheads[0] then cached = _actionheads[sourceop]
@@ -5080,7 +5097,9 @@ analysis: class
             if postoverlap = 0 then iterate
             postvalue = readid(current,poststorage,d)
             if postvalue = 0 then return current
-            if 16 > _bytelimit - postbytes then do; ignored = fail('limit','target.flow.postwrite.snapshot.bytes'); return current; end
+            if (postbytes < 0 | 16 > (9223372036854775807 - postbytes) | postbytes + 16 > _bytelimit) then do
+              if lllimits..admit('target.flow.postwrite.snapshot.bytes',_bytelimit,postbytes,16) = 0 then do; ignored = fail('limit','target.flow.postwrite.snapshot.bytes'); return current; end
+            end
             postbytes = postbytes + 16
             if scratch(postbytes,1) = 0 then return current
             postdomains[postdomains[0] + 1] = d
@@ -6343,7 +6362,7 @@ analysis: class
     if spend(growth + entries) = 0 | reserve(growth * 40 + entries * 8) = 0 then return result
     _ownedtreeready[functionid] = 0; _ownedtreereasons[functionid] = ''
     _ownershippresent[functionid] = 0
-    result = profile.ownedtreeeffects(functionid,_worklimit - _work,_bytelimit - _bytes)
+    result = profile.ownedtreeeffects(functionid,lllimits..remaining(_worklimit,_work),lllimits..remaining(_bytelimit,_bytes))
     if spend(result.usedwork()) = 0 | reserve(result.usedbytes()) = 0 then return result
     if result.status() = 'limit' | result.status() = 'invalid' then do
       ignored = fail(result.status(),result.reason()); return result
@@ -7785,12 +7804,15 @@ analysis: class
     end
     /* Packed lifetime and explicit value rows have no global-ID-sized tail.
      * Bound all possible new rows, including foreign support, before mutation. */
-    available = (_bytelimit - _bytes - temporary) <idiv> 2; footprint = result.bytes()
-    if footprint > available then do; ignored = fail('limit','target.flow.resume.state.bytes'); return result; end
-    if supportcount > (available - footprint) <idiv> 48 then do; ignored = fail('limit','target.flow.resume.state.bytes'); return result; end
+    available = lllimits..remaining(lllimits..remaining(_bytelimit,_bytes),temporary) <idiv> 2; footprint = result.bytes()
+    if (footprint < 0 | supportcount < 0 | supportcount > (9223372036854775807 - footprint) <idiv> 48 | footprint + supportcount * 48 > available) then do
+      if lllimits..admit('target.flow.resume.state.bytes',available,footprint,supportcount,48) = 0 then do; ignored = fail('limit','target.flow.resume.state.bytes'); return result; end
+    end
     footprint = footprint + supportcount * 48
     if count > 0 & domaincount > 0 then do
-      if count > (available - footprint) <idiv> 24 <idiv> domaincount then do; ignored = fail('limit','target.flow.resume.cells.bytes'); return result; end
+      if (footprint < 0 | count < 0 | (24 * domaincount) < 1 | count > (9223372036854775807 - footprint) <idiv> (24 * domaincount) | footprint + count * (24 * domaincount) > available) then do
+        if lllimits..admit('target.flow.resume.cells.bytes',available,footprint,count,24 * domaincount) = 0 then do; ignored = fail('limit','target.flow.resume.cells.bytes'); return result; end
+      end
       footprint = footprint + count * domaincount * 24
     end
     if scratch(footprint,2) = 0 then return result
@@ -8202,7 +8224,7 @@ analysis: class
     projected = .int; position = .int; targetblock = .int; changed = .int; normal = .int; exceptional = .int; ignored = .int
     hascall = .int; child = .int; caller = .int; revisit = .int; returnchanged = .int; callerblock = .int; identityroom = .int
     do
-      if _worklimit < 1 | _bytelimit < 1 then do; ignored = fail('limit','target.flow.budgets'); return; end
+      if lllimits..allowance(_worklimit) = 0 | lllimits..allowance(_bytelimit) = 0 then do; ignored = fail('limit','target.flow.budgets'); return; end
       if <refvalid>(_owner) = 0 | <refvalid>(_transfers) = 0 | <refvalid>(_cfg) = 0 then do; ignored = fail('invalid','target.flow.owner.expired'); return; end
       owner_ref = _owner; transfers_ref = _transfers; cfg_ref = _cfg
       target = dereference owner_ref; profile = dereference transfers_ref; cfg = dereference cfg_ref
@@ -8234,12 +8256,16 @@ analysis: class
       if scratch(index.functions(),16) = 0 then return
       if reserve(index.functions() * 16) = 0 then return
       do f = 1 to index.functions(); _regheads[f] = 0; _regtails[f] = 0; end
-      if graph.operations() > _bytelimit / 88 | index.blocks() > _bytelimit / 40 then do; ignored = fail('limit','target.flow.index.bytes'); return; end
+      if ((graph.operations()) < 0 | (graph.operations()) > 9223372036854775807 <idiv> 88 | (graph.operations()) * 88 > _bytelimit) | ((index.blocks()) < 0 | (index.blocks()) > 9223372036854775807 <idiv> 40 | (index.blocks()) * 40 > _bytelimit) then do
+        if lllimits..admit('target.flow.index.bytes',_bytelimit,0,graph.operations(),88) = 0 | lllimits..admit('target.flow.index.bytes',_bytelimit,0,index.blocks(),40) = 0 then do; ignored = fail('limit','target.flow.index.bytes'); return; end
+      end
       if reserve(graph.operations() * 88 + index.blocks() * 40 + index.functions() * 8) = 0 then return
       /* Canonical ABI table and the empty reusable action-path builder. */
       if reserve(128) = 0 then return
       _actionbuild = .actionpath()
-      if index.blocks() > _bytelimit / 8 | cfg.edges() > _bytelimit / 8 then do; ignored = fail('limit','target.flow.index.bytes'); return; end
+      if ((index.blocks()) < 0 | (index.blocks()) > 9223372036854775807 <idiv> 8 | (index.blocks()) * 8 > _bytelimit) | ((cfg.edges()) < 0 | (cfg.edges()) > 9223372036854775807 <idiv> 8 | (cfg.edges()) * 8 > _bytelimit) then do
+        if lllimits..admit('target.flow.index.bytes',_bytelimit,0,index.blocks(),8) = 0 | lllimits..admit('target.flow.index.bytes',_bytelimit,0,cfg.edges(),8) = 0 then do; ignored = fail('limit','target.flow.index.bytes'); return; end
+      end
       if reserve(index.blocks() * 8) = 0 then return
       if reserve(cfg.edges() * 8) = 0 then return
       sourcegraph_ref = target.ir(); sourcegraph = dereference sourcegraph_ref
@@ -8367,7 +8393,9 @@ analysis: class
             end
             _entrycomplete[instruction.function()] = 0; _entrydemandcomplete[instruction.function()] = 0; iterate
           end
-          if refview.extent() > _worklimit - _work then do; ignored = fail('limit','target.flow.window.work'); return; end
+          if (_work < 0 | (refview.extent()) < 0 | (refview.extent()) > (9223372036854775807 - _work) | _work + (refview.extent()) > _worklimit) then do
+            if lllimits..admit('target.flow.window.work',_worklimit,_work,refview.extent()) = 0 then do; ignored = fail('limit','target.flow.window.work'); return; end
+          end
           do n = 0 to refview.extent() - 1
             ignored = registerslot(instruction.function(),refview.bank(),refview.index() + n)
             if _status <> 'building' then return
@@ -8377,7 +8405,7 @@ analysis: class
       if _premise == 'canonical' then do
         do f = 2 to index.functions()
           if _scope[f] = 0 then iterate
-          handlers = profile.handlereffects(f,_worklimit - _work,_bytelimit - _bytes)
+          handlers = profile.handlereffects(f,lllimits..remaining(_worklimit,_work),lllimits..remaining(_bytelimit,_bytes))
           handlerstatus = handlers.status()
           if spend(handlers.usedwork()) = 0 | reserve(handlers.usedbytes() + 8) = 0 then return
           if handlerstatus <> 'proved' then do; ignored = fail(handlerstatus,handlers.reason()); return; end
@@ -9319,19 +9347,31 @@ analysis: class
   limitaccounting: method = .int
     arg work = .int, bytes = .int
     state = accountingstatus()
-    if (state <> 'building' & state <> 'ok') | work < 0 | bytes < 0 then return 0
+    if (state <> 'building' & state <> 'ok') | (work < 0 & lllimits..advisory() = 0) | (bytes < 0 & lllimits..advisory() = 0) then return 0
     /* Enclosing accounting has already debited any separate projection.
      * Tighten this core ledger exactly as the proof-ready frontier does. */
+    if work > 0 then do
+      if _work > 9223372036854775807 - work then return fail('invalid','LL_REPRESENTATION_LIMIT: lltargetflow work allowance overflow')
+    end
     _worklimit = min(_worklimit,_work + work)
+    if bytes > 0 then do
+      if _bytes > 9223372036854775807 - bytes then return fail('invalid','LL_REPRESENTATION_LIMIT: lltargetflow byte allowance overflow')
+    end
     _bytelimit = min(_bytelimit,_bytes + bytes)
     return 1
   /** Cap retained lazy queries by the enclosing request's current allowance.
    * A limit can only tighten, never restart an earlier round's budget. */
   limitremaining: method = .int
     arg work = .int, bytes = .int
-    if valid() = 0 | work < 0 | bytes < 0 then return 0
-    if work < _worklimit - _work then _worklimit = _work + work
-    if bytes < _bytelimit - _bytes then _bytelimit = _bytes + bytes
+    if valid() = 0 | (work < 0 & lllimits..advisory() = 0) | (bytes < 0 & lllimits..advisory() = 0) then return 0
+    if work > 0 then do
+      if _work > 9223372036854775807 - work then return fail('invalid','LL_REPRESENTATION_LIMIT: lltargetflow work allowance overflow')
+    end
+    if work < lllimits..remaining(_worklimit,_work) then _worklimit = _work + work
+    if bytes > 0 then do
+      if _bytes > 9223372036854775807 - bytes then return fail('invalid','LL_REPRESENTATION_LIMIT: lltargetflow byte allowance overflow')
+    end
+    if bytes < lllimits..remaining(_bytelimit,_bytes) then _bytelimit = _bytes + bytes
     return 1
   complete: method = .int
     arg functionid = .int, family = .string
@@ -9667,12 +9707,16 @@ analysis: class
       if actuals <> '?' & left(actuals,1) <> '~' then count = words(actuals)
     end
     growth = max(0,sourceop - _argumentpresent[0])
-    if growth > (_bytelimit - _bytes) / 48 then do; ignored = fail('limit','target.flow.argument.index.bytes'); return -1; end
+    if (_bytes < 0 | growth < 0 | growth > (9223372036854775807 - _bytes) <idiv> 48 | _bytes + growth * 48 > _bytelimit) then do
+      if lllimits..admit('target.flow.argument.index.bytes',_bytelimit,_bytes,growth,48) = 0 then do; ignored = fail('limit','target.flow.argument.index.bytes'); return -1; end
+    end
     if spend(growth + 1) = 0 | reserve(growth * 48 + 64) = 0 then return -1
     point = .actionpoint(0); empty = .int[]; emptydomains = .int[]
     if count > 0 then do
       if scaledwork(count,length(actuals) + length(ordinals) + instruction.references() + _regfunction[0] + 1) = 0 then return -1
-      if count > (_bytelimit - _bytes) / 48 then do; ignored = fail('limit','target.flow.argument.bytes'); return -1; end
+      if (_bytes < 0 | count < 0 | count > (9223372036854775807 - _bytes) <idiv> 48 | _bytes + count * 48 > _bytelimit) then do
+        if lllimits..admit('target.flow.argument.bytes',_bytelimit,_bytes,count,48) = 0 then do; ignored = fail('limit','target.flow.argument.bytes'); return -1; end
+      end
       if reserve(count * 48) = 0 then return -1
       do i = 1 to count
         reg = 0
@@ -10162,7 +10206,7 @@ analysis: class
     call run()
     if valid() = 0 | _projected then return
     cfg = dereference _cfg; profile = dereference _transfers; index = dereference _index
-    _projection = .llirgraph..access(_index,'rxas.target.flow.v1.' || _profileid,1000000,max(1,_bytelimit - _bytes),max(1,_worklimit - _work))
+    _projection = .llirgraph..access(_index,'rxas.target.flow.v1.' || _profileid,1000000,lllimits..remaining(_bytelimit,_bytes),lllimits..remaining(_worklimit,_work))
     row = .accessrow; empty = .int[]; before = .state; departing = .state; boundaryrow = .accessrow
     paths = .object[]; observations = .int[]; list = .int[]
     action = .lltargettransfer..action; j = .int; k = .int

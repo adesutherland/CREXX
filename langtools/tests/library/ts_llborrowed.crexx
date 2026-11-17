@@ -10,12 +10,15 @@ import lllanguage
 import lllimits
 import llcomments
 import llast
+import llir
+import llprepared
 
 main: procedure = .int expose checks failures
   checks = 0; failures = 0
   call streamchecks()
   call treechecks()
   language = makelanguage()
+  call policychecks(reference language)
   dfa = language.automaton(); tables = language.tables()
   call check(dfa.verify() = 1 & tables.status() = 0,'prepared packed owners')
   call analysischecks(tables)
@@ -382,6 +385,72 @@ analysischecks: procedure = .void
   ordered = .llcore..grammar('ordered'); ordered_root = ordered.add(1,1,0,'alpha',1)
   incompatible = .llcfg..productions(ordered,ordered_root)
   call check(incompatible.status() = 1 & pos('LL_BACKEND_CAPABILITY:',incompatible.error()) = 1,'declared profile remains checked')
+  return
+
+/** The same eager frontend completes under advisory thresholds. Strict and
+ * representation checks remain independent of that policy selection. */
+policychecks: procedure = .void
+  arg language = reference .lllanguage..definition
+  ignored = .int
+  call check(lllimits..advisory() = 0 & lllimits..allowance(0) = 0,'direct policy starts strict')
+  call check(lllimits..admit('fixture.policy.work',2,2,1) = 0,'strict prospective threshold refuses')
+  outer = lllimits..beginpolicy()
+  call check(lllimits..advisory() = 1 & lllimits..allowance(-3) = 1,'explicit advisory accepts exhausted child balance')
+  call check(lllimits..admit('fixture.policy.work',2,2,1) = 1,'advisory crossing continues')
+  call check(lllimits..admit('fixture.policy.work',2,3,1) = 1,'repeated crossing does not repeat work')
+  nested = lllimits..beginpolicy(0)
+  call check(lllimits..advisory() = 0 & lllimits..admit('fixture.policy.work',2,2,1) = 0,'nested strict scope refuses')
+  call lllimits..endpolicy(nested)
+  call check(lllimits..advisory() = 1,'nested strict scope restores advisory')
+  nested = lllimits..beginpolicy()
+  call check(lllimits..admit('fixture.policy.work',2,4,1) = 1,'nested advisory shares request warning')
+  call lllimits..endpolicy(nested)
+  balance = lllimits..remaining(2,7)
+  call check(balance = -5 & lllimits..admit('fixture.policy.work',balance,4,3) = 1,'signed child balance is not replenished')
+  call check(lllimits..admit('fixture.invalid.bytes',1,0,-1) = 0 & lllimits..admit('fixture.invalid.bytes',1,-1,0) = 0,'negative reservation and usage stay hard')
+  call check(lllimits..admit('fixture.invalid.bytes',1,0,1,0) = 0 & lllimits..admit('fixture.invalid.bytes',1,0,9223372036854775807,2) = 0,'width and multiplication overflow stay hard')
+  call check(lllimits..admit('fixture.invalid.bytes',1,9223372036854775807,1) = 0,'cumulative addition overflow stays hard')
+  signaled = 0
+  do
+    ignored = lllimits..remaining(-9223372036854775807,2)
+  on signal as problem
+    signaled = pos('LL_REPRESENTATION_LIMIT:',problem.message()) = 1
+  end
+  call check(signaled,'signed child subtraction underflow stays hard')
+  signaled = 0
+  do
+    ignored = lllimits..remaining(1,-1)
+  on signal as problem
+    signaled = pos('LL_REPRESENTATION_LIMIT:',problem.message()) = 1
+  end
+  call check(signaled,'negative subtraction usage stays hard')
+  nested = lllimits..beginpolicy(0)
+  do
+    assembler signal 'ERROR','fixture policy cleanup'
+  on signal as problem
+    call lllimits..endpolicy(nested)
+    call check(problem.message() == 'fixture policy cleanup','scope cleanup retains signal')
+  end
+  call check(lllimits..advisory() = 1,'signal cleanup restores enclosing scope')
+
+  tiny = .lllimits..policy()
+  ok = tiny.set('source.bytes',1); ok = tiny.set('scan.work',1); ok = tiny.set('parse.work',1); ok = tiny.set('tree.entries',1)
+  reader = .lllanguage..request.borrowed(language,'ab' as .binary,tiny)
+  call check(reader.parse() = 0,'advisory frontend completes lexer and LR work')
+  result = reader.ast()
+  call check(result.status() = 0 & result.root().kind() == 'pair','advisory frontend publishes complete checked AST')
+  malformed = .lllanguage..request.borrowed(language,'ff'x as .binary,tiny)
+  call check(malformed.lex() = 1 & pos('LL_UTF8:',malformed.error()) = 1,'invalid UTF8 stays fatal in advisory scope')
+  budget = .llprepared..budget(balance)
+  call check(budget.take(4) = 1 & budget.remaining() = -9,'prepared child retains actual signed overage')
+  output = .llir..writer(1)
+  call output.write('ab')
+  complete = output.finish()
+  call check(complete.error() == '' & complete.bytes() = 2 & complete.text() == 'ab','advisory output writer completes exact bytes')
+  call lllimits..endpolicy(outer)
+  call check(lllimits..advisory() = 0 & lllimits..allowance(-1) = 0,'outer scope restores strict behavior')
+  output = .llir..writer(1); call output.write('ab')
+  call check(pos('LL_RESOURCE_LIMIT:',output.error()) = 1,'direct output writer still refuses')
   return
 
 makegrammar: procedure = .llcore..grammar

@@ -1,10 +1,12 @@
 /* cREXX License (MIT). Installed library consumer with an explicit provider. */
 options levelb
 import llrxasassemble
+import lllimits
 import llgraphobserve
 
 main: procedure = .int
   arg files = .string[]
+  policyok = .int
   if files[0] <> 1 then return 2
   nl = '0a'x
   source = 'main() .locals=1' || nl || 'load r0,42' || nl || 'itos r0' || nl || 'say r0' || nl || 'ret 0' || nl
@@ -38,6 +40,24 @@ main: procedure = .int
   end
   fastexact = assembler_service.assemble(source as .binary,'installed-service.rxas','installed:service',,,,1,optwork)
   if fastexact.status() <> 'ok' | fastexact.optimizationwork() <> optwork then do; say 'FAIL|exact fast work'; return 1; end
+  /* Exercise both original validation and final native encoding through the
+   * advisory entry, preserving the independent 42-output hand program. */
+  policytoken = lllimits..beginpolicy()
+  do
+    advised = assembler_service.assemble(source as .binary,'installed-service.rxas','installed:service',1,1,,1,1,1)
+    policyok = advised.status() = 'ok' & advised.assemblywork() > 1 & advised.assemblybytes() > 1 & advised.optimizationwork() > 1 & advised.optimizationbytes() > 1
+    if policyok then do
+      advisedoutput = advised.output(); advisedimage = advisedoutput.chunk(1)
+      assembler bineq same,fastimage,advisedimage
+      policyok = same & advisedoutput.bytes() = fastoutput.bytes()
+    end
+    call lllimits..endpolicy(policytoken)
+  on signal as problem
+    call lllimits..endpolicy(policytoken)
+    say 'FAIL|advisory physical assembly signalled: ' || problem.name() || ': ' || problem.message()
+    return 1
+  end
+  if policyok = 0 then do; say 'FAIL|advisory validation and encoding produce the complete unchanged hand image'; return 1; end
   fastshort = assembler_service.assemble(source as .binary,'installed-service.rxas','installed:service',,,,1,optwork - 1)
   if fastshort.status() <> 'limit' | fastshort.output().bytes() <> 0 then do; say 'FAIL|one-short fast work publishes no image'; return 1; end
   fastbytes = assembler_service.assemble(source as .binary,'installed-service.rxas','installed:service',,,,1,,1)

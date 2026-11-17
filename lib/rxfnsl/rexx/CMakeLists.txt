@@ -31,6 +31,8 @@ crexx_add_import_root(rxfnsl_imports
 
 include("${CMAKE_CURRENT_SOURCE_DIR}/../unicode/Properties.cmake")
 
+set(RXFNSL_DEPS_llprepared lllimits)
+set(RXFNSL_DEPS_llir lllimits)
 set(RXFNSL_DEPS_llirservices llir)
 set(RXFNSL_DEPS_llcore llprepared)
 set(RXFNSL_DEPS_llproperties lludata llcharset)

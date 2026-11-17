@@ -29,6 +29,7 @@ parsed: class
     arg source = .binary, name = .string, status = .int, message = .string, offset = .int, ?module = .lltarget..module, usedwork = 0, usedbytes = 0
     _source = source; _name = name; _status = status; _message = message; _offset = offset
     _usedwork = usedwork; _usedbytes = usedbytes
+    if status <> 0 then do; _usedwork = max(0,usedwork); _usedbytes = max(0,usedbytes); end
     if status = 0 & ?module then _module = module
     return
   /** Completed binding usage; failed requests may reserve their supplied caps. */
@@ -122,7 +123,9 @@ inputtables: class
     return
   reserve: method = .int
     arg work = .int, bytes = .int
-    if work < 0 | bytes < 0 | work > _worklimit - _work | bytes > _bytelimit - _bytes then do; _error = 'LL_RESOURCE_LIMIT: RXAS table inventory'; return 0; end
+    if (_work < 0 | work < 0 | work > (9223372036854775807 - _work) | _work + work > _worklimit) | (_bytes < 0 | bytes < 0 | bytes > (9223372036854775807 - _bytes) | _bytes + bytes > _bytelimit) then do
+      if lllimits..admit('llrxasinput.work',_worklimit,_work,work) = 0 | lllimits..admit('llrxasinput.bytes',_bytelimit,_bytes,bytes) = 0 then do; _error = 'LL_RESOURCE_LIMIT: RXAS table inventory'; return 0; end
+    end
     _work = _work + work; _bytes = _bytes + bytes
     return 1
   declare: method = .void
@@ -167,12 +170,15 @@ reader: class
     return physicalparse(reference _language,reference _recordplan,reference _canonicalplan,reference _projection,source,logicalModule,artifact,,entries,bytes,work)
   parse: method = .llrxasinput..parsed
     arg source = .binary, logicalModule = .string, artifact = .string, ?limits = .lllimits..policy, entries = 1000000, bytes = 67108864, work = 1000000
+    resource_debit = .int
     failureOffset = 0; j = .int; codevalue = .int; traceerror = .string; recordstart = 1; metacontext = .int
     do
     if ?limits = 0 then limits = .lllimits..policy()
     if logicalModule = '' | artifact = '' then return .parsed(source,logicalModule,3,'LL_RXAS_IDENTITY: explicit module and artifact identities are required',0,,max(0,work),max(0,bytes))
     if limits.error() <> '' then return .parsed(source,logicalModule,3,limits.error(),0,,max(0,work),max(0,bytes))
-    if entries < 1 | bytes < 1 | work < 1 then return .parsed(source,logicalModule,2,'LL_RESOURCE_LIMIT: positive target allowances required',0,,max(0,work),max(0,bytes))
+    if lllimits..allowance(entries) = 0 | (1 > bytes) | (1 > work) then do
+      if lllimits..allowance(entries) = 0 | lllimits..admit('llrxasinput.bytes',bytes,0,1) = 0 | lllimits..admit('llrxasinput.work',work,0,1) = 0 then return .parsed(source,logicalModule,2,'LL_RESOURCE_LIMIT: positive target allowances required',0,,max(0,work),max(0,bytes))
+    end
     request = .lllanguage..request.borrowed(reference _language,source,limits)
     status = request.lex(0)
     if status <> 0 then return .parsed(source,logicalModule,status,request.error(),request.offset(),,max(0,work),max(0,bytes))
@@ -201,8 +207,10 @@ reader: class
     item = .llast..node
     cursor = root.each('items')
     do while cursor.next()
-      item = cursor.node(); failureOffset = item.start(); remaining = remaining - 1
-      if remaining < 0 then return .parsed(source,logicalModule,2,'LL_RESOURCE_LIMIT: RXAS binding work',item.start(),,max(0,work),max(0,bytes))
+      item = cursor.node(); failureOffset = item.start(); resource_debit = 1; if resource_debit < 0 | remaining < resource_debit - 9223372036854775807 - 1 then do; return .parsed(source,logicalModule,3,'LL_REPRESENTATION_LIMIT: input work balance',failureOffset); end; remaining = remaining - resource_debit
+      if (0 > remaining) then do
+        if lllimits..admit('llrxasinput.work',remaining,0) = 0 then return .parsed(source,logicalModule,2,'LL_RESOURCE_LIMIT: RXAS binding work',item.start(),,max(0,work),max(0,bytes))
+      end
       if item.kind() = 'Procedure' | item.kind() = 'ExposedProcedure' | item.kind() = 'ExposedEntryProcedure' | item.kind() = 'Import' then inbody = 1
       if item.kind() = 'Globals' then do
         if lower(item.text('directive')) <> '.globals' then return .parsed(source,logicalModule,1,'LL_RXAS_PROFILE: expected .globals directive',item.start(),,max(0,work),max(0,bytes))
@@ -212,12 +220,14 @@ reader: class
         globalcount = number(item.text('count'))
       end
     end
-    if remaining < 1 then return .parsed(source,logicalModule,2,'LL_RESOURCE_LIMIT: RXAS binding work',failureOffset,,max(0,work),max(0,bytes))
+    if (1 > remaining) then do
+      if lllimits..admit('llrxasinput.work',remaining,0,1) = 0 then return .parsed(source,logicalModule,2,'LL_RESOURCE_LIMIT: RXAS binding work',failureOffset,,max(0,work),max(0,bytes))
+    end
     tables = .inputtables()
     call tables.prepare(root,source,remaining,bytes)
     if tables.error() <> '' then return bindingfailure(source,logicalModule,tables.error(),tables.offset(),work,bytes)
-    remaining = remaining - tables.usedwork()
-    draft = .lltarget..draft(logicalModule,artifact,globalcount,entries,bytes - tables.usedbytes(),remaining)
+    remaining = lllimits..remaining(remaining,tables.usedwork())
+    draft = .lltarget..draft(logicalModule,artifact,globalcount,entries,lllimits..remaining(bytes,tables.usedbytes()),remaining)
     file = draft.source(logicalModule,source)
     if draft.error() <> '' then return bindingfailure(source,logicalModule,draft.error(),failureOffset,work,bytes)
     body = .lltarget..bodydraft; active = 0; functionsStarted = 0; bodyordinal = 0
@@ -415,7 +425,13 @@ reader: class
       if pos('LL_RESOURCE_LIMIT',result.error()) > 0 then status = 2
       return .parsed(source,logicalModule,status,result.error(),failureOffset,,max(0,work),max(0,bytes))
     end
-    return .parsed(source,logicalModule,0,'',0,result,work - remaining + draft.usedwork(),tables.usedbytes() + draft.usedbytes())
+    if remaining < 0 then do
+      if work > 9223372036854775807 + remaining then return .parsed(source,logicalModule,3,'LL_REPRESENTATION_LIMIT: input work usage',failureOffset)
+    end
+    completedwork = work - remaining
+    if draft.usedwork() < 0 | tables.usedbytes() < 0 | draft.usedbytes() < 0 then return .parsed(source,logicalModule,3,'LL_REPRESENTATION_LIMIT: negative input usage',failureOffset)
+    if draft.usedwork() > 9223372036854775807 - completedwork | draft.usedbytes() > 9223372036854775807 - tables.usedbytes() then return .parsed(source,logicalModule,3,'LL_REPRESENTATION_LIMIT: input result ledger overflow',failureOffset)
+    return .parsed(source,logicalModule,0,'',0,result,completedwork + draft.usedwork(),tables.usedbytes() + draft.usedbytes())
     on signal as problem
       status = 1
       if pos('LL_RESOURCE_LIMIT',problem.message()) > 0 then status = 2

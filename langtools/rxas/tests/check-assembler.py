@@ -36,6 +36,15 @@ HAND_OUTPUTS = {
 }
 
 
+def require_resource_warning(stderr):
+    lines = stderr.splitlines()
+    pattern = (rb'LL_RESOURCE_WARNING\|phase_metric=[A-Za-z0-9._-]+'
+               rb'\|threshold=-?[0-9]+\|used=[0-9]+\|count=[0-9]+'
+               rb'\|width=[1-9][0-9]*\|observed=[0-9]+'
+               rb'\|basis=owner_allowance\|action=continue')
+    assert lines and all(re.fullmatch(pattern, line) for line in lines), stderr
+
+
 def canonical(text):
     """Discard dump comments/spacing and normalize only generated pool names.
 
@@ -413,8 +422,14 @@ def main():
                 report = run(invocation, False)
                 assert b'K source retired; materialize register/use R' in report.stdout + report.stderr, report
             assert lastgood.read_bytes() == sentinel
-            source.write_text('main() .locals=1\nload r0,42\nret r0\n')
-            for options in (['--work', '1'], ['--bytes', '1'], ['--work', '0'],
+            source.write_text('main() .locals=1\nload r0,42\nitos r0\nsay r0\nret 0\n')
+            for metric in ('work', 'bytes'):
+                advised = work / ('advisory-' + metric + '.rxbin')
+                report = run([command, '--' + metric, '1', '-o', advised, source])
+                require_resource_warning(report.stderr)
+                execute('advisory-' + metric, [advised], b'42\n')
+                assert lastgood.read_bytes() == sentinel
+            for options in (['--work', '0'],
                             ['--bytes', '0'], ['--work', '9223372036854775808'], ['--engine', 'none']):
                 run([command, *options, '-o', lastgood, source], False)
                 assert lastgood.read_bytes() == sentinel

@@ -63,7 +63,7 @@ productions: class
     end
     _recordattempted = 1; _recordworklimit = work; _recordbytelimit = bytes
     _recordwork = 0; _recordbytes = 0; _status = 0; _error = ''
-    if work < 1 | bytes < 1 then do; _status = 4; _error = 'LL_RESOURCE_LIMIT: positive record CFG allowances required'; return; end
+    if lllimits..allowance(work) = 0 | lllimits..allowance(bytes) = 0 then do; _status = 4; _error = 'LL_RESOURCE_LIMIT: positive record CFG allowances required'; return; end
     if <refvalid>(base_ref) = 0 | <refvalid>(program_ref) = 0 then do; _status = 3; _error = 'LL_RECORD_CFG: missing owner'; return; end
     base = dereference base_ref; program = dereference program_ref
     if base.status() <> 0 then do; _status = base.status(); _error = base.error(); return; end
@@ -187,9 +187,20 @@ productions: class
     return
   recordtake: method = .int
     arg work = .int, bytes = .int
+    policy_guard1 = .int; policy_guard2 = .int
     if _status <> 0 then return 0
-    if work < 0 | bytes < 0 | work > _recordworklimit - _recordwork | bytes > _recordbytelimit - _recordbytes then do
-      _status = 4; _error = 'LL_RESOURCE_LIMIT: record CFG specialisation'; return 0
+    policy_guard1 = 0
+    if (_recordwork) >= 0 & (work) >= 0 & (1) >= 1 then do
+      if (work) <= (9223372036854775807 - (_recordwork)) <idiv> (1) then policy_guard1 = (_recordwork) + (work) * (1) <= (_recordworklimit)
+    end
+    policy_guard2 = 0
+    if (_recordbytes) >= 0 & (bytes) >= 0 & (1) >= 1 then do
+      if (bytes) <= (9223372036854775807 - (_recordbytes)) <idiv> (1) then policy_guard2 = (_recordbytes) + (bytes) * (1) <= (_recordbytelimit)
+    end
+    if policy_guard1 = 0 | policy_guard2 = 0 then do
+      if lllimits..admit('record.cfg.work',_recordworklimit,_recordwork,work) = 0 | lllimits..admit('record.cfg.bytes',_recordbytelimit,_recordbytes,bytes) = 0 then do
+        _status = 4; _error = 'LL_RESOURCE_LIMIT: record CFG specialisation'; return 0
+      end
     end
     _recordwork = _recordwork + work; _recordbytes = _recordbytes + bytes
     return 1

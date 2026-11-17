@@ -2,6 +2,7 @@
 options levelb
 namespace lltargetsummary expose analysis analyse summary effectfact returnfact discardfact footprintfact rolefact constraintfact layoutfact restorationfact preservationfact
 import rxfnsb
+import lllimits
 import llirgraph
 import lltarget
 import lltargettransfer
@@ -745,12 +746,18 @@ analysis: class
     return 0
   spend: method = .int
     arg amount = .int
-    if amount < 0 | amount > _worklimit - _work - _sitework - _querywork then return fail('limit','target.summary.work')
+    if amount < 0 | amount > 9223372036854775807 - (_work + _sitework + _querywork) then return fail('invalid','LL_REPRESENTATION_LIMIT: target.summary work usage overflow')
+    if (_work + _sitework + _querywork + amount > _worklimit) then do
+      if lllimits..admit('target.summary.work',_worklimit,_work + _sitework + _querywork,amount) = 0 then return fail('limit','target.summary.work')
+    end
     _work = _work + amount
     return 1
   reserve: method = .int
     arg amount = .int
-    if amount < 0 | amount > _bytelimit - _bytes - _sitebytes then return fail('limit','target.summary.bytes')
+    if amount < 0 | amount > 9223372036854775807 - (_bytes + _sitebytes) then return fail('invalid','LL_REPRESENTATION_LIMIT: target.summary bytes usage overflow')
+    if (_bytes + _sitebytes + amount > _bytelimit) then do
+      if lllimits..admit('target.summary.bytes',_bytelimit,_bytes + _sitebytes,amount) = 0 then return fail('limit','target.summary.bytes')
+    end
     _bytes = _bytes + amount
     return 1
   rowadd: method = .int
@@ -763,16 +770,25 @@ analysis: class
     return result.unknown(family,reference self)
   queryspend: method = .int
     arg amount = .int
-    if amount < 0 | amount > _worklimit - _work - _sitework - _querywork then do; _querylimit = 1; _queryreason = 'target.summary.query.work'; return 0; end
+    if amount < 0 | amount > 9223372036854775807 - (_work + _sitework + _querywork) then return fail('invalid','LL_REPRESENTATION_LIMIT: target.summary work usage overflow')
+    if (_work + _sitework + _querywork + amount > _worklimit) then do
+      if lllimits..admit('target.summary.work',_worklimit,_work + _sitework + _querywork,amount) = 0 then do; _querylimit = 1; _queryreason = 'target.summary.query.work'; return 0; end
+    end
     _querywork = _querywork + amount
     return 1
   sitespend: method = .int
     arg amount = .int
-    if amount < 0 | amount > _worklimit - _work - _sitework - _querywork then do; _sitefailure = 'target.site.work'; return 0; end
+    if amount < 0 | amount > 9223372036854775807 - (_work + _sitework + _querywork) then return fail('invalid','LL_REPRESENTATION_LIMIT: target.summary work usage overflow')
+    if (_work + _sitework + _querywork + amount > _worklimit) then do
+      if lllimits..admit('target.summary.work',_worklimit,_work + _sitework + _querywork,amount) = 0 then do; _sitefailure = 'target.site.work'; return 0; end
+    end
     _sitework = _sitework + amount; return 1
   sitereserve: method = .int
     arg amount = .int
-    if amount < 0 | amount > _bytelimit - _bytes - _sitebytes then do; _sitefailure = 'target.site.bytes'; return 0; end
+    if amount < 0 | amount > 9223372036854775807 - (_bytes + _sitebytes) then return fail('invalid','LL_REPRESENTATION_LIMIT: target.summary bytes usage overflow')
+    if (_bytes + _sitebytes + amount > _bytelimit) then do
+      if lllimits..admit('target.summary.bytes',_bytelimit,_bytes + _sitebytes,amount) = 0 then do; _sitefailure = 'target.site.bytes'; return 0; end
+    end
     _sitebytes = _sitebytes + amount; return 1
   sitebegin: method = .int
     arg sourceop = .int
@@ -1186,7 +1202,7 @@ analysis: class
     target = .int; changed = .int; familyordinal = .int; controlmask = .int
     family = .string
     do
-      if _worklimit < 1 | _bytelimit < 1 then do; ignored = fail('limit','target.summary.budgets'); return; end
+      if lllimits..allowance(_worklimit) = 0 | lllimits..allowance(_bytelimit) = 0 then do; ignored = fail('limit','target.summary.budgets'); return; end
       if <refvalid>(_flow) = 0 then do; ignored = fail('invalid','target.summary.owner.expired'); return; end
       flow = dereference _flow
       if flow.status() <> 'ok' then do; ignored = fail(flow.status(),flow.message()); return; end
@@ -1342,7 +1358,9 @@ analysis: class
   finitepath: method = .int
     arg functionid = .int, cfg = .lltargetcfg..graph, index = .llirgraph..index
     reachable = .int[]; pending = .int[]; head = 1; b = .int; ordinal = .int
-    if index.blocks() > (_bytelimit - _bytes - _sitebytes) / 16 then do; ignored = fail('limit','target.summary.path.bytes'); return 0; end
+    if (_bytes < 0 | (index.blocks()) < 0 | (index.blocks()) > (9223372036854775807 - _bytes) <idiv> 16 | _bytes + (index.blocks()) * 16 > (lllimits..remaining(_bytelimit,_sitebytes))) then do
+      if lllimits..admit('target.summary.path.bytes',lllimits..remaining(_bytelimit,_sitebytes),_bytes,index.blocks(),16) = 0 then do; ignored = fail('limit','target.summary.path.bytes'); return 0; end
+    end
     do b = 1 to index.blocks(); reachable[b] = 0; end
     /* A retained cold RET is a possible normal return even when the hot
      * continuation loops. Roots grant reachability, never fresh resources. */
@@ -1399,11 +1417,17 @@ analysis: class
     return _bytes + _sitebytes
   limitremaining: method = .int
     arg work = .int, bytes = .int
-    if valid() = 0 | work < 0 | bytes < 0 then return 0
+    if valid() = 0 | (work < 0 & lllimits..advisory() = 0) | (bytes < 0 & lllimits..advisory() = 0) then return 0
     used = _work + _sitework + _querywork
-    if work < _worklimit - used then _worklimit = used + work
+    if work > 0 then do
+      if _work + _sitework + _querywork > 9223372036854775807 - work then return fail('invalid','LL_REPRESENTATION_LIMIT: lltargetsummary work allowance overflow')
+    end
+    if work < lllimits..remaining(_worklimit,used) then _worklimit = used + work
     used = _bytes + _sitebytes
-    if bytes < _bytelimit - used then _bytelimit = used + bytes
+    if bytes > 0 then do
+      if _bytes + _sitebytes > 9223372036854775807 - bytes then return fail('invalid','LL_REPRESENTATION_LIMIT: lltargetsummary byte allowance overflow')
+    end
+    if bytes < lllimits..remaining(_bytelimit,used) then _bytelimit = used + bytes
     return 1
   calllayout: method = .lltargetsummary..layoutfact
     arg sourceop = .int
@@ -1983,7 +2007,9 @@ analysis: class
     /* Each recursive step receives its own active vector. Preflight their
      * worst permitted logical extent before the first vector is allocated. */
     levels = min(depth,max(1,_direct[0])) + 2
-    if _direct[0] > (_bytelimit - _bytes - _sitebytes) / 8 / levels then return .effectfact(reference self,may,0,1,'target.summary.must.bytes',1)
+    if (_bytes < 0 | (_direct[0]) < 0 | (8 * levels) < 1 | (_direct[0]) > (9223372036854775807 - _bytes) <idiv> (8 * levels) | _bytes + (_direct[0]) * (8 * levels) > (lllimits..remaining(_bytelimit,_sitebytes))) then do
+      if lllimits..admit('target.summary.must.bytes',lllimits..remaining(_bytelimit,_sitebytes),_bytes,_direct[0],8 * levels) = 0 then return .effectfact(reference self,may,0,1,'target.summary.must.bytes',1)
+    end
     _querylimit = 0; _queryreason = ''
     if queryspend(_direct[0]) = 0 then return .effectfact(reference self,may,0,1,_queryreason,1)
     active = .int[]

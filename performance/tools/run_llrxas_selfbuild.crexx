@@ -12,8 +12,8 @@ main: procedure = .int expose source build tools work vm profile_vm capture comp
   source = ''; build = ''; tools = ''; work = ''; profile_build = ''
   capabilities = 'layout dead copies assign'; richwork = 1000000000000
   richbytes = 1073741824; preparework = 1000000000000
-  i = .int; generation = .int; id = .int
-  command = .string[]
+  i = .int; generation = .int; id = .int; capture_status = .int
+  command = .string[]; errors = .string[]
   do i = 1 to args[0]
     option = args[i]
     if option == '--help' | option == '-h' then do; call usage; return 0; end
@@ -42,9 +42,7 @@ main: procedure = .int expose source build tools work vm profile_vm capture comp
   if file_exists(work) then return argument_error('--work must not already exist')
   if \release_build(build,'OFF') | \release_build(profile_build,'ON') then
     return argument_error('--build requires Release/profiling OFF; --profile-build requires Release/profiling ON')
-  if strip(capabilities) == '' | richwork < 1 | richbytes < 1 | preparework < 1 then return argument_error('positive explicit caps and nonempty capabilities required')
-  if richwork > (9223372036854775807 - preparework) <idiv> 2 | richbytes > 3074457345618258602 then
-    return argument_error('rich result ledger sum would exceed integer representation')
+  if strip(capabilities) == '' | richwork < 1 | richbytes < 1 | preparework < 1 then return argument_error('positive explicit thresholds and nonempty capabilities required')
   vm = build || '/bin/rxbvm'; profile_vm = profile_build || '/bin/rxbvm'
   capture = tools || '/tests/performance/prepared-inlining/run_cross_runtime-linked.rxbin'
   compiler = tools || '/research/level-l/compilers/backend/opt/llrxc-g-linked.rxbin'
@@ -77,8 +75,8 @@ main: procedure = .int expose source build tools work vm profile_vm capture comp
   policy[3] = 'timed_vm=' || vm || '; profile_vm=' || profile_vm || '; provider_path=' || tools || '/bin/providers; codec_original_path=' || codec
   policy[4] = 'rich_engine=current; capabilities=' || capabilities || '; encoding_level=0; native_optimizer_fallback=none'
   policy[5] = 'rich_work=' || richwork || '; rich_bytes=' || richbytes || '; preparation_work=' || preparework || '; entries=2147483647'
-  policy[6] = 'source/scan/parse/tree limits=2147483647; physical assembly caps=9223372036854775807; ordinary defaults unchanged'
-  policy[7] = 'G0 native-built modules; G0->G1 and G1->G2 use identical frozen G0 RXAS, panel and caps; all jobs serial'
+  policy[6] = 'source/scan/parse/tree thresholds=2147483647; physical assembly thresholds=9223372036854775807; complete validated work continues with stderr warnings'
+  policy[7] = 'G0 native-built modules; G0->G1 and G1->G2 use identical frozen G0 RXAS, panel and thresholds; all jobs serial'
   policy[8] = 'Generation workers load only generation L bytecode plus unchanged frozen standard library; declared native providers use the prepared directory and explicit codec; --no-autoload'
   policy[9] = 'Native process real/user/system/RSS include worker launch/load/run/publication/exit; exclude capture controller; generation elapsed includes orchestration/link/control checks'
   policy[10] = 'One full job per generation, no warmups/repeats; workload comparison, not a statistical speed verdict. Source/TRACE retained.'
@@ -99,7 +97,13 @@ main: procedure = .int expose source build tools work vm profile_vm capture comp
       say 'LLRXAS_SELFBUILD|generation=' || generation || '|module=' || id || '/' || names[0] || '|' || names[id]
       command = worker_command(generation - 1,id,work || '/G' || generation || '/modules/' || names[id] || '.rxbin')
       cell = work || '/samples/G' || generation || '-' || names[id]
-      if capture_job('G' || generation || '-' || names[id],command,cell) <> 0 then return 1
+      capture_status = capture_job('G' || generation || '-' || names[id],command,cell)
+      call arraydrop errors
+      if file_exists(cell || '/raw/recorded-1.stderr.txt') then do
+        errors = read_lines(cell || '/raw/recorded-1.stderr.txt')
+        if \forward_resource_warnings(errors) then return execution_error('malformed resource warning: ' || names[id])
+      end
+      if capture_status <> 0 then return 1
       output = read_lines(cell || '/raw/recorded-1.stdout.txt')
       ledger = checked_report(output,names[id] || '.rxas',sizes[id])
       if ledger[0] == 0 then return execution_error('invalid complete worker report for ' || names[id])
@@ -111,7 +115,6 @@ main: procedure = .int expose source build tools work vm profile_vm capture comp
         prior = read_lines(work || '/G1/modules/' || names[id] || '.ledger')
         if \same_lines(prior,ledger) then return execution_error('generation public ledger mismatch: ' || names[id])
       end
-      errors = read_lines(cell || '/raw/recorded-1.stderr.txt')
       seconds = ''; user_seconds = ''; system_seconds = ''; rss = ''
       if \timer_values(errors,timer_kind,seconds,user_seconds,system_seconds,rss) then return execution_error('invalid native timer report: ' || names[id])
       total_real = total_real + (seconds as .float); total_user = total_user + (user_seconds as .float)
@@ -141,7 +144,8 @@ main: procedure = .int expose source build tools work vm profile_vm capture comp
 usage: procedure = .void
   say 'Usage: run_llrxas_selfbuild --source ABS --build ReleaseOFF --tools PREPARED --profile-build ReleaseON --work NEW_ABS'
   say '  [--capabilities GROUPS] [--rich-work N] [--rich-bytes N] [--prepare-work N]'
-  say 'Defaults: layout dead copies assign; 1T rich/preparation work; 1GiB logical bytes. No automatic retry.'
+  say 'Defaults: layout dead copies assign; advisory 1T rich/preparation work and 1GiB logical-byte thresholds.'
+  say 'Workers continue complete validated work; structured resource warnings are forwarded to stderr. No automatic retry.'
   say 'Prepared full target-I/O, self-assemble, G compiler and capture images required; no builds are launched.'
   say 'Serial two-generation actual-tool job plus one counts-only replay. --self-test runs finite pure runner controls.'
   return
@@ -491,6 +495,30 @@ field: procedure = .string
   if last == 0 then return substr(line,first)
   return substr(line,first,last-first)
 
+/* This validates warning schema, not ledger arithmetic or numeric ranges.
+ * Only this exact protocol is a policy warning. Timer/other diagnostic rows
+ * retain their existing handling; the timed child's raw stderr is read once. */
+resource_warning: procedure = .int
+  arg line = .string
+  name = field(line,'phase_metric'); threshold = field(line,'threshold')
+  used = field(line,'used'); count = field(line,'count'); width = field(line,'width'); observed = field(line,'observed')
+  if name == '' | verify(name,'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789._-') <> 0 then return 0
+  signed = threshold; if left(signed,1) == '-' then signed = substr(signed,2)
+  if \is_digits(signed) | \is_digits(used) | \is_digits(count) | \is_digits(width) | \is_digits(observed) then return 0
+  if pos(left(width,1),'123456789') == 0 then return 0
+  expected = 'LL_RESOURCE_WARNING|phase_metric=' || name || '|threshold=' || threshold || '|used=' || used || ,
+    '|count=' || count || '|width=' || width || '|observed=' || observed || '|basis=owner_allowance|action=continue'
+  return line == expected
+
+forward_resource_warnings: procedure = .int
+  arg expose rows = .string[]
+  do i = 1 to rows[0]
+    if left(rows[i],length('LL_RESOURCE_WARNING')) \== 'LL_RESOURCE_WARNING' then iterate
+    if \resource_warning(rows[i]) then return 0
+    call lineout 'stderr',rows[i]
+  end
+  return 1
+
 timer_values: procedure = .int
   arg rows = .string[], kind = .string, expose seconds = .string, expose user_seconds = .string, ,
       expose system_seconds = .string, expose rss = .string
@@ -531,6 +559,7 @@ stage: procedure = .int expose stages stage_number work
   child_rc = rc; elapsed = elapsed_us(started)
   if write_lines(base || '.stdout.txt',out) <> 0 then return 1
   if write_lines(base || '.stderr.txt',err) <> 0 then return 1
+  if \forward_resource_warnings(err) then return execution_error('malformed resource warning; inspect ' || base)
   stages[stages[0]+1] = stage_number || ',' || csv_field(label) || ',' || elapsed || ',' || child_rc
   if write_lines(work || '/stages.csv',stages) <> 0 then return 1
   if child_rc <> 0 then return execution_error(label || ' exited ' || child_rc || '; inspect ' || base)
@@ -672,6 +701,10 @@ self_test: procedure = .int expose tools work vm codec names capabilities richwo
   if fields[0] <> 4 then return 1
   if fields[2] \== 'name,part' | fields[3] \== 'a"b' then return 1
   if field('ROW|work=12|bytes=4','work') \== '12' | field('ROW|work=12','missing') \== '' then return 1
+  warning = 'LL_RESOURCE_WARNING|phase_metric=fixture.work|threshold=-1|used=2|count=3|width=1|observed=5|basis=owner_allowance|action=continue'
+  if \resource_warning(warning) | resource_warning('unrelated diagnostic') then return 1
+  if resource_warning(warning || '|extra=1') | resource_warning(changestr('width=1',warning,'width=0')) then return 1
+  if resource_warning(changestr('fixture.work',warning,'source bytes')) | resource_warning(changestr('used=2',warning,'used=-2')) then return 1
   output = .string[]; output[1] = '8'
   if \control_output('caller',output) then return 1
   output[2] = 'extra'; if control_output('caller',output) then return 1

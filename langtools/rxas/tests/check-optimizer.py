@@ -10,6 +10,15 @@ import tempfile
 import time
 
 
+def require_resource_warning(stderr):
+    lines = stderr.splitlines()
+    pattern = (rb'LL_RESOURCE_WARNING\|phase_metric=[A-Za-z0-9._-]+'
+               rb'\|threshold=-?[0-9]+\|used=[0-9]+\|count=[0-9]+'
+               rb'\|width=[1-9][0-9]*\|observed=[0-9]+'
+               rb'\|basis=owner_allowance\|action=continue')
+    assert lines and all(re.fullmatch(pattern, line) for line in lines), stderr
+
+
 def bodies(text):
     result = {}
     current = None
@@ -79,6 +88,8 @@ def main():
                          timeout=1200 if workcap > 1000000 else 180)
             assert re.search(rb'LL_RXAS_OPT: .*: (changed|keep):', report.stdout), report.stdout
             ledger = re.search(rb'\|engine=' + args.engine.encode() + rb'\|work=(\d+)\|bytes=(\d+)', report.stdout)
+            # These generous normal-job expectations belong to this fixture;
+            # advisory commands do not universally refuse above the thresholds.
             assert ledger and 0 < int(ledger[1]) <= 5000000 + 2 * workcap and 0 < int(ledger[2]) <= 3 * bytecap, report.stdout
             print(f'RXAS_OPT_JOB|engine={args.engine}|source={source.name}|seconds={time.monotonic() - started:.3f}'
                   f'|work={int(ledger[1])}|bytes={int(ledger[2])}', flush=True)
@@ -116,6 +127,17 @@ def main():
                 assert marker in report.stderr, report.stderr
             actual = run([tool('rxbvm'), image]).stdout.replace(b'\r\n', b'\n')
             assert actual == expected, (name, expected, actual)
+
+        # Preparation thresholds are advisory at the ordinary command entry.
+        # The independent hand value also covers the installed wrapper route.
+        policy_source = work / 'advisory-hand.rxas'
+        policy_source.write_text('main() .locals=1\nload r0,42\nitos r0\nsay r0\nret 0\n')
+        policy_output = work / 'advisory-optimized.rxas'
+        policy_report = run([optimizer, '--engine', args.engine, '--prepare-work', '1',
+                             '-o', policy_output, policy_source])
+        require_resource_warning(policy_report.stderr)
+        assert re.search(rb'LL_RXAS_OPT: .*: (changed|keep):', policy_report.stdout), policy_report.stdout
+        execute('advisory-consumer', [assemble(policy_output)], b'42\n')
 
         if args.installed:
             hand = work / 'installed-hand.rxas'
@@ -198,7 +220,6 @@ def main():
                                 (['--engine', 'automatic'], local),
                                 (['--work', '0'], local),
                                 (['--bytes', '0'], local),
-                                (['--prepare-work', '1'], local),
                                 (['--prepare-work', '0'], local),
                                 (['--prepare-work', '9223372036854775808'], local)):
             run([optimizer, *options, '-o', previous, source], False)

@@ -40,8 +40,10 @@ add_custom_command(OUTPUT "${_catalog}"
   DEPENDS llrxascataloggen ${_catalog_inputs} VERBATIM)
 set(_imports "${CMAKE_CURRENT_BINARY_DIR}/imports")
 crexx_add_import_root(rxfnsl_rxas_imports DIRECTORY "${_imports}"
-  OUTPUT_VARIABLE _import_files FILES "${CMAKE_BINARY_DIR}/bin/library.rxbin"
-  DEPENDS library)
+  OUTPUT_VARIABLE _import_files FILES
+    "${CMAKE_BINARY_DIR}/bin/library.rxbin"
+    "${CMAKE_CURRENT_BINARY_DIR}/../rexx/lllimits.rxbin"
+  DEPENDS library rxfnsl_lllimits)
 set(_flags)
 if(CREXX_LEVEL_L_NOOPT)
   list(APPEND _flags -n)

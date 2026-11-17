@@ -44,7 +44,7 @@ prepared: class
     if _recover <> 0 & _recover <> 1 then do
       _status = 3; _error = 'LL_ENCODING: recovery flag must be 0 or 1'; return
     end
-    if <blen>(_source) > limit then do
+    if lllimits..admit('source.bytes',limit,0,<blen>(_source)) = 0 then do
       _status = 2; _error = lllimits..describe('source.bytes',limit,<blen>(_source)); return
     end
     if encoding = 'utf8' | encoding = 'utf8bytes' then call utf8()

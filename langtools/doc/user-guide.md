@@ -3371,13 +3371,13 @@ component/COPY cleanup and assignment without runtime predicate solving.
 text route can feed `llrxas -n -o program.rxbin optimized.rxas`, using Level L
 assembly OFF. It is separate from numeric O1/O2; those selectors do not imply
 that rich target cleanup ran.
-Input preparation has a separate 5M-work profile. `--prepare-work N` selects
-a positive decimal work limit for that stage; it does not change the 1M cleanup
-or rendering allowance. Each stage retains its own 64MiB logical-byte cap.
-`--work N` explicitly selects the cleanup and rendering work caps for a larger
-job. The 1M default remains useful as a regression sentinel; a larger authored
-module may need an explicitly larger allowance. The command never retries with
-a different cap after refusal.
+Input preparation has a separate 5M-work threshold. `--prepare-work N` selects
+a positive decimal threshold for that stage; it does not change the 1M cleanup
+or rendering threshold. Each stage retains its own 64MiB logical-byte threshold.
+`--work N` selects the cleanup and rendering work thresholds. Crossing one prints
+a resource warning on stderr and work continues; the command does not restart
+with a larger allowance. Direct library calls remain strictly bounded outside
+the command's advisory scope. See [resource warnings](#resource-warnings).
 
 Ordinary shared analysis uses the accepted SHRUG: authored normal control and
 retained cold handler entries, with scoped handler reads/writes and actual
@@ -3401,14 +3401,14 @@ storage. Required executable cold restoration/expiry metadata stays unless a
 cheap exact-owner structural check proves it unused; no unused-handler proof
 is attempted.
 
-`--bytes N` selects the logical-byte cap for each owner. For example, an explicit
+`--bytes N` selects the logical-byte warning threshold for each owner. For example, an explicit
 larger advanced job can use `--engine current --work 200000000 --bytes 268435456`;
 this changes neither the defaults nor the ordinary regression sentinel.
 Native `rxas` without `-n` separately selects its existing legacy optimization;
 this external bridge is not a claim that Level L implements those algorithms.
 The destination is required. Only complete changed/keep output is published;
-invalid, unknown and resource-limit requests return nonzero and preserve an
-existing destination. The diagnostic includes status, reason, engine and target
+invalid, unknown and hard resource/representation failures return nonzero and
+preserve an existing destination. The diagnostic includes status, reason, engine and target
 usage. A keep is explicit, not a claim of useful optimization.
 The [composition reference](rxas-design.md#compose-target-optimization) specifies
 the reusable API, existing per-owner allowances, aggregate usage and exact
@@ -4190,8 +4190,8 @@ Generator internals and development checks are described in the
 
 ## Resource limits
 
-Level L supplies default allowances for construction and parsing. A small grammar
-needs no resource settings. If an operation reaches an allowance, its message
+Level L library APIs supply default strict allowances for construction and parsing.
+A small grammar needs no resource settings. If a strict operation reaches an allowance, its message
 names the setting and the amount needed so far:
 
 ```text
@@ -4207,6 +4207,24 @@ rxlang my_language.levell --rxas --limit lr.states=12000
 A limit failure says the operation stopped before completing. Increase the
 relevant allowance or simplify the workload, then retry. More allowance cannot
 resolve a conflicting grammar or add an unsupported feature.
+
+### Resource warnings
+
+Ordinary RXAS assembly/optimization commands and the selfbuild worker treat
+estimated work, logical-byte and connected construction-count allowances as
+warning thresholds. A crossing
+prints `LL_RESOURCE_WARNING` on stderr, naming the phase/resource, its threshold
+and the estimated usage, then continues the complete operation. Each request
+prints one warning per phase/resource, so repeated work does not flood stderr.
+The byte estimate is not physical RAM usage; an inherited remaining threshold
+can be negative after earlier work has exceeded it.
+
+Warnings help identify expensive inputs and algorithms. They do not waive
+input validation, arithmetic/format limits or optimization correctness. Genuine
+errors still fail and preserve existing output. The direct library APIs and
+other explicitly bounded tools retain their strict contracts. The
+[resource-policy reference](rxas-design.md#tool-resource-policy) describes
+scopes, nested requests and the machine-readable warning fields.
 
 ### Configure a request
 

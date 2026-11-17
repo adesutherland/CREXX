@@ -2,6 +2,7 @@
 options levelb
 namespace llrxaspost expose cohort providers optimise
 import rxfnsb
+import lllimits
 import llir
 import llrxas
 import lltarget
@@ -203,7 +204,9 @@ cohort: class
     return 0
   preparecharge: method = .int
     arg work = .int, bytes = 0
-    if work > _preparationlimit - _preparation | bytes > _bytelimit - _bytes then return fail('limit','linked preparation allowance')
+    if (_preparation < 0 | work < 0 | work > (9223372036854775807 - _preparation) | _preparation + work > _preparationlimit) | (_bytes < 0 | bytes < 0 | bytes > (9223372036854775807 - _bytes) | _bytes + bytes > _bytelimit) then do
+      if lllimits..admit('rxas.post.prepare.work',_preparationlimit,_preparation,work) = 0 | lllimits..admit('rxas.post.prepare.bytes',_bytelimit,_bytes,bytes) = 0 then return fail('limit','linked preparation allowance')
+    end
     _preparation = _preparation + work; _bytes = _bytes + bytes
     return 1
   valid: method = .int
@@ -268,7 +271,7 @@ cohort: class
       address crexx 'run :argv[]' output captured error errors
       if rc <> 0 then do; _loaded[found] = 3; return 0; end
       source = readbinary(path); reader_ref = reference _reader; reader = dereference reader_ref
-      parsed = reader.parse(source,'linked-procedure-' || _member[found] || '-' || _ordinal[found],'linked:procedure',,1000000,_bytelimit - _bytes,_preparationlimit - _preparation)
+      parsed = reader.parse(source,'linked-procedure-' || _member[found] || '-' || _ordinal[found],'linked:procedure',,1000000,lllimits..remaining(_bytelimit,_bytes),lllimits..remaining(_preparationlimit,_preparation))
       if preparecharge(parsed.usedwork(),parsed.usedbytes()) = 0 then do
         ignored = account.constructionfailure('limit',_message); return 0
       end
@@ -325,10 +328,15 @@ optimise: procedure = .llrxasopt..result
   if context.prepare(reference root,parsed.usedwork(),parsed.usedbytes()) = 0 then return .llrxasopt..result(context.status(),context.message(),'linked-root','current',context.usedwork(),context.usedbytes())
   facade = .llrxaspost..providers(reference context) as .lltargettransfer..linkedproviders
   cleaned = lltargetcleanup..cleanup(reference root,affected,work,bytes,,,,,capabilities,facade,0)
-  usedwork = context.usedwork() + cleaned.usedwork(); usedbytes = context.usedbytes() + cleaned.usedbytes()
+  usedwork = context.usedwork(); usedbytes = context.usedbytes()
+  if cleaned.usedwork() < 0 | cleaned.usedbytes() < 0 then return .llrxasopt..result('invalid','LL_REPRESENTATION_LIMIT: negative cleanup usage','linked-root','current',usedwork,usedbytes)
+  if cleaned.usedwork() > 9223372036854775807 - usedwork | cleaned.usedbytes() > 9223372036854775807 - usedbytes then return .llrxasopt..result('invalid','LL_REPRESENTATION_LIMIT: linked result ledger overflow','linked-root','current',usedwork,usedbytes)
+  usedwork = usedwork + cleaned.usedwork(); usedbytes = usedbytes + cleaned.usedbytes()
   if context.status() <> 'ok' then return .llrxasopt..result(context.status(),context.message(),'linked-root','current',usedwork,usedbytes)
   if cleaned.status() <> 'changed' & cleaned.status() <> 'keep' then return .llrxasopt..result(cleaned.status(),cleaned.message(),'linked-root','current',usedwork,usedbytes)
   candidate = cleaned.result(); rendered = llrxasoutput..render(reference candidate,bytes,work)
+  if rendered.usedwork() < 0 | rendered.usedbytes() < 0 then return .llrxasopt..result('invalid','LL_REPRESENTATION_LIMIT: negative render usage','linked-root','current',usedwork,usedbytes)
+  if rendered.usedwork() > 9223372036854775807 - usedwork | rendered.usedbytes() > 9223372036854775807 - usedbytes then return .llrxasopt..result('invalid','LL_REPRESENTATION_LIMIT: linked result ledger overflow','linked-root','current',usedwork,usedbytes)
   usedwork = usedwork + rendered.usedwork(); usedbytes = usedbytes + rendered.usedbytes()
   if rendered.error() <> '' then return .llrxasopt..result('invalid',rendered.error(),'linked-root','current',usedwork,usedbytes)
   return .llrxasopt..result(cleaned.status(),cleaned.message(),'linked-root','current',usedwork,usedbytes,candidate,rendered.output())

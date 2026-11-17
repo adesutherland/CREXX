@@ -2,6 +2,7 @@
 options levelb
 namespace llir expose schema contract family typeid operation typecodec bytescodec intcodec boolcodec evaluation evaluator verification lowering request fragment lowerrequest schema_data table arena builder module function block valuehandle slot origin sourcefile opview opdraft writer output sink reader textreader loadbinary loadtext
 import rxfnsb
+import lllimits
 
 identities: initialiser expose serial
   serial = 0
@@ -902,7 +903,7 @@ arena: class
     _identity = nextidentity(); _contract = contract; _sealed = 0; _error = contract.error()
     _entries = 0; _bytes = 0; _entrylimit = entries; _bytelimit = bytes
     _deferrednames = deferrednames
-    if entries < 1 | bytes < 1 then _error = 'LL_IR_BUDGET: entries and bytes must be positive'
+    if lllimits..allowance(entries) = 0 | lllimits..allowance(bytes) = 0 then _error = 'LL_IR_BUDGET: entries and bytes must be positive'
     if _error = '' & deferrednames <> 0 & deferrednames <> 1 then _error = 'LL_IR_NAME: deferred admission flag must be 0 or 1'
     _t1 = .llir..table(6)
     _t2 = .llir..table(4)
@@ -946,6 +947,7 @@ arena: class
   /** Check a prospective reservation without charging or allocating rows. */
   canreserve: method = .int
     arg entries = .int, bytes = .int
+    policy_guard1 = .int
     if _sealed then do
       call bad('LL_IR_LIFECYCLE: module is frozen'); return 0
     end
@@ -953,11 +955,23 @@ arena: class
     if entries < 0 | bytes < 0 then do
       call fail('LL_IR_BUDGET: negative reservation'); return 0
     end
-    if entries > _entrylimit - _entries then do
-      call fail('LL_RESOURCE_LIMIT: ir.entries budget ' || _entrylimit || '; increase the host budget'); return 0
+    policy_guard1 = 0
+    if (_entries) >= 0 & (entries) >= 0 & (1) >= 1 then do
+      if (entries) <= (9223372036854775807 - (_entries)) <idiv> (1) then policy_guard1 = (_entries) + (entries) * (1) <= (_entrylimit)
     end
-    if bytes > _bytelimit - _bytes then do
-      call fail('LL_RESOURCE_LIMIT: ir.bytes budget ' || _bytelimit || '; increase the host budget'); return 0
+    if policy_guard1 = 0 then do
+      if lllimits..admit('ir.entries',_entrylimit,_entries,entries) = 0 then do
+        call fail('LL_RESOURCE_LIMIT: ir.entries budget ' || _entrylimit || '; increase the host budget'); return 0
+      end
+    end
+    policy_guard1 = 0
+    if (_bytes) >= 0 & (bytes) >= 0 & (1) >= 1 then do
+      if (bytes) <= (9223372036854775807 - (_bytes)) <idiv> (1) then policy_guard1 = (_bytes) + (bytes) * (1) <= (_bytelimit)
+    end
+    if policy_guard1 = 0 then do
+      if lllimits..admit('ir.bytes',_bytelimit,_bytes,bytes) = 0 then do
+        call fail('LL_RESOURCE_LIMIT: ir.bytes budget ' || _bytelimit || '; increase the host budget'); return 0
+      end
     end
     return 1
   reserve: method = .int
@@ -971,19 +985,45 @@ arena: class
     return _bytes
   capacity: method = .int
     total = _bytes
-    total = total + _t1.bytes() - _t1.usedbytes()
-    total = total + _t2.bytes() - _t2.usedbytes()
-    total = total + _t3.bytes() - _t3.usedbytes()
-    total = total + _t4.bytes() - _t4.usedbytes()
-    total = total + _t5.bytes() - _t5.usedbytes()
-    total = total + _t6.bytes() - _t6.usedbytes()
-    total = total + _t7.bytes() - _t7.usedbytes()
-    total = total + _t8.bytes() - _t8.usedbytes()
-    total = total + _t9.bytes() - _t9.usedbytes()
-    total = total + _t10.bytes() - _t10.usedbytes()
-    total = total + _t11.bytes() - _t11.usedbytes()
-    total = total + _t12.bytes() - _t12.usedbytes()
-    total = total + _t13.bytes() - _t13.usedbytes()
+    slack = _t1.bytes() - _t1.usedbytes()
+    if slack > 9223372036854775807 - total then do; call bad('LL_REPRESENTATION_LIMIT: IR capacity'); return 0; end
+    total = total + slack
+    slack = _t2.bytes() - _t2.usedbytes()
+    if slack > 9223372036854775807 - total then do; call bad('LL_REPRESENTATION_LIMIT: IR capacity'); return 0; end
+    total = total + slack
+    slack = _t3.bytes() - _t3.usedbytes()
+    if slack > 9223372036854775807 - total then do; call bad('LL_REPRESENTATION_LIMIT: IR capacity'); return 0; end
+    total = total + slack
+    slack = _t4.bytes() - _t4.usedbytes()
+    if slack > 9223372036854775807 - total then do; call bad('LL_REPRESENTATION_LIMIT: IR capacity'); return 0; end
+    total = total + slack
+    slack = _t5.bytes() - _t5.usedbytes()
+    if slack > 9223372036854775807 - total then do; call bad('LL_REPRESENTATION_LIMIT: IR capacity'); return 0; end
+    total = total + slack
+    slack = _t6.bytes() - _t6.usedbytes()
+    if slack > 9223372036854775807 - total then do; call bad('LL_REPRESENTATION_LIMIT: IR capacity'); return 0; end
+    total = total + slack
+    slack = _t7.bytes() - _t7.usedbytes()
+    if slack > 9223372036854775807 - total then do; call bad('LL_REPRESENTATION_LIMIT: IR capacity'); return 0; end
+    total = total + slack
+    slack = _t8.bytes() - _t8.usedbytes()
+    if slack > 9223372036854775807 - total then do; call bad('LL_REPRESENTATION_LIMIT: IR capacity'); return 0; end
+    total = total + slack
+    slack = _t9.bytes() - _t9.usedbytes()
+    if slack > 9223372036854775807 - total then do; call bad('LL_REPRESENTATION_LIMIT: IR capacity'); return 0; end
+    total = total + slack
+    slack = _t10.bytes() - _t10.usedbytes()
+    if slack > 9223372036854775807 - total then do; call bad('LL_REPRESENTATION_LIMIT: IR capacity'); return 0; end
+    total = total + slack
+    slack = _t11.bytes() - _t11.usedbytes()
+    if slack > 9223372036854775807 - total then do; call bad('LL_REPRESENTATION_LIMIT: IR capacity'); return 0; end
+    total = total + slack
+    slack = _t12.bytes() - _t12.usedbytes()
+    if slack > 9223372036854775807 - total then do; call bad('LL_REPRESENTATION_LIMIT: IR capacity'); return 0; end
+    total = total + slack
+    slack = _t13.bytes() - _t13.usedbytes()
+    if slack > 9223372036854775807 - total then do; call bad('LL_REPRESENTATION_LIMIT: IR capacity'); return 0; end
+    total = total + slack
     return total
   poolsize: method = .int
     return _pool[0]
@@ -2389,14 +2429,21 @@ writer: class
   *: factory
     arg bytes = 67108864, indent = '  '
     _bytes = 0; _limit = bytes; _depth = 0; _indent = indent; _error = ''
-    if bytes < 1 then _error = 'LL_IR_BUDGET: output.bytes must be positive'
+    if lllimits..allowance(bytes) = 0 then _error = 'LL_IR_BUDGET: output.bytes must be positive'
     return
   write: method = .void
     arg text = .string, originid = 0
+    policy_guard1 = .int
     if _error <> '' then return
     data = text as .binary; size = <blen>(data)
-    if size > _limit - _bytes then do
-      _error = 'LL_RESOURCE_LIMIT: output.bytes budget ' || _limit || '; increase the host budget'; return
+    policy_guard1 = 0
+    if (_bytes) >= 0 & (size) >= 0 & (1) >= 1 then do
+      if (size) <= (9223372036854775807 - (_bytes)) <idiv> (1) then policy_guard1 = (_bytes) + (size) * (1) <= (_limit)
+    end
+    if policy_guard1 = 0 then do
+      if lllimits..admit('output.bytes',_limit,_bytes,size) = 0 then do
+        _error = 'LL_RESOURCE_LIMIT: output.bytes budget ' || _limit || '; increase the host budget'; return
+      end
     end
     if size = 0 then return
     i = _chunks[0] + 1; _chunks[i] = data; _origins[i] = originid; _bytes = _bytes + size
@@ -2408,7 +2455,8 @@ writer: class
   indent: method = .void
     if _error <> '' then return
     data = _indent as .binary
-    if _depth >= _limit <idiv> max(1,<blen>(data)) then _error = 'LL_RESOURCE_LIMIT: output indentation exceeds output.bytes budget'
+    if _depth = 9223372036854775807 then do; _error = 'LL_REPRESENTATION_LIMIT: output indentation'; return; end
+    if lllimits..admit('output.indent.bytes',_limit,0,_depth + 1,max(1,<blen>(data))) = 0 then _error = 'LL_RESOURCE_LIMIT: output indentation exceeds output.bytes budget'
     else _depth = _depth + 1
     return
   dedent: method = .void
@@ -2419,13 +2467,20 @@ writer: class
     return .llir..writer(_limit,_indent)
   append: method = .void
     arg section = reference .llir..output
+    policy_guard1 = .int
     if _error <> '' then return
     part = dereference section
     if part.error() <> '' then do
       _error = part.error(); return
     end
-    if part.bytes() > _limit - _bytes then do
-      _error = 'LL_RESOURCE_LIMIT: output.bytes budget ' || _limit || '; increase the host budget'; return
+    policy_guard1 = 0
+    if (_bytes) >= 0 & (part.bytes()) >= 0 & (1) >= 1 then do
+      if (part.bytes()) <= (9223372036854775807 - (_bytes)) <idiv> (1) then policy_guard1 = (_bytes) + (part.bytes()) * (1) <= (_limit)
+    end
+    if policy_guard1 = 0 then do
+      if lllimits..admit('output.bytes',_limit,_bytes,part.bytes()) = 0 then do
+        _error = 'LL_RESOURCE_LIMIT: output.bytes budget ' || _limit || '; increase the host budget'; return
+      end
     end
     do i = 1 to part.chunks()
       at = _chunks[0] + 1; _chunks[at] = part.chunk(i); _origins[at] = part.origin(i)

@@ -2,6 +2,7 @@
 options levelb
 namespace llrxasmachine expose stream epoch edits result
 import rxfnsb
+import lllimits
 import llir
 import llirgraph
 import llrxascatalog
@@ -127,7 +128,7 @@ stream: class
   prepare: method = .int
     if _ready then return fail('invalid','LL_RXAS_MACHINE: prepare is one-shot')
     _ready = 1
-    if _worklimit < 1 | _bytelimit < 1 then return fail('limit','LL_RESOURCE_LIMIT: optimizer allowances')
+    if lllimits..allowance(_worklimit) = 0 | lllimits..allowance(_bytelimit) = 0 then return fail('limit','LL_RESOURCE_LIMIT: optimizer allowances')
     if <refvalid>(_source) = 0 then return fail('invalid','LL_RXAS_MACHINE_OWNER: source expired')
     source = dereference _source
     if initialized(source) = 0 then return fail('invalid','LL_RXAS_MACHINE_OWNER: source uninitialized')
@@ -167,7 +168,9 @@ stream: class
   spend: method = .int
     arg work = .int, bytes = 0
     if (_status \== 'building' & _status \== 'ok') then return 0
-    if work < 0 | bytes < 0 | work > _worklimit - _work | bytes > _bytelimit - _bytes then return fail('limit','LL_RESOURCE_LIMIT: optimizer allowance')
+    if (_work < 0 | work < 0 | work > (9223372036854775807 - _work) | _work + work > _worklimit) | (_bytes < 0 | bytes < 0 | bytes > (9223372036854775807 - _bytes) | _bytes + bytes > _bytelimit) then do
+      if lllimits..admit('llrxasmachine.work',_worklimit,_work,work) = 0 | lllimits..admit('llrxasmachine.bytes',_bytelimit,_bytes,bytes) = 0 then return fail('limit','LL_RESOURCE_LIMIT: optimizer allowance')
+    end
     _work = _work + work; _bytes = _bytes + bytes
     return 1
   usedwork: method = .int
@@ -175,9 +178,9 @@ stream: class
   usedbytes: method = .int
     return _bytes
   remainingwork: method = .int
-    return _worklimit - _work
+    return lllimits..remaining(_worklimit,_work)
   remainingbytes: method = .int
-    return _bytelimit - _bytes
+    return lllimits..remaining(_bytelimit,_bytes)
   source: method = reference .llrxasrecords..module
     return _source
   growrows: method = .int
@@ -1647,9 +1650,9 @@ epoch: class
      * the explicit immutable publication; no concurrent parent growth can
      * overtake an unsettled arena reservation. */
     extent = source.remainingbytes() <idiv> 2
-    if extent < 1 then return source.fail('limit','LL_RESOURCE_LIMIT: optimizer topology publication')
+    if lllimits..allowance(extent) = 0 then return source.fail('limit','LL_RESOURCE_LIMIT: optimizer topology publication')
     schema = machinecontract()
-    builder = .llir..builder(schema,max(1,source.remainingwork()),extent)
+    builder = .llir..builder(schema,source.remainingwork(),extent)
     at = builder.synthetic('resolved RXAS analysis topology')
     fn = builder.function('rxas.epoch',schema.voidtype())
     failure = builder.error()

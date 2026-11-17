@@ -2,6 +2,7 @@
 options levelb
 namespace lltargetremap expose mapping recordchange change copyorigin modulemap modulebinding globalref mappedrecord correspondence eventmap
 import rxfnsb
+import lllimits
 import llir
 import lltarget
 import lltargettransfer
@@ -202,13 +203,17 @@ mapping: class
     targetstore = dereference _targetstore; _targetrevision = targetstore.identity()
     if _targetfunction > targetstore.count(1) | targetstore.error() <> '' then do; _status = 'invalid'; _message = 'LL_TARGET_OWNER: remap destination function invalid'; return; end
     _revision = source.identity(); catalog = .llrxascatalog..catalog(); _catalog = catalog.fingerprint()
-    if work < 1 | bytes < 1 then do; _status = 'limit'; _message = 'LL_RESOURCE_LIMIT: target.remap budgets'; end
+    if (1 > work) | (1 > bytes) then do
+      if lllimits..admit('lltargetremap.work',work,0,1) = 0 | lllimits..admit('lltargetremap.bytes',bytes,0,1) = 0 then do; _status = 'limit'; _message = 'LL_RESOURCE_LIMIT: target.remap budgets'; end
+    end
     _relocation = .relocationpremise(owner)
     if _status = 'ok' & _relocation.valid() = 0 then do; _status = 'invalid'; _message = 'LL_TARGET_OWNER: relocation profile is not sealed for source owner'; end
-    if _status = 'ok' then do; _work = 1; _bytes = 96; if bytes < _bytes then do; _status = 'limit'; _message = 'LL_RESOURCE_LIMIT: target.remap profile'; end; end
+    if _status = 'ok' then do; _work = 1; _bytes = 96; if ((_bytes < 0 | _bytes > bytes) & lllimits..admit('target.remap.profile.bytes',bytes,_bytes) = 0) then do; _status = 'limit'; _message = 'LL_RESOURCE_LIMIT: target.remap profile'; end; end
     if _status = 'ok' then do
       count = targetstore.count(3)
-      if count > _worklimit - _work then do; _status = 'limit'; _message = 'LL_RESOURCE_LIMIT: target.remap descriptor scan'; return; end
+      if (_work < 0 | count < 0 | count > (9223372036854775807 - _work) | _work + count > _worklimit) then do
+        if lllimits..admit('target.remap.descriptor.work',_worklimit,_work,count) = 0 then do; _status = 'limit'; _message = 'LL_RESOURCE_LIMIT: target.remap descriptor scan'; return; end
+      end
       _work = _work + count
       do i = 1 to count
         descriptor = .llir..opview(_targetstore,i)
@@ -233,8 +238,10 @@ mapping: class
   reserve: method = .int
     arg bytes = .int, work = .int
     if _status <> 'ok' then return 0
-    if bytes < 0 | work < 0 | bytes > _bytelimit - _bytes | work > _worklimit - _work then do
-      _status = 'limit'; _message = 'LL_RESOURCE_LIMIT: target.remap work/bytes'; return 0
+    if (_work < 0 | work < 0 | work > (9223372036854775807 - _work) | _work + work > _worklimit) | (_bytes < 0 | bytes < 0 | bytes > (9223372036854775807 - _bytes) | _bytes + bytes > _bytelimit) then do
+      if lllimits..admit('lltargetremap.work',_worklimit,_work,work) = 0 | lllimits..admit('lltargetremap.bytes',_bytelimit,_bytes,bytes) = 0 then do
+        _status = 'limit'; _message = 'LL_RESOURCE_LIMIT: target.remap work/bytes'; return 0
+      end
     end
     _bytes = _bytes + bytes; _work = _work + work
     return 1
@@ -667,13 +674,17 @@ change: class
     if <refvalid>(owner) = 0 then do; _status = 'invalid'; _message = 'LL_TARGET_OWNER: expired insertion owner'; return; end
     source = dereference owner; _revision = source.identity()
     if source.valid() = 0 then do; _status = 'invalid'; _message = source.error(); end
-    if work < 1 | bytes < 1 then do; _status = 'limit'; _message = 'LL_RESOURCE_LIMIT: target.remap budgets'; end
+    if (1 > work) | (1 > bytes) then do
+      if lllimits..admit('lltargetremap.work',work,0,1) = 0 | lllimits..admit('lltargetremap.bytes',bytes,0,1) = 0 then do; _status = 'limit'; _message = 'LL_RESOURCE_LIMIT: target.remap budgets'; end
+    end
     if _status <> 'staged' then return
     _relocation = .relocationpremise(owner)
     if _relocation.valid() = 0 then do; _status = 'invalid'; _message = 'LL_TARGET_OWNER: relocation profile is not sealed for insertion source'; return; end
     graph_ref = source.ir(); graph = dereference graph_ref
-    if graph.operations() > work | bytes < 96 | graph.operations() > (bytes - 96) <idiv> 32 then do
-      _status = 'limit'; _message = 'LL_RESOURCE_LIMIT: target.remap staging index'; return
+    if ((graph.operations()) < 0 | (graph.operations()) > 9223372036854775807 | (graph.operations()) > work) | ((graph.operations()) < 0 | (graph.operations()) > (9223372036854775807 - 96) <idiv> 32 | 96 + (graph.operations()) * 32 > bytes) then do
+      if lllimits..admit('target.remap.staging.work',work,0,graph.operations()) = 0 | lllimits..admit('target.remap.staging.bytes',bytes,96,graph.operations(),32) = 0 then do
+        _status = 'limit'; _message = 'LL_RESOURCE_LIMIT: target.remap staging index'; return
+      end
     end
     _stagingwork = graph.operations(); _stagingbytes = graph.operations() * 32 + 96
     do i = 1 to graph.operations(); _inserthead[i] = 0; _inserttail[i] = 0; end
@@ -684,8 +695,10 @@ change: class
     if _status <> 'staged' then return 0
     if _relocation.valid() = 0 then do; _status = 'invalid'; _message = 'LL_TARGET_OWNER: insertion source replaced'; return 0; end
     if _relocation.provided() then do; _status = 'invalid'; _message = 'LL_TARGET_REMAP: relocation profile already fixed'; return 0; end
-    if 1 > _worklimit - _stagingwork | 96 > _bytelimit - _stagingbytes then do
-      _status = 'limit'; _message = 'LL_RESOURCE_LIMIT: target.remap profile'; return 0
+    if (_stagingwork < 0 | 1 > (9223372036854775807 - _stagingwork) | _stagingwork + 1 > _worklimit) | (_stagingbytes < 0 | 96 > (9223372036854775807 - _stagingbytes) | _stagingbytes + 96 > _bytelimit) then do
+      if lllimits..admit('target.remap.staging.work',_worklimit,_stagingwork,1) = 0 | lllimits..admit('target.remap.staging.bytes',_bytelimit,_stagingbytes,96) = 0 then do
+        _status = 'limit'; _message = 'LL_RESOURCE_LIMIT: target.remap profile'; return 0
+      end
     end
     _stagingwork = _stagingwork + 1; _stagingbytes = _stagingbytes + 96
     evidence = .relocationpremise(_owner,profile_ref)
@@ -706,8 +719,10 @@ change: class
     if observation = 0 then observation = sourceop
     witness = source.at(observation)
     if witness.valid() = 0 | witness.procedureid() <> value.procedureid() then do; _status = 'invalid'; _message = 'LL_TARGET_REMAP: foreign insertion observation'; return 0; end
-    if 1 > _worklimit - _stagingwork | 96 > _bytelimit - _stagingbytes then do
-      _status = 'limit'; _message = 'LL_RESOURCE_LIMIT: target.remap insertions'; return 0
+    if (_stagingwork < 0 | 1 > (9223372036854775807 - _stagingwork) | _stagingwork + 1 > _worklimit) | (_stagingbytes < 0 | 96 > (9223372036854775807 - _stagingbytes) | _stagingbytes + 96 > _bytelimit) then do
+      if lllimits..admit('target.remap.staging.work',_worklimit,_stagingwork,1) = 0 | lllimits..admit('target.remap.staging.bytes',_bytelimit,_stagingbytes,96) = 0 then do
+        _status = 'limit'; _message = 'LL_RESOURCE_LIMIT: target.remap insertions'; return 0
+      end
     end
     _stagingwork = _stagingwork + 1; _stagingbytes = _stagingbytes + 96
     id = _anchors[0] + 1; _anchors[id] = sourceop; _registers[id] = value; _observations[id] = observation
@@ -732,7 +747,7 @@ change: class
     if source.identity() <> _revision then do; _status = 'invalid'; _message = 'LL_TARGET_OWNER: insertion owner replaced'; return; end
     if source.rawtables() then do; _status = 'keep'; _message = 'remap.raw.table.module.layout.unrelocatable'; return; end
     if _anchors[0] = 0 then do; _status = 'keep'; _message = 'remap.no.change'; return; end
-    remaining = (_worklimit - _stagingwork) <idiv> 2; remainingbytes = (_bytelimit - _stagingbytes) <idiv> 2
+    remaining = (lllimits..remaining(_worklimit,_stagingwork)) <idiv> 2; remainingbytes = (lllimits..remaining(_bytelimit,_stagingbytes)) <idiv> 2
     draft = .lltarget..draft(source.name(),source.artifact(),source.globals(),remaining,remainingbytes,remaining)
     graph_ref = source.ir(); activefunction = 0
     do i = 1 to source.records()
@@ -757,8 +772,10 @@ change: class
           tablename = tableitem.operand(1); ignored = mapper.table(tablename.text(),tablename.text(),f)
         end
         mapwork = mapper.usedwork(); mapbytes = mapper.usedbytes()
-        remaining = remaining - mapwork; remainingbytes = remainingbytes - mapbytes
-        if remaining < 1 | remainingbytes < 1 then do; _status = 'limit'; _message = 'LL_RESOURCE_LIMIT: target.remap mapper'; return; end
+        remaining = lllimits..remaining(remaining,mapwork); remainingbytes = lllimits..remaining(remainingbytes,mapbytes)
+        if (1 > remaining) | (1 > remainingbytes) then do
+          if lllimits..admit('lltargetremap.work',remaining,0,1) = 0 | lllimits..admit('lltargetremap.bytes',remainingbytes,0,1) = 0 then do; _status = 'limit'; _message = 'LL_RESOURCE_LIMIT: target.remap mapper'; return; end
+        end
         /* Borrowed declarations all have the entry coordinate. Emit them
          * before a new executable prelude, preserving every original field
          * and origin even when source labels precede the declarations. */
@@ -835,9 +852,11 @@ change: class
       fields = rewritten.fields()
       if item.kind() = 'instruction' then _operations[opid] = targetbody.emit(item.mnemonic(),fields,rewritten.origin())
       else _operations[opid] = targetbody.record(item.kind(),fields,rewritten.origin())
-      remaining = remaining - (mapper.usedwork() - mapwork); mapwork = mapper.usedwork()
-      remainingbytes = remainingbytes - (mapper.usedbytes() - mapbytes); mapbytes = mapper.usedbytes()
-      if remaining < 1 then do; _status = 'limit'; _message = 'LL_RESOURCE_LIMIT: target.remap work'; return; end
+      remaining = lllimits..remaining(remaining,(mapper.usedwork() - mapwork)); mapwork = mapper.usedwork()
+      remainingbytes = lllimits..remaining(remainingbytes,(mapper.usedbytes() - mapbytes)); mapbytes = mapper.usedbytes()
+      if (1 > remaining) then do
+        if lllimits..admit('lltargetremap.work',remaining,0,1) = 0 then do; _status = 'limit'; _message = 'LL_RESOURCE_LIMIT: target.remap work'; return; end
+      end
     end
     if draft.error() <> '' then do
       _status = 'invalid'; _message = draft.error()
@@ -956,12 +975,17 @@ correspondence: class
     _status = status; _reason = reason; return 0
   spend: method = .int
     arg amount = 1
-    if amount < 0 | amount > _limit - _work then return fail('limit','correspondence.work')
+    if (_work < 0 | amount < 0 | amount > (9223372036854775807 - _work) | _work + amount > _limit) then do
+      if lllimits..admit('lltargetremap.work',_limit,_work,amount) = 0 then return fail('limit','correspondence.work')
+    end
     _work = _work + amount; return 1
   reserve: method = .int
     arg amount = .int
-    if amount < 0 | amount > _bytes then return fail('limit','correspondence.bytes')
-    _bytes = _bytes - amount; return 1
+    resource_debit = .int
+    if (amount < 0 | amount > 9223372036854775807 | amount > _bytes) then do
+      if lllimits..admit('target.remap.correspondence.bytes',_bytes,0,amount) = 0 then return fail('limit','correspondence.bytes')
+    end
+    resource_debit = amount; if resource_debit < 0 | _bytes < resource_debit - 9223372036854775807 - 1 then do; return fail('invalid','LL_REPRESENTATION_LIMIT: correspondence byte balance'); end; _bytes = _bytes - resource_debit; return 1
   ownersvalid: method = .int
     if <refvalid>(_source) = 0 | <refvalid>(_candidate) = 0 | <refvalid>(_before) = 0 | <refvalid>(_after) = 0 | <refvalid>(_sourcecfg) = 0 | <refvalid>(_candidatecfg) = 0 then return 0
     source = dereference _source; candidate = dereference _candidate; before = dereference _before; after = dereference _after
@@ -1056,7 +1080,7 @@ correspondence: class
     i = .int; j = .int; k = .int; next = .int; mapped = .int; entry = .int; targetentry = .int; ignored = .int; targetop = .int; targetinstall = .int
     a = .lltarget..record; b = .lltarget..record; ae = .lltargetcfg..edge; be = .lltargetcfg..edge
     do
-      if _limit < 1 | _bytes < 1 then do; ignored = fail('limit','correspondence.allowances'); return; end
+      if lllimits..allowance(_limit) = 0 | lllimits..allowance(_bytes) = 0 then do; ignored = fail('limit','correspondence.allowances'); return; end
       if <refvalid>(_source) = 0 | <refvalid>(_candidate) = 0 | <refvalid>(_before) = 0 | <refvalid>(_after) = 0 | <refvalid>(_sourcecfg) = 0 | <refvalid>(_candidatecfg) = 0 then do; ignored = fail('invalid','correspondence.owner.expired'); return; end
       source = dereference _source; candidate = dereference _candidate; before = dereference _before; after = dereference _after
       sourcecfg = dereference _sourcecfg; candidatecfg = dereference _candidatecfg; catalog = .llrxascatalog..catalog()
@@ -1219,6 +1243,9 @@ correspondence: class
   usedwork: method = .int
     return _work
   usedbytes: method = .int
+    if _bytes < 0 then do
+      if _bytelimit > 9223372036854775807 + _bytes then do; call bad('LL_REPRESENTATION_LIMIT: correspondence byte usage'); return 0; end
+    end
     return _bytelimit - _bytes
 
 /** A selected module is identified by its exact frozen owner and image-local
@@ -1398,13 +1425,17 @@ modulemap: class
     if <refvalid>(receiver) = 0 then do; _status = 'invalid'; _message = 'LL_TARGET_OWNER: module-map receiver expired'; return; end
     target = dereference receiver; _revision = target.identity(); catalog = .llrxascatalog..catalog(); _catalog = catalog.fingerprint()
     if target.valid() = 0 then do; _status = 'invalid'; _message = target.error(); end
-    if work < 1 | bytes < 1 then do; _status = 'limit'; _message = 'LL_RESOURCE_LIMIT: module-map budgets'; end
+    if (1 > work) | (1 > bytes) then do
+      if lllimits..admit('lltargetremap.work',work,0,1) = 0 | lllimits..admit('lltargetremap.bytes',bytes,0,1) = 0 then do; _status = 'limit'; _message = 'LL_RESOURCE_LIMIT: module-map budgets'; end
+    end
     return
   reserve: method = .int
     arg bytes = .int, work = .int
     if _status <> 'building' & _status <> 'ok' then return 0
-    if bytes < 0 | work < 0 | bytes > _bytelimit - _bytes | work > _worklimit - _work then do
-      _status = 'limit'; _message = 'LL_RESOURCE_LIMIT: module-map work/bytes'; return 0
+    if (_work < 0 | work < 0 | work > (9223372036854775807 - _work) | _work + work > _worklimit) | (_bytes < 0 | bytes < 0 | bytes > (9223372036854775807 - _bytes) | _bytes + bytes > _bytelimit) then do
+      if lllimits..admit('lltargetremap.work',_worklimit,_work,work) = 0 | lllimits..admit('lltargetremap.bytes',_bytelimit,_bytes,bytes) = 0 then do
+        _status = 'limit'; _message = 'LL_RESOURCE_LIMIT: module-map work/bytes'; return 0
+      end
     end
     _bytes = _bytes + bytes; _work = _work + work
     return 1

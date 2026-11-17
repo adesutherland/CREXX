@@ -2,6 +2,7 @@
 options levelb
 namespace llrxasoutput expose render emission
 import rxfnsb
+import lllimits
 import llir
 import lltarget
 import llrxastext
@@ -34,20 +35,33 @@ emission: class
  * participates: every structural field comes from the checked target owner. */
 render: procedure = .llrxasoutput..emission
   arg owner = reference .lltarget..module, bytes = 67108864, work = 1000000
+  resource_debit = .int
   j = .int; initialwork = work; initialbytes = bytes
+  fieldlimit = .int
   module = dereference owner; output = .llir..writer(bytes,'')
   catalog = .llrxascatalog..catalog()
   if module.error() <> '' then return failed(module,module.error(),max(0,initialwork),max(0,initialbytes))
-  if work < 1 then return failed(module,'LL_RESOURCE_LIMIT: positive RXAS rendering work required',max(0,initialwork),max(0,initialbytes))
+  if (1 > work) then do
+    if lllimits..admit('llrxasoutput.work',work,0,1) = 0 then return failed(module,'LL_RESOURCE_LIMIT: positive RXAS rendering work required',max(0,initialwork),max(0,initialbytes))
+  end
   do
     header = '.globals=' || module.globals(); used = <blen>(header as .binary) + 1
-    if used > bytes then return failed(module,'LL_RESOURCE_LIMIT: output.bytes',max(0,initialwork),max(0,initialbytes))
+    if (used < 0 | used > bytes) then do
+      if lllimits..admit('llrxasoutput.bytes',bytes,used,0) = 0 then return failed(module,'LL_RESOURCE_LIMIT: output.bytes',max(0,initialwork),max(0,initialbytes))
+    end
     call output.line(header)
     do i = 1 to module.records()
-      item = module.record(i); kind = item.kind(); work = work - 1 - item.operands()
-      if work < 0 then return failed(module,'LL_RESOURCE_LIMIT: RXAS rendering work',max(0,initialwork),max(0,initialbytes))
-      size = recordbytes(item,work,bytes - used)
+      item = module.record(i); kind = item.kind(); resource_debit = 1; if resource_debit < 0 | work < resource_debit - 9223372036854775807 - 1 then do; return failed(module,'LL_REPRESENTATION_LIMIT: rendering work balance'); end; work = work - resource_debit; resource_debit = (item.operands()); if resource_debit < 0 | work < resource_debit - 9223372036854775807 - 1 then do; return failed(module,'LL_REPRESENTATION_LIMIT: rendering work balance'); end; work = work - resource_debit
+      if (0 > work) then do
+        if lllimits..admit('llrxasoutput.work',work,0) = 0 then return failed(module,'LL_RESOURCE_LIMIT: RXAS rendering work',max(0,initialwork),max(0,initialbytes))
+      end
+      if used < 0 | bytes < used - 9223372036854775807 - 1 then return failed(module,'LL_REPRESENTATION_LIMIT: rendering byte balance')
+      fieldlimit = bytes - used
+      size = recordbytes(item,work,fieldlimit)
       if size < 0 then return failed(module,'LL_RESOURCE_LIMIT: output.bytes',max(0,initialwork),max(0,initialbytes))
+      if (used < 0 | size < 0 | size > (9223372036854775807 - used) | used + size > bytes) then do
+        if lllimits..admit('rxas.output.bytes',bytes,used,size) = 0 then return failed(module,'LL_RESOURCE_LIMIT: output.bytes',max(0,initialwork),max(0,initialbytes))
+      end
       at = item.origin(); text = ''
       select
         when kind = 'procedure' then do
@@ -111,14 +125,19 @@ render: procedure = .llrxasoutput..emission
       end
       samecase = 0
       if kind = 'label' & i < module.records() then do
-        work = work - 1
-        if work < 0 then return failed(module,'LL_RESOURCE_LIMIT: RXAS rendering work',max(0,initialwork),max(0,initialbytes))
+        resource_debit = 1; if resource_debit < 0 | work < resource_debit - 9223372036854775807 - 1 then do; return failed(module,'LL_REPRESENTATION_LIMIT: rendering work balance'); end; work = work - resource_debit
+        if (0 > work) then do
+          if lllimits..admit('llrxasoutput.work',work,0) = 0 then return failed(module,'LL_RESOURCE_LIMIT: RXAS rendering work',max(0,initialwork),max(0,initialbytes))
+        end
         following = module.record(i + 1); samecase = following.kind() = '.jcase'
       end
       if samecase then call output.write(text || ' ',at.id())
       else call output.line(text,at.id())
       if output.error() <> '' then return failed(module,output.error(),max(0,initialwork),max(0,initialbytes))
       used = used + size
+    end
+    if work < 0 then do
+      if initialwork > 9223372036854775807 + work then return failed(module,'LL_REPRESENTATION_LIMIT: rendering work usage')
     end
     return .emission(module,output.finish(),initialwork - work,used)
   on signal as problem
@@ -158,6 +177,7 @@ failed: procedure = .llrxasoutput..emission
  * and final rendering before either pass can create an oversized temporary. */
 recordbytes: procedure = .int
   arg item = .lltarget..record, expose work = .int, limit = .int
+  fieldlimit = .int
   kind = item.kind(); count = item.operands()
   select
     when kind = 'procedure' then do
@@ -180,45 +200,63 @@ recordbytes: procedure = .int
     when kind = '.inlinedprivate' then size = 2 + <blen>(kind as .binary) + count
     otherwise assembler signal "ERROR","LL_RXAS_PROFILE: unsupported rendered record"
   end
-  if size > limit then return -1
+  if (size < 0 | size > 9223372036854775807 | size > limit) then do
+    if lllimits..admit('rxas.output.bytes',limit,0,size) = 0 then return -1
+  end
   do i = 1 to count
     if kind = 'procedure' & i = 4 then iterate
-    if kind = '.traceevent' & wordpos(i as .string,'1 3 4 5') > 0 then amount = codebytes(item.operand(i),work,limit - size)
-    else amount = fieldbytes(item.operand(i),work,limit - size)
-    if amount < 0 | amount > limit - size then return -1
+    if size < 0 | limit < size - 9223372036854775807 - 1 then return -1
+    fieldlimit = limit - size
+    if kind = '.traceevent' & wordpos(i as .string,'1 3 4 5') > 0 then amount = codebytes(item.operand(i),work,fieldlimit)
+    else amount = fieldbytes(item.operand(i),work,fieldlimit)
+    if (size < 0 | amount < 0 | amount > (9223372036854775807 - size) | size + amount > limit) then do
+      if lllimits..admit('rxas.output.bytes',limit,size,amount) = 0 then return -1
+    end
     size = size + amount
   end
   return size
 codebytes: procedure = .int
   arg value = .lltarget..operand, expose work = .int, limit = .int
+  resource_debit = .int
   size = value.length()
-  if limit < 2 | size > limit - 2 then return -1
-  if size + 2 > work then do
-    assembler signal "ERROR","LL_RESOURCE_LIMIT: RXAS raw TRACE code rendering work"
-    return -1
+  if (size < 0 | size > (9223372036854775807 - 2) | 2 + size > limit) then do
+    if lllimits..admit('rxas.output.bytes',limit,2,size) = 0 then return -1
   end
-  work = work - size - 2
+  if (size < 0 | size > (9223372036854775807 - 2) | 2 + size > work) then do
+    if lllimits..admit('rxas.output.work',work,2,size) = 0 then do
+      assembler signal "ERROR","LL_RESOURCE_LIMIT: RXAS raw TRACE code rendering work"
+      return -1
+    end
+  end
+  resource_debit = size; if resource_debit < 0 | work < resource_debit - 9223372036854775807 - 1 then do; assembler signal 'ERROR','LL_REPRESENTATION_LIMIT: rendering work balance'; return -1; end; work = work - resource_debit; resource_debit = 2; if resource_debit < 0 | work < resource_debit - 9223372036854775807 - 1 then do; assembler signal 'ERROR','LL_REPRESENTATION_LIMIT: rendering work balance'; return -1; end; work = work - resource_debit
   return size + 2
 fieldbytes: procedure = .int
   arg value = .lltarget..operand, expose work = .int, limit = .int
+  resource_debit = .int
   kind = value.kind()
   if kind = 'R' then return 1 + length(value.index() as .string)
   if kind = 'I' then return length(value.index() as .string)
   size = value.length(); overhead = 0
   if kind = 'S' | kind = 'P' then overhead = 2
-  if overhead > limit | size > limit - overhead then return -1
-  if size > (work / 2) then do
-    assembler signal "ERROR","LL_RESOURCE_LIMIT: RXAS payload rendering work"
-    return -1
+  if (overhead < 0 | size < 0 | size > (9223372036854775807 - overhead) | overhead + size > limit) then do
+    if lllimits..admit('rxas.output.bytes',limit,overhead,size) = 0 then return -1
   end
-  work = work - size * 2
+  if (size < 0 | size > 9223372036854775807 <idiv> 2 | size * 2 > work) then do
+    if lllimits..admit('rxas.output.work',work,0,size,2) = 0 then do
+      assembler signal "ERROR","LL_RESOURCE_LIMIT: RXAS payload rendering work"
+      return -1
+    end
+  end
+  resource_debit = (size * 2); if resource_debit < 0 | work < resource_debit - 9223372036854775807 - 1 then do; assembler signal 'ERROR','LL_REPRESENTATION_LIMIT: rendering work balance'; return -1; end; work = work - resource_debit
   if kind <> 'S' then return size + overhead
   payload = value.bytes(); result = 2
   do i = 0 to size - 1
     c = <at..u8>(i) payload
     amount = 4
     if c >= 32 & c < 127 & c <> 34 & c <> 92 then amount = 1
-    if amount > limit - result then return -1
+    if (result < 0 | amount < 0 | amount > (9223372036854775807 - result) | result + amount > limit) then do
+      if lllimits..admit('rxas.output.bytes',limit,result,amount) = 0 then return -1
+    end
     result = result + amount
   end
   return result

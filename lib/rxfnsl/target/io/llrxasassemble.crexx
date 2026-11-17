@@ -31,6 +31,20 @@ result: class
     chunks = .binary[]; origins = .int[]
     _status = status; _message = message; _offset = offset; _work = work; _bytes = bytes
     _optwork = optwork; _optbytes = optbytes
+    if status = 'ok' then do
+      if work < 0 | bytes < 0 | optwork < 0 | optbytes < 0 then do
+        status = 'invalid'; message = 'LL_REPRESENTATION_LIMIT: negative assembly usage'
+      end
+      else if optwork > 9223372036854775807 - work | optbytes > 9223372036854775807 - bytes then do
+        status = 'invalid'; message = 'LL_REPRESENTATION_LIMIT: assembly result ledger overflow'
+      end
+      _status = status; _message = message
+    end
+    if status <> 'ok' then do
+      /* Zero denotes unknown failed usage, never new allowance or success. */
+      _work = max(0,_work); _bytes = max(0,_bytes)
+      _optwork = max(0,_optwork); _optbytes = max(0,_optbytes)
+    end
     if status = 'ok' & ?image then do; chunks[1] = image; origins[1] = 0; end
     extent = 0; if status = 'ok' & ?image then extent = <blen>(image)
     _output = .llir..output(chunks,origins,extent,message)
@@ -44,8 +58,10 @@ result: class
   erroroffset: method = .int
     return _offset
   usedwork: method = .int
+    if _optwork > 9223372036854775807 - _work then return 0
     return _work + _optwork
   usedbytes: method = .int
+    if _optbytes > 9223372036854775807 - _bytes then return 0
     return _bytes + _optbytes
   assemblywork: method = .int
     return _work
@@ -72,15 +88,19 @@ allowance: class
     arg work = .int, bytes = .int, usedwork = 0, usedbytes = 0
     _worklimit = work; _bytelimit = bytes; _work = usedwork; _bytes = usedbytes
     _status = 'ok'
-    if work < 1 | bytes < 1 | usedwork > work | usedbytes > bytes then do
-      _status = 'limit'; _error = 'positive assembly allowances required'
+    if lllimits..allowance(work) = 0 | lllimits..allowance(bytes) = 0 | (usedwork < 0 | usedwork > work) | (usedbytes < 0 | usedbytes > bytes) then do
+      if lllimits..allowance(work) = 0 | lllimits..allowance(bytes) = 0 | lllimits..admit('rxas.assembly.work',work,usedwork) = 0 | lllimits..admit('rxas.assembly.bytes',bytes,usedbytes) = 0 then do
+        _status = 'limit'; _error = 'positive assembly allowances required'
+      end
     end
     return
   take: method = .int
     arg work = .int, bytes = 0
     if _status <> 'ok' then return 0
-    if work < 0 | bytes < 0 | work > _worklimit - _work | bytes > _bytelimit - _bytes then do
-      call fail('LL_RESOURCE_LIMIT: physical assembly allowance','limit'); return 0
+    if (_work < 0 | work < 0 | work > (9223372036854775807 - _work) | _work + work > _worklimit) | (_bytes < 0 | bytes < 0 | bytes > (9223372036854775807 - _bytes) | _bytes + bytes > _bytelimit) then do
+      if lllimits..admit('llrxasassemble.work',_worklimit,_work,work) = 0 | lllimits..admit('llrxasassemble.bytes',_bytelimit,_bytes,bytes) = 0 then do
+        call fail('LL_RESOURCE_LIMIT: physical assembly allowance','limit'); return 0
+      end
     end
     _work = _work + work; _bytes = _bytes + bytes
     return 1
@@ -103,7 +123,7 @@ allowance: class
   usedbytes: method = .int
     return _bytes
   remainingbytes: method = .int
-    return _bytelimit - _bytes
+    return lllimits..remaining(_bytelimit,_bytes)
 
 /* Geometric owned buffers avoid repeated prefix concatenation. All zero fill,
  * copies, final slices and retained capacities are paid before allocation. */
@@ -256,7 +276,7 @@ service: class
     arg source = .binary, name = .string, artifact = .string, work = 1000000, bytes = 67108864, ?limits = .lllimits..policy, level = 0, optwork = 1000000, optbytes = 67108864, ?observer = reference .llgraphobserve..session
     physical = .llrxasrecords..module
     if level <> 0 & level <> 1 & level <> 2 then return .result('invalid','optimization level must be 0, 1 or 2',0,0,0)
-    if level > 0 & (optwork < 1 | optbytes < 1) then return .result('limit','positive optimization allowances required',0,0,0)
+    if level > 0 & (lllimits..allowance(optwork) = 0 | lllimits..allowance(optbytes) = 0) then return .result('limit','positive optimization allowances required',0,0,0)
     readerref = reference _reader; reader = dereference readerref
     if ?limits then physical = reader.records(source,name,artifact,limits,1000000,bytes,work)
     else physical = reader.records(source,name,artifact,,1000000,bytes,work)
@@ -580,7 +600,8 @@ binding: class
     source_ref = reference _source; source = dereference source_ref
     namebytes = (source.name() as .binary) || '00'x
     if _fuel.take(1) = 0 then return .result(_fuel.status(),_fuel.error(),_fuel.offset(),_fuel.usedwork(),_fuel.usedbytes())
-    status = llbincodec..encode(namebytes,source.globals(),_procedurehead,_exposurehead,_metadatahead,cells,constants,metadatasection,_fuel.remainingbytes(),image,error,reserved)
+    if lllimits..advisory() then status = llbincodec..encodeadvisory(namebytes,source.globals(),_procedurehead,_exposurehead,_metadatahead,cells,constants,metadatasection,_fuel.remainingbytes(),image,error,reserved)
+    else status = llbincodec..encode(namebytes,source.globals(),_procedurehead,_exposurehead,_metadatahead,cells,constants,metadatasection,_fuel.remainingbytes(),image,error,reserved)
     if _fuel.take(0,reserved) = 0 then return .result(_fuel.status(),_fuel.error(),_fuel.offset(),_fuel.usedwork(),_fuel.usedbytes())
     if status <> 0 then do
       state = 'invalid'; if status = 2 then state = 'limit'
@@ -898,7 +919,8 @@ binding: class
       source_ref = reference _source; source = dereference source_ref
       namebytes = (source.name() as .binary) || '00'x
       if _fuel.take(1) = 0 then return fastfailure()
-      status = llbincodec..encode(namebytes,source.globals(),_procedurehead,_exposurehead,_metadatahead,cells,constants,metadatasection,_fuel.remainingbytes(),image,error,reserved)
+      if lllimits..advisory() then status = llbincodec..encodeadvisory(namebytes,source.globals(),_procedurehead,_exposurehead,_metadatahead,cells,constants,metadatasection,_fuel.remainingbytes(),image,error,reserved)
+      else status = llbincodec..encode(namebytes,source.globals(),_procedurehead,_exposurehead,_metadatahead,cells,constants,metadatasection,_fuel.remainingbytes(),image,error,reserved)
       if _fuel.take(0,reserved) = 0 then return fastfailure()
       if status <> 0 then do
         state = 'invalid'; if status = 2 then state = 'limit'
@@ -1101,7 +1123,8 @@ binding: class
     if _admission.take(<blen>(source.name() as .binary) + 1,<blen>(source.name() as .binary) + 1) = 0 then return 0
     namebytes = (source.name() as .binary) || '00'x
     if _admission.take(1) = 0 then return 0
-    status = llbincodec..validate(namebytes,source.globals(),_procedurehead,_exposurehead,head,cells,constants,metadata,_admission.remainingbytes(),error,reserved)
+    if lllimits..advisory() then status = llbincodec..validateadvisory(namebytes,source.globals(),_procedurehead,_exposurehead,head,cells,constants,metadata,_admission.remainingbytes(),error,reserved)
+    else status = llbincodec..validate(namebytes,source.globals(),_procedurehead,_exposurehead,head,cells,constants,metadata,_admission.remainingbytes(),error,reserved)
     if _admission.take(0,reserved) = 0 then return 0
     if status <> 0 then do
       state = 'invalid'; if status = 2 then state = 'limit'

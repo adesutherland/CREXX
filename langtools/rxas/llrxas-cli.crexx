@@ -1,6 +1,7 @@
 /* cREXX License (MIT). Optional Level L RXAS assembler command. */
 options levelb
 import rxfnsb
+import lllimits
 import llrxasassemble
 import llfileoutput
 import llsource
@@ -61,6 +62,14 @@ main: procedure = .int
     i = i + 1
   end
   if sourcefile = '' | destination = '' then do; call usage(); return 2; end
+  policytoken = lllimits..beginpolicy()
+  outcome = process(sourcefile,destination,work,bytes,level,optwork,optbytes)
+  call lllimits..endpolicy(policytoken)
+  return outcome
+
+/** All admitted work, lazy validation and publication settle inside this scope. */
+process: procedure = .int
+  arg sourcefile = .string, destination = .string, work = .int, bytes = .int, level = .int, optwork = .int, optbytes = .int
   do
     source = readbinary(sourcefile); name = basename(sourcefile)
     assembler_service = .llrxasassemble..service()
@@ -83,6 +92,8 @@ usage: procedure = .void
   say 'Usage: llrxas [-n | --opt-level 0|1|2] [--work N] [--bytes N] [--opt-work N] [--opt-bytes N] -o output.rxbin input.rxas'
   say 'Research RXAS: 0 is optimization OFF (default); 1 is compact legacy optimization; 2 adds aggregate views.'
   say 'Current/SSA analysis strategies remain separate explicit llrxasopt choices.'
+  say 'Work/byte options are advisory thresholds: a deduplicated stderr warning continues complete validation and publication.'
+  say 'Invalid input, representation overflow and publication failures still fail; direct library requests remain strict by default.'
   return
 
 /** Parse a positive decimal cap without a lossy numeric conversion. */

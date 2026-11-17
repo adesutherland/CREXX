@@ -1,6 +1,7 @@
 /* cREXX License (MIT). Explicit research linked-image cleanup consumer. */
 options levelb
 import rxfnsb
+import lllimits
 import llir
 import llrxaspost
 import llfileoutput
@@ -38,6 +39,14 @@ main: procedure = .int
   end
   if helper = '' | assembler_tool = '' | image = '' | directory = '' | destination = '' | affected[0] = 0 then return usage('required option missing')
   if work < 1 | bytes < 1 | preparationwork < 1 then return usage('positive decimal allowances required')
+  policytoken = lllimits..beginpolicy()
+  outcome = process(helper,assembler_tool,image,directory,destination,capabilities,work,bytes,preparationwork,affected)
+  call lllimits..endpolicy(policytoken)
+  return outcome
+
+/** All admitted work, lazy validation and publication settle inside this scope. */
+process: procedure = .int
+  arg helper = .string, assembler_tool = .string, image = .string, directory = .string, destination = .string, capabilities = .string, work = .int, bytes = .int, preparationwork = .int, affected = .string[]
   command = .string[]; command[1] = helper; command[2] = 'export'; command[3] = image; command[4] = directory
   if invoke(command) <> 0 then return 1
   manifest = readlines(directory || '/manifest.tsv')
@@ -76,6 +85,7 @@ usage: procedure = .int
   arg message = .string
   say 'LL_RXAS_POST_OPTIONS: ' || message
   say 'Usage: llrxaspost --helper PATH --rxas PATH --image INPUT --scratch DIRECTORY --procedure NAME ... [--work N] [--bytes N] [--prepare-work N] [--capabilities GROUPS] -o OUTPUT'
+  say 'Work/byte options are advisory thresholds; warnings continue complete validation and publication. Genuine errors still fail.'
   return 2
 
 positive: procedure = .int

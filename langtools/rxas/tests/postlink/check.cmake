@@ -21,6 +21,27 @@ function(run_checked)
   set(last_output "${out}" PARENT_SCOPE)
 endfunction()
 
+function(require_resource_warning text)
+  string(REPLACE "\r\n" "\n" _text "${text}")
+  if(_text MATCHES ";")
+    message(FATAL_ERROR "Unexpected resource-warning stderr: ${_text}")
+  endif()
+  string(REPLACE "\n" ";" _lines "${_text}")
+  set(_seen FALSE)
+  foreach(_line IN LISTS _lines)
+    if(_line STREQUAL "")
+      continue()
+    endif()
+    if(NOT _line MATCHES "^LL_RESOURCE_WARNING[|]phase_metric=[A-Za-z0-9._-]+[|]threshold=-?[0-9]+[|]used=[0-9]+[|]count=[0-9]+[|]width=[1-9][0-9]*[|]observed=[0-9]+[|]basis=owner_allowance[|]action=continue$")
+      message(FATAL_ERROR "Unexpected resource-warning stderr: ${_line}")
+    endif()
+    set(_seen TRUE)
+  endforeach()
+  if(NOT _seen)
+    message(FATAL_ERROR "Expected an advisory resource warning")
+  endif()
+endfunction()
+
 run_checked("${ASSEMBLER}" -n -o "${task}/root" "${SOURCE}/root.rxas")
 foreach(kind quiet frame code)
   set(arm "${task}/${kind}")
@@ -74,19 +95,20 @@ foreach(kind quiet frame code)
     if(terminal MATCHES "load[ \t]+r[0-9]+,[ \t]*9([ \t\r\n]|$)")
       message(FATAL_ERROR "quiet: terminal cleanup retained dead literal9\n${terminal}")
     endif()
-    # Exercise refusal at the public publication boundary with a valid image
-    # already present, rather than only checking the in-memory API owner.
-    file(SHA256 "${arm}/cleaned.rxbin" before_refusal)
-    file(MAKE_DIRECTORY "${arm}/refusal-context")
+    # A caller threshold warns while the complete validated image is published.
+    file(MAKE_DIRECTORY "${arm}/advisory-context")
     execute_process(COMMAND "${VM}" "${COMMAND_IMAGE}" -a --helper "${HELPER}"
       --rxas "${ASSEMBLER}" --image "${arm}/normal.rxbin"
-      --scratch "${arm}/refusal-context" --procedure main --work 1
-      -o "${arm}/cleaned.rxbin" RESULT_VARIABLE refused
-      OUTPUT_VARIABLE refusal_output ERROR_VARIABLE refusal_error TIMEOUT 90)
-    file(SHA256 "${arm}/cleaned.rxbin" after_refusal)
-    if(refused EQUAL 0 OR NOT refusal_output MATCHES "linked-root: limit:" OR
-        NOT before_refusal STREQUAL after_refusal)
-      message(FATAL_ERROR "quiet: resource refusal must preserve the existing destination\n${refused}\n${refusal_output}\n${refusal_error}")
+      --scratch "${arm}/advisory-context" --procedure main --work 1
+      -o "${arm}/advisory.rxbin" RESULT_VARIABLE advised
+      OUTPUT_VARIABLE advisory_output ERROR_VARIABLE advisory_error TIMEOUT 90)
+    if(NOT advised EQUAL 0 OR NOT advisory_output MATCHES "linked-root: changed:")
+      message(FATAL_ERROR "quiet: advisory cleanup did not complete\n${advised}\n${advisory_output}\n${advisory_error}")
+    endif()
+    require_resource_warning("${advisory_error}")
+    run_checked("${VM}" "${arm}/advisory.rxbin")
+    if(NOT last_output STREQUAL expected)
+      message(FATAL_ERROR "quiet: advisory cleanup disagrees with the independent hand value8\n${last_output}")
     endif()
   elseif(kind STREQUAL "frame")
     if(NOT cleaned MATCHES "load[ \t]+r1,[ \t]*9([ \t\r\n]|$)")

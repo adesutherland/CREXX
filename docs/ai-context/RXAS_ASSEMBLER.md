@@ -17,8 +17,13 @@ two-generation closure with image/four-ledger identity and independent G.
 The scalar getter benefits; the inspected actual assembler module retains all
 candidates, and actual-source analysis remains expensive and memory-heavy.
 There is no general throughput/resource-readiness or production claim.
-Neither route constructs the rich `current`/SSA adapter. Defaults
-and ordinary assembly/optimization allowances remain unchanged.
+Neither route constructs the rich `current`/SSA adapter. Numeric optimization
+defaults and resource threshold values remain unchanged. Ordinary Level L RXAS
+commands warn and continue past estimated work/logical-byte thresholds; direct
+library calls outside an advisory scope remain strictly bounded. Real
+arithmetic/representation, ownership and validation failures still reject.
+The [tool resource policy](../../langtools/doc/rxas-design.md#tool-resource-policy)
+owns warning fields, scope lifetime and cumulative accounting.
 Its aggregate consumer distinguishes whole-procedure backing exposure from a
 private child pointer slot: ordinary CALL actual and result handles can expose
 backing even before a candidate COPY, while a private slot rebind need not

@@ -2,6 +2,7 @@
 options levelb
 namespace llrxasssa expose analysis value storage resource
 import rxfnsb
+import lllimits
 import llir
 import llirgraph
 import llirssa
@@ -724,7 +725,10 @@ analysis: class
     literal = .lltarget..operand; cell = .lltargetflow..cell; domain = .lltargettransfer..domain
     versions_ref = reference _versions; versions = dereference versions_ref
     if node = 0 then return 0
-    if depth >= 1024 then return fail('limit','rxas.ssa.scalar.depth')
+    if depth = 9223372036854775807 then return fail('invalid','LL_REPRESENTATION_LIMIT: rxas.ssa.scalar.depth')
+    if depth >= 1024 then do
+      if lllimits..admit('rxas.ssa.scalar.depth',1024,depth,1) = 0 then return fail('limit','rxas.ssa.scalar.depth')
+    end
     if charge(1) = 0 then return 0
     node = versions.canonical(node)
     if _nativeprojectioncache[node] > 0 then return _nativeprojectioncache[node] - 1
@@ -1312,6 +1316,7 @@ analysis: class
     total = _work
     if _graphready then do
       ownedgraph_ref = reference _versions; ownedgraph = dereference ownedgraph_ref
+      if ownedgraph.usedwork() < 0 | ownedgraph.usedwork() > 9223372036854775807 - total then do; ignored = fail('invalid','LL_REPRESENTATION_LIMIT: rxas.ssa work usage'); return 0; end
       total = total + ownedgraph.usedwork()
     end
     return total
@@ -1319,6 +1324,7 @@ analysis: class
     total = _bytes
     if _graphready then do
       ownedgraph_ref = reference _versions; ownedgraph = dereference ownedgraph_ref
+      if ownedgraph.usedbytes() < 0 | ownedgraph.usedbytes() > 9223372036854775807 - total then do; ignored = fail('invalid','LL_REPRESENTATION_LIMIT: rxas.ssa bytes usage'); return 0; end
       total = total + ownedgraph.usedbytes()
     end
     return total
@@ -1328,19 +1334,27 @@ analysis: class
     if _status <> 'building' & _status <> 'ok' then return 0
     if work < 0 | bytes < 0 then return fail('limit','rxas.ssa.budget')
     currentwork = usedwork(); currentbytes = usedbytes()
-    if work > _worklimit - currentwork | bytes > _bytelimit - currentbytes then return fail('limit','rxas.ssa.budget')
+    if (currentwork < 0 | work < 0 | work > (9223372036854775807 - currentwork) | currentwork + work > _worklimit) | (currentbytes < 0 | bytes < 0 | bytes > (9223372036854775807 - currentbytes) | currentbytes + bytes > _bytelimit) then do
+      if lllimits..admit('rxas.ssa.work',_worklimit,currentwork,work) = 0 | lllimits..admit('rxas.ssa.bytes',_bytelimit,currentbytes,bytes) = 0 then return fail('limit','rxas.ssa.budget')
+    end
     _work = _work + work; _bytes = _bytes + bytes
     if _graphready then do
       ownedgraph_ref = reference _versions; ownedgraph = dereference ownedgraph_ref
       /* No query or callback intervenes between this ledger snapshot and
        * the numeric fee/cap update. Both owners retain the same allowance. */
-      if ownedgraph.tighten(_worklimit - currentwork - work,_bytelimit - currentbytes - bytes) = 0 then return fail(ownedgraph.status(),ownedgraph.message())
+      if ownedgraph.tighten(lllimits..remaining(lllimits..remaining(_worklimit,currentwork),work),lllimits..remaining(lllimits..remaining(_bytelimit,currentbytes),bytes)) = 0 then return fail(ownedgraph.status(),ownedgraph.message())
       return 1
     end
     return 1
   limitremaining: method = .int
     arg work = .int, bytes = .int
-    if (_status <> 'building' & _status <> 'ok') | inputvalid() = 0 | work < 0 | bytes < 0 then return 0
+    if (_status <> 'building' & _status <> 'ok') | inputvalid() = 0 | (work < 0 & lllimits..advisory() = 0) | (bytes < 0 & lllimits..advisory() = 0) then return 0
+    if work > 0 then do
+      if usedwork() > 9223372036854775807 - work then return fail('invalid','LL_REPRESENTATION_LIMIT: llrxasssa work allowance overflow')
+    end
+    if bytes > 0 then do
+      if usedbytes() > 9223372036854775807 - bytes then return fail('invalid','LL_REPRESENTATION_LIMIT: llrxasssa byte allowance overflow')
+    end
     _worklimit = min(_worklimit,usedwork() + work); _bytelimit = min(_bytelimit,usedbytes() + bytes)
     if _graphready then do
       ownedgraph_ref = reference _versions; ownedgraph = dereference ownedgraph_ref
@@ -1605,7 +1619,7 @@ analysis: class
       if charge(1) = 0 then return 0
       if _scope[f] = 0 then iterate
       if charge(1,8) = 0 then return 0
-      fact = profile.handlereffects(f,_worklimit - _work,_bytelimit - _bytes)
+      fact = profile.handlereffects(f,lllimits..remaining(_worklimit,_work),lllimits..remaining(_bytelimit,_bytes))
       state = fact.status()
       if charge(fact.usedwork(),fact.usedbytes()) = 0 then return 0
       if state == 'limit' | state == 'invalid' then return fail(state,fact.reason())
@@ -2280,7 +2294,7 @@ analysis: class
     if _status <> 'building' then return
     i = .int; j = .int; b = .int; row = .int; edgeid = .int; genericedge = .int; node = .int; key = .int; actioncount = .int
     do
-      if _worklimit < 1 | _bytelimit < 1 then do; ignored = fail('limit','rxas.ssa.budgets'); return; end
+      if lllimits..allowance(_worklimit) = 0 | lllimits..allowance(_bytelimit) = 0 then do; ignored = fail('limit','rxas.ssa.budgets'); return; end
       if inputvalid() = 0 then do; ignored = fail('invalid','rxas.ssa.inputs'); return; end
       source = dereference _owner; profile = dereference _profile; cfg = dereference _cfg
       _ownerid = source.identity(); _profileid = profile.identity(); _cfgid = cfg.identity(); _index = cfg.index()
@@ -2347,7 +2361,7 @@ analysis: class
         if _targettop[f] | _foreignentry[f] then do; _rebound[r] = 1; _targettop[f] = 1; end
       end
       if handlerinventory() = 0 | nativecollect() = 0 | preparewindowcone() = 0 then return
-      _versions = .llirssa..persistent(_index,'rxas.persistent.v1',_worklimit - _work,_bytelimit - _bytes); _graphready = 1
+      _versions = .llirssa..persistent(_index,'rxas.persistent.v1',lllimits..remaining(_worklimit,_work),lllimits..remaining(_bytelimit,_bytes)); _graphready = 1
       versions_ref = reference _versions; versions = dereference versions_ref
       if declarestates() = 0 | seedrequests() = 0 then return
       do edgeid = 1 to cfg.edges()

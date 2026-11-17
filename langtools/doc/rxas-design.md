@@ -813,9 +813,11 @@ Failure reservations are included as documented by the existing I/O owners.
 The separate lexer/parser policies retain their existing defaults. These bounds
 do not measure process RSS, total CPU or grammar preparation.
 The command exposes `--prepare-work N`, `--work N` and `--bytes N` as positive
-decimal integer caps. The 1M cleanup default is a regression sentinel rather
-than a promise to admit every module. A larger job can explicitly select larger
-work/byte caps; no failed request retries itself with a different profile.
+decimal warning thresholds. Its advisory request scope continues complete work
+after a crossing and prints a resource warning; it does not retry with a larger
+allowance. Direct service calls outside that scope retain strict bounded
+behavior. The 1M cleanup default remains a diagnostic/regression threshold,
+not a language limit. See [tool resource policy](#tool-resource-policy).
 
 The basic route is qualified independently from higher optimization. Its
 finite source/hand panel uses `none` plus native `rxas -n`, then ordinary native
@@ -876,6 +878,59 @@ Existing typed assignment remaps their register associations; it does not infer
 a language's activation or numeric policy. This text service emits RXAS;
 the separate Level L OFF assembler encodes that output. Post-link binary
 cleanup is separate.
+
+## Tool resource policy
+
+The ordinary `llrxas`, `llrxasopt`, `llrxaspost` commands and selfbuild worker
+run their synchronous pipeline in an advisory `lllimits` scope. Estimated
+work/logical-byte thresholds and connected construction-count quotas produce
+warnings and allow complete analysis,
+validation and publication to continue. No quota refill, retry, unfinished
+proof or partially transformed result follows from a warning. Invalid input,
+unsupported profiles, ownership errors, arithmetic/representation limits and
+actual operation failures still prevent successful publication.
+
+Warnings use stderr, keeping source/binary output and stdout receipts separate:
+
+```text
+LL_RESOURCE_WARNING|phase_metric=target.finish.bytes|threshold=1048576|used=1048576|count=1|width=16|observed=1048592|basis=owner_allowance|action=continue
+```
+
+This is an illustrative record. `observed` is the checked prospective logical
+charge, `used + count * width`, not measured RSS. `threshold` is that owner's
+original or inherited remaining allowance; a negative value means its parent
+has already crossed the threshold. One request prints at most one warning for
+each `phase_metric`. Owner counters retain their existing meaning: work is
+cumulative, while byte owners may track retained storage and released scratch.
+Child handoffs preserve accounting without resetting or refilling allowances.
+Unknown stderr remains a diagnostic to investigate, not an accepted warning.
+
+`lllimits..beginpolicy(1)` returns a scope token; `endpolicy(token)` restores
+the previous policy in LIFO order. Nested scopes share the root request's
+warning inventory. `beginpolicy(0)` selects strict behavior, and direct library
+calls are strict outside an advisory scope. The tool validates user options
+before entering and restores its scope on ordinary returns, including existing
+handled-error outcomes, after validation, rendering and publication have settled.
+These command mains are terminal program entrypoints: an uncaught fatal signal
+ends the VM request, whose teardown destroys its module-local policy state.
+They add no catch-all handler that could turn ignored notifications such as
+child-process completion into an abort. No owner layout or existing callable
+arity changes. The separately bounded lexical performance-warning tool retains its
+own scan/output limits and explicit truncation contract.
+
+The private codec bridge selects named advisory encoding/validation entries
+within this scope. They use the same native materializer and encoder as strict
+calls, retain actual allocation and format checks, and return native reservation
+bytes to the same Level B accounting owner. Its existing uncapped native path
+uses the addressable `size_t` range; the caller's logical threshold remains
+unchanged and is never replaced by that native bound.
+
+The persistent SSA kernel and target scalar-projection adapter's defensive
+1024-depth thresholds also warn in advisory scope; strict calls retain their
+refusals. Dynamic scratch charging, cycle handling and complete truth/projection
+resolution remain unchanged.
+True representation and format limits remain failures; the word `LIMIT` in a
+diagnostic does not itself identify an advisory policy threshold.
 
 ## Shared typed target analysis
 

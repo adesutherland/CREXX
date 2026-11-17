@@ -2,6 +2,7 @@
 options levelb
 namespace lltargetcfg expose graph edge ingresscone
 import rxfnsb
+import lllimits
 import llir
 import llirgraph
 import lltarget
@@ -174,7 +175,9 @@ ingresscone: class
     return 0
   spend: method = .int
     arg work = 1, bytes = 0
-    if work < 0 | bytes < 0 | work > _worklimit - _work | bytes > _bytelimit - _bytes then return fail('limit','target.cfg.ingress.work.or.bytes')
+    if (_work < 0 | work < 0 | work > (9223372036854775807 - _work) | _work + work > _worklimit) | (_bytes < 0 | bytes < 0 | bytes > (9223372036854775807 - _bytes) | _bytes + bytes > _bytelimit) then do
+      if lllimits..admit('lltargetcfg.work',_worklimit,_work,work) = 0 | lllimits..admit('lltargetcfg.bytes',_bytelimit,_bytes,bytes) = 0 then return fail('limit','target.cfg.ingress.work.or.bytes')
+    end
     _work = _work + work; _bytes = _bytes + bytes; return 1
   run: method = .void
     i = .int; row = .int; head = .int; point = .int; previous = .int; ignored = .int
@@ -190,7 +193,9 @@ ingresscone: class
     selected = source.at(_operation); _function = selected.procedureid()
     if _function < 2 | cfg.projectedop(_operation) = 0 then do; ignored = fail('invalid','target.cfg.ingress.operation.unprojected'); return; end
     if index.reachable(cfg.projectedblock(_operation)) = 0 then do; ignored = fail('unknown','target.cfg.ingress.operation.unreached'); return; end
-    if graph.operations() > (_bytelimit - _bytes) <idiv> 32 | cfg.edges() > (_bytelimit - _bytes) <idiv> 24 then do; ignored = fail('limit','target.cfg.ingress.work.or.bytes'); return; end
+    if (_bytes < 0 | (graph.operations()) < 0 | (graph.operations()) > (9223372036854775807 - _bytes) <idiv> 32 | _bytes + (graph.operations()) * 32 > _bytelimit) | (_bytes < 0 | (cfg.edges()) < 0 | (cfg.edges()) > (9223372036854775807 - _bytes) <idiv> 24 | _bytes + (cfg.edges()) * 24 > _bytelimit) then do
+      if lllimits..admit('target.cfg.ingress.bytes',_bytelimit,_bytes,graph.operations(),32) = 0 | lllimits..admit('target.cfg.ingress.bytes',_bytelimit,_bytes,cfg.edges(),24) = 0 then do; ignored = fail('limit','target.cfg.ingress.work.or.bytes'); return; end
+    end
     if spend(graph.operations() + cfg.edges() + 1,graph.operations() * 32 + cfg.edges() * 24) = 0 then return
     do i = 1 to graph.operations(); heads[i] = 0; _members[i] = 0; end
     do i = 1 to cfg.edges()
@@ -325,17 +330,19 @@ graph: class
   reserve: method = .int
     arg bytes = .int, work = .int
     if _status <> 'building' then return 0
-    if bytes < 0 | work < 0 | bytes > _bytelimit - _bytes | work > _worklimit - _work then do
-      /* A refusal is the only diagnostic construction path. Extents are
-       * direct retained vector sizes, possibly partial; no facts are queried
-       * or policy histories enumerated after an allowance is exhausted. */
-      message = 'LL_RESOURCE_LIMIT: target.cfg work/bytes|cfg.phase=' || _phase
-      message = message || '|requested.work=' || work || '|remaining.work=' || max(0,_worklimit - _work)
-      message = message || '|requested.bytes=' || bytes || '|remaining.bytes=' || max(0,_bytelimit - _bytes)
-      message = message || '|source.operation.extent=' || _projected[0] || '|source.block.extent=' || _group[0] || '|source.function.extent=' || _normal[0]
-      message = message || '|projected.operation.extent=' || _source[0] || '|staged.edges=' || _from[0]
-      message = message || '|cold.entries=' || _coldentries[0]
-      call reject('limit',message); return 0
+    if (_work < 0 | work < 0 | work > (9223372036854775807 - _work) | _work + work > _worklimit) | (_bytes < 0 | bytes < 0 | bytes > (9223372036854775807 - _bytes) | _bytes + bytes > _bytelimit) then do
+      if lllimits..admit('lltargetcfg.work',_worklimit,_work,work) = 0 | lllimits..admit('lltargetcfg.bytes',_bytelimit,_bytes,bytes) = 0 then do
+        /* A refusal is the only diagnostic construction path. Extents are
+         * direct retained vector sizes, possibly partial; no facts are queried
+         * or policy histories enumerated after an allowance is exhausted. */
+        message = 'LL_RESOURCE_LIMIT: target.cfg work/bytes|cfg.phase=' || _phase
+        message = message || '|requested.work=' || work || '|remaining.work=' || lllimits..remaining(_worklimit,_work)
+        message = message || '|requested.bytes=' || bytes || '|remaining.bytes=' || lllimits..remaining(_bytelimit,_bytes)
+        message = message || '|source.operation.extent=' || _projected[0] || '|source.block.extent=' || _group[0] || '|source.function.extent=' || _normal[0]
+        message = message || '|projected.operation.extent=' || _source[0] || '|staged.edges=' || _from[0]
+        message = message || '|cold.entries=' || _coldentries[0]
+        call reject('limit',message); return 0
+      end
     end
     _bytes = _bytes + bytes; _work = _work + work
     return 1
@@ -446,7 +453,9 @@ graph: class
         if reserve(16,1) = 0 then leave
         regionexits = regionexits || ' ' || cursor
         actionwork = target.exitactionwork(cursor)
-        if actionwork > (_bytelimit - _bytes) <idiv> 8 then do; call reject('limit','LL_RESOURCE_LIMIT: target.cfg cold action bytes'); leave; end
+        if (_bytes < 0 | actionwork < 0 | actionwork > (9223372036854775807 - _bytes) <idiv> 8 | _bytes + actionwork * 8 > _bytelimit) then do
+          if lllimits..admit('target.cfg.cold.bytes',_bytelimit,_bytes,actionwork,8) = 0 then do; call reject('limit','LL_RESOURCE_LIMIT: target.cfg cold action bytes'); leave; end
+        end
         if reserve(actionwork * 8,actionwork) = 0 then leave
         actionids = target.exitactionids(cursor,id,actionwork,max(8,actionwork * 8))
         do actionordinal = 1 to actionids[0]
@@ -475,13 +484,15 @@ graph: class
     action = .lltargettransfer..action; ref = .lltargettransfer..refview
     fn = .llir..function; point = .llir..opdraft; result = .llir..opview
     blocks = .llir..block[]; functions = .llir..function[]; first = .int[]; last = .int[]
-    if _worklimit < 1 | _bytelimit < 1 then do; call reject('limit','LL_RESOURCE_LIMIT: target.cfg budgets'); return; end
+    if lllimits..allowance(_worklimit) = 0 | lllimits..allowance(_bytelimit) = 0 then do; call reject('limit','LL_RESOURCE_LIMIT: target.cfg budgets'); return; end
     if <refvalid>(_owner) = 0 | <refvalid>(_profile) = 0 then do; call reject('invalid','LL_TARGET_OWNER: expired CFG input'); return; end
     target = dereference _owner; profile = dereference _profile
     if target.valid() = 0 | profile.matches(_owner) = 0 then do; call reject('invalid','LL_TARGET_OWNER: CFG profile mismatch'); return; end
     _phase = 'projection-inventory'
     _revision = target.identity(); _profileid = profile.identity(); source_ref = target.ir(); source = dereference source_ref; store_ref = source.storage(); store = dereference store_ref
-    if source.operations() > (_bytelimit - _bytes) <idiv> 512 then do; call reject('limit','LL_RESOURCE_LIMIT: target.cfg projection'); return; end
+    if (_bytes < 0 | (source.operations()) < 0 | (source.operations()) > (9223372036854775807 - _bytes) <idiv> 512 | _bytes + (source.operations()) * 512 > _bytelimit) then do
+      if lllimits..admit('target.cfg.projection.bytes',_bytelimit,_bytes,source.operations(),512) = 0 then do; call reject('limit','LL_RESOURCE_LIMIT: target.cfg projection'); return; end
+    end
     if reserve(source.operations() * 512 + source.blocks() * 16 + source.functions() * 48,source.operations() + source.blocks() + source.functions()) = 0 then return
     if reserve(source.operations() * 8 + 64,source.operations()) = 0 then return
     do i = 1 to source.operations()
@@ -633,7 +644,7 @@ graph: class
     _ir = builder.finish()
     if _ir.error() <> '' then do; call reject('invalid',_ir.error()); return; end
     _phase = 'edge-projection'
-    _edges = .llirgraph..edgeprofile(reference _ir,_worklimit - _work,_bytelimit - _bytes)
+    _edges = .llirgraph..edgeprofile(reference _ir,lllimits..remaining(_worklimit,_work),lllimits..remaining(_bytelimit,_bytes))
     ordinals = .int[]
     do b = 1 to _ir.blocks(); _coldblocks[b] = 0; end
     do cold = 1 to _coldentries[0]
@@ -667,7 +678,7 @@ graph: class
     if _edges.seal() = 0 then do; call reject(_edges.status(),_edges.message()); return; end
     _work = _work + _edges.usedwork(); _bytes = _bytes + _edges.usedbytes()
     _phase = 'graph-index'
-    _index = .llirgraph..index.typed(reference _ir,reference _edges,_worklimit - _work,_bytelimit - _bytes)
+    _index = .llirgraph..index.typed(reference _ir,reference _edges,lllimits..remaining(_worklimit,_work),lllimits..remaining(_bytelimit,_bytes))
     if _index.status() <> 'ok' then do; call reject(_index.status(),_index.message()); return; end
     _work = _work + _index.usedwork(); _bytes = _bytes + _index.usedbytes(); _status = 'ok'
     return

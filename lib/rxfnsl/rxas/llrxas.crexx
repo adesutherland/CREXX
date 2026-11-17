@@ -2,6 +2,7 @@
 options levelb
 namespace llrxas expose program allocation assignment assignmentresult typedreset symbolkey localeffecteligible commitcomplete commitconditional metadataform metadatatransport tablemode tableuse tablekey tablealgorithm
 import rxfnsb
+import lllimits
 import llrxascatalog
 
 /** Canonical key for ordinary RXAS symbols. Only ASCII A-Z are folded;
@@ -523,21 +524,31 @@ assignment: class
     if <refvalid>(recordIds) = 0 then do; _error = 'LL_RXAS_ASSIGNMENT: expired record IDs'; return; end
     ids = dereference recordIds
     _virtual = virtualLocals; _budget = registerBudget; _work = work; _bytes = bytes; _mode = 'reuse'
-    if virtualLocals < 0 | registerBudget < 0 | work < 1 | bytes < 1 then do; _error = 'LL_RXAS_LIMIT: invalid assignment budgets'; return; end
-    if virtualLocals > work | ids[0] > (work - virtualLocals) / 2 then do; _error = 'LL_RXAS_LIMIT: target.work budget'; return; end
-    if virtualLocals > bytes / 64 then do; _error = 'LL_RXAS_LIMIT: assignment.bytes'; return; end
+    if virtualLocals < 0 | registerBudget < 0 | lllimits..allowance(work) = 0 | lllimits..allowance(bytes) = 0 then do; _error = 'LL_RXAS_LIMIT: invalid assignment budgets'; return; end
+    if (virtualLocals < 0 | (ids[0]) < 0 | (ids[0]) > (9223372036854775807 - virtualLocals) <idiv> 2 | virtualLocals + (ids[0]) * 2 > work) then do
+      if lllimits..admit('rxas.assignment.work',work,virtualLocals,ids[0],2) = 0 then do; _error = 'LL_RXAS_LIMIT: target.work budget'; return; end
+    end
+    if (virtualLocals < 0 | virtualLocals > 9223372036854775807 <idiv> 64 | virtualLocals * 64 > bytes) then do
+      if lllimits..admit('rxas.assignment.bytes',bytes,0,virtualLocals,64) = 0 then do; _error = 'LL_RXAS_LIMIT: assignment.bytes'; return; end
+    end
     _usedbytes = virtualLocals * 64
-    if ids[0] > (bytes - _usedbytes) / 24 then do; _error = 'LL_RXAS_LIMIT: assignment.bytes'; return; end
-    _usedbytes = _usedbytes + ids[0] * 24; _work = work - virtualLocals - ids[0] * 2
+    if (_usedbytes < 0 | (ids[0]) < 0 | (ids[0]) > (9223372036854775807 - _usedbytes) <idiv> 24 | _usedbytes + (ids[0]) * 24 > bytes) then do
+      if lllimits..admit('rxas.assignment.bytes',bytes,_usedbytes,ids[0],24) = 0 then do; _error = 'LL_RXAS_LIMIT: assignment.bytes'; return; end
+    end
+    _usedbytes = _usedbytes + ids[0] * 24; _work = lllimits..remaining(lllimits..remaining(work,virtualLocals),ids[0] * 2)
     increasing = 1
     do i = 1 to ids[0]
       if ids[i] < 1 then do; _error = 'LL_RXAS_ASSIGNMENT: positive record IDs required'; return; end
       if i > 1 then do; if ids[i] <= ids[i - 1] then increasing = 0; end
     end
     if increasing = 0 then do
-      if ids[0] > _work / 20 then do; _error = 'LL_RXAS_LIMIT: target.work budget'; return; end
-      if ids[0] > (_bytes - _usedbytes) / 32 then do; _error = 'LL_RXAS_LIMIT: assignment.bytes'; return; end
-      _work = _work - ids[0] * 20; _usedbytes = _usedbytes + ids[0] * 32
+      if ((ids[0]) < 0 | (ids[0]) > 9223372036854775807 <idiv> 20 | (ids[0]) * 20 > _work) then do
+        if lllimits..admit('rxas.assignment.work',_work,0,ids[0],20) = 0 then do; _error = 'LL_RXAS_LIMIT: target.work budget'; return; end
+      end
+      if (_usedbytes < 0 | (ids[0]) < 0 | (ids[0]) > (9223372036854775807 - _usedbytes) <idiv> 32 | _usedbytes + (ids[0]) * 32 > _bytes) then do
+        if lllimits..admit('rxas.assignment.bytes',_bytes,_usedbytes,ids[0],32) = 0 then do; _error = 'LL_RXAS_LIMIT: assignment.bytes'; return; end
+      end
+      _work = lllimits..remaining(_work,ids[0] * 20); _usedbytes = _usedbytes + ids[0] * 32
       seen = .stem()
       do i = 1 to ids[0]
         key = ids[i] as .string
@@ -550,13 +561,18 @@ assignment: class
     return
   charge: method = .int
     arg cost = .int
+    resource_debit = .int
     if _error <> '' then return 0
-    if cost < 0 | cost > _work then do; _error = 'LL_RXAS_LIMIT: target.work budget'; return 0; end
-    _work = _work - cost; return 1
+    if (cost < 0 | cost > 9223372036854775807 | cost > _work) then do
+      if lllimits..admit('rxas.assignment.work',_work,0,cost) = 0 then do; _error = 'LL_RXAS_LIMIT: target.work budget'; return 0; end
+    end
+    resource_debit = cost; if resource_debit < 0 | _work < resource_debit - 9223372036854775807 - 1 then do; _error = 'LL_REPRESENTATION_LIMIT: assignment work balance'; return 0; end; _work = _work - resource_debit; return 1
   reserve: method = .int
     arg count = .int, width = .int
     if _error <> '' then return 0
-    if count < 0 | width < 1 | count > (_bytes - _usedbytes) / width then do; _error = 'LL_RXAS_LIMIT: assignment.bytes'; return 0; end
+    if (_usedbytes < 0 | count < 0 | width < 1 | count > (9223372036854775807 - _usedbytes) <idiv> width | _usedbytes + count * width > _bytes) then do
+      if lllimits..admit('rxas.assignment.bytes',_bytes,_usedbytes,count,width) = 0 then do; _error = 'LL_RXAS_LIMIT: assignment.bytes'; return 0; end
+    end
     _usedbytes = _usedbytes + count * width; return 1
   error: method = .string
     return _error

@@ -541,6 +541,7 @@ storage: class
   _next = .int[]
   *: factory
     arg source = .binary, contract = .llast..schema, limit = 1000000, ?damage = .llast..damage
+    policy_guard1 = .int
     _identity = next_identity()
     _source = source; _schema = contract; _limit = limit
     _entries = 0; _frozen = 0; _error = ''; _root = 0; _generation = 0
@@ -549,7 +550,15 @@ storage: class
     _damage = damage
     if _error = '' & _damage.check(<blen>(source)) = 0 then _error = _damage.error()
     _entries = _damage.size()
-    if _error = '' & _entries > limit then _error = lllimits..describe('tree.entries',limit,_entries)
+    if _error = '' then do
+      policy_guard1 = 0
+      if (0) >= 0 & (_entries) >= 0 & (1) >= 1 then do
+        if (_entries) <= (9223372036854775807 - (0)) <idiv> (1) then policy_guard1 = (0) + (_entries) * (1) <= (limit)
+      end
+      if policy_guard1 = 0 then do
+        if lllimits..admit('ast.tree.entries',limit,0,_entries) = 0 then _error = lllimits..describe('tree.entries',limit,_entries)
+      end
+    end
     return
   /** Immutable content identity; references separately identify the owner. */
   identity: method = .int
@@ -560,12 +569,22 @@ storage: class
     return
   reserve: method = .int
     arg count = .int
+    policy_guard1 = .int
     if _error <> '' then return 0
     if _frozen then do
       call fail('LL_AST_FROZEN: completed trees cannot be edited'); return 0
     end
-    if count > _limit - _entries then do
-      call fail(lllimits..describe('tree.entries',_limit,_entries + count)); return 0
+    if count < 0 | count > 9223372036854775807 - _entries then do
+      call fail('LL_REPRESENTATION_LIMIT: AST entries'); return 0
+    end
+    policy_guard1 = 0
+    if (_entries) >= 0 & (count) >= 0 & (1) >= 1 then do
+      if (count) <= (9223372036854775807 - (_entries)) <idiv> (1) then policy_guard1 = (_entries) + (count) * (1) <= (_limit)
+    end
+    if policy_guard1 = 0 then do
+      if lllimits..admit('ast.tree.entries',_limit,_entries,count) = 0 then do
+        call fail(lllimits..describe('tree.entries',_limit,_entries + count)); return 0
+      end
     end
     _entries = _entries + count; return 1
   add: method = .int

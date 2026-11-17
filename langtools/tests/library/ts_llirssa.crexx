@@ -5,6 +5,7 @@ import llir
 import llirgraph
 import llirssa
 import llirssair
+import lllimits
 
 main: procedure = .int
   failures = orderedjoins() + guardedjoin() + projections() + componentcontinuations() + cycles() + symbolicjoins() + straightchain() + roots() + coldroots() + typedslots() + attributepaths() + refusal()
@@ -208,6 +209,7 @@ guardedjoin: procedure = .int
  * from either root; absence is still a defined value. No captured output
  * supplies these facts or bounds. */
 projections: procedure = .int
+  i = .int
   schema = .llir..schema(); contract = schema.finish()
   draft = .llir..builder(contract); at = draft.synthetic('linear scalar projection hand graphs')
   fn = draft.function('projections',contract.voidtype()); entry = fn.block('entry'); call entry.returnvoid(at)
@@ -262,6 +264,27 @@ projections: procedure = .int
   failures = failures + check(native.truth(mixeda) = 2 & native.truth(mixedb) = 2 & native.truth(first) = 1 & native.status() = 'ok','demanded truth cycles taint each root and the next root starts fresh')
   limited = native; ignored = limited.tighten(0,0)
   failures = failures + check(ignored & limited.truth(active) = 2 & limited.status() = 'limit' & native.valid(),'projection refusal publishes unknown and preserves the prior complete owner')
+  /* One unary chain crosses the old defensive recursion allowance. NOT is
+   * exact three-valued complement; 1025 complements of false are true. Both
+   * requests build fresh inventories and use the same immutable tiny index. */
+  deep = .llirssa..persistent(reference index,'fixture.native.depth.strict')
+  predicate = deep.value('constant',2,31,0,0,0,0,1,0)
+  do i = 1 to 1025; predicate = deep.predicate('not',predicate); end
+  ignored = deep.freeze(); truth = deep.truth(predicate)
+  failures = failures + check(ignored & truth = 2 & deep.status() = 'limit' & pos('persistent resolution depth',deep.message()) > 0,'strict defensive depth allowance still refuses a complete unary chain')
+  policytoken = lllimits..beginpolicy()
+  do
+    deep = .llirssa..persistent(reference index,'fixture.native.depth.advisory')
+    predicate = deep.value('constant',2,31,0,0,0,0,1,0)
+    do i = 1 to 1025; predicate = deep.predicate('not',predicate); end
+    ignored = deep.freeze(); truth = deep.truth(predicate)
+    failures = failures + check(ignored & truth = 1 & deep.status() = 'ok' & deep.metrics('depth.highwater') > 1024,'advisory unary chain completes with independent odd-NOT parity beyond 1024')
+    call lllimits..endpolicy(policytoken)
+  on signal as problem
+    call lllimits..endpolicy(policytoken)
+    say 'FAIL|advisory depth signalled: ' || problem.name() || ': ' || problem.message()
+    return failures + 1
+  end
   foreign = index
   failures = failures + check(native.matches(reference foreign) = 0,'projection facts reject a copied index owner')
   index = .llirgraph..index(reference source)

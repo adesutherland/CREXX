@@ -24,8 +24,9 @@ independently qualified repairs remain, without a mass rollback.
 Then diagnose and report the known supported easy-BEQ precision gap and ordinary
 RXAS cleanup cost, repair confirmed shared-owner defects, and qualify the affected
 baseline. Diagnosis precedes product edits; do not invent another proof framework,
-new opcode matrix, ISA or native frontend. Existing ordinary work/memory limits
-and independent handwritten/runtime/atomicity oracles remain binding.
+new opcode matrix, ISA or native frontend. The selected advisory resource policy
+below replaces ordinary command quota refusals with warnings; explicitly strict
+calls and independent handwritten/runtime/atomicity oracles remain binding.
 
 The strategic optimization outcome is a powerful `llrxas` front door with
 explicitly selectable policies over reusable shared algorithms. Standalone
@@ -3596,13 +3597,14 @@ is not running; it selects no further product repair or deadline policy.
 Continue toward one coherent 64-module G1 worker from the frozen current-source
 inventory using the qualified current G0 closure. The combined stream/tree
 repairs require regenerating thirteen completed outputs containing changed
-layouts; finish the remaining cells with that producer. The other 31 completed
+layouts; the selected advisory-policy repair adds its actual affected closure.
+Finish the remaining cells with the qualified current producer. The other 31 completed
 outputs are compatibility
 candidates: retain them only after checking exact inputs, settings, metadata and
 namespace closure, and identify them as reused compatible results. Do not mix
 older partial-corpus outputs or describe this incremental worker as an all-64
 same-producer timing run. Preserve the selected rich engine/capabilities,
-cumulative work/byte allowances, original logical names, native VM/providers
+the owners' existing work/byte accounting and selected warning policy, original logical names, native VM/providers
 and unique output ownership. Adrian selects bounded parallel production of
 independent modules, beginning with two workers under combined process/host
 memory monitoring. Native tools continue to own linking and the maintained
@@ -3610,13 +3612,14 @@ independent G controls. The later matched gain measurements remain serial;
 parallel generation elapsed is preparation throughput, not that comparison.
 
 **Selected execution order.** Finish all previously unbuilt modules first to
-expose outstanding defects before refreshing the thirteen affected completed
-modules. Record module-local failures/refusals and continue independent cells
+expose outstanding defects before refreshing affected completed modules.
+Record module-local failures/refusals and continue independent cells
 with unchanged settings; never promote partial output. Host protection may
 require recovery before the next cell. Only after that first pass should the
 affected outputs and fresh comparison baseline be rebuilt. The thirty-one
-unchanged completed inputs/settings/inline dependencies have passed the
-compatibility audit and need no repeat merely to obtain one producer label.
+unchanged completed inputs/settings/inline dependencies passed the tree-only
+compatibility audit. Recheck only dependencies affected by the advisory-policy
+change; no repeat is needed merely to obtain one producer label.
 
 Link the generated G1 worker, check its independent consumer/control behavior,
 then use it on the same frozen original `llirssa` RXAS. Obtain a fresh complete
@@ -3630,10 +3633,10 @@ full Gen2 corpus and CIR-BAC03/04 remain open. Actual resource refusal or failur
 remains explicit, without increased caps, stale-generation reuse or a successful
 partial-output claim. External hang protection is not a product deadline policy.
 
-Current Gen1 is incomplete: `lltargetflow` terminated abnormally before a checked
-rich-service result. Completed modules and frozen inputs remain available; no
-complete generated worker or Gen2 result is established. The termination is not
-an ordinary reported policy refusal. Guarded phase diagnosis identifies the
+Current Gen1 is incomplete. Completed modules and frozen inputs remain available;
+no complete generated worker or Gen2 result is established. An earlier
+`lltargetflow` attempt terminated before a checked rich-service result, rather
+than returning an ordinary policy refusal. Guarded phase diagnosis identifies the
 token-acquisition memory frontier described below; the qualified packing repair
 passes that frontier. The subsequent raw-tree repair also passes its selected
 source/emitted, consumer and actual-input checks. The complete ordinary request
@@ -3646,6 +3649,22 @@ parse completion, and crossing a chosen diagnostic cutoff does not establish
 that the full request cannot finish. The original OS termination cause remains
 unproved. Preserve explicit host-memory protection; the distinct catalogue literal-copy
 shape is not the cause established for this input.
+
+**Remaining first-pass defect — large grammar literals.** The `llrxasgrammar`
+attempt reached its external wall guard without a complete image or evidence
+of memory pressure. Its source has a small executable body and two large direct
+binary literal spellings, rather than a large instruction graph or repeated
+constant aliases. A bounded native sample places the dominant sampled loop in
+character-position seeking; source/emission review separately shows repeated
+whole-text copies and per-character substring reads in binary-literal
+validation. The exact interpreted call site and whole-run share remain
+unproved. Required validation is linear in the literal bytes; repeated copies
+and prefix seeking are not a semantic duty. Before another full attempt, use a
+small direct literal consumer to establish scaling and review existing bulk
+validation/copy/slice operations against independent valid and malformed
+literal expectations. No native instruction, cache redesign, hand-written
+assembler or unchanged long retry is selected. This diagnosis continues
+CIR-BSTEP04 while the independent warning-policy/flow build proceeds.
 
 **Qualified local repair — packed private token-stream rows.** Guarded phase diagnosis
 locates the memory frontier in `request.tokens()` result acquisition before
@@ -3765,16 +3784,131 @@ repaired tree path to target finalization. This qualifies the bounded storage
 increment, not a whole-request speedup or a completed Gen1 module. Its later
 normal byte-admission refusal remains open below.
 
-**Remaining selfbuild limit — target finalization.** `llrxasinput` reaches
+**Diagnosed selfbuild refusal — target finalization.** `llrxasinput` reaches
 `draft.finish()` after parser/AST binding. `lltarget.finishbytes()` admits
 validation storage against the remaining allowance after `_store.capacity()`
-and accumulated `_validationbytes`. The current large `lltargetflow` input
-exceeds that existing logical allowance and returns the named refusal without
+and accumulated `_validationbytes`. The original strict `lltargetflow` build
+exceeded that logical allowance and returned the named refusal without
 publishing a binary. The command's refusal `work`/`bytes` fields repeat policy
-ceilings; they are not actual-spent ledgers. Do not infer an OS memory failure,
-raise caps or retry it during the first pass. Complete the unbuilt modules,
-then examine the owning accounting/required work alongside any other captured
-failures before selecting a repair or policy change.
+ceilings; they are not actual-spent ledgers. The estimate includes sixteen times
+the store's cumulative byte admissions, including construction reservations;
+this is a conservative accounting envelope, not evidence of sixteen retained
+copies or an OS memory failure. The old log does not expose the rejected scalar
+dimensions, so it does not establish which term dominates. Adrian selected the
+warning policy below rather than a larger cap or a tighter arbitrary estimate.
+That supersedes the prepared refusal-only diagnostic. Preserve the ongoing
+first pass and completed images; no performance gain is claimed from changing
+the refusal policy.
+
+**Selected policy repair — advisory resource thresholds.** Adrian has selected
+printed warnings and continued work for the ordinary tool pipeline's estimated
+work/logical-byte thresholds and connected construction-count quotas. These engineering estimates are not mandatory
+language or format limits. The existing target-finalization refusal is the first
+actual consumer; changing that one guard alone would leave later pipeline owners
+subject to the same unwanted failure policy.
+
+The observable duty is a complete, validated output after an advisory threshold
+crossing, with a concise warning on stderr naming its phase, metric and known
+threshold/usage dimensions. Use one shared request warning policy and suppress
+repeated notices for the same phase/metric in that request. Counters retain their
+existing accounting meaning, with no reset or refill: work is cumulative, while
+byte owners may account for retained storage and released scratch. Distinguish
+these estimates from actual allocated memory. Preserve
+strict explicitly bounded API behavior where selected, invalid configuration,
+negative requested dimensions, checked arithmetic/representation ceilings,
+format/schema/owner/lifetime validation, complete optimizer premises and atomic
+publication. No cap refill, hidden retry, MAX_INT substitution, unfinished proof
+or success from a partial transformed module is selected. This does not select
+the separate optional-effort/checkpoint proposal below.
+
+Review explicit policy propagation and owner lifetimes before implementation,
+including exhausted remaining allowances passed into child owners. The smallest
+shared mechanism must cover the actual source/parser, arena/finalization,
+cleanup-analysis/rebuild, render and physical encoding path. Ordinary command
+entry points and the selfbuild worker choose warning behavior; resource warnings
+are intentional diagnostics, while unexpected stderr and genuine errors remain
+visible. Rebuild only the changed source/import/layout closure and preserve all
+compatible completed G1 artifacts. All formerly unbuilt modules have first-pass
+outcomes; the grammar's wall-guard failure remains distinct from flow's policy
+refusal. The repaired `lltargetflow` request and audited affected refreshes may
+run concurrently once the worker is qualified and host headroom permits.
+The unbuilt-first order does not serialize independent repairs.
+The current source/inline audit identifies 45 changed native RXAS inputs in the
+64-module worker inventory: `lltargetflow` plus 44 previously successful modules
+requiring refresh. Eighteen completed inputs remain compatible for reuse, and
+the separate grammar build is still incomplete. Refresh into isolated outputs,
+promote only complete checked results, and retain previous images until valid
+replacements exist. This is incremental composition, not a same-producer timing
+run of the whole generation.
+
+The reviewed mechanism is one synchronous `lllimits` policy scope in the VM's
+module instance, not native process-global state or new fields in every owner.
+Tool wrappers enter after positive-option validation and retain the scope
+through final validation/materialization/publication. Normal returns and existing
+handled-error outcomes explicitly restore the prior scope. These command mains
+are terminal VM entrypoints; an uncaught fatal signal ends the request and VM
+teardown destroys its worker-local module state. Do not add a catch-all handler:
+that would intercept ordinarily ignored child-completion notifications and
+unwind the operation before a handler could inspect them. Preserve the existing
+VM signal policy without enumerating signals or installing a replacement policy.
+Nested scopes restore LIFO
+and share the enclosing request's warning inventory. Calls outside an advisory
+scope retain strict behavior. Actual tool work is eager within this boundary;
+no postponed solver or callback is returned for later execution. Existing
+callable arities and owner layouts stay unchanged. Shared admission checks
+nonnegative requested dimensions and signed-safe multiply/add/subtract before
+distinguishing a policy crossing from a hard size failure. Derived exhausted
+allowances remain signed; no flooring, saturation or replenishment creates a
+new allowance. Existing owner counters remain the usage authority.
+One shared `remaining(limit,used)` helper checks nonnegative usage and signed
+subtraction range, then returns the exact signed remainder. It replaces repeated
+coarse handoff underflow guards without changing the allowance or owning a
+counter. Hot debit updates retain checked local subtraction: an exported helper
+still produces an ordinary call at inspected actual sites.
+Keep checked normal admission in local scalar guards; explicit nested branches
+call the shared stateful warning/admission owner only outside that fast path.
+An exported pure predicate still leaves ordinary calls in actual debit sites,
+including a full-arity caller. It is not retained as an unused API or a reason
+to reopen native inlining. Inspect affected representative emission; no native
+exporter change or further inline tuning is selected.
+
+The private RXPA codec adapter also owns a logical materialization/output cap.
+Add named `llbincodec.encodeadvisory` / `validateadvisory` entries alongside its
+unchanged strict descriptors and unchanged `rxbin_resolved_module` layout. Thin
+entrypoints share the same native adapter/materializer/validator/encoder through
+an explicit mode; no native frontend, VM, ISA or second codec changes. Advisory
+mode retains the caller's signed threshold in Level B and uses the codec's
+existing uncapped `SIZE_MAX` addressability bound internally. This is not a new
+logical allowance or replacement of the caller's threshold with MAX_INT. Actual
+native reservations return to the same Level B accounting owner for
+checked accounting and warnings; unrepresentable signed-ledger results and
+real allocation/format/validation failures still reject. Qualify the private
+adapter with focused strict/advisory, malformed and size controls plus the
+existing native resolved-codec regression; no broad native campaign is selected.
+
+The quota audit distinguishes defensive constants from true representation
+limits. Persistent SSA's 1024-depth guard has no fixed backing or termination
+invariant: cache marks handle cycles and scratch high-water grows dynamically
+under its existing accounting. It therefore warns and continues in advisory
+scope, while strict calls retain the guard and actual signed depth overflow
+still fails. A single maintained chain beyond that threshold checks complete
+independent truth and strict/advisory behavior. The target scalar-projection adapter's
+separate defensive depth guard follows the same policy for ordinary SSA commands;
+no recursion algorithm rewrite is selected. Likewise, target label-staging fee arithmetic uses checked signed64
+extents rather than artificial signed32 fee cutoffs; real encoded/index limits
+remain separate. Do not infer policy from a message containing `LIMIT` alone.
+
+| Stable criterion | Observable acceptance / current status |
+|---|---|
+| **BUD-AC01 — warnings with complete work** | Ordinary rich/physical tool requests cross deliberately small advisory thresholds, print useful deduplicated warnings and produce complete independently checked output; no repeat of earlier work or partial-proof success. **Done for selected normal Debug/rxbvm scope:** shared-library, physical assembler and direct assembly/optimization/post-link command controls pass with independent complete outputs and validated warnings. |
+| **BUD-AC02 — genuine failures and accounting** | Strict selected requests still refuse; invalid inputs, arithmetic/format limits, stale owners and incomplete proofs retain failure semantics. Nested policy handoffs preserve the owners' accounting conventions and warning ownership, without resetting or refilling allowances. **Done for selected scope:** strict, malformed/overflow, nested-policy, complete-output and last-good-publication controls pass; terminal command wrappers preserve existing signal policy. |
+| **BUD-AC03 — actual consumer and delivery** | Coherent affected native/L closure, selected source/emitted/functional controls and the repaired `lltargetflow` build establish the new policy; warnings remain visible and all previous valid build outputs are retained or refreshed only when affected. Because the policy changes `lltargetflow` itself, use its current-source RXAS overlay to produce usable Gen1 output; preserve the original input and do not treat these build times as a matched performance comparison. Owning docs/help and reviewed local commit match behavior. **Open; whole Gen1/Gen2 and CIR-BAC03/04 remain open.** |
+
+| Stable step | Status, dependencies and criteria served |
+|---|---|
+| **BUD-STEP01 — design reviewed** | Synchronous module-instance policy avoids owner-layout/arity churn; nested warning ownership, strict outside behavior, hard arithmetic checks and eager publication boundaries are reviewed. Exact guard coverage remains part of source review. BUD-AC01–03. |
+| **BUD-STEP02 — done for selected scope** | Coherent policy/command integration, independent strict/error/output expectations, representative emission and focused normal checks pass. The private native codec's maintained focused regression also passes; no broad native/platform qualification is implied. Depends STEP01; BUD-AC01/02. |
+| **BUD-STEP03 — in progress** | Qualified producer and incremental refresh queue are running. The actual flow request has crossed its former finalization refusal with a warning; complete module output is still required. The reviewed policy increment is qualified for local delivery while this asynchronous build continues. BUD-AC03 and full Gen1/Gen2 criteria remain open until their outcomes pass. Depends STEP02. |
 
 Rebuild the exact raw-tree inline/layout closure: `llcore`, `lllr`, `llpeg`,
 `llearley`, `llpratt`, `llregional`, `llrecover`, `llproject`, `lltree`, `llast`
@@ -3782,8 +3916,10 @@ and `lllanguage`. Compare unchanged stream contracts against the qualified
 packed-stream artifacts before reusing their other consumers; relink current
 owning packages and workers with one provider per namespace. The combined token
 and tree changes affect thirteen of the original completed G1 modules; the
-other thirty-one remain conditional compatibility candidates. Preserve all
-completed outputs until validated replacements exist. No current-generation
+other thirty-one remain conditional compatibility candidates. The advisory-policy
+changes add their actual source and inline/import closure to this refresh set;
+the earlier tree-only count does not qualify those modules for reuse. Preserve
+all completed outputs until validated replacements exist. No current-generation
 restart, larger cap, product deadline or full-criterion completion is implied.
 
 | Stable criterion | Observable acceptance / current status |

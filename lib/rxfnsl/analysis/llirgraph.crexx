@@ -3,6 +3,7 @@ options levelb
 namespace llirgraph expose edgeprofile index cycles access readcensus live
 import rxfnsb
 import llir
+import lllimits
 import llgraphobserve
 
 boot: initialiser expose serial
@@ -49,16 +50,35 @@ edgeprofile: class
   _roots = .int[]
   *: factory
     arg owner = reference .llir..module, work = 1000000, bytes = 67108864
+    policy_guard1 = .int
     _owner = owner; _identity = nextidentity(); _status = 'building'; _worklimit = work; _bytelimit = bytes
-    if work < 1 | bytes < 1 then do; _status = 'limit'; _message = 'LL_RESOURCE_LIMIT: ir.edges budgets must be positive'; return; end
+    if lllimits..allowance(work) = 0 | lllimits..allowance(bytes) = 0 then do; _status = 'limit'; _message = 'LL_RESOURCE_LIMIT: ir.edges budgets must be positive'; return; end
     if <refvalid>(owner) = 0 then do; _status = 'invalid'; _message = 'LL_IR_EDGE_OWNER: module expired'; return; end
     graph = dereference owner; _revision = graph.identity()
     if graph.error() <> '' then do; _status = 'invalid'; _message = graph.error(); return; end
-    if graph.operations() > bytes <idiv> 8 then do; _status = 'limit'; _message = 'LL_RESOURCE_LIMIT: ir.edges index exhausted'; return; end
+    policy_guard1 = 0
+    if (0) >= 0 & (graph.operations()) >= 0 & (8) >= 1 then do
+      if (graph.operations()) <= (9223372036854775807 - (0)) <idiv> (8) then policy_guard1 = (0) + (graph.operations()) * (8) <= (bytes)
+    end
+    if policy_guard1 = 0 then do
+      if lllimits..admit('ir.edges.bytes',bytes,0,graph.operations(),8) = 0 then do; _status = 'limit'; _message = 'LL_RESOURCE_LIMIT: ir.edges index exhausted'; return; end
+    end
     _bytes = graph.operations() * 8
-    if graph.blocks() > (bytes - _bytes) <idiv> 8 then do; _status = 'limit'; _message = 'LL_RESOURCE_LIMIT: ir.edges roots exhausted'; return; end
+    policy_guard1 = 0
+    if (_bytes) >= 0 & (graph.blocks()) >= 0 & (8) >= 1 then do
+      if (graph.blocks()) <= (9223372036854775807 - (_bytes)) <idiv> (8) then policy_guard1 = (_bytes) + (graph.blocks()) * (8) <= (bytes)
+    end
+    if policy_guard1 = 0 then do
+      if lllimits..admit('ir.edges.bytes',bytes,_bytes,graph.blocks(),8) = 0 then do; _status = 'limit'; _message = 'LL_RESOURCE_LIMIT: ir.edges roots exhausted'; return; end
+    end
     _bytes = _bytes + graph.blocks() * 8
-    if graph.operations() + graph.blocks() > work then do; _status = 'limit'; _message = 'LL_RESOURCE_LIMIT: ir.edges.work exhausted'; return; end
+    policy_guard1 = 0
+    if (graph.operations()) >= 0 & (graph.blocks()) >= 0 & (1) >= 1 then do
+      if (graph.blocks()) <= (9223372036854775807 - (graph.operations())) <idiv> (1) then policy_guard1 = (graph.operations()) + (graph.blocks()) * (1) <= (work)
+    end
+    if policy_guard1 = 0 then do
+      if lllimits..admit('ir.edges.work',work,graph.operations(),graph.blocks()) = 0 then do; _status = 'limit'; _message = 'LL_RESOURCE_LIMIT: ir.edges.work exhausted'; return; end
+    end
     _work = graph.operations() + graph.blocks()
     do op = 1 to graph.operations(); _head[op] = 0; end
     do block = 1 to graph.blocks(); _roots[block] = 0; end
@@ -69,7 +89,14 @@ edgeprofile: class
     return
   spend: method = .int
     arg amount = .int
-    if amount < 0 | amount > _worklimit - _work then do; call reject('limit','LL_RESOURCE_LIMIT: ir.edges.work exhausted'); return 0; end
+    policy_guard1 = .int
+    policy_guard1 = 0
+    if (_work) >= 0 & (amount) >= 0 & (1) >= 1 then do
+      if (amount) <= (9223372036854775807 - (_work)) <idiv> (1) then policy_guard1 = (_work) + (amount) * (1) <= (_worklimit)
+    end
+    if policy_guard1 = 0 then do
+      if lllimits..admit('ir.edges.work',_worklimit,_work,amount) = 0 then do; call reject('limit','LL_RESOURCE_LIMIT: ir.edges.work exhausted'); return 0; end
+    end
     _work = _work + amount; return 1
   ownerlive: method = .int
     if <refvalid>(_owner) = 0 then return 0
@@ -105,6 +132,7 @@ edgeprofile: class
     return _roots[block]
   append: method = .void
     arg op = .int, successor = .int, role = .string, phase = .string, kind = .string, id = .string, signalname = .string, complete = .int, reason = .string
+    policy_guard1 = .int
     i = .int; row = .int; amount = .int
     if mutable() = 0 then return
     graph = dereference _owner
@@ -134,7 +162,13 @@ edgeprofile: class
     bits = id as .binary; amount = amount + <blen>(bits)
     bits = signalname as .binary; amount = amount + <blen>(bits)
     bits = reason as .binary; amount = amount + <blen>(bits)
-    if amount > _bytelimit - _bytes then do; call reject('limit','LL_RESOURCE_LIMIT: ir.edges.bytes exhausted'); return; end
+    policy_guard1 = 0
+    if (_bytes) >= 0 & (amount) >= 0 & (1) >= 1 then do
+      if (amount) <= (9223372036854775807 - (_bytes)) <idiv> (1) then policy_guard1 = (_bytes) + (amount) * (1) <= (_bytelimit)
+    end
+    if policy_guard1 = 0 then do
+      if lllimits..admit('ir.edges.bytes',_bytelimit,_bytes,amount) = 0 then do; call reject('limit','LL_RESOURCE_LIMIT: ir.edges.bytes exhausted'); return; end
+    end
     if spend(1) = 0 then return
     _bytes = _bytes + amount; row = _source[0] + 1
     _source[row] = op; _successor[row] = successor; _role[row] = role; _phase[row] = phase; _signal[row] = signalname
@@ -330,7 +364,7 @@ index: class
     profile_ref = _edgeprofile
     f = .int; b = .int; v = .int; s = .int; op = .int; i = .int; target = .int; link = .int
     root = .int; top = .int; p = .int; a = .int; c = .int; parent = .int; child = .int
-    if work < 1 | bytes < 1 then do
+    if lllimits..allowance(work) = 0 | lllimits..allowance(bytes) = 0 then do
       call reject('limit','LL_RESOURCE_LIMIT: ir.graph budgets must be positive'); return
     end
     if <refvalid>(owner) = 0 then do
@@ -568,16 +602,30 @@ index: class
     return
   spend: method = .int
     arg amount = .int
+    policy_guard1 = .int
     if _status <> 'building' then return 0
-    if amount < 0 | amount > _worklimit - _work then do
-      call reject('limit','LL_RESOURCE_LIMIT: ir.graph.work exhausted'); return 0
+    policy_guard1 = 0
+    if (_work) >= 0 & (amount) >= 0 & (1) >= 1 then do
+      if (amount) <= (9223372036854775807 - (_work)) <idiv> (1) then policy_guard1 = (_work) + (amount) * (1) <= (_worklimit)
+    end
+    if policy_guard1 = 0 then do
+      if lllimits..admit('ir.graph.work',_worklimit,_work,amount) = 0 then do
+        call reject('limit','LL_RESOURCE_LIMIT: ir.graph.work exhausted'); return 0
+      end
     end
     _work = _work + amount
     return 1
   reserve: method = .int
     arg count = .int, width = .int
-    if count > (_bytelimit - _bytes) <idiv> width then do
-      call reject('limit','LL_RESOURCE_LIMIT: ir.graph.bytes exhausted'); return 0
+    policy_guard1 = .int
+    policy_guard1 = 0
+    if (_bytes) >= 0 & (count) >= 0 & (width) >= 1 then do
+      if (count) <= (9223372036854775807 - (_bytes)) <idiv> (width) then policy_guard1 = (_bytes) + (count) * (width) <= (_bytelimit)
+    end
+    if policy_guard1 = 0 then do
+      if lllimits..admit('ir.graph.bytes',_bytelimit,_bytes,count,width) = 0 then do
+        call reject('limit','LL_RESOURCE_LIMIT: ir.graph.bytes exhausted'); return 0
+      end
     end
     _bytes = _bytes + count * width
     return 1
@@ -827,7 +875,7 @@ cycles: class
     if _status <> 'building' then return
     work = _worklimit; bytes = _bytelimit; owner = _owner
     b = .int; p = .int; source = .int; h = .int; top = .int; at = .int; component = .int; i = .int; j = .int
-    if work < 1 | bytes < 1 then do; call reject('limit','LL_RESOURCE_LIMIT: ir.loops budgets must be positive'); return; end
+    if lllimits..allowance(work) = 0 | lllimits..allowance(bytes) = 0 then do; call reject('limit','LL_RESOURCE_LIMIT: ir.loops budgets must be positive'); return; end
     if <refvalid>(owner) = 0 then do; call reject('invalid','LL_IR_GRAPH_OWNER: index expired'); return; end
     graph = dereference owner
     if graph.valid() = 0 then do; call reject('invalid','LL_IR_GRAPH_OWNER: index unavailable'); return; end
@@ -921,13 +969,27 @@ cycles: class
     return
   spend: method = .int
     arg amount = .int
+    policy_guard1 = .int
     if _status <> 'building' then return 0
-    if amount < 0 | amount > _worklimit - _work then do; call reject('limit','LL_RESOURCE_LIMIT: ir.loops.work exhausted'); return 0; end
+    policy_guard1 = 0
+    if (_work) >= 0 & (amount) >= 0 & (1) >= 1 then do
+      if (amount) <= (9223372036854775807 - (_work)) <idiv> (1) then policy_guard1 = (_work) + (amount) * (1) <= (_worklimit)
+    end
+    if policy_guard1 = 0 then do
+      if lllimits..admit('ir.loops.work',_worklimit,_work,amount) = 0 then do; call reject('limit','LL_RESOURCE_LIMIT: ir.loops.work exhausted'); return 0; end
+    end
     _work = _work + amount; return 1
   reserve: method = .int
     arg count = .int, width = .int
+    policy_guard1 = .int
     if width = 0 then return 1
-    if count > (_bytelimit - _bytes) <idiv> width then do; call reject('limit','LL_RESOURCE_LIMIT: ir.loops.bytes exhausted'); return 0; end
+    policy_guard1 = 0
+    if (_bytes) >= 0 & (count) >= 0 & (width) >= 1 then do
+      if (count) <= (9223372036854775807 - (_bytes)) <idiv> (width) then policy_guard1 = (_bytes) + (count) * (width) <= (_bytelimit)
+    end
+    if policy_guard1 = 0 then do
+      if lllimits..admit('ir.loops.bytes',_bytelimit,_bytes,count,width) = 0 then do; call reject('limit','LL_RESOURCE_LIMIT: ir.loops.bytes exhausted'); return 0; end
+    end
     _bytes = _bytes + count * width; return 1
   status: method = .string
     if _status = 'building' then call run()
@@ -1039,7 +1101,7 @@ access: class
     _owner = owner; _profile = profile; _identity = nextidentity(); _status = 'building'; _message = ''
     _entrylimit = entries; _bytelimit = bytes; _worklimit = work
     _entries = 0; _bytes = 0; _work = 0; _sealed = 0; _prepared = 0
-    if entries < 1 | bytes < 1 | work < 1 then do; _status = 'limit'; _message = 'LL_RESOURCE_LIMIT: ir.access budgets must be positive'; return; end
+    if lllimits..allowance(entries) = 0 | lllimits..allowance(bytes) = 0 | lllimits..allowance(work) = 0 then do; _status = 'limit'; _message = 'LL_RESOURCE_LIMIT: ir.access budgets must be positive'; return; end
     if profile = '' then do; _status = 'invalid'; _message = 'LL_IR_ACCESS: profile is empty'; return; end
     if <refvalid>(owner) = 0 then do; _status = 'invalid'; _message = 'LL_IR_GRAPH_OWNER: access index expired'; return; end
     graph = dereference owner
@@ -1087,14 +1149,35 @@ access: class
     return
   spend: method = .int
     arg amount = .int
+    policy_guard1 = .int
     if _status <> 'building' then return 0
-    if amount < 0 | amount > _worklimit - _work then do; call reject('limit','LL_RESOURCE_LIMIT: ir.access.work exhausted'); return 0; end
+    policy_guard1 = 0
+    if (_work) >= 0 & (amount) >= 0 & (1) >= 1 then do
+      if (amount) <= (9223372036854775807 - (_work)) <idiv> (1) then policy_guard1 = (_work) + (amount) * (1) <= (_worklimit)
+    end
+    if policy_guard1 = 0 then do
+      if lllimits..admit('ir.access.work',_worklimit,_work,amount) = 0 then do; call reject('limit','LL_RESOURCE_LIMIT: ir.access.work exhausted'); return 0; end
+    end
     _work = _work + amount; return 1
   reserve: method = .int
     arg entries = .int, count = .int, width = .int
+    policy_guard1 = .int
     if _status <> 'building' then return 0
-    if entries < 0 | count < 0 | width < 1 | entries > _entrylimit - _entries then do; call reject('limit','LL_RESOURCE_LIMIT: ir.access.entries exhausted'); return 0; end
-    if count > (_bytelimit - _bytes) <idiv> width then do; call reject('limit','LL_RESOURCE_LIMIT: ir.access.bytes exhausted'); return 0; end
+    if count < 0 | width < 1 then do; call reject('limit','LL_RESOURCE_LIMIT: ir.access.entries exhausted'); return 0; end
+    policy_guard1 = 0
+    if (_entries) >= 0 & (entries) >= 0 & (1) >= 1 then do
+      if (entries) <= (9223372036854775807 - (_entries)) <idiv> (1) then policy_guard1 = (_entries) + (entries) * (1) <= (_entrylimit)
+    end
+    if policy_guard1 = 0 then do
+      if lllimits..admit('ir.access.entries',_entrylimit,_entries,entries) = 0 then do; call reject('limit','LL_RESOURCE_LIMIT: ir.access.entries exhausted'); return 0; end
+    end
+    policy_guard1 = 0
+    if (_bytes) >= 0 & (count) >= 0 & (width) >= 1 then do
+      if (count) <= (9223372036854775807 - (_bytes)) <idiv> (width) then policy_guard1 = (_bytes) + (count) * (width) <= (_bytelimit)
+    end
+    if policy_guard1 = 0 then do
+      if lllimits..admit('ir.access.bytes',_bytelimit,_bytes,count,width) = 0 then do; call reject('limit','LL_RESOURCE_LIMIT: ir.access.bytes exhausted'); return 0; end
+    end
     _entries = _entries + entries; _bytes = _bytes + count * width; return 1
   ownerlive: method = .int
     graph = .llirgraph..index
@@ -1125,6 +1208,7 @@ access: class
     return _domains
   put: method = .void
     arg op = .int, reads = .int[], observations = .int[], writes = .int[], kills = .int[]
+    policy_guard1 = .int
     graph = .llirgraph..index; list = .int[]
     f = .int; amount = .int; kind = .int; i = .int; d = .int; j = .int
     found = .int; mask = .int; next = .int
@@ -1142,7 +1226,13 @@ access: class
         when kind = 3 then list = writes
         otherwise list = kills
       end
-      if list[0] > _entrylimit - amount then do; call reject('limit','LL_RESOURCE_LIMIT: ir.access.entries exhausted'); return; end
+      policy_guard1 = 0
+      if (amount) >= 0 & (list[0]) >= 0 & (1) >= 1 then do
+        if (list[0]) <= (9223372036854775807 - (amount)) <idiv> (1) then policy_guard1 = (amount) + (list[0]) * (1) <= (_entrylimit)
+      end
+      if policy_guard1 = 0 then do
+        if lllimits..admit('ir.access.entries',_entrylimit,amount,list[0]) = 0 then do; call reject('limit','LL_RESOURCE_LIMIT: ir.access.entries exhausted'); return; end
+      end
       amount = amount + list[0]
       do i = 1 to list[0]
         if spend(1) = 0 then return
@@ -1186,6 +1276,7 @@ access: class
    * only to this actual successor, never to sibling failure/resume paths. */
   edgeput: method = .void
     arg op = .int, ordinal = .int, reads = .int[], observations = .int[], writes = .int[], kills = .int[]
+    policy_guard1 = .int
     graph = .llirgraph..index; list = .int[]
     f = .int; edge = .int; amount = .int; kind = .int; i = .int; j = .int; d = .int; found = .int; mask = .int; next = .int
     if mutable() = 0 then return
@@ -1206,7 +1297,13 @@ access: class
         when kind = 3 then list = writes
         otherwise list = kills
       end
-      if list[0] > _entrylimit - amount then do; call reject('limit','LL_RESOURCE_LIMIT: ir.access edge entries exhausted'); return; end
+      policy_guard1 = 0
+      if (amount) >= 0 & (list[0]) >= 0 & (1) >= 1 then do
+        if (list[0]) <= (9223372036854775807 - (amount)) <idiv> (1) then policy_guard1 = (amount) + (list[0]) * (1) <= (_entrylimit)
+      end
+      if policy_guard1 = 0 then do
+        if lllimits..admit('ir.access.entries',_entrylimit,amount,list[0]) = 0 then do; call reject('limit','LL_RESOURCE_LIMIT: ir.access edge entries exhausted'); return; end
+      end
       amount = amount + list[0]
       do i = 1 to list[0]
         if spend(1) = 0 then return
@@ -1463,7 +1560,7 @@ readcensus: class
   *: factory
     arg owner = reference .llirgraph..index, rows = reference .llirgraph..access, work = 1000000, bytes = 67108864
     _owner = owner; _access = rows; _status = 'building'; _worklimit = work; _bytelimit = bytes
-    if work < 1 | bytes < 1 then do; _status = 'limit'; _message = 'LL_RESOURCE_LIMIT: ir.readcensus budgets must be positive'; return; end
+    if lllimits..allowance(work) = 0 | lllimits..allowance(bytes) = 0 then do; _status = 'limit'; _message = 'LL_RESOURCE_LIMIT: ir.readcensus budgets must be positive'; return; end
     if <refvalid>(owner) = 0 | <refvalid>(rows) = 0 then do; _status = 'invalid'; _message = 'ir.readcensus.owner.expired'; return; end
     graph = dereference owner; projection = dereference rows
     if graph.valid() = 0 | projection.matches(owner) = 0 then do; _status = 'invalid'; _message = 'ir.readcensus.owner.unavailable'; return; end
@@ -1475,23 +1572,47 @@ readcensus: class
     return graph.valid() & graph.identity() = _identity & rows.matches(_owner) & rows.identity() = _accessid
   debit: method = .int
     arg work = .int, bytes = 0
-    if work < 0 | bytes < 0 | work > _worklimit - _work | bytes > _bytelimit - _bytes then do
-      _status = 'limit'; _message = 'LL_RESOURCE_LIMIT: ir.readcensus.work.or.bytes'; return 0
+    policy_guard1 = .int; policy_guard2 = .int
+    policy_guard1 = 0
+    if (_work) >= 0 & (work) >= 0 & (1) >= 1 then do
+      if (work) <= (9223372036854775807 - (_work)) <idiv> (1) then policy_guard1 = (_work) + (work) * (1) <= (_worklimit)
+    end
+    policy_guard2 = 0
+    if (_bytes) >= 0 & (bytes) >= 0 & (1) >= 1 then do
+      if (bytes) <= (9223372036854775807 - (_bytes)) <idiv> (1) then policy_guard2 = (_bytes) + (bytes) * (1) <= (_bytelimit)
+    end
+    if policy_guard1 = 0 | policy_guard2 = 0 then do
+      if lllimits..admit('ir.readcensus.work',_worklimit,_work,work) = 0 | lllimits..admit('ir.readcensus.bytes',_bytelimit,_bytes,bytes) = 0 then do
+        _status = 'limit'; _message = 'LL_RESOURCE_LIMIT: ir.readcensus.work.or.bytes'; return 0
+      end
     end
     _work = _work + work; _bytes = _bytes + bytes; return 1
   prepay: method = .int
     arg count = .int, workwidth = .int, bytewidth = .int
+    policy_guard1 = .int
     if count < 0 | workwidth < 0 | bytewidth < 0 then do
       _status = 'invalid'; _message = 'ir.readcensus.accounting.invalid'; return 0
     end
     if workwidth > 0 then do
-      if count > (_worklimit - _work) <idiv> workwidth then do
-        _status = 'limit'; _message = 'LL_RESOURCE_LIMIT: ir.readcensus.work.or.bytes'; return 0
+      policy_guard1 = 0
+      if (_work) >= 0 & (count) >= 0 & (workwidth) >= 1 then do
+        if (count) <= (9223372036854775807 - (_work)) <idiv> (workwidth) then policy_guard1 = (_work) + (count) * (workwidth) <= (_worklimit)
+      end
+      if policy_guard1 = 0 then do
+        if lllimits..admit('ir.readcensus.work',_worklimit,_work,count,workwidth) = 0 then do
+          _status = 'limit'; _message = 'LL_RESOURCE_LIMIT: ir.readcensus.work.or.bytes'; return 0
+        end
       end
     end
     if bytewidth > 0 then do
-      if count > (_bytelimit - _bytes) <idiv> bytewidth then do
-        _status = 'limit'; _message = 'LL_RESOURCE_LIMIT: ir.readcensus.work.or.bytes'; return 0
+      policy_guard1 = 0
+      if (_bytes) >= 0 & (count) >= 0 & (bytewidth) >= 1 then do
+        if (count) <= (9223372036854775807 - (_bytes)) <idiv> (bytewidth) then policy_guard1 = (_bytes) + (count) * (bytewidth) <= (_bytelimit)
+      end
+      if policy_guard1 = 0 then do
+        if lllimits..admit('ir.readcensus.bytes',_bytelimit,_bytes,count,bytewidth) = 0 then do
+          _status = 'limit'; _message = 'LL_RESOURCE_LIMIT: ir.readcensus.work.or.bytes'; return 0
+        end
       end
     end
     return debit(count * workwidth,count * bytewidth)
@@ -1702,6 +1823,7 @@ live: class
     if _observing then call tracenote('finish')
     return
   solve: method = .void
+    policy_guard1 = .int
     if _status <> 'building' then return
     work = _worklimit; bytes = _bytelimit; owner = _owner
     b = .int; f = .int; offset = .int; i = .int; s = .int; at = .int; op = .int; p = .int; source = .int
@@ -1713,7 +1835,7 @@ live: class
     visit = .int; delta = .int; firstdelta = .int
     queuedelta = .int; oldbefore = .int; stamp = .int; ignored = .int
     projection_ref = _projection
-    if work < 1 | bytes < 1 then do; call reject('limit','LL_RESOURCE_LIMIT: ir.live budgets must be positive'); return; end
+    if lllimits..allowance(work) = 0 | lllimits..allowance(bytes) = 0 then do; call reject('limit','LL_RESOURCE_LIMIT: ir.live budgets must be positive'); return; end
     if <refvalid>(owner) = 0 then do; call reject('invalid','LL_IR_GRAPH_OWNER: index expired'); return; end
     graph = dereference owner
     if graph.valid() = 0 then do; call reject('invalid','LL_IR_GRAPH_OWNER: index unavailable'); return; end
@@ -1730,10 +1852,22 @@ live: class
       if projection.matches(owner) = 0 then do; call reject('invalid','LL_IR_GRAPH_OWNER: access projection unavailable or foreign'); return; end
       _accessid = projection.identity(); _profile = projection.profile(); _slots = projection.domains()
     end
-    if _blocks > bytes <idiv> 24 then do; call reject('limit','LL_RESOURCE_LIMIT: ir.live.bytes exhausted'); return; end
+    policy_guard1 = 0
+    if (0) >= 0 & (_blocks) >= 0 & (24) >= 1 then do
+      if (_blocks) <= (9223372036854775807 - (0)) <idiv> (24) then policy_guard1 = (0) + (_blocks) * (24) <= (bytes)
+    end
+    if policy_guard1 = 0 then do
+      if lllimits..admit('ir.live.bytes',bytes,0,_blocks,24) = 0 then do; call reject('limit','LL_RESOURCE_LIMIT: ir.live.bytes exhausted'); return; end
+    end
     _bytes = _blocks * 24
     if _slots > 0 then do
-      if _blocks > ((bytes - _bytes) <idiv> 4) <idiv> _slots then do; call reject('limit','LL_RESOURCE_LIMIT: ir.live.bytes exhausted'); return; end
+      policy_guard1 = 0
+      if (_bytes) >= 0 & (_blocks) >= 0 & (_slots * 4) >= 1 then do
+        if (_blocks) <= (9223372036854775807 - (_bytes)) <idiv> (_slots * 4) then policy_guard1 = (_bytes) + (_blocks) * (_slots * 4) <= (bytes)
+      end
+      if policy_guard1 = 0 then do
+        if lllimits..admit('ir.live.bytes',bytes,_bytes,_blocks,_slots * 4) = 0 then do; call reject('limit','LL_RESOURCE_LIMIT: ir.live.bytes exhausted'); return; end
+      end
     end
     cells = _blocks * _slots; _bytes = _bytes + cells * 4
     if spend(cells * 4 + _blocks) = 0 then return
@@ -1819,8 +1953,14 @@ live: class
           end
           if successorcount > successorcapacity then do
             growth = successorcount - successorcapacity
-            if growth > (bytes - _bytes) <idiv> successorwidth then do
-              call reject('limit','LL_RESOURCE_LIMIT: ir.live.bytes exhausted'); return
+            policy_guard1 = 0
+            if (_bytes) >= 0 & (growth) >= 0 & (successorwidth) >= 1 then do
+              if (growth) <= (9223372036854775807 - (_bytes)) <idiv> (successorwidth) then policy_guard1 = (_bytes) + (growth) * (successorwidth) <= (bytes)
+            end
+            if policy_guard1 = 0 then do
+              if lllimits..admit('ir.live.bytes',bytes,_bytes,growth,successorwidth) = 0 then do
+                call reject('limit','LL_RESOURCE_LIMIT: ir.live.bytes exhausted'); return
+              end
             end
             _bytes = _bytes + growth * successorwidth
             successorcapacity = successorcount
@@ -1898,8 +2038,15 @@ live: class
     return
   spend: method = .int
     arg amount = .int
+    policy_guard1 = .int
     if _status <> 'building' then return 0
-    if amount < 0 | amount > _worklimit - _work then do; call reject('limit','LL_RESOURCE_LIMIT: ir.live.work exhausted'); return 0; end
+    policy_guard1 = 0
+    if (_work) >= 0 & (amount) >= 0 & (1) >= 1 then do
+      if (amount) <= (9223372036854775807 - (_work)) <idiv> (1) then policy_guard1 = (_work) + (amount) * (1) <= (_worklimit)
+    end
+    if policy_guard1 = 0 then do
+      if lllimits..admit('ir.live.work',_worklimit,_work,amount) = 0 then do; call reject('limit','LL_RESOURCE_LIMIT: ir.live.work exhausted'); return 0; end
+    end
     _work = _work + amount; return 1
   status: method = .string
     if _status = 'building' then call run()
@@ -1998,6 +2145,7 @@ live: class
   /** Demand immediately before one edge's transfer, after common actions. */
   domainedge: method = .int
     arg op = .int, ordinal = .int, d = .int
+    policy_guard1 = .int
     graph = .llirgraph..index; projection = .llirgraph..access
     call require(); graph = dereference _owner; call graph.checkid(op,graph.operations()); call graph.checkid(d,_slots)
     b = graph.opblock(op)
@@ -2009,10 +2157,17 @@ live: class
     target = graph.successor(b,ordinal); incoming = domainin(target,d)
     if _projected = 0 then return incoming
     projection = dereference _projection
-    if projection.edgeaccesses(op,ordinal) * 3 + 1 > _worklimit then call bad('LL_RESOURCE_LIMIT: ir.live.edge query work exhausted')
+    policy_guard1 = 0
+    if (1) >= 0 & (projection.edgeaccesses(op,ordinal)) >= 0 & (3) >= 1 then do
+      if (projection.edgeaccesses(op,ordinal)) <= (9223372036854775807 - (1)) <idiv> (3) then policy_guard1 = (1) + (projection.edgeaccesses(op,ordinal)) * (3) <= (_worklimit)
+    end
+    if policy_guard1 = 0 then do
+      if lllimits..admit('ir.live.edge.work',_worklimit,1,projection.edgeaccesses(op,ordinal),3) = 0 then call bad('LL_RESOURCE_LIMIT: ir.live.edge query work exhausted')
+    end
     return projection.edgehas(op,ordinal,d,1) | projection.edgehas(op,ordinal,d,2) | (incoming & (projection.edgehas(op,ordinal,d,8) = 0))
   domainpoint: method = .int
     arg op = .int, d = .int, after = .int
+    policy_guard1 = .int
     graph = .llirgraph..index; projection = .llirgraph..access
     b = .int; current = .int; querywork = .int; amount = .int; killed = .int; i = .int; kind = .int
     projection_ref = _projection
@@ -2029,8 +2184,14 @@ live: class
     do while current > 0
       if _projected then do
         amount = projection.accesses(current) + 1
-        if amount > _worklimit - querywork then do
-          call bad('LL_RESOURCE_LIMIT: ir.live.query work exhausted'); return 1
+        policy_guard1 = 0
+        if (querywork) >= 0 & (amount) >= 0 & (1) >= 1 then do
+          if (amount) <= (9223372036854775807 - (querywork)) <idiv> (1) then policy_guard1 = (querywork) + (amount) * (1) <= (_worklimit)
+        end
+        if policy_guard1 = 0 then do
+          if lllimits..admit('ir.live.query.work',_worklimit,querywork,amount) = 0 then do
+            call bad('LL_RESOURCE_LIMIT: ir.live.query work exhausted'); return 1
+          end
         end
         querywork = querywork + amount; killed = 0
         do i = 1 to projection.accesses(current)

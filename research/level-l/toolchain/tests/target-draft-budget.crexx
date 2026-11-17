@@ -1,6 +1,7 @@
 /* cREXX License (MIT). Successful owner debit and bounded finish failure. */
 options levelb
 import rxfnsb
+import lllimits
 import llir
 import lltarget
 
@@ -22,6 +23,7 @@ populate: procedure = .void
 main: procedure = .int
   failures = 0
   failures = failures + constructionreuse()
+  failures = failures + advisoryconstruction()
   draft = .lltarget..draft('draft.debit','fixture:draft.debit',0,1000000,1000000,1000000)
   call populate(reference draft)
   failures = failures + check(draft.usedwork() = 1000000 & draft.usedbytes() = 1000000,'unfinished construction grants no unused credit')
@@ -90,4 +92,32 @@ constructionreuse: procedure = .int
     failures = failures + check(arena.count(8) < arena.count(11),'repeated primitive attributes share fewer actual constant rows')
     failures = failures + check(original.at(first).origin().id() = at.id() & original.at(second).origin().id() = at.id(),'primitive sharing preserves each original source identity')
   end
+  return failures
+
+/** The same two-instruction hand target completes after all policy thresholds.
+ * Strict refusal and invalid requested dimensions remain distinct controls. */
+advisoryconstruction: procedure = .int
+  failures = 0; token = lllimits..beginpolicy()
+  do
+    draft = .lltarget..draft('draft.advice','fixture:draft.advice',0,1,1,1)
+    call populate(reference draft)
+    result = draft.finish()
+    failures = failures + check(result.valid() & result.records() = 3 & result.procedures() = 1,'advisory construction publishes a complete checked hand target')
+    failures = failures + check(draft.usedwork() > 1 & draft.usedbytes() > 1,'advisory owner usage remains cumulative beyond its thresholds')
+    if result.valid() then do
+      loaded = result.record(2); returned = result.record(3)
+      literal = loaded.operand(2); source = returned.operand(1)
+      failures = failures + check(loaded.mnemonic() = 'load' & literal.kind() = 'I' & literal.index() = 7 & returned.mnemonic() = 'ret' & source.bank() = 'r' & source.index() = 0,'advisory publication retains the independent literal and return coordinate')
+    end
+    invalid = .lltarget..draft('draft.invalid','fixture:draft.invalid',0,1,1,1)
+    failures = failures + check(invalid.preflight(-1,0) = 0 & invalid.error() <> '', 'advisory policy still refuses negative requested work')
+    call lllimits..endpolicy(token)
+  on signal as problem
+    call lllimits..endpolicy(token)
+    say 'FAIL: advisory construction signalled ' || problem.name() || ': ' || problem.message()
+    return failures + 1
+  end
+  strict = .lltarget..draft('draft.strict','fixture:draft.strict',0,1000000,1000000,1)
+  call populate(reference strict); refused = strict.finish()
+  failures = failures + check(refused.valid() = 0 & refused.status() = 'limit' & lllimits..advisory() = 0,'leaving the scope restores strict construction')
   return failures

@@ -2,6 +2,7 @@
 options levelb
 namespace lltargetcleanup expose cleanup result
 import rxfnsb
+import lllimits
 import llgraphobserve
 import llir
 import llirgraph
@@ -44,6 +45,8 @@ result: class
   *: factory
     arg status = .string, reason = .string, module = .lltarget..module, work = .int, bytes = .int
     _status = status; _reason = reason; _module = module; _work = work; _bytes = bytes
+    /* Failed owners may know only an exhausted supplied balance, not usage. */
+    if status <> 'changed' & status <> 'keep' then do; _work = max(0,work); _bytes = max(0,bytes); end
     return
   status: method = .string
     return _status
@@ -388,7 +391,7 @@ request: class
     if <refvalid>(owner) = 0 then do; _status = 'invalid'; _reason = 'cleanup.owner.expired'; return; end
     source = dereference owner; _original = source; _current = source
     if source.valid() = 0 then do; _status = 'invalid'; _reason = source.error(); end
-    if work < 1 | bytes < 1 then do; _status = 'limit'; _reason = 'cleanup.allowance.unavailable'; end
+    if lllimits..allowance(work) = 0 | lllimits..allowance(bytes) = 0 then do; _status = 'limit'; _reason = 'cleanup.allowance.unavailable'; end
     if wordpos(engine,'current ssa') = 0 then do; _status = 'invalid'; _reason = 'cleanup.engine.invalid'; end
     if _status <> 'ok' then return
     /* Preserve the existing default frontier. Other token lists pay their
@@ -397,12 +400,16 @@ request: class
     _values = 0; _control = 0; _layout = 0; _deadvalues = 0; _copies = 0; _assign = 0
     if capabilities == 'none' then return
     fee = length(capabilities) + 42
-    if fee > _worklimit - _work then do; _status = 'limit'; _reason = 'cleanup.capabilities.work'; return; end
+    if (_work < 0 | fee < 0 | fee > (9223372036854775807 - _work) | _work + fee > _worklimit) then do
+      if lllimits..admit('lltargetcleanup.work',_worklimit,_work,fee) = 0 then do; _status = 'limit'; _reason = 'cleanup.capabilities.work'; return; end
+    end
     _work = _work + fee
     count = words(capabilities)
     if count < 1 | count > 6 then do; _status = 'invalid'; _reason = 'cleanup.capabilities.invalid'; return; end
     fee = length(capabilities) + count * 8
-    if fee > _bytelimit - _bytes then do; _status = 'limit'; _reason = 'cleanup.capabilities.bytes'; return; end
+    if (_bytes < 0 | fee < 0 | fee > (9223372036854775807 - _bytes) | _bytes + fee > _bytelimit) then do
+      if lllimits..admit('lltargetcleanup.bytes',_bytelimit,_bytes,fee) = 0 then do; _status = 'limit'; _reason = 'cleanup.capabilities.bytes'; return; end
+    end
     _bytes = _bytes + fee
     do i = 1 to count
       name = word(capabilities,i)
@@ -501,10 +508,15 @@ request: class
     if _flowready = 2 then do
       status = factstatus()
       pendingwork = _flow.usedwork(); pendingbytes = _flow.usedbytes()
-      if _ssaready then do; pendingwork = pendingwork + _sparse.usedwork(); pendingbytes = pendingbytes + _sparse.usedbytes(); end
+      if _ssaready then do
+        if _sparse.usedwork() < 0 | _sparse.usedbytes() < 0 | _sparse.usedwork() > 9223372036854775807 - pendingwork | _sparse.usedbytes() > 9223372036854775807 - pendingbytes then return stop('LL_REPRESENTATION_LIMIT: cleanup flow usage','invalid')
+        pendingwork = pendingwork + _sparse.usedwork(); pendingbytes = pendingbytes + _sparse.usedbytes()
+      end
       flowwork = pendingwork - _flowwork; flowbytes = max(0,pendingbytes - _flowbytes)
-      if flowwork > _worklimit - _work | flowbytes > _bytelimit - _bytes then do
-        _status = 'limit'; _reason = 'cleanup.flow.accounting'; return 0
+      if (_work < 0 | flowwork < 0 | flowwork > (9223372036854775807 - _work) | _work + flowwork > _worklimit) | (_bytes < 0 | flowbytes < 0 | flowbytes > (9223372036854775807 - _bytes) | _bytes + flowbytes > _bytelimit) then do
+        if lllimits..admit('lltargetcleanup.work',_worklimit,_work,flowwork) = 0 | lllimits..admit('lltargetcleanup.bytes',_bytelimit,_bytes,flowbytes) = 0 then do
+          _status = 'limit'; _reason = 'cleanup.flow.accounting'; return 0
+        end
       end
       _work = _work + flowwork; _bytes = _bytes + flowbytes
       if _observing then call observerusage('charged.flow',flowwork,flowbytes)
@@ -517,8 +529,10 @@ request: class
       end
       if status <> 'ok' then return stop(factmessage(),status)
     end
-    if work < 0 | bytes < 0 | work > _worklimit - _work | bytes > _bytelimit - _bytes then do
-      _status = 'limit'; _reason = 'cleanup.work.or.bytes'; return 0
+    if (_work < 0 | work < 0 | work > (9223372036854775807 - _work) | _work + work > _worklimit) | (_bytes < 0 | bytes < 0 | bytes > (9223372036854775807 - _bytes) | _bytes + bytes > _bytelimit) then do
+      if lllimits..admit('lltargetcleanup.work',_worklimit,_work,work) = 0 | lllimits..admit('lltargetcleanup.bytes',_bytelimit,_bytes,bytes) = 0 then do
+        _status = 'limit'; _reason = 'cleanup.work.or.bytes'; return 0
+      end
     end
     _work = _work + work; _bytes = _bytes + bytes
     if _observing then call observerusage('charged.direct',work,bytes)
@@ -526,7 +540,7 @@ request: class
       /* Raw request accounting must not call status(), which seals the
        * explicit inventory. Tighten before either owner admits more work. */
       sparse_ref = reference _sparse; sparse = dereference sparse_ref
-      if sparse.limitremaining(_worklimit - _work,_bytelimit - _bytes) = 0 then do
+      if sparse.limitremaining(lllimits..remaining(_worklimit,_work),lllimits..remaining(_bytelimit,_bytes)) = 0 then do
         _status = 'limit'; _reason = 'cleanup.ssa.request.frontier'; return 0
       end
       _flowready = 2
@@ -544,12 +558,12 @@ request: class
     if _status <> 'ok' then return 0
     _flowready = 2
     if charge(0) = 0 then return 0
-    if _flow.limitaccounting(_worklimit - _work,_bytelimit - _bytes) = 0 then do
+    if _flow.limitaccounting(lllimits..remaining(_worklimit,_work),lllimits..remaining(_bytelimit,_bytes)) = 0 then do
       _flowready = 1
       return stop('cleanup.flow.frontier.owner.unavailable','invalid')
     end
     if _ssaready then do
-      if _sparse.limitremaining(_worklimit - _work,_bytelimit - _bytes) = 0 then return stop('cleanup.ssa.frontier.owner.unavailable','invalid')
+      if _sparse.limitremaining(lllimits..remaining(_worklimit,_work),lllimits..remaining(_bytelimit,_bytes)) = 0 then return stop('cleanup.ssa.frontier.owner.unavailable','invalid')
     end
     if query then _flowready = 2
     return 1
@@ -681,18 +695,18 @@ request: class
     if roots[0] = 0 then return stop('cleanup.affected.empty','invalid')
     mainfunction = _current.procedureid('main')
     if mainfunction > 1 then call unique roots,mainfunction
-    if _linked then _profile = .lltargettransfer..profile.linked(reference _current,_providers,_member,_worklimit - _work,_bytelimit - _bytes)
-    else _profile = .lltargettransfer..profile(reference _current,_worklimit - _work,_bytelimit - _bytes)
+    if _linked then _profile = .lltargettransfer..profile.linked(reference _current,_providers,_member,lllimits..remaining(_worklimit,_work),lllimits..remaining(_bytelimit,_bytes))
+    else _profile = .lltargettransfer..profile(reference _current,lllimits..remaining(_worklimit,_work),lllimits..remaining(_bytelimit,_bytes))
     status = _profile.status()
     if _observing then call observerusage('subset.profile',_profile.usedwork(),_profile.usedbytes())
     if charge(_profile.usedwork(),_profile.usedbytes()) = 0 then return 0
     if status <> 'ok' then return stop(_profile.message(),_profile.status())
-    _cfg = .lltargetcfg..graph(reference _current,reference _profile,_worklimit - _work,_bytelimit - _bytes)
+    _cfg = .lltargetcfg..graph(reference _current,reference _profile,lllimits..remaining(_worklimit,_work),lllimits..remaining(_bytelimit,_bytes))
     status = _cfg.status()
     if _observing then call observerusage('subset.cfg',_cfg.usedwork(),_cfg.usedbytes())
     if charge(_cfg.usedwork(),_cfg.usedbytes()) = 0 then return 0
     if status <> 'ok' then return stop(_cfg.message(),_cfg.status())
-    _flow = .lltargetflow..analysis.contracts(reference _current,reference _profile,reference _cfg,0,_worklimit - _work,_bytelimit - _bytes)
+    _flow = .lltargetflow..analysis.contracts(reference _current,reference _profile,reference _cfg,0,lllimits..remaining(_worklimit,_work),lllimits..remaining(_bytelimit,_bytes))
     if _observing then call observerflow()
     _flowwork = 0; _flowbytes = 0; _flowready = 1
     if settle() = 0 then return 0
@@ -823,7 +837,7 @@ request: class
     end
     if operations[0] > 0 then do
       if settle() = 0 then return 0
-      _windowfacts = .llrxasssa..analysis(reference _current,reference _profile,reference _cfg,functions,roots,'bindings integer',_worklimit - _work,_bytelimit - _bytes)
+      _windowfacts = .llrxasssa..analysis(reference _current,reference _profile,reference _cfg,functions,roots,'bindings integer',lllimits..remaining(_worklimit,_work),lllimits..remaining(_bytelimit,_bytes))
       if _observing then ignored = _windowfacts.observe(_observer,'cleanup.window')
       do i = 1 to functions[0]
         fact = _ssaownership[functions[i]]
@@ -844,7 +858,7 @@ request: class
       _windowready = 1
       do i = 1 to operations[0]
         beforework = _windowfacts.usedwork(); beforebytes = _windowfacts.usedbytes()
-        if _windowfacts.limitremaining(_worklimit - _work,_bytelimit - _bytes) = 0 then return stop(_windowfacts.message(),_windowfacts.status())
+        if _windowfacts.limitremaining(lllimits..remaining(_worklimit,_work),lllimits..remaining(_bytelimit,_bytes)) = 0 then return stop(_windowfacts.message(),_windowfacts.status())
         _windowcounts[operations[i]] = _windowfacts.windowcount(operations[i])
         if charge(_windowfacts.usedwork() - beforework,_windowfacts.usedbytes() - beforebytes) = 0 then return 0
         if _windowfacts.status() <> 'ok' then return stop(_windowfacts.message(),_windowfacts.status())
@@ -913,7 +927,7 @@ request: class
     if needflags then families = families || ' flags'
     if neednumeric then families = families || ' numeric'
     if _engine = 'ssa' then do
-      _sparse = .llrxasssa..analysis(reference _current,reference _profile,reference _cfg,functions,roots,families,_worklimit - _work,_bytelimit - _bytes)
+      _sparse = .llrxasssa..analysis(reference _current,reference _profile,reference _cfg,functions,roots,families,lllimits..remaining(_worklimit,_work),lllimits..remaining(_bytelimit,_bytes))
       _ssaready = 1; _ssacollecting = 1; _flowready = 2
       sparse_ref = reference _sparse; sparse = dereference sparse_ref
       if _observing then ignored = sparse.observe(_observer,'cleanup.' || _phase,_observerfacts)
@@ -924,7 +938,7 @@ request: class
       if settle() = 0 then return 0
     end
     else do
-      _flow = .lltargetflow..analysis.projected(reference _current,reference _profile,reference _cfg,functions,roots,families,_worklimit - _work,_bytelimit - _bytes)
+      _flow = .lltargetflow..analysis.projected(reference _current,reference _profile,reference _cfg,functions,roots,families,lllimits..remaining(_worklimit,_work),lllimits..remaining(_bytelimit,_bytes))
       _flowwork = 0; _flowbytes = 0; _flowready = 1
       if _observing then call observerflow()
       if settle() = 0 then return 0
@@ -1289,7 +1303,7 @@ request: class
       body = _current.procedure(i); f = body.functionid()
       if _selected[f] = 0 | _frames[f].allowed() = 0 then iterate
       if settle() = 0 then return 0
-      fact = _profile.handlereffects(f,_worklimit - _work,_bytelimit - _bytes)
+      fact = _profile.handlereffects(f,lllimits..remaining(_worklimit,_work),lllimits..remaining(_bytelimit,_bytes))
       state = fact.status()
       if charge(fact.usedwork(),fact.usedbytes()) = 0 then return 0
       if state == 'limit' | state == 'invalid' then return stop(fact.reason(),state)
@@ -2187,7 +2201,7 @@ request: class
       end
     end
     if settle() = 0 then return 0
-    _access = .llirgraph..access(indexref,'rxas.cleanup.closed-owned.v1',_entries,_bytelimit - _bytes,_worklimit - _work)
+    _access = .llirgraph..access(indexref,'rxas.cleanup.closed-owned.v1',_entries,lllimits..remaining(_bytelimit,_bytes),lllimits..remaining(_worklimit,_work))
     do i = 1 to _current.procedures()
       body = _current.procedure(i); f = body.functionid()
       if _frames[f].allowed() = 0 then iterate
@@ -2354,11 +2368,11 @@ request: class
     ignored = _access.seal()
     if charge(_access.usedwork(),_access.usedbytes()) = 0 then return 0
     if _access.valid() = 0 then return stop(_access.message(),_access.status())
-    _readcensus = .llirgraph..readcensus(indexref,reference _access,_worklimit - _work,_bytelimit - _bytes)
+    _readcensus = .llirgraph..readcensus(indexref,reference _access,lllimits..remaining(_worklimit,_work),lllimits..remaining(_bytelimit,_bytes))
     censusstate = _readcensus.status()
     if charge(_readcensus.usedwork(),_readcensus.usedbytes()) = 0 then return 0
     if censusstate <> 'ok' then return stop(_readcensus.message(),censusstate)
-    _live = index.accessliveness(reference _access,_worklimit - _work,_bytelimit - _bytes)
+    _live = index.accessliveness(reference _access,lllimits..remaining(_worklimit,_work),lllimits..remaining(_bytelimit,_bytes))
     if _observing then call observerlive()
     if charge(_live.usedwork(),_live.usedbytes()) = 0 then return 0
     if _live.valid() = 0 then return stop(_live.message(),_live.status())
@@ -2995,8 +3009,8 @@ request: class
       end
       if settle() = 0 then return 0
       if charge(adapterwork,ids[0] * 64) = 0 then return 0
-      initialwork = _worklimit - _work
-      kernel = .llrxas..assignment(body.locals(),reference ids,body.locals(),initialwork,_bytelimit - _bytes)
+      initialwork = lllimits..remaining(_worklimit,_work)
+      kernel = .llrxas..assignment(body.locals(),reference ids,body.locals(),initialwork,lllimits..remaining(_bytelimit,_bytes))
       do j = 0 to body.locals() - 1
         call kernel.retain(j,0)
         if seen[j + 1] = 0 then iterate
@@ -3053,7 +3067,11 @@ request: class
         call kernel.row(j,reference refs,reference reads,reference writes,reference kills,reference observations,item.origin().id())
       end
       allocated = kernel.finish('reuse')
-      if charge(initialwork - kernel.remaining(),kernel.usedbytes()) = 0 then return 0
+      leftwork = kernel.remaining()
+      if leftwork < 0 then do
+        if initialwork > 9223372036854775807 + leftwork then return stop('LL_REPRESENTATION_LIMIT: cleanup assignment work','invalid')
+      end
+      if charge(initialwork - leftwork,kernel.usedbytes()) = 0 then return 0
       if allocated.valid() = 0 then return stop(allocated.error())
       if allocated.resets() <> 0 then return stop('cleanup.assignment.scalar.reset.unexpected')
       do j = 0 to body.locals() - 1
@@ -3285,8 +3303,8 @@ request: class
     call objectarraydrop sources; call objectarraydrop origins; call objectarraydrop bodies
     _renderround = _renderround + 1
     if charge(_renderwork) = 0 then return 0
-    if _observing then call observerusage('render.' || _renderround || '.allowance',_worklimit - _work,_bytelimit - _bytes)
-    draft = .lltarget..draft(_current.name(),_current.artifact(),_current.globals(),_entries,_bytelimit - _bytes,_worklimit - _work)
+    if _observing then call observerusage('render.' || _renderround || '.allowance',lllimits..remaining(_worklimit,_work),lllimits..remaining(_bytelimit,_bytes))
+    draft = .lltarget..draft(_current.name(),_current.artifact(),_current.globals(),_entries,lllimits..remaining(_bytelimit,_bytes),lllimits..remaining(_worklimit,_work))
     graphref = _current.ir(); target = .lltarget..bodydraft
     do i = 1 to _current.records()
       item = _current.record(i); f = item.procedureid()
@@ -3333,7 +3351,7 @@ request: class
     if _affected[0] = 0 then return .result('keep','cleanup.no.change',_original,_work,_bytes)
     /* Executable/module observation is a real edit boundary, separate from
      * reference creation and per-root lifetime obligations. */
-    context = lltargetnormalize..codeview(reference _current,_worklimit - _work,_bytelimit - _bytes)
+    context = lltargetnormalize..codeview(reference _current,lllimits..remaining(_worklimit,_work),lllimits..remaining(_bytelimit,_bytes))
     if charge(context.reservedwork(),context.reservedbytes()) = 0 then return .result(_status,_reason,_original,_work,_bytes)
     if context.status() = 'unknown' then return .result('keep',context.message(),_original,_work,_bytes)
     if context.status() <> 'keep' then return .result(context.status(),context.message(),_original,_work,_bytes)

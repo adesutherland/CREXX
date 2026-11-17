@@ -3,6 +3,7 @@ options levelb
 namespace llirssa expose reducer graph persistent
 import rxfnsb
 import llirgraph
+import lllimits
 import llgraphobserve
 
 boot: initialiser expose serial
@@ -132,18 +133,31 @@ graph: class
   _blockqueuehead = .int
   *: factory
     arg owner = reference .llirgraph..index, profile = 'ssa', work = 1000000, bytes = 67108864
+    policy_guard1 = .int
     b = .int; f = .int; e = .int; i = .int; source = .int; destination = .int; position = .int; filled = .int[]
     _identity = nextidentity(); _owner = owner; _profile = profile
     _status = 'building'; _worklimit = work; _bytelimit = bytes
-    if work < 1 | bytes < 1 then do; _status = 'limit'; _message = 'LL_RESOURCE_LIMIT: ir.ssa budgets'; return; end
+    if lllimits..allowance(work) = 0 | lllimits..allowance(bytes) = 0 then do; _status = 'limit'; _message = 'LL_RESOURCE_LIMIT: ir.ssa budgets'; return; end
     if profile = '' | <refvalid>(owner) = 0 then do; _status = 'invalid'; _message = 'LL_IR_SSA: unavailable index/profile'; return; end
     index = dereference owner
     if index.status() <> 'ok' then do; _status = 'invalid'; _message = index.message(); return; end
     _indexid = index.identity(); _revision = index.revision(); _schema = index.schemaid()
     _blocks = index.blocks(); _functions = index.functions(); _edges = index.edges()
     need = (_blocks + 1) * 88 + (_edges + 1) * 56 + (_functions + 1) * 8 + 127 * 8
-    if need > bytes then do; _status = 'limit'; _message = 'LL_RESOURCE_LIMIT: ir.ssa inventory bytes'; return; end
-    if _blocks + _functions + _edges * 2 + 127 > work then do; _status = 'limit'; _message = 'LL_RESOURCE_LIMIT: ir.ssa inventory work'; return; end
+    policy_guard1 = 0
+    if (0) >= 0 & (need) >= 0 & (1) >= 1 then do
+      if (need) <= (9223372036854775807 - (0)) <idiv> (1) then policy_guard1 = (0) + (need) * (1) <= (bytes)
+    end
+    if policy_guard1 = 0 then do
+      if lllimits..admit('ir.ssa.bytes',bytes,0,need) = 0 then do; _status = 'limit'; _message = 'LL_RESOURCE_LIMIT: ir.ssa inventory bytes'; return; end
+    end
+    policy_guard1 = 0
+    if (0) >= 0 & (_blocks + _functions + _edges * 2 + 127) >= 0 & (1) >= 1 then do
+      if (_blocks + _functions + _edges * 2 + 127) <= (9223372036854775807 - (0)) <idiv> (1) then policy_guard1 = (0) + (_blocks + _functions + _edges * 2 + 127) * (1) <= (work)
+    end
+    if policy_guard1 = 0 then do
+      if lllimits..admit('ir.ssa.work',work,0,_blocks + _functions + _edges * 2 + 127) = 0 then do; _status = 'limit'; _message = 'LL_RESOURCE_LIMIT: ir.ssa inventory work'; return; end
+    end
     _bytes = need; _work = _blocks + _functions + _edges * 2 + 127
     do b = 1 to _blocks
       _blockfunction[b] = index.blockfunction(b); _predstart[b] = 0; _predcount[b] = 0
@@ -203,8 +217,19 @@ graph: class
     return 1
   reserve: method = .int
     arg bytes = .int, work = .int
+    policy_guard1 = .int; policy_guard2 = .int
     if (_status == 'invalid' | _status == 'limit') then return 0
-    if bytes < 0 | work < 0 | bytes > _bytelimit - _bytes | work > _worklimit - _work then return reject('limit','LL_RESOURCE_LIMIT: ir.ssa work/bytes')
+    policy_guard1 = 0
+    if (_work) >= 0 & (work) >= 0 & (1) >= 1 then do
+      if (work) <= (9223372036854775807 - (_work)) <idiv> (1) then policy_guard1 = (_work) + (work) * (1) <= (_worklimit)
+    end
+    policy_guard2 = 0
+    if (_bytes) >= 0 & (bytes) >= 0 & (1) >= 1 then do
+      if (bytes) <= (9223372036854775807 - (_bytes)) <idiv> (1) then policy_guard2 = (_bytes) + (bytes) * (1) <= (_bytelimit)
+    end
+    if policy_guard1 = 0 | policy_guard2 = 0 then do
+      if lllimits..admit('ir.ssa.work',_worklimit,_work,work) = 0 | lllimits..admit('ir.ssa.bytes',_bytelimit,_bytes,bytes) = 0 then return reject('limit','LL_RESOURCE_LIMIT: ir.ssa work/bytes')
+    end
     _bytes = _bytes + bytes; _work = _work + work
     return 1
   ownerlive: method = .int
@@ -237,10 +262,18 @@ graph: class
     return id
   newnode: method = .int
     arg kind = .int, block = .int, tag = .int, arity = .int, token = 0
+    policy_guard1 = .int
     if mutable() = 0 then return 0
     if kind < 1 | kind > 3 | (_closed & kind <> 3 & kind <> 1) then return reject('invalid','LL_IR_SSA: node construction phase')
     if block < 0 | block > _blocks | arity < 0 then return reject('invalid','LL_IR_SSA: node descriptor')
-    if arity > (_bytelimit - _bytes) <idiv> 32 then return reject('limit','LL_RESOURCE_LIMIT: ir.ssa operands')
+    if arity > 288230376151711740 then return reject('limit','LL_REPRESENTATION_LIMIT: ir.ssa operand extent')
+    policy_guard1 = 0
+    if (_bytes) >= 0 & (arity) >= 0 & (32) >= 1 then do
+      if (arity) <= (9223372036854775807 - (_bytes)) <idiv> (32) then policy_guard1 = (_bytes) + (arity) * (32) <= (_bytelimit)
+    end
+    if policy_guard1 = 0 then do
+      if lllimits..admit('ir.ssa.bytes',_bytelimit,_bytes,arity,32) = 0 then return reject('limit','LL_RESOURCE_LIMIT: ir.ssa operands')
+    end
     if reserve(96 + arity * 32,arity + 1) = 0 then return 0
     id = _kind[0] + 1; _kind[id] = kind; _block[id] = block; _tag[id] = tag; _fact[id] = token
     if kind = 3 then _phis = _phis + 1
@@ -772,9 +805,10 @@ graph: class
    * callback and publication boundaries retain their own exact-owner checks. */
   tighten: method = .int
     arg work = .int, bytes = .int
-    if work < 0 | bytes < 0 | (_status == 'invalid' | _status == 'limit') then return 0
-    if work < _worklimit - _work then _worklimit = _work + work
-    if bytes < _bytelimit - _bytes then _bytelimit = _bytes + bytes
+    if (_status == 'invalid' | _status == 'limit') then return 0
+    if work < 0 | bytes < 0 then do; if lllimits..advisory() = 0 then return 0; end
+    if work < lllimits..remaining(_worklimit,_work) then _worklimit = _work + work
+    if bytes < lllimits..remaining(_bytelimit,_bytes) then _bytelimit = _bytes + bytes
     return 1
   nodes: method = .int
     call require(); return _kind[0]
@@ -942,15 +976,26 @@ persistent: class
   _sjoin = .int[]
   *: factory
     arg owner = reference .llirgraph..index, profile = 'persistent', work = 1000000, bytes = 67108864
+    policy_guard1 = .int; policy_guard2 = .int
     i = .int
     _owner = owner; _profile = profile; _identity = nextidentity(); _status = 'building'
     _worklimit = work; _bytelimit = bytes; _depthlimit = 1024
-    if work < 1 | bytes < 1 then do; _status = 'limit'; _message = 'LL_RESOURCE_LIMIT: persistent budgets'; return; end
+    if lllimits..allowance(work) = 0 | lllimits..allowance(bytes) = 0 then do; _status = 'limit'; _message = 'LL_RESOURCE_LIMIT: persistent budgets'; return; end
     if <refvalid>(owner) = 0 | profile = '' then do; _status = 'invalid'; _message = 'LL_IR_PERSISTENT: owner/profile'; return; end
     index = dereference owner
     if index.status() <> 'ok' then do; _status = 'invalid'; _message = 'LL_IR_PERSISTENT: index'; return; end
     _indexid = index.identity(); _revision = index.revision(); _schema = index.schemaid()
-    if work < 2048 | bytes < 16384 + 888 + 128 + 24 + 32 + 16 then do; _status = 'limit'; _message = 'LL_RESOURCE_LIMIT: persistent cache inventory'; return; end
+    policy_guard1 = 0
+    if (0) >= 0 & (2048) >= 0 & (1) >= 1 then do
+      if (2048) <= (9223372036854775807 - (0)) <idiv> (1) then policy_guard1 = (0) + (2048) * (1) <= (work)
+    end
+    policy_guard2 = 0
+    if (0) >= 0 & (16384 + 888 + 128 + 24 + 32 + 16) >= 0 & (1) >= 1 then do
+      if (16384 + 888 + 128 + 24 + 32 + 16) <= (9223372036854775807 - (0)) <idiv> (1) then policy_guard2 = (0) + (16384 + 888 + 128 + 24 + 32 + 16) * (1) <= (bytes)
+    end
+    if policy_guard1 = 0 | policy_guard2 = 0 then do
+      if lllimits..admit('ir.persistent.work',work,0,2048) = 0 | lllimits..admit('ir.persistent.bytes',bytes,0,16384 + 888 + 128 + 24 + 32 + 16) = 0 then do; _status = 'limit'; _message = 'LL_RESOURCE_LIMIT: persistent cache inventory'; return; end
+    end
     _work = 2048; _bytes = 16384 + 888 + 128 + 24 + 32 + 16
     do i = 1 to 1024; _sheads[i] = 0; _vheads[i] = 0; end
     return
@@ -960,8 +1005,19 @@ persistent: class
     return 0
   reserve: method = .int
     arg work = .int, bytes = 0
+    policy_guard1 = .int; policy_guard2 = .int
     if (_status == 'invalid' | _status == 'limit') then return 0
-    if work < 0 | bytes < 0 | work > _worklimit - _work | bytes > _bytelimit - _bytes then return fail('limit','LL_RESOURCE_LIMIT: persistent work/bytes')
+    policy_guard1 = 0
+    if (_work) >= 0 & (work) >= 0 & (1) >= 1 then do
+      if (work) <= (9223372036854775807 - (_work)) <idiv> (1) then policy_guard1 = (_work) + (work) * (1) <= (_worklimit)
+    end
+    policy_guard2 = 0
+    if (_bytes) >= 0 & (bytes) >= 0 & (1) >= 1 then do
+      if (bytes) <= (9223372036854775807 - (_bytes)) <idiv> (1) then policy_guard2 = (_bytes) + (bytes) * (1) <= (_bytelimit)
+    end
+    if policy_guard1 = 0 | policy_guard2 = 0 then do
+      if lllimits..admit('ir.persistent.work',_worklimit,_work,work) = 0 | lllimits..admit('ir.persistent.bytes',_bytelimit,_bytes,bytes) = 0 then return fail('limit','LL_RESOURCE_LIMIT: persistent work/bytes')
+    end
     _work = _work + work; _bytes = _bytes + bytes; return 1
   ownerlive: method = .int
     if <refvalid>(_owner) = 0 then return 0
@@ -1288,7 +1344,10 @@ persistent: class
     _frozen = 1; _status = 'ok'; return 1
   descend: method = .int
     if reserve(1) = 0 then return 0
-    if _depth >= _depthlimit then return fail('limit','LL_RESOURCE_LIMIT: persistent resolution depth')
+    if _depth = 9223372036854775807 then return fail('invalid','LL_REPRESENTATION_LIMIT: persistent resolution depth')
+    if _depth >= _depthlimit then do
+      if lllimits..admit('ir.persistent.depth',_depthlimit,_depth,1) = 0 then return fail('limit','LL_RESOURCE_LIMIT: persistent resolution depth')
+    end
     _depth = _depth + 1
     if _depth > _highdepth then do
       if reserve(0,96) = 0 then do; _depth = _depth - 1; return 0; end
@@ -2402,9 +2461,10 @@ persistent: class
     return _bytes
   tighten: method = .int
     arg work = .int, bytes = .int
-    if work < 0 | bytes < 0 | (_status == 'invalid' | _status == 'limit') then return 0
-    if work < _worklimit - _work then _worklimit = _work + work
-    if bytes < _bytelimit - _bytes then _bytelimit = _bytes + bytes
+    if (_status == 'invalid' | _status == 'limit') then return 0
+    if work < 0 | bytes < 0 then do; if lllimits..advisory() = 0 then return 0; end
+    if work < lllimits..remaining(_worklimit,_work) then _worklimit = _work + work
+    if bytes < lllimits..remaining(_bytelimit,_bytes) then _bytelimit = _bytes + bytes
     return 1
   limitremaining: method = .int
     arg work = .int, bytes = .int

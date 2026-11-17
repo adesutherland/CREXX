@@ -19,6 +19,7 @@ view: class
   _error = .string
   *: factory
     arg source = .llcore..tree, root = .int, limit = 1000000
+    policy_guard1 = .int
     _source = source; _root = root; _error = ''
     if source.validate() = 0 | root < 1 | root > source.size() then do
       _error = 'invalid source tree'; return
@@ -29,13 +30,28 @@ view: class
       a = source.left(node); b = source.right(node); ca = 0; cb = 0
       if a > 0 then ca = counts[a]
       if b > 0 then cb = counts[b]
-      if ca > limit - cb then do
-        _error = lllimits..describe('tree.entries',limit,limit + 1); return
+      if ca > 9223372036854775807 - cb then do; _error = 'LL_REPRESENTATION_LIMIT: named tree frontier'; return; end
+      policy_guard1 = 0
+      if (ca) >= 0 & (cb) >= 0 & (1) >= 1 then do
+        if (cb) <= (9223372036854775807 - (ca)) <idiv> (1) then policy_guard1 = (ca) + (cb) * (1) <= (limit)
+      end
+      if policy_guard1 = 0 then do
+        if lllimits..admit('view.tree.entries',limit,ca,cb) = 0 then do
+          _error = lllimits..describe('tree.entries',limit,limit + 1); return
+        end
       end
       kept = source.kind(node) = 5 | (source.kind(node) = 1 & left(source.label(node),7) <> 'symbol.')
       if kept then do
-        if entries + output + ca + cb + 1 > limit then do
-          _error = lllimits..describe('tree.entries',limit,entries + output + ca + cb + 1); return
+        if entries > 9223372036854775807 - output then do; _error = 'LL_REPRESENTATION_LIMIT: named tree entries'; return; end
+        if ca + cb > 9223372036854775807 - entries - output - 1 then do; _error = 'LL_REPRESENTATION_LIMIT: named tree entries'; return; end
+        policy_guard1 = 0
+        if (entries + output) >= 0 & (ca + cb + 1) >= 0 & (1) >= 1 then do
+          if (ca + cb + 1) <= (9223372036854775807 - (entries + output)) <idiv> (1) then policy_guard1 = (entries + output) + (ca + cb + 1) * (1) <= (limit)
+        end
+        if policy_guard1 = 0 then do
+          if lllimits..admit('view.tree.entries',limit,entries + output,ca + cb + 1) = 0 then do
+            _error = lllimits..describe('tree.entries',limit,entries + output + ca + cb + 1); return
+          end
         end
         _first[node] = output + 1; _counts[node] = ca + cb
         /* Expand only transparent nodes. A named descendant is one child,

@@ -562,13 +562,13 @@ definition: class
       call llprepared..reject(status,plan.error()); return absent
     end
     size = plan.programsize()
-    remainingwork = work - plan.usedwork(); remainingbytes = bytes - plan.usedbytes()
-    if size > remainingwork | size > remainingbytes then do; call llprepared..reject(4,'compact program transfer exceeds preparation allowance'); return absent; end
-    remainingwork = remainingwork - size; remainingbytes = remainingbytes - size
+    remainingwork = lllimits..remaining(work,plan.usedwork()); remainingbytes = lllimits..remaining(bytes,plan.usedbytes())
+    if lllimits..admit('record.compact.work',remainingwork,0,size) = 0 | lllimits..admit('record.compact.bytes',remainingbytes,0,size) = 0 then do; call llprepared..reject(4,'compact program transfer exceeds preparation allowance'); return absent; end
+    remainingwork = lllimits..remaining(remainingwork,size); remainingbytes = lllimits..remaining(remainingbytes,size)
     program = plan.program(); layout = .llcfg..productions.recording()
     call layout.specialize(reference base,reference program,remainingwork,remainingbytes,limits)
     if layout.status() <> 0 then do; call llprepared..reject(layout.status(),layout.error()); return absent; end
-    budget = .llprepared..budget(remainingbytes - layout.recordbytes())
+    budget = .llprepared..budget(lllimits..remaining(remainingbytes,layout.recordbytes()))
     tables = .lllr..tables.recording(layout,limits)
     if tables.status() <> 0 then do; call llprepared..reject(tables.status(),tables.error()); return absent; end
     if budget.take(4,8) = 0 then do; call llprepared..reject(4,budget.error()); return absent; end
@@ -1347,14 +1347,15 @@ request: class
     _status = parser.run(); _offset = parser.offset(); _error = parser.error(); _recordresult = parser.records()
     _recordready = 1
     if _status = 0 | parser.recordrejected() = 0 then return _status
-    firstwork = min(workcap,max(0,_recordresult.usedwork())); firstbytes = _recordresult.usedbytes(); firstentries = parser.usedentries()
-    remainingwork = workcap - firstwork; remainingentries = entrycap - firstentries
+    firstwork = max(0,_recordresult.usedwork()); firstbytes = _recordresult.usedbytes(); firstentries = parser.usedentries()
+    if lllimits..advisory() = 0 then firstwork = min(workcap,firstwork)
+    remainingwork = lllimits..remaining(workcap,firstwork); remainingentries = lllimits..remaining(entrycap,firstentries)
     /* The engine's failed local vectors have ended; release remaining owners
      * before starting the existing canonical throwaway failure path. */
     assembler null parser
     _recordready = 0
     assembler null _recordresult
-    if remainingwork < 1 | remainingentries < 1 then do
+    if lllimits..allowance(remainingwork) = 0 | lllimits..allowance(remainingentries) = 0 then do
       _status = 2; _error = 'LL_RESOURCE_LIMIT: canonical record diagnostic remainder'
       _recordresult = .llrecords..result(_status,_error,_offset,firstwork,firstbytes)
       _recordready = 1
@@ -1362,11 +1363,16 @@ request: class
     end
     parser = language.borrowedrecordparser(tokens,canonicalplan,remainingwork,remainingentries)
     _status = parser.run(); _offset = parser.offset(); _error = parser.error()
-    replayed = parser.records(); usedwork = firstwork + replayed.usedwork(); usedbytes = firstbytes + replayed.usedbytes()
+    replayed = parser.records()
+    if replayed.usedwork() < 0 | replayed.usedbytes() < 0 | replayed.usedwork() > 9223372036854775807 - firstwork | replayed.usedbytes() > 9223372036854775807 - firstbytes then do
+      _status = 3; _error = 'LL_REPRESENTATION_LIMIT: canonical record accounting'
+      _recordresult = .llrecords..result(_status,_error,_offset,firstwork,firstbytes); _recordready = 1; return _status
+    end
+    usedwork = firstwork + replayed.usedwork(); usedbytes = firstbytes + replayed.usedbytes()
     if _status = 0 then do
       _status = 3; _error = 'LL_RECORD_COMPACT_INCONSISTENCY: canonical parser accepted rejected input'
     end
-    else if usedwork > workcap then do
+    else if lllimits..admit('lr.parse.work',workcap,usedwork) = 0 then do
       _status = 2; _error = 'LL_RESOURCE_LIMIT: canonical record diagnostic work'
       usedwork = workcap
     end

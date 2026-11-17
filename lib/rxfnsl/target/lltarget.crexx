@@ -2,6 +2,7 @@
 options levelb
 namespace lltarget expose draft bodydraft module body record operand operandcodec schema isrecord remapregisters remapmetadata normalsuccessors normalfallthrough
 import rxfnsb
+import lllimits
 import llir
 import llrxascatalog
 import llrxas
@@ -21,12 +22,15 @@ fuel: class
     return
   take: method = .int
     arg owner = reference .llir..arena, count = .int
+    resource_debit = .int
     store = dereference owner
     if store.error() <> '' then return 0
-    if count < 0 | count > _left then do
-      call store.fail('LL_RESOURCE_LIMIT: target.work budget|requested=' || count || '|remaining=' || _left); return 0
+    if (count < 0 | count > 9223372036854775807 | count > _left) then do
+      if lllimits..admit('target.work',_left,0,count) = 0 then do
+        call store.fail('LL_RESOURCE_LIMIT: target.work budget|requested=' || count || '|remaining=' || _left); return 0
+      end
     end
-    _left = _left - count
+    resource_debit = count; if resource_debit < 0 | _left < resource_debit - 9223372036854775807 - 1 then do; call store.fail('LL_REPRESENTATION_LIMIT: target work balance'); return 0; end; _left = _left - resource_debit
     return 1
   remaining: method = .int
     return _left
@@ -694,7 +698,7 @@ bodycursor: class
     i = .int; size = .int; comparisons = .int
     store = dereference _owner; work = dereference _fuel
     size = length(name) + 1
-    if _names[0] > 2147483647 / size then do; call store.fail('LL_RESOURCE_LIMIT: target label work'); return _current; end
+    if _names[0] > (9223372036854775807 - size) <idiv> size then do; call store.fail('LL_REPRESENTATION_LIMIT: target label work'); return _current; end
     comparisons = _names[0] * size
     if work.take(_owner,comparisons + size) = 0 then return _current
     if namesafe(name) = 0 then do; call store.fail('LL_TARGET_NAME: invalid label'); return _current; end
@@ -703,7 +707,7 @@ bodycursor: class
       if _names[i] == name then do; _lastlabel = i; return _thunks[i] as .llir..block; end
     end
     size = length(name)
-    if size > (2147483647 - 96) / 2 then do; call store.fail('LL_RESOURCE_LIMIT: target label bytes'); return _current; end
+    if size > (9223372036854775807 - 96) <idiv> 2 then do; call store.fail('LL_REPRESENTATION_LIMIT: target label bytes'); return _current; end
     if store.reserve(0,96 + size * 2) = 0 then return _current
     thunk = _function.block('$target.label.' || name)
     _lastlabel = _names[0] + 1
@@ -813,7 +817,7 @@ draft: class
     contract = schema(); _store = .llir..arena(contract,entries,bytes,1); _fuel = .fuel(work)
     _constants = .attributeconstants()
     _globals = globals; _name = logicalModule; _artifact = artifact
-    if logicalModule = '' | artifact = '' | globals < 0 | work < 1 then call _store.fail('LL_TARGET_MODULE: invalid identity, globals or work budget')
+    if logicalModule = '' | artifact = '' | globals < 0 | lllimits..allowance(work) = 0 then call _store.fail('LL_TARGET_MODULE: invalid identity, globals or work budget')
     return
   /** Factories return owned values by COPY. Interior handles are established
    * only on the receiving draft and rebound after an owning-value copy. */
@@ -924,9 +928,10 @@ draft: class
     arg count = .int, width = .int, term = 'rows', namespaceid = 0
     remaining = .int
     if count < 0 | width < 0 then return finishrefused(term,namespaceid,1,count,width,_fuel.remaining())
-    if width > 0 then do
-      remaining = _fuel.remaining()
-      if count > remaining <idiv> width then return finishrefused(term,namespaceid,1,count,width,remaining)
+    if width = 0 then return _fuel.take(reference _store,0)
+    remaining = _fuel.remaining()
+    if (count < 0 | width < 1 | count > 9223372036854775807 <idiv> width | count * width > remaining) then do
+      if lllimits..admit('target.finish.work.' || term,remaining,0,count,width) = 0 then return finishrefused(term,namespaceid,1,count,width,remaining)
     end
     return _fuel.take(reference _store,count * width)
   finishproduct: method = .int
@@ -934,14 +939,22 @@ draft: class
     if rows < 0 | count < 0 | width < 1 then return finishrefused(term,namespaceid,rows,count,width,_fuel.remaining())
     if rows = 0 | count = 0 then return 1
     remaining = _fuel.remaining()
-    if rows > (remaining <idiv> count) <idiv> width then return finishrefused(term,namespaceid,rows,count,width,remaining)
+    if (count < 0 | width < 1 | count > 9223372036854775807 <idiv> width) then do
+      if lllimits..admit('target.finish.work.' || term,9223372036854775807,0,count,width) = 0 then return finishrefused(term,namespaceid,rows,count,width,remaining)
+    end
+    if (rows < 0 | (count * width) < 1 | rows > 9223372036854775807 <idiv> (count * width) | rows * (count * width) > remaining) then do
+      if lllimits..admit('target.finish.work.' || term,remaining,0,rows,count * width) = 0 then return finishrefused(term,namespaceid,rows,count,width,remaining)
+    end
     return _fuel.take(reference _store,rows * count * width)
   finishbytes: method = .int
     arg count = .int, width = .int
     if count < 0 | width < 1 then do; call _store.fail('LL_RESOURCE_LIMIT: target.finish.bytes'); return 0; end
-    available = _bytelimit - _store.capacity()
-    if available < _validationbytes then do; call _store.fail('LL_RESOURCE_LIMIT: target.finish.bytes'); return 0; end
-    if count > (available - _validationbytes) <idiv> width then do; call _store.fail('LL_RESOURCE_LIMIT: target.finish.bytes'); return 0; end
+    if (_store.capacity() < 0 | _validationbytes < 0 | _validationbytes > (9223372036854775807 - _store.capacity())) then do; call _store.fail('LL_REPRESENTATION_LIMIT: target finish capacity'); return 0; end
+    if (_validationbytes < 0 | count < 0 | width < 1 | count > (9223372036854775807 - _validationbytes) <idiv> width | _validationbytes + count * width > 9223372036854775807 - _store.capacity()) then do; call _store.fail('LL_REPRESENTATION_LIMIT: target finish capacity'); return 0; end
+    available = lllimits..remaining(_bytelimit,_store.capacity())
+    if (_validationbytes < 0 | count < 0 | width < 1 | count > (9223372036854775807 - _validationbytes) <idiv> width | _validationbytes + count * width > available) then do
+      if lllimits..admit('target.finish.bytes',available,_validationbytes,count,width) = 0 then do; call _store.fail('LL_RESOURCE_LIMIT: target.finish.bytes'); return 0; end
+    end
     _validationbytes = _validationbytes + count * width; return 1
   preparefinish: method = .int
     table = .int; source = .int; column = .int; maximum = .int; width = .int; count = .int
@@ -1005,11 +1018,15 @@ draft: class
     return 1
   usedwork: method = .int
     call prepare()
-    if _finishedok = 0 then return _worklimit
-    return _worklimit - _fuel.remaining()
+    if _finishedok = 0 then return max(0,_worklimit)
+    remaining = _fuel.remaining()
+    if remaining < 0 then do
+      if _worklimit > 9223372036854775807 + remaining then do; call _store.fail('LL_REPRESENTATION_LIMIT: target work usage'); return 0; end
+    end
+    return _worklimit - remaining
   usedbytes: method = .int
     call prepare()
-    if _finishedok = 0 then return _bytelimit
+    if _finishedok = 0 then return max(0,_bytelimit)
     return _store.capacity() + _validationbytes
   finish: method = .lltarget..module
     call prepare()
@@ -1029,6 +1046,10 @@ draft: class
     result = .lltarget..module(graph,_fuel.remaining())
     if result.valid() then do
       if _fuel.take(reference _store,result.validationwork()) then _finishedok = 1
+    end
+    if _finishedok then do
+      completedwork = usedwork()
+      if _store.error() <> '' then return .lltarget..module(.llir..module(_store),0)
     end
     return result
 
@@ -1434,6 +1455,7 @@ cfgcheck: class
     return
   prepare: method = .void
     arg owner = reference .llir..module, records_ref = reference .int[], work = .int, ?diagnostics = .inlineindex
+    resource_debit = .int
     initialwork = work; _usedwork = work
     i = .int; j = .int; b = .int; f = .int; id = .int; at = .int; prior = .int
     arity = .int; tableslot = .int; targetid = .int; found = .int; operand = .int; code = .int; first = .int; last = .int; ordinal = .int; activefn = .int
@@ -1448,12 +1470,18 @@ cfgcheck: class
       _identity = graph.identity(); store = dereference graph.storage(); catalog = .llrxascatalog..catalog()
       /* Charge all retained flags/index rows and traversal scratch before any
        * sparse vector can grow to a block/function/operation identifier. */
-      if work < 1 | graph.blocks() > work / 16 then do; _error = 'LL_RESOURCE_LIMIT: target.cfg work'; return; end
-      work = work - graph.blocks() * 16
-      if graph.functions() > work / 16 then do; _error = 'LL_RESOURCE_LIMIT: target.cfg work'; return; end
-      work = work - graph.functions() * 16
-      if graph.operations() > work / 8 then do; _error = 'LL_RESOURCE_LIMIT: target.cfg work'; return; end
-      work = work - graph.operations() * 8
+      if (1 > work) | ((graph.blocks()) < 0 | (graph.blocks()) > 9223372036854775807 <idiv> 16 | (graph.blocks()) * 16 > work) then do
+        if lllimits..admit('lltarget.work',work,0,1) = 0 | lllimits..admit('target.cfg.work',work,0,graph.blocks(),16) = 0 then do; _error = 'LL_RESOURCE_LIMIT: target.cfg work'; return; end
+      end
+      resource_debit = (graph.blocks() * 16); if resource_debit < 0 | work < resource_debit - 9223372036854775807 - 1 then do; _error = 'LL_REPRESENTATION_LIMIT: target work balance'; return; end; work = work - resource_debit
+      if ((graph.functions()) < 0 | (graph.functions()) > 9223372036854775807 <idiv> 16 | (graph.functions()) * 16 > work) then do
+        if lllimits..admit('target.cfg.work',work,0,graph.functions(),16) = 0 then do; _error = 'LL_RESOURCE_LIMIT: target.cfg work'; return; end
+      end
+      resource_debit = (graph.functions() * 16); if resource_debit < 0 | work < resource_debit - 9223372036854775807 - 1 then do; _error = 'LL_REPRESENTATION_LIMIT: target work balance'; return; end; work = work - resource_debit
+      if ((graph.operations()) < 0 | (graph.operations()) > 9223372036854775807 <idiv> 8 | (graph.operations()) * 8 > work) then do
+        if lllimits..admit('target.cfg.work',work,0,graph.operations(),8) = 0 then do; _error = 'LL_RESOURCE_LIMIT: target.cfg work'; return; end
+      end
+      resource_debit = (graph.operations() * 8); if resource_debit < 0 | work < resource_debit - 9223372036854775807 - 1 then do; _error = 'LL_REPRESENTATION_LIMIT: target work balance'; return; end; work = work - resource_debit
       do f = 1 to graph.functions()
         _bodytablecounts[f] = 0; _bodytableheads[f] = 0
         _complete[f] = f > 1; _endobservations[f] = 0; machines[f] = 0; sequence[f] = 0; lastgroup[f] = 0; priorrecord[f] = 0
@@ -1481,8 +1509,10 @@ cfgcheck: class
       activefn = 0
       _sites = .stem()
       do i = 1 to records[0]
-        if work < 1 then do; _error = 'LL_RESOURCE_LIMIT: target.cfg work'; return; end
-        work = work - 1; id = records[i]; item = .record(owner,id); f = item.procedureid()
+        if (1 > work) then do
+          if lllimits..admit('lltarget.work',work,0,1) = 0 then do; _error = 'LL_RESOURCE_LIMIT: target.cfg work'; return; end
+        end
+        resource_debit = 1; if resource_debit < 0 | work < resource_debit - 9223372036854775807 - 1 then do; _error = 'LL_REPRESENTATION_LIMIT: target work balance'; return; end; work = work - resource_debit; id = records[i]; item = .record(owner,id); f = item.procedureid()
         if item.kind() = 'procedure' then do; activefn = f; iterate; end
         if item.kind() = '.import' then activefn = 0
         if f < 2 then iterate
@@ -1513,20 +1543,26 @@ cfgcheck: class
         end
         if item.kind() <> 'label' then iterate
         field = item.operand(1); name = field.text()
-        if _names[0] + 1 > work / (length(name) + 1) then do; _error = 'LL_RESOURCE_LIMIT: target.cfg labels'; return; end
-        work = work - (_names[0] + 1) * (length(name) + 1)
+        if ((_names[0] + 1) < 0 | (length(name) + 1) < 1 | (_names[0] + 1) > 9223372036854775807 <idiv> (length(name) + 1) | (_names[0] + 1) * (length(name) + 1) > work) then do
+          if lllimits..admit('target.cfg.labels.work',work,0,_names[0] + 1,length(name) + 1) = 0 then do; _error = 'LL_RESOURCE_LIMIT: target.cfg labels'; return; end
+        end
+        resource_debit = ((_names[0] + 1) * (length(name) + 1)); if resource_debit < 0 | work < resource_debit - 9223372036854775807 - 1 then do; _error = 'LL_REPRESENTATION_LIMIT: target work balance'; return; end; work = work - resource_debit
         name = llrxas..symbolkey(name)
         do j = 1 to _names[0]
           if _names[j] == name then do; _error = 'LL_TARGET_BINDING: duplicate label definition ' || name; return; end
         end
         expectedname = '$target.label.' || name
-        if graph.blocks() > work / (length(expectedname) + 1) then do; _error = 'LL_RESOURCE_LIMIT: target.cfg labels'; return; end
-        work = work - graph.blocks() * (length(expectedname) + 1); found = 0
+        if ((graph.blocks()) < 0 | (length(expectedname) + 1) < 1 | (graph.blocks()) > 9223372036854775807 <idiv> (length(expectedname) + 1) | (graph.blocks()) * (length(expectedname) + 1) > work) then do
+          if lllimits..admit('target.cfg.labels.work',work,0,graph.blocks(),length(expectedname) + 1) = 0 then do; _error = 'LL_RESOURCE_LIMIT: target.cfg labels'; return; end
+        end
+        resource_debit = (graph.blocks() * (length(expectedname) + 1)); if resource_debit < 0 | work < resource_debit - 9223372036854775807 - 1 then do; _error = 'LL_REPRESENTATION_LIMIT: target work balance'; return; end; work = work - resource_debit; found = 0
         do j = 1 to graph.blocks()
           if store.get(2,j,1) <> f then iterate
           blockname = store.text(store.get(2,j,4))
-          if length(blockname) > work then do; _error = 'LL_RESOURCE_LIMIT: target.cfg labels'; return; end
-          work = work - length(blockname)
+          if ((length(blockname)) < 0 | (length(blockname)) > work) then do
+            if lllimits..admit('lltarget.work',work,length(blockname),0) = 0 then do; _error = 'LL_RESOURCE_LIMIT: target.cfg labels'; return; end
+          end
+          resource_debit = (length(blockname)); if resource_debit < 0 | work < resource_debit - 9223372036854775807 - 1 then do; _error = 'LL_REPRESENTATION_LIMIT: target work balance'; return; end; work = work - resource_debit
           if llrxas..symbolkey(blockname) == expectedname then found = j
         end
         if found = 0 then do; _error = 'LL_TARGET_CFG: label has no entry block'; return; end
@@ -1535,16 +1571,20 @@ cfgcheck: class
       work = tableindex(owner,records_ref,work)
       if _error <> '' then return
       do i = 1 to records[0]
-        if work < 1 then do; _error = 'LL_RESOURCE_LIMIT: target.cfg work'; return; end
-        work = work - 1; id = records[i]; item = .record(owner,id); f = item.procedureid()
+        if (1 > work) then do
+          if lllimits..admit('lltarget.work',work,0,1) = 0 then do; _error = 'LL_RESOURCE_LIMIT: target.cfg work'; return; end
+        end
+        resource_debit = 1; if resource_debit < 0 | work < resource_debit - 9223372036854775807 - 1 then do; _error = 'LL_REPRESENTATION_LIMIT: target work balance'; return; end; work = work - resource_debit; id = records[i]; item = .record(owner,id); f = item.procedureid()
         if f < 2 | item.kind() = 'procedure' then iterate
         b = item.blockid(); op = graph.operation(id)
         if item.kind() <> 'instruction' then do
           if op.name() <> 'rxas.target.record' | op.successors() <> 0 then do; _error = 'LL_TARGET_CFG: metadata control edges'; return; end
           if firstmachine[b] = 0 & nextgroup[b] = 0 then do
             bits = op.attribute('operands')
-            if <blen>(bits) > work then do; _error = 'LL_RESOURCE_LIMIT: target.cfg metadata'; return; end
-            work = work - <blen>(bits)
+            if ((<blen>(bits)) < 0 | (<blen>(bits)) > work) then do
+              if lllimits..admit('lltarget.work',work,<blen>(bits),0) = 0 then do; _error = 'LL_RESOURCE_LIMIT: target.cfg metadata'; return; end
+            end
+            resource_debit = (<blen>(bits)); if resource_debit < 0 | work < resource_debit - 9223372036854775807 - 1 then do; _error = 'LL_REPRESENTATION_LIMIT: target work balance'; return; end; work = work - resource_debit
             if item.kind() <> '.traceevent' then do
               if item.registerrefs() > 0 then _endobservations[f] = 1
             end
@@ -1564,8 +1604,10 @@ cfgcheck: class
         ordinal = 0
         if tableslot > 0 then do
           do j = 1 to _tablecounts[tableslot]
-            if work < 1 then do; _error = 'LL_RESOURCE_LIMIT: target.cfg table edges'; return; end
-            work = work - 1; targetid = _tabletargets[_tableheads[tableslot] + j - 1]; caseview = .record(owner,targetid)
+            if (1 > work) then do
+              if lllimits..admit('lltarget.work',work,0,1) = 0 then do; _error = 'LL_RESOURCE_LIMIT: target.cfg table edges'; return; end
+            end
+            resource_debit = 1; if resource_debit < 0 | work < resource_debit - 9223372036854775807 - 1 then do; _error = 'LL_REPRESENTATION_LIMIT: target work balance'; return; end; work = work - resource_debit; targetid = _tabletargets[_tableheads[tableslot] + j - 1]; caseview = .record(owner,targetid)
             if firstmachine[caseview.blockid()] = 0 then do; _error = 'LL_TARGET_TABLE: case has no physical instruction'; return; end
             if op.successor(j) <> _tableentries[_tableheads[tableslot] + j - 1] then do; _error = 'LL_TARGET_CFG: table case edge'; return; end
           end
@@ -1574,14 +1616,18 @@ cfgcheck: class
         /* Cold handler labels must bind even when installation has only
          * lexical fallthrough. Normal edges use the same resolved entry. */
         do operand = 1 to item.operands()
-          if work < 1 then do; _error = 'LL_RESOURCE_LIMIT: target.cfg work'; return; end
-          work = work - 1
+          if (1 > work) then do
+            if lllimits..admit('lltarget.work',work,0,1) = 0 then do; _error = 'LL_RESOURCE_LIMIT: target.cfg work'; return; end
+          end
+          resource_debit = 1; if resource_debit < 0 | work < resource_debit - 9223372036854775807 - 1 then do; _error = 'LL_REPRESENTATION_LIMIT: target work balance'; return; end; work = work - resource_debit
           if catalog.branch(item.opcode(),operand) = 0 | catalog.tableoperand(item.opcode()) = operand then iterate
           ordinal = ordinal + 1
           field = item.operand(operand); found = 0
           name = field.text()
-          if _names[0] + 1 > work / (length(name) + 1) then do; _error = 'LL_RESOURCE_LIMIT: target.cfg labels'; return; end
-          work = work - (_names[0] + 1) * (length(name) + 1)
+          if ((_names[0] + 1) < 0 | (length(name) + 1) < 1 | (_names[0] + 1) > 9223372036854775807 <idiv> (length(name) + 1) | (_names[0] + 1) * (length(name) + 1) > work) then do
+            if lllimits..admit('target.cfg.labels.work',work,0,_names[0] + 1,length(name) + 1) = 0 then do; _error = 'LL_RESOURCE_LIMIT: target.cfg labels'; return; end
+          end
+          resource_debit = ((_names[0] + 1) * (length(name) + 1)); if resource_debit < 0 | work < resource_debit - 9223372036854775807 - 1 then do; _error = 'LL_REPRESENTATION_LIMIT: target work balance'; return; end; work = work - resource_debit
           name = llrxas..symbolkey(name)
           do j = 1 to _names[0]
             if _names[j] == name & _bodies[j] = f then found = j
@@ -1607,12 +1653,16 @@ cfgcheck: class
           if store.get(3,last,1) <> 7 then do; _error = 'LL_TARGET_CFG: catalogue terminator'; return; end
           iterate
         end
-        if work < 1 then do; _error = 'LL_RESOURCE_LIMIT: target.cfg work'; return; end
-        work = work - 1; first = store.get(2,b,2); last = store.get(2,b,3); op = graph.operation(last); code = store.get(3,last,1)
+        if (1 > work) then do
+          if lllimits..admit('lltarget.work',work,0,1) = 0 then do; _error = 'LL_RESOURCE_LIMIT: target.cfg work'; return; end
+        end
+        resource_debit = 1; if resource_debit < 0 | work < resource_debit - 9223372036854775807 - 1 then do; _error = 'LL_REPRESENTATION_LIMIT: target work balance'; return; end; work = work - resource_debit; first = store.get(2,b,2); last = store.get(2,b,3); op = graph.operation(last); code = store.get(3,last,1)
         if blockkind[b] = 2 then do
           found = 0
-          if _entries[0] > work then do; _error = 'LL_RESOURCE_LIMIT: target.cfg labels'; return; end
-          work = work - _entries[0]
+          if ((_entries[0]) < 0 | (_entries[0]) > work) then do
+            if lllimits..admit('lltarget.work',work,_entries[0],0) = 0 then do; _error = 'LL_RESOURCE_LIMIT: target.cfg labels'; return; end
+          end
+          resource_debit = (_entries[0]); if resource_debit < 0 | work < resource_debit - 9223372036854775807 - 1 then do; _error = 'LL_REPRESENTATION_LIMIT: target work balance'; return; end; work = work - resource_debit
           do j = 1 to _entries[0]; if _entries[j] = b then found = j; end
           if found = 0 | first <> last | code <> 5 then do; _error = 'LL_TARGET_CFG: malformed label entry'; return; end
           if op.successors() <> 1 | op.successor(1) <> _groups[found] then do; _error = 'LL_TARGET_CFG: label entry address mismatch'; return; end
@@ -1649,12 +1699,18 @@ cfgcheck: class
     on signal as problem
       if _error = '' then _error = 'LL_TARGET_CFG: ' || problem.name() || ': ' || problem.message()
     end
-    if _error = '' then _usedwork = initialwork - work
+    if _error = '' then do
+      if work < 0 then do
+        if initialwork > 9223372036854775807 + work then do; _error = 'LL_REPRESENTATION_LIMIT: target CFG work usage'; return; end
+      end
+      _usedwork = initialwork - work
+    end
     return
   /* A source-derived index, not a second graph. Cases retain label-record
    * identities; the caller verifies every graph successor against these rows. */
   tableindex: method = .int
     arg owner = reference .llir..module, records_ref = reference .int[], work = .int
+    resource_debit = .int
     graph = dereference owner; records = dereference records_ref; catalog = .llrxascatalog..catalog()
     lookup = .stem(); modes = .string[]; keykinds = .string[]; heads = .int[]; tails = .int[]
     nextcase = .int[]; caseids = .int[]; labels = .int[]
@@ -1662,12 +1718,16 @@ cfgcheck: class
     item = .record; field = .operand; prior = .record; key = .operand
     name = .string; token = .string; mode = .string; message = .string; data = .binary
     do i = 1 to records[0]
-      if work < 1 then do; _error = 'LL_RESOURCE_LIMIT: target.table declarations'; return 0; end
-      work = work - 1; item = .record(owner,records[i])
+      if (1 > work) then do
+        if lllimits..admit('lltarget.work',work,0,1) = 0 then do; _error = 'LL_RESOURCE_LIMIT: target.table declarations'; return 0; end
+      end
+      resource_debit = 1; if resource_debit < 0 | work < resource_debit - 9223372036854775807 - 1 then do; _error = 'LL_REPRESENTATION_LIMIT: target work balance'; return 0; end; work = work - resource_debit; item = .record(owner,records[i])
       if item.kind() <> '.jtable' then iterate
       field = item.operand(1); name = llrxas..symbolkey(field.text()); token = item.procedureid() || '|' || name
-      if work < length(token) + 1 then do; _error = 'LL_RESOURCE_LIMIT: target.table declarations'; return 0; end
-      work = work - length(token) - 1
+      if ((length(token) + 1) < 0 | (length(token) + 1) > 9223372036854775807 | (length(token) + 1) > work) then do
+        if lllimits..admit('lltarget.work',work,0,length(token) + 1) = 0 then do; _error = 'LL_RESOURCE_LIMIT: target.table declarations'; return 0; end
+      end
+      resource_debit = (length(token)); if resource_debit < 0 | work < resource_debit - 9223372036854775807 - 1 then do; _error = 'LL_REPRESENTATION_LIMIT: target work balance'; return 0; end; work = work - resource_debit; resource_debit = 1; if resource_debit < 0 | work < resource_debit - 9223372036854775807 - 1 then do; _error = 'LL_REPRESENTATION_LIMIT: target work balance'; return 0; end; work = work - resource_debit
       if lookup.get(token) <> '' then do; _error = 'LL_TARGET_TABLE: duplicate declaration'; return work; end
       t = _tabledecls[0] + 1; call lookup.set(token,t as .string)
       f = item.procedureid()
@@ -1678,16 +1738,20 @@ cfgcheck: class
       _tablecounts[t] = 0; heads[t] = 0; tails[t] = 0; modes[t] = ''; keykinds[t] = ''
     end
     do i = 1 to records[0]
-      if work < 1 then do; _error = 'LL_RESOURCE_LIMIT: target.table uses'; return 0; end
-      work = work - 1; item = .record(owner,records[i])
+      if (1 > work) then do
+        if lllimits..admit('lltarget.work',work,0,1) = 0 then do; _error = 'LL_RESOURCE_LIMIT: target.table uses'; return 0; end
+      end
+      resource_debit = 1; if resource_debit < 0 | work < resource_debit - 9223372036854775807 - 1 then do; _error = 'LL_REPRESENTATION_LIMIT: target work balance'; return 0; end; work = work - resource_debit; item = .record(owner,records[i])
       if item.kind() <> 'instruction' then iterate
       j = catalog.tableoperand(item.opcode())
       if j = 0 then iterate
       field = item.operand(j)
       if field.kind() <> 'L' then do; _rawtables = 1; iterate; end
       token = item.procedureid() || '|' || llrxas..symbolkey(field.text())
-      if work < length(token) + 1 then do; _error = 'LL_RESOURCE_LIMIT: target.table uses'; return 0; end
-      work = work - length(token) - 1
+      if ((length(token) + 1) < 0 | (length(token) + 1) > 9223372036854775807 | (length(token) + 1) > work) then do
+        if lllimits..admit('lltarget.work',work,0,length(token) + 1) = 0 then do; _error = 'LL_RESOURCE_LIMIT: target.table uses'; return 0; end
+      end
+      resource_debit = (length(token)); if resource_debit < 0 | work < resource_debit - 9223372036854775807 - 1 then do; _error = 'LL_REPRESENTATION_LIMIT: target work balance'; return 0; end; work = work - resource_debit; resource_debit = 1; if resource_debit < 0 | work < resource_debit - 9223372036854775807 - 1 then do; _error = 'LL_REPRESENTATION_LIMIT: target work balance'; return 0; end; work = work - resource_debit
       if lookup.get(token) == '' then do; _error = 'LL_TARGET_TABLE: unresolved local declaration'; return work; end
       t = lookup.get(token) as .int; mode = llrxas..tablemode(item.mnemonic())
       if mode = '' then do; _error = 'LL_TARGET_TABLE: unavailable key mode'; return work; end
@@ -1697,15 +1761,19 @@ cfgcheck: class
     end
     priorlabel = 0
     do i = 1 to records[0]
-      if work < 1 then do; _error = 'LL_RESOURCE_LIMIT: target.table cases'; return 0; end
-      work = work - 1; item = .record(owner,records[i])
+      if (1 > work) then do
+        if lllimits..admit('lltarget.work',work,0,1) = 0 then do; _error = 'LL_RESOURCE_LIMIT: target.table cases'; return 0; end
+      end
+      resource_debit = 1; if resource_debit < 0 | work < resource_debit - 9223372036854775807 - 1 then do; _error = 'LL_REPRESENTATION_LIMIT: target work balance'; return 0; end; work = work - resource_debit; item = .record(owner,records[i])
       if item.kind() = '.jcase' then do
         if priorlabel = 0 then do; _error = 'LL_TARGET_TABLE: case must follow a label'; return work; end
         prior = .record(owner,priorlabel)
         if prior.procedureid() <> item.procedureid() then do; _error = 'LL_TARGET_TABLE: foreign case label'; return work; end
         field = item.operand(1); token = item.procedureid() || '|' || llrxas..symbolkey(field.text())
-        if work < length(token) + 1 then do; _error = 'LL_RESOURCE_LIMIT: target.table cases'; return 0; end
-        work = work - length(token) - 1
+        if ((length(token) + 1) < 0 | (length(token) + 1) > 9223372036854775807 | (length(token) + 1) > work) then do
+          if lllimits..admit('lltarget.work',work,0,length(token) + 1) = 0 then do; _error = 'LL_RESOURCE_LIMIT: target.table cases'; return 0; end
+        end
+        resource_debit = (length(token)); if resource_debit < 0 | work < resource_debit - 9223372036854775807 - 1 then do; _error = 'LL_REPRESENTATION_LIMIT: target work balance'; return 0; end; work = work - resource_debit; resource_debit = 1; if resource_debit < 0 | work < resource_debit - 9223372036854775807 - 1 then do; _error = 'LL_REPRESENTATION_LIMIT: target work balance'; return 0; end; work = work - resource_debit
         if lookup.get(token) == '' then do; _error = 'LL_TARGET_TABLE: undeclared case table'; return work; end
         t = lookup.get(token) as .int; n = caseids[0] + 1
         caseids[n] = item.id(); labels[n] = priorlabel; nextcase[n] = 0
@@ -1722,8 +1790,10 @@ cfgcheck: class
       _tableheads[t] = _tabletargets[0] + 1; row = heads[t]; seenkeys = .stem(); width = -1
       do while row > 0
         item = .record(owner,caseids[row]); key = item.operand(2)
-        if work < key.length() * 8 + 64 then do; _error = 'LL_RESOURCE_LIMIT: target.table keys'; return 0; end
-        work = work - key.length() * 8 - 64
+        if ((key.length() * 8 + 64) < 0 | (key.length() * 8 + 64) > 9223372036854775807 | (key.length() * 8 + 64) > work) then do
+          if lllimits..admit('lltarget.work',work,0,key.length() * 8 + 64) = 0 then do; _error = 'LL_RESOURCE_LIMIT: target.table keys'; return 0; end
+        end
+        resource_debit = (key.length() * 8); if resource_debit < 0 | work < resource_debit - 9223372036854775807 - 1 then do; _error = 'LL_REPRESENTATION_LIMIT: target work balance'; return 0; end; work = work - resource_debit; resource_debit = 64; if resource_debit < 0 | work < resource_debit - 9223372036854775807 - 1 then do; _error = 'LL_REPRESENTATION_LIMIT: target work balance'; return 0; end; work = work - resource_debit
         if keykinds[t] <> '' & keykinds[t] <> key.kind() then do; _error = 'LL_TARGET_TABLE: mixed key kinds'; return work; end
         keykinds[t] = key.kind(); data = key.bytes()
         if key.kind() = 'I' then do; call binresize data,8; <at..i64>(0) data = key.index(); end
@@ -1738,8 +1808,10 @@ cfgcheck: class
           width = <blen>(data)
         end
         prior = .record(owner,labels[row]); field = prior.operand(1); name = llrxas..symbolkey(field.text()); found = 0
-        if _names[0] > work <idiv> (length(name) + 1) then do; _error = 'LL_RESOURCE_LIMIT: target.table label binding'; return 0; end
-        work = work - _names[0] * (length(name) + 1)
+        if ((_names[0]) < 0 | (length(name) + 1) < 1 | (_names[0]) > 9223372036854775807 <idiv> (length(name) + 1) | (_names[0]) * (length(name) + 1) > work) then do
+          if lllimits..admit('target.table.labels.work',work,0,_names[0],length(name) + 1) = 0 then do; _error = 'LL_RESOURCE_LIMIT: target.table label binding'; return 0; end
+        end
+        resource_debit = (_names[0] * (length(name) + 1)); if resource_debit < 0 | work < resource_debit - 9223372036854775807 - 1 then do; _error = 'LL_REPRESENTATION_LIMIT: target work balance'; return 0; end; work = work - resource_debit
         do j = 1 to _names[0]
           if _bodies[j] = prior.procedureid() & _names[j] == name then found = j
         end
@@ -2077,7 +2149,9 @@ inlineindex: class
     return
   spend: method = .int
     arg amount = .int
-    if amount < 0 | amount > _limit - _used then do; _error = 'LL_RESOURCE_LIMIT: target.inline diagnostics work'; return 0; end
+    if (_used < 0 | amount < 0 | amount > (9223372036854775807 - _used) | _used + amount > _limit) then do
+      if lllimits..admit('lltarget.work',_limit,_used,amount) = 0 then do; _error = 'LL_RESOURCE_LIMIT: target.inline diagnostics work'; return 0; end
+    end
     _used = _used + amount; return 1
   validname: method = .int
     arg text = .binary
@@ -2416,7 +2490,9 @@ coldindex: class
     return
   spend: method = .int
     arg amount = .int
-    if amount < 0 | amount > _limit - _used then do; _error = 'LL_RESOURCE_LIMIT: target.cold metadata work'; return 0; end
+    if (_used < 0 | amount < 0 | amount > (9223372036854775807 - _used) | _used + amount > _limit) then do
+      if lllimits..admit('lltarget.work',_limit,_used,amount) = 0 then do; _error = 'LL_RESOURCE_LIMIT: target.cold metadata work'; return 0; end
+    end
     _used = _used + amount; return 1
   index: method = .int
     arg id = .int
@@ -2491,9 +2567,13 @@ coldindex: class
     result = .int[]; region = index(id); at = _inline.addressat(operation)
     if at < 0 | (id <> 0 & region = 0) then do; call bad('LL_TARGET_REGION: invalid cold action phase'); return result; end
     required = actionwork(id)
-    if work < required | bytes < 1 then do; call bad('LL_RESOURCE_LIMIT: target.cold query work/bytes'); return result; end
+    if (required < 0 | required > 9223372036854775807 | required > work) | (1 > bytes) then do
+      if lllimits..admit('target.cold.query.work',work,0,required) = 0 | lllimits..admit('lltarget.bytes',bytes,0,1) = 0 then do; call bad('LL_RESOURCE_LIMIT: target.cold query work/bytes'); return result; end
+    end
     if id = 0 then return result
-    if _actioncounts[region] > bytes <idiv> 8 then do; call bad('LL_RESOURCE_LIMIT: target.cold query bytes'); return result; end
+    if ((_actioncounts[region]) < 0 | (_actioncounts[region]) > 9223372036854775807 <idiv> 8 | (_actioncounts[region]) * 8 > bytes) then do
+      if lllimits..admit('target.cold.query.bytes',bytes,0,_actioncounts[region],8) = 0 then do; call bad('LL_RESOURCE_LIMIT: target.cold query bytes'); return result; end
+    end
     source = .record(_owner,operation); owner = .record(_owner,_regionops[region])
     if source.valid() = 0 | source.procedureid() <> owner.procedureid() then do; call bad('LL_TARGET_REGION: foreign cold action phase'); return result; end
     current = _actionheads[region]
@@ -2543,6 +2623,7 @@ bindcold: procedure = .int
  * locals or a copied module receiver. The warm guard owns revision selection. */
 preparemodule: procedure = .void
   arg graph_ref = reference .llir..module, records_ref = reference .int[], expose _cfg = .cfgcheck, expose _inline = .inlineindex, expose _cold = .coldindex, expose _headers = .int[], expose _bodyoffsets = .int[], expose _bodycounts = .int[], expose _bodyrecords = .int[], expose _error = .string, expose _name = .string, expose _artifact = .string, expose _globals = .int, expose _validationwork = .int, _validationlimit = .int, expose _prepared = .int, expose _revision = .int, revision = .int
+  resource_debit = .int
   _graph = dereference graph_ref; _records = dereference records_ref
   if _prepared then do
     assembler setattrs _records,0
@@ -2572,8 +2653,10 @@ preparemodule: procedure = .void
   if _graph.functions() < 1 then do; _error = 'LL_TARGET_SCHEMA: missing catalogue'; return; end
   /* Initialize the complete count extent, including empty bodies, before
    * any increment reads it. No sparse/default payload is an index fact. */
-  if _graph.functions() > work then do; _error = 'LL_RESOURCE_LIMIT: target.body inventory work'; return; end
-  work = work - _graph.functions()
+  if ((_graph.functions()) < 0 | (_graph.functions()) > work) then do
+    if lllimits..admit('lltarget.work',work,_graph.functions(),0) = 0 then do; _error = 'LL_RESOURCE_LIMIT: target.body inventory work'; return; end
+  end
+  resource_debit = (_graph.functions()); if resource_debit < 0 | work < resource_debit - 9223372036854775807 - 1 then do; _error = 'LL_REPRESENTATION_LIMIT: target work balance'; return; end; work = work - resource_debit
   do fn = 1 to _graph.functions(); _bodycounts[fn] = 0; end
   catalogue = _graph.function(1)
   if catalogue.name() <> '$target.catalogue' then do; _error = 'LL_TARGET_SCHEMA: catalogue identity'; return; end
@@ -2581,8 +2664,10 @@ preparemodule: procedure = .void
   slotfn = .int[]; slotbank = .string[]; slotindex = .int[]
   headerfn = .int[]; localcount = .int[]; type = contract.type('rxas.target.cell')
   do i = 1 to _graph.operations()
-    work = work - 1
-    if work < 0 then do; _error = 'LL_RESOURCE_LIMIT: target.validation work'; return; end
+    resource_debit = 1; if resource_debit < 0 | work < resource_debit - 9223372036854775807 - 1 then do; _error = 'LL_REPRESENTATION_LIMIT: target work balance'; return; end; work = work - resource_debit
+    if (0 > work) then do
+      if lllimits..admit('lltarget.work',work,0) = 0 then do; _error = 'LL_RESOURCE_LIMIT: target.validation work'; return; end
+    end
     op = _graph.operation(i)
     if op.name() = 'rxas.target.module' then do
       descriptor = descriptor + 1
@@ -2614,10 +2699,14 @@ preparemodule: procedure = .void
     vector = op.attribute('operands'); codec = .operandcodec()
     if codec.check(vector) <> '' then do; _error = 'LL_TARGET_OPERAND: invalid encoded vector'; return; end
     n = item.operands(); size = <blen>(vector)
-    if n > work | size > work | n > work / max(1,n) then do; _error = 'LL_RESOURCE_LIMIT: target.validation work'; return; end
+    if (n < 0 | (max(1,n)) < 1 | n > 9223372036854775807 <idiv> (max(1,n)) | n * (max(1,n)) > work) | (size < 0 | size > 9223372036854775807 | size > work) then do
+      if lllimits..admit('target.validation.work',work,0,n,max(1,n)) = 0 | lllimits..admit('target.validation.work',work,0,size) = 0 then do; _error = 'LL_RESOURCE_LIMIT: target.validation work'; return; end
+    end
     cost = n * n
-    if cost > work - size then do; _error = 'LL_RESOURCE_LIMIT: target.validation work'; return; end
-    work = work - cost - size
+    if (size < 0 | cost < 0 | cost > (9223372036854775807 - size) | size + cost > work) then do
+      if lllimits..admit('target.validation.work',work,size,cost) = 0 then do; _error = 'LL_RESOURCE_LIMIT: target.validation work'; return; end
+    end
+    resource_debit = cost; if resource_debit < 0 | work < resource_debit - 9223372036854775807 - 1 then do; _error = 'LL_REPRESENTATION_LIMIT: target work balance'; return; end; work = work - resource_debit; resource_debit = size; if resource_debit < 0 | work < resource_debit - 9223372036854775807 - 1 then do; _error = 'LL_REPRESENTATION_LIMIT: target work balance'; return; end; work = work - resource_debit
     /* Every S is an RXAS string, including metadata fields. Charge the
      * encoded payload before unpacking or constructing the shared UTF-8
      * validator; B remains arbitrary binary spelling. */
@@ -2625,8 +2714,10 @@ preparemodule: procedure = .void
     do j = 1 to n
       payloadbytes = <at..u32>(position + 24) vector
       if (<at..u32>(position) vector) = 3 then do
-        if payloadbytes > work then do; _error = 'LL_RESOURCE_LIMIT: target.string work'; return; end
-        work = work - payloadbytes
+        if (payloadbytes < 0 | payloadbytes > work) then do
+          if lllimits..admit('lltarget.work',work,payloadbytes,0) = 0 then do; _error = 'LL_RESOURCE_LIMIT: target.string work'; return; end
+        end
+        resource_debit = payloadbytes; if resource_debit < 0 | work < resource_debit - 9223372036854775807 - 1 then do; _error = 'LL_REPRESENTATION_LIMIT: target work balance'; return; end; work = work - resource_debit
         field = unpack(vector,j,store.identity())
         encoding = .llsource..prepared(field.bytes())
         call encoding.utf8()
@@ -2640,8 +2731,10 @@ preparemodule: procedure = .void
       transportoption = item.operand(2); transportvalue = item.operand(3)
       if left(transportoption.text(),1) = '.' then do
         cost = transportvalue.length() * 2 + transportoption.length() + 1
-        if cost > work then do; _error = 'LL_RESOURCE_LIMIT: target.metadata.transport work'; return; end
-        work = work - cost
+        if (cost < 0 | cost > work) then do
+          if lllimits..admit('lltarget.work',work,cost,0) = 0 then do; _error = 'LL_RESOURCE_LIMIT: target.metadata.transport work'; return; end
+        end
+        resource_debit = cost; if resource_debit < 0 | work < resource_debit - 9223372036854775807 - 1 then do; _error = 'LL_REPRESENTATION_LIMIT: target work balance'; return; end; work = work - resource_debit
       end
     end
     shape = recordshape(item)
@@ -2665,8 +2758,10 @@ preparemodule: procedure = .void
   end
   index = 0
   do fn = 2 to _graph.functions()
-    work = work - 1
-    if work < 0 then do; _error = 'LL_RESOURCE_LIMIT: target.body inventory work'; return; end
+    resource_debit = 1; if resource_debit < 0 | work < resource_debit - 9223372036854775807 - 1 then do; _error = 'LL_REPRESENTATION_LIMIT: target work balance'; return; end; work = work - resource_debit
+    if (0 > work) then do
+      if lllimits..admit('lltarget.work',work,0) = 0 then do; _error = 'LL_RESOURCE_LIMIT: target.body inventory work'; return; end
+    end
     _bodyoffsets[fn] = index; index = index + _bodycounts[fn]
     _bodycounts[fn] = 0
   end
@@ -2677,8 +2772,10 @@ preparemodule: procedure = .void
     end
   end
   do i = 1 to _records[0]
-    work = work - 1
-    if work < 0 then do; _error = 'LL_RESOURCE_LIMIT: target.body inventory work'; return; end
+    resource_debit = 1; if resource_debit < 0 | work < resource_debit - 9223372036854775807 - 1 then do; _error = 'LL_REPRESENTATION_LIMIT: target work balance'; return; end; work = work - resource_debit
+    if (0 > work) then do
+      if lllimits..admit('lltarget.work',work,0) = 0 then do; _error = 'LL_RESOURCE_LIMIT: target.body inventory work'; return; end
+    end
     item = .record(graph_ref,_records[i])
     signature = ''
     if item.procedureid() > 1 & headerfn[item.procedureid()] = 0 then do; _error = 'LL_TARGET_OWNER: missing procedure'; return; end
@@ -2722,16 +2819,20 @@ preparemodule: procedure = .void
         bank = lower(trace_bank.text()); index = trace_value.index(); fn = item.procedureid(); found = 0
         if (bank = 'r' & index >= localcount[fn]) | (bank = 'g' & index >= _globals) then do; _error = 'LL_TARGET_METADATA: TRACE register bank bounds'; return; end
         do k = 1 to store.count(5)
-          work = work - 1
-          if work < 0 then do; _error = 'LL_RESOURCE_LIMIT: target.metadata work'; return; end
+          resource_debit = 1; if resource_debit < 0 | work < resource_debit - 9223372036854775807 - 1 then do; _error = 'LL_REPRESENTATION_LIMIT: target work balance'; return; end; work = work - resource_debit
+          if (0 > work) then do
+            if lllimits..admit('lltarget.work',work,0) = 0 then do; _error = 'LL_RESOURCE_LIMIT: target.metadata work'; return; end
+          end
           if slotfn[k] = fn & slotbank[k] = bank & slotindex[k] = index then found = 1
         end
         if found = 0 then do; _error = 'LL_TARGET_METADATA: TRACE register has no storage descriptor'; return; end
       end
     end
     do j = 1 to item.operands()
-      work = work - 1
-      if work < 0 then do; _error = 'LL_RESOURCE_LIMIT: target.validation work'; return; end
+      resource_debit = 1; if resource_debit < 0 | work < resource_debit - 9223372036854775807 - 1 then do; _error = 'LL_REPRESENTATION_LIMIT: target work balance'; return; end; work = work - resource_debit
+      if (0 > work) then do
+        if lllimits..admit('lltarget.work',work,0) = 0 then do; _error = 'LL_RESOURCE_LIMIT: target.validation work'; return; end
+      end
       field = item.operand(j)
       signature = signature || field.kind()
       if field.kind() = 'R' then do
@@ -2751,18 +2852,24 @@ preparemodule: procedure = .void
         if _error <> '' then return
       end
       if wordpos(field.kind(),'F D C B') > 0 then do
-        work = work - field.length()
-        if work < 0 then do; _error = 'LL_RESOURCE_LIMIT: target.literal work'; return; end
+        resource_debit = (field.length()); if resource_debit < 0 | work < resource_debit - 9223372036854775807 - 1 then do; _error = 'LL_REPRESENTATION_LIMIT: target work balance'; return; end; work = work - resource_debit
+        if (0 > work) then do
+          if lllimits..admit('lltarget.work',work,0) = 0 then do; _error = 'LL_RESOURCE_LIMIT: target.literal work'; return; end
+        end
         if literalerror(field.kind(),field.bytes()) <> '' then _error = 'LL_TARGET_LITERAL: invalid spelling'
         if _error <> '' then return
       end
       if item.kind() = 'instruction' & field.kind() = 'P' then do
-        work = work - _records[0]
-        if work < 0 then do; _error = 'LL_RESOURCE_LIMIT: target.binding work'; return; end
+        resource_debit = (_records[0]); if resource_debit < 0 | work < resource_debit - 9223372036854775807 - 1 then do; _error = 'LL_REPRESENTATION_LIMIT: target work balance'; return; end; work = work - resource_debit
+        if (0 > work) then do
+          if lllimits..admit('lltarget.work',work,0) = 0 then do; _error = 'LL_RESOURCE_LIMIT: target.binding work'; return; end
+        end
         found = qualifiedprocedure(field.text()) | findprocedure(graph_ref,reference _headers,field.text()) > 0
         do k = 1 to _records[0] while found = 0
-          work = work - 1
-          if work < 0 then do; _error = 'LL_RESOURCE_LIMIT: target.binding work'; return; end
+          resource_debit = 1; if resource_debit < 0 | work < resource_debit - 9223372036854775807 - 1 then do; _error = 'LL_REPRESENTATION_LIMIT: target work balance'; return; end; work = work - resource_debit
+          if (0 > work) then do
+            if lllimits..admit('lltarget.work',work,0) = 0 then do; _error = 'LL_RESOURCE_LIMIT: target.binding work'; return; end
+          end
           declaration = .record(graph_ref,_records[k])
           if declaration.kind() = '.import' & declaration.operands() > 0 then do
             imported = declaration.operand(1); found = imported.text() == field.text()
@@ -2783,14 +2890,21 @@ preparemodule: procedure = .void
   end
   _inline = .inlineindex(graph_ref,records_ref,work)
   if _inline.error() <> '' then do; _error = _inline.error(); return; end
-  work = work - _inline.usedwork()
+  work = lllimits..remaining(work,_inline.usedwork())
   _cold = .coldindex(graph_ref,records_ref,_inline,_globals,work)
   if _cold.error() <> '' then do; _error = _cold.error(); return; end
-  work = work - _cold.usedwork()
+  work = lllimits..remaining(work,_cold.usedwork())
   _cfg = .cfgcheck()
   call _cfg.prepare(graph_ref,records_ref,work,_inline)
   if _cfg.error() <> '' then _error = _cfg.error()
-  else _validationwork = initialwork - work + _cfg.usedwork()
+  else do
+    if work < 0 then do
+      if initialwork > 9223372036854775807 + work then do; _error = 'LL_REPRESENTATION_LIMIT: target validation usage'; return; end
+    end
+    _validationwork = initialwork - work
+    if _cfg.usedwork() < 0 | _cfg.usedwork() > 9223372036854775807 - _validationwork then do; _error = 'LL_REPRESENTATION_LIMIT: target validation usage'; return; end
+    _validationwork = _validationwork + _cfg.usedwork()
+  end
   on signal as problem
     if _error = '' then _error = 'LL_TARGET_INVALID: ' || problem.name() || ': ' || problem.message()
   end
@@ -2843,6 +2957,7 @@ module: class
     return 'invalid'
   validationwork: method = .int
     call prepare()
+    if _error <> '' then return max(0,_validationwork)
     return _validationwork
   identity: method = .int
     call prepare()

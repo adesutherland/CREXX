@@ -34,7 +34,7 @@ plan: class
     end
     _attempted = 1
     _ownerid = ownerid; _worklimit = work; _bytelimit = bytes
-    if work < 1 | bytes < 1 then do; call fail(2,'LL_RESOURCE_LIMIT: positive record-plan allowances required'); return; end
+    if lllimits..allowance(work) = 0 | lllimits..allowance(bytes) = 0 then do; call fail(2,'LL_RESOURCE_LIMIT: positive record-plan allowances required'); return; end
     if <refvalid>(layout_ref) = 0 | <refvalid>(schema_ref) = 0 | ownerid < 1 then do; call fail(1,'LL_RECORD_PLAN: missing grammar/schema snapshot'); return; end
     layout = dereference layout_ref; contract = dereference schema_ref
     if ?limits = 0 then limits = .lllimits..policy.artifact(layout.nonterminals() - 1)
@@ -178,9 +178,20 @@ plan: class
     return
   take: method = .int
     arg work = .int, bytes = .int
+    policy_guard1 = .int; policy_guard2 = .int
     if _status <> 0 then return 0
-    if work < 0 | bytes < 0 | work > _worklimit - _work | bytes > _bytelimit - _bytes then do
-      call fail(2,'LL_RESOURCE_LIMIT: record-plan preparation'); return 0
+    policy_guard1 = 0
+    if (_work) >= 0 & (work) >= 0 & (1) >= 1 then do
+      if (work) <= (9223372036854775807 - (_work)) <idiv> (1) then policy_guard1 = (_work) + (work) * (1) <= (_worklimit)
+    end
+    policy_guard2 = 0
+    if (_bytes) >= 0 & (bytes) >= 0 & (1) >= 1 then do
+      if (bytes) <= (9223372036854775807 - (_bytes)) <idiv> (1) then policy_guard2 = (_bytes) + (bytes) * (1) <= (_bytelimit)
+    end
+    if policy_guard1 = 0 | policy_guard2 = 0 then do
+      if lllimits..admit('record.plan.work',_worklimit,_work,work) = 0 | lllimits..admit('record.plan.bytes',_bytelimit,_bytes,bytes) = 0 then do
+        call fail(2,'LL_RESOURCE_LIMIT: record-plan preparation'); return 0
+      end
     end
     _work = _work + work; _bytes = _bytes + bytes
     return 1

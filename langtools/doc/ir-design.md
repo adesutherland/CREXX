@@ -232,7 +232,9 @@ refused exits restore that cursor, without copying the arena. Frame growth and
 scheduling/resumption debit the same work/storage owner before use. Long
 component histories therefore do not consume recursive call depth.
 Storage, truth and their mixed helper reentry retain the explicit 1024-depth
-guard and charged scratch high-water. Storage
+guard in strict calls. An advisory tool scope warns at that threshold and
+continues complete resolution; scratch high-water remains dynamically charged,
+cycle handling is unchanged and actual signed depth overflow still rejects. Storage
 support and COPY/PHI proof traversals are generation-marked and bounded. Public
 queries and publication validate the exact frozen index; private numeric cache
 primitives do not repeatedly validate its module/profile. `tighten` only lowers

@@ -364,9 +364,12 @@ scanner: class
           byte = <at..u8>(cursor) _source
           cls = dfa.classof(byte)
           if cls < 0 then leave
+          if _steps = 9223372036854775807 then do; _status = 2; _error = 'LL_REPRESENTATION_LIMIT: scanner work'; return _status; end
           _steps = _steps + 1
           if _steps > _fuel then do
-            _status = 2; _error = lllimits..describe('scan.work',_fuel,_steps); return _status
+            if lllimits..admit('lexer.scan.work',_fuel,_steps) = 0 then do
+              _status = 2; _error = lllimits..describe('scan.work',_fuel,_steps); return _status
+            end
           end
           state = dfa.target(state,cls)
           if state = 0 then leave
@@ -421,9 +424,12 @@ scanner: class
         kind = dfa.kind(state); finish = -1
         if kind <> 0 then finish = at
         if cls >= 0 then do
+          if _steps = 9223372036854775807 then do; _status = 2; _error = 'LL_REPRESENTATION_LIMIT: scanner work'; return; end
           _steps = _steps + 1
           if _steps > _fuel then do
-            _status = 2; _error = lllimits..describe('scan.work',_fuel,_steps); return
+            if lllimits..admit('lexer.scan.work',_fuel,_steps) = 0 then do
+              _status = 2; _error = lllimits..describe('scan.work',_fuel,_steps); return
+            end
           end
           target = dfa.target(state,cls)
           if target > 0 then do

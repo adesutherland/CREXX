@@ -531,9 +531,12 @@ processor: class
   tick: method = .int
     arg at = .int
     if _status <> 0 then return 0
+    if _work = 9223372036854775807 then do; _status = 2; _error = 'LL_REPRESENTATION_LIMIT: comment work'; return 0; end
     _work = _work + 1
     if _work > _fuel then do
-      _status = 2; _offset = at; _error = lllimits..describe('scan.work',_fuel,_work); return 0
+      if lllimits..admit('comments.scan.work',_fuel,_work) = 0 then do
+        _status = 2; _offset = at; _error = lllimits..describe('scan.work',_fuel,_work); return 0
+      end
     end
     return 1
   /** Reserve new cache construction/copy work before allocation or traversal.
@@ -545,7 +548,7 @@ processor: class
       _status = 2; _offset = at; _error = lllimits..describe('scan.work',_fuel,0); return 0
     end
     if width = 0 then return 1
-    if count > (_fuel - _work) <idiv> width then do
+    if lllimits..admit('comments.scan.work',_fuel,_work,count,width) = 0 then do
       required = 0
       if count <= (9223372036854775807 - _work) <idiv> width then required = _work + count * width
       _status = 2; _offset = at; _error = lllimits..describe('scan.work',_fuel,required); return 0
@@ -706,9 +709,12 @@ processor: class
     do group = 1 to _groupcount; ends[group] = 0; end
     do while at < extent & _status = 0
       /* The ordinary-byte path uses scalar counters and direct dispatch reads. */
+      if _work = 9223372036854775807 then do; _status = 2; _error = 'LL_REPRESENTATION_LIMIT: comment work'; return _status; end
       _work = _work + 1
       if _work > _fuel then do
-        _status = 2; _offset = at; _error = lllimits..describe('scan.work',_fuel,_work); return _status
+        if lllimits..admit('comments.scan.work',_fuel,_work) = 0 then do
+          _status = 2; _offset = at; _error = lllimits..describe('scan.work',_fuel,_work); return _status
+        end
       end
       byte = <at..u8>(at) _input
       entry = _openerheads[byte + 1]; starting = <at..u8>(byte) _startunion

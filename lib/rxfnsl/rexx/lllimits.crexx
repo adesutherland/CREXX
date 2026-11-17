@@ -1,7 +1,97 @@
 /* cREXX License (MIT). Host resource policy, separate from grammar meaning. */
 options levelb
-namespace lllimits expose policy describe names
+namespace lllimits expose policy describe names beginpolicy endpolicy advisory allowance admit remaining
 import rxfnsb
+
+policystate: initialiser expose _policydepth _policymodes _policywarned
+  _policydepth = 0; _policymodes = .int[]; _policywarned = .stem()
+  return
+
+/** Select a synchronous tool policy in this worker's module instance.
+ * Nested scopes share the outer request's warning inventory. The caller
+ * closes the returned token, in LIFO order, after all lazy owners settle.
+ * Direct library requests remain strict outside an advisory scope.
+ * @param warn 1 continues after policy thresholds; 0 selects strict policy.
+ * @return Token passed to endpolicy on both normal and signal exits.
+ */
+beginpolicy: procedure = .int expose _policydepth _policymodes _policywarned
+  arg warn = 1
+  if warn <> 0 & warn <> 1 then do
+    assembler signal 'ERROR','LL_RESOURCE_POLICY: mode must be 0 or 1'
+    return 0
+  end
+  if _policydepth = 9223372036854775807 then do
+    assembler signal 'ERROR','LL_RESOURCE_POLICY: scope depth overflow'
+    return 0
+  end
+  if _policydepth = 0 then _policywarned = .stem()
+  _policydepth = _policydepth + 1; _policymodes[_policydepth] = warn
+  return _policydepth
+
+/** Restore the enclosing synchronous policy; never reset an owner counter. */
+endpolicy: procedure = .void expose _policydepth _policymodes _policywarned
+  arg token = .int
+  if token < 1 | token <> _policydepth then do
+    assembler signal 'ERROR','LL_RESOURCE_POLICY: scopes must close in LIFO order'
+    return
+  end
+  _policydepth = _policydepth - 1
+  if _policydepth = 0 then _policywarned = .stem()
+  return
+
+/** Whether the current synchronous scope treats resource policy as advice. */
+advisory: procedure = .int expose _policydepth _policymodes
+  if _policydepth = 0 then return 0
+  return _policymodes[_policydepth]
+
+/** Only derived child balances may be exhausted within an advisory scope.
+ * User configuration and requested dimensions keep their positive checks.
+ */
+allowance: procedure = .int
+  arg value = .int
+  if value > 0 then return 1
+  return advisory()
+
+/** Preserve a parent's exact signed remaining allowance at a child handoff.
+ * This is checked arithmetic, not a fresh allowance or a counter update.
+ */
+remaining: procedure = .int
+  arg limit = .int, used = .int
+  if used < 0 then do
+    assembler signal 'ERROR','LL_REPRESENTATION_LIMIT: negative resource usage'
+    return 0
+  end
+  if limit < used - 9223372036854775807 - 1 then do
+    assembler signal 'ERROR','LL_REPRESENTATION_LIMIT: resource balance underflow'
+    return 0
+  end
+  return limit - used
+
+/** Check one existing owner's prospective cumulative usage before allocation.
+ * Invalid dimensions and signed overflow always refuse. Policy crossings
+ * warn once per name in an advisory request and leave all counters untouched.
+ * A signed limit may be a parent's exhausted remaining allowance; it is not
+ * replaced, floored or replenished. The warning reports that owner allowance,
+ * never resident memory or an invented whole-request sum.
+ * @param name Stable owner/phase and metric, for example target.finish.bytes.
+ * @param limit Owner's original or derived remaining policy allowance.
+ * @param used Existing nonnegative cumulative owner usage.
+ * @param count Additional nonnegative reservation count.
+ * @param width Positive reservation width.
+ * @return 1 admits checked work; 0 retains strict or hard-size refusal.
+ */
+admit: procedure = .int expose _policywarned
+  arg name = .string, limit = .int, used = .int, count = 0, width = 1
+  if used < 0 | count < 0 | width < 1 then return 0
+  if count > (9223372036854775807 - used) <idiv> width then return 0
+  observed = used + count * width
+  if observed <= limit then return 1
+  if advisory() = 0 then return 0
+  if _policywarned.get(name) == '' then do
+    call _policywarned.set(name,'1')
+    call lineout 'stderr','LL_RESOURCE_WARNING|phase_metric=' || name || '|threshold=' || limit || '|used=' || used || '|count=' || count || '|width=' || width || '|observed=' || observed || '|basis=owner_allowance|action=continue'
+  end
+  return 1
 
 /** A resource outcome is separate from syntax rejection. A zero required
  * count means only that the budget is insufficient; do not invent a count

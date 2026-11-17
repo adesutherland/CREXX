@@ -626,9 +626,15 @@ are recorded here or appeared in the completed programme ledger:
   shared source/TRACE repair removes per-capture whole-source copies and diagnostic
   TRACE proof obligations. Optimized diagnostic metadata may change; source/control
   provenance and actual program effects remain binding. Numeric 0/1/2 meanings
-  and ordinary allowances remain unchanged; larger
-  actual-tool jobs name finite parser/admission/module caps without retries or
-  per-procedure resets. The approved shared typed-table adapter is qualified
+  remain unchanged. Adrian has selected the plan's `BUD-AC01–03` policy repair:
+  ordinary tool requests print deduplicated warnings and continue beyond
+  estimated work/logical-byte thresholds, while retaining complete validation,
+  real arithmetic/representation limits and explicitly strict bounded calls.
+  Implementation and selected functional/source qualification are complete;
+  the reviewed increment is qualified for local delivery while the actual-module
+  build remains open. Counters retain their owning
+  accounting conventions, without hidden retries, cap refills or partial-proof
+  success. The approved shared typed-table adapter is qualified
   for the selected normal Debug/rxbvm scope: declared case/miss CFG and symbolic
   reconstruction feed OFF encoding, while raw packed addresses retain
   whole-module layout. The coherent SHRUG/state repairs have selected source,
@@ -639,15 +645,15 @@ are recorded here or appeared in the completed programme ledger:
   commits. Adrian now selects one coherent current 64-module Gen1 worker,
   independent G controls and a representative Gen2 request over the identical
   frozen original RXAS. Older partial outputs are comparison inputs, not mixed
-  into that worker. The combined stream/tree repairs require refreshing thirteen
-  completed layout consumers; other current completed outputs remain conditional
-  compatibility candidates. Label incremental reuse explicitly rather than
+  into that worker. The current source/inline audit in the authoritative plan
+  includes the combined stream/tree and advisory-policy refresh closure; retain
+  its verified compatible outputs. Label incremental reuse explicitly rather than
   claiming an all-module same-producer timing run. Obtain a fresh packed-G0
   baseline for the representative Gen2 comparison. Compare complete output and public accounting before
   interpreting process-time gain. The full 66-module two-generation/profile
   checkpoint and CIR-BAC03/04 remain open. Distinguish FAST1/aggregate-copy/rich
   modes and generation preparation from generated-worker performance; matched
-  inputs, settings, provider controls and unchanged allowances remain binding.
+  inputs, settings, provider controls and matched resource policies remain binding.
   This is no B frontend/self-hosting, general speedup,
   default-unification, platform or production-replacement claim. The authoritative
   plan retains acceptance and local-delivery status; no raw result archive is
