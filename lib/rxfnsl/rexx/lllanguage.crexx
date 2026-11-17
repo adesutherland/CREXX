@@ -846,7 +846,7 @@ recordkey: procedure = .binary
     first = frozenfirst(source_ref,ids[i],1); size = frozenfirst(source_ref,ids[i],1,1)
     if first < 164 | size < 1 | size > extent - first then do; call llprepared..reject(3,'canonical pairing section extent'); return absent; end
     if budget.take(size) = 0 then do; call llprepared..reject(4,budget.error()); return absent; end
-    part = binsubstr(data,first + 1,size)
+    part = (<at..binary>(first,size) data)
     call output.binary(part)
   end
   if output.status() <> 0 then do; call llprepared..reject(output.status(),output.error()); return absent; end
