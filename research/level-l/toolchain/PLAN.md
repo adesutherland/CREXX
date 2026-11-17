@@ -3741,7 +3741,15 @@ from time saved by running them. Reuse the checkout and this plan.
    Splitting the latter preserves the unsplit ordinary consumer's output and
    accounting. Compare OFF, FAST1 and all six rich groups followed by physical
    level 2 using the same dependencies. The rich engines are alternatives.
-   Enabled groups can leave every instruction in a procedure unchanged.
+   The whole frozen reader also qualifies against its same-vintage G0
+   companions. Older generated callers can contain inlined private stream
+   field offsets. Matching public signatures alone cannot qualify a mixed
+   package. The native original and both generated readers must recover the
+   handwritten procedure, record count and literal before comparing the
+   complete CLI image, accounting and the execution of its assembled program.
+   In both run orders the all-pass reader removes four branches while the
+   actual CLI build time stays level with FAST1. The generated operand
+   pack, unpack and byte-access loops retain the same decoded instructions.
    The maintained getter and writeback cases exercise actual aggregate edits.
    Alias, independence, handler, invalid-input and SHRUG controls cover their
    corresponding retention and failure duties.
@@ -3812,19 +3820,26 @@ arena, including through a previously inlined getter. A declaration, raw
 exposure, missing evidence or an owner mismatch keeps the original ordered
 lookup on either handle. Table operands, symbol precedence, malformed failures
 and final validation retain their owners. Multiple body handles, raw edits
-from a precompiled caller, name collisions, late declarations and a complete
-all-pass `llcore` build qualify this change.
+from a precompiled caller, name collisions and late declarations qualify the
+binding contract. Complete all-pass builds of `llcore` and the frozen
+`llrxasinput` preserve rich text, physical images and physical ledgers while
+reducing preparation time.
 
 **CIR-PRACT-AGDISC — discover aggregate-copy candidates before solving.**
 Physical level 2 on the real assembler input prepares storage histories for
 whole procedures and then retains every copy. The current proof needs a
 private local snapshot and a later binding that extends its family of views
-before a mandatory barrier. Determine whether those conditions can be met
-from the immutable physical rows and the existing catalogue. Include ordinary
-pointer links and compound binding recipes. An ambiguous match goes to the
-existing proof. Measure the cost on the same rich checkpoint, retain the
-independent getter and writeback shapes and qualify any change to reported
-resource use. Generated-worker value remains open under CIR-PRACT-03.
+before a mandatory barrier. The proof includes a child register's first
+subsequent explicit use, even when that use resets its binding. If reaching
+that use crosses a mandatory barrier, the proof cannot admit the window.
+Check these conditions from the immutable physical rows and existing catalogue,
+including ordinary pointer links and compound binding recipes. Keep discovery
+storage bounded. A hash collision or an ambiguous use goes to the existing
+proof. The frozen reader qualifies with the same rich checkpoint and final
+binary. The prefilter cuts physical assembly time and its own work and byte
+receipts. Independent getter, writeback, ordinary-link, colliding-register
+and mandatory-barrier controls preserve the proof boundary. Generated-worker
+value remains open under CIR-PRACT-03.
 
 **CIR-PRACT-AST — repeated schema lookup during projection.** The raw tree
 owns labels as text. A projection resolves each spelling through its schema,
