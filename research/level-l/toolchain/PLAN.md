@@ -3701,35 +3701,66 @@ one-call controls retain exact demand and capture. The maintained activation
 ABI graph covers admission and recursive, unknown-profile and phase refusals.
 Emitted RXAS uses direct inventory accesses with the same per-row debit before
 fetch. Completed freeze work drops by the excluded row count on each admitted
-graph. The per-invocation procedure-count fee still applies. The comparison
-establishes traversal work avoided; whole-request CPU attribution remains open.
-The checked flow input and provider are ready for the checkpointed worker.
-Completed compatible Gen1 images remain reusable; the separate VALUE-state
-reference-helper copies remain unselected.
+graph. The per-invocation procedure-count fee still applies. This improvement
+applies to consumers that request callee entry observations. The selected
+unlinked rich cleanup builds canonical projected flow with observation disabled
+and requests no lazy entry-coverage replay. Its cost therefore has a different
+cause. The separate VALUE-state reference-helper copies remain unselected.
 
-**Execution paused for session restart at Adrian's request.** Preserve the
-qualified current Gen1 images, compatible originals, frozen old diagnostic
-closure, current warning-scan selection and isolated link/comparison recipes.
-The next session must reconcile those inputs and the pending diagnostic above,
-then continue the remaining module cells without restarting completed work.
-Full Gen1, the representative Gen2 comparison and CIR-BAC03/04 remain open.
-The requested next-session allocation is Astra 6.2 for design and hard diagnosis,
-and Sol 6.2 for implementation, builds and tests, using xhigh or Ultra as
-appropriate. Warning-guided diagnosis remains selected; improvements to the
-warning tool should follow the observed limits and a concrete reviewed scope,
-not an automatic new analysis/proof framework.
+**The four-group generation run is stopped at Adrian's direction.** The
+checked flow source and provider passed their local controls. Preserve the
+57 qualified images, the frozen G0 closure and original sources. Neither the
+generated worker nor its Gen2 gain was established. The broader CIR-BAC03/04
+criteria remain open. The selected successor below uses bounded actual modules.
 
-Current Gen1 is incomplete. Completed modules and frozen inputs remain available;
-no complete generated worker or Gen2 result is established. Token and raw-tree
-packing repairs have their selected qualification. The advisory policy passes
-the former target-finalization refusal and the flow request completes rich
-cleanup, but it still has no complete image: the external cumulative-swap-only
-guard terminated physical assembly. That stop establishes neither an allocation
-failure nor a natural assembly outcome. The scheduler rule is corrected and the
-optional rich checkpoint is qualified for continuation. Preserve completed
-images and resume only unfinished or actually affected cells, with current
-host-memory protection. The distinct catalogue-literal defect is repaired below;
-it is not the established cause of the remaining flow cost.
+The checked target's initial validation has a separate cost for imported
+procedure operands. After local header lookup misses, each ordinary imported
+operand scans the module's records up to its declaration. Generated flow has
+many such operands and emits imports after its executable bodies. An
+equal-body control that swaps two import declarations confirms that the extra
+visits scale with the called import's record ordinal, independently of the
+unchanged per-operand work precharge. The lookup belongs to `lltarget` binding
+validation. Any repair must preserve local, qualified and imported acceptance,
+missing-name rejection, and strict and advisory accounting under the owning
+contracts.
+
+**CIR-BSTEP04 successor — practical all-optimisation cost and benefit.**
+Adrian selects a repeatable small actual-tool panel before any further corpus
+generation. Use the local product commit `3a81bc5c0` and retained matching
+G0 tools as the recoverable pre-edit baseline. Preserve the unrelated inliner
+work. The purpose is to make the expensive optimisations practical and
+demonstrate that their generated code materially improves an actual
+`llrxas` build workload. Separate the cost of building the improved tools
+from time saved by running them. Reuse the checkout and this plan.
+
+1. **CIR-PRACT-01 — baseline and coverage, open.** Use small actual modules
+   with known dependencies and directly exercised consumers. Identify a
+   measured hot owner as well as small edit/build controls. Map real coverage
+   of value/control, layout, dead, copies, assignment and physical legacy and
+   aggregate-copy families. Supplement gaps with maintained SHRUG, copy
+   independence, handler, invalid-input and same-output controls. Compare
+   ordinary encoding and the full compatible composition on the same frozen
+   source and provider closure. The rich engines are alternative producers.
+2. **CIR-PRACT-02 — algorithm cost and repair, open.** For a principal
+   measured cost, identify the required observable, source and RXAS, input
+   geometry, visits/copies, and asymptotic cost. Use time profiles, the VM
+   value-operation census, structural warnings and fixed-input experiments
+   where they distinguish causes. Compare with established sparse dataflow,
+   indexed symbol resolution and analysis invalidation practice. Apply accepted
+   SHRUGs before extending proof. Identify opcode or catalogue simplifications
+   at their semantic owner; a change of observable VM/ISA semantics retains
+   its decision gate. For initial P validation, index exact local/import
+   membership during checked construction, keep qualified and missing-name
+   semantics, and fund index operations in lieu of eliminated row visits.
+3. **CIR-PRACT-03 — end-to-end value, open.** Qualify the affected contracts
+   and generated instructions. Measure the unchanged actual-module job on the
+   old and repaired producer with matching options. Separately build and run
+   the selected generated library/tool code on an actual assembler workload,
+   verifying independent observable output, image/ledger equivalence where
+   required, dynamic copy/call effects and ordinary elapsed time. Attribute
+   differences to the changed algorithm or pass; a static instruction count,
+   isolated lookup speedup or successful assembly alone cannot close this
+   criterion. Keep the full corpus and release qualification distinct.
 
 **Qualified diagnosis — large grammar literals.** The earlier `llrxasgrammar`
 attempt reached its external wall guard without a complete image or evidence
@@ -4062,12 +4093,10 @@ restart, larger cap, product deadline or full-criterion completion is implied.
 | **TREE-STEP02 — done** | Owner and maintained controls pass coherent source/emitted review, exact closure rebuild and selected normal stream/parser/AST checks. Depends STEP01; serves TREE-AC01/02. |
 | **TREE-STEP03 — done for the tree repair** | Full failing-input request establishes the repaired tree path and separate target-finalization refusal; selected code, docs and continuation limits are qualified for local delivery. The unbuilt-module pass continues before affected output refreshes. Depends STEP02; serves TREE-AC03/04. |
 
-**Selected sequence after Gen2.** Adrian wants the current Gen2 timings before
-considering a third generation with all compatible optimization passes,
-including physical level-2 aggregate-copy optimization. Generation numbers are
-not optimization levels: the current rich cleanup followed by OFF assembly
-does not invoke that physical level-2 pass. Gen3 composition and execution are
-not selected yet; keep the current frozen producer and comparison unchanged.
+**Generation scope.** The stopped four-group run used rich cleanup followed
+by OFF encoding. The CIR-BSTEP04 successor tests all compatible rich and
+physical passes directly on its small actual-tool panel. The larger third
+generation and corpus-wide comparison remain unselected.
 
 **LLRXAS-WARN-01 — advisory performance warnings; implementation selected.**
 Adrian requests a quicker way to identify expensive source shapes and explicitly
