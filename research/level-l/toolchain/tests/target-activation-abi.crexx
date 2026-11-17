@@ -216,7 +216,7 @@ entrydemands: procedure = .int
 voidactualdemand: procedure = .int
   arg mode = 0
   failures = 0; ignored = .int; i = .int; found = .int; borrowedread = .int; opaqueeffect = .int; intrinsic = .int; hostpossible = .int
-  action = .lltargettransfer..action
+  action = .lltargettransfer..action; instruction = .lltargettransfer..instruction
   draft = .lltarget..draft('entry.void.actual.' || mode,'fixture:entry.void.actual',0)
   at = draft.synthetic('discarded results retain borrowed actual observations')
   root = draft.procedure('main',2,at); fields = .object[]; empty = .object[]
@@ -253,8 +253,14 @@ voidactualdemand: procedure = .int
   coverage = flow.entrycoverage(source.procedureid('main'))
   failures = failures + check(flow.status() = 'ok','void borrowed-actual demand flow builds')
   if flow.status() <> 'ok' then do; say flow.reason(); return failures; end
+  if mode = 1 then do
+    instruction = profile.instruction(borrowedread)
+    failures = failures + check(instruction.references() = 0 & instruction.actions() = 0,'diagnostic actual TRACE creates no canonical value or ownership observation')
+    failures = failures + check(coverage.complete() & coverage.demands() = 0 & coverage.unresolved() = 0 & cfg.localcomplete(source.procedureid('leaf')),'diagnostic actual TRACE cannot project a dirty caller demand: ' || coverage.reason())
+    return failures
+  end
   captured = flow.captureargument(called,1); incoming = flow.captureat(called,'r',0)
-  failures = failures + check(captured.status() = 'ok' & incoming.status() = 'ok' & captured.active() = incoming.active() & captured.slotidentity() = incoming.slotidentity(),'instruction/metadata/opaque controls share the exact captured caller actual ' || mode)
+  failures = failures + check(captured.status() = 'ok' & incoming.status() = 'ok' & captured.active() = incoming.active() & captured.slotidentity() = incoming.slotidentity(),'instruction/opaque controls share the exact captured caller actual ' || mode)
   borrowed = flow.resourceat(borrowedread,'a',1)
   failures = failures + check(borrowed.referenceabsent() = 0 & borrowed.nativeabsent() = 0,'borrowed actual never receives an owned entry resource-absence seed')
   do i = 1 to coverage.demands()
@@ -272,7 +278,7 @@ voidactualdemand: procedure = .int
     failures = failures + check(coverage.complete() & coverage.demands() = 1 & found,'SAY observes the borrowed actual before its separate host callback: ' || coverage.reason() || '/complete=' || coverage.complete() || '/demands=' || coverage.demands())
     failures = failures + check(flow.complete(source.procedureid('main'),'entry-normalization'),'complete intrinsic SAY input footprint permits the exact earlier entry demand despite its later callback')
   end
-  else failures = failures + check(coverage.complete() & coverage.demands() = 1 & found & cfg.localcomplete(source.procedureid('leaf')),'closed scalar/metadata callee projects the exact dirty borrowed-actual demand ' || mode || ': ' || coverage.reason())
+  else failures = failures + check(coverage.complete() & coverage.demands() = 1 & found & cfg.localcomplete(source.procedureid('leaf')),'closed scalar callee projects the exact dirty borrowed-actual demand ' || mode || ': ' || coverage.reason())
   return failures
 
 /** Fixed actual pointers are sampled by RXVM_FIXED_CALL_BODY before any
@@ -365,7 +371,7 @@ callintrinsiccoverage: procedure = .int
     incoming = flow.captureargument(called,1); named = flow.captureat(called,'r',0)
     failures = failures + check(incoming.status() = 'ok' & named.status() = 'ok' & incoming.active() = named.active() & incoming.slotidentity() = named.slotidentity(),'fixed invocation transports its early captured actual pointer')
   end
-  else if mode = 1 | mode = 5 then failures = failures + check(coverage.complete() & coverage.demands() = 0 & cfg.localcomplete(source.procedureid('leaf')),'closed read-free callee has complete empty intrinsic demands ' || mode || ': ' || coverage.reason())
+  else if mode = 1 | mode = 4 | mode = 5 then failures = failures + check(coverage.complete() & coverage.demands() = 0 & coverage.unresolved() = 0 & coverage.dependencies() = 0 & cfg.localcomplete(source.procedureid('leaf')),'closed read-free callee has complete empty intrinsic demands ' || mode || ': ' || coverage.reason())
   else failures = failures + check(coverage.complete() = 0 & coverage.unresolved(),'unproved target/count/preparation/return/recursion/footprint/phase remains unresolved ' || mode || ': ' || coverage.reason())
   if mode = 0 | mode = 1 | mode = 5 then do
     instruction = profile.instruction(called)
@@ -533,6 +539,7 @@ dependencyblocked: procedure = .int
  * by the leaf owning that origin. Extraction readiness is not discharge. */
 entrydependencies: procedure = .int
   failures = 0; ignored = .int; i = .int; found = .int; checkpoint = .int; integer = .int
+  canonicaldemand = .lltargetflow..entryread; canonicaldomain = .lltargettransfer..domain
   draft = .lltarget..draft('entry.dependencies','fixture:entry.dependencies',0)
   at = draft.synthetic('dirty return origin requires its direct procedure owner')
   root = draft.procedure('main',2,at); fields = .object[]; empty = .object[]
@@ -612,8 +619,18 @@ entrydependencies: procedure = .int
   end
   canonicalcoverage = canonicalflow.entrycoverage(callerid)
   sourcecopy = canonicalflow.abicallbackat(returned)
+  canonicalleafcoverage = canonicalflow.entrycoverage(leafid)
   failures = failures + check(checkpoint = 0,'canonical result cleanup does not manufacture a Rexx callback')
-  failures = failures + check(sourcecopy.intrinsicstatus() == 'proved' & sourcecopy.intrinsicpossible() = 0 & canonicalcoverage.complete() = 0 & canonicalcoverage.unresolved() & canonicalcoverage.reason() == 'target.flow.entry.demand.unproved','transparent RETURN has no intrinsic callback; the real dirty-entry demand remains unresolved')
+  failures = failures + check(sourcecopy.intrinsicstatus() == 'proved' & sourcecopy.intrinsicpossible() = 0,'transparent RETURN has no intrinsic callback')
+  /* Complete extraction retains the normalization duty at its real owner;
+   * it does not turn a foreign dirty result into a clean caller-local value. */
+  failures = failures + check(canonicalcoverage.complete() & canonicalcoverage.demands() = 0 & canonicalcoverage.unresolved() = 0 & canonicalcoverage.dependencies() = 1,'canonical caller retains one exact dirty-return owner dependency')
+  if canonicalcoverage.dependencies() = 1 then failures = failures + check(canonicalcoverage.dependency(1) = leafid,'canonical dirty-return dependency names its leaf owner')
+  failures = failures + check(canonicalleafcoverage.complete() & canonicalleafcoverage.unresolved() = 0 & canonicalleafcoverage.demands() = 1 & canonicalleafcoverage.dependencies() = 0,'canonical leaf retains its one dirty return demand')
+  if canonicalleafcoverage.demands() = 1 then do
+    canonicaldemand = canonicalleafcoverage.demand(1); canonicaldomain = canonical.domain(canonicaldemand.domain())
+    failures = failures + check(canonicaldemand.operation() = returned & canonicaldemand.ownedindex() = 0 & canonicaldomain.kind() = 'component' & canonicaldomain.nativebit() = catalog.componentmask('I'),'canonical dirty witness is the leaf RET integer at owned r0')
+  end
   flow = .lltargetflow..analysis(reference source,reference profile,reference cfg); ignoredstatus = flow.status()
   failures = failures + check(callercoverage.status() = 'invalid' & dependencyblocked(callercoverage,0) & dependencyblocked(callercoverage,1),'dependency count and IDs expire with the exact flow owner')
   return failures

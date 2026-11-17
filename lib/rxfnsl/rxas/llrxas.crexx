@@ -974,9 +974,6 @@ program: class
     /* This legacy text view does not decode scoped .meta register bindings.
      * Retain identity rather than claiming their uses are absent. */
     if item.kind() = 'opaque' | mnemonic = '.meta' then _identity = 1
-    if item.kind() = 'trace' then do
-      if item.local(6) < 0 then _identity = 1
-    end
     opcode = item.opcode()
     if opcode >= 0 then do
       bits = _catalog.contextreadmask(opcode)
@@ -998,7 +995,6 @@ program: class
       v = item.local(i)
       if v < 0 then iterate
       if v >= _virtual then do; _error = 'LL_RXAS_RECORD: local outside virtual frame'; return; end
-      if item.kind() = 'trace' then call pin(v)
       if opcode >= 0 then do
         /* Cell identity, flags and failure-visible writes are never scalar kills. */
         if _catalog.field(opcode,4) <> '0' | _catalog.field(opcode,15) <> '0' then call pin(v)
@@ -1070,7 +1066,8 @@ program: class
     do i = 1 to _records[0]
       item = _records[i] as .instruction; opcode = item.opcode()
       refs = empty; reads = empty; writes = empty; kills = empty; observations = empty
-      do j = 1 to item.operands()
+      /* Diagnostic values retain their source row, never a cell dependency. */
+      if item.kind() <> 'trace' then do j = 1 to item.operands()
         if _kernel.charge(1) = 0 then leave
         v = item.local(j)
         if v < 0 then iterate
@@ -1083,7 +1080,6 @@ program: class
         if found then iterate
         if _kernel.reserve(1,40) = 0 then leave
         refs[refs[0] + 1] = v
-        if item.kind() = 'trace' then observations[observations[0] + 1] = v
         /* Aggregate all appearances of one local, including source=target. */
         read = 0; write = 0; kill = 0
         do k = 1 to item.operands()
@@ -1134,6 +1130,9 @@ program: class
         n = texts[0] + 1; texts[n] = 'null r' || reset.physical(); origins[n] = reset.origin()
         nextreset = nextreset + 1
       end
+      /* This limited text view preserves authored diagnostics only for the
+       * identity route; optional placement never publishes stale value events. */
+      if reuse <> 0 & item.kind() = 'trace' then iterate
       n = texts[0] + 1; texts[n] = item.render(reference mapping,assigned.locals()); origins[n] = item.origin()
     end
     return .allocation(texts,origins,mapping,assigned.locals(),'')

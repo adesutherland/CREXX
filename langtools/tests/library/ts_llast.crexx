@@ -2,6 +2,7 @@
 options levelb
 import rxfnsb
 import llcore
+import lltree
 import llast
 
 main: procedure = .int
@@ -133,7 +134,7 @@ main: procedure = .int
   root = input.add(5,'pair',0,1,capture,0)
   shared = .llast..tree(input,root,sharedschema)
   failures = failures + check(pos('LL_AST_SHARED',shared.error()) > 0 & shared.root().valid() = 0,'shared children refused')
-  failures = failures + lists() + projectionmemo()
+  failures = failures + lists() + projectionmemo() + textspans()
   say 'ast_failures=' || failures
   return failures
 
@@ -234,3 +235,88 @@ lists: procedure = .int
   end
   failures = failures + check(visits = 2001,'iterative deep walk')
   return failures
+
+
+/* Text fields select their own capture, independently of node provenance. */
+textspans: procedure = .int
+  contract = .llast..schema()
+  ok = contract.mapping('entry','Entry')
+  ok = contract.field('entry','spelling','word','text','one')
+  bytes = '41C3A9005A'x as .binary
+  expected = 'C3A900'x as .string
+  raw = spaninput(bytes,1,4); tree = .llast..tree(raw,raw.size(),contract)
+  failures = check(tree.status() = 0,'source text capture admitted')
+  if tree.status() <> 0 then return failures
+  node = tree.root()
+  failures = failures + check(node.text('spelling') == expected,'Unicode and NUL capture is a field-specific byte span')
+  failures = failures + check(node.start() = 0 & node.finish() = 5 & node.sourcetext() == (bytes as .string),'node provenance remains the enclosing source')
+  value = node.text('spelling'); value = 'changed'
+  failures = failures + check(node.text('spelling') == expected,'text reads return independent values')
+  part = raw.span(1,4); <at..u8>(0) part = 0
+  failures = failures + check(bin2x(raw.span(1,4)) == 'C3A900','raw spans return owned bytes')
+  whole = raw.source(); <at..u8>(0) whole = 0
+  failures = failures + check(bin2x(raw.source()) == '41C3A9005A','whole-source VALUE behavior is unchanged')
+  bytes = 'released' as .binary; raw = .llcore..tree(0)
+  failures = failures + check(node.text('spelling') == expected,'AST text survives raw/source replacement')
+  copied = tree
+  pass = copied.rewrite()
+  do while pass.next(); nop; end
+  carried = pass.finish(); copied = .llast..tree.failed('released input')
+  failures = failures + check(carried.status() = 0 & carried.root().text('spelling') == expected,'unchanged reconstruction owns its carried source text')
+  lowerpass = tree.lower(contract)
+  do while lowerpass.next(); ok = lowerpass.keep(); end
+  lowered = lowerpass.finish()
+  failures = failures + check(lowered.status() = 0 & lowered.root().text('spelling') == expected,'lowering keep carries text without changing spelling')
+  pass = tree.rewrite(); ok = pass.next(); replacement = pass.make('Entry')
+  ok = replacement.settext('spelling',''); ok = pass.replace(replacement)
+  do while pass.next(); nop; end
+  ownedempty = pass.finish()
+  failures = failures + check(ownedempty.status() = 0 & ownedempty.root().text('spelling') == '','owned empty text remains present')
+  pass = tree.rewrite(); ok = pass.next(); replacement = pass.synthetic('Entry',0)
+  ok = replacement.settext('spelling','42'); ok = pass.replace(replacement)
+  do while pass.next(); nop; end
+  generated = pass.finish()
+  failures = failures + check(generated.status() = 0 & generated.root().text('spelling') == '42' & generated.root().sourcetext() == '','synthetic owned text is independent of an empty provenance span')
+  raw = spaninput('abc' as .binary,1,1); empty = .llast..tree(raw,raw.size(),contract)
+  failures = failures + check(empty.status() = 0 & empty.entries() = 2 & empty.root().text('spelling') == '','empty source text remains present at the unchanged entry budget')
+  raw = spaninput('FF41'x as .binary,1,2); uncaptured = .llast..tree(raw,raw.size(),contract)
+  failures = failures + check(uncaptured.status() = 0 & uncaptured.root().text('spelling') == 'A' & bin2x(uncaptured.source()) == 'FF41','invalid uncaptured bytes do not add whole-source validation')
+  invalid = .llast..tree
+  caught = 0
+  do
+    raw = spaninput('FF41'x as .binary,0,1)
+    invalid = .llast..tree(raw,raw.size(),contract)
+  on signal unicode_error
+    caught = 1
+  end
+  failures = failures + check(caught,'invalid captured UTF8 still fails during construction')
+  caught = 0
+  do
+    raw = spaninput('C3A9'x as .binary,0,1)
+    invalid = .llast..tree(raw,raw.size(),contract)
+  on signal unicode_error
+    caught = 1
+  end
+  failures = failures + check(caught,'a split codepoint still fails during construction')
+  raw = .llcore..tree.from_source('abc' as .binary)
+  failures = failures + check(bin2x(raw.span(1,99)) == '6263' & <blen>(raw.span(9,10)) = 0,'unchecked spans retain clipping and past-end behavior')
+  failures = failures + check(bin2x(raw.span(1,0)) == '6263','reversed unchecked spans retain negative-count-rest behavior')
+  caught = 0
+  do
+    part = raw.span(-1,0)
+  on signal invalid_arguments
+    caught = 1
+  end
+  failures = failures + check(caught,'negative unchecked start retains INVALID_ARGUMENTS')
+  raw = .llcore..tree(3); leaf = raw.add(1,'entry',0,3,0,0)
+  view = .lltree..view(raw,leaf)
+  failures = failures + check(view.error() == '' & view.text(leaf) == '' & <blen>(raw.span(0,3)) = 0,'nonowning raw trees retain their empty-source text behavior')
+  return failures
+
+spaninput: procedure = .llcore..tree
+  arg bytes = .binary, first = .int, last = .int
+  raw = .llcore..tree.from_source(bytes)
+  leaf = raw.add(1,'leaf',first,last,0,0)
+  capture = raw.add(5,'@field.word',first,last,leaf,0)
+  root = raw.add(5,'entry',0,<blen>(bytes),capture,0)
+  return raw

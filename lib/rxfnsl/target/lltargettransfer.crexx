@@ -2343,6 +2343,9 @@ profile: class
       item = target.record(n); opid = item.id()
       if operation(opid) = 0 then return
       if item.kind() <> 'instruction' then do
+        /* Diagnostic value events never make ordinary values live or request
+         * proof state. Publication may omit values lost by optimization. */
+        if item.kind() = '.traceevent' then do; _relocationknown[opid] = 1; iterate; end
         if item.kind() = '.inlineexit' then do
           numericfield = wordpos(item.action(),'digits fuzz form case standard')
           if numericfield > 0 then do
@@ -2355,15 +2358,9 @@ profile: class
           value = item.operand(j)
           if value.kind() = 'R' then ignored = addref(opid,j,'metadata')
         end
-        if item.kind() = '.traceevent' & item.registerrefs() > 0 then do
-          refid = addref(opid,0,'metadata'); type = item.operand(4); flags = item.operand(9)
-          mask = catalog.componentmask(type.text())
-          if flags.index() % 2 then mask = catalog.componentmask('whole')
-          call domainevents(opid,'observe',refid,mask)
-        end
         /* A private suffix record declares entry/base pointer ownership. It
          * retains its typed relocation reference but reads no Rexx value. */
-        else if item.registerrefs() > 0 & wordpos(item.kind(),'.inlineexit .inlinedprivate') = 0 then do
+        if item.registerrefs() > 0 & wordpos(item.kind(),'.inlineexit .inlinedprivate') = 0 then do
           do j = 1 to _rcount[opid]
             refid = _rfirst[opid]
             do ordinal = 2 to j; refid = _rnext[refid]; end

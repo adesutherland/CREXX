@@ -495,12 +495,12 @@ codeviewforms: procedure = .int
   failures = failures + check(debuggerplacement.status() = 'unknown' & pos('physical.observation',debuggerplacement.message()) > 0,'handler-installing BPON retains its debugger observation and blocks unadapted placement')
   return failures
 
-/** Borrowed-suffix declarations are structural metadata. Real TRACE reads
- * remain observations, with clears confined to genuinely owned entry bases. */
+/** Borrowed-suffix declarations retain structural relocation. Diagnostic
+ * TRACE values create no entry observation for either owned or borrowed cells. */
 privateforms: procedure = .int
   arg mode = .int
-  failures = 0; i = .int; declared = 0; traced = 0; observed = 0
-  item = .lltarget..record; instruction = .lltargettransfer..instruction; action = .lltargettransfer..action
+  failures = 0; i = .int; declared = 0; traced = 0
+  item = .lltarget..record; instruction = .lltargettransfer..instruction
   nl = '0a'x; reader = .llrxasinput..reader()
   text = '.globals=1' || nl || 'main() .locals=2 .entry=program-default' || nl || '.inlinedprivate r1,"self",g0' || nl
   if mode = 1 then text = text || '.traceevent "V" 4 "R" "I" "r" 1 0 0 0 "borrowed" ""' || nl
@@ -523,22 +523,10 @@ privateforms: procedure = .int
   failures = failures + check(instruction.references() = 1 & instruction.actions() = 0 & instruction.complete('references') & instruction.complete('relocation'),'borrowed declaration keeps its typed relocation without a value observation')
   if traced > 0 then do
     instruction = profile.instruction(traced)
-    do i = 1 to instruction.actions()
-      action = instruction.action(i)
-      if action.kind() = 'observe' then observed = observed + 1
-    end
-    failures = failures + check(observed > 0,'TRACE keeps its actual typed component observation ' || mode)
+    failures = failures + check(instruction.references() = 0 & instruction.actions() = 0 & instruction.complete('relocation'),'TRACE declares no component or lifetime observation ' || mode)
   end
   normalized = lltargetnormalize..normalize(reference source,reference flow)
-  if mode < 2 then failures = failures + check(normalized.status() = 'keep' & normalized.warnings() = 0 & flow.entryobservations() = 0,'declaration/borrowed TRACE cannot create an owned dirty witness or NULL ' || mode || ': ' || normalized.message())
-  else do
-    failures = failures + check(normalized.status() = 'changed' & normalized.warnings() = 1,'genuine owned TRACE dirty read still warns and clears')
-    if normalized.status() = 'changed' then do
-      result = normalized.result(); body = result.body(result.procedureid('main'))
-      first = body.record(1); second = body.record(2); value = second.operand(1)
-      failures = failures + check(first.kind() = '.inlinedprivate' & second.mnemonic() = 'null' & value.bank() = 'r' & value.index() = 0 & body.ownedlocals() = 1 & body.privatebindings() = 1,'owned NULL follows and preserves the borrowed declaration/extent')
-    end
-  end
+  failures = failures + check(normalized.status() = 'keep' & normalized.warnings() = 0 & flow.entryobservations() = 0,'declaration/diagnostic TRACE cannot create an owned dirty witness or NULL ' || mode || ': ' || normalized.message())
   return failures
 
 /** Real callback/conditional-write duties remain separate from excluded

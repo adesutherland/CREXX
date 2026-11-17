@@ -115,8 +115,9 @@ producer with one selected instruction per line. It strips surrounding
 indentation and separates the mnemonic, then performs the same admission.
 Neither method reparses completed output or delegates instruction selection
 to the assembler. Operand kinds, virtual local cells, fixed argument/global
-locations, labels, source metadata and numeric TRACE observations are recorded
-at this boundary. Quoted bytes are preserved exactly.
+locations, labels and source metadata are recorded at this boundary. Diagnostic
+TRACE fields are admitted without creating allocation uses, pins or identity
+constraints. Quoted bytes are preserved exactly.
 
 `finish(reuse=1)` seals the program and returns an `allocation`. Check
 `valid()` or `error()` before using `records()`, `text(i)`, `origin(i)`,
@@ -125,7 +126,10 @@ virtual and physical local registers are zero-based. The function header's
 `.locals=` token is rewritten; other declaration metadata remains intact.
 Inserted scalar resets retain the defining record's origin. Failure publishes
 no text or assignment, and a finished program cannot be extended or finished
-again. `finish(0)` validates and renders the exact physical identity profile.
+again. `finish(0)` validates and renders the exact physical identity profile,
+including authored TRACE metadata. This limited text adapter omits all diagnostic
+TRACE events during optional placement, avoiding stale values without adding
+source-token decoding or preservation proofs. Source-step metadata stays intact.
 
 ## Storage and allocation constraints
 
@@ -211,8 +215,9 @@ observations must be subsets of `refs`, and definite kills must be a subset
 of writes. An empty row explicitly records no local-cell references. Origins
 are opaque numeric identities preserved for the consuming emitter.
 
-The rows must include executable, implicit-window, metadata, TRACE and hidden
-cleanup references relevant to allocation. Reads and observations require the
+The rows must include executable, implicit-window, ordinary metadata and hidden
+cleanup references relevant to allocation. Diagnostic TRACE values create no such
+references. Reads and observations require the
 incoming allocation-domain state. A definite kill describes a checked
 definition in that domain; it does not assert that a scalar VM instruction
 clears the whole register value. Scalar candidate admission additionally requires
@@ -572,7 +577,7 @@ parent through commit. Distinct captured paths alone prove no physical heap
 disjointness. Linked twin slots, escaping/unknown aliases, genuine independent
 copies and unresolved control retain their copy duties. Existing range and
 initialization checks, readable flags, native-handle value semantics, reference
-lifetimes and source/TRACE observations stay at their required positions.
+lifetimes and source/control provenance stay at their required positions.
 Full COPY preserves the complete source status word across native payload
 installation; standalone setters and BCOPY keep their existing flag semantics.
 The VM-private UTF8 lookup cache is not an observable cursor state.
@@ -595,7 +600,7 @@ domain, independently of the domains needed by transfer/absence/lifetime facts.
 The cheap reachable direct-reference escape census remains at the existing
 use-family frontier before those consumers' isolation checks; it does not
 change earlier permutation/guard eligibility. Each requested domain retains
-all visible pointer coordinates, metadata/TRACE, call-window and boundary
+all visible pointer coordinates, ordinary metadata, call-window and boundary
 observations in their original order. Census and domain readiness belong to
 the exact immutable session and are published only after complete success.
 Existing call-window expansion, count/alias guards and reverse-use scans remain;
@@ -616,8 +621,9 @@ that final packing, including admitted new-private-local growth across physical
 entry aliases. Unequal entry extents grow by a common delta, preserving their
 differences and original G/A interpretations; only actual ambiguous coordinates
 or private-suffix obligations prevent that growth. LP1 stays opaque;
-source/TRACE/private/cold observations retain
-their published optimized duties. Pool borrows end before final pool growth.
+source/control provenance and private/cold observations retain
+their published optimized duties; diagnostic values do not pin frame growth.
+Pool borrows end before final pool growth.
 Level 1 may retain unused canonical literal-pool entries after removing their
 instruction or TRACE users; it does not compact that pool.
 Each level-1 or level-2 request has one separate `optwork/optbytes` allowance
@@ -1022,6 +1028,26 @@ optimizer is claimed.
 The plan's source/API inventory separates retained capabilities from excluded
 experiments and final baseline qualification.
 
+### Diagnostic TRACE and optimization
+
+Diagnostic `.traceevent` value metadata does not create an ordinary value use,
+solver demand, liveness root, lifetime/ownership obligation, interference or
+optimization veto. The shared canonical profile declares these records without
+value references or actions. Source steps, clause/control-entry and inline
+provenance remain separate descriptive duties. Executable TRACE configuration
+and TRACE VALUE evaluation, explicit program I/O and real user-handler effects
+retain their ordinary semantics.
+
+A changed shared-cleanup publication omits register-backed diagnostic value
+events throughout the module; it does not keep values alive or reconstruct
+proofs to preserve their earlier diagnostic output. A no-change result may
+return its original valid metadata. Physical Level L optimization levels 1/2
+omit those events after required input admission and before optional discovery;
+level 0 and the text service's `none` engine retain their existing behavior.
+Retained events must remain safe and ordered; unavailable values may be omitted.
+VM cold delivery and diagnostic presentation remain runtime-owned. This is not
+permission to erase source positions, explicit control or actual handler code.
+
 ### Ordinary control and the accepted SHRUG
 
 The shared library defaults to authored normal control plus retained cold
@@ -1186,7 +1212,7 @@ ancestor/layout/escape uncertainty remains scoped to its real exposure.
 
 `requestcopy` keeps COPY-result provenance separate from symbolic source equality.
 The settled `copyuses`/`copycomplete` surface accounts for actual explicit and
-implicit observations, metadata/TRACE, call windows and escaped/opaque support.
+implicit observations, ordinary metadata, call windows and escaped/opaque support.
 The typed-copy route requires a complete two-operand transport with a read-only
 source, write-only destination and no additional component write or clear. The
 consumer checks before/after destination base storage and raw source/result/use
@@ -2012,8 +2038,8 @@ target. Real ignored-failure old values remain represented; retention alone
 does not establish an ABI requirement. Preparation remains
 substantial and is accounted separately; the bounded code/runtime result is
 not general optimizer throughput or default-replacement qualification.
-Catalogue accesses use original operand ordinals, with typed TRACE references
-handled as metadata observations.
+Catalogue accesses use original operand ordinals. Diagnostic TRACE records
+contribute no value references or metadata observations to these proofs.
 
 The same generic access/liveness solver tracks demanded canonical components
 of independently owned scalar cells. Its coarse whole-cell domain remains for

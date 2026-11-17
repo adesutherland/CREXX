@@ -1816,8 +1816,11 @@ a nested rule's field does not satisfy a lookup on its parent. Repeated fields
 are returned in source order. Check for 0 before using an optional field.
 
 Node identifiers belong to that tree or view. Do not reuse an identifier with
-a different parse. For binary input, slice `source()` with `binsubstr` rather
-than calling `text()`.
+a different parse. For binary input, retain the raw `llcore.tree` and use
+`span(first,last)` rather than calling `text()`. It returns owned bytes from a
+zero-based half-open range without first copying the complete source. Unchecked
+ranges retain the existing `binsubstr` clipping and error behavior; `source()`
+still returns the complete owned binary value.
 
 ### Source ownership
 
@@ -1921,6 +1924,17 @@ The AST owns its source and nodes, so the request can be released after
 construction. `request.ast()` rejects failed parses and ambiguous forests. A
 recovery reader handles its damaged records separately; an AST request does not
 silently turn damaged input into a clean program.
+
+Original text fields retain their own checked byte spans in that owned source;
+they need not cover the entire node range. Construction still validates captured
+UTF-8 through a temporary span-sized conversion, so malformed captured text fails
+at the same stage. It does not validate previously uncaptured bytes. `text(name)`
+materializes only the requested span as an independent string, without a required
+cache. A used field can therefore be decoded once for validation and again when
+read. `settext` supplies an owned value instead, including empty or synthetic
+text, without changing the source or provenance. Unchanged rewrite and lowering
+fields carry their spans into the result's owned copy of the same original
+source. Node, field and child-link entry accounting is unchanged.
 
 AST construction uses the shared `llast.project` schema-driven projector:
 mapping, capture and cardinality declarations determine its output. Each explicit

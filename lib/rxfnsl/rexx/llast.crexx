@@ -531,6 +531,8 @@ storage: class
   _last = .int[]
   _declaration = .int[]
   _text = .string[]
+  _textstart = .int[]
+  _textfinish = .int[]
   _set = .int[]
   _head = .int[]
   _tail = .int[]
@@ -597,13 +599,15 @@ storage: class
     if packedfields then do
       do i = 1 to fields
         slot = _declaration[0] + 1; _declaration[slot] = contract.frozenfieldat(rule,i)
-        _text[slot] = ''; _set[slot] = 0; _head[slot] = 0; _tail[slot] = 0; _count[slot] = 0
+        _text[slot] = ''; _textstart[slot] = -1; _textfinish[slot] = 0
+        _set[slot] = 0; _head[slot] = 0; _tail[slot] = 0; _count[slot] = 0
       end
     end
     else do i = 1 to contract.fields()
       if contract.owner(i) <> rule then iterate
       slot = _declaration[0] + 1; _declaration[slot] = i
-      _text[slot] = ''; _set[slot] = 0; _head[slot] = 0; _tail[slot] = 0; _count[slot] = 0
+      _text[slot] = ''; _textstart[slot] = -1; _textfinish[slot] = 0
+      _set[slot] = 0; _head[slot] = 0; _tail[slot] = 0; _count[slot] = 0
     end
     _last[id] = _declaration[0]
     return id
@@ -643,7 +647,71 @@ storage: class
     if _schema.mode(_declaration[f]) <> 'text' then do
       call fail('LL_AST_FIELD: ' || name || ' is a child field'); return 0
     end
-    _text[f] = value; _set[f] = 1; return 1
+    _text[f] = value; _textstart[f] = -1; _textfinish[f] = 0; _set[f] = 1
+    return 1
+  /** Admit original source text. A checked field retains only its byte span;
+   * conversion still validates captured UTF8 at construction, as before.
+   * @param id Receiving draft node.
+   * @param name Declared text field.
+   * @param first Zero-based first byte in this storage's owned source.
+   * @param last Exclusive final byte.
+   * @return One when the field was admitted.
+   */
+  setsource: method = .int
+    arg id = .int, name = .string, first = .int, last = .int
+    validation = .binary
+    if editable(id) = 0 then return 0
+    f = field(id,name)
+    if f = 0 then do
+      call fail('LL_AST_FIELD: unknown field ' || name); return 0
+    end
+    if _schema.mode(_declaration[f]) <> 'text' then do
+      call fail('LL_AST_FIELD: ' || name || ' is a child field'); return 0
+    end
+    if first >= 0 & last >= first & last <= <blen>(_source) then do
+      if last > first then do
+        /* Discard this span-sized validation value, not a retained string. */
+        validation = span(first,last)
+        assembler bintos validation
+      end
+      _text[f] = ''; _textstart[f] = first; _textfinish[f] = last; _set[f] = 1
+      return 1
+    end
+    /* Unchecked raw-tree spans keep the original bounds and error behavior. */
+    return settext(id,name,span(first,last) as .string)
+  /** Framework reconstruction only: both storages already own the same
+   * original bytes, copied once by the actual rewrite/lowering constructor.
+   * This does not certify arbitrary cross-source copies.
+   * @param id Receiving draft node.
+   * @param name Receiving/source text field.
+   * @param input_ref The pass's checked input storage.
+   * @param inputid Corresponding original node.
+   * @return One when the field was carried.
+   */
+  carrytext: method = .int
+    arg id = .int, name = .string, input_ref = reference .llast..storage, inputid = .int
+    if editable(id) = 0 then return 0
+    f = field(id,name)
+    if f = 0 then do
+      call fail('LL_AST_FIELD: unknown field ' || name); return 0
+    end
+    if _schema.mode(_declaration[f]) <> 'text' then do
+      call fail('LL_AST_FIELD: ' || name || ' is a child field'); return 0
+    end
+    input = dereference input_ref
+    first = input.textstart(inputid,name)
+    if first = -2 then do
+      _text[f] = ''; _textstart[f] = -1; _textfinish[f] = 0; _set[f] = 0
+      return 1
+    end
+    if first < 0 then return settext(id,name,input.text(inputid,name))
+    last = input.textfinish(inputid,name)
+    extent = <blen>(_source)
+    if last < first | last > extent then do
+      call fail('LL_AST_ORIGIN: invalid carried text span'); return 0
+    end
+    _text[f] = ''; _textstart[f] = first; _textfinish[f] = last; _set[f] = 1
+    return 1
   append: method = .int
     arg id = .int, name = .string, child = .int
     if editable(id) = 0 then return 0
@@ -715,7 +783,36 @@ storage: class
     if _schema.mode(_declaration[f]) <> 'text' then do
       call badfield('LL_AST_FIELD: ' || name || ' is a child field'); return 0
     end
+    first = _textstart[f]
+    if first >= 0 then do
+      last = _textfinish[f]
+      if first = last then return ''
+      return span(first,last) as .string
+    end
     return _text[f]
+  /** Internal reconstruction descriptor: -2 absent, -1 owned, else source byte. */
+  textstart: method = .int
+    arg id = .int, name = .string
+    f = field(id,name)
+    if f = 0 then do
+      call badfield('LL_AST_FIELD: unknown field ' || name || ' on ' || kind(id)); return -2
+    end
+    if _schema.mode(_declaration[f]) <> 'text' then do
+      call badfield('LL_AST_FIELD: ' || name || ' is a child field'); return -2
+    end
+    if _set[f] = 0 then return -2
+    return _textstart[f]
+  /** Exclusive end paired with textstart(); no text value is materialized. */
+  textfinish: method = .int
+    arg id = .int, name = .string
+    f = field(id,name)
+    if f = 0 then do
+      call badfield('LL_AST_FIELD: unknown field ' || name || ' on ' || kind(id)); return 0
+    end
+    if _schema.mode(_declaration[f]) <> 'text' then do
+      call badfield('LL_AST_FIELD: ' || name || ' is a child field'); return 0
+    end
+    return _textfinish[f]
   count: method = .int
     arg id = .int, name = .string
     f = field(id,name)
@@ -806,6 +903,14 @@ storage: class
     return _origin[id]
   source: method = .binary
     return _source
+  /** Owned original-source bytes for text fields and explicit diagnostics. */
+  span: method = .binary
+    arg first = .int, last = .int
+    if first >= 0 & last >= first & last <= <blen>(_source) then do
+      if first = last then return ''x as .binary
+      return (<at..binary>(first,last - first) _source)
+    end
+    return binsubstr(_source,first + 1,last - first)
   cover: method = .void
     arg id = .int, start = .int, finish = .int
     if reserve(0) = 0 then return
@@ -818,7 +923,7 @@ storage: class
     return
   sourcetext: method = .string
     arg id = .int
-    return binsubstr(_source,_start[id] + 1,_finish[id] - _start[id]) as .string
+    return span(_start[id],_finish[id]) as .string
   root: method = .int
     return _root
   size: method = .int
@@ -1177,7 +1282,7 @@ project: procedure = .llast..storage
         if chosen = 0 then call _store.fail('LL_AST_OPERAND: ' || source.label(raw) || '.' || selector || ' must produce one AST node at byte ' || source.start(raw))
         else ok = _store.append(created,name,chosen)
       end
-      else if mode = 'text' & selector = '' then ok = _store.settext(created,name,view.text(raw))
+      else if mode = 'text' & selector = '' then ok = _store.setsource(created,name,view.start(raw),view.finish(raw))
       else do
         found = 0
         do c = 1 to view.count(raw) while _store.error() = ''
@@ -1186,7 +1291,7 @@ project: procedure = .llast..storage
           found = found + 1
           if mode = 'text' then do
             if found > 1 then call _store.fail('LL_AST_CARDINALITY: text(' || selector || ') matched more than once at byte ' || source.start(raw))
-            else ok = _store.settext(created,name,view.text(capture))
+            else ok = _store.setsource(created,name,view.start(capture),view.finish(capture))
           end
           else if counts[capture] <> 1 then call _store.fail('LL_AST_CAPTURE: ' || selector || ' must produce one AST node at byte ' || source.start(capture))
           else ok = _store.append(created,name,mapped[capture])
@@ -1351,7 +1456,7 @@ rewrite: class
     ok = _output.locate(_current,owner.offset(_raw))
     do f = owner.firstfield(_raw) to owner.lastfield(_raw) while output.error() = ''
       decl = owner.declaration(f); name = contract.name(decl)
-      if contract.mode(decl) = 'text' then ok = _output.settext(_current,name,owner.text(_raw,name))
+      if contract.mode(decl) = 'text' then ok = _output.carrytext(_current,name,_input,_raw)
       else do
         edge = owner.firstedge(f)
         do while edge > 0 & output.error() = ''
@@ -1551,7 +1656,7 @@ lowering: class
     originalschema = dereference owner.contract()
     do f = owner.firstfield(_raw) to owner.lastfield(_raw) while output.error() = ''
       declaration = owner.declaration(f); name = originalschema.name(declaration)
-      if originalschema.mode(declaration) = 'text' then ok = _output.settext(id,name,source.text(name))
+      if originalschema.mode(declaration) = 'text' then ok = _output.carrytext(id,name,_input,_raw)
       else do
         edge = owner.firstedge(f)
         do while edge > 0 & output.error() = ''

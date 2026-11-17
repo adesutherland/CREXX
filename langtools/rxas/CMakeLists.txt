@@ -232,13 +232,13 @@ if(BUILD_TESTING AND TARGET rxbvm)
   add_test(NAME llrxas_fast_service_rxbvm COMMAND ${CMAKE_COMMAND}
     "-DVM=$<TARGET_FILE:rxbvm>" "-DCLIENT=${_fast_service}-linked.rxbin"
     "-DPROVIDER=${CMAKE_BINARY_DIR}/bin/providers/rxllbincodec.rxplugin"
-    "-DCOMMAND_FILE=$<TARGET_FILE:llrxas>"
+    "-DCOMMAND_FILE=$<TARGET_FILE:llrxas>" "-DRXDAS=$<TARGET_FILE:rxdas>"
     "-DWORK=${CMAKE_CURRENT_BINARY_DIR}/checks/fast-service"
     -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/check-fast-service.cmake")
   set_tests_properties(llrxas_fast_service_rxbvm PROPERTIES
     TIMEOUT 300 RUN_SERIAL TRUE LABELS "level-l;research;rxas;fast;component")
   crexx_register_test_prep_targets(TESTS llrxas_fast_service_rxbvm
-    TARGETS llrxas_assembly_service llrxas rxbvm)
+    TARGETS llrxas_assembly_service llrxas rxdas rxbvm)
   add_test(NAME llrxas_aggregate_copy_rxbvm COMMAND ${CMAKE_COMMAND}
     "-DRXAS=$<TARGET_FILE:llrxas>" "-DRXDAS=$<TARGET_FILE:rxdas>"
     "-DRXLINK=$<TARGET_FILE:rxlink>" "-DVM=$<TARGET_FILE:rxbvm>"

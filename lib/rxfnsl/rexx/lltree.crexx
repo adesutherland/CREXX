@@ -125,7 +125,9 @@ view: class
     return _source.finish(node)
   text: method = .string
     arg node = .int
-    return binsubstr(_source.source(),_source.start(node) + 1,_source.finish(node) - _source.start(node)) as .string
+    source_ref = reference _source; source = dereference source_ref
+    first = source.start(node); last = source.finish(node)
+    return source.span(first,last) as .string
   source: method = .binary
     return _source.source()
   error: method = .string

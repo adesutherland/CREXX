@@ -1148,12 +1148,6 @@ binding: class
             if implicit - 3 >= minimum then ignored = machine.pinframe(procedureid)
           end
         end
-        if unequal & kind = '.traceevent' then do
-          if machine.literalbyte(machine.value(row,3)) = 82 then do
-            bank = machine.literalbyte(machine.value(row,5)); index = machine.value(row,6)
-            if (bank = 114 | bank = 82) & index >= 0 & index >= minimum then ignored = machine.pinframe(procedureid)
-          end
-        end
       end
       row = machine.nextrow(row)
     end

@@ -51,8 +51,6 @@ session: class
   _blockfill = .int[]
   _edgeexit = .int[]
   _rowstate = .int[]
-  _rowregister = .int[]
-  _rowmask = .int[]
   _named = .int[]
   _failure = .int[]
   _bindingtext = .string[]
@@ -355,12 +353,6 @@ session: class
     if (kind \== 'I' & kind \== 'C' & kind \== 'F' & kind \== 'S' & kind \== 'D' & kind \== 'B') then return 0
     if kind = 'B' & machine.bank(rowid,ordinal) <> 0 then return 0
     return literal(kind,machine.value(rowid,ordinal))
-  literalcode: method = .int
-    arg poolid = .int
-    machine = dereference _stream
-    if machine.literaltype(poolid) <> 'S' then return 0
-    if machine.literallength(poolid) <> 1 then return 0
-    return machine.literalbyte(poolid)
   literaltext: method = .string
     arg poolid = .int
     machine = dereference _stream
@@ -369,30 +361,6 @@ session: class
     if charge(count + 1,count * 5) = 0 then return ''
     dataref = machine.literalbytes(poolid); data = dereference dataref
     return binsubstr(data,17,count) as .string
-  /** The physical form retains all eleven source fields. Register bank and
-   * component codes are decoded once, without boxed operand getters. */
-  traceinfo: method = .int
-    arg rowid = .int, expose bank = .int, expose number = .int, expose mask = .int
-    bank = -1; number = -1; mask = 0
-    machine = dereference _stream
-    if machine.kind(rowid) <> '.traceevent' then return 0
-    if literalcode(machine.value(rowid,3)) <> 82 then return 0
-    number = machine.value(rowid,6)
-    if number < 0 then return 0
-    code = literalcode(machine.value(rowid,5))
-    if code = 114 | code = 82 then bank = 0
-    else if code = 97 | code = 65 then bank = 2
-    else if code = 103 | code = 71 then bank = 1
-    else return -1
-    code = literalcode(machine.value(rowid,4))
-    if code = 73 | code = 66 then mask = 1
-    else if code = 70 then mask = 2
-    else if code = 83 then mask = 4
-    else if code = 68 then mask = 8
-    else if code = 88 then mask = 16
-    else if code = 82 then mask = 64
-    else mask = 511
-    return 1
   /** Exact intrinsic names for a bounded synchronous recovery obligation.
    * Dynamic/plugin/callback names retain unknown rather than a partial set. */
   resumptionsignals: method = .string
@@ -414,7 +382,7 @@ session: class
     if start() = 0 then return 0
     held = dereference _epoch; machine = dereference _stream; graph = dereference _index
     i = .int; j = .int; rowid = .int; at = .int; admitted = .int; implicit = .int; n = .int; extent = .int
-    bank = .int; number = .int; mask = .int; known = .int; opcode = .int; knowncall = .int; semantics = .int; wasexposed = .int; isprotected = .int
+    bank = .int; number = .int; mask = .int; opcode = .int; knowncall = .int; semantics = .int; wasexposed = .int; isprotected = .int
     names = .string; selectedname = .string; exposuredetail = .string
     if charge(held.rows() + graph.operations() + 44,held.rows() * 64 + graph.operations() * 16 + 360) = 0 then return 0
     do i = 1 to 26; _candidate[i] = 0; end
@@ -422,12 +390,13 @@ session: class
     do i = 1 to 17; _wanted[i] = 0; end
     do i = 1 to graph.operations(); _before[i] = 0; _after[i] = 0; end
     do i = 1 to held.rows()
-      _rowstate[i] = 0; _rowregister[i] = 0; _rowmask[i] = 0
+      _rowstate[i] = 0
       _callunsafe[i] = 0; _callcount[i] = 0; _callbase[i] = -1
       _rowpolicy[i] = 0
       _failureguard[i] = 0
       rowid = held.row(i)
       if machine.kind(rowid) <> 'instruction' then do
+        if machine.kind(rowid) = '.traceevent' then iterate
         /* This declaration names a foreign provider-global coordinate. It
          * is not a read of this module's G frame. */
         if machine.kind(rowid) = '.inlinedprivate' then iterate
@@ -436,14 +405,6 @@ session: class
           if machine.fieldtype(rowid,j) <> 'R' then iterate
           admitted = rowreg(rowid,j,1); if admitted = 0 then return 0
           _named[admitted] = 1
-        end
-        if machine.kind(rowid) = '.traceevent' then do
-          known = traceinfo(rowid,bank,number,mask)
-          if known = 1 then do
-            admitted = reg(bank,number,1); if admitted = 0 then return 0
-            _rowregister[i] = admitted; _rowmask[i] = mask
-          end
-          else if known < 0 then _rowregister[i] = -1
         end
         iterate
       end
@@ -1180,16 +1141,6 @@ session: class
         if settle() = 0 then return 0
         _after[operationid] = point
       end
-      else if machine.kind(rowid) = '.traceevent' then do
-        previous = point; point = versions.transfer(previous,b,rowid)
-        if point = 0 then do; ignored = settle(); return 0; end
-        value = versions.value('write',16,0,0,0,0,rowid,1)
-        if value = 0 then do; ignored = settle(); return 0; end
-        if versions.write(point,previous,_effectlocation,16,value) = 0 then do; ignored = settle(); return 0; end
-        point = versions.finishtransfer(point)
-        if point = 0 then do; ignored = settle(); return 0; end
-        if settle() = 0 then return 0
-      end
       _blockexit[b] = point
     end
     do edgeid = 1 to held.edges()
@@ -1324,7 +1275,7 @@ session: class
     do i = 1 to graph.blocks(); _reachmarks[i] = 0; _reachqueue[i] = 0; end
     do i = 1 to held.rows(); _keycache[i] = 0; _keyfresh[i] = 0; end
     return scan()
-  /** One complete explicit-coordinate/TRACE index precedes point demand.
+  /** One complete executable/ordinary-metadata index precedes point demand.
    * Unknown implicit/call observations remain region barriers, never assumed
    * absent. Lists are backwards in source order and reused by every candidate. */
   aggregateindex: method = .int
@@ -1416,15 +1367,7 @@ session: class
           if j = 1 then _agcapture[i] = entry
         end
       end
-      else if kind == '.traceevent' then do
-        selected = _rowregister[i]
-        if selected < 0 then do; _agbarrier[i] = 1; iterate; end
-        if selected = 0 then iterate
-        if charge(1,24) = 0 then return 0
-        entry = _agrow[0] + 1; _agrow[entry] = i; _agoperand[entry] = 0
-        _agnext[entry] = _aghead[selected]; _aghead[selected] = entry
-      end
-      else if kind \== 'label' & kind \== '.srcstep' then _agbarrier[i] = 1
+      else if kind \== 'label' & kind \== '.srcstep' & kind \== '.traceevent' then _agbarrier[i] = 1
     end
     do i = 1 to _regbank[0]
       entry = _aghead[i]; prior = 0
@@ -1702,10 +1645,7 @@ session: class
         do i = first to last
           if charge(1) = 0 then return 0
           rowid = held.row(i)
-          if machine.kind(rowid) == '.traceevent' then do
-            if _rowregister[i] = selected | _rowregister[i] < 0 then return aggregatecoldreject(block,selected,rowid,'trace')
-            iterate
-          end
+          if machine.kind(rowid) == '.traceevent' then iterate
           if machine.kind(rowid) \== 'instruction' then iterate
           if aggregatereset(rowid,selected,1) then do; cut = 1; leave; end
           do j = 1 to machine.arity(rowid)
@@ -2115,24 +2055,7 @@ session: class
         end
         oldblock = block
       end
-      if kind == '.traceevent' then do
-        selected = _rowregister[i]
-        if selected < 0 then do; _agreason = 'unknown-metadata'; return 0; end
-        if selected > 0 then do
-          if _agstamp[selected] = _aggeneration & _agview[selected] > 0 then do
-            if selected = destination & _agview[selected] = 1 then direct = 0
-          end
-          else if update then do
-            state = session.point(rowid); root = session.storage(state,_reglocation[selected])
-            if root = 0 | session.tighten() = 0 then do; _agreason = 'old-parent-trace'; return 0; end
-            _queries = _queries + 1; accepted = versions.storagepathoverlap(root,sourceplace)
-            if session.settle() = 0 then return 0
-            if accepted <> 0 & session.aggregateprivate(i,selected,root) = 0 then do; _agreason = 'old-parent-trace'; return 0; end
-            if accepted = 1 then do; _agreason = 'old-parent-trace'; return 0; end
-          end
-        end
-        i = i + 1; iterate
-      end
+      if kind == '.traceevent' then do; i = i + 1; iterate; end
       if kind == 'label' | kind == '.srcstep' then do; i = i + 1; iterate; end
       if kind \== 'instruction' | _agbarrier[i] <> 0 then do; _agreason = 'opaque-region'; return 0; end
       opcode = machine.opcode(rowid); at = session.descriptor(opcode); if at = 0 then return 0
@@ -2384,7 +2307,9 @@ session: class
     i = .int; j = .int; rowid = .int; state = .int; at = .int; selected = .int; mask = .int; semantics = .int
     do i = 1 to held.rows()
       if charge(1) = 0 then return 0
-      rowid = held.row(i); state = point(rowid); if state = 0 then iterate
+      rowid = held.row(i)
+      if machine.kind(rowid) = '.traceevent' then iterate
+      state = point(rowid); if state = 0 then iterate
       if graph.reachable(held.block(rowid)) = 0 then iterate
       if machine.kind(rowid) <> 'instruction' then iterate
       at = descriptor(machine.opcode(rowid)); if at = 0 then return 0
@@ -2413,15 +2338,11 @@ session: class
     guard = .int; count = .int; visible = .int
     do i = 1 to held.rows()
       if charge(1) = 0 then return 0
-      rowid = held.row(i); state = point(rowid); if state = 0 then iterate
+      rowid = held.row(i)
+      if machine.kind(rowid) = '.traceevent' then iterate
+      state = point(rowid); if state = 0 then iterate
       if graph.reachable(held.block(rowid)) = 0 then iterate
       if machine.kind(rowid) <> 'instruction' then do
-        if _rowregister[i] > 0 then do
-          if read(state,_rowregister[i],_rowmask[i],rowid,domain,0,1) = 0 then return 0
-        end
-        else if _rowregister[i] < 0 then do
-          do selected = 1 to _regbank[0]; if read(state,selected,511,rowid,domain,0,1) = 0 then return 0; end
-        end
         do j = 1 to machine.arity(rowid)
           selected = rowreg(rowid,j)
           if selected > 0 & machine.kind(rowid) <> '.inlinedprivate' then do
@@ -2616,7 +2537,6 @@ session: class
       if block = startblock & i <= held.ordinal(first) then iterate
       if block = stopblock & i >= held.ordinal(last) then iterate
       if machine.kind(rowid) <> 'instruction' then do
-        if _rowregister[i] = left | _rowregister[i] = right | _rowregister[i] < 0 then return 0
         do j = 1 to machine.arity(rowid)
           if rowreg(rowid,j) = left | rowreg(rowid,j) = right then return 0
         end
@@ -2840,15 +2760,12 @@ session: class
    * staging any operand. Metadata, call windows, phis with mixed values and
    * source rebinding keep this particular copy. */
   redirectable: method = .int
-    arg value = .int, destination = .int, source = .int, domain = .int, sourcevalue = .int, sourceplace = .int, tracebegin = 0, traceend = 0
+    arg value = .int, destination = .int, source = .int, domain = .int, sourcevalue = .int, sourceplace = .int
     if selectuses(value,destination,domain) = 0 | _selectedcount = 0 then return 0
     machine = dereference _stream; held = dereference _epoch
     bit = 2 ** (domain - 1)
     do j = 1 to _selectedcount
       use = _selecteduses[j]; rowid = _userow[use]
-      if _usekind[use] = 1 & machine.kind(rowid) = '.traceevent' & tracebegin > 0 then do
-        if held.ordinal(rowid) > tracebegin & held.ordinal(rowid) < traceend then iterate
-      end
       if _usekind[use] <> 0 | _useordinal[use] < 1 | _usereg[use] <> destination | editable(rowid) = 0 then return 0
       at = descriptor(machine.opcode(rowid)); if at = 0 then return 0
       ordinal = _useordinal[use]
@@ -2864,13 +2781,8 @@ session: class
     plans = dereference edits_ref; machine = dereference _stream
     do j = 1 to _selectedcount
       use = _selecteduses[j]; rowid = _userow[use]
-      if _usekind[use] = 1 & machine.kind(rowid) = '.traceevent' then do
-        if remove(edits_ref,rowid,'trace') = 0 then return 0
-      end
-      else do
-        if plans.field(rowid,_useordinal[use],'R',_regbank[source],_regnumber[source]) = 0 then return 0
-        _touched[rowid] = 1
-      end
+      if plans.field(rowid,_useordinal[use],'R',_regbank[source],_regnumber[source]) = 0 then return 0
+      _touched[rowid] = 1
     end
     return 1
   typedcopies: method = .int
@@ -2971,29 +2883,15 @@ session: class
       do k = 1 to _selectedcount
         use = _selecteduses[k]
         if _userow[use] = branch & _useordinal[use] = 2 & _usekind[use] = 0 then count = count + 1
-        else if _usekind[use] = 1 & machine.kind(_userow[use]) = '.traceevent' then do
-          ordinal = held.ordinal(_userow[use])
-          if ordinal <= i | ordinal >= j then valid = 0
-        end
         else valid = 0
-      end
-      /* TRACE may name another view of the same erased bool value. */
-      do k = i + 1 to j - 1
-        if _rowregister[k] = destination then do
-          if _touched[held.row(k)] then valid = 0
-        end
       end
       if valid = 0 | count <> 1 then iterate
       banks[1] = 0; values[1] = machine.value(branch,1)
       banks[2] = machine.bank(compare,left); values[2] = machine.value(compare,left)
       banks[3] = machine.bank(compare,right); values[3] = machine.value(compare,right)
-      /* Keep the original branch's address/TRACE checkpoint. The fused
-       * test belongs after intervening unrelated TRACE, never before it. */
+      /* Keep the original branch's control-entry address. */
       if plans.replace(branch,fused,machine.signature(fused),banks,values) = 0 then return 0
       _touched[branch] = 1
-      do k = i + 1 to j - 1
-        if _rowregister[k] = destination then ignored = remove(edits_ref,held.row(k),'K04.trace')
-      end
       changed = changed + remove(edits_ref,compare,'K04')
     end
     return changed
@@ -3267,11 +3165,6 @@ session: class
       bit = 2 ** (outputdomain - 1)
       do j = 1 to _selectedcount
         use = _selecteduses[j]; rowid = _userow[use]
-        if _usekind[use] = 1 & machine.kind(rowid) = '.traceevent' then do
-          ordinal = held.ordinal(rowid)
-          if ordinal <= i + 1 | ordinal >= stop | _rowmask[ordinal] <> bit then valid = 0
-          iterate
-        end
         if _usekind[use] <> 0 | _useordinal[use] < 1 | _usereg[use] <> destination | editable(rowid) = 0 then do; valid = 0; iterate; end
         at = descriptor(machine.opcode(rowid)); ordinal = _useordinal[use]
         if at = 0 then return 0
@@ -3309,23 +3202,17 @@ session: class
       if loops.loopcontains(header,left) & loops.loopcontains(header,right) then return header
     end
     return 0
-  /** String-only use projection. TRACE retains its spelling and source span;
-   * only its already admitted local register index is retargeted. */
+  /** String-only executable-use projection; diagnostic events are not uses. */
   stringuses: method = .int
     arg value = .int, destination = .int, source = 0, sourceplace = 0, sourcevalue = 0
     if selectuses(value,destination,3) = 0 | _selectedcount = 0 then return 0
     machine = dereference _stream; held = dereference _epoch
     do j = 1 to _selectedcount
       use = _selecteduses[j]; rowid = _userow[use]
-      if _usekind[use] = 1 & machine.kind(rowid) = '.traceevent' then do
-        if _rowmask[held.ordinal(rowid)] <> 4 | _touched[rowid] then return 0
-      end
-      else do
-        if _usekind[use] <> 0 | _useordinal[use] < 1 | _usereg[use] <> destination | editable(rowid) = 0 then return 0
-        at = descriptor(machine.opcode(rowid)); if at = 0 then return 0
-        ordinal = _useordinal[use]
-        if _descriptors[at + 24 + (ordinal - 1) * 3] <> 4 | _descriptors[at + 25 + (ordinal - 1) * 3] <> 0 then return 0
-      end
+      if _usekind[use] <> 0 | _useordinal[use] < 1 | _usereg[use] <> destination | editable(rowid) = 0 then return 0
+      at = descriptor(machine.opcode(rowid)); if at = 0 then return 0
+      ordinal = _useordinal[use]
+      if _descriptors[at + 24 + (ordinal - 1) * 3] <> 4 | _descriptors[at + 25 + (ordinal - 1) * 3] <> 0 then return 0
       if equivalent(_usevalue[use],value) = 0 then return 0
       if source > 0 then do
         current = storage(point(rowid),_reglocation[source])
@@ -3335,23 +3222,12 @@ session: class
     end
     return 1
   stringredirect: method = .int
-    arg edits_ref = reference .llrxasmachine..edits, index = .int, deletetrace = 0
+    arg edits_ref = reference .llrxasmachine..edits, index = .int
     plans = dereference edits_ref; machine = dereference _stream
     do j = 1 to _selectedcount
       use = _selecteduses[j]; rowid = _userow[use]
-      if _usekind[use] = 1 then do
-        if deletetrace then do
-          if remove(edits_ref,rowid,'string.trace') = 0 then return 0
-        end
-        else do
-          if plans.field(rowid,6,'I',0,index) = 0 then return 0
-          _touched[rowid] = 1
-        end
-      end
-      else do
-        if plans.field(rowid,_useordinal[use],'R',0,index) = 0 then return 0
-        _touched[rowid] = 1
-      end
+      if plans.field(rowid,_useordinal[use],'R',0,index) = 0 then return 0
+      _touched[rowid] = 1
     end
     return 1
   /** H01 is lazy seed reuse inside an existing natural loop; no expression
@@ -3436,7 +3312,7 @@ session: class
         _keycache[j] = fresh + 1
         _selectedcount = selectedcount
         do k = 1 to selectedcount; _selecteduses[k] = selecteduses[k]; end
-        if stringredirect(edits_ref,fresh,1) = 0 then return 0
+        if stringredirect(edits_ref,fresh) = 0 then return 0
         changed = changed + remove(edits_ref,candidate,'H01')
         leave
       end

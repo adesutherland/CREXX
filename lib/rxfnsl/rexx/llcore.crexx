@@ -540,6 +540,18 @@ tree: class
     return _owns
   source: method = .binary
     return _source
+  /** Copy one half-open byte span, without first copying the complete source.
+   * @param first Zero-based first byte.
+   * @param last Exclusive final byte.
+   * @return Owned bytes; unchecked ranges keep BINSUBSTR's legacy behavior.
+   */
+  span: method = .binary
+    arg first = .int, last = .int
+    if first >= 0 & last >= first & last <= <blen>(_source) then do
+      if first = last then return ''x as .binary
+      return (<at..binary>(first,last - first) _source)
+    end
+    return binsubstr(_source,first + 1,last - first)
   error: method = .string
     return _error
   kind: method = .int

@@ -152,15 +152,6 @@ runner: class
     source = dereference _stream; kind = source.kind(row)
     if source.protected(row) then return 1
     if (kind == '.inlineframe' | kind == '.inlinemap' | kind == '.inlineregion' | kind == '.inlinerange' | kind == '.inlineexit') then return 1
-    if kind = '.traceevent' then do
-      if source.literalbyte(source.value(row,3)) = 82 then do
-        number = source.literalbyte(source.value(row,5)); bank = -1
-        if number = 114 | number = 82 then bank = 0
-        else if number = 103 | number = 71 then bank = 1
-        else if number = 97 | number = 65 then bank = 2
-        if bank >= 0 then return hasregister(bank,source.value(row,6))
-      end
-    end
     do i = 1 to source.arity(row)
       if source.fieldtype(row,i) <> 'R' then iterate
       if hasregister(source.bank(row,i),source.value(row,i)) then return 1
@@ -515,6 +506,21 @@ runner: class
       procedureid = source.entryprocedure(entry); _procedure = procedureid
       epoch = .llrxasmachine..epoch(_stream,procedureid)
       if epoch.prepare(0) = 0 then return 0
+      /* Admission precedes diagnostic omission. Use the existing atomic edit
+       * owner; TRACE values never enter local or procedure proof passes. */
+      plans = .llrxasmachine..edits(reference epoch)
+      if plans.prepare() = 0 then return 0
+      do i = 1 to epoch.rows()
+        if source.spend(1,0) = 0 then return 0
+        row = epoch.row(i)
+        if source.kind(row) <> '.traceevent' then iterate
+        if source.literalbyte(source.value(row,3)) <> 82 | source.value(row,6) < 0 then iterate
+        if plans.remove(row) = 0 then return 0
+      end
+      if plans.changed() > 0 then do
+        ignored = plans.commit()
+        if source.status() <> 'ok' then return 0
+      end
       if local(procedureid) = 0 then return 0
       before = 0; row = source.firstrow(procedureid)
       do while row > 0

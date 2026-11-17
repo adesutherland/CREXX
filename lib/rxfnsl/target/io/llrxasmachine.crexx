@@ -1185,7 +1185,7 @@ epoch: class
   prepare: method = .int
     arg topology = 1
     row = .int; id = .int; i = .int; n = .int; j = .int; op = .int; implicit = .int
-    bank = .int; number = .int; code = .int
+    bank = .int; number = .int
     if <refvalid>(_stream) = 0 then return 0
     source = dereference _stream
     if initialized(source) = 0 then return 0
@@ -1211,15 +1211,6 @@ epoch: class
         if source.kind(row) <> '.inlinedprivate' then do j = 1 to source.arity(row)
           if source.fieldtype(row,j) <> 'R' then iterate
           if admitregister(source.bank(row,j),source.value(row,j)) = 0 then return 0
-        end
-        if source.kind(row) = '.traceevent' then do
-          if source.literalbyte(source.value(row,3)) = 82 then do
-            code = source.literalbyte(source.value(row,5)); bank = -1
-            if code = 114 | code = 82 then bank = 0
-            else if code = 103 | code = 71 then bank = 1
-            else if code = 97 | code = 65 then bank = 2
-            if bank >= 0 then do; if admitregister(bank,source.value(row,6)) = 0 then return 0; end
-          end
         end
         if source.kind(row) = 'instruction' then do
           /* Native scale admission inventories declared R/G plus explicit

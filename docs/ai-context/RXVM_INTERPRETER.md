@@ -840,7 +840,12 @@ not infer that skipped, branched-over or signal-bypassed instructions ran.
 Consequently an executable `cnop` or conversion is not required merely to keep
 two metadata events at distinct addresses.
 
-This guarantee applies to the events retained in the optimised image; it does
+This guarantee applies to the events retained in the optimised image. Diagnostic
+value events do not require optimization proofs, value keepalive or an otherwise
+unnecessary instruction. An optimizer may omit register-backed value events
+instead of reconstructing their availability after transformation. Executable
+TRACE configuration and value-expression evaluation, source/control provenance
+and actual user-handler or I/O effects retain their separate duties. It does
 not require the optimiser to preserve an event for an operation or value that
 it removes or moves. Optimised TRACE may therefore differ from the no-opt
 event stream, while every retained event must remain safe and ordered. Use

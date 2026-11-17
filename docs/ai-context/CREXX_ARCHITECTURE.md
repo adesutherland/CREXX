@@ -99,6 +99,13 @@ policy and runtime algorithms stay in their existing owners; see the public
 optional refers to import/link/runtime selection. The individual `rxfnsl`
 target and grammar bootstrap retain their core/library closure.
 
+The shared `llast` result owns its original bytes and field records. Original
+text fields retain checked source spans and materialize owned strings on read;
+changed or synthetic fields own their `settext` values. Captured UTF-8 is still
+validated during construction with a span-sized temporary conversion. Unchanged
+reconstruction carries spans into its own source copy. Semantic field values
+remain distinct from the original ranges used for provenance and diagnostics.
+
 The new compilers live in `research/level-l/compilers/`. Classic owns an
 independent frontend, semantic family, RXAS selector, service and main. G uses
 `typed/`, the intended common B/G core; proper B is not yet implemented. Shared

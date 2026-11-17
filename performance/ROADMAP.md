@@ -620,10 +620,13 @@ are recorded here or appeared in the completed programme ledger:
   Level L tool/assembler self-optimisation. The maintained Level B
   [runner](tools/run_llrxas_selfbuild.crexx) freezes the native-built candidate
   RXAS/package closure, explicitly applies rich cleanup before L OFF encoding,
-  relinks generated tools and repeats over the identical corpus. Image/public-
-  ledger identity and independent G controls precede interpretation of generation
-  elapsed, worker CPU/RSS and the separate completed counts profile. Numeric
-  0/1/2 meanings, ordinary allowances and source/TRACE remain unchanged; larger
+  relinks generated tools and repeats over the identical corpus. Independent
+  G/hand controls and output validation precede interpretation of generation
+  elapsed, worker CPU/RSS and the separate completed counts profile. The approved
+  shared source/TRACE repair removes per-capture whole-source copies and diagnostic
+  TRACE proof obligations. Optimized diagnostic metadata may change; source/control
+  provenance and actual program effects remain binding. Numeric 0/1/2 meanings
+  and ordinary allowances remain unchanged; larger
   actual-tool jobs name finite parser/admission/module caps without retries or
   per-procedure resets. The approved shared typed-table adapter is qualified
   for the selected normal Debug/rxbvm scope: declared case/miss CFG and symbolic

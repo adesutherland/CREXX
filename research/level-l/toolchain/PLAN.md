@@ -3489,8 +3489,132 @@ preparation are material measured owners; projected point/scope preparation is
 small at this refusal frontier. No solve/query cost is established. Source and
 RXAS review verified the coarse instrumentation before execution. Public API
 changes retain their decision gate.
-Select further edits from the remaining matched phase/observer evidence, then
-qualify each coherent repair before advancing by module divergence priority.
+Adrian requires diagnosis before another repair, with an approximately
+order-of-magnitude practical improvement as the objective rather than another
+small local gain. The complete ordinary request is now attributed through output,
+with exact image and accounting preservation. Native samples distinguish bulk
+copying in parsing from interpreted work in the major cleanup phases. The VM
+timing profile was interrupted and materially distorted by its own bookkeeping;
+its completed call-site counts establish repetition, not ordinary CPU shares.
+Neither inclusive phase totals nor global copy counters are additive attribution.
+
+Two avoidable shared causes are established. AST text extraction obtains a fresh
+whole-source value for every captured span; the duty is an owned source snapshot
+and an owned returned span, not one whole-source copy per capture. TRACE register
+resolution repeatedly scans every generic slot and revalidates the same record's
+procedure for each candidate. The completed loop-site census exactly matches
+completed resolutions times module slots, plus the interrupted partial traversal.
+Foreign-owner rows skip name decoding, but not the repeated owner test. This
+lookup is reused by canonical effects, structural/liveness work and final
+reconstruction; final reconstruction also includes separate mutable admissions
+and mandatory finish/validation, so its entire time is not attributed to TRACE.
+
+**Shared source/TRACE repair — implemented; selected local qualification complete.**
+Adrian approved removal of whole-source copying and unnecessary TRACE semantics
+on 17 November, following the complete diagnosis and semantic review. This
+supersedes the proposed target slot index and checked-record API: diagnostic
+TRACE must not create an obligation merely so that its lookup can be made faster.
+The goal remains a practical order-of-magnitude improvement and generation two,
+not another isolated small gain. Reviewed bounds remain available for justified
+residual optional work; no deadline-policy implementation is selected here.
+
+The AST owns its original source once per independent result. Original text
+fields retain their specific checked capture spans; their public text reads
+materialize only those spans. Explicitly rewritten or synthetic text remains an
+owned value. Node provenance ranges stay distinct from field values: changing a
+literal does not change the original source. Unchanged reconstruction/lowering
+carries span descriptors into the receiving owner's source rather than forcing
+all text reads. Presence remains distinct from an empty captured span. Store checked per-field
+start/finish offsets with an owned-value sentinel and leave the existing presence
+flag unchanged. Internal reconstruction carries a validated descriptor from its
+actual input under the receiving constructor's same-owned-source invariant;
+it does not add a global cache, lineage service or caller-supplied proof Boolean.
+The existing named-tree text API uses an additive owning `llcore.tree.span`
+accessor; the complete-value `source()` contract stays unchanged.
+
+Preserve construction-time malformed-text behavior with the existing decoder:
+validate each captured span with a temporary span-sized conversion, then retain
+its descriptor. This may decode a subsequently read span again, but neither
+operation captures the full source. Do not add a Unicode algorithm, broad BIF
+calling-convention change, global source cache or whole-input validity rule that
+would newly reject malformed bytes outside all captured fields. Existing source
+ownership, bounds, UTF-8/NUL behavior and public value returns remain binding.
+
+Diagnostic `.traceevent` values describe the optimized executable; they do not
+supply program-semantic reads, liveness roots, lifetime/ownership demands,
+interference or optimization vetoes. Remove those demands through shared
+canonical effects and their cleanup consumers, without a replacement solver or
+index. Publication may mechanically remap an available event using existing
+transformation information, or omit an unavailable event. Never retain a stale,
+wrong-typed or reused register as though it still held the advertised value.
+Exact no-opt TRACE output is not an optimization oracle. Source-step/clause and
+control provenance, executable TRACE configuration/expression evaluation,
+explicit I/O/signals and actual user-handler effects retain their own duties.
+The VM and cold TRACE exit continue to own delivery and presentation.
+The selected simple publication rule omits register-source diagnostic value
+events from changed rich output; unchanged output may retain its already valid
+events. Apply the same absence of TRACE proof obligations to the existing L
+physical level-1/2 owners, omitting diagnostic values through their ordinary
+edit transaction after required input admission. Level 0 and the disabled text
+cleanup route retain their current behavior. No native optimizer/frontend change
+is included, and no retained event requires a new preservation proof or index.
+The supported legacy `llrxas.program` assignment adapter follows the same
+rule: diagnostic records contribute empty semantic rows and no identity or
+pinning constraints. Its limited raw-text model omits every diagnostic
+`.traceevent` on optimized finalization, so alternate lexical spellings cannot
+leave a stale register observation. Explicit `finish(0)` retains the authored
+event and identity layout; source-step records remain separate. Original
+record admission and real instruction/call/handler duties are unchanged. This
+closes the same TRACE consistency gap without a new allocator or proof API.
+
+Before product edits, coordinator review must settle the exact representation
+and safe event-retention rule with independent hand targets. The AST control
+covers unchanged source-backed fields, owned replacements, independent owners,
+empty versus absent fields, source-span accuracy and early malformed-text errors.
+The TRACE control removes a computation used only by a diagnostic event while
+preserving independently expected ordinary output/control; existing assignment,
+coalescing, handler and metadata-admission controls cover affected boundaries.
+Inspect representative RXAS for absence of whole-input text captures and
+TRACE-only all-slot scans/proof requests. Old emitted TRACE and old whole-image
+bytes are not the new semantic oracle.
+
+The coherent affected-library build, independent source/RXAS review and focused
+normal Debug/rxbvm controls qualify source ownership, malformed captures,
+reconstruction, diagnostic-only dead values, real handlers, metadata admission
+and refusal. The complete ordinary profiling-off frozen `llirssa` request passes
+with the same input, capabilities and allowances. Its optimized artifact also
+passes the maintained independent SSA consumer; changed diagnostic bytes are
+not an equivalence oracle. Unchanged native tools and qualified dependencies
+are reused. This closes the bounded implementation increment, not CIR-BAC03/04
+or the full generation/qualification requirements.
+
+The whole-request comparison improves materially but does not meet the
+order-of-magnitude objective. The next bounded diagnosis reuses the repaired
+input/output and accounting identities, adding only coarse clocks at existing
+reader and cleanup phase boundaries. Separate nested totals and ordinary CPU
+cost; do not reuse the distorted per-call timing profiler or infer inevitable
+cost from the remaining elapsed time. No further product repair, deadline policy,
+full corpus restart or platform/sanitizer campaign is selected by that probe.
+
+**Semantic AST review — source audit complete; further change unselected.**
+The RXAS AST distinguishes syntax kinds but retains captured spellings.
+`llrxasinput` binds register bank/index to exact storage slots and integers to
+checked values; `body.emitchecked` resolves the instruction opcode and signature.
+Canonical effects, flow and cleanup then consume those typed identities rather
+than repeatedly parsing register or integer spellings. The rich reader still
+materializes fields across its inventory/binding passes and reparses some count
+values. The existing physical reader already consumes numeric `llrecords` kind
+and field IDs through `llrxasprojection`; that retained boundary is a possible
+future strict-binder reuse point after the current cost comparison.
+
+Preserve exact floating, decimal, character and binary literal spellings where
+required by target admission; host numeric values are not interchangeable.
+Source spans remain provenance. This audit selects no second binder, generic
+AST semantic framework, cache or representation rewrite. The withdrawn generated
+actions and frozen-AST ordinal facades remain excluded under
+[LEVEL-L-GAV-01](../../../performance/DECISIONS.md#level-l-gav-01--withdraw-generated-actions-and-text-views).
+Any later boundary change needs a distinct inclusive consumer hypothesis and
+reviewed scope; source inspection alone establishes no measured cost share.
 
 **CFG construction repair — locally qualified.**
 The operational CFG creates one generated block per body record through the

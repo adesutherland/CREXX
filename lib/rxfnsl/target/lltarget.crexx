@@ -1545,7 +1545,9 @@ cfgcheck: class
             bits = op.attribute('operands')
             if <blen>(bits) > work then do; _error = 'LL_RESOURCE_LIMIT: target.cfg metadata'; return; end
             work = work - <blen>(bits)
-            if item.registerrefs() > 0 then _endobservations[f] = 1
+            if item.kind() <> '.traceevent' then do
+              if item.registerrefs() > 0 then _endobservations[f] = 1
+            end
           end
           iterate
         end

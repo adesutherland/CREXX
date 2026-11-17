@@ -1189,7 +1189,7 @@ request: class
     do i = 1 to _current.records()
       if charge(1) = 0 then return 0
       item = _current.record(i); f = item.procedureid()
-      if f < 2 | _selected[f] = 0 then iterate
+      if f < 2 | _selected[f] = 0 | item.kind() = '.traceevent' then iterate
       permutationframe_ref = reference _frames[f]; permutationframe = dereference permutationframe_ref
       if permutationframe.allowed() = 0 then iterate
       if charge(item.registerrefs()) = 0 then return 0
@@ -1338,9 +1338,15 @@ request: class
     end
     do i = 1 to _current.records()
       item = _current.record(i); f = item.procedureid()
+      /* TRACE is descriptive metadata, not an ownership or lifetime use. */
+      _ordinal[item.id()] = i
+      if item.kind() = '.traceevent' then do
+        if charge(item.operands() + 1,16) = 0 then return 0
+        _renderwork = _renderwork + item.operands() + 1
+        iterate
+      end
       if charge(item.operands() + item.registerrefs() + 1,16) = 0 then return 0
       _renderwork = _renderwork + item.operands() + item.registerrefs() + 1
-      _ordinal[item.id()] = i
       if f < 2 then iterate
       recordframe_ref = reference _frames[f]; recordframe = dereference recordframe_ref
       if item.kind() = 'label' then do
@@ -1601,6 +1607,7 @@ request: class
    * original and effective operands so redirects cannot hide an old member. */
   familytouches: method = .int
     arg item = .lltarget..record
+    if item.kind() = '.traceevent' then return 0
     f = item.procedureid(); value = .lltarget..operand; i = .int
     values = fields(item)
     if charge(item.registerrefs() + values[0] + 1) = 0 then return 1
@@ -1858,7 +1865,7 @@ request: class
       if allowed = 0 then iterate
       do j = 1 to _current.bodyrecords(f)
         item = _current.bodyrecord(f,j)
-        if _drop[item.id()] | selected[item.id()] then iterate
+        if _drop[item.id()] | selected[item.id()] | item.kind() = '.traceevent' then iterate
         values = fields(item); changed = 0
         if item.kind() = 'instruction' then do
           instruction = _profile.instruction(item.id())
@@ -2093,15 +2100,11 @@ request: class
      * at its lexical position. Pin its cell before constructing the domains. */
     do i = 1 to _current.records()
       item = _current.record(i); f = item.procedureid()
-      if f < 2 | item.kind() = 'instruction' | _drop[item.id()] then iterate
+      if f < 2 | item.kind() = 'instruction' | item.kind() = '.traceevent' | _drop[item.id()] then iterate
       values = fields(item)
       do j = 1 to values[0]
         value = values[j] as .lltarget..operand
         if value.kind() = 'R' & value.bank() = 'r' then call _frames[f].pin(value.index())
-      end
-      if item.kind() = '.traceevent' then do j = 1 to item.registerrefs()
-        value = item.registerref(j)
-        if value.bank() = 'r' then call _frames[f].pin(value.index())
       end
     end
     /* Retain the whole-cell shadow for its existing consumers. Isolated owned
@@ -2867,6 +2870,7 @@ request: class
       allowed = 1
       do j = first to i - 1
         observed = _current.record(j)
+        if observed.kind() = '.traceevent' then iterate
         if charge(observed.registerrefs() + 1) = 0 then return 0
         do k = 1 to observed.registerrefs()
           value = observed.registerref(k)
@@ -2929,13 +2933,11 @@ request: class
     if definitions <> 1 then return 0
     if emptyat(item.id(),value,'base',1) = 0 then return 0
     return emptyat(item.id(),value,'entry',1)
-  /** Ordinary operands retain their real catalogue ordinals. TRACE's
-   * embedded typed registers are metadata observations, never op operands. */
+  /** Diagnostic TRACE values are never operands of an optimization proof. */
   effectivefields: method = .object[]
     arg item = .lltarget..record
     if item.kind() <> '.traceevent' then return fields(item)
     result = .object[]; call objectarraydrop result
-    do i = 1 to item.registerrefs(); result[i] = item.registerref(i) as .object; end
     return result
   /** Binding identities are unchanged by closed scalar coalescing. Qualify
    * their arrival/retirement now, while all point coordinates are original. */
@@ -3278,7 +3280,8 @@ request: class
     return emptymaps(1)
   render: method = .int
     i = .int; j = .int; k = .int; f = .int; n = .int; ignored = .int; at = .llir..origin; name = .string
-    value = .lltarget..operand; sources = .object[]; origins = .object[]; bodies = .object[]; replacements = .object[]
+    value = .lltarget..operand; tracekind = .lltarget..operand; traceref = .lltarget..operand
+    sources = .object[]; origins = .object[]; bodies = .object[]
     call objectarraydrop sources; call objectarraydrop origins; call objectarraydrop bodies
     _renderround = _renderround + 1
     if charge(_renderwork) = 0 then return 0
@@ -3288,6 +3291,10 @@ request: class
     do i = 1 to _current.records()
       item = _current.record(i); f = item.procedureid()
       if _drop[item.id()] then iterate
+      if item.kind() = '.traceevent' then do
+        tracekind = item.operand(3); traceref = item.operand(6)
+        if tracekind.text() = 'R' & traceref.index() >= 0 then iterate
+      end
       at = lltargetremap..copyorigin(graphref,item.origin(),reference draft,reference sources,reference origins)
       if item.kind() = 'procedure' then do
         headerframe_ref = reference _frames[f]; headerframe = dereference headerframe_ref
@@ -3299,16 +3306,7 @@ request: class
       if f = 0 then do; ignored = draft.record(item.kind(),values,at); iterate; end
       operandframe_ref = reference _frames[f]; operandframe = dereference operandframe_ref
       target = bodies[f] as .lltarget..bodydraft
-      if item.kind() = '.traceevent' then do
-        call objectarraydrop replacements
-        do j = 1 to item.registerrefs()
-          value = item.registerref(j); n = value.index()
-          if value.bank() = 'r' then n = operandframe.assigned(n)
-          replacements[j] = target.reg(value.bank(),n) as .object
-        end
-        values = lltarget..remapregisters(item,replacements)
-      end
-      else do j = 1 to values[0]
+      do j = 1 to values[0]
         value = values[j] as .lltarget..operand
         if value.kind() <> 'R' then iterate
         n = value.index(); if value.bank() = 'r' then n = operandframe.assigned(n)

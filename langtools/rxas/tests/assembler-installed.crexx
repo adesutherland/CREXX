@@ -78,6 +78,10 @@ main: procedure = .int
   if refusedframe.status() <> 'invalid' | refusedframe.output().bytes() <> 0 | refusedframe.optimizationwork() < 1 then do
     say 'FAIL|dead-code frame cycle cannot disappear before source admission'; return 1
   end
+  /* Retired source syntax is rejected before optional diagnostic omission. */
+  traceinput = 'main() .locals=1' || nl || '.traceevent "A" 6 "K" "S" "s" 0 0 0 0 "" ""' || nl || 'ret 0' || nl
+  badtrace = assembler_service.assemble(traceinput as .binary,'trace-invalid.rxas','fixture:trace-invalid',,,,1)
+  if badtrace.status() <> 'invalid' | badtrace.output().bytes() <> 0 then do; say 'FAIL|TRACE admission precedes diagnostic omission'; return 1; end
   fastagain = assembler_service.assemble(source as .binary,'installed-service.rxas','installed:service',,,,1)
   if fastagain.status() <> 'ok' then do; say 'FAIL|fast valid reuse'; return 1; end
   output = fastagain.output(); image = output.chunk(1)

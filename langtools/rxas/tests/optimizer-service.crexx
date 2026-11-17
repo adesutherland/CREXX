@@ -101,6 +101,7 @@ main: procedure = .int expose checks failures
   call typedattributechecks(engine,nl)
   call metadatachecks(engine,nl)
   call tablechecks(engine,nl)
+  call tracechecks(engine,nl)
   say 'RXAS_OPT_SERVICE|checks=' || checks || '|failures=' || failures
   return failures
 
@@ -460,4 +461,47 @@ typedattributechecks: procedure = .void
     end
   end
   call check(transfers = 4 & integerwrite = 1 & stringwrite = 1,'unresolved hidden child accesses retain the two consumed linked writes and four typed transfers')
+  return
+
+/** TRACE-only99 is dead; a real cold-handler SAY99 remains an ordinary use.
+ * Neither case relies on matching an unoptimized diagnostic event stream. */
+tracechecks: procedure = .void
+  arg engine = .llrxasopt..service, nl = .string
+  original = .lltarget..module; item = .lltarget..record
+  profile = .lltargettransfer..profile; instruction = .lltargettransfer..instruction
+  source = 'main() .locals=2' || nl || '.srcstep 1 1 17 "trace.crexx" 1 1 8 "say 7"' || nl
+  source = source || 'load r0,99' || nl || '.traceevent "V" 4 "R" "I" "r" 0 1 1 0 "diagnostic" ""' || nl
+  source = source || 'load r1,7' || nl || 'itos r1' || nl || 'say r1' || nl || 'ret 0' || nl
+  reader = .llrxasinput..reader()
+  parsed = reader.parse(source as .binary,'trace.rxas','fixture:trace')
+  call check(parsed.status() = 0,'diagnostic TRACE hand input is admitted')
+  if parsed.status() <> 0 then return
+  original = parsed.result(); traceid = 0
+  do i = 1 to original.records()
+    item = original.record(i); if item.kind() = '.traceevent' then traceid = item.id()
+  end
+  profile = .lltargettransfer..profile(reference original)
+  call check(profile.status() = 'ok' & traceid > 0,'canonical profile declares diagnostic TRACE')
+  if profile.status() <> 'ok' | traceid = 0 then return
+  instruction = profile.instruction(traceid)
+  call check(instruction.references() = 0 & instruction.actions() = 0,'diagnostic TRACE requests no value, ownership or lifetime proof')
+  plain = engine.optimise(source as .binary,'trace.rxas','fixture:trace',,'none')
+  call check(plain.status() = 'keep' & pos('.traceevent ',plain.output().text()) > 0 & pos(',99',plain.output().text()) > 0,'disabled cleanup preserves source-correspondent TRACE and its input code')
+  cleaned = engine.optimise(source as .binary,'trace.rxas','fixture:trace',,'current',1000000,67108864,1000000,,5000000,'layout dead copies assign')
+  call check(cleaned.status() = 'changed','TRACE-only dead value does not veto ordinary cleanup')
+  if cleaned.status() <> 'changed' then do; say cleaned.diagnostic(); return; end
+  text = cleaned.output().text()
+  call check(pos(',99',text) = 0 & pos('say ',text) > 0 & pos('.srcstep ',text) > 0 & pos('.traceevent ',text) = 0,'ordinary SAY7 and source position remain without a stale diagnostic value')
+  coldsource = changestr('load r0,99',source,'sigbr caught,"OTHER"' || nl || 'load r0,99')
+  coldsource = coldsource || 'caught:' || nl || 'itos r0' || nl || 'say r0' || nl || 'ret 0' || nl
+  cold = engine.optimise(coldsource as .binary,'trace-handler.rxas','fixture:trace-handler',,'current',1000000,67108864,1000000,,5000000,'layout dead copies assign')
+  call check(cold.status() = 'changed' | cold.status() = 'keep','real authored cold-handler control remains supported')
+  if cold.status() <> 'changed' & cold.status() <> 'keep' then do; say cold.diagnostic(); return; end
+  coldtext = cold.output().text()
+  call check(pos('sigbr caught',coldtext) > 0 & pos('caught:',coldtext) > 0 & pos(',99',coldtext) > 0 & pos('say ',coldtext) > 0,'real handler read and I/O preserve99 independently of diagnostic metadata')
+  refused = engine.optimise(source as .binary,'trace.rxas','fixture:trace',,'current',1)
+  call check(refused.status() = 'limit' & refused.output().bytes() = 0 & cleaned.output().text() == text,'diagnostic omission grants no fallback after work refusal')
+  malformed = changestr('"r" 0 1 1',source,'"r" 2 1 1')
+  rejected = engine.optimise(malformed as .binary,'trace-invalid.rxas','fixture:trace-invalid')
+  call check(rejected.status() = 'invalid' & rejected.output().bytes() = 0,'mandatory TRACE bank bounds are checked before optional omission')
   return
