@@ -3657,8 +3657,10 @@ The combined worker retains its exact logical name, artifact identity, options,
 advisory policy and accounting rows. Checkpoint I/O is separate from the existing
 phase timers and remains part of process elapsed. Ordinary generation/profile
 defaults and the frozen Gen2 comparison leave the option off; the affected flow
-attempt selects it explicitly. The existing standalone optimizer is not a
-drop-in replacement because its artifact identity and receipts differ. An
+attempt and subsequent long refreshes select it explicitly for this active
+build. Do not replay completed cells merely to add checkpoints. The existing
+standalone optimizer is not a drop-in replacement because its artifact identity
+and receipts differ. An
 explicit OFF assembly of a saved checkpoint has its own input-byte/physical
 accounting; retain the rich receipt separately and report split completion,
 never manufacture a combined receipt from unlike inputs.
@@ -3672,24 +3674,70 @@ module refreshes continue; no library rebuild, new runner default, broad test
 panel or full generation restart is selected. Checkpointed flow completion and
 the whole Gen1/Gen2 outcome remain open under CIR-BSTEP04 and BUD-AC03.
 
-Current Gen1 is incomplete. Completed modules and frozen inputs remain available;
-no complete generated worker or Gen2 result is established. An earlier
-`lltargetflow` attempt terminated before a checked rich-service result, rather
-than returning an ordinary policy refusal. Guarded phase diagnosis identifies the
-token-acquisition memory frontier described below; the qualified packing repair
-passes that frontier. The subsequent raw-tree repair also passes its selected
-source/emitted, consumer and actual-input checks. The complete ordinary request
-now reaches a normal `LL_RESOURCE_LIMIT: target.finish.bytes` refusal after
-lexing, LR parsing, AST construction and binding, with no output image. Preserve
-completed modules and continue unfinished compatible cells with a qualified
-worker at safe scheduling boundaries; do not restart the corpus or hold all
-production for further inline-export experiments. A guard-triggered unwind is not successful
-parse completion, and crossing a chosen diagnostic cutoff does not establish
-that the full request cannot finish. The original OS termination cause remains
-unproved. Preserve explicit host-memory protection; the distinct catalogue literal-copy
-shape is not the cause established for this input.
+**FLOW-BODY-WALK-01 — selected indexed observation traversal.** Warning-guided
+source/emitted review identifies an all-module scan for every recursive callee
+observation walk. The duty is to inspect that callee's reached records, including
+metadata and real handler/global/foreign-storage observations. The checked
+target already owns the exact source-ordered body inventory, excluding only
+procedure headers; no additional index, proof state or caller cache is needed.
+Both internal entry routes obtain the callee from that same target. Replace only
+`walkobservations`' full-module bound/fetch and redundant function/header filters
+with `target.bodyrecords(calleeid)` and `target.bodyrecord(calleeid,j)`. Keep the
+callee/CFG admission, reached-record filter, actions, recursion/refusal and all
+observation projection unchanged. Charge `spend(1)` for each row actually visited;
+unvisited unrelated/header rows no longer consume work. Existing inventory
+preparation and per-call fees remain intact.
 
-**Remaining first-pass defect — large grammar literals.** The `llrxasgrammar`
+The candidate source change has independent equivalence review but is unapplied;
+implementation and qualification remain open. Reuse the activation-ABI hand
+graph's exact caller demand/capture and successful/recursive/unknown-profile/
+phase controls. The one-call padded/unpadded diagnostic is valid. Its attempted
+two-call extension has an unproved completeness expectation: canonical call
+resume first joins foreign state, and restoration of unrelated caller locals
+requires captured-resource cleanliness that these dirty entry actuals do not
+establish. Distinct concrete storage alone does not satisfy that analysis
+precondition. This is not evidence of global demand deduplication or a proved
+product defect. A reviewed reporting-only observation of existing coverage
+completeness and unresolved reasons is prepared but unrun; classify that result
+before changing the oracle or applying the candidate. If incomplete coverage is
+confirmed, keep that precision boundary explicit and use the valid one-call
+padding pair plus the maintained in-loop negatives for this inventory-only
+repair. No foreign-resume/resource redesign or extra graph matrix is selected.
+
+Compare completed freeze work before/after on each identical admitted graph. The existing
+per-invocation procedure-count fee must not be subtracted or turned into a false
+equal-marginal-work oracle. Add no counter/instrumentation or tight work golden.
+Source proves avoidable traversal amplification, not its whole-request CPU share.
+Review the direct indexed emitted shape, rebuild only the affected owner/worker
+closure, and update the pending flow input before its checkpointed attempt.
+Completed compatible Gen1 images remain reusable; the separate VALUE-state
+reference-helper copies remain unselected.
+
+**Execution paused for session restart at Adrian's request.** Preserve the
+qualified current Gen1 images, compatible originals, frozen old diagnostic
+closure, current warning-scan selection and isolated link/comparison recipes.
+The next session must reconcile those inputs and the pending diagnostic above,
+then continue the remaining module cells without restarting completed work.
+Full Gen1, the representative Gen2 comparison and CIR-BAC03/04 remain open.
+The requested next-session allocation is Astra 6.2 for design and hard diagnosis,
+and Sol 6.2 for implementation, builds and tests, using xhigh or Ultra as
+appropriate. Warning-guided diagnosis remains selected; improvements to the
+warning tool should follow the observed limits and a concrete reviewed scope,
+not an automatic new analysis/proof framework.
+
+Current Gen1 is incomplete. Completed modules and frozen inputs remain available;
+no complete generated worker or Gen2 result is established. Token and raw-tree
+packing repairs have their selected qualification. The advisory policy passes
+the former target-finalization refusal and the flow request completes rich
+cleanup, but it still has no complete image: the external cumulative-swap-only
+guard terminated physical assembly. That stop establishes neither an allocation
+failure nor a natural assembly outcome. The scheduler rule is corrected and the
+optional rich checkpoint is qualified for continuation. Preserve completed
+images and resume only unfinished or actually affected cells, with current
+host-memory protection. The distinct catalogue-literal defect is repaired below;
+it is not the established cause of the remaining flow cost.
+
+**Qualified diagnosis — large grammar literals.** The earlier `llrxasgrammar`
 attempt reached its external wall guard without a complete image or evidence
 of memory pressure. Its source has a small executable body and two large direct
 binary literal spellings, rather than a large instruction graph or repeated
@@ -3698,12 +3746,11 @@ character-position seeking; source/emission review separately shows repeated
 whole-text copies and per-character substring reads in binary-literal
 validation. The exact interpreted call site and whole-run share remain
 unproved. Required validation is linear in the literal bytes; repeated copies
-and prefix seeking are not a semantic duty. Before another full attempt, use a
-small direct literal consumer to establish scaling and review existing bulk
-validation/copy/slice operations against independent valid and malformed
-literal expectations. No native instruction, cache redesign, hand-written
-assembler or unchanged long retry is selected. This diagnosis continues
-CIR-BSTEP04 while the independent warning-policy/flow build proceeds.
+and prefix seeking are not a semantic duty. The small direct literal consumer
+and independent valid/malformed controls qualified the linear repair below;
+the grammar now has a complete checked image. No native instruction, cache
+redesign or hand-written assembler was required. Reuse these results rather
+than repeating the diagnosis or unchanged long failure.
 
 **Selected repair — linear binary-literal validation.** The existing
 `llrxaswarn` identifies the copy and substring-reference shapes at the binary
