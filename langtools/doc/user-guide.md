@@ -1838,6 +1838,17 @@ absent from the token stream, but remain available through source ranges and
 `source()`. A root's range can exclude leading or trailing skipped text; use
 `source()` when reproducing the whole file.
 
+Raw trees retain every constructed node, including grammar helpers and
+speculative rows. Their private storage uses fixed-width numeric/label-span rows
+and an owned append-only label-byte buffer. Duplicate labels are retained;
+empty, Unicode and NUL-containing labels keep their exact spelling. Label reads
+return owned strings, decoding only the selected label span. This is in-memory
+storage, not a new public format, interning policy or validation shortcut.
+`add` still returns one-based node identifiers, `relocate` changes spans and
+invalidates certification, and `validate` checks the entire arena. Raw getters
+retain their lower-bound `OUT_OF_RANGE` and positive past-size default values
+without allocating absent nodes.
+
 Definitions, requests and returned trees use cREXX value semantics. Passing a
 whole view by value can copy it. The example readers use iterative walks and
 node identifiers to avoid passing the entire tree through each recursive call.

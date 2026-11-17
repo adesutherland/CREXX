@@ -14,6 +14,7 @@ import llast
 main: procedure = .int expose checks failures
   checks = 0; failures = 0
   call streamchecks()
+  call treechecks()
   language = makelanguage()
   dfa = language.automaton(); tables = language.tables()
   call check(dfa.verify() = 1 & tables.status() = 0,'prepared packed owners')
@@ -234,6 +235,112 @@ streamchecks: procedure = .void
   call check(admitted = 1 & growing.size() = 98,'growing ordinary and virtual sequence')
   call check(growing.symbol(0) = 0 & growing.symbol(63) = 63 & growing.symbol(96) = 96 & growing.symbol(97) = 254,'growing sequence retains independent symbol targets')
   call check(growing.start(63) = 63 & growing.finish(64) = 64 & growing.start(97) = 97 & growing.finish(98) = 97 & growing.finish(99) = 97,'growing sequence span/EOF targets')
+  return
+
+/* Raw node observations, not storage size or register snapshots, are the oracle. */
+treechecks: procedure = .void
+  empty = .llcore..tree(0)
+  call check(empty.size() = 0 & empty.revision() = 1 & empty.owns_source() = 0 & empty.certified() = 0,'empty raw tree initial state')
+  ok = empty.validate()
+  call check(ok = 1 & empty.certified() = 1 & empty.error() = '','empty raw tree certification')
+  negative = .llcore..tree(-1); ok = negative.validate()
+  call check(ok = 0 & negative.error() = 'negative source extent' & negative.certified() = 0,'negative raw source extent diagnostic')
+
+  expectedlabel = 'C3A900CEB2'x as .string; suppliedlabel = expectedlabel
+  expectedsource = '4100C3A9'x as .binary; suppliedsource = expectedsource
+  raw = .llcore..tree.from_source(suppliedsource)
+  a = raw.add(-7,suppliedlabel,0,2,0,0)
+  b = raw.add(42,'',2,4,0,0)
+  parent = raw.add(5,suppliedlabel,0,4,a,b)
+  call check(a = 1 & b = 2 & parent = 3 & raw.size() = 3 & raw.revision() = 4,'raw identifiers and revision follow complete additions')
+  call check(raw.kind(a) = -7 & raw.kind(b) = 42 & raw.kind(parent) = 5,'arbitrary signed kinds are retained')
+  call check(raw.label(a) == expectedlabel & raw.label(b) == '' & raw.label(parent) == expectedlabel,'Unicode NUL empty and repeated labels are exact')
+  call check(raw.start(a) = 0 & raw.finish(a) = 2 & raw.start(b) = 2 & raw.finish(b) = 4 & raw.left(parent) = a & raw.right(parent) = b,'handwritten child and half-open span targets')
+  suppliedlabel = 'replaced'; <at..u8>(0) suppliedsource = 90
+  returnedlabel = raw.label(a)
+  call check(returnedlabel == expectedlabel,'label return preserves exact owned spelling')
+  returnedlabel = 'released'
+  returnedsource = raw.source(); <at..u8>(1) returnedsource = 90
+  call check(raw.label(a) == expectedlabel & raw.label(parent) == expectedlabel & raw.source() = expectedsource & raw.owns_source() = 1,'label/source arguments and returned values stay owned')
+  fragment = raw.span(0,2); <at..u8>(0) fragment = 90
+  call check(raw.source() = expectedsource & bin2x(raw.span(0,2)) == '4100','source span is independently owned')
+  ok = raw.validate()
+  call check(ok = 1 & raw.certified() = 1 & raw.revision() = 4,'valid raw tree certifies current revision')
+
+  copied = raw; before = copied.revision()
+  ok = copied.relocate(0,0,0)
+  call check(ok = 0 & copied.revision() = before & copied.certified() = 1,'invalid relocation preserves revision and certificate')
+  ok = copied.relocate(copied.size() + 1,0,0)
+  call check(ok = 0 & copied.revision() = before & copied.certified() = 1,'past-size relocation is refused')
+  ok = copied.relocate(a,0,1)
+  call check(ok = 1 & copied.revision() = before + 1 & copied.certified() = 0 & raw.revision() = 4 & raw.certified() = 1,'relocation invalidates only copied certificate')
+  call check(copied.finish(a) = 1 & raw.finish(a) = 2 & copied.label(a) == expectedlabel,'copied row mutation does not change original or labels')
+  ok = copied.validate()
+  call check(ok = 1 & copied.certified() = 1,'copied tree recertifies after valid relocation')
+  extra = copied.add(1,expectedlabel,3,2,0,0)
+  call check(extra = 4 & copied.certified() = 0 & raw.size() = 3,'speculative malformed row is retained only in copied arena')
+  ok = copied.validate(); expectederror = 'source span invalid at ' || expectedlabel
+  call check(ok = 0 & copied.error() == expectederror & copied.certified() = 0,'malformed span diagnostic preserves exact Unicode NUL label')
+
+  before = raw.revision(); missing = raw.size() + 1
+  call check(raw.kind(missing) = 0 & raw.start(missing) = 0 & raw.finish(missing) = 0 & raw.left(missing) = 0 & raw.right(missing) = 0 & raw.label(missing) == '','past-size raw getter defaults')
+  call check(raw.size() = 3 & raw.revision() = before & raw.certified() = 1 & raw.error() = '','getter defaults do not mutate logical state')
+  value = .int; text = .string; index = .int
+  minimum = -9223372036854775807 - 1
+  do bound = 1 to 2
+    index = 0; if bound = 2 then index = minimum
+    do accessor = 1 to 6
+      signaled = 0
+      do
+        select accessor
+          when 1 then value = raw.kind(index)
+          when 2 then text = raw.label(index)
+          when 3 then value = raw.start(index)
+          when 4 then value = raw.finish(index)
+          when 5 then value = raw.left(index)
+          otherwise value = raw.right(index)
+        end
+      on signal out_of_range as problem
+        signaled = 1
+      end
+      call check(signaled = 1,'nonpositive raw getter raises OUT_OF_RANGE ' || bound || '.' || accessor)
+    end
+  end
+  call check(raw.size() = 3 & raw.revision() = before & raw.certified() = 1,'failed raw getters preserve logical state')
+
+  invalid = .llcore..tree(4); target = .int
+  do mode = 1 to 4
+    invalid = .llcore..tree(4)
+    leaf = invalid.add(1,'leaf',0,2,0,0)
+    select mode
+      when 1 then do
+        target = invalid.add(5,'forward',0,4,3,0); expectederror = 'child must precede parent at forward'
+      end
+      when 2 then do
+        target = invalid.add(5,'escape',1,4,leaf,0); expectederror = 'child span escapes parent at escape'
+      end
+      when 3 then do
+        other = invalid.add(1,'right',1,3,0,0)
+        target = invalid.add(5,'overlap',0,4,leaf,other); expectederror = 'ordered children overlap at overlap'
+      end
+      otherwise do
+        target = invalid.add(5,'selected',0,4,leaf,0)
+        dead = invalid.add(1,'dead',4,5,0,0); expectederror = 'source span invalid at dead'
+      end
+    end
+    ok = invalid.validate()
+    call check(target > 0 & ok = 0 & invalid.error() == expectederror & invalid.certified() = 0,'whole-arena child/dead-node diagnostic ' || mode)
+  end
+
+  growing = .llcore..tree(97); admitted = 1; spelling = .string
+  do i = 1 to 97
+    spelling = expectedlabel; if i <mod> 3 = 0 then spelling = ''
+    id = growing.add(i,spelling,i - 1,i,0,0); admitted = admitted & (id = i)
+  end
+  ok = growing.validate()
+  call check(admitted = 1 & growing.size() = 97 & growing.revision() = 98 & ok = 1 & growing.certified() = 1,'growing raw rows and label bytes retain independent targets')
+  call check(growing.kind(64) = 64 & growing.start(64) = 63 & growing.finish(64) = 64 & growing.left(64) = 0 & growing.right(64) = 0,'growing row field targets')
+  call check(growing.label(1) == expectedlabel & growing.label(3) == '' & growing.label(97) == expectedlabel,'growing labels keep Unicode NUL empty and repeated spelling')
   return
 
 /* The loaded path requires structural admission, not an eager fact lattice. */

@@ -494,12 +494,10 @@ tree: class
   _size = .int
   _revision = .int
   _checked = .int
-  _kind = .int[]
-  _start = .int[]
-  _end = .int[]
-  _left = .int[]
-  _right = .int[]
-  _label = .string[]
+  /* Five numeric fields and one UTF8 label span per node. Duplicate label
+   * bytes stay owned here; no per-node boxed values or interning are needed. */
+  _rows = .binary
+  _labels = .binary
   _error = .string
 
   *: factory
@@ -518,17 +516,36 @@ tree: class
   /** Construct a node; validate() establishes the structural postcondition. */
   add: method = .int
     arg kind = .int, label = .string, start = .int, finish = .int, a = .int, b = .int
+    maximum = 9223372036854775807 <idiv> 56
+    if _size >= maximum then do
+      _error = 'tree node extent exceeds integer range'
+      return 0
+    end
+    text = label as .binary; first = <blen>(_labels); extent = <blen>(text)
+    if extent > 9223372036854775807 - first then do
+      _error = 'tree label extent exceeds integer range'
+      return 0
+    end
+    at = _size * 56; bytes = at + 56
+    call binresize _rows,bytes
+    call binappend _labels,text
+    <at..i64>(at) _rows = kind
+    <at..i64>(at + 8) _rows = start
+    <at..i64>(at + 16) _rows = finish
+    <at..i64>(at + 24) _rows = a
+    <at..i64>(at + 32) _rows = b
+    <at..i64>(at + 40) _rows = first
+    <at..i64>(at + 48) _rows = extent
     _size = _size + 1; _revision = _revision + 1
-    _kind[_size] = kind; _label[_size] = label
-    _start[_size] = start; _end[_size] = finish
-    _left[_size] = a; _right[_size] = b
     return _size
 
   /** Explicit research mutation; every change invalidates a previous check. */
   relocate: method = .int
     arg node = .int, start = .int, finish = .int
     if node < 1 | node > _size then return 0
-    _start[node] = start; _end[node] = finish
+    at = (node - 1) * 56
+    <at..i64>(at + 8) _rows = start
+    <at..i64>(at + 16) _rows = finish
     _revision = _revision + 1
     return 1
 
@@ -538,25 +555,33 @@ tree: class
     if _bytes < 0 then do
       _error = 'negative source extent'; return 0
     end
+    child = .int; childat = .int; childfirst = .int; childlast = .int
     do i = 1 to _size
-      if _start[i] < 0 | _end[i] < _start[i] | _end[i] > _bytes then do
-        _error = 'source span invalid at ' || _label[i]; return 0
+      at = (i - 1) * 56
+      first = <at..i64>(at + 8) _rows; last = <at..i64>(at + 16) _rows
+      a = <at..i64>(at + 24) _rows; b = <at..i64>(at + 32) _rows
+      if first < 0 | last < first | last > _bytes then do
+        _error = 'source span invalid at ' || label(i); return 0
       end
       do slot = 1 to 2
-        child = _left[i]
-        if slot = 2 then child = _right[i]
+        child = a
+        if slot = 2 then child = b
         if child < 0 | child >= i then do
-          _error = 'child must precede parent at ' || _label[i]; return 0
+          _error = 'child must precede parent at ' || label(i); return 0
         end
         if child > 0 then do
-          if _start[child] < _start[i] | _end[child] > _end[i] then do
-            _error = 'child span escapes parent at ' || _label[i]; return 0
+          childat = (child - 1) * 56
+          childfirst = <at..i64>(childat + 8) _rows; childlast = <at..i64>(childat + 16) _rows
+          if childfirst < first | childlast > last then do
+            _error = 'child span escapes parent at ' || label(i); return 0
           end
         end
       end
-      if _left[i] > 0 & _right[i] > 0 then do
-        if _end[_left[i]] > _start[_right[i]] then do
-          _error = 'ordered children overlap at ' || _label[i]; return 0
+      if a > 0 & b > 0 then do
+        childat = (a - 1) * 56 + 16; childlast = <at..i64>(childat) _rows
+        childat = (b - 1) * 56 + 8; childfirst = <at..i64>(childat) _rows
+        if childlast > childfirst then do
+          _error = 'ordered children overlap at ' || label(i); return 0
         end
       end
     end
@@ -589,19 +614,63 @@ tree: class
     return _error
   kind: method = .int
     arg node = .int
-    return _kind[node]
+    if node < 1 then do
+      absent = 0; bad_offset = -1
+      absent = <at..i64>(bad_offset) _rows
+      return absent
+    end
+    if node > _size then return 0
+    at = (node - 1) * 56 + 0
+    return <at..i64>(at) _rows
   label: method = .string
     arg node = .int
-    return _label[node]
+    if node < 1 then do
+      absent = 0; bad_offset = -1
+      absent = <at..i64>(bad_offset) _rows
+      return ''
+    end
+    if node > _size then return ''
+    at = (node - 1) * 56
+    first = <at..i64>(at + 40) _rows; extent = <at..i64>(at + 48) _rows
+    if extent = 0 then return ''
+    return (<at..binary>(first,extent) _labels) as .string
   start: method = .int
     arg node = .int
-    return _start[node]
+    if node < 1 then do
+      absent = 0; bad_offset = -1
+      absent = <at..i64>(bad_offset) _rows
+      return absent
+    end
+    if node > _size then return 0
+    at = (node - 1) * 56 + 8
+    return <at..i64>(at) _rows
   finish: method = .int
     arg node = .int
-    return _end[node]
+    if node < 1 then do
+      absent = 0; bad_offset = -1
+      absent = <at..i64>(bad_offset) _rows
+      return absent
+    end
+    if node > _size then return 0
+    at = (node - 1) * 56 + 16
+    return <at..i64>(at) _rows
   left: method = .int
     arg node = .int
-    return _left[node]
+    if node < 1 then do
+      absent = 0; bad_offset = -1
+      absent = <at..i64>(bad_offset) _rows
+      return absent
+    end
+    if node > _size then return 0
+    at = (node - 1) * 56 + 24
+    return <at..i64>(at) _rows
   right: method = .int
     arg node = .int
-    return _right[node]
+    if node < 1 then do
+      absent = 0; bad_offset = -1
+      absent = <at..i64>(bad_offset) _rows
+      return absent
+    end
+    if node > _size then return 0
+    at = (node - 1) * 56 + 32
+    return <at..i64>(at) _rows

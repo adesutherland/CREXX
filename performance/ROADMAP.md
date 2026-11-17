@@ -639,8 +639,8 @@ are recorded here or appeared in the completed programme ledger:
   commits. Adrian now selects one coherent current 64-module Gen1 worker,
   independent G controls and a representative Gen2 request over the identical
   frozen original RXAS. Older partial outputs are comparison inputs, not mixed
-  into that worker. The packed-stream repair requires refreshing ten completed
-  layout consumers; other current completed outputs remain conditional
+  into that worker. The combined stream/tree repairs require refreshing thirteen
+  completed layout consumers; other current completed outputs remain conditional
   compatibility candidates. Label incremental reuse explicitly rather than
   claiming an all-module same-producer timing run. Obtain a fresh packed-G0
   baseline for the representative Gen2 comparison. Compare complete output and public accounting before
@@ -682,6 +682,20 @@ are recorded here or appeared in the completed programme ledger:
   acquisition/normalization, then reaches the host-memory guard inside LR
   parsing. That later frontier remains under diagnosis; no whole-request gain,
   safe complete-module execution or completed Gen1/Gen2 is claimed.
+- `LL-TREE-PACK-01` (under `LLRXAS-SELFOPT-01`; selected local repair qualified):
+  guarded phase diagnosis reaches a chosen diagnostic RSS ceiling during ordinary LR
+  node construction, before tree export or optional proofs. Replace the raw
+  tree's six boxed vectors with 56-byte numeric/label-span rows and one owned
+  label-byte buffer. Preserve exact labels, node/source/VALUE, revision and
+  validation duties; no interning, new API, parser route or allowance is selected.
+  The existing toolchain plan owns the inline-consumer closure, independent
+  owner/AST checks and monitored complete-input attempt. The diagnostic cutoff
+  is not a product limit or proof that the request cannot finish. This is an avoidable storage
+  amplification repair. The exact consumer closure and selected normal
+  stream/parser/AST checks pass; the full failing input passes tree processing
+  and returns a separate normal `target.finish.bytes` refusal downstream.
+  That logical-admission limit remains open after the unbuilt-module pass;
+  no complete-module or whole-request speedup claim follows from this repair.
 - `RXAS-COMPONENT-PACK-01` (under `PERF-COMPILER-01`; deferred): consider
   sharing a physical register between overlapping live ranges whose published
   component sets are disjoint. Canonical read/write/kill facts must prove every

@@ -3594,16 +3594,29 @@ is not running; it selects no further product repair or deadline policy.
 
 **Current execution — coherent Gen1 and representative Gen2 gain cell.**
 Continue toward one coherent 64-module G1 worker from the frozen current-source
-inventory using the qualified packed-stream G0 closure. Regenerate the ten
-completed outputs containing the changed stream layout and finish the remaining
-cells with that producer. The other 34 completed outputs are compatibility
+inventory using the qualified current G0 closure. The combined stream/tree
+repairs require regenerating thirteen completed outputs containing changed
+layouts; finish the remaining cells with that producer. The other 31 completed
+outputs are compatibility
 candidates: retain them only after checking exact inputs, settings, metadata and
 namespace closure, and identify them as reused compatible results. Do not mix
 older partial-corpus outputs or describe this incremental worker as an all-64
 same-producer timing run. Preserve the selected rich engine/capabilities,
 cumulative work/byte allowances, original logical names, native VM/providers
-and serial scheduling. Native tools continue to own linking and the maintained
-independent G controls.
+and unique output ownership. Adrian selects bounded parallel production of
+independent modules, beginning with two workers under combined process/host
+memory monitoring. Native tools continue to own linking and the maintained
+independent G controls. The later matched gain measurements remain serial;
+parallel generation elapsed is preparation throughput, not that comparison.
+
+**Selected execution order.** Finish all previously unbuilt modules first to
+expose outstanding defects before refreshing the thirteen affected completed
+modules. Record module-local failures/refusals and continue independent cells
+with unchanged settings; never promote partial output. Host protection may
+require recovery before the next cell. Only after that first pass should the
+affected outputs and fresh comparison baseline be rebuilt. The thirty-one
+unchanged completed inputs/settings/inline dependencies have passed the
+compatibility audit and need no repeat merely to obtain one producer label.
 
 Link the generated G1 worker, check its independent consumer/control behavior,
 then use it on the same frozen original `llirssa` RXAS. Obtain a fresh complete
@@ -3622,12 +3635,16 @@ rich-service result. Completed modules and frozen inputs remain available; no
 complete generated worker or Gen2 result is established. The termination is not
 an ordinary reported policy refusal. Guarded phase diagnosis identifies the
 token-acquisition memory frontier described below; the qualified packing repair
-passes that frontier. The same bounded request then reaches the host-memory
-guard during LR `parse_tokens`, before AST construction or optional cleanup.
-Gen1 remains stopped while the parser's required state and avoidable copies are
-diagnosed from owning source/emission. A guard-triggered unwind is not successful
-parse completion, and the original OS termination cause remains unproved.
-Preserve explicit host-memory protection; the distinct catalogue literal-copy
+passes that frontier. The subsequent raw-tree repair also passes its selected
+source/emitted, consumer and actual-input checks. The complete ordinary request
+now reaches a normal `LL_RESOURCE_LIMIT: target.finish.bytes` refusal after
+lexing, LR parsing, AST construction and binding, with no output image. Preserve
+completed modules and continue unfinished compatible cells with a qualified
+worker at safe scheduling boundaries; do not restart the corpus or hold all
+production for further inline-export experiments. A guard-triggered unwind is not successful
+parse completion, and crossing a chosen diagnostic cutoff does not establish
+that the full request cannot finish. The original OS termination cause remains
+unproved. Preserve explicit host-memory protection; the distinct catalogue literal-copy
 shape is not the cause established for this input.
 
 **Qualified local repair — packed private token-stream rows.** Guarded phase diagnosis
@@ -3689,6 +3706,98 @@ request speed verdict. The later LR frontier remains active under CIR-BSTEP04.
 | **TOK-STEP01 — done** | Source/native/emitted diagnosis, packed-versus-borrowed comparison and independent design review select one private representation repair; serves TOK-AC01–04. |
 | **TOK-STEP02 — done** | Shared packed stream and maintained controls passed source/emitted review, exact closure rebuild and affected normal checks. Depends STEP01; serves TOK-AC01/02. |
 | **TOK-STEP03 — done for the token repair** | The bounded failing-input check passes the token frontier; reviewed paths and continuation limits are ready for local delivery. The later LR frontier remains active under CIR-BSTEP04 before generation resumes. Depends STEP02; serves TOK-AC03/04. |
+
+**Qualified local repair — packed private raw-tree rows and labels.** A further bounded
+phase check enters the ordinary borrowed LR parser, then reaches the host-memory
+guard inside `parser.run`, before tree export. The owning source and emission
+show in-place node construction, not a whole-tree copy per insertion. Each
+shift contributes a leaf; reductions contribute child joins and labelled nodes.
+The raw arena retains five boxed integer vectors and one boxed string vector.
+Later public tree returns add owned snapshots, but that publication was not
+reached in this check. Prepared tables remain borrowed; recording mode and
+optional optimizer proof machinery are not active. Exact memory shares and the
+original OS termination cause remain unproved.
+
+The diagnostic RSS cutoff is not a product limit or a complete-run acceptance
+gate. After focused correctness, attempt the complete failing module with
+explicit process/host-memory monitoring based on available headroom and the
+existing generous hang protection. A safety stop remains an incomplete request,
+not evidence of an inevitable minimum cost. Evaluate the representation repair
+separately from that chosen safety boundary.
+
+Replace those six private vectors in `llcore.tree` with 56-byte rows containing
+five i64 fields (kind/start/finish/left/right) and two i64 label-span fields,
+plus one owned append-only binary label buffer. Keep duplicate label bytes;
+no interning, hash, cache, public API, wire format, alternative parser or GAV
+construction path is selected. Numeric-only packing would retain the per-node
+boxed string owner and its clone/free work. Full packing keeps one data owner
+and uses existing binary reserve/span operations; selected label reads gain a
+conversion cost, so this is not an assumed CPU speedup.
+
+The observable duties are unchanged node identifiers, arbitrary kinds and exact
+labels (including empty, Unicode and NUL), source ownership/spans, VALUE snapshot
+independence, revision/certification and whole-arena validation. Keep malformed
+or speculative rows until the existing validation observes them, with the same
+diagnostics and order. `relocate` retains its invalid-node return. Preserve raw
+getter lower-bound `OUT_OF_RANGE` and positive out-of-size default values using
+existing checked operations; private vector growth is not an additional duty.
+Do not infer an older explicit invalid-getter contract from the different AST
+handle API or introduce compatibility arrays. Guard row/label extent arithmetic
+before allocation, write complete data, then publish size/revision. Keep native
+geometric reserve and exact logical lengths. The independent emitted target is
+fixed-offset access and bounded label spans, with no boxed per-node growth or
+whole-label-pool VALUE capture.
+
+**Accepted emitted boundary.** All six getter inline templates are retained
+using the existing checked binary expressions, including lower-index errors.
+The native inline exporter does not admit the mutator's whole child-binary
+length/growth operations in this layout. Existing LR leaf, join and reduction
+sites already call `tree.add` ordinarily, as do the other inspected parser
+consumers; the missing previously unused template does not introduce those
+calls. Retain that ordinary mutator boundary. No native exporter change,
+different public layout, helper framework, unsupported writable binary span or
+additional source-spelling experiment is selected. Complete the affected build,
+functional checks and actual-module request with this coherent source.
+
+The exact consumer rebuild is warning-free, the maintained stream/parser and
+AST controls pass, and the full original failing input proceeds through the
+repaired tree path to target finalization. This qualifies the bounded storage
+increment, not a whole-request speedup or a completed Gen1 module. Its later
+normal byte-admission refusal remains open below.
+
+**Remaining selfbuild limit — target finalization.** `llrxasinput` reaches
+`draft.finish()` after parser/AST binding. `lltarget.finishbytes()` admits
+validation storage against the remaining allowance after `_store.capacity()`
+and accumulated `_validationbytes`. The current large `lltargetflow` input
+exceeds that existing logical allowance and returns the named refusal without
+publishing a binary. The command's refusal `work`/`bytes` fields repeat policy
+ceilings; they are not actual-spent ledgers. Do not infer an OS memory failure,
+raise caps or retry it during the first pass. Complete the unbuilt modules,
+then examine the owning accounting/required work alongside any other captured
+failures before selecting a repair or policy change.
+
+Rebuild the exact raw-tree inline/layout closure: `llcore`, `lllr`, `llpeg`,
+`llearley`, `llpratt`, `llregional`, `llrecover`, `llproject`, `lltree`, `llast`
+and `lllanguage`. Compare unchanged stream contracts against the qualified
+packed-stream artifacts before reusing their other consumers; relink current
+owning packages and workers with one provider per namespace. The combined token
+and tree changes affect thirteen of the original completed G1 modules; the
+other thirty-one remain conditional compatibility candidates. Preserve all
+completed outputs until validated replacements exist. No current-generation
+restart, larger cap, product deadline or full-criterion completion is implied.
+
+| Stable criterion | Observable acceptance / current status |
+|---|---|
+| **TREE-AC01 — unchanged raw-tree observations** | Maintained controls cover labels, signed values, children/spans, source/label/tree copy independence, relocation, revision/certification, whole-arena diagnostics and getter bounds; the existing AST consumer passes. **Done for selected normal Debug/rxbvm scope.** |
+| **TREE-AC02 — compact owner and coherent consumers** | Source/emitted review establishes checked packed rows/label spans without whole-pool captures; the exact native-inline closure builds warning-free and unchanged consumer contracts are checked before reuse. **Done: exact eleven-owner rebuild, unique binary providers and unchanged stream contract are verified.** |
+| **TREE-AC03 — actual LR resource check** | The frozen failing module and unchanged settings are checked under explicit host protection; report whether LR construction/export completes and identify any later frontier without treating a guarded partial result as a successful module. **Done: full request passes tree processing, then returns the separate normal target-finalization byte refusal.** |
+| **TREE-AC04 — bounded delivery and continuation** | Owning docs, reviewed local delivery and incremental generation inputs match qualified evidence. **Done for bounded local delivery.** Gen1, the representative Gen2 comparison and full generation/profile criteria remain open until their own outcomes pass. |
+
+| Stable step | Status, dependencies and criteria served |
+|---|---|
+| **TREE-STEP01 — done** | Source/emitted diagnosis, bounded construction-versus-export check and independent design review select one private raw-tree representation repair; serves TREE-AC01–04. |
+| **TREE-STEP02 — done** | Owner and maintained controls pass coherent source/emitted review, exact closure rebuild and selected normal stream/parser/AST checks. Depends STEP01; serves TREE-AC01/02. |
+| **TREE-STEP03 — done for the tree repair** | Full failing-input request establishes the repaired tree path and separate target-finalization refusal; selected code, docs and continuation limits are qualified for local delivery. The unbuilt-module pass continues before affected output refreshes. Depends STEP02; serves TREE-AC03/04. |
 
 **Selected sequence after Gen2.** Adrian wants the current Gen2 timings before
 considering a third generation with all compatible optimization passes,

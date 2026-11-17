@@ -903,6 +903,25 @@ in-memory representation, not a new wire format, borrowed API or allowance.
 Rebuild native-inlined stream factories/getters and their layout consumers
 with the owner; old boxed-layout callers cannot be mixed with packed streams.
 
+The ordinary LR path still constructs the complete generic `llcore.tree`:
+shifted leaves, production-child joins and labelled reductions. Its private
+owner uses 56-byte rows of five signed i64 fields plus a label offset/length,
+with one owned append-only UTF8 label buffer. Duplicate labels remain; no
+interning, alternate parser, skipped helper nodes or public API is introduced.
+Rows and label extents are checked before growth, and only complete additions
+advance size/revision. Labels, source and tree returns retain independent VALUE
+semantics. Arbitrary kinds and malformed/speculative rows remain available to
+the existing whole-arena validator with the same diagnostics and certification
+rules. Relocation and raw getter errors/defaults retain their observations;
+absent-getter backing allocation is not part of the logical state. Label reads
+gain a span-to-string conversion, so compact storage alone is not a CPU claim.
+The raw-tree native-inline/layout consumers must be rebuilt with this owner.
+The six getter templates remain available to the native build seed. Whole
+child-binary length/growth operations in the mutator exceed that seed's inline
+export shape, so `tree.add` remains an ordinary call in the inspected parser
+consumers, matching their existing call pattern. This storage change does not
+extend the native exporter or introduce an alternative public layout.
+
 `parsed.usedwork()` and `usedbytes()` report completed target binding usage:
 the preliminary record scan plus the draft's charged construction/validation
 work, and the draft's logical retained/validation bytes. Lexer/parser policy
