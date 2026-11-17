@@ -142,9 +142,9 @@ literalerror: procedure = .string
   text = spelling as .string
   if kind = 'B' then do
     if left(lower(text),2) <> '0x' | (length(text) - 2) % 2 <> 0 then return 'binary spelling'
-    do i = 3 to length(text)
-      if pos(upper(substr(text,i,1)),'0123456789ABCDEF') = 0 then return 'binary digits'
-    end
+    /* VERIFY borrows text for one sequential character walk. */
+    hexchars = '0123456789ABCDEFabcdef'
+    if verify(text,hexchars,'N',3) <> 0 then return 'binary digits'
     return ''
   end
   if kind = 'C' then do

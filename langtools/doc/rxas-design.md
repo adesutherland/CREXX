@@ -857,6 +857,14 @@ directives, malformed marker/type/arity and unsupported source contexts still
 fail atomically. Callable, opaque string/binary and local register metadata keep
 their existing forms.
 
+Target binary-literal admission preserves the exact authored spelling in its
+owned operand. Eager UTF8 conversion precedes the existing prefix and character
+parity checks. Hexadecimal membership uses one borrowed sequential `VERIFY`
+scan with both ASCII letter cases; it does not capture the whole text or restart
+character seeking for each digit. Empty `0x`/`0X` spellings and malformed-input
+behavior retain their existing contracts. Mandatory target publication uses
+the same validator.
+
 `llrxas..metadatatransport(option,kind,expose payload)` is the shared payload
 guard for the existing three-field `SSS`/`SSB` transport family in physical and
 rich admission, typed validation and physical encoding. `.inline` carries an

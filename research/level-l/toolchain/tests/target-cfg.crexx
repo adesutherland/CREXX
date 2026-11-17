@@ -397,7 +397,58 @@ incomplete: procedure = .int
   failures = failures + check(bin2x(keptgraph.binary()) = bin2x(image),'unknown packed-address control retains the exact authored executable layout')
   return failures
 
+/** Literal admission retains the authored spelling, not decoded hex bytes. */
+binaryliteralcase: procedure = .int
+  arg spelling = .binary, accepted = .int
+  same = .int
+  value = .lltarget..operand.literal('B',spelling)
+  expected = ''; if accepted then expected = 'B'
+  failures = check(value.kind() = expected,'binary literal accepts exactly the handwritten spelling class')
+  if accepted then do
+    returned = value.bytes(); assembler bineq same,returned,spelling
+    extent = <blen>(spelling)
+    failures = failures + check(same & value.length() = extent,'valid binary literal retains its exact owned spelling')
+  end
+  return failures
+
+binaryliterals: procedure = .int
+  failures = 0; i = .int; caught = .int; same = .int; spelling = .binary
+  value = .lltarget..operand; actual = .lltarget..operand
+  failures = failures + binaryliteralcase('0x' as .binary,1)
+  failures = failures + binaryliteralcase('0X' as .binary,1)
+  failures = failures + binaryliteralcase('0xAbCd0129eF' as .binary,1)
+  failures = failures + binaryliteralcase('0x0' as .binary,0)
+  failures = failures + binaryliteralcase('1xab' as .binary,0)
+  failures = failures + binaryliteralcase('0xG0' as .binary,0)
+  failures = failures + binaryliteralcase('0x0G' as .binary,0)
+  failures = failures + binaryliteralcase('0xé0' as .binary,0)
+  failures = failures + binaryliteralcase('30783000'x as .binary,0)
+  /* Conversion must signal before either digit or bad-prefix rejection. */
+  do i = 1 to 2
+    spelling = '3078ff30'x as .binary
+    if i = 2 then spelling = 'ff'x as .binary
+    caught = 0
+    do
+      value = .lltarget..operand.literal('B',spelling)
+    on signal unicode_error
+      caught = 1
+    end
+    failures = failures + check(caught,'malformed binary spelling preserves eager UTF8 failure ' || i)
+  end
+  draft = .lltarget..draft('cfg.literal','fixture:cfg.literal',0)
+  at = draft.synthetic('fixture:cfg.literal'); root = draft.procedure('main',1,at)
+  spelling = '0X00aAFF' as .binary; value = .lltarget..operand.literal('B',spelling)
+  loadid = two(root,'load',root.reg('r',0),value,at)
+  ignored = one(root,'ret',.lltarget..operand.integer(0),at)
+  original = draft.finish()
+  failures = failures + check(original.valid() & loadid > 0,'mixed-case binary spelling passes mandatory target publication')
+  if original.valid() = 0 | loadid < 1 then do; say original.error(); return failures; end
+  item = original.at(loadid); actual = item.operand(2)
+  returned = actual.bytes(); assembler bineq same,returned,spelling
+  failures = failures + check(actual.kind() = 'B' & same & actual.length() = 8,'published binary operand retains the independent mixed-case spelling')
+  return failures
+
 main: procedure = .int
-  failures = shapes() + malformed() + branchcatalog() + keeps() + incomplete()
+  failures = shapes() + malformed() + branchcatalog() + keeps() + incomplete() + binaryliterals()
   say 'TARGET_CFG|failures=' || failures
   return failures

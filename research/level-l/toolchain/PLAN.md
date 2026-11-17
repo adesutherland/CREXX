@@ -3610,6 +3610,8 @@ independent modules, beginning with two workers under combined process/host
 memory monitoring. Native tools continue to own linking and the maintained
 independent G controls. The later matched gain measurements remain serial;
 parallel generation elapsed is preparation throughput, not that comparison.
+Schedule concurrency from known peak requirements and host headroom. Large
+modules whose combined known peaks exceed the shared host budget run serially.
 
 **Selected execution order.** Finish all previously unbuilt modules first to
 expose outstanding defects before refreshing affected completed modules.
@@ -3665,6 +3667,53 @@ validation/copy/slice operations against independent valid and malformed
 literal expectations. No native instruction, cache redesign, hand-written
 assembler or unchanged long retry is selected. This diagnosis continues
 CIR-BSTEP04 while the independent warning-policy/flow build proceeds.
+
+**Selected repair — linear binary-literal validation.** The existing
+`llrxaswarn` identifies the copy and substring-reference shapes at the binary
+validator. Its complete grammar-input scan does not flag direct literals:
+PW003 covers repeated named constants, so a clean input scan is not a runtime
+cost verdict. Actual RXAS and VM ownership review establish a full-text SCOPY
+and reset character-position cache for every digit's SUBSTR call. A bounded
+direct-factory scaling control confirms the superlinear valid-input path;
+the same-size first-invalid control and borrowed VERIFY comparator separate
+that repetition from necessary eager UTF8/header validation. Pack/unpack have
+ordinary linear byte-loop overhead, with no per-byte whole-operand snapshot;
+they are outside this repair.
+
+Replace only `lltarget.literalerror`'s B digit loop with one existing EXPOSE
+`VERIFY` call over the unchanged text, from character three, using both cases
+of the ASCII hexadecimal alphabet. Keep eager binary-to-string conversion,
+the exact existing prefix and character-parity guard, empty-literal acceptance,
+error messages, spelling/payload identity and all accounting. Other literal
+types and both mandatory validation callers stay unchanged. The weakest needed
+fact is membership in that fixed alphabet; no proof graph, native instruction,
+new cache, source/AST representation or public API change is required.
+The independent emitted target has one borrowed sequential scan and no
+per-digit whole-text capture or substring call. Retained once-per-call owned
+snapshots are not a zero-copy claim.
+
+The private validator and literal factory have no inline export. Rebuild only
+`lltarget` and relink its owning package/worker; its Gen1 input must refresh,
+while unchanged native consumers remain reusable. Add compact accepted/rejected
+spelling and exact payload-roundtrip controls to the existing `target-cfg`
+fixture, review representative RXAS and replay the small scaling control once.
+Then resume the still-unbuilt grammar with the repaired producer under existing
+host protection. Reuse the frozen grammar input and completed modules; do not
+repeat its unchanged long failure merely to obtain a completed baseline.
+The warning-policy commit is separate; its actual flow/Gen1 criteria remain
+open while this independently diagnosed repair proceeds.
+
+| Stable criterion | Observable acceptance / current status |
+|---|---|
+| **LIT-AC01 — unchanged literal contract** | Maintained controls preserve exact accepted spelling/payload, empty and mixed-case literals, malformed prefix/parity/digits, NUL/nonASCII rejection, eager malformed-UTF8 signals and complete target roundtrip. **Done for selected normal Debug/rxbvm scope:** the extended target-CFG fixture passes. |
+| **LIT-AC02 — linear validation mechanism** | Source/RXAS review proves one borrowed VERIFY and no per-digit whole-text capture; the same small direct-factory comparison confirms the expected scaling without claiming whole-build CPU attribution. **Done for selected scope:** emitted-code review and the bounded control pass; the warner's targeted copy/substr findings disappear, corroborating the structural change rather than proving correctness. |
+| **LIT-AC03 — actual consumer and local delivery** | The fixed-input grammar build completes with a checked image, affected Gen1 inputs use the qualified owner, and reviewed source/contracts are committed locally. **Done for bounded local delivery:** grammar and the changed target-owner refresh both produce checked complete images with the qualified worker. Full Gen1/Gen2 and CIR-BAC03/04 stay open until their separate outcomes pass. |
+
+| Stable step | Status, dependencies and criteria served |
+|---|---|
+| **LIT-STEP01 — done** | Owning-source, VM, emitted-code, warner and bounded scaling diagnosis establish the cause; independent design and hand-target review select the private B-only repair. Serves LIT-AC01–03. |
+| **LIT-STEP02 — done for selected scope** | Minimal owner/fixture edit, one-owner rebuild/relink, emitted-code review and selected normal controls pass. Depends STEP01; serves LIT-AC01/02. |
+| **LIT-STEP03 — done for the literal repair** | The fixed-input grammar and affected owner refresh complete successfully; owning contracts and reviewed local delivery match the qualified source. Continue the remaining serial large-module build and affected refreshes without restarting completed work. Depends STEP02; serves LIT-AC03. |
 
 **Qualified local repair — packed private token-stream rows.** Guarded phase diagnosis
 locates the memory frontier in `request.tokens()` result acquisition before
@@ -3829,14 +3878,14 @@ entry points and the selfbuild worker choose warning behavior; resource warnings
 are intentional diagnostics, while unexpected stderr and genuine errors remain
 visible. Rebuild only the changed source/import/layout closure and preserve all
 compatible completed G1 artifacts. All formerly unbuilt modules have first-pass
-outcomes; the grammar's wall-guard failure remains distinct from flow's policy
-refusal. The repaired `lltargetflow` request and audited affected refreshes may
+outcomes; the grammar's earlier wall-guard failure is addressed by the separate
+literal repair. The repaired `lltargetflow` request and audited affected refreshes may
 run concurrently once the worker is qualified and host headroom permits.
 The unbuilt-first order does not serialize independent repairs.
 The current source/inline audit identifies 45 changed native RXAS inputs in the
 64-module worker inventory: `lltargetflow` plus 44 previously successful modules
-requiring refresh. Eighteen completed inputs remain compatible for reuse, and
-the separate grammar build is still incomplete. Refresh into isolated outputs,
+requiring refresh. Eighteen completed inputs remain compatible for reuse; the
+unchanged grammar input is covered by the separate literal repair. Refresh into isolated outputs,
 promote only complete checked results, and retain previous images until valid
 replacements exist. This is incremental composition, not a same-producer timing
 run of the whole generation.
