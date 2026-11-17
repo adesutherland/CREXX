@@ -135,6 +135,43 @@ if(NOT _status STREQUAL "1" OR NOT _out MATCHES "FAIL[|]checkpoint[|]LL_COMPILER
 endif()
 file(REMOVE "${_checkpoint}.llrxc-stage/other-owner")
 file(REMOVE_RECURSE "${_checkpoint}.llrxc-stage")
+
+# The all-capability composition retains the same logical source name and
+# produces the same complete image as separate rich cleanup and physical L2.
+file(MAKE_DIRECTORY "${_checkpoint_root}/all-rich")
+set(_all_checkpoint "${_checkpoint_root}/all-rich/source.rxas")
+set(_all_options all 1000000 67108864 5000000)
+set(_all_combined "${_checkpoint_root}/all-combined.rxbin")
+set(_all_split "${_checkpoint_root}/all-split.rxbin")
+execute_process(COMMAND ${_worker_command} "${_source}" "${_checkpoint_root}/all-off.rxbin" shared ${_all_options} --checkpoint "${_all_checkpoint}"
+  RESULT_VARIABLE _status OUTPUT_VARIABLE _out ERROR_VARIABLE _err)
+if(NOT _status STREQUAL "0" OR NOT _out MATCHES "SELFASSEMBLE[|]PASS" OR NOT _err STREQUAL "" OR NOT EXISTS "${_all_checkpoint}")
+  message(FATAL_ERROR "All-capability checkpoint failed\n${_status}\n${_out}\n${_err}")
+endif()
+execute_process(COMMAND ${_worker_command} "${_source}" "${_all_combined}" shared2 ${_all_options}
+  RESULT_VARIABLE _status OUTPUT_VARIABLE _out ERROR_VARIABLE _err)
+if(NOT _status STREQUAL "0" OR NOT _out MATCHES "SELFASSEMBLE[|]PASS" OR NOT _err STREQUAL "" OR
+    NOT _out MATCHES "SELFASSEMBLE_SHARED_LIMITS[|]engine=current[|]capabilities=all[|][^\n]*encoding.level=2" OR
+    NOT _out MATCHES "SELFASSEMBLE_ENCODING_TIMING[|]physical_level2_receive_us=" OR
+    NOT _out MATCHES "[|]optimization_work=[1-9][0-9]*[|]")
+  message(FATAL_ERROR "Combined rich cleanup and physical level 2 failed\n${_status}\n${_out}\n${_err}")
+endif()
+execute_process(COMMAND ${_worker_command} "${_all_checkpoint}" "${_all_split}" 2
+  RESULT_VARIABLE _status OUTPUT_VARIABLE _out ERROR_VARIABLE _err)
+if(NOT _status STREQUAL "0" OR NOT _out MATCHES "SELFASSEMBLE[|]PASS" OR NOT _err STREQUAL "")
+  message(FATAL_ERROR "Separate physical level 2 failed\n${_status}\n${_out}\n${_err}")
+endif()
+file(SHA256 "${_all_combined}" _all_combined_hash)
+file(SHA256 "${_all_split}" _all_split_hash)
+if(NOT _all_combined_hash STREQUAL _all_split_hash)
+  message(FATAL_ERROR "All-capability composition changed the same-name level 2 image")
+endif()
+execute_process(COMMAND "${VM}" --no-autoload "${_all_combined}"
+  RESULT_VARIABLE _status OUTPUT_VARIABLE _out ERROR_VARIABLE _err)
+string(REPLACE "\r\n" "\n" _out "${_out}")
+if(NOT _status STREQUAL "0" OR NOT _out STREQUAL "42\n" OR NOT _err STREQUAL "")
+  message(FATAL_ERROR "All-capability composition changed the independent value 42\n${_status}\n${_out}\n${_err}")
+endif()
 # Invalid input remains a real refusal, even with an advisory work threshold.
 file(SHA256 "${_destination}" _before_invalid)
 file(WRITE "${_source}" "main() .locals=0\nmadeup\n")
