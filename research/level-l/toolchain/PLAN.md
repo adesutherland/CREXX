@@ -3793,10 +3793,12 @@ its target record or admitting any slot for it. Retain no per-event optimiser
 state. Preserve source byte positions, `.srcstep`, explicit executable TRACE
 and handler effects. Keep no-value events on their existing diagnostic route
 and preserve the OFF reader/assembler and already-decoded IR contracts.
-Use the maintained valid, invalid, handler and OFF controls and measure
-the practical full-path effect on the frozen actual input. Review physical
-input ownership separately where alias ranges and metadata coordinates
-participate in address binding.
+The maintained input, malformed, handler and disabled-mode controls qualify
+this boundary. A diagnostic-only reference creates no register slot in the
+rich owner. The original serialized reader client also passes against the
+repaired provider. On frozen `llcore`, the full compatible build preserves the
+physical image and all physical ledgers while reducing rich preparation.
+Standalone physical input has separate address and alias-range binding duties.
 
 **Qualified diagnosis — large grammar literals.** The earlier `llrxasgrammar`
 attempt reached its external wall guard without a complete image or evidence

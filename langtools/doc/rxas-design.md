@@ -1129,15 +1129,22 @@ provenance remain separate descriptive duties. Executable TRACE configuration
 and TRACE VALUE evaluation, explicit program I/O and real user-handler effects
 retain their ordinary semantics.
 
-A changed shared-cleanup publication omits register-backed diagnostic value
-events throughout the module; it does not keep values alive or reconstruct
-proofs to preserve their earlier diagnostic output. A no-change result may
-return its original valid metadata. Physical Level L optimization levels 1/2
-omit those events after required input admission and before optional discovery;
-level 0 and the text service's `none` engine retain their existing behavior.
-Retained events must remain safe and ordered; unavailable values may be omitted.
-VM cold delivery and diagnostic presentation remain runtime-owned. This is not
-permission to erase source positions, explicit control or actual handler code.
+For rich text input, the `current` and `ssa` engines admit ordinary
+register-sourced diagnostic events directly at the reader. After grammar,
+placement, field and register-bound checks, these events create neither a
+target record nor a diagnostic-only register slot. This also applies when
+the selected cleanup returns `keep`. The retained source still owns its
+original byte positions. No-value events and spellings requiring the general
+decoder use the ordinary typed admission path, including its errors.
+
+For already-decoded targets, a changed shared-cleanup publication omits
+register-backed diagnostic value events throughout the module. A no-change
+result may preserve the original metadata. Physical levels 1 and 2 omit those
+events after physical input admission and before optional discovery. The
+ordinary typed reader, physical level 0 and the text service's `none` engine
+retain diagnostic metadata. Retained events keep their order and valid
+coordinates. Source positions, executable TRACE controls and user handlers
+remain observable. The VM owns cold delivery and diagnostic presentation.
 
 ### Ordinary control and the accepted SHRUG
 
