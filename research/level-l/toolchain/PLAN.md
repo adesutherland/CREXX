@@ -3344,7 +3344,7 @@ allowances, preserved WIP and wider initiative/platform/replacement gates remain
 |---|---|
 | **CIR-BAC01 — shared structural layout** | Quiet immediate-successor/chain and admitted inverse-conditional edits require no runtime value production. Cycles, compound binding branches, source/control-entry and unsupported flow retain their duties. Independent authored branch targets and affected control/observer checks pass. **Done for selected normal Debug/rxbvm scope:** pure-chain/cycle, compound-output, alternate-entry, inverse and observer targets pass; the actual stream removes the two immediate jumps under ordinary caps. |
 | **CIR-BAC02 — component lifeline coalescing** | Compatible pure component transports coalesce through shared matching-component interference, preserving old destination fields, flags, real errors, aliases/native/lifetime and cold/handler roots. Independent diamond/loop and retained failure/subvalue controls qualify the API; inspect actual stream residuals without forcing hand parity. **Done for selected scope:** independent direct-carrier diamond, exact call ingress, ignored-overflow/status/lifetime, observer/refusal and existing affected controls pass. Actual stream/hand review qualifies compatible commit removal under ordinary caps and preserves the remaining failure/layout duties. |
-| **CIR-BAC03 — actual consumer and optimization-time checkpoint** | Rich text cleanup is explicitly used before Level L OFF assembly in the maintained tool rebuild/self-optimization path. Freeze/reuse prepared inputs, verify independent functional/code targets, then profile that actual tool workload. Distinguish preparation, cleanup, encoding and runtime; compare legacy RXAS/RXC coverage without claiming an unused pass ran. **Open:** selected rich-route, metadata/table, coherent SHRUG/state and independent handwritten qualification are complete. The earlier practical first-generation attempt was cancelled for cost. CIR-BSTEP04 owns qualified shared repairs and the explicitly selected current Gen1/representative Gen2 execution; full two-generation/profile acceptance is not established. |
+| **CIR-BAC03 — actual consumer and optimization-time checkpoint** | Rich text cleanup is explicitly used before Level L OFF assembly in the maintained tool rebuild/self-optimization path. Freeze/reuse prepared inputs, verify independent functional/code targets, then profile that actual tool workload. Distinguish preparation, cleanup, encoding and runtime; compare legacy RXAS/RXC coverage without claiming an unused pass ran. **Open:** selected rich-route, metadata/table, coherent SHRUG/state and independent handwritten qualification are complete. The earlier practical first-generation attempt was cancelled for cost. CIR-BSTEP04 retains the stopped Gen1/representative Gen2 contract. Its selected successor measures all-compatible optimisation on bounded actual-tool workloads. Full two-generation/profile acceptance remains open. |
 | **CIR-BAC04 — bounded local delivery** | Selected normal Debug/rxbvm and hand checks, ordinary-limit/refusal/stale/observer controls and the agreed tool checkpoint pass; owning contracts and actual limits are current, scratch is removed and reviewed paths are committed locally with the eight unrelated WIP paths excluded. Broader initiative/platform/hosted/replacement gates remain open. **Open:** the reviewed baseline and bounded repair increments are committed locally; those commits do not complete this criterion or the full tool checkpoint. |
 
 | Stable step | Status, dependencies and criteria served |
@@ -3352,7 +3352,7 @@ allowances, preserved WIP and wider initiative/platform/replacement gates remain
 | **CIR-BSTEP01 — done** | Owning-source diagnosis, edit duties/weakest facts, independent target scope and explicit rich-consumer boundary received coordinator and independent design clearance before product edits; CIR-BAC01–03. |
 | **CIR-BSTEP02 — done for selected scope** | Shared layout/coalescing, precise matching-component access, capability forwarding and independent hand controls are implemented, reviewed and frozen. The affected component panel and maintained stream qualify the bounded outcome; conditional-write/lifetime duties and named residuals remain; depends BSTEP01, CIR-BAC01/02. |
 | **CIR-BSTEP03 — component qualification complete; full checkpoint open** | Shared normal/cold, exact-history withdrawal, optimizer effects and state compaction are implemented and qualified for the selected source/functional/hand scope; the native retirement fast path has its accepted bounded local verdict. The earlier practical first-generation attempt was cancelled for cost and its reviewed baseline committed. Full two-generation/profile acceptance remains open under BSTEP04. Preserve unrelated WIP; CIR-BAC03/04. |
-| **CIR-BSTEP04 — in progress; selected successor** | Approved Astra review prioritizes the largest observed per-module cost divergences from prior runs, qualifies configuration/input comparability, attributes actual shared work and makes reviewed shared-algorithm repairs. Bounded repairs receive affected qualification and reviewed local commits. Adrian has now selected the coherent Gen1/representative Gen2 execution below; CIR-BAC03/04 remain open. |
+| **CIR-BSTEP04 — in progress; selected successor** | Approved Astra review prioritizes the largest observed per-module cost divergences from prior runs, qualifies configuration/input comparability, attributes actual shared work and makes reviewed shared-algorithm repairs. Bounded repairs receive affected qualification and reviewed local commits. The selected work is CIR-PRACT-01–03 below. The four-group Gen1 run is stopped and CIR-BAC03/04 remain open. |
 
 **CIR-BSTEP04 execution contract.** Rank modules by the largest observed
 before/after cost divergences, retaining prior configuration distinctions.
@@ -3593,9 +3593,10 @@ order-of-magnitude objective. Adrian has prioritized the generation-two gain
 measurement over another residual-cost probe. The prepared coarse-clock probe
 is not running; it selects no further product repair or deadline policy.
 
-**Current execution — coherent Gen1 and representative Gen2 gain cell.**
-Continue toward one coherent 64-module G1 worker from the frozen current-source
-inventory using the qualified current G0 closure. The combined stream/tree
+**Stopped four-group execution — coherent Gen1 and representative Gen2 gain cell.**
+The preserved configuration targets one coherent 64-module G1 worker from the
+frozen current-source inventory and qualified G0 closure. CIR-PRACT-01–03 below
+own current execution. The combined stream/tree
 repairs require regenerating thirteen completed outputs containing changed
 layouts; the selected advisory-policy repair adds its actual affected closure.
 Finish the remaining cells with the qualified current producer. The other 31 completed
@@ -3617,7 +3618,7 @@ current pressure or a child-attributed allocation failure. Keep the scheduler's
 RSS, sustained low-free-memory, missing-metric and wall protections; a guard
 termination never establishes a product refusal or a completed module.
 
-**Selected execution order.** Finish all previously unbuilt modules first to
+**Execution order for the stopped four-group configuration.** Finish all previously unbuilt modules first to
 expose outstanding defects before refreshing affected completed modules.
 Record module-local failures/refusals and continue independent cells
 with unchanged settings; never promote partial output. Host protection may
@@ -3670,8 +3671,8 @@ the worker-only rebuild with qualified packages, and its affected Gen1 refresh
 pass. The existing hand-result control checks unchanged combined output and
 non-timing accounting with the option off/on, exact saved-RXAS OFF recovery,
 and the publisher's stage-collision/last-good failure boundary. Independent
-module refreshes continue; no library rebuild, new runner default, broad test
-panel or full generation restart is selected. Checkpointed flow completion and
+module refreshes in the four-group run are stopped. The checkpoint capability
+is available to selected long cells. Checkpointed flow completion and
 the whole Gen1/Gen2 outcome remain open under CIR-BSTEP04 and BUD-AC03.
 
 **FLOW-BODY-WALK-01 — indexed observation traversal qualified locally.** Warning-guided
@@ -3752,7 +3753,10 @@ from time saved by running them. Reuse the checkout and this plan.
    its decision gate. Initial P validation now sorts exact local/import names
    once on demand and searches them by binary search. The real sealed input,
    strict/advisory, exact-case, malformed and missing-name controls qualify
-   the bounded change. The old per-operand module scan has been removed.
+   the bounded change. The matched all-pass build of the unchanged real input
+   produces byte-identical rich text and RXBIN with equal physical ledgers.
+   It qualifies the whole-job reduction in producer time. Generated-worker
+   performance is evaluated under CIR-PRACT-03.
 3. **CIR-PRACT-03 — end-to-end value, open.** Qualify the affected contracts
    and generated instructions. Measure the unchanged actual-module job on the
    old and repaired producer with matching options. Separately build and run
@@ -3775,9 +3779,10 @@ both branch outcomes and the original `llcore` input qualify K05.
 For repeatable small-module comparisons the maintained `self-assemble` QA
 client accepts `shared2` alongside `shared`. It performs the same rich
 request, then encodes the result at physical level 2. The existing `shared`
-form keeps level 0 and its receipts. Check the full composition against its
-same-basename rich checkpoint encoded separately at level 2, and run the
-independently expected program.
+form keeps level 0 and its receipts. The maintained fast-service control matches
+the full composition to its same-basename rich checkpoint encoded separately
+at level 2, checks the physical optimisation receipt and runs the program
+against its independent expected value.
 
 **CIR-PRACT-TRACE — omit discarded debug events at input.** The rich text
 optimiser needs no analysis representation of a register-sourced diagnostic
