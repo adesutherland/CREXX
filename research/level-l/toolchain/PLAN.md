@@ -3803,6 +3803,29 @@ repaired provider. On frozen `llcore`, the full compatible build preserves the
 physical image and all physical ledgers while reducing rich preparation.
 Standalone physical input has separate address and alias-range binding duties.
 
+**CIR-PRACT-CONST — avoid searching prior operations for absent constants.**
+The reader and cleanup renderer use a body handle that exposes checked target
+operations. For a symbolic operand, `bodydraft.emitchecked` can skip scanning
+all earlier operations when its own draft proves it has no constant-kind entry.
+Issuing a legacy body marks the shared draft before the caller can borrow its
+arena, including through a previously inlined getter. A declaration, raw
+exposure, missing evidence or an owner mismatch keeps the original ordered
+lookup on either handle. Table operands, symbol precedence, malformed failures
+and final validation retain their owners. Multiple body handles, raw edits
+from a precompiled caller, name collisions, late declarations and a complete
+all-pass `llcore` build qualify this change.
+
+**CIR-PRACT-AGDISC — discover aggregate-copy candidates before solving.**
+Physical level 2 on the real assembler input prepares storage histories for
+whole procedures and then retains every copy. The current proof needs a
+private local snapshot and a later binding that extends its family of views
+before a mandatory barrier. Determine whether those conditions can be met
+from the immutable physical rows and the existing catalogue. Include ordinary
+pointer links and compound binding recipes. An ambiguous match goes to the
+existing proof. Measure the cost on the same rich checkpoint, retain the
+independent getter and writeback shapes and qualify any change to reported
+resource use. Generated-worker value remains open under CIR-PRACT-03.
+
 **CIR-PRACT-AST — repeated schema lookup during projection.** The raw tree
 owns labels as text. A projection resolves each spelling through its schema,
 including the schema's case, numeric and padding rules and its zero result.
@@ -4236,12 +4259,11 @@ observer loss change the analyzed program. Use Level B, bounded reporting and
 logical source positions. This version neither requests proofs nor ingests
 observer outcomes. Later proof explanations can reuse already available
 optimizer outcomes without becoming a prerequisite for the structural scan.
-Current G1/G2 retains priority. The selected current-source corpus scan starts
-with the expensive unfinished/refreshed modules and their shared owners, then
-covers the remaining inventory. Use bounded inter-cell slots or demonstrated
-safe memory headroom without changing the timed Gen2 cell. Select explicit scan
-and display bounds from known input dimensions, report completion/truncation
-separately, and review source-located copy/slice findings before proposing edits.
+The current-source scan covers all 64 tool and library inputs. Refresh changed
+emitted owners and reuse complete scans whose input identities match. Keep
+warning scans outside matched timing cells. Select scan and display bounds
+from known input dimensions, report completion and truncation separately,
+and review source-located copy/slice findings before proposing edits.
 Static counts do not rank CPU cost; a clean scan misses unimplemented patterns,
 including large direct literals. The scan does not start an automatic repair
 queue or invalidate compatible completed modules.
