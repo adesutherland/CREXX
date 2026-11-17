@@ -3800,6 +3800,28 @@ repaired provider. On frozen `llcore`, the full compatible build preserves the
 physical image and all physical ledgers while reducing rich preparation.
 Standalone physical input has separate address and alias-range binding duties.
 
+**CIR-PRACT-AST — repeated schema lookup during projection.** The raw tree
+owns labels as text. A projection resolves each spelling through its schema,
+including the schema's case, numeric and padding rules and its zero result.
+Use one projection-local exact-key stem for completed hits and misses,
+encoding a resolved rule as its ordinal plus one. Admit at most 128 distinct
+keys of up to 128 characters. On the next eligible miss start a fresh stem
+before storing it. Longer labels continue through the same schema lookup.
+This keeps storage bounded, admits later recurring spellings and avoids
+repeated decoding of each compared name in the packed schema. Use the
+existing mutable, frozen and reprojection controls, check later keys after
+rollover, and compare complete ordinary assembler output and accounting.
+
+**CIR-PRACT-SPAN — compact-record pairing key.** The pairing key contains
+three length-prefixed sections of the canonical image. The owner already
+bounds each zero-based section and charges its size. Use the checked binary
+span directly at `lllanguage.recordkey`; passing the complete image by value
+to `binsubstr` copies it for each section. Keep the same selected bytes,
+writer, directory checks, allowances, mismatch rejection and publication.
+The generated RXAS takes a bounded slice. The maintained matching, mismatched
+and refused sibling controls and the complete actual assembler request qualify
+the repair. The actual image and public accounting match.
+
 **Qualified diagnosis — large grammar literals.** The earlier `llrxasgrammar`
 attempt reached its external wall guard without a complete image or evidence
 of memory pressure. Its source has a small executable body and two large direct
