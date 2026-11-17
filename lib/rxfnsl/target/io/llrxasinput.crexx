@@ -129,7 +129,7 @@ inputtables: class
     _work = _work + work; _bytes = _bytes + bytes
     return 1
   declare: method = .void
-    arg ordinal = .int, owner = reference .lltarget..bodydraft
+    arg ordinal = .int, owner = reference .lltarget..managedbody
     body = dereference owner
     if ordinal > _bodyheads[0] then return
     t = _bodyheads[ordinal]
@@ -247,7 +247,7 @@ reader: class
     draft = .lltarget..draft(logicalModule,artifact,globalcount,entries,lllimits..remaining(bytes,tables.usedbytes()),remaining)
     file = draft.source(logicalModule,source)
     if draft.error() <> '' then do; parsed = bindingfailure(source,logicalModule,draft.error(),failureOffset,work,bytes); return; end
-    body = .lltarget..bodydraft; active = 0; functionsStarted = 0; bodyordinal = 0
+    body = .lltarget..managedbody; active = 0; functionsStarted = 0; bodyordinal = 0
     cursor = root.each('items')
     do while cursor.next()
       item = cursor.node(); failureOffset = item.start(); kind = item.kind()
@@ -283,7 +283,7 @@ reader: class
             if name <> 'main' then do; parsed = .parsed(source,logicalModule,1,'LL_RXAS_BINDING: program-default entry requires main',item.start(),,max(0,work),max(0,bytes)); return; end
             entrykind = 1
           end
-          body = draft.procedure(name,number(item.text('count')),at,fold(exposed),entrykind); active = 1; functionsStarted = 1
+          body = draft.managedprocedure(name,number(item.text('count')),at,fold(exposed),entrykind); active = 1; functionsStarted = 1
           bodyordinal = bodyordinal + 1; call tables.declare(bodyordinal,reference body)
         end
         when kind = 'Import' then do
@@ -306,7 +306,7 @@ reader: class
             field = values.node(); j = j + 1; fields[j] = operand(field,body,reference draft) as .object
             if draft.error() <> '' then do; parsed = bindingfailure(source,logicalModule,draft.error(),failureOffset,work,bytes); return; end
           end
-          ignored = body.emitphysical(fold(item.text('mnemonic')),fields,at)
+          ignored = body.emit(fold(item.text('mnemonic')),fields,at)
         end
         when kind = 'Label' then do
           if active = 0 then do; parsed = .parsed(source,logicalModule,1,'LL_RXAS_BINDING: label outside a procedure',item.start(),,max(0,work),max(0,bytes)); return; end
@@ -790,7 +790,7 @@ metadatauint: procedure = .int
   if value < 0 then value = value + 4294967296
   return value
 operand: procedure = .lltarget..operand
-  arg node = .llast..node, body = .lltarget..bodydraft, owner = reference .lltarget..draft
+  arg node = .llast..node, body = .lltarget..managedbody, owner = reference .lltarget..draft
   raw = node.text('spelling'); kind = node.kind()
   select
     when kind = 'Register' then return body.reg(lower(left(raw,1)),number(substr(raw,2)))

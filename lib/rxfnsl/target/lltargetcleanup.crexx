@@ -3305,7 +3305,7 @@ request: class
     if charge(_renderwork) = 0 then return 0
     if _observing then call observerusage('render.' || _renderround || '.allowance',lllimits..remaining(_worklimit,_work),lllimits..remaining(_bytelimit,_bytes))
     draft = .lltarget..draft(_current.name(),_current.artifact(),_current.globals(),_entries,lllimits..remaining(_bytelimit,_bytes),lllimits..remaining(_worklimit,_work))
-    graphref = _current.ir(); target = .lltarget..bodydraft
+    graphref = _current.ir(); target = .lltarget..managedbody
     do i = 1 to _current.records()
       item = _current.record(i); f = item.procedureid()
       if _drop[item.id()] then iterate
@@ -3316,14 +3316,14 @@ request: class
       at = lltargetremap..copyorigin(graphref,item.origin(),reference draft,reference sources,reference origins)
       if item.kind() = 'procedure' then do
         headerframe_ref = reference _frames[f]; headerframe = dereference headerframe_ref
-        body = _current.body(f); target = draft.procedure(body.name(),headerframe.extent(),at,body.expose(),body.entrykind())
+        body = _current.body(f); target = draft.managedprocedure(body.name(),headerframe.extent(),at,body.expose(),body.entrykind())
         ignored = target.copytables(reference _current,f)
         bodies[f] = target as .object; iterate
       end
       values = fields(item)
       if f = 0 then do; ignored = draft.record(item.kind(),values,at); iterate; end
       operandframe_ref = reference _frames[f]; operandframe = dereference operandframe_ref
-      target = bodies[f] as .lltarget..bodydraft
+      target = bodies[f] as .lltarget..managedbody
       do j = 1 to values[0]
         value = values[j] as .lltarget..operand
         if value.kind() <> 'R' then iterate

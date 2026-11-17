@@ -23,6 +23,7 @@ populate: procedure = .void
 main: procedure = .int
   failures = 0
   failures = failures + constructionreuse()
+  failures = failures + bindingaliases()
   failures = failures + advisoryconstruction()
   draft = .lltarget..draft('draft.debit','fixture:draft.debit',0,1000000,1000000,1000000)
   call populate(reference draft)
@@ -93,6 +94,90 @@ constructionreuse: procedure = .int
     failures = failures + check(original.at(first).origin().id() = at.id() & original.at(second).origin().id() = at.id(),'primitive sharing preserves each original source identity')
   end
   return failures
+
+/* The symbolic operand uses the first declaration in the actual draft.
+ * A legacy body grants access to the shared arena, even from old callers. */
+bindingaliases: procedure = .int
+  failures = 0; actual = .lltarget..operand
+  draft = .lltarget..draft('aliases.owned','fixture:aliases.owned',0)
+  at = draft.synthetic('managed alias construction')
+  body = draft.managedprocedure('main',0,at)
+  fields = .object[]; fields[1] = .lltarget..operand.symbol('next') as .object
+  branch = body.emit('br',fields,at)
+  ignored = body.record('label',fields,at)
+  fields[1] = .lltarget..operand.integer(0) as .object
+  ignored = body.emit('ret',fields,at)
+  copied = draft
+  ignored = draft.record('.const',aliasfields('message','owned value'),at)
+  receiver = draft.managedprocedure('receiver',1,at)
+  fields[1] = receiver.reg('r',0) as .object
+  fields[2] = .lltarget..operand.symbol('message') as .object
+  load = receiver.emit('load',fields,at)
+  call objectarraydrop fields
+  fields[1] = receiver.reg('r',0) as .object
+  ignored = receiver.emit('ret',fields,at)
+  copiedAt = copied.synthetic('copied alias-free construction')
+  independent = copied.managedprocedure('independent',0,copiedAt)
+  fields[1] = .lltarget..operand.integer(9) as .object
+  ignored = independent.emit('ret',fields,copiedAt)
+  result = draft.finish(); other = copied.finish()
+  failures = failures + check(result.valid() & other.valid(),'managed and copied draft bind independently')
+  if result.valid() then do
+    actual = result.at(branch).operand(1)
+    failures = failures + check(actual.kind() == 'L' & actual.text() == 'next','alias-free managed branch keeps its exact label')
+    actual = result.at(load).operand(2)
+    failures = failures + check(actual.kind() == 'S' & actual.text() == 'owned value','late typed alias resolves to its literal value')
+  end
+
+  mixed = .lltarget..draft('aliases.raw','fixture:aliases.raw',0)
+  at = mixed.synthetic('mixed handles and raw alias')
+  legacy = mixed.procedure('legacy',0,at)
+  fields[1] = .lltarget..operand.integer(0) as .object
+  ignored = legacy.emit('ret',fields,at)
+  managed = mixed.managedprocedure('managed',1,at)
+  rawrecord = mixed.record('.meta',aliasfields('rawmessage','raw value'),at)
+  failures = failures + check(rawalias(legacy,rawrecord),'legacy caller installs a constant outside the managed cache')
+  fields[1] = managed.reg('r',0) as .object
+  fields[2] = .lltarget..operand.symbol('rawmessage') as .object
+  load = managed.emit('load',fields,at)
+  call objectarraydrop fields
+  fields[1] = managed.reg('r',0) as .object
+  ignored = managed.emit('ret',fields,at)
+  result = mixed.finish()
+  failures = failures + check(result.valid(),'managed body uses legacy resolver after a different body exposes the arena')
+  if result.valid() = 0 then say result.error()
+  if result.valid() then do
+    actual = result.at(load).operand(2)
+    failures = failures + check(actual.kind() == 'S' & actual.text() == 'raw value','raw alias retains its exact literal value')
+  end
+  collision = .lltarget..draft('aliases.collision','fixture:aliases.collision',0)
+  at = collision.synthetic('alias and label share a spelling')
+  ignored = collision.record('.const',aliasfields('same','value'),at)
+  colliding = collision.managedprocedure('main',0,at)
+  call objectarraydrop fields
+  fields[1] = .lltarget..operand.symbol('same') as .object
+  ignored = colliding.record('label',fields,at)
+  refused = colliding.emit('br',fields,at)
+  failures = failures + check(refused = 0 & pos('instruction/signature br/S',collision.error()) > 0,'the existing constant precedence still rejects a colliding branch label')
+  return failures
+
+aliasfields: procedure = .object[]
+  arg name = .string, value = .string
+  fields = .object[]
+  fields[1] = .lltarget..operand.symbol(name) as .object
+  fields[2] = .lltarget..operand.symbol('string') as .object
+  fields[3] = .lltarget..operand.string(value) as .object
+  return fields
+
+rawalias: procedure = .int
+  arg body = .lltarget..bodydraft, recordid = .int
+  store_ref = body.storage(); store = dereference store_ref
+  if store.attribute(recordid,'kind') as .string \== '.meta' then return 0
+  contract = dereference store.contract()
+  kindid = store.constant(contract.type('rxas.target.bytes'),'.const' as .binary)
+  field = store.get(3,recordid,10)
+  call store.put(11,field,4,kindid)
+  return store.error() == '' & store.attribute(recordid,'kind') as .string == '.const'
 
 /** The same two-instruction hand target completes after all policy thresholds.
  * Strict refusal and invalid requested dimensions remain distinct controls. */

@@ -1,6 +1,6 @@
 /* cREXX License (MIT). Optional checked machine-target records over Level L IR. */
 options levelb
-namespace lltarget expose draft bodydraft module body record operand operandcodec schema isrecord remapregisters remapmetadata normalsuccessors normalfallthrough
+namespace lltarget expose draft bodydraft managedbody module body record operand operandcodec schema isrecord remapregisters remapmetadata normalsuccessors normalfallthrough
 import rxfnsb
 import lllimits
 import llir
@@ -521,6 +521,7 @@ attributeconstants: class
   _kinds = .int[]
   _numbers = .int[]
   _opcodeceiling = .int
+  _rawbody = .int
   *: factory
     return
   bind: method = .void
@@ -544,6 +545,18 @@ attributeconstants: class
     store = dereference _owner
     if value < -1 | value > max(_opcodeceiling,store.count(1)) then do; call store.fail('LL_TARGET_ATTRIBUTE: scalar cache key out of range'); return 0; end
     return cachedconstant(_owner,_fuel,reference _numbers,value + 2,_integer,value,'',1)
+  rawbody: method = .void
+    _rawbody = 1
+    return
+  noaliases: method = .int
+    arg owner = reference .llir..arena
+    if _rawbody | <refvalid>(_owner) = 0 | <refvalid>(owner) = 0 then return 0
+    if (_owner <refsame> owner) = 0 then return 0
+    store = dereference owner
+    if _identity <> store.identity() then return 0
+    /* The constructor records .const in kind slot 15 before publishing it. */
+    if _kinds[0] < 15 then return 1
+    return _kinds[15] = 0
 
 /** Vector growth is bounded by validated kind/function/opcode keys. Raw arena
  * mutation cannot make a hit authoritative: check its current type, extent and
@@ -928,25 +941,15 @@ draft: class
   procedure: method = .lltarget..bodydraft
     arg name = .string, locals = .int, at = .llir..origin, exposed = '', entrykind = 0
     call prepare()
-    if _store.error() <> '' then return .lltarget..bodydraft()
-    if name = '' | locals < 0 then do
-      call _store.fail('LL_TARGET_PROCEDURE: invalid name or local count'); return .lltarget..bodydraft()
-    end
-    if (entrykind <> 0 & entrykind <> 1) | (entrykind = 1 & lower(name) <> 'main') then do
-      call _store.fail('LL_TARGET_PROCEDURE: invalid entry contract'); return .lltarget..bodydraft()
-    end
-    contract = dereference _store.contract()
-    functionid = _store.function(name,contract.voidtype())
-    if functionid < 1 | _store.error() <> '' then return .lltarget..bodydraft()
-    fn = .llir..function(reference _store,functionid)
-    block = fn.block('$target.addr.1'); n = _functions[0] + 1
-    if _store.reserve(0,160) = 0 then return .lltarget..bodydraft()
-    _functions[n] = fn.id(); _cursors[n] = .bodycursor(reference _store,reference _fuel,fn,block)
-    fields = .object[]; fields[1] = .operand.procedure(name) as .object
-    fields[2] = .operand.integer(locals) as .object; fields[3] = .operand.symbol(exposed) as .object
-    if entrykind then fields[4] = .operand.integer(entrykind) as .object
-    headerid = appendrecord(reference _store,reference _fuel,_catalogue,fn.id(),'procedure',-1,fields,at,,reference _constants)
-    return .lltarget..bodydraft(reference _store,reference _fuel,reference _cursors[n],_catalogue,fn.id(),locals,_globals,headerid,reference _constants)
+    /* Older compiled storage() call sites can borrow the arena directly. */
+    call _constants.rawbody()
+    return constructbody(reference _store,reference _fuel,reference _constants,_catalogue,_globals,_functions,_cursors,name,locals,at,exposed,entrykind)
+  /** Construct a body that exposes only checked target operations. */
+  managedprocedure: method = .lltarget..managedbody
+    arg name = .string, locals = .int, at = .llir..origin, exposed = '', entrykind = 0
+    call prepare()
+    body = constructbody(reference _store,reference _fuel,reference _constants,_catalogue,_globals,_functions,_cursors,name,locals,at,exposed,entrykind)
+    return .lltarget..managedbody(body)
   record: method = .int
     arg kind = .string, fields = .object[], at = .llir..origin
     call prepare()
@@ -1084,6 +1087,56 @@ draft: class
     end
     return result
 
+/* Both procedure routes use one construction and publication order. */
+constructbody: procedure = .lltarget..bodydraft
+  arg owner = reference .llir..arena, fuel_ref = reference .fuel, constants_ref = reference .attributeconstants, catalogue = .llir..block, globals = .int, expose functions = .int[], expose cursors = .bodycursor[], name = .string, locals = .int, at = .llir..origin, exposed = .string, entrykind = .int
+  store = dereference owner
+  if store.error() <> '' then return .lltarget..bodydraft()
+  if name = '' | locals < 0 then do
+    call store.fail('LL_TARGET_PROCEDURE: invalid name or local count'); return .lltarget..bodydraft()
+  end
+  if (entrykind <> 0 & entrykind <> 1) | (entrykind = 1 & lower(name) <> 'main') then do
+    call store.fail('LL_TARGET_PROCEDURE: invalid entry contract'); return .lltarget..bodydraft()
+  end
+  contract = dereference store.contract()
+  functionid = store.function(name,contract.voidtype())
+  if functionid < 1 | store.error() <> '' then return .lltarget..bodydraft()
+  fn = .llir..function(owner,functionid)
+  block = fn.block('$target.addr.1'); n = functions[0] + 1
+  if store.reserve(0,160) = 0 then return .lltarget..bodydraft()
+  functions[n] = fn.id(); cursors[n] = .bodycursor(owner,fuel_ref,fn,block)
+  fields = .object[]; fields[1] = .operand.procedure(name) as .object
+  fields[2] = .operand.integer(locals) as .object; fields[3] = .operand.symbol(exposed) as .object
+  if entrykind then fields[4] = .operand.integer(entrykind) as .object
+  headerid = appendrecord(owner,fuel_ref,catalogue,fn.id(),'procedure',-1,fields,at,,constants_ref)
+  return .lltarget..bodydraft(owner,fuel_ref,reference cursors[n],catalogue,fn.id(),locals,globals,headerid,constants_ref)
+
+/** Checked construction view. This concrete type exposes no mutable arena
+ * reference. All its handles share the same draft-owned binding evidence. */
+managedbody: class
+  _body = .lltarget..bodydraft
+  *: factory
+    arg body = .lltarget..bodydraft
+    _body = body
+    return
+  locals: method = .int
+    return _body.locals()
+  reg: method = .lltarget..operand
+    arg bank = .string, index = .int
+    return _body.reg(bank,index)
+  emit: method = .int
+    arg mnemonic = .string, expose fields = .object[], at = .llir..origin
+    return _body.emitchecked(mnemonic,fields,at)
+  record: method = .int
+    arg kind = .string, expose fields = .object[], at = .llir..origin
+    return _body.record(kind,fields,at)
+  declaretable: method = .int
+    arg name = .string, expose targets = .string[]
+    return _body.declaretable(name,targets)
+  copytables: method = .int
+    arg owner = reference .lltarget..module, functionid = .int
+    return _body.copytables(owner,functionid)
+
 bodydraft: class
   _owner = reference .llir..arena
   _fuel = reference .fuel
@@ -1165,13 +1218,18 @@ bodydraft: class
     tablecode = -1
     if symbolic then tablecode = catalog.tablevariant(mnemonic,signature)
     if tablecode >= 0 then tableposition = catalog.tableoperand(tablecode)
+    searchaliases = 1
+    if symbolic & <refvalid>(_constants) then do
+      constants = dereference _constants
+      searchaliases = constants.noaliases(_owner) = 0
+    end
     signature = ''
     do i = 1 to fields[0]
       if fields[i] is .operand then item = fields[i] as .operand
       else do; call store.fail('LL_TARGET_OPERAND: expected typed operand'); return 0; end
       /* A .const declaration is bound by the target owner, never by a reader's
        * second symbol framework. Keep its declaration; use its exact value. */
-      if item.kind() = 'L' & i <> tableposition then do
+      if searchaliases & item.kind() = 'L' & i <> tableposition then do
         do j = 1 to store.count(3)
           if work.take(_owner,1) = 0 then return 0
           existing = .llir..opview(_owner,j)
