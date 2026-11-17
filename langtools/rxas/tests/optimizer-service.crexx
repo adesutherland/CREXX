@@ -506,6 +506,24 @@ tracechecks: procedure = .void
   call check(instruction.references() = 0 & instruction.actions() = 0,'diagnostic TRACE requests no value, ownership or lifetime proof')
   plain = engine.optimise(source as .binary,'trace.rxas','fixture:trace',,'none')
   call check(plain.status() = 'keep' & pos('.traceevent ',plain.output().text()) > 0 & pos(',99',plain.output().text()) > 0,'disabled cleanup preserves source-correspondent TRACE and its input code')
+  padded = engine.optimise(source as .binary,'trace.rxas','fixture:trace',,'none ')
+  call check(padded.status() = 'keep' & padded.output().text() == plain.output().text(),'admitted disabled engine spelling keeps the same diagnostics')
+  diagnostic = 'main() .locals=4' || nl || '.srcstep 1 1 17 "trace.crexx" 1 1 8 "return 7"' || nl
+  diagnostic = diagnostic || '.traceevent "V" 4 "R" "I" "r" 3 1 1 0 "diagnostic" ""' || nl
+  diagnostic = diagnostic || '.traceevent "V" 4 "N" "" "" -1 1 1 0 "no value" ""' || nl || 'ret 7' || nl
+  retained = reader.parse(diagnostic as .binary,'trace-only.rxas','fixture:trace-only')
+  call check(retained.status() = 0,'ordinary reader preserves the valid diagnostic-only input')
+  if retained.status() <> 0 then return
+  retainedowner = retained.result(); retainedgraph = dereference retainedowner.ir()
+  retainedstore = dereference retainedgraph.storage()
+  call check(retainedstore.count(5) = 1,'ordinary reader admits the diagnostic-only register slot')
+  kept = engine.optimise(diagnostic as .binary,'trace-only.rxas','fixture:trace-only',,'current',1000000,67108864,1000000,,5000000,'none')
+  call check(kept.status() == 'keep','analysis-only cleanup returns its admitted owner')
+  if kept.status() \== 'keep' then return
+  keptowner = kept.result(); keptgraph = dereference keptowner.ir()
+  keptstore = dereference keptgraph.storage(); kepttext = kept.output().text()
+  call check(keptstore.count(5) = 0 & keptowner.records() = 4,'admitted optimizer input has no diagnostic-only slot or register event')
+  call check(pos('"R"',kepttext) = 0 & pos('"N"',kepttext) > 0 & pos('.srcstep ',kepttext) > 0 & pos('ret 7',kepttext) > 0,'no-value diagnostic, source step and authored return survive admission')
   cleaned = engine.optimise(source as .binary,'trace.rxas','fixture:trace',,'current',1000000,67108864,1000000,,5000000,'layout dead copies assign')
   call check(cleaned.status() = 'changed','TRACE-only dead value does not veto ordinary cleanup')
   if cleaned.status() <> 'changed' then do; say cleaned.diagnostic(); return; end
@@ -523,4 +541,16 @@ tracechecks: procedure = .void
   malformed = changestr('"r" 0 1 1',source,'"r" 2 1 1')
   rejected = engine.optimise(malformed as .binary,'trace-invalid.rxas','fixture:trace-invalid')
   call check(rejected.status() = 'invalid' & rejected.output().bytes() = 0,'mandatory TRACE bank bounds are checked before optional omission')
+  malformed = changestr('"diagnostic"',source,'"\xff"')
+  rejected = engine.optimise(malformed as .binary,'trace-invalid.rxas','fixture:trace-invalid')
+  call check(rejected.status() = 'invalid' & rejected.output().bytes() = 0,'decoded malformed TRACE UTF-8 is rejected')
+  escaped = changestr('"diagnostic"',diagnostic,'"\xc3\xa9"')
+  exceptional = engine.optimise(escaped as .binary,'trace-escaped.rxas','fixture:trace-escaped')
+  call check(exceptional.status() == 'keep' | exceptional.status() == 'changed','valid escaped TRACE UTF-8 uses ordinary admission')
+  malformed = changestr('"R" "I"',source,'"K" "I"')
+  rejected = engine.optimise(malformed as .binary,'trace-invalid.rxas','fixture:trace-invalid')
+  call check(rejected.status() = 'invalid' & rejected.output().bytes() = 0,'retired K source is rejected')
+  malformed = changestr('4 "R" "I"',source,'9223372036854775808 "R" "I"')
+  rejected = engine.optimise(malformed as .binary,'trace-invalid.rxas','fixture:trace-invalid')
+  call check(rejected.status() = 'invalid' & rejected.output().bytes() = 0,'TRACE integer outside int64 is rejected')
   return

@@ -77,8 +77,14 @@ service: class
         if affected[0] = 0 then return .result('invalid','empty procedure selection',name,engine,0,0)
       end
       reader_ref = reference _reader; frontend = dereference reader_ref
-      if ?limits then parsed = frontend.parse(source,name,artifact,limits,entries,bytes,preparationwork)
-      else parsed = frontend.parse(source,name,artifact,,entries,bytes,preparationwork)
+      if engine = 'none' then do
+        if ?limits then parsed = frontend.parse(source,name,artifact,limits,entries,bytes,preparationwork)
+        else parsed = frontend.parse(source,name,artifact,,entries,bytes,preparationwork)
+      end
+      else do
+        if ?limits then parsed = frontend.parseforoptimisation(source,name,artifact,limits,entries,bytes,preparationwork)
+        else parsed = frontend.parseforoptimisation(source,name,artifact,,entries,bytes,preparationwork)
+      end
       usedwork = parsed.usedwork(); usedbytes = parsed.usedbytes()
       if parsed.status() <> 0 then do
         status = 'invalid'; if parsed.status() = 2 then status = 'limit'
