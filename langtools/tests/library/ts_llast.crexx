@@ -151,7 +151,7 @@ temporary: procedure = .llast..node
   tree = .llast..tree(source,root,contract)
   return tree.root()
 
-/* Repeated exact queries include misses, ring eviction and long-key prefixes. */
+/* Repeated exact queries include misses, cache rollover and long-key prefixes. */
 projectionmemo: procedure = .int
   edge = copies('q',128); long_a = edge || 'a'; long_b = edge || 'b'
   contract = .llast..schema()
@@ -164,14 +164,14 @@ projectionmemo: procedure = .int
   if first.status() <> 0 then return failures
   /* Ten mapped raw nodes, each with one text field; all other nodes are
    * transparent. Arena budgets count the discarded projection intermediates. */
-  failures = failures + check(first.entries() = 20 & first.root().kind() = 'LongB' & first.root().text('spelling') = 'x','repeated matches/misses, sixteen-slot eviction and 128/129-character keys preserve results')
-  ok = contract.mapping('miss17','Added'); ok = contract.field('miss17','spelling','','text','one')
+  failures = failures + check(first.entries() = 20 & first.root().kind() = 'LongB' & first.root().text('spelling') = 'x','repeated matches and misses, rollover, exact short keys and long-key prefixes preserve results')
+  ok = contract.mapping('miss129','Added'); ok = contract.field('miss129','spelling','','text','one')
   again = .llast..tree(raw,root,contract)
-  failures = failures + check(again.status() = 0 & again.entries() = 22 & first.entries() = 20 & first.root().kind() = 'LongB','reprojection observes a former miss without changing the previous owned result')
-  other = .llast..schema(); ok = other.mapping('miss17','Independent'); ok = other.field('miss17','spelling','','text','one')
+  failures = failures + check(again.status() = 0 & again.entries() = 24 & first.entries() = 20 & first.root().kind() = 'LongB','reprojection observes a former miss without changing the previous owned result')
+  other = .llast..schema(); ok = other.mapping('miss129','Independent'); ok = other.field('miss129','spelling','','text','one')
   isolated = .llast..tree(raw,root,other)
   failures = failures + check(isolated.status() = 0,'separate schema projection succeeds')
-  if isolated.status() = 0 then failures = failures + check(isolated.entries() = 2 & isolated.root().kind() = 'Independent' & isolated.root().text('spelling') = 'x','memoized IDs and zero results do not cross schema owners or projection calls')
+  if isolated.status() = 0 then failures = failures + check(isolated.entries() = 4 & isolated.root().kind() = 'Independent' & isolated.root().text('spelling') = 'x','memoized IDs and zero results do not cross schema owners or projection calls')
   return failures
 
 memoinput: procedure = .llcore..tree
@@ -179,10 +179,13 @@ memoinput: procedure = .llcore..tree
   root = raw.add(1,'hit',0,1,0,0); root = raw.add(5,'hit',0,1,root,0)
   root = raw.add(5,'miss',0,1,root,0); root = raw.add(5,'miss',0,1,root,0)
   i = .int; j = .int
-  do i = 1 to 17
+  do i = 1 to 129
     root = raw.add(5,'miss' || i,0,1,root,0)
   end
+  root = raw.add(5,'miss129',0,1,root,0)
   root = raw.add(5,'hit',0,1,root,0); root = raw.add(5,'hit',0,1,root,0)
+  root = raw.add(5,'hit' || ('00'x as .string),0,1,root,0)
+  root = raw.add(5,'',0,1,root,0); root = raw.add(5,'',0,1,root,0)
   keys = .string[]; keys[1] = copies('q',128); keys[2] = keys[1] || 'a'; keys[3] = keys[1] || 'b'
   do i = 1 to 3
     do j = 1 to 2

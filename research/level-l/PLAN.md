@@ -180,17 +180,15 @@ witness. Actual helper and call-window review confirms borrowed references and
 absence of definition snapshots. Public grammar, token equality/first-match and
 missing-token semantics are unchanged.
 
-Generic AST `project()` uses a separate operation-local memo with exactly sixteen
-entries. Compare raw query strings using existing strict `==`; a miss always calls
-the original schema `index()` authority, including its folding, loose comparison,
-first match and zero/not-found behavior. Publish only a completed result, retain a
-valid-count independent of cached zero, and replace entries round-robin. Queries
-longer than 128 characters bypass storage; both key count and owned key length are
-bounded. The projection owns one stable contract during the call and invokes no
-mutation callback; no memo is stored in the schema, result or global state.
-Projection fields, order, spans and error behavior stay unchanged. The existing
-LLAST fixture covers repeated found/not-found keys, strict-distinct queries,
-replacement and long-key bypass through independent projected results.
+Generic AST `project()` keeps completed schema lookups in a projection-local
+stem keyed by the exact raw label. Every uncached label goes through the
+schema's `index()`, with its existing folding, loose comparison and first-match
+behavior. The memo stores `rule + 1` so the schema's zero result is distinct
+from an absent key. Labels longer than 128 characters go directly to the
+schema. The first new eligible key after 128 stored keys starts a fresh stem.
+Each projection owns a stable contract and discards its memo when it returns.
+The LLAST fixture covers matches, misses, exact short keys, rollover, long
+labels with identical prefixes and reprojection against an updated schema.
 
 The final lookup batch is qualified through the selected small SDK/AST, C prepared
 guard and integration/dynamic checks, actual RXAS review and matched ordinary
