@@ -3749,9 +3749,10 @@ from time saved by running them. Reuse the checkout and this plan.
    indexed symbol resolution and analysis invalidation practice. Apply accepted
    SHRUGs before extending proof. Identify opcode or catalogue simplifications
    at their semantic owner; a change of observable VM/ISA semantics retains
-   its decision gate. For initial P validation, index exact local/import
-   membership during checked construction, keep qualified and missing-name
-   semantics, and fund index operations in lieu of eliminated row visits.
+   its decision gate. Initial P validation now sorts exact local/import names
+   once on demand and searches them by binary search. The real sealed input,
+   strict/advisory, exact-case, malformed and missing-name controls qualify
+   the bounded change. The old per-operand module scan has been removed.
 3. **CIR-PRACT-03 — end-to-end value, open.** Qualify the affected contracts
    and generated instructions. Measure the unchanged actual-module job on the
    old and repaired producer with matching options. Separately build and run
@@ -3761,6 +3762,36 @@ from time saved by running them. Reuse the checkout and this plan.
    differences to the changed algorithm or pass; a static instruction count,
    isolated lookup speedup or successful assembly alone cannot close this
    criterion. Keep the full corpus and release qualification distinct.
+
+The full-pass panel exposes a physical K05 branch-threading failure on
+`llcore`. Removed physical rows retain stream links. A new fallthrough
+label belongs immediately before the first live row after the target,
+including any live metadata, label or procedure boundary. At the end of
+the stream append it. Charge the traversal of discarded rows before
+reserving the new label. The repaired owner preserves the epoch and coordinate
+checks. The maintained fallthrough/source-step control across a removed row,
+both branch outcomes and the original `llcore` input qualify K05.
+
+For repeatable small-module comparisons the maintained `self-assemble` QA
+client accepts `shared2` alongside `shared`. It performs the same rich
+request, then encodes the result at physical level 2. The existing `shared`
+form keeps level 0 and its receipts. Check the full composition against its
+same-basename rich checkpoint encoded separately at level 2, and run the
+independently expected program.
+
+**CIR-PRACT-TRACE — omit discarded debug events at input.** The rich text
+optimiser needs no analysis representation of a register-sourced diagnostic
+event it omits. Admit the textual form once at the owning reader. Validate
+the required placement, spelling/encoding, field and register bounds using
+the existing grammar and declared counts, then omit the event before building
+its target record or admitting any slot for it. Retain no per-event optimiser
+state. Preserve source byte positions, `.srcstep`, explicit executable TRACE
+and handler effects. Keep no-value events on their existing diagnostic route
+and preserve the OFF reader/assembler and already-decoded IR contracts.
+Use the maintained valid, invalid, handler and OFF controls and measure
+the practical full-path effect on the frozen actual input. Review physical
+input ownership separately where alias ranges and metadata coordinates
+participate in address binding.
 
 **Qualified diagnosis — large grammar literals.** The earlier `llrxasgrammar`
 attempt reached its external wall guard without a complete image or evidence
