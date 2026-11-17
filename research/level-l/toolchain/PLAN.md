@@ -3612,6 +3612,10 @@ independent G controls. The later matched gain measurements remain serial;
 parallel generation elapsed is preparation throughput, not that comparison.
 Schedule concurrency from known peak requirements and host headroom. Large
 modules whose combined known peaks exceed the shared host budget run serially.
+Accumulated system swap growth alone is a diagnostic warning, not evidence of
+current pressure or a child-attributed allocation failure. Keep the scheduler's
+RSS, sustained low-free-memory, missing-metric and wall protections; a guard
+termination never establishes a product refusal or a completed module.
 
 **Selected execution order.** Finish all previously unbuilt modules first to
 expose outstanding defects before refreshing affected completed modules.
@@ -3634,6 +3638,39 @@ the full 66-module two-generation/profile checkpoint. The other command mains,
 full Gen2 corpus and CIR-BAC03/04 remain open. Actual resource refusal or failure
 remains explicit, without increased caps, stale-generation reuse or a successful
 partial-output claim. External hang protection is not a product deadline policy.
+
+**SELFBUILD-CHECKPOINT-01 — selected worker recovery boundary.** A guard stop
+after complete rich cleanup exposed a loss boundary: rendered RXAS exists only
+in memory until physical assembly publishes the final image. Preserve that
+completed phase through an optional trailing `--checkpoint FILE` on the private
+self-assemble worker's full shared-mode invocation. Existing invocation forms
+and default behavior remain unchanged. Publish the existing complete rendered
+result through `llfileoutput.publish` before flattening and physical assembly;
+reject an empty path or lexical equality with the input/final output. The selected
+caller supplies a dedicated normalized absolute directory and the original
+basename; lexical inequality is not a filesystem-alias proof. Publication failure
+returns failure before physical assembly and preserves last-good destinations
+under the existing publisher contract. No new serializer, optimizer, proof,
+automatic resume or partial-output success is selected.
+
+The combined worker retains its exact logical name, artifact identity, options,
+advisory policy and accounting rows. Checkpoint I/O is separate from the existing
+phase timers and remains part of process elapsed. Ordinary generation/profile
+defaults and the frozen Gen2 comparison leave the option off; the affected flow
+attempt selects it explicitly. The existing standalone optimizer is not a
+drop-in replacement because its artifact identity and receipts differ. An
+explicit OFF assembly of a saved checkpoint has its own input-byte/physical
+accounting; retain the rich receipt separately and report split completion,
+never manufacture a combined receipt from unlike inputs.
+
+The selected local increment is qualified: independent source/emitted review,
+the worker-only rebuild with qualified packages, and its affected Gen1 refresh
+pass. The existing hand-result control checks unchanged combined output and
+non-timing accounting with the option off/on, exact saved-RXAS OFF recovery,
+and the publisher's stage-collision/last-good failure boundary. Independent
+module refreshes continue; no library rebuild, new runner default, broad test
+panel or full generation restart is selected. Checkpointed flow completion and
+the whole Gen1/Gen2 outcome remain open under CIR-BSTEP04 and BUD-AC03.
 
 Current Gen1 is incomplete. Completed modules and frozen inputs remain available;
 no complete generated worker or Gen2 result is established. An earlier
@@ -4065,8 +4102,15 @@ observer loss change the analyzed program. Use Level B, bounded reporting and
 logical source positions. This version neither requests proofs nor ingests
 observer outcomes. Later proof explanations can reuse already available
 optimizer outcomes without becoming a prerequisite for the structural scan.
-Current G1/G2 has priority; tool execution is serialized after the timed Gen2
-cell or in the free execution slot while Gen1 is stopped for diagnosis.
+Current G1/G2 retains priority. The selected current-source corpus scan starts
+with the expensive unfinished/refreshed modules and their shared owners, then
+covers the remaining inventory. Use bounded inter-cell slots or demonstrated
+safe memory headroom without changing the timed Gen2 cell. Select explicit scan
+and display bounds from known input dimensions, report completion/truncation
+separately, and review source-located copy/slice findings before proposing edits.
+Static counts do not rank CPU cost; a clean scan misses unimplemented patterns,
+including large direct literals. The scan does not start an automatic repair
+queue or invalidate compatible completed modules.
 Broader profiling, Gen3 and automatic source repair are
 outside this tool increment.
 
@@ -4103,24 +4147,23 @@ actions and frozen-AST ordinal facades remain excluded under
 Any later boundary change needs a distinct inclusive consumer hypothesis and
 reviewed scope; source inspection alone establishes no measured cost share.
 
-**Large-literal representation cost — source diagnosis; repair unselected.**
-The catalogue input has small executable bodies but large binary constants.
-`lltarget.bodydraft.emitchecked` expands constant aliases into complete operand
-spellings. Literal construction and mandatory module preparation validate those
-spellings through per-character `SUBSTR`/`POS` calls; emitted argument setup
-retains VALUE snapshots. Target operand packing and unpacking also copy payloads
-through interpreted byte loops, and ordinary operand queries materialize the
-selected spelling again. Output precharging and rendering query it separately;
-the byte debit itself is not another content scan. These repeated representation
-operations are distinct from proof obligations. Authored/raw literal validation
-remains mandatory, but it does not require these particular loops or copies.
+**Large-literal representation cost — qualified validator; residual unselected.**
+The qualified **LIT-AC01–03** repair above replaces B validation's per-digit
+whole-text snapshots with one borrowed sequential `VERIFY`, preserving eager
+UTF8, prefix/parity and spelling checks. Constant-alias expansion, once-per-call
+owned spelling snapshots and linear pack/unpack byte loops remain; emitted
+pack/unpack has no per-byte whole-operand snapshot. These are representation
+operations, distinct from proof obligations, and not a zero-copy claim.
 
-This identifies a bounded existing-owner hypothesis: bulk byte slicing/copying
-and a bounded ASCII hex check while preserving malformed-input behavior, owned
-returns and accounting. It selects no constant-reference representation, cache,
-API or product repair during the current frozen generation run. Source and
-emitted-code evidence do not quantify physical copied bytes or whole-request
-CPU share, and do not establish that the remaining delay is inevitable.
+The related shared `llrxasrecords.decodequoted` still passes the whole token by
+VALUE to `BINSUBSTR` for each eligible `\x` pair. Complete length/output decoding
+repeats this in two passes: a token of N bytes with H eligible pairs incurs 2H
+such snapshots, or O(H*N) copied payload. This binary slice does not restart a
+long-text character cursor. It is an unselected bounded residual in the existing
+owner, not another selected optimization. If later selected, closure requires
+removing the per-escape token snapshot while preserving malformed-input signals,
+escape fallback, exact output, owned returns and accounting. Source/emitted
+evidence establishes no measured workload CPU share.
 
 **CFG construction repair — locally qualified.**
 The operational CFG creates one generated block per body record through the

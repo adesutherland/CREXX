@@ -1,6 +1,7 @@
 /* cREXX License (MIT). One-module public-service self-assembly QA client.
  * Usage: self-assemble input.rxas output.rxbin 0|1|2
  *    or: self-assemble input.rxas output.rxbin shared CAPABILITIES [WORK [BYTES [PREPWORK]]]
+ *    or: self-assemble input.rxas output.rxbin shared CAPABILITIES WORK BYTES PREPWORK --checkpoint FILE
  * Explicit configured thresholds leave product defaults unchanged.
  * The caller selects the module closure, generations and process timeout. */
 options levelb
@@ -15,9 +16,13 @@ main: procedure = .int
   arg argv = .string[]
   if argv[0] < 3 then do; call usage(); return 2; end
   shared = argv[3] == 'shared'; capabilities = ''; richwork = 1000000000000
-  richbytes = 1073741824; preparework = 1000000000000; level = .int
+  richbytes = 1073741824; preparework = 1000000000000; level = .int; checkpoint = ''
   if shared then do
-    if argv[0] < 4 | argv[0] > 7 then do; call usage(); return 2; end
+    if argv[0] < 4 | (argv[0] > 7 & argv[0] <> 9) then do; call usage(); return 2; end
+    if argv[0] = 9 then do
+      if argv[8] \== '--checkpoint' | argv[9] == '' then do; call usage(); return 2; end
+      checkpoint = argv[9]
+    end
     capabilities = argv[4]
     if strip(capabilities) == '' then do; call usage(); return 2; end
     if argv[0] >= 5 then richwork = positive(argv[5])
@@ -33,6 +38,9 @@ main: procedure = .int
   else do; call usage(); return 2; end
   sourcefile = argv[1]; destination = argv[2]
   if sourcefile == '' | destination == '' | sourcefile == destination then do; call usage(); return 2; end
+  if checkpoint \== '' then do
+    if checkpoint == sourcefile | checkpoint == destination then do; call usage(); return 2; end
+  end
   work = 9223372036854775807; bytes = 9223372036854775807
   optwork = 9223372036854775807; optbytes = 9223372036854775807
   limits = .lllimits..policy()
@@ -41,14 +49,14 @@ main: procedure = .int
   if limits.set('parse.work',2147483647) = 0 then do; say 'FAIL|policy|' || limits.error(); return 1; end
   if limits.set('tree.entries',2147483647) = 0 then do; say 'FAIL|policy|' || limits.error(); return 1; end
   policytoken = lllimits..beginpolicy()
-  outcome = process(sourcefile,destination,shared,capabilities,richwork,richbytes,preparework,level,work,bytes,optwork,optbytes,limits)
+  outcome = process(sourcefile,destination,shared,capabilities,richwork,richbytes,preparework,level,work,bytes,optwork,optbytes,limits,checkpoint)
   call lllimits..endpolicy(policytoken)
   return outcome
 
 /** All admitted work, lazy validation and publication settle inside this scope. */
 process: procedure = .int
-  arg sourcefile = .string, destination = .string, shared = .int, capabilities = .string, richwork = .int, richbytes = .int, preparework = .int, level = .int, work = .int, bytes = .int, optwork = .int, optbytes = .int, limits = .lllimits..policy
-  encoding_started = .int
+  arg sourcefile = .string, destination = .string, shared = .int, capabilities = .string, richwork = .int, richbytes = .int, preparework = .int, level = .int, work = .int, bytes = .int, optwork = .int, optbytes = .int, limits = .lllimits..policy, checkpoint = .string
+  encoding_started = .int; checkpoint_message = .string
   do
     source = readbinary(sourcefile); sourcebytes = <blen>(source); name = basename(sourcefile)
     assembler_service = .llrxasassemble..service()
@@ -64,6 +72,10 @@ process: procedure = .int
       say 'SELFASSEMBLE_SHARED_RESULT|module=' || name || '|status=' || state || '|work=' || transformed.usedwork() || '|bytes=' || transformed.usedbytes() || '|reason=' || transformed.message()
       if state \== 'changed' & state \== 'keep' then do; say transformed.diagnostic(); return 1; end
       rendered = transformed.output()
+      if checkpoint \== '' then do
+        checkpoint_message = llfileoutput..publish(rendered,checkpoint)
+        if checkpoint_message \== '' then do; say 'FAIL|checkpoint|' || checkpoint_message; return 1; end
+      end
       materialize_started = time('us')
       source = flatten(rendered)
       materialize_us = time('us') - materialize_started; if materialize_us < 0 then materialize_us = materialize_us + 86400000000
@@ -113,9 +125,14 @@ process: procedure = .int
 usage: procedure = .void
   say 'Usage: self-assemble input.rxas output.rxbin level'
   say '   or: self-assemble input.rxas output.rxbin shared CAPABILITIES [WORK [BYTES [PREPWORK]]]'
+  say '   or: self-assemble input.rxas output.rxbin shared CAPABILITIES WORK BYTES PREPWORK --checkpoint FILE'
   say 'Exactly one module; level is 0, 1 or 2. Configured work/byte thresholds are advisory; no elapsed-time limit.'
   say 'A deduplicated stderr warning continues complete validation/publication; genuine errors still fail.'
   say 'shared explicitly composes current text cleanup and physical level0 encoding; defaults 1T work/preparation, 1GiB logical bytes.'
+  say '--checkpoint atomically publishes complete rich RXAS before materialization/physical assembly; failure stops before encoding.'
+  say 'Paths must be lexically distinct from input/output; this does not detect filesystem aliases.'
+  say 'Use a dedicated normalized absolute checkpoint directory and the original input basename for explicit level0 recovery.'
+  say 'Checkpoint publication is opt-in extra I/O outside the reported phase timings; no automatic resume or full-job success claim.'
   return
 
 /** Materialize the complete rendered RXAS once, without a text round trip. */
