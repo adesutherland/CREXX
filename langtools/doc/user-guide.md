@@ -1769,6 +1769,15 @@ refer to exactly the same source bytes as the request. If it needs the generated
 classification stage, call `classify_tokens(tokens)` first and parse the
 resulting `request.tokens()`.
 
+Streams own their original source and remain VALUE snapshots: copying a stream
+or taking `request.tokens()`/`scanner.tokens()` produces an independent value.
+Mutating a copied stream or a returned `source()` cannot change its original.
+Token rows use private packed i64 storage rather than boxed integer arrays;
+this changes neither source positions nor the public token/EOF conventions.
+`synthetic(kind,offset)` adds an explicit zero-width token, including repeated
+virtual tokens at one boundary. `boundary(finish)` selects a fragment EOF within
+the original source without truncating that source or hiding an existing token.
+
 ### Parse forests
 
 A forest node may have several **families**. Each family is one way of deriving

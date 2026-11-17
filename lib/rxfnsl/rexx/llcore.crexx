@@ -356,20 +356,28 @@ grammar: class
 stream: class
   _source = .binary
   _size = .int
-  _kind = .int[]
-  _start = .int[]
-  _end = .int[]
+  /* Three i64 fields per row. Logical length follows size; native binary
+   * reserve supplies geometric capacity without boxed per-token values. */
+  _rows = .binary
   _error = .string
   _boundary = .int
 
   *: factory
     arg source = .binary
-    _source = source; _size = <blen>(source); _error = ''
-    _boundary = <blen>(source)
-    do i = 1 to _size
-      _kind[i] = <at..u8>(i - 1) source
-      _start[i] = i - 1; _end[i] = i
+    _source = source; _size = 0; _error = ''
+    extent = <blen>(source); _boundary = extent
+    maximum = 9223372036854775807 <idiv> 24
+    if extent > maximum then do
+      _error = 'stream token extent exceeds integer range'; return
     end
+    bytes = extent * 24; call binresize _rows,bytes
+    do i = 0 to extent - 1
+      at = i * 24
+      <at..i64>(at) _rows = <at..u8>(i) source
+      <at..i64>(at + 8) _rows = i
+      <at..i64>(at + 16) _rows = i + 1
+    end
+    _size = extent
     return
 
   tokens: factory
@@ -385,7 +393,8 @@ stream: class
       _error = 'fragment boundary outside source'; return 0
     end
     if _size > 0 then do
-      if _end[_size] > finish then do
+      at = (_size - 1) * 24 + 16; last = <at..i64>(at) _rows
+      if last > finish then do
         _error = 'fragment boundary precedes a token'; return 0
       end
     end
@@ -395,6 +404,7 @@ stream: class
   /** Append a nonempty token. Gaps retain trivia in the original source. */
   append: method = .int
     arg kind = .int, start = .int, finish = .int
+    at = .int; last = .int
     extent = _boundary
     if kind < 0 | kind > 255 then do
       _error = 'symbol outside the admitted 0..255 alphabet'; return 0
@@ -403,28 +413,48 @@ stream: class
       _error = 'token span outside source or empty'; return 0
     end
     if _size > 0 then do
-      if start < _end[_size] then do
+      at = (_size - 1) * 24 + 16; last = <at..i64>(at) _rows
+      if start < last then do
         _error = 'token overlaps its predecessor'; return 0
       end
     end
+    maximum = 9223372036854775807 <idiv> 24
+    if _size >= maximum then do
+      _error = 'stream token extent exceeds integer range'; return 0
+    end
+    at = _size * 24; bytes = at + 24
+    call binresize _rows,bytes
+    <at..i64>(at) _rows = kind
+    <at..i64>(at + 8) _rows = start
+    <at..i64>(at + 16) _rows = finish
     _size = _size + 1
-    _kind[_size] = kind; _start[_size] = start; _end[_size] = finish
     return 1
 
   /** Insert an explicit virtual token at a source boundary. Token count still
    * progresses; the zero-width span never invents or consumes source bytes. */
   synthetic: method = .int
     arg kind = .int, offset = .int
+    at = .int; last = .int
     extent = _boundary
     if kind < 0 | kind > 255 | offset < 0 | offset > extent then do
       _error = 'invalid synthetic token'; return 0
     end
     if _size > 0 then do
-      if offset < _end[_size] then do
+      at = (_size - 1) * 24 + 16; last = <at..i64>(at) _rows
+      if offset < last then do
         _error = 'synthetic token overlaps predecessor'; return 0
       end
     end
-    _size = _size + 1; _kind[_size] = kind; _start[_size] = offset; _end[_size] = offset
+    maximum = 9223372036854775807 <idiv> 24
+    if _size >= maximum then do
+      _error = 'stream token extent exceeds integer range'; return 0
+    end
+    at = _size * 24; bytes = at + 24
+    call binresize _rows,bytes
+    <at..i64>(at) _rows = kind
+    <at..i64>(at + 8) _rows = offset
+    <at..i64>(at + 16) _rows = offset
+    _size = _size + 1
     return 1
 
   size: method = .int
@@ -438,17 +468,20 @@ stream: class
   symbol: method = .int
     arg position = .int
     if position < 0 | position >= _size then return -1
-    return _kind[position + 1]
+    at = position * 24
+    return <at..i64>(at) _rows
   start: method = .int
     arg position = .int
     if position >= _size then return _boundary
     if position < 0 then return -1
-    return _start[position + 1]
+    at = position * 24 + 8
+    return <at..i64>(at) _rows
   finish: method = .int
     arg position = .int
     if position < 1 then return 0
     if position > _size then return _boundary
-    return _end[position]
+    at = (position - 1) * 24 + 16
+    return <at..i64>(at) _rows
 
 /** Source-tree DAG arena with revision-bound structural certification.
  * @param source_bytes Size of the immutable source represented by this arena.

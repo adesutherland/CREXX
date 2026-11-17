@@ -894,6 +894,15 @@ target use remains available, while ordinary installation and the four-image
 `stage-l-libraries` closure remain unchanged. Parsing requests use the prepared
 grammar and never invoke a native assembler or source compiler.
 
+The shared `llcore.stream` owns its source and retains independent VALUE
+snapshots. Its private token store uses 24-byte rows of i64 kind/start/finish,
+with checked extent arithmetic and the existing native geometric binary reserve.
+Only complete rows advance the visible size; source spans, virtual-token/EOF
+rules, admission diagnostics and sticky errors are unchanged. This is an
+in-memory representation, not a new wire format, borrowed API or allowance.
+Rebuild native-inlined stream factories/getters and their layout consumers
+with the owner; old boxed-layout callers cannot be mixed with packed streams.
+
 `parsed.usedwork()` and `usedbytes()` report completed target binding usage:
 the preliminary record scan plus the draft's charged construction/validation
 work, and the draft's logical retained/validation bytes. Lexer/parser policy

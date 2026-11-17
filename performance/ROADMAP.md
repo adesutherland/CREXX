@@ -639,7 +639,11 @@ are recorded here or appeared in the completed programme ledger:
   commits. Adrian now selects one coherent current 64-module Gen1 worker,
   independent G controls and a representative Gen2 request over the identical
   frozen original RXAS. Older partial outputs are comparison inputs, not mixed
-  into that worker. Compare complete output and public accounting before
+  into that worker. The packed-stream repair requires refreshing ten completed
+  layout consumers; other current completed outputs remain conditional
+  compatibility candidates. Label incremental reuse explicitly rather than
+  claiming an all-module same-producer timing run. Obtain a fresh packed-G0
+  baseline for the representative Gen2 comparison. Compare complete output and public accounting before
   interpreting process-time gain. The full 66-module two-generation/profile
   checkpoint and CIR-BAC03/04 remain open. Distinguish FAST1/aggregate-copy/rich
   modes and generation preparation from generated-worker performance; matched
@@ -663,17 +667,21 @@ are recorded here or appeared in the completed programme ledger:
   modes and help passed selected source/emitted/functional checks; one actual
   module completed under default tool bounds. Warnings remain structural
   hints, with unknown execution costs and transformation safety. The separate
-  Gen1/Gen2 continuation and private token-storage repair remain open.
-- `LL-STREAM-PACK-01` (under `LLRXAS-SELFOPT-01`; implementation selected):
-  replace the shared stream's three private boxed token vectors with packed
+  Gen1/Gen2 continuation remains open; affected checks also pass with the
+  qualified packed-token core.
+- `LL-STREAM-PACK-01` (under `LLRXAS-SELFOPT-01`; selected local repair qualified):
+  the shared stream's three private boxed token vectors are replaced with packed
   24-byte rows while preserving public APIs, owned snapshots, byte spans and
   error/EOF semantics. Guarded/source/native diagnosis found large stream
   clones before rich normalization; individual memory shares and the original
   OS termination cause remain unproved. Packing addresses every snapshot without
   adding a borrowed API or altering VM COPY semantics. The toolchain plan owns
   exact inlined consumer rebuilds, independent stream controls, the failed-input
-  resource check and compatible generation reuse. No whole-request gain or
-  completed Gen1/Gen2 is claimed before those checks.
+  resource check and compatible generation reuse. Source/emitted and affected
+  functional checks pass. The unchanged failing input completes token snapshot
+  acquisition/normalization, then reaches the host-memory guard inside LR
+  parsing. That later frontier remains under diagnosis; no whole-request gain,
+  safe complete-module execution or completed Gen1/Gen2 is claimed.
 - `RXAS-COMPONENT-PACK-01` (under `PERF-COMPILER-01`; deferred): consider
   sharing a physical register between overlapping live ranges whose published
   component sets are disjoint. Canonical read/write/kill facts must prove every

@@ -3593,17 +3593,24 @@ measurement over another residual-cost probe. The prepared coarse-clock probe
 is not running; it selects no further product repair or deadline policy.
 
 **Current execution — coherent Gen1 and representative Gen2 gain cell.**
-Freeze one current-source G0 inventory and complete worker, then generate all
-64 modules required by the self-assemble worker through that same producer.
-Do not mix the older partial Gen1 outputs into this generation. Preserve the
-selected rich engine/capabilities, cumulative work/byte allowances, original
-logical names, native VM/providers and serial scheduling. The native tools
-continue to own linking and the maintained independent G controls.
+Continue toward one coherent 64-module G1 worker from the frozen current-source
+inventory using the qualified packed-stream G0 closure. Regenerate the ten
+completed outputs containing the changed stream layout and finish the remaining
+cells with that producer. The other 34 completed outputs are compatibility
+candidates: retain them only after checking exact inputs, settings, metadata and
+namespace closure, and identify them as reused compatible results. Do not mix
+older partial-corpus outputs or describe this incremental worker as an all-64
+same-producer timing run. Preserve the selected rich engine/capabilities,
+cumulative work/byte allowances, original logical names, native VM/providers
+and serial scheduling. Native tools continue to own linking and the maintained
+independent G controls.
 
 Link the generated G1 worker, check its independent consumer/control behavior,
-then use it on the same frozen original `llirssa` RXAS. Compare its complete
-output and public accounting with this generation's G0-produced result, and
-report the change in process time separately from generation preparation.
+then use it on the same frozen original `llirssa` RXAS. Obtain a fresh complete
+packed-G0 result on that exact input with matched settings and compare complete
+output and public accounting before interpreting process-time gain. An unchanged
+retained image does not make its old elapsed measurement a new producer baseline.
+Report generation preparation separately from the generated tool's process time.
 This first Gen2 cell measures the generated tool's gain; it does not complete
 the full 66-module two-generation/profile checkpoint. The other command mains,
 full Gen2 corpus and CIR-BAC03/04 remain open. Actual resource refusal or failure
@@ -3613,13 +3620,17 @@ partial-output claim. External hang protection is not a product deadline policy.
 Current Gen1 is incomplete: `lltargetflow` terminated abnormally before a checked
 rich-service result. Completed modules and frozen inputs remain available; no
 complete generated worker or Gen2 result is established. The termination is not
-an ordinary reported policy refusal. Input width and host memory evidence do
-not establish the failing phase or OS cause. The next bounded diagnostic must
-identify the frontend/cleanup/output boundary and direct termination status,
-with explicit host-memory protection, before a replay or product repair is
-selected. Do not infer a literal-copy cause from the distinct catalogue case.
+an ordinary reported policy refusal. Guarded phase diagnosis identifies the
+token-acquisition memory frontier described below; the qualified packing repair
+passes that frontier. The same bounded request then reaches the host-memory
+guard during LR `parse_tokens`, before AST construction or optional cleanup.
+Gen1 remains stopped while the parser's required state and avoidable copies are
+diagnosed from owning source/emission. A guard-triggered unwind is not successful
+parse completion, and the original OS termination cause remains unproved.
+Preserve explicit host-memory protection; the distinct catalogue literal-copy
+shape is not the cause established for this input.
 
-**Selected repair — packed private token-stream rows.** Guarded phase diagnosis
+**Qualified local repair — packed private token-stream rows.** Guarded phase diagnosis
 locates the memory frontier in `request.tokens()` result acquisition before
 token normalization. Native/emitted inspection shows an owned return clone and
 another caller COPY of the stream, on top of earlier lexical stream snapshots.
@@ -3658,18 +3669,26 @@ outputs. Other images are compatibility candidates only until their unchanged
 inputs, metadata and package closure are checked. This is not a retroactive
 same-producer timing claim, and full two-generation/profile criteria stay open.
 
+Independent source/emitted review and the maintained stream/parser controls
+qualify the unchanged public contract. The exact inlined closure and warner
+rebuild warning-free, and affected warner checks pass. On the unchanged failing
+input, token snapshot acquisition and complete normalization now return
+naturally before the guarded request enters LR parsing. This establishes the
+selected token-frontier repair, not complete-module resource safety or a whole
+request speed verdict. The later LR frontier remains active under CIR-BSTEP04.
+
 | Stable criterion | Observable acceptance / current status |
 |---|---|
-| **TOK-AC01 — unchanged stream contract** | Independent empty/default-NUL, ordinary/synthetic, gaps/boundary/EOF, sticky failure, growth and owned-copy/source-mutation controls pass through the maintained borrowed-stream fixture. **Open.** |
-| **TOK-AC02 — compact implementation and compatible consumers** | Source/emitted review confirms packed row operations, checked arithmetic and unchanged API/accounting; the exact inlined consumer/package/warner closure is rebuilt without stale vector access. **Open.** |
-| **TOK-AC03 — actual failing-input resource check** | Reuse the frozen failing source and unchanged optimization settings; a centrally bounded request establishes whether the token acquisition frontier is repaired. Completing token preparation alone does not establish a complete G1 module or fix later failures. **Open.** |
-| **TOK-AC04 — bounded delivery and continuation** | Owning docs/limits and reviewed local commit match selected checks; reconcile valid generation inputs/results and continue toward G1/Gen2 without silently claiming an unrun full generation/profile. **Open.** |
+| **TOK-AC01 — unchanged stream contract** | Independent empty/default-NUL, ordinary/synthetic, gaps/boundary/EOF, sticky failure, growth and owned-copy/source-mutation controls pass through the maintained borrowed-stream fixture. **Done for selected normal Debug/rxbvm scope.** |
+| **TOK-AC02 — compact implementation and compatible consumers** | Source/emitted review confirms packed row operations, checked arithmetic and unchanged API/accounting; the exact inlined consumer/package/warner closure is rebuilt without stale vector access. **Done for the selected closure and affected checks.** |
+| **TOK-AC03 — actual failing-input resource check** | Reuse the frozen failing source and unchanged optimization settings; a centrally bounded request establishes whether the token acquisition frontier is repaired. Completing token preparation alone does not establish a complete G1 module or fix later failures. **Done: token acquisition/normalization returns; a later LR memory frontier remains open.** |
+| **TOK-AC04 — bounded delivery and continuation** | Owning docs/limits and reviewed local commit match selected checks; reconcile valid generation inputs/results and continue toward G1/Gen2 without silently claiming an unrun full generation/profile. **Done for bounded local delivery; incremental generation reuse remains conditional and Gen1/Gen2 acceptance remains open.** |
 
 | Stable step | Status, dependencies and criteria served |
 |---|---|
 | **TOK-STEP01 — done** | Source/native/emitted diagnosis, packed-versus-borrowed comparison and independent design review select one private representation repair; serves TOK-AC01–04. |
-| **TOK-STEP02 — in progress** | Implement the shared stream and compact maintained controls; review before the exact closure rebuild and affected normal check. Depends STEP01; serves TOK-AC01/02. |
-| **TOK-STEP03 — todo** | Run the selected bounded failing-input check, resolve actual failures, commit reviewed paths and reconcile incremental generation continuation. Depends STEP02; serves TOK-AC03/04. |
+| **TOK-STEP02 — done** | Shared packed stream and maintained controls passed source/emitted review, exact closure rebuild and affected normal checks. Depends STEP01; serves TOK-AC01/02. |
+| **TOK-STEP03 — done for the token repair** | The bounded failing-input check passes the token frontier; reviewed paths and continuation limits are ready for local delivery. The later LR frontier remains active under CIR-BSTEP04 before generation resumes. Depends STEP02; serves TOK-AC03/04. |
 
 **Selected sequence after Gen2.** Adrian wants the current Gen2 timings before
 considering a third generation with all compatible optimization passes,
