@@ -7316,13 +7316,12 @@ analysis: class
     childframes = .object[]; childfunctions = .int[]; childarguments = .string[]; single = .int[]
     rootincoming = frames[1] as .state; calleeid = callee.functionid()
     if cfg.normalizationcomplete(calleeid) = 0 then return 0
-    /* Scan the owner's indexed records once. body.record(j) would rescan
-     * the whole graph at every ordinal of every recursive projection. */
-    do j = 1 to target.records()
+    /* The checked owner's body inventory retains module order and excludes
+     * only procedure headers; visit every reached record of this callee. */
+    do j = 1 to target.bodyrecords(calleeid)
       if spend(1) = 0 then return 0
-      item = target.record(j)
-      if item.procedureid() <> calleeid then iterate
-      if item.kind() = 'procedure' | _beforepresent[item.id()] = 0 then iterate
+      item = target.bodyrecord(calleeid,j)
+      if _beforepresent[item.id()] = 0 then iterate
       described = profile.instruction(item.id()); before = checkpoint(_before[item.id()])
       iscall = 0
       if item.kind() = 'instruction' then iscall = catalog.callinvokes(item.opcode())

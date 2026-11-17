@@ -3674,7 +3674,7 @@ module refreshes continue; no library rebuild, new runner default, broad test
 panel or full generation restart is selected. Checkpointed flow completion and
 the whole Gen1/Gen2 outcome remain open under CIR-BSTEP04 and BUD-AC03.
 
-**FLOW-BODY-WALK-01 — selected indexed observation traversal.** Warning-guided
+**FLOW-BODY-WALK-01 — indexed observation traversal qualified locally.** Warning-guided
 source/emitted review identifies an all-module scan for every recursive callee
 observation walk. The duty is to inspect that callee's reached records, including
 metadata and real handler/global/foreign-storage observations. The checked
@@ -3688,28 +3688,22 @@ observation projection unchanged. Charge `spend(1)` for each row actually visite
 unvisited unrelated/header rows no longer consume work. Existing inventory
 preparation and per-call fees remain intact.
 
-The candidate source change has independent equivalence review but is unapplied;
-implementation and qualification remain open. Reuse the activation-ABI hand
-graph's exact caller demand/capture and successful/recursive/unknown-profile/
-phase controls. The one-call padded/unpadded diagnostic is valid. Its attempted
-two-call extension has an unproved completeness expectation: canonical call
-resume first joins foreign state, and restoration of unrelated caller locals
-requires captured-resource cleanliness that these dirty entry actuals do not
-establish. Distinct concrete storage alone does not satisfy that analysis
-precondition. This is not evidence of global demand deduplication or a proved
-product defect. A reviewed reporting-only observation of existing coverage
-completeness and unresolved reasons is prepared but unrun; classify that result
-before changing the oracle or applying the candidate. If incomplete coverage is
-confirmed, keep that precision boundary explicit and use the valid one-call
-padding pair plus the maintained in-loop negatives for this inventory-only
-repair. No foreign-resume/resource redesign or extra graph matrix is selected.
+The existing canonical call resume joins foreign state before restoring
+unrelated caller locals under captured-resource cleanliness. Distinct dirty
+caller locals alone do not establish that condition. The two-call diagnostic
+has incomplete entry coverage with an unresolved observation
+(`target.flow.call.observation.availability.unproved`). The completed one-call
+pair supplies the exact dirty caller demand/capture oracle for this repair.
 
-Compare completed freeze work before/after on each identical admitted graph. The existing
-per-invocation procedure-count fee must not be subtracted or turned into a false
-equal-marginal-work oracle. Add no counter/instrumentation or tight work golden.
-Source proves avoidable traversal amplification, not its whole-request CPU share.
-Review the direct indexed emitted shape, rebuild only the affected owner/worker
-closure, and update the pending flow input before its checkpointed attempt.
+The matched Debug/rxbvm qualification reuses identical consumer bytecode and
+changes only the flow owner in the provider closure. Both padded and unpadded
+one-call controls retain exact demand and capture. The maintained activation
+ABI graph covers admission and recursive, unknown-profile and phase refusals.
+Emitted RXAS uses direct inventory accesses with the same per-row debit before
+fetch. Completed freeze work drops by the excluded row count on each admitted
+graph. The per-invocation procedure-count fee still applies. The comparison
+establishes traversal work avoided; whole-request CPU attribution remains open.
+The checked flow input and provider are ready for the checkpointed worker.
 Completed compatible Gen1 images remain reusable; the separate VALUE-state
 reference-helper copies remain unselected.
 
