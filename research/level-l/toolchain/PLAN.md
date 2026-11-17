@@ -3734,14 +3734,17 @@ demonstrate that their generated code materially improves an actual
 `llrxas` build workload. Separate the cost of building the improved tools
 from time saved by running them. Reuse the checkout and this plan.
 
-1. **CIR-PRACT-01 — baseline and coverage, open.** Use small actual modules
-   with known dependencies and directly exercised consumers. Identify a
-   measured hot owner as well as small edit/build controls. Map real coverage
-   of value/control, layout, dead, copies, assignment and physical legacy and
-   aggregate-copy families. Supplement gaps with maintained SHRUG, copy
-   independence, handler, invalid-input and same-output controls. Compare
-   ordinary encoding and the full compatible composition on the same frozen
-   source and provider closure. The rich engines are alternative producers.
+1. **CIR-PRACT-01 — bounded baseline and coverage qualified.** The real
+   jobs are the frozen projection module and the assembly, link and execution
+   of the assembler command. The qualified small owners include the reader
+   helpers, `llcore`, `llprepared` and a measured four-method `llirssa` member.
+   Splitting the latter preserves the unsplit ordinary consumer's output and
+   accounting. Compare OFF, FAST1 and all six rich groups followed by physical
+   level 2 using the same dependencies. The rich engines are alternatives.
+   Enabled groups can leave every instruction in a procedure unchanged.
+   The maintained getter and writeback cases exercise actual aggregate edits.
+   Alias, independence, handler, invalid-input and SHRUG controls cover their
+   corresponding retention and failure duties.
 2. **CIR-PRACT-02 — algorithm cost and repair, open.** For a principal
    measured cost, identify the required observable, source and RXAS, input
    geometry, visits/copies, and asymptotic cost. Use time profiles, the VM
@@ -3809,8 +3812,9 @@ keys of up to 128 characters. On the next eligible miss start a fresh stem
 before storing it. Longer labels continue through the same schema lookup.
 This keeps storage bounded, admits later recurring spellings and avoids
 repeated decoding of each compared name in the packed schema. Use the
-existing mutable, frozen and reprojection controls, check later keys after
-rollover, and compare complete ordinary assembler output and accounting.
+existing mutable, frozen and reprojection controls and check later keys after
+rollover. These controls and reversed ordinary assembler comparisons qualify
+the change. The real rich output, physical image and public ledgers match.
 
 **CIR-PRACT-SPAN — compact-record pairing key.** The pairing key contains
 three length-prefixed sections of the canonical image. The owner already
