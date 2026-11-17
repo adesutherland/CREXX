@@ -28,6 +28,31 @@ crexx_add_fixture_command(OUTPUT "${_stem}-linked.rxbin"
   DEPENDS rxc rxas rxlink llrxasopt_imports ${_imports}
     "${CMAKE_CURRENT_SOURCE_DIR}/llrxasopt-cli.crexx" VERBATIM)
 add_custom_target(llrxasopt_bytecode DEPENDS "${_stem}-linked.rxbin")
+# Structural advisory command only: existing lexer spans, no optimizer
+# run and no installed launcher/public library surface.
+set(_warn_stem "${CMAKE_CURRENT_BINARY_DIR}/llrxaswarn-command")
+crexx_add_fixture_command(OUTPUT "${_warn_stem}-linked.rxbin"
+  BYPRODUCTS "${_warn_stem}.rxas" "${_warn_stem}.rxbin"
+  COMMAND $<TARGET_FILE:rxc> -x --no-exe-import
+    -i "${CMAKE_CURRENT_BINARY_DIR}/imports" -o "${_warn_stem}"
+    "${CMAKE_CURRENT_SOURCE_DIR}/llrxaswarn-cli.crexx"
+  COMMAND $<TARGET_FILE:rxas> "${_warn_stem}"
+  COMMAND $<TARGET_FILE:rxlink> -s -o "${_warn_stem}-linked" "${_warn_stem}.rxbin" ${_images}
+  DEPENDS rxc rxas rxlink llrxasopt_imports ${_imports}
+    "${CMAKE_CURRENT_SOURCE_DIR}/llrxaswarn-cli.crexx" VERBATIM)
+add_custom_target(llrxaswarn_bytecode DEPENDS "${_warn_stem}-linked.rxbin")
+if(BUILD_TESTING AND TARGET rxbvm)
+  add_test(NAME llrxas_performance_warnings_rxbvm COMMAND ${CMAKE_COMMAND}
+    "-DVM=$<TARGET_FILE:rxbvm>" "-DCOMMAND_IMAGE=${_warn_stem}-linked.rxbin"
+    "-DWORK=${CMAKE_CURRENT_BINARY_DIR}/checks/performance-warnings"
+    -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/check-perf-warnings.cmake")
+  set_tests_properties(llrxas_performance_warnings_rxbvm PROPERTIES
+    TIMEOUT 180 RUN_SERIAL TRUE LABELS "level-l;rxas;component"
+    PASS_REGULAR_EXPRESSION "RXAS_PERF_WARNINGS[|]PASS")
+  crexx_register_test_prep_targets(TESTS llrxas_performance_warnings_rxbvm
+    TARGETS llrxaswarn_bytecode rxbvm)
+endif()
+
 add_custom_command(OUTPUT "${_stem}-launcher.c"
   COMMAND $<TARGET_FILE:rxcpack> -o "${_stem}-launcher" "${_stem}-linked"
   DEPENDS rxcpack "${_stem}-linked.rxbin" VERBATIM)

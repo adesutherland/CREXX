@@ -3216,12 +3216,11 @@ the eight unrelated inliner WIP paths. No automatic broad QA, platform or
 sanitizer campaign is selected. Both generations, profile, BAC03/04 and reviewed
 local delivery remain open until their own checks pass.
 
-The full job is cancelled for practical cost. Preserve completed first-generation
-results and captured inputs for comparison; incomplete first-generation work,
-the second generation and full profile have not passed. Commit the reviewed
-performance-failed baseline before the selected CIR-BSTEP04 analysis/repair
-sequence. This commit does not waive or complete BAC03/04. No automatic full-job
-restart or first-generation rebuild is selected.
+The earlier full job was cancelled for practical cost, and its reviewed baseline
+was committed before the CIR-BSTEP04 analysis/repair sequence. Completed outputs
+remain comparison inputs, not a completed generation. The explicitly selected
+current Gen1/representative Gen2 execution below follows the qualified shared
+repairs; full two-generation/profile acceptance and BAC03/04 remain open.
 
 **BSTEP03 native retirement fast path — bounded local qualification complete.**
 Adrian selected `VM-FINALIZER-SCAN-01` to remove the native owned-payload scan
@@ -3249,7 +3248,7 @@ BAC03/04 and reviewed local delivery remain open.
 
 **BSTEP03 approved shared state compaction — implementation and affected qualification complete.**
 Coherent source review is complete. The original full two-generation actual-tool
-checkpoint and profile remain open after cancellation; CIR-BSTEP04 is next.
+checkpoint and profile remain open; CIR-BSTEP04 owns the current continuation.
 Adrian approved a representation-only repair of the shared point-flow control
 vectors under the existing per-owner cap. A procedure state must not copy
 module-wide binding and lifetime arrays merely because its global coordinate
@@ -3344,15 +3343,15 @@ allowances, preserved WIP and wider initiative/platform/replacement gates remain
 |---|---|
 | **CIR-BAC01 — shared structural layout** | Quiet immediate-successor/chain and admitted inverse-conditional edits require no runtime value production. Cycles, compound binding branches, source/control-entry and unsupported flow retain their duties. Independent authored branch targets and affected control/observer checks pass. **Done for selected normal Debug/rxbvm scope:** pure-chain/cycle, compound-output, alternate-entry, inverse and observer targets pass; the actual stream removes the two immediate jumps under ordinary caps. |
 | **CIR-BAC02 — component lifeline coalescing** | Compatible pure component transports coalesce through shared matching-component interference, preserving old destination fields, flags, real errors, aliases/native/lifetime and cold/handler roots. Independent diamond/loop and retained failure/subvalue controls qualify the API; inspect actual stream residuals without forcing hand parity. **Done for selected scope:** independent direct-carrier diamond, exact call ingress, ignored-overflow/status/lifetime, observer/refusal and existing affected controls pass. Actual stream/hand review qualifies compatible commit removal under ordinary caps and preserves the remaining failure/layout duties. |
-| **CIR-BAC03 — actual consumer and optimization-time checkpoint** | Rich text cleanup is explicitly used before Level L OFF assembly in the maintained tool rebuild/self-optimization path. Freeze/reuse prepared inputs, verify independent functional/code targets, then profile that actual tool workload. Distinguish preparation, cleanup, encoding and runtime; compare legacy RXAS/RXC coverage without claiming an unused pass ran. **Open:** selected rich-route, metadata/table, coherent SHRUG/state and independent handwritten qualification are complete. The practical first-generation cost checkpoint failed and the full job is cancelled; neither complete generation nor full profile acceptance is established. CIR-BSTEP04 owns the selected follow-up. |
-| **CIR-BAC04 — bounded local delivery** | Selected normal Debug/rxbvm and hand checks, ordinary-limit/refusal/stale/observer controls and the agreed tool checkpoint pass; owning contracts and actual limits are current, scratch is removed and reviewed paths are committed locally with the eight unrelated WIP paths excluded. Broader initiative/platform/hosted/replacement gates remain open. **Open:** Adrian authorizes the performance-failed baseline commit now; that bounded commit does not complete this criterion or the full tool checkpoint. |
+| **CIR-BAC03 — actual consumer and optimization-time checkpoint** | Rich text cleanup is explicitly used before Level L OFF assembly in the maintained tool rebuild/self-optimization path. Freeze/reuse prepared inputs, verify independent functional/code targets, then profile that actual tool workload. Distinguish preparation, cleanup, encoding and runtime; compare legacy RXAS/RXC coverage without claiming an unused pass ran. **Open:** selected rich-route, metadata/table, coherent SHRUG/state and independent handwritten qualification are complete. The earlier practical first-generation attempt was cancelled for cost. CIR-BSTEP04 owns qualified shared repairs and the explicitly selected current Gen1/representative Gen2 execution; full two-generation/profile acceptance is not established. |
+| **CIR-BAC04 — bounded local delivery** | Selected normal Debug/rxbvm and hand checks, ordinary-limit/refusal/stale/observer controls and the agreed tool checkpoint pass; owning contracts and actual limits are current, scratch is removed and reviewed paths are committed locally with the eight unrelated WIP paths excluded. Broader initiative/platform/hosted/replacement gates remain open. **Open:** the reviewed baseline and bounded repair increments are committed locally; those commits do not complete this criterion or the full tool checkpoint. |
 
 | Stable step | Status, dependencies and criteria served |
 |---|---|
 | **CIR-BSTEP01 — done** | Owning-source diagnosis, edit duties/weakest facts, independent target scope and explicit rich-consumer boundary received coordinator and independent design clearance before product edits; CIR-BAC01–03. |
 | **CIR-BSTEP02 — done for selected scope** | Shared layout/coalescing, precise matching-component access, capability forwarding and independent hand controls are implemented, reviewed and frozen. The affected component panel and maintained stream qualify the bounded outcome; conditional-write/lifetime duties and named residuals remain; depends BSTEP01, CIR-BAC01/02. |
-| **CIR-BSTEP03 — component qualification complete; full checkpoint open** | Shared normal/cold, exact-history withdrawal, optimizer effects and state compaction are implemented and qualified for the selected source/functional/hand scope; the native retirement fast path has its accepted bounded local verdict. The practical first-generation cost checkpoint failed and the full job is cancelled. Commit the reviewed performance-failed baseline now; full two-generation/profile acceptance remains open. Preserve unrelated WIP; CIR-BAC03/04. |
-| **CIR-BSTEP04 — in progress; selected successor** | Approved Astra review prioritizes the largest observed per-module cost divergences from prior runs, qualifies configuration/input comparability, attributes actual shared work and makes reviewed shared-algorithm repairs. Qualify and commit each bounded module increment before advancing to the next; no automatic full restart. CIR-BAC03/04 remain open. |
+| **CIR-BSTEP03 — component qualification complete; full checkpoint open** | Shared normal/cold, exact-history withdrawal, optimizer effects and state compaction are implemented and qualified for the selected source/functional/hand scope; the native retirement fast path has its accepted bounded local verdict. The earlier practical first-generation attempt was cancelled for cost and its reviewed baseline committed. Full two-generation/profile acceptance remains open under BSTEP04. Preserve unrelated WIP; CIR-BAC03/04. |
+| **CIR-BSTEP04 — in progress; selected successor** | Approved Astra review prioritizes the largest observed per-module cost divergences from prior runs, qualifies configuration/input comparability, attributes actual shared work and makes reviewed shared-algorithm repairs. Bounded repairs receive affected qualification and reviewed local commits. Adrian has now selected the coherent Gen1/representative Gen2 execution below; CIR-BAC03/04 remain open. |
 
 **CIR-BSTEP04 execution contract.** Rank modules by the largest observed
 before/after cost divergences, retaining prior configuration distinctions.
@@ -3589,12 +3588,187 @@ are reused. This closes the bounded implementation increment, not CIR-BAC03/04
 or the full generation/qualification requirements.
 
 The whole-request comparison improves materially but does not meet the
-order-of-magnitude objective. The next bounded diagnosis reuses the repaired
-input/output and accounting identities, adding only coarse clocks at existing
-reader and cleanup phase boundaries. Separate nested totals and ordinary CPU
-cost; do not reuse the distorted per-call timing profiler or infer inevitable
-cost from the remaining elapsed time. No further product repair, deadline policy,
-full corpus restart or platform/sanitizer campaign is selected by that probe.
+order-of-magnitude objective. Adrian has prioritized the generation-two gain
+measurement over another residual-cost probe. The prepared coarse-clock probe
+is not running; it selects no further product repair or deadline policy.
+
+**Current execution — coherent Gen1 and representative Gen2 gain cell.**
+Freeze one current-source G0 inventory and complete worker, then generate all
+64 modules required by the self-assemble worker through that same producer.
+Do not mix the older partial Gen1 outputs into this generation. Preserve the
+selected rich engine/capabilities, cumulative work/byte allowances, original
+logical names, native VM/providers and serial scheduling. The native tools
+continue to own linking and the maintained independent G controls.
+
+Link the generated G1 worker, check its independent consumer/control behavior,
+then use it on the same frozen original `llirssa` RXAS. Compare its complete
+output and public accounting with this generation's G0-produced result, and
+report the change in process time separately from generation preparation.
+This first Gen2 cell measures the generated tool's gain; it does not complete
+the full 66-module two-generation/profile checkpoint. The other command mains,
+full Gen2 corpus and CIR-BAC03/04 remain open. Actual resource refusal or failure
+remains explicit, without increased caps, stale-generation reuse or a successful
+partial-output claim. External hang protection is not a product deadline policy.
+
+Current Gen1 is incomplete: `lltargetflow` terminated abnormally before a checked
+rich-service result. Completed modules and frozen inputs remain available; no
+complete generated worker or Gen2 result is established. The termination is not
+an ordinary reported policy refusal. Input width and host memory evidence do
+not establish the failing phase or OS cause. The next bounded diagnostic must
+identify the frontend/cleanup/output boundary and direct termination status,
+with explicit host-memory protection, before a replay or product repair is
+selected. Do not infer a literal-copy cause from the distinct catalogue case.
+
+**Selected repair — packed private token-stream rows.** Guarded phase diagnosis
+locates the memory frontier in `request.tokens()` result acquisition before
+token normalization. Native/emitted inspection shows an owned return clone and
+another caller COPY of the stream, on top of earlier lexical stream snapshots.
+The stream owns source bytes and three boxed integer vectors. This is a concrete
+representation/copy cost, not evidence that optional proof work caused the
+failure; the original OS termination cause and individual RSS shares remain
+unproved.
+
+Replace only `llcore.stream`'s private `_kind/_start/_end` vectors with one binary
+row owner: three i64 fields at 24-byte stride. Keep `_source`, `_size`, `_error`,
+`_boundary` and every public factory/method signature and VALUE snapshot contract.
+The existing native binary reserve supplies geometric capacity growth; logical
+length remains exactly the used row bytes. No new public borrowed view, native
+VM change, serialized format, analysis fact, work/byte cap or deadline policy is
+selected. A borrowed accessor would avoid selected clones but retain boxed
+storage and add lifetime/API obligations; packing improves every owned snapshot
+through the existing data owner. The structural cell-payload reduction is not
+a whole-request memory or speed verdict.
+
+The byte factory preserves every source byte including NUL. Append/synthetic
+retain existing validation order, overlap/gap rules and sticky errors, guard
+row-size arithmetic before resizing, write the complete row and publish size
+last. Failed admission preserves existing rows/count. Repeated zero-width
+synthetic tokens remain legal. Boundary changes stay within original source;
+preserve the distinct start/finish indexing and EOF behavior, source ownership,
+copy independence and all integer widths. The independent emitted target is
+fixed-offset integer access and one bounded resize per append, with no boxed
+element access or whole-buffer VALUE helper capture.
+
+Rebuild the exact native-inlined stream closure: `llcore`, `llmunch`, `llstage`,
+`llpeg`, `llearley`, `llpratt`, `llregional`, `lllr`, `lllanguage`, `llrecover` and
+`llrxasinput`; relink the owning packages/worker and rebuild the separate warner.
+Do not replace `llcore` beneath old inlined vector access. Preserve existing G1
+outputs; the ten changed compiled stream users already in G1 require refreshed
+outputs. Other images are compatibility candidates only until their unchanged
+inputs, metadata and package closure are checked. This is not a retroactive
+same-producer timing claim, and full two-generation/profile criteria stay open.
+
+| Stable criterion | Observable acceptance / current status |
+|---|---|
+| **TOK-AC01 — unchanged stream contract** | Independent empty/default-NUL, ordinary/synthetic, gaps/boundary/EOF, sticky failure, growth and owned-copy/source-mutation controls pass through the maintained borrowed-stream fixture. **Open.** |
+| **TOK-AC02 — compact implementation and compatible consumers** | Source/emitted review confirms packed row operations, checked arithmetic and unchanged API/accounting; the exact inlined consumer/package/warner closure is rebuilt without stale vector access. **Open.** |
+| **TOK-AC03 — actual failing-input resource check** | Reuse the frozen failing source and unchanged optimization settings; a centrally bounded request establishes whether the token acquisition frontier is repaired. Completing token preparation alone does not establish a complete G1 module or fix later failures. **Open.** |
+| **TOK-AC04 — bounded delivery and continuation** | Owning docs/limits and reviewed local commit match selected checks; reconcile valid generation inputs/results and continue toward G1/Gen2 without silently claiming an unrun full generation/profile. **Open.** |
+
+| Stable step | Status, dependencies and criteria served |
+|---|---|
+| **TOK-STEP01 — done** | Source/native/emitted diagnosis, packed-versus-borrowed comparison and independent design review select one private representation repair; serves TOK-AC01–04. |
+| **TOK-STEP02 — in progress** | Implement the shared stream and compact maintained controls; review before the exact closure rebuild and affected normal check. Depends STEP01; serves TOK-AC01/02. |
+| **TOK-STEP03 — todo** | Run the selected bounded failing-input check, resolve actual failures, commit reviewed paths and reconcile incremental generation continuation. Depends STEP02; serves TOK-AC03/04. |
+
+**Selected sequence after Gen2.** Adrian wants the current Gen2 timings before
+considering a third generation with all compatible optimization passes,
+including physical level-2 aggregate-copy optimization. Generation numbers are
+not optimization levels: the current rich cleanup followed by OFF assembly
+does not invoke that physical level-2 pass. Gen3 composition and execution are
+not selected yet; keep the current frozen producer and comparison unchanged.
+
+**LLRXAS-WARN-01 — advisory performance warnings; implementation selected.**
+Adrian requests a quicker way to identify expensive source shapes and explicitly
+accepts false positives in warnings. He selects a usable tool with an LLM-first
+interface, human mode and help explaining its functionality. Reuse existing
+record/provenance owners; the first version has no proof-replay dependency.
+
+The selected command is `langtools/rxas/llrxaswarn-cli.crexx`, built through the
+existing RXAS CMake owner as `llrxaswarn_bytecode`, without install/platform
+expansion. Its initial physical-record version passed focused functional checks
+but failed the intended real-module usefulness check at ordinary tool bounds.
+Do not raise caps to preserve that expensive input model.
+
+The selected revision composes the existing source preparation and RXAS grammar's
+borrowed scanner directly, preserving encoding/comment masking and original
+byte spans. It avoids the language request's additional retained token recopy
+and `request.tokens()` acquisition; it still owns the scanner's token snapshot.
+It invokes no LR parsing, AST/physical-record construction, rich binding or
+cleanup. A private advisory recognizer visits newline-delimited
+token shapes, handles same-line labels and EOF, skips irrelevant metadata, and
+retains only sparse scalar evidence for the selected rules. It is not another
+syntax/correctness parser: unknown shapes are skipped and counted. Existing
+token/source ownership can copy arrays once; this is not a zero-copy claim.
+Read only bounded selected names through checked source spans. Never copy,
+decode or print large literal content for diagnostics. Decode a source filename
+only for an emitted warning and only from a bounded token; otherwise retain the
+RXAS span with explicit unavailable authored coordinates.
+
+The initial rules are deliberately narrower than general cost analysis:
+
+- **PW001 — loop-value-copy:** full `COPY`, `SCOPY` or two-operand `BCOPY` in
+  the lexical interval of an unconditional backward `BR` to a same-procedure
+  label. This is not a CFG/reachability or loop-trip proof. Exclude fixed-width
+  integer/float copies and offset `BCOPY`; use indexed labels and range counts,
+  not a copy-by-edge scan.
+- **PW002 — value-slice-helper:** a direct procedure operand names the existing
+  `rxfnsb.substr` or `rxfnsb.binsubstr` VALUE boundary. Explain possible
+  input-versus-result cost; do not claim that the result is small or that a
+  procedure reference necessarily executes. Dynamic/renamed helpers are outside
+  this first rule.
+- **PW003 — repeated-large-literal:** a named S/B constant at or above the
+  configured extent threshold has at least two symbolic instruction references.
+  Count names/uses, not payload equality; exclude debug/metadata references.
+  Report raw source spelling extents separately from dynamic allocations.
+  Binary token geometry supplies its decoded extent; string decoded extent is
+  unknown without unquoting, so its threshold uses raw spelling bytes and
+  `decoded_bytes` remains null. Unknown execution multiplicities stay explicit.
+
+Default JSON Lines uses the versioned `llrxaswarn.v1` header/warning/summary
+contract; `--format text` presents the same findings. `--help` and `--help-json`
+explain rules, evidence, misses/false positives, options, output fields, exit
+codes and examples. Reuse `rxjson.jsonquote` for JSON escaping. Include original
+RXAS spans and available `.srcstep` locations, stable warning codes and bounded
+display fields. Lexical success establishes neither syntax nor assembly
+validity; both remain explicitly unchecked. Warnings do not fail a complete
+scan; option errors and read/lexical/resource failures do.
+
+The defaults bound records (100,000), reader work/bytes (20M/64MiB), scan work
+(20M), displayed warnings (200) and individual display text (256 characters).
+The advisory large-literal threshold is 65,536 bytes. Explicit command options
+can select bounds; do not reset/retry them or change optimizer/parser defaults.
+Keep `max-records` a structural-record bound rather than silently changing it
+to a token-count bound. Report known source/token/scan counters and null for
+completed reader ledgers unavailable from the lexical API. Distinguish
+`scan_complete` from `output_truncated`; counters are not CPU time or process
+memory.
+
+Warnings do not authorize transformations, establish physical copied bytes or
+predict CPU time. A rejected optimization can mean unavailable proof rather than
+a necessary copy. Do not start expensive solving merely to issue a warning,
+build a second parser/alias solver, copy whole literals for diagnostics or let
+observer loss change the analyzed program. Use Level B, bounded reporting and
+logical source positions. This version neither requests proofs nor ingests
+observer outcomes. Later proof explanations can reuse already available
+optimizer outcomes without becoming a prerequisite for the structural scan.
+Current G1/G2 has priority; tool execution is serialized after the timed Gen2
+cell or in the free execution slot while Gen1 is stopped for diagnosis.
+Broader profiling, Gen3 and automatic source repair are
+outside this tool increment.
+
+| Stable criterion | Observable acceptance / current status |
+|---|---|
+| **WARN-AC01 — cheap structural analysis** | Existing lexical owner and sparse token/span recognition only; the three selected predicates and misses match independent authored positive/negative input. No correctness parser, solver, rich binder, source rewrite or public library API addition. **Done for selected scope.** |
+| **WARN-AC02 — useful LLM/human interface** | Deterministic versioned JSONL and equivalent human findings carry evidence, locations, advisory status and explicit unknown cost/safety. Human and structured help explain complete initial behavior, options and schema. JSON escaping handles quotes/control/Unicode text. **Done for selected scope.** |
+| **WARN-AC03 — bounded and honest failure** | Input/scan/output bounds remain independent and cumulative. Invalid options, unavailable input, lexical failure and resource refusal are non-success; unsupported/syntactically malformed token shapes are outside validation and cannot establish syntax validity. Output truncation is distinct from scan completion. No literal payload dump or diagnostic-triggered proof. **Done for selected scope.** |
+| **WARN-AC04 — runnable local delivery** | Build the new command with reused prepared tools and run the maintained small normal fixture covering positive/negative rules, help/modes, determinism, truncation and selected failures, then the single frozen real-module usefulness check under unchanged tool bounds. Source review, owning help/docs and reviewed local commit complete; no installation/platform/release claim. **Done for selected local scope.** |
+
+| Stable step | Status, dependencies and criteria served |
+|---|---|
+| **WARN-STEP01 — done** | Exact predicates, physical-record route, LLM-first UI, limits and finite fixture scope received coordinator and independent design clearance; serves WARN-AC01–04. |
+| **WARN-STEP02 — done** | Implemented and reviewed the separate command/build target, maintained fixture and owning guide, including the selected lexical-ingress refinement; depends STEP01, serves WARN-AC01–03. |
+| **WARN-STEP03 — done** | Warning-free command build, affected normal fixture and unchanged-bound actual-module scan passed in the free serial slot while Gen1 is stopped. Prepared tool/package closure was reused; reviewed local delivery completes WARN-AC04. |
 
 **Semantic AST review — source audit complete; further change unselected.**
 The RXAS AST distinguishes syntax kinds but retains captured spellings.
@@ -3615,6 +3789,25 @@ actions and frozen-AST ordinal facades remain excluded under
 [LEVEL-L-GAV-01](../../../performance/DECISIONS.md#level-l-gav-01--withdraw-generated-actions-and-text-views).
 Any later boundary change needs a distinct inclusive consumer hypothesis and
 reviewed scope; source inspection alone establishes no measured cost share.
+
+**Large-literal representation cost — source diagnosis; repair unselected.**
+The catalogue input has small executable bodies but large binary constants.
+`lltarget.bodydraft.emitchecked` expands constant aliases into complete operand
+spellings. Literal construction and mandatory module preparation validate those
+spellings through per-character `SUBSTR`/`POS` calls; emitted argument setup
+retains VALUE snapshots. Target operand packing and unpacking also copy payloads
+through interpreted byte loops, and ordinary operand queries materialize the
+selected spelling again. Output precharging and rendering query it separately;
+the byte debit itself is not another content scan. These repeated representation
+operations are distinct from proof obligations. Authored/raw literal validation
+remains mandatory, but it does not require these particular loops or copies.
+
+This identifies a bounded existing-owner hypothesis: bulk byte slicing/copying
+and a bounded ASCII hex check while preserving malformed-input behavior, owned
+returns and accounting. It selects no constant-reference representation, cache,
+API or product repair during the current frozen generation run. Source and
+emitted-code evidence do not quantify physical copied bytes or whole-request
+CPU share, and do not establish that the remaining delay is inevitable.
 
 **CFG construction repair — locally qualified.**
 The operational CFG creates one generated block per body record through the

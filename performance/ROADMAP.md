@@ -614,7 +614,7 @@ are recorded here or appeared in the completed programme ledger:
   after native payload installation. No native compiler, language, ISA or wider
   VM implementation change is selected.
 - `LLRXAS-SELFOPT-01` (under `PERF-COMPILER-01`; selected component qualification
-  complete, practical full-job cost checkpoint failed/cancelled): the existing
+  complete, coherent Gen1/representative Gen2 execution selected): the existing
   [shared branch/component increment](../research/level-l/toolchain/PLAN.md#current-increment--structural-branches-and-component-coalescing)
   owns structural layout and matching-component coalescing followed by actual
   Level L tool/assembler self-optimisation. The maintained Level B
@@ -633,22 +633,47 @@ are recorded here or appeared in the completed programme ledger:
   reconstruction feed OFF encoding, while raw packed addresses retain
   whole-module layout. The coherent SHRUG/state repairs have selected source,
   functional and handwritten qualification; the native retirement fast path
-  retains its accepted bounded local verdict. Adrian cancelled the practical
-  first-generation attempt for cost and authorized committing the reviewed
-  performance-failed baseline before further work. Completed first-generation
-  outputs remain comparison inputs; neither full generation nor the actual-tool
-  profile checkpoint has passed. The plan's stable `CIR-BSTEP04` now selects
-  Astra review and shared-algorithm repair module by module, prioritizing the
-  largest observed divergences from previous per-module costs. Distinguish
-  FAST1/aggregate-copy/rich modes and establish matched frozen input, settings
-  and provider controls before attributing a difference. Each bounded repair
-  receives affected correctness/cost checks and a reviewed local commit before
-  the next module. No automatic full restart is selected; ordinary allowances,
-  native first-Release gates and open full acceptance remain binding.
+  retains its accepted bounded local verdict. The earlier first-generation
+  attempt was cancelled for cost and its reviewed baseline committed. Under
+  `CIR-BSTEP04`, shared repairs have received affected qualification and local
+  commits. Adrian now selects one coherent current 64-module Gen1 worker,
+  independent G controls and a representative Gen2 request over the identical
+  frozen original RXAS. Older partial outputs are comparison inputs, not mixed
+  into that worker. Compare complete output and public accounting before
+  interpreting process-time gain. The full 66-module two-generation/profile
+  checkpoint and CIR-BAC03/04 remain open. Distinguish FAST1/aggregate-copy/rich
+  modes and generation preparation from generated-worker performance; matched
+  inputs, settings, provider controls and unchanged allowances remain binding.
   This is no B frontend/self-hosting, general speedup,
   default-unification, platform or production-replacement claim. The authoritative
   plan retains acceptance and local-delivery status; no raw result archive is
   maintained here.
+- `LLRXAS-WARN-01` (under `PERF-COMPILER-01`; selected local increment
+  qualified): use existing Level L lexical tokens and source provenance to flag
+  potentially expensive copy, slice, loop and literal-materialization shapes.
+  Later explanations may reuse already available optimization outcomes; v1
+  neither requests proofs nor ingests observer output. Adrian accepts false positives in
+  these warnings and requests an LLM-first structured UI, human mode and
+  self-explanatory help. The first version must work through cheap structural
+  inspection, with no full-solver prerequisite, duplicate proof engine or
+  automatic edit authority. Report evidence and unknown size/repetition rather
+  than predicted timing; retained copies are not automatically necessary ones.
+  The [toolchain plan](../research/level-l/toolchain/PLAN.md) owns exact initial
+  rules, reviewed implementation and bounded checks. The command, both output
+  modes and help passed selected source/emitted/functional checks; one actual
+  module completed under default tool bounds. Warnings remain structural
+  hints, with unknown execution costs and transformation safety. The separate
+  Gen1/Gen2 continuation and private token-storage repair remain open.
+- `LL-STREAM-PACK-01` (under `LLRXAS-SELFOPT-01`; implementation selected):
+  replace the shared stream's three private boxed token vectors with packed
+  24-byte rows while preserving public APIs, owned snapshots, byte spans and
+  error/EOF semantics. Guarded/source/native diagnosis found large stream
+  clones before rich normalization; individual memory shares and the original
+  OS termination cause remain unproved. Packing addresses every snapshot without
+  adding a borrowed API or altering VM COPY semantics. The toolchain plan owns
+  exact inlined consumer rebuilds, independent stream controls, the failed-input
+  resource check and compatible generation reuse. No whole-request gain or
+  completed Gen1/Gen2 is claimed before those checks.
 - `RXAS-COMPONENT-PACK-01` (under `PERF-COMPILER-01`; deferred): consider
   sharing a physical register between overlapping live ranges whose published
   component sets are disjoint. Canonical read/write/kill facts must prove every
@@ -729,7 +754,8 @@ are recorded here or appeared in the completed programme ledger:
   establish general throughput or platform, sanitizer or release qualification.
   The separate Level L practical full-job cost checkpoint failed and was
   cancelled; its unchanged caps and two-generation/profile acceptance remain
-  open under the selected module-by-module follow-up.
+  open under the explicitly selected Gen1/representative Gen2 continuation in
+  the authoritative toolchain plan.
 - `VM-MEMO-01`: user-proposed procedure-result memoization, captured
   18 September. Hypothesis: repeated runtime argument values at expensive pure
   procedures justify a bounded result cache even when RXAS cannot fold the

@@ -2153,6 +2153,43 @@ movement, resize scratch and retained-byte charges follow the represented rows;
 the shared catalogue is charged once. The existing observer keeps diagnostic
 inspection separate from the producer's work allowance.
 
+## Structural performance advisories
+
+The build-only `llrxaswarn_bytecode` command uses the existing shared
+UTF8/comment lexer and original token spans. A bounded newline/token-shape
+recognizer supplies advisories, not syntax admission: both syntax and assembly
+validity remain `not_checked`. No LR parse, physical records, AST, target model,
+CFG, optimizer, observer or proof is constructed.
+`PW001` flags selected full-value copy shapes in lexical backward-BR intervals;
+`PW002` flags known slice-API function references, without asserting executed
+calls or actual VALUE captures; `PW003` reports named literal extents and
+multiple static references, without claiming repeated allocation. The S
+threshold is raw quoted source spelling, including quotes/escapes, with unknown
+decoded size; paired-hex B size is arithmetic from the shared lexical token.
+
+Existing source preparation checks UTF8 and masks comments without changing
+byte positions. A borrowed shared scanner supplies one owned token snapshot,
+without the request layer token recopy. The advisory census uses referenced
+source/token owners and bounded slices for selected small names. It retains
+only sparse events, scalar extents, positions and small name indexes. Ignored
+metadata is not represented by per-record arrays, decoded or materialized.
+Only displayed source filenames use the existing bounded quote decoder.
+A prefix-difference census avoids an edge-by-copy product. `max-records` counts
+nonempty logical records/leading labels, not lexer tokens. Lexical allowances
+and scanner visits stay separate; neither is a CPU/RSS bound. Unrecognized
+shapes and skipped directives are counted. No public borrowed view, new
+correctness parser or solver is introduced.
+
+Default stable JSONL, equivalent human output and structured option/rule/schema
+help state `analysis=structural`, `proof=not_requested`, explicit unknown
+cost/safety and source-coordinate association. Scan completion is distinct from
+warning-output truncation; failures never claim a complete scan. The shared
+lexer has no public settled work/byte ledger, so those summary fields are null.
+The [user guide](user-guide.md#inspect-rxas-performance-shapes-without-optimization)
+owns runnable checkout commands, the three predicates, schemas, options and
+intentional lexical misses. No warning supplies transformation permission or
+validity proof, and this tool does not alter generation workers or their routing.
+
 ## Focused proof observer
 
 The shared observer is locally qualified independently of inliner completion.

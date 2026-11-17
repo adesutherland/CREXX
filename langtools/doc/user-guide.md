@@ -3833,6 +3833,95 @@ gives the exact APIs. The independent
 [graph/effect fixture](../tests/library/ts_llirgraph.crexx) constructs non-C/G
 examples, including loops, protection, ownership and refused proofs.
 
+### Inspect RXAS performance shapes without optimization
+
+The build-only `llrxaswarn` command gives advisory hints for LLMs and humans.
+It reads **RXAS**, not B/G/C source or RXBIN, through the existing shared
+UTF8/comment lexer. A small newline/token-shape recognizer selects structural
+hints; it constructs no LR parse, physical records, AST, target model, CFG or
+proof. Both `syntax_validity` and `assembly_validity` are `not_checked`.
+False positives are intentional; a warning never authorizes removing a copy,
+changing VALUE semantics or ignoring aliases, lifetimes or required errors.
+
+With the toolchain packages already prepared:
+
+```sh
+cmake --build cmake-build-debug --target llrxaswarn_bytecode
+cmake-build-debug/bin/rxbvm --no-autoload \
+  cmake-build-debug/langtools/rxas/llrxaswarn-command-linked.rxbin -a input.rxas
+```
+
+The VM's `-a` separates application arguments. Use `-a --format text input.rxas`
+for human text, `-a --help` for readable usage, or `-a --help-json` for structured
+help. No installed launcher or extra native provider is introduced.
+
+Default output is deterministic JSONL with schema `llrxaswarn.v1`: `header`,
+`warning` and `summary` records; a failure supplies `error`. Every record names
+`analysis: "structural"` and `proof: "not_requested"`. Findings contain a stable
+rule code, reason, suggestion, source positions, procedure and explicit evidence.
+Unknown sizes/counts/costs are `null`, not zero; `runtime_cost` and
+`elimination_safe` are always `null`. Existing observer/proof conclusions are
+not consumed. Structured help uses `llrxaswarn.help.v1` and includes each option's
+name, type, default, bounds and purpose, the rules, evidence and output schema.
+
+The three initial rules are deliberately narrow:
+
+- **PW001 — loop-value-copy:** COPY, SCOPY or two-operand BCOPY within a lexical
+  interval from an unconditional BR to an earlier same-procedure label. This
+  establishes neither reachability nor a runtime iteration count. Conditional,
+  indirect and table-driven loops are not discovered; ICOPY/FCOPY and offset
+  BCOPY are excluded. A required or unreachable copy may still warn.
+- **PW002 — value-slice-helper:** a recognized instruction references
+  `rxfnsb.binsubstr` or `rxfnsb.substr` with a function token. This is an API
+  reference hint, not proof of an executed call, actual VALUE capture, small
+  result or callee ABI. Function references/overrides may warn; indirect or
+  renamed helpers are missed.
+- **PW003 — repeated-large-literal:** an earlier unambiguous named `.const` S/B
+  has at least two symbolic instruction references and meets `--large-bytes`.
+  B thresholds use decoded byte size inferred from the lexer's paired-hex token.
+  S thresholds use **raw quoted source-spelling bytes**, including quotes and
+  escapes; `decoded_bytes` is `null`. Static uses/extents do not establish
+  repeated allocation: pool sharing may be cheap. Metadata/debug references,
+  unused/single-use/forward/ambiguous aliases and equal unnamed literals are
+  excluded. Literal contents are never decoded or compared.
+
+The recognizer handles leading function tokens, one or more leading labels,
+selected `.const`/`.srcstep` shapes and instructions with single-token,
+comma-separated operands. Other shapes are counted and skipped. Symbol tokens
+above 1024 source bytes are not matched. Lexically valid malformed RXAS can
+complete and may warn; successful inspection is not a syntax or assembly proof.
+
+RXAS spans are exact zero-based half-open byte positions. Source file/line/column
+is the last recognized `.srcstep` in that procedure and is labelled as an
+association, including when it points to generated source. Only filenames for
+displayed warnings are decoded, with a 1024-byte source-token bound; unsupported
+filenames fall back to the RXAS span with a display flag. Metadata never causes
+a source file to be opened. Variable display fields are limited to 256 Unicode
+characters with a flag; literal contents are never printed.
+
+Defaults are `--read-work 20000000`, `--read-bytes 67108864`,
+`--scan-work 20000000`, `--max-records 100000`, `--max-warnings 200` and
+`--large-bytes 65536`. The byte bound is checked before grammar construction or
+lexing. Shared lexer/source work and bytes are logical allowances, not elapsed
+time, RSS or whole-process memory caps. `--max-records` counts nonempty logical
+records, including ignored directives and each leading label; it is **not** a
+token limit. The scanner retains only sparse scalar evidence, labels, aliases
+and backward-branch endpoints, without metadata-sized arrays. Existing source preparation checks UTF8 and masks comments without changing
+byte positions. A borrowed shared scanner supplies one owned token snapshot;
+the request layer and its additional token recopy are not used. Scan work counts token, record,
+operand, key and sparse-event visits plus bounded displayed filename decoding;
+it never resets or retries. `--max-warnings 0` reports only the census.
+
+The summary distinguishes lexical completion, advisory `scan_complete` and
+`output_truncated`. It reports source bytes, tokens visited, logical records,
+sparse events, skipped directives, unrecognized shapes and scanner work. The
+shared lexer exposes no settled work/byte ledger, so `reader_work` and
+`reader_bytes` are `null`. Output truncation still permits a completed scan.
+Exit 0 means help or a completed advisory scan, including findings; malformed
+options return 2 and input, lexical or resource failures return 1 with
+`scan_complete: false`. Inputs and generated artifacts are never transformed.
+A structural hint still needs ordinary measurement to establish runtime cost.
+
 ### Select RXAS instructions and assign registers
 
 A code generator can use `llrxas` without a source-language frontend. It submits
