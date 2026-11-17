@@ -9,7 +9,7 @@ They are semantic and code-shape oracles, not captured optimizer output.
 | Pair | Default stdout | Required copy/borrow duty |
 |---|---|---|
 | `argument-scalar-getter` | `21`, `caught` | The unknown incoming parent is stable during the scalar child read. Remove its whole-parent COPY, retain the real getter CALL and pre-read ASSERTINITIALIZED, and capture the integer child. The second call must still take the uninitialized-object cold exit. |
-| `owned-child-getter` | `7`, `9` | Retain both ancestor and selected-child COPYs: an inherited SIGCALL can change the original while resuming the authored post-capture initialization check. Keep named TRACE, guard and owned return. Mutating the returned child still leaves the original nested value at 7. |
+| `owned-child-getter` | `7`, `9` | Retain both ancestor and selected-child COPYs: an inherited SIGCALL can change the original while resuming the authored post-capture initialization check. Keep the guard and owned return. Mutating the returned child still leaves the original nested value at 7. |
 | `owned-update-writeback` | `9`, `41` | The locally constructed parent and its child storage are owned. No observer sees the old parent during update/commit. Replace snapshot/update/same-parent writeback with the direct child update; preserve the unrelated root integer 41 and the later initialization check. |
 | `changed-source-retain` | `7`, `9`, `7` | Preserve the earlier snapshot when the source child changes before its read, both by an explicit write and by an inherited SIGCALL handler that mutates the original and resumes after the snapshot's initialization check. |
 | `independent-copy-retain` | `7`, `3`, `7`, `256`, `512` | `b=a; b.child=3` leaves `a.child=7`. A second helper changes only its snapshot's compiler ABI flags from 256 to 512 while reading child 7; the original stays 256. Retain both independent value copies. |
@@ -68,8 +68,10 @@ benchmark controller or special optimizer allowances.
 
 Structural review requires the direct scalar getter to remove its ancestor
 COPY while retaining the original guard and child capture. The owned-child
-getter retains its ancestor snapshot, named TRACE, post-capture guard and
-selected-child COPY; its result label and later parent reset remain in place.
+getter retains its ancestor snapshot, post-capture guard and selected-child
+COPY. Its result label and later parent reset remain in place. Level 0 keeps
+the authored named TRACE event and its parent-register mapping. Physical
+level 2 omits the register-sourced diagnostic.
 Both retain procedure metadata, ordinary CALL/RET behavior and owned results.
 The direct-update target removes both ancestor and writeback COPYs. Retained
 targets keep their stated COPY duties. Equivalent
