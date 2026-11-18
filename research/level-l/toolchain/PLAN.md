@@ -16,15 +16,17 @@ algorithm and its proof obligations with LLVM or another established implementat
 | `lltargettransfer` | Larger scaling check on the 3,386,546-byte inventory source (`61504674`). |
 | `llirssa` | Third tuning target and representative Gen2 workload. Preserve the frozen original (`1e3565d0`) for matched measurements. |
 
-While the frozen Gen1 build runs, investigate expensive modules ahead of its
-queue, one at a time. Start with `lltargetsummary` (`59223928`), then select
-another using the remaining queue and observed costs. Use the Release VM and
-all optimisation groups. Execute the corresponding LLVM analysis on comparable
-input and check the facts or transformations both implementations share.
-Record which language effects the comparison models. The immediate priority
-is attributing whole-module elapsed time on the frozen summary. Suspend Gen1
-for isolated timings. Separate typed model reconstruction, RXAS text formatting
-and the second parse from operand binding, optimisation and RXBIN encoding.
+Gen1 is paused for isolated measurements. Preserve its completed modules.
+The matched all-on Release comparisons on `lltargetsummary` (`59223928`)
+and `lltargetnormalize` (`09a14922`) are complete. Both preserve the rich
+RXAS, RXBIN and mandatory accounting. The rich and physical repairs reduced
+summary build time. Normalize did the same rich work and showed no material
+elapsed improvement. Keep each input and provider fixed across comparison
+arms. Attribute remaining time to the responsible passes and procedures
+before selecting another repair. Treat nested timers as parts of their parent
+stage.
+Use LLVM on comparable input and check the facts or transformations both
+implementations share. Record which language effects the comparison models.
 Identify the owner of each measured fix, whether a shared Level L library,
 the rich or physical RXAS optimiser, or the native VM. Before switching
 a running generation, show Adrian the measured saving and the estimated time
@@ -60,22 +62,51 @@ to finish each way, including affected rebuilds and usable completed images.
    extra preparation cost. Full two-generation profiling and CIR-BAC03/04 stay
    open until their own criteria pass.
 
-**Rich cleanup and physical copy proofs — in progress.** Test whether the
-rich optimiser can defer rebuilding a target when its only staged edits remove
-unobserved unconditional branches to the same next instruction. Keep the
-original analysis owner through the remaining checks. Changed destinations,
-other rewrites and observable metadata require their existing validation.
-Compare against the returned values, locations and final RXAS on the same
-input. In the physical assembler, measure why typed-copy proofs build complete
-use indexes for candidates that they ultimately retain. Qualify any early
-rejection against genuine copy-forwarding opportunities and alias, control and
-observation cases. Diagnose pass ordering separately from proof validity.
-Within one frozen procedure and value component, a reachable read with an
-unresolved value can already rule out redirection of that register. The
-selected experiment records this negative as the ordinary read scan proceeds.
-Stop at a complete row and resume for a different candidate. Publish a complete
-use index only after the remaining rows and boundary observations have been
-checked. A changed procedure invalidates its scan position and negative facts.
+**Rich cleanup — qualified.** When the only early edits would remove
+unobserved unconditional branches to the next instruction, keep those rows
+and their analysis owner through the remaining checks. Final layout rechecks
+the branches before removal. Controls cover changed targets, observable
+metadata, other rewrites and bounded checkpoints. The frozen summary retains
+its complete rich output.
+
+**Physical copy proofs — qualified.** Within one frozen procedure and value
+component, a reachable read with an unresolved value can rule out redirection
+of that register. The ordinary read scan records this fact, stops at a
+complete row and resumes for a different candidate. It publishes a complete
+use index after checking all remaining rows and boundary observations.
+A changed procedure invalidates the scan position and negative facts. The
+maintained regression retains a blocked integer copy and forwards later
+eligible copies in both the string and integer components. Alias, signal,
+bounded-effort and ordinary execution controls cover the affected contracts.
+
+**Incremental analysis — in progress.** Independent profiles on normalize
+and the frozen original `llirssa` both show a second module-wide facts build
+after edits to a small subset of procedures. On normalize, the first edit batch
+forwards operands and drops copies in two procedures. The other edited
+procedures lose jumps to the next instruction. Ordered call and return
+records survive, while register uses and last-use positions change.
+Test which later consumers need point facts on the edited owner. Keep an
+ordered edit set naming each changed procedure, operation, operand, successor
+and observable mapping as applicable. Flush before a consumer requires the
+new state. Scope control, frame, value-use and callee-effect facts separately.
+Propagate changed callee effects to callers and changed block facts in the
+direction of the analysis. Reuse requires unchanged dependencies and an exact
+mapping of surviving operations. Recompute when either is unknown. Compare
+consumed facts, output, accounting and elapsed time against fresh analysis.
+
+Two further candidates have measured consumers. Summary's counted-window
+effect collector continues decoding rows after a procedure's effects are
+unknown. Normalize requests no counted window. In the physical assembler,
+type and derivation checks walk forward after constructing reverse links.
+Many revisions have no later reverse query. Separate the marks and queue
+needed for forward walks from the links needed by reverse queries.
+
+**Typed handoff — design.** Rich passes exchange typed target modules. The
+driver formats RXAS once before the physical reader constructs records for
+the binder. A direct adapter must supply its checked operand types, literal
+bytes, labels, source locations and metadata. Borrow or transfer the checked
+owner to avoid copying it. Keep text input, diagnostics and explicit
+checkpoints. Qualify direct delivery against the existing text path.
 
 **Register binding during managed construction — qualified.** A register operand must
 resolve to the exact slot for its procedure, bank and index. The reader and
