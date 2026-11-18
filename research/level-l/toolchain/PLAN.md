@@ -70,6 +70,16 @@ banks, including a raw edit after a managed lookup. The reader and larger
 transfer input retain their output, with less work and faster preparation.
 The larger input uses more peak memory.
 
+**Cold-index rebinding — in progress.** A successfully prepared cold index
+owns its validated inline-address index. A module value copy can move the
+graph and record fields while retaining the same immutable graph revision.
+Rebind the existing index to those fields after checking its revision, then
+update the cold index's own references. Preserve the copied module's ordinal
+and action queries, independent snapshots and the full validation fallback on
+a changed revision. Qualify on the maintained cold-metadata controls and the
+frozen summary input. Check both the emitted aggregate copy and subsequent
+frame-exit visits before attributing a saving.
+
 ## Current vision and scope
 
 Adrian's current strategic direction is to complete the **Level L research
