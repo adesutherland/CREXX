@@ -1,11 +1,57 @@
 # Level L target-toolchain baseline and ordinary optimization
 
+## Selected increment — native RXIR end-to-end PoC
+
+**First bounded path locally qualified; widening open.** Introduce an opt-in native,
+MLIR-backed RXIR path in this checkout and branch. Reuse the research
+compiler's checked semantic IR and existing RXAS selection boundary for the
+first complete source-to-execution path. Keep the representation native across
+its optimisation passes. Establish useful transformation, correct execution
+and inclusive boundary cost before widening the admitted language surface.
+Existing compiler/toolchain acceptance remains open at its original scope.
+
+**Selected order.** (1) Research-compiler end-to-end PoC, widened together with
+Adrian, with signal/condition behavior tested early. (3) An optional main
+compiler RXIR backend, disabling that compiler's existing optional
+optimisations while retaining mandatory semantic validation/lowering.
+(2) Existing RXAS import into the shared RXIR pipeline. These are adapters to
+one native optimisation owner. New opt-in targets remain in the same branch;
+existing default products and their contracts remain available as controls.
+
+**First implementation checkpoint.** Edit the native IR adapter and research
+compiler driver boundary. Preserve checked arithmetic, ordered effects,
+condition continuations, source provenance and runtime ownership. Request only
+the shared facts needed by an actual rewrite. Constant folding initially needs
+exact typed operands and a proven non-failing result; unknown or failing cases
+retain their operation. The VM owns signal delivery/unwind. Test explicit
+handler/continuation effects without exhaustive signal-origin solving or a
+new private proof engine. Independent handwritten RXAS and output expectations
+own the positive and retained cases. A scalar-only success does not close the
+early signal criterion or establish llrxas throughput feasibility.
+
+| Stable criterion | Observable acceptance / current status |
+|---|---|
+| **RXIR-AC01 — complete first path** | An existing research frontend produces semantic IR, the native MLIR-backed pipeline performs a useful admitted rewrite, RXAS is selected, assembled, linked and executed with independent expected behavior. Boundary errors and unsupported inputs fail explicitly. **Done for the first local scalar path:** exact multiplication folds; malformed/unsupported inputs and failed publication retain their independent refusal duties. |
+| **RXIR-AC02 — early effects and conditions** | A small signal/condition control preserves the required handler-visible state, continuation and failure behavior through the same pipeline. Include a retained arithmetic failure and useful safe work around the effect. Preserve published VM/ISA duties; propose semantic changes separately. **Done for the bounded controls:** safe work folds before a retained overflowing add under an explicit inherited HALT policy; C NOVALUE delivery preserves live state and one-shot OFF policy through byte-identical transport. Optimising C condition operations and across handler edges remains unimplemented. |
+| **RXIR-AC03 — cost and code evidence** | Inspect representative output against handwritten targets. Report preparation separately from native import, optimisation, export, final assembly and execution; use ordinary Release for elapsed comparisons. State admitted scope and remaining scaling risks. **Done for the first local path:** source/RXAS review and ordinary Release phase observations are complete. Existing selectors retain temporary transport and the C selection cost; this is no representative llrxas throughput result. |
+| **RXIR-AC04 — successive adapters** | After the first PoC, select bounded widening with Adrian. Add the main compiler path with existing optional optimisations disabled before RXAS import. Reuse the same native owner and required semantic contracts. **Open; later steps.** |
+| **RXIR-AC05 — post-PoC housekeeping** | After the PoC, consolidate owning contracts and the selected architecture, remove superseded proposals and disposable scaffolding after checking references, retain independent fixtures and useful baseline controls, and commit reviewed paths. No new plan or run archive. **First consolidation complete:** replace competing native-pilot/shortlist narratives with the selected owner, update the owning IR guide and retain the bridge as a named control. Broader post-widening housekeeping remains open. |
+
+| Stable step | Dependencies / current status |
+|---|---|
+| **RXIR-STEP01 — native boundary and small source path** | Prepare the optional native dependency/targets, export checked research IR, run a small native transformation and reuse RXAS selection through execution. Serves AC01/03. **Done for the first local path.** |
+| **RXIR-STEP02 — early signal control and review** | Qualify actual condition effects/continuations on the same representation and review emitted code against independent targets. Serves AC02/03; depends on the STEP01 boundary, before broad language growth. **Done for explicit overflow and C condition transport; broader optimisation around conditions remains open.** |
+| **RXIR-STEP03 — main compiler adapter** | Select the next bounded surface together, preserving mandatory semantics and disabling existing optional optimisations in this arm. Serves AC04; depends on first PoC evidence. **Open.** |
+| **RXIR-STEP04 — RXAS adapter** | Bring frozen existing workloads into the same owner and measure inclusive all-on assembly cost. Serves AC04 and the existing feasibility criteria; follows STEP03. **Open.** |
+| **RXIR-STEP05 — housekeeping** | Consolidate/remove superseded architecture material and disposable scaffolding after the PoC, preserving open acceptance and baseline controls. Serves AC05. **Initial consolidation done; broader cleanup remains open after widening.** |
+
 ## Current llrxas feasibility work
 
-**Architecture review active.** Adrian rejected continuing the current
-implementation as the route to feasibility. Compare replacement architectures
-and native building blocks before selecting further product work. RXPA services
-and specialist VM opcodes are both candidates for exposing those building blocks.
+**Native RXIR PoC selected.** Adrian rejected continuing the current
+implementation as the route to feasibility and selected the end-to-end path
+above. The alternatives below retain useful design inputs; they do not create
+parallel pilot commitments. RXPA services and specialist VM opcodes remain
+candidates for a later in-process binding, separate from the first PoC boundary.
 The previously proposed operand-scan tuning experiment is superseded by this
 decision. Qualified repairs and frozen inputs remain available as controls.
 
@@ -236,145 +282,52 @@ at target publication. Reuse would need
 proof that the bytes and the relevant validation contract survive each
 handoff. Prioritise another build change using its share of full all-on time.
 
-**Architecture alternatives — decision open.** Compare the placement of storage,
-traversal, analysis and rewrite control as well as the binding mechanism.
+**Selected native architecture.** RXIR uses a registered MLIR dialect and
+native passes, initially over the existing checked LLIR binary boundary.
+The [component guide](../rxir/README.md) owns the implemented targets, bridge
+and admitted scope. The numbered RXIR increment above owns the selected order
+and acceptance. Native data-only primitives, a separate RXPA proof-service
+pilot and libFirm are no longer parallel first-step proposals. Existing
+qualified Level L repairs remain baseline controls.
 
-| Architecture | Native responsibility | Level L responsibility | Main unresolved cost or scope |
-|---|---|---|---|
-| Native data structures and bulk primitives | Indexed graph/record storage, operand offsets, adjacency, sets and bulk updates | Analysis scheduling, transfer rules and rewrite decisions | Fine-grained calls and interpreted fixed-point loops can remain expensive. |
-| Native analysis services | Persistent graph, indexed traversals, worklists, requested fact families and dependency-checked result reuse | Language/effect descriptions, rewrite selection and batched edit requests | Requires a checked owner/identity mapping and adaptation of existing native kernels to rich contracts. |
-| Native optimiser service | Analysis, transformation and output preparation over a retained native owner | Frontend, policy selection, orchestration and diagnostics | Moves the greatest part of the optimiser out of the bytecode self-build; rich-group coverage needs explicit mapping. |
-| MLIR dialect and native passes | Framework IR, analyses and passes for explicitly defined RXAS operations | Frontend and tool orchestration | Custom signals, aliases, native payloads and observation semantics need a dialect and lowering; substantial dependency and migration work. |
+Keep one optimisation owner for the selected representation. A future retained
+native session should import once, retain indexes/analyses, accept batched
+edits and export only at an actual boundary. RXPA can bind its ordinary C/C++
+API to Level L; generated LLVM code can call that core directly. Queue updates,
+worklists, lattice merges and traversals stay inside the native call. A new
+specialist instruction requires a separately justified register-integration
+benefit and a precise effects, alias, failure and interruption contract.
+Neither binding is implemented by selecting the initial file-boundary PoC.
 
-Native compilation of the existing typed Level B implementation is a further
-execution alternative. It requires a new native compilation path for that
-implementation and retains the current algorithmic complexity. The existing
-research Classic C frontend does not supply that path.
+Reuse [MLIR interfaces](https://mlir.llvm.org/docs/Interfaces/),
+[rewriter notifications](https://mlir.llvm.org/docs/PatternRewriter/) and
+[cached/preserved analyses](https://mlir.llvm.org/docs/PassManagement/#analysis-management).
+Operation contracts retain state, failure and termination independently.
+MLIR's [effect model](https://mlir.llvm.org/docs/Rationale/SideEffectsAndSpeculation/)
+does not supply cREXX nonlocal-control semantics automatically. Unknowns pin
+only the relevant optional edit. Structural verification does not prove a
+rewrite's semantic validity.
 
-**Binding choice — RXPA, specialist instructions or both.** RXPA can publish
-persistent native owners with checked factories/methods and explicit copy and
-retirement semantics. Whole graph/index/analysis operations can amortise call
-setup. A built-in RXPA service can be mandatory core infrastructure, including
-static and embedded builds. Specialist instructions can expose frequently
-executed packed-row, indexed-record or set operations directly to registers. Existing BGET/BSET and
-packed-item instructions already implement scalar native reads and writes.
-Each proposed new instruction needs a precise effect, alias, bounds, failure
-and interruption contract, with catalogue metadata and both VM implementations.
-Use one native kernel if an operation has both bindings. Choose the surface
-from inclusive measured cost and reuse, including calls, copying and dispatch.
-Expose reusable Level L operations and codify applicable instruction selection
-or lowering rules so the benefit extends beyond hand-edited tool modules.
+For later RXAS import, the existing native `rxaslib` procedure graph,
+structural analysis, sparse component SSA, use index, proof and batch owners
+remain concrete reuse candidates. Their queue/token inputs are borrowed, so
+an adapter must own stable resolved records and bind results to the exact
+owner/epoch. Those owners currently cache within an epoch; general
+cross-revision repair remains additional work. LLVM's
+[lazy dominator updater](https://llvm.org/doxygen/classllvm_1_1DomTreeUpdater.html)
+is an established model for batching changes and flushing before consumers.
+These components are inputs to the selected RXIR design, not another
+commissioned integration pilot.
 
-For a retained native owner, construct or import once and pass its checked handle
-through the pipeline. Keep operand and procedure indexes with that owner.
-Analysis reuse across edits needs stable surviving-operation mappings and
-dependencies on control, operand use, callee effects and observable mappings.
-The semantic catalogue remains authoritative. Replaced native/L algorithms
-need one production owner after the migration comparison.
-
-Specify complexity and live memory for each selected operation. A single record
-scan should scale with records, operands and bytes examined. Building adjacency
-should scale with vertices and edges. Count actual state updates, merges and
-affected edges for a fixed-point solve; native execution alone does not bound
-the solve. Preserve cumulative optional effort and atomic publication.
-
-The recommended architecture to investigate is native analysis services with
-Level L rewrite control, exposed through coarse service calls and any justified
-specialist instructions. A representative comparison must cover facts
-preparation, a real edit batch, subsequent analysis and complete all-on assembly
-on frozen normalize and original `llirssa`. Include import, export, retained
-owners and peak memory. Check independent semantic targets, consumed facts,
-register assignments, rich RXAS, RXBIN, diagnostics, mandatory public accounting,
-strict-limit refusals and atomic publication. The generated-worker comparison
-and full two-generation/profile acceptance remain open.
-
-**Published implementation shortlist — reuse before new infrastructure.**
-MLIR supplies native hierarchical IR, a
-[C API](https://mlir.llvm.org/docs/CAPI/),
-[rewriter notifications and worklists](https://mlir.llvm.org/docs/PatternRewriter/),
-and [cached/preserved analyses](https://mlir.llvm.org/docs/PassManagement/#analysis-management).
-It is a framework alternative for a reusable native foundation. An
-RXAS dialect still needs its actual effects and observable control contract.
-Its [effect model](https://mlir.llvm.org/docs/Rationale/SideEffectsAndSpeculation/)
-documents gaps for nonlocal control. Structural verification alone does not
-prove a rewrite's semantic validity.
-
-LLVM supplies [containers](https://llvm.org/docs/ProgrammersManual.html#picking-the-right-data-structure-for-a-task),
-[analysis management](https://llvm.org/docs/NewPassManager.html#using-analyses),
-[lazy dominator updates](https://llvm.org/doxygen/classllvm_1_1DomTreeUpdater.html)
-and [SSA repair](https://llvm.org/doxygen/classllvm_1_1SSAUpdater.html).
-Some utilities require LLVM IR and need an adapter or a generic implementation
-chosen for the owning representation. [libFirm](https://libfirm.github.io/Features.html)
-is a portable C99 SSA-graph compiler library with dominance, def-use, aliases,
-loops and optimisations, and is a second concrete integration alternative.
-
-For semantic proof, [Z3](https://microsoft.github.io/z3guide/docs/logic/intro/)
-can check encoded rewrite obligations. Prefer rule-schema qualification with
-explicit guarded preconditions for ordinary compilation.
-[Alive2](https://github.com/AliveToolkit/alive2) supplies symbolic execution and
-refinement checking for LLVM transformations; its current interprocedural
-limitation and LLVM-specific semantics require an explicit RXAS mapping.
-[egg/egglog](https://egraphs-good.github.io/) supplies equality-saturation and
-equivalence-sharing machinery, with the input rules responsible for valid
-equalities. Its compile-time growth and effect model need a separate case.
-
-Avoiding repeated analysis is part of the architectural contract. Preserve
-results whose dependencies survive, submit changed edges/uses to supported
-updaters and flush before a consumer queries the result. LLVM's lazy updater
-is a concrete implementation of this approach. For wider incremental query
-design, [Salsa](https://salsa-rs.github.io/salsa/overview.html) tracks dependencies
-and reuses deterministic query results across changed inputs. These systems
-are alternatives and component sources, without a combined-stack selection or
-a measured RXAS speedup claim.
-
-**Recommended native pilot — proposed, implementation unselected.** Reuse
-the native `rxaslib` procedure graph, structural analysis, persistent SSA,
-use-index, proof-service and sparse-batch owners through RXPA. Their existing
-RXAS effect contracts make them the most direct first integration. Check their
-admission, effect, signal, metadata and selection behavior against the Level L
-consumer. The C APIs borrow queue/token storage; the adapter must own its
-resolved input and stable row mapping for the complete native session lifetime.
-Bind every request and result to its exact owner and epoch.
-
-| Proposed operation family | Work performed inside the native call |
-|---|---|
-| Open and index | Admit packed resolved records once, retain procedure/operand indexes and native-owned metadata. |
-| Require analyses | Build only requested CFG, dominance, loop, SSA and use families and retain them for the checked procedure epoch. |
-| Prove a candidate batch | Traverse native states/use chains for an admitted rule family and return source-ordered decisions, reasons and sparse rewrite plans. |
-| Stage and flush edits | Validate a batch against its source epoch, publish atomically, and update or invalidate the affected dependencies. |
-| Read or export a batch | Return requested compact facts or changed records without formatting/reparsing RXAS between queries. |
-
-RXPA is the recommended first interface for these coarse operations and opaque
-native lifetime. Queue insertion/removal and each lattice merge stay inside the
-native analysis loop. Frequent register-integrated primitives such as packed
-row loads or wordwise set union with a changed result remain possible ISA
-candidates when their inclusive benefit is established. Both bindings should
-share an implementation. Native queue/batch owners currently cache within one
-epoch; general cross-revision analysis repair remains additional work. Start
-with procedure-level invalidation and retain unchanged procedures only when
-their input, effects and external dependencies remain valid.
-
-The first real consumer is `llrxaslegacyproof.session.semantic`, including its
-histories/use preparation and proof queries. Replay the preserved rich
-`lltargetsummary` input through physical level 2, using `analysis.run` for a
-shorter isolated procedure check. Cover the actual selected proof families,
-including constant/derivation, guard and COPY decisions, in their existing
-order. Establish the native input/decision mapping with a shadow comparison,
-then measure an execution arm in which the native service owns those facts.
-Include admission, native preparation, all requests, returned plans, retirement
-and subsequent edit rounds. The maintained native/L SSA kernel is a useful
-primitive oracle; the real procedure and whole physical replay establish the
-integration result. Cross-check original `llirssa` and the complete all-on
-module before any generation rebuild. Exact decisions/output, strict resource
-behavior and independently authored semantic controls govern the comparison.
-
-LLVM's generic dominator/SCC/container implementations are component reuse
-options behind the same native boundary. Compile or adapt the native algorithms
-to the owning graph and compare their costs. Re-expressing them through the
-same fine-grained interpreted access path retains that path's execution costs.
-Existing source evidence includes both unnecessary algorithmic work and a
-large native/VM gap on the same DFA. A total timing ratio alone cannot separate
-dispatch, representation, copying, repeated passes and asymptotic complexity.
+Optional rule-schema qualification may use
+[Z3](https://microsoft.github.io/z3guide/docs/logic/intro/).
+[Alive2](https://github.com/AliveToolkit/alive2) is LLVM-specific and needs an
+explicit semantic mapping. No runtime theorem solver or equality-saturation
+engine is selected. Exact typed folds use their weakest sufficient fact.
+Native execution alone does not repair asymptotic complexity. Specify scans
+in records/operands/bytes and solves in actual state updates/joins/edges;
+include import, export, edit rounds, retained memory and final assembly in
+later representative comparisons. Work counts are not CPU-time shares.
 
 **LLVM coexistence — strategic design constraint, implementation unselected.**
 Prefer backend selection at the checked semantic Level L IR. One lowering
@@ -387,7 +340,7 @@ Keep the native graph/proof implementation behind a plain C/C++ core API with
 an RXPA adapter. A future LLVM caller can use that same core directly. Generic
 operations use graph/value/edge identities and declared effects; RXAS register
 banks, queue tokens and physical instruction contracts belong in their adapter.
-The existing native `rxaslib` pilot measures the RXAS-specialised integration.
+A future native `rxaslib` adapter would measure RXAS-specialised integration.
 Its success would not qualify an LLVM lowering or mixed execution ABI.
 
 An LLVM runtime bridge must preserve cREXX value components, active/base storage,
@@ -414,7 +367,7 @@ and [ORC JIT infrastructure](https://llvm.org/docs/ORCv2.html).
 These support the proposed execution routes; the cREXX ABI, semantic lowering,
 source maps and runtime bridges still need design and qualification.
 
-**RXIR and optimisation ownership — strategic proposal.** RXIR names the
+**RXIR and optimisation ownership — selected bounded PoC, wider design open.** RXIR names the
 semantic IR used by Level L in this discussion; existing `llir` module/API names
 remain the implemented surface. Make RXIR the primary owner of common value,
 control, copy/lifetime and interprocedural optimisation before target lowering.
@@ -437,11 +390,12 @@ pipeline behind coarse RXPA calls; include import/export costs in the pilot.
 MLIR can lower the optimised representation either toward RXAS selection or
 toward the LLVM dialect and LLVM IR. LLVM's `opt` consumes LLVM IR, requiring
 that lowering before its passes can run. Optimised LLVM IR has no assumed
-lossless return path to high-level RXIR. A native `rxaslib` pilot can establish
-the RXAS proof-service boundary; an MLIR/RXIR pilot separately needs useful
-optimisation, correct RXAS lowering and an inclusive cost comparison. Expanding
-a bespoke native IR/analysis implementation should follow that comparison.
-The dialect, adapters and new backend remain proposals pending selection.
+lossless return path to high-level RXIR. The current PoC establishes a native fold and checked
+RXAS selection through the existing research backends. It does not establish
+representative llrxas throughput or full dialect/effect coverage. Expanding
+a bespoke native IR/analysis implementation should follow the selected
+comparison. The main compiler adapter precedes RXAS import; full LLVM
+execution lowering and mixed-runtime ABI remain unselected.
 
 MLIR demonstrates [generic inlining through custom dialect interfaces](https://mlir.llvm.org/docs/Tutorials/Toy/Ch-4/)
 and [progressive lowering for existing optimisations](https://mlir.llvm.org/docs/Tutorials/Toy/Ch-5/).

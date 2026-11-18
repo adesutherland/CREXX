@@ -1400,6 +1400,33 @@ original, handwritten and transformed graphs for direct results, returning
 control, omission/presence and exact byte values, with atomic limit/map and
 stale-owner refusals. Registration does not establish unrun qualification.
 
+## Native RXIR development boundary
+
+The opt-in [native RXIR component](../../research/level-l/rxir/README.md)
+imports the checked version-2 binary form into a registered MLIR dialect.
+The research frontend exports before optional Level L optimisation. The native
+pipeline initially folds exact G int64 add/sub/mul only when signed overflow is
+excluded. All other operations remain conservatively anchored; the complete
+wire image retains their effects, ordered control, source and ownership data.
+The dialect does not yet expose these anchors to general control-flow,
+alias, storage-promotion or interprocedural passes.
+
+Export preserves schema, operation/result identities, CFG and origins, appends
+constant payloads and compacts operand rows. Consumers reload through the
+existing matching-schema loader and owning RXAS selector. Native envelope
+checks do not replace semantic codecs or that verification boundary. A
+zero-fold image is byte-identical, including the early Classic C condition
+transport control. This control establishes no new C optimisation precision.
+
+The first driver uses files and repeats frontend admission to recover its
+source-dependent schema. Its cost belongs to preparation/selection, separately
+from native pass time. Existing selectors still own numeric/ABI setup and can
+retain temporary loads/copies after the native fold. The
+[authoritative plan](../../research/level-l/toolchain/PLAN.md#selected-increment--native-rxir-end-to-end-poc)
+owns widening, the main-compiler-before-RXAS-import order and open feasibility
+acceptance. General retained-session bindings, cross-edit analysis repair and
+LLVM execution remain later capabilities.
+
 ## Saved forms and numeric storage
 
 `graph.dump()` is a readable named view. Optional function and block IDs filter
