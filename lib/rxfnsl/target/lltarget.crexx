@@ -548,12 +548,15 @@ attributeconstants: class
   rawbody: method = .void
     _rawbody = 1
     return
-  noaliases: method = .int
+  managed: method = .int
     arg owner = reference .llir..arena
     if _rawbody | <refvalid>(_owner) = 0 | <refvalid>(owner) = 0 then return 0
     if (_owner <refsame> owner) = 0 then return 0
     store = dereference owner
-    if _identity <> store.identity() then return 0
+    return _identity = store.identity()
+  noaliases: method = .int
+    arg owner = reference .llir..arena
+    if managed(owner) = 0 then return 0
     /* The constructor records .const in kind slot 15 before publishing it. */
     if _kinds[0] < 15 then return 1
     return _kinds[15] = 0
@@ -683,7 +686,7 @@ appendrecord: procedure = .int
   result = draft.finish()
   return result.id()
 
-/** A draft-owned cursor retains only construction handles and label bindings.
+/** A draft-owned cursor retains construction handles and local bindings.
  * All executable blocks and edges belong to the shared L arena. Copies of a
  * bodydraft borrow this same cursor rather than copying its current position. */
 bodycursor: class
@@ -705,6 +708,9 @@ bodycursor: class
   _tablecounts = .int[]
   _tablelabels = .string[]
   _tablefallthrough = .int
+  _trackedarguments = .binary
+  _trackedglobals = .binary
+  _trackedlocals = .binary
   *: factory
     arg owner = reference .llir..arena, work = reference .fuel, functionview = .llir..function, entry = .llir..block
     _owner = owner; _fuel = work; _function = functionview; _current = entry; _sequence = 1; _tables = .stem()
@@ -722,6 +728,15 @@ bodycursor: class
       _thunks[i] = .llir..block(owner,prior.id()) as .object
     end
     return
+  registerowner: method = .int
+    arg owner = reference .llir..arena, functionid = .int
+    if <refvalid>(_owner) = 0 then return 0
+    return (_owner <refsame> owner) & _function.id() = functionid
+  registerbank: method = reference .binary
+    arg bank = .string
+    if bank == 'r' then return reference _trackedlocals
+    if bank == 'g' then return reference _trackedglobals
+    return reference _trackedarguments
   newgroup: method = .llir..block
     work = dereference _fuel
     if work.take(_owner,1) = 0 then return _current
@@ -1175,13 +1190,36 @@ bodydraft: class
     if wordpos(bank,'r g a') = 0 | index < 0 | (bank = 'r' & index >= _locals) | (bank = 'g' & index >= _globals) then do
       call store.fail('LL_TARGET_REGISTER: bank/index outside declaration'); return .operand()
     end
-    contract = dereference store.contract(); name = bank || index
-    slotid = 0
-    do i = 1 to store.count(5)
-      if work.take(_owner,1) = 0 then return .operand()
-      if store.get(5,i,1) = _function & store.text(store.get(5,i,3)) == name then slotid = i
+    slotid = 0; indexed = 0; offset = .int; slots_ref = reference .binary; name = .string
+    if index < 1024 & (bank == 'r' | bank == 'g' | bank == 'a') then do
+      if <refvalid>(_constants) & <refvalid>(_cursor) then do
+        indexowner = dereference _constants; cursor = dereference _cursor
+        if indexowner.managed(_owner) & cursor.registerowner(_owner,_function) then do
+          if work.take(_owner,1) = 0 then return .operand()
+          indexed = 1; offset = index * 4
+          slots_ref = cursor.registerbank(bank); slots = dereference slots_ref
+          extent = <blen>(slots)
+          if offset < extent then slotid = <at..u32>(offset) slots
+          else do
+            growth = offset + 4 - extent
+            if work.take(_owner,growth) = 0 then return .operand()
+            if store.reserve(0,growth) = 0 then return .operand()
+            extent = offset + 4
+            assembler bresize slots,extent
+            if <blen>(slots) <> extent then do; call store.fail('LL_RESOURCE_LIMIT: target register index bytes'); return .operand(); end
+          end
+        end
+      end
+    end
+    if indexed = 0 then do
+      name = bank || index
+      do i = 1 to store.count(5)
+        if work.take(_owner,1) = 0 then return .operand()
+        if store.get(5,i,1) = _function & store.text(store.get(5,i,3)) == name then slotid = i
+      end
     end
     if slotid = 0 then do
+      contract = dereference store.contract(); name = bank || index
       slotid = store.slot(_function,name,contract.type('rxas.target.cell'))
       origin = .llir..origin(_owner,1)
       descriptor = _catalogue.operation(contract.operation('rxas.target.register'),origin)
@@ -1194,6 +1232,12 @@ bodydraft: class
       call descriptor.attribute('slot',integerbits(slotid))
       call descriptor.attribute('bank',bank as .binary); call descriptor.attribute('index',integerbits(index))
       result = descriptor.finish()
+      /* Store only checked IDs. Raw handles can invalidate both hits and
+       * misses, even when issued for a different body of this draft. */
+      if indexed & result.id() > 0 & store.error() == '' then do
+        remembered = dereference slots_ref
+        <at..u32>(offset) remembered = slotid
+      end
     end
     return .operand.bound(store.identity(),_function,slotid,bank,index)
   emit: method = .int

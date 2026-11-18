@@ -24,6 +24,7 @@ main: procedure = .int
   failures = 0
   failures = failures + constructionreuse()
   failures = failures + bindingaliases()
+  failures = failures + registerbindings()
   failures = failures + advisoryconstruction()
   draft = .lltarget..draft('draft.debit','fixture:draft.debit',0,1000000,1000000,1000000)
   call populate(reference draft)
@@ -159,6 +160,52 @@ bindingaliases: procedure = .int
   ignored = colliding.record('label',fields,at)
   refused = colliding.emit('br',fields,at)
   failures = failures + check(refused = 0 & pos('instruction/signature br/S',collision.error()) > 0,'the existing constant precedence still rejects a colliding branch label')
+  return failures
+
+registerbindings: procedure = .int
+  failures = 0
+  draft = .lltarget..draft('slots.managed','fixture:slots.managed',1,1000000,262144)
+  at = draft.synthetic('managed register bindings')
+  first = draft.managedprocedure('main',2,at)
+  second = draft.managedprocedure('peer',1,at)
+  mainlocal = first.reg('r',0); peerlocal = second.reg('r',0)
+  sharedglobal = first.reg('g',0); peerargument = second.reg('a',0)
+  alias = first; otherlocal = alias.reg('r',1); sparse = first.reg('a',1048576)
+  repeated = first.reg('r',0); repeatedpeer = second.reg('r',0)
+  repeatedsparse = alias.reg('a',1048576)
+  failures = failures + check(mainlocal.slotid() = 1 & peerlocal.slotid() = 2 & mainlocal.procedureid() <> peerlocal.procedureid(),'distinct procedures preserve the authored register slot order')
+  failures = failures + check(sharedglobal.slotid() = 3 & peerargument.slotid() = 4 & otherlocal.slotid() = 5 & sparse.slotid() = 6,'interleaved banks and sparse arguments allocate exactly once')
+  failures = failures + check(repeated.slotid() = 1 & repeatedpeer.slotid() = 2 & repeatedsparse.slotid() = 6,'shared handles and sparse lookups reuse the exact slot')
+  copied = draft
+  originalnew = first.reg('a',0)
+  otherat = copied.synthetic('independent copied draft')
+  third = copied.managedprocedure('third',1,otherat); copiednew = third.reg('r',0)
+  original = draft.finish(); other = copied.finish()
+  failures = failures + check(original.valid() & other.valid() & original.procedures() = 2 & other.procedures() = 3,'a copied target draft keeps complete independently valid slot inventories')
+  failures = failures + check(originalnew.slotid() = 7 & copiednew.slotid() = 7 & originalnew.bank() == 'a' & copiednew.bank() == 'r','new coordinates on either draft preserve its independent append order')
+
+  mixed = .lltarget..draft('slots.mixed','fixture:slots.mixed',0)
+  at = mixed.synthetic('raw access invalidates managed register evidence')
+  first = mixed.managedprocedure('main',1,at); old = first.reg('r',0)
+  raw = mixed.procedure('other',0,at); store_ref = raw.storage(); store = dereference store_ref
+  contract = dereference store.contract()
+  latest = store.slot(old.procedureid(),'r0',contract.type('rxas.target.cell'))
+  actual = first.reg('r',0)
+  failures = failures + check(latest > old.slotid() & actual.slotid() = latest,'raw access restores last exact slot selection in an existing managed body')
+  call store.put(5,old.slotid(),3,0)
+  rejected = 0
+  do
+    actual = first.reg('r',0)
+  on signal as problem
+    rejected = pos('LL_IR_POOL',problem.message()) > 0
+  end
+  failures = failures + check(rejected,'raw lookup still rejects an earlier malformed matching slot even when a later exact slot exists')
+
+  limited = .lltarget..draft('slots.limit','fixture:slots.limit',0,1000000,262144,4096)
+  at = limited.synthetic('strict register lookup extent')
+  first = limited.managedprocedure('main',0,at); actual = first.reg('a',1023)
+  refused = limited.finish()
+  failures = failures + check(actual.kind() == '' & refused.valid() = 0 & refused.status() = 'limit' & pos('requested=4096',limited.error()) > 0,'strict mode reserves the register index growth before publishing a binding')
   return failures
 
 aliasfields: procedure = .object[]
