@@ -4468,6 +4468,27 @@ Independent controls cover a cutoff before edits, a cutoff after a committed
 rewrite with later edits pending, high effort and strict failure. The combined
 physical allowance and generated-runtime comparison remain separate checks.
 
+The physical stage begins with a sealed instruction queue. Keep parsing,
+operand/metadata admission, queue preparation required for validation, final
+layout/fixups, encoding and publication under explicit mandatory allowances.
+An opt-in physical request receives the balance left by rich cleanup. Start
+with every optimisation group enabled. An explicitly identified, arithmetic-safe
+optional work or byte shortage may discard an uncommitted edit plan and finish
+encoding the last complete queue. Debit a batch before its first mutation.
+Malformed input, stale state, unclassified child failure, commit invariant
+failure and signals retain their failure or propagation paths. The maintained
+small assembler consumer must still emit and run the independent expected
+program; a cut after an actual edit must retain that edit. Qualify cuts in
+child analyses at the owning gate before treating them as successful partials.
+
+The private self-assembly experiment supplies a total work and byte allowance
+and a rich share. It reports each stage's actual optional debit, stop reason
+and committed result alongside the mandatory work. Use the existing checked
+text reader and renderer; bound mandatory result delivery separately. Preserve
+existing call and result contracts for ordinary consumers. The combined
+experiment needs complete, independently checked output at low, middle and high
+effort and generated-code timings on the same actual workload.
+
 1. **Mandatory floor.** Parsing, binding, input/metadata/control validation and
    final encoding/publication remain required. Slow branch-label validation
    needs an algorithm repair; it cannot become UNKNOWN. The ordinary physical
