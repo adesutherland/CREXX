@@ -2,29 +2,49 @@
 
 ## Current llrxas feasibility work
 
-**Paused for module selection.** The question is how long it takes to build
-a fully optimised assembler and how fast that assembler runs. The proposed
-panel uses all six rich optimisation groups followed by physical level 2
-(`shared2 all`). Only the reader has a baseline at those settings on its
-proposed input. The other two all-on timings are open.
+**Active.** Make each module practical to assemble with all six rich
+optimisation groups and physical level 2 (`shared2 all`). Encode demonstrated
+recurring opportunities in the shared optimiser so other inputs benefit.
+The ordinary Release VM owns elapsed comparisons. VM dispatch costs can
+explain some difference from native C. Explain the disproportionate cost from
+measured operations, input geometry and scaling. Compare the responsible
+algorithm and its proof obligations with LLVM or another established implementation.
 
-| Proposed module | Purpose |
+| Module | Role |
 |---|---|
-| `llrxasinput` | Short tuning cycle on the 1,079,785-byte inventory reader (SHA-256 prefix `e308eaab`). Profile rich and physical time, repair a measured cost, then repeat on identical input and check output and public accounting. |
-| `lltargettransfer` | Larger scaling check on the current inventory source. Establish its all-on baseline before applying the reader repair. The half-hour target is a selection criterion. |
-| `llirssa` | Independent comparison on the frozen original. Reserve this input for measuring the generated worker. |
+| `llrxasinput` | Short tuning cycle on the 1,079,785-byte inventory reader (SHA-256 prefix `e308eaab`). |
+| `lltargettransfer` | Larger scaling check on the 3,386,546-byte inventory source (`61504674`). Establish its all-on baseline before evaluating repairs. |
+| `llirssa` | Third tuning target and representative Gen2 workload. Preserve the frozen original (`1e3565d0`) for matched measurements. |
 
-After module agreement, use the first two modules and the size and shape of
-the remaining inventory to estimate 64-module preparation time. Report the
-assumptions and uncertainty. The full build remains paused. The earlier
-four-group, physical-level-0 run stopped at 57/64 images.
-
-Full-worker qualification requires all 64 compatible all-on images, a linked
-Gen1 worker and independent execution controls. Measure its first Gen2 job
-by running G0 and Gen1 serially on the same frozen `llirssa`, with matched
-settings, providers and runtime and checkpointing off. Compare the complete
-output and public accounting before reporting speedup. Report generation
-preparation separately. Full two-generation profiling and CIR-BAC03/04 remain open.
+1. **Baseline and diagnose.** Freeze a recoverable producer and exact inputs.
+   Separate rich cleanup and physical assembly. Use passive profiles, source,
+   emitted RXAS and warning results to identify the cost that controls elapsed
+   time. Check the cost model against actual visits or copied bytes. Prioritise
+   shared algorithm repairs and rules with a meaningful effect on this workload.
+2. **Simplify and qualify.** Prove each general rewrite on an independent
+   example and a case that requires the original behaviour. Simplification
+   includes opcode effect descriptions, accepted SHRUGs and the facts needed
+   by a proof. Proposing changes to opcode semantics is explicitly in scope.
+   Specify the existing and proposed observable behaviour, affected programs
+   and evidence of benefit for Adrian's decision before changing the contract.
+3. **Bound optional work.** Implement the reviewed CIR-BSTEP04 optional-effort
+   design below. Compare low, medium and high cumulative effort with every
+   group enabled. Select on elapsed preparation and generated-code performance.
+   Test whether a cheaper setting retains 90% of the high-effort runtime saving
+   against FAST1 wherever that saving is measurable. Report the trade-off and
+   uncertainty. Keep mandatory validation, strict APIs and atomic publication.
+4. **Rebuild and measure.** After each coherent set of improvements, qualify
+   all 64 all-on images, link the complete Gen1 worker and run independent
+   controls. Image reuse needs evidence covering changed generator rules as
+   well as input and dependency identity. The 57 images from the stopped
+   four-group, physical-level-0 run qualify only under their original settings.
+   Time fresh G0 and generated Gen1 serially on the frozen original `llirssa`
+   with matching settings, providers and runtime, profiling and checkpointing
+   off. Compare complete output and public accounting before reporting gain.
+   Estimate 64-module preparation from observed cost by module shape, check
+   against actual preparation and report how many comparable builds recover the
+   extra preparation cost. Full two-generation profiling and CIR-BAC03/04 stay
+   open until their own criteria pass.
 
 ## Current vision and scope
 
@@ -3496,7 +3516,7 @@ request also completes materially faster and preserves the exact output image;
 its whole-run comparison includes the two previously committed shared repairs.
 Public metadata matches the reusable prepared owners; no full corpus, mode
 matrix or native rebuild was needed. This closes the bounded label-validation
-increment, not CIR-BAC03/04 or the parallel optional-effort proposal.
+increment, not CIR-BAC03/04 or the separate optional-effort increment.
 
 Remaining cost candidates stay with their existing owners. Flow support construction and
 borrowed-write enumeration remain with `lltargetflow`; their concrete foreign,
@@ -4119,7 +4139,7 @@ negative requested dimensions, checked arithmetic/representation ceilings,
 format/schema/owner/lifetime validation, complete optimizer premises and atomic
 publication. No cap refill, hidden retry, MAX_INT substitution, unfinished proof
 or success from a partial transformed module is selected. This does not select
-the separate optional-effort/checkpoint proposal below.
+the separate optional-effort/checkpoint increment below.
 
 Review explicit policy propagation and owner lifetimes before implementation,
 including exhausted remaining allowances passed into child owners. The smallest
@@ -4418,7 +4438,7 @@ module corpus or native rebuild was required.
 Profile construction and structural preparation are separate measured residuals;
 new effort/deadline policy and broader qualification remain outside this increment.
 
-**CIR-BSTEP04 optional-effort proposal — design reviewed; implementation unapproved.**
+**CIR-BSTEP04 optional effort — reviewed design selected for implementation.**
 Adrian requested a parallel review of practical bounded/anytime optimization.
 The useful first increment is an explicit best-effort completion policy around
 existing validated cleanup checkpoints, after reducing unnecessary work. It is
@@ -4474,9 +4494,9 @@ numeric optimization levels, public options or CIR-BAC03/04 acceptance.
    optimization amount, so deadline mode needs an explicit exception to strict
    ON/OFF decision equivalence or a deterministic replayed cutoff. Do not change
    that contract silently or use the observer as scheduler.
-7. **Finite qualification and decisions.** Select the completion/checkpoint and
-   typed-stop contract before implementation; named effort presets, time limits
-   and numeric-level mappings remain unapproved. Reuse independent handwritten
+7. **Finite qualification and decisions.** The bounded experiment uses the
+   completion/checkpoint and typed-stop contracts above. Public named presets,
+   wall-clock limits and numeric-level mappings retain their decision gates. Reuse independent handwritten
    targets across small/medium/large deterministic effort, with cuts before
    preparation, during proof, after a validated batch and before publication.
    Check stale/lifecycle/negative cases, quota continuity, prior-result and
