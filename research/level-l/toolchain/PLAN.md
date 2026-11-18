@@ -197,6 +197,26 @@ buffer cannot be allocated, they use checked record reads. Publication was
 faster on both frozen reader inputs with identical rendered RXAS, diagnostics
 and public accounting.
 
+**Typed record publication — tested on both frozen readers and all-on builds.**
+After a successful managed append, a private buffer indexed by operation ID can
+retain the kind, procedure, opcode, operand count and operand-vector pool
+ID. The first target publication can borrow them after generic freeze.
+The experiment saves time on both inputs including the cost of populating
+the buffer. It preserves rendered RXAS and accounting and passes the raw,
+malformed and strict-limit controls. The target still validates operand
+contents, ownership and control flow. Both all-on builds reproduce the
+original rich RXAS and RXBIN. Component cleanup and register assignment
+each construct and publish a fresh target after the reader. The physical
+assembler uses its own records.
+
+Before adopting this path, fit its live storage within the existing
+validation allowance, release it on raw access and failure, and bind each
+vector ID to its specific operation and field. The initial and subsequent
+cleanup facts builds repeatedly query the published records. Measure checked
+field reuse in one of those consumers on the same frozen revision and owner
+before extending the buffer lifetime. Keep public handle validity and the
+ordinary checked path for foreign or expired owners.
+
 The operand validator checks the same encoding on insertion, at freeze and
 at target publication. Reuse would need
 proof that the bytes and the relevant validation contract survive each
