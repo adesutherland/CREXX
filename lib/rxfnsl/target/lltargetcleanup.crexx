@@ -3257,7 +3257,7 @@ request: class
     end
     return settle()
   emptymaps: method = .int
-    arg branchcleanup = 1
+    arg branchcleanup = 1, expose ?quietdrops = .int
     i = .int; first = .int; last = .int; total = .int; cumulative = .int[]
     item = .lltarget..record
     value = .lltarget..operand; total = 0; catalog = .llrxascatalog..catalog()
@@ -3292,7 +3292,10 @@ request: class
           /* A compound branch can also unlink, restore or mutate a view.
            * Normal successor shape alone never authorizes its deletion. */
           if _nextcode[first] = _nextcode[item.id()] then do
-            if layoutpure(item) then do; _drop[item.id()] = 1; _changes = _changes + 1; end
+            if layoutpure(item) then do
+              _drop[item.id()] = 1; _changes = _changes + 1
+              if ?quietdrops & name == 'br' & _edited[item.id()] = 0 then quietdrops = quietdrops + 1
+            end
           end
         end
       end
@@ -3531,7 +3534,7 @@ request: class
     if _status = 'changed' then return .result(_status,_reason,_current,_work,_bytes)
     return .result(_status,_reason,_original,_work,_bytes)
   runpasses: method = .void
-    watermark = .int; branchmark = .int; reconsider = 0
+    watermark = .int; branchmark = .int; quietdrops = .int; reconsider = 0
     refine = _values | _control
     if _status <> 'ok' then return
     if _affected[0] = 0 then do; _status = 'keep'; _reason = 'cleanup.no.change'; return; end
@@ -3573,7 +3576,20 @@ request: class
         if _copies & _values = 0 then do; if forward(1) = 0 then leave; end
         if _deadvalues | _copies then do; if liveness() = 0 then leave; end
         if _deadvalues then do; if dead() = 0 then leave; end
-        if emptymaps(_control) = 0 then leave
+        if _bounded | refine = 0 | _changes <> watermark then do
+          if emptymaps(_control) = 0 then leave
+        end
+        else do
+          quietdrops = 0
+          if emptymaps(_control,quietdrops) = 0 then leave
+          /* The later sweep can recheck plain branches to the same next
+           * instruction. Keep the checked rows and facts together when
+           * these are the only edits; bounded checkpoints still commit. */
+          if quietdrops > 0 & _changes - watermark = quietdrops then do
+            assembler setattrs _drop,0
+            _changes = watermark
+          end
+        end
         /* Further value/control/COPY consumers need fresh canonical facts.
          * Terminal deletion/assignment already consumes staged retained rows
          * against this checked conservative CFG; materialize it only once. */

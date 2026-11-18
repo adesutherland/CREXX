@@ -2298,6 +2298,57 @@ componentinterval: procedure = .int
   failures = failures + check(limited.componentstable(first,last,value,mask,0,reference fact) = 0 & limited.accountingstatus() = 'limit','bounded interval refusal cannot start scalar production or grant a proof')
   return failures
 
+cleanupbranchstaging: procedure = .int
+  arg inlineframe = .int
+  failures = 0; fields = .object[]; item = .lltarget..record; ignored = .int
+  draft = .lltarget..draft('cleanup.branch.staging','fixture:cleanup.branch.staging',0)
+  at = draft.synthetic('quiet branch with an independent return value')
+  body = draft.procedure('main',0,at)
+  if inlineframe then do
+    fields[1] = .lltarget..operand.integer(1) as .object; fields[2] = .lltarget..operand.integer(0) as .object
+    fields[3] = .lltarget..operand.string('branch.rxas' as .binary) as .object; fields[4] = .lltarget..operand.string('helper' as .binary) as .object
+    fields[5] = .lltarget..operand.integer(0) as .object
+    ignored = body.record('.inlineframe',fields,at)
+  end
+  ignored = label(body,'begin',at)
+  branch = one(body,'br',.lltarget..operand.symbol('next'),at)
+  ignored = label(body,'next',at)
+  if inlineframe then do
+    assembler setattrs fields,0
+    fields[1] = .lltarget..operand.symbol('begin') as .object; fields[2] = .lltarget..operand.symbol('next') as .object
+    fields[3] = .lltarget..operand.integer(1) as .object
+    ignored = body.record('.inlinemap',fields,at)
+  end
+  ignored = one(body,'ret',.lltarget..operand.integer(7),at)
+  source = draft.finish()
+  failures = failures + check(source.valid(),'same-next branch source and optional inline map validate')
+  if source.valid() = 0 then return failures
+  affected = .string[]; affected[1] = 'main'
+  filter = .llgraphobserve..focus('target.cleanup')
+  observer = .llgraphobserve..session(filter,128,65536,65536,8,1024)
+  cleaned = lltargetcleanup..cleanup(reference source,affected,1000000,67108864,1000000,reference observer)
+  failures = failures + check(cleaned.status() == 'changed','same-next branch cleanup completes: ' || cleaned.message())
+  if cleaned.status() \== 'changed' then return failures
+  output = cleaned.result(); original = source.at(branch)
+  failures = failures + check(output.valid() & original.valid() & original.mnemonic() == 'br','cleanup retains the input branch in its original owner')
+  instructions = 0; maps = 0; frames = 0
+  do i = 1 to output.records()
+    item = output.record(i)
+    if item.kind() == 'instruction' then do
+      instructions = instructions + 1
+      value = item.operand(1)
+      failures = failures + check(item.mnemonic() == 'ret' & value.kind() == 'I' & value.index() = 7,'the retained instruction returns the authored value')
+    end
+    if item.kind() == '.inlinemap' then maps = maps + 1
+    if item.kind() == '.inlineframe' then frames = frames + 1
+  end
+  failures = failures + check(instructions = 1 & maps = 0 & frames = inlineframe,'the branch and now-empty map disappear while the frame label survives')
+  early = observercounter(reference observer,'target.cleanup:components:render.1.reserved.or.debited.work')
+  final = observercounter(reference observer,'target.cleanup:assignment:render.1.reserved.or.debited.work')
+  if inlineframe then failures = failures + check(early > 0,'the empty inline map retains the early validated rebuild')
+  else failures = failures + check(early = 0 & final > 0,'only a final validated rebuild removes a quiet same-next branch')
+  return failures
+
 main: procedure = .int
   failures = 0; ignored = .int; i = .int; normaledge = .int; beforeedge = .int; partialedge = .int; afteredge = .int
   haswitness = 0
@@ -2467,6 +2518,7 @@ main: procedure = .int
   failures = failures + callhookreturn(0) + callhookreturn(1) + callhookreturn(2) + callresultorigins() + aliaslimit() + indexedbudget() + registrationadmission() + unknownmeet(0) + unknownmeet(1) + contextnamespace() + summaryrevisit() + summaryworklist(0) + summaryworklist(1) + privatecertificate(0) + privatecertificate(1) + ownedreturn(0) + ownedreturn(1) + ownedreturn(2) + fullresetcount() + idempotentjoins() + sinkbudget()
   failures = failures + unknownvaluewrite() + projectedentry()
   failures = failures + cleanupcontract(0) + cleanupcontract(1) + cleanupcontract(2) + cleanupcontract(3)
+  failures = failures + cleanupbranchstaging(0) + cleanupbranchstaging(1)
   failures = failures + cleanupcapabilities()
   failures = failures + componentcleanup() + componentinterval() + componentinterval(0)
   failures = failures + branchlayout(0) + branchlayout(1) + branchlayout(2) + branchlayout(3) + branchlayout(4)
