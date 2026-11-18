@@ -2,7 +2,14 @@
 
 ## Current llrxas feasibility work
 
-**Active.** Make each module practical to assemble with all six rich
+**Architecture review active.** Adrian rejected continuing the current
+implementation as the route to feasibility. Compare replacement architectures
+and native building blocks before selecting further product work. RXPA services
+and specialist VM opcodes are both candidates for exposing those building blocks.
+The previously proposed operand-scan tuning experiment is superseded by this
+decision. Qualified repairs and frozen inputs remain available as controls.
+
+The outcome remains to make each module practical to assemble with all six rich
 optimisation groups and physical level 2 (`shared2 all`). Encode demonstrated
 recurring opportunities in the shared optimiser so other inputs benefit.
 The ordinary Release VM owns elapsed comparisons. VM dispatch costs can
@@ -33,14 +40,19 @@ the rich or physical RXAS optimiser, or the native VM. Before switching
 a running generation, show Adrian the measured saving and the estimated time
 to finish each way, including affected rebuilds and usable completed images.
 
-1. **Baseline and diagnose.** All three all-on baselines are complete on the frozen producer and inputs.
+1. **Architecture selection.** Reuse the completed all-on baselines on the frozen
+   producer and inputs. Compare the alternatives below, specifying which data
+   and loops move into native execution, which rules stay in Level L and the
+   native dependencies of the resulting self-build. Review the responsible
+   algorithms and their scaling before selecting an implementation. The
+   existing profiles and source review supply the initial cost evidence.
+   For a selected architecture, diagnose the complete path.
    Separate rich cleanup and physical assembly. Use passive profiles, source,
    emitted RXAS and warning results to identify the cost that controls elapsed
    time. Check the cost model against actual visits or copied bytes. Prioritise
    shared algorithm repairs and rules with a meaningful effect on this workload.
-   For lexer tuning, run the frozen byte streams, token/offset/work controls
-   and the four-stage reader timer. Reserve full module builds for the agreed
-   integration comparison after a set of changes.
+   Reuse the frozen reader controls where the selected architecture changes
+   admission. The decisive comparison includes complete all-on assembly.
 2. **Simplify and qualify.** Prove each general rewrite on an independent
    example and a case that requires the original behaviour. Simplification
    includes opcode effect descriptions, accepted SHRUGs and the facts needed
@@ -53,9 +65,10 @@ to finish each way, including affected rebuilds and usable completed images.
    Test whether a cheaper setting retains 90% of the high-effort runtime saving
    against FAST1 wherever that saving is measurable. Report the trade-off and
    uncertainty. Keep mandatory validation, strict APIs and atomic publication.
-4. **Rebuild and measure.** After each coherent set of improvements, qualify
-   all 64 all-on images, link the complete Gen1 worker and run independent
-   controls. Image reuse needs evidence covering changed generator rules as
+4. **Rebuild and measure.** After architecture selection and a decisive
+   representative all-on comparison, qualify all 64 all-on images, link the
+   complete Gen1 worker and run independent controls. Image reuse needs evidence
+   covering changed generator rules as
    well as input and dependency identity. The 57 images from the stopped
    four-group, physical-level-0 run qualify only under their original settings.
    Time fresh G0 and generated Gen1 serially on the frozen original `llirssa`
@@ -223,31 +236,66 @@ at target publication. Reuse would need
 proof that the bytes and the relevant validation contract survive each
 handoff. Prioritise another build change using its share of full all-on time.
 
-**Architecture review — proposed first comparison.** Cleanup's frame inventory
-counts a record's spelled registers for accounting and enumerates them again
-for the frame. Each ordinal operand read starts at the head of the packed
-vector. Transfer analysis also resolves the same opcode more than once in an
-operand loop. Measure the two consumers separately.
+**Architecture alternatives — decision open.** Compare the placement of storage,
+traversal, analysis and rewrite control as well as the binding mechanism.
 
-1. Compare the current inventory with a Level L forward scan of the same
-   frozen rows. Decode each operand header once in order, skip variable payload
-   by its checked length, and collect only the register fields the frame uses.
-   Retain the existing TRACE skip, order of charges, and point at which frame
-   updates become visible. Use the existing ordered body index for body-local
-   consumers. Include construction and retirement of any temporary storage.
-2. If traversal still costs material build time, compare the same scan in an
-   optional native RXPA provider at the target layer. Borrow bounded packed
-   input for one synchronous call, validate extents, then return ordered
-   register fields and row boundaries. Bind inputs to the exact operation,
-   field, owner and revision. Include gathering scattered vectors and copying
-   results in elapsed time and peak memory. The Level L owner retains opcode
-   semantics, error and budget policy, and atomic publication.
-3. Compare the frozen normalize and original `llirssa` consumers, both facts
-   builds and total all-on Release time. Require matching consumed facts,
-   assignments, rich RXAS, RXBIN, diagnostics and public accounting. Exercise
-   malformed vectors, strict bounds and replaced owners. For work repeated
-   after edits, use the incremental-analysis dependencies above and compare
-   reused answers against a fresh solve.
+| Architecture | Native responsibility | Level L responsibility | Main unresolved cost or scope |
+|---|---|---|---|
+| Native data structures and bulk primitives | Indexed graph/record storage, operand offsets, adjacency, sets and bulk updates | Analysis scheduling, transfer rules and rewrite decisions | Fine-grained calls and interpreted fixed-point loops can remain expensive. |
+| Native analysis services | Persistent graph, indexed traversals, worklists, requested fact families and dependency-checked result reuse | Language/effect descriptions, rewrite selection and batched edit requests | Requires a checked owner/identity mapping and adaptation of existing native kernels to rich contracts. |
+| Native optimiser service | Analysis, transformation and output preparation over a retained native owner | Frontend, policy selection, orchestration and diagnostics | Moves the greatest part of the optimiser out of the bytecode self-build; rich-group coverage needs explicit mapping. |
+| MLIR dialect and native passes | Framework IR, analyses and passes for explicitly defined RXAS operations | Frontend and tool orchestration | Custom signals, aliases, native payloads and observation semantics need a dialect and lowering; substantial dependency and migration work. |
+
+Native compilation of the existing typed Level B implementation is a further
+execution alternative. It requires a new native compilation path for that
+implementation and retains the current algorithmic complexity. The existing
+research Classic C frontend does not supply that path.
+
+**Binding choice — RXPA, specialist instructions or both.** RXPA can publish
+persistent native owners with checked factories/methods and explicit copy and
+retirement semantics. Whole graph/index/analysis operations can amortise call
+setup. A built-in RXPA service can be mandatory core infrastructure, including
+static and embedded builds. Specialist instructions can expose frequently
+executed packed-row, indexed-record or set operations directly to registers. Existing BGET/BSET and
+packed-item instructions already implement scalar native reads and writes.
+Each proposed new instruction needs a precise effect, alias, bounds, failure
+and interruption contract, with catalogue metadata and both VM implementations.
+Use one native kernel if an operation has both bindings. Choose the surface
+from inclusive measured cost and reuse, including calls, copying and dispatch.
+Expose reusable Level L operations and codify applicable instruction selection
+or lowering rules so the benefit extends beyond hand-edited tool modules.
+
+For a retained native owner, construct or import once and pass its checked handle
+through the pipeline. Keep operand and procedure indexes with that owner.
+Analysis reuse across edits needs stable surviving-operation mappings and
+dependencies on control, operand use, callee effects and observable mappings.
+The semantic catalogue remains authoritative. Replaced native/L algorithms
+need one production owner after the migration comparison.
+
+Specify complexity and live memory for each selected operation. A single record
+scan should scale with records, operands and bytes examined. Building adjacency
+should scale with vertices and edges. Count actual state updates, merges and
+affected edges for a fixed-point solve; native execution alone does not bound
+the solve. Preserve cumulative optional effort and atomic publication.
+
+The recommended architecture to investigate is native analysis services with
+Level L rewrite control, exposed through coarse service calls and any justified
+specialist instructions. A representative comparison must cover facts
+preparation, a real edit batch, subsequent analysis and complete all-on assembly
+on frozen normalize and original `llirssa`. Include import, export, retained
+owners and peak memory. Check independent semantic targets, consumed facts,
+register assignments, rich RXAS, RXBIN, diagnostics, mandatory public accounting,
+strict-limit refusals and atomic publication. The generated-worker comparison
+and full two-generation/profile acceptance remain open.
+
+LLVM's [containers](https://llvm.org/docs/ProgrammersManual.html#picking-the-right-data-structure-for-a-task)
+and [analysis ownership](https://llvm.org/docs/NewPassManager.html#using-analyses)
+inform the native-services option. MLIR's
+[C API](https://mlir.llvm.org/docs/CAPI/) and
+[operation interfaces](https://mlir.llvm.org/docs/Interfaces/) inform the framework
+option. Its [effect model](https://mlir.llvm.org/docs/Rationale/SideEffectsAndSpeculation/)
+requires explicit treatment of nonlocal control. These are design precedents,
+without a measured RXAS speedup claim.
 
 **Packed scanner and target record access — qualified in the reader.** For each
 token candidate, a verified automaton can read its own packed tables directly
