@@ -37,6 +37,9 @@ to finish each way, including affected rebuilds and usable completed images.
    emitted RXAS and warning results to identify the cost that controls elapsed
    time. Check the cost model against actual visits or copied bytes. Prioritise
    shared algorithm repairs and rules with a meaningful effect on this workload.
+   For lexer tuning, run the frozen byte streams, token/offset/work controls
+   and the four-stage reader timer. Reserve full module builds for the agreed
+   integration comparison after a set of changes.
 2. **Simplify and qualify.** Prove each general rewrite on an independent
    example and a case that requires the original behaviour. Simplification
    includes opcode effect descriptions, accepted SHRUGs and the facts needed
@@ -153,14 +156,41 @@ request parse publishes a fresh result. Tests cover canonical rejection,
 strict limits and caller ownership. The isolated reader uses less peak
 memory and both all-on builds preserve register assignments and output.
 
-**Remaining reader cost — in progress.** In the frozen normalize reader,
-record construction accounts for about half the binding time. Finishing the
-generic IR operation is its largest measured part. Procedure-local label
-searches have quadratic worst-case comparison counts and cost little on this
-input. Profile the remaining binder and target publication consumers before
-selecting another repair. Private parser capture columns remain a memory
-candidate. An equivalent encoded-operand check can distinguish VM execution
-costs from differences in validation work.
+**Remaining reader costs.** On the two frozen inputs, comments are rare but
+the comment shield still identifies quoted spans throughout the source. Its
+byte charges and failure offsets differ from ordinary token matching. A shared
+matcher would have to preserve both contracts. In the compact parser, each
+field recipe walks a row's captures. Trace-event and source-step records
+account for most visits. An indexed projection must retain field order,
+cardinality and diagnostics. Timing the same LR recognizer without semantic
+actions bounds what a projection change can save.
+
+In binding, finishing a generic IR operation accounts for much of the cost of
+emitting an instruction. Source-step records dominate the measured time for
+other retained rows. Each binds eight fields and appends an IR record.
+Procedure-local label searches have quadratic
+worst-case comparisons but cost little on these inputs. In target publication,
+jump-table indexing scans all records for declarations, instruction uses and
+ordered cases, even with few tables. A narrower inventory needs to preserve
+adjacency, strict grants and errors. The operand validator checks the same
+encoding on insertion, at freeze and at target publication. Reuse would need
+proof that the bytes and the relevant validation contract survive each
+handoff. Prioritise another build change using its share of full all-on time.
+
+**Packed scanner and target record access — qualified in the reader.** For each
+token candidate, a verified automaton can read its own packed tables directly
+when all rows fit, the source still has its original extent and the remaining
+work covers every possible probe up to the end of the buffer. The ordinary
+scanner loop handles mutable tables, short images and tight grants, including
+when a resumed handler replaces the scanner receiver. Token spans, skipped
+tokens and work still refer to the original byte probes. In target validation,
+reuse a row's kind or opcode after its first checked read in the inline
+metadata, cold metadata and control-flow walks. Keep all public checks.
+On both frozen inputs the scanner preserved every token kind, byte span and
+step count. The complete typed reader preserved its status, offset and
+accounting. The ordinary and receiver-replacement fixtures cover recovery,
+mutable images, low fuel and resumed checked reads. The final scanner was
+qualified at reader scope. Full build performance remains an integration check.
 
 **Shared IR row initialisation — deferred.** Removing per-cell zero stores
 improves isolated row construction in both table layouts. The all-on normalize
@@ -200,6 +230,31 @@ and action queries, independent snapshots and the full validation fallback on
 a changed revision. Qualify on the maintained cold-metadata controls and the
 frozen summary input. Check both the emitted aggregate copy and subsequent
 frame-exit visits before attributing a saving.
+
+### Performance review checklist
+
+Use these measured causes to investigate other stages. Compare the real
+input and observable results before promoting a local saving to a build claim.
+
+| Root cause or cost pattern | What to measure elsewhere | Correctness control |
+|---|---|---|
+| Repeated small method calls per byte or field | Count calls per logical item. Compare the same checked VM algorithm with direct access to the immutable table. | Compare all rows, spans, work and errors. |
+| Re-reading the same kind or opcode revalidates the owner and decodes the attribute each time. | Count getter calls per record. Time each pass with one checked read at its original first use. | Keep the result local to an unchanged record. Preserve the first failure and all public accessor checks. |
+| Each field recipe scans a capture list shared with its sibling fields. | Count visits and matches by record kind. Time the recipes separately from LR recognition and result construction. | Preserve capture order, cardinality, spans, rejection and strict limits. |
+| VM call and argument setup around a short validator | Compare empty loop, length-only method, borrowed argument and full check on identical values. Inspect executed RXAS and copied bytes. | Verify each valid and malformed result before timing. |
+| Restarting a packed scan or copying a whole value for one field | Count prefix visits and copied bytes. Vary literal length and operand count independently. | Preserve validation order, UTF-8 rules and ownership of public results. |
+| Repeated snapshots at a private handoff | Inspect factory, getter and return copies. Measure transfer time and peak memory separately. | Keep earlier snapshots, failed transfers and request reuse valid. |
+| Whole-module searches for sparse declarations or local answers | Count full passes, qualifying rows and procedure-owned rows. Time the lookup. | Preserve source order, adjacency, unresolved labels and owner identity. |
+| Rebuilding all facts after a local edit | Count changed procedures, downstream fact consumers and their dependencies. | Compare exact register assignments and output with a fresh solve. |
+
+For a general optimiser rule, start with repeated checked reads in a single
+block. Reuse a successful read only when it dominates the second read, the
+owner, revision and field are unchanged, and no intervening write, call or
+resumable signal can change the value or its observable checks. Retain the
+first read at its original position. Qualify the rule with an unchanged
+receiver and one replaced by a handler. LLVM's EarlyCSE pass also checks
+whether memory can change between candidate reads and limits the work spent
+answering that question. [LLVM EarlyCSE](https://llvm.org/doxygen/EarlyCSE_8cpp_source.html#l01013)
 
 ## Current vision and scope
 

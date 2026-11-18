@@ -562,9 +562,13 @@ the default LR(1) parser for a structured language. Use Pratt for a language
 made entirely of operator expressions, or for expressions inside a declared
 region. Choose another backend when its behavior suits the rules you want.
 
-The lexer uses a **deterministic finite automaton (DFA)**: a table of states
-that recognizes character patterns. All parser choices below can use this
-lexer. Comment processing is shared too.
+The lexer uses a **deterministic finite automaton (DFA)** that advances over
+source bytes. For UTF-8 input, preparation validates the multibyte encoding
+first. Unicode scalar rules are compiled to byte transitions, so matching
+`é` in the default profile consumes its two UTF-8 bytes. A token span uses
+byte offsets in the original source. At a token
+boundary the scanner can inspect the same byte again to start the next
+token. All parser choices below can use this lexer and share comment processing.
 
 | Parser | Choose it for | How it handles choices |
 |---|---|---|

@@ -1087,6 +1087,9 @@ register bindings, spellings and the canonical opcode signature. It reads
 payload bytes only for those checks that consume them. Public operand queries
 return an owned slice and retain their existing malformed-vector failures.
 The vector encoding and target validation grants are unchanged.
+During inline metadata, cold metadata and control-flow validation, a walker
+can reuse a record kind or instruction opcode from its first checked access
+to the end of that row. Public record queries still check the live owner.
 
 ### Declared tables in the typed target
 
