@@ -17,12 +17,12 @@ algorithm and its proof obligations with LLVM or another established implementat
 | `llirssa` | Third tuning target and representative Gen2 workload. Preserve the frozen original (`1e3565d0`) for matched measurements. |
 
 Gen1 is paused for isolated measurements. Preserve its completed modules.
-The matched all-on Release comparisons on `lltargetsummary` (`59223928`)
-and `lltargetnormalize` (`09a14922`) are complete. Both preserve the rich
-RXAS, RXBIN and mandatory accounting. The rich and physical repairs reduced
-summary build time. Normalize did the same rich work and showed no material
-elapsed improvement. Keep each input and provider fixed across comparison
-arms. Attribute remaining time to the responsible passes and procedures
+The matched all-on Release comparisons of branch deferral and physical
+copy proofs on `lltargetsummary` (`59223928`) and `lltargetnormalize`
+(`09a14922`) are complete. Both preserve the rich RXAS, RXBIN and mandatory
+accounting. Those repairs reduced summary build time. Normalize still
+repeated the rich facts build. Keep each input and provider fixed across
+comparison arms. Attribute remaining time to the responsible passes and procedures
 before selecting another repair. Treat nested timers as parts of their parent
 stage.
 Use LLVM on comparable input and check the facts or transformations both
@@ -99,6 +99,17 @@ Propagate changed callee effects to callers and changed block facts in the
 direction of the analysis. Reuse requires unchanged dependencies and an exact
 mapping of surviving operations. Recompute when either is unknown. Compare
 consumed facts, output, accounting and elapsed time against fresh analysis.
+
+**Exact return and alias demand — qualified on normalize and original
+`llirssa`.** After early edits, ordinary unlinked cleanup requests exact
+point facts for the procedures whose liveness, assignments or layout can
+still depend on them. The solver includes callee and control-flow dependencies
+and falls back to its original scope if coverage is incomplete. The maintained
+control checks a real return alias, an independent register, a required
+callee and an omitted procedure. Matched serial Release VM builds with
+`shared2 all` preserved the complete rich RXAS, register assignments,
+level-2 RXBIN, diagnostics and mandatory accounting on both frozen inputs.
+Cross-revision reuse remains open.
 
 Two further candidates have measured consumers. Summary's counted-window
 effect collector continues decoding rows after a procedure's effects are

@@ -1543,6 +1543,19 @@ joins over every supported store. Definite writes clear their coordinate; state
 joins preserve either predecessor's uncertainty. COW, equality and accounting
 include those masks, with grouped words supporting larger custom domain sets.
 Ordinary full-analysis factories retain their precise client contract.
+
+Before the first solve, a projected owner can accept one nonempty list of
+consumer procedure IDs through `restrictpoints(reference consumers)`.
+The canonical solver keeps its register and storage identities, follows
+incoming control-flow dependencies and includes the local callees whose
+return or reference facts it reads. It retains the original scope when a
+required body falls outside that scope or has incomplete local destinations.
+For an omitted procedure, `reachability()` returns `unknown` and the Boolean
+`reached()` keeps the code. Ordinary unlinked cleanup uses this request after
+materialising early edits. It includes the procedures that can still consume
+point facts for liveness, assignment or a layout callback. The return and
+alias facts belong to that edited module revision.
+
 The qualified demand-built lifecycle applies to canonical projected owners.
 Point settlement retains the original frozen checkpoints and applies physical
 return/ABI barriers without constructing unused final ABI or entry certificates.
