@@ -463,7 +463,65 @@ binaryliterals: procedure = .int
   failures = failures + check(actual.kind() = 'B' & same & actual.length() = 8,'published binary operand retains the independent mixed-case spelling')
   return failures
 
+packedoperands: procedure = .int
+  payload = '4100C3A9'x as .binary
+  draft = .lltarget..draft('cfg.vector','fixture:cfg.vector',0)
+  at = draft.synthetic('mixed packed operand fields')
+  root = draft.procedure('main',1,at); reg = root.reg('r',0)
+  textid = two(root,'load',reg,.lltarget..operand.string(payload),at)
+  emptyid = two(root,'load',reg,.lltarget..operand.string(''x as .binary),at)
+  ignored = one(root,'ret',reg,at)
+  target = draft.finish()
+  failures = check(target.valid(),'mixed register and UTF-8 operands publish')
+  if target.valid() then do
+    row = target.at(textid); actual = row.operand(2)
+    value = actual.bytes(); <at..u8>(0) value = 66
+    row = target.at(emptyid); empty = row.operand(2)
+    failures = failures + check(bin2x(actual.bytes()) == '4100C3A9' & empty.kind() == 'S' & empty.length() = 0,'payload reads own exact bytes with interior NUL and preserve empty operands')
+  end
+
+  draft = .lltarget..draft('cfg.utf8','fixture:cfg.utf8',0)
+  at = draft.synthetic('malformed UTF-8 operand')
+  root = draft.procedure('main',1,at)
+  ignored = two(root,'load',root.reg('r',0),.lltarget..operand.string('C3FF'x as .binary),at)
+  ignored = one(root,'ret',.lltarget..operand.integer(0),at)
+  target = draft.finish()
+  failures = failures + check(target.valid() = 0 & target.records() = 0 & target.error() == 'LL_TARGET_STRING: LL_UTF8: malformed UTF-8 at byte 1','invalid UTF-8 keeps its operand-relative offset and refuses publication')
+
+  draft = .lltarget..draft('cfg.register','fixture:cfg.register',0)
+  at = draft.synthetic('mismatched packed register header')
+  root = draft.procedure('main',1,at); reg = root.reg('r',0)
+  other = .lltarget..operand.bound(reg.owner(),reg.procedureid(),reg.slotid(),'a',0)
+  ignored = two(root,'load',other,.lltarget..operand.integer(7),at)
+  ignored = one(root,'ret',reg,at)
+  target = draft.finish()
+  failures = failures + check(target.valid() = 0 & target.records() = 0 & target.error() == 'LL_TARGET_OWNER: register/descriptor mismatch','same-owner register header with the wrong bank cannot publish')
+
+  /* A generic bytes codec permits a malformed target record view. The
+   * public getter must retain its checked failure on the truncated payload. */
+  schema = .llir..schema(); family = schema.family('rxas.target',3)
+  bytes = family.type('bytes',.llir..bytescodec() as .object)
+  descriptor = family.operation('record'); call descriptor.attribute('operands',bytes)
+  contract = schema.finish(); builder = .llir..builder(contract)
+  fn = builder.function('raw',contract.voidtype()); block = fn.block('entry')
+  at = builder.synthetic('truncated packed record')
+  operation = block.operation(contract.operation('rxas.target.record'),at)
+  vector = .binary; call binresize vector,33
+  <at..u32>(0) vector = 1; <at..u32>(4) vector = 3; <at..u32>(28) vector = 2
+  call operation.attribute('operands',vector)
+  op = operation.finish(); call block.returnvoid(at)
+  graph = builder.finish(); row = .lltarget..record(reference graph,op.id())
+  failures = failures + check(graph.error() == '' & row.valid() & row.operands() = 1,'unvalidated target view has a complete raw operand header')
+  caught = 0
+  do
+    actual = row.operand(1)
+  on signal out_of_range
+    caught = 1
+  end
+  failures = failures + check(caught,'truncated raw payload retains its out-of-range signal')
+  return failures
+
 main: procedure = .int
-  failures = shapes() + malformed() + branchcatalog() + keeps() + incomplete() + binaryliterals()
+  failures = shapes() + malformed() + branchcatalog() + keeps() + incomplete() + binaryliterals() + packedoperands()
   say 'TARGET_CFG|failures=' || failures
   return failures

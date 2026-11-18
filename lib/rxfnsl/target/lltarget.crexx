@@ -181,8 +181,8 @@ literalerror: procedure = .string
 pack: procedure = .binary
   arg fields = .object[], owner = reference .llir..arena, fuel_ref = reference .fuel
   work = dereference fuel_ref; store = dereference owner
-  i = .int; j = .int
-  size = 4; item = .operand
+  i = .int
+  size = 4; item = .operand; payload = .binary; zero = 0
   do i = 1 to fields[0]
     item = fields[i] as .operand
     if item.length() > 2147483647 - size - 28 then do
@@ -201,16 +201,25 @@ pack: procedure = .binary
     <at..i64>(at + 8) result = item.index()
     <at..u32>(at + 16) result = item.procedureid()
     <at..u32>(at + 20) result = item.slotid()
-    <at..u32>(at + 24) result = item.length()
-    do j = 0 to item.length() - 1
-      <at..u8>(at + 28 + j) result = item.byte(j)
+    length = item.length()
+    <at..u32>(at + 24) result = length
+    at = at + 28
+    if length > 0 then do
+      /* Both payloads are owned locals. The sizing pass establishes the
+       * destination span. BMOVE also checks both current binary extents. */
+      payload = item.bytes()
+      assembler icopy result,at
+      assembler icopy payload,zero
+      assembler bmove result,payload,length
+      at = at + length
     end
-    at = at + 28 + item.length()
   end
+  assembler icopy result,zero
   return result
 
 unpack: procedure = .operand
-  arg bits = .binary, ordinal = .int, owner = .int
+  arg vector = reference .binary, ordinal = .int, owner = .int
+  bits = dereference vector
   i = .int
   if ordinal < 1 | ordinal > (<at..u32>(0) bits) then do
     call bad('LL_TARGET_OPERAND: ordinal outside vector'); return .operand()
@@ -220,9 +229,13 @@ unpack: procedure = .operand
     at = at + 28 + (<at..u32>(at + 24) bits)
   end
   length = <at..u32>(at + 24) bits; bytes = .binary
-  call binresize bytes,length
-  do i = 0 to length - 1
-    <at..u8>(i) bytes = <at..u8>(at + 28 + i) bits
+  if length <= <blen>(bits) - at - 28 then bytes = <at..binary>(at + 28,length) bits
+  else do
+    /* Standalone raw record views retain their existing bounds failure. */
+    call binresize bytes,length
+    do i = 0 to length - 1
+      <at..u8>(i) bytes = <at..u8>(at + 28 + i) bits
+    end
   end
   kind = word('R I S L P F D C B',<at..u32>(at) bits)
   bank = ''; bankid = <at..u32>(at + 4) bits
@@ -352,23 +365,26 @@ qualifiedprocedure: procedure = .int
   return 1
 
 recordshape: procedure = .string
-  arg item = .lltarget..record
-  signature = ''; field = .operand; i = .int
-  do i = 1 to item.operands()
-    field = item.operand(i); signature = signature || field.kind()
+  arg kind = .string, body = .int, vector_ref = reference .binary, owner = .int
+  if kind = 'instruction' then do
+    if body < 2 then return 'instruction outside procedure'
+    return ''
   end
-  kind = item.kind(); body = item.procedureid()
+  vector = dereference vector_ref
+  signature = ''; field = .operand; i = .int
+  count = <at..u32>(0) vector; position = 4
+  do i = 1 to count
+    tag = <at..u32>(position) vector
+    signature = signature || substr('RISLPFDCB',tag,1)
+    position = position + 28 + (<at..u32>(position + 24) vector)
+  end
   select
-    when kind = 'instruction' then do
-      if body < 2 then return 'instruction outside procedure'
-      return ''
-    end
     when kind = 'procedure' then do
       if (signature <> 'PIL' & signature <> 'PILI') | body < 2 then return 'procedure shape'
-      name = item.operand(1); locals = item.operand(2); exposed = item.operand(3)
+      name = unpack(vector_ref,1,owner); locals = unpack(vector_ref,2,owner); exposed = unpack(vector_ref,3,owner)
       if namesafe(name.text()) = 0 | locals.index() < 0 | namesafe(exposed.text(),1) = 0 then return 'procedure fields'
       if signature = 'PILI' then do
-        entry = item.operand(4)
+        entry = unpack(vector_ref,4,owner)
         if entry.index() <> 1 | lower(name.text()) <> 'main' then return 'procedure entry contract'
       end
     end
@@ -383,12 +399,12 @@ recordshape: procedure = .string
     end
     when kind = '.const' then do
       if (signature <> 'LLS' & signature <> 'LLB') | body <> 0 then return 'constant shape'
-      type = item.operand(2)
+      type = unpack(vector_ref,2,owner)
       if (signature = 'LLS' & type.text() <> 'string') | (signature = 'LLB' & type.text() <> 'binary') then return 'constant type'
     end
     when kind = '.jtable' then do
       if signature <> 'LL' | body < 2 then return 'jump table declaration shape'
-      name = item.operand(1); field = item.operand(2)
+      name = unpack(vector_ref,1,owner); field = unpack(vector_ref,2,owner)
       if namesafe(name.text()) = 0 | llrxas..tablealgorithm(field.text()) = 0 then return 'jump table declaration fields'
     end
     when kind = '.jcase' then do
@@ -404,7 +420,7 @@ recordshape: procedure = .string
       if signature <> 'IIISIIIS' | body < 2 then return 'source step shape'
       do i = 1 to 7
         if i = 4 then iterate
-        field = item.operand(i)
+        field = unpack(vector_ref,i,owner)
         if field.index() < 0 | field.index() > 4294967295 then return 'source step requires canonical u32 fields'
       end
     end
@@ -412,16 +428,16 @@ recordshape: procedure = .string
       if signature <> 'SISSSIIIISS' | body < 2 then return 'TRACE event shape'
       do i = 2 to 9
         if wordpos(i as .string,'2 7 8 9') = 0 then iterate
-        field = item.operand(i)
+        field = unpack(vector_ref,i,owner)
         if field.index() < 0 | field.index() > 4294967295 then return 'TRACE requires canonical u32 fields'
       end
-      field = item.operand(6)
+      field = unpack(vector_ref,6,owner)
       if field.index() < -1 then return 'TRACE requires canonical absent reference'
     end
     when kind = '.inlineframe' then do
       if signature <> 'IISSI' | body < 2 then return 'inline frame shape'
       do i = 1 to 5
-        field = item.operand(i)
+        field = unpack(vector_ref,i,owner)
         if i = 3 | i = 4 then do
           if field.length() = 0 then return 'inline frame requires nonempty diagnostic names'
         end
@@ -430,30 +446,30 @@ recordshape: procedure = .string
     end
     when kind = '.inlinemap' then do
       if signature <> 'LLI' | body < 2 then return 'inline map shape'
-      field = item.operand(3)
+      field = unpack(vector_ref,3,owner)
       if field.index() < 1 | field.index() > 4294967295 then return 'inline map requires nonzero canonical u32 frame'
     end
     when kind = '.inlineregion' then do
       if signature <> 'II' | body < 2 then return 'inline region shape'
       do i = 1 to 2
-        field = item.operand(i)
+        field = unpack(vector_ref,i,owner)
         if field.index() < 0 | field.index() > 4294967295 | (i = 1 & field.index() = 0) then return 'inline region requires canonical u32 identities'
       end
     end
     when kind = '.inlinerange' then do
       if signature <> 'LLI' | body < 2 then return 'inline range shape'
-      field = item.operand(3)
+      field = unpack(vector_ref,3,owner)
       if field.index() < 1 | field.index() > 4294967295 then return 'inline range requires canonical nonzero u32 region'
     end
     when kind = '.inlineexit' then do
       if wordpos(signature,'ILLISI ILLISR ILLISRR') = 0 | body < 2 then return 'inline exit shape'
-      field = item.operand(1)
+      field = unpack(vector_ref,1,owner)
       if field.index() < 1 | field.index() > 4294967295 then return 'inline exit requires canonical nonzero u32 region'
-      field = item.operand(4)
+      field = unpack(vector_ref,4,owner)
       if field.index() < 0 | field.index() > 4294967295 then return 'inline exit requires canonical u32 order'
-      name = item.operand(5); field = item.operand(6)
+      name = unpack(vector_ref,5,owner); field = unpack(vector_ref,6,owner)
       if wordpos(name.text(),'digits fuzz form case standard') > 0 then do
-        if item.operands() <> 6 then return 'numeric inline exit arity'
+        if count <> 6 then return 'numeric inline exit arity'
         if field.kind() = 'R' then do
           if field.bank() <> 'r' then return 'numeric inline exit requires owned local base'
         end
@@ -469,13 +485,13 @@ recordshape: procedure = .string
         if name.text() = 'swap' | name.text() = 'link' then do
           if signature <> 'ILLISRR' then return 'binary inline binding arity'
         end
-        else if item.operands() <> 6 then return 'unary inline exit arity'
+        else if count <> 6 then return 'unary inline exit arity'
         if name.text() = 'endlife' & field.bank() <> 'r' then return 'inline ENDLIFE requires owned local base'
       end
     end
     when kind = '.inlinedprivate' then do
       if signature <> 'RSI' | body < 2 then return 'private binding shape'
-      field = item.operand(1); provider = item.operand(2); foreign = item.operand(3)
+      field = unpack(vector_ref,1,owner); provider = unpack(vector_ref,2,owner); foreign = unpack(vector_ref,3,owner)
       if field.bank() <> 'r' | field.index() > 4294967295 | foreign.index() < 0 | foreign.index() > 4294967295 then return 'private binding slot bounds'
       if provider.length() < 1 | provider.length() > 4096 then return 'private provider selector length'
       do i = 0 to provider.length() - 1
@@ -490,13 +506,13 @@ recordshape: procedure = .string
     when kind = '.meta' then do
       marker = ''; context = 0
       if body > 1 then context = 2
-      do i = 1 to item.operands()
-        field = item.operand(i)
+      do i = 1 to count
+        field = unpack(vector_ref,i,owner)
         if field.kind() = 'L' then marker = field.text()
       end
       if llrxas..metadataform(signature,marker,context) then do
         if signature == 'SSS' | signature == 'SSB' then do
-          option = item.operand(2); field = item.operand(3)
+          option = unpack(vector_ref,2,owner); field = unpack(vector_ref,3,owner)
           if left(option.text(),1) = '.' then do
             payload = field.bytes(); return llrxas..metadatatransport(option.text(),field.kind(),payload)
           end
@@ -1281,9 +1297,9 @@ bodydraft: class
           if existing.attribute('kind') as .string <> '.const' then iterate
           vector = existing.attribute('operands')
           if (<at..u32>(0) vector) <> 3 then iterate
-          alias = unpack(vector,1,store.identity())
+          alias = unpack(reference vector,1,store.identity())
           if alias.text() == item.text() then do
-            item = unpack(vector,3,store.identity()); fields[i] = item as .object
+            item = unpack(reference vector,3,store.identity()); fields[i] = item as .object
             leave
           end
         end
@@ -1423,7 +1439,8 @@ record: class
     arg ordinal = .int
     call require(); graph = dereference _owner
     store_ref = graph.storage(); store = dereference store_ref
-    return unpack(store.attribute(_id,'operands'),ordinal,_identity)
+    vector = store.attribute(_id,'operands')
+    return unpack(reference vector,ordinal,_identity)
   /** Enumerate spelled register operands and typed TRACE bank/index pairs.
    * Implicit call windows/addressed registers still require the canonical
    * operation contract plus call-site facts; this is not a completeness proof. */
@@ -2770,11 +2787,11 @@ preparemodule: procedure = .void
   end
   _prepared = 1; _revision = revision
   work = _validationlimit; initialwork = work; _validationwork = work
-  i = .int; j = .int; k = .int; fn = .int; slot = .int
+  i = .int; j = .int; k = .int; fn = .int; slot = .int; id = .int
   found = .int; n = .int; size = .int; cost = .int; index = .int
-  position = .int; payloadbytes = .int
+  position = .int; payloadstart = .int; payloadbytes = .int; tag = .int; fieldindex = .int; fieldbank = .string
   bits = .binary; vector = .binary; bank = .string; signature = .string
-  item = .record; op = .llir..opview
+  op = .llir..opview
   field = .operand
   trace_source = .operand; trace_bank = .operand; trace_value = .operand
   encoding = .llsource..prepared
@@ -2785,6 +2802,7 @@ preparemodule: procedure = .void
   if contract.manifest() <> expected.manifest() then do
     _error = 'LL_TARGET_SCHEMA: incompatible target contract'; return
   end
+  ownerid = store.identity(); vector_ref = reference vector
   if _graph.functions() < 1 then do; _error = 'LL_TARGET_SCHEMA: missing catalogue'; return; end
   /* Initialize the complete count extent, including empty bodies, before
    * any increment reads it. No sparse/default payload is an index fact. */
@@ -2807,8 +2825,8 @@ preparemodule: procedure = .void
     if (0 > work) then do
       if lllimits..admit('lltarget.work',work,0) = 0 then do; _error = 'LL_RESOURCE_LIMIT: target.validation work'; return; end
     end
-    op = _graph.operation(i)
-    if op.name() = 'rxas.target.module' then do
+    op = _graph.operation(i); opname = op.name(); source_record = isrecord(opname)
+    if opname = 'rxas.target.module' then do
       descriptor = descriptor + 1
       _name = op.attribute('name') as .string; _artifact = op.attribute('artifact') as .string
       bits = op.attribute('globals'); _globals = <at..i64>(0) bits
@@ -2817,7 +2835,7 @@ preparemodule: procedure = .void
       else if store.get(2,op.blockid(),1) <> 1 then _error = 'LL_TARGET_OWNER: module outside catalogue'
       if _error <> '' then return
     end
-    else if op.name() = 'rxas.target.register' then do
+    else if opname = 'rxas.target.register' then do
       bits = op.attribute('body'); fn = <at..i64>(0) bits
       bits = op.attribute('slot'); slot = <at..i64>(0) bits
       bank = op.attribute('bank') as .string; bits = op.attribute('index'); index = <at..i64>(0) bits
@@ -2830,14 +2848,14 @@ preparemodule: procedure = .void
       if store.get(2,op.blockid(),1) <> 1 then do; _error = 'LL_TARGET_OWNER: register outside catalogue'; return; end
       slotfn[slot] = fn; slotbank[slot] = bank; slotindex[slot] = index
     end
-    else if isrecord(op.name()) = 0 & store.get(3,i,1) <> 7 & store.get(3,i,1) <> 5 then do
+    else if source_record = 0 & store.get(3,i,1) <> 7 & store.get(3,i,1) <> 5 then do
       _error = 'LL_TARGET_SCHEMA: unexpected executable IR operation'; return
     end
-    if isrecord(op.name()) = 0 then iterate
-    item = .record(graph_ref,i); _records[_records[0] + 1] = i
+    if source_record = 0 then iterate
+    _records[_records[0] + 1] = i
     vector = op.attribute('operands'); codec = .operandcodec()
     if codec.check(vector) <> '' then do; _error = 'LL_TARGET_OPERAND: invalid encoded vector'; return; end
-    n = item.operands(); size = <blen>(vector)
+    n = <at..u32>(0) vector; size = <blen>(vector)
     if (n < 0 | (max(1,n)) < 1 | n > 9223372036854775807 <idiv> (max(1,n)) | n * (max(1,n)) > work) | (size < 0 | size > 9223372036854775807 | size > work) then do
       if lllimits..admit('target.validation.work',work,0,n,max(1,n)) = 0 | lllimits..admit('target.validation.work',work,0,size) = 0 then do; _error = 'LL_RESOURCE_LIMIT: target.validation work'; return; end
     end
@@ -2857,8 +2875,7 @@ preparemodule: procedure = .void
           if lllimits..admit('lltarget.work',work,payloadbytes,0) = 0 then do; _error = 'LL_RESOURCE_LIMIT: target.string work'; return; end
         end
         resource_debit = payloadbytes; if resource_debit < 0 | work < resource_debit - 9223372036854775807 - 1 then do; _error = 'LL_REPRESENTATION_LIMIT: target work balance'; return; end; work = work - resource_debit
-        field = unpack(vector,j,store.identity())
-        encoding = .llsource..prepared(field.bytes())
+        encoding = .llsource..prepared((<at..binary>(position + 28,payloadbytes) vector))
         call encoding.utf8()
         if encoding.error() <> '' then do
           _error = 'LL_TARGET_STRING: ' || encoding.error() || ' at byte ' || encoding.offset(); return
@@ -2866,8 +2883,9 @@ preparemodule: procedure = .void
       end
       position = position + 28 + payloadbytes
     end
-    if item.kind() = '.meta' & item.operands() = 3 then do
-      transportoption = item.operand(2); transportvalue = item.operand(3)
+    kind = op.attribute('kind') as .string
+    if kind = '.meta' & n = 3 then do
+      transportoption = unpack(vector_ref,2,ownerid); transportvalue = unpack(vector_ref,3,ownerid)
       if left(transportoption.text(),1) = '.' then do
         cost = transportvalue.length() * 2 + transportoption.length() + 1
         if (cost < 0 | cost > work) then do
@@ -2876,12 +2894,12 @@ preparemodule: procedure = .void
         resource_debit = cost; if resource_debit < 0 | work < resource_debit - 9223372036854775807 - 1 then do; _error = 'LL_REPRESENTATION_LIMIT: target work balance'; return; end; work = work - resource_debit
       end
     end
-    shape = recordshape(item)
+    bits = op.attribute('body'); fn = <at..i64>(0) bits
+    shape = recordshape(kind,fn,vector_ref,ownerid)
     if shape <> '' then do; _error = 'LL_TARGET_RECORD: ' || shape; return; end
-    fn = item.procedureid(); kind = item.kind()
     if kind == 'procedure' then do
       if fn > _graph.functions() | headerfn[fn] <> 0 then do; _error = 'LL_TARGET_OWNER: procedure/header mismatch'; return; end
-      name = item.operand(1); number = item.operand(2); function_view = _graph.function(fn)
+      name = unpack(vector_ref,1,ownerid); number = unpack(vector_ref,2,ownerid); function_view = _graph.function(fn)
       if name.text() <> function_view.name() | store.get(2,op.blockid(),1) <> 1 then do; _error = 'LL_TARGET_OWNER: procedure identity'; return; end
       _headers[_headers[0] + 1] = i; headerfn[fn] = i; localcount[fn] = number.index()
     end
@@ -2923,22 +2941,24 @@ preparemodule: procedure = .void
     if (0 > work) then do
       if lllimits..admit('lltarget.work',work,0) = 0 then do; _error = 'LL_RESOURCE_LIMIT: target.body inventory work'; return; end
     end
-    item = .record(graph_ref,_records[i]); kind = item.kind()
+    id = _records[i]
+    kind = store.attribute(id,'kind') as .string
+    bits = store.attribute(id,'body'); fn = <at..i64>(0) bits
     signature = ''
-    if item.procedureid() > 1 & headerfn[item.procedureid()] = 0 then do; _error = 'LL_TARGET_OWNER: missing procedure'; return; end
-    fn = item.procedureid()
-    if fn > 1 & item.kind() <> 'procedure' then do
+    if fn > 1 & headerfn[fn] = 0 then do; _error = 'LL_TARGET_OWNER: missing procedure'; return; end
+    if fn > 1 & kind <> 'procedure' then do
       _bodycounts[fn] = _bodycounts[fn] + 1
-      _bodyrecords[_bodyoffsets[fn] + _bodycounts[fn]] = item.id()
+      _bodyrecords[_bodyoffsets[fn] + _bodycounts[fn]] = id
     end
-    if item.kind() = '.globalexpose' then do
-      global = item.operand(1)
+    vector = store.attribute(id,'operands')
+    if kind = '.globalexpose' then do
+      global = unpack(vector_ref,1,ownerid)
       if global.index() < 0 | global.index() >= _globals then do; _error = 'LL_TARGET_REGISTER: exposed global outside module'; return; end
     end
-    if item.kind() = '.traceevent' then do
+    if kind = '.traceevent' then do
       do k = 1 to 5
         if k = 2 then iterate
-        field = item.operand(k)
+        field = unpack(vector_ref,k,ownerid)
         if field.length() > 1 then do; _error = 'LL_TARGET_METADATA: TRACE code must be empty or one byte'; return; end
         /* TRACE codes use raw quoted bytes. Admit literal ASCII controls
          * and DEL, while naming the remaining native text boundaries. */
@@ -2955,7 +2975,7 @@ preparemodule: procedure = .void
           end
         end
       end
-      trace_source = item.operand(3); trace_bank = item.operand(5); trace_value = item.operand(6)
+      trace_source = unpack(vector_ref,3,ownerid); trace_bank = unpack(vector_ref,5,ownerid); trace_value = unpack(vector_ref,6,ownerid)
       if trace_source.text() = 'K' & trace_value.index() >= 0 then do
         _error = 'LL_TARGET_PROFILE: TRACE constant-pool offset needs relocatable binding'; return
       end
@@ -2963,7 +2983,7 @@ preparemodule: procedure = .void
         if wordpos(lower(trace_bank.text()),'r g a') = 0 then do
           _error = 'LL_TARGET_PROFILE: unsupported logical TRACE register bank'; return
         end
-        bank = lower(trace_bank.text()); index = trace_value.index(); fn = item.procedureid(); found = 0
+        bank = lower(trace_bank.text()); index = trace_value.index(); found = 0
         if (bank = 'r' & index >= localcount[fn]) | (bank = 'g' & index >= _globals) then do; _error = 'LL_TARGET_METADATA: TRACE register bank bounds'; return; end
         do k = 1 to store.count(5)
           resource_debit = 1; if resource_debit < 0 | work < resource_debit - 9223372036854775807 - 1 then do; _error = 'LL_REPRESENTATION_LIMIT: target work balance'; return; end; work = work - resource_debit
@@ -2975,30 +2995,38 @@ preparemodule: procedure = .void
         if found = 0 then do; _error = 'LL_TARGET_METADATA: TRACE register has no storage descriptor'; return; end
       end
     end
-    do j = 1 to item.operands()
+    /* The first pass checked this exact immutable vector. Keep operand
+     * order and read scalar headers without decoding unused payloads. */
+    position = 4
+    do j = 1 to (<at..u32>(0) vector)
       resource_debit = 1; if resource_debit < 0 | work < resource_debit - 9223372036854775807 - 1 then do; _error = 'LL_REPRESENTATION_LIMIT: target work balance'; return; end; work = work - resource_debit
       if (0 > work) then do
         if lllimits..admit('lltarget.work',work,0) = 0 then do; _error = 'LL_RESOURCE_LIMIT: target.validation work'; return; end
       end
-      field = item.operand(j); operandkind = field.kind()
-      signature = signature || operandkind
-      if operandkind == 'R' then do
-        slot = field.slotid(); fn = item.procedureid()
+      tag = <at..u32>(position) vector
+      payloadbytes = <at..u32>(position + 24) vector
+      payloadstart = position + 28
+      if kind = 'instruction' then signature = signature || substr('RISLPFDCB',tag,1)
+      if tag = 1 then do
+        slot = <at..u32>(position + 20) vector
+        fieldbank = substr('rga',(<at..u32>(position + 4) vector),1)
+        fieldindex = <at..i64>(position + 8) vector
         if slot < 1 | slot > store.count(5) then _error = 'LL_TARGET_REGISTER: invalid L slot'
-        else if slotfn[slot] <> fn | field.procedureid() <> fn | slotbank[slot] <> field.bank() | slotindex[slot] <> field.index() then _error = 'LL_TARGET_OWNER: register/descriptor mismatch'
-        else if (field.bank() = 'r' & field.index() >= localcount[fn]) | (field.bank() = 'g' & field.index() >= _globals) then _error = 'LL_TARGET_REGISTER: bank bounds'
+        else if slotfn[slot] <> fn | (<at..u32>(position + 16) vector) <> fn | slotbank[slot] <> fieldbank | slotindex[slot] <> fieldindex then _error = 'LL_TARGET_OWNER: register/descriptor mismatch'
+        else if (fieldbank = 'r' & fieldindex >= localcount[fn]) | (fieldbank = 'g' & fieldindex >= _globals) then _error = 'LL_TARGET_REGISTER: bank bounds'
         if _error <> '' then return
       end
-      if operandkind == 'L' | operandkind == 'P' then do
+      position = payloadstart + payloadbytes
+      if tag = 4 | tag = 5 then do
         /* Metadata markers are symbols in one validated record role, not
          * executable labels or procedure identifiers. recordshape already
          * checked their exact form/marker against the shared owner. */
-        if operandkind == 'L' & kind == '.meta' then iterate
-        spelling = field.text(); qualified = 0
-        if operandkind == 'P' & kind == 'instruction' then qualified = qualifiedprocedure(spelling)
+        if tag = 4 & kind == '.meta' then iterate
+        spelling = (<at..binary>(payloadstart,payloadbytes) vector) as .string; qualified = 0
+        if tag = 5 & kind == 'instruction' then qualified = qualifiedprocedure(spelling)
         if qualified = 0 then do
           if namesafe(spelling,kind == 'procedure' & j = 3) = 0 then do; _error = 'LL_TARGET_NAME: unsupported identifier spelling'; return; end
-          if operandkind == 'P' & kind == 'instruction' then do
+          if tag = 5 & kind == 'instruction' then do
             if bindingready = 0 then do
               count = _headers[0] + importrows[0]
               extent = count
@@ -3018,7 +3046,7 @@ preparemodule: procedure = .void
             end
             /* Two strict comparisons per examined row, plus its key access.
              * The widest stored key bounds the temporary as well as compare. */
-            width = (max(namewidth,field.length()) + 1) * 3
+            width = (max(namewidth,payloadbytes) + 1) * 3
             if lllimits..admit('target.binding.work',work,0,namedepth,width) = 0 then do; _error = 'LL_RESOURCE_LIMIT: target binding work'; return; end
             work = lllimits..remaining(work,namedepth * width)
             if bindingpresent(reference bindings,spelling) = 0 then do
@@ -3027,17 +3055,18 @@ preparemodule: procedure = .void
           end
         end
       end
-      if wordpos(operandkind,'F D C B') > 0 then do
-        resource_debit = (field.length()); if resource_debit < 0 | work < resource_debit - 9223372036854775807 - 1 then do; _error = 'LL_REPRESENTATION_LIMIT: target work balance'; return; end; work = work - resource_debit
+      if tag >= 6 then do
+        resource_debit = payloadbytes; if resource_debit < 0 | work < resource_debit - 9223372036854775807 - 1 then do; _error = 'LL_REPRESENTATION_LIMIT: target work balance'; return; end; work = work - resource_debit
         if (0 > work) then do
           if lllimits..admit('lltarget.work',work,0) = 0 then do; _error = 'LL_RESOURCE_LIMIT: target.literal work'; return; end
         end
-        if literalerror(operandkind,field.bytes()) <> '' then _error = 'LL_TARGET_LITERAL: invalid spelling'
+        operandkind = substr('RISLPFDCB',tag,1)
+        if literalerror(operandkind,(<at..binary>(payloadstart,payloadbytes) vector)) <> '' then _error = 'LL_TARGET_LITERAL: invalid spelling'
         if _error <> '' then return
       end
     end
-    if item.kind() = 'instruction' then do
-      opcode = item.opcode()
+    if kind = 'instruction' then do
+      bits = store.attribute(id,'opcode'); opcode = <at..i64>(0) bits
       if opcode < 0 | opcode >= catalog.count() then _error = 'LL_TARGET_OPCODE: outside canonical catalog'
       else if catalog.find(catalog.field(opcode,1),signature) <> opcode then do
         if catalog.tablevariant(catalog.field(opcode,1),signature) <> opcode then _error = 'LL_TARGET_OPCODE: canonical signature mismatch'
