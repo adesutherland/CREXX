@@ -293,7 +293,7 @@ MLIR supplies native hierarchical IR, a
 [C API](https://mlir.llvm.org/docs/CAPI/),
 [rewriter notifications and worklists](https://mlir.llvm.org/docs/PatternRewriter/),
 and [cached/preserved analyses](https://mlir.llvm.org/docs/PassManagement/#analysis-management).
-It is the first framework to evaluate for a reusable native foundation. An
+It is a framework alternative for a reusable native foundation. An
 RXAS dialect still needs its actual effects and observable control contract.
 Its [effect model](https://mlir.llvm.org/docs/Rationale/SideEffectsAndSpeculation/)
 documents gaps for nonlocal control. Structural verification alone does not
@@ -326,6 +326,55 @@ design, [Salsa](https://salsa-rs.github.io/salsa/overview.html) tracks dependenc
 and reuses deterministic query results across changed inputs. These systems
 are alternatives and component sources, without a combined-stack selection or
 a measured RXAS speedup claim.
+
+**Recommended native pilot — proposed, implementation unselected.** Reuse
+the native `rxaslib` procedure graph, structural analysis, persistent SSA,
+use-index, proof-service and sparse-batch owners through RXPA. Their existing
+RXAS effect contracts make them the most direct first integration. Check their
+admission, effect, signal, metadata and selection behavior against the Level L
+consumer. The C APIs borrow queue/token storage; the adapter must own its
+resolved input and stable row mapping for the complete native session lifetime.
+Bind every request and result to its exact owner and epoch.
+
+| Proposed operation family | Work performed inside the native call |
+|---|---|
+| Open and index | Admit packed resolved records once, retain procedure/operand indexes and native-owned metadata. |
+| Require analyses | Build only requested CFG, dominance, loop, SSA and use families and retain them for the checked procedure epoch. |
+| Prove a candidate batch | Traverse native states/use chains for an admitted rule family and return source-ordered decisions, reasons and sparse rewrite plans. |
+| Stage and flush edits | Validate a batch against its source epoch, publish atomically, and update or invalidate the affected dependencies. |
+| Read or export a batch | Return requested compact facts or changed records without formatting/reparsing RXAS between queries. |
+
+RXPA is the recommended first interface for these coarse operations and opaque
+native lifetime. Queue insertion/removal and each lattice merge stay inside the
+native analysis loop. Frequent register-integrated primitives such as packed
+row loads or wordwise set union with a changed result remain possible ISA
+candidates when their inclusive benefit is established. Both bindings should
+share an implementation. Native queue/batch owners currently cache within one
+epoch; general cross-revision analysis repair remains additional work. Start
+with procedure-level invalidation and retain unchanged procedures only when
+their input, effects and external dependencies remain valid.
+
+The first real consumer is `llrxaslegacyproof.session.semantic`, including its
+histories/use preparation and proof queries. Replay the preserved rich
+`lltargetsummary` input through physical level 2, using `analysis.run` for a
+shorter isolated procedure check. Cover the actual selected proof families,
+including constant/derivation, guard and COPY decisions, in their existing
+order. Establish the native input/decision mapping with a shadow comparison,
+then measure an execution arm in which the native service owns those facts.
+Include admission, native preparation, all requests, returned plans, retirement
+and subsequent edit rounds. The maintained native/L SSA kernel is a useful
+primitive oracle; the real procedure and whole physical replay establish the
+integration result. Cross-check original `llirssa` and the complete all-on
+module before any generation rebuild. Exact decisions/output, strict resource
+behavior and independently authored semantic controls govern the comparison.
+
+LLVM's generic dominator/SCC/container implementations are component reuse
+options behind the same native boundary. Compile or adapt the native algorithms
+to the owning graph and compare their costs. Re-expressing them through the
+same fine-grained interpreted access path retains that path's execution costs.
+Existing source evidence includes both unnecessary algorithmic work and a
+large native/VM gap on the same DFA. A total timing ratio alone cannot separate
+dispatch, representation, copying, repeated passes and asymptotic complexity.
 
 **Packed scanner and target record access — qualified in the reader.** For each
 token candidate, a verified automaton can read its own packed tables directly
