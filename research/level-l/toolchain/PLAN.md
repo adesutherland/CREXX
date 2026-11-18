@@ -85,10 +85,16 @@ after edits to a small subset of procedures. On normalize, the first edit batch
 forwards operands and drops copies in two procedures. The other edited
 procedures lose jumps to the next instruction. Ordered call and return
 records survive, while register uses and last-use positions change.
-Test which later consumers need point facts on the edited owner. Keep an
-ordered edit set naming each changed procedure, operation, operand, successor
-and observable mapping as applicable. Flush before a consumer requires the
-new state. Scope control, frame, value-use and callee-effect facts separately.
+A fresh structural analysis reproduced the ordinary normalize output.
+On `llirssa` it pinned additional registers and changed allocation in
+`graph.activateedge` and `persistent.proofspace`, outside the earlier
+edited procedures. Keep the ordinary exact result as the allocation control.
+Before assigning a register, refine any uncertain return or alias pin that
+can change the decision. Fall back to fresh point analysis when the necessary
+precision or dependencies cannot be established. Keep tentative edits on
+their validated input and flush before a consumer requires the new state.
+Record the changed procedure, operation, operands, successors and observable
+mappings. Scope control, frame, value-use and callee-effect facts separately.
 Propagate changed callee effects to callers and changed block facts in the
 direction of the analysis. Reuse requires unchanged dependencies and an exact
 mapping of surviving operations. Recompute when either is unknown. Compare
