@@ -15,9 +15,20 @@ import llrxaslegacyproof
  * @return Scalar completion; no queue/source snapshot is returned. */
 optimise: procedure = .llrxasmachine..result
   arg expose stream = .llrxasmachine..stream, level = 1
+  ignored = .int
   worker = .runner(reference stream)
-  ignored = worker.run()
-  if level = 2 & stream.status() == 'ok' then ignored = worker.aggregatepass()
+  completed = worker.run()
+  if stream.bounded() then do
+    if completed = 0 & stream.status() == 'ok' then ignored = stream.fail('invalid','LL_RXAS_LEGACY: incomplete optimization')
+    if completed & stream.effort() == 'complete' & level = 2 then do
+      if stream.startoptional() then do
+        completed = worker.aggregatepass()
+        if stream.endoptional() & completed = 0 & stream.effort() == 'complete' then
+          ignored = stream.fail('invalid','LL_RXAS_LEGACY: incomplete aggregate optimization')
+      end
+    end
+  end
+  else if level = 2 & stream.status() == 'ok' then ignored = worker.aggregatepass()
   return stream.completion()
 
 /* The mechanical matcher consumes the same declarative patterns as native
@@ -78,7 +89,10 @@ runner: class
     if source.spend(steps,steps * 48) = 0 then return 0
     do i = 0 to steps - 1
       at = pattern(i,1); op = <at..i32>(at + 4) _program; _outputsig[i + 1] = ''
-      if (<at..u32>(at) _program) <> 0 then _outputsig[i + 1] = source.signature(op)
+      if (<at..u32>(at) _program) <> 0 then do
+        _outputsig[i + 1] = source.signature(op)
+        if source.status() \== 'ok' then return 0
+      end
     end
     do i = 1 to 12; _capturetype[i] = 0; _capturebank[i] = 0; _capturevalue[i] = 0; end
     _br = _catalog.find('br','L'); _brt = _catalog.find('brt','LR')
@@ -243,7 +257,8 @@ runner: class
         row = _window[position]; position = position + 1
         if source.spend(1) = 0 then return 0
         if matchpattern(row,step) then do
-          ignored = matchpattern(row,step,1); _matchedcount = _matchedcount + 1
+          if matchpattern(row,step,1) = 0 then return 0
+          _matchedcount = _matchedcount + 1
           _matched[_matchedcount] = row; _matchedstep[_matchedcount] = step; found = 1; leave
         end
         if flag = 1 | flag = 2 then do; if relevant(row) then return 0; end
@@ -875,74 +890,104 @@ runner: class
     end
     return source.status() == 'ok'
   run: method = .int
-    entry = .int; procedureid = .int; i = .int; row = .int; before = .int; iteration = .int; changed = .int
-    admitted = .int; registers = .int; words = .int; ignored = .int
-    epoch = .llrxasmachine..epoch; plans = .llrxasmachine..edits; proof = .llrxaslegacyproof..session
-    if prepare() = 0 then return 0
     source = dereference _stream
+    bounded = source.bounded(); completed = .int
+    epoch = .llrxasmachine..epoch
+    if bounded then do; if source.startoptional() = 0 then return 0; end
+    completed = prepare()
+    if bounded then do
+      if source.endoptional() = 0 then return 0
+      if completed = 0 & source.effort() == 'complete' then return 0
+    end
+    else if completed = 0 then return 0
     do entry = 1 to source.entries()
-      procedureid = source.entryprocedure(entry); _procedure = procedureid
+      procedureid = source.entryprocedure(entry)
       epoch = .llrxasmachine..epoch(_stream,procedureid)
       if epoch.prepare(0) = 0 then return 0
-      /* Admission precedes diagnostic omission. Use the existing atomic edit
-       * owner; TRACE values never enter local or procedure proof passes. */
+      if bounded then do
+        /* Even after a cut, every procedure completes initial validation. */
+        if source.effort() \== 'complete' then iterate
+        if source.startoptional() = 0 then return 0
+      end
+      completed = runentry(reference epoch,procedureid)
+      if bounded then do
+        if source.endoptional() = 0 then return 0
+        if completed = 0 & source.effort() == 'complete' then return 0
+      end
+      else if completed = 0 then return 0
+    end
+    if bounded = 0 then return backpatch()
+    if source.effort() \== 'complete' then return 1
+    if source.startoptional() = 0 then return 0
+    completed = backpatch()
+    if source.endoptional() = 0 then return 0
+    return completed | (source.effort() \== 'complete')
+
+  runentry: method = .int
+    arg initial = reference .llrxasmachine..epoch, procedureid = .int
+    i = .int; row = .int; before = .int; iteration = .int; changed = .int
+    admitted = .int; registers = .int; words = .int; ignored = .int
+    epoch = .llrxasmachine..epoch; plans = .llrxasmachine..edits; proof = .llrxaslegacyproof..session
+    admittedepoch = dereference initial; source = dereference _stream; _procedure = procedureid
+    /* Admission precedes diagnostic omission. Use the existing atomic edit
+     * owner; TRACE values never enter local or procedure proof passes. */
+    plans = .llrxasmachine..edits(initial)
+    if plans.prepare() = 0 then return 0
+    do i = 1 to admittedepoch.rows()
+      if source.spend(1,0) = 0 then return 0
+      row = admittedepoch.row(i)
+      if source.kind(row) <> '.traceevent' then iterate
+      if source.literalbyte(source.value(row,3)) <> 82 | source.value(row,6) < 0 then iterate
+      if plans.remove(row) = 0 then return 0
+    end
+    if plans.changed() > 0 then do
+      ignored = plans.commit()
+      if source.status() <> 'ok' then return 0
+    end
+    if local(procedureid) = 0 then return 0
+    before = 0; row = source.firstrow(procedureid)
+    do while row > 0
+      i = source.procedureid(row)
+      if i > 0 then do
+        if source.proclocals(i) >= 0 & source.leader(i) <> source.leader(procedureid) then leave
+      end
+      if source.alive(row) & source.kind(row) = 'instruction' then before = before + 1
+      row = source.nextrow(row)
+    end
+    iteration = 0
+    do forever
+      epoch = .llrxasmachine..epoch(_stream,procedureid)
+      if epoch.prepare() = 0 then return 0
+      if epoch.complete() = 0 then do; call source.counter('skipped.incomplete-control'); leave; end
       plans = .llrxasmachine..edits(reference epoch)
       if plans.prepare() = 0 then return 0
-      do i = 1 to epoch.rows()
-        if source.spend(1,0) = 0 then return 0
-        row = epoch.row(i)
-        if source.kind(row) <> '.traceevent' then iterate
-        if source.literalbyte(source.value(row,3)) <> 82 | source.value(row,6) < 0 then iterate
-        if plans.remove(row) = 0 then return 0
-      end
-      if plans.changed() > 0 then do
-        ignored = plans.commit()
-        if source.status() <> 'ok' then return 0
-      end
-      if local(procedureid) = 0 then return 0
-      before = 0; row = source.firstrow(procedureid)
-      do while row > 0
-        i = source.procedureid(row)
-        if i > 0 then do
-          if source.proclocals(i) >= 0 & source.leader(i) <> source.leader(procedureid) then leave
-        end
-        if source.alive(row) & source.kind(row) = 'instruction' then before = before + 1
-        row = source.nextrow(row)
-      end
-      iteration = 0
-      do forever
-        epoch = .llrxasmachine..epoch(_stream,procedureid)
-        if epoch.prepare() = 0 then return 0
-        if epoch.complete() = 0 then do; call source.counter('skipped.incomplete-control'); leave; end
-        plans = .llrxasmachine..edits(reference epoch)
-        if plans.prepare() = 0 then return 0
-        changed = unreachable(reference epoch,reference plans)
-        if source.status() <> 'ok' then return 0
-        if changed = 0 then do
-          registers = epoch.registers(); admitted = 1
-          if registers > 0 then do
-            if epoch.codeblocks() > 262144 <idiv> registers then admitted = 0
-            if epoch.indirect() then do
-              words = (registers * 7 + 63) <idiv> 64
-              if words > 0 then do; if epoch.rows() > 1000000 <idiv> words then admitted = 0; end
-            end
+      changed = unreachable(reference epoch,reference plans)
+      if source.status() <> 'ok' then return 0
+      if changed = 0 then do
+        registers = epoch.registers(); admitted = 1
+        if registers > 0 then do
+          if epoch.codeblocks() > 262144 <idiv> registers then admitted = 0
+          if epoch.indirect() then do
+            words = (registers * 7 + 63) <idiv> 64
+            if words > 0 then do; if epoch.rows() > 1000000 <idiv> words then admitted = 0; end
           end
-          if admitted = 0 then call source.counter('skipped.native-semantic-bound')
-          proof = .llrxaslegacyproof..session(reference epoch)
-          if source.observing() then ignored = proof.observe(source.observerref(),source.observerscope())
-          if proof.prepare() = 0 then return 0
-          if admitted then changed = proof.permutations(reference plans)
-          if changed = 0 then changed = proof.semantic(reference plans)
-          if source.status() <> 'ok' then return 0
-          if changed = 0 then changed = threads(reference epoch,reference plans)
         end
+        if admitted = 0 then call source.counter('skipped.native-semantic-bound')
+        proof = .llrxaslegacyproof..session(reference epoch)
+        if source.observing() then ignored = proof.observe(source.observerref(),source.observerscope())
+        if proof.prepare() = 0 then return 0
+        if admitted then changed = proof.permutations(reference plans)
         if source.status() <> 'ok' then return 0
-        if changed = 0 then leave
-        changed = plans.commit()
+        if changed = 0 then changed = proof.semantic(reference plans)
         if source.status() <> 'ok' then return 0
-        if changed = 0 then leave
-        iteration = iteration + 1
-        if iteration > before + 1 then leave
+        if changed = 0 then changed = threads(reference epoch,reference plans)
       end
+      if source.status() <> 'ok' then return 0
+      if changed = 0 then leave
+      changed = plans.commit()
+      if source.status() <> 'ok' then return 0
+      if changed = 0 then leave
+      iteration = iteration + 1
+      if iteration > before + 1 then leave
     end
-    return backpatch()
+    return 1

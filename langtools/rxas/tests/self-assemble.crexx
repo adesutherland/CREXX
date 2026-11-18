@@ -2,6 +2,7 @@
  * Usage: self-assemble input.rxas output.rxbin 0|1|2
  *    or: self-assemble input.rxas output.rxbin shared|shared2 CAPABILITIES [WORK [BYTES [PREPWORK]]]
  *    or: self-assemble input.rxas output.rxbin shared|shared2 CAPABILITIES WORK BYTES PREPWORK --checkpoint FILE
+ *    or: self-assemble input.rxas output.rxbin bounded2 TOTALWORK TOTALBYTES RICHWORK RICHBYTES PREPWORK
  * Explicit configured thresholds leave product defaults unchanged.
  * The caller selects the module closure, generations and process timeout. */
 options levelb
@@ -10,14 +11,26 @@ import llir
 import lllimits
 import llrxasassemble
 import llrxasopt
+import llrxasoutput
 import llfileoutput
 
 main: procedure = .int
   arg argv = .string[]
   if argv[0] < 3 then do; call usage(); return 2; end
-  shared = argv[3] == 'shared' | argv[3] == 'shared2'; capabilities = ''; richwork = 1000000000000
+  bounded = argv[3] == 'bounded2'
+  shared = bounded | argv[3] == 'shared' | argv[3] == 'shared2'
+  capabilities = ''; richwork = 1000000000000
   richbytes = 1073741824; preparework = 1000000000000; level = .int; checkpoint = ''
-  if shared then do
+  work = 9223372036854775807; bytes = 9223372036854775807
+  optwork = 9223372036854775807; optbytes = 9223372036854775807
+  if bounded then do
+    if argv[0] <> 8 then do; call usage(); return 2; end
+    optwork = decimal(argv[4]); optbytes = decimal(argv[5])
+    richwork = decimal(argv[6]); richbytes = decimal(argv[7]); preparework = decimal(argv[8])
+    if optwork < 0 | optbytes < 0 | richwork < 0 | richwork > optwork | richbytes < 0 | richbytes > optbytes | preparework < 1 then do; call usage(); return 2; end
+    capabilities = 'all'; level = 2
+  end
+  else if shared then do
     if argv[0] < 4 | (argv[0] > 7 & argv[0] <> 9) then do; call usage(); return 2; end
     if argv[0] = 9 then do
       if argv[8] \== '--checkpoint' | argv[9] == '' then do; call usage(); return 2; end
@@ -25,9 +38,9 @@ main: procedure = .int
     end
     capabilities = argv[4]
     if strip(capabilities) == '' then do; call usage(); return 2; end
-    if argv[0] >= 5 then richwork = positive(argv[5])
-    if argv[0] >= 6 then richbytes = positive(argv[6])
-    if argv[0] >= 7 then preparework = positive(argv[7])
+    if argv[0] >= 5 then richwork = decimal(argv[5])
+    if argv[0] >= 6 then richbytes = decimal(argv[6])
+    if argv[0] >= 7 then preparework = decimal(argv[7])
     if richwork < 1 | richbytes < 1 | preparework < 1 then do; call usage(); return 2; end
     if argv[3] == 'shared2' then level = 2
     else level = 0
@@ -42,28 +55,45 @@ main: procedure = .int
   if checkpoint \== '' then do
     if checkpoint == sourcefile | checkpoint == destination then do; call usage(); return 2; end
   end
-  work = 9223372036854775807; bytes = 9223372036854775807
-  optwork = 9223372036854775807; optbytes = 9223372036854775807
   limits = .lllimits..policy()
   if limits.set('source.bytes',2147483647) = 0 then do; say 'FAIL|policy|' || limits.error(); return 1; end
   if limits.set('scan.work',2147483647) = 0 then do; say 'FAIL|policy|' || limits.error(); return 1; end
   if limits.set('parse.work',2147483647) = 0 then do; say 'FAIL|policy|' || limits.error(); return 1; end
   if limits.set('tree.entries',2147483647) = 0 then do; say 'FAIL|policy|' || limits.error(); return 1; end
   policytoken = lllimits..beginpolicy()
-  outcome = process(sourcefile,destination,shared,capabilities,richwork,richbytes,preparework,level,work,bytes,optwork,optbytes,limits,checkpoint)
+  outcome = process(sourcefile,destination,shared,bounded,capabilities,richwork,richbytes,preparework,level,work,bytes,optwork,optbytes,limits,checkpoint)
   call lllimits..endpolicy(policytoken)
   return outcome
 
 /** All admitted work, lazy validation and publication settle inside this scope. */
 process: procedure = .int
-  arg sourcefile = .string, destination = .string, shared = .int, capabilities = .string, richwork = .int, richbytes = .int, preparework = .int, level = .int, work = .int, bytes = .int, optwork = .int, optbytes = .int, limits = .lllimits..policy, checkpoint = .string
+  arg sourcefile = .string, destination = .string, shared = .int, bounded = .int, capabilities = .string, richwork = .int, richbytes = .int, preparework = .int, level = .int, work = .int, bytes = .int, optwork = .int, optbytes = .int, limits = .lllimits..policy, checkpoint = .string
   encoding_started = .int; checkpoint_message = .string
+  remainingwork = optwork; remainingbytes = optbytes
+  assembled = .llrxasassemble..result
+  rich = .llrxasopt..effortresult; encodedsource = .binary
+  state = .string; joint = .string
+  optimizer = .llrxasopt..service; started = .int; elapsed = .int
   do
     source = readbinary(sourcefile); sourcebytes = <blen>(source); name = basename(sourcefile)
     assembler_service = .llrxasassemble..service()
     say 'SELFASSEMBLE_INPUT|module=' || name || '|input_bytes=' || sourcebytes || '|level=' || level
     say 'SELFASSEMBLE_LIMITS|source.bytes=2147483647|scan.work=2147483647|parse.work=2147483647|tree.entries=2147483647|assembly.work=' || work || '|assembly.bytes=' || bytes || '|optimization.work=' || optwork || '|optimization.bytes=' || optbytes
-    if shared then do
+    if bounded then do
+      say 'SELFASSEMBLE_EFFORT_LIMITS|total.work=' || optwork || '|total.bytes=' || optbytes || '|rich.work=' || richwork || '|rich.bytes=' || richbytes || '|preparation.work=' || preparework || '|queue.work=' || work || '|queue.bytes=' || bytes
+      optimizer = .llrxasopt..service()
+      started = time('us')
+      rich = optimizer.optimisebounded(reference source,name,'selfassemble:' || name,encodedsource,richwork,richbytes,work,bytes,2147483647,limits,preparework)
+      elapsed = time('us') - started; if elapsed < 0 then elapsed = elapsed + 86400000000
+      state = rich.status()
+      say 'SELFASSEMBLE_EFFORT_RICH|module=' || name || '|status=' || state || '|stop=' || rich.stopreason() || '|edits=' || rich.committedchanges() || '|work=' || rich.optionalwork() || '|bytes=' || rich.optionalbytes() || '|mandatory.work=' || rich.mandatorywork() || '|mandatory.bytes=' || rich.mandatorybytes() || '|reason=' || rich.message()
+      if state \== 'changed' & state \== 'keep' & state \== 'partial' then return 1
+      if rich.optionalwork() < 0 | rich.optionalwork() > richwork | rich.optionalbytes() < 0 | rich.optionalbytes() > richbytes then do; say 'FAIL|rich accounting'; return 1; end
+      remainingwork = optwork - rich.optionalwork()
+      remainingbytes = optbytes - rich.optionalbytes()
+      say 'SELFASSEMBLE_EFFORT_RICH_TIMING|prepare_cleanup_render_us=' || elapsed
+    end
+    else if shared then do
       say 'SELFASSEMBLE_SHARED_LIMITS|engine=current|capabilities=' || capabilities || '|work=' || richwork || '|bytes=' || richbytes || '|preparation.work=' || preparework || '|entries=2147483647|encoding.level=' || level
       optimizer = .llrxasopt..service()
       started = time('us')
@@ -78,12 +108,13 @@ process: procedure = .int
         if checkpoint_message \== '' then do; say 'FAIL|checkpoint|' || checkpoint_message; return 1; end
       end
       materialize_started = time('us')
-      source = flatten(rendered)
+      source = llrxasoutput..materialize(reference rendered)
       materialize_us = time('us') - materialize_started; if materialize_us < 0 then materialize_us = materialize_us + 86400000000
       say 'SELFASSEMBLE_SHARED_TIMING|parse_cleanup_render_receive_us=' || elapsed || '|materialize_us=' || materialize_us
     end
     if shared then encoding_started = time('us')
-    assembled = assembler_service.assemble(source,name,'selfassemble:' || name,work,bytes,limits,level,optwork,optbytes)
+    if bounded then assembled = assembler_service.assemblebounded(encodedsource,name,'selfassemble:' || name,work,bytes,work,bytes,remainingwork,remainingbytes,limits)
+    else assembled = assembler_service.assemble(source,name,'selfassemble:' || name,work,bytes,limits,level,optwork,optbytes)
     if shared then do
       encoding_us = time('us') - encoding_started; if encoding_us < 0 then encoding_us = encoding_us + 86400000000
       say 'SELFASSEMBLE_ENCODING_TIMING|physical_level' || level || '_receive_us=' || encoding_us
@@ -93,6 +124,13 @@ process: procedure = .int
     if assembled.status() \== 'ok' then do
       say 'FAIL|assembly|offset=' || assembled.erroroffset() || '|' || assembled.diagnostic()
       return 1
+    end
+    if bounded then do
+      if assembled.optimizationwork() < 0 | assembled.optimizationwork() > remainingwork | assembled.optimizationbytes() < 0 | assembled.optimizationbytes() > remainingbytes then do; say 'FAIL|physical accounting'; return 1; end
+      physical = assembled.effort()
+      if physical \== 'complete' & physical \== 'partial-work' & physical \== 'partial-bytes' then do; say 'FAIL|missing physical effort result'; return 1; end
+      joint = 'complete'; if state == 'partial' | physical \== 'complete' then joint = 'partial'
+      say 'SELFASSEMBLE_EFFORT_PHYSICAL|module=' || name || '|status=' || physical || '|edits=' || assembled.optimizationchanges() || '|grant.work=' || remainingwork || '|grant.bytes=' || remainingbytes || '|work=' || assembled.optimizationwork() || '|bytes=' || assembled.optimizationbytes()
     end
     output = assembled.output()
     if output.bytes() < 8 | output.chunks() < 1 | output.error() \== '' then do
@@ -115,6 +153,7 @@ process: procedure = .int
     if remaining <> 0 then do; say 'FAIL|output extent'; return 1; end
     message = llfileoutput..publish(output,destination)
     if message \== '' then do; say 'FAIL|publication|' || message; return 1; end
+    if bounded then say 'SELFASSEMBLE_EFFORT_RESULT|module=' || name || '|status=' || joint || '|work=' || (rich.optionalwork() + assembled.optimizationwork()) || '|bytes=' || (rich.optionalbytes() + assembled.optimizationbytes())
     say 'SELFASSEMBLE_OUTPUT|module=' || name || '|output_bytes=' || output.bytes()
   on signal as problem
     say 'FAIL|' || problem.name() || '|' || problem.message()
@@ -127,7 +166,9 @@ usage: procedure = .void
   say 'Usage: self-assemble input.rxas output.rxbin level'
   say '   or: self-assemble input.rxas output.rxbin shared|shared2 CAPABILITIES [WORK [BYTES [PREPWORK]]]'
   say '   or: self-assemble input.rxas output.rxbin shared|shared2 CAPABILITIES WORK BYTES PREPWORK --checkpoint FILE'
-  say 'Exactly one module; level is 0, 1 or 2. Configured work/byte thresholds are advisory; no elapsed-time limit.'
+  say '   or: self-assemble input.rxas output.rxbin bounded2 TOTALWORK TOTALBYTES RICHWORK RICHBYTES PREPWORK'
+  say 'Exactly one module; level is 0, 1 or 2. Configured thresholds for ordinary modes are advisory.'
+  say 'bounded2 uses one optional work/byte allowance for all rich groups and physical level 2. The rich grant is a share of that allowance.'
   say 'A deduplicated stderr warning continues complete validation/publication; genuine errors still fail.'
   say 'shared and shared2 compose CURRENT text cleanup with physical levels 0 and 2 respectively.'
   say 'Both use default thresholds of 1T work/preparation and 1GiB logical bytes.'
@@ -137,27 +178,15 @@ usage: procedure = .void
   say 'Checkpoint publication is opt-in extra I/O outside the reported phase timings; no automatic resume or full-job success claim.'
   return
 
-/** Materialize the complete rendered RXAS once, without a text round trip. */
-flatten: procedure = .binary
-  arg expose output = .llir..output
-  data = .binary; call binresize data,output.bytes()
-  at = 0
-  do i = 1 to output.chunks()
-    part = output.chunk(i); size = <blen>(part)
-    if size > output.bytes() - at then assembler signal 'ERROR','SELFASSEMBLE: rendered output extent'
-    call bincopy data,at,part,0,size
-    at = at + size
-  end
-  if at <> output.bytes() then assembler signal 'ERROR','SELFASSEMBLE: rendered output extent'
-  return data
-
-positive: procedure = .int
+/** Accept an exact nonnegative decimal, or -1 for malformed input. */
+decimal: procedure = .int
   arg text = .string
+  if text == '' then return -1
   value = 0
   do i = 1 to length(text)
     digit = pos(substr(text,i,1),'0123456789') - 1
-    if digit < 0 then return 0
-    if value > (9223372036854775807 - digit) <idiv> 10 then return 0
+    if digit < 0 then return -1
+    if value > (9223372036854775807 - digit) <idiv> 10 then return -1
     value = value * 10 + digit
   end
   return value

@@ -659,6 +659,26 @@ manual performance requests change no QA or service default. There is no
 automatic scaling, retry or completion guarantee. Assembly cost and program
 runtime are distinct; no general speed or native-gap closure is claimed.
 
+The private self-assembly experiment uses
+`service.assemblebounded(source,name,artifact,work,bytes,queuework,queuebytes,optwork,optbytes,?limits,?observer)`
+to select bounded level 2. The reader, binder and encoder share
+`work/bytes`. The resolved queue uses `queuework/queuebytes` for original
+admission, sealing, each procedure's initial validation and final layout. Both
+mandatory owners contribute to `assemblywork/assemblybytes`. The remaining
+joint optional grant `optwork/optbytes` funds the optimizer, including
+settled child debits, and contributes to `optimizationwork/optimizationbytes`.
+The bounded service accepts zero optional work or bytes and uses strict caps.
+
+On successful encoding, `effort()` reports `complete`, `partial-work` or
+`partial-bytes`. `optimizationchanges()` counts applied queue edits and
+label redirects. A partial receipt requires a prospective, checked optional
+refusal at the owning gate. It carries the last complete queue through
+required validation and encoding. Hard limits, invalid input, ledger or
+ownership errors and unclassified child refusals still fail the request.
+Persistent SSA supplies the work or byte refusal from its own reservation
+gate. The physical caller settles actual usage before dropping the unfinished
+proof and any pending queue edits.
+
 Counted calls may use a captured nonnegative integer to bound their argument
 window when its storage is an exact local BASE and alias/reference facts prove
 no possible escape before capture. Agreeing COPY/PHI facts can supply that
@@ -828,6 +848,26 @@ after a crossing and prints a resource warning; it does not retry with a larger
 allowance. Direct service calls outside that scope retain strict bounded
 behavior. The 1M cleanup default remains a diagnostic/regression threshold,
 not a language limit. See [tool resource policy](#tool-resource-policy).
+
+The research method
+`service.optimisebounded(reference source,module,artifact,expose destination,
+richwork,richbytes,work,bytes,entries=1000000,?limits,preparationwork=5000000)`
+selects CURRENT with all six cleanup groups. The binary destination receives
+complete RXAS text after mandatory admission and rendering. The scalar receipt
+reports `status()`, `message()`, `stopreason()`, `committedchanges()`,
+`optionalwork()`, `optionalbytes()`, `mandatorywork()` and `mandatorybytes()`.
+The mandatory rendering grant also covers replacement delivery and text
+materialization. The formatter shares the existing RXAS record writer. The
+original or retained replacement supplies every rendered row. Failure leaves
+the caller's previous binary untouched.
+
+The private `self-assemble` QA client's `bounded2 TOTALWORK TOTALBYTES RICHWORK
+RICHBYTES PREPWORK` form passes the configured rich share to this method. The
+physical level-2 request receives the total less the reported optional rich
+usage, including work spent on a refused edit. It reserves mandatory binder and
+queue capacity separately. The worker reports both stages and the cumulative
+optional receipt after atomic publication. A successful partial job identifies
+each completed stage and each work or byte stop.
 
 The basic route is qualified independently from higher optimization. Its
 finite source/hand panel uses `none` plus native `rxas -n`, then ordinary native
@@ -1858,6 +1898,18 @@ The diagnostic exception boundary catches synchronous `ERROR`/`SYNTAX` tags
 and includes the actual tag in its reason. Analysis-process notifications,
 cancellation and unrelated out-of-band signals retain ordinary inherited VM
 handling; their occurrence is not a target-program effect or budget exhaustion.
+The research sibling `lltargetcleanup..boundedcleanup(reference owner,reference
+affected,expose destination,work,bytes,deliverywork,deliverybytes,entries=1000000,
+engine='current',selectionwork=1000000)` takes finite nonnegative optional caps.
+It admits the exact source and selected names before attempting cleanup. A
+checked work or byte shortage returns `partial` and the count of retained edits.
+Only a fully validated render may replace the separate caller destination. A
+zero-edit receipt identifies the validated input without materializing it. A
+replacement pays its mandatory delivery grant before publication. Hard errors,
+mandatory refusals and zero-edit results leave the prior destination intact.
+Child failures without a distinct effort receipt retain the owner's failure
+status.
+
 The optional trailing selected-image facade preserves existing argument
 positions/defaults. Every rebuilt current caller profile rebinds stable target
 spellings against the same immutable cohort, rather than reusing old operation

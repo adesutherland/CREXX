@@ -117,6 +117,7 @@ main: procedure = .int expose checks failures
   call check(refused.status() = 'invalid' & pos('physical procedure fallthrough',refused.message()) > 0,'physical cross-procedure fallthrough refuses before cleanup')
   valid = engine.optimise(source as .binary,'owner.rxas','fixture:optimizer')
   call check(valid.status() = 'changed' & first.output().text() == text,'valid request after refusals preserves earlier owned result')
+  call efforttext(engine,source as .binary,text,nl)
   call typedattributechecks(engine,nl)
   call metadatachecks(engine,nl)
   call tablechecks(engine,nl)
@@ -129,6 +130,30 @@ check: procedure = .void expose checks failures
   checks = checks + 1
   if condition then return
   failures = failures + 1; say 'FAIL|' || label
+  return
+
+/** The handwritten branch above reaches SAY42. With no optional work the
+ * input branch and its false arm must still render. Ample effort matches
+ * ordinary cleanup byte for byte as well as the hand target. */
+efforttext: procedure = .void
+  arg expose engine = .llrxasopt..service, source = .binary, ordinary = .string, nl = .string
+  constant WORK = 10000000
+  constant BYTES = 67108864
+  output = 'prior' as .binary
+  full = engine.optimisebounded(reference source,'owner.rxas','fixture:optimizer',output,WORK,BYTES,WORK,BYTES)
+  expected = ordinary as .binary; same = .int
+  assembler bineq same,output,expected
+  call check(full.status() == 'changed' & full.stopreason() == '' & full.optionalwork() > 0 & full.optionalwork() <= WORK & full.optionalbytes() <= BYTES & full.mandatorywork() > 0 & same,'ample bounded text reaches the identical checked branch target: ' || full.message())
+
+  low = engine.optimisebounded(reference source,'owner.rxas','fixture:optimizer',output,0,0,WORK,BYTES)
+  unedited = output as .string
+  call check(low.status() == 'partial' & low.stopreason() == 'work' & low.committedchanges() = 0 & low.optionalwork() = 0 & low.optionalbytes() = 0 & pos('beq good,r0,42',unedited) > 0 & pos('say "BAD"',unedited) > 0 & pos('say "42"',unedited) > 0,'zero optional work delivers the complete authored branch with a partial receipt: ' || low.message())
+
+  tight = engine.optimisebounded(reference source,'owner.rxas','fixture:optimizer',output,0,0,1,BYTES)
+  call check(tight.status() == 'limit' & tight.stopreason() == '' & (output as .string) == unedited,'mandatory text refusal preserves the prior delivered bytes: ' || tight.message())
+  broken = ('main() .locals=0' || nl || 'madeup' || nl) as .binary
+  invalid = engine.optimisebounded(reference broken,'invalid.rxas','fixture:invalid',output,0,0,WORK,BYTES)
+  call check(invalid.status() == 'invalid' & invalid.stopreason() == '' & (output as .string) == unedited,'zero optional work preserves the original validation failure and prior destination: ' || invalid.message())
   return
 
 /** Independent table graph: two ordered cases plus lexical miss per family.

@@ -9,6 +9,7 @@ import lltargetnormalize
 import lltargetcleanup
 import llrxascatalog
 import llgraphobserve
+import lllimits
 
 check: procedure = .int
   arg condition = .int, message = .string
@@ -1696,6 +1697,7 @@ cleanupcontract: procedure = .int
     limitedlate = lltargetcleanup..cleanup(reference source,affected,shortcap)
     preserved = limitedlate.result()
     failures = failures + check(limitedlate.status() = 'limit' & limitedlate.usedwork() <= shortcap & preserved.identity() = source.identity(),'one unit below the completed cleanup allowance refuses atomically within its shared cap')
+    failures = failures + effortcontract(reference source,reference affected,reference bounded)
     cleaned = bounded
   end
   target = cleaned.result()
@@ -1847,6 +1849,84 @@ cleanupshape: procedure = .string
     text = text || ')'
   end
   return text
+
+/** The two-sink input above first loses the dead ICOPY after the required
+ * whole COPY to r1. It still needs the second whole COPY, to r2, and observes
+ * the original argc string then "42". A complete run combines the two future
+ * destinations. The first checkpoint retains the original three-slot frame.
+ * A refused final copy must retain that earlier result. */
+effortcontract: procedure = .int
+  arg owner = reference .lltarget..module, selection = reference .string[], ordinary = reference .lltargetcleanup..result
+  source = dereference owner; strict = dereference ordinary; affected = dereference selection
+  constant WORK = 10000000
+  constant BYTES = 67108864
+  expected = strict.result(); target = expected
+  full = lltargetcleanup..boundedcleanup(owner,selection,target,WORK,BYTES,WORK,BYTES)
+  failures = check(full.status() == 'changed' & full.stopreason() == '' & full.committedchanges() > 0,'ample effort completes all groups: ' || full.message())
+  if full.status() <> 'changed' then return failures
+  referenceid = target.identity()
+  failures = failures + check(full.identity() = referenceid & full.deliverywork() > 0 & full.deliverybytes() > 0 & target.valid() & target.procedure(1).locals() = expected.procedure(1).locals() & cleanupshape(reference target) == cleanupshape(reference expected),'ample effort delivers the independent two-sink target and charges its mandatory copy')
+
+  limited = lltargetcleanup..boundedcleanup(owner,selection,target,0,BYTES,0,0)
+  failures = failures + check(limited.status() == 'partial' & limited.stopreason() == 'work' & limited.usesoriginal() & limited.usedwork() = 0 & limited.identity() = source.identity() & limited.deliverywork() = 0 & limited.deliverybytes() = 0 & target.identity() = referenceid,'zero optional work borrows the admitted input and preserves the prior output: ' || limited.message())
+  failures = failures + check(full.selectionwork() = 10 & limited.selectionwork() = 10,'admission charges four MAIN bytes and six name-lookup units even at zero optional effort')
+  limited = lltargetcleanup..boundedcleanup(owner,selection,target,WORK,0,0,0)
+  failures = failures + check(limited.status() == 'partial' & limited.stopreason() == 'bytes' & limited.committedchanges() = 0 & limited.usedbytes() = 0 & limited.identity() = source.identity() & target.identity() = referenceid,'zero optional bytes keeps the exact admitted input: ' || limited.message())
+
+  graph_ref = source.ir(); graph = dereference graph_ref
+  /* Pay the admitted name, logical snapshot and one code-view unit to reach
+   * the child scanner's own work refusal. */
+  snapshotbytes = graph.capacity() + 4096 + graph.operations() * 768 + graph.blocks() * 256 + graph.functions() * 128 + graph.bytes() * 16
+  snapshotwork = snapshotbytes <idiv> 64 + 1
+  childcut = 5 + snapshotwork + 1
+  scope = lllimits..beginpolicy()
+  do
+    limited = lltargetcleanup..boundedcleanup(owner,selection,target,childcut,BYTES,0,0)
+    failures = failures + check(limited.status() == 'partial' & limited.stopreason() == 'work' & limited.usedwork() <= childcut & limited.identity() = source.identity() & target.identity() = referenceid & pos('codeview',limited.message()) > 0,'typed child exhaustion stops under an enclosing advisory policy: ' || limited.message())
+    failures = failures + check(lllimits..advisory() = 1,'bounded child stop restores advisory policy')
+  on signal as problem
+    call lllimits..endpolicy(scope)
+    say 'FAIL: bounded advisory control signalled' problem.name() problem.message()
+    return failures + 1
+  end
+  call lllimits..endpolicy(scope)
+  refused = lltargetcleanup..cleanup(owner,affected,childcut,BYTES)
+  original = refused.result()
+  failures = failures + check(refused.status() == 'limit' & original.identity() = source.identity(),'same work cut through the strict API still fails atomically: ' || refused.message())
+
+  cap = full.usedwork() - 1
+  limited = lltargetcleanup..boundedcleanup(owner,selection,target,cap,BYTES,WORK,BYTES)
+  failures = failures + check(limited.status() == 'partial' & limited.stopreason() == 'work' & limited.committedchanges() > 0 & limited.committedchanges() < full.committedchanges() & limited.usedwork() <= cap & limited.usedbytes() <= BYTES,'late refusal retains one complete render and discards later staged edits: ' || limited.message())
+  hand = 'null(R:r1,)icopy(R:r1,R:a0,)null(R:r0,)load(R:r0,I:42,)itos(R:r1,)scopy(R:g0,R:r1,)'
+  hand = hand || 'copy(R:r1,R:r0,)copy(R:r2,R:r1,)itos(R:r2,)scopy(R:g1,R:r2,)ret(I:0,)'
+  if target.valid() then do
+    actual = cleanupshape(reference target)
+    failures = failures + check(limited.identity() = target.identity() & target.identity() <> source.identity() & target.procedure(1).locals() = 3 & actual == hand,'partial target keeps the two required sink values in order and the original frame: ' || actual)
+  end
+  else failures = failures + check(0,'partial target validates: ' || target.error())
+  referenceid = target.identity()
+
+  /* This request can finish, but its required output copy cannot. Neither
+   * the later edit nor a fallback may replace the previous checkpoint. */
+  limited = lltargetcleanup..boundedcleanup(owner,selection,target,WORK,BYTES,0,0)
+  failures = failures + check(limited.status() == 'limit' & limited.stopreason() == '' & limited.identity() = 0 & target.identity() = referenceid,'mandatory delivery failure preserves the previous exact result: ' || limited.message())
+
+  missing = .string[]; missing[1] = 'missing'
+  limited = lltargetcleanup..boundedcleanup(owner,reference missing,target,0,0,0,0)
+  failures = failures + check(limited.status() == 'invalid' & limited.stopreason() == '' & target.identity() = referenceid,'unknown affected procedure is still invalid with exhausted optional work: ' || limited.message())
+  limited = lltargetcleanup..boundedcleanup(owner,selection,target,0,0,0,0,1000000,'current',1)
+  failures = failures + check(limited.status() == 'limit' & limited.stopreason() == '' & target.identity() = referenceid,'mandatory selection grant refusal cannot become optional fallback: ' || limited.message())
+  limited = lltargetcleanup..boundedcleanup(owner,selection,target,WORK,BYTES,WORK,BYTES,1)
+  failures = failures + check(limited.status() <> 'partial' & limited.status() <> 'changed' & limited.status() <> 'keep' & limited.stopreason() == '' & target.identity() = referenceid,'a draft entry limit cannot become work/byte exhaustion: ' || limited.message())
+
+  draft = .lltarget..draft('cleanup.invalid','fixture:cleanup.invalid',0)
+  at = draft.synthetic('unresolved branch cannot enter optional cleanup')
+  body = draft.procedure('main',0,at,'',1)
+  ignored = one(body,'br',.lltarget..operand.symbol('missing'),at)
+  broken = draft.finish()
+  limited = lltargetcleanup..boundedcleanup(reference broken,selection,target,0,0,0,0)
+  failures = failures + check(broken.valid() = 0 & limited.status() == 'invalid' & limited.stopreason() == '' & target.identity() = referenceid,'optional exhaustion cannot admit a malformed source: ' || limited.message())
+  return failures
 
 /** Independent targets: a quiet chain reaches target directly; a cycle keeps
  * its backedge; UNLINKBR retains its binding effect; inversion keeps any

@@ -1,6 +1,9 @@
 /* cREXX License (MIT). Installed library consumer with an explicit provider. */
 options levelb
+import llir
 import llrxasassemble
+import llrxasmachine
+import llrxasrecords
 import lllimits
 import llgraphobserve
 
@@ -102,6 +105,8 @@ main: procedure = .int
   traceinput = 'main() .locals=1' || nl || '.traceevent "A" 6 "K" "S" "s" 0 0 0 0 "" ""' || nl || 'ret 0' || nl
   badtrace = assembler_service.assemble(traceinput as .binary,'trace-invalid.rxas','fixture:trace-invalid',,,,1)
   if badtrace.status() <> 'invalid' | badtrace.output().bytes() <> 0 then do; say 'FAIL|TRACE admission precedes diagnostic omission'; return 1; end
+  bounded_output = .llir..output
+  if boundedcontrol(reference assembler_service,source,deadframe,bounded_output) = 0 then return 1
   fastagain = assembler_service.assemble(source as .binary,'installed-service.rxas','installed:service',,,,1)
   if fastagain.status() <> 'ok' then do; say 'FAIL|fast valid reuse'; return 1; end
   output = fastagain.output(); image = output.chunk(1)
@@ -113,8 +118,8 @@ main: procedure = .int
   path = files[1]; mode = 'wb'; handle = 0; status = 0
   assembler fopen handle,path,mode
   if handle = 0 then return 1
-  do i = 1 to output.chunks()
-    part = output.chunk(i)
+  do i = 1 to bounded_output.chunks()
+    part = bounded_output.chunk(i)
     assembler fwriteb handle,part
     assembler ferror status,handle
     if status <> 0 then leave
@@ -125,3 +130,78 @@ main: procedure = .int
   say 'RXAS_OFF_SERVICE_INSTALLED|PASS'
   say 'RXAS_FAST_SERVICE_INSTALLED|PASS'
   return 0
+
+boundedcontrol: procedure = .int
+  arg service = reference .llrxasassemble..service, source = .string, deadframe = .string, expose encoded = .llir..output
+  same = .int
+  assembler_service = dereference service
+  nl = '0a'x
+  work = 1000000; bytes = 67108864
+  name = 'bounded-service.rxas'; artifact = 'fixture:bounded-service'
+  original = assembler_service.assemble(source as .binary,name,artifact)
+  lowwork = assembler_service.assemblebounded(source as .binary,name,artifact,work,bytes,work,bytes,0,bytes)
+  lowbytes = assembler_service.assemblebounded(source as .binary,name,artifact,work,bytes,work,bytes,work,0)
+  if original.status() \== 'ok' | lowwork.status() \== 'ok' | lowbytes.status() \== 'ok' then do
+    say 'FAIL|zero optional allowance must encode a valid source: ' || lowwork.diagnostic() || ' ' || lowbytes.diagnostic(); return 0
+  end
+  if lowwork.effort() \== 'partial-work' | lowbytes.effort() \== 'partial-bytes' then do
+    say 'FAIL|bounded physical refusal must identify work or bytes'; return 0
+  end
+  if lowwork.optimizationwork() <> 0 | lowwork.optimizationbytes() <> 0 | lowwork.optimizationchanges() <> 0 | lowbytes.optimizationwork() <> 0 | lowbytes.optimizationbytes() <> 0 | lowbytes.optimizationchanges() <> 0 then do
+    say 'FAIL|refused physical reservation was spent or applied'; return 0
+  end
+  baseline_output = original.output(); baseline = baseline_output.chunk(1)
+  low_output = lowwork.output(); low_image = low_output.chunk(1)
+  assembler bineq same,baseline,low_image
+  if same = 0 then do; say 'FAIL|zero-work physical image differs from hand input'; return 0; end
+  low_output = lowbytes.output(); low_image = low_output.chunk(1)
+  assembler bineq same,baseline,low_image
+  if same = 0 then do; say 'FAIL|zero-byte physical image differs from hand input'; return 0; end
+
+  /* Instructions following RET have no incoming edge. Both optimized
+   * receipts must retain their deletion and still report the value 42. */
+  edited = source || 'say "UNREACHABLE"' || nl || 'ret 1' || nl
+  strict = assembler_service.assemble(edited as .binary,name,artifact,,,,2)
+  full = assembler_service.assemblebounded(edited as .binary,name,artifact,work,bytes,work,bytes,work,bytes)
+  if strict.status() \== 'ok' | full.status() \== 'ok' | full.effort() \== 'complete' | full.optimizationchanges() < 2 then do
+    say 'FAIL|complete bounded physical optimization: ' || strict.diagnostic() || ' ' || full.diagnostic(); return 0
+  end
+  full_output = full.output(); full_image = full_output.chunk(1)
+  strict_output = strict.output(); strict_image = strict_output.chunk(1)
+  assembler bineq same,strict_image,full_image
+  if same = 0 | strict.usedwork() <> full.usedwork() | strict.usedbytes() <> full.usedbytes() then do
+    say 'FAIL|complete bounded assembly changed image or total accounting'; return 0
+  end
+  cutwork = full.optimizationwork() - 1
+  retained = assembler_service.assemblebounded(edited as .binary,name,artifact,work,bytes,work,bytes,cutwork,bytes)
+  if retained.status() \== 'ok' | retained.effort() \== 'partial-work' | retained.optimizationwork() <> cutwork | retained.optimizationchanges() <> full.optimizationchanges() then do
+    say 'FAIL|late bounded cutoff must retain committed physical edits: ' || retained.diagnostic(); return 0
+  end
+  retained_output = retained.output(); retained_image = retained_output.chunk(1)
+  assembler bineq same,full_image,retained_image
+  if same = 0 then do; say 'FAIL|late physical cutoff altered the committed queue'; return 0; end
+
+  refused = assembler_service.assemblebounded(deadframe as .binary,name,artifact,work,bytes,work,bytes,0,0)
+  if refused.status() \== 'invalid' | refused.output().bytes() <> 0 | refused.effort() \== '' then do
+    say 'FAIL|optional cutoff must not turn invalid original metadata into an image'; return 0
+  end
+  refused = assembler_service.assemblebounded(source as .binary,name,artifact,work,bytes,1,bytes,0,0)
+  if refused.status() \== 'limit' | refused.output().bytes() <> 0 | refused.effort() \== '' then do
+    say 'FAIL|optional cutoff must not bypass a mandatory queue limit'; return 0
+  end
+  /* An empty admitted queue can test the ledger without constructing a
+   * synthetic proof or pretending its overspend was a future request. */
+  rows = .llrxasrecords..record[]
+  empty = .llrxasrecords..module(name,artifact,''x as .binary,rows,0,0,'',0,0,0)
+  machine = .llrxasmachine..stream(reference empty,work,bytes)
+  if machine.configureeffort(1,1) = 0 then return 0
+  if machine.prepare() = 0 then return 0
+  if machine.seal() = 0 then return 0
+  if machine.startoptional() = 0 then return 0
+  debit = machine.settlechild(2,0)
+  ended = machine.endoptional()
+  if debit | ended | machine.status() \== 'invalid' | machine.effortwork() <> 0 then do
+    say 'FAIL|child overreport must stay invalid and leave the ledger unchanged'; return 0
+  end
+  assembler move encoded,retained_output
+  return 1

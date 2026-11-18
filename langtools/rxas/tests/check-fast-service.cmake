@@ -172,6 +172,36 @@ string(REPLACE "\r\n" "\n" _out "${_out}")
 if(NOT _status STREQUAL "0" OR NOT _out STREQUAL "42\n" OR NOT _err STREQUAL "")
   message(FATAL_ERROR "All-capability composition changed the independent value 42\n${_status}\n${_out}\n${_err}")
 endif()
+# The research worker shares one cumulative effort grant. The source can
+# always run with zero optional work, and a complete grant matches shared2.
+set(_bounded_high "${_checkpoint_root}/bounded-high.rxbin")
+set(_bounded_low "${_checkpoint_root}/bounded-low.rxbin")
+execute_process(COMMAND ${_worker_command} "${_source}" "${_bounded_high}" bounded2
+  2000000 268435456 1000000 134217728 5000000
+  RESULT_VARIABLE _status OUTPUT_VARIABLE _out ERROR_VARIABLE _err)
+if(NOT _status STREQUAL "0" OR NOT _out MATCHES "SELFASSEMBLE[|]PASS" OR NOT _err STREQUAL "" OR
+    NOT _out MATCHES "SELFASSEMBLE_EFFORT_PHYSICAL[|][^\n]*[|]status=complete" OR
+    NOT _out MATCHES "SELFASSEMBLE_EFFORT_RESULT[|][^\n]*[|]status=complete")
+  message(FATAL_ERROR "Complete optional effort did not qualify\n${_status}\n${_out}\n${_err}")
+endif()
+file(SHA256 "${_bounded_high}" _bounded_high_hash)
+if(NOT _bounded_high_hash STREQUAL _all_combined_hash)
+  message(FATAL_ERROR "Complete optional effort changed the independently checked all-group level-2 image")
+endif()
+execute_process(COMMAND ${_worker_command} "${_source}" "${_bounded_low}" bounded2 0 0 0 0 5000000
+  RESULT_VARIABLE _status OUTPUT_VARIABLE _out ERROR_VARIABLE _err)
+if(NOT _status STREQUAL "0" OR NOT _out MATCHES "SELFASSEMBLE[|]PASS" OR NOT _err STREQUAL "" OR
+    NOT _out MATCHES "SELFASSEMBLE_EFFORT_RICH[|][^\n]*[|]status=partial[|]stop=work[|]edits=0" OR
+    NOT _out MATCHES "SELFASSEMBLE_EFFORT_PHYSICAL[|][^\n]*[|]status=partial-work[|]edits=0[|]grant.work=0[|]grant.bytes=0" OR
+    NOT _out MATCHES "SELFASSEMBLE_EFFORT_RESULT[|][^\n]*[|]status=partial[|]work=0[|]bytes=0")
+  message(FATAL_ERROR "Zero optional effort failed to disclose its two stops\n${_status}\n${_out}\n${_err}")
+endif()
+execute_process(COMMAND "${VM}" --no-autoload "${_bounded_low}"
+  RESULT_VARIABLE _status OUTPUT_VARIABLE _out ERROR_VARIABLE _err)
+string(REPLACE "\r\n" "\n" _out "${_out}")
+if(NOT _status STREQUAL "0" OR NOT _out STREQUAL "42\n" OR NOT _err STREQUAL "")
+  message(FATAL_ERROR "Zero optional effort changed the independent value 42\n${_status}\n${_out}\n${_err}")
+endif()
 # Invalid input remains a real refusal, even with an advisory work threshold.
 file(SHA256 "${_destination}" _before_invalid)
 file(WRITE "${_source}" "main() .locals=0\nmadeup\n")

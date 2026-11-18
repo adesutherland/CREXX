@@ -692,27 +692,46 @@ bindingsteps: procedure = .int
  * @param owner Exact checked source module, never mutated.
  * @param work Elementary whole-module inventory allowance.
  * @param bytes Diagnostic snapshot allowance.
- * @return change: keep when checked, unknown with the exact observer owner,
- * invalid/limit on failure; result always retains the original module.
+ * @param effort Set to 1 to receive only status, diagnostics and usage with
+ * typed effort.work or effort.bytes refusal at the checked allowance gate.
+ * An observation names the exact owner and operation without source text.
+ * @return change with keep when checked, unknown with the exact observer
+ * diagnostic, and invalid or limit on failure. Ordinary requests with a
+ * live owner retain the original module. Effort receipts carry no module.
  */
 codeview: procedure = .lltargetnormalize..change
-  arg owner = reference .lltarget..module, work = 10000000, bytes = 67108864
+  arg owner = reference .lltarget..module, work = 10000000, bytes = 67108864, effort = 0
   resource_debit = .int
   initialwork = work; initialbytes = bytes
   item = .lltarget..record; source = .lltarget..module; i = .int; mask = .int; overlap = .int
   reason = .string; diagnostic = .string
   if <refvalid>(owner) = 0 then return .change.resolved('invalid','normalization.codeview.owner.expired')
   source = dereference owner
-  if source.valid() = 0 then return .change.resolved('invalid',source.error(),source)
+  if source.valid() = 0 then do
+    if effort then return .change.resolved('invalid',source.error())
+    return .change.resolved('invalid',source.error(),source)
+  end
   if (1 > work) | (1 > bytes) then do
+    if effort then do
+      if work < 0 | bytes < 0 then return .change.resolved('invalid','normalization.effort.allowance.invalid')
+      if work = 0 then return .change.resolved('effort.work','normalization.codeview.work')
+      return .change.resolved('effort.bytes','normalization.codeview.bytes')
+    end
     if lllimits..admit('lltargetnormalize.work',work,0,1) = 0 | lllimits..admit('lltargetnormalize.bytes',bytes,0,1) = 0 then return .change.resolved('limit','normalization.budgets.must.be.positive',source)
   end
-  if source.rawtables() then return .change.resolved('unknown','normalization.codeview.raw.table.addresses.unrelocatable',source,,,1,0)
+  if source.rawtables() then do
+    if effort then return .change.resolved('unknown','normalization.codeview.raw.table.addresses.unrelocatable',,,,1,0)
+    return .change.resolved('unknown','normalization.codeview.raw.table.addresses.unrelocatable',source,,,1,0)
+  end
   catalog = .llrxascatalog..catalog(); code = catalog.observationmask('code'); unknown = catalog.observationmask('unknown'); publication = catalog.observationmask('module')
-  if code = 0 | unknown = 0 | publication = 0 then return .change.resolved('invalid','normalization.codeview.catalogue.categories.missing',source)
+  if code = 0 | unknown = 0 | publication = 0 then do
+    if effort then return .change.resolved('invalid','normalization.codeview.catalogue.categories.missing')
+    return .change.resolved('invalid','normalization.codeview.catalogue.categories.missing',source)
+  end
   do i = 1 to source.records()
     resource_debit = 1; if resource_debit < 0 | work < resource_debit - 9223372036854775807 - 1 then do; return .change.resolved('invalid','LL_REPRESENTATION_LIMIT: normalization work balance',source); end; work = work - resource_debit
     if (1 > work) then do
+      if effort then return .change.resolved('effort.work','normalization.codeview.work',,,,initialwork - work - 1,0)
       if lllimits..admit('lltargetnormalize.work',work,0,1) = 0 then return .change.resolved('limit','normalization.codeview.work',source)
     end
     item = source.record(i); if item.kind() <> 'instruction' then iterate
@@ -725,6 +744,15 @@ codeview: procedure = .lltargetnormalize..change
       if overlap <> 0 then reason = 'normalization.codeview.runtime.observer.unavailable'
     end
     if reason = '' then iterate
+    if effort then do
+      /* Record the exact owner and operation without reading or constructing
+       * potentially large source and procedure names before byte admission. */
+      identity = source.identity() as .string; operation = item.id() as .string
+      extent = length(reason) + length(identity) + length(operation) + 82
+      if extent > bytes then return .change.resolved('effort.bytes','normalization.codeview.bytes',,,,initialwork - work,0)
+      diagnostic = reason || '|owner=' || identity || '|operation=' || operation
+      return .change.resolved('unknown',diagnostic,,,,initialwork - work,extent)
+    end
     body = source.body(item.procedureid()); at = item.origin()
     diagnostic = reason || '|module=' || source.name() || '|procedure=' || body.name() || '|operation=' || item.id() || '|source=' || at.filename() || ':' || at.first()
     if ((length(diagnostic) + 64) < 0 | (length(diagnostic) + 64) > bytes) then do
@@ -733,6 +761,7 @@ codeview: procedure = .lltargetnormalize..change
     bytes = lllimits..remaining(lllimits..remaining(bytes,length(diagnostic)),64)
     return .change.resolved('unknown',diagnostic,source,,,initialwork - work,initialbytes - bytes)
   end
+  if effort then return .change.resolved('keep','normalization.codeview.checked',,,,initialwork - work,initialbytes - bytes)
   return .change.resolved('keep','normalization.codeview.checked',source,,,initialwork - work,initialbytes - bytes)
 
 /** A bounded source call/handler inventory rooted in checked main. This proves

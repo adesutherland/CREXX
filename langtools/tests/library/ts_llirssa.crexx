@@ -139,11 +139,17 @@ orderedjoins: procedure = .int
   failures = failures + check(native.constant(mayvalue) = 0 & native.inputs(mayvalue) = 2,'a MAY write retains old plus unknown instead of donating its new value')
   failures = failures + check(native.component(falsestate,native.storage(falsestate,x),1) = nativeone,'proven false guard suppresses a persistent update')
   tiny = .llirssa..persistent(reference index,'fixture.native.limit',1)
-  failures = failures + check(tiny.status() = 'limit' & native.valid(),'persistent refusal preserves the prior complete owner')
+  failures = failures + check(tiny.status() = 'limit' & tiny.effortshortage() = 1 & native.valid(),'persistent work refusal preserves the prior complete owner')
+  bytebound = .llirssa..persistent(reference index,'fixture.native.limit.bytes',1000000,1)
+  failures = failures + check(bytebound.status() = 'limit' & bytebound.effortshortage() = 2,'persistent cache inventory identifies a byte shortage')
+  overflow = .llirssa..persistent(reference index,'fixture.native.limit.overflow',9223372036854775807)
+  refused = overflow.reserve(9223372036854775807)
+  failures = failures + check(refused = 0 & overflow.status() = 'limit' & overflow.effortshortage() = 0,'persistent reservation overflow stays a hard refusal')
   foreign = index
   failures = failures + check(ssa.matches(reference foreign) = 0,'equal copied index is a foreign owner')
   failures = failures + check(native.matches(reference foreign) = 0,'persistent IDs reject a copied index owner')
   index = .llirgraph..index(reference source)
+  failures = failures + check(tiny.effortshortage() = 0,'persistent owner replacement invalidates a shortage receipt')
   failures = failures + check(ssa.matches(reference index) = 0,'replacing bound index expires sparse graph')
   failures = failures + check(ssa.tighten(1,1) & ssa.valid() = 0 & ssa.limitremaining(1,1) = 0,'pure cap tightening grants no stale-owner or checked-query authority')
   caught = 0
@@ -263,7 +269,7 @@ projections: procedure = .int
   failures = failures + check(native.presence(mixeda) = 2 & native.presence(mixedb) = 2 & native.availability(mixeda) = 1 & native.availability(mixedb) = 1,'both mixed-cycle roots fold all real leaves and defined absence')
   failures = failures + check(native.truth(mixeda) = 2 & native.truth(mixedb) = 2 & native.truth(first) = 1 & native.status() = 'ok','demanded truth cycles taint each root and the next root starts fresh')
   limited = native; ignored = limited.tighten(0,0)
-  failures = failures + check(ignored & limited.truth(active) = 2 & limited.status() = 'limit' & native.valid(),'projection refusal publishes unknown and preserves the prior complete owner')
+  failures = failures + check(ignored & limited.truth(active) = 2 & limited.status() = 'limit' & limited.effortshortage() > 0 & native.valid(),'projection allowance refusal publishes unknown and preserves the prior complete owner')
   /* One unary chain crosses the old defensive recursion allowance. NOT is
    * exact three-valued complement; 1025 complements of false are true. Both
    * requests build fresh inventories and use the same immutable tiny index. */
@@ -271,7 +277,7 @@ projections: procedure = .int
   predicate = deep.value('constant',2,31,0,0,0,0,1,0)
   do i = 1 to 1025; predicate = deep.predicate('not',predicate); end
   ignored = deep.freeze(); truth = deep.truth(predicate)
-  failures = failures + check(ignored & truth = 2 & deep.status() = 'limit' & pos('persistent resolution depth',deep.message()) > 0,'strict defensive depth allowance still refuses a complete unary chain')
+  failures = failures + check(ignored & truth = 2 & deep.status() = 'limit' & deep.effortshortage() = 0 & pos('persistent resolution depth',deep.message()) > 0,'strict defensive depth allowance still refuses a complete unary chain')
   policytoken = lllimits..beginpolicy()
   do
     deep = .llirssa..persistent(reference index,'fixture.native.depth.advisory')

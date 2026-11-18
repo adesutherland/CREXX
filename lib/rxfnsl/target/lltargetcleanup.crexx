@@ -1,6 +1,6 @@
 /* cREXX License (MIT). Bounded optional cleanup over checked target owners. */
 options levelb
-namespace lltargetcleanup expose cleanup result
+namespace lltargetcleanup expose cleanup boundedcleanup result effortresult
 import rxfnsb
 import lllimits
 import llgraphobserve
@@ -58,6 +58,50 @@ result: class
     return _work
   usedbytes: method = .int
     return _bytes
+
+/** Scalar bounded receipt. The original is borrowed by the caller and the
+ * replacement, when produced, belongs to the supplied destination. */
+effortresult: class
+  _status = .string
+  _reason = .string
+  _work = .int
+  _bytes = .int
+  _shortage = .string
+  _committed = .int
+  _identity = .int
+  _deliverywork = .int
+  _deliverybytes = .int
+  _workselection = .int
+  *: factory
+    arg status = .string, reason = .string, work = .int, bytes = .int, shortage = '', committed = 0, identity = 0, deliverywork = 0, deliverybytes = 0, selectionwork = 0
+    _status = status; _reason = reason; _work = work; _bytes = bytes
+    _shortage = shortage; _committed = committed; _identity = identity
+    _deliverywork = deliverywork; _deliverybytes = deliverybytes; _workselection = selectionwork
+    return
+  status: method = .string
+    return _status
+  message: method = .string
+    return _reason
+  usedwork: method = .int
+    return _work
+  usedbytes: method = .int
+    return _bytes
+  /** Empty on normal completion and failure. Otherwise 'work' or 'bytes'. */
+  stopreason: method = .string
+    return _shortage
+  committedchanges: method = .int
+    return _committed
+  /** The exact validated original or delivered replacement, zero on failure. */
+  identity: method = .int
+    return _identity
+  usesoriginal: method = .int
+    return _identity <> 0 & _committed = 0
+  deliverywork: method = .int
+    return _deliverywork
+  deliverybytes: method = .int
+    return _deliverybytes
+  selectionwork: method = .int
+    return _workselection
 
 edit: class
   _fields = .object[]
@@ -300,6 +344,13 @@ request: class
   _observerfirstpoint = .int
   _original = .lltarget..module
   _current = .lltarget..module
+  _source = reference .lltarget..module
+  _revision = .int
+  _bounded = .int
+  _shortage = .string
+  _committed = .int
+  _checkpointbytes = .int
+  _selectionwork = .int
   _affected = .string[]
   _status = .string
   _reason = .string
@@ -435,6 +486,110 @@ request: class
       end
     end
     return
+  /** Borrow and admit the exact source and selection before granting optional
+   * work or copying large owner/selection snapshots. */
+  bounded: factory
+    arg owner = reference .lltarget..module, affected = reference .string[], work = .int, bytes = .int, entries = .int, engine = .string, selectionwork = .int
+    _source = owner; _bounded = 1; _worklimit = work; _bytelimit = bytes
+    _entries = entries; _engine = engine
+    _values = 1; _control = 1; _layout = 1; _deadvalues = 1; _copies = 1; _assign = 1
+    _status = 'invalid'; _phase = 'admission'
+    if <refvalid>(owner) = 0 then do; _reason = 'cleanup.owner.expired'; return; end
+    source = dereference owner
+    if source.valid() = 0 then do; _reason = source.error(); return; end
+    _revision = source.identity()
+    if engine \== 'current' & engine \== 'ssa' then do; _reason = 'cleanup.engine.invalid'; return; end
+    if work < 0 | bytes < 0 | entries < 1 | selectionwork < 1 then do; _reason = 'cleanup.allowance.invalid'; return; end
+    if <refvalid>(affected) = 0 then do; _reason = 'cleanup.affected.expired'; return; end
+    selected = dereference affected
+    if selected[0] = 0 then do; _status = 'ok'; return; end
+    bodies = source.procedures()
+    do i = 1 to selected[0]
+      width = <blen>(selected[i] as .binary)
+      if width < 0 | width > 9223372036854775805 then do; _reason = 'LL_REPRESENTATION_LIMIT: cleanup selection'; return; end
+      if width > selectionwork then do; _status = 'limit'; _reason = 'cleanup.affected.admission.work'; return; end
+      selectionwork = selectionwork - width; _selectionwork = _selectionwork + width
+      if bodies > selectionwork <idiv> (width + 2) then do; _status = 'limit'; _reason = 'cleanup.affected.admission.work'; return; end
+      fee = bodies * (width + 2)
+      selectionwork = selectionwork - fee; _selectionwork = _selectionwork + fee
+      if source.procedureid(selected[i]) < 2 then do; _reason = 'cleanup.affected.procedure.invalid'; return; end
+    end
+    _status = 'ok'
+    return
+  /** Checked envelope for a borrowed original target copy. Match the
+   * draft arena and validation envelopes, allowing every row table scratch. */
+  snapshotextent: method = .int
+    arg owner = reference .lltarget..module
+    source = dereference owner; graph_ref = source.ir(); graph = dereference graph_ref
+    capacity = graph.capacity()
+    if capacity < 0 | capacity > 9223372036854775807 - 4096 then return -1
+    capacity = capacity + 4096
+    rows = graph.operations()
+    if rows < 0 | rows > (9223372036854775807 - capacity) <idiv> 768 then return -1
+    capacity = capacity + rows * 768
+    rows = graph.blocks()
+    if rows < 0 | rows > (9223372036854775807 - capacity) <idiv> 256 then return -1
+    capacity = capacity + rows * 256
+    rows = graph.functions()
+    if rows < 0 | rows > (9223372036854775807 - capacity) <idiv> 128 then return -1
+    capacity = capacity + rows * 128
+    payload = graph.bytes()
+    if payload < 0 | payload > (9223372036854775807 - capacity) <idiv> 16 then return -1
+    return capacity + payload * 16
+  preparebounded: method = .int
+    arg affected = reference .string[]
+    _phase = 'setup'
+    selected = dereference affected
+    if selected[0] > 9223372036854775807 <idiv> 8 then return stop('LL_REPRESENTATION_LIMIT: cleanup selection','invalid')
+    if charge(selected[0],selected[0] * 8) = 0 then return 0
+    do i = 1 to selected[0]
+      bytes = <blen>(selected[i] as .binary)
+      if charge(bytes,bytes) = 0 then return 0
+    end
+    capacity = snapshotextent(_source)
+    if capacity < 0 then return stop('LL_REPRESENTATION_LIMIT: cleanup snapshot','invalid')
+    if charge(capacity <idiv> 64 + 1,capacity) = 0 then return 0
+    original_ref = _source; original = dereference original_ref
+    _affected = selected; _current = original
+    return 1
+  effortstop: method = .int
+    arg metric = .string, reason = .string
+    _shortage = metric; _status = 'partial'; _reason = reason
+    return 0
+  notephase: method = .void
+    _reason = 'cleanup.phase=' || _phase || '|render=' || _renderround || ': ' || _reason
+    return
+  runbounded: method = .lltargetcleanup..effortresult
+    arg affected = reference .string[], expose destination = .lltarget..module, deliverywork = .int, deliverybytes = .int
+    if _status <> 'ok' then return .effortresult(_status,_reason,_work,_bytes,,,,,,_selectionwork)
+    if deliverywork < 0 | deliverybytes < 0 then return .effortresult('invalid','cleanup.delivery.allowance.invalid',0,0,,,,,,_selectionwork)
+    deliverref = reference destination
+    if _source <refsame> deliverref then return .effortresult('invalid','cleanup.delivery.aliases.source',0,0,,,,,,_selectionwork)
+    selected = dereference affected
+    if selected[0] = 0 then return .effortresult('keep','cleanup.no.change',0,0,,0,_revision)
+    token = lllimits..beginpolicy(0)
+    do
+      if preparebounded(affected) then call runpasses()
+      else call notephase()
+    on signal as problem
+      call lllimits..endpolicy(token)
+      call rxfnsb..signalrelay(problem)
+      return .effortresult('unknown','cleanup.interrupted',_worklimit,_bytelimit,,,,,,_selectionwork)
+    end
+    call lllimits..endpolicy(token)
+    if _status <> 'changed' & _status <> 'keep' & _status <> 'partial' then return .effortresult(_status,_reason,_work,_bytes,,,,,,_selectionwork)
+    if <refvalid>(_source) = 0 then return .effortresult('invalid','cleanup.owner.expired',_work,_bytes,,,,,,_selectionwork)
+    original_ref = _source; source = dereference original_ref
+    if source.identity() <> _revision then return .effortresult('invalid','cleanup.owner.stale',_work,_bytes,,,,,,_selectionwork)
+    if _committed = 0 then return .effortresult(_status,_reason,_work,_bytes,_shortage,0,_revision,,,_selectionwork)
+    copywork = _checkpointbytes <idiv> 64 + 1
+    if copywork > deliverywork | _checkpointbytes > deliverybytes then return .effortresult('limit','cleanup.delivery.allowance',_work,_bytes,,,,,,_selectionwork)
+    identity = _current.identity()
+    /* The only mandatory target copy. Build the scalar receipt first so an
+     * allocation failure there cannot publish the replacement prematurely. */
+    answer = .effortresult(_status,_reason,_work,_bytes,_shortage,_committed,identity,copywork,_checkpointbytes,_selectionwork)
+    destination = _current
+    return answer
   observe: method = .void
     arg observer = reference .llgraphobserve..session
     if <refvalid>(observer) = 0 then return
@@ -509,11 +664,14 @@ request: class
       status = factstatus()
       pendingwork = _flow.usedwork(); pendingbytes = _flow.usedbytes()
       if _ssaready then do
-        if _sparse.usedwork() < 0 | _sparse.usedbytes() < 0 | _sparse.usedwork() > 9223372036854775807 - pendingwork | _sparse.usedbytes() > 9223372036854775807 - pendingbytes then return stop('LL_REPRESENTATION_LIMIT: cleanup flow usage','invalid')
+        if pendingwork < 0 | pendingbytes < 0 | _sparse.usedwork() < 0 | _sparse.usedbytes() < 0 | _sparse.usedwork() > 9223372036854775807 - pendingwork | _sparse.usedbytes() > 9223372036854775807 - pendingbytes then do
+          _status = 'invalid'; _reason = 'LL_REPRESENTATION_LIMIT: cleanup flow usage'; return 0
+        end
         pendingwork = pendingwork + _sparse.usedwork(); pendingbytes = pendingbytes + _sparse.usedbytes()
       end
       flowwork = pendingwork - _flowwork; flowbytes = max(0,pendingbytes - _flowbytes)
       if (_work < 0 | flowwork < 0 | flowwork > (9223372036854775807 - _work) | _work + flowwork > _worklimit) | (_bytes < 0 | flowbytes < 0 | flowbytes > (9223372036854775807 - _bytes) | _bytes + flowbytes > _bytelimit) then do
+        if _bounded then do; _status = 'invalid'; _reason = 'cleanup.flow.accounting'; return 0; end
         if lllimits..admit('lltargetcleanup.work',_worklimit,_work,flowwork) = 0 | lllimits..admit('lltargetcleanup.bytes',_bytelimit,_bytes,flowbytes) = 0 then do
           _status = 'limit'; _reason = 'cleanup.flow.accounting'; return 0
         end
@@ -530,6 +688,13 @@ request: class
       if status <> 'ok' then return stop(factmessage(),status)
     end
     if (_work < 0 | work < 0 | work > (9223372036854775807 - _work) | _work + work > _worklimit) | (_bytes < 0 | bytes < 0 | bytes > (9223372036854775807 - _bytes) | _bytes + bytes > _bytelimit) then do
+      if _bounded then do
+        if _work < 0 | work < 0 | work > 9223372036854775807 - _work | _bytes < 0 | bytes < 0 | bytes > 9223372036854775807 - _bytes then do
+          _status = 'invalid'; _reason = 'LL_REPRESENTATION_LIMIT: cleanup debit'; return 0
+        end
+        if work > _worklimit - _work then return effortstop('work','cleanup.work.allowance')
+        return effortstop('bytes','cleanup.bytes.allowance')
+      end
       if lllimits..admit('lltargetcleanup.work',_worklimit,_work,work) = 0 | lllimits..admit('lltargetcleanup.bytes',_bytelimit,_bytes,bytes) = 0 then do
         _status = 'limit'; _reason = 'cleanup.work.or.bytes'; return 0
       end
@@ -546,6 +711,13 @@ request: class
       _flowready = 2
     end
     return 1
+  account: method = .int
+    arg work = .int, bytes = .int
+    if _bounded then do
+      if _flowready = 2 then do; if charge(0) = 0 then return 0; end
+      if work < 0 | bytes < 0 | work > _worklimit - _work | bytes > _bytelimit - _bytes then return stop('cleanup.child.accounting','invalid')
+    end
+    return charge(work,bytes)
   stop: method = .int
     arg reason = .string, status = 'unknown'
     if _status = 'ok' & _flowready = 2 then do; if charge(0) = 0 then return 0; end
@@ -699,12 +871,12 @@ request: class
     else _profile = .lltargettransfer..profile(reference _current,lllimits..remaining(_worklimit,_work),lllimits..remaining(_bytelimit,_bytes))
     status = _profile.status()
     if _observing then call observerusage('subset.profile',_profile.usedwork(),_profile.usedbytes())
-    if charge(_profile.usedwork(),_profile.usedbytes()) = 0 then return 0
+    if account(_profile.usedwork(),_profile.usedbytes()) = 0 then return 0
     if status <> 'ok' then return stop(_profile.message(),_profile.status())
     _cfg = .lltargetcfg..graph(reference _current,reference _profile,lllimits..remaining(_worklimit,_work),lllimits..remaining(_bytelimit,_bytes))
     status = _cfg.status()
     if _observing then call observerusage('subset.cfg',_cfg.usedwork(),_cfg.usedbytes())
-    if charge(_cfg.usedwork(),_cfg.usedbytes()) = 0 then return 0
+    if account(_cfg.usedwork(),_cfg.usedbytes()) = 0 then return 0
     if status <> 'ok' then return stop(_cfg.message(),_cfg.status())
     _flow = .lltargetflow..analysis.contracts(reference _current,reference _profile,reference _cfg,0,lllimits..remaining(_worklimit,_work),lllimits..remaining(_bytelimit,_bytes))
     if _observing then call observerflow()
@@ -842,25 +1014,25 @@ request: class
       do i = 1 to functions[0]
         fact = _ssaownership[functions[i]]
         if _windowfacts.ownership(functions[i],fact) = 0 then do
-          if charge(_windowfacts.usedwork(),_windowfacts.usedbytes()) = 0 then return 0
+          if account(_windowfacts.usedwork(),_windowfacts.usedbytes()) = 0 then return 0
           return stop(_windowfacts.message(),_windowfacts.status())
         end
       end
       do i = 1 to operations[0]
         if _windowfacts.requestwindow(operations[i]) = 0 then do
-          if charge(_windowfacts.usedwork(),_windowfacts.usedbytes()) = 0 then return 0
+          if account(_windowfacts.usedwork(),_windowfacts.usedbytes()) = 0 then return 0
           return stop(_windowfacts.message(),_windowfacts.status())
         end
       end
       prepared = _windowfacts.prepare()
-      if charge(_windowfacts.usedwork(),_windowfacts.usedbytes()) = 0 then return 0
+      if account(_windowfacts.usedwork(),_windowfacts.usedbytes()) = 0 then return 0
       if prepared = 0 then return stop(_windowfacts.message(),_windowfacts.status())
       _windowready = 1
       do i = 1 to operations[0]
         beforework = _windowfacts.usedwork(); beforebytes = _windowfacts.usedbytes()
         if _windowfacts.limitremaining(lllimits..remaining(_worklimit,_work),lllimits..remaining(_bytelimit,_bytes)) = 0 then return stop(_windowfacts.message(),_windowfacts.status())
         _windowcounts[operations[i]] = _windowfacts.windowcount(operations[i])
-        if charge(_windowfacts.usedwork() - beforework,_windowfacts.usedbytes() - beforebytes) = 0 then return 0
+        if account(_windowfacts.usedwork() - beforework,_windowfacts.usedbytes() - beforebytes) = 0 then return 0
         if _windowfacts.status() <> 'ok' then return stop(_windowfacts.message(),_windowfacts.status())
       end
     end
@@ -1305,7 +1477,7 @@ request: class
       if settle() = 0 then return 0
       fact = _profile.handlereffects(f,lllimits..remaining(_worklimit,_work),lllimits..remaining(_bytelimit,_bytes))
       state = fact.status()
-      if charge(fact.usedwork(),fact.usedbytes()) = 0 then return 0
+      if account(fact.usedwork(),fact.usedbytes()) = 0 then return 0
       if state == 'limit' | state == 'invalid' then return stop(fact.reason(),state)
       if fact.valid() = 0 then return stop('cleanup.handlers.owner.stale','invalid')
       if charge(body.locals() + fact.rows() + 1,body.locals() * 24) = 0 then return 0
@@ -2282,7 +2454,10 @@ request: class
             part = catalog.componentmask('attributes'); assembler ior mask,mask,part
           end
           body = _current.body(f)
-          if charge(body.locals() * (width + 2) + 1) = 0 then return 0
+          scanwork = body.locals() * (width + 2) + 1
+          /* Access owns the active grant throughout this bounded phase. */
+          if _bounded then do; if _access.spend(scanwork) = 0 then return livefailed(); end
+          else if charge(scanwork) = 0 then return 0
           do j = 0 to body.locals() - 1
             d = _frames[f].domain(j)
             if d > 0 then do
@@ -2366,15 +2541,15 @@ request: class
       end
     end
     ignored = _access.seal()
-    if charge(_access.usedwork(),_access.usedbytes()) = 0 then return 0
+    if account(_access.usedwork(),_access.usedbytes()) = 0 then return 0
     if _access.valid() = 0 then return stop(_access.message(),_access.status())
     _readcensus = .llirgraph..readcensus(indexref,reference _access,lllimits..remaining(_worklimit,_work),lllimits..remaining(_bytelimit,_bytes))
     censusstate = _readcensus.status()
-    if charge(_readcensus.usedwork(),_readcensus.usedbytes()) = 0 then return 0
+    if account(_readcensus.usedwork(),_readcensus.usedbytes()) = 0 then return 0
     if censusstate <> 'ok' then return stop(_readcensus.message(),censusstate)
     _live = index.accessliveness(reference _access,lllimits..remaining(_worklimit,_work),lllimits..remaining(_bytelimit,_bytes))
     if _observing then call observerlive()
-    if charge(_live.usedwork(),_live.usedbytes()) = 0 then return 0
+    if account(_live.usedwork(),_live.usedbytes()) = 0 then return 0
     if _live.valid() = 0 then return stop(_live.message(),_live.status())
     return settle()
   /** Pay the actual duplicate-search frontier in the same access owner as
@@ -2408,7 +2583,7 @@ request: class
     return 1
   livefailed: method = .int
     /* Refusal retains the child owner's already consumed work/reservations. */
-    if charge(_access.usedwork(),_access.usedbytes()) = 0 then return 0
+    if account(_access.usedwork(),_access.usedbytes()) = 0 then return 0
     return stop(_access.message(),_access.status())
   wholedefinition: method = .int
     arg item = .lltarget..record, ordinal = .int, requested = 0
@@ -3071,7 +3246,7 @@ request: class
       if leftwork < 0 then do
         if initialwork > 9223372036854775807 + leftwork then return stop('LL_REPRESENTATION_LIMIT: cleanup assignment work','invalid')
       end
-      if charge(initialwork - leftwork,kernel.usedbytes()) = 0 then return 0
+      if account(initialwork - leftwork,kernel.usedbytes()) = 0 then return 0
       if allocated.valid() = 0 then return stop(allocated.error())
       if allocated.resets() <> 0 then return stop('cleanup.assignment.scalar.reset.unexpected')
       do j = 0 to body.locals() - 1
@@ -3337,29 +3512,54 @@ request: class
     end
     candidate = draft.finish()
     if _observing then call observerusage('render.' || _renderround || '.reserved.or.debited',draft.usedwork(),draft.usedbytes())
-    if charge(draft.usedwork(),draft.usedbytes()) = 0 then return 0
+    if account(draft.usedwork(),draft.usedbytes()) = 0 then return 0
     if candidate.valid() = 0 then do
       failure = candidate.error(); status = 'invalid'
-      if pos('LL_RESOURCE_LIMIT',failure) > 0 then status = 'limit'
+      if _bounded then status = candidate.status()
+      else if pos('LL_RESOURCE_LIMIT',failure) > 0 then status = 'limit'
       return stop('cleanup.' || _phase || '.render.' || _renderround || ': ' || failure,status)
     end
-    _current = candidate; return 1
+    if _bounded then do
+      capacity = draft.usedbytes()
+      if charge(capacity <idiv> 64 + 1,capacity) = 0 then return 0
+      _checkpointbytes = capacity
+    end
+    _current = candidate; _committed = _changes
+    return 1
   run: method = .lltargetcleanup..result
-    watermark = .int; branchmark = .int; reconsider = 0; materializedchanges = 0
+    call runpasses()
+    if _status = 'changed' then return .result(_status,_reason,_current,_work,_bytes)
+    return .result(_status,_reason,_original,_work,_bytes)
+  runpasses: method = .void
+    watermark = .int; branchmark = .int; reconsider = 0
     refine = _values | _control
-    if _status <> 'ok' then return .result(_status,_reason,_original,_work,_bytes)
-    if _affected[0] = 0 then return .result('keep','cleanup.no.change',_original,_work,_bytes)
+    if _status <> 'ok' then return
+    if _affected[0] = 0 then do; _status = 'keep'; _reason = 'cleanup.no.change'; return; end
     /* Executable/module observation is a real edit boundary, separate from
      * reference creation and per-root lifetime obligations. */
-    context = lltargetnormalize..codeview(reference _current,lllimits..remaining(_worklimit,_work),lllimits..remaining(_bytelimit,_bytes))
-    if charge(context.reservedwork(),context.reservedbytes()) = 0 then return .result(_status,_reason,_original,_work,_bytes)
-    if context.status() = 'unknown' then return .result('keep',context.message(),_original,_work,_bytes)
-    if context.status() <> 'keep' then return .result(context.status(),context.message(),_original,_work,_bytes)
+    if _bounded then _phase = 'codeview'
+    context = lltargetnormalize..codeview(reference _current,lllimits..remaining(_worklimit,_work),lllimits..remaining(_bytelimit,_bytes),_bounded)
+    if account(context.reservedwork(),context.reservedbytes()) = 0 then do
+      if _bounded then call notephase()
+      return
+    end
+    status = context.status()
+    if status == 'effort.work' | status == 'effort.bytes' then do
+      metric = 'work'; if status == 'effort.bytes' then metric = 'bytes'
+      ignored = effortstop(metric,context.message())
+      call notephase()
+      return
+    end
+    if status <> 'keep' then do
+      _status = status; _reason = context.message()
+      if status = 'unknown' then _status = 'keep'
+      return
+    end
     do
       do 1
         _phase = 'initial.facts'
         if facts() = 0 then leave
-        if _values + _control + _layout + _deadvalues + _copies + _assign = 0 then return .result('keep','cleanup.analysis.only',_original,_work,_bytes)
+        if _values + _control + _layout + _deadvalues + _copies + _assign = 0 then do; _status = 'keep'; _reason = 'cleanup.analysis.only'; return; end
         _phase = 'components'; watermark = _changes
         if _control then do; if prune() = 0 then leave; end
         if _values then do
@@ -3379,7 +3579,6 @@ request: class
          * against this checked conservative CFG; materialize it only once. */
         if _changes <> watermark & refine then do
           if render() = 0 then leave
-          materializedchanges = _changes
           if facts() = 0 then leave
         end
         _phase = 'results'
@@ -3397,7 +3596,6 @@ request: class
             if _deadvalues then do; if dead() = 0 then leave; end
             if emptymaps(_control) = 0 then leave
             if render() = 0 then leave
-            materializedchanges = _changes
             if facts(0) = 0 then leave
           end
         end
@@ -3419,15 +3617,16 @@ request: class
         if emptymaps(_control) = 0 then leave
         if _assign then do; if assignment() = 0 then leave; end
         if _layout then do; if layout() = 0 then leave; end
-        if _changes <> materializedchanges then do; if render() = 0 then leave; end
-        if _changes = 0 then return .result('keep','cleanup.no.change',_original,_work,_bytes)
-        return .result('changed','cleanup.checked',_current,_work,_bytes)
+        if _changes <> _committed then do; if render() = 0 then leave; end
+        if _changes = 0 then do; _status = 'keep'; _reason = 'cleanup.no.change'; return; end
+        _status = 'changed'; _reason = 'cleanup.checked'; return
       end
-      return .result(_status,'cleanup.phase=' || _phase || '|render=' || _renderround || ': ' || _reason,_original,_work,_bytes)
+      call notephase()
     on signal error, syntax as problem
-      return .result('unknown','cleanup.failed|phase=' || _phase || '|render=' || _renderround || ': ' || problem.name() || ': ' || problem.message(),_original,_worklimit,_bytelimit)
+      _status = 'unknown'; _reason = 'cleanup.failed|phase=' || _phase || '|render=' || _renderround || ': ' || problem.name() || ': ' || problem.message()
+      _work = _worklimit; _bytes = _bytelimit
     end
-  return .result('unknown','cleanup.no.result',_original,_worklimit,_bytelimit)
+    return
 
 /** Optional, bounded cleanup over exact validated target owners. The caller
  * names affected procedures and debits returned work/bytes even on refusal.
@@ -3447,3 +3646,21 @@ cleanup: procedure = .lltargetcleanup..result
     else request = .request(owner,affected,work,bytes,entries,,0,engine,capabilities)
   end
   return request.run()
+
+/** Research entry for bounded all-group cleanup of an exact validated target.
+ * @param owner Borrowed original target, never modified by cleanup.
+ * @param affected Borrowed names admitted before optional effort.
+ * @param destination Separate owner receiving one complete replacement.
+ * @param work Cumulative optional work, which may be zero.
+ * @param bytes Cumulative logical optional bytes, which may be zero.
+ * @param deliverywork Mandatory work allowance for owning a replacement.
+ * @param deliverybytes Mandatory logical byte allowance for owning it.
+ * @param entries Hard target entry bound.
+ * @param engine Current or SSA analysis.
+ * @param selectionwork Mandatory selected-name admission allowance.
+ * @return A scalar receipt. Keep, partial with no edits and failure leave
+ * destination untouched. Consumers separately admit encoding/publication. */
+boundedcleanup: procedure = .lltargetcleanup..effortresult
+  arg owner = reference .lltarget..module, affected = reference .string[], expose destination = .lltarget..module, work = .int, bytes = .int, deliverywork = .int, deliverybytes = .int, entries = 1000000, engine = 'current', selectionwork = 1000000
+  request = .request.bounded(owner,affected,work,bytes,entries,engine,selectionwork)
+  return request.runbounded(affected,destination,deliverywork,deliverybytes)

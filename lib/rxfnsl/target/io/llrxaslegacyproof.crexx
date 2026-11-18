@@ -1062,6 +1062,7 @@ session: class
     if held.complete() = 0 then return 0
     i = .int; b = .int; ordinal = .int; rowid = .int; point = .int; operationid = .int; edgeid = .int; target = .int; arity = .int; value = .int; ignored = .int
     recovery = .int; resuming = .int; inputs = .int[]
+    if machine.checkeffort(1,1) = 0 then return fail(machine.status(),machine.message())
     _versions = .llirssa..persistent(_index,'rxas.legacy.physical.v1',machine.remainingwork(),machine.remainingbytes())
     _versionsready = 1
     if settle() = 0 then return 0
@@ -1209,11 +1210,17 @@ session: class
     work = versions.usedwork(); bytes = versions.usedbytes()
     if work < _versionwork | bytes < _versionbytes then return fail('invalid','LL_RXAS_LEGACY_PROOF: child ledger')
     machine = dereference _stream
-    accepted = machine.spend(work - _versionwork,bytes - _versionbytes)
+    accepted = machine.settlechild(work - _versionwork,bytes - _versionbytes)
     _versionwork = work; _versionbytes = bytes
     if accepted = 0 then return fail(machine.status(),machine.message())
     childstatus = versions.status()
-    if (childstatus == 'invalid' | childstatus == 'limit') then return fail(versions.status(),versions.message())
+    if childstatus == 'limit' then do
+      if machine.bounded() then do
+        if machine.acceptchildshortage(versions.effortshortage(),versions.message()) then return fail(machine.status(),machine.message())
+      end
+      return fail(childstatus,versions.message())
+    end
+    if childstatus == 'invalid' then return fail(childstatus,versions.message())
     return 1
   tighten: method = .int
     if _versionsready = 0 then return 0
@@ -3187,7 +3194,7 @@ session: class
     _loops = .llirgraph..cycles(_index,machine.remainingwork(),machine.remainingbytes())
     loops_ref = reference _loops; loops = dereference loops_ref
     call loops.run()
-    accepted = machine.spend(loops.usedwork(),loops.usedbytes())
+    accepted = machine.settlechild(loops.usedwork(),loops.usedbytes())
     if accepted = 0 then return fail(machine.status(),machine.message())
     if loops.status() <> 'ok' then return fail(loops.status(),loops.message())
     _loopsready = 1

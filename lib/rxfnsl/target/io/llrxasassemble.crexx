@@ -26,6 +26,8 @@ result: class
   _output = .llir..output
   _optwork = .int
   _optbytes = .int
+  _workeffort = .string
+  _workchanges = .int
   *: factory
     arg status = .string, message = .string, offset = .int, work = .int, bytes = .int, ?image = .binary, optwork = 0, optbytes = 0
     chunks = .binary[]; origins = .int[]
@@ -73,6 +75,26 @@ result: class
     return _optbytes
   output: method = .llir..output
     return _output
+  bounded: factory
+    arg work = .int, bytes = .int, image = .binary, optwork = .int, optbytes = .int, effort = .string, changes = .int
+    chunks = .binary[]; origins = .int[]; extent = 0
+    _status = 'invalid'
+    if work < 0 | bytes < 0 | optwork < 0 | optbytes < 0 then _message = 'LL_REPRESENTATION_LIMIT: negative assembly usage'
+    else do
+      _work = work; _bytes = bytes; _optwork = optwork; _optbytes = optbytes
+      if optwork > 9223372036854775807 - work | optbytes > 9223372036854775807 - bytes then
+        _message = 'LL_REPRESENTATION_LIMIT: assembly result ledger overflow'
+      else do
+        _status = 'ok'; _workeffort = effort; _workchanges = changes
+        chunks[1] = image; origins[1] = 0; extent = <blen>(image)
+      end
+    end
+    _output = .llir..output(chunks,origins,extent,_message)
+    return
+  effort: method = .string
+    return _workeffort
+  optimizationchanges: method = .int
+    return _workchanges
 
 /* One monotonic owner, shared by all buffers and symbol tables. A refused
  * frontier never allocates, retries, resets fuel or publishes partial bytes. */
@@ -288,6 +310,36 @@ service: class
     request = .binding(physical,work,bytes,level,optwork,optbytes)
     if ?observer then ignored = request.observe(observer)
     return request.assemble()
+  /** Explicit bounded level 2 for the research worker. `work/bytes` cover
+   * ordinary physical assembly, `queuework/queuebytes` cover the mandatory
+   * numeric queue, and `optwork/optbytes` are the remaining optional grant. */
+  assemblebounded: method = .llrxasassemble..result
+    arg source = .binary, name = .string, artifact = .string, work = .int, bytes = .int, queuework = .int, queuebytes = .int, optwork = .int, optbytes = .int, ?limits = .lllimits..policy, ?observer = reference .llgraphobserve..session
+    if work < 1 | bytes < 1 | queuework < 1 | queuebytes < 1 | optwork < 0 | optbytes < 0 then
+      return .result('invalid','LL_RXAS_FAST: invalid bounded assembly allowances',0,0,0)
+    physical = .llrxasrecords..module; assembled = .llrxasassemble..result
+    token = lllimits..beginpolicy(0)
+    do
+      readerref = reference _reader; reader = dereference readerref
+      if ?limits then physical = reader.records(source,name,artifact,limits,1000000,bytes,work)
+      else physical = reader.records(source,name,artifact,,1000000,bytes,work)
+      if physical.status() <> 0 then do
+        status = 'invalid'; if physical.status() = 2 then status = 'limit'
+        assembled = .result(status,physical.error(),physical.offset(),physical.usedwork(),physical.usedbytes())
+      end
+      else do
+        request = .binding(physical,work,bytes,2,queuework,queuebytes)
+        call request.configureeffort(optwork,optbytes)
+        if ?observer then ignored = request.observe(observer)
+        assembled = request.assemble()
+      end
+    on signal as problem
+      call lllimits..endpolicy(token)
+      call rxfnsb..signalrelay(problem)
+      return .result('invalid','LL_RXAS_FAST: interrupted bounded assembly',0,0,0)
+    end
+    call lllimits..endpolicy(token)
+    return assembled
 
 /* Physical binding has one source inventory and one emission pass. Shared
  * declarations may have equal addresses; no implicit RET or CFG is invented. */
@@ -337,6 +389,9 @@ binding: class
   _admission = .allowance
   _observer = reference .llgraphobserve..session
   _observerid = .int
+  _workbounded = .int
+  _workeffortwork = .int
+  _workeffortbytes = .int
   *: factory
     arg source = .llrxasrecords..module, work = .int, bytes = .int, level = 0, optwork = 1000000, optbytes = 67108864
     /* VALUE ingress owns this tree; consume it before publishing any view. */
@@ -877,6 +932,12 @@ binding: class
     if _fastready = 0 then return .result(_fuel.status(),_fuel.error(),_fuel.offset(),_fuel.usedwork(),_fuel.usedbytes())
     machine_ref = reference _machine; machine = dereference machine_ref
     state = machine.status()
+    if _workbounded then do
+      image = .binary
+      if state == 'invalid' | state == 'limit' then return boundedresult(state,machine.message(),image)
+      if _fuel.status() \== 'ok' then return boundedresult(_fuel.status(),_fuel.error(),image)
+      return boundedresult('invalid','LL_RXAS_FAST: incomplete bounded assembly',image)
+    end
     if (state == 'invalid' | state == 'limit') then return .result(machine.status(),machine.message(),0,_fuel.usedwork(),_fuel.usedbytes(),,machine.usedwork(),machine.usedbytes())
     return .result(_fuel.status(),_fuel.error(),_fuel.offset(),_fuel.usedwork(),_fuel.usedbytes(),,machine.usedwork(),machine.usedbytes())
 
@@ -885,6 +946,7 @@ binding: class
     do
       _machine = .llrxasmachine..stream(reference _source,_optworklimit,_optbytelimit); _fastready = 1
       machine_ref = reference _machine; machine = dereference machine_ref
+      if _workbounded then do; if machine.configureeffort(_workeffortwork,_workeffortbytes) = 0 then return fastfailure(); end
       if <refvalid>(_observer) then do
         recorder = dereference _observer
         if initialized(recorder) then do
@@ -925,13 +987,31 @@ binding: class
       if _fuel.take(0,reserved) = 0 then return fastfailure()
       if status <> 0 then do
         state = 'invalid'; if status = 2 then state = 'limit'
+        if _workbounded then return boundedresult(state,error,image)
         return .result(state,error,_fuel.offset(),_fuel.usedwork(),_fuel.usedbytes(),,machine.usedwork(),machine.usedbytes())
       end
+      if _workbounded then return boundedresult('ok','',image)
       return .result('ok','',0,_fuel.usedwork(),_fuel.usedbytes(),image,machine.usedwork(),machine.usedbytes())
     on signal as problem
+      if _workbounded then call rxfnsb..signalrelay(problem)
       call _fuel.fail('LL_RXAS_FAST: ' || problem.name() || ': ' || problem.message())
     end
     return fastfailure()
+
+  configureeffort: method = .void
+    arg work = .int, bytes = .int
+    _workbounded = 1; _workeffortwork = work; _workeffortbytes = bytes
+    return
+
+  boundedresult: method = .llrxasassemble..result
+    arg status = .string, message = .string, expose image = .binary
+    machine_ref = reference _machine; machine = dereference machine_ref
+    work = _fuel.usedwork(); bytes = _fuel.usedbytes(); offset = _fuel.offset()
+    if machine.usedwork() > 9223372036854775807 - work | machine.usedbytes() > 9223372036854775807 - bytes then
+      return .result('invalid','LL_REPRESENTATION_LIMIT: mandatory assembly ledger overflow',offset,work,bytes,,machine.effortwork(),machine.effortbytes())
+    work = work + machine.usedwork(); bytes = bytes + machine.usedbytes()
+    if status \== 'ok' then return .result(status,message,offset,work,bytes,,machine.effortwork(),machine.effortbytes())
+    return .result.bounded(work,bytes,image,machine.effortwork(),machine.effortbytes(),machine.effort(),machine.changes())
 
   /** Decode once into primitive logical coordinates. Literal and declaration
    * IDs remain canonical, while labels/tables have no physical address yet. */

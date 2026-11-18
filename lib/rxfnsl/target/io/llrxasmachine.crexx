@@ -119,6 +119,13 @@ stream: class
   _scope = .string
   _parent = .int
   _counters = .stem
+  _workpolicybounded = .int
+  _workpolicyactive = .int
+  _workpolicyworklimit = .int
+  _workpolicybytelimit = .int
+  _workpolicywork = .int
+  _workpolicybytes = .int
+  _workpolicycut = .string
   *: factory
     arg source = reference .llrxasrecords..module, work = 1000000, bytes = 67108864
     _source = source; _identity = nextidentity(); _revision = 1
@@ -152,7 +159,7 @@ stream: class
     if (source is .llrxasrecords..module) = 0 then return 0
     return source.valid() & source.identity() = _sourceid
   valid: method = .int
-    return (_status == 'building' | _status == 'ok') & live()
+    return (_status == 'building' | _status == 'ok' | _status == 'effort') & live()
   identity: method = .int
     return _identity
   revision: method = .int
@@ -168,18 +175,30 @@ stream: class
   spend: method = .int
     arg work = .int, bytes = 0
     if (_status \== 'building' & _status \== 'ok') then return 0
+    if _workpolicyactive then do
+      if checkeffort(work,bytes) = 0 then return 0
+      _workpolicywork = _workpolicywork + work; _workpolicybytes = _workpolicybytes + bytes
+      return 1
+    end
     if (_work < 0 | work < 0 | work > (9223372036854775807 - _work) | _work + work > _worklimit) | (_bytes < 0 | bytes < 0 | bytes > (9223372036854775807 - _bytes) | _bytes + bytes > _bytelimit) then do
-      if lllimits..admit('llrxasmachine.work',_worklimit,_work,work) = 0 | lllimits..admit('llrxasmachine.bytes',_bytelimit,_bytes,bytes) = 0 then return fail('limit','LL_RESOURCE_LIMIT: optimizer allowance')
+      if lllimits..admit('llrxasmachine.work',_worklimit,_work,work) = 0 | lllimits..admit('llrxasmachine.bytes',_bytelimit,_bytes,bytes) = 0 then do
+        if _workpolicybounded then return fail('limit','LL_RESOURCE_LIMIT: mandatory numeric queue allowance')
+        return fail('limit','LL_RESOURCE_LIMIT: optimizer allowance')
+      end
     end
     _work = _work + work; _bytes = _bytes + bytes
     return 1
   usedwork: method = .int
+    if _workpolicyactive then return _workpolicywork
     return _work
   usedbytes: method = .int
+    if _workpolicyactive then return _workpolicybytes
     return _bytes
   remainingwork: method = .int
+    if _workpolicyactive then return _workpolicyworklimit - _workpolicywork
     return lllimits..remaining(_worklimit,_work)
   remainingbytes: method = .int
+    if _workpolicyactive then return _workpolicybytelimit - _workpolicybytes
     return lllimits..remaining(_bytelimit,_bytes)
   source: method = reference .llrxasrecords..module
     return _source
@@ -732,7 +751,7 @@ stream: class
     handle = recorder.reserve('phase',_parent,'rxas.legacy',_scope,family,_identity,_revision,0,row as .string,opcode(row))
     call recorder.detail(handle,'record',original(row) as .string)
     if details \== '' then call recorder.detail(handle,'witness',details)
-    call recorder.finish(handle,outcome,_work,_bytes)
+    call recorder.finish(handle,outcome,usedwork(),usedbytes())
     return
   counter: method = .void
     arg name = .string, amount = 1
@@ -754,6 +773,10 @@ stream: class
     if _committing | _sealed = 0 | valid() = 0 then return fail('invalid','LL_RXAS_MACHINE: commit owner')
     if rows < 0 | fields < 0 | metadata < 0 | plans < 0 then return fail('invalid','LL_RXAS_MACHINE: commit dimensions')
     if selected < 1 | selected > _procedures then return fail('invalid','LL_RXAS_MACHINE: commit procedure')
+    if _workpolicyactive then do
+      if rows > 33554431 - _rowcount then return fail('limit','LL_RESOURCE_LIMIT: optimizer row extent')
+      if fields > 89478485 - _fieldcount then return fail('limit','LL_RESOURCE_LIMIT: optimizer field extent')
+    end
     if spend(rows * 3 + fields * 3 + metadata * 2 + plans * (_procedures + 3) + _proctotal[_leader[selected]] * 3,rows * 16 + metadata * 48) = 0 then return 0
     if growrows(_rowcount + rows) = 0 then return 0
     if growfields(_fieldcount + fields) = 0 then return 0
@@ -925,11 +948,70 @@ stream: class
     if status = 'building' then do; status = 'invalid'; message = 'LL_RXAS_MACHINE: queue was not sealed'; end
     if status = 'ok' then do
       if live() = 0 then do; status = 'invalid'; message = 'LL_RXAS_MACHINE_OWNER: source expired or replaced'; end
+      if _workpolicyactive | _committing then do; status = 'invalid'; message = 'LL_RXAS_MACHINE: queue is still being optimized'; end
     end
     if status = 'ok' then do
       status = 'keep'; if _changes then status = 'changed'
     end
     return .llrxasmachine..result(status,message,_work,_bytes,_changes)
+
+  /** Bounded requests use the existing mandatory queue allowance and spend
+   * the independent optional grant only within a checked optimization phase. */
+  configureeffort: method = .int
+    arg work = .int, bytes = .int
+    if _ready | _workpolicybounded | work < 0 | bytes < 0 then return fail('invalid','LL_RXAS_MACHINE: optional allowance configuration')
+    _workpolicybounded = 1; _workpolicyworklimit = work; _workpolicybytelimit = bytes
+    return 1
+  startoptional: method = .int
+    if _workpolicybounded = 0 | _workpolicyactive | _sealed = 0 | _committing | _workpolicycut \== '' then return fail('invalid','LL_RXAS_MACHINE: optional phase entry')
+    if valid() = 0 then return fail('invalid','LL_RXAS_MACHINE_OWNER: optional phase owner')
+    _workpolicyactive = 1
+    return 1
+  endoptional: method = .int
+    if _workpolicyactive = 0 | _committing then return fail('invalid','LL_RXAS_MACHINE: optional phase exit')
+    _workpolicyactive = 0
+    if live() = 0 then return fail('invalid','LL_RXAS_MACHINE_OWNER: optional phase owner')
+    if _status == 'effort' & _workpolicycut \== '' then do; _status = 'ok'; _message = ''; end
+    return _status == 'ok'
+  checkeffort: method = .int
+    arg work = .int, bytes = 0
+    if _workpolicyactive = 0 then return 1
+    if _status \== 'ok' then return 0
+    if work < 0 | bytes < 0 | work > 9223372036854775807 - _workpolicywork | bytes > 9223372036854775807 - _workpolicybytes then
+      return fail('invalid','LL_REPRESENTATION_LIMIT: optimizer optional reservation')
+    if work > _workpolicyworklimit - _workpolicywork then _workpolicycut = 'partial-work'
+    else if bytes > _workpolicybytelimit - _workpolicybytes then _workpolicycut = 'partial-bytes'
+    if _workpolicycut \== '' then return fail('effort','LL_RESOURCE_LIMIT: optional optimizer allowance')
+    return 1
+  /** An already incurred debit must be inside its exact grant. An overrun
+   * cannot be reclassified as a prospective optional shortage. */
+  settlechild: method = .int
+    arg work = .int, bytes = .int
+    if _workpolicyactive then do
+      if work < 0 | bytes < 0 | work > _workpolicyworklimit - _workpolicywork | bytes > _workpolicybytelimit - _workpolicybytes then
+        return fail('invalid','LL_RXAS_MACHINE: child exceeded optional grant')
+    end
+    return spend(work,bytes)
+  /** A child using this exact remaining grant may report a prospective
+   * refusal after settling its actual usage and discarding unfinished proof. */
+  acceptchildshortage: method = .int
+    arg metric = .int, message = .string
+    if _workpolicyactive = 0 | _committing | _status \== 'ok' then return 0
+    if metric = 1 then _workpolicycut = 'partial-work'
+    else if metric = 2 then _workpolicycut = 'partial-bytes'
+    else return 0
+    ignored = fail('effort',message)
+    return 1
+  bounded: method = .int
+    return _workpolicybounded
+  effort: method = .string
+    if _workpolicybounded = 0 then return ''
+    if _workpolicycut == '' then return 'complete'
+    return _workpolicycut
+  effortwork: method = .int
+    return _workpolicywork
+  effortbytes: method = .int
+    return _workpolicybytes
 
 /** Sparse plans retain exact epoch coordinates. Consumers can inspect only
  * original rows until the scheduler validates and commits the complete batch. */
@@ -1016,7 +1098,9 @@ edits: class
     arg opcode = .int, signature = .string, expose banks = .int[], expose values = .int[]
     i = .int; code = .string
     source = dereference _stream
-    if signature <> source.signature(opcode) | length(signature) <> banks[0] | banks[0] <> values[0] then return source.fail('invalid','LL_RXAS_MACHINE: replacement signature')
+    expected = source.signature(opcode)
+    if source.status() \== 'ok' then return 0
+    if signature <> expected | length(signature) <> banks[0] | banks[0] <> values[0] then return source.fail('invalid','LL_RXAS_MACHINE: replacement signature')
     do i = 1 to banks[0]
       code = substr(signature,i,1)
       if code = 'R' & (banks[i] < 0 | banks[i] > 2 | values[i] < 0) then return source.fail('invalid','LL_RXAS_MACHINE: replacement register')
@@ -1649,6 +1733,7 @@ epoch: class
      * arena half the remaining byte allowance, retaining the other half for
      * the explicit immutable publication; no concurrent parent growth can
      * overtake an unsettled arena reservation. */
+    if source.checkeffort(n + _codeblocks + 7 + _efrom[0],2) = 0 then return 0
     extent = source.remainingbytes() <idiv> 2
     if lllimits..allowance(extent) = 0 then return source.fail('limit','LL_RESOURCE_LIMIT: optimizer topology publication')
     schema = machinecontract()
@@ -1718,11 +1803,11 @@ epoch: class
       if ordinal = 0 then call profile.boundary(op,'terminal','none','machine-boundary',blockid as .string)
     end
     ignored = profile.seal()
-    if source.spend(profile.usedwork(),profile.usedbytes()) = 0 then return 0
+    if source.settlechild(profile.usedwork(),profile.usedbytes()) = 0 then return 0
     if ignored = 0 then return source.fail(profile.status(),profile.message())
     _index = .llirgraph..index.typed(reference _ir,reference _profile,source.remainingwork(),source.remainingbytes())
     index_ref = reference _index; index = dereference index_ref; status = index.status()
-    if source.spend(index.usedwork(),index.usedbytes()) = 0 then return 0
+    if source.settlechild(index.usedwork(),index.usedbytes()) = 0 then return 0
     if status <> 'ok' then return source.fail(status,index.message())
     _ready = 2
     call source.counter('epochs')
