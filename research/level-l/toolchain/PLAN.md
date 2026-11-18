@@ -22,9 +22,9 @@ copy proofs on `lltargetsummary` (`59223928`) and `lltargetnormalize`
 (`09a14922`) are complete. Both preserve the rich RXAS, RXBIN and mandatory
 accounting. Those repairs reduced summary build time. Normalize still
 repeated the rich facts build. Keep each input and provider fixed across
-comparison arms. Attribute remaining time to the responsible passes and procedures
-before selecting another repair. Treat nested timers as parts of their parent
-stage.
+comparison arms. After each repair, reprofile the frozen workload and look
+for independent causes in the remaining costs. Attribute elapsed time to the
+responsible passes and procedures. Treat nested timers as parts of their parent stage.
 Use LLVM on comparable input and check the facts or transformations both
 implementations share. Record which language effects the comparison models.
 Identify the owner of each measured fix, whether a shared Level L library,
@@ -134,6 +134,40 @@ frozen inputs. Rich work charges reflect the eliminated validation scans.
 Binding and final target publication now account for most typed read time.
 Keep generic and target checks independently verifiable when investigating
 those costs. The complete generation and generated-worker comparison remain open.
+
+**Packed operand validation — qualified on normalize and original `llirssa`.**
+Target publication traverses checked operand headers in order and reads a
+payload when its role requires the value. Public operand queries still return
+owned bytes. The mixed-operand fixture covers empty, binary and UTF-8 values,
+malformed raw vectors and foreign registers. Strict grants and diagnostic
+order are preserved. Both all-on Release builds retained byte-identical rich
+RXAS and RXBIN, diagnostics and all public work and byte charges.
+
+**Reader storage and handoff — qualified on the same two inputs.** The typed
+and physical readers append the synthetic newline to the owned token stream
+over the original bytes. The compact result constructor moves its ten private
+array arguments into their final fields. The parser and request can each
+transfer a completed result once to a private destination. Earlier snapshots
+stay valid, a refused take preserves its destination and a new successful
+request parse publishes a fresh result. Tests cover canonical rejection,
+strict limits and caller ownership. The isolated reader uses less peak
+memory and both all-on builds preserve register assignments and output.
+
+**Remaining reader cost — in progress.** Measure time inside typed binding
+and final target publication on the same frozen inputs. In binding, distinguish
+operand construction, attribute lookup and insertion, and procedure-local
+label searches. Use observed comparisons and elapsed time to rank the latter
+before selecting a label index. Private parser capture columns remain a
+memory candidate. Retain the matched encoded-operand check as a comparison
+method when separating execution costs from additional validation work.
+
+**Shared IR row initialisation — under investigation.** The IR table grows
+zero-filled binary capacity geometrically. Check whether every supported
+write stays in an occupied row, including across table copies and column-major
+relocation. If so, admitting a fresh row can expose its existing zeros.
+Compare with explicit per-column stores and preserve both layouts, bounds,
+strict resource charges and public mutations. Test across a growth boundary
+and compare matched all-on builds before adopting the shared change.
 
 **Typed handoff — design.** Rich passes exchange typed target modules. The
 driver formats RXAS once before the physical reader constructs records for

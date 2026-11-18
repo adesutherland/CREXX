@@ -720,6 +720,11 @@ and procedure checks on both representations. The general `reader.parse`
 and explicit strict optimisation reads traverse the canonical AST and
 retain its entry and parser-work limits.
 Both routes use the same lexer, directive preflight and target publication.
+The typed and physical readers append their synthetic newline to the owned
+snapshot of the lexer tokens over the original source bytes. Physical
+admission charges the original token count before the append. On success the
+compact parse transfers its owned result from parser to request to binder.
+Ordinary result getters remain independent snapshots.
 The physical module and binder constructors consume their already-private
 record-array/module VALUE inputs into owned fields with MOVE at last use.
 Caller snapshots and factory return ownership remain; failed modules still
@@ -1074,6 +1079,14 @@ against those entries. Missing or foreign-procedure labels refuse publication.
 The index uses the existing target work and validation byte allowances. The
 inline/cold metadata owner continues to validate diagnostic ranges and source
 addresses independently.
+
+Target publication checks each encoded operand vector before reading its
+headers in order. It validates string bytes before checking record shape.
+Instruction shape needs the owning procedure. The later operand pass checks
+register bindings, spellings and the canonical opcode signature. It reads
+payload bytes only for those checks that consume them. Public operand queries
+return an owned slice and retain their existing malformed-vector failures.
+The vector encoding and target validation grants are unchanged.
 
 ### Declared tables in the typed target
 
