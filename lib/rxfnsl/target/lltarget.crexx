@@ -676,16 +676,21 @@ appendrecord: procedure = .int
     if normalsuccessors(opcode) <> -1 then opname = 'rxas.target.control'
   end
   operation = contract.operation(opname)
-  draft = block.operation(operation,at)
+  draft = block.operation(operation,at); ordinal = 0
   if ?constants_ref then do
     constants = dereference constants_ref
     kindconstant = constants.kind(kindindex,kind)
     bodyconstant = constants.number(bodyid)
     opcodeconstant = constants.number(opcode)
     if store.error() <> '' then return 0
-    call draft.attributeconstant('kind',owner,kindconstant)
-    call draft.attributeconstant('body',owner,bodyconstant)
-    call draft.attributeconstant('opcode',owner,opcodeconstant)
+    if constants.managed(owner) then do
+      ordinal = draft.stageattributeconstants(owner,'kind',kindconstant,'body',bodyconstant,'opcode',opcodeconstant,'operands')
+    end
+    if ordinal = 0 then do
+      call draft.attributeconstant('kind',owner,kindconstant)
+      call draft.attributeconstant('body',owner,bodyconstant)
+      call draft.attributeconstant('opcode',owner,opcodeconstant)
+    end
   end
   else do
     call draft.attribute('kind',kind as .binary); call draft.attribute('body',integerbits(bodyid))
@@ -693,7 +698,9 @@ appendrecord: procedure = .int
   end
   bits = pack(fields,owner,fuel_ref)
   if store.error() <> '' then return 0
-  call draft.attribute('operands',bits)
+  attached = 0
+  if ordinal > 0 then attached = draft.attributeat(ordinal,'operands',bits)
+  if attached = 0 then call draft.attribute('operands',bits)
   if ?edges then do i = 1 to edges[0]
     if edges[i] is .llir..block then target = edges[i] as .llir..block
     else do; call store.fail('LL_TARGET_CFG: successor is not a block'); return 0; end

@@ -156,6 +156,24 @@ table: class
     at = offset(row,col)
     <at..u32>(at) _data = number
     return
+  /** Replace a complete four-cell row after checking all values and extents.
+   * Return 0 without writing if the caller must retain individual writes. */
+  replacefour: method = .int
+    arg row = .int, first = .int, second = .int, third = .int, fourth = .int
+    if _width <> 4 | row < 1 | row > _count then return 0
+    if first < 0 | second < 0 | third < 0 | fourth < 0 then return 0
+    if first > 4294967295 | second > 4294967295 | third > 4294967295 | fourth > 4294967295 then return 0
+    stride = 4; at = (row - 1) * 16
+    if _layout = 2 then do
+      stride = _capacity * 4; at = (row - 1) * 4
+    end
+    extent = <blen>(_data); required = at + 3 * stride + 4
+    if required > extent then return 0
+    <at..u32>(at) _data = first
+    <at..u32>(at + stride) _data = second
+    <at..u32>(at + 2 * stride) _data = third
+    <at..u32>(at + 3 * stride) _data = fourth
+    return 1
   add: method = .int
     c = .int
     if _count = 4294967295 then do
@@ -1134,6 +1152,16 @@ arena: class
       when 13 then call _t13.put(row,col,number)
       otherwise call bad('LL_IR_TABLE: unknown table')
     end
+    return
+  /** Fill an admitted attribute row in field order. Scalar fallback retains
+   * the public arena checks and the effects of resumed write failures. */
+  putattributerow: method = .void
+    arg row = .int, op = .int, ordinal = .int, type = .int, constantid = .int
+    if _sealed = 0 & _error == '' then do
+      if _t11.replacefour(row,op,ordinal,type,constantid) then return
+    end
+    call put(11,row,1,op); call put(11,row,2,ordinal)
+    call put(11,row,3,type); call put(11,row,4,constantid)
     return
   add: method = .int
     arg table = .int
@@ -2203,6 +2231,32 @@ opdraft: class
     end
     call store.fail('LL_IR_ATTRIBUTE: unknown attribute ' || name)
     return
+  /** Admit an empty ordered four-field draft, with three existing constants
+   * and a final byte value the caller will construct afterward. Return 4
+   * for that final field, or 0 with no attachments for the named path.
+   * The normal finish still checks every attached constant. */
+  stageattributeconstants: method = .int
+    arg source = reference .llir..arena, first = .string, one = .int, second = .string, two = .int, third = .string, three = .int, last = .string
+    call require()
+    if <refvalid>(source) = 0 | (_owner <refsame> source) = 0 | _present[0] <> 0 then return 0
+    store = dereference _owner; contract = dereference store.contract(); schema = dereference contract.data()
+    if schema.arity(_op,3) <> 4 then return 0
+    if schema.fieldname(_op,3,1) \== first | schema.fieldname(_op,3,2) \== second | schema.fieldname(_op,3,3) \== third | schema.fieldname(_op,3,4) \== last then return 0
+    count = store.count(8)
+    if one < 1 | one > count | two < 1 | two > count | three < 1 | three > count then return 0
+    if store.get(8,one,1) <> schema.fieldtype(_op,3,1) | store.get(8,two,1) <> schema.fieldtype(_op,3,2) | store.get(8,three,1) <> schema.fieldtype(_op,3,3) then return 0
+    _attributeconstants[1] = one; _present[1] = 1
+    _attributeconstants[2] = two; _present[2] = 1
+    _attributeconstants[3] = three; _present[3] = 1
+    return 4
+  /** Attach bytes to a matching vacant field at a known ordinal. */
+  attributeat: method = .int
+    arg ordinal = .int, name = .string, bits = .binary
+    call require(); store = dereference _owner; contract = dereference store.contract(); schema = dereference contract.data()
+    if ordinal < 1 | ordinal > schema.arity(_op,3) then return 0
+    if _present[ordinal] | schema.fieldname(_op,3,ordinal) \== name then return 0
+    _attributes[ordinal] = bits; _present[ordinal] = 1
+    return 1
   /** Append one actual ordered successor; duplicate target blocks are legal.
    * @param target Live block in the draft operation's own function.
    * No graph rows or reservation counters change before finish. */
@@ -2252,7 +2306,7 @@ opdraft: class
           if c = 0 then c = store.constant(type,_attributes[i])
           a = store.add(11)
           if a = 0 then leave
-          call store.put(11,a,1,id); call store.put(11,a,2,i); call store.put(11,a,3,type.id()); call store.put(11,a,4,c)
+          call store.putattributerow(a,id,i,type.id(),c)
         end
       end
     end

@@ -1024,6 +1024,14 @@ no automatic interning or codec-purity assumption; mandatory freeze still checks
 every actual constant and attribute. Record layouts and saved formats are
 unchanged. Framework owners must charge their bounded lookup/storage work.
 
+On a draft with no attributes yet, `stageattributeconstants` checks four
+field names in declaration order and the types of three constants from the
+same arena. On success it attaches those constants and returns the ordinal
+of the fourth field. If the group does not match, it returns zero and leaves
+the draft available for named insertion. `attributeat(ordinal,name,bits)`
+attaches bytes to the matching vacant field. The ordinary `finish()` path
+rechecks the constants and runs the codec for the byte value.
+
 An operation draft produces a view; use `namedresult('value')` to obtain a result
 by its declared name. Read operations in a block with `block.first()` and
 `op.next()` until `op.valid()` is false. Function results currently have one

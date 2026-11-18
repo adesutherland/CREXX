@@ -179,8 +179,13 @@ Computing the checked cell offset in the accessor and selecting a row width
 as an integer each saved a small part of binding in separate controls.
 Within generic operation insertion, creating and depositing the attributes
 took longer than validating the draft fields or appending the operation row.
-Test a typed construction path for the four known fields against ordinary
-insertion, including malformed or missing fields and strict work limits.
+Managed target records now stage the three shared constants together and
+attach the packed operands at the fourth declared field. The IR owner checks
+the field order and types. Final validation and reservations still run for
+each field. Grouping alone had little effect on total reader time. With the
+compact kind IDs enabled it reduced binding and total time on both frozen
+inputs, with byte-identical output and equal public accounting. The measured
+scope is the reader; broader IR producer and full-build checks remain open.
 
 Publication verifies the generic graph once and prepares the target once.
 Reading a target attribute by name resolves its ordinal and follows four
