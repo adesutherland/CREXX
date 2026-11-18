@@ -1,5 +1,31 @@
 # Level L target-toolchain baseline and ordinary optimization
 
+## Current llrxas feasibility work
+
+**Paused for module selection.** The question is how long it takes to build
+a fully optimised assembler and how fast that assembler runs. The proposed
+panel uses all six rich optimisation groups followed by physical level 2
+(`shared2 all`). Only the reader has a baseline at those settings on its
+proposed input. The other two all-on timings are open.
+
+| Proposed module | Purpose |
+|---|---|
+| `llrxasinput` | Short tuning cycle on the 1,079,785-byte inventory reader (SHA-256 prefix `e308eaab`). Profile rich and physical time, repair a measured cost, then repeat on identical input and check output and public accounting. |
+| `lltargettransfer` | Larger scaling check on the current inventory source. Establish its all-on baseline before applying the reader repair. The half-hour target is a selection criterion. |
+| `llirssa` | Independent comparison on the frozen original. Reserve this input for measuring the generated worker. |
+
+After module agreement, use the first two modules and the size and shape of
+the remaining inventory to estimate 64-module preparation time. Report the
+assumptions and uncertainty. The full build remains paused. The earlier
+four-group, physical-level-0 run stopped at 57/64 images.
+
+Full-worker qualification requires all 64 compatible all-on images, a linked
+Gen1 worker and independent execution controls. Measure its first Gen2 job
+by running G0 and Gen1 serially on the same frozen `llirssa`, with matched
+settings, providers and runtime and checkpointing off. Compare the complete
+output and public accounting before reporting speedup. Report generation
+preparation separately. Full two-generation profiling and CIR-BAC03/04 remain open.
+
 ## Current vision and scope
 
 Adrian's current strategic direction is to complete the **Level L research
@@ -33,10 +59,9 @@ explicitly selectable policies over reusable shared algorithms. Standalone
 text cleanup remains a useful API/consumer, rather than a second optimizer
 algorithm. New options and proofs should follow actual performance/code gaps
 in the Level L tools, compilers and assemblers, whose complex language usage
-forms an enduring qualification and profiling corpus. The current increment
-uses explicit rich text cleanup followed by Level L assembly OFF; a unified
-front-door policy is later integration work, without inventing numeric-level
-meaning, changing defaults or claiming that existing O1/O2 run those passes.
+forms an enduring qualification and profiling corpus. The original rich-text increment used Level L assembly OFF after cleanup.
+The current feasibility work selects physical level 2 explicitly after rich
+cleanup. A unified front-door policy remains later integration work.
 
 The completed selected milestone delivers a research RXAS assembler implemented
 in L/B with optimization OFF, including compatible RXBIN 007 output. It reuses
@@ -3219,9 +3244,8 @@ local delivery remain open until their own checks pass.
 
 The earlier full job was cancelled for practical cost, and its reviewed baseline
 was committed before the CIR-BSTEP04 analysis/repair sequence. Completed outputs
-remain comparison inputs, not a completed generation. The explicitly selected
-current Gen1/representative Gen2 execution below follows the qualified shared
-repairs; full two-generation/profile acceptance and BAC03/04 remain open.
+remain comparison inputs. [Current feasibility work](#current-llrxas-feasibility-work)
+owns module selection and the outstanding generation comparison.
 
 **BSTEP03 native retirement fast path — bounded local qualification complete.**
 Adrian selected `VM-FINALIZER-SCAN-01` to remove the native owned-payload scan
@@ -3593,52 +3617,20 @@ order-of-magnitude objective. Adrian has prioritized the generation-two gain
 measurement over another residual-cost probe. The prepared coarse-clock probe
 is not running; it selects no further product repair or deadline policy.
 
-**Stopped four-group execution — coherent Gen1 and representative Gen2 gain cell.**
-The preserved configuration targets one coherent 64-module G1 worker from the
-frozen current-source inventory and qualified G0 closure. CIR-PRACT-01–03 below
-own current execution. The combined stream/tree
-repairs require regenerating thirteen completed outputs containing changed
-layouts; the selected advisory-policy repair adds its actual affected closure.
-Finish the remaining cells with the qualified current producer. The other 31 completed
-outputs are compatibility
-candidates: retain them only after checking exact inputs, settings, metadata and
-namespace closure, and identify them as reused compatible results. Do not mix
-older partial-corpus outputs or describe this incremental worker as an all-64
-same-producer timing run. Preserve the selected rich engine/capabilities,
-the owners' existing work/byte accounting and selected warning policy, original logical names, native VM/providers
-and unique output ownership. Adrian selects bounded parallel production of
-independent modules, beginning with two workers under combined process/host
-memory monitoring. Native tools continue to own linking and the maintained
-independent G controls. The later matched gain measurements remain serial;
-parallel generation elapsed is preparation throughput, not that comparison.
-Schedule concurrency from known peak requirements and host headroom. Large
-modules whose combined known peaks exceed the shared host budget run serially.
-Accumulated system swap growth alone is a diagnostic warning, not evidence of
-current pressure or a child-attributed allocation failure. Keep the scheduler's
-RSS, sustained low-free-memory, missing-metric and wall protections; a guard
-termination never establishes a product refusal or a completed module.
+**Stopped four-group execution.** Preserve the frozen G0 closure and original
+inputs, qualified images, reviewed selection/link recipes and checkpoints.
+The tree/stream changes affected thirteen completed outputs and the advisory
+policy affected its dependency closure. Reuse of an image in this configuration
+requires exact inputs, settings, metadata and namespace compatibility. A guard
+stop leaves the module incomplete.
 
-**Execution order for the stopped four-group configuration.** Finish all previously unbuilt modules first to
-expose outstanding defects before refreshing affected completed modules.
-Record module-local failures/refusals and continue independent cells
-with unchanged settings; never promote partial output. Host protection may
-require recovery before the next cell. Only after that first pass should the
-affected outputs and fresh comparison baseline be rebuilt. The thirty-one
-unchanged completed inputs/settings/inline dependencies passed the tree-only
-compatibility audit. Recheck only dependencies affected by the advisory-policy
-change; no repeat is needed merely to obtain one producer label.
-
-Link the generated G1 worker, check its independent consumer/control behavior,
-then use it on the same frozen original `llirssa` RXAS. Obtain a fresh complete
-packed-G0 result on that exact input with matched settings and compare complete
-output and public accounting before interpreting process-time gain. An unchanged
-retained image does not make its old elapsed measurement a new producer baseline.
-Report generation preparation separately from the generated tool's process time.
-This first Gen2 cell measures the generated tool's gain; it does not complete
-the full 66-module two-generation/profile checkpoint. The other command mains,
-full Gen2 corpus and CIR-BAC03/04 remain open. Actual resource refusal or failure
-remains explicit, without increased caps, stale-generation reuse or a successful
-partial-output claim. External hang protection is not a product deadline policy.
+Keep the existing RSS, sustained pressure, missing-metric and wall protections.
+Global swap growth alone produces a warning. Schedule large module cells from
+their combined measured memory requirements. Preserve logical names, VM,
+providers, work/byte accounting, native linking and independent G controls.
+[Current feasibility work](#current-llrxas-feasibility-work) owns the all-on
+configuration and the representative Gen2 comparison. The other command mains
+and full 66-module two-generation/profile criterion remain open.
 
 **SELFBUILD-CHECKPOINT-01 — selected worker recovery boundary.** A guard stop
 after complete rich cleanup exposed a loss boundary: rendered RXAS exists only
@@ -3708,11 +3700,7 @@ unlinked rich cleanup builds canonical projected flow with observation disabled
 and requests no lazy entry-coverage replay. Its cost therefore has a different
 cause. The separate VALUE-state reference-helper copies remain unselected.
 
-**The four-group generation run is stopped at Adrian's direction.** The
-checked flow source and provider passed their local controls. Preserve the
-57 qualified images, the frozen G0 closure and original sources. Neither the
-generated worker nor its Gen2 gain was established. The broader CIR-BAC03/04
-criteria remain open. The selected successor below uses bounded actual modules.
+The checked flow source and provider passed their local controls.
 
 The checked target's initial validation has a separate cost for imported
 procedure operands. After local header lookup misses, each ordinary imported
@@ -3726,13 +3714,9 @@ missing-name rejection, and strict and advisory accounting under the owning
 contracts.
 
 **CIR-BSTEP04 successor — practical all-optimisation cost and benefit.**
-Adrian selects a repeatable small actual-tool panel before any further corpus
-generation. Use the local product commit `3a81bc5c0` and retained matching
-G0 tools as the recoverable pre-edit baseline. Preserve the unrelated inliner
-work. The purpose is to make the expensive optimisations practical and
-demonstrate that their generated code materially improves an actual
-`llrxas` build workload. Separate the cost of building the improved tools
-from time saved by running them. Reuse the checkout and this plan.
+The completed small panel used product commit `3a81bc5c0` and matching G0
+tools as its recoverable pre-edit baseline. CIR-PRACT-01–03 record its scope.
+[Current feasibility work](#current-llrxas-feasibility-work) owns the next selection.
 
 1. **CIR-PRACT-01 — bounded baseline and coverage qualified.** The real
    jobs are the frozen projection module and the assembly, link and execution
@@ -4224,7 +4208,7 @@ remain separate. Do not infer policy from a message containing `LIMIT` alone.
 |---|---|
 | **BUD-STEP01 — design reviewed** | Synchronous module-instance policy avoids owner-layout/arity churn; nested warning ownership, strict outside behavior, hard arithmetic checks and eager publication boundaries are reviewed. Exact guard coverage remains part of source review. BUD-AC01–03. |
 | **BUD-STEP02 — done for selected scope** | Coherent policy/command integration, independent strict/error/output expectations, representative emission and focused normal checks pass. The private native codec's maintained focused regression also passes; no broad native/platform qualification is implied. Depends STEP01; BUD-AC01/02. |
-| **BUD-STEP03 — in progress** | Qualified producer and incremental refresh queue are running. The actual flow request has crossed its former finalization refusal with a warning; complete module output is still required. The reviewed policy increment is qualified for local delivery while this asynchronous build continues. BUD-AC03 and full Gen1/Gen2 criteria remain open until their outcomes pass. Depends STEP02. |
+| **BUD-STEP03 — generation paused** | The qualified producer crossed the former flow finalization refusal with an advisory warning. Complete module output is still required for BUD-AC03. The policy increment is qualified for local delivery. Depends STEP02. |
 
 Rebuild the exact raw-tree inline/layout closure: `llcore`, `lllr`, `llpeg`,
 `llearley`, `llpratt`, `llregional`, `llrecover`, `llproject`, `lltree`, `llast`
@@ -4249,7 +4233,7 @@ restart, larger cap, product deadline or full-criterion completion is implied.
 |---|---|
 | **TREE-STEP01 — done** | Source/emitted diagnosis, bounded construction-versus-export check and independent design review select one private raw-tree representation repair; serves TREE-AC01–04. |
 | **TREE-STEP02 — done** | Owner and maintained controls pass coherent source/emitted review, exact closure rebuild and selected normal stream/parser/AST checks. Depends STEP01; serves TREE-AC01/02. |
-| **TREE-STEP03 — done for the tree repair** | Full failing-input request establishes the repaired tree path and separate target-finalization refusal; selected code, docs and continuation limits are qualified for local delivery. The unbuilt-module pass continues before affected output refreshes. Depends STEP02; serves TREE-AC03/04. |
+| **TREE-STEP03 — done for the tree repair** | Full failing-input request establishes the repaired tree path and separate target-finalization refusal; selected code, docs and continuation limits are qualified for local delivery. The four-group generation run is stopped. Depends STEP02; serves TREE-AC03/04. |
 
 **Generation scope.** The stopped four-group run used rich cleanup followed
 by OFF encoding. The CIR-BSTEP04 successor tests all compatible rich and
