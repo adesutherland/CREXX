@@ -288,14 +288,44 @@ register assignments, rich RXAS, RXBIN, diagnostics, mandatory public accounting
 strict-limit refusals and atomic publication. The generated-worker comparison
 and full two-generation/profile acceptance remain open.
 
-LLVM's [containers](https://llvm.org/docs/ProgrammersManual.html#picking-the-right-data-structure-for-a-task)
-and [analysis ownership](https://llvm.org/docs/NewPassManager.html#using-analyses)
-inform the native-services option. MLIR's
-[C API](https://mlir.llvm.org/docs/CAPI/) and
-[operation interfaces](https://mlir.llvm.org/docs/Interfaces/) inform the framework
-option. Its [effect model](https://mlir.llvm.org/docs/Rationale/SideEffectsAndSpeculation/)
-requires explicit treatment of nonlocal control. These are design precedents,
-without a measured RXAS speedup claim.
+**Published implementation shortlist — reuse before new infrastructure.**
+MLIR supplies native hierarchical IR, a
+[C API](https://mlir.llvm.org/docs/CAPI/),
+[rewriter notifications and worklists](https://mlir.llvm.org/docs/PatternRewriter/),
+and [cached/preserved analyses](https://mlir.llvm.org/docs/PassManagement/#analysis-management).
+It is the first framework to evaluate for a reusable native foundation. An
+RXAS dialect still needs its actual effects and observable control contract.
+Its [effect model](https://mlir.llvm.org/docs/Rationale/SideEffectsAndSpeculation/)
+documents gaps for nonlocal control. Structural verification alone does not
+prove a rewrite's semantic validity.
+
+LLVM supplies [containers](https://llvm.org/docs/ProgrammersManual.html#picking-the-right-data-structure-for-a-task),
+[analysis management](https://llvm.org/docs/NewPassManager.html#using-analyses),
+[lazy dominator updates](https://llvm.org/doxygen/classllvm_1_1DomTreeUpdater.html)
+and [SSA repair](https://llvm.org/doxygen/classllvm_1_1SSAUpdater.html).
+Some utilities require LLVM IR and need an adapter or a generic implementation
+chosen for the owning representation. [libFirm](https://libfirm.github.io/Features.html)
+is a portable C99 SSA-graph compiler library with dominance, def-use, aliases,
+loops and optimisations, and is a second concrete integration alternative.
+
+For semantic proof, [Z3](https://microsoft.github.io/z3guide/docs/logic/intro/)
+can check encoded rewrite obligations. Prefer rule-schema qualification with
+explicit guarded preconditions for ordinary compilation.
+[Alive2](https://github.com/AliveToolkit/alive2) supplies symbolic execution and
+refinement checking for LLVM transformations; its current interprocedural
+limitation and LLVM-specific semantics require an explicit RXAS mapping.
+[egg/egglog](https://egraphs-good.github.io/) supplies equality-saturation and
+equivalence-sharing machinery, with the input rules responsible for valid
+equalities. Its compile-time growth and effect model need a separate case.
+
+Avoiding repeated analysis is part of the architectural contract. Preserve
+results whose dependencies survive, submit changed edges/uses to supported
+updaters and flush before a consumer queries the result. LLVM's lazy updater
+is a concrete implementation of this approach. For wider incremental query
+design, [Salsa](https://salsa-rs.github.io/salsa/overview.html) tracks dependencies
+and reuses deterministic query results across changed inputs. These systems
+are alternatives and component sources, without a combined-stack selection or
+a measured RXAS speedup claim.
 
 **Packed scanner and target record access — qualified in the reader.** For each
 token candidate, a verified automaton can read its own packed tables directly
