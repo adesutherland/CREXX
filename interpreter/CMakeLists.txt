@@ -1880,6 +1880,15 @@ if(BUILD_TESTING AND CREXX_VM_PROFILING)
                     "-DINPUT=${CMAKE_CURRENT_BINARY_DIR}/tests_sequence_profile.rxbin"
                     "-DWRONG_INPUT=${CMAKE_CURRENT_BINARY_DIR}/tests_basic.rxbin"
                     -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_rxseq_mismatch.cmake)
+    add_test(NAME rxbvmsequenceprivate
+            COMMAND ${CMAKE_COMMAND}
+                    "-DVM=$<TARGET_FILE:rxbvm>"
+                    "-DRXSEQ=$<TARGET_FILE:rxseq>"
+                    "-DR1=${CMAKE_CURRENT_BINARY_DIR}/tests_perf2_exact_relink.rxbin"
+                    "-DR2=${CMAKE_CURRENT_BINARY_DIR}/tests_perf2_partial_reference_materialization.rxbin"
+                    -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_rxseq_private.cmake)
+    crexx_register_test_prep_targets(TESTS rxbvmsequenceprivate TARGETS
+            rxbvm rxseq run_tests_perf2_exact_relink run_tests_perf2_partial_reference_materialization)
     add_test(NAME vmprofilingdocumentation
             COMMAND ${CMAKE_COMMAND}
                     "-DVM=${CREXX_RXVM_EXECUTABLE}"
@@ -1889,7 +1898,7 @@ if(BUILD_TESTING AND CREXX_VM_PROFILING)
                     -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_vm_profiling_docs.cmake)
     set_tests_properties(
             rxvmsequence2 rxbvmsequence3 rxvmsequence4 rxseqmodulemismatch
-            vmprofilingdocumentation
+            rxbvmsequenceprivate vmprofilingdocumentation
             PROPERTIES LABELS "interpreter;profiling;sequence")
 endif()
 

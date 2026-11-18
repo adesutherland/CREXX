@@ -2744,12 +2744,15 @@ The VM records dynamic execution counts against `(module, canonical starting
 instruction slot, window length)`. At run start it allocates one 64-bit counter
 per expanded instruction slot in every loaded module; the on-disk result is
 sparse. A window continues only across actual sequential fall-through
-transitions in the same module and frame. Taken branches, bytecode-frame calls
-and returns, interrupt entry/resume, external frame entry, and termination
-break it. A native call that returns normally remains within its CALL
-instruction and can participate in a sequential window. A branch may be the
-last instruction in a window, but a window never crosses the branch when it is
-taken. Loop iterations increase the recorded site count.
+transitions between adjacent canonical instructions in the same module and
+frame. A private handler that skips canonical instructions ends the current
+window at its first public opcode. Its fallback can extend the window when
+the next canonical instruction actually dispatches. Taken branches,
+bytecode-frame calls and returns, interrupt entry/resume, external frame
+entry, and termination break it. A native call that returns normally remains
+within its CALL instruction and can participate in a sequential window. A
+branch may be the last instruction in a window, but a window never crosses the
+branch when it is taken. Loop iterations increase the recorded site count.
 
 The extractor writes a versioned binary instruction-sequence execution profile.
 It starts with the eight-byte `RXSEQBIN` magic. Its fixed 48-byte header uses
