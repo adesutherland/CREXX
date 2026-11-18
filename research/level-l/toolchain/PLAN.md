@@ -118,6 +118,23 @@ type and derivation checks walk forward after constructing reverse links.
 Many revisions have no later reverse query. Separate the marks and queue
 needed for forward walks from the links needed by reverse queries.
 
+**Typed RXAS reader — qualified on normalize and original `llirssa`.**
+Ordinary advisory optimisation binds compact semantic records through the
+existing typed binder. Named fields come from the grammar's prepared
+projection. The general reader and explicit strict optimisation requests
+retain the canonical AST and its refusal boundaries. Both routes preserve
+lexing and leading-directive checks, diagnostic precedence, byte spans and
+atomic publication. The shared target validator indexes label definitions
+and entry blocks once per publication for branches and jump tables.
+Maintained controls cover malformed edges, foreign labels, exact and
+one-unit-short validation grants, advisory syntax limits and failure reuse.
+Matched serial all-on Release VM builds preserved the complete rich RXAS,
+register assignments, RXBIN, diagnostics and physical accounting on both
+frozen inputs. Rich work charges reflect the eliminated validation scans.
+Binding and final target publication now account for most typed read time.
+Keep generic and target checks independently verifiable when investigating
+those costs. The complete generation and generated-worker comparison remain open.
+
 **Typed handoff — design.** Rich passes exchange typed target modules. The
 driver formats RXAS once before the physical reader constructs records for
 the binder. A direct adapter must supply its checked operand types, literal
@@ -2451,18 +2468,13 @@ payload; fixed primitive attributes reuse checked constants with bounded cache
 storage. Arbitrary codecs and mandatory generic/target validation remain intact.
 The schema, wire representation and record identities are unchanged.
 
-**Later shared label-validation reduction.** Reuse the existing target
-label index for every module, including modules without inline metadata. One
-exact-owner inventory of canonical labels, definitions and entry blocks serves
-branch binding, inline/cold ranges and CFG validation. Replace repeated
-branch-by-record, label-by-block and inverse-entry searches with checked index
-lookups/direct integer links. Preserve authored spelling, duplicate/unresolved
-diagnostics, function ownership, source/TRACE entry cohorts, branch arity and
-target checks. Do not merge metadata address groups or relax validation to save
-work. Charge index construction, lookup and retained storage under the existing
-owner limits. This reduces repeated work in shared target validation rather
-than adding a second CFG or an optimizer-specific proof system. This is a
-separate shared-owner improvement, not a block 1 completion prerequisite.
+**Shared label validation.** CFG publication indexes folded definitions and
+procedure-owned entry blocks, with direct inverse links for jumps and tables.
+It retains authored spelling, duplicate and unresolved diagnostics, branch
+arity, target ownership and strict work charging. The inline/cold metadata
+address inventory still has its own validation order. Sharing that inventory
+remains open and requires preserving range and TRACE entry cohorts and
+the first reported error on malformed modules.
 
 **Prepared-carrier contract.** Producer-owned LP1 bodies are
 relocatable inline forms. A proof that an outward signal retires the current
@@ -4461,16 +4473,16 @@ outside this tool increment.
 | **WARN-STEP02 — done** | Implemented and reviewed the separate command/build target, maintained fixture and owning guide, including the selected lexical-ingress refinement; depends STEP01, serves WARN-AC01–03. |
 | **WARN-STEP03 — done** | Warning-free command build, affected normal fixture and unchanged-bound actual-module scan passed in the free serial slot while Gen1 is stopped. Prepared tool/package closure was reused; reviewed local delivery completes WARN-AC04. |
 
-**Semantic AST review — source audit complete; further change unselected.**
+**Semantic AST review.**
 The RXAS AST distinguishes syntax kinds but retains captured spellings.
 `llrxasinput` binds register bank/index to exact storage slots and integers to
 checked values; `body.emitchecked` resolves the instruction opcode and signature.
 Canonical effects, flow and cleanup then consume those typed identities rather
 than repeatedly parsing register or integer spellings. The rich reader still
 materializes fields across its inventory/binding passes and reparses some count
-values. The existing physical reader already consumes numeric `llrecords` kind
-and field IDs through `llrxasprojection`; that retained boundary is a possible
-future strict-binder reuse point after the current cost comparison.
+values. The typed-reader increment above reuses the physical reader's numeric
+`llrecords` kinds and fields for ordinary advisory optimisation. Explicit
+strict typed reads keep the canonical AST and its resource controls.
 
 Preserve exact floating, decimal, character and binary literal spellings where
 required by target admission; host numeric values are not interchangeable.

@@ -692,14 +692,13 @@ bytes=67108864,work=1000000)` reuses the prepared grammar and returns an immutab
 `llrxasrecords.module`. Its source declaration ordinals and spans describe
 authored physical records, never inferred control-flow facts. Status `0` is
 complete, `1` is invalid and `2` is a resource refusal. Failed modules expose no
-partial records. The existing `reader.parse` remains the strict typed-target
-adapter; ordinary optimizer callers retain their existing profile and closure.
-`module.identity()` is a fresh content identity, preserved by ordinary value
+partial records. `module.identity()` is a fresh content identity, preserved by ordinary value
 copies; scoped private borrowers also validate their exact receiving owner.
 
 Maintained RXAS generation explicitly selects the private compact RECORD
-sibling. The physical reader lazily prepares canonical and compact
-`llrecords.plan` values under one cumulative existing preparation allowance;
+sibling. The physical reader and advisory `reader.parseforoptimisation`
+lazily prepare canonical and compact `llrecords.plan` values under one
+cumulative preparation allowance;
 success or failure is cached, and AST-only callers do not prepare them. The
 same LR engine reduces directly to immutable numeric semantic records, without
 a derivation tree or AST. Rejected syntax/record semantics obtain the canonical
@@ -715,6 +714,12 @@ span into its owned string; it does not snapshot the complete immutable source
 for every field. Empty spans stay empty, and unchecked public-factory spans
 retain the existing `binsubstr` bounds/error behavior through a compatibility
 fallback. This does not change public value-argument semantics.
+The advisory typed reader traverses the same semantic rows through named
+selectors in that layout. Its typed binder owns register, operand, metadata
+and procedure checks on both representations. The general `reader.parse`
+and explicit strict optimisation reads traverse the canonical AST and
+retain its entry and parser-work limits.
+Both routes use the same lexer, directive preflight and target publication.
 The physical module and binder constructors consume their already-private
 record-array/module VALUE inputs into owned fields with MOVE at last use.
 Caller snapshots and factory return ownership remain; failed modules still
