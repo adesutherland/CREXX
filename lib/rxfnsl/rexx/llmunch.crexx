@@ -207,6 +207,36 @@ automaton: class
     if state < 1 | state > _states then return 0
     if <blen>(_image) <> 0 then return <at..i32>(1040 + (state - 1) * 4) _image
     return _accept[state]
+  /** Try one bounded token on a live, previously verified automaton.
+   * Steps, finish and acceptedkind occupy distinct slots. On success there
+   * is no match when finish equals at and acceptedkind is zero.
+   * Return 1 on a completed walk, 0 with outputs unchanged on refusal. */
+  packedlongest: method = .int
+    arg expose source = .binary, at = .int, size = .int, fuel = .int, expose steps = .int, expose finish = .int, expose acceptedkind = .int
+    if at < 0 | at >= size | size <> <blen>(source) | steps < 0 | fuel < steps then return 0
+    /* Each attempted transition consumes a source byte or ends this walk.
+     * Bound the entire candidate before taking a path with no policy calls. */
+    if fuel - steps < size - at then return 0
+    extent = <blen>(_image); states = _states; classes = _classes
+    if extent < 1040 | states < 1 | classes < 1 | classes > 256 then return 0
+    if states > (extent - 1040) <idiv> (4 * (classes + 1)) then return 0
+    edges = 1040 + 4 * states
+    cursor = at; state = 1; finish = at; acceptedkind = 0
+    do while cursor < size
+      byte = <at..u8>(cursor) source
+      cls = <at..i32>(16 + byte * 4) _image
+      if cls < 0 then leave
+      steps = steps + 1
+      if cls >= classes | state < 1 | state > states then leave
+      state = <at..i32>(edges + ((state - 1) * classes + cls) * 4) _image
+      if state = 0 then leave
+      cursor = cursor + 1
+      if state >= 1 & state <= states then do
+        found = <at..i32>(1040 + (state - 1) * 4) _image
+        if found <> 0 then do; finish = cursor; acceptedkind = found; end
+      end
+    end
+    return 1
   error: method = .string
     return _error
 
@@ -352,30 +382,37 @@ scanner: class
     end
     if _mode = 'reverse' then call prepare
     if _status <> 0 then return _status
-    size = <blen>(_source); at = 0
+    size = <blen>(_source); at = 0; packed = 0
+    if size > 0 & _mode <> 'reverse' then packed = dfa.packed() >= 1040
     do while at < size
       finish = at; kind = 0
       if _mode = 'reverse' then do
         finish = _ends[at + 1]; kind = _kinds[at + 1]
       end
       else do
-        cursor = at; state = 1
-        do while cursor < size
-          byte = <at..u8>(cursor) _source
-          cls = dfa.classof(byte)
-          if cls < 0 then leave
-          if _steps = 9223372036854775807 then do; _status = 2; _error = 'LL_REPRESENTATION_LIMIT: scanner work'; return _status; end
-          _steps = _steps + 1
-          if _steps > _fuel then do
-            if lllimits..admit('lexer.scan.work',_fuel,_steps) = 0 then do
-              _status = 2; _error = lllimits..describe('scan.work',_fuel,_steps); return _status
+        scanned = 0
+        if packed then scanned = dfa.packedlongest(_source,at,size,_fuel,_steps,finish,kind)
+        /* Keep all potentially resumable reads and policy calls in this
+         * frame, where later reads see the scanner's live receiver. */
+        if scanned = 0 then do
+          cursor = at; state = 1
+          do while cursor < size
+            byte = <at..u8>(cursor) _source
+            cls = dfa.classof(byte)
+            if cls < 0 then leave
+            if _steps = 9223372036854775807 then do; _status = 2; _error = 'LL_REPRESENTATION_LIMIT: scanner work'; return _status; end
+            _steps = _steps + 1
+            if _steps > _fuel then do
+              if lllimits..admit('lexer.scan.work',_fuel,_steps) = 0 then do
+                _status = 2; _error = lllimits..describe('scan.work',_fuel,_steps); return _status
+              end
             end
-          end
-          state = dfa.target(state,cls)
-          if state = 0 then leave
-          cursor = cursor + 1
-          if dfa.kind(state) <> 0 then do
-            finish = cursor; kind = dfa.kind(state)
+            state = dfa.target(state,cls)
+            if state = 0 then leave
+            cursor = cursor + 1
+            if dfa.kind(state) <> 0 then do
+              finish = cursor; kind = dfa.kind(state)
+            end
           end
         end
       end
