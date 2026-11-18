@@ -4490,6 +4490,10 @@ failure and signals retain their failure or propagation paths. The maintained
 small assembler consumer must still emit and run the independent expected
 program; a cut after an actual edit must retain that edit. Qualify cuts in
 child analyses at the owning gate before treating them as successful partials.
+For physical SSA proofs, the persistent SSA owner identifies a prospective
+work or byte debit that exceeds the live grant. The physical adapter may then
+finish from its last committed queue. Arithmetic overflow, invalid dimensions
+or state, depth and unclassified failures keep their original outcomes.
 
 The private self-assembly experiment supplies a total work and byte allowance
 and a rich share. It reports each stage's actual optional debit, stop reason
