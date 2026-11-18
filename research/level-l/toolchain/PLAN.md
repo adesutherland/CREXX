@@ -70,6 +70,12 @@ input. In the physical assembler, measure why typed-copy proofs build complete
 use indexes for candidates that they ultimately retain. Qualify any early
 rejection against genuine copy-forwarding opportunities and alias, control and
 observation cases. Diagnose pass ordering separately from proof validity.
+Within one frozen procedure and value component, a reachable read with an
+unresolved value can already rule out redirection of that register. The
+selected experiment records this negative as the ordinary read scan proceeds.
+Stop at a complete row and resume for a different candidate. Publish a complete
+use index only after the remaining rows and boundary observations have been
+checked. A changed procedure invalidates its scan position and negative facts.
 
 **Register binding during managed construction — qualified.** A register operand must
 resolve to the exact slot for its procedure, bank and index. The reader and
