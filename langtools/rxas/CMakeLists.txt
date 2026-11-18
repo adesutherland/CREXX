@@ -277,6 +277,13 @@ if(BUILD_TESTING AND TARGET rxbvm)
     TIMEOUT 600 RUN_SERIAL TRUE LABELS "level-l;research;rxas;aggregate;component")
   crexx_register_test_prep_targets(TESTS llrxas_aggregate_copy_rxbvm
     TARGETS llrxas rxdas rxlink rxbvm library)
+  add_test(NAME llrxas_bytecopy_rxbvm COMMAND "${Python3_EXECUTABLE}"
+    "${CMAKE_CURRENT_SOURCE_DIR}/tests/check-bytecopy.py"
+    "$<TARGET_FILE:llrxas>" "$<TARGET_FILE:rxdas>" "$<TARGET_FILE:rxbvm>"
+    "${CMAKE_CURRENT_BINARY_DIR}/checks/bytecopy")
+  set_tests_properties(llrxas_bytecopy_rxbvm PROPERTIES
+    TIMEOUT 90 RUN_SERIAL TRUE LABELS "level-l;research;rxas;fast;component")
+  crexx_register_test_prep_targets(TESTS llrxas_bytecopy_rxbvm TARGETS llrxas rxdas rxbvm)
   foreach(_fast_group IN ITEMS local control storage components comparison mapping guards joined)
     set(_fast_test "llrxas_fast_${_fast_group}_rxbvm")
     add_test(NAME "${_fast_test}" COMMAND ${CMAKE_COMMAND}

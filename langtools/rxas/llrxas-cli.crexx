@@ -90,7 +90,7 @@ process: procedure = .int
 
 usage: procedure = .void
   say 'Usage: llrxas [-n | --opt-level 0|1|2] [--work N] [--bytes N] [--opt-work N] [--opt-bytes N] -o output.rxbin input.rxas'
-  say 'Research RXAS: 0 is optimization OFF (default); 1 is compact legacy optimization; 2 adds aggregate views.'
+  say 'Research RXAS levels. 0 disables optimization (default). 1 runs compact legacy optimization. 2 adds aggregate views and widens guarded byte-copy loops.'
   say 'Current/SSA analysis strategies remain separate explicit llrxasopt choices.'
   say 'Work/byte options are advisory thresholds: a deduplicated stderr warning continues complete validation and publication.'
   say 'Invalid input, representation overflow and publication failures still fail; direct library requests remain strict by default.'

@@ -264,7 +264,8 @@ key: procedure = .string
 /** A reusable prepared syntax owner. Every assembly owns fresh symbols, pool,
  * fixups and output. Level 0 constructs no optimizer owner and retains its
  * original physical allowance; positive levels share a separate explicit
- * optimizer allowance. Level 2 adds compact aggregate snapshots after legacy.
+ * optimizer allowance. Level 2 also uses aggregate views and widens guarded
+ * byte-copy loops after legacy optimization.
  * An optional borrowed observer records bounded diagnostics with its own
  * allowance; it changes no decision, image or public producer ledger. */
 service: class
