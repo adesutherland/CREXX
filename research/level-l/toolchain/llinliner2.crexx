@@ -150,7 +150,7 @@ providerfacts: class
     if _profile.status() <> 'ok' then return 0
     _cfg = .lltargetcfg..graph(_owner,reference _profile,work,bytes)
     if _cfg.status() <> 'ok' then return 0
-    _flow = .lltargetflow..analysis(_owner,reference _profile,reference _cfg,work,bytes)
+    _flow = .lltargetflow..analysis.contracts(_owner,reference _profile,reference _cfg,0,work,bytes)
     if _hasobserver then call observeflow()
     if _flow.status() <> 'ok' then return 0
     _ready = 1
@@ -318,6 +318,16 @@ request: class
   _cloneinstructions = .int
   _nextsource = .int
   _nextclause = .int
+  _hotconfig = .string
+  _hotmode = .int
+  _hotready = .int
+  _hotframebound = .int
+  _hotprocedure = .string[]
+  _hotordinal = .int[]
+  _hotorigin = .string[]
+  _hotstate = .int[]
+  _hotsequence = .int[]
+  _hotoperation = .int[]
   *: factory
     arg owner = reference .lltarget..module, enabled = 1, entries = 1000000, bytes = 134217728, work = 10000000, growth = 4096, locals = 4096, depth = 32, sites = 32, cleanup = 0, ?observer = reference .llgraphobserve..session
     _hasobserver = 0; _observing = 0; _observersession = 0; _observerroot = 0; _observerrevision = 0; _observerfinished = 0
@@ -332,6 +342,8 @@ request: class
     _sitelimit = sites
     _cleanup = cleanup
     if cleanup then _cleanupstatus = 'not-run'
+    _hotconfig = getenv('CREXX_L_INLINER_HOT'); _hotmode = _hotconfig <> ''
+    if _hotmode & cleanup then do; _status = 'invalid'; _message = 'inliner2.hot.cleanup.must.be.disabled'; return; end
     _bytelimit = bytes; _worklimit = work; _growth = growth; _locals = locals; _depth = depth
     if <refvalid>(owner) = 0 then do; _status = 'invalid'; _message = 'inliner2.owner.expired'; return; end
     source = dereference owner
@@ -342,6 +354,109 @@ request: class
     _current = source
     _observerrevision = source.identity()
     return
+  /** Research-only transient policy: image/procedure/original-call ordinal.
+   * The ordinary host still owns selection, readiness and frozen providers.
+   * State 1 is attempted; state 2 additionally records a removed seed. */
+  hotcapture: method = .int
+    if _hotready then return 1
+    if length(_hotconfig) > 2048 then return fail('invalid','inliner2.hot.list.too.long')
+    remaining = _hotconfig; entry = .string; name = .string; number = .string
+    separator = .int; slash = .int; ordinal = .int; i = .int; j = .int; n = .int; entries = 0
+    item = .lltarget..record; body = .lltarget..body; value = .lltarget..operand
+    catalog = .llrxascatalog..catalog(); counts = .stem(); imageid = max(0,_imageid)
+    if charge(length(_hotconfig) + _current.inlineframes() + 1,128) = 0 then return 0
+    do while remaining <> ''
+      entries = entries + 1
+      if entries > 32 then return fail('invalid','inliner2.hot.site.bound')
+      separator = pos(';',remaining)
+      if separator = 0 then do; entry = remaining; remaining = ''; end
+      else do
+        entry = substr(remaining,1,separator - 1); remaining = substr(remaining,separator + 1)
+        if remaining = '' then return fail('invalid','inliner2.hot.empty.entry')
+      end
+      if left(entry,2) <> '0/' then return fail('invalid','inliner2.hot.root.image.zero.required')
+      entry = substr(entry,3); slash = pos('/',entry)
+      if slash < 2 then return fail('invalid','inliner2.hot.expected.image.procedure.ordinal')
+      name = substr(entry,1,slash - 1); number = substr(entry,slash + 1)
+      if number = '' | verify(number,'0123456789') > 0 | length(number) > 7 then return fail('invalid','inliner2.hot.invalid.ordinal')
+      ordinal = number as .int
+      if ordinal < 1 | ordinal > 1000000 then return fail('invalid','inliner2.hot.invalid.ordinal')
+      if imageid <> 0 then iterate
+      do i = 1 to _hotprocedure[0]
+        if _hotprocedure[i] == name & _hotordinal[i] = ordinal then return fail('invalid','inliner2.hot.duplicate.site')
+      end
+      if _hotprocedure[0] >= 32 then return fail('invalid','inliner2.hot.site.bound')
+      if charge(_hotprocedure[0] + 1,64 + length(name)) = 0 then return 0
+      n = _hotprocedure[0] + 1; _hotprocedure[n] = name; _hotordinal[n] = ordinal
+      _hotorigin[n] = ''; _hotstate[n] = 0; _hotoperation[n] = 0
+    end
+    do i = 1 to _current.inlineframes()
+      item = _current.inlineframe(i); value = item.operand(1)
+      _hotframebound = max(_hotframebound,value.index())
+    end
+    do i = 1 to _current.records()
+      if charge(1) = 0 then return 0
+      item = _current.record(i)
+      if item.kind() <> 'instruction' then iterate
+      if catalog.callinvokes(item.opcode()) = 0 then iterate
+      if charge(_hotprocedure[0] + 1) = 0 then return 0
+      body = _current.body(item.procedureid()); name = body.name(); number = counts.get(name)
+      ordinal = 1; if number <> '' then ordinal = (number as .int) + 1
+      call counts.set(name,ordinal as .string)
+      do j = 1 to _hotprocedure[0]
+        if _hotprocedure[j] \== name | _hotordinal[j] <> ordinal then iterate
+        _hotorigin[j] = hotorigin(item); _hotsequence[_hotsequence[0] + 1] = j
+        if charge(1,length(_hotorigin[j]) + 8) = 0 then return 0
+      end
+    end
+    do j = 1 to _hotprocedure[0]
+      if _hotorigin[j] = '' then return fail('invalid','inliner2.hot.site.not.found')
+    end
+    _hotready = 1; return 1
+  hotorigin: method = .string
+    arg item = .lltarget..record
+    at = item.origin(); filename = at.filename()
+    return length(filename) || ':' || filename || ':' || at.first() || ':' || at.last() || ':' || _current.inlineframeat(item.id())
+  /** Match only surviving original calls. Consumed ordinals compensate for
+   * removed seeds; newly allocated inline-frame identities never enter. */
+  hotorder: method = .int[]
+    ordered = .int[]; counts = .stem(); i = .int; j = .int; seed = .int; ordinal = .int; original = .int; matched = .int; ignored = .int
+    item = .lltarget..record; body = .lltarget..body; catalog = .llrxascatalog..catalog()
+    name = .string; number = .string; coldreported = 0; introducedreported = 0
+    if charge(_current.records() + _hotprocedure[0],(_hotprocedure[0] + 1) * 16) = 0 then return ordered
+    do j = 1 to _hotprocedure[0]; _hotoperation[j] = 0; end
+    do i = 1 to _current.records()
+      item = _current.record(i)
+      if item.kind() <> 'instruction' then iterate
+      if catalog.callinvokes(item.opcode()) = 0 then iterate
+      if _current.inlineframeat(item.id()) > _hotframebound then do
+        if introducedreported = 0 then do; call reason(item,'policy','inliner2.hot.introduced.call'); introducedreported = 1; end
+        iterate
+      end
+      if charge(_hotsequence[0] + _hotprocedure[0] + 1) = 0 then return ordered
+      body = _current.body(item.procedureid()); name = body.name(); number = counts.get(name)
+      ordinal = 1; if number <> '' then ordinal = (number as .int) + 1
+      call counts.set(name,ordinal as .string)
+      original = ordinal; matched = 0
+      do j = 1 to _hotsequence[0]
+        seed = _hotsequence[j]
+        if _hotprocedure[seed] == name & _hotstate[seed] = 2 & _hotordinal[seed] <= original then original = original + 1
+      end
+      do j = 1 to _hotprocedure[0]
+        if _hotprocedure[j] \== name | _hotordinal[j] <> original | _hotstate[j] <> 0 then iterate
+        if hotorigin(item) \== _hotorigin[j] then do; ignored = fail('invalid','inliner2.hot.original.site.changed'); return ordered; end
+        _hotoperation[j] = item.id(); ordered[ordered[0] + 1] = item.id(); matched = 1
+      end
+      if matched = 0 & coldreported = 0 then do; call reason(item,'policy','inliner2.hot.not.selected'); coldreported = 1; end
+    end
+    do j = 1 to _hotprocedure[0]
+      if _hotstate[j] = 0 & _hotoperation[j] = 0 then do; ignored = fail('invalid','inliner2.hot.original.site.missing'); return ordered; end
+    end
+    return ordered
+  hotseed: method = .int
+    arg operation = .int
+    do i = 1 to _hotoperation[0]; if _hotoperation[i] = operation then return i; end
+    return 0
   observerlive: method = .int
     if _hasobserver = 0 then return 0
     if <refvalid>(_observer) = 0 then do; _hasobserver = 0; _observing = 0; return 0; end
@@ -585,8 +700,7 @@ request: class
     end
     if graphfacts() = 0 then return 0
     _factround = _factround + 1
-    if functionid = 0 then _flow = .lltargetflow..analysis(reference _current,reference _profile,reference _cfg,_worklimit - _work,_bytelimit - _bytes)
-    else _flow = .lltargetflow..analysis.scoped(reference _current,reference _profile,reference _cfg,functionid,_worklimit - _work,_bytelimit - _bytes)
+    _flow = .lltargetflow..analysis.contracts(reference _current,reference _profile,reference _cfg,functionid,_worklimit - _work,_bytelimit - _bytes)
     if _hasobserver then call observeflow()
     if _flow.status() <> 'ok' then return fail(_flow.status(),_flow.message())
     if charge(_flow.usedwork(),_flow.usedbytes()) = 0 then return 0
@@ -611,13 +725,22 @@ request: class
     return settlepeers()
   entrynormalization: method = .int
     if _dirtychecked = _current.identity() | _codereason <> '' then return 1
+    /* Authored input normalization is independent of clone construction.
+     * Use its existing complete facts once, never contract-mode emptiness. */
+    normalfacts = .lltargetflow..analysis(reference _current,reference _profile,reference _cfg,_worklimit - _work,_bytelimit - _bytes)
+    if _hasobserver then do
+      if observerlive() then ignored = normalfacts.observe(_observer,'expansion.normalization',_observerroot)
+    end
+    normalstatus = normalfacts.status()
+    if charge(normalfacts.usedwork(),normalfacts.usedbytes()) = 0 then return 0
+    if normalstatus <> 'ok' then return fail(normalstatus,normalfacts.message())
+    normalwork = normalfacts.usedwork(); normalbytes = normalfacts.usedbytes()
     allowancework = max(1,(_worklimit - _work) <idiv> 4)
     allowancebytes = max(1,(_bytelimit - _bytes) <idiv> 4)
-    normalized = lltargetnormalize..normalize(reference _current,reference _flow,allowancework,allowancebytes)
+    normalized = lltargetnormalize..normalize(reference _current,reference normalfacts,allowancework,allowancebytes)
     state = normalized.status()
     if charge(normalized.reservedwork(),normalized.reservedbytes()) = 0 then return 0
-    if charge(_flow.usedwork() - _flowwork,max(0,_flow.usedbytes() - _flowbytes)) = 0 then return 0
-    _flowwork = _flow.usedwork(); _flowbytes = _flow.usedbytes()
+    if charge(normalfacts.usedwork() - normalwork,max(0,normalfacts.usedbytes() - normalbytes)) = 0 then return 0
     if wordpos(state,'changed keep unknown') = 0 then return fail(state,normalized.message())
     if state = 'changed' then do
       if _authoredfinished then do
@@ -630,7 +753,7 @@ request: class
         if charge(1,length(text) + 16) = 0 then return 0
         _warnings[_warnings[0] + 1] = text
       end
-      _current = normalized.result(); _dirtychecked = 0
+      _current = normalized.result(); _dirtychecked = _current.identity(); _authoredfinished = 1
       return 2
     end
     _dirtychecked = _current.identity(); _authoredfinished = 1
@@ -653,6 +776,10 @@ request: class
     if catalog.callkind(code) <> 1 | catalog.callcapture(code) <> 1 then do; call reason(item,'availability','inliner2.direct.bytecode.target.required'); return 0; end
     target = _flow.targetat(item.id())
     if target.status() <> 'proved' then do; call reason(item,'availability',target.reason()); return 0; end
+    if _hotmode then do
+      hotowner = target.provider(); hotcurrent = reference _current
+      if hotowner <refsame> hotcurrent then do; call reason(item,'policy','inliner2.hot.same.owner.not.selected'); return 0; end
+    end
     if selectbody(target) = 0 then do; call reason(item,'availability','inliner2.exact.provider.facts.unavailable'); return 0; end
     if _foreign then do
       ingress = _profile.invocationtarget(item.id())
@@ -741,7 +868,7 @@ request: class
     end
     _result = .lltarget..operand()
     if catalog.callresult(code) > 0 then _result = item.operand(catalog.callresult(code))
-    restoration = _summary.contextrestoration(item.id(),_bodyflow)
+    restoration = _summary.contextrestoration(item.id(),_bodyflow,'structural')
     if restoration.status() = 'limit' then return fail('limit',restoration.reason())
     if restoration.status() <> 'proved' then do; call reason(item,'fact',restoration.reason()); return 0; end
     _exitnumeric = restoration
@@ -1107,7 +1234,7 @@ request: class
     i = .int; j = .int; k = .int; n = .int; a = .int; effect = .int; found = .int; alternatives = .int; policyowned = 0
     tag = .string; tags = .string[]; row = .lltarget..record; value = .lltarget..operand
     instruction = .lltargettransfer..instruction; action = .lltargettransfer..action; policy = .lltargetcfg..policyfact
-    absence = .lltargetflow..ownedtreefact; ownedexit = .int
+    obligations = .lltargettransfer..ownershipfact; ownedexit = .int
     bodyflow = dereference _bodyflow; bodyprofile = dereference _bodyprofile; bodycfg = dereference _bodycfg
     catalog = .llrxascatalog..catalog()
     assembler setattrs _exitnumericcell,0
@@ -1132,15 +1259,18 @@ request: class
       ownedexit = logicalexitneeded(callee)
       if _status <> 'ok' then return 0
       if ownedexit then do
-        absence = bodyflow.ownedtreeabsence(_callee)
-        if absence.status() = 'limit' | absence.status() = 'invalid' then return fail(absence.status(),absence.reason())
-        if absence.valid() = 0 then return fail('invalid','inliner2.exit.owned.tree.fact.expired')
-        if absence.absent() = 0 then do
-          do i = 1 to _localold[0]
+        obligations = bodyflow.ownershipinventory(_callee)
+        if bodyflow.status() <> 'ok' then return fail(bodyflow.status(),bodyflow.message())
+        if obligations.status() = 'limit' | obligations.status() = 'invalid' then return fail(obligations.status(),obligations.reason())
+        if obligations.valid() = 0 then return fail('invalid','inliner2.exit.owned.tree.fact.expired')
+        do i = 1 to _localold[0]
+          if obligations.rootretirementneeded('r',_localold[i]) then do
             if charge(1,8) = 0 then return 0
             _exitowned[_exitowned[0] + 1] = _localnew[i]
           end
-          if needcount then do
+        end
+        if needcount then do
+          if obligations.rootretirementneeded('a',0) then do
             if charge(1,8) = 0 then return 0
             _exitowned[_exitowned[0] + 1] = _countcell
           end
@@ -2367,6 +2497,7 @@ request: class
     _begun = 1
     if _hasobserver then call observerstart()
     if _status <> 'ok' then return finish()
+    if _hotmode then do; if hotcapture() = 0 then return finish(); end
     if _enabled then do
       observed = lltargetnormalize..codeview(reference _current,_worklimit - _work,_bytelimit - _bytes)
       if charge(observed.reservedwork(),observed.reservedbytes()) = 0 then return finish()
@@ -2549,25 +2680,32 @@ request: class
     end
     return 1
   advance: method = .string
-    i = .int; ignored = .int; previous = .int
+    i = .int; j = .int; ignored = .int; previous = .int; selectedseed = .int; pendinghot = .int
     item = .lltarget..record; catalog = .llrxascatalog..catalog()
     if _phase <> 'enroll' then do; ignored = fail('invalid','inliner2.request.advance.without.enrollment'); return finish(); end
     _chosen = 0; assembler setattrs _sites,0
     if _enabled then do
       if graphfacts() = 0 then return finish()
-      if terminal(1) then return finish()
+      if _hotmode = 0 then do; if terminal(1) then return finish(); end
       if _status <> 'ok' then return finish()
       if facts(_dirtyfunction) = 0 then return finish()
-      normalizedstate = entrynormalization()
+      normalizedstate = 1
+      if _authoredfinished = 0 then normalizedstate = entrynormalization()
       if normalizedstate = 0 then return finish()
       if normalizedstate = 2 then return prepareprofiles()
     end
     if _enabled & _changed < _sitelimit then do
-      ordered = callorder()
+      if _hotmode then ordered = hotorder()
+      else ordered = callorder()
       if _status <> 'ok' then return finish()
       do i = 1 to ordered[0]
         if charge(1) = 0 then leave
         item = _current.at(ordered[i])
+        if _hotmode then do
+          selectedseed = hotseed(item.id())
+          if selectedseed = 0 then do; ignored = fail('invalid','inliner2.hot.seed.missing'); return finish(); end
+          _hotstate[selectedseed] = 1
+        end
         if normalcontrolblocked(item) then do
           call reason(item,'fact','inliner2.callee.normal.control.incomplete')
           iterate
@@ -2582,7 +2720,18 @@ request: class
         /* A construction-time site refusal keeps its causal reason and
          * advances this cursor. Only a changed owner invalidates the order. */
         if _changed = previous then do; _chosen = 0; iterate; end
-        if terminal() then return finish()
+        if _hotmode then do
+          _hotstate[selectedseed] = 2; pendinghot = 0
+          if charge(_hotstate[0] + 1) = 0 then return finish()
+          do j = 1 to _hotstate[0]; if _hotstate[j] = 0 then pendinghot = 1; end
+          if pendinghot = 0 then do
+            /* Nothing introduced by this last expansion can extend the
+             * frozen generation. Report retained sites without another
+             * provider-enrollment/fact round. */
+            ordered = hotorder(); return finish()
+          end
+        end
+        else do; if terminal() then return finish(); end
         if _status <> 'ok' then return finish()
         return prepareprofiles()
       end

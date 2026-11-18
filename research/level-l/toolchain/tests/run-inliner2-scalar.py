@@ -27,6 +27,7 @@ def checked(command, *, expected_exit=0, timeout=240):
 def opcodes(source):
     for line in source.splitlines():
         line = line.strip()
+        line = re.sub(r"^(?:[^\s:]+:[ \t]*)+", "", line)
         if not line or line.startswith(("*", ".")) or line.endswith(":"):
             continue
         if ".locals=" in line or ".expose=" in line:

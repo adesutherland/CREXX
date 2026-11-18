@@ -46,7 +46,7 @@ def body(source, name):
 
 def calls(source, target):
     return re.search(
-        r"(?m)^\s*(?:d?call\d*|[a-z]+call)\s+[^\n]*\b"
+        r"(?m)^[ \t]*(?:[^\s:]+:[ \t]*)*(?:d?call\d*|[a-z]+call)\s+[^\n]*\b"
         + re.escape(target) + r"\(\)", source,
     ) is not None
 
@@ -114,11 +114,14 @@ def main():
             assert result.stdout == oracle, (image.name, result.stdout, oracle)
             return result
 
-        def rewrite(source, name, minimum=1):
+        def rewrite(source, name, minimum=1, cleanup=False):
             folder = work / (name + "-rewritten")
             folder.mkdir()
             output = folder / source.name
-            result = checked([args.vm, args.cli_image, "-a", source, output])
+            command = [args.vm, args.cli_image, "-a", source, output]
+            if cleanup:
+                command.append("--cleanup")
+            result = checked(command)
             match = re.search(r"IN2[|]ok[|]expanded=(\d+)[|]", result.stderr)
             assert match and int(match.group(1)) >= minimum, (name, result.stderr)
             text = output.read_text()
@@ -172,6 +175,17 @@ def main():
                 for action in ("digits", "endlife"):
                     assert re.search(r'(?m)^\s*\.inlineexit\b[^\n]*"' + action + '"', main_body), action
                 assert re.search(r'(?m)^\s*\.inlineexit\b[^\n]*"(?:link|unlink|swap)"', main_body), "missing cold window/binding restoration"
+                # Keep the construction-only control above. The same public
+                # default allowance must also finish cleanup without shifting
+                # the real child's packed count/argument window.
+                oracle = source.with_suffix(".stdout").read_text()
+                hand = source.with_name("inliner2-crossed-relay.expected.rxas")
+                execute(assemble(hand, "crossed-hand"), oracle)
+                output, _, cleaned = rewrite(source, "crossed-cleanup", 2, cleanup=True)
+                assert re.search(r"IN2[|]ok[|]expanded=2[|]", cleaned.stderr), cleaned.stderr
+                status = re.search(r"IN2[|]cleanup[|]status=([^|]+)[|]", cleaned.stderr)
+                assert status and status.group(1) in ("changed", "keep"), cleaned.stderr
+                execute(assemble(output, "crossed-cleaned"), oracle)
 
         if "returned-identity" in selected_names:
             with case("returned-borrowed-references", "returned-identity", failures):

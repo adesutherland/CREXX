@@ -1338,21 +1338,26 @@ done:
     return ok;
 }
 static int inline_request_begin(inline_authority *request, size_t caller) {
-    rxvml_value *arguments[9] = {NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL};
-    const size_t allowances[8] = {1u, 1000000u, 134217728u, 10000000u, 4096u, 4096u, 32u, 32u};
+    rxvml_value *arguments[11] = {NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL};
+    const size_t allowances[9] = {1u, 1000000u, 134217728u, 10000000u, 4096u, 4096u, 32u, 32u, 0u};
     rxinteger accepted = 0;
     size_t i;
     int ok = 0;
     request->caller = caller;
     arguments[0] = inline_reference(request->ctx, request->sources[caller]);
-    for (i = 0u; i < 8u; ++i) arguments[i + 1u] = inline_number(request->ctx, allowances[i]);
-    for (i = 0u; i < 9u; ++i) if (!arguments[i]) goto done;
+    for (i = 0u; i < 9u; ++i) arguments[i + 1u] = inline_number(request->ctx, allowances[i]);
+    /* The current fixed entry declares cleanup and observer too. Supply all
+     * eleven slots: cleanup is off, and request's REFVALID guard leaves an
+     * explicitly empty observer reference disabled. Keep exact pin matching. */
+    arguments[10] = rxvml_value_new(request->ctx);
+    if (arguments[10]) rxvm_reference_value_set_payload((value *)arguments[10], NULL);
+    for (i = 0u; i < 11u; ++i) if (!arguments[i]) goto done;
     if (!inline_owned_call(request, "llinliner2",
-            "rxsig1|llinliner2.prepare|.llinliner2..request|owner=reference .lltarget..module,?enabled=.int,?entries=.int,?bytes=.int,?work=.int,?growth=.int,?locals=.int,?depth=.int,?sites=.int",
-            0, NULL, 9u, arguments, &request->requests[caller]) ||
+            "rxsig1|llinliner2.prepare|.llinliner2..request|owner=reference .lltarget..module,?enabled=.int,?entries=.int,?bytes=.int,?work=.int,?growth=.int,?locals=.int,?depth=.int,?sites=.int,?cleanup=.int,?observer=reference .llgraphobserve..session",
+            0, NULL, 11u, arguments, &request->requests[caller]) ||
         !request->requests[caller]) goto done;
     request->session = request->requests[caller];
-    for (i = 0u; i < 9u; ++i) { rxvml_value_free(arguments[i]); arguments[i] = NULL; }
+    for (i = 0u; i < 11u; ++i) { rxvml_value_free(arguments[i]); arguments[i] = NULL; }
     arguments[0] = inline_number(request->ctx, caller);
     if (!arguments[0] || !inline_integer_call(request, "llinliner2",
             "rxsig1|llinliner2.request.image|.int|imageid=.int", request->session,
@@ -1391,7 +1396,7 @@ static int inline_request_begin(inline_authority *request, size_t caller) {
     }
     ok = !request->work->limited;
 done:
-    for (i = 0u; i < 9u; ++i) rxvml_value_free(arguments[i]);
+    for (i = 0u; i < 11u; ++i) rxvml_value_free(arguments[i]);
     return ok;
 }
 static int inline_message(inline_authority *request, const char *text, size_t length) {

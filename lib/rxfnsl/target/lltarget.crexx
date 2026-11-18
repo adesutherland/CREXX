@@ -2542,11 +2542,15 @@ coldindex: class
     if _prepared = 0 | <refvalid>(_owner) = 0 | <refvalid>(_recordsref) = 0 then return 0
     addresses_ref = reference _inline; addresses = dereference addresses_ref
     return _identity = revision & (_owner <refsame> owner) & (_recordsref <refsame> records_ref) & addresses.boundrevision(owner,records_ref,revision)
-  rebind: method = .int
-    arg owner = reference .llir..module, records_ref = reference .int[], addresses = .inlineindex
+  /** A copied cold index owns the prepared address table for its revision.
+   * Renew both anchors only after that same table can bind the current owner. */
+  reanchor: method = .int
+    arg owner = reference .llir..module, records_ref = reference .int[]
+    if _prepared = 0 | _error <> '' | <refvalid>(owner) = 0 | <refvalid>(records_ref) = 0 then return 0
     graph = dereference owner
-    if _prepared = 0 | _error <> '' | _identity <> graph.identity() then return 0
-    _owner = owner; _recordsref = records_ref; _inline = addresses
+    if graph.error() <> '' | _identity <> graph.identity() then return 0
+    if _inline.rebind(owner,records_ref) = 0 then return 0
+    _owner = owner; _recordsref = records_ref
     return 1
   prepare: method = .void
     if _prepared then return
@@ -2826,8 +2830,7 @@ bindcold: procedure = .int
   if bindinline(graph_ref,records_ref,addresses,revision) = 0 then return 0
   phases_ref = reference phases; cold = dereference phases_ref
   if cold.boundrevision(graph_ref,records_ref,revision) then return 1
-  addresses_ref = reference addresses; view = dereference addresses_ref
-  return cold.rebind(graph_ref,records_ref,view)
+  return cold.reanchor(graph_ref,records_ref)
 
 /** Cold target validation writes the receiving module's existing fields.
  * Persistent index owners use the supplied field references, never helper
