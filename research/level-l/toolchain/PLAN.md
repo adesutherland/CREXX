@@ -16,6 +16,16 @@ algorithm and its proof obligations with LLVM or another established implementat
 | `lltargettransfer` | Larger scaling check on the 3,386,546-byte inventory source (`61504674`). |
 | `llirssa` | Third tuning target and representative Gen2 workload. Preserve the frozen original (`1e3565d0`) for matched measurements. |
 
+While the frozen Gen1 build runs, investigate expensive modules ahead of its
+queue, one at a time. Start with `lltargetsummary` (`59223928`), then select
+another using the remaining queue and observed costs. Use the Release VM and
+all optimisation groups. Execute the corresponding LLVM analysis on comparable
+input and check the facts or transformations both implementations share.
+Record which language effects the comparison models. Use pass timings and
+scaling to identify work the CREXX implementation can avoid. Before switching
+a running generation, show Adrian the measured saving and the estimated time
+to finish each way, including affected rebuilds and usable completed images.
+
 1. **Baseline and diagnose.** All three all-on baselines are complete on the frozen producer and inputs.
    Separate rich cleanup and physical assembly. Use passive profiles, source,
    emitted RXAS and warning results to identify the cost that controls elapsed
