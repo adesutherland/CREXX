@@ -16,7 +16,8 @@ algorithm and its proof obligations with LLVM or another established implementat
 | `lltargettransfer` | Larger scaling check on the 3,386,546-byte inventory source (`61504674`). |
 | `llirssa` | Third tuning target and representative Gen2 workload. Preserve the frozen original (`1e3565d0`) for matched measurements. |
 
-Gen1 is paused for isolated measurements. Preserve its completed modules.
+The all-on Gen1 run was cancelled for architecture review. Its completed
+images are retained. The matched generated-worker comparison remains open.
 The matched all-on Release comparisons of branch deferral and physical
 copy proofs on `lltargetsummary` (`59223928`) and `lltargetnormalize`
 (`09a14922`) are complete. Both preserve the rich RXAS, RXBIN and mandatory
@@ -221,6 +222,32 @@ The operand validator checks the same encoding on insertion, at freeze and
 at target publication. Reuse would need
 proof that the bytes and the relevant validation contract survive each
 handoff. Prioritise another build change using its share of full all-on time.
+
+**Architecture review — proposed first comparison.** Cleanup's frame inventory
+counts a record's spelled registers for accounting and enumerates them again
+for the frame. Each ordinal operand read starts at the head of the packed
+vector. Transfer analysis also resolves the same opcode more than once in an
+operand loop. Measure the two consumers separately.
+
+1. Compare the current inventory with a Level L forward scan of the same
+   frozen rows. Decode each operand header once in order, skip variable payload
+   by its checked length, and collect only the register fields the frame uses.
+   Retain the existing TRACE skip, order of charges, and point at which frame
+   updates become visible. Use the existing ordered body index for body-local
+   consumers. Include construction and retirement of any temporary storage.
+2. If traversal still costs material build time, compare the same scan in an
+   optional native RXPA provider at the target layer. Borrow bounded packed
+   input for one synchronous call, validate extents, then return ordered
+   register fields and row boundaries. Bind inputs to the exact operation,
+   field, owner and revision. Include gathering scattered vectors and copying
+   results in elapsed time and peak memory. The Level L owner retains opcode
+   semantics, error and budget policy, and atomic publication.
+3. Compare the frozen normalize and original `llirssa` consumers, both facts
+   builds and total all-on Release time. Require matching consumed facts,
+   assignments, rich RXAS, RXBIN, diagnostics and public accounting. Exercise
+   malformed vectors, strict bounds and replaced owners. For work repeated
+   after edits, use the incremental-analysis dependencies above and compare
+   reused answers against a fresh solve.
 
 **Packed scanner and target record access — qualified in the reader.** For each
 token candidate, a verified automaton can read its own packed tables directly
