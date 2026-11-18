@@ -3841,6 +3841,36 @@ receipts. Independent getter, writeback, ordinary-link, colliding-register
 and mandatory-barrier controls preserve the proof boundary. Generated-worker
 value remains open under CIR-PRACT-03.
 
+**CIR-PRACT-RXSEQ — require adjacency for dynamic opcode windows.**
+The RXSEQ format stores a canonical starting slot and a window length. Its
+reader recovers later instructions by advancing through the original RXBIN.
+A private VM handler can complete several canonical instructions in one
+dispatch. At the next dispatch, the collector must check that the actual
+slot immediately follows the previous canonical instruction in the same
+module and frame. A gap starts a fresh window. Keep the pair ending at the
+private handler's first opcode and count a fallback that actually visits
+the next slot. Qualify a successful fused relink, its failing fallback and
+ordinary windows of lengths two through four. This work belongs to the
+sequence collector and preserves the binary profile format.
+
+**CIR-PRACT-BYTECOPY — recognise a counted binary byte-copy loop.**
+The real assembler repeatedly runs a generated loop that reads consecutive
+source bytes into consecutive positions of a newly sized binary. A
+hand-lowered worker completes the same grammar build faster. At physical
+level 2, recognise the checked instruction and operand relationships, without
+using procedure names or fixed register numbers. Keep discovery bounded and
+stage edits through the physical stream's existing transaction.
+
+Use the existing length-bounded three-operand `BCOPY` only when the destination
+extent equals the trip count, every source byte is in range, address arithmetic
+is representable and source and destination storage are independent. Preserve
+the scalar route for small, zero, malformed and uncertain cases, including
+partial writes and resumable errors. Preserve incoming control, source
+provenance, visible registers, binding and cleanup. Qualify an independently
+named and allocated hand loop and its alias, bounds and entry negatives.
+Then compare automatically generated FAST1 and level-2 workers on the same
+actual grammar build, with matching output and public accounting.
+
 **CIR-PRACT-AST — repeated schema lookup during projection.** The raw tree
 owns labels as text. A projection resolves each spelling through its schema,
 including the schema's case, numeric and padding rules and its zero result.
