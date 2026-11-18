@@ -83,7 +83,7 @@ shapes: procedure = .int
   falsebranch = .int; dualbranch = .int; samebranch = .int; exitid = .int; cleartail = .int; edge = .int
   statusbranch = .int; statusfall = .int; attribute = .int; foreignconstant = .int
   headid = .int; loadid = .int; addid = .int; endret = .int
-  original = .lltarget..module; restored = .lltarget..module; rejected = .lltarget..module
+  original = .lltarget..module; restored = .lltarget..module; rejected = .lltarget..module; copied = .lltarget..module
   draft = .lltarget..draft; root = .lltarget..bodydraft; leaf = .lltarget..bodydraft
   file = .llir..sourcefile; at = .llir..origin
   body = .lltarget..body; item = .lltarget..record; other = .lltarget..record
@@ -190,6 +190,16 @@ shapes: procedure = .int
   failures = failures + check(body.endobservations() = 0 & item.addressid() = 0,'a harmless trailing metadata clear is not a register observation')
   decoded = llir..loadbinary(contract,image); restored = .lltarget..module(decoded)
   failures = failures + check(restored.valid(),'decoded direct CFG verifies independently')
+  mainid = original.procedureid('main'); backwardid = original.procedureid('backward')
+  aliasblock = original.labelblock(mainid,'TAKEN_ALIAS'); takenblock = original.labelblock(mainid,'TAKEN')
+  copied = original
+  failures = failures + check(aliasblock <> takenblock & copied.labelblock(mainid,'TAKEN_ALIAS') = aliasblock & copied.labelblock(mainid,'TaKeN') = takenblock,'copied target keeps distinct prefix-related label entries')
+  foreignblock = original.labelblock(backwardid,'back_earlier')
+  damaged = tablefield(image,2,aliasblock,4,store.get(2,foreignblock,4))
+  decoded = llir..loadbinary(contract,damaged)
+  failures = failures + check(decoded.error() = '','a renamed entry block is well-formed generic IR')
+  rejected = .lltarget..module(decoded)
+  failures = failures + check(rejected.valid() = 0 & rejected.records() = 0 & rejected.error() == 'LL_TARGET_CFG: label has no entry block','publication requires a procedure-local label block with the matching key')
   /* The one-label vector is valid generic data, but main's real label cannot
    * bind backward's branch. Loading bypasses the draft cursor's name checks. */
   attribute = store.get(3,backward,10) + 3
@@ -219,6 +229,11 @@ shapes: procedure = .int
   rejected = .lltarget..module(decoded)
   failures = failures + check(rejected.valid() = 0 & pos('LL_TARGET_CFG',rejected.error()) > 0,'target rejects interior instruction order that disagrees with source records')
   failures = failures + check(bin2x(graph.binary()) = bin2x(image),'interior-order rejection preserves the original owner')
+  validation = original.validationwork()
+  restored = .lltarget..module(graph,validation)
+  failures = failures + check(restored.valid() & restored.validationwork() = validation,'completed target validation reconciles an exact replay cap')
+  rejected = .lltarget..module(graph,validation - 1)
+  failures = failures + check(rejected.valid() = 0 & rejected.records() = 0 & pos('LL_RESOURCE_LIMIT',rejected.error()) > 0,'one unit short of validation refuses before publication')
   rejected = .lltarget..module(graph,1)
   failures = failures + check(rejected.valid() = 0 & rejected.records() = 0 & pos('LL_RESOURCE_LIMIT',rejected.error()) > 0,'validation fuel refusal publishes no partial target')
   decoded = llir..loadbinary(contract,image,1000000,1)

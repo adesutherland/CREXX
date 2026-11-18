@@ -1568,10 +1568,9 @@ cfgcheck: class
   _error = .string
   _complete = .int[]
   _endobservations = .int[]
-  _names = .string[]
+  _labels = .stem
   _bodies = .int[]
   _entries = .int[]
-  _groups = .int[]
   _bodytableheads = .int[]
   _bodytablecounts = .int[]
   _tabledecls = .int[]
@@ -1592,11 +1591,13 @@ cfgcheck: class
     initialwork = work; _usedwork = work
     i = .int; j = .int; b = .int; f = .int; id = .int; at = .int; prior = .int
     arity = .int; tableslot = .int; targetid = .int; found = .int; operand = .int; code = .int; first = .int; last = .int; ordinal = .int; activefn = .int
-    name = .string; expectedname = .string; blockname = .string; bits = .binary
+    name = .string; token = .string; namedblock = .int; bits = .binary
     metadataend = .int
     item = .record; caseview = .record; field = .operand; op = .llir..opview
     blockkind = .int[]; nextgroup = .int[]; lastgroup = .int[]; sequence = .int[]
     firstrecord = .int[]; lastrecord = .int[]; firstmachine = .int[]; machines = .int[]; priorrecord = .int[]
+    blocknames = .stem(); labelnames = .string[]; labelgroups = .int[]
+    blocklabels = .int[]; labelrecords = .int[]
     do
       if <refvalid>(owner) = 0 then do; _error = 'LL_TARGET_OWNER: expired CFG module'; return; end
       graph = dereference owner; records = dereference records_ref
@@ -1620,8 +1621,8 @@ cfgcheck: class
         _complete[f] = f > 1; _endobservations[f] = 0; machines[f] = 0; sequence[f] = 0; lastgroup[f] = 0; priorrecord[f] = 0
       end
       do b = 1 to graph.blocks()
-        f = store.get(2,b,1); name = store.text(store.get(2,b,4))
-        firstrecord[b] = 0; lastrecord[b] = 0; firstmachine[b] = 0; nextgroup[b] = 0
+        f = store.get(2,b,1); namedblock = store.get(2,b,4); name = store.text(namedblock)
+        firstrecord[b] = 0; lastrecord[b] = 0; firstmachine[b] = 0; nextgroup[b] = 0; blocklabels[b] = 0
         if f = 1 then do
           if b <> store.get(1,1,3) then do; _error = 'LL_TARGET_CFG: extra catalogue block'; return; end
           blockkind[b] = 0; iterate
@@ -1636,11 +1637,19 @@ cfgcheck: class
           else nextgroup[lastgroup[f]] = b
           lastgroup[f] = b
         end
-        else if left(name,14) = '$target.label.' then blockkind[b] = 2
+        else if left(name,14) = '$target.label.' then do
+          blockkind[b] = 2
+          if labelwork(work,store.poolextent(namedblock),22) = 0 then return
+          token = f || ':' || llrxas..symbolkey(substr(name,15))
+          /* A raw graph can contain two spellings of the same folded block.
+           * Keep the last ID, as the ordered scan did. The inverse entry
+           * check still rejects the other block as malformed. */
+          call blocknames.set(token,b as .string)
+        end
         else do; _error = 'LL_TARGET_CFG: unknown target block'; return; end
       end
       activefn = 0
-      _sites = .stem()
+      _sites = .stem(); _labels = .stem()
       do i = 1 to records[0]
         if (1 > work) then do
           if lllimits..admit('lltarget.work',work,0,1) = 0 then do; _error = 'LL_RESOURCE_LIMIT: target.cfg work'; return; end
@@ -1675,33 +1684,19 @@ cfgcheck: class
           _error = 'LL_TARGET_CFG: zero-width record follows code in its address group'; return
         end
         if item.kind() <> 'label' then iterate
-        field = item.operand(1); name = field.text()
-        if ((_names[0] + 1) < 0 | (length(name) + 1) < 1 | (_names[0] + 1) > 9223372036854775807 <idiv> (length(name) + 1) | (_names[0] + 1) * (length(name) + 1) > work) then do
-          if lllimits..admit('target.cfg.labels.work',work,0,_names[0] + 1,length(name) + 1) = 0 then do; _error = 'LL_RESOURCE_LIMIT: target.cfg labels'; return; end
-        end
-        resource_debit = ((_names[0] + 1) * (length(name) + 1)); if resource_debit < 0 | work < resource_debit - 9223372036854775807 - 1 then do; _error = 'LL_REPRESENTATION_LIMIT: target work balance'; return; end; work = work - resource_debit
-        name = llrxas..symbolkey(name)
-        do j = 1 to _names[0]
-          if _names[j] == name then do; _error = 'LL_TARGET_BINDING: duplicate label definition ' || name; return; end
-        end
-        expectedname = '$target.label.' || name
-        if ((graph.blocks()) < 0 | (length(expectedname) + 1) < 1 | (graph.blocks()) > 9223372036854775807 <idiv> (length(expectedname) + 1) | (graph.blocks()) * (length(expectedname) + 1) > work) then do
-          if lllimits..admit('target.cfg.labels.work',work,0,graph.blocks(),length(expectedname) + 1) = 0 then do; _error = 'LL_RESOURCE_LIMIT: target.cfg labels'; return; end
-        end
-        resource_debit = (graph.blocks() * (length(expectedname) + 1)); if resource_debit < 0 | work < resource_debit - 9223372036854775807 - 1 then do; _error = 'LL_REPRESENTATION_LIMIT: target work balance'; return; end; work = work - resource_debit; found = 0
-        do j = 1 to graph.blocks()
-          if store.get(2,j,1) <> f then iterate
-          blockname = store.text(store.get(2,j,4))
-          if ((length(blockname)) < 0 | (length(blockname)) > work) then do
-            if lllimits..admit('lltarget.work',work,length(blockname),0) = 0 then do; _error = 'LL_RESOURCE_LIMIT: target.cfg labels'; return; end
-          end
-          resource_debit = (length(blockname)); if resource_debit < 0 | work < resource_debit - 9223372036854775807 - 1 then do; _error = 'LL_REPRESENTATION_LIMIT: target work balance'; return; end; work = work - resource_debit
-          if llrxas..symbolkey(blockname) == expectedname then found = j
-        end
-        if found = 0 then do; _error = 'LL_TARGET_CFG: label has no entry block'; return; end
-        at = _names[0] + 1; _names[at] = name; _bodies[at] = f; _entries[at] = found; _groups[at] = b
+        field = item.operand(1)
+        if labelwork(work,field.length(),22) = 0 then return
+        name = llrxas..symbolkey(field.text())
+        if _labels.get(name) \== '' then do; _error = 'LL_TARGET_BINDING: duplicate label definition ' || name; return; end
+        token = blocknames.get(f || ':' || name)
+        if token == '' then do; _error = 'LL_TARGET_CFG: label has no entry block'; return; end
+        found = token as .int
+        at = _entries[0] + 1; call _labels.set(name,at as .string)
+        _bodies[at] = f; _entries[at] = found
+        labelnames[at] = name; labelgroups[at] = b; blocklabels[found] = at; labelrecords[id] = at
       end
-      work = tableindex(owner,records_ref,work)
+      assembler null blocknames
+      work = tableindex(owner,records_ref,reference labelrecords,work)
       if _error <> '' then return
       do i = 1 to records[0]
         if (1 > work) then do
@@ -1755,16 +1750,9 @@ cfgcheck: class
           resource_debit = 1; if resource_debit < 0 | work < resource_debit - 9223372036854775807 - 1 then do; _error = 'LL_REPRESENTATION_LIMIT: target work balance'; return; end; work = work - resource_debit
           if catalog.branch(item.opcode(),operand) = 0 | catalog.tableoperand(item.opcode()) = operand then iterate
           ordinal = ordinal + 1
-          field = item.operand(operand); found = 0
-          name = field.text()
-          if ((_names[0] + 1) < 0 | (length(name) + 1) < 1 | (_names[0] + 1) > 9223372036854775807 <idiv> (length(name) + 1) | (_names[0] + 1) * (length(name) + 1) > work) then do
-            if lllimits..admit('target.cfg.labels.work',work,0,_names[0] + 1,length(name) + 1) = 0 then do; _error = 'LL_RESOURCE_LIMIT: target.cfg labels'; return; end
-          end
-          resource_debit = ((_names[0] + 1) * (length(name) + 1)); if resource_debit < 0 | work < resource_debit - 9223372036854775807 - 1 then do; _error = 'LL_REPRESENTATION_LIMIT: target work balance'; return; end; work = work - resource_debit
-          name = llrxas..symbolkey(name)
-          do j = 1 to _names[0]
-            if _names[j] == name & _bodies[j] = f then found = j
-          end
+          field = item.operand(operand)
+          if labelwork(work,field.length(),0) = 0 then return
+          found = labelordinal(f,llrxas..symbolkey(field.text()))
           if found = 0 then do; _error = 'LL_TARGET_BINDING: unresolved branch label ' || field.text(); return; end
           if arity >= 0 then do
             if op.successor(ordinal) <> _entries[found] then do; _error = 'LL_TARGET_CFG: branch edge disagrees with label'; return; end
@@ -1791,17 +1779,12 @@ cfgcheck: class
         end
         resource_debit = 1; if resource_debit < 0 | work < resource_debit - 9223372036854775807 - 1 then do; _error = 'LL_REPRESENTATION_LIMIT: target work balance'; return; end; work = work - resource_debit; first = store.get(2,b,2); last = store.get(2,b,3); op = graph.operation(last); code = store.get(3,last,1)
         if blockkind[b] = 2 then do
-          found = 0
-          if ((_entries[0]) < 0 | (_entries[0]) > work) then do
-            if lllimits..admit('lltarget.work',work,_entries[0],0) = 0 then do; _error = 'LL_RESOURCE_LIMIT: target.cfg labels'; return; end
-          end
-          resource_debit = (_entries[0]); if resource_debit < 0 | work < resource_debit - 9223372036854775807 - 1 then do; _error = 'LL_REPRESENTATION_LIMIT: target work balance'; return; end; work = work - resource_debit
-          do j = 1 to _entries[0]; if _entries[j] = b then found = j; end
+          found = blocklabels[b]
           if found = 0 | first <> last | code <> 5 then do; _error = 'LL_TARGET_CFG: malformed label entry'; return; end
-          if op.successors() <> 1 | op.successor(1) <> _groups[found] then do; _error = 'LL_TARGET_CFG: label entry address mismatch'; return; end
-          if firstmachine[_groups[found]] = 0 then do
+          if op.successors() <> 1 | op.successor(1) <> labelgroups[found] then do; _error = 'LL_TARGET_CFG: label entry address mismatch'; return; end
+          if firstmachine[labelgroups[found]] = 0 then do
             metadataend = 0
-            if ?diagnostics then metadataend = diagnostics.endlabel(f,_names[found])
+            if ?diagnostics then metadataend = diagnostics.endlabel(f,labelnames[found])
             if metadataend = 0 then _complete[f] = 0
           end
           iterate
@@ -1839,12 +1822,32 @@ cfgcheck: class
       _usedwork = initialwork - work
     end
     return
+  /* Fund folding, key operations and fixed-width index work. The draft's
+   * existing block/op and payload byte envelopes cover these indexes.
+   * @param scopebytes Maximum bytes contributed by a procedure prefix.
+   */
+  labelwork: method = .int
+    arg expose work = .int, bytes = .int, scopebytes = .int
+    if bytes < 0 | bytes > (9223372036854775807 <idiv> 4) - scopebytes - 1 then do
+      _error = 'LL_REPRESENTATION_LIMIT: target CFG label work'; return 0
+    end
+    cost = (bytes + scopebytes + 1) * 4
+    if cost > work then do
+      if lllimits..admit('target.cfg.labels.work',work,0,cost) = 0 then do
+        _error = 'LL_RESOURCE_LIMIT: target.cfg labels'; return 0
+      end
+    end
+    if work < cost - 9223372036854775807 - 1 then do
+      _error = 'LL_REPRESENTATION_LIMIT: target work balance'; return 0
+    end
+    work = work - cost
+    return 1
   /* A source-derived index, not a second graph. Cases retain label-record
    * identities; the caller verifies every graph successor against these rows. */
   tableindex: method = .int
-    arg owner = reference .llir..module, records_ref = reference .int[], work = .int
+    arg owner = reference .llir..module, records_ref = reference .int[], labels_ref = reference .int[], work = .int
     resource_debit = .int
-    graph = dereference owner; records = dereference records_ref; catalog = .llrxascatalog..catalog()
+    records = dereference records_ref; labelrecords = dereference labels_ref; catalog = .llrxascatalog..catalog()
     lookup = .stem(); modes = .string[]; keykinds = .string[]; heads = .int[]; tails = .int[]
     nextcase = .int[]; caseids = .int[]; labels = .int[]
     i = .int; j = .int; t = .int; n = .int; f = .int; priorlabel = .int; row = .int; width = .int; found = .int; slot = .int
@@ -1940,14 +1943,7 @@ cfgcheck: class
           if <blen>(data) = 0 | (width >= 0 & width <> <blen>(data)) then do; _error = 'LL_TARGET_TABLE: fixed key width'; return work; end
           width = <blen>(data)
         end
-        prior = .record(owner,labels[row]); field = prior.operand(1); name = llrxas..symbolkey(field.text()); found = 0
-        if ((_names[0]) < 0 | (length(name) + 1) < 1 | (_names[0]) > 9223372036854775807 <idiv> (length(name) + 1) | (_names[0]) * (length(name) + 1) > work) then do
-          if lllimits..admit('target.table.labels.work',work,0,_names[0],length(name) + 1) = 0 then do; _error = 'LL_RESOURCE_LIMIT: target.table label binding'; return 0; end
-        end
-        resource_debit = (_names[0] * (length(name) + 1)); if resource_debit < 0 | work < resource_debit - 9223372036854775807 - 1 then do; _error = 'LL_REPRESENTATION_LIMIT: target work balance'; return 0; end; work = work - resource_debit
-        do j = 1 to _names[0]
-          if _bodies[j] = prior.procedureid() & _names[j] == name then found = j
-        end
+        found = labelrecords[labels[row]]
         if found = 0 then do; _error = 'LL_TARGET_TABLE: unbound case label'; return work; end
         slot = _tabletargets[0] + 1; _tabletargets[slot] = labels[row]; _tableentries[slot] = _entries[found]; row = nextcase[row]
       end
@@ -2006,11 +2002,17 @@ cfgcheck: class
     arg functionid = .int, name = .string
     if valid() = 0 then do; call bad('LL_TARGET_OWNER: invalid CFG evidence'); return 0; end
     name = llrxas..symbolkey(name)
-    do i = 1 to _names[0]
-      if _bodies[i] = functionid & _names[i] == name then return _entries[i]
-    end
+    ordinal = labelordinal(functionid,name)
+    if ordinal > 0 then return _entries[ordinal]
     call bad('LL_TARGET_BINDING: unknown body label ' || name)
     return 0
+  labelordinal: method = .int
+    arg functionid = .int, key = .string
+    selected = _labels.get(key)
+    if selected == '' then return 0
+    ordinal = selected as .int
+    if _bodies[ordinal] <> functionid then return 0
+    return ordinal
 
 body: class
   _owner = reference .llir..module

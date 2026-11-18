@@ -1060,9 +1060,15 @@ procedure-provider or literal identity.
 
 Mandatory target publication binds every catalogue branch label through the
 same CFG label inventory, including handler registrations without normal branch
-edges. Represented normal control then checks its ordered successors against
-those resolved entries. Unresolved or foreign-procedure labels remain invalid;
-inline/cold diagnostic metadata supplies no executable-label authority.
+edges. It indexes checked label block names by procedure and resolves source
+definitions in authored order. Each definition records its entry block and
+procedure. Branch and body label queries use the exact folded key and check
+the procedure. Case records and entry-block validation use the checked record
+and block IDs. Represented normal control checks its ordered successors
+against those entries. Missing or foreign-procedure labels refuse publication.
+The index uses the existing target work and validation byte allowances. The
+inline/cold metadata owner continues to validate diagnostic ranges and source
+addresses independently.
 
 ### Declared tables in the typed target
 
