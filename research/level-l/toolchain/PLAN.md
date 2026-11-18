@@ -96,7 +96,7 @@ maintained regression retains a blocked integer copy and forwards later
 eligible copies in both the string and integer components. Alias, signal,
 bounded-effort and ordinary execution controls cover the affected contracts.
 
-**Incremental analysis — in progress.** Independent profiles on normalize
+**Cross-revision analysis reuse — designed, unimplemented.** Independent profiles on normalize
 and the frozen original `llirssa` both show a second module-wide facts build
 after edits to a small subset of procedures. On normalize, the first edit batch
 forwards operands and drops copies in two procedures. The other edited
@@ -211,7 +211,7 @@ buffer cannot be allocated, they use checked record reads. Publication was
 faster on both frozen reader inputs with identical rendered RXAS, diagnostics
 and public accounting.
 
-**Typed record publication — tested on both frozen readers and all-on builds.**
+**Typed record publication — unapplied experiment.** Tested on both frozen readers and all-on builds.
 After a successful managed append, a private buffer indexed by operation ID can
 retain the kind, procedure, opcode, operand count and operand-vector pool
 ID. The first target publication can borrow them after generic freeze.
@@ -350,7 +350,7 @@ the binary has its full declared extent. If a caller resumes after a failed
 resize, each subsequent row admission must preserve the existing checked
 writes and their observable signals.
 
-**Typed handoff — design.** Rich passes exchange typed target modules. The
+**Rich-to-physical typed handoff — designed, unimplemented.** Rich passes exchange typed target modules. The
 driver formats RXAS once before the physical reader constructs records for
 the binder. A direct adapter must supply its checked operand types, literal
 bytes, labels, source locations and metadata. Borrow or transfer the checked
