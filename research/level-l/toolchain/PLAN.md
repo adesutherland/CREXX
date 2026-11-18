@@ -3352,7 +3352,7 @@ allowances, preserved WIP and wider initiative/platform/replacement gates remain
 | **CIR-BSTEP01 — done** | Owning-source diagnosis, edit duties/weakest facts, independent target scope and explicit rich-consumer boundary received coordinator and independent design clearance before product edits; CIR-BAC01–03. |
 | **CIR-BSTEP02 — done for selected scope** | Shared layout/coalescing, precise matching-component access, capability forwarding and independent hand controls are implemented, reviewed and frozen. The affected component panel and maintained stream qualify the bounded outcome; conditional-write/lifetime duties and named residuals remain; depends BSTEP01, CIR-BAC01/02. |
 | **CIR-BSTEP03 — component qualification complete; full checkpoint open** | Shared normal/cold, exact-history withdrawal, optimizer effects and state compaction are implemented and qualified for the selected source/functional/hand scope; the native retirement fast path has its accepted bounded local verdict. The earlier practical first-generation attempt was cancelled for cost and its reviewed baseline committed. Full two-generation/profile acceptance remains open under BSTEP04. Preserve unrelated WIP; CIR-BAC03/04. |
-| **CIR-BSTEP04 — in progress; selected successor** | Approved Astra review prioritizes the largest observed per-module cost divergences from prior runs, qualifies configuration/input comparability, attributes actual shared work and makes reviewed shared-algorithm repairs. Bounded repairs receive affected qualification and reviewed local commits. The selected work is CIR-PRACT-01–03 below. The four-group Gen1 run is stopped and CIR-BAC03/04 remain open. |
+| **CIR-BSTEP04 — bounded successor qualified** | CIR-PRACT-01–03 below qualify a reduction in the cost of building the frozen reader and a separate generated-worker gain on the assembler grammar. The four-group Gen1 run is stopped and CIR-BAC03/04 remain open. |
 
 **CIR-BSTEP04 execution contract.** Rank modules by the largest observed
 before/after cost divergences, retaining prior configuration distinctions.
@@ -3748,12 +3748,13 @@ from time saved by running them. Reuse the checkout and this plan.
    handwritten procedure, record count and literal before comparing the
    complete CLI image, accounting and the execution of its assembled program.
    In both run orders the all-pass reader removes four branches while the
-   actual CLI build time stays level with FAST1. The generated operand
-   pack, unpack and byte-access loops retain the same decoded instructions.
+   actual CLI build time stays level with FAST1. Before BYTECOPY, the
+   generated pack, unpack and byte-access loops also retained the same
+   decoded instructions.
    The maintained getter and writeback cases exercise actual aggregate edits.
    Alias, independence, handler, invalid-input and SHRUG controls cover their
    corresponding retention and failure duties.
-2. **CIR-PRACT-02 — algorithm cost and repair, open.** For a principal
+2. **CIR-PRACT-02 — qualified on the frozen reader.** For a principal
    measured cost, identify the required observable, source and RXAS, input
    geometry, visits/copies, and asymptotic cost. Use time profiles, the VM
    value-operation census, structural warnings and fixed-input experiments
@@ -3767,8 +3768,9 @@ from time saved by running them. Reuse the checkout and this plan.
    the bounded change. The matched all-pass build of the unchanged real input
    produces byte-identical rich text and RXBIN with equal physical ledgers.
    It qualifies the whole-job reduction in producer time. Generated-worker
-   performance is evaluated under CIR-PRACT-03.
-3. **CIR-PRACT-03 — end-to-end value, open.** Qualify the affected contracts
+   performance is evaluated under CIR-PRACT-03. The CONST and AGDISC changes
+   cut additional rich preparation and physical proof work on that reader.
+3. **CIR-PRACT-03 — qualified on the actual grammar build.** Qualify the affected contracts
    and generated instructions. Measure the unchanged actual-module job on the
    old and repaired producer with matching options. Separately build and run
    the selected generated library/tool code on an actual assembler workload,
@@ -3776,7 +3778,9 @@ from time saved by running them. Reuse the checkout and this plan.
    required, dynamic copy/call effects and ordinary elapsed time. Attribute
    differences to the changed algorithm or pass; a static instruction count,
    isolated lookup speedup or successful assembly alone cannot close this
-   criterion. Keep the full corpus and release qualification distinct.
+   criterion. BYTECOPY below meets this criterion for the assembler grammar.
+   Other tested tool workloads have separate results. Full corpus and release
+   qualification remain open.
 
 The full-pass panel exposes a physical K05 branch-threading failure on
 `llcore`. Removed physical rows retain stream links. A new fallthrough
@@ -3838,8 +3842,8 @@ storage bounded. A hash collision or an ambiguous use goes to the existing
 proof. The frozen reader qualifies with the same rich checkpoint and final
 binary. The prefilter cuts physical assembly time and its own work and byte
 receipts. Independent getter, writeback, ordinary-link, colliding-register
-and mandatory-barrier controls preserve the proof boundary. Generated-worker
-value remains open under CIR-PRACT-03.
+and mandatory-barrier controls preserve the proof boundary. The generated
+worker gain under CIR-PRACT-03 comes from BYTECOPY.
 
 **CIR-PRACT-RXSEQ — require adjacency for dynamic opcode windows.**
 The RXSEQ format stores a canonical starting slot and a window length. Its
@@ -3849,9 +3853,9 @@ dispatch. At the next dispatch, the collector must check that the actual
 slot immediately follows the previous canonical instruction in the same
 module and frame. A gap starts a fresh window. Keep the pair ending at the
 private handler's first opcode and count a fallback that actually visits
-the next slot. Qualify a successful fused relink, its failing fallback and
-ordinary windows of lengths two through four. This work belongs to the
-sequence collector and preserves the binary profile format.
+the next slot. The corrected collector passes the fused relink and
+attribute-materialisation controls, their scalar fallbacks and ordinary
+windows of lengths two through four. The binary profile format is unchanged.
 
 **CIR-PRACT-BYTECOPY — recognise a counted binary byte-copy loop.**
 The real assembler repeatedly runs a generated loop that reads consecutive
@@ -3861,15 +3865,37 @@ level 2, recognise the checked instruction and operand relationships, without
 using procedure names or fixed register numbers. Keep discovery bounded and
 stage edits through the physical stream's existing transaction.
 
-Use the existing length-bounded three-operand `BCOPY` only when the destination
-extent equals the trip count, every source byte is in range, address arithmetic
-is representable and source and destination storage are independent. Preserve
-the scalar route for small, zero, malformed and uncertain cases, including
-partial writes and resumable errors. Preserve incoming control, source
-provenance, visible registers, binding and cleanup. Qualify an independently
-named and allocated hand loop and its alias, bounds and entry negatives.
+Three-operand `BCOPY` uses a different destination length on a native
+payload. The `BMOVE` experiment preserves raw bytes but stages offsets in
+the integer components of the source and destination. A nonlocal exit can
+expose that staging in caller-owned storage. Use the existing little-endian
+signed 64-bit read and write for complete eight-byte spans, with the original
+scalar body for the boundary bytes. This leaves both binary operands' other
+components untouched. Check the extents and representability of address
+arithmetic. A positive source offset and the two extent checks can prove
+distinct storage. Reuse the tested condition for scratch and restore it on
+every route back to the scalar body. Keep frame size and physical argument
+positions, including on fallback. Preserve the scalar route for small,
+zero, malformed and uncertain cases, including partial writes and resumable
+errors. Preserve incoming control, source provenance, visible registers,
+binding and cleanup. An independently named and allocated loop qualifies
+byte order, register results, hidden components, alias retention, foreign
+entry and an inherited bounds handler that resumes after a partial write.
 Then compare automatically generated FAST1 and level-2 workers on the same
-actual grammar build, with matching output and public accounting.
+actual grammar build, with matching output and public accounting. The
+frozen member produces the wider instructions only with the new level-2
+rule. The split native control matches the unsplit original. Both serial
+timing orders with checkpointing off show a material gain against FAST1.
+The earlier full-pass worker retained the scalar loop. All workers agree
+on the final image and accounting. Separate checkpointed runs also agree
+on the complete rich text. Both workers build the same linked, executable
+assembler command in comparable time on its ordinary source.
+
+The corrected sequence profile reconciles all original bytes to eight-byte
+and scalar read/write pairs at the generated sites. Some callers request a
+full operand to read only its kind or byte length. Validation of a literal's spelling and final
+rendering require its contents. A change to operand access would need to
+distinguish these callers and preserve checked owner and range failures.
 
 **CIR-PRACT-AST — repeated schema lookup during projection.** The raw tree
 owns labels as text. A projection resolves each spelling through its schema,

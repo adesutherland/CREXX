@@ -10,12 +10,14 @@ Its private `rxllbincodec` provider passes only resolved cells and existing
 RXC7/RXD7 records to the common binutils semantic-graph/codec owner. It invokes
 no native RXAS parser or assembler. The OFF route constructs no optional
 analysis or register renaming; explicit optimization routes are described by
-the Level L service. Level 1 runs the compact legacy families; explicit level 2
-then adds the bounded aggregate-copy consumer. Its selected local macOS ARM64
-qualification includes affected/installed consumers and the actual 64-module
-two-generation closure with image/four-ledger identity and independent G.
-The scalar getter benefits; the inspected actual assembler module retains all
-candidates, and actual-source analysis remains expensive and memory-heavy.
+the Level L service. Level 1 runs the compact legacy families. Level 2 also
+optimises eligible aggregate copies and counted binary byte-copy loops.
+The aggregate-copy qualification on macOS ARM64 includes affected and
+installed consumers and a 64-module two-generation closure with matching
+images and ledgers and an independent G program. The scalar getter benefits.
+The inspected assembler reader retains its aggregate copies. For byte loops,
+the physical optimiser can move eight bytes per iteration and leave the
+scalar code to handle short spans, boundary bytes and recovery.
 There is no general throughput/resource-readiness or production claim.
 Neither route constructs the rich `current`/SSA adapter. Numeric optimization
 defaults and resource threshold values remain unchanged. Ordinary Level L RXAS

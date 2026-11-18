@@ -626,11 +626,21 @@ their published optimized duties; diagnostic values do not pin frame growth.
 Pool borrows end before final pool growth.
 Level 1 may retain unused canonical literal-pool entries after removing their
 instruction or TRACE users; it does not compact that pool.
+Level 2 can widen a counted loop that copies successive bytes into a sized
+binary. It checks the address calculations and the source and destination
+extents before using the existing little-endian signed 64-bit read and write.
+It keeps the original scalar body for unqualified spans and the final bytes.
+The loop's tested condition holds the wide value until the optimiser restores
+the condition for the scalar body. Frame size and argument positions are
+preserved. Both binary operands keep their other components. A possible
+entry from another procedure's frame prevents widening.
+
 Each level-1 or level-2 request has one separate `optwork/optbytes` allowance
-across all procedures and epochs. Level 2 shares it between its legacy and
-aggregate stages; failure publishes no partial image, retries no cap and
-does not fall back to OFF. Level 0 constructs no optimizer owner and retains its
-existing assembly accounting. The costly `llrxasopt` current/SSA strategies
+across all procedures and epochs. Level 2 shares it across the legacy rules,
+aggregate-copy analysis and byte-loop widening. Failure publishes no partial
+image, retries no cap and does not fall back to OFF. Level 0 constructs no
+optimizer owner and retains its existing assembly accounting. The costly
+`llrxasopt` current/SSA strategies
 remain independent explicit choices, not numeric quality levels.
 The service accepts only levels 0, 1 and 2; the command uses
 `--opt-level 0|1|2`, with `-n` selecting 0. Repeated/conflicting selectors refuse.
