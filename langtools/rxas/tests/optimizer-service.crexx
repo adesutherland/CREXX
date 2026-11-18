@@ -122,6 +122,7 @@ main: procedure = .int expose checks failures
   call metadatachecks(engine,nl)
   call tablechecks(engine,nl)
   call tracechecks(engine,nl)
+  call advisoryreaderchecks(nl)
   say 'RXAS_OPT_SERVICE|checks=' || checks || '|failures=' || failures
   return failures
 
@@ -578,4 +579,61 @@ tracechecks: procedure = .void
   malformed = changestr('4 "R" "I"',source,'9223372036854775808 "R" "I"')
   rejected = engine.optimise(malformed as .binary,'trace-invalid.rxas','fixture:trace-invalid')
   call check(rejected.status() = 'invalid' & rejected.output().bytes() = 0,'TRACE integer outside int64 is rejected')
+  return
+
+/** The advisory optimizer uses compact syntax with the same typed binder.
+ * Exercise its byte spans, syntax/role failure order and reusable owner. */
+advisoryreaderchecks: procedure = .void
+  arg nl = .string
+  crlf = '0d0a'x; reader = .llrxasinput..reader()
+  header = 'main() .locals=2 .entry=program-default'
+  source_step = '.srcstep 1 1 17 "méta.crexx" 1 0 1 "say 7"'
+  register_event = '.traceevent "V" 4 "R" "I" "r" 1 1 1 0 "diagnostic" ""'
+  novalue_event = '.traceevent "V" 4 "N" "" "" -1 1 1 0 "no value" ""'
+  prefix = header || crlf || source_step || crlf || register_event || crlf || novalue_event || crlf
+  speech = 'say /* outer /* nested */ */ "café\x00"' || crlf
+  source = (prefix || speech || 'ret 7') as .binary
+  limits = .lllimits..policy()
+  ignored = limits.set('parse.work',1)
+  ignored = limits.set('tree.entries',1)
+  strict = reader.parseforoptimisation(source,'compact.rxas','fixture:compact',limits)
+  call check(strict.status() = 2,'strict optimizer refuses the tiny syntax fuel')
+  token = lllimits..beginpolicy(1)
+  do
+    admitted = reader.parseforoptimisation(source,'compact.rxas','fixture:compact',limits)
+    call check(admitted.status() = 0,'advisory syntax limits preserve the complete typed result')
+    if admitted.status() = 0 then do
+      model = admitted.result()
+      call check(model.records() = 5,'only the admitted register-sourced TRACE is omitted')
+      event = model.record(3); item = model.record(4); origin = item.origin()
+      payload = item.operand(1)
+      call check(event.kind() == '.traceevent' & event.operand(3).text() == 'N' & item.mnemonic() == 'say','no-value TRACE and authored SAY retain their roles and order')
+      call check(upper(bin2x(payload.bytes())) == '636166C3A900','compact field preserves decoded UTF-8 and NUL')
+      call check(origin.first() = <blen>(prefix as .binary) & origin.last() = <blen>((prefix || speech) as .binary),'SAY origin covers the exact CRLF-terminated source bytes')
+    end
+    complete = reader.parse(source,'compact.rxas','fixture:compact',limits)
+    call check(complete.status() = 0,'public typed admission preserves the complete TRACE stream')
+    if complete.status() = 0 then do
+      original = complete.result(); retained = original.record(3)
+      call check(original.records() = 6 & retained.kind() == '.traceevent' & retained.operand(3).text() == 'R','public typed admission retains the register-sourced TRACE')
+    end
+    malformed = header || nl || 'say r0,'
+    refused = reader.parseforoptimisation((malformed || nl) as .binary,'compact.rxas','fixture:compact')
+    call check(refused.status() = 1 & refused.offset() = <blen>(malformed as .binary) & pos('unexpected ',refused.error()) = 1,'compact syntax refusal uses the canonical byte offset and expected-token diagnostic')
+    refused = reader.parseforoptimisation((malformed || nl || '.unsupported' || nl) as .binary,'compact.rxas','fixture:compact')
+    call check(refused.status() = 1 & refused.offset() = <blen>((malformed || nl) as .binary) & refused.error() == 'LL_RXAS_PROFILE: unsupported directive .unsupported','record-leading directive preflight precedes grammar rejection')
+    badtable = '.globals=1' || nl || '.globals=1' || nl || header || nl || '.jcase absent 1' || nl || 'ret 0'
+    refused = reader.parseforoptimisation(badtable as .binary,'compact.rxas','fixture:compact')
+    call check(refused.status() = 1 & refused.offset() = <blen>(('.globals=1' || nl) as .binary) & refused.error() == 'LL_RXAS_BINDING: duplicate or misplaced .globals','global inventory reports the first failure before table ownership')
+    badtrace = header || nl || changestr('"diagnostic"',register_event,'"\xff"') || nl || 'ret 0'
+    refused = reader.parseforoptimisation(badtrace as .binary,'compact.rxas','fixture:compact')
+    call check(refused.status() = 1 & pos('LL_UTF8',refused.error()) > 0,'TRACE with invalid decoded UTF-8 is rejected before optional omission')
+    reused = reader.parseforoptimisation((header || nl || 'ret 7') as .binary,'compact.rxas','fixture:compact')
+    call check(reused.status() = 0 & admitted.status() = 0,'advisory reuse preserves the earlier successful admission')
+  on signal as problem
+    call check(0,'advisory typed reader signalled ' || problem.name() || ': ' || problem.message())
+  end
+  call lllimits..endpolicy(token)
+  strict = reader.parseforoptimisation(source,'compact.rxas','fixture:compact',limits)
+  call check(strict.status() = 2,'strict syntax refusal is restored after advisory reuse')
   return

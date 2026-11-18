@@ -12,6 +12,7 @@ layout: class
   _counts = .int[]
   _slots = .int[]
   _error = .string
+  _textnames = .string[]
   *: factory
     arg planref = reference .llrecords..plan
     plan = dereference planref
@@ -29,7 +30,7 @@ layout: class
       _kinds[i] = ''; _counts[i] = 0
     end
     do i = 1 to maximum * 12
-      _slots[i] = 0
+      _slots[i] = 0; _textnames[i] = ''
     end
     do i = 1 to words(names)
       name = word(names,i); id = ids[i]; _kinds[id] = name; fields = ''
@@ -60,9 +61,11 @@ layout: class
       end
       _counts[id] = words(fields)
       do j = 1 to words(fields)
-        slot = plan.fieldid(id,word(fields,j))
-        if slot < 1 then do; _error = 'LL_RXAS_PROJECTION: missing semantic field ' || name || '.' || word(fields,j); return; end
-        _slots[(id - 1) * 12 + j] = slot
+        fieldname = word(fields,j)
+        slot = plan.fieldid(id,fieldname)
+        if slot < 1 then do; _error = 'LL_RXAS_PROJECTION: missing semantic field ' || name || '.' || fieldname; return; end
+        at = (id - 1) * 12 + j
+        _slots[at] = slot; _textnames[at] = fieldname
       end
     end
     return
@@ -80,3 +83,15 @@ layout: class
     if kind < 1 | kind > _counts[0] then return 0
     if ordinal < 1 | ordinal > _counts[kind] then return 0
     return _slots[(kind - 1) * 12 + ordinal]
+  /** Binder spelling to the exact shared declaration in the prepared layout. */
+  field: method = .int
+    arg kind = .int, name = .string
+    if kind >= 1 & kind <= _counts[0] then do
+      first = (kind - 1) * 12 + 1
+      do at = first to first + _counts[kind] - 1
+        if _textnames[at] == name then return _slots[at]
+      end
+    end
+    message = 'LL_RXAS_PROJECTION: unknown semantic field ' || name
+    assembler signal 'ERROR',message
+    return 0

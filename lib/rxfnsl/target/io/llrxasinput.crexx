@@ -50,7 +50,83 @@ parsed: class
     if _status <> 0 then assembler signal "ERROR","LL_RXAS_RESULT: failed input has no target module"
     return _module
 
-/** One funded AST inventory for forward declared case labels. The final
+/* Borrow one representation of the admitted syntax within this request.
+ * Both paths use the same role-specific target binder. */
+syntaxitem: class
+  _records = reference .llrecords..result
+  _layout = reference .llrxasprojection..layout
+  _row = .int
+  _kind = .int
+  _compact = .int
+  _ast = .llast..node
+  *: factory
+    arg data = reference .llrecords..result, projection = reference .llrxasprojection..layout, row = .int
+    _compact = 1; _records = data; _layout = projection; _row = row
+    syntax = dereference _records
+    _kind = syntax.kind(_row)
+    return
+  ast: factory
+    arg node = .llast..node
+    _compact = 0; _ast = node
+    return
+  kind: method = .string
+    if _compact = 0 then return _ast.kind()
+    layout = dereference _layout
+    return layout.kind(_kind)
+  start: method = .int
+    if _compact = 0 then return _ast.start()
+    syntax = dereference _records
+    return syntax.start(_row)
+  finish: method = .int
+    if _compact = 0 then return _ast.finish()
+    syntax = dereference _records
+    return syntax.finish(_row)
+  text: method = .string
+    arg name = .string
+    if _compact = 0 then return _ast.text(name)
+    syntax = dereference _records; layout = dereference _layout
+    return syntax.text(_row,layout.field(_kind,name))
+  child: method = .syntaxitem
+    arg name = .string
+    if _compact = 0 then return .syntaxitem.ast(_ast.child(name))
+    syntax = dereference _records; layout = dereference _layout
+    return .syntaxitem(_records,_layout,syntax.child(_row,layout.field(_kind,name)))
+  each: method = .syntaxchildren
+    arg name = .string
+    if _compact = 0 then return .syntaxchildren.ast(_ast.each(name))
+    layout = dereference _layout
+    return .syntaxchildren(_records,_layout,_row,layout.field(_kind,name))
+
+syntaxchildren: class
+  _records = reference .llrecords..result
+  _layout = reference .llrxasprojection..layout
+  _row = .int
+  _slot = .int
+  _count = .int
+  _position = .int
+  _compact = .int
+  _ast = .llast..children
+  *: factory
+    arg data = reference .llrecords..result, projection = reference .llrxasprojection..layout, row = .int, slot = .int
+    _compact = 1; _records = data; _layout = projection; _row = row; _slot = slot
+    syntax = dereference _records
+    _count = syntax.count(_row,_slot); _position = 0
+    return
+  ast: factory
+    arg cursor = .llast..children
+    _compact = 0; _ast = cursor
+    return
+  next: method = .int
+    if _compact = 0 then return _ast.next()
+    if _position >= _count then return 0
+    _position = _position + 1
+    return 1
+  node: method = .syntaxitem
+    if _compact = 0 then return .syntaxitem.ast(_ast.node())
+    syntax = dereference _records
+    return .syntaxitem(_records,_layout,syntax.child(_row,_slot,_position))
+
+/** One funded syntax inventory for forward declared case labels. The final
  * target owner independently validates declarations, keys and exact edges. */
 inputtables: class
   _lookup = .stem
@@ -71,7 +147,7 @@ inputtables: class
   *: factory
     return
   prepare: method = .void
-    arg root = .llast..node, expose source = .binary, work = .int, bytes = .int
+    arg root = .syntaxitem, expose source = .binary, work = .int, bytes = .int
     _lookup = .stem(); _worklimit = work; _bytelimit = bytes
     ordinal = 0; active = 0; label = ''; labelend = 0; t = .int; n = .int; j = .int
     cursor = root.each('items')
@@ -148,8 +224,9 @@ inputtables: class
   offset: method = .int
     return _offset
 
-/** One immutable prepared grammar and direct-record plan. Every request has
- * independent source and output. The strict typed adapter retains its AST path. */
+/** One prepared grammar with an optional compact record plan. Ordinary
+ * advisory optimisation can bind compact syntax. Strict typed admission
+ * keeps its derivation and AST limits. Each request owns its source/result. */
 reader: class
   _language = .lllanguage..definition
   _recordplan = .llrecords..plan
@@ -188,7 +265,7 @@ reader: class
     arg expose parsed = .llrxasinput..parsed, source_ref = reference .binary, logicalModule = .string, artifact = .string, ?limits = .lllimits..policy, entries = .int, bytes = .int, work = .int, omittrace = .int
     source = dereference source_ref
     resource_debit = .int
-    failureOffset = 0; j = .int; codevalue = .int; traceerror = .string; recordstart = 1; metacontext = .int
+    failureOffset = 0; kind = .string; j = .int; codevalue = .int; traceerror = .string; recordstart = 1; metacontext = .int
     do
     if ?limits = 0 then limits = .lllimits..policy()
     if logicalModule = '' | artifact = '' then do; parsed = .parsed(source,logicalModule,3,'LL_RXAS_IDENTITY: explicit module and artifact identities are required',0,,max(0,work),max(0,bytes)); return; end
@@ -216,20 +293,34 @@ reader: class
     end
     /* The owning native grammar also receives a final synthetic newline. */
     ok = tokens.synthetic(terminator,<blen>(source))
-    status = request.parse_tokens(tokens)
-    if status <> 0 then do; parsed = .parsed(source,logicalModule,status,request.error(),request.offset(),,max(0,work),max(0,bytes)); return; end
-    syntax = request.ast()
-    if syntax.status() <> 0 then do; parsed = .parsed(source,logicalModule,1,syntax.error(),request.offset(),,max(0,work),max(0,bytes)); return; end
-    root = syntax.root(); globalcount = 0; seen = 0; inbody = 0; remaining = work
-    item = .llast..node
+    root = .syntaxitem; records = .llrecords..result; syntax = .llast..tree
+    if omittrace & lllimits..advisory() then do
+      call preparerecords
+      status = request.parse_compact_records(tokens,reference _recordplan,reference _canonicalplan)
+      if status <> 0 then do; parsed = .parsed(source,logicalModule,status,request.error(),request.offset(),,max(0,work),max(0,bytes)); return; end
+      if _projection.error() <> '' then do; parsed = .parsed(source,logicalModule,1,_projection.error(),request.offset(),,max(0,work),max(0,bytes)); return; end
+      records = request.records()
+      if records.status() <> 0 then do; parsed = .parsed(source,logicalModule,1,records.error(),request.offset(),,max(0,work),max(0,bytes)); return; end
+      root = .syntaxitem(reference records,reference _projection,records.root())
+    end
+    else do
+      status = request.parse_tokens(tokens)
+      if status <> 0 then do; parsed = .parsed(source,logicalModule,status,request.error(),request.offset(),,max(0,work),max(0,bytes)); return; end
+      syntax = request.ast()
+      if syntax.status() <> 0 then do; parsed = .parsed(source,logicalModule,1,syntax.error(),request.offset(),,max(0,work),max(0,bytes)); return; end
+      root = .syntaxitem.ast(syntax.root())
+    end
+    globalcount = 0; seen = 0; inbody = 0; remaining = work
+    item = .syntaxitem
     cursor = root.each('items')
     do while cursor.next()
       item = cursor.node(); failureOffset = item.start(); resource_debit = 1; if resource_debit < 0 | remaining < resource_debit - 9223372036854775807 - 1 then do; do; parsed = .parsed(source,logicalModule,3,'LL_REPRESENTATION_LIMIT: input work balance',failureOffset); return; end; end; remaining = remaining - resource_debit
       if (0 > remaining) then do
         if lllimits..admit('llrxasinput.work',remaining,0) = 0 then do; parsed = .parsed(source,logicalModule,2,'LL_RESOURCE_LIMIT: RXAS binding work',item.start(),,max(0,work),max(0,bytes)); return; end
       end
-      if item.kind() = 'Procedure' | item.kind() = 'ExposedProcedure' | item.kind() = 'ExposedEntryProcedure' | item.kind() = 'Import' then inbody = 1
-      if item.kind() = 'Globals' then do
+      kind = item.kind()
+      if kind = 'Procedure' | kind = 'ExposedProcedure' | kind = 'ExposedEntryProcedure' | kind = 'Import' then inbody = 1
+      if kind = 'Globals' then do
         if lower(item.text('directive')) <> '.globals' then do; parsed = .parsed(source,logicalModule,1,'LL_RXAS_PROFILE: expected .globals directive',item.start(),,max(0,work),max(0,bytes)); return; end
         if seen | inbody then do; parsed = .parsed(source,logicalModule,1,'LL_RXAS_BINDING: duplicate or misplaced .globals',item.start(),,max(0,work),max(0,bytes)); return; end
         seen = 1
@@ -463,7 +554,7 @@ reader: class
     end
     do; parsed = .parsed(source,logicalModule,3,'LL_RXAS_BINDING: input did not return',failureOffset,,max(0,work),max(0,bytes)); return; end
 
-  /** Prepare only for the direct-record consumer. A failed plan is cached too;
+  /** Prepare only for consumers of compact syntax. A failed plan is cached too;
    * another request cannot silently retry it with a fresh allowance. */
   preparerecords: method = .void
     if _recordready then return
@@ -683,7 +774,7 @@ tracesourceerror: procedure = .string
  * raw ASCII letter codes no further representability check is needed.
  * Other spellings use the regular binding and validation path. */
 ordinaryregistertrace: procedure = .int
-  arg item = .llast..node, locals = .int, globals = .int
+  arg item = .syntaxitem, locals = .int, globals = .int
   kind = item.text('kind'); type = item.text('type')
   if length(kind) <> 3 | length(type) <> 3 then return 0
   if verify(kind || type,'"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz') <> 0 then return 0
@@ -790,7 +881,7 @@ metadatauint: procedure = .int
   if value < 0 then value = value + 4294967296
   return value
 operand: procedure = .lltarget..operand
-  arg node = .llast..node, body = .lltarget..managedbody, owner = reference .lltarget..draft
+  arg node = .syntaxitem, body = .lltarget..managedbody, owner = reference .lltarget..draft
   raw = node.text('spelling'); kind = node.kind()
   select
     when kind = 'Register' then return body.reg(lower(left(raw,1)),number(substr(raw,2)))
