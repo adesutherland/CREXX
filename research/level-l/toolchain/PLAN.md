@@ -13,10 +13,10 @@ algorithm and its proof obligations with LLVM or another established implementat
 | Module | Role |
 |---|---|
 | `llrxasinput` | Short tuning cycle on the 1,079,785-byte inventory reader (SHA-256 prefix `e308eaab`). |
-| `lltargettransfer` | Larger scaling check on the 3,386,546-byte inventory source (`61504674`). Establish its all-on baseline before evaluating repairs. |
+| `lltargettransfer` | Larger scaling check on the 3,386,546-byte inventory source (`61504674`). |
 | `llirssa` | Third tuning target and representative Gen2 workload. Preserve the frozen original (`1e3565d0`) for matched measurements. |
 
-1. **Baseline and diagnose.** Freeze a recoverable producer and exact inputs.
+1. **Baseline and diagnose.** All three all-on baselines are complete on the frozen producer and inputs.
    Separate rich cleanup and physical assembly. Use passive profiles, source,
    emitted RXAS and warning results to identify the cost that controls elapsed
    time. Check the cost model against actual visits or copied bytes. Prioritise
@@ -46,7 +46,7 @@ algorithm and its proof obligations with LLVM or another established implementat
    extra preparation cost. Full two-generation profiling and CIR-BAC03/04 stay
    open until their own criteria pass.
 
-**Register binding during managed construction.** A register operand must
+**Register binding during managed construction — qualified.** A register operand must
 resolve to the exact slot for its procedure, bank and index. The reader and
 cleanup renderer repeatedly traverse all accumulated slots for that lookup.
 Use the existing draft-owned body cursor to remember admitted slot IDs for
@@ -55,9 +55,10 @@ memory bounded for sparse coordinates. Trust a cached hit or miss only with
 checked construction on the exact owner and body. Issuing any raw body handle
 withdraws that authority. Raw mutation, copied/interleaved handles, large
 indices and strict refusal retain the existing validation and error contracts.
-Compare authored slot identities across two procedures and all three banks,
-including a raw edit after a managed lookup. Confirm the change on the actual
-reader and on the larger transfer input with identical output.
+Authored controls cover slot identities across two procedures and all three
+banks, including a raw edit after a managed lookup. The reader and larger
+transfer input retain their output, with less work and faster preparation.
+The larger input uses more peak memory.
 
 ## Current vision and scope
 
@@ -3278,7 +3279,7 @@ local delivery remain open until their own checks pass.
 The earlier full job was cancelled for practical cost, and its reviewed baseline
 was committed before the CIR-BSTEP04 analysis/repair sequence. Completed outputs
 remain comparison inputs. [Current feasibility work](#current-llrxas-feasibility-work)
-owns module selection and the outstanding generation comparison.
+owns the selected modules and outstanding generation comparison.
 
 **BSTEP03 native retirement fast path — bounded local qualification complete.**
 Adrian selected `VM-FINALIZER-SCAN-01` to remove the native owned-payload scan
@@ -3749,7 +3750,7 @@ contracts.
 **CIR-BSTEP04 successor — practical all-optimisation cost and benefit.**
 The completed small panel used product commit `3a81bc5c0` and matching G0
 tools as its recoverable pre-edit baseline. CIR-PRACT-01–03 record its scope.
-[Current feasibility work](#current-llrxas-feasibility-work) owns the next selection.
+[Current feasibility work](#current-llrxas-feasibility-work) owns the active three-module work and generation comparison.
 
 1. **CIR-PRACT-01 — bounded baseline and coverage qualified.** The real
    jobs are the frozen projection module and the assembly, link and execution
