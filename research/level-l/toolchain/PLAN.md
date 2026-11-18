@@ -414,6 +414,42 @@ and [ORC JIT infrastructure](https://llvm.org/docs/ORCv2.html).
 These support the proposed execution routes; the cREXX ABI, semantic lowering,
 source maps and runtime bridges still need design and qualification.
 
+**RXIR and optimisation ownership — strategic proposal.** RXIR names the
+semantic IR used by Level L in this discussion; existing `llir` module/API names
+remain the implemented surface. Make RXIR the primary owner of common value,
+control, copy/lifetime and interprocedural optimisation before target lowering.
+The RXVM lowering tier owns actual call windows, register storage, target COPY
+effects and observations. Final RXAS preparation owns register assignment,
+local instruction/branch selection, encoding and justified late target cleanup.
+Target-specific rewrites may still require substantial facts. Handwritten,
+imported and existing native-B-generated RXAS need an explicit low-level RXIR
+adapter to use this pipeline. The current self-build inputs enter through RXAS.
+
+Given the LLVM backend goal, represent RXIR as a registered MLIR dialect plus
+standard dialect operations wherever their semantics match. MLIR's existing
+canonicalisation, CSE, SCCP, inlining and slot-promotion passes can then supply
+shared algorithms through the appropriate folding, effect, call/control and
+promotability interfaces. cREXX retains its domain semantics and specialised
+rewrite conditions. Opaque operations alone expose insufficient information
+for useful general optimisation. Keep the native IR alive through the pass
+pipeline behind coarse RXPA calls; include import/export costs in the pilot.
+
+MLIR can lower the optimised representation either toward RXAS selection or
+toward the LLVM dialect and LLVM IR. LLVM's `opt` consumes LLVM IR, requiring
+that lowering before its passes can run. Optimised LLVM IR has no assumed
+lossless return path to high-level RXIR. A native `rxaslib` pilot can establish
+the RXAS proof-service boundary; an MLIR/RXIR pilot separately needs useful
+optimisation, correct RXAS lowering and an inclusive cost comparison. Expanding
+a bespoke native IR/analysis implementation should follow that comparison.
+The dialect, adapters and new backend remain proposals pending selection.
+
+MLIR demonstrates [generic inlining through custom dialect interfaces](https://mlir.llvm.org/docs/Tutorials/Toy/Ch-4/)
+and [progressive lowering for existing optimisations](https://mlir.llvm.org/docs/Tutorials/Toy/Ch-5/).
+Its [pass catalogue](https://mlir.llvm.org/docs/Passes/),
+[dialect conversion](https://mlir.llvm.org/docs/DialectConversion/) and
+[LLVM translation](https://mlir.llvm.org/docs/TargetLLVMIR/) own the relevant
+framework contracts.
+
 **Packed scanner and target record access — qualified in the reader.** For each
 token candidate, a verified automaton can read its own packed tables directly
 when all rows fit, the source still has its original extent and the remaining
