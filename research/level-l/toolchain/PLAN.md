@@ -153,21 +153,22 @@ request parse publishes a fresh result. Tests cover canonical rejection,
 strict limits and caller ownership. The isolated reader uses less peak
 memory and both all-on builds preserve register assignments and output.
 
-**Remaining reader cost — in progress.** Measure time inside typed binding
-and final target publication on the same frozen inputs. In binding, distinguish
-operand construction, attribute lookup and insertion, and procedure-local
-label searches. Use observed comparisons and elapsed time to rank the latter
-before selecting a label index. Private parser capture columns remain a
-memory candidate. Retain the matched encoded-operand check as a comparison
-method when separating execution costs from additional validation work.
+**Remaining reader cost — in progress.** In the frozen normalize reader,
+record construction accounts for about half the binding time. Finishing the
+generic IR operation is its largest measured part. Procedure-local label
+searches have quadratic worst-case comparison counts and cost little on this
+input. Profile the remaining binder and target publication consumers before
+selecting another repair. Private parser capture columns remain a memory
+candidate. An equivalent encoded-operand check can distinguish VM execution
+costs from differences in validation work.
 
-**Shared IR row initialisation — under investigation.** The IR table grows
-zero-filled binary capacity geometrically. Check whether every supported
-write stays in an occupied row, including across table copies and column-major
-relocation. If so, admitting a fresh row can expose its existing zeros.
-Compare with explicit per-column stores and preserve both layouts, bounds,
-strict resource charges and public mutations. Test across a growth boundary
-and compare matched all-on builds before adopting the shared change.
+**Shared IR row initialisation — deferred.** Removing per-cell zero stores
+improves isolated row construction in both table layouts. The all-on normalize
+comparison showed no elapsed benefit. Preserve the current implementation.
+If this becomes significant elsewhere, reuse zeroed spare capacity only when
+the binary has its full declared extent. If a caller resumes after a failed
+resize, each subsequent row admission must preserve the existing checked
+writes and their observable signals.
 
 **Typed handoff — design.** Rich passes exchange typed target modules. The
 driver formats RXAS once before the physical reader constructs records for
