@@ -21,8 +21,12 @@ queue, one at a time. Start with `lltargetsummary` (`59223928`), then select
 another using the remaining queue and observed costs. Use the Release VM and
 all optimisation groups. Execute the corresponding LLVM analysis on comparable
 input and check the facts or transformations both implementations share.
-Record which language effects the comparison models. Use pass timings and
-scaling to identify work the CREXX implementation can avoid. Before switching
+Record which language effects the comparison models. The immediate priority
+is attributing whole-module elapsed time on the frozen summary. Suspend Gen1
+for isolated timings. Separate typed model reconstruction, RXAS text formatting
+and the second parse from operand binding, optimisation and RXBIN encoding.
+Identify the owner of each measured fix, whether a shared Level L library,
+the rich or physical RXAS optimiser, or the native VM. Before switching
 a running generation, show Adrian the measured saving and the estimated time
 to finish each way, including affected rebuilds and usable completed images.
 
@@ -4512,6 +4516,12 @@ text reader and renderer; bound mandatory result delivery separately. Preserve
 existing call and result contracts for ordinary consumers. The combined
 experiment needs complete, independently checked output at low, middle and high
 effort and generated-code timings on the same actual workload.
+
+**Focused controls qualified.** The opt-in rich and physical services preserve
+completed edits and publish a validated image on the supported typed work and
+byte cutoffs. Unclassified child failures keep their original outcomes. The
+actual low, medium and high effort comparisons and generated-runtime retention
+criterion remain open.
 
 1. **Mandatory floor.** Parsing, binding, input/metadata/control validation and
    final encoding/publication remain required. Slow branch-label validation
