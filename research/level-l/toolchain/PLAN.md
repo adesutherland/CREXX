@@ -60,6 +60,17 @@ to finish each way, including affected rebuilds and usable completed images.
    extra preparation cost. Full two-generation profiling and CIR-BAC03/04 stay
    open until their own criteria pass.
 
+**Rich cleanup and physical copy proofs — in progress.** Test whether the
+rich optimiser can defer rebuilding a target when its only staged edits remove
+unobserved unconditional branches to the same next instruction. Keep the
+original analysis owner through the remaining checks. Changed destinations,
+other rewrites and observable metadata require their existing validation.
+Compare against the returned values, locations and final RXAS on the same
+input. In the physical assembler, measure why typed-copy proofs build complete
+use indexes for candidates that they ultimately retain. Qualify any early
+rejection against genuine copy-forwarding opportunities and alias, control and
+observation cases. Diagnose pass ordering separately from proof validity.
+
 **Register binding during managed construction — qualified.** A register operand must
 resolve to the exact slot for its procedure, bank and index. The reader and
 cleanup renderer repeatedly traverse all accumulated slots for that lookup.
