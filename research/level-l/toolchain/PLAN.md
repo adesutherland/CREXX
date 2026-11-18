@@ -159,21 +159,39 @@ memory and both all-on builds preserve register assignments and output.
 **Remaining reader costs.** On the two frozen inputs, comments are rare but
 the comment shield still identifies quoted spans throughout the source. Its
 byte charges and failure offsets differ from ordinary token matching. A shared
-matcher would have to preserve both contracts. In the compact parser, each
-field recipe walks a row's captures. Trace-event and source-step records
+matcher would have to preserve both contracts. Leave lexer inlining for later.
+The profiled sites are the calls to `frozenstep` and `frozenkind` in
+`llcomments.processor.shieldend`. A link-time comparison needs eligible
+provider bodies and the same final token stream and fuel behaviour.
+In the compact parser, each field recipe walks a row's captures.
+Trace-event and source-step records
 account for most visits. An indexed projection must retain field order,
 cardinality and diagnostics. Timing the same LR recognizer without semantic
 actions bounds what a projection change can save.
 
-In binding, finishing a generic IR operation accounts for much of the cost of
-emitting an instruction. Source-step records dominate the measured time for
-other retained rows. Each binds eight fields and appends an IR record.
-Procedure-local label searches have quadratic
-worst-case comparisons but cost little on these inputs. In target publication,
-jump-table indexing scans all records for declarations, instruction uses and
-ordered cases, even with few tables. A narrower inventory needs to preserve
-adjacency, strict grants and errors. The operand validator checks the same
-encoding on insertion, at freeze and at target publication. Reuse would need
+In binding, the globals and table inventories are cheap. Constructing each
+ordinary target record writes an operation row and four attribute rows.
+Insertion resolves field names, checks their types and writes through the
+generic table API. Source-step records dominate the measured time for other
+retained rows. Each binds eight fields and appends an IR record. Procedure-local
+label searches have quadratic worst-case comparisons but cost little here.
+Computing the checked cell offset in the accessor and selecting a row width
+as an integer each saved a small part of binding in separate controls.
+Within generic operation insertion, creating and depositing the attributes
+took longer than validating the draft fields or appending the operation row.
+Test a typed construction path for the four known fields against ordinary
+insertion, including malformed or missing fields and strict work limits.
+
+Publication verifies the generic graph once and prepares the target once.
+Reading a target attribute by name resolves its ordinal and follows four
+arena fields to the pool entry. Later validation walks repeat this work for
+immutable facts. A scratch control reused the already checked record kind
+in the three ordered jump-table passes. Publication was faster on both inputs,
+with identical rendered targets and accounting and higher peak memory. Test
+a compact representation before retaining this cache. Keep source adjacency, strict
+grants, error order and independent checks on externally supplied graphs.
+The operand validator checks the same encoding on insertion, at freeze and
+at target publication. Reuse would need
 proof that the bytes and the relevant validation contract survive each
 handoff. Prioritise another build change using its share of full all-on time.
 
@@ -239,6 +257,8 @@ input and observable results before promoting a local saving to a build claim.
 | Root cause or cost pattern | What to measure elsewhere | Correctness control |
 |---|---|---|
 | Repeated small method calls per byte or field | Count calls per logical item. Compare the same checked VM algorithm with direct access to the immutable table. | Compare all rows, spans, work and errors. |
+| Packing a typed record creates auxiliary rows and field lookups | Count operation, attribute and constant rows per source record. Distinguish zero-initialisation from later writes and time graph construction separately from freeze. | Preserve raw graph validation, schema identity and the order of failed writes. |
+| Encoding a fixed integer lookup as a word list | Count calls by site. Compare the original lookup and direct integer selection on the same inputs. | Preserve the original handling of indices outside the fixed range. |
 | Re-reading the same kind or opcode revalidates the owner and decodes the attribute each time. | Count getter calls per record. Time each pass with one checked read at its original first use. | Keep the result local to an unchanged record. Preserve the first failure and all public accessor checks. |
 | Each field recipe scans a capture list shared with its sibling fields. | Count visits and matches by record kind. Time the recipes separately from LR recognition and result construction. | Preserve capture order, cardinality, spans, rejection and strict limits. |
 | VM call and argument setup around a short validator | Compare empty loop, length-only method, borrowed argument and full check on identical values. Inspect executed RXAS and copied bytes. | Verify each valid and malformed result before timing. |
