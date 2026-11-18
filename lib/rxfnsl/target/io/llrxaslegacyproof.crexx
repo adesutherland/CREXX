@@ -136,6 +136,12 @@ session: class
   _agcoldgeneration = .int
   _agfamilycount = .int
   _agreason = .string
+  /* A use domain may stop after a complete row that has already recorded
+   * an unknown use of the requested coordinate. The next selection keeps
+   * the original row order for that domain. */
+  _zerousesready = .int
+  _zerousepos = .int[]
+  _zerousemask = .int[]
   *: factory
     arg epoch = reference .llrxasmachine..epoch
     _epoch = epoch; _status = 'building'; _message = ''
@@ -2303,6 +2309,7 @@ session: class
     if charge(1,48) = 0 then return 0
     id = _usevalue[0] + 1; _usevalue[id] = value; _userow[id] = rowid; _usereg[id] = selected
     _useordinal[id] = ordinal; _usedomain[id] = domain; _usekind[id] = kind
+    if value = 0 & _zerousesready then _zerousemask[selected] = _zerousemask[selected] <or> bit
     return 1
   /** Complete the old reachable direct-reference escape census before any
    * use-consuming family tests isolation. Earlier permutation/guard decisions
@@ -2336,14 +2343,28 @@ session: class
    * manufacture an observation of unrelated owned locals. Each requested
    * domain retains the original observation order and appends stable use IDs. */
   uses: method = .int
-    arg domain = .int
+    arg domain = .int, required = 0
     bit = 2 ** (domain - 1)
+    i = .int
+    if _zerousesready = 0 then do
+      if prepareuses() = 0 then return 0
+      if charge(_regbank[0] + 9,(_regbank[0] + 9) * 8) = 0 then return 0
+      do i = 1 to _regbank[0]; _zerousemask[i] = 0; end
+      do i = 1 to 9; _zerousepos[i] = 1; end
+      _zerousesready = 1
+    end
+    if required > 0 & (_zerousemask[required] <and> bit) <> 0 then return 0
     if (_usesready <and> bit) <> 0 then return _status = 'ok'
     if prepareuses() = 0 then return 0
     held = dereference _epoch; machine = dereference _stream; graph = dereference _index
-    i = .int; j = .int; rowid = .int; at = .int; selected = .int; state = .int; ordinal = .int; mask = .int
+    j = .int; rowid = .int; at = .int; selected = .int; state = .int; ordinal = .int; mask = .int
     guard = .int; count = .int; visible = .int
-    do i = 1 to held.rows()
+    do i = _zerousepos[domain] to held.rows()
+      /* Publish the resume coordinate only between complete rows. */
+      if required > 0 & (_zerousemask[required] <and> bit) <> 0 then do
+        _zerousepos[domain] = i
+        return 0
+      end
       if charge(1) = 0 then return 0
       rowid = held.row(i)
       if machine.kind(rowid) = '.traceevent' then iterate
@@ -2402,6 +2423,8 @@ session: class
         end
       end
     end
+    _zerousepos[domain] = held.rows() + 1
+    if required > 0 & (_zerousemask[required] <and> bit) <> 0 then return 0
     do i = 1 to held.edges()
       if charge(1) = 0 then return 0
       boundary = held.edgeboundary(i)
@@ -2423,7 +2446,7 @@ session: class
     arg value = .int, selected = .int, domain = .int
     _selectedcount = 0; _selectedcomplete = 1
     if value < 1 then return 0
-    if uses(domain) = 0 then return 0
+    if uses(domain,selected) = 0 then return 0
     if indexvalues() = 0 then return 0
     _generation = _generation + 1; _vmarks[value] = _generation
     head = 1; tail = 1; _vqueue[1] = value
