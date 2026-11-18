@@ -185,11 +185,13 @@ insertion, including malformed or missing fields and strict work limits.
 Publication verifies the generic graph once and prepares the target once.
 Reading a target attribute by name resolves its ordinal and follows four
 arena fields to the pool entry. Later validation walks repeat this work for
-immutable facts. A scratch control reused the already checked record kind
-in the three ordered jump-table passes. Publication was faster on both inputs,
-with identical rendered targets and accounting and higher peak memory. Test
-a compact representation before retaining this cache. Keep source adjacency, strict
-grants, error order and independent checks on externally supplied graphs.
+immutable facts. The CFG validator now keeps one byte per source record from
+its first checked kind read. The three jump-table passes use those IDs in
+source order, with the original work charges and label adjacency. If the
+buffer cannot be allocated, they use checked record reads. Publication was
+faster on both frozen reader inputs with identical rendered RXAS, diagnostics
+and public accounting.
+
 The operand validator checks the same encoding on insertion, at freeze and
 at target publication. Reuse would need
 proof that the bytes and the relevant validation contract survive each

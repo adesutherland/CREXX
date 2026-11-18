@@ -1090,6 +1090,11 @@ The vector encoding and target validation grants are unchanged.
 During inline metadata, cold metadata and control-flow validation, a walker
 can reuse a record kind or instruction opcode from its first checked access
 to the end of that row. Public record queries still check the live owner.
+The control-flow validator also records one byte per source record while it
+checks source order. The jump-table passes use that byte to distinguish an
+instruction, label, declaration, case or other record. They retain the original
+record order and work charges. The buffer is local to validation. If it cannot
+be allocated, the passes read the kinds from the records.
 
 ### Declared tables in the typed target
 

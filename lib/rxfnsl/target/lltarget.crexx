@@ -1615,6 +1615,7 @@ cfgcheck: class
     firstrecord = .int[]; lastrecord = .int[]; firstmachine = .int[]; machines = .int[]; priorrecord = .int[]
     blocknames = .stem(); labelnames = .string[]; labelgroups = .int[]
     blocklabels = .int[]; labelrecords = .int[]
+    tablekinds = .binary; cachedkinds = .int; kindcode = .int
     do
       if <refvalid>(owner) = 0 then do; _error = 'LL_TARGET_OWNER: expired CFG module'; return; end
       graph = dereference owner; records = dereference records_ref
@@ -1665,6 +1666,17 @@ cfgcheck: class
         end
         else do; _error = 'LL_TARGET_CFG: unknown target block'; return; end
       end
+      /* The existing operation validation envelope covers one optional
+       * byte per source record. Codes 0 through 4 represent other, instruction,
+       * label, table declaration and case. A failed resize keeps the
+       * checked scans. */
+      cachedkinds = 0
+      if records[0] > 0 & records[0] <= graph.operations() then do
+        call binresize tablekinds,records[0]
+        cachedkinds = <blen>(tablekinds) = records[0]
+      on signal failure
+        cachedkinds = 0
+      end
       activefn = 0
       _sites = .stem(); _labels = .stem()
       do i = 1 to records[0]
@@ -1673,6 +1685,17 @@ cfgcheck: class
         end
         resource_debit = 1; if resource_debit < 0 | work < resource_debit - 9223372036854775807 - 1 then do; _error = 'LL_REPRESENTATION_LIMIT: target work balance'; return; end; work = work - resource_debit; id = records[i]; item = .record(owner,id); f = item.procedureid()
         entrykind = item.kind()
+        if cachedkinds then do
+          kindcode = 0
+          select
+            when entrykind = 'instruction' then kindcode = 1
+            when entrykind = 'label' then kindcode = 2
+            when entrykind = '.jtable' then kindcode = 3
+            when entrykind = '.jcase' then kindcode = 4
+            otherwise nop
+          end
+          <at..u8>(i - 1) tablekinds = kindcode
+        end
         if entrykind = 'procedure' then do; activefn = f; iterate; end
         if entrykind = '.import' then activefn = 0
         if f < 2 then iterate
@@ -1714,7 +1737,8 @@ cfgcheck: class
         labelnames[at] = name; labelgroups[at] = b; blocklabels[found] = at; labelrecords[id] = at
       end
       assembler null blocknames
-      work = tableindex(owner,records_ref,reference labelrecords,work)
+      work = tableindex(owner,records_ref,reference labelrecords,work,cachedkinds,tablekinds)
+      assembler null tablekinds
       if _error <> '' then return
       do i = 1 to records[0]
         if (1 > work) then do
@@ -1865,7 +1889,7 @@ cfgcheck: class
   /* A source-derived index, not a second graph. Cases retain label-record
    * identities; the caller verifies every graph successor against these rows. */
   tableindex: method = .int
-    arg owner = reference .llir..module, records_ref = reference .int[], labels_ref = reference .int[], work = .int
+    arg owner = reference .llir..module, records_ref = reference .int[], labels_ref = reference .int[], work = .int, cachedkinds = .int, expose tablekinds = .binary
     resource_debit = .int
     records = dereference records_ref; labelrecords = dereference labels_ref; catalog = .llrxascatalog..catalog()
     lookup = .stem(); modes = .string[]; keykinds = .string[]; heads = .int[]; tails = .int[]
@@ -1873,12 +1897,19 @@ cfgcheck: class
     i = .int; j = .int; t = .int; n = .int; f = .int; priorlabel = .int; row = .int; width = .int; found = .int; slot = .int
     item = .record; field = .operand; prior = .record; key = .operand
     name = .string; token = .string; mode = .string; message = .string; data = .binary
+    kindcode = .int; iscase = .int
     do i = 1 to records[0]
       if (1 > work) then do
         if lllimits..admit('lltarget.work',work,0,1) = 0 then do; _error = 'LL_RESOURCE_LIMIT: target.table declarations'; return 0; end
       end
-      resource_debit = 1; if resource_debit < 0 | work < resource_debit - 9223372036854775807 - 1 then do; _error = 'LL_REPRESENTATION_LIMIT: target work balance'; return 0; end; work = work - resource_debit; item = .record(owner,records[i])
-      if item.kind() <> '.jtable' then iterate
+      resource_debit = 1; if resource_debit < 0 | work < resource_debit - 9223372036854775807 - 1 then do; _error = 'LL_REPRESENTATION_LIMIT: target work balance'; return 0; end; work = work - resource_debit
+      if cachedkinds then do
+        if (<at..u8>(i - 1) tablekinds) <> 3 then iterate
+      end
+      item = .record(owner,records[i])
+      if cachedkinds = 0 then do
+        if item.kind() <> '.jtable' then iterate
+      end
       field = item.operand(1); name = llrxas..symbolkey(field.text()); token = item.procedureid() || '|' || name
       if ((length(token) + 1) < 0 | (length(token) + 1) > 9223372036854775807 | (length(token) + 1) > work) then do
         if lllimits..admit('lltarget.work',work,0,length(token) + 1) = 0 then do; _error = 'LL_RESOURCE_LIMIT: target.table declarations'; return 0; end
@@ -1897,8 +1928,14 @@ cfgcheck: class
       if (1 > work) then do
         if lllimits..admit('lltarget.work',work,0,1) = 0 then do; _error = 'LL_RESOURCE_LIMIT: target.table uses'; return 0; end
       end
-      resource_debit = 1; if resource_debit < 0 | work < resource_debit - 9223372036854775807 - 1 then do; _error = 'LL_REPRESENTATION_LIMIT: target work balance'; return 0; end; work = work - resource_debit; item = .record(owner,records[i])
-      if item.kind() <> 'instruction' then iterate
+      resource_debit = 1; if resource_debit < 0 | work < resource_debit - 9223372036854775807 - 1 then do; _error = 'LL_REPRESENTATION_LIMIT: target work balance'; return 0; end; work = work - resource_debit
+      if cachedkinds then do
+        if (<at..u8>(i - 1) tablekinds) <> 1 then iterate
+      end
+      item = .record(owner,records[i])
+      if cachedkinds = 0 then do
+        if item.kind() <> 'instruction' then iterate
+      end
       j = catalog.tableoperand(item.opcode())
       if j = 0 then iterate
       field = item.operand(j)
@@ -1920,8 +1957,16 @@ cfgcheck: class
       if (1 > work) then do
         if lllimits..admit('lltarget.work',work,0,1) = 0 then do; _error = 'LL_RESOURCE_LIMIT: target.table cases'; return 0; end
       end
-      resource_debit = 1; if resource_debit < 0 | work < resource_debit - 9223372036854775807 - 1 then do; _error = 'LL_REPRESENTATION_LIMIT: target work balance'; return 0; end; work = work - resource_debit; item = .record(owner,records[i])
-      if item.kind() = '.jcase' then do
+      resource_debit = 1; if resource_debit < 0 | work < resource_debit - 9223372036854775807 - 1 then do; _error = 'LL_REPRESENTATION_LIMIT: target work balance'; return 0; end; work = work - resource_debit
+      if cachedkinds then do
+        kindcode = <at..u8>(i - 1) tablekinds
+        if kindcode = 2 then do; priorlabel = records[i]; iterate; end
+        if kindcode <> 4 then do; priorlabel = 0; iterate; end
+      end
+      item = .record(owner,records[i])
+      iscase = 1
+      if cachedkinds = 0 then iscase = item.kind() = '.jcase'
+      if iscase then do
         if priorlabel = 0 then do; _error = 'LL_TARGET_TABLE: case must follow a label'; return work; end
         prior = .record(owner,priorlabel)
         if prior.procedureid() <> item.procedureid() then do; _error = 'LL_TARGET_TABLE: foreign case label'; return work; end
@@ -1939,7 +1984,9 @@ cfgcheck: class
         if _tablecounts[t] >= 65536 then do; _error = 'LL_TARGET_TABLE: too many cases'; return work; end
       end
       priorlabel = 0
-      if item.kind() = 'label' then priorlabel = item.id()
+      if cachedkinds = 0 then do
+        if item.kind() = 'label' then priorlabel = item.id()
+      end
     end
     do t = 1 to _tabledecls[0]
       if _tablecounts[t] = 0 then do; _error = 'LL_TARGET_TABLE: empty declaration'; return work; end
