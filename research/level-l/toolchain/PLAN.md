@@ -376,6 +376,44 @@ Existing source evidence includes both unnecessary algorithmic work and a
 large native/VM gap on the same DFA. A total timing ratio alone cannot separate
 dispatch, representation, copying, repeated passes and asymptotic complexity.
 
+**LLVM coexistence — strategic design constraint, implementation unselected.**
+Prefer backend selection at the checked semantic Level L IR. One lowering
+selects RXAS/RXVM; another could select LLVM IR for AOT object emission and ORC
+JIT. Lifting existing RXAS would need a separate adapter. Arbitrary optimised
+LLVM IR has no assumed lossless inverse to authored RXAS or its frame layout.
+The current compiler plan keeps JIT and execution-state adoption unselected.
+
+Keep the native graph/proof implementation behind a plain C/C++ core API with
+an RXPA adapter. A future LLVM caller can use that same core directly. Generic
+operations use graph/value/edge identities and declared effects; RXAS register
+banks, queue tokens and physical instruction contracts belong in their adapter.
+The existing native `rxaslib` pilot measures the RXAS-specialised integration.
+Its success would not qualify an LLVM lowering or mixed execution ABI.
+
+An LLVM runtime bridge must preserve cREXX value components, active/base storage,
+aliases, native payload ownership, argument presence, logical call/frame and
+source observations, numeric settings and condition continuations. Use checked
+arithmetic and explicit runtime control edges for the published failure behavior.
+Guarded scalar operations can lower to native SSA; observable or escaping cells
+need stable runtime storage. Runtime helpers need accurate effects so ordinary
+optimisations can see safe scalar work. The current Classic runtime is Level B
+bytecode, requiring a VM call bridge or a native compilation path for those
+helpers. The compiler implementation itself also requires a typed Level B
+lowering to become LLVM-native.
+
+Function-entry/return boundaries are the first proposed coexistence boundary.
+Arbitrary transfer from a live native frame to an RXVM instruction needs its own
+state-materialisation and continuation contract. Native machine locations and
+logical RXAS code identities require an explicit map where code/frame reflection
+is observable. Keep future instruction proposals expressible through documented
+semantic operations and portable runtime/core calls.
+
+LLVM supplies [overflow-result intrinsics](https://llvm.org/docs/LangRef.html#arithmetic-with-overflow-intrinsics),
+[object-code generation](https://llvm.org/docs/tutorial/MyFirstLanguageFrontend/LangImpl08.html)
+and [ORC JIT infrastructure](https://llvm.org/docs/ORCv2.html).
+These support the proposed execution routes; the cREXX ABI, semantic lowering,
+source maps and runtime bridges still need design and qualification.
+
 **Packed scanner and target record access — qualified in the reader.** For each
 token candidate, a verified automaton can read its own packed tables directly
 when all rows fit, the source still has its original extent and the remaining
