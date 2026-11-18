@@ -1672,8 +1672,9 @@ cfgcheck: class
           if lllimits..admit('lltarget.work',work,0,1) = 0 then do; _error = 'LL_RESOURCE_LIMIT: target.cfg work'; return; end
         end
         resource_debit = 1; if resource_debit < 0 | work < resource_debit - 9223372036854775807 - 1 then do; _error = 'LL_REPRESENTATION_LIMIT: target work balance'; return; end; work = work - resource_debit; id = records[i]; item = .record(owner,id); f = item.procedureid()
-        if item.kind() = 'procedure' then do; activefn = f; iterate; end
-        if item.kind() = '.import' then activefn = 0
+        entrykind = item.kind()
+        if entrykind = 'procedure' then do; activefn = f; iterate; end
+        if entrykind = '.import' then activefn = 0
         if f < 2 then iterate
         if f <> activefn then do; _error = 'LL_TARGET_CFG: source record outside its procedure stream'; return; end
         b = item.blockid()
@@ -1693,14 +1694,14 @@ cfgcheck: class
           end
         end
         lastrecord[b] = id
-        if item.kind() = 'instruction' then do
+        if entrykind = 'instruction' then do
           machines[f] = machines[f] + 1
           if firstmachine[b] = 0 then firstmachine[b] = id
         end
         else if firstmachine[b] > 0 then do
           _error = 'LL_TARGET_CFG: zero-width record follows code in its address group'; return
         end
-        if item.kind() <> 'label' then iterate
+        if entrykind <> 'label' then iterate
         field = item.operand(1)
         if labelwork(work,field.length(),22) = 0 then return
         name = llrxas..symbolkey(field.text())
@@ -1720,9 +1721,10 @@ cfgcheck: class
           if lllimits..admit('lltarget.work',work,0,1) = 0 then do; _error = 'LL_RESOURCE_LIMIT: target.cfg work'; return; end
         end
         resource_debit = 1; if resource_debit < 0 | work < resource_debit - 9223372036854775807 - 1 then do; _error = 'LL_REPRESENTATION_LIMIT: target work balance'; return; end; work = work - resource_debit; id = records[i]; item = .record(owner,id); f = item.procedureid()
-        if f < 2 | item.kind() = 'procedure' then iterate
+        rowkind = item.kind()
+        if f < 2 | rowkind = 'procedure' then iterate
         b = item.blockid(); op = graph.operation(id)
-        if item.kind() <> 'instruction' then do
+        if rowkind <> 'instruction' then do
           if op.name() <> 'rxas.target.record' | op.successors() <> 0 then do; _error = 'LL_TARGET_CFG: metadata control edges'; return; end
           if firstmachine[b] = 0 & nextgroup[b] = 0 then do
             bits = op.attribute('operands')
@@ -1730,13 +1732,14 @@ cfgcheck: class
               if lllimits..admit('lltarget.work',work,<blen>(bits),0) = 0 then do; _error = 'LL_RESOURCE_LIMIT: target.cfg metadata'; return; end
             end
             resource_debit = (<blen>(bits)); if resource_debit < 0 | work < resource_debit - 9223372036854775807 - 1 then do; _error = 'LL_REPRESENTATION_LIMIT: target work balance'; return; end; work = work - resource_debit
-            if item.kind() <> '.traceevent' then do
+            if rowkind <> '.traceevent' then do
               if item.registerrefs() > 0 then _endobservations[f] = 1
             end
           end
           iterate
         end
-        arity = normalsuccessors(item.opcode()); tableslot = sitenumber(id)
+        rowopcode = item.opcode()
+        arity = normalsuccessors(rowopcode); tableslot = sitenumber(id)
         if tableslot > 0 then arity = _tablecounts[tableslot] + 1
         if arity = -1 then do
           if op.name() <> 'rxas.target.record' | op.successors() <> 0 then do; _error = 'LL_TARGET_CFG: fallthrough instruction edges'; return; end
@@ -1765,7 +1768,7 @@ cfgcheck: class
             if lllimits..admit('lltarget.work',work,0,1) = 0 then do; _error = 'LL_RESOURCE_LIMIT: target.cfg work'; return; end
           end
           resource_debit = 1; if resource_debit < 0 | work < resource_debit - 9223372036854775807 - 1 then do; _error = 'LL_REPRESENTATION_LIMIT: target work balance'; return; end; work = work - resource_debit
-          if catalog.branch(item.opcode(),operand) = 0 | catalog.tableoperand(item.opcode()) = operand then iterate
+          if catalog.branch(rowopcode,operand) = 0 | catalog.tableoperand(rowopcode) = operand then iterate
           ordinal = ordinal + 1
           field = item.operand(operand)
           if labelwork(work,field.length(),0) = 0 then return
@@ -1776,7 +1779,7 @@ cfgcheck: class
           end
         end
         if arity < 0 then iterate
-        if normalfallthrough(item.opcode()) | tableslot > 0 then do
+        if normalfallthrough(rowopcode) | tableslot > 0 then do
           if nextgroup[b] = 0 | op.successor(ordinal + 1) <> nextgroup[b] then do; _error = 'LL_TARGET_CFG: conditional fallthrough edge'; return; end
           if firstmachine[nextgroup[b]] = 0 then do
             if tableslot > 0 then do; _error = 'LL_TARGET_TABLE: missing physical miss instruction'; return; end
@@ -2194,13 +2197,14 @@ inlineindex: class
     celladdress = 0
     do i = 1 to records[0]
       item = .record(owner,records[i]); _addresses[item.id()] = celladdress; _addresspresent[item.id()] = 1
-      if item.kind() = 'instruction' then celladdress = celladdress + 1 + item.operands()
-      if item.kind() = '.inlineframe' then do
+      rowkind = item.kind()
+      if rowkind = 'instruction' then celladdress = celladdress + 1 + item.operands()
+      if rowkind = '.inlineframe' then do
         field = item.operand(1); n = frames[0] + 1
         frames[n] = right(field.index() as .string,10,'0') || ':' || right(item.id() as .string,10,'0')
       end
-      if item.kind() = '.inlinemap' then maprecords[maprecords[0] + 1] = item.id()
-      if item.kind() = '.inlinerange' | item.kind() = '.inlineexit' then coldrecords[coldrecords[0] + 1] = item.id()
+      if rowkind = '.inlinemap' then maprecords[maprecords[0] + 1] = item.id()
+      if rowkind = '.inlinerange' | rowkind = '.inlineexit' then coldrecords[coldrecords[0] + 1] = item.id()
     end
     if frames[0] = 0 & maprecords[0] = 0 & coldrecords[0] = 0 then return
     levels = 1; n = max(1,records[0]); do while n > 1; n = n <idiv> 2; levels = levels + 1; end
@@ -2506,21 +2510,22 @@ coldindex: class
     if spend(records[0] * 4 + graph.functions() * 8) = 0 then return
     do i = 1 to records[0]
       item = .record(owner,records[i]); f = item.procedureid(); at = addresses.addressat(item.id())
-      if item.kind() = 'procedure' then do
+      rowkind = item.kind()
+      if rowkind = 'procedure' then do
         if active > 1 then procends[active] = at
         active = f; value = item.operand(2); locals[f] = value.index(); _ownedlocals[f] = value.index()
         _privatecounts[f] = 0; procstarts[f] = at; seen[f] = 0
       end
-      if item.kind() = 'instruction' then do; seen[f] = 1; finish = at + 1 + item.operands(); end
-      if item.kind() = '.inlinedprivate' then do
+      if rowkind = 'instruction' then do; seen[f] = 1; finish = at + 1 + item.operands(); end
+      if rowkind = '.inlinedprivate' then do
         if seen[f] then do; _error = 'LL_TARGET_PRIVATE: declaration follows executable code'; return; end
         value = item.operand(1); _ownedlocals[f] = min(_ownedlocals[f],value.index())
         _privatecounts[f] = _privatecounts[f] + 1
         bindings[bindings[0] + 1] = right(f as .string,10,'0') || ':' || right(value.index() as .string,10,'0')
       end
-      if item.kind() = '.inlineregion' then rows[rows[0] + 1] = right(item.regionid() as .string,10,'0') || ':' || right(item.id() as .string,10,'0')
-      if item.kind() = '.inlinerange' then _rangeops[_rangeops[0] + 1] = item.id()
-      if item.kind() = '.inlineexit' then _actionops[_actionops[0] + 1] = item.id()
+      if rowkind = '.inlineregion' then rows[rows[0] + 1] = right(item.regionid() as .string,10,'0') || ':' || right(item.id() as .string,10,'0')
+      if rowkind = '.inlinerange' then _rangeops[_rangeops[0] + 1] = item.id()
+      if rowkind = '.inlineexit' then _actionops[_actionops[0] + 1] = item.id()
     end
     if active > 1 then procends[active] = finish
     do f = 2 to graph.functions()
