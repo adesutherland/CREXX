@@ -46,6 +46,19 @@ algorithm and its proof obligations with LLVM or another established implementat
    extra preparation cost. Full two-generation profiling and CIR-BAC03/04 stay
    open until their own criteria pass.
 
+**Register binding during managed construction.** A register operand must
+resolve to the exact slot for its procedure, bank and index. The reader and
+cleanup renderer repeatedly traverse all accumulated slots for that lookup.
+Use the existing draft-owned body cursor to remember admitted slot IDs for
+common register coordinates. Charge lookup and checked storage growth; keep
+memory bounded for sparse coordinates. Trust a cached hit or miss only with
+checked construction on the exact owner and body. Issuing any raw body handle
+withdraws that authority. Raw mutation, copied/interleaved handles, large
+indices and strict refusal retain the existing validation and error contracts.
+Compare authored slot identities across two procedures and all three banks,
+including a raw edit after a managed lookup. Confirm the change on the actual
+reader and on the larger transfer input with identical output.
+
 ## Current vision and scope
 
 Adrian's current strategic direction is to complete the **Level L research
@@ -4444,6 +4457,15 @@ The useful first increment is an explicit best-effort completion policy around
 existing validated cleanup checkpoints, after reducing unnecessary work. It is
 not a replacement for the current cost repairs or a change to defaults,
 numeric optimization levels, public options or CIR-BAC03/04 acceptance.
+
+The first implementation slice is bounded rich cleanup on a previously
+validated target. Validate owner, capability and procedure selection before
+an optional stop. Return an explicit partial receipt on an identified work
+or byte shortage, identifying whether any validated edits were retained.
+Debit complete child requests once and keep only a finished target revision.
+Independent controls cover a cutoff before edits, a cutoff after a committed
+rewrite with later edits pending, high effort and strict failure. The combined
+physical allowance and generated-runtime comparison remain separate checks.
 
 1. **Mandatory floor.** Parsing, binding, input/metadata/control validation and
    final encoding/publication remain required. Slow branch-label validation
