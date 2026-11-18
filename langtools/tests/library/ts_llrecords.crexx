@@ -114,6 +114,7 @@ main: procedure = .int expose checks failures
   call semanticrecipes()
   call compactrecords()
   call textspans()
+  call ownedrows()
   say 'LL_RECORDS|checks=' || checks || '|failures=' || failures
   return failures
 
@@ -134,6 +135,28 @@ textspans: procedure = .void
   call check(held.text(1,1) == 'bc','unchecked factory high endpoint retains truncated BINSUBSTR result')
   held = textspan('abc' as .binary,1,0)
   call check(held.text(1,1) == 'bc','unchecked factory negative count retains BINSUBSTR remainder')
+  return
+
+/* Callers retain every input array after construction and may change them
+ * without changing the already published result. */
+ownedrows: procedure = .void
+  source = 'AβZ' as .binary
+  kinds = .int[]; starts = .int[]; finishes = .int[]; firsts = .int[]; widths = .int[]
+  counts = .int[]; values = .int[]; children = .int[]; textstarts = .int[]; textfinishes = .int[]
+  kinds[1] = 3; kinds[2] = 5; starts[1] = 0; starts[2] = 1; finishes[1] = 4; finishes[2] = 3
+  firsts[1] = 1; firsts[2] = 2; widths[1] = 1; widths[2] = 1; counts[1] = 1; counts[2] = 1
+  values[1] = 1; values[2] = 2; children[1] = 2; children[2] = 0
+  textstarts[1] = 0; textstarts[2] = 1; textfinishes[1] = 0; textfinishes[2] = 3
+  held = .llrecords..result(0,'',0,23,61,source,1,kinds,starts,finishes,firsts,widths,counts,values,children,textstarts,textfinishes)
+  call check(kinds[1] = 3 & starts[2] = 1 & finishes[1] = 4 & firsts[2] = 2 & widths[2] = 1 & counts[2] = 1 & values[2] = 2 & children[1] = 2 & textstarts[2] = 1 & textfinishes[2] = 3,'record factory leaves all caller arrays intact')
+  kinds[1] = 8; starts[1] = 2; finishes[1] = 2; firsts[2] = 1; widths[2] = 0; counts[2] = 0
+  values[2] = 1; children[1] = 1; textstarts[2] = 0; textfinishes[2] = 1
+  call check(held.status() = 0 & held.root() = 1 & held.rows() = 2 & held.kind(1) = 3 & held.kind(2) = 5 & held.usedwork() = 23 & held.usedbytes() = 61,'published root, rows and usage survive caller mutation')
+  call check(held.start(1) = 0 & held.finish(1) = 4 & held.child(1,1) = 2 & held.count(2,1) = 1 & held.text(2,1) == 'β','published spans, child and spelling survive caller mutation')
+  empty = .llrecords..result(0,'',0,0,0)
+  call check(empty.rows() = 0 & empty.valid() = 0 & empty.text(1,1) == '','omitted VALUE arrays retain the empty factory result')
+  failed = .llrecords..result(1,'fixture failure',4,23,61,source,1,kinds,starts,finishes,firsts,widths,counts,values,children,textstarts,textfinishes)
+  call check(failed.status() = 1 & failed.error() == 'fixture failure' & failed.offset() = 4 & failed.root() = 0 & failed.rows() = 0 & held.child(1,1) = 2,'failed factory refuses provided rows and preserves the earlier result')
   return
 
 textspan: procedure = .llrecords..result
@@ -178,6 +201,18 @@ compactrecords: procedure = .void
   call check(status = 0 & held.rows() = 3 & held.kind(root) = kind & held.start(root) = 0 & held.finish(root) = 6,'compact exact three-row source target')
   call check(held.kind(value) = plan.kindid('Number') & held.text(value,spelling) == '007' & held.start(value) = 2 & held.finish(value) = 6 & held.fieldstart(value,spelling) = 2 & held.fieldfinish(value,spelling) = 5,'compact transparent/group recipe retains value and text spans')
   call check(held.kind(gap) = plan.kindid('Empty') & held.start(gap) = 2 & held.finish(gap) = 2 & held.count(root,plan.fieldid(kind,'leaked')) = 0,'compact epsilon and private capture barrier')
+  moved = .llrecords..result(1,'empty destination',4,0,0)
+  call check(request.take_records(moved) = 1 & moved.valid() & moved.usedwork() = held.usedwork() & moved.usedbytes() = held.usedbytes(),'private request transfer retains the complete ledger')
+  unavailable = request.records()
+  call check(unavailable.status() = 3 & pos('LL_RECORD_RESULT:',unavailable.error()) = 1 & unavailable.rows() = 0,'a consumed complete result is no longer available from the request')
+  call check(request.take_records(moved) = 0 & moved.text(value,spelling) == '007' & held.text(value,spelling) == '007','repeat transfer preserves the earlier owned snapshot and destination')
+  status = request.parse_compact_records(request.tokens(),reference plan,reference canonical)
+  call check(status = 0 & request.records().text(value,spelling) == '007','a new compact parse restores its completed record result')
+  direct = language.borrowedcompactrecordparser(request.tokens(),reference plan)
+  status = direct.run(); direct_snapshot = direct.records()
+  call check(status = 0 & direct.take_records(moved) = 1 & moved.text(value,spelling) == '007','private parser transfer publishes the exact solved row')
+  unavailable = direct.records()
+  call check(direct.take_records(moved) = 0 & unavailable.status() = 3 & direct.run() = 0 & direct_snapshot.text(value,spelling) == '007','consumed parser retains run status and independent snapshot')
   derivation = request.tree()
   call check((derivation is .llcore..tree) = 0,'compact selected route constructs no derivation tree')
   unchanged = language.frozenimage(); same = 0
@@ -199,6 +234,7 @@ compactrecords: procedure = .void
   status = limited.parse_compact_records(limited.tokens(),reference plan,reference canonical)
   refused = limited.records()
   call check(status = 2 & refused.rows() = 0 & refused.root() = 0 & pos('LL_RESOURCE_LIMIT',limited.error()) > 0 & pos('canonical record diagnostic',limited.error()) = 0,'compact resource refusal never retries for a diagnostic')
+  call check(limited.take_records(moved) = 0 & moved.text(value,spelling) == '007','failed request transfer preserves caller storage')
   call check(held.text(value,spelling) == '007','later owner/diagnostic/resource failures preserve earlier owned records')
 
   corrupt = sibling; <at..u32>(4) corrupt = 2

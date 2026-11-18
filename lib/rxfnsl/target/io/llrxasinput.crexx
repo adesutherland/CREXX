@@ -2,7 +2,6 @@
 options levelb
 namespace llrxasinput expose reader parsed
 import rxfnsb
-import llcore
 import llast
 import lllanguage
 import lllimits
@@ -276,20 +275,20 @@ reader: class
     request = .lllanguage..request.borrowed(reference _language,source,limits)
     status = request.lex(0)
     if status <> 0 then do; parsed = .parsed(source,logicalModule,status,request.error(),request.offset(),,max(0,work),max(0,bytes)); return; end
-    original = request.tokens(); tokens = .llcore..stream.tokens(source)
+    tokens = request.tokens()
     directive = _language.tokenid('directive'); terminator = _language.tokenid('newline')
-    do i = 0 to original.size() - 1
-      first = original.start(i); last = original.finish(i + 1)
+    do i = 0 to tokens.size() - 1
+      symbol = tokens.symbol(i)
       /* A marker operand in .meta is not a record directive. The grammar and
        * role-specific binder validate it after this leading-token preflight. */
-      if recordstart & original.symbol(i) = directive then do
+      if recordstart & symbol = directive then do
         /* Successful lexing supplies a checked token span; copy only that
          * slice rather than capturing the complete source as a VALUE input. */
+        first = tokens.start(i); last = tokens.finish(i + 1)
         spelling = lower((<at..binary>(first,last - first) source) as .string)
         if (spelling \== '.globals' & spelling \== '.locals' & spelling \== '.expose' & spelling \== '.entry' & spelling \== '.meta' & spelling \== '.const' & spelling \== '.srcstep' & spelling \== '.traceevent' & spelling \== '.inlineframe' & spelling \== '.inlinemap' & spelling \== '.inlineregion' & spelling \== '.inlinerange' & spelling \== '.inlineexit' & spelling \== '.inlinedprivate' & spelling \== '.jtable' & spelling \== '.jcase') then do; parsed = .parsed(source,logicalModule,1,'LL_RXAS_PROFILE: unsupported directive ' || spelling,first,,max(0,work),max(0,bytes)); return; end
       end
-      ok = tokens.append(original.symbol(i),first,last)
-      recordstart = original.symbol(i) = terminator
+      recordstart = symbol = terminator
     end
     /* The owning native grammar also receives a final synthetic newline. */
     ok = tokens.synthetic(terminator,<blen>(source))
@@ -299,7 +298,7 @@ reader: class
       status = request.parse_compact_records(tokens,reference _recordplan,reference _canonicalplan)
       if status <> 0 then do; parsed = .parsed(source,logicalModule,status,request.error(),request.offset(),,max(0,work),max(0,bytes)); return; end
       if _projection.error() <> '' then do; parsed = .parsed(source,logicalModule,1,_projection.error(),request.offset(),,max(0,work),max(0,bytes)); return; end
-      records = request.records()
+      if request.take_records(records) = 0 then records = request.records()
       if records.status() <> 0 then do; parsed = .parsed(source,logicalModule,1,records.error(),request.offset(),,max(0,work),max(0,bytes)); return; end
       root = .syntaxitem(reference records,reference _projection,records.root())
     end
@@ -591,18 +590,16 @@ physicalparse: procedure = .llrxasrecords..module
     request = .lllanguage..request.borrowed(language,source,limits)
     status = request.lex(0)
     if status <> 0 then do; call builder.fail(status,request.error(),request.offset()); return builder.finish(); end
-    original = request.tokens(); tokens = .llcore..stream.tokens(source)
-    if builder.preflight(original.size(),original.size() * 24) = 0 then return builder.finish()
-    do i = 0 to original.size() - 1
-      ignored = tokens.append(original.symbol(i),original.start(i),original.finish(i + 1))
-    end
+    tokens = request.tokens()
+    if builder.preflight(tokens.size(),tokens.size() * 24) = 0 then return builder.finish()
     ignored = tokens.synthetic(definition.tokenid('newline'),<blen>(source))
     status = request.parse_compact_records(tokens,planref,canonicalref)
     if status <> 0 then do
       if status <> 2 then status = 1
       call builder.fail(status,request.error(),request.offset()); return builder.finish()
     end
-    syntax = request.records()
+    syntax = .llrecords..result
+    if request.take_records(syntax) = 0 then syntax = request.records()
     if syntax.status() <> 0 then do; call builder.fail(1,syntax.error(),request.offset()); return builder.finish(); end
     root = syntax.root(); items = projection.slot(syntax.kind(root),1)
     do recordindex = 1 to syntax.count(root,items)

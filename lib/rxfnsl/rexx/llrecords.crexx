@@ -260,9 +260,18 @@ result: class
     arg status = .int, message = .string, offset = .int, work = .int, bytes = .int, ?source = .binary, root = 0, ?kinds = .int[], ?starts = .int[], ?finishes = .int[], ?first = .int[], ?width = .int[], ?counts = .int[], ?values = .int[], ?children = .int[], ?textstarts = .int[], ?textfinishes = .int[]
     _status = status; _error = message; _offset = offset; _work = work; _bytes = bytes
     if status = 0 then do
-      _source = source; _root = root; _kinds = kinds; _starts = starts; _finishes = finishes
-      _first = first; _width = width; _counts = counts; _values = values
-      _children = children; _textstarts = textstarts; _textfinishes = textfinishes
+      _source = source; _root = root
+      /* The VALUE formals own independent backing; this is their last use. */
+      assembler move _kinds,kinds
+      assembler move _starts,starts
+      assembler move _finishes,finishes
+      assembler move _first,first
+      assembler move _width,width
+      assembler move _counts,counts
+      assembler move _values,values
+      assembler move _children,children
+      assembler move _textstarts,textstarts
+      assembler move _textfinishes,textfinishes
     end
     return
   valid: method = .int

@@ -1300,7 +1300,8 @@ request: class
     if language.backend() <> 'lr1' | language.hasparser() = 0 then do; _status = 3; _error = 'LL_RECORD_BACKEND: semantic records require LR1'; return _status; end
     _tokens = tokens
     parser = language.borrowedrecordparser(tokens,plan,_limits.limit('parse.work'),_limits.limit('tree.entries'))
-    _status = parser.run(); _offset = parser.offset(); _error = parser.error(); _recordresult = parser.records()
+    _status = parser.run(); _offset = parser.offset(); _error = parser.error()
+    if parser.take_records(_recordresult) = 0 then _recordresult = parser.records()
     _recordready = 1
     if _status = 1 then do
       at = parser.position(); bytes = binsubstr(_source,tokens.start(at) + 1,tokens.finish(at + 1) - tokens.start(at))
@@ -1344,7 +1345,8 @@ request: class
     end
     _tokens = tokens; workcap = _limits.limit('parse.work'); entrycap = _limits.limit('tree.entries')
     parser = language.borrowedcompactrecordparser(tokens,plan,workcap,entrycap)
-    _status = parser.run(); _offset = parser.offset(); _error = parser.error(); _recordresult = parser.records()
+    _status = parser.run(); _offset = parser.offset(); _error = parser.error()
+    if parser.take_records(_recordresult) = 0 then _recordresult = parser.records()
     _recordready = 1
     if _status = 0 | parser.recordrejected() = 0 then return _status
     firstwork = max(0,_recordresult.usedwork()); firstbytes = _recordresult.usedbytes(); firstentries = parser.usedentries()
@@ -1385,6 +1387,15 @@ request: class
     _recordresult = .llrecords..result(_status,_error,_offset,usedwork,usedbytes)
     _recordready = 1
     return _status
+  /** Transfer the successful result once into private destination storage.
+   * The destination must carry no live borrowed references. Refusal leaves
+   * the destination unchanged. An ordinary records() snapshot stays owned. */
+  take_records: method = .int
+    arg expose destination = .llrecords..result
+    if _recordready = 0 | _status <> 0 then return 0
+    assembler move destination,_recordresult
+    _recordready = 0
+    return 1
   records: method = .llrecords..result
     if _recordready then return _recordresult
     if _status = 0 then return .llrecords..result(3,'LL_RECORD_RESULT: no completed semantic record result',_offset,0,0)

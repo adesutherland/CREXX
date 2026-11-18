@@ -1135,6 +1135,15 @@ parser: class
     return _status = 1 | _recordrejection
   tree: method = .llcore..tree
     return _tree
+  /** Transfer the successful result once into private destination storage.
+   * The destination must carry no live borrowed references. Refusal leaves
+   * the destination unchanged. An ordinary records() snapshot stays owned. */
+  take_records: method = .int
+    arg expose destination = .llrecords..result
+    if _recordready = 0 | _status <> 0 then return 0
+    assembler move destination,_recordresult
+    _recordready = 0
+    return 1
   records: method = .llrecords..result
     if _recordready then return _recordresult
     if _status = 0 then return .llrecords..result(3,'LL_RECORD_RESULT: no completed semantic record result',_offset,_work,_recordbytes)

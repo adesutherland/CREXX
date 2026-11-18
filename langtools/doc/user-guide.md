@@ -1585,10 +1585,10 @@ Capture-field lookup is case-insensitive.
 | `classify_tokens(tokens)` | Apply the declared stages to a supplied token stream from the same source. Returns a status. |
 | `parse_tokens(tokens)` | Parse supplied tokens from the same source. The caller handles source validation, lexing and classification. Returns a status. |
 | `parse_records(tokens,reference plan)` | Run the same LR engine with a prepared record plan, producing flat semantic records without a derivation tree or AST. |
-| `records()` | Return the owned `.llrecords..result` from the direct record route. |
+| `records()` | Return an independent owned `.llrecords..result` snapshot from the direct record route. |
 | `capturetrivia(limit)` | Before lexing or parsing, select a maximum number of outer comment observations; 0 disables capture. Returns 1 when selected, 0 on refusal. |
 | `trivia()` | Return an owned `.llcomments..regions` table from the same comment-preparation scan. It owns no additional source bytes. |
-| `tokens()` | Token stream held by the request. |
+| `tokens()` | Return an owned snapshot of the request's token stream over the original bytes. |
 | `tree()`, `root()` | Raw tree and root of a successful single-tree result. |
 | `forest()`, `forestroot()` | Earley forest and its root. |
 | `ast()` | Construct an owned application AST from `then tree` mappings. Requires a successful unique parse. |
@@ -1657,6 +1657,15 @@ Preparation uses its own explicit work/byte allowance; recognition retains the
 existing `parse.work` and `tree.entries` policy. Exhaustion is an atomic refusal,
 with no automatic larger retry. The optional research RXAS assembler uses this
 generic route for physical records; no RXAS policy is embedded in `llrecords`.
+
+Implementation callers can transfer the successful result with
+`take_records(destination)` on the LR parser or request. The transfer requires
+private destination storage with no live borrowed references and replaces its
+previous contents. On success it returns 1 and consumes the available result.
+The successful parse status and earlier `records()` snapshots remain valid.
+A `records()` lookup after consumption reports that no completed result is
+available. A refused or repeated take returns 0 and preserves the destination.
+A subsequent successful request parse publishes a new result.
 
 An explicitly compact generated definition also offers
 `compactrecordplan(work=1000000,bytes=67108864,?limits)`. Prepare its canonical
