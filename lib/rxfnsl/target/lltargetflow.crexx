@@ -3462,6 +3462,9 @@ analysis: class
   _abiedgepresent = .int[]
   _projection = .llirgraph..access
   _projected = .int
+  /* Append private state after the serialized slots of earlier providers. */
+  _zzpointroots = .int[]
+  _zzpointsrestricted = .int
   *: factory
     arg owner = reference .lltarget..module, transfers = reference .lltargettransfer..profile, cfg = reference .lltargetcfg..graph, work = 1000000, bytes = 67108864
     _owner = owner; _transfers = transfers; _cfg = cfg; _identity = nextidentity()
@@ -3815,6 +3818,55 @@ analysis: class
     end
     if functionids[0] = 0 then do; _status = 'invalid'; _message = 'target.flow.scope.empty'; end
     return
+  /** Restrict execution for a projected point consumer. Registration must
+   * precede solving and does not change register, storage or domain identity. */
+  restrictpoints: method = .int
+    arg roots = reference .int[]
+    if _status <> 'building' | _projectedfacts = 0 | _zzpointroots[0] <> 0 then return 0
+    demanded = dereference roots
+    if demanded[0] = 0 then return 0
+    if scaledwork(demanded[0],1) = 0 | reserve(demanded[0] * 8) = 0 then return 0
+    _zzpointroots = demanded
+    return 1
+  closepoints: method = .int
+    arg dependencies = reference .int[]
+    if _status <> 'building' | _statecataloguefrozen = 0 then return 0
+    if _zzpointroots[0] = 0 | _premise <> 'canonical' then return 1
+    pairs = dereference dependencies; cfg = dereference _cfg
+    if pairs[0] % 2 then return fail('invalid','target.flow.point.scope.dependencies')
+    need = .int[]; i = .int; f = .int; dependency = .int
+    if scaledwork(_scope[0],2) = 0 | scratch(_scope[0],8) = 0 then return 0
+    do f = 1 to _scope[0]; need[f] = 0; end
+    do i = 1 to _zzpointroots[0]
+      f = _zzpointroots[i]
+      if f < 2 | f > _scope[0] then return fail('invalid','target.flow.point.scope.procedure')
+      if _scope[f] = 0 then return 1
+      need[f] = 1
+    end
+    changed = 1
+    do while changed
+      changed = 0
+      do i = 1 to pairs[0] by 2
+        if spend(1) = 0 then return 0
+        f = pairs[i]; dependency = pairs[i + 1]
+        if f < 2 | f > _scope[0] | dependency < 2 | dependency > _scope[0] then return fail('invalid','target.flow.point.scope.dependencies')
+        if need[f] = 0 | need[dependency] then iterate
+        if _scope[dependency] = 0 then return 1
+        need[dependency] = 1; changed = 1
+      end
+    end
+    kept = 0
+    do f = 2 to _scope[0]
+      if need[f] = 0 then iterate
+      if cfg.localcomplete(f) = 0 then return 1
+      kept = kept + 1
+    end
+    if _observing then call observercost('demand.point.procedures',kept)
+    do f = 2 to _scope[0]
+      if _scope[f] & need[f] = 0 then _zzpointsrestricted = 1
+      _scope[f] = need[f]
+    end
+    return 1
   requested: method = .int
     arg storage = .int, domain = .int
     if _projectedfacts = 0 then return _contractmode = 0
@@ -8216,7 +8268,8 @@ analysis: class
     value = .lltarget..operand; selected = .lltarget..operand; catalog = .llrxascatalog..catalog
     handlers = .lltargettransfer..handlerfact; handlerstatus = .string; installed = .lltarget..record; bindingoperand = .int; storage = .int
     comparison = .int; visit = .int; visitwork = .int; visitbytes = .int; sameinput = .int; edgechanged = .int; queueevent = .int; stamp = .int
-    windowfunctions = .int[]
+    windowfunctions = .int[]; pointdeps = .int[]; restrict = _zzpointroots[0] > 0
+    dependency = .int; pointorder = .int[]; scheduled = .int
     pendingblocks = .int[]; pendingreturns = .int[]; callheads = .int[]; callnext = .int[]; callblocks = .int[]
     emptyselectorids = .int[]; emptyselectorcells = .int[]; blank = .state()
     i = .int; j = .int; n = .int; f = .int; op = .int; b = .int; e = .int
@@ -8363,15 +8416,30 @@ analysis: class
         end
         /* Return projection reads only the selected local body's RET-before
          * facts. Dependency registration grants no call or callback proof. */
-        if hascall & record.kind() = 'instruction' then do
-          catalog = .llrxascatalog..catalog()
-          if catalog.callinvokes(record.opcode()) & catalog.callkind(record.opcode()) = 1 then do
-            if spend(target.procedures() * 3 + 1) = 0 then return
-            value = record.operand(catalog.calltarget(record.opcode())); child = 0
-            if value.kind() = 'P' then child = target.procedureid(value.text())
-            if child > 1 then do
-              callblocks[op] = cfg.projectedblock(op)
-              callnext[op] = callheads[child]; callheads[child] = op
+        if record.kind() = 'instruction' then do
+          if hascall | restrict then do
+            catalog = .llrxascatalog..catalog()
+            if catalog.callinvokes(record.opcode()) & catalog.callkind(record.opcode()) = 1 then do
+              if spend(target.procedures() * 3 + 1) = 0 then return
+              value = record.operand(catalog.calltarget(record.opcode())); child = 0
+              if value.kind() = 'P' then child = target.procedureid(value.text())
+              if child > 1 & hascall then do
+                callblocks[op] = cfg.projectedblock(op)
+                callnext[op] = callheads[child]; callheads[child] = op
+              end
+              if restrict then do
+                /* Return replay reads the lexical child. Reference recovery
+                 * uses the profile's child, which can differ in a linked owner. */
+                dependency = profile.calllocaltarget(op)
+                if child > 1 then do
+                  if spend(1) = 0 | reserve(16) = 0 then return
+                  pointdeps[pointdeps[0] + 1] = record.procedureid(); pointdeps[pointdeps[0] + 1] = child
+                end
+                if dependency > 1 & dependency <> child then do
+                  if spend(1) = 0 | reserve(16) = 0 then return
+                  pointdeps[pointdeps[0] + 1] = record.procedureid(); pointdeps[pointdeps[0] + 1] = dependency
+                end
+              end
             end
           end
         end
@@ -8450,15 +8518,40 @@ analysis: class
           if edge.sourceop() = _blocklastsource[b] then _lazysink[e] = 1
         end
         _outnext[e] = _outhead[b]; _outhead[b] = e
-        if targetblock > 0 then do; _edgenext[e] = _edgehead[targetblock]; _edgehead[targetblock] = e; end
+        if targetblock > 0 then do
+          _edgenext[e] = _edgehead[targetblock]; _edgehead[targetblock] = e
+          if restrict then do
+            f = index.blockfunction(targetblock); dependency = index.blockfunction(b)
+            if f > 1 & dependency > 1 & f <> dependency then do
+              if spend(1) = 0 | reserve(16) = 0 then return
+              pointdeps[pointdeps[0] + 1] = f; pointdeps[pointdeps[0] + 1] = dependency
+            end
+          end
+        end
+      end
+      scheduled = index.rposize()
+      if restrict then do
+        if closepoints(reference pointdeps) = 0 then return
+        _bytes = _bytes - pointdeps[0] * 8; assembler setattrs pointdeps,0
+        if _zzpointsrestricted then do
+          do position = 1 to scheduled
+            b = index.rpo(position)
+            if spend(1) = 0 then return
+            if _scope[index.blockfunction(b)] = 0 then iterate
+            if reserve(8) = 0 then return
+            pointorder[pointorder[0] + 1] = b
+          end
+          scheduled = pointorder[0]
+        end
       end
       _workprepared = _work; _workstage = 3; _workedge = 0
       changed = 1
       do while changed & _status = 'building'
         _workpass = _workpass + 1
         changed = 0
-        do position = 1 to index.rposize()
-          b = index.rpo(position)
+        do position = 1 to scheduled
+          if _zzpointsrestricted then b = pointorder[position]
+          else b = index.rpo(position)
           _workstage = 3; _workblock = b; _workop = 0; _workedge = 0
           if spend(1) = 0 then return
           if pendingblocks[b] = 0 then iterate
@@ -9430,7 +9523,10 @@ analysis: class
     if valid() = 0 | operation < 1 | operation > _beforepresent[0] then return 0
     source = dereference _owner; item = source.at(operation)
     if item.procedureid() > 1 then do
-      if _scope[item.procedureid()] = 0 then assembler signal "ERROR","LL_TARGET_FLOW: procedure outside analysis scope"
+      if _scope[item.procedureid()] = 0 then do
+        if _zzpointsrestricted then return 1
+        assembler signal "ERROR","LL_TARGET_FLOW: procedure outside analysis scope"
+      end
     end
     return _beforepresent[operation]
   /** Scoped clients can distinguish an omitted body from an unreachable

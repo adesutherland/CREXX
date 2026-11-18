@@ -402,6 +402,8 @@ request: class
   _integer = .int
   _changes = .int
   _phase = .string
+  /* Reuse the fresh inventory without shifting existing provider slots. */
+  _zzdepartures = .int[]
   _renderround = .int
   _previous = .int[]
   _previousview = .int[]
@@ -851,7 +853,7 @@ request: class
     index = dereference _cfg.index()
     return index.reachable(block)
   facts: method = .int
-    arg pointvalues = 1
+    arg pointvalues = 1, latepoints = 0
     i = .int; j = .int; f = .int; mainfunction = .int; roots = .int[]; domain = .lltargettransfer..domain
     body = .lltarget..body; catalog = .llrxascatalog..catalog
     _flowready = 0; _ssaready = 0; _ssacollecting = 0; _windowready = 0
@@ -933,7 +935,7 @@ request: class
     if windows() = 0 then return 0
     if pointvalues = 0 then return 1
     beforepoints = _work; beforepointbytes = _bytes
-    prepared = pointfacts()
+    prepared = pointfacts(latepoints)
     if _observing then call observerusage('subset.pointfacts',_work - beforepoints,_bytes - beforepointbytes)
     return prepared
   /** LP1 exports a body for a future physical owner. A proof about retirement
@@ -1063,7 +1065,8 @@ request: class
    * Only actual flag/context readers add those fact families; producer-only
    * writes do not seed them. Omitted projected facts remain unknown. */
   pointfacts: method = .int
-    functions = .int[]; roots = .object[]; value = .lltarget..operand
+    arg latepoints = 0
+    functions = .int[]; consumers = .int[]; roots = .object[]; value = .lltarget..operand
     i = .int; j = .int; f = .int
     item = .lltarget..record; body = .lltarget..body
     catalog = .llrxascatalog..catalog()
@@ -1074,6 +1077,7 @@ request: class
       if _selected[f] = 0 then iterate
       call unique functions,f
       selectedframe_ref = reference _frames[f]; selectedframe = dereference selectedframe_ref
+      if latepoints & selectedframe.allowed() then call unique consumers,f
       do j = 0 to body.locals() - 1
         if selectedframe.kind(j) = 0 then iterate
         value = selectedframe.value(j)
@@ -1082,7 +1086,27 @@ request: class
     end
     do i = 1 to _current.records()
       item = _current.record(i); f = item.procedureid()
-      if f < 2 | _selected[f] = 0 then iterate
+      if f < 2 then iterate
+      /* Only the same-target layout sweep can require a point in a denied
+       * frame. Include its possible callback before admitting the solve. */
+      if latepoints & (_control | _layout) then do
+        if _frames[f].allowed() = 0 then do
+          if item.kind() = 'instruction' then do
+            code = item.opcode()
+            if catalog.normalsuccessors(code) = 1 & catalog.normalfallthrough(code) = 0 then do
+              if llrxas..localeffecteligible(code) & llrxas..commitcomplete(code) then do
+                layoutinstruction = _profile.instruction(item.id())
+                if charge(layoutinstruction.actions() + 1) = 0 then return 0
+                do j = 1 to layoutinstruction.actions()
+                  action = layoutinstruction.action(j)
+                  if action.effectkind() = 'callback' then do; call unique consumers,f; leave; end
+                end
+              end
+            end
+          end
+        end
+      end
+      if _selected[f] = 0 then iterate
       if item.kind() = 'instruction' then do
         if wordpos(catalog.flagrule(item.opcode()),'any-set masked-read') > 0 then needflags = 1
         if catalog.contextreadmask(item.opcode()) > 0 then neednumeric = 1
@@ -1095,6 +1119,7 @@ request: class
       if value.kind() = 'R' then roots[roots[0] + 1] = value as .object
     end
     if roots[0] = 0 then return 1
+    if latepoints & consumers[0] = 0 then return 1
     if settle() = 0 then return 0
     if needflags then families = families || ' flags'
     if neednumeric then families = families || ' numeric'
@@ -1113,9 +1138,14 @@ request: class
       _flow = .lltargetflow..analysis.projected(reference _current,reference _profile,reference _cfg,functions,roots,families,lllimits..remaining(_worklimit,_work),lllimits..remaining(_bytelimit,_bytes))
       _flowwork = 0; _flowbytes = 0; _flowready = 1
       if _observing then call observerflow()
-      if settle() = 0 then return 0
+      if latepoints then do
+        admitted = _flow.restrictpoints(reference consumers)
+        if settle() = 0 then return 0
+        if admitted = 0 then return stop('cleanup.point.scope.not.admitted','invalid')
+      end
+      else if settle() = 0 then return 0
     end
-    return pointinventory()
+    return pointinventory(latepoints)
   /** Requests describe actual cleanup consumers, not every operand family.
    * The adapter closes their ordered binding/value/callback dependencies once. */
   ssarefused: method = .int
@@ -1427,17 +1457,29 @@ request: class
   /** Ask the native COPY/resource question for each returned root.
    * Its uncertainty pins that return and its possible binding views. */
   pointinventory: method = .int
+    arg latepoints = 0
     i = .int; j = .int; f = .int
     item = .lltarget..record; value = .lltarget..operand; body = .lltarget..body
     returned = .llrxasssa..storage; binding = .llrxasssa..storage
     catalog = .llrxascatalog..catalog()
-    do i = 1 to _current.records()
+    entries = _current.records(); departure = 0
+    if latepoints then entries = _zzdepartures[0]
+    do i = 1 to entries
       if charge(1) = 0 then return 0
-      item = _current.record(i); f = item.procedureid()
-      if f < 2 | _selected[f] = 0 | item.kind() <> 'instruction' then iterate
-      if catalog.returnsource(item.opcode()) = 0 | _cfg.physicaldeparture(item.id()) = 0 then iterate
+      if latepoints then do
+        item = _current.at(_zzdepartures[i]); f = item.procedureid()
+      end
+      else do
+        item = _current.record(i); f = item.procedureid()
+        if f < 2 | _selected[f] = 0 | item.kind() <> 'instruction' then iterate
+        if catalog.returnsource(item.opcode()) = 0 | _cfg.physicaldeparture(item.id()) = 0 then iterate
+      end
       value = item.operand(catalog.returnsource(item.opcode()))
       if value.kind() <> 'R' then iterate
+      if latepoints then do
+        departure = 1
+        if _frames[f].allowed() = 0 then iterate
+      end
       if emptyat(item.id(),value) then iterate
       if value.bank() = 'r' then call _frames[f].pinreturn(value.index())
       returned = pointstorage(item.id(),value.bank(),value.index()); body = _current.body(f)
@@ -1447,6 +1489,14 @@ request: class
         if returnframe.kind(j) <> 2 then iterate
         binding = pointstorage(item.id(),'r',j)
         if returned.active() = 0 | binding.active() = 0 | returned.active() = binding.active() then call _frames[f].pinreturn(j)
+      end
+    end
+    /* The original inventory also woke exact reachability when only a
+     * denied frame returned a register. Preserve that readiness for DSE. */
+    if latepoints & departure then do
+      if _flow.accountingstatus() = 'building' then do
+        if settle(1) = 0 then return 0
+        call _flow.run()
       end
     end
     return settle()
@@ -1497,14 +1547,14 @@ request: class
     end
     return 1
   inventory: method = .int
-    i = .int; j = .int; k = .int; f = .int; affected = .int[]; departures = .int[]
+    i = .int; j = .int; k = .int; f = .int; affected = .int[]
     action = .lltargettransfer..action; ref = .lltargettransfer..refview; value = .lltarget..operand
     binding = .llrxasssa..storage; returned = .llrxasssa..storage
     item = .lltarget..record; body = .lltarget..body
     catalog = .llrxascatalog..catalog(); ordinal = .int; n = .int; windowstart = .int; bindingproducer = .int
     values = .object[]
     assembler setattrs affected,0
-    assembler setattrs departures,0
+    assembler setattrs _zzdepartures,0
     do i = 1 to _current.procedures()
       body = _current.procedure(i); f = body.functionid()
       if _selected[f] = 0 then iterate
@@ -1548,7 +1598,7 @@ request: class
       if item.kind() <> 'instruction' | _selected[f] = 0 then iterate
       if catalog.returnsource(item.opcode()) > 0 & _cfg.physicaldeparture(item.id()) then do
         if charge(1,8) = 0 then return 0
-        departures[departures[0] + 1] = item.id()
+        _zzdepartures[_zzdepartures[0] + 1] = item.id()
       end
       ordinal = catalog.transportsource(item.opcode())
       if ordinal > 0 then do
@@ -3595,7 +3645,11 @@ request: class
          * against this checked conservative CFG; materialize it only once. */
         if _changes <> watermark & refine then do
           if render() = 0 then leave
-          if facts() = 0 then leave
+          /* Scope execution only on this fresh owner. Initial edits, linked
+           * providers and explicitly bounded or sparse requests stay on
+           * their original point schedules. */
+          latepoints = _bounded = 0 & _linked = 0 & _engine == 'current'
+          if facts(1,latepoints) = 0 then leave
         end
         _phase = 'results'
         if _values & _permuted then do; if forward() = 0 then leave; if aliases() = 0 then leave; end

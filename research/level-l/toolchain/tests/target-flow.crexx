@@ -2298,6 +2298,51 @@ componentinterval: procedure = .int
   failures = failures + check(limited.componentstable(first,last,value,mask,0,reference fact) = 0 & limited.accountingstatus() = 'limit','bounded interval refusal cannot start scalar production or grant a proof')
   return failures
 
+pointdemandcontract: procedure = .int
+  failures = 0
+  draft = .lltarget..draft('point.demand','fixture:point.demand',0)
+  at = draft.synthetic('return storage and scoped dependencies')
+  body = draft.procedure('main',5,at)
+  ignored = two(body,'call',body.reg('r',4),.lltarget..operand.procedure('child'),at)
+  ignored = two(body,'load',body.reg('r',0),.lltarget..operand.integer(7),at)
+  distinct = two(body,'load',body.reg('r',3),.lltarget..operand.integer(99),at)
+  linked = two(body,'link',body.reg('r',1),body.reg('r',0),at)
+  returned = one(body,'ret',body.reg('r',0),at)
+  body = draft.procedure('child',0,at)
+  childreturn = one(body,'ret',.lltarget..operand.integer(11),at)
+  body = draft.procedure('spare',0,at)
+  spare = one(body,'ret',.lltarget..operand.integer(23),at)
+  target = draft.finish()
+  failures = failures + check(target.valid(),'point demand source validates')
+  if target.valid() = 0 then return failures
+  profile = .lltargettransfer..profile(reference target)
+  cfg = .lltargetcfg..graph(reference target,reference profile)
+  functions = .int[]; consumers = .int[]; roots = .object[]
+  functions[1] = target.procedureid('main'); functions[2] = target.procedureid('child'); functions[3] = target.procedureid('spare')
+  consumers[1] = functions[1]
+  record = target.at(linked)
+  roots[1] = record.operand(1) as .object; roots[2] = record.operand(2) as .object
+  record = target.at(distinct); roots[3] = record.operand(1) as .object
+  families = 'bindings lifetime resources integer'
+  entire = .lltargetflow..analysis.projected(reference target,reference profile,reference cfg,functions,roots,families)
+  limited = .lltargetflow..analysis.projected(reference target,reference profile,reference cfg,functions,roots,families)
+  failures = failures + check(limited.restrictpoints(reference consumers),'point request is admitted on the unsolved owner')
+  failures = failures + check(limited.restrictpoints(reference consumers) = 0,'a second registration cannot replace accepted point requests')
+  failures = failures + check(entire.status() == 'ok' & limited.status() == 'ok','both exact point producers solve')
+  if entire.status() <> 'ok' | limited.status() <> 'ok' then return failures
+  root = limited.storageat(returned,'r',0); alias = limited.storageat(returned,'r',1); separate = limited.storageat(returned,'r',3)
+  baseline = entire.storageat(returned,'r',0)
+  failures = failures + check(root.active() > 0 & root.active() == alias.active() & separate.active() > 0 & separate.active() <> root.active(),'return storage shares only the actual linked view')
+  failures = failures + check(root.active() == baseline.active(),'the scheduled projection preserves storage identity')
+  resource = limited.resourceat(returned,'r',0); fullresource = entire.resourceat(returned,'r',0)
+  failures = failures + check(resource.storage() == fullresource.storage() & resource.generation() == fullresource.generation() & resource.live() == fullresource.live(),'return resource generation agrees with the whole projection')
+  failures = failures + check(resource.referenceabsent() == fullresource.referenceabsent() & resource.nativeabsent() == fullresource.nativeabsent() & resource.activeempty() == fullresource.activeempty() & resource.capacityempty() == fullresource.capacityempty(),'return resource absence agrees with the whole projection')
+  failures = failures + check(limited.includes(functions[2]) & limited.reached(childreturn),'exact local child stays scheduled')
+  failures = failures + check(entire.includes(functions[3]) & limited.includes(functions[3]) = 0,'an unrelated procedure is omitted')
+  failures = failures + check(limited.reachability(spare) == 'unknown' & limited.reached(spare),'omitted point is unavailable and cannot be removed as unreachable')
+  failures = failures + check(limited.reached(1000000) = 0 & limited.reachability(1000000) == 'unknown','a nonexistent operation retains its original lookup result')
+  return failures
+
 cleanupbranchstaging: procedure = .int
   arg inlineframe = .int
   failures = 0; fields = .object[]; item = .lltarget..record; ignored = .int
@@ -2519,6 +2564,7 @@ main: procedure = .int
   failures = failures + unknownvaluewrite() + projectedentry()
   failures = failures + cleanupcontract(0) + cleanupcontract(1) + cleanupcontract(2) + cleanupcontract(3)
   failures = failures + cleanupbranchstaging(0) + cleanupbranchstaging(1)
+  failures = failures + pointdemandcontract()
   failures = failures + cleanupcapabilities()
   failures = failures + componentcleanup() + componentinterval() + componentinterval(0)
   failures = failures + branchlayout(0) + branchlayout(1) + branchlayout(2) + branchlayout(3) + branchlayout(4)
