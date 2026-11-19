@@ -104,6 +104,12 @@ call check(frontier_hq_command(league_hq, 4) = league_hq, "League squadron comma
 call check(frontier_subordinate_directives('[' || league_order || ']', 4, league_parent) \= "", "League own-ship directive refused")
 call check(frontier_subordinate_directives('[' || league_order || ']', 1, parent) = "", "cross-side directive accepted")
 
+/* Expanded formations carry a packet boat and an auxiliary as well as the
+ * original three hulls. A complete five-hull delegation must stay atomic. */
+hold_parent = '{"id":1,"version":1,"squadron":2,"mission":"hold","destination":1,"intent":"Hold at Aster as fleet reserve","objectives":["Maintain readiness"],"constraints":{"ammunition_reserve":2,"preservation_threshold":2,"reporting_triggers":["arrival","damage","contact","mission","scheduled"]},"disclosures":[]}'
+five_orders = '[' || hold_order(4, "hold") || ',' || hold_order(5, "hold") || ',' || hold_order(6, "hold") || ',' || hold_order(21, "courier") || ',' || hold_order(22, "escort") || ']'
+call check(frontier_subordinate_directives(five_orders, 2, hold_parent, '[4,5,6,21,22]', 1) \= "", "five-hull holding delegation refused")
+
 say "PASS: typed HQ commands and sealed subordinate directives"
 exit 0
 
@@ -119,6 +125,10 @@ directive: procedure = .string
   arg ship = .int, parent_id = .int, parent_version = .int, duty = .string, context_refs = .string, reserve = 0, threshold = 2, triggers = "", reason = "Maintain the assigned local duty"
   if triggers = "" then triggers = '["arrival","damage","contact","mission","scheduled"]'
   return '{"ship":' || ship || ',"parent_order_id":' || parent_id || ',"parent_version":' || parent_version || ',"duty":' || jsonquote(duty) || ',"mission":"survey","destination":2,"ammunition_reserve":' || reserve || ',"preservation_threshold":' || threshold || ',"reporting_triggers":' || triggers || ',"context_refs":' || context_refs || ',"reason":' || jsonquote(reason) || '}'
+
+hold_order: procedure = .string
+  arg ship = .int, duty = .string
+  return '{"ship":' || ship || ',"parent_order_id":1,"parent_version":1,"duty":' || jsonquote(duty) || ',"mission":"hold","destination":1,"ammunition_reserve":2,"preservation_threshold":2,"reporting_triggers":["arrival","damage","contact","mission","scheduled"],"context_refs":[],"reason":"Maintain reserve readiness"}'
 
 check: procedure = .void
   arg valid = .int, description = .string

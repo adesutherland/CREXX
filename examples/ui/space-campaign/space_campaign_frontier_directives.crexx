@@ -1,6 +1,6 @@
 /* Approved HQ command and sealed subordinate standing-plan validation. */
 options levelg
-namespace space_campaign_frontier_directives expose frontier_hq_command frontier_subordinate_directives
+namespace space_campaign_frontier_directives expose frontier_hq_command frontier_subordinate_directives frontier_subordinate_directives_checked
 import rxfnsb
 import rxjson
 
@@ -215,59 +215,72 @@ frontier_hq_command: procedure = .string
  * to retrieve headquarters history. A valid empty envelope returns "[]". */
 frontier_subordinate_directives: procedure = .string
   arg array_json = .string, squadron = .int, delivered_parent_json = .string, members = "", home_system = 0
+  problem = .string
+  return frontier_subordinate_directives_checked(array_json, squadron, delivered_parent_json, members, home_system, problem)
+
+directive_refuse: procedure = .string
+  arg expose problem = .string, message = .string
+  problem = message
+  return ""
+
+/* The same validator supplies a local, side-safe correction reason. The
+ * referee still admits nothing until the complete array is valid. */
+frontier_subordinate_directives_checked: procedure = .string
+  arg array_json = .string, squadron = .int, delivered_parent_json = .string, members = "", home_system = 0, expose problem = .string
   candidate = .int
   previous = .int
-  if length(array_json) > 8192 | length(delivered_parent_json) > 9216 then return ""
+  problem = ""
+  if length(array_json) > 8192 | length(delivered_parent_json) > 9216 then return directive_refuse(problem, "Directive or delivered parent exceeds its size limit; shorten the complete batch.")
   parent = .jsondocument(delivered_parent_json)
-  if \parent.valid() then return ""
+  if \parent.valid() then return directive_refuse(problem, "The delivered parent order is unavailable for this local decision.")
   parent_root = parent.root()
-  if \directive_command(parent, parent_root, squadron, 1, members, home_system) then return ""
+  if \directive_command(parent, parent_root, squadron, 1, members, home_system) then return directive_refuse(problem, "The current delivered parent order is invalid for this formation.")
   parent_id = parent.node_get(parent.member(parent_root, "id")) as .int
   parent_version = parent.node_get(parent.member(parent_root, "version")) as .int
   parent_constraints = parent.member(parent_root, "constraints")
   fragments = parent.member(parent_root, "disclosures")
   document = .jsondocument(array_json)
-  if \document.valid() then return ""
+  if \document.valid() then return directive_refuse(problem, "Return a valid JSON directives array.")
   root = document.root()
-  if document.node_type(root) \= "array" then return ""
+  if document.node_type(root) \= "array" then return directive_refuse(problem, "Return one directives array.")
   count = document.node_count(root)
   maximum = 3
   if members \= "" then maximum = jsoncount(members, "")
-  if count < 0 | count > maximum then return ""
+  if count < 0 | count > maximum then return directive_refuse(problem, "The directive batch exceeds this formation's listed member count.")
   ships = .int[]
   context_ids = .string[]
   result = '['
   do index = 1 to count
     directive = document.element(root, index)
-    if \directive_fields(document, directive, "ship parent_order_id parent_version duty mission destination ammunition_reserve preservation_threshold reporting_triggers context_refs reason") then return ""
-    if \directive_integer(document, document.member(directive, "ship"), 1, 2147483647) then return ""
+    if \directive_fields(document, directive, "ship parent_order_id parent_version duty mission destination ammunition_reserve preservation_threshold reporting_triggers context_refs reason") then return directive_refuse(problem, "Directive " || index || " needs the exact typed fields, with no extras or duplicates.")
+    if \directive_integer(document, document.member(directive, "ship"), 1, 2147483647) then return directive_refuse(problem, "Directive " || index || " needs a positive integer ship id.")
     ship = document.node_get(document.member(directive, "ship")) as .int
-    if \directive_member(ship, squadron, members) then return ""
+    if \directive_member(ship, squadron, members) then return directive_refuse(problem, "Ship " || ship || " is not a listed member of this formation.")
     do previous = 1 to index - 1
-      if ships[previous] = ship then return ""
+      if ships[previous] = ship then return directive_refuse(problem, "Ship " || ship || " occurs twice; return one complete revised batch.")
     end
     ships[index] = ship
-    if \directive_integer(document, document.member(directive, "parent_order_id"), parent_id, parent_id) then return ""
-    if \directive_integer(document, document.member(directive, "parent_version"), parent_version, parent_version) then return ""
+    if \directive_integer(document, document.member(directive, "parent_order_id"), parent_id, parent_id) then return directive_refuse(problem, "Ship " || ship || " must cite delivered parent order " || parent_id || ".")
+    if \directive_integer(document, document.member(directive, "parent_version"), parent_version, parent_version) then return directive_refuse(problem, "Ship " || ship || " must cite delivered parent version " || parent_version || ".")
     duty = document.member(directive, "duty")
-    if document.node_type(duty) \= "string" then return ""
-    if \directive_choice(document.node_get(duty), "hold escort survey transport courier defend raid haul withdraw reinforce") then return ""
-    if \directive_text(document, document.member(directive, "mission"), 32) then return ""
-    if \directive_integer(document, document.member(directive, "destination"), 0, 2147483647) then return ""
-    if \directive_limits(document, directive) then return ""
-    if \directive_inherits(document, directive, parent, parent_constraints) then return ""
-    if \directive_text(document, document.member(directive, "reason"), 240) then return ""
+    if document.node_type(duty) \= "string" then return directive_refuse(problem, "Ship " || ship || " needs a listed duty string.")
+    if \directive_choice(document.node_get(duty), "hold escort survey transport courier defend raid haul withdraw reinforce") then return directive_refuse(problem, "Ship " || ship || " has unsupported duty " || document.node_get(duty) || "; use transport for auxiliary support or courier for packet delivery.")
+    if \directive_text(document, document.member(directive, "mission"), 32) then return directive_refuse(problem, "Ship " || ship || " needs a mission of 1 to 32 characters.")
+    if \directive_integer(document, document.member(directive, "destination"), 0, 2147483647) then return directive_refuse(problem, "Ship " || ship || " needs a listed integer destination.")
+    if \directive_limits(document, directive) then return directive_refuse(problem, "Ship " || ship || " needs reserve 0-12, preservation threshold 1-3 and unique listed reporting triggers.")
+    if \directive_inherits(document, directive, parent, parent_constraints) then return directive_refuse(problem, "Ship " || ship || " cannot relax the parent reserve, preservation threshold or required reporting triggers.")
+    if \directive_text(document, document.member(directive, "reason"), 240) then return directive_refuse(problem, "Ship " || ship || " needs a reason of 1 to 240 characters; shorten the complete batch.")
     refs = document.member(directive, "context_refs")
-    if document.node_type(refs) \= "array" then return ""
+    if document.node_type(refs) \= "array" then return directive_refuse(problem, "Ship " || ship || " needs a context_refs array.")
     context_count = document.node_count(refs)
-    if context_count < 0 | context_count > 8 then return ""
+    if context_count < 0 | context_count > 8 then return directive_refuse(problem, "Ship " || ship || " may cite at most eight approved context references.")
     context = '['
     do context_index = 1 to context_count
       ref = document.element(refs, context_index)
-      if \directive_text(document, ref, 32) then return ""
+      if \directive_text(document, ref, 32) then return directive_refuse(problem, "Ship " || ship || " has a malformed context reference.")
       id = document.node_get(ref)
       do previous = 1 to context_index - 1
-        if context_ids[previous] = id then return ""
+        if context_ids[previous] = id then return directive_refuse(problem, "Ship " || ship || " repeats context reference " || id || ".")
       end
       context_ids[context_index] = id
       selected = 0
@@ -275,13 +288,13 @@ frontier_subordinate_directives: procedure = .string
         candidate = parent.element(fragments, fragment)
         if parent.node_get(parent.member(candidate, "id")) = id then selected = candidate
       end
-      if selected = 0 then return ""
+      if selected = 0 then return directive_refuse(problem, "Ship " || ship || " cites context absent from the delivered parent.")
       allowed = parent.member(selected, "allowed_ship_ids")
       permitted = 0
       do candidate = 1 to parent.node_count(allowed)
         if (parent.node_get(parent.element(allowed, candidate)) as .int) = ship then permitted = 1
       end
-      if \permitted then return ""
+      if \permitted then return directive_refuse(problem, "Ship " || ship || " is not allowed to receive that parent context.")
       if context_index > 1 then context = context || ','
       context = context || '{"id":' || jsonquote(id) || ',"text":' || jsonquote(parent.node_get(parent.member(selected, "text")))
       context = context || ',"source_refs":' || parent.node_get(parent.member(selected, "source_refs")) || '}'
@@ -291,5 +304,5 @@ frontier_subordinate_directives: procedure = .string
     result = result || directive_resolved(document, directive, context)
   end
   result = result || ']'
-  if length(result) > 32768 then return ""
+  if length(result) > 32768 then return directive_refuse(problem, "Resolved directive batch exceeds its size limit; shorten it.")
   return result

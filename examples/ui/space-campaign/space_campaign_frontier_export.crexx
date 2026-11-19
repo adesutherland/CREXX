@@ -1,0 +1,66 @@
+/* Host-only, offline witness export. Never link this into a side client. */
+options levelg
+namespace space_campaign_frontier_export
+import rxfnsb
+import rxjson
+import rxfs
+import space_campaign_frontier_store
+import space_campaign_frontier_coordinator
+
+arg paths = .string[]
+if paths[0] \= 2 & paths[0] \= 3 then do
+  say "Usage: three_claims_export SAVE PRIVATE_WITNESS_JSON [PRIVATE_CONVERSATIONS_JSON]"
+  exit 1
+end
+if rxfs..isfile(paths[2]) | (paths[0] = 3 & (rxfs..isfile(paths[3]) | paths[2] = paths[3])) then do
+  say "Export refused: output already exists."
+  exit 1
+end
+store = .frontier_journal_store(paths[1])
+if \store.held() then do
+  say "Export refused: close the game server before reading its private save."
+  exit 1
+end
+loaded = store.load()
+if jsonget(loaded, "status") \= "ready" | jsontype(loaded, "record") \= "object" then do
+  say "Export refused: save is incomplete or unavailable."
+  call store.close()
+  exit 1
+end
+owner = restore_frontier_coordinator(jsonget(loaded, "record"))
+witness = owner.referee_witness()
+if jsonvalid(witness) \= 1 then do
+  say "Export refused: replay did not produce a witness."
+  call store.close()
+  exit 1
+end
+conversations = '['
+if paths[0] = 3 then do
+  first = 1
+  do index = 1 to owner.journal_count()
+    entry = owner.journal_entry(index)
+    kind = jsonget(entry, "kind")
+    if wordpos(kind, "client_chat client_registered client_approved client_discarded client_reports") = 0 then iterate
+    side = jsonget(entry, "data.side")
+    if side \= "1" & side \= "2" then iterate
+    if \first then conversations = conversations || ','
+    first = 0
+    conversations = conversations || entry
+  end
+end
+conversations = conversations || ']'
+conversations_written = 0
+written = writebinary(paths[2], witness as .binary)
+if paths[0] = 3 & written = binlength(witness as .binary) then
+  conversations_written = writebinary(paths[3], conversations as .binary)
+call store.close()
+if written \= binlength(witness as .binary) then do
+  say "Export failed while writing the private witness."
+  exit 1
+end
+if paths[0] = 3 & conversations_written \= binlength(conversations as .binary) then do
+  say "Export failed while writing the private conversations."
+  exit 1
+end
+say "PRIVATE WITNESS | tick" owner.tick() "| events" jsoncount(witness, "events")
+exit 0

@@ -586,7 +586,10 @@ The first playable should establish these observable behaviours:
     Malformed syntax is corrected immediately without a tick; an illegal
     current-turn tactical action receives private same-snapshot help and a
     bounded correction or fallback. Neither kind of in-world exchange freezes
-    the campaign. Check the state, clock and knowledge boundary for each case.
+    the campaign. A refused complete commodore directive batch returns its
+    first concrete field or inherited-constraint error to that commodore; the
+    officer revises the whole batch against the same frozen state and tick.
+    Check the state, clock and knowledge boundary for each case.
 46. A scenario is a bounded, validated RexxScript manifest (`SC-SCENARIO-1`),
     not a new hardcoded game. It defines stable systems/routes, sides, HQs,
     formations, officers, hulls, resources, hidden leads, standing plans,
@@ -1565,6 +1568,31 @@ set `SPACE_CAMPAIGN_CLIENT_SIDE=league` and the League token when launching the
 ANSI client. This is a host/testing option: keep side tokens private from the
 opposing player.
 
+For a witnessed test, capture the cREXX test player's standard output as the
+Union conversation and board transcript. The server save is the authoritative
+private decision journal. After closing the server, build
+`example_ui_three_claims_export` and run:
+
+```sh
+cmake-build-ui/bin/rxvm \
+  cmake-build-ui/examples/ui/space-campaign/three_claims_export.rxbin \
+  -a /path/to/closed-game.campaign /path/to/private-witness.json \
+     /path/to/private-conversations.json
+```
+
+The offline exporter takes the save's writer lock, replays it and writes the
+current referee truth and full dated service events. It refuses an open or
+incomplete save and an existing output file. The witness and save are host-only
+historian evidence; neither belongs in a side client or public game view. The
+optional third output contains both sides' ordered player/staff chat and proposal
+records from the same journal, tagged by side. Keep the sides separate in a
+player-facing view.
+This replay path is currently qualified only for short closed saves; whole-state
+snapshot cost grows sharply during long recovery. For a longer witnessed run,
+enable the host debug stream and retain its contiguous referee event IDs until
+SC-STEP34 closes the replay resource limit. The debug stream records events but
+does not replace a full-state truth export.
+
 The board shows a squadron's last confirmed location beside a count of ships
 seen at the home station or last seen departing it. Home traffic arrives one
 tick after observation and says nothing about a remote arrival. The staff
@@ -1713,7 +1741,7 @@ playable's acceptance conditions. The development sequence is:
 | SC-STEP35 | Require prompt source-preserving commodore forwarding of actionable hostile-contact reports, permit one short reasoned deferral and bundling, and version this rule together with the queued-step repair so old journals still replay exactly. At the model boundary, fill omitted neutral report fields while keeping missing sources, invalid references, urgent disposition and dispatch text as real errors. Let urgent packets take a scout courier before survey completion; make its courier duty supersede an older survey or hold plan when movement is legal, with same-tick correction and bounded fallback. Ordinary traffic retains survey priority. Version these repairs for replay. Check valid and refused dispositions, physical dispatch, courier movement, and restart across the policy change. Serves 24, 38, 40 and 50. | done for local development slice: focused dispositions and replay passed; the live urgent packets left by scout, reached HQ at tick 45, and prompted Union inquiries at tick 50; campaign and human acceptance remain open |
 | SC-STEP36 | Add concise role charters to the actual HQ, staff, commodore and captain model prompts, align the maintained agent skill, and version coordinator prompt changes for saved campaigns. Review the frozen role inputs and one representative prompt for each role, then run focused prompt, decision and replay checks without expanding to full campaign QA. Serves 17, 38, 47 and 51. | done for local development slice: version-eight officer prompts, shared client staff charter, both headless HQ charters, focused prompt/decision/replay checks; live model behaviour and human acceptance remain open |
 | SC-STEP37 | Add an optional paced staff-delegation mode with explicit player mandate, a client-side headless staff worker, deadline arbitration and journalled authority/evidence. Keep the present turn-based mode unchanged; qualify missed, simultaneous, revoked, disconnected and replayed decisions before enabling delegation in multiplayer. Serves 47 and 52. | todo |
-| SC-STEP38 | Expand the validated scenario to twenty hulls and two new classes per side; generalise role, contact, report and monitor indexing while preserving twelve-hull replay; implement express physical courier priority and finite auxiliary loading and transfer. Run focused scenario, referee, transport, role-boundary and replay checks, then a bounded headless report-cadence comparison before the next human playtest. Serves 24, 31, 38, 46 and 53-54. | done for local development slice; longer model play and human campaign acceptance remain open |
+| SC-STEP38 | Expand the validated scenario to twenty hulls and two new classes per side; generalise role, contact, report and monitor indexing while preserving twelve-hull replay; implement express physical courier priority and finite auxiliary loading and transfer. Give commodores exact same-tick correction for a refused complete directive batch and preserve older journal replay through a policy version. Run focused scenario, referee, transport, role-boundary and replay checks, then a bounded headless report-cadence comparison before the next human playtest. Serves 24, 31, 38, 43-46 and 53-54. | in progress: roster and local checks done; live model witness and human campaign acceptance remain open |
 
 SC-STEP28 also owns the bounded linked-game resource screen at agreed acceptance.
 The maintained long frontier regression exceeded the development check's
@@ -1741,6 +1769,14 @@ transport behavior and inspect both emitted loops. The bounded resource
 screen remains separate from a production performance verdict; retained
 histories and the current long-run probe's repeated full-projection parsing
 still grow with campaign age.
+Trusted service and transport feeds read from their event cursors and append
+output linearly. The host debug feed requests only its next sixteen events.
+Remaining whole-campaign and archive snapshots still copy growing retained
+history during decision validation and replay. SC-STEP34 must measure and
+remove that cost by sharing an immutable history prefix or maintaining
+incremental indexes, while keeping mutable tactical state transactional.
+Any cached officer or headquarters view is keyed to that recipient's learned
+event cursor and must never include undelivered referee facts.
 
 SC-STEP01–04 define the original First Prospect playable slice. The Three Claims
 command-and-communications increment includes SC-STEP23–28 and all of criteria

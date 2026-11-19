@@ -145,7 +145,12 @@ call check(propagation.referee_witness() = before & propagation.tick() = 1, "emp
 call check(pos("has not been delegated", propagation.decision_feedback(ticket)) > 0, "local correction did not explain missing delegation")
 retry = propagation.next_request()
 call check((jsonget(retry, "ticket") as .int) = ticket & jsonget(retry, "attempt") = "2" & pos("has not been delegated", jsonget(retry, "prompt")) > 0, "same-tick correction did not return to the commodore")
-call check(propagation.accept_response(ticket, 2, answer_for(local)) = 1, "corrected local delegation refused")
+empty_report_action = changestr('"report_handling":[]', answer_for(local), '"report_handling":[{"action":"note","reports":[],"reason":"No reports yet","text":"","revisit_tick":0,"attention":"routine"}]')
+call check(propagation.accept_response(ticket, 2, empty_report_action) = 0, "empty report action was admitted")
+call check(pos("report_handling: []", propagation.decision_feedback(ticket)) > 0 & propagation.referee_witness() = before & propagation.tick() = 1, "empty report correction changed state or missed the same tick")
+retry = propagation.next_request()
+call check((jsonget(retry, "ticket") as .int) = ticket & jsonget(retry, "attempt") = "3", "report correction did not reopen the same local turn")
+call check(propagation.accept_response(ticket, 3, answer_for(local)) = 1, "corrected local delegation refused")
 call finish_turn(propagation)
 record = propagation.referee_witness()
 adopted = 0

@@ -106,6 +106,7 @@ frontier_campaign: class
   _staff_ranks = .string[]
   _tick = .int
   _prepared = .int
+  _directive_error = .string
   _urgent_courier_policy = .int
   _contacts_configured = .int
   _contact_handle = .int[]
@@ -1703,22 +1704,48 @@ frontier_campaign: class
     arg squad = .int, directives = .string
     index = .int; ship = .int; record = .int
     directive = .string; mission = .string; destination = .int
-    if squad < 1 | squad > _squad_count then return -1
-    if \available(squad + 2) then return -1
-    resolved = frontier_subordinate_directives(directives, _squad_ids[squad], _squad_command[squad], squadron_members(squad), system_id(home_slot(_squad_sides[squad])))
-    if resolved = "" then return -1
+    _directive_error = ""
+    if squad < 1 | squad > _squad_count then do
+      _directive_error = "Formation is not available for this local decision."
+      return -1
+    end
+    if \available(squad + 2) then do
+      _directive_error = "This commodore is unavailable at the current position."
+      return -1
+    end
+    problem = .string
+    resolved = frontier_subordinate_directives_checked(directives, _squad_ids[squad], _squad_command[squad], squadron_members(squad), system_id(home_slot(_squad_sides[squad])), problem)
+    if resolved = "" then do
+      _directive_error = problem
+      return -1
+    end
     count = jsoncount(resolved, "")
     do index = 1 to count
       directive = jsonget(resolved, index || "")
       ship = ship_slot(jsonget(directive, "ship") as .int)
       mission = canonical_mission(jsonget(directive, "mission"))
       destination = system_slot(jsonget(directive, "destination") as .int)
-      if mission \= jsonget(directive, "mission") then return -1
-      if mission = "" | destination < 1 | destination > _system_count | destination = home_slot(3 - _side[ship]) then return -1
-      if mission = "withdraw" & destination \= home_slot(_side[ship]) then return -1
-      if mission \= "hold" & mission \= "withdraw" & (\_site_flags[destination]) then return -1
+      if mission \= jsonget(directive, "mission") then do
+        _directive_error = "Ship " || ship_id(ship) || " needs a canonical listed mission."
+        return -1
+      end
+      if mission = "" | destination < 1 | destination > _system_count | destination = home_slot(3 - _side[ship]) then do
+        _directive_error = "Ship " || ship_id(ship) || " needs a listed destination other than the enemy home."
+        return -1
+      end
+      if mission = "withdraw" & destination \= home_slot(_side[ship]) then do
+        _directive_error = "Ship " || ship_id(ship) || " must withdraw to its own home system."
+        return -1
+      end
+      if mission \= "hold" & mission \= "withdraw" & (\_site_flags[destination]) then do
+        _directive_error = "Ship " || ship_id(ship) || " needs a frontier site for that mission."
+        return -1
+      end
     end
-    if \_contacts_configured | (_horizon > 0 & _tick >= _horizon & \_prepared) then return -1
+    if \_contacts_configured | (_horizon > 0 & _tick >= _horizon & \_prepared) then do
+      _directive_error = "Local action is unavailable in the current campaign phase."
+      return -1
+    end
     result = 1
     do index = 1 to count
       directive = jsonget(resolved, index || "")
@@ -1730,6 +1757,9 @@ frontier_campaign: class
       result = _p_id[record]
     end
     return result
+
+  directive_error: method = .string
+    return _directive_error
 
   captain_report: method = .int
     arg ship = .int, body = .string, reason = .string, attention = "routine", attention_reason = ""
@@ -2057,16 +2087,18 @@ frontier_campaign: class
    * creation, so a later assignment never changes the learned principal. */
   observer_transport_events_since: method = .string
     arg after_id = .int
-    result = '['; first = 1
-    do index = 1 to _knowledge_count
-      if index <= after_id then iterate
-      if \first then result = result || ','
+    result_bytes = '[' as .binary; first = 1
+    do index = max(1, after_id + 1) to _knowledge_count
+      if \first then call binappend result_bytes,',' as .binary
       first = 0
-      result = result || '{"id":' || index || ',"local_id":' || _k_id[index] || ',"officer_id":' || jsonquote(_k_officer[index]) || ',"role":' || _k_role[index] || ',"formation_id":' || transport_formation(index) || ',"hull":' || ship_id(_k_hull[index])
-      result = result || ',"occurred_tick":' || _k_occurred[index] || ',"learned_tick":' || _k_learned[index] || ',"kind":' || jsonquote(_k_kind[index]) || ',"data":' || _k_data[index]
-      result = result || ',"message_id":' || _k_message[index] || ',"copy_id":' || _k_copy[index] || ',"leg_id":' || _k_leg[index] || '}'
+      event = '{"id":' || index || ',"local_id":' || _k_id[index] || ',"officer_id":' || jsonquote(_k_officer[index]) || ',"role":' || _k_role[index] || ',"formation_id":' || transport_formation(index) || ',"hull":' || ship_id(_k_hull[index])
+      event = event || ',"occurred_tick":' || _k_occurred[index] || ',"learned_tick":' || _k_learned[index] || ',"kind":' || jsonquote(_k_kind[index]) || ',"data":' || _k_data[index]
+      event = event || ',"message_id":' || _k_message[index] || ',"copy_id":' || _k_copy[index] || ',"leg_id":' || _k_leg[index] || '}'
+      event_bytes = event as .binary
+      call binappend result_bytes,event_bytes
     end
-    return result || ']'
+    call binappend result_bytes,']' as .binary
+    return result_bytes as .string
 
   role_history_page: method = .string
     arg role = .int, kind = .string, before = .int
@@ -2977,12 +3009,13 @@ frontier_campaign: class
     return _event_count
 
   observer_events_since: method = .string
-    arg after_id = .int
-    index = .int; first = .int; target = .int
-    result = '['; first = 1
-    do index = 1 to _event_count
-      if index <= after_id then iterate
-      if \first then result = result || ','
+    arg after_id = .int, limit = 0
+    index = .int; first = .int; target = .int; last = .int
+    result_bytes = '[' as .binary; first = 1
+    last = _event_count
+    if limit > 0 then last = min(last, after_id + limit)
+    do index = max(1, after_id + 1) to last
+      if \first then call binappend result_bytes,',' as .binary
       first = 0
       officer = _e_officer[index]
       if officer = "" then officer = "site-unit"
@@ -2992,16 +3025,19 @@ frontier_campaign: class
         else if target > monitor_base() & target <= _contact_count then target = _monitor_ids[_monitor_slots[target]]
       end
       else if _e_kind[index] = "jump_departure" then target = system_id(target)
-      result = result || '{"id":' || index || ',"tick":' || _e_tick[index] || ',"kind":' || jsonquote(_e_kind[index])
-      result = result || ',"side":' || _e_side[index] || ',"squadron":' || squadron_id(_e_squadron[index]) || ',"ship":' || ship_id(_e_ship[index])
-      result = result || ',"command_hull":' || (_e_ship[index] > 0 & _e_squadron[index] > 0 & _squad_flagships[_e_squadron[index]] = _e_ship[index])
-      result = result || ',"officer_id":' || jsonquote(officer) || ',"role":' || _e_role[index] || ',"parent_id":' || _e_parent[index] || ',"target":' || target
-      result = result || ',"text":' || jsonquote(_e_text[index]) || ',"reason":' || jsonquote(_e_reason[index])
-      result = result || ',"observed_tick":' || _e_observed[index] || ',"sent_tick":' || _e_sent[index] || ',"received_tick":' || _e_received[index]
-      result = result || ',"packet_id":' || _e_packet[index] || ',"source_report_id":' || _e_source[index]
-      result = result || ',"system":' || system_id(_e_system[index]) || ',"zone":' || _e_zone[index] || '}'
+      event = '{"id":' || index || ',"tick":' || _e_tick[index] || ',"kind":' || jsonquote(_e_kind[index])
+      event = event || ',"side":' || _e_side[index] || ',"squadron":' || squadron_id(_e_squadron[index]) || ',"ship":' || ship_id(_e_ship[index])
+      event = event || ',"command_hull":' || (_e_ship[index] > 0 & _e_squadron[index] > 0 & _squad_flagships[_e_squadron[index]] = _e_ship[index])
+      event = event || ',"officer_id":' || jsonquote(officer) || ',"role":' || _e_role[index] || ',"parent_id":' || _e_parent[index] || ',"target":' || target
+      event = event || ',"text":' || jsonquote(_e_text[index]) || ',"reason":' || jsonquote(_e_reason[index])
+      event = event || ',"observed_tick":' || _e_observed[index] || ',"sent_tick":' || _e_sent[index] || ',"received_tick":' || _e_received[index]
+      event = event || ',"packet_id":' || _e_packet[index] || ',"source_report_id":' || _e_source[index]
+      event = event || ',"system":' || system_id(_e_system[index]) || ',"zone":' || _e_zone[index] || '}'
+      event_bytes = event as .binary
+      call binappend result_bytes,event_bytes
     end
-    return result || ']'
+    call binappend result_bytes,']' as .binary
+    return result_bytes as .string
 
   truth: method = .string
     ship = .int; site = .int; side = .int; slot = .int; squad = .int

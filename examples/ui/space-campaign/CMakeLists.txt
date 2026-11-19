@@ -666,6 +666,32 @@ add_custom_command(OUTPUT "${_three_claims_server}"
         VERBATIM)
 add_custom_target(example_ui_three_claims_server DEPENDS "${_three_claims_server}")
 
+# Offline trusted witness export reads a closed save under its writer lock.
+# It is deliberately absent from the side client and live server protocol.
+set(_frontier_export "${CMAKE_CURRENT_BINARY_DIR}/space_campaign_frontier_export.rxbin")
+_campaign_support_module(space_campaign_frontier_export
+        example_ui_space_campaign_frontier_store "${_frontier_store}"
+        example_ui_space_campaign_frontier_coordinator "${_frontier_coordinator}"
+        fs fs_static)
+set(_three_claims_export "${CMAKE_CURRENT_BINARY_DIR}/three_claims_export.rxbin")
+add_custom_command(OUTPUT "${_three_claims_export}"
+        COMMAND $<TARGET_FILE:rxlink> -o "${_three_claims_export}"
+                "${_frontier_export}" "${_frontier_control}" "${_frontier_store}"
+                "${_frontier_coordinator}" "${_frontier_journal}" "${_frontier_history}"
+                "${_frontier_proposals}" "${_frontier_conversation}" "${_frontier_reports}"
+                "${_frontier_directives}" "${_frontier}" "${_campaign_scenario_contract}"
+                "${CMAKE_BINARY_DIR}/bin/rxfnsg.rxbin"
+                "${CMAKE_BINARY_DIR}/bin/classlib.rxbin"
+                "${CMAKE_BINARY_DIR}/bin/library.rxbin"
+        DEPENDS rxlink example_ui_space_campaign_frontier_export
+                "${_frontier_export}" "${_frontier_control}" "${_frontier_store}"
+                "${_frontier_coordinator}" "${_frontier_journal}" "${_frontier_history}"
+                "${_frontier_proposals}" "${_frontier_conversation}" "${_frontier_reports}"
+                "${_frontier_directives}" "${_frontier}" "${_campaign_scenario_contract}"
+                rxfnsg classlib library fs fs_static
+        VERBATIM)
+add_custom_target(example_ui_three_claims_export DEPENDS "${_three_claims_export}")
+
 if(BUILD_TESTING)
     crexx_add_rexx_opt_matrix(
             NAME ui_space_campaign_frontier_service RUNNER rxvm

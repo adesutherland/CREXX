@@ -27,6 +27,27 @@ call check(game.ship_count() = 20 & game.role_limit() = 26 & game.contact_count(
 call check(game.configure_contacts(mapping(game.contact_count())) = 1, "support contact map failed")
 call check(jsonget(game.ship_record(13), "id") = "19" & jsonget(game.ship_record(14), "id") = "20", "support identities changed")
 call check(jsonget(game.staff_input(1), "baseline_enemy_intelligence.packet_boats") = "2" & jsonget(game.staff_input(1), "baseline_enemy_intelligence.auxiliaries") = "2", "opening enemy establishment omitted support classes")
+delegation = create_frontier_campaign(manifest)
+call check(delegation.configure_contacts(mapping(delegation.contact_count())) = 1, "five-hull delegation contacts failed")
+hold_command = '{"squadron":2,"mission":"hold","destination":1,"intent":"Hold at Aster as fleet reserve","objectives":["Maintain readiness"],"constraints":{"ammunition_reserve":2,"preservation_threshold":2,"reporting_triggers":["arrival","damage","contact","mission","scheduled"]},"disclosures":[]}'
+call check(delegation.issue_command(1, hold_command) > 0, "expanded reserve order refused")
+call delegation.advance()
+call check(jsonget(delegation.commander_input(2), "command.id") = "1", "expanded reserve order did not reach commodore")
+members = .int[]; members[1] = 4; members[2] = 5; members[3] = 6; members[4] = 21; members[5] = 22
+directives = '['
+do index = 1 to 5
+  if index > 1 then directives = directives || ','
+  directives = directives || '{"ship":' || members[index] || ',"parent_order_id":1,"parent_version":1,"duty":"hold","mission":"hold","destination":1,"ammunition_reserve":2,"preservation_threshold":2,"reporting_triggers":["arrival","damage","contact","mission","scheduled"],"context_refs":[],"reason":"Maintain reserve readiness"}'
+end
+directives = directives || ']'
+before_directives = delegation.observer_transport()
+bad_directives = changestr('"duty":"hold"', directives, '"duty":"auxiliary"')
+call check(delegation.commander_directives(2, bad_directives) < 0 & pos("unsupported duty", delegation.directive_error()) > 0, "invalid auxiliary duty lacked local correction")
+call check(delegation.tick() = 1 & delegation.observer_transport() = before_directives, "refused duty changed time or transport")
+bad_directives = changestr('"reason":"Maintain reserve readiness"', directives, '"reason":"' || copies("x", 241) || '"')
+call check(delegation.commander_directives(2, bad_directives) < 0 & pos("1 to 240", delegation.directive_error()) > 0, "overlong reason lacked local correction")
+call check(delegation.tick() = 1 & delegation.observer_transport() = before_directives, "refused reason changed time or transport")
+call check(delegation.commander_directives(2, directives) > 0, "five-hull reserve delegation was refused by the referee")
 do copy = 1 to 3
   call check(game.new_packet(7, 10, "inquiry", "SEALED-COURIER-ORDER", "Test physical express packet", "", 0, 2, "{}", 0, 0, 0) > 0, "automatic packet issue refused")
 end
@@ -36,6 +57,10 @@ call check(game.resolve_tick() = 1, "first express tick did not resolve")
 call check(game.prepare_tick() = 1, "express handover did not prepare")
 transport = game.observer_transport()
 call check(jsonget(transport, "copies[1].holder") = "19" & jsonget(transport, "copies[2].holder") = "19" & jsonget(transport, "copies[3].holder") = "21", "packet boats did not outrank scouts or respect two-copy capacity")
+transport_events = game.observer_transport_events_since(0)
+call check(jsoncount(transport_events, "") > 1, "transport cursor fixture has too few events")
+call check(jsonget(game.observer_transport_events_since(1), "1") = jsonget(transport_events, "2"), "transport cursor repeated or skipped an event")
+call check(game.observer_transport_events_since(game.observer_transport_event_count()) = "[]", "transport cursor did not end cleanly")
 call check(pos("SEALED-COURIER-ORDER", game.captain_input(13)) = 0, "packet captain read sealed message content")
 call check(game.resolve_tick() = 1, "second express tick did not resolve")
 call check(jsonget(game.captain_input(13), "zone") = "2", "packet boat failed to move outward")
@@ -102,6 +127,11 @@ call check(support.prepare_tick() = 1 & support.resolve_tick() = 1, "remote supp
 call check(jsonget(support.ship_record(1), "fuel") = "3" & jsonget(support.ship_record(1), "ammo") = "5", "auxiliary did not transfer bounded fuel and ammunition")
 call check(jsonget(support.ship_record(14), "supply_fuel") = "1" & jsonget(support.ship_record(14), "supply_ammo") = "2", "auxiliary did not debit carried stores")
 call check(pos("supply_transfer", support.observer_events_since(0)) > 0 & pos("supply_received", support.observer_events_since(0)) > 0, "transfer was absent from both hull histories")
+all_events = support.observer_events_since(0)
+call check(jsoncount(all_events, "") > 2, "observer pagination fixture has too few events")
+call check(jsonget(support.observer_events_since(0, 1), "1") = jsonget(all_events, "1") & jsoncount(support.observer_events_since(0, 1), "") = 1, "observer first page changed event content or width")
+call check(jsonget(support.observer_events_since(1, 1), "1") = jsonget(all_events, "2") & jsoncount(support.observer_events_since(1, 1), "") = 1, "observer cursor page repeated or skipped an event")
+call check(support.observer_events_since(support.observer_event_count(), 16) = "[]", "observer page did not end at the cursor")
 call check(jsonget(support.staff_input(1), "ships[1].fuel") = "2" & jsonget(support.staff_input(1), "ships[1].ammo") = "3", "remote supply leaked to headquarters before report")
 call check(jsonget(support.captain_input(14), "supply_fuel") = "1", "auxiliary captain missed local stores")
 auxiliary = jsonget(remote, "hulls[14]")
