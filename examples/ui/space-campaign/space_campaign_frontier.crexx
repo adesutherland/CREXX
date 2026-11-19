@@ -108,6 +108,7 @@ frontier_campaign: class
   _prepared = .int
   _directive_error = .string
   _urgent_courier_policy = .int
+  _home_port_policy = .int
   _contacts_configured = .int
   _contact_handle = .int[]
   _known_enemy = .string[]
@@ -1825,6 +1826,10 @@ frontier_campaign: class
     _urgent_courier_policy = 1
     return 1
 
+  enable_home_port_policy: method = .int
+    _home_port_policy = 1
+    return 1
+
   hq_inbox: method = .string
     arg side = .int
     result = '['; first = 1
@@ -2132,6 +2137,19 @@ frontier_campaign: class
     if next_system = 0 then return '{}'
     if course \= "jump" | destination \= system_id(next_system) then return frontier_action_feedback("tactical", "SC_COURIER_DUTY", "Courier duty is active. Jump toward the packet destination now; choose an evasive posture if threatened. A prior hold or survey order does not suspend delivery.")
     return '{}'
+
+  home_port_feedback: method = .string
+    arg ship = .int, course = .string, posture = .string
+    if \_home_port_policy | ship < 1 | ship > _ship_count then return '{}'
+    if _system[ship] \= home_slot(_side[ship]) | _zone[ship] <= 1 | _fuel[ship] >= jump_fuel_cost(ship) | _damage[ship] >= 2 then return '{}'
+    if posture = "engage" | course = "inward" then return '{}'
+    if posture = "evade" then do
+      local = contacts(ship)
+      do index = 1 to jsoncount(local, "")
+        if jsonget(local, index || ".side") \= (_side[ship] || "") then return '{}'
+      end
+    end
+    return frontier_action_feedback("tactical", "SC_HOME_PORT", "At your own home system with insufficient jump fuel and no observed threat, move inward to zone 1 for refit. Inward movement consumes no jump fuel; a port refit needs a zone-1 hold.")
 
   captain_action_feedback: method = .string
     arg ship = .int, course = .string, posture = .string, destination = .int, target = .int, reason = .string
@@ -2666,10 +2684,12 @@ frontier_campaign: class
       threshold = jsonget(_standing_plan[ship], "preservation_threshold") as .int
     end
     returning = _returning[ship] | _endurance[ship] <= 8 | _damage[ship] >= threshold | (_role[ship] = "transport" & _cargo[ship] > 0) | (_role[ship] = "auxiliary" & _supply_fuel[ship] = 0 & _supply_ammo[ship] = 0)
+    needs_port = _home_port_policy & _system[ship] = home_slot(_side[ship]) & _fuel[ship] < jump_fuel_cost(ship)
     course = "hold"; posture = "scan"; destination = 0; target = 0
     if returning then goal = home_slot(_side[ship])
     if _courier_destination[ship] > 0 then goal = _courier_destination[ship]
-    if _courier_pause[ship] = 0 then do
+    if needs_port then goal = _system[ship]
+    if _courier_pause[ship] = 0 | needs_port then do
       if _system[ship] = goal then do
         if _zone[ship] > 1 then course = "inward"
       end
@@ -2680,7 +2700,7 @@ frontier_campaign: class
           course = "jump"; destination = system_id(next_system)
         end
       end
-      if _mission[ship] = "hold" & _courier_destination[ship] = 0 & \returning then course = "hold"
+      if _mission[ship] = "hold" & _courier_destination[ship] = 0 & \returning & \needs_port then course = "hold"
       if _role[ship] = "flagship" & wordpos(_mission[ship], "raid defend mine reinforce") > 0 & _ammo[ship] > reserve & \returning then do
         local = contacts(ship)
         do index = 1 to jsoncount(local, "")

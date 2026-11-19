@@ -194,6 +194,26 @@ check_game = create_frontier_campaign(one_fuel)
 call check(check_game.configure_contacts(mapping(check_game.contact_count())) = 1, "low-fuel packet contacts failed")
 call check(jsonget(check_game.captain_action_feedback(13, "jump", "scan", 2, 0, "Obey packet fuel limit"), "code") = "SC_LOCAL_FUEL", "one-fuel packet could jump")
 
+zero_fuel = changestr('"zone":3,"fuel":1', one_fuel, '"zone":3,"fuel":0')
+call check(zero_fuel \= one_fuel, "empty packet fixture did not change")
+do hull_index = 14 to 16 by 2
+  auxiliary = jsonget(zero_fuel, "hulls[" || hull_index || "]")
+  zero_fuel = changestr(auxiliary, zero_fuel, changestr('"damage":0', auxiliary, '"damage":3'))
+end
+home_ship = create_frontier_campaign(zero_fuel)
+call check(home_ship.configure_contacts(mapping(home_ship.contact_count())) = 1 & home_ship.enable_home_port_policy() = 1, "home port policy fixture failed")
+call check(jsonget(home_ship.home_port_feedback(13, "hold", "scan"), "code") = "SC_HOME_PORT", "fuel-starved captain could hold outside the home port without local correction")
+call check(jsonget(home_ship.home_port_feedback(13, "hold", "evade"), "code") = "SC_HOME_PORT", "captain could claim an unseen threat to avoid home refit")
+call check(home_ship.home_port_feedback(13, "inward", "scan") = '{}', "legal fuel-free inward movement was refused")
+call check(jsonget(home_ship.captain_fallback(13), "course") = "inward", "standing captain did not bring a fuel-starved ship inward")
+call home_ship.advance()
+call home_ship.advance()
+call check(jsonget(home_ship.ship_record(13), "zone") = "1" & jsonget(home_ship.ship_record(13), "fuel") = "0", "fuel-starved packet boat could not reach the home port without jump fuel")
+do refit_tick = 1 to 4
+  call home_ship.advance()
+end
+call check(jsonget(home_ship.ship_record(13), "fuel") = "2", "two finite home refit steps did not restore a packet boat's jump charge")
+
 say "PASS: packet priority, express travel, finite support and dated headquarters view"
 exit 0
 

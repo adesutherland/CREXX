@@ -522,6 +522,7 @@ frontier_coordinator: class
   _charter_policy = .int
   _directive_feedback_policy = .int
   _empty_report_policy = .int
+  _home_port_policy = .int
   _held_ticket = .int[]
   _held_attempt = .int[]
   _conversation = .frontier_conversation
@@ -627,7 +628,7 @@ frontier_coordinator: class
   _client_chat_count = .int[]
 
   *: factory
-    arg variant = .int, contacts = .string, scenario = "", policy_version = 10
+    arg variant = .int, contacts = .string, scenario = "", policy_version = 11
     local = .string
     _game = .frontier_campaign(variant)
     if scenario \= "" then do
@@ -655,7 +656,9 @@ frontier_coordinator: class
     _charter_policy = policy_version >= 8
     _directive_feedback_policy = policy_version >= 9
     _empty_report_policy = policy_version >= 10
+    _home_port_policy = policy_version >= 11
     if _courier_policy then rc = _game.enable_urgent_courier()
+    if _home_port_policy then rc = _game.enable_home_port_policy()
     _conversation = .frontier_conversation()
     _staff_conversation = .frontier_conversation()
     _conversation_cursor = 0; _conversation_candidate_cursor = 0
@@ -780,6 +783,14 @@ frontier_coordinator: class
     if _empty_report_policy then return 1
     _empty_report_policy = 1
     rc = _journal.append("policy_v10", '{"version":10}')
+    return 1
+
+  activate_policy_v11: method = .int
+    if _home_port_policy then return 1
+    _home_port_policy = 1
+    rc = _game.enable_home_port_policy()
+    if _phase \= 0 then rc = _candidate.enable_home_port_policy()
+    rc = _journal.append("policy_v11", '{"version":11}')
     return 1
 
   /* Replayed as an ordinary command, before any new process emits an effect.
@@ -2168,6 +2179,7 @@ frontier_coordinator: class
       prompt = prompt || "Only jump names a destination. Engage only a same-zone observed hostile contact by its opaque ID; otherwise target 0. "
       prompt = prompt || "Conserve finite fuel and ammunition; follow delivered orders including their reasons. To reach another system, move outward to zone 3, then jump when the route and fuel permit; packet boats spend two fuel per jump and take half the route time rounded up. Auxiliaries serve one co-located friendly hull per tick from their carried supply_fuel and supply_ammo, and replenish those stores at home from finite reserves. Do not hold at home without a reason. If unable to execute the mission, choose a legal safe action and report why to your commodore. Reports travel by physical courier off-system. "
       if _courier_duty_policy then prompt = prompt || "If courier_destination is nonzero, you have an active packet-delivery duty that supersedes an older hold or survey plan. Move outward or jump toward that destination at the next legal opportunity; an evasive posture can protect the cargo under contact. If fuel, damage or route prevents movement, report the inability to your commodore. "
+      if _home_port_policy then prompt = prompt || "Ship readiness and dispatch: inward and outward movement cost no jump fuel; zero fuel prevents jumping, not travel within a system. Carry assigned sealed messages to their destination and pass them through the physical/in-system delivery route; do not claim receipt before delivery. At your own home system, if fuel is too low to jump or refit is needed, move inward to zone 1 and hold at the port. Home refit uses finite stocks and one step completes after two hold ticks; remain until sufficient fuel for the next jump. Away from home, rely on a co-located auxiliary for supply or return if possible; do not invent a port. Report material inability through your commodore and keep the ship ready for further orders. "
       prompt = prompt || 'Optional attention is routine/action_required/critical with attention_reason (at most240 characters), and only accompanies a nonempty report; classify structured material evidence, not rhetorical urgency. '
       if _report_policy then prompt = prompt || 'Mark a first hostile contact action_required or critical so the commodore knows it must be forwarded. '
       prompt = prompt || 'Use the optional report only for a new threat, fulfilled or impossible order, material ship change or significant discovery; otherwise use an empty report. The report is at most 160 characters. Ask tactical help with {"help":"jump"}, "engage" or "orders"; request an older page with {"help":"messages","before":N} or {"help":"diary","before":N}, using the first index shown minus one. Ship view: '
@@ -2563,6 +2575,10 @@ frontier_coordinator: class
     end
     _role_error = _game.captain_action_feedback(_current_role - 200, course, posture, destination_text as .int, target_text as .int, reason)
     if jsonget(_role_error, "code") \= "" then return 0
+    if _home_port_policy then do
+      _role_error = _game.home_port_feedback(_current_role - 200, course, posture)
+      if jsonget(_role_error, "code") \= "" then return 0
+    end
     if _courier_duty_policy then do
       _role_error = _game.courier_duty_feedback(_current_role - 200, course, destination_text as .int)
       if jsonget(_role_error, "code") \= "" then return 0
@@ -3106,6 +3122,7 @@ frontier_coordinator: class
         when kind = "policy_v8" then rc = activate_policy_v8()
         when kind = "policy_v9" then rc = activate_policy_v9()
         when kind = "policy_v10" then rc = activate_policy_v10()
+        when kind = "policy_v11" then rc = activate_policy_v11()
         when kind = "retry_after_restart" then rc = retry_after_restart(1)
         when kind = "staff_restarted" then request_text = retry_staff_after_restart()
         when kind = "staff_request" then request_text = staff_request(jsonget(data, "text"), jsonget(data, "reply_to") as .int, jsonget(data, "revise_id") as .int, jsonget(data, "revise_revision") as .int)

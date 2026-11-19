@@ -711,6 +711,25 @@ The first playable should establish these observable behaviours:
     range, opposing ship, duplicate transfer, destroyed auxiliary and replay.
     A separate port commodore post remains a possible later command extension;
     the present auxiliaries answer to their travelling field commodores.
+55. Every captain understands that inward and outward movement consumes no jump
+    fuel, that zero fuel prevents a jump rather than all movement, and that an
+    own-side home port services a ship only while it holds in zone 1 using
+    finite stocks. A courier carrying physical traffic advances toward its
+    delivery system and passes the traffic on; a captain unable to complete a
+    duty reports the reason through the normal chain. Standing action brings a
+    fuel-starved ship at its own home system inward to port before following a
+    remote mission. Officer prompt and action changes are versioned so older
+    journals replay exactly. Check a zero-fuel home arrival, refit, courier
+    feedback, physical delivery and recovery across the policy change.
+56. A long durable campaign resumes from a complete versioned private
+    checkpoint plus later command deltas, without loading or replaying its
+    entire historical prefix. The checkpoint reproduces referee truth,
+    in-flight messages, officer knowledge, pending decisions and both side
+    views exactly. Interrupted checkpoint writes retain the previous complete
+    checkpoint and journal tail; older saves still recover through the journal.
+    The full dated log remains available for paged historical review. Check
+    corruption/interruption, old-save fallback, exact resumed state and a
+    bounded twenty-tick recovery memory/time screen.
 
 ### The Three Claims: expanded campaign contract
 
@@ -1592,6 +1611,14 @@ snapshot cost grows sharply during long recovery. For a longer witnessed run,
 enable the host debug stream and retain its contiguous referee event IDs until
 SC-STEP34 closes the replay resource limit. The debug stream records events but
 does not replace a full-state truth export.
+The command file already stores deltas. Ordinary startup should eventually load
+a versioned host-only checkpoint of the complete private referee, officer,
+report and conversation state, then apply only later commands. The full dated
+log is retained for diaries and historical review, but need not be loaded into
+memory or replayed from the beginning on every start; historian access can page
+its archive. A checkpoint must preserve sealed messages,
+per-role knowledge and pending decisions exactly; a public truth projection is
+not a sufficient checkpoint.
 
 The board shows a squadron's last confirmed location beside a count of ships
 seen at the home station or last seen departing it. Home traffic arrives one
@@ -1737,11 +1764,13 @@ playable's acceptance conditions. The development sequence is:
 | SC-STEP31 | Complete commander/captain order handling, delayed inquiry/unable reports and continuing lawful action; require an explicit local disposition when a commodore receives actionable HQ intent, correcting unexplained empty delegation within the same tick; unify both sides' staff as client-owned AI with private chat and proposal review. Serve 35-38, 41-45 and 47. | done for bounded development slice: both staff, live two-sided orders, same-tick commodore correction and ten moving hulls witnessed; longer received-report journey and human acceptance remain open |
 | SC-STEP32 | Load validated deterministic RexxScript manifests and remove fixed-shape referee assumptions; run two differing scenario shapes and atomic invalid-script cases through the same engine. Serve 46. | done for bounded development slice: default and alternate bootstrap, movement, report ownership, handover and replay pass; broader campaign acceptance open |
 | SC-STEP33 | Extend the shared UI contracts and ANSI/browser projections for responsive groups, decks, documents, collections, composer and presentation observations; replace the game menus with the side-bound chat workspace. Serve 32-33, 37 and 48. | done for shared ANSI and semantic projection development slice; hosted browser client and human acceptance open |
-| SC-STEP34 | Run focused server/client/role/resize checks, a witnessed LLM player journey and a human game; put newly received dated reports before the witness player's long briefing, require fresh staff consultation, permit bounded follow-up dialogue and acknowledge reviewed alerts; bound live candidate validation, side-read projection and replay cost so a long campaign remains responsive; make interrupted startup close safely; then complete the previously open campaign and host acceptance gates at the agreed milestone. Serve 25-33, 39-49. | in progress: cREXX LLM witness reached tick 51 and reacted to eight received reports with two dispatched inquiries; side polling, asynchronous client requests, interrupted-startup closure and midturn recovery repaired locally; long replay/resource cost, intermittent native VM crash diagnosis, human play and full campaign/host gates remain open |
+| SC-STEP34 | Run focused server/client/role/resize checks, a witnessed LLM player journey and a human game; put newly received dated reports before the witness player's long briefing, require fresh staff consultation, permit bounded follow-up dialogue and acknowledge reviewed alerts; bound live candidate validation and side-read projection so a campaign remains responsive. Make interrupted startup close safely; prove the current recovery boundaries, then hand the measured long-save replay cost to SC-STEP40's checkpoint design. Complete the previously open campaign and host acceptance gates at the agreed milestone. Serve 25-33, 39-49. | in progress: cREXX LLM witness reached tick 51 and reacted to eight received reports with two dispatched inquiries; side polling, asynchronous client requests, interrupted-startup closure and midturn recovery repaired locally; long replay/resource cost, intermittent native VM crash diagnosis, human play and full campaign/host gates remain open |
 | SC-STEP35 | Require prompt source-preserving commodore forwarding of actionable hostile-contact reports, permit one short reasoned deferral and bundling, and version this rule together with the queued-step repair so old journals still replay exactly. At the model boundary, fill omitted neutral report fields while keeping missing sources, invalid references, urgent disposition and dispatch text as real errors. Let urgent packets take a scout courier before survey completion; make its courier duty supersede an older survey or hold plan when movement is legal, with same-tick correction and bounded fallback. Ordinary traffic retains survey priority. Version these repairs for replay. Check valid and refused dispositions, physical dispatch, courier movement, and restart across the policy change. Serves 24, 38, 40 and 50. | done for local development slice: focused dispositions and replay passed; the live urgent packets left by scout, reached HQ at tick 45, and prompted Union inquiries at tick 50; campaign and human acceptance remain open |
 | SC-STEP36 | Add concise role charters to the actual HQ, staff, commodore and captain model prompts, align the maintained agent skill, and version coordinator prompt changes for saved campaigns. Review the frozen role inputs and one representative prompt for each role, then run focused prompt, decision and replay checks without expanding to full campaign QA. Serves 17, 38, 47 and 51. | done for local development slice: version-eight officer prompts, shared client staff charter, both headless HQ charters, focused prompt/decision/replay checks; live model behaviour and human acceptance remain open |
 | SC-STEP37 | Add an optional paced staff-delegation mode with explicit player mandate, a client-side headless staff worker, deadline arbitration and journalled authority/evidence. Keep the present turn-based mode unchanged; qualify missed, simultaneous, revoked, disconnected and replayed decisions before enabling delegation in multiplayer. Serves 47 and 52. | todo |
 | SC-STEP38 | Expand the validated scenario to twenty hulls and two new classes per side; generalise role, contact, report and monitor indexing while preserving twelve-hull replay; implement express physical courier priority and finite auxiliary loading and transfer. Give commodores exact same-tick correction for a refused complete directive batch and preserve older journal replay through a policy version. Run focused scenario, referee, transport, role-boundary and replay checks, then a bounded headless report-cadence comparison before the next human playtest. Serves 24, 31, 38, 43-46 and 53-54. | in progress: roster and local checks done; live model witness and human campaign acceptance remain open |
+| SC-STEP39 | Version the captain's physical courier and readiness charter; correct unsafe holding outside the home port within the same tick and make standing action dock a fuel-starved home ship for finite refit. Keep own-home port and remote auxiliary supply distinct, and preserve old-policy replay. Check local correction, home refit, delivered packet and recovered journal with focused game/coordinator tests before another live campaign. Serves 38, 40, 43, 53 and 55. | in progress: zero-fuel port movement and refit pass locally; versioned recovery and human play remain open |
+| SC-STEP40 | Add a versioned private state checkpoint after complete committed turns, covering referee, delayed transport, officer and hull histories, report ledger, conversations and pending client authority. Recover from the latest complete checkpoint plus journal tail; keep the full append-only event log for historian access without replaying its prefix at startup. Prove interrupted checkpoint recovery, old-save fallback, exact referee and both-side views, and bounded long-save memory/time. Serves 31, 39, 44-46 and 56. | todo |
 
 SC-STEP28 also owns the bounded linked-game resource screen at agreed acceptance.
 The maintained long frontier regression exceeded the development check's
