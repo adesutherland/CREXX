@@ -2,7 +2,74 @@
 #undef NDEBUG
 #include <assert.h>
 #include <string.h>
+#include "platform.h"
 #include "rxvmprofile.h"
+#include "rxvmvars.h"
+
+static void test_value_census_reinitialization(void) {
+    rxvm_profile_state state;
+    value live;
+    value reused;
+    uint64_t binary_capacity;
+    unsigned int metric;
+
+    /* No context selects counts mode; both values use the real lifecycle. */
+    rxvm_profile_begin(&state, 1, NULL);
+    value_init(&live);
+    value_init(&reused);
+    assert(set_binary(&live, "x", 1u) == 0);
+    binary_capacity = (uint64_t)RXVM_VALUE_BINARY_CAPACITY(&live);
+    assert(binary_capacity >= 1u);
+    destroy_value_storage(&reused);
+
+    /* A later allocation may reuse this registered address with arbitrary raw
+     * scalar bytes. Poison lengths/status only: no invalid pointer is created,
+     * dereferenced or freed. These bytes are not a published live payload. */
+    reused.status.all_type_flags = UINT32_MAX;
+    reused.string_length = UINT32_MAX;
+    reused.binary_length = SIZE_MAX;
+#ifndef NUTF8
+    reused.string_chars = UINT32_MAX;
+    reused.string_cache_byte_pos = UINT32_MAX;
+    reused.string_cache_char_pos = UINT32_MAX;
+#endif
+    value_init(&reused);
+
+    assert(!reused.string_value && !reused.string_length);
+    assert(!RXVM_VALUE_STRING_CAPACITY(&reused));
+    assert(!reused.binary_value && !reused.binary_length);
+    assert(!RXVM_VALUE_BINARY_CAPACITY(&reused));
+    assert(!reused.decimal_value && !rxvm_value_decimal_length(&reused));
+    assert(!rxvm_value_decimal_capacity(&reused));
+    assert(!reused.native_payload_ops && !reused.native_payload_flags);
+    assert(!reused.reference_identity && !reused.reference_payload);
+    assert(!reused.object_type && !reused.attributes);
+    assert(!reused.unlinked_attributes && !reused.attribute_buffers);
+    assert(!reused.num_attributes && !reused.max_num_attributes);
+    assert(!reused.num_attribute_buffers);
+#ifndef NUTF8
+    assert(reused.status.all_type_flags == RXFLAG_LANG_NORMAL_FORM_MASK);
+    assert(!reused.string_chars && !reused.string_cache_byte_pos);
+    assert(!reused.string_cache_char_pos);
+#else
+    assert(!reused.status.all_type_flags);
+#endif
+    assert(live.binary_length == 1u && live.binary_value[0] == 'x');
+    assert(!state.overflowed && !state.value_census_tracking_unavailable);
+    for (metric = 0; metric < 8u; metric++) {
+        uint64_t expected = metric == 4u ? 1u
+                : metric == 5u ? binary_capacity : 0u;
+        assert(state.value_census_current_totals[metric] == expected);
+        assert(state.value_census_peak_totals[metric] == expected);
+    }
+
+    destroy_value_storage(&reused);
+    destroy_value_storage(&live);
+    for (metric = 0; metric < 8u; metric++)
+        assert(state.value_census_current_totals[metric] == 0u);
+    assert(!state.overflowed && !state.value_census_tracking_unavailable);
+    rxvm_profile_destroy(&state);
+}
 
 static void test_balanced_procedure_accounting(void) {
     rxvm_profile_state state;
@@ -552,6 +619,7 @@ int main(void) {
     test_call_census_overflow();
     test_restoration_sequence_accounting();
     test_branch_site_accounting();
+    test_value_census_reinitialization();
 
     return 0;
 }

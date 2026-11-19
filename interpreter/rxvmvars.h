@@ -493,8 +493,11 @@ RX_INLINE void value_zero(value *v) {
 
 /* Setup a new value structure */
 RX_INLINE void value_init(value *v) {
+    /* A reused address may remain registered with the profiler. Initialise
+     * every census-visible field before value_zero observes the old state. */
     v->string_value = 0;
     RXVM_VALUE_SET_STRING_CAPACITY(v, 0u);
+    v->string_length = 0;
     v->attributes = 0;
     v->unlinked_attributes = 0;
     v->attribute_buffers = 0;
@@ -502,12 +505,14 @@ RX_INLINE void value_init(value *v) {
     v->max_num_attributes = 0;
     v->num_attributes = 0;
     v->binary_value = 0;
+    v->binary_length = 0;
     RXVM_VALUE_SET_BINARY_CAPACITY(v, 0);
     v->native_payload_ops = 0;
     v->native_payload_flags = 0;
     v->reference_identity = 0;
     v->reference_payload = 0;
     v->decimal_value = 0;
+    v->object_type = 0;
     value_zero(v);
     RXVM_PROFILE_REGISTER_VALUE(v);
 }

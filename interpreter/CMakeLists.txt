@@ -485,6 +485,7 @@ if(BUILD_TESTING AND CREXX_VM_PROFILING)
     target_include_directories(test_rxvmprofile PRIVATE
             .
             ../assembler
+            ../third_party/utf8
             ../binutils/include
             ../platform
             ../third_party/avl_tree
