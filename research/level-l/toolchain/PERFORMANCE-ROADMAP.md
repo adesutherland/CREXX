@@ -34,7 +34,7 @@ Do not infer redundancy from record volume or absence of executed TRACE events.
 | ID | Item and owner | Disposition / next bounded action |
 |---|---|---|
 | **LP-01** | Metadata traversal — `llbinmeta` | **First local increment qualified.** One lazy source-ordered directory serves callable and supported field kinds, with legacy comparisons/error order and query folding at its first original comparison. The unchanged C fixture and malformed/ownership/budget controls pass. Repeated FUNC-name projection and typed-selector cache writeback remain later measured options. |
-| **LP-02** | Opcode failure precision — native catalogue and shared transfer projection | **In progress; next after LP-01.** Review binary LOAD, BGETU8 and resize from VM implementation through failure-write projection to the optional edit. A narrow BGETU8 repair is selected below; LOAD/resize retain reviewed partial-write boundaries. Do not add a new solver around coarse contracts. |
+| **LP-02** | Opcode failure precision — native catalogue and shared transfer projection | **Bounded review and BGETU8 repair qualified.** Binary LOAD, BGETU8 and resize are reviewed from VM behavior through failure-write projection to the optional edit. BGETU8's canonical descriptors now enable the isolated direct-read control; LOAD/resize retain reviewed partial-write boundaries and require focused failure qualification before changes. Do not add a new solver around coarse contracts. |
 | **LP-03** | Source/TRACE representation and production — compiler, IR/target and runtime metadata owners | **Evaluate.** Map existing storage/indexes and required consumers, audit demonstrated duplication, and assess compact stable IDs plus indexed side structures through final emission. Include remapping, ordering, lifetime, error/TRACE observations and executable inline metadata. Measure a bounded prototype only after a design is selected. |
 | **LP-04** | Bulk decoding/admission — existing native RXBIN owner and RXPA boundary | **Bounded experiment.** Reuse the native codec and compare inclusive admission with the Level B path on identical provider files. Include ownership, malformed input, cleanup and boundary overhead. No duplicate codec or LLVM dependency is required for this experiment. |
 | **LP-05** | Repeated field decoding/validation — shared IR and target owners | **Roadmap.** At a measured consumer, reuse a compact projection or successful validation tied to the exact owner/revision. Preserve raw/foreign-owner fallback and first required errors. Avoid commissioning a complete storage rewrite first. |
@@ -88,9 +88,23 @@ That setter clears destination reference/native state and may clear B only when
 native payload exists. **Weak fact:** the reviewed range/read/setter contracts.
 **Excluded work:** no LOAD/resize implementation change, new ISA, failure-clear
 schema or private proof engine. **Independent target:** checked successful byte
-read, preserved destination on failure, alias/native retirement, and a shared
-copy control with a resource-isolated owner and a direct byte observation.
+read, preserved destination on failure and a shared copy control with a
+resource-isolated owner and a direct byte observation. Review alias safety and
+native retirement through the existing setter and canonical projection.
 Model normal may-writes I/B separately from guaranteed integer definition.
+
+**Local qualification complete.** The native descriptor check, maintained binary
+memory fixture and five-case shared forwarding control pass, with the latter
+caller compiled in both ordinary optimisation modes. The independent handwritten
+target retains the source-change, handler and literal-LOAD capture cases. The
+new direct-read case removes the redundant snapshot and preserves an ordinary
+binary component in the integer destination. A focused native failure case
+checks unchanged destination I/B, source B and offset on OUT_OF_RANGE.
+Conditional native retirement is source/descriptor-reviewed; these selected
+execution fixtures do not install native payloads.
+The canonical correction removes spurious intrinsic source/resource writes from
+the isolation proof; selected handlers and real destination retirement remain.
+No VM implementation change or all-family performance result follows.
 
 Source review also flags a 32-bit extreme resize-capacity rounding concern.
 It needs a bounded allocator/width reproducer before any cross-platform resize
@@ -129,7 +143,7 @@ visits, remapping and phase cost before selecting a pipeline-wide representation
 |---|---|
 | **LP-AC01 — semantics and ownership** | Each selected repair passes independent positive and required-retention/error controls, preserving VALUE/LIVE, source/TRACE, handler, lifetime and publication duties. Update the shared owner rather than a private consumer solver. |
 | **LP-AC02 — metadata indexing** | Queries traverse the relevant kind's rows in original order; setup is lazy and reused, changed catalogues invalidate it, and resource refusal exposes no usable partial directory. The C fixture retains complete output; accounting changes are explained by actual new work/storage. **Done for the bounded local C/metadata increment.** |
-| **LP-AC03 — opcode review** | For each selected opcode, connect actual normal/failure behavior, canonical descriptor, transfer projection and affected optional edit. State whether a contract fix is proven or precision must remain unknown. Selected fixes receive focused failure/continuation and hand-target checks. **Open.** |
+| **LP-AC03 — opcode review** | For each selected opcode, connect actual normal/failure behavior, canonical descriptor, transfer projection and affected optional edit. State whether a contract fix is proven or precision must remain unknown. Selected fixes receive focused failure/continuation and hand-target checks. **Done for the bounded LOAD/BGETU8/resize review and selected BGETU8 repair; LOAD/resize changes remain unselected pending failure qualification.** |
 | **LP-AC04 — TRACE evaluation** | Present the current representation and consumer map, compact/side-structure alternatives, remapping/observation obligations and a measurable experiment. Record selection or rejection explicitly; evaluation alone does not authorize a new format. **Open.** |
 | **LP-AC05 — useful performance** | Use ordinary profiling-off Release, frozen matching inputs/providers/settings and inclusive timing. Confirm complete output/behavior first. Report a scoped comparison and remaining profile; a medium real workload must establish useful optimisation before a full self-build is recommissioned. **Open for the new programme.** |
 | **LP-AC06 — scope and closeout** | Record durable contracts/limits and simple todo/done here; report measurements in conversation, delete diagnostic scratch and commit reviewed paths. Keep broader functional, platform, release and actual SAN obligations in their owning plans. |
@@ -139,7 +153,7 @@ visits, remapping and phase cost before selecting a pipeline-wide representation
 2. **LP-STEP02:** implement and qualify LP-01; serves AC01/02/05/06. **Done for
    the local C/metadata increment; broader value criterion remains open.**
 3. **LP-STEP03:** perform LP-02 review and qualify any proven bounded repairs;
-   serves AC01/03/06, after STEP02. **Review complete; first BGETU8 repair in progress.**
+   serves AC01/03/06, after STEP02. **Done for the bounded review and BGETU8 repair.**
 4. **LP-STEP04:** present LP-03 evaluation; later work follows the selected
    priorities and measured residual costs. **Open.**
 

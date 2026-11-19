@@ -2162,9 +2162,13 @@ The maintained `target-bounded-read` client and
 its independent `bounded-read/expected.rxas` witness require that useful
 positive shape and retain capture after source writes or a selected resuming
 handler. Its positive source has an entry-prefix reset and a checked B-only
-producer. A literal binary LOAD and later BGETU8 remain a conservative control:
-their current unknown intrinsic-failure writes do not prove resource isolation,
-so the capture remains. This does not turn ordinary VALUE BIF calls into borrows.
+producer. A direct `BGETU8_REG_REG_REG` control permits the same edit: its range
+failure precedes all writes and its source is read-only. Its integer setter may
+retire a native binary destination, so the normal write footprint includes B
+while only I is definitely defined; an ordinary binary destination survives.
+A literal binary LOAD remains a conservative control: its current unknown
+intrinsic-failure writes do not prove resource isolation, so capture remains.
+This does not turn ordinary VALUE BIF calls into borrows.
 The SSA exact-mask route and compact physical I/F/S forwarding do not establish this
 binary rule; their wider coverage remains unqualified. The complete
 COPY stays until ordinary all-output liveness/ownership or whole-result

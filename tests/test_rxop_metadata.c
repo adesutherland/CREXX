@@ -2754,6 +2754,41 @@ int main(void) {
               signal.failure_writes == RXOP_OP_NONE,
           "explicit BSLICE effects/component regression",
           &op_table[OP_BSLICE_REG_REG_REG_REG]);
+    effects = rxop_effects(OP_BGETU8_REG_REG_REG);
+    signal = rxop_execution_signal_contract(OP_BGETU8_REG_REG_REG);
+    check(effects.callback_inventory_complete &&
+              !rxop_callback_obligations(OP_BGETU8_REG_REG_REG) &&
+              effects.reads == RXOP_OP_23 && effects.writes == RXOP_OP_1 &&
+              rxop_component_reads(OP_BGETU8_REG_REG_REG, 0) == RXOP_COMPONENT_NONE &&
+              rxop_component_reads(OP_BGETU8_REG_REG_REG, 1) == RXOP_COMPONENT_BINARY &&
+              rxop_component_reads(OP_BGETU8_REG_REG_REG, 2) == RXOP_COMPONENT_INTEGER &&
+              rxop_component_write_is_known(OP_BGETU8_REG_REG_REG, 0) &&
+              rxop_component_writes(OP_BGETU8_REG_REG_REG, 0) ==
+                  (RXOP_COMPONENT_INTEGER | RXOP_COMPONENT_BINARY) &&
+              rxop_definition_components(OP_BGETU8_REG_REG_REG, 0) == RXOP_COMPONENT_INTEGER &&
+              rxop_component_clears(OP_BGETU8_REG_REG_REG, 0) ==
+                  (RXOP_COMPONENT_REFERENCE | RXOP_COMPONENT_NATIVE_PAYLOAD) &&
+              rxop_value_writer(OP_BGETU8_REG_REG_REG, 0) == RXOP_VALUE_WRITER_SETTER,
+          "BGETU8 defines only I while retaining conditional native B retirement",
+          &op_table[OP_BGETU8_REG_REG_REG]);
+    check(signal.state == RXOP_SIGNAL_STATE_KNOWN &&
+              signal.phase == RXOP_SIGNAL_PHASE_BEFORE_WRITES &&
+              signal.source == RXOP_SIGNAL_SOURCE_STATIC_NAMES &&
+              signal.static_names && !strcmp(signal.static_names, "OUT_OF_RANGE") &&
+              signal.failure_writes == RXOP_OP_NONE &&
+              signal.failure_component_writes == RXOP_COMPONENT_NONE &&
+              signal.failure_context_writes == RXOP_CONTEXT_NONE &&
+              signal.dependencies == RXOP_SIGNAL_DEP_NONE &&
+              signal.continuations == RXOP_SIGNAL_CONT_ALL &&
+              (signal.properties & RXOP_SIGNAL_PROP_SUCCESS_STABLE),
+          "BGETU8 range failure precedes the result setter and leaves every operand unchanged",
+          &op_table[OP_BGETU8_REG_REG_REG]);
+    for (i = 0; i < 3; ++i)
+        check(!rxop_signal_failure_writes_operand(&signal, (size_t)i) &&
+                  (i == 0 || rxop_component_writes(OP_BGETU8_REG_REG_REG, (size_t)i) ==
+                                 RXOP_COMPONENT_NONE),
+              "BGETU8 source and offset never acquire intrinsic writes",
+              &op_table[OP_BGETU8_REG_REG_REG]);
     effects = rxop_effects(OP_FNDBLNK_REG_REG_REG);
     check(effects.const_evaluator == RXOP_CONST_EVAL_FNDBLNK,
           "FNDBLNK evaluator regression",

@@ -378,6 +378,22 @@ main() .locals=40
     br fail_read_oob_signal
 
 catch_read_oob:
+    load r2,4
+    load r3,0xaabb
+    load r3,91
+    sigbr catch_bgetu8_oob,"OUT_OF_RANGE"
+    bgetu8 r3,r1,r2
+    br fail_bgetu8_oob
+
+catch_bgetu8_oob:
+    ieq r0,r3,91
+    brf fail_bgetu8_oob,r0
+    bineq r0,r3,0xaabb
+    brf fail_bgetu8_oob,r0
+    bineq r0,r1,0x00000000
+    brf fail_bgetu8_oob,r0
+    ieq r0,r2,4
+    brf fail_bgetu8_oob,r0
     sigbr catch_negative_resize,"OUT_OF_RANGE"
     load r2,-1
     bresize r1,r2
@@ -692,6 +708,9 @@ fail_bclear_resize_zero:
     ret 1
 fail_read_oob_signal:
     say "FAIL: bgetu32 out-of-range did not signal"
+    ret 1
+fail_bgetu8_oob:
+    say "FAIL: bgetu8 range failure did not branch with operands unchanged"
     ret 1
 fail_negative_resize_signal:
     say "FAIL: negative bresize did not signal"

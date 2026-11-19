@@ -1769,6 +1769,14 @@ reuse/grow the private physical binary capacity in blocks. It raises
 to zero. `BFILL`
 fills the current logical byte range and requires a byte value in `0..255`.
 
+For `BGETU8_REG_REG_REG`, the intrinsic range check precedes every destination
+write and raises only `OUT_OF_RANGE`; the source and offset are read-only.
+Success defines the destination integer through `set_int`, releasing any old
+reference/native payload. That cleanup may clear native binary storage, while
+ordinary binary storage in the integer destination is preserved. The opcode
+catalogue therefore separates its normal I/B write footprint from its definite
+I result. Selected handler effects remain separate from this intrinsic contract.
+
 The packed numeric opcodes are a separate host-native view over ordinary binary
 storage. `PGETI`/`PSETI` access exact `rxinteger` items and `PGETF`/`PSETF`
 access exact VM `double` items. Their integer operand is a zero-based item index,

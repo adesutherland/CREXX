@@ -3,6 +3,7 @@ options levelb
 import llir
 import lltarget
 import lltargetcleanup
+import lltargettransfer
 
 check: procedure = .int
   arg condition = .int, message = .string
@@ -26,19 +27,23 @@ three: procedure = .int
  * returns A+B=131 after directly slicing BC from ABCD. A direct owner change
  * returns X+B=154; a resumed failed range check returns X+D=156. Those slices
  * must retain captured bytes. The literal-loaded precision control returns
- * A+B=131 but keeps its snapshot under the current unknown failure contract. */
+ * A+B=131 but keeps its snapshot under LOAD's unknown failure contract.
+ * The direct byte-read control also observes the ordinary binary component
+ * already in its integer destination: A+B+127=258. */
 runone: procedure = .int
   arg mode = .int
   failures = 0; ignored = .int; i = .int; copies = 0; slices = 0; checks = 0
   sliceinput = -1; sliceoutput = -1; checkinput = -1; value = .lltarget..operand
+  readid = 0
   fields = .object[]
   draft = .lltarget..draft('bounded.read.' || mode,'fixture:bounded.read',0)
   at = draft.synthetic('owned binary snapshot, checked read and independent slice')
   body = draft.procedure('main',10,at,'',1)
   /* Establish entry-prefix resource absence before any unknown setter.
-   * A checked B-only slice creates the isolated source; literal LOAD and
-   * BGETU8 currently have unknown failure writes, even on read operands. */
+   * A checked B-only slice creates the isolated source; literal LOAD still
+   * has unknown failure writes. BGETU8 has a separate exact range contract. */
   do i = 0 to 9; ignored = one(body,'null',body.reg('r',i),at); end
+  if mode = 4 then ignored = two(body,'load',body.reg('r',5),.lltarget..operand.literal('B','0x7F' as .binary),at)
   if mode = 2 then ignored = two(body,'sigcall',.lltarget..operand.procedure('handler'),.lltarget..operand.string('OUT_OF_RANGE' as .binary),at)
   if mode = 3 then ignored = two(body,'load',body.reg('r',8),.lltarget..operand.literal('B','0x41424344' as .binary),at)
   else do
@@ -69,10 +74,10 @@ runone: procedure = .int
   fields[3] = body.reg('r',2) as .object; fields[4] = body.reg('r',3) as .object
   ignored = body.emit('bslice',fields,at)
   ignored = two(body,'load',body.reg('r',7),.lltarget..operand.integer(0),at)
-  if mode = 3 then ignored = three(body,'bgetu8',body.reg('r',5),body.reg('r',8),body.reg('r',7),at)
+  if mode = 3 | mode = 4 then readid = three(body,'bgetu8',body.reg('r',5),body.reg('r',8),body.reg('r',7),at)
   else do
-    /* Observe the current owner through a separate B-only result, leaving
-     * the owner out of BGETU8's unknown intrinsic failure-write footprint. */
+    /* Retain the separate owned-result observation control as well as the
+     * direct BGETU8 control. Both must permit the same stable-source edit. */
     ignored = two(body,'load',body.reg('r',3),.lltarget..operand.integer(1),at)
     assembler setattrs fields,0
     fields[1] = body.reg('r',5) as .object; fields[2] = body.reg('r',8) as .object
@@ -82,6 +87,10 @@ runone: procedure = .int
   end
   ignored = three(body,'bgetu8',body.reg('r',6),body.reg('r',4),body.reg('r',7),at)
   ignored = three(body,'iadd',body.reg('r',5),body.reg('r',5),body.reg('r',6),at)
+  if mode = 4 then do
+    ignored = three(body,'bgetu8',body.reg('r',6),body.reg('r',5),body.reg('r',7),at)
+    ignored = three(body,'iadd',body.reg('r',5),body.reg('r',5),body.reg('r',6),at)
+  end
   ignored = one(body,'ret',body.reg('r',5),at)
   if mode = 2 then do
     /* METALINKPREG's index is an interrupted-parent local ordinal. The
@@ -95,6 +104,7 @@ runone: procedure = .int
   source = draft.finish(); affected = .string[]; affected[1] = 'main'
   failures = failures + check(source.valid(),'bounded-read source validates ' || mode)
   if source.valid() = 0 then do; say source.error(); return failures; end
+  if mode = 4 then failures = failures + bgetprojection(reference source,readid)
   graph_ref = source.ir(); graph = dereference graph_ref; saved = graph.binary()
   cleaned = lltargetcleanup..cleanup(reference source,affected,1000000,67108864,1000000,,0,'current','values dead')
   failures = failures + check(cleaned.status() = 'changed' | cleaned.status() = 'keep','bounded-read cleanup admits ' || mode || ': ' || cleaned.message())
@@ -117,7 +127,7 @@ runone: procedure = .int
     end
   end
   failures = failures + check(checks = 1 & slices = 1 & sliceoutput = 4,'range check and fresh owned slice survive ' || mode)
-  if mode = 0 then do
+  if mode = 0 | mode = 4 then do
     failures = failures + check(checkinput = 8 & sliceinput = 8,'stable binary component forwards to both checked reads')
     failures = failures + check(copies = 0,'dead full snapshot disappears after existing current forwarding')
   end
@@ -126,7 +136,33 @@ runone: procedure = .int
   failures = failures + check(graph.binary() = saved,'bounded-read cleanup preserves frozen source ' || mode)
   return failures
 
+/** Consume the generated native catalogue through the existing transfer
+ * owner: conditional B retirement must not become a definite B definition. */
+bgetprojection: procedure = .int
+  arg owner = reference .lltarget..module, opid = .int
+  profile = .lltargettransfer..profile(owner); instruction = profile.instruction(opid)
+  integerwrite = 0; binarywrite = 0; binarydefinition = 0; referenceclear = 0; nativeclear = 0; failurewrite = 0
+  action = .lltargettransfer..action; domain = .lltargettransfer..domain; view = .lltargettransfer..refview
+  do i = 1 to instruction.actions()
+    action = instruction.action(i)
+    if action.kind() == 'write' & action.path() == 'failure' then failurewrite = failurewrite + 1
+    if action.subject() < 1 | action.domain() < 1 then iterate
+    view = profile.ref(action.subject()); domain = profile.domain(action.domain())
+    if view.operandordinal() <> 1 | domain.kind() <> 'component' | action.path() <> 'normal' then iterate
+    bit = domain.nativebit()
+    if action.kind() == 'write' then do
+      if bit = 1 & action.certainty() == 'must' then integerwrite = integerwrite + 1
+      if bit = 16 & action.certainty() == 'may' then binarywrite = binarywrite + 1
+      if bit = 16 & action.certainty() == 'must' then binarydefinition = binarydefinition + 1
+    end
+    if action.kind() == 'clear' then do
+      if bit = 64 then referenceclear = referenceclear + 1
+      if bit = 128 then nativeclear = nativeclear + 1
+    end
+  end
+  return check(integerwrite = 1 & binarywrite = 1 & binarydefinition = 0 & referenceclear = 1 & nativeclear = 1 & failurewrite = 0,'BGETU8 transfer retains must-I, conditional-B, resource clears and before-write range failure')
+
 main: procedure = .int
-  failures = runone(0) + runone(1) + runone(2) + runone(3)
+  failures = runone(0) + runone(1) + runone(2) + runone(3) + runone(4)
   say 'TARGET_BOUNDED_READ|failures=' || failures
   return failures
