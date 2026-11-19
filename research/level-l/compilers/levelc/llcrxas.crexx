@@ -644,7 +644,7 @@ compilation: class
       cost = at - first + 32
       if cost > _limit - _sourceworkspace then do; call fail('LIMIT: source inventory workspace exceeded'); return; end
       _sourceworkspace = _sourceworkspace + cost
-      _inventory[_inventory[0] + 1] = binsubstr(source,first + 1,at - first)
+      _inventory[_inventory[0] + 1] = <at..binary>(first,at - first) source
       if at < extent then do
         byte = <at..u8>(at) source; at = at + 1
         if byte = 13 & at < extent then do
@@ -2541,7 +2541,7 @@ compilation: class
       else if flags = 34 then flags = 98
     end
     filename = llcompilercontracts..sourcename(origin.filename())
-    sourcetext = binsubstr(bytes,first + 1,last - first)
+    sourcetext = <at..binary>(first,last - first) bytes
     mapped = mappedorigin(origin)
     if _error <> '' then return
     if mapped.valid() then do
