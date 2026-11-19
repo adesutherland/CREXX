@@ -43,15 +43,19 @@ Adrian approved working through LP-03 TRACE/source evaluation, the remaining
 LP-02 LOAD/resize failure qualification, and LP-09 census overflow diagnosis,
 in that order. Evaluate alternatives before edits, preserve runtime behavior,
 and measure each selected fix separately. The selected native repairs are
-qualified on the development host, including the positive module-name cache.
+qualified on the development host; the qualified positive module-name cache
+is committed.
 Further runtime procedure-cache work is parked as an unqualified prototype;
-the current review checks for excess analysis-side TRACE/SIGNAL obligations.
+the subsequent bounded compilation profile covers the maintained RXIR C
+condition fixture, CURRENT/all rich cleanup and physical level 2. Its principal
+finding is physical typed-copy proof demand, described below. No further
+runtime cache or full generation campaign is selected.
 A pipeline-wide compact representation or
 sidecar remains an unselected option; runtime lookup indexes reuse existing rows.
 Use focused maintained controls and ordinary Release comparisons, retaining
 broader initiative acceptance. Gen1 remains cancelled.
 
-The active TRACE control exposes a material runtime metadata-search cost.
+The separate TRACE runtime control exposed a material metadata-search cost.
 Ordinary native sampling identifies METALOADDATA's canonical prefix traversal,
 separately from required result materialisation. Reliable census diagnosis is
 therefore a supporting dependency of the TRACE review rather than a reason to
@@ -74,13 +78,57 @@ one-byte binary, followed by exact sane current/peak totals and cleanup.
 |---|---|---|
 | **LP-01** | Metadata traversal — `llbinmeta` | **First local increment qualified.** One lazy source-ordered directory serves callable and supported field kinds, with legacy comparisons/error order and query folding at its first original comparison. The unchanged C fixture and malformed/ownership/budget controls pass. Repeated FUNC-name projection and typed-selector cache writeback remain later measured options. |
 | **LP-02** | Opcode failure precision — native catalogue and shared transfer projection | **Selected repairs locally qualified.** BGETU8 has before-write range failure; LOAD and resize have destination-only partial-failure descriptors, qualified reference/native retirement and ordinary-buffer failure states. Resize capacity rounding refuses before allocation. Clear-only failure precision remains a named limit; do not add a private solver around it. |
-| **LP-03** | Source/TRACE representation and production — compiler, IR/target and runtime metadata owners | **Evaluation and selected local repairs qualified.** Source-line spans remove avoidable whole-source VALUE copies, with neutral bounded elapsed results. A module-owned sparse canonical address/source index removes measured runtime prefix scans while preserving output, ordering, clear anchors, ownership and fallback. Remaining boxed metadata/module-list projection and Rexx backward-PC queries need separate measured follow-through; a pipeline-wide compact representation is not selected. |
+| **LP-03** | Source/TRACE representation and production — compiler, IR/target and runtime metadata owners | **Evaluation and selected local repairs qualified.** Source-line spans remove avoidable whole-source VALUE copies, with neutral bounded elapsed results. A module-owned sparse canonical address/source index removes measured runtime prefix scans while preserving output, ordering, clear anchors, ownership and fallback. The positive module-name cache is qualified and committed. Remaining projection work is a later measured option; the unqualified procedure-cache prototype is parked and a pipeline-wide compact representation is not selected. |
 | **LP-04** | Bulk decoding/admission — existing native RXBIN owner and RXPA boundary | **Bounded experiment.** Reuse the native codec and compare inclusive admission with the Level B path on identical provider files. Include ownership, malformed input, cleanup and boundary overhead. No duplicate codec or LLVM dependency is required for this experiment. |
 | **LP-05** | Repeated field decoding/validation — shared IR and target owners | **Roadmap.** At a measured consumer, reuse a compact projection or successful validation tied to the exact owner/revision. Preserve raw/foreign-owner fallback and first required errors. Avoid commissioning a complete storage rewrite first. |
 | **LP-06** | Rebuilding facts after local edits — shared analysis owners | **Roadmap; designed, unimplemented.** Select one analysis and consumer. Recompute changed procedures/dependencies, retain surviving mappings and use fresh analysis when dependencies are unknown. Passing the graph alone does not preserve analyses. |
 | **LP-07** | Repeated pipeline work — frontend, selector and rich/physical boundary | **Roadmap.** Measure contract reconstruction, sizing versus emission, and text formatting/reparse separately. Remove one material duplication through a shared plan or retained typed owner; preserve validation, recovery and explicit text interfaces. |
 | **LP-08** | Optional optimisation effort — optimisation owner | **Roadmap.** Bound optional effort and publish only validated completed work. Mandatory validation/publication remain binding. Compare total compilation cost with generated-program benefit; effort limits do not repair pathological algorithms. |
 | **LP-09** | Diagnostic attribution — profiler and `llrxaswarn` | **Census repair locally qualified; small capability backlog remains.** Raw reused addresses were sampled before lengths/object type were initialised. The deterministic lifecycle reproducer and real C profile now pass without suppressing overflow; the earlier degraded run remains excluded. Add site/component copy attribution when useful. PW003 covers repeated large named literals; direct/unnamed literals and native helper algorithms remain outside that RXAS hint. No blanket warning-completion objective. |
+| **LP-10** | Physical copy-proof demand — `llrxaslegacyproof` and shared persistent facts | **Bounded diagnosis complete; repair unselected.** Typed-copy forwarding expands domain-wide uses and lazy component facts before rejecting copies into implicit CALL argument windows that its operand rewrite cannot rename. First review cheap, per-candidate structural retention through existing shared call/operand facts. Preserve real VALUE/alias/lifetime/handler duties, exact owner/revision qualification and supported positive rewrites; do not add a blanket frame/coordinate veto or another solver. |
+
+## Compilation diagnosis and next selection
+
+The maintained condition fixture separates frontend/schema recovery and RXAS
+selection from optional rich cleanup and physical optimisation. Runtime TRACE
+timings are a separate workload. Complete output and public accounting agree
+between ordinary and observed physical workers; independent execution preserves
+the condition-handler result. This is bounded development evidence, not the
+medium-workload or generated-worker acceptance in LP-AC05.
+
+The physical bottleneck is use discovery and lazy component resolution demanded
+by typed-copy forwarding. History construction alone does not explain it.
+Copies into fixed CALL argument windows are concrete required-retention cases:
+the current forwarding transaction edits explicit operand fields and cannot
+rename an implicit actual argument. Review that structural eligibility before
+requesting exact global value uses. The exact existing refusal guard was not
+captured; this CALL-window duty is independent structural evidence for that
+review. Per-session caches already exist; edits
+create fresh epochs and lose their resolved facts. Cross-epoch reuse remains
+LP-06, not an assumed implementation or authority to reuse stale facts.
+
+Permutation searches and aggregate-copy preparation are separate residual costs.
+The aggregate consumer retains the fixture's scratch observations; no new
+precision rule or weakening of opaque observations follows from its cost.
+Diagnostic register mappings do not explain this fixture: its retained
+directives contain no register operands. General metadata policy and executable
+CALL/handler duties must remain distinct.
+
+Before physical optimisation, provider metadata still exposes scalar LZSS
+expansion, hex-string construction for zero-padding checks, binary searches for
+cross-section uniqueness despite sorted section keys, and repeated legacy
+symbol projection/folding across queries. These are separate LP-04/05
+counterfactuals, preserving validation order, owned output and bounded refusal.
+The native codec's broader same-file admission control does not establish an
+equivalent RXPA projection or an LLVM compilation comparison.
+
+Calibrate instrumented modes before applying them to the slow physical cell.
+Use ordinary phase clocks, native samples and bounded passive counters when
+whole-VM census/sequence overhead is disproportionate; incomplete captures
+remain incomplete and their elapsed time is not ordinary performance.
+Reuse ordinary prepared worker/input products for a selected follow-up;
+discard diagnostic overlays, profiles, samples and transient reports after
+attribution.
 
 ## LP-01 implementation checkpoint
 
