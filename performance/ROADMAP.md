@@ -16,6 +16,14 @@ ledgers and superseded runs are available in Git history.
 
 ## Current Position
 
+**Level L performance reset.** The sole active queue is the
+[Level L performance roadmap](../research/level-l/toolchain/PERFORMANCE-ROADMAP.md).
+It supersedes the old Level L Gen1/Gen2, threshold and blanket warning campaign
+continuations below. Completed repairs and functional contracts remain valid;
+retired unverified performance gates are not passed. Native/general VM programmes
+retain their own scope and decisions.
+
+
 **QA-PERF-SMOKE-01 — bounded routine scope qualified; no performance verdict.** Ordinary
 correctness precedes timing. Explicit qualification keeps the 27 deterministic
 code-generation, runner self-test and stem-semantic cells in ordinary QA,
@@ -613,51 +621,15 @@ are recorded here or appeared in the completed programme ledger:
   the plan also owns the narrow correctness repair preserving full-COPY status
   after native payload installation. No native compiler, language, ISA or wider
   VM implementation change is selected.
-- `LLRXAS-SELFOPT-01` (under `PERF-COMPILER-01`; selected component qualification
-  complete, coherent Gen1/representative Gen2 execution selected): the existing
-  [shared branch/component increment](../research/level-l/toolchain/PLAN.md#current-increment--structural-branches-and-component-coalescing)
-  owns structural layout and matching-component coalescing followed by actual
-  Level L tool/assembler self-optimisation. The maintained Level B
-  [runner](tools/run_llrxas_selfbuild.crexx) freezes the native-built candidate
-  RXAS/package closure, explicitly applies rich cleanup before L OFF encoding,
-  relinks generated tools and repeats over the identical corpus. Independent
-  G/hand controls and output validation precede interpretation of generation
-  elapsed, worker CPU/RSS and the separate completed counts profile. The approved
-  shared source/TRACE repair removes per-capture whole-source copies and diagnostic
-  TRACE proof obligations. Optimized diagnostic metadata may change; source/control
-  provenance and actual program effects remain binding. Numeric 0/1/2 meanings
-  remain unchanged. Adrian has selected the plan's `BUD-AC01–03` policy repair:
-  ordinary tool requests print deduplicated warnings and continue beyond
-  estimated work/logical-byte thresholds, while retaining complete validation,
-  real arithmetic/representation limits and explicitly strict bounded calls.
-  Implementation and selected functional/source qualification are complete;
-  the reviewed increment is qualified for local delivery while the actual-module
-  build remains open. Counters retain their owning
-  accounting conventions, without hidden retries, cap refills or partial-proof
-  success. The approved shared typed-table adapter is qualified
-  for the selected normal Debug/rxbvm scope: declared case/miss CFG and symbolic
-  reconstruction feed OFF encoding, while raw packed addresses retain
-  whole-module layout. The coherent SHRUG/state repairs have selected source,
-  functional and handwritten qualification; the native retirement fast path
-  retains its accepted bounded local verdict. The earlier first-generation
-  attempt was cancelled for cost and its reviewed baseline committed. Under
-  `CIR-BSTEP04`, shared repairs have received affected qualification and local
-  commits. Adrian now selects one coherent current 64-module Gen1 worker,
-  independent G controls and a representative Gen2 request over the identical
-  frozen original RXAS. Older partial outputs are comparison inputs, not mixed
-  into that worker. The current source/inline audit in the authoritative plan
-  includes the combined stream/tree and advisory-policy refresh closure; retain
-  its verified compatible outputs. Label incremental reuse explicitly rather than
-  claiming an all-module same-producer timing run. Obtain a fresh packed-G0
-  baseline for the representative Gen2 comparison. Compare complete output and public accounting before
-  interpreting process-time gain. The full 66-module two-generation/profile
-  checkpoint and CIR-BAC03/04 remain open. Distinguish FAST1/aggregate-copy/rich
-  modes and generation preparation from generated-worker performance; matched
-  inputs, settings, provider controls and matched resource policies remain binding.
-  This is no B frontend/self-hosting, general speedup,
-  default-unification, platform or production-replacement claim. The authoritative
-  plan retains acceptance and local-delivery status; no raw result archive is
-  maintained here.
+- `LLRXAS-SELFOPT-01` (under `PERF-COMPILER-01`; **old performance programme
+  retired, unverified gates not passed**): retained shared repairs and independent
+  correctness fixtures remain owning-contract inputs. The previous cancelled
+  Gen1/Gen2/profile run and module inventory create no continuation obligation.
+  The [new Level L roadmap](../research/level-l/toolchain/PERFORMANCE-ROADMAP.md)
+  selects metadata indexing, then a targeted opcode review, and owns subsequent
+  measured experiments. The [toolchain plan](../research/level-l/toolchain/PLAN.md)
+  preserves language, lifecycle, resource and delivery duties. No blanket warning
+  sweep, fixed SSA replacement percentage or old inliner CPU target is active.
 - `LLRXAS-WARN-01` (under `PERF-COMPILER-01`; selected local increment
   qualified): use existing Level L lexical tokens and source provenance to flag
   potentially expensive copy, slice, loop and literal-materialization shapes.
@@ -673,8 +645,8 @@ are recorded here or appeared in the completed programme ledger:
   modes and help passed selected source/emitted/functional checks; one actual
   module completed under default tool bounds. Warnings remain structural
   hints, with unknown execution costs and transformation safety. The separate
-  Gen1/Gen2 continuation remains open; affected checks also pass with the
-  qualified packed-token core.
+  blanket scan/generation continuation is retired; affected checks retain their
+  qualified packed-token scope. Future tooling work follows the new roadmap.
 - `LL-STREAM-PACK-01` (under `LLRXAS-SELFOPT-01`; selected local repair qualified):
   the shared stream's three private boxed token vectors are replaced with packed
   24-byte rows while preserving public APIs, owned snapshots, byte spans and
@@ -781,9 +753,8 @@ are recorded here or appeared in the completed programme ledger:
   complete bounded local source/functional qualification. This does not
   establish general throughput or platform, sanitizer or release qualification.
   The separate Level L practical full-job cost checkpoint failed and was
-  cancelled; its unchanged caps and two-generation/profile acceptance remain
-  open under the explicitly selected Gen1/representative Gen2 continuation in
-  the authoritative toolchain plan.
+  cancelled; its old two-generation/profile continuation is retired by the new
+  Level L roadmap. The accepted native repair and nonperformance contracts remain.
 - `VM-MEMO-01`: user-proposed procedure-result memoization, captured
   18 September. Hypothesis: repeated runtime argument values at expensive pure
   procedures justify a bounded result cache even when RXAS cannot fold the

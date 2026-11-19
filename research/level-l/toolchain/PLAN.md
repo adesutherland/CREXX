@@ -1,5 +1,15 @@
 # Level L target-toolchain baseline and ordinary optimization
 
+**Performance authority reset.** The [Level L performance roadmap](PERFORMANCE-ROADMAP.md)
+is the sole active performance queue. Adrian approved replacement of the old
+backlog on 19 November 2026. Earlier unfinished generation/timing/threshold and
+blanket warning-campaign gates below are retired, not passed; they cannot
+commission work. Stable headings/IDs remain for owning-contract references.
+Implemented APIs, independent fixtures, completed repairs and still-open
+language/correctness/resource/lifecycle/platform/delivery criteria remain binding,
+as do actual SAN obligations. Mixed criteria retain those nonperformance duties.
+
+
 ## Selected increment — native RXIR end-to-end PoC
 
 **First bounded path locally qualified; widening open.** Introduce an opt-in native,
@@ -112,8 +122,8 @@ residual review confirms byte-at-a-time decompression, linear record validation
 and repeated helper/field catalogue scans as the remaining metadata costs.
 Decompression and admission are nested; sizing includes helper resolution and
 must not be added to those totals. Whole-section copying no longer dominates
-ordinary sampling. Bulk decoding through the existing native codec and indexing
-first-request helper searches are candidate next steps, not selected repairs.
+ordinary sampling. The new roadmap selects metadata indexing before the targeted opcode review;
+bulk native decoding remains a bounded experiment on that roadmap.
 Keep the standing complete-scope rule in `AGENTS.md`; do not turn the remaining
 minor candidates into an automatic repair queue.
 
@@ -127,7 +137,7 @@ each backend's admitted capabilities explicitly. If dual maintenance becomes
 impractical, consider retiring individual pure-B capabilities with Adrian;
 there is no approval to remove the whole baseline by this decision.
 
-**Next priority — self-contained native provider packaging.** Package the
+**Approved delivery track — self-contained native provider packaging.** Package the
 selected LLVM/MLIR libraries statically inside an optional RXPA provider so
 ordinary users do not install LLVM. A loadable `.rxplugin` can contain those
 static libraries; the same provider may also have a static embedding form.
@@ -182,7 +192,7 @@ early signal criterion or establish llrxas throughput feasibility.
 | **RXIR-AC03 — cost and code evidence** | Inspect representative output against handwritten targets. Report preparation separately from native import, optimisation, export, final assembly and execution; use ordinary Release for elapsed comparisons. State admitted scope and remaining scaling risks. **Done for the first local path:** source/RXAS review and ordinary Release phase observations are complete. Existing selectors retain temporary transport and the C selection cost; this is no representative llrxas throughput result. |
 | **RXIR-AC04 — successive adapters** | After the first PoC, select bounded widening with Adrian. Add the main compiler path with existing optional optimisations disabled before RXAS import. Reuse the same native owner and required semantic contracts. **Open; later steps.** |
 | **RXIR-AC05 — post-PoC housekeeping** | After the PoC, consolidate owning contracts and the selected architecture, remove superseded proposals and disposable scaffolding after checking references, retain independent fixtures and useful baseline controls, and commit reviewed paths. No new plan or run archive. **First consolidation complete:** replace competing native-pilot/shortlist narratives with the selected owner, update the owning IR guide and retain the bridge as a named control. Broader post-widening housekeeping remains open. |
-| **RXIR-AC06 — optional self-contained provider** | Baseline Level B capabilities run with the LLVM provider absent. The packaged RXPA provider statically includes its selected LLVM/MLIR closure, exposes versioned capabilities/opaque bulk services, preserves cleanup and refusal behavior, and runs without an external LLVM installation. Included-component licenses/notices travel with its package or embedding executable. **Open; next priority.** |
+| **RXIR-AC06 — optional self-contained provider** | Baseline Level B capabilities run with the LLVM provider absent. The packaged RXPA provider statically includes its selected LLVM/MLIR closure, exposes versioned capabilities/opaque bulk services, preserves cleanup and refusal behavior, and runs without an external LLVM installation. Included-component licenses/notices travel with its package or embedding executable. **Open; approved delivery track.** |
 | **RXIR-AC07 — explained diagnostic bridge cost** | Reproduce the bounded C path with identical output, partition ordinary elapsed costs, obtain complete scoped instruction/call/allocation evidence, and explain major costs from source algorithms and measured data volumes. Record native/L work comparability, instrumentation limitations and remaining causal gaps. No performance repair is part of this criterion. **Done for the selected C fixture:** matching serial controls, complete counts, ordinary sampling, all scoped phases, native same-file admission and complete warning scans qualify the causal review. No product repair, representative llrxas speedup or broader input/platform completion follows. |
 | **RXIR-AC08 — bounded VALUE-slice repair and residual review** | Remove whole-section slice copies at the metadata reader, codify the general shared optimisation opportunity, preserve independent VALUE results and validation, and qualify focused positive/retained cases against handwritten targets. Rerun the unchanged C fixture with identical complete output, then profile/review all remaining scoped costs. **Done for the bounded local fixture and development host; broader feasibility and delivery remain open.** |
 
@@ -192,91 +202,28 @@ early signal criterion or establish llrxas throughput feasibility.
 | **RXIR-STEP02 — early signal control and review** | Qualify actual condition effects/continuations on the same representation and review emitted code against independent targets. Serves AC02/03; depends on the STEP01 boundary, before broad language growth. **Done for explicit overflow and C condition transport; broader optimisation around conditions remains open.** |
 | **RXIR-STEP07 — deep diagnostic bridge** | Add/select noninterfering diagnostic boundaries, reproduce the C stage, profile its costs and quantify the responsible algorithms without repairs. Serves AC07; precedes STEP06. **Done for the selected diagnostic scope; the separately selected repair is STEP08.** |
 | **RXIR-STEP08 — bounded VALUE-slice repair** | Apply VALUE-SLICE-01 using existing bounded-read and shared proof owners, qualify independent result/validation controls, remeasure the frozen C fixture and explain its residual profile. Serves AC08; precedes STEP06. **Done for this local increment.** |
-| **RXIR-STEP06 — self-contained provider** | Separate the optional adapter from baseline imports, wrap the native core behind versioned RXPA capabilities and qualify a statically bundled LLVM/MLIR package on the current development host first. Serves AC06; depends on STEP01/02, precedes further adapter expansion. Broader delivery platforms retain their own later gates. **Open; next priority.** |
+| **RXIR-STEP06 — self-contained provider** | Separate the optional adapter from baseline imports, wrap the native core behind versioned RXPA capabilities and qualify a statically bundled LLVM/MLIR package on the current development host first. Serves AC06; depends on STEP01/02, precedes further adapter expansion. Broader delivery platforms retain their own later gates. **Open; approved delivery track.** |
 | **RXIR-STEP03 — main compiler adapter** | Select the next bounded surface together, preserving mandatory semantics and disabling existing optional optimisations in this arm. Serves AC04; depends on first PoC evidence. **Open.** |
 | **RXIR-STEP04 — RXAS adapter** | Bring frozen existing workloads into the same owner and measure inclusive all-on assembly cost. Serves AC04 and the existing feasibility criteria; follows STEP03. **Open.** |
 | **RXIR-STEP05 — housekeeping** | Consolidate/remove superseded architecture material and disposable scaffolding after the PoC, preserving open acceptance and baseline controls. Serves AC05. **Initial consolidation done; broader cleanup remains open after widening.** |
 
 ## Current llrxas feasibility work
 
-**Native RXIR PoC selected.** Adrian rejected continuing the current
-implementation as the route to feasibility and selected the end-to-end path
-above. The alternatives below retain useful design inputs; they do not create
-parallel pilot commitments. An optional RXPA provider is selected for native
-acceleration after the first PoC boundary. Specialist VM instructions remain
-separate future proposals requiring their own justification and contract.
-The previously proposed operand-scan tuning experiment is superseded by this
-decision. Qualified repairs and frozen inputs remain available as controls.
+**Previous performance programme retired.** The new
+[performance roadmap](PERFORMANCE-ROADMAP.md) replaces the old all-on generation,
+Gen2/profile, optimizer-threshold, effort-matrix and warning-campaign backlog.
+The cancelled run remains cancelled; preserved images and frozen inputs remain
+available as controls. Completing or relinking the old module inventory is not
+an active task. Retired unverified performance criteria have not passed.
 
-The outcome remains to make each module practical to assemble with all six rich
-optimisation groups and physical level 2 (`shared2 all`). Encode demonstrated
-recurring opportunities in the shared optimiser so other inputs benefit.
-The ordinary Release VM owns elapsed comparisons. VM dispatch costs can
-explain some difference from native C. Explain the disproportionate cost from
-measured operations, input geometry and scaling. Compare the responsible
-algorithm and its proof obligations with LLVM or another established implementation.
+The goal of practical inclusive compilation and useful generated-code improvement
+continues under the new roadmap. The approved Level B baseline plus optional
+native RXIR/LLVM strategy and research/main-compiler/RXAS adapter order remain.
+Native provider packaging retains its separate delivery authority. Language,
+correctness, ownership, source/TRACE and publication duties are unchanged.
 
-| Module | Role |
-|---|---|
-| `llrxasinput` | Short tuning cycle on the 1,079,785-byte inventory reader (SHA-256 prefix `e308eaab`). |
-| `lltargettransfer` | Larger scaling check on the 3,386,546-byte inventory source (`61504674`). |
-| `llirssa` | Third tuning target and representative Gen2 workload. Preserve the frozen original (`1e3565d0`) for matched measurements. |
-
-The all-on Gen1 run was cancelled for architecture review. Its completed
-images are retained. The matched generated-worker comparison remains open.
-The matched all-on Release comparisons of branch deferral and physical
-copy proofs on `lltargetsummary` (`59223928`) and `lltargetnormalize`
-(`09a14922`) are complete. Both preserve the rich RXAS, RXBIN and mandatory
-accounting. Those repairs reduced summary build time. Normalize still
-repeated the rich facts build. Keep each input and provider fixed across
-comparison arms. After each repair, reprofile the frozen workload and look
-for independent causes in the remaining costs. Attribute elapsed time to the
-responsible passes and procedures. Treat nested timers as parts of their parent stage.
-Use LLVM on comparable input and check the facts or transformations both
-implementations share. Record which language effects the comparison models.
-Identify the owner of each measured fix, whether a shared Level L library,
-the rich or physical RXAS optimiser, or the native VM. Before switching
-a running generation, show Adrian the measured saving and the estimated time
-to finish each way, including affected rebuilds and usable completed images.
-
-1. **Architecture selection.** Reuse the completed all-on baselines on the frozen
-   producer and inputs. Compare the alternatives below, specifying which data
-   and loops move into native execution, which rules stay in Level L and the
-   native dependencies of the resulting self-build. Review the responsible
-   algorithms and their scaling before selecting an implementation. The
-   existing profiles and source review supply the initial cost evidence.
-   For a selected architecture, diagnose the complete path.
-   Separate rich cleanup and physical assembly. Use passive profiles, source,
-   emitted RXAS and warning results to identify the cost that controls elapsed
-   time. Check the cost model against actual visits or copied bytes. Prioritise
-   shared algorithm repairs and rules with a meaningful effect on this workload.
-   Reuse the frozen reader controls where the selected architecture changes
-   admission. The decisive comparison includes complete all-on assembly.
-2. **Simplify and qualify.** Prove each general rewrite on an independent
-   example and a case that requires the original behaviour. Simplification
-   includes opcode effect descriptions, accepted SHRUGs and the facts needed
-   by a proof. Proposing changes to opcode semantics is explicitly in scope.
-   Specify the existing and proposed observable behaviour, affected programs
-   and evidence of benefit for Adrian's decision before changing the contract.
-3. **Bound optional work.** Implement the reviewed CIR-BSTEP04 optional-effort
-   design below. Compare low, medium and high cumulative effort with every
-   group enabled. Select on elapsed preparation and generated-code performance.
-   Test whether a cheaper setting retains 90% of the high-effort runtime saving
-   against FAST1 wherever that saving is measurable. Report the trade-off and
-   uncertainty. Keep mandatory validation, strict APIs and atomic publication.
-4. **Rebuild and measure.** After architecture selection and a decisive
-   representative all-on comparison, qualify all 64 all-on images, link the
-   complete Gen1 worker and run independent controls. Image reuse needs evidence
-   covering changed generator rules as
-   well as input and dependency identity. The 57 images from the stopped
-   four-group, physical-level-0 run qualify only under their original settings.
-   Time fresh G0 and generated Gen1 serially on the frozen original `llirssa`
-   with matching settings, providers and runtime, profiling and checkpointing
-   off. Compare complete output and public accounting before reporting gain.
-   Estimate 64-module preparation from observed cost by module shape, check
-   against actual preparation and report how many comparable builds recover the
-   extra preparation cost. Full two-generation profiling and CIR-BAC03/04 stay
-   open until their own criteria pass.
+The implementation contracts and design inputs below are retained for reference.
+An unimplemented candidate is not queued unless selected by the new roadmap.
 
 **Rich cleanup — qualified.** When the only early edits would remove
 unobserved unconditional branches to the next instruction, keep those rows
@@ -3968,16 +3915,16 @@ extension, with these accepted boundaries:
    two-generation corpus/profile remains open during the coherent repair. This adds
    no platform or sanitizer campaign; ordinary product defaults are unchanged.
 
-BAC03 remains open until actual rich admission, both tool generations and the agreed profile are qualified; passing
-component checks does not substitute for that checkpoint. Existing ordinary
-allowances, preserved WIP and wider initiative/platform/replacement gates remain.
+The old BAC03 generation/profile continuation is retired under the new roadmap.
+Its enduring actual-consumer correctness duties, ordinary allowances, preserved
+WIP and wider nonperformance delivery/platform contracts remain.
 
 | Stable criterion | Observable acceptance / current status |
 |---|---|
 | **CIR-BAC01 — shared structural layout** | Quiet immediate-successor/chain and admitted inverse-conditional edits require no runtime value production. Cycles, compound binding branches, source/control-entry and unsupported flow retain their duties. Independent authored branch targets and affected control/observer checks pass. **Done for selected normal Debug/rxbvm scope:** pure-chain/cycle, compound-output, alternate-entry, inverse and observer targets pass; the actual stream removes the two immediate jumps under ordinary caps. |
 | **CIR-BAC02 — component lifeline coalescing** | Compatible pure component transports coalesce through shared matching-component interference, preserving old destination fields, flags, real errors, aliases/native/lifetime and cold/handler roots. Independent diamond/loop and retained failure/subvalue controls qualify the API; inspect actual stream residuals without forcing hand parity. **Done for selected scope:** independent direct-carrier diamond, exact call ingress, ignored-overflow/status/lifetime, observer/refusal and existing affected controls pass. Actual stream/hand review qualifies compatible commit removal under ordinary caps and preserves the remaining failure/layout duties. |
-| **CIR-BAC03 — actual consumer and optimization-time checkpoint** | Rich text cleanup is explicitly used before Level L OFF assembly in the maintained tool rebuild/self-optimization path. Freeze/reuse prepared inputs, verify independent functional/code targets, then profile that actual tool workload. Distinguish preparation, cleanup, encoding and runtime; compare legacy RXAS/RXC coverage without claiming an unused pass ran. **Open:** selected rich-route, metadata/table, coherent SHRUG/state and independent handwritten qualification are complete. The earlier practical first-generation attempt was cancelled for cost. CIR-BSTEP04 retains the stopped Gen1/representative Gen2 contract. Its selected successor measures all-compatible optimisation on bounded actual-tool workloads. Full two-generation/profile acceptance remains open. |
-| **CIR-BAC04 — bounded local delivery** | Selected normal Debug/rxbvm and hand checks, ordinary-limit/refusal/stale/observer controls and the agreed tool checkpoint pass; owning contracts and actual limits are current, scratch is removed and reviewed paths are committed locally with the eight unrelated WIP paths excluded. Broader initiative/platform/hosted/replacement gates remain open. **Open:** the reviewed baseline and bounded repair increments are committed locally; those commits do not complete this criterion or the full tool checkpoint. |
+| **CIR-BAC03 — actual consumer and optimization-time checkpoint** | Retain rich-route consumer semantics, independent output/accounting controls and separation of preparation, cleanup, encoding and execution. **Old generation/timing continuation retired, not passed.** Future performance evidence is selected only by the [new roadmap](PERFORMANCE-ROADMAP.md); existing functional qualifications retain their scope. |
+| **CIR-BAC04 — bounded local delivery** | Keep selected functional/refusal/stale/observer checks, accurate owning contracts, scratch cleanup, reviewed local commits and preservation of unrelated inliner work. **Old generation/performance prerequisite retired; no wider delivery is certified.** Existing qualified increments remain qualified within their recorded scope. |
 
 | Stable step | Status, dependencies and criteria served |
 |---|---|
@@ -3986,24 +3933,13 @@ allowances, preserved WIP and wider initiative/platform/replacement gates remain
 | **CIR-BSTEP03 — component qualification complete; full checkpoint open** | Shared normal/cold, exact-history withdrawal, optimizer effects and state compaction are implemented and qualified for the selected source/functional/hand scope; the native retirement fast path has its accepted bounded local verdict. The earlier practical first-generation attempt was cancelled for cost and its reviewed baseline committed. Full two-generation/profile acceptance remains open under BSTEP04. Preserve unrelated WIP; CIR-BAC03/04. |
 | **CIR-BSTEP04 — bounded successor qualified** | CIR-PRACT-01–03 below qualify a reduction in the cost of building the frozen reader and a separate generated-worker gain on the assembler grammar. The four-group Gen1 run is stopped and CIR-BAC03/04 remain open. |
 
-**CIR-BSTEP04 execution contract.** Rank modules by the largest observed
-before/after cost divergences, retaining prior configuration distinctions.
-FAST1, later aggregate-copy levels and explicit rich cleanup are different
-workloads; an unmatched timing difference is not an attributed regression.
-The approved Astra review uses frozen matched inputs, modes, limits and tool/
-provider closures to separate input/model preparation, cleanup, encoding and
-native execution costs. Reuse existing evidence and completed outputs; run only
-the smallest matched module controls needed to establish the actual cause.
-
-Before each product edit, review the concrete duty and weakest shared fact in
-the owning algorithm. Preserve values, emitted-code targets, handlers,
-ownership, metadata and allowances; no module-specific bypass or second proof
-engine is selected. Batch a coherent repair, run affected correctness and
-matched cost checks, then make its reviewed local commit before taking the
-next prioritized module. Native production changes retain the mandatory first
-Release verdict gate. Broader QA, a full selfbuild restart and full-criterion
-completion require their own selection and successful evidence; retain all
-unverified acceptance criteria.
+**CIR-BSTEP04 old execution contract — retired.** The prior module-ranking,
+matched-module tuning and generation continuation instructions are superseded
+by the [new performance roadmap](PERFORMANCE-ROADMAP.md). Completed repairs
+below retain their source, ownership, metadata, allowance and output contracts.
+FAST1, aggregate-copy levels and rich cleanup remain distinct configurations;
+old unmatched results establish no new performance claim. No old module list,
+model allocation, acceptance panel or unfinished timing gate commissions work.
 
 **Selected first module — `llir`; input-span repair qualified locally.** The rich
 reader's leading-directive preflight needs only the lexer's checked token span.
@@ -4324,7 +4260,8 @@ contracts.
 **CIR-BSTEP04 successor — practical all-optimisation cost and benefit.**
 The completed small panel used product commit `3a81bc5c0` and matching G0
 tools as its recoverable pre-edit baseline. CIR-PRACT-01–03 record its scope.
-[Current feasibility work](#current-llrxas-feasibility-work) owns the active three-module work and generation comparison.
+The old three-module and generation continuation is retired; the
+[new roadmap](PERFORMANCE-ROADMAP.md) owns all new performance work.
 
 1. **CIR-PRACT-01 — bounded baseline and coverage qualified.** The real
    jobs are the frozen projection module and the assembly, link and execution
@@ -4810,32 +4747,27 @@ remain separate. Do not infer policy from a message containing `LIMIT` alone.
 |---|---|
 | **BUD-AC01 — warnings with complete work** | Ordinary rich/physical tool requests cross deliberately small advisory thresholds, print useful deduplicated warnings and produce complete independently checked output; no repeat of earlier work or partial-proof success. **Done for selected normal Debug/rxbvm scope:** shared-library, physical assembler and direct assembly/optimization/post-link command controls pass with independent complete outputs and validated warnings. |
 | **BUD-AC02 — genuine failures and accounting** | Strict selected requests still refuse; invalid inputs, arithmetic/format limits, stale owners and incomplete proofs retain failure semantics. Nested policy handoffs preserve the owners' accounting conventions and warning ownership, without resetting or refilling allowances. **Done for selected scope:** strict, malformed/overflow, nested-policy, complete-output and last-good-publication controls pass; terminal command wrappers preserve existing signal policy. |
-| **BUD-AC03 — actual consumer and delivery** | Coherent affected native/L closure, selected source/emitted/functional controls and the repaired `lltargetflow` build establish the new policy; warnings remain visible and all previous valid build outputs are retained or refreshed only when affected. Because the policy changes `lltargetflow` itself, use its current-source RXAS overlay to produce usable Gen1 output; preserve the original input and do not treat these build times as a matched performance comparison. Owning docs/help and reviewed local commit match behavior. **Open; whole Gen1/Gen2 and CIR-BAC03/04 remain open.** |
+| **BUD-AC03 — actual consumer and delivery** | Preserve visible advisory warnings, complete supported output, genuine validation/arithmetic failures, strict APIs, monotonic accounting, atomic publication, affected source/functional checks and accurate docs/local delivery. **The previous Gen1/module refresh and generation performance continuation is retired, not passed.** Existing bounded policy qualification retains its scope; no wider delivery is certified. |
 
 | Stable step | Status, dependencies and criteria served |
 |---|---|
 | **BUD-STEP01 — design reviewed** | Synchronous module-instance policy avoids owner-layout/arity churn; nested warning ownership, strict outside behavior, hard arithmetic checks and eager publication boundaries are reviewed. Exact guard coverage remains part of source review. BUD-AC01–03. |
 | **BUD-STEP02 — done for selected scope** | Coherent policy/command integration, independent strict/error/output expectations, representative emission and focused normal checks pass. The private native codec's maintained focused regression also passes; no broad native/platform qualification is implied. Depends STEP01; BUD-AC01/02. |
-| **BUD-STEP03 — generation paused** | The qualified producer crossed the former flow finalization refusal with an advisory warning. Complete module output is still required for BUD-AC03. The policy increment is qualified for local delivery. Depends STEP02. |
+| **BUD-STEP03 — old generation continuation retired** | The advisory-policy increment retains its qualified local scope and complete-output contracts. No generation/module rebuild is commissioned by this step. Future work follows the new roadmap and the affected delivery owner; depends STEP02. |
 
-Rebuild the exact raw-tree inline/layout closure: `llcore`, `lllr`, `llpeg`,
-`llearley`, `llpratt`, `llregional`, `llrecover`, `llproject`, `lltree`, `llast`
-and `lllanguage`. Compare unchanged stream contracts against the qualified
-packed-stream artifacts before reusing their other consumers; relink current
-owning packages and workers with one provider per namespace. The combined token
-and tree changes affect thirteen of the original completed G1 modules; the
-other thirty-one remain conditional compatibility candidates. The advisory-policy
-changes add their actual source and inline/import closure to this refresh set;
-the earlier tree-only count does not qualify those modules for reuse. Preserve
-all completed outputs until validated replacements exist. No current-generation
-restart, larger cap, product deadline or full-criterion completion is implied.
+**Retained compatibility boundary; old rebuild queue retired.** Packed token,
+raw-tree and policy changes require exact source/inline/layout compatibility
+before any future selected consumer reuses a prepared image. Preserve original
+inputs and completed outputs until validated replacements exist; one provider
+owns each namespace. These compatibility duties do not request an old closure
+refresh, generation restart, larger cap or completed wider qualification.
 
 | Stable criterion | Observable acceptance / current status |
 |---|---|
 | **TREE-AC01 — unchanged raw-tree observations** | Maintained controls cover labels, signed values, children/spans, source/label/tree copy independence, relocation, revision/certification, whole-arena diagnostics and getter bounds; the existing AST consumer passes. **Done for selected normal Debug/rxbvm scope.** |
 | **TREE-AC02 — compact owner and coherent consumers** | Source/emitted review establishes checked packed rows/label spans without whole-pool captures; the exact native-inline closure builds warning-free and unchanged consumer contracts are checked before reuse. **Done: exact eleven-owner rebuild, unique binary providers and unchanged stream contract are verified.** |
 | **TREE-AC03 — actual LR resource check** | The frozen failing module and unchanged settings are checked under explicit host protection; report whether LR construction/export completes and identify any later frontier without treating a guarded partial result as a successful module. **Done: full request passes tree processing, then returns the separate normal target-finalization byte refusal.** |
-| **TREE-AC04 — bounded delivery and continuation** | Owning docs, reviewed local delivery and incremental generation inputs match qualified evidence. **Done for bounded local delivery.** Gen1, the representative Gen2 comparison and full generation/profile criteria remain open until their own outcomes pass. |
+| **TREE-AC04 — bounded delivery and continuation** | Owning docs, reviewed local delivery and incremental generation inputs match qualified evidence. **Done for bounded local delivery.** The old Gen1/Gen2/profile performance continuation is retired; wider nonperformance delivery remains unverified. |
 
 | Stable step | Status, dependencies and criteria served |
 |---|---|
@@ -4922,11 +4854,10 @@ observer loss change the analyzed program. Use Level B, bounded reporting and
 logical source positions. This version neither requests proofs nor ingests
 observer outcomes. Later proof explanations can reuse already available
 optimizer outcomes without becoming a prerequisite for the structural scan.
-The current-source scan covers all 64 tool and library inputs. Refresh changed
-emitted owners and reuse complete scans whose input identities match. Keep
-warning scans outside matched timing cells. Select scan and display bounds
-from known input dimensions, report completion and truncation separately,
-and review source-located copy/slice findings before proposing edits.
+The old blanket 64-input sweep obligation is retired. Select scans to answer a
+current measured question, reuse unchanged complete results, and keep scans
+outside timing cells. Report completion/truncation and review located findings
+before proposing an edit. No warning count commissions a repair queue.
 Static counts do not rank CPU cost; a clean scan misses unimplemented patterns,
 including large direct literals. The scan does not start an automatic repair
 queue or invalidate compatible completed modules.
@@ -5026,7 +4957,9 @@ module corpus or native rebuild was required.
 Profile construction and structural preparation are separate measured residuals;
 new effort/deadline policy and broader qualification remain outside this increment.
 
-**CIR-BSTEP04 optional effort — reviewed design selected for implementation.**
+**CIR-BSTEP04 optional effort — old programme retired; design input retained.**
+The previous implementation/comparison queue below is superseded by LP-08 of the
+[new roadmap](PERFORMANCE-ROADMAP.md). It is not an active task or a passed gate.
 Adrian requested a parallel review of practical bounded/anytime optimization.
 The useful first increment is an explicit best-effort completion policy around
 existing validated cleanup checkpoints, after reducing unnecessary work. It is
@@ -5319,13 +5252,16 @@ inliner completion condition is silently repurposed as an independent API gate.
 
 ## Remaining cost: current decision
 
+**Prior performance decisions retained as limits, not an active queue.** The new
+[roadmap](PERFORMANCE-ROADMAP.md) supersedes the old timing and replacement gates.
+
 **OPT-CF03 is met for the retained fixed Release panel.** The same retained
 bytecode preserves its outcomes and charged work/bytes across compatible
 profiling-off Debug/Release B VMs; larger Debug cases remain above the inherited
 subsecond engineering target. This is bounded research evidence, not general
 optimizer readiness or a production-performance verdict.
 
-**SSA-AC06 is not met.** Native-derived SSA passes the named functional/work
+**SSA-AC06 was not met and its performance continuation is retired.** Native-derived SSA passes the named functional/work
 checks but remains slower than `current` on the same repaired shared core.
 Keep `current` as the preferred default. The native translation and checked
 metadata-read increment are complete; neither opens a further tuning queue,
@@ -5430,7 +5366,7 @@ platforms, a native VM/frontend change, new ISA/ABI, B/G features or an assemble
 | SSA-AC03 — real producer replacement | All seven cases select the new point provider; lazy SSA construction may be omitted when no scalar fact is demanded. Both large cases exercise SSA, with zero old projected solves for their support cone. No duplicate component interpreter or hidden pre-solved facts. Required public precision/edits are not dropped to reduce work; old full/scoped services remain intact outside this integration. |
 | SSA-AC04 — limits and lifecycle | One enclosing 1M-work/64MiB allowance charges new construction buffers/indexes, retained logical storage, adapter/SSA/support queries and publication under the existing accounting convention. This is not a physical VM-heap/RSS cap. Preserve stale/copied/replaced owner rejection, custom/unknown premises and atomic failure. Reuse only within the exact frozen revision; later edited owners rebuild under existing policy. No new incremental-mutation, concurrency or per-worker allowance scheme. |
 | SSA-AC05 — bounded functional qualification | Generic/IR and RXAS fact controls cover linear/component separation, ordered diamond/cyclic phis, strong/may alias and generations, missing/absent facts, captures/partial-handler/COPY effects, owner and resource refusal. Map existing fixtures first; add only missing primitive duties. All seven maintained hand/structural/atomic/idempotence cases and 21 original/hand/optimized executions pass; optimized output/shape is not weakened. |
-| SSA-AC06 — material integration gate | At least 25% less inclusive public cleanup elapsed for the seven-case total **and each of loop8 and modify8**, with no repeatable other-case regression beyond paired noise. Both large cases also require at least 25% less total charged cleanup work, reconciled with fewer actual transfer/use visits, joins/checkpoints or materialized coordinates. No fee reduction for work still done, warm-up solve or omitted preparation. Logical work alone is not a speed result. |
+| SSA-AC06 — material integration gate | **Retired, unmet; no further threshold campaign is commissioned.** The retained default and SSA-AC01–05 functional/ownership/resource contracts remain. New performance comparisons require selection in the [new roadmap](PERFORMANCE-ROADMAP.md). |
 
 | Approved step | Scope and gate |
 |---|---|
@@ -5442,19 +5378,10 @@ platforms, a native VM/frontend change, new ISA/ABI, B/G features or an assemble
 | SSA-STEP06 | **Implemented and named functional checks closed:** shared native persistent-delta/cache/phi resolution and COPY/PHI proof walks, actual IR/RXAS consumers, direct-use/PHI-dependent index and unique-base M05 duty replace the private action/key solver. Common native/L kernel controls, generic/IR/RXAS controls, all seven hand/atomic cases, 21 runtimes and selected byte-exact checks pass. The early elapsed gate remains open. |
 | SSA-STEP07 | **Implemented; selected functional qualification complete:** one checked shared attribute decoder, fresh checked target-record scalar/header reads and immutable RXAS function/opcode/domain hoists remove the demonstrated metadata amplification. Owner/error/range/schema semantics, effects and scan fees are unchanged. Selected IR/target owner controls, both producers' seven/21 panels, byte-exact comparisons and representative emission checks pass. The matched Release comparison improves SSA elapsed but still misses the gate against `current` on the same repaired core. Broader QA/default replacement remain open; no further patch queue is selected. |
 
-The 25% thresholds are approved research decision gates, not predicted gains,
-a 2x promise or a formal production benchmark campaign. Any newly authorized
-qualification comparison retains one warm-up and three serial alternating
-recorded pairs on the same profiling-off Release B VM, seven inputs and
-compatible producer/runtime closure. Public cleanup timing includes returned
-status/owner validity, all preparation, queries and internal rendering. Parsing,
-independent diagnostics, outer rendering and observer collection stay separate.
-An additional unchanged bounded block is allowed only when noise straddles the
-gate. No omitted preparation, warm-up solve, fee reduction or enlarged allowance
-may manufacture acceptance; broader QA follows a met early gate, not a miss.
-That sequence governs SSA replacement/performance qualification. The separately
-selected BLR work qualifies advertised functionality and opt-in delivery while
-keeping SSA-AC06 open; it does not require SSA to replace the preferred engine.
+The old 25% comparison thresholds and their sampling/continuation instructions
+are retired, not achieved. Keep the current default and qualified functional
+services. The new roadmap selects future performance experiments; this retirement
+neither enables SSA by default nor closes its broader delivery criteria.
 
 <a id="cost-step24--vm-build-mode-comparison-and-ssa-assessment-complete"></a>
 <a id="cost-step23--withdrawn-and-closed-by-user"></a>
@@ -5583,6 +5510,10 @@ guides. The baseline inventory above decides later shared additions individually
 foundation completion does not certify the whole experimental checkout.
 
 ## Selected standalone inliner outcome
+
+**Old CPU/default-budget completion demands are retired by the new roadmap.**
+The stopped implementation stays stopped; retained semantic and delivery
+obligations below are not waived or claimed complete.
 
 Stopped/incomplete; the completed
 [bounded three-target feasibility review](#current-action--bounded-cost-and-inliner-feasibility)

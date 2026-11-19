@@ -4,6 +4,8 @@ This optional development target connects the existing research frontends to
 a native MLIR pipeline and then reuses their RXAS selectors. The authoritative
 scope, acceptance and widening order remain in the
 [toolchain plan](../toolchain/PLAN.md#selected-increment--native-rxir-end-to-end-poc).
+The [performance roadmap](../toolchain/PERFORMANCE-ROADMAP.md) owns the fresh
+performance queue; earlier generation and tuning backlogs are retired.
 
 The selected Level L delivery strategy retains basic Level B capabilities
 without LLVM and offers optional native acceleration and additional native-only
