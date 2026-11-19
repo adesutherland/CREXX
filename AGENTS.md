@@ -384,6 +384,18 @@ completion requires every criterion in the currently agreed scope to be verified
 
 ## Performance governance
 
+**Complete the agreed diagnostic scope.** Do not stop a performance review at
+the first hotspot, defect or successful repair. Examine every stage of the
+agreed workload and its relevant corners, including preparation, data movement,
+repeated analysis, cold/warm state, exceptional paths and cleanup where they
+can affect the result. Reconcile measured time, visits and data volumes with
+the owning algorithms; distinguish explained costs, independent candidates
+and unresolved gaps. After a repair, remeasure the unchanged workload and
+investigate the remaining costs before declaring the diagnosis complete.
+Keep a concise checklist in the existing authoritative plan or conversation.
+This is a completeness rule within the agreed scope; it does not commission
+an unbounded search, a new plan/archive or broader QA without a concrete need.
+
 Level L research, including `research/level-l/compilers`, has no formal
 performance completion/publication gate (Adrian, 15 October 2026). Do not require
 Release benchmarks, fixed sample counts, AC power or a performance verdict for
