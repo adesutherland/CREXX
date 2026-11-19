@@ -42,6 +42,7 @@
 #include "rxvmintp.h"
 #include "rxinline_recipe.h"
 #include "rxvmlinkindex.h"
+#include "rxvmmetaindex.h"
 #include "rxvmchannel.h"
 #include "rxastree.h"
 #include "rxvmvars.h"
@@ -621,6 +622,7 @@ void rxfremod(rxvm_context *context) {
             (void)rxvm_memory_release(context->modules[j]->execution_image);
         (void)rxvm_memory_release(context->modules[j]->dynamic_site_cache_slots);
         (void)rxvm_memory_release(context->modules[j]->dynamic_site_caches);
+        rxvm_meta_index_free(context->modules[j]->metadata_index);
         (void)rxvm_memory_release(context->modules[j]->inline_diagnostic_maps);
         (void)rxvm_memory_release(context->modules[j]->inline_diagnostic_frames);
         (void)rxvm_memory_release(context->modules[j]->inline_exits);
@@ -1435,8 +1437,10 @@ size_t rxvm_materialize_module_overlay(
     context->modules[n]->dynamic_site_cache_slots = 0;
     context->modules[n]->dynamic_site_caches = 0;
     context->modules[n]->dynamic_site_cache_count = 0u;
+    context->modules[n]->metadata_index = 0;
     build_module_runtime_procedures(context->modules[n]);
     build_module_inline_diagnostics(context->modules[n]);
+    context->modules[n]->metadata_index = rxvm_meta_index_build(context->modules[n]);
     build_module_inline_exits(context->modules[n]);
     build_module_dynamic_site_caches(context->modules[n]);
     context->link_dirty = 1;

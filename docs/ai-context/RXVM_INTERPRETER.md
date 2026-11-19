@@ -2295,6 +2295,16 @@ lets a runtime-library signal show the authored call site without copying
 source text into its payload. These lines diagnose an unhandled signal;
 handler delivery and signal identity are unchanged.
 
+Each frozen runtime module may retain a private sparse index over canonical
+metadata addresses. `METALOADDATA` uses its first-row offsets, then counts and
+projects every same-address record in the original order. Native diagnostics
+reuse the last SOURCE_STEP through an address, including clear anchors, while
+retaining the separate check that a source belongs to the physical procedure.
+This does not change Rexx `sourceinfo`'s first eligible record at an address.
+The index holds offsets rather than copied payloads and is released with its
+module. Ineligible chains or allocation refusal retain the canonical search;
+there is no new RXBIN format, external sidecar or signal behavior.
+
 VM signal codes 1 through 31 map to the non-sign `sig_atomic_t` mask bits 0
 through 30. `RXSIGNAL_MAX` is a sentinel and has no mask bit. All producers and
 consumers use the validated `rxsignal_mask()` helper, and the interrupt scan

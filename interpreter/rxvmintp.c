@@ -62,6 +62,7 @@
 #include <string.h>
 #include "rxsignature.h"
 #include "rxvmlinkindex.h"
+#include "rxvmmetaindex.h"
 #include "rxvmfile.h"
 #include "rxvmparse.h"
 #include "rxinline_recipe.h"
@@ -2212,7 +2213,8 @@ typedef struct rxvm_source_context {
     uint32_t flags;
 } rxvm_source_context;
 
-static void resolve_runtime_source_context(module *mod, size_t address, rxvm_source_context *source_context) {
+static void resolve_runtime_source_context(module *mod, size_t address,
+        size_t lower_bound, int *within, rxvm_source_context *source_context) {
     int meta_ix;
 
     source_context->file = 0;
@@ -2224,26 +2226,21 @@ static void resolve_runtime_source_context(module *mod, size_t address, rxvm_sou
     source_context->clause_id = 0;
     source_context->flags = 0;
 
+    if (within) *within = 0;
     if (!mod) return;
 
-    meta_ix = mod->meta_head;
-    while (meta_ix != -1) {
-        meta_entry *meta = (meta_entry *) (mod->segment.const_pool + meta_ix);
-        if (meta->address > address) break;
-
-        if (meta->base.type == META_SOURCE_STEP) {
-            meta_source_step_constant *step_meta = (meta_source_step_constant *) meta;
-            source_context->file = get_runtime_string_constant(mod, step_meta->file);
-            source_context->source = get_runtime_string_constant(mod, step_meta->source_line);
-            source_context->line = step_meta->line;
-            source_context->column = step_meta->active_start_column;
-            source_context->active_end_column = step_meta->active_end_column;
-            source_context->step_id = step_meta->step_id;
-            source_context->clause_id = step_meta->clause_id;
-            source_context->flags = step_meta->flags;
-        }
-
-        meta_ix = meta->next;
+    meta_ix = rxvm_meta_index_source(mod, mod->metadata_index, address, lower_bound, within);
+    if (meta_ix != -1) {
+        const meta_source_step_constant *step_meta =
+                (const meta_source_step_constant *)(mod->segment.const_pool + meta_ix);
+        source_context->file = get_runtime_string_constant(mod, step_meta->file);
+        source_context->source = get_runtime_string_constant(mod, step_meta->source_line);
+        source_context->line = step_meta->line;
+        source_context->column = step_meta->active_start_column;
+        source_context->active_end_column = step_meta->active_end_column;
+        source_context->step_id = step_meta->step_id;
+        source_context->clause_id = step_meta->clause_id;
+        source_context->flags = step_meta->flags;
     }
 }
 
@@ -2301,7 +2298,7 @@ static void print_runtime_panic_location(rxvm_context *context, rxinteger module
     if (mod && mod->name) fprintf(stderr, " (%s)", mod->name);
     fprintf(stderr, " address %zu (0x%zx)\n", instruction_address, instruction_address);
 
-    resolve_runtime_source_context(mod, instruction_address, &source_context);
+    resolve_runtime_source_context(mod, instruction_address, 0u, NULL, &source_context);
     if (source_context.source) {
         fprintf(stderr, "  source: ");
         if (source_context.file) {
@@ -2666,17 +2663,10 @@ static void diagnostic_source(const rxvm_diagnostic_site *site, rxvm_source_cont
             source->column = step->active_start_column;
         }
     } else {
-        int offset = mod->meta_head;
         int found = 0;
-        resolve_runtime_source_context(mod, site->address, source);
+        resolve_runtime_source_context(mod, site->address,
+                site->physical_procedure->start, &found, source);
         /* A preceding procedure's last source record is not this caller's. */
-        while (offset != -1) {
-            const meta_entry *meta = (const meta_entry *)(mod->segment.const_pool + offset);
-            if (meta->address > site->address) break;
-            if (meta->base.type == META_SOURCE_STEP &&
-                    meta->address >= site->physical_procedure->start) found = 1;
-            offset = meta->next;
-        }
         if (!found) memset(source, 0, sizeof(*source));
     }
 }

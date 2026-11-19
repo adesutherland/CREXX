@@ -725,7 +725,7 @@ RXVM_HANDLER(METALOADDATA_REG_REG_REG, VM_ADVANCE(3);
             {
                 module *metadata_module = context->modules[op2R->int_value - 1];
                 unsigned char *pool = metadata_module->segment.const_pool;
-                int i = metadata_module->meta_head;
+                int i;
                 int j;
                 size_t x;
                 meta_entry *meta = 0;
@@ -735,14 +735,11 @@ RXVM_HANDLER(METALOADDATA_REG_REG_REG, VM_ADVANCE(3);
                 /* Clear return object */
                 value_zero(op1R);
 
-                /* Find the start of the metadata at this address. Generic
-                 * introspection deliberately preserves the canonical chain. */
-                while (i != -1) {
-                    meta = (meta_entry *) (pool + i);
-                    if (meta->address < op3R->int_value) i = meta->next;
-                    else break;
-                }
-                if (i == -1 || meta->address > op3R->int_value) {
+                /* Accelerate only the first-row search. Count/projection keep
+                 * canonical same-address order; unavailable indexes fall back. */
+                i = rxvm_meta_index_first(metadata_module,
+                        metadata_module->metadata_index, op3R->int_value);
+                if (i == -1) {
                     /* No metadata for the address */
                     DISPATCH;
                 }

@@ -223,6 +223,7 @@ struct module {
     size_t inline_range_count;
     rxvm_inline_exit *inline_exits;
     size_t inline_exit_count;
+    struct rxvm_meta_index *metadata_index; /* Optional canonical address -> first row. */
 };
 
 static inline proc_runtime *rxvm_bound_graph_callable(

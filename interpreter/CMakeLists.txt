@@ -70,6 +70,8 @@ set(RXVM_CORE_OBJECT_SOURCES
         rxvmintp.h
         rxvmlinkindex.c
         rxvmlinkindex.h
+        rxvmmetaindex.c
+        rxvmmetaindex.h
         rxvmintp.c
         rxvmparse.c
         rxvmparse.h
@@ -757,6 +759,16 @@ target_link_libraries(test_rxvmstem_allocator_family
 add_executable(test_rxvmmemory tests/test_rxvmmemory.c)
 target_include_directories(test_rxvmmemory PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
 target_link_libraries(test_rxvmmemory PRIVATE rxvmmemory Threads::Threads)
+
+add_executable(test_rxvmmetaindex tests/test_rxvmmetaindex.c)
+target_include_directories(test_rxvmmetaindex PRIVATE
+        . ./rxvmplugin ../assembler ../binutils/include
+        ${CMAKE_SOURCE_DIR}/rxpa ../platform ../third_party/avl_tree ../third_party/utf8)
+target_link_libraries(test_rxvmmetaindex PRIVATE rxvmmemory Threads::Threads)
+add_test(NAME rxvm_metadata_address_index COMMAND test_rxvmmetaindex)
+set_tests_properties(rxvm_metadata_address_index PROPERTIES
+        TIMEOUT 30 LABELS "interpreter;memory;regression"
+        CREXX_PREP_TARGETS test_rxvmmetaindex)
 
 add_executable(test_rxvmworker tests/test_rxvmworker.c rxvmworker.c)
 target_include_directories(test_rxvmworker PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
