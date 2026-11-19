@@ -137,3 +137,38 @@ decompression remain separate costs. Graph/protocol, sizing/emission, allocation
 source mapping, target finishing and teardown were also reviewed after repair.
 The authoritative plan retains the qualified scope and open feasibility work;
 measurements belong in conversation, not a run archive.
+
+## Native condition counterpart
+
+[condition-c-native.c](tests/condition-c-native.c) is a hand-written native
+counterpart of the standalone `condition-c.crexx` control. It preserves the
+one-shot NOVALUE transfer, live saved value, disabled-policy name fallback and
+exit status. Static context storage keeps modified values defined across
+`longjmp`. Its fixed-name lookup is deliberately limited to this fixture;
+it is not a general Rexx pool, parser or runtime implementation.
+
+From the repository root, compile with ordinary optimisation and inspect the
+compiler's own timing groups separately from process elapsed time and linking:
+
+```sh
+native_condition_dir="$(mktemp -d)"
+clang -O3 -Wall -Wextra -Werror -ftime-report -c \
+  research/level-l/rxir/tests/condition-c-native.c \
+  -o "$native_condition_dir/condition.o"
+clang "$native_condition_dir/condition.o" -o "$native_condition_dir/condition"
+"$native_condition_dir/condition"
+```
+
+The independent expected output is `NOVALUE`, `OFF`, `7`, `SECOND_UNSET`, each
+on its own line, with exit zero. Distinguish cold compiler startup, LLVM pass
+and analysis timers, whole compilation and final link; their intervals need
+not be disjoint. An ordinary compile without reporting calibrates reporting
+overhead. The helper body is visible to LLVM here, permitting inlining and
+constant-name simplification. The current opaque-call RXIR transport does not
+establish the same optimisation coverage.
+
+The native C RXAS assembler supplies a separate same-input physical-stage
+control. Compare its disassembled output with Level L by procedure, actual
+instructions, frames, calls, copies, control, cleanup and metadata. Exclude
+library bodies and do not equate ARM instruction counts with RXAS counts,
+binary size with speed, or one successful execution with full rule parity.
