@@ -1484,6 +1484,7 @@ walker_result register_walker(walker_direction direction,
             case OP_PACKED_AT:
                 if (child1) child1->register_num = DONT_ASSIGN_REGISTER;
                 if (node->node_type == OP_BINARY_AT &&
+                    (!node->parent || node->parent->node_type != OP_BINARY_FOR) &&
                     child2 && is_constant(child2)) {
                     child2->register_num = DONT_ASSIGN_REGISTER;
                 }

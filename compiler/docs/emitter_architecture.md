@@ -192,6 +192,15 @@ difference from the former LOAD-plus-store sequence.
 The exact boundary is owned by
 [attribute access](attribute_access_keyhole_approach.md).
 
+Variable-size binary reads use `BCHECKRANGE source,offset,length` followed by
+`BSLICE result,source,offset,length`. The strict check precedes destination
+writes; the owned slice is safe when result and source share a register.
+Resizing the destination before a target-sized copy is invalid for self-slices
+and changes handler-visible prior state on a range fault. Constant span sources
+are materialized for these register-only instructions; fixed-width accesses
+retain their literal-source forms. Evaluation, conversions and cleanup remain
+in source order. Instruction-level signal resumption remains the VM's duty.
+
 ## 4.1 Argument Copy Semantics
 
 The VM calling convention is register-by-reference for all procedure calls. User-visible pass-by-value is therefore implemented by the compiler and emitter, not by the VM itself.

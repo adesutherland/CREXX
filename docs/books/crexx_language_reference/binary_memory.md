@@ -190,6 +190,11 @@ name = <at..string>(name_offset) arena
 amount = <at..decimal>(amount_offset) arena
 ```
 
+The `.binary` result owns its selected bytes independently of the source.
+Assigning a slice back to its source reads the original bytes before replacing
+that value. The offset and length must describe a complete range, including
+zero-length reads at the end of the buffer.
+
 The `.binary` length argument is a byte count. The `.string` and `.decimal`
 forms do not accept a length argument for ordinary packed fields; both are
 zero-terminated text.
