@@ -39,6 +39,15 @@ Do not infer redundancy from record volume or absence of executed TRACE events.
 
 ## Current approved increment
 
+**Scope correction:** the native LLVM/RXPA path is the delivery priority.
+Continued performance tuning of the interpreted assembler is not current work.
+The completed LP-10/11/12 repairs improve the retained B baseline and shared
+analyses; they do not implement or qualify the LLVM-backed assembler. Do not
+treat those named repair approvals as renewal of the rejected interpreted
+performance programme. LP-13 is parked. Preserve the completed code and
+independent controls; Gen1 remains cancelled. The approved basic-B/optional-native
+capability boundary remains, without a requirement for full backend parity.
+
 Adrian approved working through LP-03 TRACE/source evaluation, the remaining
 LP-02 LOAD/resize failure qualification, and LP-09 census overflow diagnosis,
 in that order. Evaluate alternatives before edits, preserve runtime behavior,
@@ -96,7 +105,7 @@ one-byte binary, followed by exact sane current/peak totals and cleanup.
 | **LP-10** | Physical copy-proof demand — `llrxaslegacyproof` and shared persistent facts | **First local repair qualified; wider performance open.** Discover the existing nonrewritable implicit-call observation before source-component/global-use demand, using the existing isolation/captured-call facts and the lazy epoch-local structural view below. Reuse the same visibility predicate as the exact use census, including its uncertain windows. Uncertain structural continuity retains the original proof and its valid positive rewrites. Preserve real VALUE/alias/lifetime/handler duties; no frame/coordinate veto or second solver. |
 | **LP-11** | Compare/branch demand — shared physical proof owner | **First local repair qualified; wider performance open.** A lazy coordinate footprint proves the narrow sole-branch-use case before unrelated component resolution. K04 positives and real alias, implicit-call, handler and later-read refusals retain the exact fallback. The unchanged condition fixture no longer requests a global component-use census; its remaining physical cost belongs to point facts and separate families. |
 | **LP-12** | Completed ownership-fact reuse — shared transfer profile | **First local repair qualified.** One settled profile retains a completed stable child-refinement fact for lazy independent direct inventory. Useful completed unknown facets, provider/lifetime checks, result independence, resource accounting and recursive/depth precision remain. The same condition fixture confirms one cold construction followed by an actual hit. Cross-edit reuse remains LP-06, not an implemented capability. |
-| **LP-13** | Persistent point-fact amplification — shared `llirssa` owner | **Roadmap; diagnosis not selected as another repair.** Separate new tuple/PHI construction from repeated guarded-update and projection work at constant, NULL and permutation consumers. Target guards are currently evaluated before target-root relevance, including on some cache hits; its CPU contribution is unmeasured. Preserve aliases, real writes and identity-SWAP duties. |
+| **LP-13** | Persistent point-fact amplification — shared `llirssa` owner | **Parked; no implementation authority.** Existing source evidence identifies target guards evaluated before target-root relevance, including on some cache hits; its CPU contribution is unmeasured. Preserve the finding without continuing interpreted-assembler tuning. |
 | **LP-14** | Native comparison boundary — RXIR fixture and physical assembler | **Bounded controls qualified.** The maintained hand-written C condition counterpart preserves the standalone trap/live-state/fallback result under Clang `-O3`; distinguish LLVM timers, process startup and linking. Native C assembly over the identical frozen RXAS provides a separate physical-stage/output-quality control. Neither establishes complete native Rexx/LLVM optimisation parity or a pure-B performance ceiling. |
 
 ## LP-10 implementation checkpoint
