@@ -796,6 +796,34 @@ if(BUILD_TESTING)
             FORBIDDEN_OUTPUT_REGEX "FAIL:|PANIC:")
     set_tests_properties(${_scenario_engine_name} PROPERTIES TIMEOUT 300)
 
+    set(_support_name ui_space_campaign_frontier_support_noopt)
+    set(_support_artifact "${CMAKE_CURRENT_BINARY_DIR}/${_support_name}.rxbin")
+    crexx_add_fixture_command(
+            OUTPUT "${_support_artifact}"
+            BYPRODUCTS "${CMAKE_CURRENT_BINARY_DIR}/${_support_name}.rxas"
+            COMMAND $<TARGET_FILE:rxc> -n --no-exe-import
+                    -i "${_scenario_engine_import_dir}" -i "${CMAKE_BINARY_DIR}/bin"
+                    -o "${_support_name}" "${CMAKE_CURRENT_SOURCE_DIR}/test_space_campaign_frontier_support.crexx"
+            COMMAND $<TARGET_FILE:rxas> -n -o "${_support_name}" "${_support_name}"
+            DEPENDS rxc rxas compiler_exit_bin example_ui_scenario_engine_imports ${_scenario_engine_import_files}
+                    example_ui_space_campaign_scenario example_ui_space_campaign_frontier_coordinator
+                    ${_scenario_engine_runtime}
+                    "${CMAKE_CURRENT_SOURCE_DIR}/test_space_campaign_frontier_support.crexx"
+            WORKING_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}" VERBATIM)
+    add_custom_target(${_support_name}_artifact DEPENDS "${_support_artifact}")
+    add_dependencies(example_ui_space_campaign_tests ${_support_name}_artifact rxvm)
+    _crexx_register_linked_opt_artifact(${_support_name}_artifact)
+    _crexx_register_runtime_test(
+            NAME ${_support_name} RUNNER rxvm PROGRAM ${_support_name}
+            WORKING_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}"
+            RUNTIME_ARGS ${_scenario_engine_runtime}
+                    -a "${CMAKE_CURRENT_SOURCE_DIR}/scenarios/three-claims.rxs"
+            PREP_TARGETS ${_support_name}_artifact rxvm
+            TEST_LABELS "examples;ui;game;campaign;rexxscript"
+            REQUIRED_OUTPUT_REGEX "PASS: packet priority, express travel, finite support and dated headquarters view"
+            FORBIDDEN_OUTPUT_REGEX "FAIL:|PANIC:")
+    set_tests_properties(${_support_name} PROPERTIES TIMEOUT 120)
+
     # Handover has its own short regression so a role-table repair does not
     # require repeating the unchanged movement/history journey.
     set(_scenario_handover_name ui_space_campaign_scenario_handover_noopt)

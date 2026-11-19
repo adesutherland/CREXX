@@ -72,8 +72,8 @@ Powerful system-defence monitors can manoeuvre within a system but cannot jump.
 A heavy carrier moves a monitor in sections; fitting it together takes time and
 exposes the new site. Established home systems are costly to attack, while
 frontier construction, refuelling, and transport remain contested. Scouts can
-carry messages initially; a smaller packet boat is a later option if simultaneous
-operations need a separate courier role.
+carry messages, while the expanded Three Claims campaign gives each field
+squadron a faster packet boat and a supply auxiliary.
 
 ## Delivery architecture
 
@@ -596,7 +596,8 @@ The first playable should establish these observable behaviours:
     the saved manifest without rerunning the script. Check at least two
     differently shaped scenarios and invalid scripts through one engine.
     The first supported profile has exactly two sides, one to four formations
-    overall, at most twelve mobile hulls, and three to eight systems. Membership,
+    overall, at most twelve mobile hulls for ruleset 1 or twenty for ruleset 2,
+    and three to eight systems. Membership,
     flagships, headquarters/home systems, sites and monitor IDs are explicit;
     roster ordering and groups of three do not define those relationships.
     Report ledgers bind stable institutional post names and physical role sides
@@ -682,6 +683,31 @@ The first playable should establish these observable behaviours:
     exists, existing delivered standing orders continue and the paced game
     follows its configured hold/fallback policy without freezing. Check missed
     and near-deadline turns, reconnect, replay, revocation and both sides.
+53. The expanded Three Claims scenario fields two express packet boats and two
+    supply auxiliaries per side, one of each assigned to each existing field
+    squadron. The twenty mobile hulls and their captains have stable distinct
+    IDs, standing plans, role-filtered histories and dated last-known positions;
+    old twelve-hull saves and the smaller alternate scenario still replay.
+    The scenario validator admits the new roles only with their bounded
+    physical fields and rejects duplicate monitor/hull IDs and excess hulls.
+    A packet boat carries at most two sealed packets, has no combat or mining
+    capability, takes half the normal route time rounded up and spends two
+    fuel charges per jump. Automatic dispatch prefers an available packet boat
+    before a scout; urgent traffic and old-survey precedence still apply.
+    Delay, handover, loss, acknowledgement and courier knowledge use the same
+    physical protocol. Check both sides, legal and impossible jumps, full and
+    empty holds, a courier loss and old-journal replay.
+54. Each auxiliary can load at home from finite side reserves and transfer
+    fuel and ammunition to one friendly ship in its own system and zone per
+    tick, consuming stores on board. Loading and transfer are recorded as
+    physical events with exact before/after stores; undelivered cargo remains
+    unknown to remote HQ. The routine can follow a commodore's standing
+    mission without a model call every tick, while contact, damage or inability
+    still wakes its captain. The player sets deployment and supply priorities
+    through the ordinary HQ-to-commodore order path. Check empty reserves,
+    range, opposing ship, duplicate transfer, destroyed auxiliary and replay.
+    A separate port commodore post remains a possible later command extension;
+    the present auxiliaries answer to their travelling field commodores.
 
 ### The Three Claims: expanded campaign contract
 
@@ -690,15 +716,26 @@ frontier Kestrel (2), Nadir (3) and Hallow (4), and League home Vey (5).
 Direct home-to-frontier jump times from Aster are 4, 6 and 8 ticks in that
 order; from Vey they are 8, 6 and 4. Frontier-to-frontier jumps take four
 ticks. There is no direct home-to-home route. A jump starts at the outer
-zone, consumes one fuel charge and blocks communication until arrival. Each
+zone, consumes one fuel charge (two for a packet boat) and blocks communication
+until arrival. Each
 system also has patrol and inner zones; movement, detection and simultaneous
 combat follow the First Prospect rules unless a rule below replaces them.
 
 Each side fields two named, independently commanded squadrons. Each has a
 combat flagship carrying its commodore, one transport carrying a mining rig,
-and one scout that can survey or carry sealed packets: twelve mobile hulls in
-all. A side has only two rigs and one deployable defence monitor, so it cannot
+one scout that can survey or carry sealed packets, one express packet boat and
+one supply auxiliary: twenty mobile hulls in all. A side has only two rigs and
+one deployable defence monitor, so it cannot
 establish every opportunity at once or defend both active sites equally. The
+packet boats are unarmed, carry two sealed copies each, take half a route's
+jump time rounded up, expend two fuel per jump and have 32 ticks of endurance.
+They return to home stocks after delivery unless a later command changes their
+mission. Each auxiliary starts with two fuel and four ammunition charges for
+transfer, serves one co-located friendly ship per tick, and returns home when
+both stores are empty. A transfer gives at most one fuel and two ammunition
+charges; home loading draws from the side's finite reserves. The receiving
+captain sees the transfer locally, while headquarters needs a delivered report.
+The
 monitor is a damageable, finite-ammunition stationary unit after assembly;
 its sections travel aboard a transport and it cannot jump under its own power.
 Home-system defences are established background obstacles. Fuel, ammunition,
@@ -724,7 +761,7 @@ accepted alias for `mine`: a transport establishes and then operates its rig
 under that mission. A later order to a
 different site redirects the squadron. A mobile
 commodore can retask friendly captains locally. Same-system radio takes one
-tick; remote orders and reports need a physically available scout courier.
+tick; remote orders and reports need a physically available scout or packet courier.
 Captains report observations to their own commodore; the commodore sends a
 source-linked summary to headquarters. Failed, lost or still-carried packets
 remain out of the addressee's knowledge. The player and opposing AI receive
@@ -1676,6 +1713,7 @@ playable's acceptance conditions. The development sequence is:
 | SC-STEP35 | Require prompt source-preserving commodore forwarding of actionable hostile-contact reports, permit one short reasoned deferral and bundling, and version this rule together with the queued-step repair so old journals still replay exactly. At the model boundary, fill omitted neutral report fields while keeping missing sources, invalid references, urgent disposition and dispatch text as real errors. Let urgent packets take a scout courier before survey completion; make its courier duty supersede an older survey or hold plan when movement is legal, with same-tick correction and bounded fallback. Ordinary traffic retains survey priority. Version these repairs for replay. Check valid and refused dispositions, physical dispatch, courier movement, and restart across the policy change. Serves 24, 38, 40 and 50. | done for local development slice: focused dispositions and replay passed; the live urgent packets left by scout, reached HQ at tick 45, and prompted Union inquiries at tick 50; campaign and human acceptance remain open |
 | SC-STEP36 | Add concise role charters to the actual HQ, staff, commodore and captain model prompts, align the maintained agent skill, and version coordinator prompt changes for saved campaigns. Review the frozen role inputs and one representative prompt for each role, then run focused prompt, decision and replay checks without expanding to full campaign QA. Serves 17, 38, 47 and 51. | done for local development slice: version-eight officer prompts, shared client staff charter, both headless HQ charters, focused prompt/decision/replay checks; live model behaviour and human acceptance remain open |
 | SC-STEP37 | Add an optional paced staff-delegation mode with explicit player mandate, a client-side headless staff worker, deadline arbitration and journalled authority/evidence. Keep the present turn-based mode unchanged; qualify missed, simultaneous, revoked, disconnected and replayed decisions before enabling delegation in multiplayer. Serves 47 and 52. | todo |
+| SC-STEP38 | Expand the validated scenario to twenty hulls and two new classes per side; generalise role, contact, report and monitor indexing while preserving twelve-hull replay; implement express physical courier priority and finite auxiliary loading and transfer. Run focused scenario, referee, transport, role-boundary and replay checks, then a bounded headless report-cadence comparison before the next human playtest. Serves 24, 31, 38, 46 and 53-54. | done for local development slice; longer model play and human campaign acceptance remain open |
 
 SC-STEP28 also owns the bounded linked-game resource screen at agreed acceptance.
 The maintained long frontier regression exceeded the development check's

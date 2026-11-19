@@ -337,7 +337,7 @@ campaign_report_roster: procedure = .string
     result = result || ',{"name":"formation-' || game.squadron_id(squad) || '","side":' || game.squadron_side(squad) || '}'
   end
   result = result || '],"role_sides":['
-  do role = 1 to 18
+  do role = 1 to game.role_limit()
     if role > 1 then result = result || ','
     side = 0
     if game.role_officer(role) \= "" then side = game.role_side(role)
@@ -400,7 +400,7 @@ learn_service_history: procedure = .void
   if \datatype(role_text, "W") then return
   role = role_text as .int
   officer = jsonget(event, "officer_id")
-  if role < 1 | role > 18 | officer = "" then return
+  if role < 1 | role > 26 | officer = "" then return
   kind = jsonget(event, "kind")
   if wordpos(kind, "packet_issued issued_order order_received report_received confirmation_received packet_loaded packet_lost captain_decision") > 0 then return
   occurred = jsonget(event, "tick") as .int
@@ -409,8 +409,8 @@ learn_service_history: procedure = .void
   key = "service:" || jsonget(event, "id")
   personal = left(data, length(data) - 1) || ',"reason":' || jsonquote(jsonget(event, "reason")) || '}'
   fact = archive.record(key || ":personal", "officer", officer, kind, occurred, personal)
-  call history_admitted(archive.learn(officer, fact, occurred, '[]'))
-  if hull > 0 & wordpos(kind, "movement arrival jump_departure fire damage monitor_assembly monitor_activation") > 0 then do
+  call history_admitted(archive.learn(officer, fact, occurred, '[]'), "service " || kind || " officer " || officer)
+  if hull > 0 & wordpos(kind, "movement arrival jump_departure fire damage monitor_assembly monitor_activation supply_transfer supply_received supply_loaded refit") > 0 then do
     fact = archive.record(key || ":hull", "hull", "hull-" || hull, kind, occurred, data)
     call history_admitted(archive.publish(fact, occurred, '[]'))
     if jsonget(event, "command_hull") = "1" & wordpos(kind, "movement arrival jump_departure damage") > 0 then do
@@ -432,7 +432,7 @@ learn_transport_history: procedure = .void
   data = jsonget(event, "data")
   key = "transport:" || officer || ":" || jsonget(event, "local_id")
   fact = archive.record(key || ":personal", "officer", officer, kind, occurred, data)
-  call history_admitted(archive.learn(officer, fact, learned, '[]'))
+  call history_admitted(archive.learn(officer, fact, learned, '[]'), "transport " || kind || " officer " || officer)
   institutional = wordpos(jsonget(data, "kind"), "hq_order captain_report summary commander_report aggregate hq_report") > 0
   if wordpos(jsonget(data, "kind"), "confirmation inquiry reply") > 0 & jsonget(data, "institutional") = "1" then institutional = 1
   received_command = kind = "message_received" & institutional & jsonget(data, "receipt_post") = (role || "")
@@ -463,8 +463,8 @@ learn_transport_history: procedure = .void
   return
 
 history_admitted: procedure = .void
-  arg result = .int
-  if result < 0 then call raise "ERROR", "Campaign history boundary failed", ""
+  arg result = .int, context = ""
+  if result < 0 then call raise "ERROR", "Campaign history boundary failed: " || context, ""
   return
 
 /* Actual shared ingress used by coordinator and trusted import fixtures.
@@ -1517,12 +1517,12 @@ frontier_coordinator: class
       severity = report_attention(packet)
       reason = "Classification from delivered report priority and observations"
       receipt = '{"post":' || jsonquote(post) || ',"officer_id":' || jsonquote(jsonget(event, "officer_id")) || ',"packet":' || packet || ',"attention":' || jsonquote(severity) || ',"attention_reason":' || jsonquote(reason) || '}'
-      call history_admitted(_report_candidate.ingest('[' || receipt || ']'))
+      call history_admitted(_report_candidate.ingest('[' || receipt || ']'), "report ingest " || post || " packet " || jsonget(packet, "id"))
       if role = 1 & severity \= "routine" then _report_candidate_pause = 1
       call derive_expectation(game, role, packet, jsonget(event, "officer_id"))
     end
     do role = 1 to 2 + game.squadron_count()
-      call history_admitted(_report_candidate.assess(post_name(role), game.tick()))
+      call history_admitted(_report_candidate.assess(post_name(role), game.tick()), "report assess " || post_name(role))
     end
     _report_candidate_cursor = game.observer_transport_event_count()
     return
@@ -2130,7 +2130,7 @@ frontier_coordinator: class
       prompt = prompt || "Mission hold, survey, mine, defend, haul, withdraw, reinforce or raid. Use a listed frontier site; withdraw names your own home system. "
       if _report_policy then prompt = prompt || 'Handle every report_docket.pending.reports ref. For actionable or hostile contact, forward 1–32 source refs now with a 1–160 character synopsis, bundling sightings to conserve couriers, or defer once to exactly the next tick with a concrete reason. Note, act or group alone do not inform HQ. Include reinforcement need in the synopsis; request a monitor or ships if the claim is threatened. Review recent unforwarded contacts. Exact action fields: action,reports:[{"id":N,"revision":R}],reason,text,revisit_tick,attention. Forward uses nonempty text and revisit_tick 0; defer uses empty text and a future revisit_tick. Routine reports may be acted on, noted or grouped; group needs 2+ refs and text. Attention is routine/action_required/critical. Reasons stay local; only forwarded text and sources travel. '
       else prompt = prompt || 'Consider every ref in report_docket.pending.reports with report_handling actions. Each exact action is {"action":"note","reports":[{"id":N,"revision":R}],"reason":"decision","text":"","revisit_tick":0,"attention":"routine"}. Actions act/forward/group/defer/note; up to32 refs overall, no repeats. Group is a local assessment only; forward explicitly sends 1–32 immutable originals and a synopsis (text1–160) to HQ. Group needs2+ refs and text. Defer needs a future revisit_tick; all other actions use0. Act/note/defer use empty text. Attention routine/action_required/critical is a judgment from received evidence. Handling reasons stay local; only forwarded text/originals travel. '
-      prompt = prompt || "Other captains should move to execute delivered orders. Receipt of HQ intent does not task any captain. Give different escort, transport and courier duties where needed; captains retain their last delivered standing plans during silence. Treat reports as dated; allow for movement since then, and seek confirmation when it matters. "
+      prompt = prompt || "Other captains should move to execute delivered orders. Receipt of HQ intent does not task any captain. Give different escort, transport, survey, packet courier and auxiliary support duties where needed; captains retain their last delivered standing plans during silence. Packet boats carry sealed messages quickly but use two fuel per jump. Auxiliaries replenish co-located friendly fuel and ammunition from finite stores; send them with ships that need support. Treat reports as dated; allow for movement since then, and seek confirmation when it matters. "
       prompt = prompt || "Preserve nuanced headquarters intent, conserve scarce ammunition and report through physical couriers. Local view: "
     end
     else do
@@ -2143,7 +2143,7 @@ frontier_coordinator: class
       prompt = prompt || "Course hold, inward, outward or jump; posture scan, quiet, screen, engage or evade. "
       prompt = prompt || _game.captain_help(ship, "actions") || " "
       prompt = prompt || "Only jump names a destination. Engage only a same-zone observed hostile contact by its opaque ID; otherwise target 0. "
-      prompt = prompt || "Conserve finite fuel and ammunition; follow delivered orders including their reasons. To reach another system, move outward to zone 3, then jump when the route and fuel permit; do not hold at home without a reason. If unable to execute the mission, choose a legal safe action and report why to your commodore. Reports travel by physical courier off-system. "
+      prompt = prompt || "Conserve finite fuel and ammunition; follow delivered orders including their reasons. To reach another system, move outward to zone 3, then jump when the route and fuel permit; packet boats spend two fuel per jump and take half the route time rounded up. Auxiliaries serve one co-located friendly hull per tick from their carried supply_fuel and supply_ammo, and replenish those stores at home from finite reserves. Do not hold at home without a reason. If unable to execute the mission, choose a legal safe action and report why to your commodore. Reports travel by physical courier off-system. "
       if _courier_duty_policy then prompt = prompt || "If courier_destination is nonzero, you have an active packet-delivery duty that supersedes an older hold or survey plan. Move outward or jump toward that destination at the next legal opportunity; an evasive posture can protect the cargo under contact. If fuel, damage or route prevents movement, report the inability to your commodore. "
       prompt = prompt || 'Optional attention is routine/action_required/critical with attention_reason (at most240 characters), and only accompanies a nonempty report; classify structured material evidence, not rhetorical urgency. '
       if _report_policy then prompt = prompt || 'Mark a first hostile contact action_required or critical so the commodore knows it must be forwarded. '

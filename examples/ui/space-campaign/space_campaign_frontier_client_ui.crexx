@@ -73,6 +73,15 @@ frontier_friendly_document: procedure = .string
     path = "movement_assessments[" || index || "]"
     result = result || '0A'x || jsonget(briefing, path || ".assessment")
   end
+  result = result || '0A0A'x || "Hulls | last received position and stores"
+  do index = 1 to jsoncount(briefing, "ships")
+    path = "ships[" || index || "]"
+    if jsonget(briefing, path || ".side") \= jsonget(briefing, "side") then iterate
+    result = result || '0A'x || jsonget(briefing, path || ".name") || " [" || jsonget(briefing, path || ".role") || "]"
+    result = result || ": t" || jsonget(briefing, path || ".observed_tick") || " " || frontier_system_name(briefing, jsonget(briefing, path || ".system"))
+    result = result || "; fuel " || jsonget(briefing, path || ".fuel") || ", ammunition " || jsonget(briefing, path || ".ammo")
+    if jsonget(briefing, path || ".role") = "auxiliary" then result = result || "; stores " || jsonget(briefing, path || ".supply_fuel") || "/" || jsonget(briefing, path || ".supply_ammo")
+  end
   return frontier_document(result, "friendly")
 
 frontier_enemy_document: procedure = .string

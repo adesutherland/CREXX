@@ -65,7 +65,8 @@ frontier_scenario_error: procedure = .string
   if \document.valid() | document.node_count() > 8192 then return "Scenario manifest is invalid or exceeds its JSON node allowance."
   root = document.root()
   if \frontier_scenario_fields(document, root, "schema id title ruleset seed systems routes sides formations officers hulls sites standing_plans victory") then return "Scenario manifest requires the exact versioned root fields."
-  if document.node_get(document.member(root, "schema")) \= "SC-SCENARIO-1" | document.node_get(document.member(root, "ruleset")) \= "three-claims-1" then return "Unsupported scenario schema or ruleset."
+  ruleset = document.node_get(document.member(root, "ruleset"))
+  if document.node_get(document.member(root, "schema")) \= "SC-SCENARIO-1" | (ruleset \= "three-claims-1" & ruleset \= "three-claims-2") then return "Unsupported scenario schema or ruleset."
   if \scenario_text(document, document.member(root, "id"), 64, 1) | \scenario_text(document, document.member(root, "title"), 120) | \scenario_integer(document, document.member(root, "seed"), 0, 2147483647) then return "Scenario identity, title or seed is invalid."
   collections = "systems routes sides formations officers hulls sites standing_plans"
   do index = 1 to words(collections)
@@ -76,7 +77,9 @@ frontier_scenario_error: procedure = .string
   officers = document.member(root, "officers"); hulls = document.member(root, "hulls")
   sites = document.member(root, "sites"); plans = document.member(root, "standing_plans")
   if document.node_count(systems) < 3 | document.node_count(systems) > 8 | document.node_count(routes) > 28 then return "Scenario supports three to eight systems and at most twenty-eight undirected routes."
-  if document.node_count(sides) \= 2 | document.node_count(formations) < 1 | document.node_count(formations) > 4 | document.node_count(hulls) < 1 | document.node_count(hulls) > 12 then return "Scenario requires two sides, one to four formations and one to twelve hulls."
+  max_hulls = 12
+  if ruleset = "three-claims-2" then max_hulls = 20
+  if document.node_count(sides) \= 2 | document.node_count(formations) < 1 | document.node_count(formations) > 4 | document.node_count(hulls) < 1 | document.node_count(hulls) > max_hulls then return "Scenario side, formation or hull count exceeds its ruleset profile."
   if document.node_count(sites) < 1 | document.node_count(sites) > document.node_count(systems) - 2 then return "Scenario frontier sites must fit outside the two home systems."
   if document.node_count(officers) \= 4 + document.node_count(formations) + document.node_count(hulls) | document.node_count(plans) \= document.node_count(hulls) then return "Scenario needs one officer per post and one initial plan per hull."
   collections = "systems sides formations officers hulls"
@@ -145,7 +148,10 @@ frontier_scenario_error: procedure = .string
   end
   do index = 1 to document.node_count(hulls)
     node = document.element(hulls, index)
-    if \frontier_scenario_fields(document, node, "id name side formation captain role system zone fuel ammo damage cargo endurance rig monitor_kit") then return "Scenario hull requires the exact physical and membership fields."
+    role = document.node_get(document.member(node, "role"))
+    fields = "id name side formation captain role system zone fuel ammo damage cargo endurance rig monitor_kit"
+    if role = "auxiliary" & ruleset = "three-claims-2" then fields = fields || " supply_fuel supply_ammo"
+    if \frontier_scenario_fields(document, node, fields) then return "Scenario hull requires the exact physical and membership fields."
     if \scenario_integer(document, document.member(node, "id"), 1, 2147483647) | \scenario_text(document, document.member(node, "name"), 80) | \scenario_integer(document, document.member(node, "side"), 1, 2) then return "Scenario hull identity or side is invalid."
     side_id = document.node_get(document.member(node, "side"))
     child = document.member(node, "formation"); target = scenario_find(document, "formations", document.node_get(child))
@@ -155,12 +161,18 @@ frontier_scenario_error: procedure = .string
     if \scenario_text(document, document.member(node, "captain"), 64, 1) | target = 0 | wordpos(officer, assigned) > 0 then return "Scenario captain is unknown or assigned twice."
     if document.node_get(document.member(target, "side")) \= side_id then return "Scenario captain belongs to another side."
     assigned = strip(assigned || " " || officer)
-    role = document.node_get(document.member(node, "role"))
-    if wordpos(role, "flagship transport scout") = 0 | words(role) \= 1 then return "Scenario hull role is unsupported."
+    if ruleset = "three-claims-1" & wordpos(role, "flagship transport scout") = 0 then return "Scenario hull role is unsupported."
+    if ruleset = "three-claims-2" & wordpos(role, "flagship transport scout packet auxiliary") = 0 then return "Scenario hull role is unsupported."
+    if words(role) \= 1 then return "Scenario hull role is unsupported."
     child = document.member(node, "system")
     if \scenario_integer(document, child, 1, 2147483647) | scenario_find(document, "systems", document.node_get(child)) = 0 then return "Scenario hull initial system is unknown."
     if \scenario_integer(document, document.member(node, "zone"), 1, 3) | \scenario_integer(document, document.member(node, "fuel"), 0, 4) | \scenario_integer(document, document.member(node, "ammo"), 0, 6) | \scenario_integer(document, document.member(node, "damage"), 0, 3) | \scenario_integer(document, document.member(node, "cargo"), 0, 6) | \scenario_integer(document, document.member(node, "endurance"), 0, 40) | \scenario_integer(document, document.member(node, "rig"), 0, 1) | \scenario_integer(document, document.member(node, "monitor_kit"), 0, 1) then return "Scenario hull initial physical resources are invalid."
     if role \= "transport" & (document.node_get(document.member(node, "rig")) \= "0" | document.node_get(document.member(node, "monitor_kit")) \= "0" | document.node_get(document.member(node, "cargo")) \= "0") then return "Only a transport can start with cargo, a rig or a monitor kit."
+    if role = "auxiliary" then do
+      if \scenario_integer(document, document.member(node, "supply_fuel"), 0, 2) | \scenario_integer(document, document.member(node, "supply_ammo"), 0, 4) then return "Auxiliary stores are invalid."
+    end
+    if role = "packet" & document.node_get(document.member(node, "ammo")) \= "0" then return "Packet boats start unarmed."
+    if role = "packet" & (document.node_get(document.member(node, "endurance")) as .int) > 32 then return "Packet endurance exceeds its refit limit."
   end
   monitor_ids = .string[]; monitor_count = 0
   do index = 1 to document.node_count(sites)

@@ -24,7 +24,7 @@ exercise: procedure = .void
   if standard then do
     formation = 1; destination = 2; courier = 3; arrival_inner = 10; home_system = 1
   end
-  contact_count = 12 + jsoncount(manifest, "sites") * 2
+  contact_count = max(12, jsoncount(manifest, "hulls")) + jsoncount(manifest, "sites") * 2
   owner = .frontier_coordinator(0, mapping(contact_count), scenario.record())
   call check(owner.configure_client_mode("single-player-turnbased") = 1, "side-client mode refused the scenario")
   call check(owner.begin_turn() = 1 & owner.tick() = 1 & \owner.resolving(), "quiet client mode scheduled an internal headquarters commander")
@@ -41,7 +41,7 @@ exercise: procedure = .void
   call check(jsonget(witness, "truth.ships[3].id") = (courier || "") & jsonget(witness, "truth.ships[3].system") = (home_system || "") & jsonget(witness, "truth.ships[3].zone") = "2", "courier did not execute the first delayed local movement")
   call check(delegated = 1, "delivered headquarters intent never reached a local captain")
   if standard then do
-    call check(jsoncount(witness, "truth.ships") = 12 & jsoncount(witness, "truth.squadrons") = 4 & jsoncount(witness, "hq1.systems") = 5, "default active shape changed")
+    call check(jsoncount(witness, "truth.ships") = 20 & jsoncount(witness, "truth.squadrons") = 4 & jsoncount(witness, "hq1.systems") = 5, "default active shape changed")
     call check(jsonget(witness, "truth.horizon") = "0" & jsonget(witness, "truth.outcome") = "", "default open campaign acquired a test-window victor")
   end
   else do

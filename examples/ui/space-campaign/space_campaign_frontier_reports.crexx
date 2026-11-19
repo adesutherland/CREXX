@@ -148,9 +148,10 @@ frontier_report_ledger: class
   _expect_next = .int[]
   _assessments = .string[]
   _clock = .int[]
+  _role_count = .int
 
   *: factory
-    _post_count = 6; _roster_configured = 0
+    _post_count = 6; _role_count = 18; _roster_configured = 0
     _count = 0; _alert_count = 0; _expect_count = 0
     do post = 1 to 6
       _group_next[post] = 0; _alert_next[post] = 0; _expect_next[post] = 0; _clock[post] = 0
@@ -171,7 +172,7 @@ frontier_report_ledger: class
    * a frozen book retains it by value and it cannot later be rebound. */
   configure_roster: method = .int
     arg roster = .string
-    index = .int; node = .int
+    index = .int; node = .int; role_count = .int
     if _roster_configured | _count > 0 | _alert_count > 0 | _expect_count > 0 then return -1
     if length(roster) > 4096 then return -1
     document = .jsondocument(roster)
@@ -182,9 +183,10 @@ frontier_report_ledger: class
     posts = document.member(root, "posts"); roles = document.member(root, "role_sides")
     if document.node_type(posts) \= "array" | document.node_type(roles) \= "array" then return -1
     count = document.node_count(posts)
-    if count < 3 | count > 6 | document.node_count(roles) \= 18 then return -1
+    role_count = document.node_count(roles)
+    if count < 3 | count > 6 | role_count < 18 | role_count > 26 then return -1
     names = .string[]; sides = .int[]
-    do index = 1 to 18
+    do index = 1 to role_count
       node = document.element(roles, index)
       if \report_integer(document, node, 0, 2) then return -1
       sides[index] = document.node_get(node) as .int
@@ -217,7 +219,7 @@ frontier_report_ledger: class
         if names[previous] = names[index] then return -1
       end
     end
-    _post_count = count; _post_names = names; _role_sides = sides; _roster_configured = 1
+    _post_count = count; _role_count = role_count; _post_names = names; _role_sides = sides; _roster_configured = 1
     return 1
 
   report_post: method = .int
@@ -234,7 +236,7 @@ frontier_report_ledger: class
 
   report_side: method = .int
     arg role = .int
-    if role < 1 | role > 18 then return 0
+    if role < 1 | role > _role_count then return 0
     return _role_sides[role]
 
   slot: method = .int
@@ -258,7 +260,7 @@ frontier_report_ledger: class
     if \report_integer(document, document.member(packet, "id"), 1, 2147483647) then return 0
     if document.node_get(document.member(packet, "id_scope")) \= "post" then return 0
     if \report_integer(document, document.member(packet, "receipt_post"), post, post) then return 0
-    if \report_integer(document, document.member(packet, "from"), 1, 18) then return 0
+    if \report_integer(document, document.member(packet, "from"), 1, _role_count) then return 0
     sender = document.node_get(document.member(packet, "from")) as .int
     if report_side(sender) \= report_side(post) then return 0
     if \report_text(document, document.member(packet, "author_officer"), 1, 128) then return 0
@@ -793,7 +795,7 @@ frontier_report_ledger: class
         result = result || '{"name":' || jsonquote(_post_names[index]) || ',"side":' || _role_sides[index] || '}'
       end
       result = result || '],"role_sides":['
-      do index = 1 to 18
+      do index = 1 to _role_count
         if index > 1 then result = result || ','
         result = result || _role_sides[index]
       end

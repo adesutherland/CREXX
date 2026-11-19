@@ -118,6 +118,8 @@ frontier_campaign: class
   _jump_to = .int[]
   _fuel = .int[]
   _ammo = .int[]
+  _supply_fuel = .int[]
+  _supply_ammo = .int[]
   _damage = .int[]
   _cargo = .int[]
   _endurance = .int[]
@@ -489,7 +491,13 @@ frontier_campaign: class
     _squad_count = document.node_count(document.member(root, "formations"))
     _ship_count = document.node_count(document.member(root, "hulls"))
     _site_count = document.node_count(document.member(root, "sites"))
-    _contact_count = 12 + _site_count * 2
+    _contact_count = max(12, _ship_count) + _site_count * 2
+    do target = 13 to 26
+      _monitor_slots[target] = 0
+    end
+    do slot = 1 to 16
+      _monitor_targets[slot] = 0
+    end
     list = document.member(root, "systems")
     do site = 1 to _system_count
       node = document.element(list, site)
@@ -520,7 +528,7 @@ frontier_campaign: class
       node = document.element(list, ship)
       _ship_ids[ship] = document.node_get(document.member(node, "id")) as .int
     end
-    do role = 1 to 18
+    do role = 1 to max(18, role_limit())
       _role_officer[role] = ""; _officer_roster_id[role] = ""; _officer_roster_name[role] = ""; _officer_roster_side[role] = 0
       _order_handling[role] = ""; _handling_officer[role] = ""
     end
@@ -552,7 +560,7 @@ frontier_campaign: class
       _squad_command[squad] = '{"id":0,"version":0,"squadron":' || _squad_ids[squad] || ',"mission":"hold","destination":' || _system_ids[_home_systems[side]] || ',"intent":"Retain the initial formation disposition","objectives":["Await delivered headquarters intent"],"constraints":{"ammunition_reserve":0,"preservation_threshold":2,"reporting_triggers":["arrival","damage","contact","mission","scheduled"]},"disclosures":[]}'
     end
     list = document.member(root, "hulls")
-    do ship = 1 to 12
+    do ship = 1 to max(12, _ship_count)
       _local_continuation[ship] = ""; _last_report[ship] = ""; _home_pending[ship] = ""
       _jump[ship] = 0; _jump_to[ship] = 0; _wait[ship] = 0; _refit[ship] = 0; _returning[ship] = 0
       _override[ship] = 0; _course[ship] = "hold"; _posture[ship] = "scan"; _target[ship] = 0; _action_destination[ship] = 0
@@ -568,6 +576,11 @@ frontier_campaign: class
       _zone[ship] = document.node_get(document.member(node, "zone")) as .int
       _fuel[ship] = document.node_get(document.member(node, "fuel")) as .int; _ammo[ship] = document.node_get(document.member(node, "ammo")) as .int
       _damage[ship] = document.node_get(document.member(node, "damage")) as .int; _cargo[ship] = document.node_get(document.member(node, "cargo")) as .int
+      _supply_fuel[ship] = 0; _supply_ammo[ship] = 0
+      if _role[ship] = "auxiliary" then do
+        _supply_fuel[ship] = document.node_get(document.member(node, "supply_fuel")) as .int
+        _supply_ammo[ship] = document.node_get(document.member(node, "supply_ammo")) as .int
+      end
       _endurance[ship] = document.node_get(document.member(node, "endurance")) as .int
       _rig[ship] = document.node_get(document.member(node, "rig")) as .int; _kit[ship] = document.node_get(document.member(node, "monitor_kit")) as .int
       _role_officer[ship + 6] = document.node_get(document.member(node, "captain")); _captain_id[ship] = _role_officer[ship + 6]
@@ -592,14 +605,14 @@ frontier_campaign: class
       do side_index = 1 to 2
         monitor = document.element(child, side_index); side = document.node_get(document.member(monitor, "side")) as .int; slot = (side - 1) * 8 + site
         _monitor_ids[slot] = document.node_get(document.member(monitor, "id")) as .int
-        target = 12 + (side - 1) * _site_count + index
+        target = monitor_base() + (side - 1) * _site_count + index
         _monitor_slots[target] = slot; _monitor_targets[slot] = target
         _monitor_active[slot] = document.node_get(document.member(monitor, "active")) as .int
         _monitor_damage[slot] = document.node_get(document.member(monitor, "damage")) as .int; _monitor_ammo[slot] = document.node_get(document.member(monitor, "ammo")) as .int
         _monitor_progress[slot] = 0; _setup[slot] = 0; _mine[slot] = 0; _stock[slot] = 0; _site_work[slot] = 0
       end
     end
-    do role = 1 to 18
+    do role = 1 to role_limit()
       _officer_roster_id[role] = _role_officer[role]
       _officer_roster_side[role] = 0
       if _role_officer[role] \= "" then do
@@ -608,7 +621,7 @@ frontier_campaign: class
         else _officer_roster_side[role] = _side[role - 6]
       end
       do ship = 1 to _ship_count
-        slot = (role - 1) * 12 + ship
+        slot = (role - 1) * ship_stride() + ship
         _known[slot] = ""; _known_tick[slot] = -1; _known_received[slot] = -1
         if role <= 2 & ship <= _ship_count & _side[ship] = role then do
           _known[slot] = ship_record(ship); _known_tick[slot] = 0; _known_received[slot] = 0
@@ -645,7 +658,7 @@ frontier_campaign: class
     do side = 1 to 2
       if jsoncount(mapping_json, "side" || side) \= _contact_count then return -1
       do target = 1 to _contact_count
-        present[(side - 1) * 24 + target] = 0
+        present[(side - 1) * contact_stride() + target] = 0
       end
       do index = 1 to _contact_count
         path = "side" || side || "[" || index || "]"
@@ -654,17 +667,17 @@ frontier_campaign: class
         if \datatype(target_text, "W") | \datatype(handle_text, "W") then return -1
         target = target_text as .int; handle = handle_text as .int
         if target < 1 | target > _contact_count | handle < 1000 | handle > 2147483646 then return -1
-        if present[(side - 1) * 24 + target] then return -1
+        if present[(side - 1) * contact_stride() + target] then return -1
         do other = 1 to _contact_count
-          if present[(side - 1) * 24 + other] & values[(side - 1) * 24 + other] = handle then return -1
+          if present[(side - 1) * contact_stride() + other] & values[(side - 1) * contact_stride() + other] = handle then return -1
         end
-        present[(side - 1) * 24 + target] = 1
-        values[(side - 1) * 24 + target] = handle
+        present[(side - 1) * contact_stride() + target] = 1
+        values[(side - 1) * contact_stride() + target] = handle
       end
     end
     do side = 1 to 2
       do target = 1 to _contact_count
-        index = (side - 1) * 24 + target
+        index = (side - 1) * contact_stride() + target
         _contact_handle[index] = values[index]
       end
     end
@@ -675,7 +688,7 @@ frontier_campaign: class
     arg side = .int, handle = .int
     if \_contacts_configured | handle < 1000 then return 0
     do target = 1 to _contact_count
-      if _contact_handle[(side - 1) * 24 + target] = handle then return target
+      if _contact_handle[(side - 1) * contact_stride() + target] = handle then return target
     end
     return 0
 
@@ -689,7 +702,7 @@ frontier_campaign: class
 
   role_name: method = .string
     arg role = .int
-    if role < 1 | role > 18 then return ""
+    if role < 1 | role > role_limit() then return ""
     return _officer_roster_name[role]
   is_site: method = .int
     arg id = .int
@@ -716,6 +729,31 @@ frontier_campaign: class
     return _squad_count
   ship_count: method = .int
     return _ship_count
+  role_limit: method = .int
+    return max(18, 6 + _ship_count)
+  ship_stride: method = .int
+    return max(12, _ship_count)
+  contact_stride: method = .int
+    return max(24, _contact_count)
+  monitor_base: method = .int
+    return max(12, _ship_count)
+  jump_fuel_cost: method = .int
+    arg ship = .int
+    if _role[ship] = "packet" then return 2
+    return 1
+  endurance_cap: method = .int
+    arg ship = .int
+    if _role[ship] = "packet" then return 32
+    return 40
+  jump_duration: method = .int
+    arg ship = .int, origin = .int, destination = .int
+    duration = route_ticks_at(origin, destination)
+    if _role[ship] = "packet" then return max(1, (duration + 1) <idiv> 2)
+    return duration
+  courier_capacity: method = .int
+    arg ship = .int
+    if _role[ship] = "packet" then return 2
+    return 4
   site_count: method = .int
     return _site_count
   system_id: method = .int
@@ -817,7 +855,7 @@ frontier_campaign: class
 
   available: method = .int
     arg role = .int
-    if role < 1 | role > 18 then return 0
+    if role < 1 | role > role_limit() then return 0
     if _role_officer[role] = "" then return 0
     if role <= 2 then return 1
     ship = role_ship(role)
@@ -881,6 +919,7 @@ frontier_campaign: class
     result = result || ',"role":' || jsonquote(_role[ship]) || ',"side":' || _side[ship] || ',"squadron":' || _squad_ids[_squadron[ship]]
     result = result || ',"system":' || system_id(_system[ship]) || ',"zone":' || _zone[ship] || ',"jump_left":' || _jump[ship]
     result = result || ',"fuel":' || _fuel[ship] || ',"ammo":' || _ammo[ship] || ',"damage":' || _damage[ship]
+    if _role[ship] = "auxiliary" then result = result || ',"supply_fuel":' || _supply_fuel[ship] || ',"supply_ammo":' || _supply_ammo[ship]
     result = result || ',"cargo":' || _cargo[ship] || ',"endurance":' || _endurance[ship]
     result = result || ',"mission":' || jsonquote(_mission[ship]) || ',"destination":' || system_id(_destination[ship])
     return result || '}'
@@ -897,7 +936,7 @@ frontier_campaign: class
       distance = abs(_zone[other] - _zone[ship])
       if distance > 1 | (distance = 1 & (_posture[ship] \= "scan" | _posture[other] = "quiet")) then iterate
       contact_id = _ship_ids[other]
-      if _side[other] \= _side[ship] then contact_id = _contact_handle[(_side[ship] - 1) * 24 + other]
+      if _side[other] \= _side[ship] then contact_id = _contact_handle[(_side[ship] - 1) * contact_stride() + other]
       count = count + 1; used[count] = 0
       if distance = 0 then do
         keys[count] = contact_id
@@ -907,7 +946,7 @@ frontier_campaign: class
         keys[count] = 0; records[count] = '{"id":0,"adjacent":true}'
       end
     end
-    do target = 13 to _contact_count
+    do target = monitor_base() + 1 to _contact_count
       slot = monitor_slot(target); site = slot; side = 1
       if slot > 8 then do
         site = slot - 8; side = 2
@@ -915,7 +954,7 @@ frontier_campaign: class
       if \_monitor_active[slot] | _monitor_damage[slot] >= 3 | _system[ship] \= site then iterate
       if _zone[ship] > 2 | (_zone[ship] = 2 & _posture[ship] \= "scan") then iterate
       contact_id = _monitor_ids[slot]
-      if side \= _side[ship] then contact_id = _contact_handle[(_side[ship] - 1) * 24 + target]
+      if side \= _side[ship] then contact_id = _contact_handle[(_side[ship] - 1) * contact_stride() + target]
       count = count + 1; used[count] = 0
       if _zone[ship] = 1 then do
         keys[count] = contact_id
@@ -1017,13 +1056,13 @@ frontier_campaign: class
 
   role_officer: method = .string
     arg role = .int
-    if role < 1 | role > 18 then return ""
+    if role < 1 | role > role_limit() then return ""
     return _role_officer[role]
 
   officer_role: method = .int
     arg officer = .string
     if officer = "" then return 0
-    do role = 1 to 18
+    do role = 1 to role_limit()
       if _role_officer[role] = officer then return role
     end
     return 0
@@ -1036,13 +1075,13 @@ frontier_campaign: class
     destinations = .int[]; officers = .string[]; next = .string[]
     if jsonvalid(batch) \= 1 | jsontype(batch, "") \= "array" then return -1
     count = jsoncount(batch, "")
-    if count < 1 | count > 18 then return -1
+    if count < 1 | count > role_limit() then return -1
     do item = 1 to count
       path = item || ""
       officers[item] = jsonget(batch, path || ".officer_id")
       if officers[item] = "" then return -1
       roster = 0
-      do index = 1 to 18
+      do index = 1 to role_limit()
         if _officer_roster_id[index] = officers[item] then roster = index
       end
       if roster = 0 then return -1
@@ -1085,7 +1124,7 @@ frontier_campaign: class
       end
       if \found then return -1
     end
-    do role = 1 to 18
+    do role = 1 to role_limit()
       next[role] = _role_officer[role]
       do item = 1 to count
         if next[role] = officers[item] then next[role] = ""
@@ -1096,17 +1135,17 @@ frontier_campaign: class
     end
     /* The playable coordinator requires every physical post to stay staffed.
      * The standalone history archive may represent vacancies for later play. */
-    do role = 1 to 18
+    do role = 1 to role_limit()
       required = role <= 2 + _squad_count | (role >= 7 & role <= 6 + _ship_count)
       if required & next[role] = "" then return -1
     end
-    do role = 1 to 18
+    do role = 1 to role_limit()
       _role_officer[role] = next[role]
       if role > 6 then do
         _captain_id[role - 6] = next[role]; _captain_name[role - 6] = ""
       end
       else if role > 2 then _commander[role - 2] = ""
-      do roster = 1 to 18
+      do roster = 1 to role_limit()
         if _officer_roster_id[roster] \= next[role] then iterate
         if role > 6 then do
           _captain_id[role - 6] = next[role]; _captain_name[role - 6] = _officer_roster_name[roster]
@@ -1193,7 +1232,7 @@ frontier_campaign: class
     arg role = .int
     side = role_side(role)
     result = '{"as_of_tick":0,"officers":['; first = 1
-    do index = 1 to 18
+    do index = 1 to role_limit()
       if _officer_roster_side[index] \= side then iterate
       if \first then result = result || ','
       first = 0
@@ -1361,7 +1400,7 @@ frontier_campaign: class
     arg side = .int, ship = .int
     if side < 1 | side > 2 | ship < 1 | ship > _ship_count then return '{}'
     if _side[ship] \= side then return '{}'
-    slot = (side - 1) * 12 + ship
+    slot = (side - 1) * ship_stride() + ship
     traffic = _home_visible[ship]
     traffic_tick = jsonget(traffic, "observed_tick") as .int
     order_id = 0; order_destination = 0; order_status = ""
@@ -1405,7 +1444,7 @@ frontier_campaign: class
 
   baseline_intelligence: method = .string
     arg side = .int
-    squads = 0; hulls = 0; flagships = 0; transports = 0; scouts = 0
+    squads = 0; hulls = 0; flagships = 0; transports = 0; scouts = 0; packets = 0; auxiliaries = 0
     do squad = 1 to _squad_count
       if _squad_sides[squad] = side then squads = squads + 1
     end
@@ -1415,8 +1454,10 @@ frontier_campaign: class
       if _role[ship] = "flagship" then flagships = flagships + 1
       if _role[ship] = "transport" then transports = transports + 1
       if _role[ship] = "scout" then scouts = scouts + 1
+      if _role[ship] = "packet" then packets = packets + 1
+      if _role[ship] = "auxiliary" then auxiliaries = auxiliaries + 1
     end
-    return '{"as_of_tick":0,"squadrons":' || squads || ',"mobile_hulls":' || hulls || ',"flagships":' || flagships || ',"transports":' || transports || ',"scouts":' || scouts || ',"home_system":' || system_id(home_slot(side)) || ',"reserve_estimate":"limited fuel, ammunition and repair; two-tick home refit","current_assignments":"unknown"}'
+    return '{"as_of_tick":0,"squadrons":' || squads || ',"mobile_hulls":' || hulls || ',"flagships":' || flagships || ',"transports":' || transports || ',"scouts":' || scouts || ',"packet_boats":' || packets || ',"auxiliaries":' || auxiliaries || ',"home_system":' || system_id(home_slot(side)) || ',"reserve_estimate":"limited fuel, ammunition and repair; two-tick home refit","current_assignments":"unknown"}'
 
   staff_input: method = .string
     arg side = .int
@@ -1439,7 +1480,7 @@ frontier_campaign: class
     end
     result = result || '],"ships":['; first = 1
     do ship = 1 to _ship_count
-      slot = (side - 1) * 12 + ship
+      slot = (side - 1) * ship_stride() + ship
       if _known_tick[slot] < 0 then iterate
       if \first then result = result || ','
       first = 0
@@ -1450,8 +1491,8 @@ frontier_campaign: class
     do pass = 1 to _contact_count
       smallest = 2147483647; selected = 0
       do target = 1 to _contact_count
-        slot = (side - 1) * 24 + target
-        handle = _contact_handle[(side - 1) * 24 + target]
+        slot = (side - 1) * contact_stride() + target
+        handle = _contact_handle[(side - 1) * contact_stride() + target]
         if _known_enemy[slot] = "" | handle <= previous_handle | handle >= smallest then iterate
         smallest = handle; selected = slot
       end
@@ -1482,7 +1523,7 @@ frontier_campaign: class
       if _side[ship] \= side then iterate
       if \first then result = result || ','
       first = 0
-      slot = (side - 1) * 12 + ship
+      slot = (side - 1) * ship_stride() + ship
       result = result || '{"id":' || _squad_ids[squad] || ',"name":' || jsonquote(_squad_name[squad]) || ',"side":' || side
       commander_slot = (side - 1) * 4 + squad
       result = result || ',"flagship":' || _ship_ids[ship] || ',"commander":{"id":' || jsonquote(_hq_commander_id[commander_slot]) || ',"name":' || jsonquote(_hq_commander_name[commander_slot]) || ',"observed_tick":' || _hq_commander_tick[commander_slot] || ',"received_tick":' || _hq_commander_received[commander_slot] || ',"source_report_id":' || _hq_commander_source[commander_slot] || '}'
@@ -1540,7 +1581,7 @@ frontier_campaign: class
     arg sender = .int, recipient = .int, kind = .string, body = .string, reason = .string, mission = .string, destination = .int, route = .int, observation_text = .string, observed = .int, source = .int, manual = 0, author_officer = "", recipient_officer = "", command = "{}", reports = "[]", attention = "routine", attention_reason = "", office_message = 0
     if \_contacts_configured | (_horizon > 0 & _tick >= _horizon & \_prepared) then return -1
     if body = "" | length(body) > 160 | reason = "" | length(reason) > 240 then return -1
-    if sender < 1 | sender > 18 | recipient < 1 | recipient > 18 | route < 1 | route > _system_count then return -1
+    if sender < 1 | sender > role_limit() | recipient < 1 | recipient > role_limit() | route < 1 | route > _system_count then return -1
     if attention \= "routine" & attention \= "action_required" & attention \= "critical" then return -1
     if length(attention_reason) > 240 | length(reports) > 32768 | jsontype(reports, "") \= "array" then return -1
     if attention_reason = "" then attention_reason = "Authored traffic classification"
@@ -1781,10 +1822,10 @@ frontier_campaign: class
   hq_message: method = .int
     arg side = .int, packet = .string, recipient = .int, recipient_officer = .string, observed = .int, provenance = "[]"
     record = .int
-    if side < 1 | side > 2 | recipient < 1 | recipient > 18 then return -1
+    if side < 1 | side > 2 | recipient < 1 | recipient > role_limit() then return -1
     if \available(side) | role_side(recipient) \= side then return -1
     known = 0
-    do index = 1 to 18
+    do index = 1 to role_limit()
       if _officer_roster_id[index] = recipient_officer & _officer_roster_side[index] = side then known = 1
     end
     if \known | jsonvalid(packet) \= 1 then return -1
@@ -1825,7 +1866,7 @@ frontier_campaign: class
   captain_help: method = .string
     arg ship = .int, topic = .string
     if ship < 1 | ship > _ship_count then return "No such ship in this role."
-    if topic = "jump" then return "Jump requires outer zone 3, one fuel unit and a direct route. Move outward one zone per tick before jumping. Current zone " || _zone[ship] || ", fuel " || _fuel[ship] || "."
+    if topic = "jump" then return "Jump requires outer zone 3, " || jump_fuel_cost(ship) || " fuel unit(s) and a direct route. Move outward one zone per tick before jumping. Current zone " || _zone[ship] || ", fuel " || _fuel[ship] || "."
     if topic = "engage" then return "Engage requires ammunition and a hostile contact observed in this ship's present system and zone. Use the contact's opaque id; quiet, scan, screen or evade uses target 0. Ammunition " || _ammo[ship] || "."
     if topic = "orders" then return "Delivered mission and messages are in your ship view. A later headquarters intention is unavailable until a packet arrives. If unable, choose a legal safe action and report the reason through your commander."
     return "Courses: hold, inward, outward, jump. Postures: scan, quiet, screen (flagship only), engage, evade. For non-jump set destination 0; for non-engage set target 0. Ask help for jump, engage, orders, messages or diary."
@@ -1877,7 +1918,7 @@ frontier_campaign: class
     route = system_slot(route)
     if \_contacts_configured | (_horizon > 0 & _tick >= _horizon & \_prepared) then return -1
     actor = vessel_role(ship, officer)
-    if actor = 0 | recipient < 1 | recipient > 18 then return -1
+    if actor = 0 | recipient < 1 | recipient > role_limit() then return -1
     if \available(actor) | role_side(recipient) \= _side[ship] | route < 1 | route > _system_count then return -1
     if jsonvalid(payload) \= 1 | jsontype(payload, "") \= "object" then return -1
     body = jsonget(payload, "text"); reason = jsonget(payload, "reason")
@@ -1887,7 +1928,7 @@ frontier_campaign: class
     attention = "routine"; attention_reason = ""
     if kind = "order" then do
       if actor > 6 | actor <= 2 then return -1
-      if recipient < 7 | recipient > 18 then return -1
+      if recipient < 7 | recipient > role_limit() then return -1
       if _squadron[recipient - 6] \= actor - 2 then return -1
       mission = canonical_mission(jsonget(payload, "mission"))
       destination_text = jsonget(payload, "destination")
@@ -2029,7 +2070,7 @@ frontier_campaign: class
 
   role_history_page: method = .string
     arg role = .int, kind = .string, before = .int
-    if role < 3 | role > 18 then return '{"error":"History unavailable for this role."}'
+    if role < 3 | role > role_limit() then return '{"error":"History unavailable for this role."}'
     if kind = "messages" then source = inbox(role, 0)
     else if kind = "diary" then source = diary(role)
     else return '{"error":"Choose messages or diary."}'
@@ -2048,13 +2089,13 @@ frontier_campaign: class
   courier_duty_feedback: method = .string
     arg ship = .int, course = .string, destination = .int
     if ship < 1 | ship > _ship_count then return '{}'
-    if _role[ship] \= "scout" | _courier_destination[ship] = 0 then return '{}'
+    if wordpos(_role[ship], "scout packet") = 0 | _courier_destination[ship] = 0 then return '{}'
     if _system[ship] = _courier_destination[ship] | _jump[ship] > 0 | _damage[ship] >= 2 then return '{}'
     if _zone[ship] < 3 then do
       if course \= "outward" then return frontier_action_feedback("tactical", "SC_COURIER_DUTY", "Courier duty is active. Move outward toward the jump zone; a prior hold or survey order does not suspend delivery.")
       return '{}'
     end
-    if _fuel[ship] < 1 then return '{}'
+    if _fuel[ship] < jump_fuel_cost(ship) then return '{}'
     next_system = frontier_standing_next_hop(_route_table, _system_ids, _system_count, _system[ship], _courier_destination[ship])
     if next_system = 0 then return '{}'
     if course \= "jump" | destination \= system_id(next_system) then return frontier_action_feedback("tactical", "SC_COURIER_DUTY", "Courier duty is active. Jump toward the packet destination now; choose an evasive posture if threatened. A prior hold or survey order does not suspend delivery.")
@@ -2076,7 +2117,7 @@ frontier_campaign: class
     if posture = "screen" & _role[ship] \= "flagship" then return frontier_action_feedback("tactical", "SC_LOCAL_SCREEN", "Only a flagship can screen another ship.")
     if course = "jump" then do
       if _zone[ship] \= 3 then return frontier_action_feedback("tactical", "SC_LOCAL_JUMP_ZONE", "Unable to jump: too close to the system. Move outward to zone 3 first; current zone " || _zone[ship] || ".")
-      if _fuel[ship] < 1 then return frontier_action_feedback("tactical", "SC_LOCAL_FUEL", "Unable to jump: no fuel remains.")
+      if _fuel[ship] < jump_fuel_cost(ship) then return frontier_action_feedback("tactical", "SC_LOCAL_FUEL", "Unable to jump: insufficient fuel for this hull's jump charge.")
       if route_ticks_at(_system[ship], system_slot(destination)) = 0 then return frontier_action_feedback("tactical", "SC_LOCAL_ROUTE", "Unable to jump: no direct route to that destination.")
     end
     if posture = "engage" then do
@@ -2095,7 +2136,7 @@ frontier_campaign: class
 
   local_order_handling: method = .string
     arg role = .int
-    if role < 3 | role > 18 then return '{}'
+    if role < 3 | role > role_limit() then return '{}'
     if _handling_officer[role] \= role_officer(role) | _order_handling[role] = "" then return '{}'
     record = _effective_order[role]
     if record = 0 then return '{}'
@@ -2114,7 +2155,7 @@ frontier_campaign: class
    */
   handle_order: method = .int
     arg role = .int, status = .string, reason = .string, current_action = .string, correspondence = "", text = ""
-    if role < 3 | role > 18 | role_officer(role) = "" then return -1
+    if role < 3 | role > role_limit() | role_officer(role) = "" then return -1
     if wordpos(status, "adopted provisional inquiry unable suspended completed") = 0 | words(status) \= 1 then return -1
     if reason = "" | length(reason) > 240 | current_action = "" | length(current_action) > 240 then return -1
     if correspondence \= "" & correspondence \= "inquiry" & correspondence \= "unable" then return -1
@@ -2206,7 +2247,7 @@ frontier_campaign: class
     handling = local_order_handling(ship + 6)
     if wordpos(jsonget(handling, "status"), "provisional inquiry unable suspended") > 0 then do
       public_target = 0
-      if posture = "engage" then public_target = _contact_handle[(_side[ship] - 1) * 24 + target]
+      if posture = "engage" then public_target = _contact_handle[(_side[ship] - 1) * contact_stride() + target]
       _local_continuation[ship] = '{"course":' || jsonquote(course) || ',"posture":' || jsonquote(posture) || ',"destination":' || public_destination || ',"target":' || public_target || '}'
     end
     parent = 0
@@ -2234,7 +2275,7 @@ frontier_campaign: class
     path = .string
     ship = ship_slot(jsonget(data, "ship") as .int)
     if ship >= 1 & ship <= _ship_count then do
-      slot = (role - 1) * 12 + ship
+      slot = (role - 1) * ship_stride() + ship
       if observed >= _known_tick[slot] then do
         _known[slot] = data; _known_tick[slot] = observed; _known_received[slot] = _tick
       end
@@ -2254,7 +2295,7 @@ frontier_campaign: class
       if jsonget(data, path || ".side") as .int = role_side(role) then iterate
       other = decode_contact(role_side(role), contact_id)
       if other = 0 then iterate
-      slot = (role - 1) * 24 + other
+      slot = (role - 1) * contact_stride() + other
       if observed < _enemy_tick[slot] then iterate
       _known_enemy[slot] = '{"id":' || contact_id || ',"kind":' || jsonquote(jsonget(data, path || ".kind")) || ',"side":' || jsonget(data, path || ".side")
       _known_enemy[slot] = _known_enemy[slot] || ',"system":' || jsonget(data, path || ".system") || ',"zone":' || jsonget(data, path || ".zone") || ',"damage":' || jsonget(data, path || ".damage") || '}'
@@ -2319,7 +2360,7 @@ frontier_campaign: class
       if record > _hq_commander_issue[assignment_slot] then do
         _hq_commander_issue[assignment_slot] = record
         _hq_commander_id[assignment_slot] = _p_author_officer[record]
-        do index = 1 to 18
+        do index = 1 to role_limit()
           if _officer_roster_id[index] = _p_author_officer[record] then _hq_commander_name[assignment_slot] = _officer_roster_name[index]
         end
         _hq_commander_tick[assignment_slot] = _p_authored[record]; _hq_commander_received[assignment_slot] = _tick
@@ -2374,7 +2415,7 @@ frontier_campaign: class
     held = 0
     do copy = 1 to _copy_count
       if copy = ignore_copy then iterate
-      if wordpos(_c_status[copy], "delivered lost") > 0 then iterate
+      if wordpos(_c_status[copy], "delivered lost radio") > 0 then iterate
       if _c_holder[copy] = ship | (_c_status[copy] = "relay" & _c_next[copy] = ship) then held = held + 1
     end
     return held
@@ -2459,7 +2500,7 @@ frontier_campaign: class
       origin_available = available(origin_role)
       if _c_status[copy] = "relay" & _c_due[copy] <= _tick then do
         courier = _c_next[copy]
-        if origin_available & available(courier + 6) & _system[courier] = origin_system & carrier_count(courier, copy) < 4 then do
+        if origin_available & available(courier + 6) & _system[courier] = origin_system & carrier_count(courier, copy) < courier_capacity(courier) then do
           call handover_copy(copy, courier)
         end
         else do
@@ -2499,27 +2540,31 @@ frontier_campaign: class
         iterate
       end
       if holder > 0 then do
-        if _role[holder] = "scout" then do
+        if wordpos(_role[holder], "scout packet") > 0 then do
           if _returning[holder] & _system[holder] = home_slot(_side[holder]) then iterate
           if _courier_destination[holder] = 0 | _courier_destination[holder] = _p_route[record] then _courier_destination[holder] = _p_route[record]
           iterate
         end
       end
-      do courier = 1 to _ship_count
-        if _role[courier] \= "scout" then iterate
-        if _side[courier] \= role_side(_p_from[record]) | \available(courier + 6) then iterate
-        if _system[courier] \= origin_system | _fuel[courier] < 2 | _returning[courier] then iterate
-        if _site_flags[origin_system] & \_survey_known[(courier - 1) * 8 + origin_system] then do
-          if \_urgent_courier_policy | _p_attention[record] = "routine" then iterate
+      do pass = 1 to 2
+        do courier = 1 to _ship_count
+          if pass = 1 & _role[courier] \= "packet" then iterate
+          if pass = 2 & _role[courier] \= "scout" then iterate
+          if _side[courier] \= role_side(_p_from[record]) | \available(courier + 6) then iterate
+          if _system[courier] \= origin_system | _fuel[courier] < jump_fuel_cost(courier) | _returning[courier] then iterate
+          if _role[courier] = "scout" & _site_flags[origin_system] & \_survey_known[(courier - 1) * 8 + origin_system] then do
+            if \_urgent_courier_policy | _p_attention[record] = "routine" then iterate
+          end
+          if _courier_destination[courier] \= 0 & _courier_destination[courier] \= _p_route[record] then iterate
+          if carrier_count(courier) >= courier_capacity(courier) then iterate
+          _c_status[copy] = "relay"; _c_next[copy] = courier; _c_requested[copy] = _tick; _c_due[copy] = _tick + 1
+          leave
         end
-        if _courier_destination[courier] \= 0 & _courier_destination[courier] \= _p_route[record] then iterate
-        if carrier_count(courier) >= 4 then iterate
-        _c_status[copy] = "relay"; _c_next[copy] = courier; _c_requested[copy] = _tick; _c_due[copy] = _tick + 1
-        leave
+        if _c_status[copy] = "relay" then leave
       end
     end
     do courier = 1 to _ship_count
-        if _role[courier] \= "scout" then iterate
+      if wordpos(_role[courier], "scout packet") = 0 then iterate
       held = 0
       do copy = 1 to _copy_count
         if _c_holder[copy] = courier & wordpos(_c_status[copy], "delivered lost") = 0 & _p_route[_c_message[copy]] = _courier_destination[courier] then held = held + 1
@@ -2529,13 +2574,14 @@ frontier_campaign: class
         if _system[courier] = home_slot(_side[courier]) then do
           _courier_pause[courier] = 2; _returning[courier] = 1
         end
+        else if _role[courier] = "packet" then _returning[courier] = 1
       end
     end
     return 1
 
   monitor_slot: method = .int
     arg target = .int
-    if target < 13 | target > _contact_count then return 0
+    if target <= monitor_base() | target > _contact_count then return 0
     return _monitor_slots[target]
 
   /* An opaque actor-side handle must be present in the current observation.
@@ -2587,7 +2633,7 @@ frontier_campaign: class
       reserve = jsonget(_standing_plan[ship], "ammunition_reserve") as .int
       threshold = jsonget(_standing_plan[ship], "preservation_threshold") as .int
     end
-    returning = _returning[ship] | _endurance[ship] <= 8 | _damage[ship] >= threshold | (_role[ship] = "transport" & _cargo[ship] > 0)
+    returning = _returning[ship] | _endurance[ship] <= 8 | _damage[ship] >= threshold | (_role[ship] = "transport" & _cargo[ship] > 0) | (_role[ship] = "auxiliary" & _supply_fuel[ship] = 0 & _supply_ammo[ship] = 0)
     course = "hold"; posture = "scan"; destination = 0; target = 0
     if returning then goal = home_slot(_side[ship])
     if _courier_destination[ship] > 0 then goal = _courier_destination[ship]
@@ -2596,7 +2642,7 @@ frontier_campaign: class
         if _zone[ship] > 1 then course = "inward"
       end
       else if _zone[ship] < 3 then course = "outward"
-      else if _fuel[ship] > 0 then do
+      else if _fuel[ship] >= jump_fuel_cost(ship) then do
         next_system = frontier_standing_next_hop(_route_table, _system_ids, _system_count, _system[ship], goal)
         if next_system > 0 then do
           course = "jump"; destination = system_id(next_system)
@@ -2623,7 +2669,7 @@ frontier_campaign: class
     if action = "" then return
     threshold = 1
     if _standing_plan[ship] \= '{}' then threshold = jsonget(_standing_plan[ship], "preservation_threshold") as .int
-    if _endurance[ship] <= 8 | _damage[ship] >= threshold | (_role[ship] = "transport" & _cargo[ship] > 0) then _returning[ship] = 1
+    if _endurance[ship] <= 8 | _damage[ship] >= threshold | (_role[ship] = "transport" & _cargo[ship] > 0) | (_role[ship] = "auxiliary" & _supply_fuel[ship] = 0 & _supply_ammo[ship] = 0) then _returning[ship] = 1
     if _courier_pause[ship] > 0 then _courier_pause[ship] = _courier_pause[ship] - 1
     _course[ship] = jsonget(action, "course"); _posture[ship] = jsonget(action, "posture")
     _action_destination[ship] = system_slot(jsonget(action, "destination") as .int)
@@ -2658,9 +2704,9 @@ frontier_campaign: class
       end
       _override[ship] = 0
       if _course[ship] = "jump" then do
-        if _fuel[ship] > 0 & _zone[ship] = 3 then do
-          _fuel[ship] = _fuel[ship] - 1; _jump_to[ship] = _action_destination[ship]
-          _jump[ship] = route_ticks_at(_system[ship], _jump_to[ship])
+        if _fuel[ship] >= jump_fuel_cost(ship) & _zone[ship] = 3 then do
+          _fuel[ship] = _fuel[ship] - jump_fuel_cost(ship); _jump_to[ship] = _action_destination[ship]
+          _jump[ship] = jump_duration(ship, _system[ship], _jump_to[ship])
           call event(ship + 6, ship, "jump_departure", "Jump toward " || system_name_at(_jump_to[ship]), "Fuel charge consumed", 0, _jump_to[ship])
           do copy = 1 to _copy_count
             if _c_holder[copy] \= ship | wordpos(_c_status[copy], "delivered lost") > 0 then iterate
@@ -2724,6 +2770,7 @@ frontier_campaign: class
     do slot = 1 to 16
       if monitor_incoming[slot] > 0 then _monitor_damage[slot] = min(3, _monitor_damage[slot] + monitor_incoming[slot])
     end
+    call auxiliary_supply()
     call work_sites()
     call home_logistics()
     do ship = 1 to _ship_count
@@ -2827,6 +2874,31 @@ frontier_campaign: class
     end
     return
 
+  /* A fleet auxiliary can serve one co-located friendly hull each tick.
+   * The transfer happens after combat; home loading uses finite reserves. */
+  auxiliary_supply: method = .void
+    auxiliary = .int; target = .int; fuel = .int; ammo = .int
+    served = .int[]
+    do auxiliary = 1 to _ship_count
+      if _role[auxiliary] \= "auxiliary" | _damage[auxiliary] >= 2 | _jump[auxiliary] > 0 then iterate
+      do target = 1 to _ship_count
+        if target = auxiliary | served[target] | _side[target] \= _side[auxiliary] then iterate
+        if _system[target] \= _system[auxiliary] | _zone[target] \= _zone[auxiliary] | _jump[target] > 0 | _damage[target] >= 3 then iterate
+        fuel = min(1, min(_supply_fuel[auxiliary], max(0, 4 - _fuel[target])))
+        ammo = 0
+        if _role[target] = "flagship" then ammo = min(2, min(_supply_ammo[auxiliary], max(0, 6 - _ammo[target])))
+        if fuel = 0 & ammo = 0 then iterate
+        _supply_fuel[auxiliary] = _supply_fuel[auxiliary] - fuel
+        _supply_ammo[auxiliary] = _supply_ammo[auxiliary] - ammo
+        _fuel[target] = _fuel[target] + fuel; _ammo[target] = _ammo[target] + ammo
+        served[target] = 1
+        call event(auxiliary + 6, auxiliary, "supply_transfer", "Transferred " || fuel || " fuel and " || ammo || " ammunition to " || _name[target] || "; carried stores " || (_supply_fuel[auxiliary] + fuel) || "/" || (_supply_ammo[auxiliary] + ammo) || " to " || _supply_fuel[auxiliary] || "/" || _supply_ammo[auxiliary], "Co-located friendly auxiliary stores", 0, target)
+        call event(target + 6, target, "supply_received", "Received " || fuel || " fuel and " || ammo || " ammunition from " || _name[auxiliary] || "; fuel/ammunition " || (_fuel[target] - fuel) || "/" || (_ammo[target] - ammo) || " to " || _fuel[target] || "/" || _ammo[target], "Co-located friendly auxiliary stores", 0, auxiliary)
+        leave
+      end
+    end
+    return
+
   home_logistics: method = .void
     ship = .int; side = .int
     do ship = 1 to _ship_count
@@ -2837,7 +2909,16 @@ frontier_campaign: class
         call event(ship + 6, ship, "material_delivered", "Delivered " || _cargo[ship] || " catalyst units at home", "Physical transport arrival and unloading", 0, 0)
         _cargo[ship] = 0
       end
-      if _fuel[ship] = 4 & (_role[ship] \= "flagship" | _ammo[ship] = 6) & _damage[ship] = 0 & _endurance[ship] = 40 then do
+      if _role[ship] = "auxiliary" then do
+        loaded_fuel = min(2 - _supply_fuel[ship], _reserve_fuel[side])
+        loaded_ammo = min(4 - _supply_ammo[ship], _reserve_ammo[side])
+        if loaded_fuel > 0 | loaded_ammo > 0 then do
+          _supply_fuel[ship] = _supply_fuel[ship] + loaded_fuel; _reserve_fuel[side] = _reserve_fuel[side] - loaded_fuel
+          _supply_ammo[ship] = _supply_ammo[ship] + loaded_ammo; _reserve_ammo[side] = _reserve_ammo[side] - loaded_ammo
+          call event(ship + 6, ship, "supply_loaded", "Loaded " || loaded_fuel || " fuel and " || loaded_ammo || " ammunition from home stocks; carried stores " || (_supply_fuel[ship] - loaded_fuel) || "/" || (_supply_ammo[ship] - loaded_ammo) || " to " || _supply_fuel[ship] || "/" || _supply_ammo[ship], "Finite home reserve loading", 0, 0)
+        end
+      end
+      if _fuel[ship] = 4 & (_role[ship] \= "flagship" | _ammo[ship] = 6) & _damage[ship] = 0 & _endurance[ship] = endurance_cap(ship) then do
         _returning[ship] = 0
         iterate
       end
@@ -2853,8 +2934,8 @@ frontier_campaign: class
       if _damage[ship] > 0 & _reserve_repair[side] > 0 then do
         _damage[ship] = _damage[ship] - 1; _reserve_repair[side] = _reserve_repair[side] - 1
       end
-      if _endurance[ship] < 40 & _reserve_refit[side] > 0 then do
-        _endurance[ship] = 40; _reserve_refit[side] = _reserve_refit[side] - 1
+      if _endurance[ship] < endurance_cap(ship) & _reserve_refit[side] > 0 then do
+        _endurance[ship] = endurance_cap(ship); _reserve_refit[side] = _reserve_refit[side] - 1
       end
       call event(ship + 6, ship, "refit", "Completed bounded home refit step", "Finite home fuel, ammunition, repair and refit stocks", 0, 0)
       if _damage[ship] = 0 & _fuel[ship] >= 2 & _cargo[ship] = 0 & _endurance[ship] > 8 then _returning[ship] = 0
@@ -2867,7 +2948,7 @@ frontier_campaign: class
       if \available(ship + 6) then iterate
       site = _system[ship]
       hostile = hostile_signature(ship)
-      signature = site || "/" || _damage[ship] || "/" || _cargo[ship] || "/" || _rig[ship] || "/" || _kit[ship] || "/" || jsonget(site_record(ship + 6, site), "yield") || "/" || jsonget(local_site(ship), "mine") || "/" || jsonget(local_site(ship), "monitor_active") || "/" || hostile
+      signature = site || "/" || _fuel[ship] || "/" || _ammo[ship] || "/" || _supply_fuel[ship] || "/" || _supply_ammo[ship] || "/" || _damage[ship] || "/" || _cargo[ship] || "/" || _rig[ship] || "/" || _kit[ship] || "/" || jsonget(site_record(ship + 6, site), "yield") || "/" || jsonget(local_site(ship), "mine") || "/" || jsonget(local_site(ship), "monitor_active") || "/" || hostile
       if signature = _last_report[ship] & _tick % 12 \= 0 then iterate
       _last_report[ship] = signature
       body = _name[ship] || " status at " || system_name_at(site) || ", damage " || _damage[ship] || ", cargo " || _cargo[ship]
@@ -2908,7 +2989,7 @@ frontier_campaign: class
       target = _e_target[index]
       if wordpos(_e_kind[index], "fire captain_decision captain_deviation directive_decision") > 0 then do
         if target >= 1 & target <= _ship_count then target = _ship_ids[target]
-        else if target >= 13 & target <= _contact_count then target = _monitor_ids[_monitor_slots[target]]
+        else if target > monitor_base() & target <= _contact_count then target = _monitor_ids[_monitor_slots[target]]
       end
       else if _e_kind[index] = "jump_departure" then target = system_id(target)
       result = result || '{"id":' || index || ',"tick":' || _e_tick[index] || ',"kind":' || jsonquote(_e_kind[index])
