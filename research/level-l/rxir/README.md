@@ -5,6 +5,23 @@ a native MLIR pipeline and then reuses their RXAS selectors. The authoritative
 scope, acceptance and widening order remain in the
 [toolchain plan](../toolchain/PLAN.md#selected-increment--native-rxir-end-to-end-poc).
 
+The selected Level L delivery strategy retains basic Level B capabilities
+without LLVM and offers optional native acceleration and additional native-only
+capabilities. Feature/performance parity across the two paths is not required.
+The next priority is an optional RXPA provider containing statically linked
+LLVM/MLIR components and their required native dependencies, so end users need
+no LLVM installation. Its public interface will be CREXX-owned and versioned,
+with capability discovery, opaque owners and bulk operations. Baseline images
+must not eagerly import that optional provider. Static embedding of the same
+provider is a separate packaging form.
+
+That provider has not yet been implemented. The present development executable
+links installed LLVM/MLIR shared libraries. The provider package must carry the
+licenses and applicable notices for its exact linked closure; the independent
+MIT core retains its license. The [LLVM licensing policy](https://llvm.org/docs/DeveloperPolicy.html#copyright-license-and-patents)
+and the selected release's LLVM/MLIR and third-party license files own those
+terms. Distributions embedding the provider carry those notices as well.
+
 The first path exchanges the existing lossless LLIR version-2 binary image.
 It preserves the registered schema, source bytes, origins, control records and
 result identities. The native representation stays alive across its passes.

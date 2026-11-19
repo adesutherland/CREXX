@@ -10,6 +10,45 @@ its optimisation passes. Establish useful transformation, correct execution
 and inclusive boundary cost before widening the admitted language surface.
 Existing compiler/toolchain acceptance remains open at its original scope.
 
+**Selected delivery strategy — Level B baseline and optional native capability.**
+Level L retains a useful Level B implementation that operates without the LLVM
+provider. Native LLVM/MLIR services accelerate supported shared capabilities
+and may supply additional capabilities that require the provider. Full feature
+or performance parity is not required between the two implementations. Share
+the semantic catalogue, IR contracts and independent correctness tests; state
+each backend's admitted capabilities explicitly. If dual maintenance becomes
+impractical, consider retiring individual pure-B capabilities with Adrian;
+there is no approval to remove the whole baseline by this decision.
+
+**Next priority — self-contained native provider packaging.** Package the
+selected LLVM/MLIR libraries statically inside an optional RXPA provider so
+ordinary users do not install LLVM. A loadable `.rxplugin` can contain those
+static libraries; the same provider may also have a static embedding form.
+Keep upstream C++/MLIR APIs private behind a versioned CREXX C/RXPA surface,
+opaque session handles and bulk operations. Keep LLVM imports/dependencies
+out of the baseline Level B image and load the adapter when selected. An
+explicitly requested unavailable capability reports its absence; automatic
+selection must not silently start an impractical Level B substitute.
+
+Pin and minimise the LLVM/MLIR component closure, including transitive native
+dependencies. Acceptance requires execution without an external LLVM/MLIR
+installation and inspection for external toolchain library paths. Keep
+capability discovery, cleanup and failed-load/publication behavior explicit.
+This packaging step precedes further adapter expansion; the relative order of
+the research, main-compiler and RXAS adapters below is retained. The existing
+PoC executable still uses installed LLVM/MLIR shared libraries and is not the
+self-contained provider.
+
+Keep the licensing inventory with that provider and its exact dependency
+closure. LLVM/MLIR use Apache-2.0 WITH LLVM-exception, with legacy/third-party
+terms where applicable. Ship the required license, copyright and applicable
+NOTICE/attributions with distributions containing the provider. This does not
+relicense the independent MIT core. If embedded statically into a VM or tool,
+that executable's distribution must carry the included components' notices.
+The compilation exception is not a reason to omit notices for deliberately
+bundled LLVM libraries. Inspect the selected release/component licenses before
+delivery; avoid copying LLVM implementation into the Level B/core boundary.
+
 **Selected order.** (1) Research-compiler end-to-end PoC, widened together with
 Adrian, with signal/condition behavior tested early. (3) An optional main
 compiler RXIR backend, disabling that compiler's existing optional
@@ -36,11 +75,13 @@ early signal criterion or establish llrxas throughput feasibility.
 | **RXIR-AC03 — cost and code evidence** | Inspect representative output against handwritten targets. Report preparation separately from native import, optimisation, export, final assembly and execution; use ordinary Release for elapsed comparisons. State admitted scope and remaining scaling risks. **Done for the first local path:** source/RXAS review and ordinary Release phase observations are complete. Existing selectors retain temporary transport and the C selection cost; this is no representative llrxas throughput result. |
 | **RXIR-AC04 — successive adapters** | After the first PoC, select bounded widening with Adrian. Add the main compiler path with existing optional optimisations disabled before RXAS import. Reuse the same native owner and required semantic contracts. **Open; later steps.** |
 | **RXIR-AC05 — post-PoC housekeeping** | After the PoC, consolidate owning contracts and the selected architecture, remove superseded proposals and disposable scaffolding after checking references, retain independent fixtures and useful baseline controls, and commit reviewed paths. No new plan or run archive. **First consolidation complete:** replace competing native-pilot/shortlist narratives with the selected owner, update the owning IR guide and retain the bridge as a named control. Broader post-widening housekeeping remains open. |
+| **RXIR-AC06 — optional self-contained provider** | Baseline Level B capabilities run with the LLVM provider absent. The packaged RXPA provider statically includes its selected LLVM/MLIR closure, exposes versioned capabilities/opaque bulk services, preserves cleanup and refusal behavior, and runs without an external LLVM installation. Included-component licenses/notices travel with its package or embedding executable. **Open; next priority.** |
 
 | Stable step | Dependencies / current status |
 |---|---|
 | **RXIR-STEP01 — native boundary and small source path** | Prepare the optional native dependency/targets, export checked research IR, run a small native transformation and reuse RXAS selection through execution. Serves AC01/03. **Done for the first local path.** |
 | **RXIR-STEP02 — early signal control and review** | Qualify actual condition effects/continuations on the same representation and review emitted code against independent targets. Serves AC02/03; depends on the STEP01 boundary, before broad language growth. **Done for explicit overflow and C condition transport; broader optimisation around conditions remains open.** |
+| **RXIR-STEP06 — self-contained provider** | Separate the optional adapter from baseline imports, wrap the native core behind versioned RXPA capabilities and qualify a statically bundled LLVM/MLIR package on the current development host first. Serves AC06; depends on STEP01/02, precedes further adapter expansion. Broader delivery platforms retain their own later gates. **Open; next priority.** |
 | **RXIR-STEP03 — main compiler adapter** | Select the next bounded surface together, preserving mandatory semantics and disabling existing optional optimisations in this arm. Serves AC04; depends on first PoC evidence. **Open.** |
 | **RXIR-STEP04 — RXAS adapter** | Bring frozen existing workloads into the same owner and measure inclusive all-on assembly cost. Serves AC04 and the existing feasibility criteria; follows STEP03. **Open.** |
 | **RXIR-STEP05 — housekeeping** | Consolidate/remove superseded architecture material and disposable scaffolding after the PoC, preserving open acceptance and baseline controls. Serves AC05. **Initial consolidation done; broader cleanup remains open after widening.** |
@@ -50,8 +91,9 @@ early signal criterion or establish llrxas throughput feasibility.
 **Native RXIR PoC selected.** Adrian rejected continuing the current
 implementation as the route to feasibility and selected the end-to-end path
 above. The alternatives below retain useful design inputs; they do not create
-parallel pilot commitments. RXPA services and specialist VM opcodes remain
-candidates for a later in-process binding, separate from the first PoC boundary.
+parallel pilot commitments. An optional RXPA provider is selected for native
+acceleration after the first PoC boundary. Specialist VM instructions remain
+separate future proposals requiring their own justification and contract.
 The previously proposed operand-scan tuning experiment is superseded by this
 decision. Qualified repairs and frozen inputs remain available as controls.
 
@@ -290,10 +332,11 @@ and acceptance. Native data-only primitives, a separate RXPA proof-service
 pilot and libFirm are no longer parallel first-step proposals. Existing
 qualified Level L repairs remain baseline controls.
 
-Keep one optimisation owner for the selected representation. A future retained
-native session should import once, retain indexes/analyses, accept batched
-edits and export only at an actual boundary. RXPA can bind its ordinary C/C++
-API to Level L; generated LLVM code can call that core directly. Queue updates,
+Share semantic contracts and independent tests across capability backends;
+each backend owns its admitted algorithms. A retained native session should
+import once, retain indexes/analyses, accept batched edits and export only at an
+actual boundary. The selected RXPA provider binds its ordinary C/C++ API to
+Level L; generated LLVM code can call that core directly. Queue updates,
 worklists, lattice merges and traversals stay inside the native call. A new
 specialist instruction requires a separately justified register-integration
 benefit and a precise effects, alias, failure and interruption contract.
