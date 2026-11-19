@@ -1211,6 +1211,20 @@ provenance remain separate descriptive duties. Executable TRACE configuration
 and TRACE VALUE evaluation, explicit program I/O and real user-handler effects
 retain their ordinary semantics.
 
+Runtime diagnostic metadata associates an emitted instruction address with
+source information (including lookup from a preceding source anchor), or a
+register with a variable name. Optimisation may remove or combine instructions
+and values, so these associations may be partial. Reuse the transformation's
+existing origin/relocation information for a reasonable source mapping; where
+an association is lost, omit it or report unknown. A known coordinate must be
+valid, and a reused register must not be advertised as an eliminated variable's
+value. Exact correspondence with the unoptimised instruction or value sequence
+is not required. Diagnostic correspondence alone must never retain executable
+work, introduce liveness or lifetime demands, or require additional semantic
+solving. This allowance concerns diagnostic mappings, not executable TRACE or
+SIGNAL effects, semantic source-text operations, or executable range/control
+metadata.
+
 For rich text input, the `current` and `ssa` engines admit ordinary
 register-sourced diagnostic events directly at the reader. After grammar,
 placement, field and register-bound checks, these events create neither a

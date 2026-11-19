@@ -104,6 +104,17 @@ weakening stable program semantics or changing the ISA.
    actual risk; reuse maintained controls/hand targets under the existing
    lifecycle.
 
+10. **Diagnostic mappings are descriptive.** Runtime instruction-address to
+    source and register-to-variable mappings may be partial after optimisation.
+    Use existing transformation mappings for a reasonable source association;
+    omit a lost value/name association or report unknown. Do not preserve work,
+    registers or lifetimes, or add semantic proof machinery, solely to maintain
+    unoptimised diagnostic correspondence. Known associations must not advertise
+    stale values in reused registers. Executable TRACE expressions/settings,
+    actual SIGNAL/control effects and semantic source operations retain their
+    ordinary duties. The owning contract is
+    [Diagnostic TRACE and optimization](langtools/doc/rxas-design.md#diagnostic-trace-and-optimization).
+
 ## Checkout, branches and release status
 
 Use the existing synchronized `develop` checkout for ordinary development,

@@ -25,23 +25,62 @@ codec experiment. No new public format, ISA, language or ABI is selected here.
 
 Source/TRACE information supplies runtime tracing, debugging and source-line
 lookup. Preserve those duties throughout transformation and final publication.
+Diagnostic PC-to-source and register-to-name associations may be partial after
+optimisation: reuse available origin/relocation information, otherwise omit the
+association or report unknown. A reasonable source mapping does not require
+exact unoptimised correspondence, retained computations or new semantic proofs;
+never advertise a stale value through a reused register. Executable TRACE,
+SIGNAL and semantic source operations retain their ordinary effects. The
+[RXAS design contract](../../../langtools/doc/rxas-design.md#diagnostic-trace-and-optimization)
+owns this distinction.
 The suggested compact representation with directly indexed side structures is
 an **evaluation hypothesis**, not an approved representation or implementation.
 Do not infer redundancy from record volume or absence of executed TRACE events.
+
+## Current approved increment
+
+Adrian approved working through LP-03 TRACE/source evaluation, the remaining
+LP-02 LOAD/resize failure qualification, and LP-09 census overflow diagnosis,
+in that order. Evaluate alternatives before edits, preserve runtime behavior,
+and measure each selected fix separately. The selected native repairs are
+qualified on the development host, including the positive module-name cache.
+Further runtime procedure-cache work is parked as an unqualified prototype;
+the current review checks for excess analysis-side TRACE/SIGNAL obligations.
+A pipeline-wide compact representation or
+sidecar remains an unselected option; runtime lookup indexes reuse existing rows.
+Use focused maintained controls and ordinary Release comparisons, retaining
+broader initiative acceptance. Gen1 remains cancelled.
+
+The active TRACE control exposes a material runtime metadata-search cost.
+Ordinary native sampling identifies METALOADDATA's canonical prefix traversal,
+separately from required result materialisation. Reliable census diagnosis is
+therefore a supporting dependency of the TRACE review rather than a reason to
+stop it. Its registered-address reuse reproducer fails before the repair and
+passes afterwards; the real C fixture again produces complete profile views.
+
+**LP-09 checkpoint:** initialise all census-visible fields before the first
+possible registered-address snapshot in `value_init`. **Duty:** preserve the
+ordinary empty-value state, live-value/reset observations, payload cleanup and
+counter saturation for genuine overflow. **Weakest fact:** fresh raw storage
+has no valid lengths or object type until initialised; census entries are keyed
+by reusable address. **Excluded work:** no overflow suppression, counter reset,
+private value layout or synthetic replacement measurement. **Independent
+target:** poisoned scalar backing at a registered address with a separate live
+one-byte binary, followed by exact sane current/peak totals and cleanup.
 
 ## Selected priorities
 
 | ID | Item and owner | Disposition / next bounded action |
 |---|---|---|
 | **LP-01** | Metadata traversal — `llbinmeta` | **First local increment qualified.** One lazy source-ordered directory serves callable and supported field kinds, with legacy comparisons/error order and query folding at its first original comparison. The unchanged C fixture and malformed/ownership/budget controls pass. Repeated FUNC-name projection and typed-selector cache writeback remain later measured options. |
-| **LP-02** | Opcode failure precision — native catalogue and shared transfer projection | **Bounded review and BGETU8 repair qualified.** Binary LOAD, BGETU8 and resize are reviewed from VM behavior through failure-write projection to the optional edit. BGETU8's canonical descriptors now enable the isolated direct-read control; LOAD/resize retain reviewed partial-write boundaries and require focused failure qualification before changes. Do not add a new solver around coarse contracts. |
-| **LP-03** | Source/TRACE representation and production — compiler, IR/target and runtime metadata owners | **Evaluate.** Map existing storage/indexes and required consumers, audit demonstrated duplication, and assess compact stable IDs plus indexed side structures through final emission. Include remapping, ordering, lifetime, error/TRACE observations and executable inline metadata. Measure a bounded prototype only after a design is selected. |
+| **LP-02** | Opcode failure precision — native catalogue and shared transfer projection | **Selected repairs locally qualified.** BGETU8 has before-write range failure; LOAD and resize have destination-only partial-failure descriptors, qualified reference/native retirement and ordinary-buffer failure states. Resize capacity rounding refuses before allocation. Clear-only failure precision remains a named limit; do not add a private solver around it. |
+| **LP-03** | Source/TRACE representation and production — compiler, IR/target and runtime metadata owners | **Evaluation and selected local repairs qualified.** Source-line spans remove avoidable whole-source VALUE copies, with neutral bounded elapsed results. A module-owned sparse canonical address/source index removes measured runtime prefix scans while preserving output, ordering, clear anchors, ownership and fallback. Remaining boxed metadata/module-list projection and Rexx backward-PC queries need separate measured follow-through; a pipeline-wide compact representation is not selected. |
 | **LP-04** | Bulk decoding/admission — existing native RXBIN owner and RXPA boundary | **Bounded experiment.** Reuse the native codec and compare inclusive admission with the Level B path on identical provider files. Include ownership, malformed input, cleanup and boundary overhead. No duplicate codec or LLVM dependency is required for this experiment. |
 | **LP-05** | Repeated field decoding/validation — shared IR and target owners | **Roadmap.** At a measured consumer, reuse a compact projection or successful validation tied to the exact owner/revision. Preserve raw/foreign-owner fallback and first required errors. Avoid commissioning a complete storage rewrite first. |
 | **LP-06** | Rebuilding facts after local edits — shared analysis owners | **Roadmap; designed, unimplemented.** Select one analysis and consumer. Recompute changed procedures/dependencies, retain surviving mappings and use fresh analysis when dependencies are unknown. Passing the graph alone does not preserve analyses. |
 | **LP-07** | Repeated pipeline work — frontend, selector and rich/physical boundary | **Roadmap.** Measure contract reconstruction, sizing versus emission, and text formatting/reparse separately. Remove one material duplication through a shared plan or retained typed owner; preserve validation, recovery and explicit text interfaces. |
 | **LP-08** | Optional optimisation effort — optimisation owner | **Roadmap.** Bound optional effort and publish only validated completed work. Mandatory validation/publication remain binding. Compare total compilation cost with generated-program benefit; effort limits do not repair pathological algorithms. |
-| **LP-09** | Diagnostic attribution — profiler and `llrxaswarn` | **Small capability backlog; census limitation reproduced.** The LP-01 C counts run reports live binary-length census saturation and global degraded views; exclude it from complete-count/byte claims. Capture the first overflow counter/caller and value snapshot before choosing a repair. Ordinary correctness/timing remain separate. Add site/component copy attribution when useful. PW003 covers repeated large named literals; direct/unnamed literals remain a limitation. No blanket warning-completion objective. |
+| **LP-09** | Diagnostic attribution — profiler and `llrxaswarn` | **Census repair locally qualified; small capability backlog remains.** Raw reused addresses were sampled before lengths/object type were initialised. The deterministic lifecycle reproducer and real C profile now pass without suppressing overflow; the earlier degraded run remains excluded. Add site/component copy attribution when useful. PW003 covers repeated large named literals; direct/unnamed literals and native helper algorithms remain outside that RXAS hint. No blanket warning-completion objective. |
 
 ## LP-01 implementation checkpoint
 
@@ -76,10 +115,22 @@ local VALUE catalogue writeback limitation remains an unselected follow-up.
 Binary LOAD releases a destination reference before reserving storage; LOAD and
 resize can retire native/binary payload before allocation failure. They cannot
 be described as universally failing before writes. Resize preserves reference
-payload and is not a generic scalar setter. Complete its callback inventory and
-qualify partial retirement with focused failure injection before selecting a fix.
+payload and is not a generic scalar setter. Its callback inventory and partial
+retirement are now qualified with focused deterministic allocation failures.
 The current coarse write-versus-clear representation may still prevent ownership
 certificates after truthful failure-mask narrowing.
+
+**Approved follow-through checkpoint:** qualify binary LOAD and resize partial
+failure using the existing native value harness's deterministic allocation
+seams, then narrow only truthful shared descriptors. **Duty:** retain reference
+release versus preservation, once-only native retirement, ordinary-buffer
+failure state, actual signals and selected continuations. **Weakest fact:**
+the existing helper's mutation order, not a new path solver. **Excluded work:**
+no failure-clear schema, opcode-family sweep or platform matrix. **Independent
+target:** explicit before/after I/S/B/R/N, flags/identity and cleanup-count
+expectations; negative resize still writes nothing. A present-host capacity
+rounding reproducer must refuse before any zero-sized allocator call; it does
+not qualify a 32-bit product.
 
 **First selected edit:** BGETU8 register form's canonical read/result/failure
 projections. **Duty:** invalid range raises OUT_OF_RANGE before destination writes;
@@ -104,30 +155,48 @@ Conditional native retirement is source/descriptor-reviewed; these selected
 execution fixtures do not install native payloads.
 The canonical correction removes spurious intrinsic source/resource writes from
 the isolation proof; selected handlers and real destination retirement remain.
-No VM implementation change or all-family performance result follows.
+The BGETU8 increment changed no VM implementation and establishes no all-family
+performance result.
 
-Source review also flags a 32-bit extreme resize-capacity rounding concern.
-It needs a bounded allocator/width reproducer before any cross-platform resize
-claim; no sanitizer finding or platform qualification follows from this review.
+The LOAD/resize follow-through qualifies reference release versus preservation,
+once-only native cleanup, ordinary storage/flags after failed growth and the
+shared descriptor projections. A present-host SIZE_MAX reproducer demonstrated
+capacity rounding to zero before allocation; the shared reserve helper now
+refuses that overflow. This does not qualify a 32-bit product or imply a
+sanitizer finding. No throughput gain or automatic literal-copy deletion is
+claimed from these descriptor/correctness repairs.
 
 ## LP-03 evaluation inputs
+
+**Selected first repair checkpoint:** replace the two whole-source VALUE
+`binsubstr` calls in C source inventory and source-anchor text extraction with
+the existing owned bounded binary span. **Duty:** retain exact physical lines,
+empty lines, CRLF, UTF-8 byte offsets/scalar columns, mapped-source precedence,
+owned results and unchanged emitted/runtime metadata. **Weakest fact:** the
+physical-line scan or checked source index already establishes each range.
+**Excluded work:** no sidecar, new representation, runtime opcode or anchor
+index without a measured consumer. **Independent target:** maintained
+SOURCELINE/TRACE expectations with blank/CRLF/multibyte/EOF boundaries and
+existing SRCMAP controls. Measure each call-site substitution separately.
 
 The current pipeline already has compact source/origin tables and byte pools,
 packed physical records, stable record/anchor indexes, sparse metadata overrides
 and captured payload reuse at final assembly. C selection caches source bytes
 and line indexes. A replacement should first establish what these owners lack.
 
-Three options remain suggestions: add a missing direct map to an existing owner;
+Three options were evaluated: add a missing direct map to an existing owner;
 carry a compact internal diagnostic table keyed by stable operation/source IDs
 and materialise the ordinary runtime form at emission; or index runtime address
-lookups independently. An internal side structure need not be an external file.
+lookups independently. The runtime lookup option is selected below; a broader
+pipeline representation is not. An internal side structure need not be an external file.
 An external sidecar or RXBIN format change requires a separate selection.
 
-Concrete source candidates are repeated VALUE source-line slicing in `llcrxas`,
-forward next-instruction anchor searches in `lltarget.record.addressid`, and
-runtime metadata-chain scans used by tracing, sourceinfo and the debugger.
-Their remaining costs are unmeasured; absence of executed TRACE in the C fixture
-cannot establish their runtime performance.
+The two VALUE source-line slices in `llcrxas` are repaired. Their measured copies
+are small relative to the selected fixtures' remaining work; do not claim a
+material elapsed gain. The forward next-instruction search in
+`lltarget.record.addressid` has no demonstrated production consumer and remains
+parked. Active TRACE, independently from the C compilation control, exposes the
+runtime canonical prefix scans selected below.
 
 Preserve source/clause identities, byte spans, same-address event order,
 body-end anchors, register and final-PC relocation, copied-owner/revision
@@ -137,14 +206,90 @@ The smallest later experiment would project already checked records into a
 request-local compact table and replay final emission, measuring storage,
 visits, remapping and phase cost before selecting a pipeline-wide representation.
 
+**Selected runtime repair checkpoint:** add a private module-owned sparse
+address-to-first-canonical-row directory for METALOADDATA. **Duty:** preserve
+every same-address record in canonical order, exact absence, owned boxed output,
+source/TRACE/debugger observations, module lifetime and allocation-failure
+behavior. **Weakest fact:** a frozen module's admitted, nondecreasing-address
+chain permits binary search over first-row offsets; descending chains retain
+the old search without new rejection or sorting. **Excluded work:** no nearest-
+source semantics, BIF backward-search redesign, metadata compaction, sidecar,
+RXBIN/RXPA format or new public ISA. **Independent target:** canonical linear
+lookup on synthetic ordered/descending chains, same-address types, absence,
+allocator refusal/cleanup and independent modules, plus maintained active TRACE
+values/source and breakpoint ordering.
+
+The status quo's per-query prefix scan is the measured runtime hot path. A sparse
+directory changes setup to O(M), retained storage to O(G), and exact lookup to
+O(log G), followed by the unchanged required O(K + payload) projection. G is the
+number of address groups, M metadata rows and K returned rows. A dense PC map
+would retain space proportional to code size, while a pipeline-wide compact
+diagnostic representation would broaden remapping and publication duties; neither
+is selected. Build after module materialisation and release with its existing
+owner; allocation refusal must fall back rather than create a new product error.
+
+**Selected residual native source lookup:** reuse the same directory's spare
+integer slot for the last SOURCE_STEP offset through each complete address
+group. **Duty:** preserve the native resolver's LAST same-address source,
+including synthetic/cleared anchors, and its independent requirement that any
+source in the canonical prefix belongs to the physical procedure. **Weakest
+fact:** the module and source row kinds are immutable after publication.
+**Excluded work:** no change to Rexx sourceinfo's FIRST-at-address choice,
+generic metadata projection, formatting or a pipeline-wide representation.
+**Independent target:** same-PC last/clear selection, no-source and between/end
+addresses, procedure boundaries, plus descending-chain fallback where an earlier
+in-procedure source exists but the last source has a lower address. Ordered
+lookups use the cached source offset; fallback computes both old scan results
+in one unchanged early-stop traversal. Measure against the first indexed VM.
+
+**Observed cross-event query amplification:** the repaired count
+profile shows repeated procedure-name searches and full module-name snapshots
+before namespace/source filters reject most breakpoints. Event-local VALUE
+contexts cannot retain these facts across events. Existing procedure-enumeration
+opcodes expose different PROC names and no equivalent META_FUNC address/alias
+contract, so they are not drop-in replacements.
+
+**Module-name cache checkpoint:** retain positive module-ID/name results
+in VM-local library globals. **Duty:** preserve owned return values,
+standalone controller isolation, empty names, live latest-module count and
+visibility of newly appended modules; future-ID misses are never cached.
+**Weakest fact:** published module IDs and names are immutable within a VM
+context; loads append and globals are independently owned by that context.
+Controller layout and mutable VALUE state remain unchanged. **Excluded work:** no event VALUE/writeback change,
+new opcode/provider, eager full-PC sweep or namespace-gate reorder.
+**Independent target:** repeated positive names, caller-result mutation,
+independent controllers and a previously missing future ID becoming available.
+The positive module-name cache is locally qualified. No controller affinity
+assumption or cache copying is introduced.
+
+**Parked, unqualified procedure-name cache prototype:** a completed backward search proves
+the exact FIRST alias over its observed interval. Retain disjoint intervals in
+the same VM-local owner, sorted by module/low address, and binary-search once
+per query. Stop a miss at the nearest established lower interval; extend only
+observed coverage. Cap retained rows/names at 256: lookup uses at most nine key
+probes, cold insertion/rotating eviction shifts at most 256 rows, and eviction
+only loses optional reuse. Shift integer name-slot IDs rather than copying
+string payloads through the sorted table. Without eviction each observed cell
+needs one metadata query; eviction forfeits that global amortised bound.
+The original cold scan remains untruncated. A private busy flag sends reentrant
+queries to that raw scanner during updates; nonlocal exit may conservatively
+leave caching bypassed without changing signal delivery/unwind. Initialise
+metadata caches without activating TRACE or reading environment policy.
+**Independent target:** FIRST aliases versus PROC names, empty versus absent
+coverage, forward/backward/gap queries, modules/late load, one cap/eviction
+fixture and a legal nested query. No new ISA, provider or private proof solver.
+The source prototype has not been compiled or tested; its proposed controls do
+not establish qualification. Do not expand it while the analysis-side
+TRACE/SIGNAL scope is under review.
+
 ## Acceptance and execution
 
 | Criterion | Observable completion |
 |---|---|
 | **LP-AC01 — semantics and ownership** | Each selected repair passes independent positive and required-retention/error controls, preserving VALUE/LIVE, source/TRACE, handler, lifetime and publication duties. Update the shared owner rather than a private consumer solver. |
 | **LP-AC02 — metadata indexing** | Queries traverse the relevant kind's rows in original order; setup is lazy and reused, changed catalogues invalidate it, and resource refusal exposes no usable partial directory. The C fixture retains complete output; accounting changes are explained by actual new work/storage. **Done for the bounded local C/metadata increment.** |
-| **LP-AC03 — opcode review** | For each selected opcode, connect actual normal/failure behavior, canonical descriptor, transfer projection and affected optional edit. State whether a contract fix is proven or precision must remain unknown. Selected fixes receive focused failure/continuation and hand-target checks. **Done for the bounded LOAD/BGETU8/resize review and selected BGETU8 repair; LOAD/resize changes remain unselected pending failure qualification.** |
-| **LP-AC04 — TRACE evaluation** | Present the current representation and consumer map, compact/side-structure alternatives, remapping/observation obligations and a measurable experiment. Record selection or rejection explicitly; evaluation alone does not authorize a new format. **Open.** |
+| **LP-AC03 — opcode review** | For each selected opcode, connect actual normal/failure behavior, canonical descriptor, transfer projection and affected optional edit. State whether a contract fix is proven or precision must remain unknown. Selected fixes receive focused failure/continuation and hand-target checks. **Done for the selected BGETU8/LOAD/resize scope; clear-only failure precision and broader platform qualification remain open.** |
+| **LP-AC04 — TRACE evaluation** | Present the current representation and consumer map, compact/side-structure alternatives, remapping/observation obligations and a measurable experiment. Record selection or rejection explicitly; evaluation alone does not authorize a new format. **Done for the bounded evaluation, owned source spans and runtime indexes. Broader representation, projection and platform work remains unselected.** |
 | **LP-AC05 — useful performance** | Use ordinary profiling-off Release, frozen matching inputs/providers/settings and inclusive timing. Confirm complete output/behavior first. Report a scoped comparison and remaining profile; a medium real workload must establish useful optimisation before a full self-build is recommissioned. **Open for the new programme.** |
 | **LP-AC06 — scope and closeout** | Record durable contracts/limits and simple todo/done here; report measurements in conversation, delete diagnostic scratch and commit reviewed paths. Keep broader functional, platform, release and actual SAN obligations in their owning plans. |
 
@@ -153,9 +298,9 @@ visits, remapping and phase cost before selecting a pipeline-wide representation
 2. **LP-STEP02:** implement and qualify LP-01; serves AC01/02/05/06. **Done for
    the local C/metadata increment; broader value criterion remains open.**
 3. **LP-STEP03:** perform LP-02 review and qualify any proven bounded repairs;
-   serves AC01/03/06, after STEP02. **Done for the bounded review and BGETU8 repair.**
+   serves AC01/03/06, after STEP02. **Done for the bounded review and selected BGETU8/LOAD/resize repairs.**
 4. **LP-STEP04:** present LP-03 evaluation; later work follows the selected
-   priorities and measured residual costs. **Open.**
+   priorities and measured residual costs. **Done for the bounded evaluation and selected source/runtime repairs; LP-09 census repair also qualified.**
 
 After a repair, remeasure and review the remaining scoped stages. Promote an
 experiment only when its benefit repays preparation, memory, boundary and
