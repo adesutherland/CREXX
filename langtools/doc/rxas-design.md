@@ -2152,7 +2152,21 @@ The stopped inliner2 experiment's request/CLI integration is closed research,
 not an active baseline tool or a completed general inlining capability. Its
 separate boundary belongs to the [research architecture](../../research/level-l/toolchain/doc/inlining.md).
 Component forwarding may project a typed read through a whole COPY when its
-exact source component and destination snapshot remain stable. The complete
+exact source component and destination snapshot remain stable. The current
+engine applies the same matching-component rule to binary snapshots: a quiet
+`BCOPY` between resource-isolated owned roots can feed `BCHECKRANGE`/`BSLICE`
+directly from the stable original binary component, while retaining range
+validation, ordering and a separate owned slice result. Ordinary dead cleanup
+then removes a snapshot with no remaining observation or lifetime duty.
+The maintained `target-bounded-read` client and
+its independent `bounded-read/expected.rxas` witness require that useful
+positive shape and retain capture after source writes or a selected resuming
+handler. Its positive source has an entry-prefix reset and a checked B-only
+producer. A literal binary LOAD and later BGETU8 remain a conservative control:
+their current unknown intrinsic-failure writes do not prove resource isolation,
+so the capture remains. This does not turn ordinary VALUE BIF calls into borrows.
+The SSA exact-mask route and compact physical I/F/S forwarding do not establish this
+binary rule; their wider coverage remains unqualified. The complete
 COPY stays until ordinary all-output liveness/ownership or whole-result
 coalescing proves its removal. Before that terminal batch, the frozen owner supplies binding
 arrival/retirement eligibility. Mark every coalesced source and actual,

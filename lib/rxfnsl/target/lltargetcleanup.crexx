@@ -1860,6 +1860,16 @@ request: class
     arg whole = 0
     if _ssaready then return ssaforward(whole)
     return currentforward(whole)
+  /** Matching-component reads may bypass an owned full binary snapshot. For
+   * BCHECKRANGE/BSLICE, forward only the binary source read and retain the
+   * checked operation, its order and independent destination. The existing
+   * quiet transport, resource-isolated roots and exact source/snapshot
+   * interval facts below own this rule; ordinary dead cleanup separately
+   * retires an unobserved snapshot.
+   * A source change, including a selected resuming handler, keeps capture.
+   * Unknown failure resource writes also retain capture; a literal binary
+   * setter alone does not establish isolation. This is not borrowing across
+   * an ordinary VALUE BIF call. */
   currentforward: method = .int
     arg whole = 0, wholeonly = 0
     i = .int; j = .int; k = .int; sourceordinal = .int; mask = .int; overlap = .int

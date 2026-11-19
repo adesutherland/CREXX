@@ -125,9 +125,13 @@ second codec. The Level B metadata reader admits sections 3/4 only. These
 boundaries prevent treating the native opaque-C MLIR transport, metadata
 admission and complete RXAS selection as equivalent workloads.
 
-The selected C diagnosis establishes a whole-section-copy amplification at
-VALUE slice arguments in metadata record-padding and name projections. Repeated
-helper/class metadata scans are a separate scaling issue. Graph/protocol,
-sizing/emission, allocation, source mapping, target finishing and teardown were
-also examined. The authoritative plan retains these owners and the unselected
-repair boundary; measurements belong in conversation, not a run archive.
+The selected C diagnosis established whole-section-copy amplification at VALUE
+slice arguments in metadata record-padding and name projections. The reader now
+extracts validated owned spans directly, with the public VALUE helper unchanged.
+The shared current-engine component-forwarding regression retains its resource
+and handler precision boundaries. Compiler span lowering uses a strict check
+before overlap-safe extraction. Repeated helper/class scans and byte-at-a-time
+decompression remain separate costs. Graph/protocol, sizing/emission, allocation,
+source mapping, target finishing and teardown were also reviewed after repair.
+The authoritative plan retains the qualified scope and open feasibility work;
+measurements belong in conversation, not a run archive.

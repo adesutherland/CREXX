@@ -157,14 +157,14 @@ catalog: class
     image = dereference image_ref
     size = <blen>(image)
     if reservework(304) = 0 then return
-    if size < 304 | size > _budget | binsubstr(image,1,8) <> 'cReXx007' as .binary then do
+    if size < 304 | size > _budget | (<at..binary>(0,8) image) <> 'cReXx007' as .binary then do
       call fail('expected bounded RXBIN007 image'); return
     end
     /* rxbin.h RXBIN007_SUPPORTED_FEATURES contains exactly bits 0 through 12. */
     if <at..u32>(8) image <> 64 | <at..u32>(12) image > 8191 | <at..i64>(16) image <> size | <at..u32>(24) image <> 6 | <at..u32>(28) image = 0 | <at..i64>(32) image <> 64 then do
       call fail('invalid RXBIN007 header'); return
     end
-    if bin2x(binsubstr(image,41,24)) <> copies('00',24) then do
+    if bin2x(<at..binary>(40,24) image) <> copies('00',24) then do
       call fail('nonzero reserved header'); return
     end
     previous = 304; expandedtotal = 0
@@ -177,8 +177,10 @@ catalog: class
         call fail('invalid section range or expansion budget'); return
       end
       if workranges(offset - previous,3) = 0 then return
-      if bin2x(binsubstr(image,previous + 1,offset - previous)) <> copies('00',offset - previous) then do
-        call fail('nonzero section padding'); return
+      if offset > previous then do
+        if bin2x(<at..binary>(previous,offset - previous) image) <> copies('00',offset - previous) then do
+          call fail('nonzero section padding'); return
+        end
       end
       expandedtotal = expandedtotal + expanded; previous = offset + stored
       if flags = 0 & stored <> expanded then do
@@ -187,7 +189,8 @@ catalog: class
       if section = 3 | section = 4 then do
         if reservebytes(expanded) = 0 then return
         if reservework(stored) = 0 then return
-        bytes = binsubstr(image,offset + 1,stored)
+        bytes = .binary
+        if stored > 0 then bytes = <at..binary>(offset,stored) image
         if flags = 1 then bytes = expandref(reference bytes,expanded)
         if _error <> '' then return
         if reservework(expanded) = 0 then return
@@ -270,7 +273,7 @@ catalog: class
     extent = <blen>(data)
     magic = 'RXC7'
     if metadata then magic = 'RXD7'
-    if extent < 16 | binsubstr(data,1,4) <> magic as .binary then do
+    if extent < 16 | (<at..binary>(0,4) data) <> magic as .binary then do
       call fail('record section magic'); return
     end
     pools = <at..u32>(8) data; count = <at..u32>(12) data
@@ -299,8 +302,13 @@ catalog: class
       n = _keys[0] + 1; _keys[n] = key; _kind[n] = kind; _start[n] = at + 24; _length[n] = size; _pool[n] = pool
       previous = key; at = at + 24 + size
       padding = (8 - at <mod> 8) <mod> 8
-      if at + padding > extent | bin2x(binsubstr(data,at + 1,padding)) <> copies('00',padding) then do
+      if at + padding > extent then do
         call fail('record padding'); return
+      end
+      if padding > 0 then do
+        if bin2x(<at..binary>(at,padding) data) <> copies('00',padding) then do
+          call fail('record padding'); return
+        end
       end
       at = at + padding
     end
@@ -350,7 +358,8 @@ catalog: class
       _peekerror = 'invalid string payload length'; return ''
     end
     if workranges(length,3) = 0 then return ''
-    result = binsubstr(_constants,start + 17,length) as .string
+    result = ''
+    if length > 0 then result = (<at..binary>(start + 16,length) _constants) as .string
     if pos('00'x as .string,result) > 0 then _peekerror = 'NUL in metadata text'
     return result
   selectedtext: method = .string
@@ -388,7 +397,8 @@ catalog: class
     if extent <> _length[exportindex] - 16 | imported > 1 then return .callable.failed('invalid callable export payload: ' || symbol)
     if <at..u32>(expstart + 4) _constants <> procedureid then return .callable.failed('callable export targets another procedure: ' || symbol)
     if workranges(extent,2) = 0 then return .callable.failed(_error)
-    exportname = binsubstr(_constants,expstart + 17,extent) as .string
+    exportname = ''
+    if extent > 0 then exportname = (<at..binary>(expstart + 16,extent) _constants) as .string
     if local then do
       if validname(exportname) = 0 then return .callable.failed('invalid callable export identity: ' || symbol)
       if fold(exportname) \== fold(symbol) then return .callable.failed('callable export identity mismatch: ' || symbol)
@@ -630,13 +640,13 @@ catalog: class
       if <at..u8>(at) names <> 46 then iterate
       if <blen>(marker) <= <blen>(names) - at then do
         if workranges(<blen>(marker),8) = 0 then return .callable.failed(_error)
-        if bin2x(binsubstr(names,at + 1,<blen>(marker))) == bin2x(marker) then do
+        if bin2x(<at..binary>(at,<blen>(marker)) names) == bin2x(marker) then do
           if at + <blen>(marker) = <blen>(names) then factory_kind = 1
           else if <at..u8>(at + <blen>(marker)) names = 46 then factory_kind = 1
         end
       end
       if reservework(at) = 0 then return .callable.failed(_error)
-      suffix = binsubstr(names,1,at) as .string
+      suffix = (<at..binary>(0,at) names) as .string
       if findkey('B:' || prefix || suffix) > 0 then return .callable.failed('malformed selected ownership: ' || raw.name())
       key = 'H:' || prefix || suffix; position = findkey(key)
       do while samekey(position,key)
@@ -782,7 +792,8 @@ catalog: class
         call fail('invalid export record'); return 0
       end
       if workranges(length,2) = 0 then return 0
-      name = binsubstr(_constants,at + 17,length) as .string
+      name = ''
+      if length > 0 then name = (<at..binary>(at + 16,length) _constants) as .string
       if upper(name) <> upper(symbol) then iterate
       if <at..u32>(at + 8) _constants then return 0
       procedureid = <at..u32>(at + 4) _constants

@@ -10,7 +10,7 @@ its optimisation passes. Establish useful transformation, correct execution
 and inclusive boundary cost before widening the admitted language surface.
 Existing compiler/toolchain acceptance remains open at its original scope.
 
-**Diagnostic bridge — bounded review complete; no performance repairs.** Before native
+**Diagnostic bridge — bounded review and VALUE-slice repair locally qualified.** Before native
 provider packaging or further widening, explain the C frontend/selection cost
 through a diagnostic bridge. Separate process preparation, source admission,
 schema/graph transfer, lossless reload/validation, selector setup/protocols,
@@ -22,8 +22,9 @@ library geometry, actual calls/visits, copied bytes, graph/state dimensions and
 repetition; connect each major cost to the owning algorithm and duty. Compare
 equivalent work explicitly: the native C PoC does no C lowering or runtime
 metadata resolution. Diagnostic instrumentation may observe the selected path
-but must preserve complete output and decisions. Do not fix product code,
-weaken validation or initiate generation builds during this investigation.
+but must preserve complete output and decisions. The diagnostic-only review is
+complete. Adrian selected the whole-section-copy repair and subsequent residual
+profiling; generation builds remain cancelled and validation remains binding.
 
 **Durable causal findings.** The existing `llbinmeta.catalog.recordref` padding
 check passes an entire expanded record section to the VALUE `binsubstr` API
@@ -35,14 +36,61 @@ span. Executed RXAS, exact provider geometry/call counts, complete VM counters
 and ordinary native sampling identify these snapshots as the dominant cost.
 This is distinct from generic graph storage or an exhaustive signal solver.
 Owning surfaces are `langtools/common/llbinmeta.crexx`, the shared VALUE-slice
-contract and compiler call emission. No repair or ABI change is selected.
+contract and compiler call emission.
+
+**VALUE-SLICE-01 — qualified development increment.** The metadata reader uses
+existing strict bounded binary reads at all eleven previously VALUE-sliced
+validated spans. Preserve owned result independence, range/magic/padding,
+string/UTF-8 and selected-record validation, and logical resource accounting.
+Keep public `binsubstr` start/count, clipping, empty-result and VALUE capture
+semantics unchanged. The weakest fact for the authored reader is its existing
+validated owner range; this needs no whole-program signal solver or API change.
+Codify the general snapshot-to-bounded-read opportunity at the shared optimisation
+owner. Any automatic forwarding must establish source stability, complete uses
+and independent result ownership; a read-only callee alone is insufficient.
+Intervening writes, escapes, handler-visible captures and resuming failures retain
+their snapshot duties. Independent handwritten RXAS covers a bounded owned slice
+and retained failure/capture cases. Reuse prepared toolchain inputs; rebuild only
+changed modules and their focused consumers. Compare the unchanged frozen C
+fixture's complete output before ordinary Release timing, then profile and review
+every remaining scoped stage rather than stopping after the copy repair.
+
+The existing shared current-engine matching-component forwarding rule is
+codified by an independent nonempty binary target and maintained regression.
+A resource-isolated owner permits forwarding checked binary reads and ordinary
+dead cleanup removes its unobserved full snapshot. Actual source changes and
+selected resuming handlers retain capture. A separate literal-loaded control
+retains its copy because native `UNKNOWN` failure descriptions project possible
+resource writes onto explicit read operands, defeating the whole-procedure
+isolation certificate. Keep that precision boundary. Review the owning opcode
+failure descriptions against their implementations before expanding proof work;
+do not infer ordinary VALUE-call borrowing from a read-only body.
+
+Focused ownership, malformed-data, exact public accounting, compiler span and
+shared-rule controls pass on the development host, including handwritten RXAS.
+The unchanged frozen C fixture retains complete RXAS and independent runtime
+output under ordinary Release comparison. Complete VM counts, ordinary sampling,
+coarse phase observations and an untruncated warning scan qualify the residual
+review. This closes this increment only; generation/all-on feasibility, broader
+compiler QA, other hosts and native provider delivery remain open.
+
+The independent span witness exposed a native B lowering defect: resizing the
+assignment destination before reading its source breaks overlapping self-slices
+and changes the prior destination before a range failure. The shared
+`OP_BINARY_FOR` lowering now uses the existing strict `BCHECKRANGE` followed by the
+owned, overlap-safe `BSLICE`. Preserve operand evaluation, conversions and cleanup.
+The duty is a strict range signal and independent copied result; the weakest
+fact is the intrinsic's declared byte range, with no alias/path solver. Keep VM
+instruction-level IGNORE/resuming continuation behavior, without inventing
+source-expression atomic recovery. The handwritten owned-span target and a
+focused native compiler regression own the overlap and branch-handler checks.
 
 Each uncached helper lookup also walks all metadata rows and projects callable
 names. Exact-name caching avoids repeated identical lookup requests within a
 selector, but does not remove those first-request full scans. Class-field
 queries perform further scans. Their `helpers * metadata-records` and repeated
-projection costs remain a separate scaling finding, even after any future
-snapshot repair. Native RXBIN admission already uses the single-owned codec
+projection costs remain a separate scaling finding after the snapshot repair.
+Native RXBIN admission already uses the single-owned codec
 and direct record cursors; a broader-work same-file control is available.
 Provider source/TRACE/inline records contribute substantially to catalogue
 admission volume even when runtime TRACE executes no events. Their presence
@@ -60,7 +108,12 @@ sizing repeats selection and resolves additional helpers; its elapsed cost
 must not be attributed wholly to frame arithmetic. Target finishing and
 rendering remain separate. Cold native startup and retained-session/native
 capabilities have no delivery performance qualification here. Post-repair
-residual timings remain unmeasured because repairs are outside this diagnosis.
+residual review confirms byte-at-a-time decompression, linear record validation
+and repeated helper/field catalogue scans as the remaining metadata costs.
+Decompression and admission are nested; sizing includes helper resolution and
+must not be added to those totals. Whole-section copying no longer dominates
+ordinary sampling. Bulk decoding through the existing native codec and indexing
+first-request helper searches are candidate next steps, not selected repairs.
 Keep the standing complete-scope rule in `AGENTS.md`; do not turn the remaining
 minor candidates into an automatic repair queue.
 
@@ -131,12 +184,14 @@ early signal criterion or establish llrxas throughput feasibility.
 | **RXIR-AC05 — post-PoC housekeeping** | After the PoC, consolidate owning contracts and the selected architecture, remove superseded proposals and disposable scaffolding after checking references, retain independent fixtures and useful baseline controls, and commit reviewed paths. No new plan or run archive. **First consolidation complete:** replace competing native-pilot/shortlist narratives with the selected owner, update the owning IR guide and retain the bridge as a named control. Broader post-widening housekeeping remains open. |
 | **RXIR-AC06 — optional self-contained provider** | Baseline Level B capabilities run with the LLVM provider absent. The packaged RXPA provider statically includes its selected LLVM/MLIR closure, exposes versioned capabilities/opaque bulk services, preserves cleanup and refusal behavior, and runs without an external LLVM installation. Included-component licenses/notices travel with its package or embedding executable. **Open; next priority.** |
 | **RXIR-AC07 — explained diagnostic bridge cost** | Reproduce the bounded C path with identical output, partition ordinary elapsed costs, obtain complete scoped instruction/call/allocation evidence, and explain major costs from source algorithms and measured data volumes. Record native/L work comparability, instrumentation limitations and remaining causal gaps. No performance repair is part of this criterion. **Done for the selected C fixture:** matching serial controls, complete counts, ordinary sampling, all scoped phases, native same-file admission and complete warning scans qualify the causal review. No product repair, representative llrxas speedup or broader input/platform completion follows. |
+| **RXIR-AC08 — bounded VALUE-slice repair and residual review** | Remove whole-section slice copies at the metadata reader, codify the general shared optimisation opportunity, preserve independent VALUE results and validation, and qualify focused positive/retained cases against handwritten targets. Rerun the unchanged C fixture with identical complete output, then profile/review all remaining scoped costs. **Done for the bounded local fixture and development host; broader feasibility and delivery remain open.** |
 
 | Stable step | Dependencies / current status |
 |---|---|
 | **RXIR-STEP01 — native boundary and small source path** | Prepare the optional native dependency/targets, export checked research IR, run a small native transformation and reuse RXAS selection through execution. Serves AC01/03. **Done for the first local path.** |
 | **RXIR-STEP02 — early signal control and review** | Qualify actual condition effects/continuations on the same representation and review emitted code against independent targets. Serves AC02/03; depends on the STEP01 boundary, before broad language growth. **Done for explicit overflow and C condition transport; broader optimisation around conditions remains open.** |
-| **RXIR-STEP07 — deep diagnostic bridge** | Add/select noninterfering diagnostic boundaries, reproduce the C stage, profile its costs and quantify the responsible algorithms without repairs. Serves AC07; precedes STEP06. **Done for the selected diagnostic scope; repairs remain unselected.** |
+| **RXIR-STEP07 — deep diagnostic bridge** | Add/select noninterfering diagnostic boundaries, reproduce the C stage, profile its costs and quantify the responsible algorithms without repairs. Serves AC07; precedes STEP06. **Done for the selected diagnostic scope; the separately selected repair is STEP08.** |
+| **RXIR-STEP08 — bounded VALUE-slice repair** | Apply VALUE-SLICE-01 using existing bounded-read and shared proof owners, qualify independent result/validation controls, remeasure the frozen C fixture and explain its residual profile. Serves AC08; precedes STEP06. **Done for this local increment.** |
 | **RXIR-STEP06 — self-contained provider** | Separate the optional adapter from baseline imports, wrap the native core behind versioned RXPA capabilities and qualify a statically bundled LLVM/MLIR package on the current development host first. Serves AC06; depends on STEP01/02, precedes further adapter expansion. Broader delivery platforms retain their own later gates. **Open; next priority.** |
 | **RXIR-STEP03 — main compiler adapter** | Select the next bounded surface together, preserving mandatory semantics and disabling existing optional optimisations in this arm. Serves AC04; depends on first PoC evidence. **Open.** |
 | **RXIR-STEP04 — RXAS adapter** | Bring frozen existing workloads into the same owner and measure inclusive all-on assembly cost. Serves AC04 and the existing feasibility criteria; follows STEP03. **Open.** |

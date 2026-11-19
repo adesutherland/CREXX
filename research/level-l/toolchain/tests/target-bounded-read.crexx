@@ -1,0 +1,132 @@
+/* cREXX License (MIT). Existing current-engine bounded-read forwarding. */
+options levelb
+import llir
+import lltarget
+import lltargetcleanup
+
+check: procedure = .int
+  arg condition = .int, message = .string
+  if condition then return 0
+  say 'FAIL:' message
+  return 1
+one: procedure = .int
+  arg body = .lltarget..bodydraft, name = .string, first = .lltarget..operand, at = .llir..origin
+  fields = .object[]; fields[1] = first as .object
+  return body.emit(name,fields,at)
+two: procedure = .int
+  arg body = .lltarget..bodydraft, name = .string, first = .lltarget..operand, second = .lltarget..operand, at = .llir..origin
+  fields = .object[]; fields[1] = first as .object; fields[2] = second as .object
+  return body.emit(name,fields,at)
+three: procedure = .int
+  arg body = .lltarget..bodydraft, name = .string, first = .lltarget..operand, second = .lltarget..operand, third = .lltarget..operand, at = .llir..origin
+  fields = .object[]; fields[1] = first as .object; fields[2] = second as .object; fields[3] = third as .object
+  return body.emit(name,fields,at)
+
+/** Independent RXAS targets are in bounded-read/expected.rxas. The positive
+ * returns A+B=131 after directly slicing BC from ABCD. A direct owner change
+ * returns X+B=154; a resumed failed range check returns X+D=156. Those slices
+ * must retain captured bytes. The literal-loaded precision control returns
+ * A+B=131 but keeps its snapshot under the current unknown failure contract. */
+runone: procedure = .int
+  arg mode = .int
+  failures = 0; ignored = .int; i = .int; copies = 0; slices = 0; checks = 0
+  sliceinput = -1; sliceoutput = -1; checkinput = -1; value = .lltarget..operand
+  fields = .object[]
+  draft = .lltarget..draft('bounded.read.' || mode,'fixture:bounded.read',0)
+  at = draft.synthetic('owned binary snapshot, checked read and independent slice')
+  body = draft.procedure('main',10,at,'',1)
+  /* Establish entry-prefix resource absence before any unknown setter.
+   * A checked B-only slice creates the isolated source; literal LOAD and
+   * BGETU8 currently have unknown failure writes, even on read operands. */
+  do i = 0 to 9; ignored = one(body,'null',body.reg('r',i),at); end
+  if mode = 2 then ignored = two(body,'sigcall',.lltarget..operand.procedure('handler'),.lltarget..operand.string('OUT_OF_RANGE' as .binary),at)
+  if mode = 3 then ignored = two(body,'load',body.reg('r',8),.lltarget..operand.literal('B','0x41424344' as .binary),at)
+  else do
+    ignored = two(body,'load',body.reg('r',9),.lltarget..operand.literal('B','0x41424344' as .binary),at)
+    ignored = two(body,'load',body.reg('r',2),.lltarget..operand.integer(0),at)
+    ignored = two(body,'load',body.reg('r',3),.lltarget..operand.integer(4),at)
+    assembler setattrs fields,0
+    fields[1] = body.reg('r',8) as .object; fields[2] = body.reg('r',9) as .object
+    fields[3] = body.reg('r',2) as .object; fields[4] = body.reg('r',3) as .object
+    ignored = body.emit('bslice',fields,at)
+  end
+  ignored = two(body,'bcopy',body.reg('r',1),body.reg('r',8),at)
+  start = 1
+  if mode = 2 then start = 3
+  ignored = two(body,'load',body.reg('r',2),.lltarget..operand.integer(start),at)
+  ignored = two(body,'load',body.reg('r',3),.lltarget..operand.integer(2),at)
+  if mode = 1 then do
+    ignored = two(body,'load',body.reg('r',9),.lltarget..operand.literal('B','0x58595A57' as .binary),at)
+    ignored = two(body,'load',body.reg('r',7),.lltarget..operand.integer(0),at)
+    ignored = two(body,'load',body.reg('r',6),.lltarget..operand.integer(4),at)
+    assembler setattrs fields,0
+    fields[1] = body.reg('r',8) as .object; fields[2] = body.reg('r',9) as .object
+    fields[3] = body.reg('r',7) as .object; fields[4] = body.reg('r',6) as .object
+    ignored = body.emit('bslice',fields,at)
+  end
+  ignored = three(body,'bcheckrange',body.reg('r',1),body.reg('r',2),body.reg('r',3),at)
+  fields = .object[]; fields[1] = body.reg('r',4) as .object; fields[2] = body.reg('r',1) as .object
+  fields[3] = body.reg('r',2) as .object; fields[4] = body.reg('r',3) as .object
+  ignored = body.emit('bslice',fields,at)
+  ignored = two(body,'load',body.reg('r',7),.lltarget..operand.integer(0),at)
+  if mode = 3 then ignored = three(body,'bgetu8',body.reg('r',5),body.reg('r',8),body.reg('r',7),at)
+  else do
+    /* Observe the current owner through a separate B-only result, leaving
+     * the owner out of BGETU8's unknown intrinsic failure-write footprint. */
+    ignored = two(body,'load',body.reg('r',3),.lltarget..operand.integer(1),at)
+    assembler setattrs fields,0
+    fields[1] = body.reg('r',5) as .object; fields[2] = body.reg('r',8) as .object
+    fields[3] = body.reg('r',7) as .object; fields[4] = body.reg('r',3) as .object
+    ignored = body.emit('bslice',fields,at)
+    ignored = three(body,'bgetu8',body.reg('r',5),body.reg('r',5),body.reg('r',7),at)
+  end
+  ignored = three(body,'bgetu8',body.reg('r',6),body.reg('r',4),body.reg('r',7),at)
+  ignored = three(body,'iadd',body.reg('r',5),body.reg('r',5),body.reg('r',6),at)
+  ignored = one(body,'ret',body.reg('r',5),at)
+  if mode = 2 then do
+    /* METALINKPREG's index is an interrupted-parent local ordinal. The
+     * selected handler changes only the private owner in main's slot eight. */
+    body = draft.procedure('handler',2,at)
+    ignored = two(body,'load',body.reg('r',0),.lltarget..operand.integer(8),at)
+    ignored = two(body,'metalinkpreg',body.reg('r',1),body.reg('r',0),at)
+    ignored = two(body,'load',body.reg('r',1),.lltarget..operand.literal('B','0x58595A57' as .binary),at)
+    ignored = one(body,'ret',.lltarget..operand.integer(0),at)
+  end
+  source = draft.finish(); affected = .string[]; affected[1] = 'main'
+  failures = failures + check(source.valid(),'bounded-read source validates ' || mode)
+  if source.valid() = 0 then do; say source.error(); return failures; end
+  graph_ref = source.ir(); graph = dereference graph_ref; saved = graph.binary()
+  cleaned = lltargetcleanup..cleanup(reference source,affected,1000000,67108864,1000000,,0,'current','values dead')
+  failures = failures + check(cleaned.status() = 'changed' | cleaned.status() = 'keep','bounded-read cleanup admits ' || mode || ': ' || cleaned.message())
+  if cleaned.status() <> 'changed' & cleaned.status() <> 'keep' then return failures
+  target = cleaned.result(); mainid = target.procedureid('main')
+  failures = failures + check(target.valid(),'bounded-read result validates ' || mode)
+  do i = 1 to target.records()
+    item = target.record(i)
+    if item.kind() <> 'instruction' | item.procedureid() <> mainid then iterate
+    if item.mnemonic() == 'bcopy' then copies = copies + 1
+    if item.mnemonic() == 'bcheckrange' then do
+      checks = checks + 1; value = item.operand(1); checkinput = value.index()
+      failures = failures + check(value.kind() == 'R' & value.bank() == 'r','range retains a register source ' || mode)
+    end
+    value = item.operand(1)
+    if item.mnemonic() == 'bslice' & value.index() = 4 then do
+      slices = slices + 1; value = item.operand(2); sliceinput = value.index()
+      failures = failures + check(value.kind() == 'R' & value.bank() == 'r','slice retains a register source ' || mode)
+      value = item.operand(1); sliceoutput = value.index()
+    end
+  end
+  failures = failures + check(checks = 1 & slices = 1 & sliceoutput = 4,'range check and fresh owned slice survive ' || mode)
+  if mode = 0 then do
+    failures = failures + check(checkinput = 8 & sliceinput = 8,'stable binary component forwards to both checked reads')
+    failures = failures + check(copies = 0,'dead full snapshot disappears after existing current forwarding')
+  end
+  else failures = failures + check(copies = 1 & sliceinput = 1,'source effect or unknown resource ingress retains capture ' || mode || ': copies=' || copies || '/slice.source=' || sliceinput)
+  graph = dereference graph_ref
+  failures = failures + check(graph.binary() = saved,'bounded-read cleanup preserves frozen source ' || mode)
+  return failures
+
+main: procedure = .int
+  failures = runone(0) + runone(1) + runone(2) + runone(3)
+  say 'TARGET_BOUNDED_READ|failures=' || failures
+  return failures
