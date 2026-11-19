@@ -52,11 +52,12 @@ finding is physical typed-copy proof demand, described below. No further
 runtime cache or full generation campaign is selected.
 The first LP-10 demand-order repair is locally qualified on this fixture;
 remaining physical and rich-stage defects are still open, not feasibility proof.
-The next approved sequence is LP-11 compare/branch proof demand, followed by
-LP-12 completed ownership-fact reuse. Preserve supported positive rewrites and
-required observations; measure each repair separately on the same fixture with
-CURRENT/all and physical level 2, then review remaining costs. Reuse ordinary
-prepared Release inputs and focused controls; no full self-build is commissioned.
+LP-11 compare/branch proof demand and LP-12 completed ownership-fact reuse now
+have qualified first local repairs. Supported positive rewrites and required
+observations remain; each repair was measured separately on the same fixture
+with CURRENT/all and physical level 2, followed by a remaining-cost review.
+Reuse ordinary prepared Release inputs and focused controls; medium-workload
+useful performance remains open and no full self-build is commissioned.
 A pipeline-wide compact representation or
 sidecar remains an unselected option; runtime lookup indexes reuse existing rows.
 Use focused maintained controls and ordinary Release comparisons, retaining
@@ -94,7 +95,8 @@ one-byte binary, followed by exact sane current/peak totals and cleanup.
 | **LP-09** | Diagnostic attribution — profiler and `llrxaswarn` | **Census repair locally qualified; small capability backlog remains.** Raw reused addresses were sampled before lengths/object type were initialised. The deterministic lifecycle reproducer and real C profile now pass without suppressing overflow; the earlier degraded run remains excluded. Add site/component copy attribution when useful. PW003 covers repeated large named literals; direct/unnamed literals and native helper algorithms remain outside that RXAS hint. No blanket warning-completion objective. |
 | **LP-10** | Physical copy-proof demand — `llrxaslegacyproof` and shared persistent facts | **First local repair qualified; wider performance open.** Discover the existing nonrewritable implicit-call observation before source-component/global-use demand, using the existing isolation/captured-call facts and the lazy epoch-local structural view below. Reuse the same visibility predicate as the exact use census, including its uncertain windows. Uncertain structural continuity retains the original proof and its valid positive rewrites. Preserve real VALUE/alias/lifetime/handler duties; no frame/coordinate veto or second solver. |
 | **LP-11** | Compare/branch demand — shared physical proof owner | **First local repair qualified; wider performance open.** A lazy coordinate footprint proves the narrow sole-branch-use case before unrelated component resolution. K04 positives and real alias, implicit-call, handler and later-read refusals retain the exact fallback. The unchanged condition fixture no longer requests a global component-use census; its remaining physical cost belongs to point facts and separate families. |
-| **LP-12** | Completed ownership-fact reuse — shared transfer profile | **Approved after LP-11.** Reuse complete exact-profile facts between child-summary refinement and direct inventory. Preserve useful completed unknown facets, provider/lifetime checks, result independence, actual work/storage accounting and recursive/depth precision. Never publish an incomplete or provisional fact as complete. |
+| **LP-12** | Completed ownership-fact reuse — shared transfer profile | **First local repair qualified.** One settled profile retains a completed stable child-refinement fact for lazy independent direct inventory. Useful completed unknown facets, provider/lifetime checks, result independence, resource accounting and recursive/depth precision remain. The same condition fixture confirms one cold construction followed by an actual hit. Cross-edit reuse remains LP-06, not an implemented capability. |
+| **LP-13** | Persistent point-fact amplification — shared `llirssa` owner | **Roadmap; diagnosis not selected as another repair.** Separate new tuple/PHI construction from repeated guarded-update and projection work at constant, NULL and permutation consumers. Target guards are currently evaluated before target-root relevance, including on some cache hits; its CPU contribution is unmeasured. Preserve aliases, real writes and identity-SWAP duties. |
 
 ## LP-10 implementation checkpoint
 
@@ -233,6 +235,17 @@ Per-session caches already exist; edits
 create fresh epochs and lose their resolved facts. Cross-epoch reuse remains
 LP-06, not an assumed implementation or authority to reuse stale facts.
 
+LP-13 is the next bounded physical diagnostic candidate. The remaining few
+public storage/component/constant/presence queries can expand predecessor
+tuples, joins, guarded updates and COPY sources. Shared component cache hits
+also recheck update/clobber guards; outer guard projections use fresh
+generations to avoid stale provisional results. The source evaluates some
+target guards before establishing target-root relevance. Measure tuple/PHI
+creation, parent/join visits and guard/projection visits separately before
+changing that order. Aggregate public query totals do not distinguish constant
+projection from resource-absence checks or establish their CPU shares; hash
+collisions are not demonstrated.
+
 Permutation searches and aggregate-copy preparation are separate residual costs.
 K01 resolves storage before its later matching-SWAP search and reachable
 observation slice. A CALL receiver is a concrete required observation; distinguish
@@ -251,15 +264,19 @@ remain material consumers; point solving and carrier-metadata scans do not
 explain that stage. Owned-tree construction includes residual completeness
 checks, checked reference/action projection, linear selector lookup and
 alias/payload/COPY closure. Nested returned-ownership summaries are distinct
-from the direct procedure cache. Bounded capture confirms that child-summary
-preparation builds the larger procedure's full ownership fact, retains only
-scalar flags, then discards it; direct inventory later constructs that fact
-again. Closure convergence does not dominate this fixture. A shared completed-fact
-reuse point is an LP-06 candidate, preserving exact profile/provider ownership,
-independent owned results, persistent-storage accounting and recursion/depth
-precision. Completed `unknown` facts retain useful facets; distinguish them
-from provisional summaries and failed construction rather than adding a blanket
-unknown veto. No rich-stage repair is selected by the LP-10 physical change.
+from the direct procedure cache. Child-summary preparation previously discarded
+the larger procedure's full ownership fact after retaining scalar flags; direct
+inventory then constructed it again. LP-12 now retains that completed stable
+child value and admits an independent snapshot at the lazy direct query.
+Bounded route observation confirms one full construction followed by a hit,
+with unchanged complete rich text, physical bytecode and ordinary/observed
+public accounting. The dedicated graph fixture qualifies complete unknowns,
+strict/advisory admission, lazy and independent receipts, failed-first retry,
+source replacement and recursive/depth provenance. Generated RXAS confirms
+borrowed validation, admission before the sole whole-fact COPY, receipt rebinding
+and real MOVE publication. Initial structural construction remains material;
+closure convergence does not dominate this fixture. This is same-profile reuse,
+not preservation across transformations or a completed LP-06 programme.
 
 Before physical optimisation, provider metadata still exposes scalar LZSS
 expansion, hex-string construction for zero-padding checks, binary searches for
@@ -508,7 +525,9 @@ TRACE/SIGNAL scope is under review.
    and bounded profile.** Wider AC05 remains open.
 7. **LP-STEP07:** after STEP06, implement and qualify LP-12 with complete-fact,
    recursion, stale-owner and resource controls, measure its rich-stage saving
-   separately, and review the inclusive pipeline; serves AC01/05/06. **Open.**
+   separately, and review the inclusive pipeline; serves AC01/05/06. **Done for
+   the bounded local repair and remaining-cost review.** Broader AC05, platform
+   and initiative acceptance remain open.
 
 After a repair, remeasure and review the remaining scoped stages. Promote an
 experiment only when its benefit repays preparation, memory, boundary and

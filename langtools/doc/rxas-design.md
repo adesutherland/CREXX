@@ -2188,6 +2188,38 @@ private P as data cannot borrow another caller's defaults. The existing coarse
 effect ledger reports passive `accountedwork()` / `accountedbytes()` without
 constructing its ownership inventory. Success, unknown and refusal debit the
 same profile allowance; no incomplete membership or extra budget is published.
+
+One settled transfer profile may retain the last completed child-refinement
+ownership fact that would otherwise be discarded. Publication moves that private
+value after all return/outward facets and construction charges have been consumed;
+direct inventories remain with their existing flow owner. Retention and lookup
+require a sealed, successful profile outside context construction. An exact
+profile reference, identity, function and the existing provider-validity checks
+qualify reuse; a copied profile does not inherit permission from equal numeric
+identities. Complete `unknown` facts retain their useful per-root facets.
+
+An `ownedtreeeffects` result remains an unprepared VALUE receipt even when the
+slot is warm. Its first real query may admit one independent whole snapshot into
+the persistent receiver. The retained receipt is never mutated or returned as a
+borrow. The receiving work/byte limits, prior usage and provisional marker survive
+the copy. Snapshot work/storage is charged once rather than replaying historical
+construction usage; a strict grant too small for that copy takes the original
+cold route. Advisory thresholds retain their central warn-and-continue policy.
+The checked snapshot extent covers all retained vectors, strings and headers as
+a conservative logical reservation, not native allocation sizes or RSS. New
+extent/slot work and metadata are prospectively admitted; one retained slot stays
+within the settled profile byte envelope. Insufficient optional retention leaves
+the completed proof unchanged.
+
+A saturating provisional generation belongs to the existing ownership budget,
+which is forwarded through foreign providers too. Active recursion, depth cuts
+and reads of cached unstable child flags advance it; nested full refinements
+propagate their provisional state to the parent budget. A child summary is stable
+only when its own before/after generation is unchanged and unsaturated. Only a
+fully completed exact-owner fact with no consumed provisional input can enter the
+slot. This metadata grants no semantic absence fact and does not change the
+ordinary conservative flags, handler policy or point-analysis schedule.
+
 Finite capture requires a defined nonnegative integer in a closed unexposed
 owned BASE, no actual/result alias, exact selected target and initializer-free
 ingress. Canonical ordered preparation must leave count integer/binding intact;

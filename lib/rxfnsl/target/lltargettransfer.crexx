@@ -307,6 +307,8 @@ ownershipfact: class
   _worklimit = .int
   _bytelimit = .int
   _prepared = .int
+  _provisional = .int
+  _snapshotbytes = .int
   _rootbanks = .string[]
   _rootindices = .int[]
   _rootowned = .int[]
@@ -353,6 +355,7 @@ ownershipfact: class
     if _function < 2 | _function > source.procedures() + 1 then do; _status = 'invalid'; _reason = 'target.ownership.procedure.invalid'; return; end
     body = source.body(_function); item = .lltarget..record; why = .string; i = .int
     if charge(1,256) = 0 then return
+    if profile.reuseownership(_function,reference self) then return
     if profile.linkedcontext() then _observations = profile.procedureobservations(_function,reference self)
     do i = 1 to body.records()
       if charge(1) = 0 then return
@@ -738,6 +741,133 @@ ownershipfact: class
     return lllimits..remaining(_worklimit,_work)
   remainingbytes: method = .int
     return lllimits..remaining(_bytelimit,_bytes)
+  /** Cache admission metadata only; it grants no semantic absence fact.
+   * The same budget follows provider traversal. Saturation disables publication
+   * for this construction without changing its ordinary conservative result. */
+  provisionalstamp: method = .int
+    return _provisional
+  markprovisional: method = .void
+    if _provisional < 9223372036854775807 then _provisional = _provisional + 1
+    return
+  /** Work for the bounded retained-string/header extent walk, without build. */
+  snapshotwork: method = .int
+    if _prepared = 0 | (_status <> 'proved' & _status <> 'unknown') then return -1
+    count = _rootbanks[0]; text = length(_status)
+    if length(_reason) > 9223372036854775807 - text then return -1
+    text = text + length(_reason)
+    if count > (9223372036854775807 - 64) <idiv> 16 then return -1
+    work = 64 + count * 16
+    if text > (9223372036854775807 - work) <idiv> 4 then return -1
+    return work + text * 4
+  /** Conservative logical snapshot reservation, not native bytes or RSS.
+   * Include every retained integer vector, string carrier/text and fixed
+   * scalar/reference/value/array headers. Callers admit snapshotwork first. */
+  snapshotextent: method = .int
+    if _prepared = 0 | (_status <> 'proved' & _status <> 'unknown') then return -1
+    if _snapshotbytes > 0 then return _snapshotbytes
+    size = 4096; count = .int; i = .int
+    count = _operations[0]
+    if count < 0 | count > (9223372036854775807 - size) <idiv> 16 then return -1
+    size = size + count * 16
+    count = _rootindices[0]
+    if count < 0 | count > (9223372036854775807 - size) <idiv> 16 then return -1
+    size = size + count * 16
+    count = _rootowned[0]
+    if count < 0 | count > (9223372036854775807 - size) <idiv> 16 then return -1
+    size = size + count * 16
+    count = _rootidentity[0]
+    if count < 0 | count > (9223372036854775807 - size) <idiv> 16 then return -1
+    size = size + count * 16
+    count = _rootpayload[0]
+    if count < 0 | count > (9223372036854775807 - size) <idiv> 16 then return -1
+    size = size + count * 16
+    count = _rootbindings[0]
+    if count < 0 | count > (9223372036854775807 - size) <idiv> 16 then return -1
+    size = size + count * 16
+    count = _rootvalues[0]
+    if count < 0 | count > (9223372036854775807 - size) <idiv> 16 then return -1
+    size = size + count * 16
+    count = _copyvalues[0]
+    if count < 0 | count > (9223372036854775807 - size) <idiv> 16 then return -1
+    size = size + count * 16
+    count = _copywrites[0]
+    if count < 0 | count > (9223372036854775807 - size) <idiv> 16 then return -1
+    size = size + count * 16
+    count = _copyseen[0]
+    if count < 0 | count > (9223372036854775807 - size) <idiv> 16 then return -1
+    size = size + count * 16
+    count = _copyfrom[0]
+    if count < 0 | count > (9223372036854775807 - size) <idiv> 16 then return -1
+    size = size + count * 16
+    count = _copyto[0]
+    if count < 0 | count > (9223372036854775807 - size) <idiv> 16 then return -1
+    size = size + count * 16
+    count = _aliasfrom[0]
+    if count < 0 | count > (9223372036854775807 - size) <idiv> 16 then return -1
+    size = size + count * 16
+    count = _aliasto[0]
+    if count < 0 | count > (9223372036854775807 - size) <idiv> 16 then return -1
+    size = size + count * 16
+    count = _payloadfrom[0]
+    if count < 0 | count > (9223372036854775807 - size) <idiv> 16 then return -1
+    size = size + count * 16
+    count = _payloadto[0]
+    if count < 0 | count > (9223372036854775807 - size) <idiv> 16 then return -1
+    size = size + count * 16
+    count = _calloperations[0]
+    if count < 0 | count > (9223372036854775807 - size) <idiv> 16 then return -1
+    size = size + count * 16
+    count = _callflags[0]
+    if count < 0 | count > (9223372036854775807 - size) <idiv> 16 then return -1
+    size = size + count * 16
+    count = _returnnodes[0]
+    if count < 0 | count > (9223372036854775807 - size) <idiv> 16 then return -1
+    size = size + count * 16
+    count = _rootbanks[0]
+    if count > 9223372036854775805 then return -1
+    if count + 2 > (9223372036854775807 - size) <idiv> 128 then return -1
+    size = size + (count + 2) * 128
+    count = length(_status)
+    if count > (9223372036854775807 - size) <idiv> 4 then return -1
+    size = size + count * 4
+    count = length(_reason)
+    if count > (9223372036854775807 - size) <idiv> 4 then return -1
+    size = size + count * 4
+    do i = 1 to _rootbanks[0]
+      count = length(_rootbanks[i])
+      if count > (9223372036854775807 - size) <idiv> 4 then return -1
+      size = size + count * 4
+    end
+    _snapshotbytes = size
+    return size
+  /** Passive extent access never constructs a fact or a reservation. */
+  snapshotbytes: method = .int
+    return _snapshotbytes
+  /** Populate this persistent lazy receiver with one admitted owned COPY.
+   * No VALUE binding to the retained snapshot precedes admission. */
+  copysnapshot: method = .int
+    arg snapshot_ref = reference .lltargettransfer..ownershipfact
+    if _prepared = 0 | _status <> 'building' | <refvalid>(snapshot_ref) = 0 then return 0
+    cached = dereference snapshot_ref
+    if cached.matches(_owner,_function) = 0 | cached.provisionalstamp() <> 0 then return 0
+    size = cached.snapshotbytes(); if size < 1 then return 0
+    copywork = size <idiv> 64 + 1
+    if copywork > 9223372036854775807 - _work | size > 9223372036854775807 - _bytes then return 0
+    if lllimits..advisory() = 0 then do
+      if copywork > remainingwork() | size > remainingbytes() then return 0
+    end
+    if charge(copywork,size) = 0 then return 0
+    savedwork = _work; savedbytes = _bytes; worklimit = _worklimit; bytelimit = _bytelimit; provisional = _provisional
+    receiver_ref = reference self; receiver = dereference receiver_ref
+    assembler copy receiver,cached
+    /* A new method binds receipt fields after the whole-value replacement. */
+    call receiver.receipt(worklimit,bytelimit,savedwork,savedbytes,provisional)
+    return 1
+  receipt: method = .void
+    arg worklimit = .int, bytelimit = .int, work = .int, bytes = .int, provisional = .int
+    _worklimit = worklimit; _bytelimit = bytelimit; _work = work; _bytes = bytes
+    _provisional = provisional
+    return
   constructionfailure: method = .int
     arg state = .string, reason = .string
     _status = state; _reason = reason
@@ -1674,6 +1804,10 @@ profile: class
   _numericisolatedcalls = .int[]
   _childflags = .int[]
   _childready = .int[]
+  _childstable = .int[]
+  _ownedchild = .lltargettransfer..ownershipfact
+  _ownedchildfunction = .int
+  _ownedchildbytes = .int
   _handlerops = .int[]
   _handlerready = .int
   _handleraffects = .int[]
@@ -3218,6 +3352,7 @@ profile: class
    * foreign dependency remains unknown for its actual/result closure. */
   ownershipchildflags: method = .int
     arg functionid = .int, budget = reference .lltargettransfer..ownershipfact, depth = 64
+    precision = .int; refined = 0; ignored = .int; returned = .lltargettransfer..ownershipfact
     if functionid < 2 then return 63
     call require()
     if ownershipvalid() = 0 then return 63
@@ -3226,11 +3361,22 @@ profile: class
     owner_ref = _owner; owner = dereference owner_ref
     if functionid > owner.procedures() + 1 then return 63
     if functionid <= _childready[0] then do
-      if _childready[functionid] = 1 then return 63
-      if _childready[functionid] = 2 then return _childflags[functionid]
+      if _childready[functionid] = 1 then do; call account.markprovisional(); return 63; end
+      if _childready[functionid] = 2 then do
+        if _childstable[functionid] = 0 then call account.markprovisional()
+        return _childflags[functionid]
+      end
     end
-    if account.charge(1,max(0,functionid - _childready[0]) * 16) = 0 then return 63
-    if depth < 1 then do; _childflags[functionid] = 63; _childready[functionid] = 2; return 63; end
+    if account.charge(1,max(0,functionid - _childready[0]) * 24) = 0 then return 63
+    if depth < 1 then do
+      call account.markprovisional()
+      _childflags[functionid] = 63; _childstable[functionid] = 0; _childready[functionid] = 2
+      return 63
+    end
+    precision = account.provisionalstamp()
+    /* Materialize all three prepaid vectors even if this attempt later
+     * refuses, so a retry's zero growth really means retained storage. */
+    _childflags[functionid] = 0; _childstable[functionid] = 0
     _childready[functionid] = 1
     profile_ref = reference self; profile = dereference profile_ref
     body = owner.body(functionid); catalog = .llrxascatalog..catalog(); result = 0
@@ -3281,13 +3427,14 @@ profile: class
       end
     end
     if result % 4 > 0 | (result <idiv> 8) % 2 | (result <idiv> 16) % 2 | (result <idiv> 32) % 2 then do
-      returned = .lltargettransfer..ownershipfact(reference self,functionid,account.remainingwork(),account.remainingbytes())
+      returned = ownedtreeeffects(functionid,account.remainingwork(),account.remainingbytes()); refined = 1
       if account.charge(returned.usedwork(),returned.usedbytes()) = 0 then do; _childready[functionid] = 0; return 63; end
       if returned.status() = 'limit' | returned.status() = 'invalid' then do
         _childready[functionid] = 0
         ignored = account.constructionfailure(returned.status(),returned.reason())
         return 63
       end
+      if returned.provisionalstamp() <> 0 then call account.markprovisional()
       if (result <idiv> 8) % 2 & returned.returnpayload() = 0 then result = result - 8
       if (result <idiv> 16) % 2 & returned.returncopyfree() then result = result - 16
       outward = returned.outwardownership()
@@ -3295,7 +3442,9 @@ profile: class
       if (result <idiv> 2) % 2 & (outward <idiv> 2) % 2 = 0 then result = result - 2
       if (result <idiv> 32) % 2 & (outward <idiv> 32) % 2 = 0 then result = result - 32
     end
+    _childstable[functionid] = precision < 9223372036854775807 & precision = account.provisionalstamp()
     _childflags[functionid] = result; _childready[functionid] = 2
+    if refined & _childstable[functionid] then ignored = retainownership(functionid,returned,budget)
     return result
   /** Cached ownership conclusions retain every exact native binding consumed
    * by this profile. The selected-image cohort validates all loaded sources
@@ -3501,11 +3650,49 @@ profile: class
     end
     return -1
   /** Select only ownership-relevant residual operations, without point facts.
-   * The immutable result owns its bounded construction accounting; consumers
-   * charge that work/storage once to their cumulative request allowance. */
+   * A fresh VALUE receipt remains lazy; a complete child snapshot can supply
+   * its first build. Consumers charge its actual request work/storage once,
+   * independently of the retained snapshot's historical construction usage. */
   ownedtreeeffects: method = .lltargettransfer..ownershipfact
     arg functionid = .int, work = 1000000, bytes = 67108864
     return .lltargettransfer..ownershipfact(reference self,functionid,work,bytes)
+  /** One optional slot holds only an otherwise-discarded child refinement.
+   * Direct inventories stay lazy and remain owned by their existing caller. */
+  reuseownership: method = .int
+    arg functionid = .int, destination = reference .lltargettransfer..ownershipfact
+    if _sealed = 0 | _status <> 'ok' | _contextchecking then return 0
+    if _ownedchildfunction <> functionid | _ownedchildbytes < 1 then return 0
+    if <refvalid>(destination) = 0 then return 0
+    cached_ref = reference _ownedchild; cached = dereference cached_ref
+    if cached.matches(reference self,functionid) = 0 then return 0
+    receiving = dereference destination
+    return receiving.copysnapshot(cached_ref)
+  /** Consume the private local only after all semantic facets were read.
+   * Construction paid for its payload already. Prospective checks debit only
+   * new extent/slot work and fixed slot metadata; insufficient grants skip
+   * retention without changing the completed fact or publishing a partial slot. */
+  retainownership: method = .int
+    arg functionid = .int, expose fact = .lltargettransfer..ownershipfact, budget = reference .lltargettransfer..ownershipfact
+    if _sealed = 0 | _status <> 'ok' | _contextchecking then return 0
+    if fact.provisionalstamp() <> 0 | fact.matches(reference self,functionid) = 0 then return 0
+    if <refvalid>(budget) = 0 then return 0
+    account = dereference budget; extentwork = fact.snapshotwork()
+    if extentwork < 0 | extentwork >= 9223372036854775807 then return 0
+    if extentwork + 1 > 9223372036854775807 - account.accountedwork() | 256 > 9223372036854775807 - account.accountedbytes() then return 0
+    if lllimits..advisory() = 0 then do
+      if extentwork + 1 > account.remainingwork() | 256 > account.remainingbytes() then return 0
+    end
+    if account.charge(extentwork) = 0 then return 0
+    size = fact.snapshotextent(); if size < 1 then return 0
+    if _bytes < 0 | _bytes > _bytelimit then return 0
+    room = _bytelimit - _bytes
+    if room < 256 then return 0
+    if size > room - 256 then return 0
+    if account.charge(1,256) = 0 then return 0
+    _ownedchildfunction = 0
+    assembler move _ownedchild,fact
+    _ownedchildbytes = size; _ownedchildfunction = functionid
+    return 1
   /** A same-module bytecode procedure is already entered in its module.
    * This does not select foreign providers or certify decimal/plugin hooks. */
   calllocaltarget: method = .int
