@@ -10,6 +10,60 @@ its optimisation passes. Establish useful transformation, correct execution
 and inclusive boundary cost before widening the admitted language surface.
 Existing compiler/toolchain acceptance remains open at its original scope.
 
+**Diagnostic bridge — bounded review complete; no performance repairs.** Before native
+provider packaging or further widening, explain the C frontend/selection cost
+through a diagnostic bridge. Separate process preparation, source admission,
+schema/graph transfer, lossless reload/validation, selector setup/protocols,
+runtime metadata admission, sizing/emission, target finishing, publication and
+retirement. Use ordinary Release elapsed controls, counts/procedure/allocation
+profiles, source and emitted RXAS, and the warning tool where applicable.
+Keep observer overhead and nested inclusive times distinct. Quantify input and
+library geometry, actual calls/visits, copied bytes, graph/state dimensions and
+repetition; connect each major cost to the owning algorithm and duty. Compare
+equivalent work explicitly: the native C PoC does no C lowering or runtime
+metadata resolution. Diagnostic instrumentation may observe the selected path
+but must preserve complete output and decisions. Do not fix product code,
+weaken validation or initiate generation builds during this investigation.
+
+**Durable causal findings.** The existing `llbinmeta.catalog.recordref` padding
+check passes an entire expanded record section to the VALUE `binsubstr` API
+for each record, even when the requested padding is empty. Its emitted caller
+BCOPY gives `records * section-bytes` data movement; growth is quadratic when
+average record size stays bounded. `catalog.peek` and `selectrow` likewise
+snapshot the complete constant section before extracting a small name/text
+span. Executed RXAS, exact provider geometry/call counts, complete VM counters
+and ordinary native sampling identify these snapshots as the dominant cost.
+This is distinct from generic graph storage or an exhaustive signal solver.
+Owning surfaces are `langtools/common/llbinmeta.crexx`, the shared VALUE-slice
+contract and compiler call emission. No repair or ABI change is selected.
+
+Each uncached helper lookup also walks all metadata rows and projects callable
+names. Exact-name caching avoids repeated identical lookup requests within a
+selector, but does not remove those first-request full scans. Class-field
+queries perform further scans. Their `helpers * metadata-records` and repeated
+projection costs remain a separate scaling finding, even after any future
+snapshot repair. Native RXBIN admission already uses the single-owned codec
+and direct record cursors; a broader-work same-file control is available.
+Provider source/TRACE/inline records contribute substantially to catalogue
+admission volume even when runtime TRACE executes no events. Their presence
+in the metadata section amplifies record count and section size together.
+This is metadata admission and slice-call work, not runtime tracing overhead;
+stripping required observations is not a selected repair.
+
+**Completed scoped corner review.** Frontend reconstruction, lossless admission,
+schema/graph checks, context effects, procedure/SIGNAL/DO/clause/command proofs,
+metadata decompression/indexing/lookups, sizing/emission, opcode catalogue and
+allocation, source records, publication and lifetime/teardown boundaries have
+source/RXAS/profile evidence. Lazy proof/status guards execute as intended;
+unused eager summaries/index work exists but is minor in this fixture. Frame
+sizing repeats selection and resolves additional helpers; its elapsed cost
+must not be attributed wholly to frame arithmetic. Target finishing and
+rendering remain separate. Cold native startup and retained-session/native
+capabilities have no delivery performance qualification here. Post-repair
+residual timings remain unmeasured because repairs are outside this diagnosis.
+Keep the standing complete-scope rule in `AGENTS.md`; do not turn the remaining
+minor candidates into an automatic repair queue.
+
 **Selected delivery strategy — Level B baseline and optional native capability.**
 Level L retains a useful Level B implementation that operates without the LLVM
 provider. Native LLVM/MLIR services accelerate supported shared capabilities
@@ -76,11 +130,13 @@ early signal criterion or establish llrxas throughput feasibility.
 | **RXIR-AC04 — successive adapters** | After the first PoC, select bounded widening with Adrian. Add the main compiler path with existing optional optimisations disabled before RXAS import. Reuse the same native owner and required semantic contracts. **Open; later steps.** |
 | **RXIR-AC05 — post-PoC housekeeping** | After the PoC, consolidate owning contracts and the selected architecture, remove superseded proposals and disposable scaffolding after checking references, retain independent fixtures and useful baseline controls, and commit reviewed paths. No new plan or run archive. **First consolidation complete:** replace competing native-pilot/shortlist narratives with the selected owner, update the owning IR guide and retain the bridge as a named control. Broader post-widening housekeeping remains open. |
 | **RXIR-AC06 — optional self-contained provider** | Baseline Level B capabilities run with the LLVM provider absent. The packaged RXPA provider statically includes its selected LLVM/MLIR closure, exposes versioned capabilities/opaque bulk services, preserves cleanup and refusal behavior, and runs without an external LLVM installation. Included-component licenses/notices travel with its package or embedding executable. **Open; next priority.** |
+| **RXIR-AC07 — explained diagnostic bridge cost** | Reproduce the bounded C path with identical output, partition ordinary elapsed costs, obtain complete scoped instruction/call/allocation evidence, and explain major costs from source algorithms and measured data volumes. Record native/L work comparability, instrumentation limitations and remaining causal gaps. No performance repair is part of this criterion. **Done for the selected C fixture:** matching serial controls, complete counts, ordinary sampling, all scoped phases, native same-file admission and complete warning scans qualify the causal review. No product repair, representative llrxas speedup or broader input/platform completion follows. |
 
 | Stable step | Dependencies / current status |
 |---|---|
 | **RXIR-STEP01 — native boundary and small source path** | Prepare the optional native dependency/targets, export checked research IR, run a small native transformation and reuse RXAS selection through execution. Serves AC01/03. **Done for the first local path.** |
 | **RXIR-STEP02 — early signal control and review** | Qualify actual condition effects/continuations on the same representation and review emitted code against independent targets. Serves AC02/03; depends on the STEP01 boundary, before broad language growth. **Done for explicit overflow and C condition transport; broader optimisation around conditions remains open.** |
+| **RXIR-STEP07 — deep diagnostic bridge** | Add/select noninterfering diagnostic boundaries, reproduce the C stage, profile its costs and quantify the responsible algorithms without repairs. Serves AC07; precedes STEP06. **Done for the selected diagnostic scope; repairs remain unselected.** |
 | **RXIR-STEP06 — self-contained provider** | Separate the optional adapter from baseline imports, wrap the native core behind versioned RXPA capabilities and qualify a statically bundled LLVM/MLIR package on the current development host first. Serves AC06; depends on STEP01/02, precedes further adapter expansion. Broader delivery platforms retain their own later gates. **Open; next priority.** |
 | **RXIR-STEP03 — main compiler adapter** | Select the next bounded surface together, preserving mandatory semantics and disabling existing optional optimisations in this arm. Serves AC04; depends on first PoC evidence. **Open.** |
 | **RXIR-STEP04 — RXAS adapter** | Bring frozen existing workloads into the same owner and measure inclusive all-on assembly cost. Serves AC04 and the existing feasibility criteria; follows STEP03. **Open.** |

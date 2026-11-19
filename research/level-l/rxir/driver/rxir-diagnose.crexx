@@ -1,0 +1,162 @@
+/* cREXX License (MIT). Diagnostic C bridge; no product transformations. */
+options levelb
+import rxfnsb
+import llir
+import llcfrontend
+import llcrxas
+import llcompilercontracts
+import llfileoutput
+
+/** Retain the ordinary C bridge's admission, loading, selection and atomic
+ * publication. MTIME measures local wall time since midnight, not monotonic
+ * time. XTIME T supplies unconverted process-clock ticks. The coordinator's
+ * monotonic process wall total bounds this diagnostic and its marker overhead.
+ *
+ * The loader's caller-side contract value COPY belongs to its combined phase;
+ * an explicit extra contract clone would change the baseline's work. Splitting
+ * file input into a named value can add a binary argument COPY; emitted RXAS
+ * must account for that diagnostic-only difference before attributing cost.
+ */
+main: procedure = .int
+  arg argv = .string[]
+  if argv[0] <> 4 then do
+    say 'Usage: rxir-diagnose source.crexx runtime-images input.llir output.rxas'
+    return 2
+  end
+  wall = .int; cpu = .int; frequency = .int
+  assembler xtime frequency,"C"
+  say 'RXIR_BRIDGE_CLOCK|wall=local-midnight-microseconds|cpu=unconverted-process-ticks|ticks_per_second=' || frequency
+  do
+    /* The source graph stays alive through publication, as in the product
+     * driver. Inner groups expose lexical lifetime boundaries. ENDLIFE expires
+     * references; ordinary payload cleanup can wait for overwrite/frame exit.
+     * Scope-exit markers must not be mistaken for isolated destruction time. */
+    do
+      assembler mtime wall
+      assembler xtime cpu,"T"
+      source = readbinary(argv[1])
+      call sample('source-read',wall,cpu)
+
+      assembler mtime wall
+      assembler xtime cpu,"T"
+      logicalname = llcompilercontracts..sourcename(argv[1],1)
+      call sample('logical-name',wall,cpu)
+      graph = .llir..module
+
+      do
+        assembler mtime wall
+        assembler xtime cpu,"T"
+        classic = .llcfrontend..request(source,argv[2],logicalname)
+        call sample('frontend-factory',wall,cpu)
+
+        assembler mtime wall
+        assembler xtime cpu,"T"
+        frontendstate = classic.status()
+        call sample('frontend-status-run',wall,cpu)
+        if frontendstate <> 0 then do; say classic.diagnostic(); return 1; end
+
+        assembler mtime wall
+        assembler xtime cpu,"T"
+        graph = classic.graph()
+        call sample('frontend-graph-getter-copy',wall,cpu)
+        assembler mtime wall
+        assembler xtime cpu,"T"
+      end
+      call sample('frontend-scope-exit',wall,cpu)
+
+      output = .llir..output
+      destination = argv[4]
+      do
+        assembler mtime wall
+        assembler xtime cpu,"T"
+        store = dereference graph.storage()
+        contract = dereference store.contract()
+        call sample('storage-contract-borrow',wall,cpu)
+
+        assembler mtime wall
+        assembler xtime cpu,"T"
+        image = readbinary(argv[3])
+        call sample('image-read',wall,cpu)
+
+        assembler mtime wall
+        assembler xtime cpu,"T"
+        restored = llir..loadbinary(contract,image)
+        problem = restored.error()
+        call sample('loadbinary-contract-copy-validation',wall,cpu)
+        if problem <> '' then do; say problem; return 1; end
+
+        do
+          assembler mtime wall
+          assembler xtime cpu,"T"
+          selected = .llcrxas..compilation(restored,argv[2])
+          call sample('selector-factory-copy',wall,cpu)
+
+          assembler mtime wall
+          assembler xtime cpu,"T"
+          output = selected.output()
+          call sample('selector-output-run-return-copy',wall,cpu)
+
+          assembler mtime wall
+          assembler xtime cpu,"T"
+          selectorstate = selected.status()
+          call sample('selector-status',wall,cpu)
+          if selectorstate <> 0 then do; say selected.error(); return 1; end
+          assembler mtime wall
+          assembler xtime cpu,"T"
+        end
+        call sample('selector-scope-exit',wall,cpu)
+
+        /* This bounded read-only census is outside all product phases. */
+        assembler mtime wall
+        assembler xtime cpu,"T"
+        call geometry(reference restored)
+        call sample('diagnostic-geometry',wall,cpu)
+        assembler mtime wall
+        assembler xtime cpu,"T"
+      end
+      call sample('loaded-image-borrows-scope-exit',wall,cpu)
+
+      assembler mtime wall
+      assembler xtime cpu,"T"
+      message = llfileoutput..publish(output,destination)
+      call sample('output-copy-atomic-publication',wall,cpu)
+      if message <> '' then do; say message; return 1; end
+      assembler mtime wall
+      assembler xtime cpu,"T"
+    end
+    call sample('remaining-values-scope-exit',wall,cpu)
+  on signal as failure
+    say 'RXIR_DIAGNOSTIC_INPUT: ' || failure.name() || ': ' || failure.message()
+    return 1
+  end
+  return 0
+
+sample: procedure = .void
+  arg phase = .string, started = .int, cpu_started = .int
+  finished = .int; cpu_finished = .int
+  assembler mtime finished
+  assembler xtime cpu_finished,"T"
+  elapsed = finished - started
+  if elapsed < 0 then elapsed = elapsed + 86400000000
+  say 'RXIR_BRIDGE|phase=' || phase || '|wall_us=' || elapsed || '|cpu_ticks=' || (cpu_finished - cpu_started)
+  return
+
+/** Read the loaded graph through its actual owner. Do not dump, re-encode,
+ * re-verify, request facts or copy the module solely to describe its geometry. */
+geometry: procedure = .void
+  arg owner = reference .llir..module
+  graph = dereference owner
+  store = dereference graph.storage()
+  contract = dereference store.contract()
+  manifest = contract.manifest() as .binary
+  poolbytes = 0; cells = 0; records = 0
+  do table = 1 to 13
+    rows = store.count(table)
+    cells = cells + rows * store.width(table)
+    records = records + rows
+  end
+  do item = 1 to store.poolsize()
+    poolbytes = poolbytes + store.poolextent(item)
+  end
+  say 'RXIR_BRIDGE_GEOMETRY|functions=' || store.count(1) || '|blocks=' || store.count(2) || '|operations=' || store.count(3) || '|values=' || store.count(4) || '|slots=' || store.count(5) || '|operands=' || store.count(6) || '|edges=' || store.count(7) || '|constants=' || store.count(8) || '|origins=' || store.count(9) || '|sources=' || store.count(10) || '|attributes=' || store.count(11) || '|arguments=' || store.count(12) || '|contributors=' || store.count(13) || '|numeric_cells=' || cells || '|numeric_records=' || records || '|pool_entries=' || store.poolsize() || '|pool_bytes=' || poolbytes || '|manifest_bytes=' || <blen>(manifest) || '|logical_bytes=' || store.bytes()
+  return

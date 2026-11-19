@@ -8,8 +8,9 @@ scope, acceptance and widening order remain in the
 The selected Level L delivery strategy retains basic Level B capabilities
 without LLVM and offers optional native acceleration and additional native-only
 capabilities. Feature/performance parity across the two paths is not required.
-The next priority is an optional RXPA provider containing statically linked
-LLVM/MLIR components and their required native dependencies, so end users need
+After the selected diagnostic review, the delivery priority is an optional
+RXPA provider containing statically linked LLVM/MLIR components and their
+required native dependencies, so end users need
 no LLVM installation. Its public interface will be CREXX-owned and versioned,
 with capability discovery, opaque owners and bulk operations. Baseline images
 must not eagerly import that optional provider. Static embedding of the same
@@ -77,3 +78,56 @@ RXIR backend with existing optional optimisations disabled, then RXAS import.
 Post-PoC housekeeping must consolidate superseded architecture proposals and
 remove disposable scaffolding while preserving independent expectations,
 baseline controls and still-open acceptance.
+
+## Diagnostic bridge
+
+`rxir-diagnostic-bridge` builds the separate `rxir-diagnose-linked.rxbin` tool.
+It runs the existing C frontend, checked LLIR loader, selector and atomic
+publication without optimisation repairs. Its four arguments are source,
+runtime-images directory, frozen LLIR image and RXAS destination. Use the
+ordinary Release VM. Compare the entire result with the normal bridge before
+using timings. The diagnostic reports source admission, graph transfer,
+loading/validation, selector construction, selection and publication separately.
+Its read-only geometry census is a separately marked diagnostic operation.
+
+MTIME supplies local wall microseconds and XTIME supplies process CPU ticks.
+Cross-check them against an external monotonic process duration. `ENDLIFE`
+expires references; scope-exit markers do not isolate payload destruction.
+Register overwrite, return and VM teardown can own that work. The named image
+input and inserted calls can change temporary copies/register reuse, so inspect
+the diagnostic RXAS and keep the unmodified bridge's counts authoritative.
+
+`tests/prepare-selector-diagnostic.py --output <temporary-directory>` prepares
+matching disposable control/observed copies of `llcrxas` and `llbinmeta`.
+It leaves product sources and class layouts intact. Compile `llbinmeta` first,
+then `llcrxas`, with identical producer options and isolated frozen imports.
+The selector additionally requires the `rxcontract` provider declaration on its
+compile import root. Link each arm against its own copies and compare complete
+RXAS with the original control. The generated module-global observer reports
+coarse selector phases and nested metadata/sizing/emission/finishing intervals.
+Nested intervals overlap their parents. Field intervals exclude their final
+text-return projection. Original error paths can leave incomplete intervals;
+check calls, completions and open markers. Delete source overlays after use.
+
+The existing counts profiler supplies instruction, call, allocation and value
+operation evidence. Require successful execution, identical output, complete
+views and no overflow/degradation. Count-profile elapsed time includes census
+overhead. Generic value-helper payload totals can describe all source
+components even for a typed copy; they do not establish actual bytes copied.
+Correlate reached emitted copy sites with their source-component lengths and
+use ordinary profiling-off native sampling to establish CPU relevance.
+
+On the initial Unix development host, `rxir-native-import-control` calls the
+existing native RXBIN reader over the same provider files. It includes all six
+sections, semantic/executable admission and module materialisation, then reports
+cleanup separately. It is a broader-work same-file control, without LLVM or a
+second codec. The Level B metadata reader admits sections 3/4 only. These
+boundaries prevent treating the native opaque-C MLIR transport, metadata
+admission and complete RXAS selection as equivalent workloads.
+
+The selected C diagnosis establishes a whole-section-copy amplification at
+VALUE slice arguments in metadata record-padding and name projections. Repeated
+helper/class metadata scans are a separate scaling issue. Graph/protocol,
+sizing/emission, allocation, source mapping, target finishing and teardown were
+also examined. The authoritative plan retains these owners and the unselected
+repair boundary; measurements belong in conversation, not a run archive.

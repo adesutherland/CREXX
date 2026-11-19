@@ -87,6 +87,25 @@ add_custom_command(OUTPUT "${_rxir_driver}-linked.rxbin"
   DEPENDS "${_rxir_driver}.rxbin" ${_rxir_images} "${_rxir_fs}"
   VERBATIM)
 add_custom_target(rxir-research-driver DEPENDS "${_rxir_driver}-linked.rxbin")
+set(_rxir_diagnostic "${CMAKE_CURRENT_BINARY_DIR}/rxir-diagnose")
+add_custom_command(OUTPUT "${_rxir_diagnostic}.rxas" "${_rxir_diagnostic}.rxbin"
+  COMMAND "${_rxir_rxc}" -n -x --no-exe-import -i "${_rxir_imports}"
+    -o "${_rxir_diagnostic}" "${CMAKE_CURRENT_SOURCE_DIR}/driver/rxir-diagnose.crexx"
+  COMMAND "${_rxir_rxas}" -n "${_rxir_diagnostic}"
+  DEPENDS ${_rxir_tool_deps} "${CMAKE_CURRENT_BINARY_DIR}/research-inputs.stamp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/driver/rxir-diagnose.crexx"
+  VERBATIM)
+add_custom_command(OUTPUT "${_rxir_diagnostic}-linked.rxbin"
+  COMMAND "${_rxir_rxlink}" -o "${_rxir_diagnostic}-linked"
+    "${_rxir_diagnostic}.rxbin" ${_rxir_images}
+  DEPENDS "${_rxir_diagnostic}.rxbin" ${_rxir_images}
+  VERBATIM)
+add_custom_target(rxir-diagnostic-bridge DEPENDS "${_rxir_diagnostic}-linked.rxbin")
+if(UNIX AND TARGET rxbin)
+  add_executable(rxir-native-import-control EXCLUDE_FROM_ALL tests/native-import-control.c)
+  target_compile_features(rxir-native-import-control PRIVATE c_std_99)
+  target_link_libraries(rxir-native-import-control PRIVATE rxbin)
+endif()
 set(_rxir_check "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/check-poc.py"
   --vm "${_rxir_rxtvm}" --driver "${_rxir_driver}-linked.rxbin"
   --rxir-opt "$<TARGET_FILE:rxir-opt>" --rxas "${_rxir_rxas}" --rxlink "${_rxir_rxlink}"
