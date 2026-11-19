@@ -142,6 +142,9 @@ session: class
   _zerousesready = .int
   _zerousepos = .int[]
   _zerousemask = .int[]
+  /* A cold eligibility locator, never a substitute for component facts. */
+  _copycallsready = .int
+  _copycalls = .int[]
   *: factory
     arg epoch = reference .llrxasmachine..epoch
     _epoch = epoch; _status = 'building'; _message = ''
@@ -2413,12 +2416,8 @@ session: class
           else if _callbase[ordinal] >= 0 & _regnumber[selected] > _callbase[ordinal] then do
             versionsref = reference _versions; versions = dereference versionsref
             guard = versions.truth(_callunsafe[ordinal]); if settle() = 0 then return 0
-            count = constanttoken(_callcount[ordinal]); visible = guard <> 0 | count = 0
-            if count > 0 then do
-              if _literalvalue[count] < 0 then visible = 1
-              else visible = visible | _literalvalue[count] >= _regnumber[selected] - _callbase[ordinal]
-            end
-            if visible then do; if read(state,selected,511,rowid,domain,0,2) = 0 then return 0; end
+            count = constanttoken(_callcount[ordinal])
+            if aggregatecallvisible(ordinal,selected,guard,count) then do; if read(state,selected,511,rowid,domain,0,2) = 0 then return 0; end
           end
         end
       end
@@ -2815,8 +2814,122 @@ session: class
       _touched[rowid] = 1
     end
     return 1
+  /** Discover a strict local suffix reaching a counted invocation.
+   * Existing isolation supplies the unique initial BASE. Any binding or
+   * reference acquisition mentioning that coordinate (including a source)
+   * ends this cheap continuity claim. Other scalar setters cannot reach it.
+   * Unknown effects retain the original proof route, not the copy itself.
+   * Scratch is sparse admitted coordinates, never declared frame holes. */
+  copycallwindows: method = .int
+    if inputvalid() = 0 then return fail('invalid','LL_RXAS_LEGACY_PROOF: expired copy window owner')
+    if scan() = 0 then return 0
+    if _copycallsready then return _status = 'ok'
+    held = dereference _epoch; machine = dereference _stream
+    rows = held.rows(); coordinates = _regbank[0]; blocks = held.codeblocks() + 7
+    i = .int; j = .int; d = .int; rowid = .int; block = .int; at = .int; n = .int
+    selected = .int; destination = .int; domain = .int; mask = .int; bit = .int; slot = .int
+    currentblock = -1; called = 0; barrier = 0; entrylabel = 0
+    writes = .int[]; bindings = .int[]
+    incoming = .int[]; predecessor = .int[]; outgoing = .int[]
+    if rows > 9223372036854775807 - 6 then return fail('invalid','LL_RXAS_LEGACY_PROOF: copy window rows')
+    if blocks > (9223372036854775807 - rows - 6) <idiv> 3 then return fail('invalid','LL_RXAS_LEGACY_PROOF: copy window blocks')
+    cells = rows + blocks * 3 + 6
+    if coordinates > (9223372036854775807 - cells) <idiv> 10 then return fail('invalid','LL_RXAS_LEGACY_PROOF: copy window extent')
+    cells = cells + coordinates * 10
+    if cells > 9223372036854775807 <idiv> 8 then return fail('invalid','LL_RXAS_LEGACY_PROOF: copy window bytes')
+    if charge(cells,cells * 8) = 0 then return 0
+    do i = 1 to coordinates * 9; writes[i] = 0; end
+    do i = 1 to coordinates; bindings[i] = 0; end
+    do i = 1 to blocks; incoming[i] = 0; predecessor[i] = 0; outgoing[i] = 0; end
+    do i = 1 to held.edges()
+      if charge(1) = 0 then return 0
+      from = held.edgefrom(i); target = held.edgeto(i)
+      incoming[target] = incoming[target] + 1; outgoing[from] = outgoing[from] + 1
+      if held.edgecomplete(i) & held.edgekind(i) == 'normal' & held.edgephase(i) == 'none' & held.edgeboundary(i) == '' then predecessor[target] = from
+    end
+    do i = rows to 1 by -1
+      if charge(1) = 0 then return 0
+      _copycalls[i] = 0; rowid = held.row(i); block = held.block(rowid)
+      if block <> currentblock then do
+        /* CALL's own failure point starts a block before reading its actuals.
+         * Bridge only its unique ordinary setup edge, never a join or another
+         * signal/control boundary. The CALL's outgoing routes stay unchanged. */
+        bridge = 0
+        if called > 0 & block >= 8 & currentblock = block + 1 & entrylabel = 0 then do
+          if incoming[currentblock] = 1 & predecessor[currentblock] = block & outgoing[block] = 1 & (barrier = 0 | barrier >= called) then do
+            if held.firstinstruction(currentblock) = held.row(called) then do
+              at = descriptor(machine.opcode(held.row(called))); if at = 0 then return 0
+              bridge = _descriptors[at + 5] <> 0
+            end
+          end
+        end
+        currentblock = block; entrylabel = 0
+        if bridge = 0 then do; called = 0; barrier = 0; end
+      end
+      /* Earlier family plans are not reflected in this immutable epoch. */
+      if _touched[rowid] then do; barrier = i; iterate; end
+      kind = machine.kind(rowid)
+      if kind <> 'instruction' then do
+        if kind == 'label' then entrylabel = 1
+        if kind <> 'label' & kind <> '.srcstep' & kind <> '.traceevent' & kind <> '.meta' then barrier = i
+        iterate
+      end
+      at = descriptor(machine.opcode(rowid)); if at = 0 then return 0
+      n = (at - 1) <idiv> 64 + 1; name = _mnemonics[n]
+      if called > i & block > 0 & (barrier = 0 | barrier >= called) then do
+        if (name == 'icopy' | name == 'fcopy' | name == 'scopy') then do
+          destination = rowreg(rowid,1); domain = maskdomain(_descriptors[at + 25])
+          if destination > 0 & domain > 0 then do
+            slot = (destination - 1) * 9 + domain
+            if (writes[slot] = 0 | writes[slot] >= called) & (bindings[destination] = 0 | bindings[destination] >= called) then _copycalls[i] = called
+          end
+        end
+      end
+      /* Update after discovery: the candidate's own write is excluded. */
+      if _descriptors[at + 55] then called = i
+      /* 12160 groups reference access/retirement, lifetime, indirect writes
+       * and opaque effects. These preserve the old route when unsupported. */
+      if _descriptors[at] <> 0 | _descriptors[at + 16] <> 0 | _descriptors[at + 3] <> 0 | _catalog.attributekind(machine.opcode(rowid)) <> 0 | (_descriptors[at + 4] <and> 12160) <> 0 then barrier = i
+      do j = 1 to machine.arity(rowid)
+        if charge(10) = 0 then return 0
+        selected = rowreg(rowid,j); if selected = 0 then iterate
+        mask = _descriptors[at + 25 + (j - 1) * 3] <or> _descriptors[at + 26 + (j - 1) * 3]
+        if (_descriptors[at + 62] <and> (2 ** (j - 1))) <> 0 & (_descriptors[at + 63] <and> (2 ** (j - 1))) = 0 then mask = 511
+        bit = 1
+        do d = 1 to 9
+          if (mask <and> bit) <> 0 then writes[(selected - 1) * 9 + d] = i
+          bit = bit * 2
+        end
+        /* 16/64 are canonical alias/reference creation semantic bits. */
+        if _bindingtext[n] <> '' | (_descriptors[at + 4] <and> 80) <> 0 then bindings[selected] = i
+      end
+    end
+    _copycallsready = 1
+    return 1
+  /** Reuse the existing implicit-use refusal, including uncertain windows.
+   * This discovers no narrower call range: a possible unchanged observation
+   * is already nonrewritable by the explicit-operand M05 transaction. */
+  copycallobserved: method = .int
+    arg ordinal = .int, destination = .int
+    if ordinal < 1 | ordinal > _copycalls[0] then return 0
+    called = _copycalls[ordinal]; if called = 0 then return 0
+    if _regbank[destination] <> 0 | _callbase[called] < 0 then return 0
+    distance = _regnumber[destination] - _callbase[called]
+    if distance < 1 | _callcount[called] = 0 then return 0
+    held = dereference _epoch; rowid = held.row(called)
+    selected = reg(0,_callbase[called]); if selected = 0 then return 0
+    if aggregateprefixcount(rowid,selected) = 0 | aggregateprefixcount(rowid,destination) = 0 then return 0
+    if tighten() = 0 then return 0
+    versionsref = reference _versions; versions = dereference versionsref
+    guard = versions.truth(_callunsafe[called]); if settle() = 0 then return 0
+    count = 0
+    if guard = 0 then count = constanttoken(_callcount[called])
+    if _status <> 'ok' then return 0
+    return aggregatecallvisible(called,destination,guard,count)
   typedcopies: method = .int
     arg edits_ref = reference .llrxasmachine..edits
+    /* Public consumers may revisit one session with more staged rows. */
+    _copycallsready = 0
     if _candidate[15] = 0 then return 0
     if prepareuses() = 0 then return 0
     held = dereference _epoch; machine = dereference _stream; changed = 0
@@ -2829,6 +2942,16 @@ session: class
       destination = rowreg(rowid,1); source = rowreg(rowid,2); if destination = 0 | source = 0 then iterate
       state = point(rowid); root = storage(state,_reglocation[destination])
       if isolated(state,destination,root) = 0 then iterate
+      /* A positive redirect changes later touched rows. Once that happens,
+       * use the original proof for the rest of this immutable transaction. */
+      if changed = 0 then do
+        if copycallwindows() = 0 then return 0
+        if copycallobserved(i,destination) then do
+          call machine.counter('retained.M05.fixed-actual')
+          iterate
+        end
+        if _status <> 'ok' then return 0
+      end
       sourceplace = storage(state,_reglocation[source]); if sourceplace = 0 then iterate
       sourcevalue = component(state,sourceplace,domain); value = rowvalue(rowid,1,domain,1)
       if sourcevalue = 0 | value = 0 then iterate

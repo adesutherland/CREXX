@@ -286,17 +286,24 @@ if(BUILD_TESTING AND TARGET rxbvm)
   crexx_register_test_prep_targets(TESTS llrxas_bytecopy_rxbvm TARGETS llrxas rxdas rxbvm)
   foreach(_fast_group IN ITEMS local control storage components comparison mapping guards joined)
     set(_fast_test "llrxas_fast_${_fast_group}_rxbvm")
+    set(_fast_extra_args)
+    set(_fast_extra_prep)
+    if(_fast_group STREQUAL "storage")
+      list(APPEND _fast_extra_args "-DCOUNTER_OBSERVER=${_aggregate_observe}-linked.rxbin"
+        "-DPROVIDER=${CMAKE_BINARY_DIR}/bin/providers/rxllbincodec.rxplugin")
+      list(APPEND _fast_extra_prep llrxas_aggregate_observe)
+    endif()
     add_test(NAME "${_fast_test}" COMMAND ${CMAKE_COMMAND}
       "-DRXAS=$<TARGET_FILE:llrxas>" "-DRXDAS=$<TARGET_FILE:rxdas>"
       "-DRXLINK=$<TARGET_FILE:rxlink>" "-DVM=$<TARGET_FILE:rxbvm>"
       "-DLIBRARY=${CMAKE_BINARY_DIR}/bin/library.rxbin"
       "-DSOURCE_ROOT=${CMAKE_SOURCE_DIR}/tests/rxas_optimizer"
       "-DWORK=${CMAKE_CURRENT_BINARY_DIR}/checks/fast/${_fast_group}"
-      "-DGROUP=${_fast_group}" -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/check-fast-families.cmake")
+      "-DGROUP=${_fast_group}" ${_fast_extra_args} -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/check-fast-families.cmake")
     set_tests_properties("${_fast_test}" PROPERTIES
       TIMEOUT 600 RUN_SERIAL TRUE LABELS "level-l;research;rxas;fast;component")
     crexx_register_test_prep_targets(TESTS "${_fast_test}"
-      TARGETS llrxas rxdas rxlink rxbvm library)
+      TARGETS llrxas rxdas rxlink rxbvm library ${_fast_extra_prep})
   endforeach()
 
   add_test(NAME llrxas_off_installed_rxbvm COMMAND ${CMAKE_COMMAND}

@@ -606,6 +606,41 @@ the exact immutable session and are published only after complete success.
 Existing call-window expansion, count/alias guards and reverse-use scans remain;
 this demand separation introduces no coarser alias rule or cached unknown fact.
 
+Typed-copy eligibility first checks for an already required, nonrewritable
+implicit observation before requesting a whole-domain reverse-use census. One lazy structural
+view of the exact physical epoch records local suffixes with unchanged
+components and bindings. CALL's own pre-read failure point may start a new
+block. The view crosses that one seam only from its unique ordinary fallthrough
+setup predecessor, with no intervening label, join, callback or other boundary;
+CALL's normal and exceptional successors remain unchanged.
+It consumes canonical write/clear masks and binding
+recipes, including source-side alias/reference acquisition; unknown effects,
+control boundaries and earlier staged edits use the original proof route.
+The existing complete escape census and unique owned-BASE isolation check still
+precede this shortcut. The shared counted-call visibility predicate includes
+the same known, unknown and alias-widened windows as the exact use census.
+With unchanged canonical count/destination prefixes, a captured component
+that reaches such a possible hidden CALL observation cannot be renamed by
+the explicit-operand M05 transaction. This reuses an existing refusal; it
+does not narrow the call window or establish call purity. The copy stays
+without preparing unrelated component uses. A killed or rebound component, or
+another value in the same coordinate, grants no such refusal.
+
+The view uses one edge census and one backward pass with sparse admitted
+coordinates, with charged row locators, component/binding scratch and three
+block vectors; it does not scan a procedure anew
+for each candidate. Readiness is published only after complete construction.
+After the first positive M05 edit in that transaction, later candidates use the
+original proof because their touched-row frontier has changed. This is a shared
+demand rule: discover a concrete edit-blocking use before requesting broader
+facts, and retain the exact solver when the cheap view is uncertain.
+The maintained [CALL-window input](../../tests/rxas_optimizer/typed_copy_call_window.rxas)
+and [independent target](../../tests/rxas_optimizer/typed_copy_call_window.expected.rxas)
+cover the retained actual, earlier/later different values, and alias, rebind
+and control fallbacks with explicit runtime results. The storage group also
+requires the passive `retained.M05.fixed-actual` counter to be positive: output
+parity alone cannot show that the early eligibility shortcut was exercised.
+
 Before optional deletion, one bounded original-address view of those resolved
 cells and cached metadata is admitted by private `llbincodec.validate`. This
 shares the common codec's resolved materialization and existing inline-metadata

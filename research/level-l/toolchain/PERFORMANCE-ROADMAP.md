@@ -50,6 +50,8 @@ the subsequent bounded compilation profile covers the maintained RXIR C
 condition fixture, CURRENT/all rich cleanup and physical level 2. Its principal
 finding is physical typed-copy proof demand, described below. No further
 runtime cache or full generation campaign is selected.
+The first LP-10 demand-order repair is locally qualified on this fixture;
+remaining physical and rich-stage defects are still open, not feasibility proof.
 A pipeline-wide compact representation or
 sidecar remains an unselected option; runtime lookup indexes reuse existing rows.
 Use focused maintained controls and ordinary Release comparisons, retaining
@@ -85,7 +87,45 @@ one-byte binary, followed by exact sane current/peak totals and cleanup.
 | **LP-07** | Repeated pipeline work — frontend, selector and rich/physical boundary | **Roadmap.** Measure contract reconstruction, sizing versus emission, and text formatting/reparse separately. Remove one material duplication through a shared plan or retained typed owner; preserve validation, recovery and explicit text interfaces. |
 | **LP-08** | Optional optimisation effort — optimisation owner | **Roadmap.** Bound optional effort and publish only validated completed work. Mandatory validation/publication remain binding. Compare total compilation cost with generated-program benefit; effort limits do not repair pathological algorithms. |
 | **LP-09** | Diagnostic attribution — profiler and `llrxaswarn` | **Census repair locally qualified; small capability backlog remains.** Raw reused addresses were sampled before lengths/object type were initialised. The deterministic lifecycle reproducer and real C profile now pass without suppressing overflow; the earlier degraded run remains excluded. Add site/component copy attribution when useful. PW003 covers repeated large named literals; direct/unnamed literals and native helper algorithms remain outside that RXAS hint. No blanket warning-completion objective. |
-| **LP-10** | Physical copy-proof demand — `llrxaslegacyproof` and shared persistent facts | **Bounded diagnosis complete; repair unselected.** Typed-copy forwarding expands domain-wide uses and lazy component facts before rejecting copies into implicit CALL argument windows that its operand rewrite cannot rename. First review cheap, per-candidate structural retention through existing shared call/operand facts. Preserve real VALUE/alias/lifetime/handler duties, exact owner/revision qualification and supported positive rewrites; do not add a blanket frame/coordinate veto or another solver. |
+| **LP-10** | Physical copy-proof demand — `llrxaslegacyproof` and shared persistent facts | **First local repair qualified; wider performance open.** Discover the existing nonrewritable implicit-call observation before source-component/global-use demand, using the existing isolation/captured-call facts and the lazy epoch-local structural view below. Reuse the same visibility predicate as the exact use census, including its uncertain windows. Uncertain structural continuity retains the original proof and its valid positive rewrites. Preserve real VALUE/alias/lifetime/handler duties; no frame/coordinate veto or second solver. |
+
+## LP-10 implementation checkpoint
+
+**Edit:** add a lazy local-suffix structural eligibility view to the existing
+physical proof owner, before M05 requests source components and global value
+uses. **Duty:** retain a copied component consumed by a fixed implicit CALL
+actual, while preserving all existing provable explicit-use substitutions.
+**Weakest shared facts:** the existing complete escape census and destination
+isolation, canonical component-write/clear and binding/capture effects, exact
+epoch block/ordinal ownership, and the already captured call count/unsafe
+facts. Keep `prepareuses` and isolation in their present order.
+
+Select one reverse epoch pass with ordinal-stamped sparse-coordinate touches
+and a row-to-following-call locator. CALL itself starts a separate block under
+its signal contract: associate its input use only with its unique ordinary
+fallthrough setup predecessor. Keep the CALL failure/control block intact;
+joins, labels and other boundaries use the original proof route. This avoids
+both the status quo's premature
+domain-wide solving and repeated per-candidate body walks. Build only for an
+actual isolated typed-copy candidate; charge checked work/storage before writes
+and publish readiness only after completion. Source-side LINK/reference capture,
+component kills, binding changes, touched staged rows, control boundaries and
+unclassified effects prevent early retention. The existing call visibility
+predicate owns known and uncertain counts; unsupported prefix mappings fall
+back to the unchanged exact proof. The suffix excludes the candidate's own
+write. After the first successful M05 edit, bypass the view for later candidates
+instead of reusing a potentially stale plan view or repeatedly rebuilding it.
+
+**Excluded work:** no new scalar/binding/call solver, opcode whitelist, general
+cross-block search, cross-epoch cache, whole-coordinate/frame veto or semantic/ISA change.
+**Independent handwritten targets:** retain the live CALL-argument copy with
+result 14; remove the earlier explicit-use copy despite overwrite and later
+reuse of that coordinate, with result 107. Preserve alias/reference, handler,
+zero-argument-call and integer/float/string positive controls. The maintained
+CALL-entry control must also assert that the shortcut actually activates;
+unchanged output alone does not establish reduced proof demand. Qualify with the
+same maintained C fixture under CURRENT/all and physical level 2, then review
+the remaining physical and rich-cleanup costs; wider LP-AC05 remains open.
 
 ## Compilation diagnosis and next selection
 
@@ -93,26 +133,59 @@ The maintained condition fixture separates frontend/schema recovery and RXAS
 selection from optional rich cleanup and physical optimisation. Runtime TRACE
 timings are a separate workload. Complete output and public accounting agree
 between ordinary and observed physical workers; independent execution preserves
-the condition-handler result. This is bounded development evidence, not the
+the condition-handler result. The new handwritten CALL-window witness and
+seven maintained storage runtime controls pass, including actual shortcut
+activation, positive rewrites, alias and handler behavior. Older shared structural
+checks still require native TRACE retention that the documented L levels 1/2
+omit. Their unchanged-baseline images match the repaired images; they are not
+a green structural panel. The shared-checker owner must distinguish the L
+diagnostic contract in a focused harness correction, retaining native and
+level-zero expectations. This is bounded development evidence, not the
 medium-workload or generated-worker acceptance in LP-AC05.
 
-The physical bottleneck is use discovery and lazy component resolution demanded
-by typed-copy forwarding. History construction alone does not explain it.
+The original physical bottleneck was use discovery and lazy component resolution
+demanded by typed-copy forwarding. History construction alone did not explain it.
 Copies into fixed CALL argument windows are concrete required-retention cases:
 the current forwarding transaction edits explicit operand fields and cannot
-rename an implicit actual argument. Review that structural eligibility before
-requesting exact global value uses. The exact existing refusal guard was not
-captured; this CALL-window duty is independent structural evidence for that
-review. Per-session caches already exist; edits
+rename an implicit actual argument. LP-10 now discovers the same possible
+observation before requesting global value uses; its shortcut removes that
+typed-copy census demand without suppressing a valid M05 rewrite. Later
+compare/branch fusion still demands a global census for its single-use duty;
+constant and NULL redundancy checks also request component facts. Saved demand
+can move to these later consumers, so do not sum isolated family savings as
+end-to-end improvement. The next physical diagnosis belongs to this remaining
+exact-use/component demand, before another solver or cross-epoch cache.
+Per-session caches already exist; edits
 create fresh epochs and lose their resolved facts. Cross-epoch reuse remains
 LP-06, not an assumed implementation or authority to reuse stale facts.
 
 Permutation searches and aggregate-copy preparation are separate residual costs.
+K01 resolves storage before its later matching-SWAP search and reachable
+observation slice. A CALL receiver is a concrete required observation; distinguish
+its early structural discoverability from the identity-SWAP and exact-restoration
+duties. Worst-case suffix-search complexity alone does not establish its measured
+hot path; storage, discovery and observation traversal still need attribution.
 The aggregate consumer retains the fixture's scratch observations; no new
 precision rule or weakening of opaque observations follows from its cost.
 Diagnostic register mappings do not explain this fixture: its retained
 directives contain no register operands. General metadata policy and executable
 CALL/handler duties must remain distinct.
+
+The separate rich stage builds its initial facts once. Its structural transfer
+profile and owned-tree inventory, repeated liveness projection and final rebuild
+remain material consumers; point solving and carrier-metadata scans do not
+explain that stage. Owned-tree construction includes residual completeness
+checks, checked reference/action projection, linear selector lookup and
+alias/payload/COPY closure. Nested returned-ownership summaries are distinct
+from the direct procedure cache. Bounded capture confirms that child-summary
+preparation builds the larger procedure's full ownership fact, retains only
+scalar flags, then discards it; direct inventory later constructs that fact
+again. Closure convergence does not dominate this fixture. A shared completed-fact
+reuse point is an LP-06 candidate, preserving exact profile/provider ownership,
+independent owned results, persistent-storage accounting and recursion/depth
+precision. Completed `unknown` facts retain useful facets; distinguish them
+from provisional summaries and failed construction rather than adding a blanket
+unknown veto. No rich-stage repair is selected by the LP-10 physical change.
 
 Before physical optimisation, provider metadata still exposes scalar LZSS
 expansion, hex-string construction for zero-padding checks, binary searches for
@@ -349,6 +422,12 @@ TRACE/SIGNAL scope is under review.
    serves AC01/03/06, after STEP02. **Done for the bounded review and selected BGETU8/LOAD/resize repairs.**
 4. **LP-STEP04:** present LP-03 evaluation; later work follows the selected
    priorities and measured residual costs. **Done for the bounded evaluation and selected source/runtime repairs; LP-09 census repair also qualified.**
+5. **LP-STEP05:** implement and qualify the selected LP-10 shared eligibility
+   repair against independent retained/positive controls and the unchanged
+   all-optimisations C fixture; serves AC01/05/06. **Done for the first local
+   repair and bounded remaining-cost review.** Remaining exact-use/component
+   demand and the separate CURRENT/all rich-stage costs remain open; wider
+   AC05 and full initiative acceptance are not closed.
 
 After a repair, remeasure and review the remaining scoped stages. Promote an
 experiment only when its benefit repays preparation, memory, boundary and

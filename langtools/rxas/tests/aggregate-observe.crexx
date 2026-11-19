@@ -1,5 +1,5 @@
 /* cREXX License (MIT). One-module public assembly with passive cost counters.
- * Usage: aggregate-observe input.rxas output.rxbin 0|1|2
+ * Usage: aggregate-observe input.rxas output.rxbin 0|1|2 [required-counter]
  * Match self-assemble's explicit allowances and logical artifact identity.
  * Diagnostic bounds and dropped observations never select an assembly result. */
 options levelb
@@ -12,7 +12,12 @@ import llgraphobserve
 
 main: procedure = .int
   arg argv = .string[]
-  if argv[0] <> 3 then do; call usage(); return 2; end
+  i = .int; requiredcounter = .string; countervalue = .int
+  if argv[0] <> 3 & argv[0] <> 4 then do; call usage(); return 2; end
+  if argv[0] = 4 then do
+    requiredcounter = argv[4]
+    if requiredcounter == '' then do; call usage(); return 2; end
+  end
   if argv[3] == '0' then level = 0
   else if argv[3] == '1' then level = 1
   else if argv[3] == '2' then level = 2
@@ -41,6 +46,22 @@ main: procedure = .int
       say 'FAIL|assembly|offset=' || assembled.erroroffset() || '|' || assembled.diagnostic()
       call proofout(reference recorder)
       return 1
+    end
+    /* An activation oracle uses only the existing passive counter ledger.
+     * Require it before publication, so a missing counter cannot emit an
+     * apparently successful fixture image. Ordinary three-argument use is
+     * unchanged and does not enumerate counters here. */
+    if requiredcounter \== '' then do
+      countervalue = 0
+      do i = 1 to recorder.counters()
+        if recorder.counterkey(i) == requiredcounter then do; countervalue = recorder.countervalue(i); leave; end
+      end
+      if countervalue < 1 then do
+        say 'FAIL|counter|key=' || requiredcounter || '|value=' || countervalue
+        call proofout(reference recorder)
+        return 1
+      end
+      say 'AGGREGATE_OBSERVE_REQUIRED|key=' || requiredcounter || '|value=' || countervalue
     end
     output = assembled.output()
     if output.bytes() < 8 | output.chunks() < 1 | output.error() \== '' then do
@@ -88,7 +109,7 @@ proofout: procedure = .void
   return
 
 usage: procedure = .void
-  say 'Usage: aggregate-observe input.rxas output.rxbin level'
+  say 'Usage: aggregate-observe input.rxas output.rxbin level [required-counter]'
   say 'One module; level is 0, 1 or 2. Explicit maximum request allowances; bounded counters only.'
   return
 
