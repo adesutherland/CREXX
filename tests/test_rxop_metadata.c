@@ -1058,8 +1058,8 @@ static void check_callback_execution_contracts(void) {
           "retired cleanup-callback postwrite profile no longer publishes a callback checkpoint", NULL);
     check(rxop_callback_obligations(OP_LOAD_REG_BINARY) == RXOP_CALLBACK_NONE &&
               !rxop_callback_normal_preserves_frame(OP_LOAD_REG_BINARY) &&
-              rxop_signal_contract(OP_LOAD_REG_BINARY).state == RXOP_SIGNAL_STATE_UNKNOWN,
-          "binary literal retains its independent intrinsic uncertainty without a cleanup callback", NULL);
+              rxop_signal_contract(OP_LOAD_REG_BINARY).phase == RXOP_SIGNAL_PHASE_PARTIAL_WRITES,
+          "binary literal retains partial resource retirement without a cleanup callback", NULL);
     check(!rxop_callback_normal_preserves_frame(OP_LOAD_REG_INT) &&
               !rxop_callback_normal_preserves_frame(OP_COPY_REG_REG) &&
               rxop_callback_normal_preserves_frame(OP_SAYX_STRING) &&
@@ -2789,6 +2789,63 @@ int main(void) {
                                  RXOP_COMPONENT_NONE),
               "BGETU8 source and offset never acquire intrinsic writes",
               &op_table[OP_BGETU8_REG_REG_REG]);
+    effects = rxop_effects(OP_LOAD_REG_BINARY);
+    signal = rxop_execution_signal_contract(OP_LOAD_REG_BINARY);
+    check(effects.callback_inventory_complete &&
+              !rxop_callback_obligations(OP_LOAD_REG_BINARY) &&
+              effects.reads == RXOP_OP_NONE && effects.writes == RXOP_OP_1 &&
+              rxop_component_writes(OP_LOAD_REG_BINARY, 0) == RXOP_COMPONENT_BINARY &&
+              rxop_definition_components(OP_LOAD_REG_BINARY, 0) == RXOP_COMPONENT_BINARY &&
+              rxop_component_clears(OP_LOAD_REG_BINARY, 0) ==
+                  (RXOP_COMPONENT_REFERENCE | RXOP_COMPONENT_NATIVE_PAYLOAD),
+          "binary literal defines B and releases destination reference/native state",
+          &op_table[OP_LOAD_REG_BINARY]);
+    check(signal.state == RXOP_SIGNAL_STATE_KNOWN &&
+              signal.phase == RXOP_SIGNAL_PHASE_PARTIAL_WRITES &&
+              signal.source == RXOP_SIGNAL_SOURCE_STATIC_NAMES &&
+              signal.static_names && !strcmp(signal.static_names, "FAILURE") &&
+              signal.failure_writes == RXOP_OP_1 &&
+              signal.failure_component_writes ==
+                  (RXOP_COMPONENT_BINARY | RXOP_COMPONENT_REFERENCE | RXOP_COMPONENT_NATIVE_PAYLOAD) &&
+              signal.failure_context_writes == RXOP_CONTEXT_NONE &&
+              signal.dependencies == RXOP_SIGNAL_DEP_NONE &&
+              signal.continuations == RXOP_SIGNAL_CONT_ALL &&
+              (signal.properties & RXOP_SIGNAL_PROP_SUCCESS_STABLE) &&
+              !rxop_signal_failure_writes_operand(&signal, 1),
+          "binary literal allocation failure retains destination-only partial resource writes",
+          &op_table[OP_LOAD_REG_BINARY]);
+    effects = rxop_effects(OP_BRESIZE_REG_REG);
+    signal = rxop_execution_signal_contract(OP_BRESIZE_REG_REG);
+    check(effects.callback_inventory_complete &&
+              !rxop_callback_obligations(OP_BRESIZE_REG_REG) &&
+              effects.reads == RXOP_OP_12 && effects.writes == RXOP_OP_1 &&
+              effects.kills == RXOP_OP_NONE &&
+              rxop_component_reads(OP_BRESIZE_REG_REG, 0) ==
+                  (RXOP_COMPONENT_BINARY | RXOP_COMPONENT_NATIVE_PAYLOAD) &&
+              rxop_component_reads(OP_BRESIZE_REG_REG, 1) == RXOP_COMPONENT_INTEGER &&
+              rxop_component_write_is_known(OP_BRESIZE_REG_REG, 0) &&
+              rxop_component_writes(OP_BRESIZE_REG_REG, 0) == RXOP_COMPONENT_BINARY &&
+              rxop_definition_components(OP_BRESIZE_REG_REG, 0) == RXOP_COMPONENT_BINARY &&
+              rxop_component_clears(OP_BRESIZE_REG_REG, 0) == RXOP_COMPONENT_NATIVE_PAYLOAD &&
+              rxop_value_writer(OP_BRESIZE_REG_REG, 0) != RXOP_VALUE_WRITER_SETTER,
+          "binary resize defines B and retires native state without clearing references",
+          &op_table[OP_BRESIZE_REG_REG]);
+    check(signal.state == RXOP_SIGNAL_STATE_KNOWN &&
+              signal.phase == RXOP_SIGNAL_PHASE_PARTIAL_WRITES &&
+              signal.source == RXOP_SIGNAL_SOURCE_STATIC_NAMES &&
+              signal.static_names && !strcmp(signal.static_names, "OUT_OF_RANGE|FAILURE") &&
+              signal.failure_writes == RXOP_OP_1 &&
+              signal.failure_component_writes ==
+                  (RXOP_COMPONENT_BINARY | RXOP_COMPONENT_NATIVE_PAYLOAD) &&
+              signal.failure_context_writes == RXOP_CONTEXT_NONE &&
+              signal.dependencies == RXOP_SIGNAL_DEP_NONE &&
+              signal.continuations == RXOP_SIGNAL_CONT_ALL &&
+              (signal.properties & RXOP_SIGNAL_PROP_SUCCESS_STABLE) &&
+              !rxop_signal_failure_writes_operand(&signal, 1) &&
+              rxop_component_writes(OP_BRESIZE_REG_REG, 1) == RXOP_COMPONENT_NONE &&
+              rxop_component_clears(OP_BRESIZE_REG_REG, 1) == RXOP_COMPONENT_NONE,
+          "binary resize failure union retains partial destination B/N and a read-only length",
+          &op_table[OP_BRESIZE_REG_REG]);
     effects = rxop_effects(OP_FNDBLNK_REG_REG_REG);
     check(effects.const_evaluator == RXOP_CONST_EVAL_FNDBLNK,
           "FNDBLNK evaluator regression",

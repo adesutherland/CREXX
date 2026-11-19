@@ -2166,8 +2166,13 @@ producer. A direct `BGETU8_REG_REG_REG` control permits the same edit: its range
 failure precedes all writes and its source is read-only. Its integer setter may
 retire a native binary destination, so the normal write footprint includes B
 while only I is definitely defined; an ordinary binary destination survives.
-A literal binary LOAD remains a conservative control: its current unknown
-intrinsic-failure writes do not prove resource isolation, so capture remains.
+A literal binary LOAD remains a conservative control: its known partial failure
+footprint includes destination reference/native retirement. The shared failure
+projection represents these as possible writes, rather than clear-only facts,
+so it does not prove resource isolation and capture remains. Binary resize has
+a known partial B/native failure union and preserves reference payloads; its
+invalid-length alternative itself writes nothing. Neither contract turns
+allocation failure into an atomic operation or a terminal signal.
 This does not turn ordinary VALUE BIF calls into borrows.
 The SSA exact-mask route and compact physical I/F/S forwarding do not establish this
 binary rule; their wider coverage remains unqualified. The complete

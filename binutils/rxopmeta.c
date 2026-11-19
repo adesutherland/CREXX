@@ -649,6 +649,12 @@ unsigned int rxop_component_reads(int opcode, size_t operand_index) {
         if (operand_index == 2) return RXOP_COMPONENT_INTEGER;
         return RXOP_COMPONENT_NONE;
     }
+    if (opcode == OP_BRESIZE_REG_REG) {
+        if (operand_index == 0)
+            return RXOP_COMPONENT_BINARY | RXOP_COMPONENT_NATIVE_PAYLOAD;
+        if (operand_index == 1) return RXOP_COMPONENT_INTEGER;
+        return RXOP_COMPONENT_NONE;
+    }
     if (opcode >= OP_CONCAT_REG_REG_REG &&
         opcode <= OP_SCONCAT_REG_STRING_REG)
         return RXOP_COMPONENT_STRING;
@@ -965,6 +971,8 @@ unsigned int rxop_component_writes(int opcode, size_t operand_index) {
         return RXOP_COMPONENT_ATTRIBUTE_COUNT;
     if (opcode == OP_LOAD_REG_BINARY)
         return RXOP_COMPONENT_BINARY;
+    if (opcode == OP_BRESIZE_REG_REG)
+        return RXOP_COMPONENT_BINARY;
     if (opcode == OP_BSLICE_REG_REG_REG_REG)
         return RXOP_COMPONENT_BINARY;
     if (opcode == OP_STEMGET_REG_REG_REG ||
@@ -1037,6 +1045,9 @@ unsigned int rxop_component_clears(int opcode, size_t operand_index) {
                    RXOP_COMPONENT_NATIVE_PAYLOAD;
         return RXOP_COMPONENT_NONE;
     }
+    /* Resize retires a native carrier but preserves a reference payload. */
+    if (opcode == OP_BRESIZE_REG_REG && operand_index == 0)
+        return RXOP_COMPONENT_NATIVE_PAYLOAD;
     /* The owning row names the implementation, not a result-type range.
      * This also covers setters at non-first explicit operands. */
     if (rxop_value_writer(opcode, operand_index) == RXOP_VALUE_WRITER_SETTER)

@@ -70,12 +70,13 @@ codified by an independent nonempty binary target and maintained regression.
 A resource-isolated owner permits forwarding checked binary reads and ordinary
 dead cleanup removes its unobserved full snapshot. Actual source changes and
 selected resuming handlers retain capture. A separate literal-loaded control
-retains its copy because binary LOAD's native `UNKNOWN` failure description
-leaves possible destination resource effects unproved, defeating the source
-owner's whole-procedure isolation certificate. Keep that precision boundary. The new
+retains its copy because binary LOAD's known partial-failure B/R/N may-writes
+do not express clear-only resource effects, leaving the source owner's
+whole-procedure isolation certificate unproved. Keep that precision boundary. The new
 roadmap's BGETU8 review separately qualifies its range failure before writes and
 read-only source, allowing the resource-isolated direct-read control to forward.
-LOAD and resize retain their reviewed partial-write boundaries; do not infer
+LOAD and resize now have qualified destination-only partial-write descriptors;
+resize preserves references. Do not infer
 ordinary VALUE-call borrowing from a read-only body.
 
 Focused ownership, malformed-data, exact public accounting, compiler span and

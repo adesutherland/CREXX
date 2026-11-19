@@ -833,6 +833,7 @@ RX_INLINE int reserve_binary_buffer(value *v, size_t length) {
         size_t new_size = buffer_size(length);
         void *new_buffer;
 
+        if (new_size < length) return -1;
         if (v->binary_value) new_buffer = RXVM_VALUE_RESIZE(
                 v->binary_value, v->binary_length, new_size);
         else new_buffer = RXVM_VALUE_MALLOC(new_size);

@@ -27,7 +27,7 @@ three: procedure = .int
  * returns A+B=131 after directly slicing BC from ABCD. A direct owner change
  * returns X+B=154; a resumed failed range check returns X+D=156. Those slices
  * must retain captured bytes. The literal-loaded precision control returns
- * A+B=131 but keeps its snapshot under LOAD's unknown failure contract.
+ * A+B=131 but keeps its snapshot under LOAD's partial resource-write contract.
  * The direct byte-read control also observes the ordinary binary component
  * already in its integer destination: A+B+127=258. */
 runone: procedure = .int
@@ -41,7 +41,7 @@ runone: procedure = .int
   body = draft.procedure('main',10,at,'',1)
   /* Establish entry-prefix resource absence before any unknown setter.
    * A checked B-only slice creates the isolated source; literal LOAD still
-   * has unknown failure writes. BGETU8 has a separate exact range contract. */
+   * lacks clear-only failure facts. BGETU8 has a separate exact range contract. */
   do i = 0 to 9; ignored = one(body,'null',body.reg('r',i),at); end
   if mode = 4 then ignored = two(body,'load',body.reg('r',5),.lltarget..operand.literal('B','0x7F' as .binary),at)
   if mode = 2 then ignored = two(body,'sigcall',.lltarget..operand.procedure('handler'),.lltarget..operand.string('OUT_OF_RANGE' as .binary),at)

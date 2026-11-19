@@ -1777,6 +1777,23 @@ ordinary binary storage in the integer destination is preserved. The opcode
 catalogue therefore separates its normal I/B write footprint from its definite
 I result. Selected handler effects remain separate from this intrinsic contract.
 
+`LOAD_REG_BINARY` releases an old destination reference payload before reserving
+binary storage. Both binary LOAD and `BRESIZE` retire an old native carrier before
+allocation; a failed allocation can therefore leave its binary storage empty and
+its native payload absent. LOAD reports `FAILURE` with possible destination B/R/N
+changes. Resize preserves reference payloads and reports `OUT_OF_RANGE|FAILURE`
+with an aggregate partial B/N footprint: invalid lengths fail before any writes,
+while allocation failure may follow native retirement. Ordinary failed growth
+preserves its existing bytes, length and capacity. Neither failure path clears
+VM-private status flags; successful binary writes clear them. Other scalar,
+attribute, type and reference-identity state is preserved.
+
+Binary capacity rounding rejects an unrepresentable capacity before calling the
+allocator, using the same `FAILURE` route. Native retirement and LOAD's reference
+release still precede that refusal. The canonical failure footprint records
+possible writes, not clear-only resource facts, so it does not by itself establish
+resource isolation for optional copy removal.
+
 The packed numeric opcodes are a separate host-native view over ordinary binary
 storage. `PGETI`/`PSETI` access exact `rxinteger` items and `PGETF`/`PSETF`
 access exact VM `double` items. Their integer operand is a zero-based item index,

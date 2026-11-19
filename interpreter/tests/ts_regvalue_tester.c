@@ -10,17 +10,31 @@
 #include "rxvalue.h"
 
 static size_t test_value_alloc_fail_after = SIZE_MAX;
+static size_t test_value_malloc_calls;
+static size_t test_value_resize_calls;
 static void *test_value_malloc(size_t length);
+static void *test_value_resize(void *pointer, size_t copy_size, size_t length);
 #define RXVM_VALUE_MALLOC test_value_malloc
+#define RXVM_VALUE_RESIZE test_value_resize
 #include "rxvmvars.h" // Value functions to be tested
 #undef RXVM_VALUE_MALLOC
+#undef RXVM_VALUE_RESIZE
 #include "rxvmref.h"
 #include "utf.h"      // Your utf8 helper header
 
 static void *test_value_malloc(size_t length) {
+    ++test_value_malloc_calls;
     if (test_value_alloc_fail_after == 0) return 0;
     if (test_value_alloc_fail_after != SIZE_MAX) test_value_alloc_fail_after--;
     return malloc(length);
+}
+
+static void *test_value_resize(void *pointer, size_t copy_size, size_t length) {
+    (void)copy_size;
+    ++test_value_resize_calls;
+    if (test_value_alloc_fail_after == 0) return 0;
+    if (test_value_alloc_fail_after != SIZE_MAX) test_value_alloc_fail_after--;
+    return realloc(pointer, length);
 }
 
 /*
@@ -1362,6 +1376,145 @@ static void test_typed_string_components(void) {
     printf("--- Typed String Component Tests Finished ---\n");
 }
 
+static int binary_failure_finalizations;
+
+static void binary_failure_finalize(void *raw) {
+    (void)raw;
+    ++binary_failure_finalizations;
+}
+
+/* Exercise the actual shared allocation boundaries used by LOAD and BRESIZE.
+ * Their handlers signal after these helpers return failure; no VM OOM or
+ * program-visible finalizer timing is needed to establish the partial state. */
+static void test_binary_failure_states(void) {
+    static const unsigned char payload[] = { 0xde, 0xad };
+    static const unsigned char replacement[] = { 0x10, 0x20, 0x30, 0x40 };
+    static const rxvm_native_payload_ops payload_ops = {
+            "binary-failure-test", 0, binary_failure_finalize
+    };
+    const uint32_t flags = REGTP_NOTSYM | UINT32_C(0x01014000) |
+            RXFLAG_VM_UTF8_VALID | RXFLAG_VM_UTF8_COUNT_VALID;
+    int mode;
+
+    printf("\n--- Running Binary Failure State Tests ---\n");
+    /* LOAD R-only; LOAD R/native; resize R/native; ordinary resize growth. */
+    for (mode = 0; mode < 4; ++mode) {
+        value dest, target;
+        rxvm_reference_cell *cell, *identity;
+        char *saved_binary;
+        size_t saved_capacity;
+        int result;
+
+        value_init(&dest);
+        value_init(&target);
+        set_null_string(&dest, "keep");
+        if (mode == 1 || mode == 2) {
+            CHECK_RC_ZERO(set_native_payload(&dest, payload, sizeof(payload),
+                                             &payload_ops,
+                                             RXVM_NATIVE_PAYLOAD_FLAG_BITCOPY_SAFE));
+        } else if (mode == 3) {
+            CHECK_RC_ZERO(set_binary(&dest, payload, sizeof(payload)));
+        }
+        cell = rxvm_reference_identity_for(
+                &target, RXVM_REF_LOCAL, 0, 1u, "binary-failure-target");
+        CHECK_POINTER_NOT_NULL(cell, "binary failure reference target");
+        rxvm_reference_value_set_payload(&dest, cell);
+        identity = rxvm_reference_identity_for(
+                &dest, RXVM_REF_LOCAL, 0, 1u, "binary-failure-destination");
+        CHECK_POINTER_NOT_NULL(identity, "binary failure destination identity");
+        dest.int_value = 91;
+        dest.status.all_type_flags = flags;
+        saved_binary = dest.binary_value;
+        saved_capacity = RXVM_VALUE_BINARY_CAPACITY(&dest);
+        binary_failure_finalizations = 0;
+        test_value_malloc_calls = 0;
+        test_value_resize_calls = 0;
+        test_value_alloc_fail_after = 0;
+        if (mode < 2) result = set_binary(&dest, replacement, sizeof(replacement));
+        else result = reserve_binary_buffer(&dest,
+                mode == 3 ? saved_capacity + 1u : sizeof(replacement));
+        test_value_alloc_fail_after = SIZE_MAX;
+
+        CHECK_INT_EQUAL(result, -1, "binary allocation failure is deterministic");
+        CHECK_SIZE_EQUAL(test_value_malloc_calls, mode == 3 ? 0u : 1u,
+                         "binary failure malloc boundary");
+        CHECK_SIZE_EQUAL(test_value_resize_calls, mode == 3 ? 1u : 0u,
+                         "binary failure resize boundary");
+        CHECK_POINTER_EQUAL(dest.reference_payload, mode < 2 ? 0 : cell,
+                            "LOAD releases reference; resize preserves it on failure");
+        CHECK_SIZE_EQUAL(cell->retain_count, mode < 2 ? 1u : 2u,
+                         "binary failure reference retain count");
+        CHECK_INT_EQUAL(rxvm_reference_cell_is_valid(cell), 1,
+                        "binary failure leaves the referent live");
+        CHECK_POINTER_EQUAL(dest.reference_identity, identity,
+                            "binary failure preserves destination identity");
+        CHECK_INT_EQUAL(rxvm_reference_cell_is_valid(identity), 1,
+                        "binary failure leaves destination aliases live");
+        CHECK_INT_EQUAL(dest.int_value == 91, 1, "binary failure preserves integer");
+        CHECK_INT_EQUAL(dest.string_length == 4u &&
+                        memcmp(dest.string_value, "keep", 4u) == 0, 1,
+                        "binary failure preserves string");
+        CHECK_STATUS(&dest, UINT32_MAX, flags);
+        CHECK_POINTER_EQUAL(dest.native_payload_ops, 0,
+                            "failed allocation leaves no native payload");
+        CHECK_SIZE_EQUAL(dest.native_payload_flags, 0u,
+                         "failed allocation clears native payload flags");
+        if (mode == 3) {
+            CHECK_POINTER_EQUAL(dest.binary_value, saved_binary,
+                                "ordinary failed growth preserves binary storage");
+            CHECK_SIZE_EQUAL(RXVM_VALUE_BINARY_CAPACITY(&dest), saved_capacity,
+                             "ordinary failed growth preserves binary capacity");
+            CHECK_BINARY(&dest, payload, sizeof(payload));
+        } else {
+            CHECK_POINTER_EQUAL(dest.binary_value, 0,
+                                "failed LOAD/native resize has no binary storage");
+            CHECK_SIZE_EQUAL(RXVM_VALUE_BINARY_CAPACITY(&dest), 0u,
+                             "failed LOAD/native resize has no binary capacity");
+            CHECK_SIZE_EQUAL(dest.binary_length, 0u,
+                             "failed LOAD/native resize has no binary length");
+        }
+        CHECK_INT_EQUAL(binary_failure_finalizations,
+                        mode == 1 || mode == 2 ? 1 : 0,
+                        "native payload retires before failed allocation");
+        clear_value(&dest);
+        CHECK_SIZE_EQUAL(cell->retain_count, 1u,
+                         "binary failure cleanup releases the remaining payload");
+        clear_value(&target);
+        CHECK_INT_EQUAL(binary_failure_finalizations,
+                        mode == 1 || mode == 2 ? 1 : 0,
+                        "binary failure cleanup does not finalize twice");
+    }
+
+    /* Positive lengths must not round to a zero allocation request. Fail the
+     * test allocator anyway, so the old helper is diagnosed without freeing
+     * live storage through realloc(pointer, 0) or attempting a huge allocation. */
+    {
+        value dest;
+        char *saved_binary;
+        size_t saved_capacity, calls;
+        int result;
+        value_init(&dest);
+        CHECK_RC_ZERO(set_binary(&dest, payload, sizeof(payload)));
+        saved_binary = dest.binary_value;
+        saved_capacity = RXVM_VALUE_BINARY_CAPACITY(&dest);
+        test_value_malloc_calls = 0;
+        test_value_resize_calls = 0;
+        test_value_alloc_fail_after = 0;
+        result = reserve_binary_buffer(&dest, SIZE_MAX);
+        test_value_alloc_fail_after = SIZE_MAX;
+        calls = test_value_malloc_calls + test_value_resize_calls;
+        CHECK_INT_EQUAL(result, -1, "unrepresentable binary capacity refuses");
+        CHECK_POINTER_EQUAL(dest.binary_value, saved_binary,
+                            "capacity overflow preserves binary storage");
+        CHECK_SIZE_EQUAL(RXVM_VALUE_BINARY_CAPACITY(&dest), saved_capacity,
+                         "capacity overflow preserves binary capacity");
+        CHECK_BINARY(&dest, payload, sizeof(payload));
+        clear_value(&dest);
+        CHECK_SIZE_EQUAL(calls, 0u, "capacity overflow refuses before the allocator");
+    }
+    printf("--- Binary Failure State Tests Finished ---\n");
+}
+
 void test_integer_zero_string_storage() {
     numeric_context context = {
             9, DEFAULT_NUMERIC_FUZZ, DEFAULT_NUMERIC_FORM,
@@ -1410,6 +1563,7 @@ int main() {
     test_oversized_reuse_policy();
     test_value_layout_and_string_sidecar();
     test_typed_string_components();
+    test_binary_failure_states();
     test_integer_zero_string_storage();
     // Add more tests with other strings (empty, all-ASCII, all-multibyte, etc.)
 
