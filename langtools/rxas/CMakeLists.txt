@@ -288,7 +288,7 @@ if(BUILD_TESTING AND TARGET rxbvm)
     set(_fast_test "llrxas_fast_${_fast_group}_rxbvm")
     set(_fast_extra_args)
     set(_fast_extra_prep)
-    if(_fast_group STREQUAL "storage")
+    if(_fast_group STREQUAL "storage" OR _fast_group STREQUAL "comparison")
       list(APPEND _fast_extra_args "-DCOUNTER_OBSERVER=${_aggregate_observe}-linked.rxbin"
         "-DPROVIDER=${CMAKE_BINARY_DIR}/bin/providers/rxllbincodec.rxplugin")
       list(APPEND _fast_extra_prep llrxas_aggregate_observe)

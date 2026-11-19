@@ -641,6 +641,31 @@ and control fallbacks with explicit runtime results. The storage group also
 requires the passive `retained.M05.fixed-actual` counter to be positive: output
 parity alone cannot show that the early eligibility shortcut was exercised.
 
+Compare/branch fusion can discharge its single-use duty before requesting
+global ValueId uses. After the existing private owned-BASE isolation check,
+one lazy epoch footprint counts every explicit coordinate mention, including
+writes and source-side binding/reference operands. Exactly the comparison's
+destination and its adjacent branch input may mention the Boolean. The
+footprint also counts known implicit local accesses and excludes coordinates
+above any captured counted-CALL base. Unknown index, callback, frame or
+implicit scope, typed child reads and exposed boundaries retain the original
+exact use proof. Scoped opaque writes and diagnostic mappings alone do not
+create whole-frame observations. Later overwrite, alias, PHI and live-value
+cases therefore keep their existing positive and negative proof routes.
+
+The charged footprint costs one row/edge pass and a sparse coordinate vector;
+it is built only for an isolated structural candidate and published only when
+complete. Earlier staged edits make the certificate unavailable. Each public
+consumer invocation resets its readiness. K04 itself moves the comparison's
+input mentions onto the adjacent branch and drops only its private Boolean's
+two mentions, so the original footprint remains an upper bound for subsequent
+K04 candidates in that transaction. No liveness, alias or value solver is added.
+The [scoped-use input](../../tests/rxas_optimizer/compare_scoped_use.rxas) and
+[handwritten target](../../tests/rxas_optimizer/compare_scoped_use.expected.rxas)
+cover fast fusion, a hidden actual, an alias observation and all-path overwrite
+through the exact fallback. The maintained comparison group additionally
+requires the passive `proved.K04.structural-use` activation counter.
+
 Before optional deletion, one bounded original-address view of those resolved
 cells and cached metadata is admitted by private `llbincodec.validate`. This
 shares the common codec's resolved materialization and existing inline-metadata

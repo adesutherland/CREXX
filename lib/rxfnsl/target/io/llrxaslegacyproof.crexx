@@ -145,6 +145,10 @@ session: class
   /* A cold eligibility locator, never a substitute for component facts. */
   _copycallsready = .int
   _copycalls = .int[]
+  _footprintready = .int
+  _footprintmask = .int
+  _footprintbase = .int
+  _mentions = .int[]
   *: factory
     arg epoch = reference .llrxasmachine..epoch
     _epoch = epoch; _status = 'building'; _message = ''
@@ -2998,13 +3002,80 @@ session: class
       changed = changed + remove(edits_ref,copied,'M06')
     end
     return changed
+  /** A structural footprint can prove absence of other observations without
+   * resolving unrelated values. Exactly two mentions identify the producer
+   * and its adjacent consumer only after the existing BASE isolation check.
+   * Any mapping/reference touch adds a mention; unknown hidden scopes retain
+   * the exact use proof. Opaque writes alone do not observe the whole frame. */
+  coordinatefootprint: method = .int
+    if inputvalid() = 0 then return fail('invalid','LL_RXAS_LEGACY_PROOF: expired coordinate footprint')
+    if scan() = 0 then return 0
+    if _footprintready then return _status = 'ok'
+    if prepareuses() = 0 then return 0
+    held = dereference _epoch; machine = dereference _stream
+    coordinates = _regbank[0]
+    i = .int; j = .int; rowid = .int; at = .int; selected = .int
+    implicit = .int; knowncall = .int; mask = .int; boundary = .string
+    if coordinates > 9223372036854775807 <idiv> 8 - 1 then return fail('invalid','LL_RXAS_LEGACY_PROOF: coordinate footprint extent')
+    if charge(coordinates + 1,(coordinates + 1) * 8) = 0 then return 0
+    do i = 1 to coordinates; _mentions[i] = 0; end
+    _footprintmask = 0; _footprintbase = 9223372036854775807
+    do i = 1 to held.rows()
+      if charge(1) = 0 then return 0
+      rowid = held.row(i)
+      /* Earlier plans may introduce operands absent from this epoch. */
+      if _touched[rowid] then _footprintmask = 511
+      if machine.kind(rowid) == '.traceevent' | machine.kind(rowid) == '.inlinedprivate' then iterate
+      do j = 1 to machine.arity(rowid)
+        if charge(1) = 0 then return 0
+        selected = rowreg(rowid,j)
+        if selected > 0 then _mentions[selected] = _mentions[selected] + 1
+      end
+      if machine.kind(rowid) <> 'instruction' then iterate
+      at = descriptor(machine.opcode(rowid)); if at = 0 then return 0
+      knowncall = _descriptors[at + 55] & _descriptors[at + 56] & (_descriptors[at + 16] <and> 256) = 0
+      if _descriptors[at] <> 0 | (_descriptors[at + 16] <> 0 & knowncall = 0) then _footprintmask = 511
+      /* FRAME256/UNKNOWN4096 are actual activation observations, separately
+       * from scoped numeric/reference effects or diagnostic mappings. */
+      if (_descriptors[at + 20] <and> 4352) <> 0 then _footprintmask = 511
+      implicit = _descriptors[at + 3]
+      if implicit = 1 | implicit = 2 | (implicit >= 6 & knowncall = 0) then _footprintmask = 511
+      if implicit >= 3 & implicit <= 5 then do
+        selected = reg(0,implicit - 3)
+        if selected = 0 then _footprintmask = 511
+        else _mentions[selected] = _mentions[selected] + 1
+      end
+      if _catalog.attributekind(machine.opcode(rowid)) = 1 then do
+        mask = _catalog.attributecomponent(machine.opcode(rowid))
+        if _catalog.attributeflags(machine.opcode(rowid)) <> 0 then mask = mask <or> 32
+        _footprintmask = _footprintmask <or> mask
+      end
+      if knowncall & _descriptors[at + 54] > 0 then do
+        if _callbase[i] < 0 then _footprintmask = 511
+        else _footprintbase = min(_footprintbase,_callbase[i])
+      end
+    end
+    do i = 1 to held.edges()
+      if charge(1) = 0 then return 0
+      boundary = held.edgeboundary(i)
+      if _edgeexit[i] > 0 & (boundary == 'fallthrough' | boundary == 'unknown') then _footprintmask = 511
+    end
+    _footprintready = 1
+    return 1
+  singlecoordinateuse: method = .int
+    arg selected = .int
+    if coordinatefootprint() = 0 then return 0
+    if selected < 1 | selected > _mentions[0] then return 0
+    if (_footprintmask <and> 1) <> 0 | _regbank[selected] <> 0 then return 0
+    return _mentions[selected] = 2 & _regnumber[selected] <= _footprintbase
   comparebranches: method = .int
     arg edits_ref = reference .llrxasmachine..edits
+    _footprintready = 0
     if _candidate[22] = 0 then return 0
     if prepareuses() = 0 then return 0
     held = dereference _epoch; machine = dereference _stream; plans = dereference edits_ref
     i = .int; j = .int; k = .int; compare = .int; branch = .int; fused = .int; left = .int; right = .int; count = .int; use = .int; ordinal = .int; at = .int
-    banks = .int[]; values = .int[]; changed = 0
+    banks = .int[]; values = .int[]; changed = 0; simple = .int
     if charge(3,48) = 0 then return 0
     do i = 1 to held.rows()
       compare = held.row(i); if editable(compare) = 0 then iterate
@@ -3030,21 +3101,29 @@ session: class
       if (_descriptors[at + 26] <and> 192) <> _descriptors[at + 26] then iterate
       state = point(compare); root = storage(state,_reglocation[destination])
       if isolated(state,destination,root) = 0 then iterate
-      value = rowvalue(compare,1,1,1)
-      if selectuses(value,destination,1) = 0 then iterate
-      count = 0; valid = 1
-      do k = 1 to _selectedcount
-        use = _selecteduses[k]
-        if _userow[use] = branch & _useordinal[use] = 2 & _usekind[use] = 0 then count = count + 1
-        else valid = 0
+      /* K04 moves its input mentions to the adjacent branch and removes
+       * only the private Boolean's two mentions. This original footprint
+       * remains an upper bound through the family's own transaction. */
+      simple = singlecoordinateuse(destination)
+      if _status <> 'ok' then return 0
+      if simple = 0 then do
+        value = rowvalue(compare,1,1,1)
+        if selectuses(value,destination,1) = 0 then iterate
+        count = 0; valid = 1
+        do k = 1 to _selectedcount
+          use = _selecteduses[k]
+          if _userow[use] = branch & _useordinal[use] = 2 & _usekind[use] = 0 then count = count + 1
+          else valid = 0
+        end
+        if valid = 0 | count <> 1 then iterate
       end
-      if valid = 0 | count <> 1 then iterate
       banks[1] = 0; values[1] = machine.value(branch,1)
       banks[2] = machine.bank(compare,left); values[2] = machine.value(compare,left)
       banks[3] = machine.bank(compare,right); values[3] = machine.value(compare,right)
       /* Keep the original branch's control-entry address. */
       if plans.replace(branch,fused,machine.signature(fused),banks,values) = 0 then return 0
       _touched[branch] = 1
+      if simple then call machine.counter('proved.K04.structural-use')
       changed = changed + remove(edits_ref,compare,'K04')
     end
     return changed
