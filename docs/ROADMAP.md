@@ -260,8 +260,10 @@ ordinary profiling-off Release verdict must compare an equivalent consumer and
 control, guard unchanged arithmetic/control execution, and account separately
 for lifecycle and peak memory before Adrian decides on broader closeout.
 
-For Level L, define the minimum useful language-engineering library/tooling
-product. The current TinyExpr generated-output proof informs its design; it is
+For Level L, the selected
+[native LLVM/RXIR and static RXPA track](../research/level-l/toolchain/PLAN.md#active-strategy)
+owns optimisation. Define the minimum useful language-engineering library/tooling
+product separately. The current TinyExpr generated-output proof informs its design; it is
 not itself a generator or automatically the complete baseline. Decide the
 reusable lexer/parser/generator capabilities explicitly and preserve the
 compiler's coherent AST-rewrite support.
@@ -1043,8 +1045,8 @@ prototype has been qualified by this roadmap update.
 #### Level B aggregate copying and checked borrows (proposal)
 
 **Owner: Level B language/compiler. Status: backlog proposal; no implementation
-or release assignment.** This is separate from the current shared Level L
-repair and the C-only research compiler scope. Preserve ordinary value
+or release assignment.** This is separate from the selected native Level L
+optimisation strategy and the C-only research compiler scope. Preserve ordinary value
 semantics and the distinction between a live borrow and an explicit
 [`snapshot` deep copy](books/crexx_language_reference/data_types.md#references);
 this proposal does not make objects automatically pass by reference.
@@ -1055,33 +1057,18 @@ language/contract approval before implementation.
 
 | ID | Proposed outcome | Status |
 | --- | --- | --- |
-| **LB-COPY-01** | Lower getters and receiver reads directly, including indexed aggregate receivers, without copying the complete aggregate solely to read a scalar or selected child. Copy the child when an owned result is needed; preserve receiver/argument evaluation order, selected storage identity and required value copies. | todo; priority consumer |
+| **LB-COPY-01** | Lower getters and receiver reads directly, including indexed aggregate receivers, without copying the complete aggregate solely to read a scalar or selected child. Copy the child when an owned result is needed; preserve receiver/argument evaluation order, selected storage identity and required value copies. | unselected compiler-emission opportunity |
 | **LB-COPY-02** | Design checked read-only borrow parameters and receivers with explicit mutation, lifetime and escape restrictions. Select syntax and ownership guarantees before implementation; retain ordinary value parameters and explicit snapshots. | todo; language/contract approval required |
 | **LB-COPY-03** | Provide optional aggregate-copy diagnostics that connect source parameter, receiver and result boundaries to emitted RXAS copies, distinguishing necessary owned copies from avoidable receiver materialization. | todo |
 
-The native bootstrap marks an address-taken class attribute with
-`has_reference_target`; its inline receiver path excludes such attributes from
-live linking and can capture the complete receiver by value for a scalar getter.
-The selected
-[LFAST-RECEIVER-BORROW-01 repair](../research/level-l/toolchain/PLAN.md#current-action--shared-scaling-investigation)
-uses an existing lexical reference/dereference receiver for fourteen pure
-`llrxasassemble` name/global-count reads. It preserves the required factory-owned
-source and value-copy boundaries. Independent source/emitted review, selected
-affected-consumer qualification and the early Release comparison support this
-bounded research repair. Complete actual-source two-generation self-application
-is qualified for the selected local macOS ARM64 research profile.
-LB-COPY-01 remains a compiler representation-quality backlog item, with no native
-compiler edit or checked-borrow language approval.
-
-Keep compiler receiver lowering distinct from the deferred shared RXAS
-[`RXAS-AGGREGATE-COPY-01`](../performance/ROADMAP.md#candidate-detail-and-deferred-ideas)
-consumer. The latter should also recognize proved copy-update-writeback and
-reuse definition/use, alias, component and effect facts across source languages.
-It must retain genuine value copies (`b = a; b.child = 3` leaves `a` unchanged),
-reference lifetimes, cursor/flag effects and observable native COPY hooks.
-This is a priority for future Level G/container code and the research L/B RXAS
-assembler's measured optimization levels, not another pass in the current SSA
-implementation or approval of new borrow syntax.
+The [receiver and VALUE contract](../compiler/docs/inlining_design.md#receiver-and-value-argument-contract)
+requires live METHOD receivers and independent ordinary-value captures. A
+read-only callee alone does not permit borrowing caller storage. Any future
+copy elision must preserve evaluation order, selected storage, flags/cursors,
+reference lifetimes, native payloads and mutation through aliases or handlers.
+The [typed assignment API](../langtools/doc/rxas-design.md#typed-assignment-api)
+owns the corresponding shared transport duties. These language proposals do
+not create another interpreted optimiser programme or approve new borrow syntax.
 
 #### Native Level B imported-result inference
 
@@ -1105,22 +1092,18 @@ included in the shared table-adapter increment.
 - CD, DeltaBlue, Towers and Havlak receive bounded mechanism reviews. NBody
   and Permute remain evidence questions in the Beta 6 candidate queue, not
   assumed optimizer defects or mandatory changes.
-- Later Level L inline slices, register finalisation, value caching,
-  string-copy fast paths, signal specialization, VM/link hygiene, and RXAS
-  instruction-family studies require fresh attribution and separate selection.
+- Value caching, string-copy fast paths, signal specialization, VM/link hygiene
+  and RXAS instruction-family studies require fresh attribution and separate
+  selection. Level L optimisation follows the selected
+  [native strategy](../research/level-l/toolchain/PLAN.md#active-strategy).
   The Beta 6 queue owns candidate selection; broad host-opcode/ISA migration
   retains its existing post-Release-1 disposition unless explicitly changed.
-- The deferred VM frame-retirement finalizer-scan fast path is
-  [`VM-FINALIZER-SCAN-01`](../performance/ROADMAP.md#candidate-detail-and-deferred-ideas).
-  It needs a conservative ownership/change proof and current cost evidence;
-  it is independent of the signal and Level L inliner work now under review.
-- Component-aware register packing is recorded as
-  [`RXAS-COMPONENT-PACK-01`](../performance/ROADMAP.md#candidate-detail-and-deferred-ideas).
-  Future optimization levels can trade analysis allowance and emitted-RXAS
-  readability against more aggressive component sharing; this is deferred
-  beyond the current inliner simplification stages.
-- JIT/MIR/LLVM-style backend work remains research. It does not displace the
-  interpreter/bytecode product sequence.
+- The retained VM frame-retirement native-payload admission gate is owned by
+  [VM-FINALIZER-SCAN-01](../performance/DECISIONS.md#vm-finalizer-scan-01--selected-tls-admission-gate),
+  with its conservative ingress and cleanup contracts.
+- Generic JIT/MIR and VM/ISA replacement remain separately gated. This does
+  not defer the approved LLVM/RXIR and statically bundled RXPA provider; that
+  native capability track does not itself replace the VM/ISA.
 
 ### Later platform and service directions
 

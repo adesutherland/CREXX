@@ -5,7 +5,13 @@ SDK lives in [`lib/rxfnsl/`](../../langtools/doc/user-guide.md). This directory
 owns experimental algorithms and the [new compiler programme](compilers/README.md),
 not a second copy of the production libraries.
 
-[PLAN.md](PLAN.md) owns the accepted programme and current repository refactor.
+The [toolchain plan](toolchain/PLAN.md#active-strategy) owns the active LLVM/RXIR
+strategy and optional RXPA provider with statically linked LLVM/MLIR. Basic
+Level B capabilities remain independent of LLVM; optional native capabilities
+need not have feature or performance parity with that baseline. The current
+[RXIR prototype](rxir/README.md) is a development executable, not that provider.
+
+[PLAN.md](PLAN.md) retains the language/parser research contracts and open criteria.
 The [compiler plan](compilers/PLAN.md) and [Classic conformance profile](compilers/doc/levelc-conformance.md#instruction-profile)
 own C-first delivery. Both research compilers are Level B consumers of Level L;
 proper B/self-hosting remain separate work. Classic INTERPRET uses the implemented

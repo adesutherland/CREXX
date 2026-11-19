@@ -2,15 +2,11 @@
 
 ## Cross-component baseline review
 
-The approved [baseline block](toolchain/PLAN.md#coherent-level-l-baseline-review)
-has completed the selected F01–08 repairs, owning-guide reconciliation and
-reviewed local baseline qualification across shared Level L, RXAS services and
-research compilers under BLR-STEP05. The selected local milestone is complete;
-the wider criteria owned by this programme remain open. The block documents
-supported SSA/non-SSA choice, with the retained point-flow engine preferred
-and future automatic selection
-dependent on broader profiling data. It does not select new parser algorithms,
-an ISA/API change, an inliner restart or wider qualification by implication.
+The [toolchain plan](toolchain/PLAN.md#active-strategy) owns the active LLVM/RXIR
+strategy. This plan retains the language/parser research contracts, completed
+SDK capabilities and open acceptance criteria. Existing correctness, delivery
+and sanitizer obligations remain with their owning plans; changing the
+optimisation strategy does not establish their completion.
 
 ## Supporting increment: optional captured comment regions
 
@@ -40,23 +36,16 @@ never a truncated successful result. Capture cannot be selected after lexing.
 
 ## Proposed target-toolchain research
 
-The [single target-toolchain plan](toolchain/PLAN.md) now owns the qualified
-Level L baseline, API disposition and ordinary-optimization defects. The
-[general RXAS inliner](toolchain/PLAN.md#selected-standalone-inliner-outcome)
-stopped incomplete after its practical checkpoint: limited expansions work,
-but useful completed default-allowance crossed cleanup failed. A genuinely
-simple contract-only linker alternative was not evaluated at that checkpoint.
-The separate [compiler-prepared increment](toolchain/PLAN.md#current-action--compiler-prepared-inlining)
-now qualifies shared procedural IR cloning, normal/prepared G forms and bounded
-native linker splicing for the existing static G profile. Language adapters
-supply semantic contracts; the shared Level L services own the algorithms.
-Selected source/handwritten-target, numeric restoration, package and installed
-consumer checks establish this local increment, not new B/C adapters or a restart
-of the general RXAS inliner. Broader INL and
-future assembler/codec/linker TGT criteria remain unmet, separately from this
-programme and C delivery. The [RXAS-CHECK-01 roadmap](toolchain/PLAN.md#rxas-correctness-checking-roadmap)
-retains component initialization, control/lifetime and post-transform validation
-requirements. No local baseline work implies broader QA or publication.
+The [single target-toolchain plan](toolchain/PLAN.md#active-strategy) owns native
+RXIR/LLVM work and the optional RXPA provider delivery. Its
+[selected PoC](toolchain/PLAN.md#selected-increment--native-rxir-end-to-end-poc)
+connects existing research frontends, native MLIR transformation and existing
+RXAS selectors through execution. Basic Level B capabilities remain independent
+of LLVM; optional native capabilities need not have parity with that baseline.
+The current executable does not implement the packaged provider. This strategy
+does not add parser/language features or close the C compiler's separate
+delivery criteria. Existing public contracts and maintained fixtures remain
+binding; broader QA and publication require their own qualification.
 
 <a id="current-action-ir-schema-reads"></a>
 

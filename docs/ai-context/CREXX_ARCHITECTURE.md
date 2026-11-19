@@ -99,6 +99,15 @@ policy and runtime algorithms stay in their existing owners; see the public
 optional refers to import/link/runtime selection. The individual `rxfnsl`
 target and grammar bootstrap retain their core/library closure.
 
+The selected Level L optimisation architecture is
+[native LLVM/RXIR with a statically bundled RXPA provider](../../research/level-l/toolchain/PLAN.md#active-strategy).
+Keep C++/LLVM interfaces private behind versioned C/RXPA capabilities and opaque
+bulk owners. Provider packaging and adapter widening remain open; the existing
+native PoC is a separate opt-in executable. The retained B services and fixtures
+remain implemented controls, with no silent interpreted optimisation fallback
+when a requested native capability is unavailable. Language, VM and codec
+contracts retain their existing owners.
+
 The shared `llast` result owns its original bytes and field records. Original
 text fields retain checked source spans and materialize owned strings on read;
 changed or synthetic fields own their `settext` values. Captured UTF-8 is still
@@ -224,8 +233,9 @@ The pipeline of transforming Rexx source code into executable bytecode is struct
      selected pointers. Inline binding uses early value captures and live
      locators, with no receiver value-copy/copyback branch. A read-only formal
      may use the private caller-created snapshot, not the original actual.
-     Affected qualification is tracked in the
-     [RECV repair](../../research/level-l/toolchain/PLAN.md#current-action--receiver-and-argument-semantics).
+     The
+     [receiver and VALUE contract](../../compiler/docs/inlining_design.md#receiver-and-value-argument-contract)
+     owns these source-language duties.
    - Captured class-attribute locators retain their authored caller receiver
      scope when materialized in an inline callee. Captured index symbols do
      not change that base owner, whether a value is captured or a live locator

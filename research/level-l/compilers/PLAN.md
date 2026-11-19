@@ -2,11 +2,11 @@
 
 ## Cross-component baseline review
 
-The approved [baseline review](../toolchain/PLAN.md#coherent-level-l-baseline-review)
-coordinates the completed code, architecture and user-guide review of shared
-Level L, implemented RXAS services and research compilers. The selected repairs
-and documentation reconciliation are implemented, independently source-reviewed
-and qualified for the reviewed local baseline under BLR-STEP05.
+The completed code, architecture and user-guide review covers shared Level L,
+implemented RXAS services and research compilers. Its selected repairs and
+documentation reconciliation are qualified for the reviewed local baseline;
+the [retained-contract boundary](../toolchain/PLAN.md#retained-contracts)
+keeps that qualification separate from wider delivery.
 Compiler-owned repairs preserve located child syntax diagnostics and restore
 enclosing TRACE mode/format after normal or abrupt COMMAND teardown, retaining
 primary and cleanup conditions. Existing C acceptance below remains complete
@@ -14,16 +14,15 @@ for its stated scope; the selected local baseline milestone is complete. It
 introduces no B/G features, self-hosting, universal conformance or competing scope record.
 The C/G profile and wider qualification limits remain unchanged.
 
-The separately approved [compiler-prepared inlining increment](../toolchain/PLAN.md#current-action--compiler-prepared-inlining)
+The implemented [compiler-prepared inlining contract](doc/backend.md#ownership-and-public-surface)
 uses only the existing research G static procedural profile as its first compiler
 consumer of shared IR cloning. It adds no G syntax or language coverage. Native B
 remains the build seed; Classic C's activation/pool/dynamic calls remain ordinary
-calls. Its CIR criteria and finite qualification belong to that existing toolchain
-plan, not to completed CFC acceptance or a competing compiler closure. Its selected
-functional qualification is complete; the CIR plan owns its local delivery status.
+calls. Its selected functional qualification is complete for that static profile;
+it does not extend completed CFC acceptance or establish wider language delivery.
 
-The selected assignment-TRACE placement repair serves CFC-AC03/06 under
-BLR-STEP05. The emitter places an assignment event after successful `poolwrite`
+The qualified assignment-TRACE placement repair serves CFC-AC03/06.
+The emitter places an assignment event after successful `poolwrite`
 and before the existing pool-reference cleanup on that same control path,
 using the already selected authored clause; it suppresses later duplicate emission.
 An event must not inherit a following join's address and observe a value from

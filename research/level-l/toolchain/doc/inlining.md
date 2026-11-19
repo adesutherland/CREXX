@@ -1,43 +1,28 @@
 # RXAS inlining architecture and closed research scope
 
-## Outcome and qualification boundary
+## Ownership and qualification boundary
 
-**The current general RXAS inliner failed its practical checkpoint and is stopped
-incomplete.** Limited loop/root expansions execute correctly. The crossed case
-has an original/hand/generated runtime-correct expansion with optional-cleanup
-fallback; completed useful cleanup at the unchanged default 10M allowance failed.
-The demand experiment did not establish sufficient elapsed benefit. A constrained
-hot-selector prototype retained its selected call behind an existing callback/
-physical-placement check; a genuinely simple contract-only linker alternative
-was **not evaluated at that checkpoint**. The separately qualified compiler-prepared
-increment below now evaluates a bounded trusted-contract route. None of this
-proves mathematical impossibility.
-Reconsideration requires an order-of-magnitude practical cost improvement;
-smaller shared-library gains do not reopen this work. Their possible benefit
-to a future lightweight linker is unmeasured. This threshold commissions no
-new implementation or performance campaign.
+This document retains semantic contracts, independent fixtures and unverified
+nonperformance acceptance. The [stopped-approach record](../PLAN.md#stopped-approach)
+owns the disposition of the former interpreted optimisation programme; this
+reference commissions no implementation or qualification milestone.
 
-Preserve the inliner research source separately from the qualified Level L
-baseline. There is no active tuning, withdrawal, implementation or further
-trace assignment for that general inliner. The [single plan](../PLAN.md) owns the Level L baseline and
-ordinary-optimization work. The approval/qualification inventory there decides
-which unfinished shared facilities must leave the baseline or receive explicit
-completion approval; a frozen research label is not baseline acceptance.
-
-This document retains semantic decisions and unmet legacy acceptance, not run
-history. The [IR guide](../../../../langtools/doc/ir-design.md) and
-[RXAS guide](../../../../langtools/doc/rxas-design.md) own completed shared APIs;
+The [IR guide](../../../../langtools/doc/ir-design.md) and
+[RXAS guide](../../../../langtools/doc/rxas-design.md) own implemented shared APIs;
 [RXVM](../../../../docs/ai-context/RXVM_INTERPRETER.md),
 [RXAS](../../../../docs/ai-context/RXAS_ASSEMBLER.md) and
 [RXLINK](../../../../docs/ai-context/RXLINK_LINKER.md) own execution and formats.
+The [active plan](../PLAN.md#active-strategy) owns native RXIR and its optional
+provider delivery, separate from the retained contracts below.
 
 ## Compiler-produced inline form — separate selected approach
 
-A distinct [approved increment](../PLAN.md#current-action--compiler-prepared-inlining)
-selects a normal callable and an ABI-normalized inline form from the existing
+A [compiler-owned adapter](../../compilers/doc/backend.md#ownership-and-public-surface)
+supplies a normal callable and an ABI-normalized inline form from the existing
 research G static procedural IR, shared generic cloning and a bounded mechanical
-native linker consumer. Its concrete reviewed contract and implementation status
-live in that plan. Its selected functional panel is qualified locally. The compiler owns all semantic
+native linker consumer. Its selected functional panel is qualified locally.
+The [prepared-body reference](../../../../langtools/doc/rxas-design.md#prepare-a-compiler-owned-inline-body)
+owns the implemented protocol. The compiler owns all semantic
 normalization: argument/result and reported alias contracts, required COPY
 effects, owned lifetimes, one normal continuation, and numeric and signal
 entry/exit guarantees. Signal policy must remain untouched or be restored on
@@ -59,17 +44,16 @@ Signal-raise enumeration and exhaustive origin/timing/destination analysis are
 not required. Hotness is selection policy, separate from semantic authority.
 The selected LP1 payload reuses the optional compiler-inline envelope while
 remaining distinct from native RXC's I4–I7 AST templates. It introduces no new
-RXBIN record or ISA and does not reopen the stopped general inliner. The current
-increment demonstrates useful actual expansion through the qualified local
-functional panel and focused Release stream comparison. The old retained-call
-prototype did not evaluate this approach; its stopped status is unchanged.
+RXBIN record or ISA. The selected local functional panel qualifies actual
+expansion for the admitted static G profile, not wider language or delivery
+acceptance.
 
 ## Outcome, placement and core boundary
 
-The approved wider design used one B/L service: exact in-module expansion before
-ordinary assembler optimization, exact-selected cross-module expansion before
-link sealing, and a standalone adapter to the same service. No compiler AST
-payload, fake call/frame, private proof framework or native source backend.
+Exact in-module expansion, exact-selected cross-module expansion and independent
+producers share the same call, ownership and exit duties. A shared target
+service must not require compiler AST payloads, fake calls/frames or a private
+proof framework.
 Availability, semantic representability and profitability are separate decisions.
 Missing optional precision keeps that edit; a genuinely unrepresentable required
 observation needs a minimal legal counterexample. Resource/invalid/cancel/I/O
@@ -92,17 +76,6 @@ optional optimization, not prerequisites for mechanically cloning normalized
 bodies. Structural liveness/allocation need no scalar solve merely because a
 root can be allocated. Missing facts must never become absence/dirty/literal
 certificates. Explicit owner/revision/dependency invalidation remains mandatory.
-
-The failed optimizer used a conservative worklist abstract analysis with
-immutable checkpoints and semantic joins, rather than equality saturation,
-e-graphs, egglog or emitted proof certificates. Replacing a worklist alone does
-not address overstrong fact demand, cross-procedure state, repeated materialization
-or alias fanout. Published cloning/demand approaches illustrate separation of
-construction and optional analysis, not Rexx-specific cost guarantees:
-[LLVM cloning](https://github.com/llvm/llvm-project/blob/main/llvm/include/llvm/Transforms/Utils/Cloning.h),
-[LazyValueInfo](https://llvm.org/doxygen/LazyValueInfo_8cpp_source.html),
-[MLIR dependencies](https://mlir.llvm.org/doxygen/classmlir_1_1DataFlowAnalysis.html),
-[MemorySSA precision](https://llvm.org/docs/MemorySSA.html#precision).
 
 ## One call, return and signal-exit model
 
@@ -259,9 +232,8 @@ analysis services are the single owners. Components, individual flags, storage
 active/base/entry/slot, identity/descriptor ownership and native COPY resources
 are distinct. Possible writes are not definite kills; defined unknown is not
 dirty. Proved dirty-entry clears/warnings are transactional and must not clear
-borrowed values or an already-defined path. See the guides for public APIs and
-the baseline plan for unfinished-API disposition; research experiments are not
-qualified merely because a focused owner test passes.
+borrowed values or an already-defined path. See the guides for public APIs;
+research experiments are not qualified merely because a focused owner test passes.
 
 Current representation gaps include raw TRACE backslash without lexical proof,
 TRACE K pool offsets without relocatable binding, and float/decimal `.const`
@@ -290,13 +262,14 @@ and old destination observations. Keep count anchors and the bounded physical
 Real reflected layout and CODE/module observations are separate constraints,
 not a universal MKREF or possible-signal veto. Unknown preserves the affected edit.
 
-Limited ordinary cleanup controls and runtime-correct fallback expansion do not
-close default crossed completion or useful code quality. The independent ordinary
-optimization panel establishes finite hard-copy/clobber behavior, misses the easy
-hand target and shows multi-second tiny-case cost. It neither resumes inlining
-nor establishes general proof readiness. See [current work](../PLAN.md).
+Maintained controls and runtime-correct retained calls establish only their
+admitted semantic profiles. They do not close the complete standalone or target
+criteria below, nor establish general code-quality or delivery readiness.
 
 ## Unmet standalone acceptance — retained IDs
+
+These remain unverified at complete-profile scope. They preserve semantic and
+qualification duties, not a performance gate or an implementation queue.
 
 | Stable criterion | Required outcome, still unverified as a whole |
 |---|---|
@@ -310,35 +283,14 @@ nor establishes general proof readiness. See [current work](../PLAN.md).
 | INL-AC08 | Independent source/emission review and compact whole-outcome generated/handwritten integration at both placements, cleanup off/on, expanded/retained calls and current guides/limits. No implied production/platform/release qualification. |
 | INL-AC09 | Reusable checked transfer/CFG/remap, component/flag/identity/liveness/lifetime, mandatory clear/warning and direct/transitive facts with explicit unknown/stale/resource outcomes and independently checked database coverage. |
 
-## Demand and comparison checkpoint — retained IDs
-
-| Stable criterion / step | Current disposition |
-|---|---|
-| DEMAND-AC01 | Independent procedure/root/family demands, owner/revision invalidation, compact scoped unknown writes and legacy full-client preservation: implemented experimental source, not accepted as the completed repair. |
-| DEMAND-AC02 | Cheap inventory and useful per-root retirement/window/COPY cleanup with real handler/control/numeric/lifetime duties and handwritten targets: partial finite evidence, wider outcome unmet. |
-| DEMAND-AC03 | Completed useful crossed cleanup at default 10M and decisive practical/code-quality improvement: failed; tiny-case subsecond engineering goal unmet. |
-| DEMAND-AC04 | Coherent shared-owner metadata/ordinary-consumer qualification and reviewed delivery before acceptance: selected controls pass, overall acceptance unmet. |
-| CP01 / CP-AC01 | Actual candidate/site/root/domain requests and pair backend implemented but not accepted for retention. No more tuning; the separate Level L baseline task selects dependency-aware exclusion while preserving independently qualified shared repairs. |
-| CP02 / CP-AC02 | Ten selected owners and loop/root functional controls pass; crossed fallback runtime is correct. Required completed useful default-10M cleanup fails; fallback is not completion. |
-| CP03 / CP-AC03 | Evaluation/report completed with negative conclusion: insufficient elapsed benefit/default completion. This closes the assessment, not algorithm acceptance. No further tuning/tracing assigned. |
-| CP04 / CP-AC04 | Bounded initial imported-hot selector and native host/summary repairs implemented, but actual expansion still blocked by existing callback/physical-placement checks. No tested alternative expansion or profitability result; simple contract-only linker approach not evaluated. Stopped unqualified. |
-
-CP04's preserved research boundary was root image 0, fixed initial hot sites,
-immutable imported providers, one generation, fresh register growth and original
-call windows/exits/signatures, cleanup off. It introduced no native format/ISA or
-new contract language. That attempted selector is not a completed lightweight
-linker design and does not decide its feasibility.
-
 <a id="future-complete-level-l-target-toolchain-profile"></a>
 
 ## Remaining complete Level L target-toolchain profile
 
-Adrian's selected strategic direction is completion of the Level L research
-toolchain. The [owning plan](../PLAN.md) records the completed local increments
-and the finite prepared-inlining refresh; it does not close the whole profile.
-All following criteria remain **open at complete-profile scope**. The next
-implementation block requires its exact scope, owners and qualification, without
-blanket new B/G language, self-hosting, ISA or platform approval. The profile
+The [retained-contract boundary](../PLAN.md#retained-contracts) preserves these
+unverified language, runtime, resource and delivery duties. They are not a
+selected implementation block or a reopened milestone, and confer no blanket
+new B/G language, self-hosting, ISA or platform approval. The profile
 covers the full current UTF-8 RXAS grammar and current RXBIN007 six-section
 record/feature inventory, raw/LZSS library and linked images, fixed-width extrema,
 float bits, opaque payloads, selected providers, initializers, stripping and
@@ -383,18 +335,3 @@ This roadmap serves TGT-AC04/08/11; bounded existing controls do not close it.
 | TGT-AC10 | Explicit seed/producer and optional install dependencies, relocated CLI and B service on agreed platforms; no forbidden native backend or research edge in product defaults/core L. |
 | TGT-AC11 | Combined grammar/source/diagnostic/model/transform/validation/atomic-output tests, owner repairs and independent consumers, without universal-L claims. |
 | TGT-AC12 | Prior profile/API approval, independent expectations/early source-emission review, focused checks, owning guides/limits and scratch cleanup; local, milestone and publication qualification remain distinct. |
-
-<a id="future-tgt-steps--not-active"></a>
-
-### Remaining TGT steps — next block to be selected
-
-| Stable step | Dependencies / criterion served — next block unassigned |
-|---|---|
-| TGT-STEP01 | Agree complete profile/API/schema/platform and independent expected behavior before product work; AC01/12. |
-| TGT-STEP02 | Owned typed records, bounded lifecycle, catalogue/schema and primitive consumers; AC01/08/09. |
-| TGT-STEP03 | Complete semantic codec and raw/compressed independent/native round trips; AC03/08. |
-| TGT-STEP04 | Full L grammar/assembler and required validation/diagnostics; AC02/04/08/11. |
-| TGT-STEP05 | Complete selection/linking/relocation/graphs/stripping/delivery; AC05/07/08/10. |
-| TGT-STEP06 | Shared scalar service/adapters and independent generated/handwritten integration; AC06/09. Earlier local scalar proof is only a subset. |
-| TGT-STEP07 | Coherent wider call/duty/module/cleanup capability, with representability decisions at the owning contract; AC06/07. |
-| TGT-STEP08 | Frozen whole-agreed-profile functional/lifecycle/delivery QA and reviewed closeout; AC01–12. No current increment implicitly invokes this milestone. |

@@ -1,7 +1,7 @@
 # Independent argument, receiver and attribute targets
 
 These RXAS programs state the semantic expectations for the
-[receiver/argument repair](../../../research/level-l/toolchain/PLAN.md#current-action--receiver-and-argument-semantics).
+[receiver and value-argument contract](../../docs/inlining_design.md#receiver-and-value-argument-contract).
 They are authored independently of compiler output and are shared witnesses for
 the changed passing-mode and attribute-access risks, rather than register-by-register goldens for
 every source fixture.

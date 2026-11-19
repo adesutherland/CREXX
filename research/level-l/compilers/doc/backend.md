@@ -40,7 +40,7 @@ their language selector; the selector uses checked target records and register
 assignment. It does not invoke either target cleanup producer. Assembler
 optimization is a further, separately controlled stage.
 
-The approved [compiler-prepared inlining contract](../../toolchain/PLAN.md#current-action--compiler-prepared-inlining)
+The implemented [compiler-prepared inlining contract](../../../../langtools/doc/rxas-design.md#prepare-a-compiler-owned-inline-body)
 provides a consumer of the existing static G procedure profile, qualified for
 the selected local checks. Compiler-owned resolved site and
 formal/presence/result maps feed generic IR cloning; language operation names do
@@ -147,8 +147,7 @@ An independent value oracle uses, for completed-record count `k`,
 Summing these states gives the cumulative checksum. The joint byte/state period
 is 131072 records, so an oracle can sum a bounded period/tail rather than repeat
 every timed update. Its full-period sum is 4294901760, independent of seed.
-The [existing toolchain plan](../../toolchain/PLAN.md#current-action--compiler-prepared-inlining)
-owns current refresh/measurement acceptance. Off/on links must consume the same
+For an isolated link-expansion comparison, off/on links must consume the same
 ordinary-optimized caller/provider objects and select the hot site's actual
 assembled procedure/ordinal; compiler `-n` disables other IR optimization too
 and is not an isolated cross-module-inlining switch. Retain source/TRACE,

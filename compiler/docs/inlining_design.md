@@ -28,21 +28,17 @@ A method uses the live receiver even when informally called a getter. Copying
 it and writing it back after the body can lose alias/signal changes or expose
 stale reads, so copyback is not the METHOD contract. The shared passing-mode
 decision replaces the former read-only argument shortcut and receiver-copyback
-branches. The selected local correctness baseline is qualified under
-[RECV](../../research/level-l/toolchain/PLAN.md#current-action--receiver-and-argument-semantics),
-while actual-tool performance repair and the ordered typed-attribute follow-up
-remain open independently of the historical milestone accounts below.
+branches. Maintained independent
+[receiver and argument targets](../tests/handwritten/README.md)
+cover the selected local correctness baseline.
 Normal calls and supported local/imported inline rewrites must obey the same
 contract; an unsupported rewrite keeps the correct ordinary call.
 
 Removing receiver snapshots is not a general runtime or compiler-throughput
 guarantee. Required ordinary-value captures and their register lifetimes have
 separate costs. An adverse end-to-end result needs causal profiling before a
-performance claim. The reviewed compiler argument-copy-elimination candidate in
-[RECV](../../research/level-l/toolchain/PLAN.md#current-action--receiver-and-argument-semantics)
-is unapproved, with a recommendation to defer pending attributable benefit.
-Deferral and residual acceptance remain Adrian's decisions; current ingress
-copying and the qualified source repairs remain the baseline.
+performance claim. General ingress borrowing is not selected; current value
+capture and the qualified source repairs remain the baseline.
 
 ## Current Strategy
 
@@ -1450,290 +1446,28 @@ The local inlining design should be considered established when:
 - aggressive pruning of fully inlined procedures
 - claiming fully generic scope/symbol cloning before it is proven
 
-<a id="future-inlining-boundary-review"></a>
+## Shared IR and native integration
 
-## Future inlining boundary review
+The native AST inliner and its imported I4–I7 templates retain the contracts
+above. Shared [resolved procedural IR cloning](../../langtools/doc/ir-design.md#inline-resolved-procedural-ir)
+is a separate implemented service. The research G adapter supplies exact
+signature, presence, result and semantic-setting maps; it retains normal
+callables and can emit ABI-normalized LP1 carriers. The
+[prepared-body contract](../../langtools/doc/rxas-design.md#prepare-a-compiler-owned-inline-body)
+owns the mechanical linker boundary. Neither API grants new source-language
+coverage or permits an unresolved call to acquire a guessed provider body.
 
-The current requested standalone B/L inliner is specified in the
-[target-toolchain plan](../../research/level-l/toolchain/PLAN.md#selected-standalone-inliner-outcome)
-and its [approved architecture/mapping contract](../../research/level-l/toolchain/doc/inlining.md).
-Those documents supersede this review's earlier recommendation to begin with a
-compiler-driven prototype. The alternatives and source-boundary discussion below
-remain background; the current native AST inliner is unchanged.
+The [active RXIR strategy](../../research/level-l/toolchain/PLAN.md#active-strategy)
+owns the optional native optimisation pipeline and self-contained RXPA provider
+track. It does not replace the current native AST inliner or change its defaults.
+Any admitted expansion must preserve evaluation-time value capture, live
+receiver/EXPOSE bindings, exact module/global/initializer ownership, normal and
+abrupt result/cleanup behavior and required observations. The
+[five exit duties](../../research/level-l/toolchain/doc/inlining.md#five-exit-duties)
+and runtime contracts own those obligations. Unknown precision retains the
+ordinary call; general performance feasibility is not a semantic certificate.
 
-**Background architecture review.** The standalone B/L plan linked above is
-approved for VM preparation and QA, shared Level L preparation and QA, then a
-fresh inliner2 integer-loop proof; migration/default replacement is not approved.
-The current AST inliner and all its supported shapes retain their
-contracts above. The [Level L compiler plan](../../research/level-l/compilers/PLAN.md#emission-simplifications-and-conformance-choices)
-retains future optimisation decisions outside the bounded C research closure. This review
-does not commission formal compiler QA or a production performance campaign.
-
-### Present implementation
-
-The native `rxc` and `rxc-c` entry points share the backend containing
-`rxcp_opt.c` and the `rxcp_inline_*` clone/bind/rewrite implementation. Classic
-source first lowers into that backend's typed AST; admitted calls then use the
-same optimizer. Local bodies and imported
-`META_INLINE` templates use that same route. The optional template is compiler
-transport, not an assembler proof that it matches executable bytecode.
-The earlier accepted RXC-owned template boundary remains the current contract;
-this user-requested review considers the future strategy without changing it.
-
-The compiler services written in B do not currently implement function-body
-inlining. `llccompiler` and the retained typed `llgcompiler` invoke
-`llirservices.optimise`, whose current transformations are private-slot
-propagation, registered constant evaluation, branch selection, reachability and
-unused pure-operation removal. Their selectors still emit calls. The typed
-research frontend is a limited profile, not the complete native B replacement.
-Native B may inline implementation methods while building these compiler
-services; that is distinct from those services inlining their target programs.
-The dynamic selector's explicitly written inline dispatcher is also distinct
-from an automatic function inliner.
-
-Native RXAS has procedure-local CFG, storage/component/value, signal and
-observation analyses, plus checked transformations. It has no general
-callee-body expansion pass. `flushopt` optimizes and emits one procedure, and
-`rxasproc` flushes the preceding procedure before beginning the next. General
-forward-call expansion therefore needs retained module-level bodies or another
-explicit body source. Cross-module calls additionally need imported executable
-bodies and dependency/global/provenance remapping. RXLINK presently selects and
-links modules; it is not an interprocedural optimizer. The optional B-written
-`llrxas` package likewise owns one function's records and conservative allocation,
-not a module body catalogue or a general register allocator for native RXAS.
-
-### Bound caller context is an input to the proof
-
-At a resolved call site the compiler knows the callee contract, receiver and
-actual bindings, argument presence and the relationships between caller and
-callee contexts. Inheritance is useful knowledge even when a context's concrete
-runtime value is not a constant. Expansion can bind the same context directly,
-specialize known settings and remove equivalent setup. The native inliner's
-`inline_numeric_setting_compatible` already treats inherited settings as
-compatible and compares explicitly selected settings with the caller.
-
-The initial expansion should be conservative and correct before cleanup.
-Fresh callee-local identities and argument/result transport are a useful
-starting point. Required call-boundary behavior must also be represented:
-
-- Evaluate the receiver, actuals and captured locators once in source order;
-  retain omission/default semantics and both return-conversion boundaries.
-- Preserve evaluation-time value isolation, live EXPOSE/receiver aliases,
-  argument entry bindings, `LINK`/`UNLINK` base identities and required pointer
-  cleanup on actual exits; receiver copyback is not a source obligation.
-- Retain numeric state changes and restoration, handler installation and
-  restoration, cleanup and reference invalidation on normal and abrupt exits.
-- Preserve module globals, initialization dependencies, provider identities,
-  logical source/inline origins, TRACE observations and declared stack/caller
-  introspection behavior. An operation that explicitly observes a physical
-  frame needs an admitted virtual-frame equivalent or must remain a call.
-
-These are proof obligations, not blanket reasons to reject inlining. Unknown
-or mutated state can retain explicit save/restore and cleanup. Proved inherited,
-unchanged or unobservable state can omit them. Existing instructions may suffice
-for a bounded profile; a new VM primitive is not assumed necessary. Profitability
-and resource growth are separate from semantic legality.
-
-The VM currently implements numeric inheritance/restoration and reference expiry
-through real child frames. Merely moving a numeric-setting instruction into the
-caller changes its later state. Merely relocating a callee local into the caller
-extends an escaping reference's lifetime. Explicit restoration and `ENDLIFE`
-can express the respective obligations for suitable expanded bodies. RXAS proof
-passes can simplify exposed copies, but current passes do not establish that
-all expansion scaffolding or excess frame cells will disappear.
-
-### Comparison and proposed ownership
-
-| Expansion layer | Strength | Remaining work / limit |
-|---|---|---|
-| Existing native AST | Already has typed binding, local/imported bodies, receiver/default/copyback rules and extensive maintained fixtures. | Tree cloning remains coupled to lexical scopes, symbol remapping and parent-expression/emitter lifetime rules. Repairing an admitted shape is still required. It is not the reusable boundary for the B/L compiler set. |
-| Semantic Level L IR | Explicit operands and identities can finish name/receiver binding before expansion. One transformation can serve compiled and interpreted consumers, with language-owned legality/context adapters. | No generic call interface or inliner exists yet. Current values are block-local; multi-block expansion needs explicit slot/continuation transport. Invocation-wide protection and cleanup cannot be copied into the caller without a scoped contract. Imported B helper bodies are not available in this representation today. |
-| RXAS / lowered target IR | Uses the executable body and already resolved register/attribute operations, supports independent producers, and exposes copies and machine constraints to existing RXAS proofs. | Needs call-frame expansion semantics, fresh labels/metadata, argument/base/global remapping, accessible bodies and growth/allocation control. Assembly-only placement does not benefit runtime semantic IR execution. Cross-module bodies can be imported during compilation or collected at link time. |
-
-RXAS is where the different producers and existing library bodies come together,
-including independently authored DSLs. The proposed common boundary is therefore
-**producer-independent inlining of RXAS instruction bodies through checked
-target IR**. Assembler-level
-and IR-based inlining are compatible choices: expand structured instruction/CFG
-records, not rendered text or a source-language AST. Bind the caller context,
-create fresh private identities and preserve the full call boundary, then use
-machine proofs to simplify the correct expansion. Semantic IR remains useful
-for earlier language-specific specialization and interpreted consumers, without
-becoming a second mandatory body format for ordinary libraries.
-
-A DSL producer should need correct instruction lowering, the ordinary callable
-contract and appropriate source metadata to participate. It should not need to
-export a cREXX AST, duplicate its implementation in another language or implement
-its own general inliner. Source evaluation order and language semantics remain
-with the producer; instruction expansion, storage/context legality and machine
-cleanup belong to the shared target layer. Existing public instruction and
-status-bit contracts remain authoritative for independent producers.
-
-The shared call/callable view must identify the exact executable callee body,
-ordered actuals/presence, incoming storage bindings, result and exit contracts,
-context requirements, module dependencies and provenance. The target service
-owns bounded CFG cloning, register/label/metadata mapping, return/continuation
-reconstruction and atomic publication. Default behavior for an unresolved or
-unproved boundary is the existing call. Receiver identity is already resolved
-into operands here, avoiding later rediscovery through an enclosing source AST.
-Legality, body availability, growth policy and profitability remain separate
-decisions. Precise interfaces, implementation language and packaging need their
-own approval; the present native queues and optional L target records do not
-yet implement this module-level service.
-
-For multi-block expansion, split the caller at the call, clone private storage
-and labels, preserve the argument entry map and optional presence, and join
-returns at an explicit continuation. Recompute owner-bound analyses after
-publication. Source-step and TRACE register references need the same checked
-remapping as executable operands. Preserve the call's source relation and the
-body's contributing origins; ordinary composite provenance alone must not be
-assumed to define an inline stack. Unsupported scope/protection boundaries
-remain calls until their precise expansion is implemented and qualified.
-
-MLIR's [generic inliner with explicit interfaces](https://mlir.llvm.org/docs/Tutorials/Toy/Ch-4/#inlining)
-is a useful precedent for separating the cloning engine from the legality of
-the represented call, not a reason to require high-level IR or adopt MLIR.
-
-### Bodies, modules and delivery
-
-Most existing shared B libraries are built by native B and deliver executable
-bytecode plus optional native AST inline templates. They do not deliver Level L
-semantic IR. Using the actual instruction body avoids making a new B/G-to-L
-exporter or full B self-hosting a prerequisite to optimizing their calls. It
-also avoids a second, independently supplied inline implementation of each BIF.
-`META_INLINE` remains opaque compiler transport rather than machine proof input.
-A hash can bind artifact identities; it does not prove semantic equivalence
-between independently supplied implementations.
-
-An assembler that selects and expands calls itself needs retained procedure
-bodies or another body source for forward calls. Compiler-driven expansion can
-instead supply an already expanded caller to the existing procedure-at-a-time
-assembler. Cross-module bodies can be imported during compilation or collected
-when the linker selects modules. A separate pre-link stage is not a prerequisite.
-Assembled bytecode can be admitted into the same instruction representation under
-the canonical ISA without reparsing RXAS text. Native RXPA bodies and unresolved
-or dynamic callees remain opaque; expanding a bytecode caller can still retain
-such inner calls when their boundaries are represented correctly.
-
-Cross-module expansion must retain original global bindings, initializer and
-provider dependencies, and source identity. A callee's `gN` is not the caller's
-`gN`; copying its integer operand is not a global-binding map. Existing loader
-and linker owners must supply or verify those relationships. Do not weaken
-Classic callers' source-level prohibition on accessing B/G globals.
-
-The future B-written assembler/linker and the current native tools should
-consume an explicit shared target contract. Select one long-term expansion
-owner and a deliberate migration, rather than maintaining separate general
-inliners for each source language. Broader semantic IR inlining can be added
-for an independent interpreted-consumer need; its missing call and scope
-interfaces are not prerequisites for this common target-level design.
-
-### Compiler-driven expansion and link-time optimization
-
-**Unresolved design work.** The proposals below do not commission an expansion
-service, optimizer refactor, phase/default switch or new metadata/API contract.
-The separately approved native seed repairs preserve the present AST framework.
-
-The representation and algorithm owner are separate from the phase that requests
-expansion. The proposed reusable pair consists of two independent services:
-
-- **Target expansion:** a bound caller/callee contract and instruction bodies
-  produce a correct conservative expanded target graph with fresh private
-  identities, glue, dependencies and observations.
-- **Target optimization:** a target graph, canonical effects and checked facts
-  produce a validated simplified graph. Post-inlining cleanup is a supported
-  profile, while ordinary generated code can use the service without expansion.
-
-Compiler, assembler and linker adapters can orchestrate the same pair together
-or independently. Shared instruction/analysis owners remain below these drivers;
-neither service depends on a source frontend. Exact package boundaries, adapters,
-analysis ownership and invocation policy remain to be designed and approved.
-Neither is the current native AST template mechanism: today's `META_INLINE`
-payload contains compiler IR, not a ready-to-splice RXAS instruction body.
-
-| Driver | Proposed operation | Main tradeoff |
-|---|---|---|
-| Compiler / target emitter | Acquire a local or imported executable body, bind the call, allocate fresh private identities, and insert the body with conservative call-boundary glue into the caller's target records. Emit ordinary RXAS and let the assembler optimize the expanded procedure. | Preserves the existing compile/assemble workflow and exposes caller constants before RXAS cleanup. Needs a canonical imported-body reader and dependency/source remapping. A compiler's signature projection alone does not supply an instruction body. |
-| Linker | Resolve the selected module set and stable targets, import chosen bodies into callers through the same service, then run the shared machine optimizer on changed procedures before writing the image. | Sees the actual selected bytecode providers and works for producers that emitted ordinary calls. Adds optimization cost and instruction/analysis adapters to a linker that currently only selects/remaps; module-state and source boundaries still require explicit treatment. |
-
-For the first proposed feasibility increment, prefer compiler-driven conservative
-expansion and existing RXAS cleanup, including one real imported helper. Correct
-expanded RXAS must execute with assembler optimization disabled; the optimizer
-must not be required to repair an invalid expansion. Expand instruction records
-through the shared target service rather than teaching each frontend how to
-concatenate assembly strings. This can preserve the current streaming assembler
-and avoid a new mandatory link-time optimization stage.
-
-An imported expansion requires a stable target/body binding and ordinary build
-freshness. It must not assume that an unresolved, overrideable or dynamically
-selected provider is the body imported earlier. Retain needed module/global,
-initializer and provider dependencies even after the original call disappears.
-Already optimized bodies can still be expanded, but prior lowering may have
-discarded opportunities; no general recovery of higher-level information is
-promised.
-
-A later linker driver should invoke the same expansion and machine-proof owners,
-not duplicate assembler optimization in linker-specific rewrites. Interleave
-expansion and cleanup under explicit recursion, code-growth and work limits;
-do not recursively inline everything or iterate without a bound. Final body
-placement, addresses, relocations, graph indexes and observation metadata must be
-rebuilt after transformation. Link-time invocation can be integrated into the
-ordinary link command without an extra user-visible pre-link operation.
-
-Other toolchains demonstrate both body-delivery strategies. GCC documents
-[header-visible definitions for compile-time inlining](https://gcc.gnu.org/onlinedocs/gcc/Inline.html).
-Rust libraries carry [optional encoded MIR alongside compiled code and metadata](https://rustc-dev-guide.rust-lang.org/backend/libs-and-metadata.html),
-and its [inline guidance](https://std-dev-guide.rust-lang.org/policy/inline.html)
-describes making annotated bodies available to referencing codegen units.
-These are precedents for exposing a dependency body before final linking,
-not recommendations to import source ASTs into this design.
-
-At link time, [LLVM LTO](https://llvm.org/docs/LinkTimeOptimization.html) lets the
-linker resolve symbols and invoke the optimizer/code generator over bitcode;
-[ThinLTO](https://clang.llvm.org/docs/ThinLTO.html) uses a combined summary index
-and imports selected bodies into backend optimization. Microsoft's
-[/LTCG](https://learn.microsoft.com/en-us/cpp/build/reference/ltcg-link-time-code-generation?view=msvc-170)
-likewise has the linker invoke compiler optimization, including cross-module
-inlining. The reusable optimizer need not be implemented as part of symbol
-resolution itself. cREXX's executable virtual instructions offer a candidate
-common representation; they do not make the missing expansion contracts automatic.
-
-### Re-optimization and post-inlining performance: unresolved
-
-An optimizer that reaches a fixed point on one unchanged input has no further
-rewrites under that same model, but a bounded practical pass pipeline need not
-be idempotent. More importantly, independently optimized caller and callee
-bodies do not imply that their expansion is optimized. Binding an actual value,
-joining control flow and adding call-boundary glue create new facts and uses.
-Constant/presence propagation can remove callee branches, and a constant return
-can simplify code outside the inserted region. Correctness remains independent
-of whether cleanup is enabled.
-
-Previously simplified bodies may reduce copied input size and repeated local
-rewrites across consumers. This is an expected algorithmic opportunity, not a
-bound on optimizer elapsed time or a guarantee of equivalent final code versus
-expanding before optimization. Graph construction and alias/value/lifetime
-analysis may still scan the enlarged caller. Inlining increases register/block
-demand and can encounter current RXAS semantic-analysis scale bounds. Earlier
-lowering, heuristic choices and phase ordering can also change later opportunities.
-
-The proposed post-inlining profile starts with argument/result/context glue
-cleanup, constant/presence propagation and branch simplification, then propagates
-changes through dependent uses and control. Rebuild or correctly update required
-analyses; do not reuse facts merely because their source fragment was previously
-optimized. The first correctness baseline may analyze the entire changed caller.
-Incremental worklists, preserved analyses and summary caches need their own
-invalidation/version/binding contracts. Reconsider storage reuse after cleanup;
-retain actual ownership, signal and observation obligations in every rewrite.
-
-Open decisions include pass ordering, affected-region versus whole-caller
-analysis, interleaving expansion/cleanup, termination and work/growth budgets,
-body/summary freshness and the cost of driver adapters. Compare optimizer cost,
-peak resources and generated-program execution separately on representative
-local/imported/DSL cases before selecting a default. No benchmark campaign or
-production performance verdict is commissioned by recording this proposal.
-
-### Tactical repairs and strategic follow-up
+## Maintained native lowering repairs
 
 `B-SEED-ALIAS` was a register-interference defect in native indexed-receiver
 emission, independent of AST inlining. Its repair reserves live receiver and
@@ -1743,8 +1477,8 @@ caller callable provenance through lexical scopes before using a generated
 callee receiver. `B-SEED-CLASSIC-CATCHALL` was an independent signal-tag emission
 omission; its repair includes both admitted Classic tags in the balanced
 catch-all list. Isolated value, effect, origin/cleanup and RXAS regressions
-retain the supported shapes. Their broader baseline qualification remains in
-the authoritative compiler plan; the maintained C/L consumers remain intact.
+retain the supported shapes. Their maintained compiler regressions qualify the selected repairs; wider
+compiler/platform acceptance remains separate, and the C/L consumers remain intact.
 
 `B-SEED-CALL-WINDOW` records the physical ordinary-call window repair, separate
 from RECV's argument-evaluation capture duty. A repeated actual used by value
@@ -1756,8 +1490,8 @@ Ordinary counted and fixed calls must preserve ABI preparation without delaying
 semantic value capture. Interface method/factory selection writes an owned result register
 outside the live argc/argument window, even when an enclosing inline argument
 would otherwise propagate its destination. The selector cell becomes the call
-result; no separate selector scratch cell or ABI change is needed. The
-authoritative plan retains affected and broader baseline qualification.
+result; no separate selector scratch cell or ABI change is needed. Maintained compiler fixtures own the affected qualification; wider
+compiler/platform acceptance remains separate.
 
 `B-SEED-OBJECT-ACTUAL` repairs the supported local-procedure binding for a
 read-only object formal receiving a computed object. **Implementation and
@@ -1774,34 +1508,3 @@ plus structural rejection of surviving bare or namespace-qualified consumer
 calls. Matcher controls must reject missing snapshots, wrong counted targets
 and both residual-call spellings. This selected qualification establishes no
 full ordinary baseline, wider memory/measurement proof or speed claim.
-
-The strategic repair is to expand already bound receiver, value/storage,
-call-context and exit identities at the common target boundary, reducing repeated
-reconstruction from source-tree position. That direction complements rather
-than replaces the immediate seed repairs. The AST choice was reasonable for a
-compiler whose available typed representation was the AST. The common RXAS
-representation and Level L target tooling now support a more reusable direction,
-once their missing call-scope, module-body and expansion contracts are supplied.
-
-Proposed sequence for approval:
-
-1. Specify the RXAS bound-call/context, lifetime, presence, result/exit, module
-   and provenance contracts and the compiler/imported-body acquisition path,
-   retaining a driver-neutral interface for later link-time use. Preserve
-   current APIs, metadata and supported native shapes while this is designed.
-2. Retain the separately approved native seed repairs and their isolated
-   regressions while evaluating the replacement design. Those tactical repairs
-   are implemented independently; their baseline qualification is not approval
-   to prototype or replace the inliner.
-3. Prototype compiler-driven checked single-block local instruction-body
-   expansion with an independent handwritten/DSL-style producer, then scalar
-   defaults, nested calls and multi-return control. Inspect initial and simplified
-   records, register demand and source observations before expanding the profile.
-4. Prove representative existing imported B helpers through compile-time body
-   acquisition, retaining their actual module/global identities and ordinary ABI.
-   Assess the incremental value and cost of invoking the same service at link
-   time. Do not require another semantic IR export or full B self-hosting first.
-5. Extend supported scope/ownership/condition/TRACE boundaries deliberately,
-   retain recursion and code-growth limits, then select migration and default
-   policy from correctness, resource and code-quality evidence. Research
-   feasibility is not a production speed or replacement verdict.

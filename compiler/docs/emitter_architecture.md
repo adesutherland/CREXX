@@ -2,11 +2,10 @@
 
 This document describes the architecture and internal logic of the modular code generator for the cREXX compiler (`rxc`), which is split into functional modules.
 
-The current VALUE/LIVE lowering is qualified under
-[RECV](../../research/level-l/toolchain/PLAN.md#current-action--receiver-and-argument-semantics).
-That action also owns the reviewed, unapproved argument-copy-elimination
-candidate. Review recommends deferral; neither that decision nor an ingress
-borrowing implementation is selected. Current lowering remains the baseline.
+The [receiver and value-argument contract](inlining_design.md#receiver-and-value-argument-contract)
+owns VALUE/LIVE lowering. Plain actuals capture independent values; METHOD
+receivers and explicit EXPOSE formals bind live selected storage. A read-only
+formal does not authorize ordinary ingress borrowing.
 
 ## 1. High-Level Execution Flow
 

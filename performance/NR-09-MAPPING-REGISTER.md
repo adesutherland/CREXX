@@ -37,13 +37,11 @@ transfer without changing VALUE snapshots. Independent controls and the
 accepted focused comparison qualify this bounded direction, not general
 throughput/memory readiness. The full hand family has L0 coverage; the bounded
 typed-child control passes L0/L1/L2 at unchanged defaults, while the large
-full-family L1 request can exhaust its default work allowance. Residual
-actual-tool costs remain accepted research limits and general copy elision
-stays deferred. The existing
-[RECV action](../research/level-l/toolchain/PLAN.md#current-action--receiver-and-argument-semantics)
-owns that ordering and implementation/qualification; this ledger is not a
-second plan. The [roadmap](ROADMAP.md#candidate-detail-and-deferred-ideas) retains
-the related performance idea.
+full-family L1 request can exhaust its default work allowance. The
+[receiver and VALUE contract](../compiler/docs/inlining_design.md#receiver-and-value-argument-contract)
+owns evaluation, capture and live-storage semantics. These instruction
+contracts do not select a separate Level L performance programme; the
+[native plan](../research/level-l/toolchain/PLAN.md#active-strategy) owns that strategy.
 
 ## Approved corrected production disposition
 

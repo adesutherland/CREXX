@@ -5,8 +5,9 @@ resource exhaustion, strict syntax rejection, accepted forests and recovered
 inspection results. A resource stop does not prove that a language is invalid;
 a recovered tree does not authorize execution. The [user guide](user-guide.md)
 teaches the public surface. The [generic plan](../../research/level-l/PLAN.md)
-and [baseline repair plan](../../research/level-l/toolchain/PLAN.md#coherent-level-l-baseline-review)
-own remaining acceptance and selected repairs.
+owns remaining language and diagnostic acceptance; the
+[retained-contract boundary](../../research/level-l/toolchain/PLAN.md#retained-contracts)
+separates implemented shared services from wider qualification.
 
 ## What grammar authors receive
 

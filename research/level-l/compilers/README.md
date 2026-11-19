@@ -13,11 +13,13 @@ acceptance; it commissions no release, platform, installation, sanitizer or
 performance campaign and no publication. New B/G work, self-hosting and default
 compiler replacement are outside scope; existing shared/G specifications remain.
 
-A separate [approved inlining increment](../toolchain/PLAN.md#current-action--compiler-prepared-inlining)
-targets existing exact static G procedure calls through shared IR cloning and
-compiler-prepared link forms. It adds no G syntax, B compiler or C activation-call
-support. The selected source, prepared-link and context-restoration checks are
-qualified locally; the general RXAS inliner remains stopped.
+The [toolchain plan](../toolchain/PLAN.md#active-strategy) owns the active
+LLVM/RXIR strategy and optional RXPA provider with statically linked LLVM/MLIR.
+The [current prototype](../rxir/README.md) connects these frontends and selectors
+through a separate native MLIR executable; it does not implement that provider.
+Basic Level B capabilities remain available without LLVM. Native acceleration
+and additional native-only capabilities are optional, with no parity requirement.
+The compiler delivery criteria above remain separate.
 
 ## Start here
 

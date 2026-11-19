@@ -11,71 +11,20 @@ immediate working set. Current measurements remain in `performance/RESULTS.md`;
 superseded raw evidence is available in Git history. Keep only selected current
 baselines and evidence required by unresolved qualification in HEAD.
 
-## LEVEL-L-IR-01 — initial foundation storage
+## Level L contract ownership
 
-Retain fixed-width row records behind Level L's checked IR handles. The
-[STEP02 mechanism screen](../research/level-l/compilers/PLAN.md)
-verified identical values and buffer accounting for rows and packed columns.
-Rows constructed faster in those samples; columns slightly favoured field scans
-and updates. Both showed warmup trends. This supports the simple initial builder
-layout, not a representative compiler performance or peak-memory claim.
-Reopen packing/index choices when the paired C/G frontend/backend workload exists.
-Keep schema meaning and public handles independent of storage layout.
+The [selected native plan](../research/level-l/toolchain/PLAN.md#active-strategy)
+owns LLVM/RXIR and static RXPA delivery. Its
+[stopped-approach record](../research/level-l/toolchain/PLAN.md#stopped-approach)
+replaces the former interpreted performance programme.
 
-## LEVEL-L-GAV-01 — withdraw generated actions and text views
-
-The user selected withdrawal of both GAV experiments and restoration of the
-qualified `9b86d8f8f` compact-RECORD/boxed-materialisation baseline. The
-[toolchain plan](../research/level-l/toolchain/PLAN.md#current-action--off-baseline-and-optimization-capability-assessment)
-owns the affected restoration, local qualification and subsequent assessment.
-
-The shared finite kernel emitter produced correct executable B/RXAS semantic
-actions in selected minimum controls without a second maintained LR algorithm.
-Matched profiling-off Release hand/G controls found only marginal inclusive
-parser benefit, with additional generation/bootstrap, code-size and material
-grammar-compilation cost. The separately measured frozen-AST ordinal views and
-generated facades preserved selected values/spans/lifetimes, but contract and
-node binding plus checked owned-text access made the actual inclusive consumer
-slower. Functional success and reduced table interpretation did not justify the
-added product complexity. Broader GAV delivery qualification was not selected.
-
-Remove the experiment-only runtime/generator APIs, helpers, selectors and claims;
-retain generic AST manipulation, shared semantic records and the earlier
-qualified compact/boxed, comment and LR repairs. This does not prove that all
-generated actions or typed views are unhelpful, nor attribute exclusive CPU or
-copy costs. Reopen only for a different demonstrated consumer with an inclusive
-benefit hypothesis that repays preparation, generation, binding, ownership,
-resource and maintenance costs. Another run or accessor microbenchmark over
-the same consumer is insufficient. No follow-on specialization is selected.
-
-## LEVEL-L-OPTCAP-01 — OFF baseline and explicit costly cleanup
-
-The restored compact/boxed OFF assembler is the baseline. The finite
-[capability assessment](../research/level-l/toolchain/PLAN.md#current-action--off-baseline-and-optimization-capability-assessment)
-retains current as the preferred existing optional cleanup default and SSA as
-an explicit alternative; it selects no numeric optimization mapping or default
-change. The diagnostic selector gates overlapping mechanisms while preserving
-required analyses, rebuilds, ownership and metadata consistency.
-
-Selected full/partial jobs complete at their explicit large finite profile and
-preserve independent hand/compiler/runtime outputs. Current and SSA produce
-the same selected hand/G output; lower charged SSA work does not establish
-lower elapsed time. Initial fact preparation itself has substantial real-G cost, so
-turning edits off does not create a cheap stage. Dead removal matters to the
-selected instruction reduction and assignment affects frames, but useful full
-cleanup still leaves staging above the independent hand target. These are
-bounded observations, not exclusive CPU attribution or general optimizer proof.
-
-The admitted unchanged Sieve workload gains no material L runtime benefit:
-current keeps its code and SSA only renumbers registers. Its faster external
-native control motivates a future fast bounded native-equivalent local stage
-before rich analysis, not another mask-tuning campaign. Exact local semantic
-scope, independent targets, preparation cost and inclusive benefit must be
-selected before that implementation; no new algorithm is authorized here.
-Keep optimizer cost separate from program runtime, charged bytes separate from
-RSS, and structural counts separate from speed. Legacy-equivalent coverage,
-public numeric levels and wider compiler/platform/release qualification remain
-open. Raw diagnostic outputs are not retained.
+Keep schema meaning, exact constants and public checked handles independent of
+private storage layout. The [IR guide](../langtools/doc/ir-design.md#saved-forms-and-numeric-storage)
+owns numeric storage and lossless forms; the
+[RXAS guide](../langtools/doc/rxas-design.md#compose-target-optimization) owns
+retained service selection, validation, resource and ownership contracts.
+Those implemented controls remain useful without commissioning another
+interpreted optimisation or representation campaign.
 
 ## Consolidated Programme Decisions
 
@@ -91,7 +40,7 @@ current release or exact-head performance claims. Completed activity logs and su
 | PERF-DEC-05 | Reuse the immutable CFG, signal policy, sparse component/value proof, and transactional rewrite services for bounded RXAS consumers. Keep exact local normalizations in the cheap peephole. | Do not recreate dense whole-procedure scans or duplicate proof authorities for one optimization. | A selected consumer demonstrates that the shared proof lacks a required semantic fact or cannot scale. |
 | PERF-DEC-06 | Dynamic PARSE uses exit-owned compiled-pattern lowering through existing instructions; no new instruction was justified. Generic scalar access and bounded late-profitability consumers completed their governed verdicts. | Do not reopen an opcode or broad late-inline programme merely because the historical alternatives remain replayable. | A new semantic requirement or current profile establishes a material gap the existing instruction/proof surface cannot represent. |
 | PERF-DEC-07 | Storage/List and related graph deficits are product evidence for a Level G ownership/nested-container decision. They are not common-score cells or benchmark-local speed-patch authority. | Do not weaken Level B ownership, comparisons, or workload equivalence to improve a score. | Adrian selects a product ownership/lifetime contract and equivalent control. |
-| PERF-DEC-08 | JIT/MIR/LLVM, VM handler placement, and broad ISA migration remain deferred research. | Do not treat a historical handler-layout result or external JIT reputation as a product selection. | The accepted non-JIT product has a current material residual gap and Adrian opens the architecture gate. |
+| PERF-DEC-08 | Generic JIT/MIR, VM-handler placement and broad ISA migration remain deferred. The selected [LLVM/RXIR and static RXPA track](../research/level-l/toolchain/PLAN.md#active-strategy) is explicitly outside this deferral. | Do not turn a native capability provider into an unapproved VM/ISA replacement. | Separate VM/ISA changes require their own architecture decision. |
 | PERF-DEC-09 | Concurrency product capability, portability, and publication moved to `concurrency/`; performance retains only workload and regression evidence. | Do not infer current concurrency product status from historical Gate E/F labels in the PERF3 ledger. | A selected concurrency change needs a governed performance verdict under the current concurrency contract. |
 
 ## BETA6-PERFORMANCE-DECISION-2026-09-18 — performance after functional completion
@@ -285,10 +234,9 @@ removed; the lifecycle harness and regression sources remain reproducible.
 Adrian selected this bounded native repair and accepted its first matched
 ordinary profiling-off Release improvement for the selected call-heavy
 workload. Retain the implementation; directly affected native and public
-embedding controls complete bounded local source/functional qualification. The
-[toolchain plan](../research/level-l/toolchain/PLAN.md) owns the separate Level L
-two-generation/profile checkpoint; native scan savings do not resolve its FLOW
-logical-byte refusal or authorize a larger analysis cap.
+embedding controls complete bounded local source/functional qualification.
+The [VM contract](../docs/ai-context/RXVM_INTERPRETER.md) retains ownership,
+finalization, signal and worker-isolation duties.
 
 Retain one never-reset thread-local latch with one native data owner. Shared
 setters and existing rare native payload COPY/BCOPY and hook branches mark
@@ -324,8 +272,6 @@ path for the rest of its lifetime; the accepted benefit remains workload-specifi
 
 Focused admission/retirement and public embedding correctness, source review
 and the mandatory first Release verdict are complete for the selected local
-scope. Adrian authorized continuation with the separately owned Level L state
-compaction. Broad performance, platform and sanitizer campaigns are not
-implied. The accepted result establishes neither general throughput, platform,
-sanitizer or release qualification nor completion of the Level L
-two-generation/profile checkpoint.
+scope. Broad performance, platform and sanitizer campaigns are not implied.
+The accepted result establishes no general throughput, platform, sanitizer or
+release qualification.

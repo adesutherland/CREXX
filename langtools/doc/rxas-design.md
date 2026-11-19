@@ -291,10 +291,10 @@ rendering behavior.
 
 `llrxasinline` is a language-neutral member of the optional `rxfnsl-rxas` image,
 alongside `llrxas` and `llrxascatalog`. It depends only on those owners and the B
-runtime; it adds no frontend, core IR or analysis dependency. The selected
-[research increment](../../research/level-l/toolchain/PLAN.md#current-action--compiler-prepared-inlining)
-is implemented and qualified for its selected generic/G and native consumer
-panel; wider language and platform outcomes remain separate.
+runtime; it adds no frontend, core IR or analysis dependency. The
+[research compiler adapter](../../research/level-l/compilers/doc/backend.md#ownership-and-public-surface)
+is qualified for its selected generic/G and native consumer panel; wider
+language and platform outcomes remain separate.
 
 `descriptor(name,arity,result)` returns
 `LP1;prepared=NAME;arity=N;result=0|1`, or empty for an invalid descriptor. The
@@ -334,7 +334,7 @@ physical return may use `fallthrough=1` to omit its redundant branch. Integer
 bodies with no numeric duty gain no numeric entry/exit records or saved cells.
 The helper adds no lifetime clear, ENDLIFE, fake call or runtime context object.
 
-The [accepted checkpoint variance](../../research/level-l/toolchain/PLAN.md#selected-minimal-construction-contract)
+The [numeric timing contract](../../research/level-l/toolchain/doc/inlining.md#duty-2--numeric-and-provider-context)
 allows removed-RET, queued-interrupt and resuming-handler timing to differ around
 ordinary successive numeric setters. No NOP, atomic return or hook-absence proof
 is required to recreate those checkpoints. Real COPY effects remain, and a
@@ -495,17 +495,10 @@ bind the borrow only within the G branch; encoding/admission reads retain their
 original protected scope and evaluation order. Physical coordinate/overflow
 arithmetic, validation, logical charges and required record/result copies stay
 unchanged. This uses existing `reference`/`dereference`, without a cached scalar,
-new ownership contract or public API. The selected
-[receiver-borrow repair](../../research/level-l/toolchain/PLAN.md#current-action--shared-scaling-investigation)
-has independent source/emitted review and selected OFF/FAST service, finite
-family, G and global-bound refusal/atomicity qualification. The matched early
-Release comparison and complete frozen/actual-source self-application qualify
-the retained research combination on macOS ARM64 with `rxbvm`. Both actual-source
-generations cover the complete module corpus, link/run the independent G control
-and agree in binary output and public accounting. This does not select production
-replacement, complete the general inliner or qualify other platforms. Larger
-modules retain substantial elapsed and per-module RSS costs; Darwin peak
-footprint and logical bytes remain separate resource measures.
+new ownership contract or public API. Maintained OFF/FAST service, physical,
+G and global-bound refusal/atomicity controls cover this receiver-borrow
+contract. Logical bytes and process memory remain separate resource measures;
+these checks establish no general throughput or wider platform qualification.
 
 The default level is 0 (OFF). No cleanup, point analysis, assignment, register renaming
 or inliner is constructed. This route preserves physical same-start procedure
@@ -526,11 +519,10 @@ it stores numeric rows/operands and symbolic label/procedure/table IDs. Native
 local/CFG bounds and semantic-family proof duties apply. Candidate discovery
 precedes procedure-only shared graph/persistent facts, and exact epoch/revision
 checks guard sparse atomic edits. This route does not use the strict typed
-target adapter or invoke native optimization. The owning
-[toolchain plan](../../research/level-l/toolchain/PLAN.md#current-action--fast-legacy-equivalent-rxas-level-1)
-records the selected local macOS ARM64 qualification: fixed family/physical,
-independent runtime, limit/reuse and installed command/library consumers. This
-does not establish whole-compiler, other-platform, sanitizer or release coverage.
+target adapter or invoke native optimization. Selected local macOS ARM64
+qualification covers fixed family/physical, independent runtime, limit/reuse
+and installed command/library consumers. This does not establish whole-compiler,
+other-platform, sanitizer or release coverage.
 
 The selected explicit level-2 contract runs the legacy families first, then a
 bounded aggregate-snapshot consumer over the same physical stream. It does not
@@ -582,16 +574,10 @@ Full COPY preserves the complete source status word across native payload
 installation; standalone setters and BCOPY keep their existing flag semantics.
 The VM-private UTF8 lookup cache is not an observable cursor state.
 
-This aggregate increment has completed its selected local macOS ARM64 source,
-code-shape, affected functional/installed-consumer and actual-source two-generation
-qualification. The frozen 64-module closure agrees in every image and all four
-public ledgers; independent G passes through both generated commands with
-identical images. The scalar getter has useful runtime benefit, while the
-inspected actual assembler module retains all candidates and gains no emitted-code
-benefit. Actual-source analysis remains expensive and memory-heavy; this is no
-general throughput/resource-readiness or production-replacement verdict.
-The [toolchain plan](../../research/level-l/toolchain/PLAN.md#current-action--aggregate-copy-optimization)
-owns the exact scope and local delivery status. Adoption/reversal rebuilds changed
+Maintained handwritten, runtime, lifecycle and installed-consumer controls
+cover this aggregate contract for the selected local scope. They establish no
+general throughput, resource-readiness or production-replacement verdict.
+Changes to this implementation require rebuilding changed
 private persistent/proof/binding layouts, import metadata and dependent
 native-inlined callers together, with the matching corrected VM/core.
 
@@ -792,9 +778,9 @@ publish no records. This is ownership transfer within the constructor, not a
 borrowed public argument or a change to binary/string facet copies.
 The selected local repair is qualified against source/emitted targets and
 affected controls, with unchanged binary and public ledgers on the matched
-actual-tool input. Residual runtime and memory gaps remain open under
-[RECV](../../research/level-l/toolchain/PLAN.md#current-action--receiver-and-argument-semantics);
-this does not establish general throughput or resource readiness.
+actual-tool input. This establishes no general throughput or resource-readiness
+claim and does not change the
+[VALUE/LIVE contract](../../compiler/docs/inlining_design.md#receiver-and-value-argument-contract).
 R/I/S/P/L are decoded for physical use; F/D/C/B keep their raw
 spelling until the binder selects interpretation/promotion. The same boxed
 route serves public `reader.records` and the assembler's existing binder passes.
@@ -844,8 +830,8 @@ No format, graph algorithm, native parser or optimizer is duplicated in Level L.
 codec/filesystem providers and does not need native `rxas` when invoked. The
 library service's installed closure includes `rxllbincodec`; existing typed I/O,
 text optimization and minimal RXAS packages gain no codec dependency. Wider
-platform, optimization and replacement acceptance remain separate in the
-[milestone](../../research/level-l/toolchain/PLAN.md#current-action--research-rxas-milestone-1-optimization-off).
+platform and delivery acceptance remains separate in the
+[complete-profile criteria](../../research/level-l/toolchain/doc/inlining.md#complete-profile-tgt-acceptance--retained-ids).
 
 Selected local functional qualification uses macOS ARM64 normal Debug and one
 application VM, `rxbvm`. It covers independent local/cross/numeric hand targets,
@@ -1230,10 +1216,8 @@ reconstruction instead lets ordinary Level L OFF assembly rebuild the packed
 addresses after checked edits.
 
 The independent table/hand and API controls are qualified for the selected
-normal Debug/rxbvm scope. Complete actual-tool admission, both self-optimisation
-generations and the separate counts profile remain pending in the
-[owning increment](../../research/level-l/toolchain/PLAN.md#current-increment--structural-branches-and-component-coalescing).
-Source review or a small table control does not establish that corpus gate.
+normal Debug/rxbvm scope. These controls do not establish complete compiler,
+platform or delivery qualification.
 
 This shared layer is independent of an inliner. It owns module records and
 providers, typed relocation, normal/cold graph and exit analysis, storage and subvalue
@@ -1244,20 +1228,15 @@ scans while the unchanged complete freeze still verifies every name and record.
 Projection ownership, entry/byte admission and CFG work/byte charges are unchanged.
 The [target-analysis consumer map](../../docs/ai-context/RXAS_ASSEMBLER.md#level-l-target-analysis-consumer-map)
 names APIs, maintained controls and uncertainty boundaries. The
-[authoritative plan](../../research/level-l/toolchain/PLAN.md#phase-2--complete-the-shared-level-l-foundation)
-owns baseline acceptance. Completed shared API contracts and their independent
+[retained-contract boundary](../../research/level-l/toolchain/PLAN.md#retained-contracts)
+separates the qualified local baseline from wider acceptance. Completed shared API contracts and their independent
 owner controls do not qualify inliner2 or the future Level L assembler/linker.
-The ordinary optimization assessment establishes finite loop/alias/clobber
-correctness. Control reconsideration reaches the easy branch hand target and is
-idempotent. A separate canonical continuation integration preserves its original
-integer fact: a physical return cannot inject a callback SKIP into the later
-local label. Independent point/hand/runtime and affected owner controls cover
-that integration. The retained fixed seven-case panel meets the subsecond
-engineering target on profiling-off Release `rxbvm`; larger Debug cases remain
-above it. The same bytecode preserves output, work/bytes and independent
-hand/runtime/control outcomes across both builds. This bounded comparison is
-not a general scaling or production-performance verdict, and no default-ready
-optimizer is claimed.
+Maintained loop/alias/clobber controls establish their finite correctness
+contracts. Control reconsideration reaches the easy branch hand target and is
+idempotent. A canonical continuation integration preserves its original integer
+fact: a physical return cannot inject a callback SKIP into the later local
+label. Independent point/hand/runtime and affected owner controls cover that
+integration without a general scaling or production-readiness claim.
 The plan's source/API inventory separates retained capabilities from excluded
 experiments and final baseline qualification.
 
@@ -1722,8 +1701,8 @@ per-bit demand, or elapsed improvement.
 The candidate/pair demand backend and its cleanup integration are excluded
 from the baseline: their finite functional controls established no
 practical advantage. They are not part of this guide's
-qualified capability claims; the [research disposition](../../research/level-l/toolchain/doc/inlining.md#demand-and-comparison-checkpoint--retained-ids)
-retains the stopped experiment's scope. No missing projected fact may become an
+qualified capability claims; the [stopped-approach record](../../research/level-l/toolchain/PLAN.md#stopped-approach)
+owns their disposition. No missing projected fact may become an
 absence, dirty-read, point/ABI or entry-observation certificate.
 
 Known local handlers keep cold entries and visible effects; returning-handler effects

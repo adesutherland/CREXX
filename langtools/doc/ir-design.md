@@ -84,10 +84,9 @@ The definition/use index covers existing immutable IR values; slot access lists
 do not supply cross-block reaching definitions or version mutable storage.
 The shared sparse def/use and edge-labelled join **analysis overlay** is
 implemented alongside the separately named persistent kernel described below.
-Their focused generic and typed-IR contracts are qualified; RXAS cleanup's
-elapsed replacement criterion remains open in the
-[toolchain plan](../../research/level-l/toolchain/PLAN.md). Neither changes the
-core no-phi IR described below. LLVM's
+Their focused generic and typed-IR contracts are qualified. RXAS consumers
+select their supported [analysis strategy](rxas-design.md#compose-target-optimization)
+explicitly; these services do not change the core no-phi IR described below. LLVM's
 [MemorySSA](https://llvm.org/docs/MemorySSA.html) illustrates a virtual analysis
 IR with separate alias refinement; [GCC's SSA model](https://gcc.gnu.org/onlinedocs/gccint/SSA.html)
 associates join operands with incoming edges. Adapters own domain
@@ -219,9 +218,9 @@ graph traversal is proportional to reachable values/edges (with four projection
 modes). Scratch high-water growth across the current value arena, lazy
 storage/component resolution, nested proof scratch snapshots and repeated adapter
 requests are separate charged costs; this is not a linear-time guarantee for
-every complete public query or optimization request. The
-[selected scaling increment](../../research/level-l/toolchain/PLAN.md#current-action--shared-scaling-investigation)
-owns LFAST-PROJECTION-01's consumer qualification and practical acceptance.
+every complete public query or optimization request. Maintained generic,
+typed-IR and RXAS consumer controls qualify their respective query contracts,
+without a general throughput claim.
 
 Component resolution uses depth-first continuations in one reusable integer
 arena. Suspended unchanged-transfer, MAY and JOIN frames preserve the original
@@ -501,8 +500,8 @@ data and do not preserve borrowed analysis handles. Any future function-kernel
 or dependency-SCC decomposition must retain exact input versions, validating
 publication and one enclosing cumulative allowance. Per-worker default budgets
 cannot multiply the caller's quota, and logical byte accounting is not an
-aggregate worker-RSS bound. Implementation remains unselected in the
-[toolchain plan](../../research/level-l/toolchain/PLAN.md).
+aggregate worker-RSS bound. No such scheduler or cross-revision repair API is
+implemented.
 The current liveness representation still allocates four total-blocks by
 total-domains matrices, even when domains belong to disjoint functions. A future
 per-function/ragged layout could reduce that cross-product without changing
@@ -1422,10 +1421,11 @@ The first driver uses files and repeats frontend admission to recover its
 source-dependent schema. Its cost belongs to preparation/selection, separately
 from native pass time. Existing selectors still own numeric/ABI setup and can
 retain temporary loads/copies after the native fold. The
-[authoritative plan](../../research/level-l/toolchain/PLAN.md#selected-increment--native-rxir-end-to-end-poc)
-owns widening, the main-compiler-before-RXAS-import order and open feasibility
-acceptance. General retained-session bindings, cross-edit analysis repair and
-LLVM execution remain later capabilities.
+[authoritative plan](../../research/level-l/toolchain/PLAN.md#active-strategy)
+owns the selected optional RXPA provider packaging and the
+main-compiler-before-RXAS-import order. The self-contained provider, general
+retained-session bindings, cross-edit analysis repair and LLVM execution are
+not delivered by this PoC.
 
 ## Saved forms and numeric storage
 

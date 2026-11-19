@@ -3275,19 +3275,13 @@ or legacy optimization followed by aggregate-copy optimization;
 Level 1 preserves physical source admission and uses symbolic resolved records
 before final layout; it does not delegate to native RXAS. Its local/CFG/semantic
 families follow the native-default contract and bounds. Selected local family,
-physical, runtime, limit/reuse and installed-consumer checks are qualified;
-remaining limits and wider scope belong to the
-[toolchain plan](../../research/level-l/toolchain/PLAN.md#current-action--fast-legacy-equivalent-rxas-level-1).
+physical, runtime, limit/reuse and installed-consumer checks are qualified
+for the local research scope described in the
+[assembly reference](rxas-design.md#assemble-physical-rxas-with-optimization-off).
 Larger authored inputs can require explicit larger optimizer requests than the
 ordinary 1M work allowance. There is no automatic scaling, retry or completion
 guarantee. Assembly cost and emitted-program runtime remain distinct, without a
 general speed claim.
-The selected shared-scaling repairs pass complete frozen-corpus and actual-source
-two-generation self-assembly on macOS ARM64 with `rxbvm`, including independent G
-execution and generation binary/accounting identity. This is local research
-qualification; large modules still take seconds or minutes and substantial
-per-module memory. It does not select production replacement, native compiler
-receiver fixes, completion of the general inliner or wider platform assurance.
 The separate text optimizer's `current|ssa` engines retain their explicit names;
 they are not implied higher numeric levels.
 
@@ -3311,16 +3305,11 @@ exposure check proves the count private; unknown counts remain conservative,
 and initialization stays before count capture. Supported canonical child
 bindings need no additional exact-path identity proof.
 This is a separate opt-in research increment, not the text optimizer's
-`current|ssa` route or a restart of general inlining. The selected local macOS
-ARM64 qualification covers independent hand/code-shape, affected lifecycle and
-installed-consumer checks, and both generations of the actual 64-module closure
-with identical module images/four public ledgers and independent G execution.
-The scalar getter shows useful runtime benefit; the inspected actual assembler
-module retains all candidates and gains no emitted-code benefit. Actual-source
-analysis remains expensive and memory-heavy, with no general self-build speed
-or resource-readiness claim. The
-[aggregate plan](../../research/level-l/toolchain/PLAN.md#current-action--aggregate-copy-optimization)
-owns the reviewed scope and recovery boundary.
+`current|ssa` route. Its selected local macOS ARM64 qualification covers
+independent hand/code-shape, affected lifecycle and installed-consumer checks.
+The [assembly reference](rxas-design.md#assemble-physical-rxas-with-optimization-off)
+owns the aggregate-copy contract; no general throughput or resource-readiness
+claim follows.
 
 Native COPY hooks uniformly clone/retain payload value and ownership only.
 They cannot mutate other program-visible state, expose copy-count behavior,
@@ -3350,10 +3339,8 @@ and link the selected assembler image plus its documented dependency closure.
 The installed library client can select the installed `bin/providers`
 directory with the VM's `--provider-path`; the packed `llrxas` command already
 contains its providers.
-The research [OFF milestone](../../research/level-l/toolchain/PLAN.md#current-action--research-rxas-milestone-1-optimization-off)
-and the completed selected local [level-1 increment](../../research/level-l/toolchain/PLAN.md#current-action--fast-legacy-equivalent-rxas-level-1)
-have distinct qualification scopes. Level 2 has the separate selected aggregate
-qualification above. Rebuild its changed private library layouts, import metadata
+OFF, level 1 and level 2 have distinct contracts and qualification scopes.
+Rebuild changed private library layouts, import metadata
 and dependent callers together, using the matching corrected VM/core; do not mix
 older compiled layouts. Wider optimization, new platforms and production replacement
 remain separate future work.
@@ -3426,16 +3413,11 @@ usage. A keep is explicit, not a claim of useful optimization.
 The [composition reference](rxas-design.md#compose-target-optimization) specifies
 the reusable API, existing per-owner allowances, aggregate usage and exact
 physical-ingress profile limits.
-This remains a research route; its owning block's qualification is recorded in
-the [toolchain plan](../../research/level-l/toolchain/PLAN.md#current-action--operational-shared-rxas-optimization-block-1).
-The selected local qualification covers macOS ARM64 normal Debug with one
-application VM: the disabled route and native legacy control, the explicit
-larger `current` compiler/hand assessment, owner/error controls and the opt-in
-installed command consumer. This is not full compiler/platform/sanitizer or
-Release qualification. Higher cleanup removes redundant instructions and reduces
-frames, but loop staging/branch work remains and large compiler cleanup cost is
-an open shared-owner algorithmic defect. No generated-program speed or practical
-analysis-cost claim follows.
+This remains a research route. Selected local macOS ARM64 qualification covers
+the disabled route, explicit `current` compiler/hand controls, owner/error
+behavior and the opt-in installed command consumer. It establishes neither
+full compiler/platform/sanitizer qualification nor a general generated-program
+speed or analysis-cost claim.
 
 Rich cleanup preserves the existing loader transport metadata descriptively:
 opaque `.inline` strings, portable `.autoload`/`.provider` IDs (including the
@@ -3492,8 +3474,8 @@ separate source-procedure-qualified remap binding. The
 documents the immutable index queries and remaining cloning limits. The target
 family is now version 3; RXAS, RXBIN, ISA, defaults and ordinary allowances are
 unchanged. Selected normal Debug/rxbvm table runtime/API qualification is
-complete; the full two-generation tool/profile checkpoint remains pending in
-the authoritative plan.
+complete. Complete compiler, platform and delivery acceptance remains separate
+under the [retained contracts](../../research/level-l/toolchain/PLAN.md#retained-contracts).
 
 Choose the service for the question your application needs answered:
 
@@ -4577,8 +4559,8 @@ nor publishes a file. `graph()` returns frontend IR; after successful compilatio
 package with core Level L and the B runtime. Exact closure and publication rules
 are in the [backend reference](../../research/level-l/compilers/doc/backend.md).
 
-The separately approved [compiler-prepared inlining increment](../../research/level-l/toolchain/PLAN.md#current-action--compiler-prepared-inlining)
-targets this existing G static procedure profile. The implementation keeps each
+The implemented [compiler-prepared inlining contract](../../research/level-l/compilers/doc/backend.md#ownership-and-public-surface)
+uses this existing G static procedure profile. The implementation keeps each
 normal callable, prepares an optional normalized form and uses shared Level L
 capabilities for in-module cloning and normalized target entry/exit emission.
 The language adapter supplies G's signature, presence and semantic settings;

@@ -518,9 +518,9 @@ Recent observations from the RexxScript evaluator refactor:
   operate on the live receiver, evaluate the callee return expression, then
   assign that returned value into the caller target. The regression test
   `inline_test_mutating_method_scalar_attr_return` covers the ordering duty.
-  Receiver copyback is not part of that ordering. The canonical binding repair
-  is tracked under
-  [RECV](../../research/level-l/toolchain/PLAN.md#current-action--receiver-and-argument-semantics).
+  Receiver copyback is not part of that ordering. The canonical
+  [receiver and VALUE contract](../../compiler/docs/inlining_design.md#receiver-and-value-argument-contract)
+  owns these semantics.
   Splitting through a local can diagnose older compiler behavior without
   redefining receiver semantics:
 

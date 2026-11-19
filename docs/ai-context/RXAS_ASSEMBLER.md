@@ -2,7 +2,7 @@
 
 The `rxas` assembler is responsible for translating human-readable Intermediate Representation (IR) assembly (`.rxas`) into packed executable bytecode (`.rxbin`) consumed by the `rxvm` interpreter.
 
-The separate optional research command `llrxas` implements the current public
+The retained optional research command `llrxas` implements the current public
 RXAS syntax, defaulting to optimization OFF. It uses the prepared Level L grammar and
 generated opcode catalogue, preserves physical procedures/aliases/fallthrough,
 and owns operand binding, constants, metadata, layout and fixups in Level B.
@@ -12,10 +12,8 @@ no native RXAS parser or assembler. The OFF route constructs no optional
 analysis or register renaming; explicit optimization routes are described by
 the Level L service. Level 1 runs the compact legacy families. Level 2 also
 optimises eligible aggregate copies and counted binary byte-copy loops.
-The aggregate-copy qualification on macOS ARM64 includes affected and
-installed consumers and a 64-module two-generation closure with matching
-images and ledgers and an independent G program. The scalar getter benefits.
-The inspected assembler reader retains its aggregate copies. For byte loops,
+These optional transforms retain their independent component and runtime
+controls. For byte loops,
 the physical optimiser can move eight bytes per iteration and leave the
 scalar code to handle short spans, boundary bytes and recovery.
 There is no general throughput/resource-readiness or production claim.
@@ -43,8 +41,9 @@ captured-value stability, and checks retain their authored positions.
 Existing native tools bootstrap its image; ordinary
 invocation needs no native assembler and does not replace the native tool.
 The [service contract](../../langtools/doc/rxas-design.md#assemble-physical-rxas-with-optimization-off)
-and [qualified milestone](../../research/level-l/toolchain/PLAN.md#current-action--research-rxas-milestone-1-optimization-off)
-own its optional package, bounds and qualification scope. The native pipeline
+owns its optional package, bounds and capability limits. The
+[selected LLVM/RXIR strategy](../../research/level-l/toolchain/PLAN.md#active-strategy)
+owns new Level L optimisation and native-provider delivery. The native pipeline
 and encoding profiles described below remain native-tool contracts.
 
 RXAS `-E encoding` selects assembly input encoding before opening files.
@@ -159,12 +158,10 @@ still has entry policy or that an initializer succeeded. VM inventory,
 signal-code and numeric-default owners are part of the shared catalog
 fingerprint and generation dependencies.
 
-The earlier native `--inline-service` adapters are experimental inliner1
-integration, not the qualified shared Level L foundation. Their former
-`llrxinline` CLI/stage is removed. There is currently no delivered replacement
-service for these options; inliner2 starts through a new standalone path after
-phase 2. Later native integration must replace the old staging/proof handshake,
-reusing only reviewed exact provider-selection and codec/rebase primitives.
+The native `--inline-service` adapters have no delivered replacement service.
+Their experimental staging/proof handshake is not a qualified expansion
+capability. Exact provider-selection and codec/rebase primitives retain their
+independent contracts.
 
 The experimental `inlenter`, `linkargv` and `qglobbind` instructions are
 retired. Their opcode numbers are reserved so later RXBIN opcode identities
@@ -1064,8 +1061,8 @@ to parse arbitrary C handler bodies formally.
 
 The research Level L target owner is `lib/rxfnsl/target/`. The foundation
 contains independent target services used by ordinary cleanup, normalization
-and API consumers. Stopped inliner2 source remains a separate research consumer,
-not an active baseline tool or a completed inlining capability.
+and API consumers. Experimental general-inliner source is not a baseline tool
+or a delivered inlining capability.
 Abandoned `llinline`, `lltargetfacts`,
 `llcleanup`, `lltargetrecipe` and the receipt-driven CLI are removed. There is
 no fake-scope executor, recycled-value history or clone-permission certificate
@@ -1206,10 +1203,10 @@ known shell facts. This is not a callback or signal-world proof demand. Missing
 owner/slot/layout facts remain conservative, without declaring a handler label
 unconditionally typed.
 
-The [inlining architecture](../../research/level-l/toolchain/doc/inlining.md)
-owns intended semantics. Qualification remains governed by LLF-AC01–04 in
-phase 2 of the [toolchain plan](../../research/level-l/toolchain/PLAN.md#phase-2--complete-the-shared-level-l-foundation).
-These APIs do not claim a complete L assembler/linker or a working inliner2.
+The [five exit duties](../../research/level-l/toolchain/doc/inlining.md#five-exit-duties)
+and [shared typed analysis contract](../../langtools/doc/rxas-design.md#shared-typed-target-analysis)
+own these semantics. The independent controls qualify their stated component
+scope; they do not establish a complete assembler/linker or general inliner.
 
 RXAS optimisation routing is explicit in `assembler/rxas_flow_pass.c`. Every
 current rule family has one stable owner—local mechanical scan, immutable CFG,

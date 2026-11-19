@@ -69,8 +69,8 @@ unchanged replay and scheduling review if that broad QA gate is resumed.
 ## SAN-015 — rejected linked RXBIN releases a shared pool twice
 
 Status: **closed — focused component-memory qualification, 3 November 2026**.
-Owner: Codex, hotfix2 native RXAS/core integration gate
-NFX-AC01–03 in `research/level-l/toolchain/PLAN.md`. Affected revision:
+Owner: Codex, native RXAS/core shared-pool reader and cleanup boundary.
+Affected revision:
 `26725a882` with the native-flow/core integration repairs. The reader detects a
 retired opcode in a later linked module after earlier modules have retained the
 shared constant pool. Partial-module cleanup releases those module references;
