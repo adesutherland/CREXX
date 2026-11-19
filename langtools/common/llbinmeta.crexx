@@ -60,6 +60,11 @@ catalog: class
   _peekerror = .string
   _selectionerror = .string
   _candidate = .int
+  _rowsready = .int
+  _rowheads = .int[]
+  _rowtails = .int[]
+  _sourcerows = .int[]
+  _rowlinks = .int[]
   *: factory
     arg image = .binary, budget = 16777216
     _error = ''; _constantcount = 0; _pools = 0; _budget = budget
@@ -124,7 +129,10 @@ catalog: class
     return reservework(amount * count)
   invalidate: method = .void
     _indexed = 0
+    _rowsready = 0
     emptyints = .int[]
+    _rowheads = emptyints; _rowtails = emptyints
+    _sourcerows = emptyints; _rowlinks = emptyints
     call arraydrop _indexkeys
     _indexrows = emptyints; _indexsizes = emptyints
     _order = emptyints; _scratch = emptyints; _cacheat = emptyints
@@ -424,17 +432,25 @@ catalog: class
     call run()
     result = .llbinmeta..callable.failed('imported callable not found: ' || name)
     if _error <> '' then return .llbinmeta..callable.failed(_error)
-    if _bounded then do
-      if workranges(_keys[0] - _constantcount,1 + <blen>(name as .binary)) = 0 then return .callable.failed(_error)
-    end
+    call preparerows()
+    canonical = .string; extent = <blen>(name as .binary); queryready = 0
+    if _error <> '' then return .callable.failed(_error)
     matches = 0; named = 0
-    do i = _constantcount + 1 to _keys[0]
-      if _kind[i] <> 7 then iterate
+    position = _rowheads[8]
+    do while position > 0
+      if reservework(1) = 0 then return .callable.failed(_error)
+      if reservework(extent) = 0 then return .callable.failed(_error)
+      i = _sourcerows[position]; position = _rowlinks[position]
       at = _start[i]
       if _length[i] <> 36 then return .llbinmeta..callable.failed('invalid callable record size')
       symbol = text(_pool[i],<at..u32>(at + 16) _metadata)
       if _error <> '' then return .llbinmeta..callable.failed(_error)
-      if upper(symbol) <> upper(name) then iterate
+      folded = fold(symbol)
+      if _error <> '' then return .callable.failed(_error)
+      /* Preserve size/name/casing failures before the first query fold. */
+      if queryready = 0 then do; canonical = fold(name); queryready = 1; end
+      if _error <> '' then return .callable.failed(_error)
+      if folded <> canonical then iterate
       named = 1
       selected = selectrow(i,symbol)
       if _candidate < 0 then return selected
@@ -445,6 +461,34 @@ catalog: class
     end
     if matches = 0 & named then return .llbinmeta..callable.failed('callable is not exported: ' || name)
     return result
+  /** Structural rows only: keep legacy source order and defer payload errors
+   * to the original consumer. Compact links omit source/TRACE/inline rows.
+   * Legacy FUNC lookup and scalar-field reads share this lazy directory;
+   * the stricter classification/name index remains a separate contract. */
+  preparerows: method = .void
+    if _rowsready | _error <> '' then return
+    kind = .int
+    /* Two bounded 23-entry integer vectors, then two integers per locator. */
+    if reservebytes(368) = 0 then return
+    if reservework(46) = 0 then return
+    do kind = 1 to 23
+      _rowheads[kind] = 0; _rowtails[kind] = 0
+    end
+    if reservework(_keys[0] - _constantcount) = 0 then return
+    do row = _constantcount + 1 to _keys[0]
+      kind = _kind[row]
+      if kind <> 7 & kind <> 11 & kind <> 12 & kind <> 13 & kind <> 14 & kind <> 15 & kind <> 21 & kind <> 22 then iterate
+      if reservebytes(16) = 0 then return
+      if reservework(5) = 0 then return
+      slot = _sourcerows[0] + 1; bucket = kind + 1
+      _sourcerows[slot] = row; _rowlinks[slot] = 0
+      tail = _rowtails[bucket]
+      if tail > 0 then _rowlinks[tail] = slot
+      else _rowheads[bucket] = slot
+      _rowtails[bucket] = slot
+    end
+    _rowsready = 1
+    return
   /** Existing metadata identifier bytes; no language-specific name folding. */
   validname: method = .int
     arg name = .string
@@ -813,28 +857,49 @@ catalog: class
     arg kind = .int, owner = .string, member = '', ordinal = 1
     call run()
     if _error <> '' then return ''
-    if _bounded then do
-      if reservework(_keys[0] - _constantcount) = 0 then return ''
-      if workranges(_keys[0] - _constantcount,<blen>(owner as .binary)) = 0 then return ''
-      if workranges(_keys[0] - _constantcount,<blen>(member as .binary)) = 0 then return ''
-    end
     fields = 0; size = 0
     if kind = 11 | kind = 13 then do; fields = 3; size = 28; end
     if kind = 12 then do; fields = 4; size = 36; end
     if kind = 15 then do; fields = 5; size = 36; end
     if kind = 14 | kind = 21 | kind = 22 then do; fields = 2; size = 24; end
     if ordinal < 1 | ordinal > fields then do
+      /* Preserve the legacy refusal precedence for unsupported requests. */
+      if _bounded then do
+        if reservework(_keys[0] - _constantcount) = 0 then return ''
+        if workranges(_keys[0] - _constantcount,<blen>(owner as .binary)) = 0 then return ''
+        if workranges(_keys[0] - _constantcount,<blen>(member as .binary)) = 0 then return ''
+      end
       call fail('unsupported metadata field contract'); return ''
     end
-    do i = _constantcount + 1 to _keys[0]
-      if _kind[i] <> kind then iterate
+    call preparerows()
+    canonical = .string; extent = <blen>(owner as .binary); canonicalmember = .string
+    ownerready = 0; memberready = 0
+    memberextent = <blen>(member as .binary)
+    if _error <> '' then return ''
+    position = _rowheads[kind + 1]
+    do while position > 0
+      if reservework(1) = 0 then return ''
+      if reservework(extent) = 0 then return ''
+      i = _sourcerows[position]; position = _rowlinks[position]
       at = _start[i]
       if _length[i] <> size then do
         call fail('metadata record size'); return ''
       end
       name = text(_pool[i],<at..u32>(at + 16) _metadata)
-      if upper(name) <> upper(owner) then iterate
-      if kind = 15 & upper(text(_pool[i],<at..u32>(at + 24) _metadata)) <> upper(member) then iterate
+      folded = fold(name)
+      if _error <> '' then return ''
+      if ownerready = 0 then do; canonical = fold(owner); ownerready = 1; end
+      if _error <> '' then return ''
+      if folded <> canonical then iterate
+      if kind = 15 then do
+        if reservework(memberextent) = 0 then return ''
+        actualmember = text(_pool[i],<at..u32>(at + 24) _metadata)
+        folded = fold(actualmember)
+        if _error <> '' then return ''
+        if memberready = 0 then do; canonicalmember = fold(member); memberready = 1; end
+        if _error <> '' then return ''
+        if folded <> canonicalmember then iterate
+      end
       if kind = 12 & ordinal = 4 then do
         index = <at..i64>(at + 28) _metadata
         if index < -1 | index > 2147483647 then do

@@ -14,6 +14,8 @@ main: procedure = .int expose failed checks
   call spans(reference image)
   call classifications(reference image,reference linked)
   call formatprojection(reference image)
+  call legacyrows(reference image)
+  call rowbudgets(reference image)
   call cacheappend(reference image)
   call malformed(reference image)
   call budgets(reference image,reference linked)
@@ -218,6 +220,8 @@ cacheappend: procedure = .void
   reader = .llbinmeta..catalog.bounded(image_ref,16777216,1000000)
   item = reader.classify('classify.deep.run')
   call check(item.error() == '' & item.kind() == 'procedure','prepare cached classification before metadata append')
+  kept = reader.lookup('classify.deep.run')
+  call check(kept.error() == '' & reader.field(12,'classify.box.values','',4) == '7','prepare shared legacy rows before metadata append')
   offset = <at..i64>(200) image; extent = <at..i64>(216) image
   metadata = binsubstr(image,offset + 1,extent)
   beforework = reader.work()
@@ -227,7 +231,86 @@ cacheappend: procedure = .void
   item = reader.classify('classify.deep.run')
   old = reader.lookup('classify.deep.run')
   call check(pos('ambiguous',item.error()) > 0 & pos('ambiguous',old.error()) > 0 & reader.error() == '','metadata append invalidates selected-row cache')
+  call check(kept.name() == 'classify.deep.run' & kept.error() == '','row invalidation preserves an earlier owned callable')
   call check(reader.work() > beforework,'metadata append and index rebuild remain charged')
+  return
+
+/** Hand-authored metadata-classify.rxas defines these ordered frontiers.
+ * A row directory must not turn legacy queries into selected-name admission. */
+legacyrows: procedure = .void
+  arg image_ref = reference .binary
+  image = dereference image_ref; broken = .binary
+  first = record(image_ref,7,'classify.deep.run')
+  later = record(image_ref,7,'classify.é_#')
+  last = record(image_ref,7,'classify.face.pending')
+  box = record(image_ref,11,'classify.box'); other = record(image_ref,11,'classify.other')
+  call check(first > 0 & later > first & last > later & box > 0 & other > box,'independent legacy error-frontier rows located')
+  if first = 0 | later <= first | last <= later | box = 0 | other <= box then return
+  reader = .llbinmeta..catalog(image)
+  item = reader.lookup('CLASSIFY.DEEP.RUN   ')
+  call check(item.error() == '' & item.name() == 'classify.deep.run','legacy callable comparison retains case and blank padding')
+  call check(reader.field(11,'CLASSIFY.BOX   ','',1) == 'classify.box','legacy field comparison retains case and blank padding')
+  broken = image; <at..i64>(later + 16) broken = 40
+  reader = .llbinmeta..catalog(broken); item = reader.lookup('classify.deep.run')
+  call check(item.error() == 'invalid callable record size' & reader.error() == '','later unrelated malformed FUNC still refuses a matched lookup')
+  broken = image; <at..u32>(later + 24 + 16) broken = 1000000
+  reader = .llbinmeta..catalog(broken); item = reader.lookup('classify.deep.run')
+  call check(pos('missing string reference',item.error()) > 0,'later unrelated unreadable FUNC name still refuses')
+  broken = image; <at..i64>(first + 16) broken = 40
+  reader = .llbinmeta..catalog(broken); item = reader.lookup('classify.box.run')
+  call check(item.error() == 'invalid callable record size','earlier unrelated malformed FUNC retains precedence')
+  broken = image; <at..u32>(last + 24 + 16) broken = 1000000
+  reader = .llbinmeta..catalog(broken); item = reader.lookup('classify.ambiguous')
+  call check(pos('ambiguous',item.error()) > 0 & reader.error() == '','second real definition refuses before a later bad FUNC name')
+  broken = image; <at..i64>(other + 16) broken = 32
+  reader = .llbinmeta..catalog(broken)
+  call check(reader.field(11,'classify.box','',1) == 'classify.box' & reader.error() == '','first selected field returns before a later malformed same-kind row')
+  call check(reader.field(11,'classify.missing','',1) == '' & pos('metadata record size',reader.error()) > 0,'missing field reaches the later same-kind error')
+  broken = image; <at..i64>(box + 16) broken = 32
+  reader = .llbinmeta..catalog(broken)
+  call check(reader.field(11,'classify.other','',1) == '' & pos('metadata record size',reader.error()) > 0,'malformed same-kind prefix refuses before a later field match')
+  broken = image; <at..u32>(other + 8) broken = 29
+  reader = .llbinmeta..catalog(broken)
+  item = reader.lookup('classify.deep.run')
+  call check(item.error() == '' & reader.field(11,'classify.missing','',1) == '' & reader.error() == '','unselected execution-kind payload remains opaque to legacy queries')
+  return
+
+/** Setup is charged once, while uncached raw projections remain charged. */
+rowbudgets: procedure = .void
+  arg image_ref = reference .binary
+  reader = .llbinmeta..catalog.bounded(image_ref,16777216,1000000)
+  detail = reader.error(); preparedbytes = reader.consumed(); preparedwork = reader.work()
+  beforebytes = preparedbytes; beforework = preparedwork
+  kept = reader.lookup('classify.deep.run')
+  firstbytes = reader.consumed() - beforebytes; firstwork = reader.work() - beforework
+  exactbytes = reader.consumed(); exactwork = reader.work()
+  beforebytes = reader.consumed(); beforework = reader.work()
+  item = reader.lookup('classify.deep.run')
+  call check(detail == '' & kept.error() == '' & item.error() == '' & firstbytes > reader.consumed() - beforebytes & firstwork > reader.work() - beforework,'legacy repeated query reuses structural rows but reserves fresh projections')
+  beforebytes = reader.consumed(); beforework = reader.work()
+  field = reader.field(12,'classify.box.values','',4)
+  fieldbytes = reader.consumed() - beforebytes; fieldwork = reader.work() - beforework
+  beforebytes = reader.consumed(); beforework = reader.work()
+  field = reader.field(12,'classify.box.values','',4)
+  call check(field == '7' & fieldbytes = reader.consumed() - beforebytes & fieldwork = reader.work() - beforework,'field reads share the prepared directory and retain query charges')
+  reader = .llbinmeta..catalog.bounded(image_ref,exactbytes,exactwork)
+  item = reader.lookup('classify.deep.run')
+  call check(item.error() == '' & reader.consumed() = exactbytes & reader.work() = exactwork,'exact legacy query allowances succeed')
+  reader = .llbinmeta..catalog.bounded(image_ref,exactbytes - 1,1000000)
+  item = reader.lookup('classify.deep.run')
+  call check(pos('LL_RESOURCE_LIMIT: metadata.bytes',item.error()) = 1 & reader.consumed() <= exactbytes - 1,'one-short legacy byte allowance refuses')
+  reader = .llbinmeta..catalog.bounded(image_ref,16777216,exactwork - 1)
+  item = reader.lookup('classify.deep.run')
+  call check(pos('LL_RESOURCE_LIMIT: metadata.work',item.error()) = 1 & reader.work() <= exactwork - 1,'one-short legacy work allowance refuses')
+  reader = .llbinmeta..catalog.bounded(image_ref,preparedbytes + 368,1000000)
+  item = reader.lookup('classify.deep.run')
+  call check(pos('LL_RESOURCE_LIMIT: metadata.bytes',item.error()) = 1 & item.name() == '','partial directory publishes no callable')
+  savedbytes = reader.consumed(); savedwork = reader.work()
+  field = reader.field(12,'classify.box.values','',4)
+  call check(field == '' & reader.consumed() = savedbytes & reader.work() = savedwork & kept.name() == 'classify.deep.run','partial-directory refusal stays sticky and preserves earlier owned result')
+  reader = .llbinmeta..catalog.bounded(image_ref,16777216,preparedwork)
+  field = reader.field(12,'classify.box.values','',5)
+  call check(pos('LL_RESOURCE_LIMIT: metadata.work',reader.error()) = 1,'unsupported field retains pre-validation reservation precedence')
   return
 
 expect: procedure = .void

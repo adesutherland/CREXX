@@ -4393,6 +4393,22 @@ contracts; their kind/owner values are empty. An additional
 `callable.classified(name,result,arguments,flags,kind,owner)` factory constructs
 owned fields, but arbitrary factory fields do not prove catalogue admission.
 
+Legacy `lookup` and `field` share a lazy source-ordered directory of callable
+and supported scalar-field record kinds. Its compact integer locators do not
+decode names or payloads and retain no entries for source/TRACE/inline records.
+`lookup` still checks every FUNC in source order, including unrelated malformed
+FUNC records after a match; `field` still returns at its first match without
+decoding later rows. Their ordinary case-folded, blank-padded comparisons remain
+distinct from classification's strict identity checks. The directory removes
+repeated traversal of unrelated record kinds, not repeated FUNC name projection.
+Query casing is reused only after reaching its original first comparison, so
+an earlier malformed row still precedes an unreadable query's casing failure.
+Its one scan, two fixed 23-cell integer vectors and two integer cells per locator
+are charged before publication; each query reserves its actual kind-row visits,
+text work and owned results. Unsupported field requests retain their legacy
+pre-validation reservation order. Mutating wrappers invalidate this directory
+alongside the classification index and cache; rebuilding consumes new allowance.
+
 Classification builds one immutable request-owned locator index. Every locator
 retains its pool and row identity. It associates headers and members only in the
 selected definition's pool, without inferring ownership from a dot count.
