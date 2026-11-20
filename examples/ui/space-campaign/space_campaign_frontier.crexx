@@ -9,6 +9,101 @@ import _rxsysb
 import space_campaign_frontier_directives
 import space_campaign_scenario_contract
 
+frontier_text_boot: initialiser expose frontier_text_count frontier_text_stores
+  frontier_text_count = 0
+  frontier_text_stores = .frontier_text_store[]
+  return
+
+/* Closed transport and event text is shared by transactional game copies.
+ * Only the authoritative game seals its tail after a committed turn. */
+frontier_text_chunk: class
+  _values = .string[]
+  _count = .int
+
+  *: factory
+    _count = 0
+    return
+
+  append: method = .void
+    arg value = .string
+    _count = _count + 1
+    _values[_count] = value
+    return
+
+  get: method = .string
+    arg index = .int
+    if index < 1 | index > _count then call raise "ERROR", "Historical campaign text unavailable", ""
+    return _values[index]
+
+frontier_text_store: class
+  _chunks = .frontier_text_chunk[]
+  _ends = .int[]
+  _chunk_count = .int
+  _count = .int
+  _active = .int
+
+  *: factory
+    _chunk_count = 0; _count = 0; _active = 0
+    return
+
+  append: method = .void
+    arg value = .string
+    if _active = 0 then do
+      _chunk_count = _chunk_count + 1
+      _chunks[_chunk_count] = .frontier_text_chunk()
+    end
+    owner = reference _chunks[_chunk_count]
+    chunk = dereference owner
+    call chunk.append(value)
+    _count = _count + 1; _active = _active + 1
+    _ends[_chunk_count] = _count
+    if _active = 256 then _active = 0
+    return
+
+  finish: method = .void
+    _active = 0
+    return
+
+  get: method = .string
+    arg index = .int
+    if index < 1 | index > _count then call raise "ERROR", "Historical campaign text unavailable", ""
+    low = 1; high = _chunk_count
+    do while low < high
+      middle = (low + high) / 2
+      if index <= _ends[middle] then high = middle
+      else low = middle + 1
+    end
+    first = 1
+    if low > 1 then first = _ends[low - 1] + 1
+    owner = reference _chunks[low]
+    chunk = dereference owner
+    return chunk.get(index - first + 1)
+
+frontier_text_new: procedure = .int expose frontier_text_count frontier_text_stores
+  frontier_text_count = frontier_text_count + 1
+  frontier_text_stores[frontier_text_count] = .frontier_text_store()
+  return frontier_text_count
+
+frontier_text_append: procedure = .void expose frontier_text_stores
+  arg id = .int, value = .string
+  owner = reference frontier_text_stores[id]
+  store = dereference owner
+  call store.append(value)
+  return
+
+frontier_text_get: procedure = .string expose frontier_text_stores
+  arg id = .int, index = .int
+  owner = reference frontier_text_stores[id]
+  store = dereference owner
+  return store.get(index)
+
+frontier_text_finish: procedure = .void expose frontier_text_stores
+  arg id = .int
+  owner = reference frontier_text_stores[id]
+  store = dereference owner
+  call store.finish()
+  return
+
 /* Role-local diagnostics never consult a remote recipient's hidden state. */
 frontier_action_feedback: procedure = .string
   arg phase = .string, code = .string, message = .string
@@ -332,9 +427,13 @@ frontier_campaign: class
   _k_learned = .int[]
   _k_kind = .string[]
   _k_data = .string[]
+  _k_data_store = .int
+  _k_data_base = .int
   _k_message = .int[]
   _k_copy = .int[]
   _k_leg = .int[]
+  _knowledge_rows_store = .int
+  _knowledge_rows_base = .int
   _event_count = .int
   _e_tick = .int[]
   _e_role = .int[]
@@ -346,6 +445,8 @@ frontier_campaign: class
   _e_kind = .string[]
   _e_text = .string[]
   _e_reason = .string[]
+  _e_reason_store = .int
+  _e_reason_base = .int
   _e_parent = .int[]
   _e_target = .int[]
   _e_observed = .int[]
@@ -355,6 +456,8 @@ frontier_campaign: class
   _e_source = .int[]
   _e_system = .int[]
   _e_zone = .int[]
+  _event_rows_store = .int
+  _event_rows_base = .int
 
   *: factory
     arg variant = .int
@@ -396,6 +499,10 @@ frontier_campaign: class
     _packet_count = 0
     _copy_count = 0; _leg_count = 0; _knowledge_count = 0
     _event_count = 0
+    _k_data_store = 0; _k_data_base = 0
+    _e_reason_store = 0; _e_reason_base = 0
+    _knowledge_rows_store = 0; _knowledge_rows_base = 0
+    _event_rows_store = 0; _event_rows_base = 0
     _yield[2] = 2; _yield[3] = 3; _yield[4] = 1
     _hazard[2] = 0; _hazard[3] = 2; _hazard[4] = 1
     if variant = 1 then do
@@ -519,6 +626,140 @@ frontier_campaign: class
         site = _site_systems[site_index]
         _survey_known[(ship - 1) * 8 + site] = 0
       end
+    end
+    return
+
+  knowledge_data: method = .string
+    arg index = .int
+    if index <= _k_data_base then return frontier_text_get(_k_data_store, index)
+    return _k_data[index - _k_data_base]
+
+  knowledge_field: method = .string
+    arg index = .int, column = .int
+    if index <= _knowledge_rows_base then return frontier_text_get(_knowledge_rows_store, (index - 1) * 10 + column)
+    local = index - _knowledge_rows_base
+    select
+      when column = 1 then return _k_id[local] as .string
+      when column = 2 then return _k_role[local] as .string
+      when column = 3 then return _k_officer[local]
+      when column = 4 then return _k_hull[local] as .string
+      when column = 5 then return _k_occurred[local] as .string
+      when column = 6 then return _k_learned[local] as .string
+      when column = 7 then return _k_kind[local]
+      when column = 8 then return _k_message[local] as .string
+      when column = 9 then return _k_copy[local] as .string
+      when column = 10 then return _k_leg[local] as .string
+    end
+    return ""
+
+  event_reason: method = .string
+    arg index = .int
+    if index <= _e_reason_base then return frontier_text_get(_e_reason_store, index)
+    return _e_reason[index - _e_reason_base]
+
+  event_field: method = .string
+    arg index = .int, column = .int
+    if index <= _event_rows_base then return frontier_text_get(_event_rows_store, (index - 1) * 18 + column)
+    local = index - _event_rows_base
+    select
+      when column = 1 then return _e_tick[local] as .string
+      when column = 2 then return _e_role[local] as .string
+      when column = 3 then return _e_officer[local]
+      when column = 4 then return _e_message[local] as .string
+      when column = 5 then return _e_side[local] as .string
+      when column = 6 then return _e_squadron[local] as .string
+      when column = 7 then return _e_ship[local] as .string
+      when column = 8 then return _e_kind[local]
+      when column = 9 then return _e_text[local]
+      when column = 10 then return _e_parent[local] as .string
+      when column = 11 then return _e_target[local] as .string
+      when column = 12 then return _e_observed[local] as .string
+      when column = 13 then return _e_sent[local] as .string
+      when column = 14 then return _e_received[local] as .string
+      when column = 15 then return _e_packet[local] as .string
+      when column = 16 then return _e_source[local] as .string
+      when column = 17 then return _e_system[local] as .string
+      when column = 18 then return _e_zone[local] as .string
+    end
+    return ""
+
+  seal_histories: method = .void
+    index = .int
+    count = _event_count - _event_rows_base
+    if count > 0 then do
+      if _event_rows_store = 0 then _event_rows_store = frontier_text_new()
+      do index = 1 to count
+        call frontier_text_append(_event_rows_store, _e_tick[index] as .string)
+        call frontier_text_append(_event_rows_store, _e_role[index] as .string)
+        call frontier_text_append(_event_rows_store, _e_officer[index])
+        call frontier_text_append(_event_rows_store, _e_message[index] as .string)
+        call frontier_text_append(_event_rows_store, _e_side[index] as .string)
+        call frontier_text_append(_event_rows_store, _e_squadron[index] as .string)
+        call frontier_text_append(_event_rows_store, _e_ship[index] as .string)
+        call frontier_text_append(_event_rows_store, _e_kind[index])
+        call frontier_text_append(_event_rows_store, _e_text[index])
+        call frontier_text_append(_event_rows_store, _e_parent[index] as .string)
+        call frontier_text_append(_event_rows_store, _e_target[index] as .string)
+        call frontier_text_append(_event_rows_store, _e_observed[index] as .string)
+        call frontier_text_append(_event_rows_store, _e_sent[index] as .string)
+        call frontier_text_append(_event_rows_store, _e_received[index] as .string)
+        call frontier_text_append(_event_rows_store, _e_packet[index] as .string)
+        call frontier_text_append(_event_rows_store, _e_source[index] as .string)
+        call frontier_text_append(_event_rows_store, _e_system[index] as .string)
+        call frontier_text_append(_event_rows_store, _e_zone[index] as .string)
+      end
+      call frontier_text_finish(_event_rows_store)
+      _event_rows_base = _event_rows_base + count
+      _e_tick = .int[]; _e_role = .int[]; _e_message = .int[]; _e_side = .int[]
+      _e_squadron = .int[]; _e_ship = .int[]; _e_parent = .int[]; _e_target = .int[]
+      _e_observed = .int[]; _e_sent = .int[]; _e_received = .int[]
+      _e_packet = .int[]; _e_source = .int[]; _e_system = .int[]; _e_zone = .int[]
+      call arraydrop _e_officer
+      call arraydrop _e_kind
+      call arraydrop _e_text
+    end
+    count = _knowledge_count - _knowledge_rows_base
+    if count > 0 then do
+      if _knowledge_rows_store = 0 then _knowledge_rows_store = frontier_text_new()
+      do index = 1 to count
+        call frontier_text_append(_knowledge_rows_store, _k_id[index] as .string)
+        call frontier_text_append(_knowledge_rows_store, _k_role[index] as .string)
+        call frontier_text_append(_knowledge_rows_store, _k_officer[index])
+        call frontier_text_append(_knowledge_rows_store, _k_hull[index] as .string)
+        call frontier_text_append(_knowledge_rows_store, _k_occurred[index] as .string)
+        call frontier_text_append(_knowledge_rows_store, _k_learned[index] as .string)
+        call frontier_text_append(_knowledge_rows_store, _k_kind[index])
+        call frontier_text_append(_knowledge_rows_store, _k_message[index] as .string)
+        call frontier_text_append(_knowledge_rows_store, _k_copy[index] as .string)
+        call frontier_text_append(_knowledge_rows_store, _k_leg[index] as .string)
+      end
+      call frontier_text_finish(_knowledge_rows_store)
+      _knowledge_rows_base = _knowledge_rows_base + count
+      _k_id = .int[]; _k_role = .int[]; _k_hull = .int[]
+      _k_occurred = .int[]; _k_learned = .int[]
+      _k_message = .int[]; _k_copy = .int[]; _k_leg = .int[]
+      call arraydrop _k_officer
+      call arraydrop _k_kind
+    end
+    count = _knowledge_count - _k_data_base
+    if count > 0 then do
+      if _k_data_store = 0 then _k_data_store = frontier_text_new()
+      do index = 1 to count
+        call frontier_text_append(_k_data_store, _k_data[index])
+      end
+      call frontier_text_finish(_k_data_store)
+      _k_data_base = _k_data_base + count
+      call arraydrop _k_data
+    end
+    count = _event_count - _e_reason_base
+    if count > 0 then do
+      if _e_reason_store = 0 then _e_reason_store = frontier_text_new()
+      do index = 1 to count
+        call frontier_text_append(_e_reason_store, _e_reason[index])
+      end
+      call frontier_text_finish(_e_reason_store)
+      _e_reason_base = _e_reason_base + count
+      call arraydrop _e_reason
     end
     return
 
@@ -910,20 +1151,21 @@ frontier_campaign: class
     arg role = .int, ship = .int, kind = .string, text = .string, reason = .string, parent = .int, target = .int
     _event_count = _event_count + 1
     index = _event_count
-    _e_tick[index] = _tick; _e_role[index] = role
-    _e_officer[index] = role_officer(role)
-    _e_message[index] = 0
-    _e_side[index] = role_side(role); _e_ship[index] = ship
-    _e_squadron[index] = 0
-    if ship > 0 & ship <= _ship_count then _e_squadron[index] = _squadron[ship]
-    else if role > 2 & role <= 6 then _e_squadron[index] = role - 2
-    _e_kind[index] = kind; _e_text[index] = text; _e_reason[index] = reason
-    _e_parent[index] = parent; _e_target[index] = target
-    _e_observed[index] = _tick; _e_sent[index] = -1; _e_received[index] = -1
-    _e_packet[index] = 0; _e_source[index] = 0
-    _e_system[index] = role_system(role); _e_zone[index] = 0
+    local = index - _event_rows_base
+    _e_tick[local] = _tick; _e_role[local] = role
+    _e_officer[local] = role_officer(role)
+    _e_message[local] = 0
+    _e_side[local] = role_side(role); _e_ship[local] = ship
+    _e_squadron[local] = 0
+    if ship > 0 & ship <= _ship_count then _e_squadron[local] = _squadron[ship]
+    else if role > 2 & role <= 6 then _e_squadron[local] = role - 2
+    _e_kind[local] = kind; _e_text[local] = text; _e_reason[index - _e_reason_base] = reason
+    _e_parent[local] = parent; _e_target[local] = target
+    _e_observed[local] = _tick; _e_sent[local] = -1; _e_received[local] = -1
+    _e_packet[local] = 0; _e_source[local] = 0
+    _e_system[local] = role_system(role); _e_zone[local] = 0
     if ship > 0 & ship <= _ship_count then do
-      _e_system[index] = _system[ship]; _e_zone[index] = _zone[ship]
+      _e_system[local] = _system[ship]; _e_zone[local] = _zone[ship]
     end
     return
 
@@ -933,12 +1175,12 @@ frontier_campaign: class
     if officer = "" then return '[]'
     result = '['; first = 1
     do index = 1 to _event_count
-      if _e_officer[index] \= officer then iterate
+      if event_field(index, 3) \= officer then iterate
       if \first then result = result || ','
       first = 0
-      result = result || '{"tick":' || _e_tick[index] || ',"kind":' || jsonquote(_e_kind[index])
-      result = result || ',"officer_id":' || jsonquote(_e_officer[index]) || ',"role_at_event":' || _e_role[index] || ',"hull_at_event":' || ship_id(_e_ship[index])
-      result = result || ',"text":' || jsonquote(_e_text[index]) || ',"reason":' || jsonquote(_e_reason[index]) || '}'
+      result = result || '{"tick":' || event_field(index, 1) || ',"kind":' || jsonquote(event_field(index, 8))
+      result = result || ',"officer_id":' || jsonquote(event_field(index, 3)) || ',"role_at_event":' || event_field(index, 2) || ',"hull_at_event":' || ship_id(event_field(index, 7) as .int)
+      result = result || ',"text":' || jsonquote(event_field(index, 9)) || ',"reason":' || jsonquote(event_reason(index)) || '}'
     end
     return result || ']'
 
@@ -946,14 +1188,14 @@ frontier_campaign: class
     arg role = .int
     result = '['; first = 1
     do index = 1 to _event_count
-      if _e_role[index] \= role | _e_message[index] = 0 then iterate
-      record = _e_message[index]
-      issued = _e_kind[index] = "issued_order" & _p_kind[record] = "hq_order" & _p_from[record] = role
-      received = _p_receipt_post[record] = role & wordpos(_e_kind[index], "order_received report_received confirmation_received") > 0
+      if (event_field(index, 2) as .int) \= role | (event_field(index, 4) as .int) = 0 then iterate
+      record = event_field(index, 4) as .int
+      issued = event_field(index, 8) = "issued_order" & _p_kind[record] = "hq_order" & _p_from[record] = role
+      received = _p_receipt_post[record] = role & wordpos(event_field(index, 8), "order_received report_received confirmation_received") > 0
       if \issued & \received then iterate
       if \first then result = result || ','
       first = 0
-      result = result || '{"tick":' || _e_tick[index] || ',"kind":' || jsonquote(_e_kind[index]) || ',"text":' || jsonquote(_e_text[index]) || ',"reason":' || jsonquote(_e_reason[index]) || '}'
+      result = result || '{"tick":' || event_field(index, 1) || ',"kind":' || jsonquote(event_field(index, 8)) || ',"text":' || jsonquote(event_field(index, 9)) || ',"reason":' || jsonquote(event_reason(index)) || '}'
     end
     return result || ']'
 
@@ -1211,9 +1453,9 @@ frontier_campaign: class
   /* Each knowledge ID belongs to the captured officer, never a global stream. */
   transport_formation: method = .int
     arg index = .int
-    role = _k_role[index]
+    role = knowledge_field(index, 2) as .int
     if role > 2 & role <= 6 then return squadron_id(role - 2)
-    if _k_hull[index] > 0 then return squadron_id(_squadron[_k_hull[index]])
+    if (knowledge_field(index, 4) as .int) > 0 then return squadron_id(_squadron[knowledge_field(index, 4) as .int])
     return 0
 
   transport_knowledge: method = .void
@@ -1233,11 +1475,12 @@ frontier_campaign: class
     _knowledge_officer_count[principal] = _knowledge_officer_count[principal] + 1
     _knowledge_count = _knowledge_count + 1
     index = _knowledge_count
-    _k_id[index] = _knowledge_officer_count[principal]; _k_role[index] = role
-    _k_officer[index] = officer; _k_hull[index] = role_ship(role)
-    _k_occurred[index] = occurred; _k_learned[index] = _tick
-    _k_kind[index] = kind; _k_data[index] = data
-    _k_message[index] = message; _k_copy[index] = copy; _k_leg[index] = leg
+    local = index - _knowledge_rows_base
+    _k_id[local] = _knowledge_officer_count[principal]; _k_role[local] = role
+    _k_officer[local] = officer; _k_hull[local] = role_ship(role)
+    _k_occurred[local] = occurred; _k_learned[local] = _tick
+    _k_kind[local] = kind; _k_data[index - _k_data_base] = data
+    _k_message[local] = message; _k_copy[local] = copy; _k_leg[local] = leg
     return
 
   /* Trusted history ingress. Its projection is also safe for the bound officer. */
@@ -1246,11 +1489,11 @@ frontier_campaign: class
     officer = role_officer(role)
     result = '['; first = 1
     do index = 1 to _knowledge_count
-      if _k_officer[index] \= officer | _k_id[index] <= after_id then iterate
+      if knowledge_field(index, 3) \= officer | (knowledge_field(index, 1) as .int) <= after_id then iterate
       if \first then result = result || ','
       first = 0
-      result = result || '{"id":' || _k_id[index] || ',"officer_id":' || jsonquote(_k_officer[index]) || ',"role":' || _k_role[index] || ',"formation_id":' || transport_formation(index) || ',"hull":' || ship_id(_k_hull[index])
-      result = result || ',"occurred_tick":' || _k_occurred[index] || ',"learned_tick":' || _k_learned[index] || ',"kind":' || jsonquote(_k_kind[index]) || ',"data":' || _k_data[index] || '}'
+      result = result || '{"id":' || knowledge_field(index, 1) || ',"officer_id":' || jsonquote(knowledge_field(index, 3)) || ',"role":' || knowledge_field(index, 2) || ',"formation_id":' || transport_formation(index) || ',"hull":' || ship_id(knowledge_field(index, 4) as .int)
+      result = result || ',"occurred_tick":' || knowledge_field(index, 5) || ',"learned_tick":' || knowledge_field(index, 6) || ',"kind":' || jsonquote(knowledge_field(index, 7)) || ',"data":' || knowledge_data(index) || '}'
     end
     return result || ']'
 
@@ -1297,18 +1540,18 @@ frontier_campaign: class
     officer = role_officer(role)
     selected = .int[]; count = 0
     do index = 1 to _knowledge_count
-      if _k_officer[index] \= officer then iterate
-      if wordpos(_k_kind[index], "copy_loaded copy_handed_over copy_delivered copy_departed handover_unacknowledged delivery_unacknowledged message_loaded message_retransmitted") = 0 then iterate
+      if knowledge_field(index, 3) \= officer then iterate
+      if wordpos(knowledge_field(index, 7), "copy_loaded copy_handed_over copy_delivered copy_departed handover_unacknowledged delivery_unacknowledged message_loaded message_retransmitted") = 0 then iterate
       count = count + 1; selected[count] = index
     end
     last = 0
-    if count > 0 then last = _k_id[selected[count]]
+    if count > 0 then last = knowledge_field(selected[count], 1) as .int
     result = '{"last_id":' || last || ',"events":['
     first = max(1, count - 5)
     do item = first to count
       index = selected[item]
       if item > first then result = result || ','
-      result = result || '{"id":' || _k_id[index] || ',"tick":' || _k_learned[index] || ',"kind":' || jsonquote(_k_kind[index]) || ',"data":' || _k_data[index] || '}'
+      result = result || '{"id":' || knowledge_field(index, 1) || ',"tick":' || knowledge_field(index, 6) || ',"kind":' || jsonquote(knowledge_field(index, 7)) || ',"data":' || knowledge_data(index) || '}'
     end
     return result || ']}'
 
@@ -1680,9 +1923,9 @@ frontier_campaign: class
     _p_receipt[record] = 0
     call event(sender, role_ship(sender), "packet_issued", body, reason, 0, recipient)
     _p_event[record] = _event_count
-    _e_message[_event_count] = record
-    _e_packet[_event_count] = _p_id[record]; _e_source[_event_count] = source
-    _e_observed[_event_count] = observed
+    _e_message[_event_count - _event_rows_base] = record
+    _e_packet[_event_count - _event_rows_base] = _p_id[record]; _e_source[_event_count - _event_rows_base] = source
+    _e_observed[_event_count - _event_rows_base] = observed
     copy = new_copy(record, role_ship(sender), \manual)
     call transport_knowledge(sender, "message_issued", '{"message_id":' || _p_id[record] || ',"office_packet_id":' || _p_office_packet_id[record] || ',"institutional":' || _p_institutional[record] || ',"kind":' || jsonquote(kind) || ',"to_role":' || _p_to[record] || ',"to_officer":' || jsonquote(_p_address_officer[record]) || ',"text":' || jsonquote(body) || ',"reason":' || jsonquote(reason) || ',"command":' || command || ',"report_sources":' || reports || ',"attention":' || jsonquote(attention) || ',"attention_reason":' || jsonquote(attention_reason) || '}', _tick, record, copy, 0)
     return record
@@ -1715,7 +1958,7 @@ frontier_campaign: class
       _p_root[record] = _p_root[previous]; _p_version[record] = _p_version[previous] + 1
     end
     _hq_destination[squad] = destination
-    _e_kind[_p_event[record]] = "issued_order"
+    _e_kind[_p_event[record] - _event_rows_base] = "issued_order"
     return _p_office_order_id[record]
 
   issue_command: method = .int
@@ -1862,7 +2105,7 @@ frontier_campaign: class
     side = role_side(squad + 2)
     record = new_packet(squad + 2, side, kind, body, "Explicitly forwarded received reports", "", 0, home_slot(side), '{}', observed, seen[1], 0, "", "", "{}", originals, attention, "Structured attention of enclosed delivered reports")
     if record < 0 then return -1
-    _e_parent[_p_event[record]] = _p_receipt[first_source]
+    _e_parent[_p_event[record] - _event_rows_base] = _p_receipt[first_source]
     return _p_id[record]
 
   enable_urgent_courier: method = .int
@@ -2122,9 +2365,9 @@ frontier_campaign: class
     result = result || '],"knowledge":['
     do index = 1 to _knowledge_count
       if index > 1 then result = result || ','
-      result = result || '{"id":' || index || ',"local_id":' || _k_id[index] || ',"officer_id":' || jsonquote(_k_officer[index]) || ',"role":' || _k_role[index] || ',"formation_id":' || transport_formation(index) || ',"hull":' || ship_id(_k_hull[index])
-      result = result || ',"occurred_tick":' || _k_occurred[index] || ',"learned_tick":' || _k_learned[index] || ',"kind":' || jsonquote(_k_kind[index]) || ',"data":' || _k_data[index]
-      result = result || ',"message_id":' || _k_message[index] || ',"copy_id":' || _k_copy[index] || ',"leg_id":' || _k_leg[index] || '}'
+      result = result || '{"id":' || index || ',"local_id":' || knowledge_field(index, 1) || ',"officer_id":' || jsonquote(knowledge_field(index, 3)) || ',"role":' || knowledge_field(index, 2) || ',"formation_id":' || transport_formation(index) || ',"hull":' || ship_id(knowledge_field(index, 4) as .int)
+      result = result || ',"occurred_tick":' || knowledge_field(index, 5) || ',"learned_tick":' || knowledge_field(index, 6) || ',"kind":' || jsonquote(knowledge_field(index, 7)) || ',"data":' || knowledge_data(index)
+      result = result || ',"message_id":' || knowledge_field(index, 8) || ',"copy_id":' || knowledge_field(index, 9) || ',"leg_id":' || knowledge_field(index, 10) || '}'
     end
     return result || ']}'
 
@@ -2139,9 +2382,9 @@ frontier_campaign: class
     do index = max(1, after_id + 1) to _knowledge_count
       if \first then call binappend result_bytes,',' as .binary
       first = 0
-      event = '{"id":' || index || ',"local_id":' || _k_id[index] || ',"officer_id":' || jsonquote(_k_officer[index]) || ',"role":' || _k_role[index] || ',"formation_id":' || transport_formation(index) || ',"hull":' || ship_id(_k_hull[index])
-      event = event || ',"occurred_tick":' || _k_occurred[index] || ',"learned_tick":' || _k_learned[index] || ',"kind":' || jsonquote(_k_kind[index]) || ',"data":' || _k_data[index]
-      event = event || ',"message_id":' || _k_message[index] || ',"copy_id":' || _k_copy[index] || ',"leg_id":' || _k_leg[index] || '}'
+      event = '{"id":' || index || ',"local_id":' || knowledge_field(index, 1) || ',"officer_id":' || jsonquote(knowledge_field(index, 3)) || ',"role":' || knowledge_field(index, 2) || ',"formation_id":' || transport_formation(index) || ',"hull":' || ship_id(knowledge_field(index, 4) as .int)
+      event = event || ',"occurred_tick":' || knowledge_field(index, 5) || ',"learned_tick":' || knowledge_field(index, 6) || ',"kind":' || jsonquote(knowledge_field(index, 7)) || ',"data":' || knowledge_data(index)
+      event = event || ',"message_id":' || knowledge_field(index, 8) || ',"copy_id":' || knowledge_field(index, 9) || ',"leg_id":' || knowledge_field(index, 10) || '}'
       event_bytes = event as .binary
       call binappend result_bytes,event_bytes
     end
@@ -2443,10 +2686,10 @@ frontier_campaign: class
     if _p_kind[record] = "confirmation" then kind = "confirmation_received"
     call event(recipient, role_ship(recipient), kind, _p_body[record], "Received packet", _p_event[record], _p_from[record])
     _p_receipt[record] = _event_count
-    _e_message[_event_count] = record
-    _e_packet[_event_count] = _p_inbox[record]; _e_source[_event_count] = _p_source[record]
-    if _p_receipt_post[record] > 0 then _e_packet[_event_count] = _p_post_inbox[record]
-    _e_observed[_event_count] = _p_observed[record]; _e_sent[_event_count] = _p_sent[record]; _e_received[_event_count] = _tick
+    _e_message[_event_count - _event_rows_base] = record
+    _e_packet[_event_count - _event_rows_base] = _p_inbox[record]; _e_source[_event_count - _event_rows_base] = _p_source[record]
+    if _p_receipt_post[record] > 0 then _e_packet[_event_count - _event_rows_base] = _p_post_inbox[record]
+    _e_observed[_event_count - _event_rows_base] = _p_observed[record]; _e_sent[_event_count - _event_rows_base] = _p_sent[record]; _e_received[_event_count - _event_rows_base] = _tick
     call transport_knowledge(recipient, "message_received", packet_record(record, recipient), _tick, record, 0, 0)
     if recipient <= 2 & _p_receipt_post[record] = recipient & _p_from[record] >= 3 & _p_from[record] <= 6 then do
       squad = _p_from[record] - 2; assignment_slot = (recipient - 1) * 4 + squad
@@ -2573,7 +2816,7 @@ frontier_campaign: class
           leg = append_leg(copy, "loss", holder, 0, _tick, "lost")
           _c_status[copy] = "lost"
           call event(0, holder, "packet_lost", "Packet lost with its carrying hull", "Physical packet loss", _p_event[record], _p_to[record])
-          _e_side[_event_count] = role_side(_p_from[record])
+          _e_side[_event_count - _event_rows_base] = role_side(_p_from[record])
           call transport_knowledge(holder + 6, "copy_lost", '{"handle":' || _c_handle[copy] || '}', _tick, record, copy, leg)
           iterate
         end
@@ -2851,8 +3094,8 @@ frontier_campaign: class
           if _side[ship] = side | _system[ship] \= site | _zone[ship] \= 1 | _damage[ship] >= 3 | _jump[ship] > 0 then iterate
           incoming[ship] = incoming[ship] + 1; _monitor_ammo[slot] = _monitor_ammo[slot] - 1
           call event(0, 0, "fire", "Stationary monitor fired one charge", "Local site defence", 0, ship)
-          _e_side[_event_count] = side
-          _e_system[_event_count] = site; _e_zone[_event_count] = 1
+          _e_side[_event_count - _event_rows_base] = side
+          _e_system[_event_count - _event_rows_base] = site; _e_zone[_event_count - _event_rows_base] = 1
           leave
         end
       end
@@ -2957,8 +3200,8 @@ frontier_campaign: class
         _stock[slot] = _stock[slot] + _yield[site]; _work[side] = _work[side] + 1
         _site_work[slot] = _site_work[slot] + 1
         call event(0, 0, "mining", "Mine produced " || _yield[site] || " catalyst units", "Active uncontested site work", 0, site)
-        _e_side[_event_count] = side
-        _e_system[_event_count] = site; _e_zone[_event_count] = 1
+        _e_side[_event_count - _event_rows_base] = side
+        _e_system[_event_count - _event_rows_base] = site; _e_zone[_event_count - _event_rows_base] = 1
         if _hazard[site] > 0 & (\_monitor_active[slot] | _monitor_damage[slot] >= 2) & _site_work[slot] % (12 - _hazard[site] * 2) = 0 then do ship = 1 to _ship_count
           if _side[ship] = side & _system[ship] = site & _zone[ship] = 1 & _role[ship] = "transport" & _damage[ship] < 2 then do
             _damage[ship] = _damage[ship] + 1
@@ -3080,22 +3323,23 @@ frontier_campaign: class
     do index = max(1, after_id + 1) to last
       if \first then call binappend result_bytes,',' as .binary
       first = 0
-      officer = _e_officer[index]
+      officer = event_field(index, 3)
       if officer = "" then officer = "site-unit"
-      target = _e_target[index]
-      if wordpos(_e_kind[index], "fire captain_decision captain_deviation directive_decision") > 0 then do
+      target = event_field(index, 11) as .int
+      if wordpos(event_field(index, 8), "fire captain_decision captain_deviation directive_decision") > 0 then do
         if target >= 1 & target <= _ship_count then target = _ship_ids[target]
         else if target > monitor_base() & target <= _contact_count then target = _monitor_ids[_monitor_slots[target]]
       end
-      else if _e_kind[index] = "jump_departure" then target = system_id(target)
-      event = '{"id":' || index || ',"tick":' || _e_tick[index] || ',"kind":' || jsonquote(_e_kind[index])
-      event = event || ',"side":' || _e_side[index] || ',"squadron":' || squadron_id(_e_squadron[index]) || ',"ship":' || ship_id(_e_ship[index])
-      event = event || ',"command_hull":' || (_e_ship[index] > 0 & _e_squadron[index] > 0 & _squad_flagships[_e_squadron[index]] = _e_ship[index])
-      event = event || ',"officer_id":' || jsonquote(officer) || ',"role":' || _e_role[index] || ',"parent_id":' || _e_parent[index] || ',"target":' || target
-      event = event || ',"text":' || jsonquote(_e_text[index]) || ',"reason":' || jsonquote(_e_reason[index])
-      event = event || ',"observed_tick":' || _e_observed[index] || ',"sent_tick":' || _e_sent[index] || ',"received_tick":' || _e_received[index]
-      event = event || ',"packet_id":' || _e_packet[index] || ',"source_report_id":' || _e_source[index]
-      event = event || ',"system":' || system_id(_e_system[index]) || ',"zone":' || _e_zone[index] || '}'
+      else if event_field(index, 8) = "jump_departure" then target = system_id(target)
+      event = '{"id":' || index || ',"tick":' || event_field(index, 1) || ',"kind":' || jsonquote(event_field(index, 8))
+      event = event || ',"side":' || event_field(index, 5) || ',"squadron":' || squadron_id(event_field(index, 6) as .int) || ',"ship":' || ship_id(event_field(index, 7) as .int)
+      ship_index = event_field(index, 7) as .int; squad_index = event_field(index, 6) as .int
+      event = event || ',"command_hull":' || (ship_index > 0 & squad_index > 0 & _squad_flagships[squad_index] = ship_index)
+      event = event || ',"officer_id":' || jsonquote(officer) || ',"role":' || event_field(index, 2) || ',"parent_id":' || event_field(index, 10) || ',"target":' || target
+      event = event || ',"text":' || jsonquote(event_field(index, 9)) || ',"reason":' || jsonquote(event_reason(index))
+      event = event || ',"observed_tick":' || event_field(index, 12) || ',"sent_tick":' || event_field(index, 13) || ',"received_tick":' || event_field(index, 14)
+      event = event || ',"packet_id":' || event_field(index, 15) || ',"source_report_id":' || event_field(index, 16)
+      event = event || ',"system":' || system_id(event_field(index, 17) as .int) || ',"zone":' || event_field(index, 18) || '}'
       event_bytes = event as .binary
       call binappend result_bytes,event_bytes
     end
@@ -3135,8 +3379,33 @@ frontier_campaign: class
     end
     return result || ']}'
 
+  knowledge_array_json: method = .string
+    arg column = .int, is_number = 0
+    output = '[' as .binary
+    do index = 1 to _knowledge_count
+      if index > 1 then call binappend output, (',' as .binary)
+      value = knowledge_field(index, column)
+      if is_number then call binappend output, value as .binary
+      else call binappend output, jsonquote(value) as .binary
+    end
+    call binappend output, (']' as .binary)
+    return output as .string
+
+  event_array_json: method = .string
+    arg column = .int, is_number = 0
+    output = '[' as .binary
+    do index = 1 to _event_count
+      if index > 1 then call binappend output, (',' as .binary)
+      value = event_field(index, column)
+      if is_number then call binappend output, value as .binary
+      else call binappend output, jsonquote(value) as .binary
+    end
+    call binappend output, (']' as .binary)
+    return output as .string
+
   /** Complete private SC-FRONTIER-STATE-1 checkpoint, not a role projection. */
   checkpoint_state: method = .string
+    index = .int
     out = '{"schema":"SC-FRONTIER-STATE-1"' as .binary
     call binappend out, (',"_system_count":' as .binary)
     call binappend out, (_system_count as .string) as .binary
@@ -3549,67 +3818,77 @@ frontier_campaign: class
     call binappend out, (',"_knowledge_officer_count":' as .binary)
     call state_save_int(out,_knowledge_officer_count)
     call binappend out, (',"_k_id":' as .binary)
-    call state_save_int(out,_k_id)
+    call binappend out, knowledge_array_json(1, 1) as .binary
     call binappend out, (',"_k_role":' as .binary)
-    call state_save_int(out,_k_role)
+    call binappend out, knowledge_array_json(2, 1) as .binary
     call binappend out, (',"_k_officer":' as .binary)
-    call state_save_string(out,_k_officer)
+    call binappend out, knowledge_array_json(3) as .binary
     call binappend out, (',"_k_hull":' as .binary)
-    call state_save_int(out,_k_hull)
+    call binappend out, knowledge_array_json(4, 1) as .binary
     call binappend out, (',"_k_occurred":' as .binary)
-    call state_save_int(out,_k_occurred)
+    call binappend out, knowledge_array_json(5, 1) as .binary
     call binappend out, (',"_k_learned":' as .binary)
-    call state_save_int(out,_k_learned)
+    call binappend out, knowledge_array_json(6, 1) as .binary
     call binappend out, (',"_k_kind":' as .binary)
-    call state_save_string(out,_k_kind)
+    call binappend out, knowledge_array_json(7) as .binary
     call binappend out, (',"_k_data":' as .binary)
-    call state_save_string(out,_k_data)
+    call binappend out, ('[' as .binary)
+    do index = 1 to _knowledge_count
+      if index > 1 then call binappend out, (',' as .binary)
+      call binappend out, jsonquote(knowledge_data(index)) as .binary
+    end
+    call binappend out, (']' as .binary)
     call binappend out, (',"_k_message":' as .binary)
-    call state_save_int(out,_k_message)
+    call binappend out, knowledge_array_json(8, 1) as .binary
     call binappend out, (',"_k_copy":' as .binary)
-    call state_save_int(out,_k_copy)
+    call binappend out, knowledge_array_json(9, 1) as .binary
     call binappend out, (',"_k_leg":' as .binary)
-    call state_save_int(out,_k_leg)
+    call binappend out, knowledge_array_json(10, 1) as .binary
     call binappend out, (',"_event_count":' as .binary)
     call binappend out, (_event_count as .string) as .binary
     call binappend out, (',"_e_tick":' as .binary)
-    call state_save_int(out,_e_tick)
+    call binappend out, event_array_json(1, 1) as .binary
     call binappend out, (',"_e_role":' as .binary)
-    call state_save_int(out,_e_role)
+    call binappend out, event_array_json(2, 1) as .binary
     call binappend out, (',"_e_officer":' as .binary)
-    call state_save_string(out,_e_officer)
+    call binappend out, event_array_json(3) as .binary
     call binappend out, (',"_e_message":' as .binary)
-    call state_save_int(out,_e_message)
+    call binappend out, event_array_json(4, 1) as .binary
     call binappend out, (',"_e_side":' as .binary)
-    call state_save_int(out,_e_side)
+    call binappend out, event_array_json(5, 1) as .binary
     call binappend out, (',"_e_squadron":' as .binary)
-    call state_save_int(out,_e_squadron)
+    call binappend out, event_array_json(6, 1) as .binary
     call binappend out, (',"_e_ship":' as .binary)
-    call state_save_int(out,_e_ship)
+    call binappend out, event_array_json(7, 1) as .binary
     call binappend out, (',"_e_kind":' as .binary)
-    call state_save_string(out,_e_kind)
+    call binappend out, event_array_json(8) as .binary
     call binappend out, (',"_e_text":' as .binary)
-    call state_save_string(out,_e_text)
+    call binappend out, event_array_json(9) as .binary
     call binappend out, (',"_e_reason":' as .binary)
-    call state_save_string(out,_e_reason)
+    call binappend out, ('[' as .binary)
+    do index = 1 to _event_count
+      if index > 1 then call binappend out, (',' as .binary)
+      call binappend out, jsonquote(event_reason(index)) as .binary
+    end
+    call binappend out, (']' as .binary)
     call binappend out, (',"_e_parent":' as .binary)
-    call state_save_int(out,_e_parent)
+    call binappend out, event_array_json(10, 1) as .binary
     call binappend out, (',"_e_target":' as .binary)
-    call state_save_int(out,_e_target)
+    call binappend out, event_array_json(11, 1) as .binary
     call binappend out, (',"_e_observed":' as .binary)
-    call state_save_int(out,_e_observed)
+    call binappend out, event_array_json(12, 1) as .binary
     call binappend out, (',"_e_sent":' as .binary)
-    call state_save_int(out,_e_sent)
+    call binappend out, event_array_json(13, 1) as .binary
     call binappend out, (',"_e_received":' as .binary)
-    call state_save_int(out,_e_received)
+    call binappend out, event_array_json(14, 1) as .binary
     call binappend out, (',"_e_packet":' as .binary)
-    call state_save_int(out,_e_packet)
+    call binappend out, event_array_json(15, 1) as .binary
     call binappend out, (',"_e_source":' as .binary)
-    call state_save_int(out,_e_source)
+    call binappend out, event_array_json(16, 1) as .binary
     call binappend out, (',"_e_system":' as .binary)
-    call state_save_int(out,_e_system)
+    call binappend out, event_array_json(17, 1) as .binary
     call binappend out, (',"_e_zone":' as .binary)
-    call state_save_int(out,_e_zone)
+    call binappend out, event_array_json(18, 1) as .binary
     call binappend out, ('}' as .binary)
     return out as .string
 
@@ -4051,6 +4330,7 @@ frontier_campaign: class
     node = document.member(root, "_knowledge_officer_count")
     call state_load_int(document,node,_knowledge_officer_count)
     node = document.member(root, "_k_id")
+    _knowledge_rows_store = 0; _knowledge_rows_base = 0
     call state_load_int(document,node,_k_id)
     node = document.member(root, "_k_role")
     call state_load_int(document,node,_k_role)
@@ -4065,6 +4345,7 @@ frontier_campaign: class
     node = document.member(root, "_k_kind")
     call state_load_string(document,node,_k_kind)
     node = document.member(root, "_k_data")
+    _k_data_store = 0; _k_data_base = 0
     call state_load_string(document,node,_k_data)
     node = document.member(root, "_k_message")
     call state_load_int(document,node,_k_message)
@@ -4076,6 +4357,7 @@ frontier_campaign: class
     if document.node_type(node) \= "number" then call raise "ERROR", "Invalid SC-FRONTIER-STATE-1 field _event_count", ""
     _event_count = document.node_get(node) as .int
     node = document.member(root, "_e_tick")
+    _event_rows_store = 0; _event_rows_base = 0
     call state_load_int(document,node,_e_tick)
     node = document.member(root, "_e_role")
     call state_load_int(document,node,_e_role)
@@ -4094,6 +4376,7 @@ frontier_campaign: class
     node = document.member(root, "_e_text")
     call state_load_string(document,node,_e_text)
     node = document.member(root, "_e_reason")
+    _e_reason_store = 0; _e_reason_base = 0
     call state_load_string(document,node,_e_reason)
     node = document.member(root, "_e_parent")
     call state_load_int(document,node,_e_parent)
@@ -4113,4 +4396,5 @@ frontier_campaign: class
     call state_load_int(document,node,_e_system)
     node = document.member(root, "_e_zone")
     call state_load_int(document,node,_e_zone)
+    call seal_histories()
     return 1

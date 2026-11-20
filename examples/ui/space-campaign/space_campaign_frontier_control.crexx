@@ -138,6 +138,7 @@ frontier_control: class
         restored_ok = 1
       on signal as problem
         restored_ok = 0
+        if getenv("SPACE_CAMPAIGN_DEBUG") = "1" then rc = lineout("stderr", "SC-CHECKPOINT-RESTORE: " || problem.name() || " " || left(problem.message(), 240))
       end
       if \restored_ok then checkpoint_count = 0
     end

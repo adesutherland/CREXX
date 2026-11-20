@@ -13,6 +13,7 @@ do index = 1 to 25
   call check(fact > 0, "message occurrence refused")
   call check(archive.learn("officer-a", fact, index + 3, '[]') = index, "officer archive IDs are not contiguous")
 end
+call archive.seal_payloads()
 frozen = archive.freeze("officer-a", 30)
 initial = archive.overview(frozen, 3)
 call check(jsonget(initial, "archive.total") = "25" & jsoncount(initial, "archive.entries") = 3, "prompt window changed retention")
@@ -57,6 +58,14 @@ call check(archive.page(frozen, "all", "officer-b", 0, 6, "") = archive.page(fro
 call check(archive.page(frozen, "all", "officer-e", 0, 6, "") = archive.page(frozen, "all", "unknown-subject", 0, 6, ""), "cross-side query disclosed subject existence")
 call check(archive.entry(frozen, "all", "officer-b", 1) = archive.entry(frozen, "all", "unknown-subject", 1), "exact entry disclosed a cross-role subject")
 call check(archive.learn("officer-a", late_fact, 30, '[]') = late_id, "duplicate acquisition created another record")
+state = archive.checkpoint_state()
+restored_archive = .frontier_history()
+call check(restored_archive.checkpoint_restore(state) = 1, "sealed archive checkpoint refused")
+call check(restored_archive.checkpoint_state() = state, "sealed archive checkpoint changed fact payloads")
+call check(restored_archive.entry(frozen, "messages", "officer-a", 1) = archive.entry(frozen, "messages", "officer-a", 1), "old sealed officer record changed after restore")
+call restored_archive.seal_payloads()
+new_view = restored_archive.freeze("officer-a", 30)
+call check(jsonget(restored_archive.overview(new_view, 1), "archive.input_id") \= "", "new frozen input failed after repeated seal")
 
 /* A two-way transfer carries private experience with its officer. The new
  * captain inherits operational hull records and no predecessor deliberation. */
@@ -168,6 +177,21 @@ fact = left.record("bad-source", "officer", "officer-a", "decision", 5, '{"text"
 call check(left.learn("officer-a", fact, 5, '[99999]') = -1, "forged source reference admitted")
 call check(left.overview(left_snapshot, 20) = prior, "invalid source changed frozen archive")
 call check(left.record("replay:message", "office", "hq-union", "report_received", 1, '{"text":"Rewritten content"}') = -1, "immutable fact key accepted rewritten content")
+
+/* A closed prefix crosses more than one physical archive chunk. */
+chunks = roster()
+do index = 1 to 70
+  fact = chunks.record("chunk:" || index, "officer", "officer-a", "message_received", index, '{"number":' || index || '}')
+  call check(chunks.learn("officer-a", fact, index, '[]') = index, "chunk fixture grant refused")
+end
+call chunks.seal_payloads()
+call chunks.seal_payloads()
+chunk_view = chunks.freeze("officer-a", 70)
+call check(jsonget(chunks.entry(chunk_view, "messages", "officer-a", 1), "data.number") = "1", "first sealed chunk changed")
+call check(jsonget(chunks.entry(chunk_view, "messages", "officer-a", 70), "data.number") = "70", "later sealed chunk changed")
+chunk_state = chunks.checkpoint_state()
+chunk_restore = .frontier_history()
+call check(chunk_restore.checkpoint_restore(chunk_state) = 1 & chunk_restore.checkpoint_state() = chunk_state, "multiple chunks changed checkpoint state")
 
 say "PASS: role-bound complete campaign history"
 exit 0

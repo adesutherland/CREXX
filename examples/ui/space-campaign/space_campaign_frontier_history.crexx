@@ -7,6 +7,101 @@ import rxfnsb
 import rxjson
 import _rxsysb
 
+/* Published payloads live outside transactional frontier_history snapshots.
+ * A slot is written once, after the authoritative turn has committed. */
+history_payload_boot: initialiser expose history_payload_count history_payload_stores
+  history_payload_count = 0
+  history_payload_stores = .history_payload_store[]
+  return
+
+history_payload_chunk: class
+  _values = .string[]
+  _count = .int
+
+  *: factory
+    _count = 0
+    return
+
+  append: method = .void
+    arg value = .string
+    _count = _count + 1
+    _values[_count] = value
+    return
+
+  get: method = .string
+    arg index = .int
+    if index < 1 | index > _count then call raise "ERROR", "Historical payload index unavailable", ""
+    return _values[index]
+
+history_payload_store: class
+  _chunks = .history_payload_chunk[]
+  _ends = .int[]
+  _chunk_count = .int
+  _count = .int
+  _active = .int
+
+  *: factory
+    _chunk_count = 0; _count = 0; _active = 0
+    return
+
+  append: method = .void
+    arg value = .string
+    if _active = 0 then do
+      _chunk_count = _chunk_count + 1
+      _chunks[_chunk_count] = .history_payload_chunk()
+    end
+    owner = reference _chunks[_chunk_count]
+    chunk = dereference owner
+    call chunk.append(value)
+    _count = _count + 1; _active = _active + 1
+    _ends[_chunk_count] = _count
+    if _active = 256 then _active = 0
+    return
+
+  finish: method = .void
+    _active = 0
+    return
+
+  get: method = .string
+    arg index = .int
+    if index < 1 | index > _count then call raise "ERROR", "Historical payload index unavailable", ""
+    low = 1; high = _chunk_count
+    do while low < high
+      middle = (low + high) / 2
+      if index <= _ends[middle] then high = middle
+      else low = middle + 1
+    end
+    first = 1
+    if low > 1 then first = _ends[low - 1] + 1
+    owner = reference _chunks[low]
+    chunk = dereference owner
+    return chunk.get(index - first + 1)
+
+history_payload_new: procedure = .int expose history_payload_count history_payload_stores
+  history_payload_count = history_payload_count + 1
+  history_payload_stores[history_payload_count] = .history_payload_store()
+  return history_payload_count
+
+history_payload_append: procedure = .void expose history_payload_stores
+  arg id = .int, value = .string
+  owner = reference history_payload_stores[id]
+  store = dereference owner
+  call store.append(value)
+  return
+
+history_payload_get: procedure = .string expose history_payload_stores
+  arg id = .int, index = .int
+  owner = reference history_payload_stores[id]
+  store = dereference owner
+  return store.get(index)
+
+history_payload_finish: procedure = .void expose history_payload_stores
+  arg id = .int
+  owner = reference history_payload_stores[id]
+  store = dereference owner
+  call store.finish()
+  return
+
 state_save_int: procedure = .void
   arg expose out = .binary, expose values = .int[]
   call binappend out, ('[' as .binary)
@@ -67,7 +162,11 @@ frontier_history: class
   _fact_subject = .string[]
   _fact_kind = .string[]
   _fact_occurred = .int[]
+  _fact_rows_store = .int
+  _fact_rows_base = .int
   _fact_payload = .string[]
+  _payload_store = .int
+  _payload_base = .int
   _fact_published = .int[]
   _fact_sources = .string[]
   _published_count = .int
@@ -79,6 +178,8 @@ frontier_history: class
   _grant_learned = .int[]
   _grant_assignment = .string[]
   _grant_sources = .string[]
+  _grant_rows_store = .int
+  _grant_rows_base = .int
   _assignment_count = .int
   _assignment_officer = .int[]
   _assignment_id = .string[]
@@ -96,10 +197,142 @@ frontier_history: class
   _snapshot_assignment = .string[]
   _snapshot_assignments = .string[]
   _snapshot_max_assignment = .int[]
+  _snapshot_rows_store = .int
+  _snapshot_rows_base = .int
 
   *: factory
     _entity_count = 0; _fact_count = 0; _grant_count = 0
     _published_count = 0; _assignment_count = 0; _snapshot_count = 0
+    _payload_store = 0; _payload_base = 0
+    _fact_rows_store = 0; _fact_rows_base = 0
+    _grant_rows_store = 0; _grant_rows_base = 0
+    _snapshot_rows_store = 0; _snapshot_rows_base = 0
+    return
+
+  fact_field: method = .string
+    arg index = .int, column = .int
+    if index <= _fact_rows_base then return history_payload_get(_fact_rows_store, (index - 1) * 5 + column)
+    local = index - _fact_rows_base
+    select
+      when column = 1 then return _fact_key[local]
+      when column = 2 then return _fact_scope[local]
+      when column = 3 then return _fact_subject[local]
+      when column = 4 then return _fact_kind[local]
+      when column = 5 then return _fact_occurred[local] as .string
+    end
+    return ""
+
+  fact_payload: method = .string
+    arg index = .int
+    if index <= _payload_base then return history_payload_get(_payload_store, index)
+    return _fact_payload[index - _payload_base]
+
+  grant_field: method = .string
+    arg index = .int, column = .int
+    if index <= _grant_rows_base then return history_payload_get(_grant_rows_store, (index - 1) * 6 + column)
+    local = index - _grant_rows_base
+    select
+      when column = 1 then return _grant_officer[local] as .string
+      when column = 2 then return _grant_fact[local] as .string
+      when column = 3 then return _grant_id[local] as .string
+      when column = 4 then return _grant_learned[local] as .string
+      when column = 5 then return _grant_assignment[local]
+      when column = 6 then return _grant_sources[local]
+    end
+    return ""
+
+  set_grant_assignment: method = .void
+    arg grant = .int, assignment_id = .string
+    if grant <= _grant_rows_base then do
+      if grant_field(grant, 5) \= assignment_id then call raise "ERROR", "Sealed grant assignment cannot change", ""
+      return
+    end
+    _grant_assignment[grant - _grant_rows_base] = assignment_id
+    return
+
+  snapshot_field: method = .string
+    arg index = .int, column = .int
+    if index <= _snapshot_rows_base then return history_payload_get(_snapshot_rows_store, (index - 1) * 7 + column)
+    local = index - _snapshot_rows_base
+    select
+      when column = 1 then return _snapshot_officer[local] as .string
+      when column = 2 then return _snapshot_tick[local] as .string
+      when column = 3 then return _snapshot_max_id[local] as .string
+      when column = 4 then return _snapshot_identity[local]
+      when column = 5 then return _snapshot_assignment[local]
+      when column = 6 then return _snapshot_assignments[local]
+      when column = 7 then return _snapshot_max_assignment[local] as .string
+    end
+    return ""
+
+  /* Call only after the authoritative archive is published. Candidate copies
+   * keep a private tail until a complete turn commits. */
+  seal_payloads: method = .void
+    index = .int
+    count = _fact_count - _fact_rows_base
+    if count > 0 then do
+      if _fact_rows_store = 0 then _fact_rows_store = history_payload_new()
+      do index = 1 to count
+        call history_payload_append(_fact_rows_store, _fact_key[index])
+        call history_payload_append(_fact_rows_store, _fact_scope[index])
+        call history_payload_append(_fact_rows_store, _fact_subject[index])
+        call history_payload_append(_fact_rows_store, _fact_kind[index])
+        call history_payload_append(_fact_rows_store, _fact_occurred[index] as .string)
+      end
+      call history_payload_finish(_fact_rows_store)
+      _fact_rows_base = _fact_rows_base + count
+      call arraydrop _fact_key
+      call arraydrop _fact_scope
+      call arraydrop _fact_subject
+      call arraydrop _fact_kind
+      _fact_occurred = .int[]
+    end
+    count = _fact_count - _payload_base
+    if count > 0 then do
+      if _payload_store = 0 then _payload_store = history_payload_new()
+      do index = 1 to count
+        call history_payload_append(_payload_store, _fact_payload[index])
+      end
+      call history_payload_finish(_payload_store)
+      _payload_base = _payload_base + count
+      call arraydrop _fact_payload
+    end
+    count = _grant_count - _grant_rows_base
+    if count > 0 then do
+      if _grant_rows_store = 0 then _grant_rows_store = history_payload_new()
+      do index = 1 to count
+        call history_payload_append(_grant_rows_store, _grant_officer[index] as .string)
+        call history_payload_append(_grant_rows_store, _grant_fact[index] as .string)
+        call history_payload_append(_grant_rows_store, _grant_id[index] as .string)
+        call history_payload_append(_grant_rows_store, _grant_learned[index] as .string)
+        call history_payload_append(_grant_rows_store, _grant_assignment[index])
+        call history_payload_append(_grant_rows_store, _grant_sources[index])
+      end
+      call history_payload_finish(_grant_rows_store)
+      _grant_rows_base = _grant_rows_base + count
+      _grant_officer = .int[]; _grant_fact = .int[]; _grant_id = .int[]; _grant_learned = .int[]
+      call arraydrop _grant_assignment
+      call arraydrop _grant_sources
+    end
+    count = _snapshot_count - _snapshot_rows_base
+    if count > 0 then do
+      if _snapshot_rows_store = 0 then _snapshot_rows_store = history_payload_new()
+      do index = 1 to count
+        call history_payload_append(_snapshot_rows_store, _snapshot_officer[index] as .string)
+        call history_payload_append(_snapshot_rows_store, _snapshot_tick[index] as .string)
+        call history_payload_append(_snapshot_rows_store, _snapshot_max_id[index] as .string)
+        call history_payload_append(_snapshot_rows_store, _snapshot_identity[index])
+        call history_payload_append(_snapshot_rows_store, _snapshot_assignment[index])
+        call history_payload_append(_snapshot_rows_store, _snapshot_assignments[index])
+        call history_payload_append(_snapshot_rows_store, _snapshot_max_assignment[index] as .string)
+      end
+      call history_payload_finish(_snapshot_rows_store)
+      _snapshot_rows_base = _snapshot_rows_base + count
+      _snapshot_officer = .int[]; _snapshot_tick = .int[]; _snapshot_max_id = .int[]; _snapshot_max_assignment = .int[]
+      call arraydrop _snapshot_identity
+      call arraydrop _snapshot_assignment
+      call arraydrop _snapshot_assignments
+    end
     return
 
   entity: method = .int
@@ -168,28 +401,28 @@ frontier_history: class
     if key = "" | kind = "" | occurred_tick < 0 | jsonvalid(payload) \= 1 then return -1
     if wordpos(scope, "officer hull office") = 0 | entity(scope, subject) = 0 then return -1
     do index = 1 to _fact_count
-      if _fact_key[index] \= key then iterate
-      if _fact_scope[index] = scope & _fact_subject[index] = subject & _fact_kind[index] = kind & _fact_occurred[index] = occurred_tick & _fact_payload[index] = payload then return index
+      if fact_field(index, 1) \= key then iterate
+      if fact_field(index, 2) = scope & fact_field(index, 3) = subject & fact_field(index, 4) = kind & (fact_field(index, 5) as .int) = occurred_tick & fact_payload(index) = payload then return index
       return -1
     end
     _fact_count = _fact_count + 1
     index = _fact_count
-    _fact_key[index] = key; _fact_scope[index] = scope; _fact_subject[index] = subject
-    _fact_kind[index] = kind; _fact_occurred[index] = occurred_tick; _fact_payload[index] = payload
+    _fact_key[index - _fact_rows_base] = key; _fact_scope[index - _fact_rows_base] = scope; _fact_subject[index - _fact_rows_base] = subject
+    _fact_kind[index - _fact_rows_base] = kind; _fact_occurred[index - _fact_rows_base] = occurred_tick; _fact_payload[index - _payload_base] = payload
     _fact_published[index] = -1; _fact_sources[index] = '[]'
     return index
 
   officer_grant: method = .int
     arg officer = .int, fact = .int
     do index = 1 to _grant_count
-      if _grant_officer[index] = officer & _grant_fact[index] = fact then return index
+      if (grant_field(index, 1) as .int) = officer & (grant_field(index, 2) as .int) = fact then return index
     end
     return 0
 
   local_grant: method = .int
     arg officer = .int, id = .int
     do index = 1 to _grant_count
-      if _grant_officer[index] = officer & _grant_id[index] = id then return index
+      if (grant_field(index, 1) as .int) = officer & (grant_field(index, 3) as .int) = id then return index
     end
     return 0
 
@@ -199,11 +432,11 @@ frontier_history: class
     arg officer = .int, fact = .int, learned_tick = .int, sources = .string
     if officer < 1 | officer > _entity_count | fact < 1 | fact > _fact_count then return 0
     if _entity_kind[officer] \= "officer" then return 0
-    if learned_tick < _fact_occurred[fact] | jsonvalid(sources) \= 1 then return 0
+    if learned_tick < (fact_field(fact, 5) as .int) | jsonvalid(sources) \= 1 then return 0
     if jsontype(sources, "") \= "array" then return 0
-    subject = entity(_fact_scope[fact], _fact_subject[fact])
+    subject = entity(fact_field(fact, 2), fact_field(fact, 3))
     if _entity_side[subject] \= _entity_side[officer] then return 0
-    if _fact_scope[fact] = "officer" & subject \= officer then return 0
+    if fact_field(fact, 2) = "officer" & subject \= officer then return 0
     /* New acquisitions use the current chronological authority, never a
      * later assignment disguised as a historical receipt. Replays of an
      * already acquired fact are harmless and preserve the original record. */
@@ -214,7 +447,7 @@ frontier_history: class
       if \datatype(source_text, "W") then return 0
       source = local_grant(officer, source_text as .int)
       if source = 0 then return 0
-      if _grant_learned[source] > learned_tick then return 0
+      if (grant_field(source, 4) as .int) > learned_tick then return 0
     end
     return 1
 
@@ -223,17 +456,18 @@ frontier_history: class
     officer = entity("officer", officer_id)
     if \can_learn(officer, fact, learned_tick, sources) then return -1
     previous = officer_grant(officer, fact)
-    if previous > 0 then return _grant_id[previous]
+    if previous > 0 then return grant_field(previous, 3) as .int
     _grant_count = _grant_count + 1
     index = _grant_count
     _officer_entries[officer] = _officer_entries[officer] + 1
-    _grant_officer[index] = officer; _grant_fact[index] = fact
-    _grant_id[index] = _officer_entries[officer]; _grant_learned[index] = learned_tick
-    _grant_sources[index] = sources; _grant_assignment[index] = ""
+    local = index - _grant_rows_base
+    _grant_officer[local] = officer; _grant_fact[local] = fact
+    _grant_id[local] = _officer_entries[officer]; _grant_learned[local] = learned_tick
+    _grant_sources[local] = sources; _grant_assignment[local] = ""
     assignment = active_assignment(officer)
-    if assignment > 0 then _grant_assignment[index] = _assignment_id[assignment]
+    if assignment > 0 then _grant_assignment[local] = _assignment_id[assignment]
     _latest_learned[officer] = max(_latest_learned[officer], learned_tick)
-    return _grant_id[index]
+    return _grant_id[local]
 
   archive_sources: method = .string
     arg officer = .int, facts = .string
@@ -242,7 +476,7 @@ frontier_history: class
       grant = officer_grant(officer, jsonget(facts, index || "") as .int)
       if grant = 0 then return ""
       if index > 1 then result = result || ','
-      result = result || _grant_id[grant]
+      result = result || grant_field(grant, 3)
     end
     return result || ']'
 
@@ -275,20 +509,20 @@ frontier_history: class
     officers = .int[]
     principal_sources = .string[]
     if fact < 1 | fact > _fact_count then return -1
-    if _fact_scope[fact] = "officer" | learned_tick < _fact_occurred[fact] then return -1
+    if fact_field(fact, 2) = "officer" | learned_tick < (fact_field(fact, 5) as .int) then return -1
     if jsonvalid(sources) \= 1 then return -1
     if jsontype(sources, "") \= "array" then return -1
     if _fact_published[fact] >= 0 then do
       if _fact_published[fact] = learned_tick & _fact_sources[fact] = sources then return 1
       return -1
     end
-    if \can_archive_at(_fact_scope[fact], _fact_subject[fact], learned_tick) then return -1
+    if \can_archive_at(fact_field(fact, 2), fact_field(fact, 3), learned_tick) then return -1
     do index = 1 to jsoncount(sources, "")
       source_text = jsonget(sources, index || "")
       if \datatype(source_text, "W") then return -1
       source = source_text as .int
       if source < 1 | source > _fact_count then return -1
-      if _fact_scope[source] \= _fact_scope[fact] | _fact_subject[source] \= _fact_subject[fact] then return -1
+      if fact_field(source, 2) \= fact_field(fact, 2) | fact_field(source, 3) \= fact_field(fact, 3) then return -1
       if _fact_published[source] < 0 | _fact_published[source] > learned_tick then return -1
     end
     /* Prepare every principal grant before any archive/grant mutation. */
@@ -296,7 +530,7 @@ frontier_history: class
     do officer = 1 to _entity_count
       if _entity_kind[officer] \= "officer" then iterate
       assignment = active_assignment(officer)
-      if \assigned_to(assignment, _fact_scope[fact], _fact_subject[fact]) then iterate
+      if \assigned_to(assignment, fact_field(fact, 2), fact_field(fact, 3)) then iterate
       local_sources = archive_sources(officer, sources)
       if \can_learn(officer, fact, learned_tick, local_sources) then return -1
       count = count + 1
@@ -305,7 +539,7 @@ frontier_history: class
     _published_count = _published_count + 1
     _published_facts[_published_count] = fact
     _fact_published[fact] = learned_tick; _fact_sources[fact] = sources
-    _entity_authority_tick[entity(_fact_scope[fact], _fact_subject[fact])] = learned_tick
+    _entity_authority_tick[entity(fact_field(fact, 2), fact_field(fact, 3))] = learned_tick
     do item = 1 to count
       rc = learn(_entity_id[officers[item]], fact, learned_tick, principal_sources[item])
     end
@@ -317,7 +551,7 @@ frontier_history: class
     do publication = 1 to _published_count
       fact = _published_facts[publication]
       if _fact_published[fact] > tick then iterate
-      if \assigned_to(assignment, _fact_scope[fact], _fact_subject[fact]) then iterate
+      if \assigned_to(assignment, fact_field(fact, 2), fact_field(fact, 3)) then iterate
       sources = archive_sources(officer, _fact_sources[fact])
       rc = learn(_entity_id[officer], fact, tick, sources)
     end
@@ -331,20 +565,20 @@ frontier_history: class
     fact = record_internal(key, "officer", _entity_id[officer], kind, tick, payload)
     rc = learn(_entity_id[officer], fact, tick, '[]')
     grant = local_grant(officer, rc)
-    _grant_assignment[grant] = _assignment_id[assignment]
+    call set_grant_assignment(grant, _assignment_id[assignment])
     if _assignment_hull[assignment] \= "" then do
       fact = record_internal(key || ':hull', "hull", _assignment_hull[assignment], kind, tick, payload)
       rc = publish(fact, tick, '[]')
       rc = learn(_entity_id[officer], fact, tick, '[]')
       grant = local_grant(officer, rc)
-      _grant_assignment[grant] = _assignment_id[assignment]
+      call set_grant_assignment(grant, _assignment_id[assignment])
     end
     if _assignment_office[assignment] \= "" then do
       fact = record_internal(key || ':office', "office", _assignment_office[assignment], kind, tick, payload)
       rc = publish(fact, tick, '[]')
       rc = learn(_entity_id[officer], fact, tick, '[]')
       grant = local_grant(officer, rc)
-      _grant_assignment[grant] = _assignment_id[assignment]
+      call set_grant_assignment(grant, _assignment_id[assignment])
     end
     return
 
@@ -437,26 +671,35 @@ frontier_history: class
    * The high-water mark excludes later acquisitions, even at the same tick. */
   freeze: method = .int
     arg officer_id = .string, tick = .int
-    officer = entity("officer", officer_id)
-    if officer = 0 | tick < 0 then return -1
-    _snapshot_count = _snapshot_count + 1
-    view_handle = _snapshot_count
-    _snapshot_officer[view_handle] = officer; _snapshot_tick[view_handle] = tick
-    _snapshot_max_id[view_handle] = _officer_entries[officer]
-    _snapshot_max_assignment[view_handle] = _assignment_count
-    _officer_inputs[officer] = _officer_inputs[officer] + 1
-    _snapshot_identity[view_handle] = officer_id || ':input:' || _officer_inputs[officer]
-    _snapshot_assignment[view_handle] = 'null'
-    result = '['; first = 1
-    do assignment = 1 to _assignment_count
-      if _assignment_officer[assignment] \= officer | _assignment_start[assignment] > tick then iterate
-      if \first then result = result || ','
-      first = 0
-      result = result || assignment_json(assignment, tick)
-      if _assignment_end[assignment] < 0 | _assignment_end[assignment] > tick then
-        _snapshot_assignment[view_handle] = assignment_json(assignment, tick)
+    view_handle = .int; officer = .int; local = .int
+    stage = "identity"
+    do
+      officer = entity("officer", officer_id)
+      if officer = 0 | tick < 0 then return -1
+      _snapshot_count = _snapshot_count + 1
+      view_handle = _snapshot_count
+      local = view_handle - _snapshot_rows_base
+      stage = "snapshot columns"
+      _snapshot_officer[local] = officer; _snapshot_tick[local] = tick
+      _snapshot_max_id[local] = _officer_entries[officer]
+      _snapshot_max_assignment[local] = _assignment_count
+      _officer_inputs[officer] = _officer_inputs[officer] + 1
+      _snapshot_identity[local] = officer_id || ':input:' || _officer_inputs[officer]
+      _snapshot_assignment[local] = 'null'
+      stage = "assignment list"
+      result = '['; first = 1
+      do assignment = 1 to _assignment_count
+        if _assignment_officer[assignment] \= officer | _assignment_start[assignment] > tick then iterate
+        if \first then result = result || ','
+        first = 0
+        result = result || assignment_json(assignment, tick)
+        if _assignment_end[assignment] < 0 | _assignment_end[assignment] > tick then
+          _snapshot_assignment[local] = assignment_json(assignment, tick)
+      end
+      _snapshot_assignments[local] = result || ']'
+    on signal as problem
+      call raise "ERROR", "History freeze " || stage || " failed: " || problem.name() || " " || left(problem.message(), 120), ""
     end
-    _snapshot_assignments[view_handle] = result || ']'
     return view_handle
 
   valid_snapshot: method = .int
@@ -467,46 +710,46 @@ frontier_history: class
     arg view_handle = .int, subject = .string
     if \valid_snapshot(view_handle) then return 0
     if subject = "" then return 1
-    officer = _snapshot_officer[view_handle]
+    officer = snapshot_field(view_handle, 1) as .int
     if _entity_id[officer] = subject then return 1
-    do assignment = 1 to _snapshot_max_assignment[view_handle]
-      if _assignment_officer[assignment] \= officer | _assignment_start[assignment] > _snapshot_tick[view_handle] then iterate
+    do assignment = 1 to (snapshot_field(view_handle, 7) as .int)
+      if _assignment_officer[assignment] \= officer | _assignment_start[assignment] > (snapshot_field(view_handle, 2) as .int) then iterate
       if _assignment_hull[assignment] = subject | _assignment_office[assignment] = subject then return 1
     end
     do grant = 1 to _grant_count
-      if _grant_officer[grant] \= officer | _grant_id[grant] > _snapshot_max_id[view_handle] then iterate
-      if _grant_learned[grant] > _snapshot_tick[view_handle] then iterate
-      if _fact_subject[_grant_fact[grant]] = subject then return 1
+      if (grant_field(grant, 1) as .int) \= officer | (grant_field(grant, 3) as .int) > (snapshot_field(view_handle, 3) as .int) then iterate
+      if (grant_field(grant, 4) as .int) > (snapshot_field(view_handle, 2) as .int) then iterate
+      if fact_field(grant_field(grant, 2) as .int, 3) = subject then return 1
     end
     return 0
 
   matches: method = .int
     arg view_handle = .int, grant = .int, stream = .string, subject = .string, query = .string
-    if _grant_officer[grant] \= _snapshot_officer[view_handle] then return 0
-    if _grant_id[grant] > _snapshot_max_id[view_handle] | _grant_learned[grant] > _snapshot_tick[view_handle] then return 0
-    fact = _grant_fact[grant]
-    if subject \= "" & _fact_subject[fact] \= subject then return 0
-    if wordpos(stream, "officer hull office") > 0 & _fact_scope[fact] \= stream then return 0
-    if stream = "decisions" & pos("decision", _fact_kind[fact]) = 0 then return 0
+    if grant_field(grant, 1) \= snapshot_field(view_handle, 1) then return 0
+    if (grant_field(grant, 3) as .int) > (snapshot_field(view_handle, 3) as .int) | (grant_field(grant, 4) as .int) > (snapshot_field(view_handle, 2) as .int) then return 0
+    fact = grant_field(grant, 2) as .int
+    if subject \= "" & fact_field(fact, 3) \= subject then return 0
+    if wordpos(stream, "officer hull office") > 0 & fact_field(fact, 2) \= stream then return 0
+    if stream = "decisions" & pos("decision", fact_field(fact, 4)) = 0 then return 0
     if stream = "messages" then do
       message_kind = 0
       do part = 1 to 6
-        if pos(word("message packet report order confirmation receipt", part), _fact_kind[fact]) > 0 then message_kind = 1
+        if pos(word("message packet report order confirmation receipt", part), fact_field(fact, 4)) > 0 then message_kind = 1
       end
       if \message_kind then return 0
     end
-    if stream = "service" & pos("assignment_", _fact_kind[fact]) \= 1 then return 0
-    if query \= "" & pos(translate(query), translate(_fact_kind[fact] || ' ' || _fact_payload[fact])) = 0 then return 0
+    if stream = "service" & pos("assignment_", fact_field(fact, 4)) \= 1 then return 0
+    if query \= "" & pos(translate(query), translate(fact_field(fact, 4) || ' ' || fact_payload(fact))) = 0 then return 0
     return 1
 
   grant_json: method = .string
     arg grant = .int
-    fact = _grant_fact[grant]
-    result = '{"id":' || _grant_id[grant] || ',"officer_id":' || jsonquote(_entity_id[_grant_officer[grant]])
-    result = result || ',"assignment_id":' || jsonquote(_grant_assignment[grant]) || ',"scope":' || jsonquote(_fact_scope[fact])
-    result = result || ',"subject_id":' || jsonquote(_fact_subject[fact]) || ',"kind":' || jsonquote(_fact_kind[fact])
-    result = result || ',"occurred_tick":' || _fact_occurred[fact] || ',"learned_tick":' || _grant_learned[grant]
-    return result || ',"data":' || _fact_payload[fact] || ',"sources":' || _grant_sources[grant] || '}'
+    fact = grant_field(grant, 2) as .int
+    result = '{"id":' || grant_field(grant, 3) || ',"officer_id":' || jsonquote(_entity_id[grant_field(grant, 1) as .int])
+    result = result || ',"assignment_id":' || jsonquote(grant_field(grant, 5)) || ',"scope":' || jsonquote(fact_field(fact, 2))
+    result = result || ',"subject_id":' || jsonquote(fact_field(fact, 3)) || ',"kind":' || jsonquote(fact_field(fact, 4))
+    result = result || ',"occurred_tick":' || fact_field(fact, 5) || ',"learned_tick":' || grant_field(grant, 4)
+    return result || ',"data":' || fact_payload(fact) || ',"sources":' || grant_field(grant, 6) || '}'
 
   /* before is an exclusive role-local record ID; zero starts at the newest.
    * Search examines only authorised exact records, and never searches truth. */
@@ -520,25 +763,25 @@ frontier_history: class
     do grant = 1 to _grant_count
       if \matches(view_handle, grant, stream, subject, query) then iterate
       total = total + 1
-      if before > 0 & _grant_id[grant] >= before then iterate
+      if before > 0 & (grant_field(grant, 3) as .int) >= before then iterate
       count = count + 1; selected[count] = grant
     end
     first = max(1, count - limit + 1)
-    result = '{"input_id":' || jsonquote(_snapshot_identity[view_handle]) || ',"as_of_tick":' || _snapshot_tick[view_handle]
+    result = '{"input_id":' || jsonquote(snapshot_field(view_handle, 4)) || ',"as_of_tick":' || snapshot_field(view_handle, 2)
     result = result || ',"stream":' || jsonquote(stream) || ',"subject_id":' || jsonquote(subject) || ',"query":' || jsonquote(query) || ',"total":' || total || ',"entries":['
     do item = first to count
       if item > first then result = result || ','
       result = result || grant_json(selected[item])
     end
     next_before = 0
-    if first > 1 then next_before = _grant_id[selected[first]]
+    if first > 1 then next_before = grant_field(selected[first], 3) as .int
     return result || '],"next_before":' || next_before || '}'
 
   entry: method = .string
     arg view_handle = .int, stream = .string, subject = .string, id = .int
     if \valid_snapshot(view_handle) then return '{"error":"History entry unavailable."}'
     if wordpos(stream, "all officer hull office messages decisions service") = 0 | \subject_authorized(view_handle, subject) then return '{"error":"History entry unavailable."}'
-    grant = local_grant(_snapshot_officer[view_handle], id)
+    grant = local_grant(snapshot_field(view_handle, 1) as .int, id)
     if grant = 0 then return '{"error":"History entry unavailable."}'
     if \matches(view_handle, grant, stream, subject, "") then return '{"error":"History entry unavailable."}'
     return grant_json(grant)
@@ -546,11 +789,38 @@ frontier_history: class
   overview: method = .string
     arg view_handle = .int, limit = .int
     if \valid_snapshot(view_handle) then return '{"error":"History unavailable."}'
-    officer = _snapshot_officer[view_handle]
+    officer = snapshot_field(view_handle, 1) as .int
     result = '{"schema":"SC-HISTORY-1","officer_id":' || jsonquote(_entity_id[officer]) || ',"side":' || _entity_side[officer]
     result = result || ',"name":' || jsonquote(_entity_name[officer]) || ',"rank":' || jsonquote(_entity_rank[officer])
-    result = result || ',"assignment":' || _snapshot_assignment[view_handle] || ',"assignments":' || _snapshot_assignments[view_handle]
+    result = result || ',"assignment":' || snapshot_field(view_handle, 5) || ',"assignments":' || snapshot_field(view_handle, 6)
     return result || ',"archive":' || page(view_handle, "all", "", 0, limit, "") || '}'
+
+  fact_array_json: method = .string
+    arg column = .int, is_number = 0
+    output = '[' as .binary
+    do index = 1 to _fact_count
+      if index > 1 then call binappend output, (',' as .binary)
+      value = fact_field(index, column)
+      if is_number then call binappend output, value as .binary
+      else call binappend output, jsonquote(value) as .binary
+    end
+    call binappend output, (']' as .binary)
+    return output as .string
+
+  archive_array_json: method = .string
+    arg group = .string, column = .int, is_number = 0
+    count = _grant_count
+    if group = "snapshot" then count = _snapshot_count
+    output = '[' as .binary
+    do index = 1 to count
+      if index > 1 then call binappend output, (',' as .binary)
+      value = grant_field(index, column)
+      if group = "snapshot" then value = snapshot_field(index, column)
+      if is_number then call binappend output, value as .binary
+      else call binappend output, jsonquote(value) as .binary
+    end
+    call binappend output, (']' as .binary)
+    return output as .string
 
   /** Complete private SC-HISTORY-STATE-1 checkpoint, not a role projection. */
   checkpoint_state: method = .string
@@ -580,17 +850,22 @@ frontier_history: class
     call binappend out, (',"_fact_count":' as .binary)
     call binappend out, (_fact_count as .string) as .binary
     call binappend out, (',"_fact_key":' as .binary)
-    call state_save_string(out,_fact_key)
+    call binappend out, fact_array_json(1) as .binary
     call binappend out, (',"_fact_scope":' as .binary)
-    call state_save_string(out,_fact_scope)
+    call binappend out, fact_array_json(2) as .binary
     call binappend out, (',"_fact_subject":' as .binary)
-    call state_save_string(out,_fact_subject)
+    call binappend out, fact_array_json(3) as .binary
     call binappend out, (',"_fact_kind":' as .binary)
-    call state_save_string(out,_fact_kind)
+    call binappend out, fact_array_json(4) as .binary
     call binappend out, (',"_fact_occurred":' as .binary)
-    call state_save_int(out,_fact_occurred)
+    call binappend out, fact_array_json(5, 1) as .binary
     call binappend out, (',"_fact_payload":' as .binary)
-    call state_save_string(out,_fact_payload)
+    call binappend out, ('[' as .binary)
+    do index = 1 to _fact_count
+      if index > 1 then call binappend out, (',' as .binary)
+      call binappend out, jsonquote(fact_payload(index)) as .binary
+    end
+    call binappend out, (']' as .binary)
     call binappend out, (',"_fact_published":' as .binary)
     call state_save_int(out,_fact_published)
     call binappend out, (',"_fact_sources":' as .binary)
@@ -602,17 +877,17 @@ frontier_history: class
     call binappend out, (',"_grant_count":' as .binary)
     call binappend out, (_grant_count as .string) as .binary
     call binappend out, (',"_grant_officer":' as .binary)
-    call state_save_int(out,_grant_officer)
+    call binappend out, archive_array_json("grant", 1, 1) as .binary
     call binappend out, (',"_grant_fact":' as .binary)
-    call state_save_int(out,_grant_fact)
+    call binappend out, archive_array_json("grant", 2, 1) as .binary
     call binappend out, (',"_grant_id":' as .binary)
-    call state_save_int(out,_grant_id)
+    call binappend out, archive_array_json("grant", 3, 1) as .binary
     call binappend out, (',"_grant_learned":' as .binary)
-    call state_save_int(out,_grant_learned)
+    call binappend out, archive_array_json("grant", 4, 1) as .binary
     call binappend out, (',"_grant_assignment":' as .binary)
-    call state_save_string(out,_grant_assignment)
+    call binappend out, archive_array_json("grant", 5) as .binary
     call binappend out, (',"_grant_sources":' as .binary)
-    call state_save_string(out,_grant_sources)
+    call binappend out, archive_array_json("grant", 6) as .binary
     call binappend out, (',"_assignment_count":' as .binary)
     call binappend out, (_assignment_count as .string) as .binary
     call binappend out, (',"_assignment_officer":' as .binary)
@@ -634,19 +909,19 @@ frontier_history: class
     call binappend out, (',"_snapshot_count":' as .binary)
     call binappend out, (_snapshot_count as .string) as .binary
     call binappend out, (',"_snapshot_officer":' as .binary)
-    call state_save_int(out,_snapshot_officer)
+    call binappend out, archive_array_json("snapshot", 1, 1) as .binary
     call binappend out, (',"_snapshot_tick":' as .binary)
-    call state_save_int(out,_snapshot_tick)
+    call binappend out, archive_array_json("snapshot", 2, 1) as .binary
     call binappend out, (',"_snapshot_max_id":' as .binary)
-    call state_save_int(out,_snapshot_max_id)
+    call binappend out, archive_array_json("snapshot", 3, 1) as .binary
     call binappend out, (',"_snapshot_identity":' as .binary)
-    call state_save_string(out,_snapshot_identity)
+    call binappend out, archive_array_json("snapshot", 4) as .binary
     call binappend out, (',"_snapshot_assignment":' as .binary)
-    call state_save_string(out,_snapshot_assignment)
+    call binappend out, archive_array_json("snapshot", 5) as .binary
     call binappend out, (',"_snapshot_assignments":' as .binary)
-    call state_save_string(out,_snapshot_assignments)
+    call binappend out, archive_array_json("snapshot", 6) as .binary
     call binappend out, (',"_snapshot_max_assignment":' as .binary)
-    call state_save_int(out,_snapshot_max_assignment)
+    call binappend out, archive_array_json("snapshot", 7, 1) as .binary
     call binappend out, ('}' as .binary)
     return out as .string
 
@@ -683,6 +958,7 @@ frontier_history: class
     if document.node_type(node) \= "number" then call raise "ERROR", "Invalid SC-HISTORY-STATE-1 field _fact_count", ""
     _fact_count = document.node_get(node) as .int
     node = document.member(root, "_fact_key")
+    _fact_rows_store = 0; _fact_rows_base = 0
     call state_load_string(document,node,_fact_key)
     node = document.member(root, "_fact_scope")
     call state_load_string(document,node,_fact_scope)
@@ -693,6 +969,7 @@ frontier_history: class
     node = document.member(root, "_fact_occurred")
     call state_load_int(document,node,_fact_occurred)
     node = document.member(root, "_fact_payload")
+    _payload_store = 0; _payload_base = 0
     call state_load_string(document,node,_fact_payload)
     node = document.member(root, "_fact_published")
     call state_load_int(document,node,_fact_published)
@@ -707,6 +984,7 @@ frontier_history: class
     if document.node_type(node) \= "number" then call raise "ERROR", "Invalid SC-HISTORY-STATE-1 field _grant_count", ""
     _grant_count = document.node_get(node) as .int
     node = document.member(root, "_grant_officer")
+    _grant_rows_store = 0; _grant_rows_base = 0
     call state_load_int(document,node,_grant_officer)
     node = document.member(root, "_grant_fact")
     call state_load_int(document,node,_grant_fact)
@@ -741,6 +1019,7 @@ frontier_history: class
     if document.node_type(node) \= "number" then call raise "ERROR", "Invalid SC-HISTORY-STATE-1 field _snapshot_count", ""
     _snapshot_count = document.node_get(node) as .int
     node = document.member(root, "_snapshot_officer")
+    _snapshot_rows_store = 0; _snapshot_rows_base = 0
     call state_load_int(document,node,_snapshot_officer)
     node = document.member(root, "_snapshot_tick")
     call state_load_int(document,node,_snapshot_tick)
@@ -754,4 +1033,5 @@ frontier_history: class
     call state_load_string(document,node,_snapshot_assignments)
     node = document.member(root, "_snapshot_max_assignment")
     call state_load_int(document,node,_snapshot_max_assignment)
+    call seal_payloads()
     return 1

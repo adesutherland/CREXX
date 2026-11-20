@@ -331,12 +331,20 @@ restore_frontier_coordinator: procedure = .frontier_coordinator
 /** Recover a complete private checkpoint and replay only subsequent commands. */
 restore_checkpoint_coordinator: procedure = .frontier_coordinator
   arg checkpoint = .string, init_entry = .string, position = .int, tail = .string
+  rc = .int
   if jsonget(init_entry, "kind") \= "init" | position < 1 then call raise "ERROR", "Invalid checkpoint journal anchor", ""
   initial = jsonget(init_entry, "data")
   result = .frontier_coordinator(jsonget(initial, "variant") as .int, jsonget(initial, "contacts"), jsonget(initial, "scenario"), packet_value(initial, "policy_version", 1))
-  rc = result.checkpoint_restore(checkpoint)
-  if result.checkpoint_seed_position(position) \= 1 then call raise "ERROR", "Cannot seed checkpoint journal position", ""
-  rc = result.replay_commands(tail, position)
+  stage = "state"
+  do
+    rc = result.checkpoint_restore(checkpoint)
+    stage = "journal position"
+    if result.checkpoint_seed_position(position) \= 1 then call raise "ERROR", "Cannot seed checkpoint journal position", ""
+    stage = "journal tail"
+    rc = result.replay_commands(tail, position)
+  on signal as problem
+    call raise "ERROR", "Checkpoint " || stage || " failed: " || problem.name() || " " || left(problem.message(), 160), ""
+  end
   if rc < 0 then call raise "ERROR", "Campaign checkpoint tail differs at entry " || -rc, ""
   if rc \= 1 then call raise "ERROR", "Campaign checkpoint tail did not replay", ""
   return result
@@ -1208,15 +1216,23 @@ frontier_coordinator: class
 
   staff_request: method = .string
     arg instruction = .string, reply_to = 0, revise_id = 0, revise_revision = 0
+    view = .int; input_id = .string
     if instruction = "" | length(instruction) > 512 | reply_to < 0 then return ""
     if _staff_pending & (revise_id \= _staff_proposal_id | revise_revision \= _staff_proposal_revision) then return ""
     if reply_to > 0 then do
       if jsonget(_conversation.entry(1, reply_to), "error") \= "" then return ""
     end
     /* A refused revision must not consume an unjournaled history input ID. */
-    call prepare_history(_game)
-    view = _history_candidate.freeze(_game.staff_id(1), _game.tick())
-    input_id = jsonget(_history_candidate.overview(view, 1), "archive.input_id")
+    stage = "prepare history"
+    do
+      call prepare_history(_game)
+      stage = "freeze input"
+      view = _history_candidate.freeze(_game.staff_id(1), _game.tick())
+      stage = "history overview"
+      input_id = jsonget(_history_candidate.overview(view, 1), "archive.input_id")
+    on signal as problem
+      call raise "ERROR", "Staff request " || stage || " failed: " || problem.name() || " " || left(problem.message(), 120), ""
+    end
     book_source = reference _proposals
     next_book = snapshot book_source
     active = _proposals.current(1)
@@ -2513,6 +2529,8 @@ frontier_coordinator: class
       _staff_game = empty_game
       _staff_reports = empty_reports
     end
+    call _game.seal_histories()
+    call _history.seal_payloads()
     return
 
   history_page: method = .string
@@ -3239,7 +3257,8 @@ frontier_coordinator: class
       entry_node = document.element(entries_node, entry)
       kind = document.node_get(document.member(entry_node, "kind"))
       data = document.node_get(document.member(entry_node, "data"))
-      select
+      do
+        select
         when kind = "client_mode" then rc = configure_client_mode(jsonget(data, "mode"), packet_value(data, "decision_deadline_ms", 120000))
         when kind = "client_registered" then request_text = client_register(packet_value(data, "side", 0), jsonget(data, "payload"))
         when kind = "client_approved" then request_text = client_approve(packet_value(data, "side", 0), jsonget(data, "payload"))
@@ -3295,6 +3314,9 @@ frontier_coordinator: class
         when kind = "response" then rc = accept_response(jsonget(data, "ticket") as .int, jsonget(data, "attempt") as .int, jsonget(data, "text"))
         when kind = "failure" then rc = fail_request(jsonget(data, "ticket") as .int, jsonget(data, "attempt") as .int)
         otherwise nop
+        end
+      on signal as problem
+        call raise "ERROR", "Replay entry " || (base_count + entry) || " (" || kind || ") failed: " || problem.name() || " " || left(problem.message(), 120), ""
       end
     end
     /* Replayed event cursors are durable. The final side projection is needed
@@ -3804,9 +3826,17 @@ frontier_coordinator: class
     node = document.member(root, "_fallbacks")
     call state_load_int(document,node,_fallbacks)
     node = document.member(root, "_inputs")
-    call state_load_string(document,node,_inputs)
+    /* Older quiet checkpoints retained prior-turn prompts. They are cleared
+     * below, so never materialise them in the resumed VM. */
+    if _phase = 0 then do
+      if document.node_type(node) \= "array" then call raise "ERROR", "Invalid coordinator field _inputs", ""
+    end
+    else call state_load_string(document,node,_inputs)
     node = document.member(root, "_frozen_inputs")
-    call state_load_string(document,node,_frozen_inputs)
+    if _phase = 0 then do
+      if document.node_type(node) \= "array" then call raise "ERROR", "Invalid coordinator field _frozen_inputs", ""
+    end
+    else call state_load_string(document,node,_frozen_inputs)
     node = document.member(root, "_answers")
     call state_load_string(document,node,_answers)
     node = document.member(root, "_errors")
