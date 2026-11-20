@@ -484,9 +484,17 @@ history_admitted: procedure = .void
  * Order is learned tick, then service before transport, then stream ID.
  * Archive and both cursors publish together only after the complete merge. */
 ingest_campaign_history: procedure = .void
-  arg expose archive = .frontier_history, game = .frontier_campaign, expose service_cursor = .int, expose transport_cursor = .int
+  arg expose archive = .frontier_history, expose game = .frontier_campaign, expose service_cursor = .int, expose transport_cursor = .int
   source = reference archive
   candidate = snapshot source
+  call ingest_campaign_history_into(candidate, game, service_cursor, transport_cursor)
+  archive = candidate
+  return
+
+/* The coordinator has already copied the authoritative archive for its
+ * unpublished turn transaction. Do not copy that same archive a second time. */
+ingest_campaign_history_into: procedure = .void
+  arg expose archive = .frontier_history, expose game = .frontier_campaign, expose service_cursor = .int, expose transport_cursor = .int
   service = game.observer_events_since(service_cursor)
   transport = game.observer_transport_events_since(transport_cursor)
   service_count = jsoncount(service, ""); transport_count = jsoncount(transport, "")
@@ -497,17 +505,16 @@ ingest_campaign_history: procedure = .void
     if service_pos <= service_count then service_tick = jsonget(service, service_pos || ".tick") as .int
     if transport_pos <= transport_count then transport_tick = jsonget(transport, transport_pos || ".learned_tick") as .int
     if service_tick <= transport_tick then do
-      call learn_service_history(candidate, jsonget(service, service_pos || ""))
+      call learn_service_history(archive, jsonget(service, service_pos || ""))
       next_service = jsonget(service, service_pos || ".id") as .int
       service_pos = service_pos + 1
     end
     else do
-      call learn_transport_history(candidate, jsonget(transport, transport_pos || ""))
+      call learn_transport_history(archive, jsonget(transport, transport_pos || ""))
       next_transport = jsonget(transport, transport_pos || ".id") as .int
       transport_pos = transport_pos + 1
     end
   end
-  archive = candidate
   service_cursor = next_service; transport_cursor = next_transport
   return
 
@@ -653,6 +660,7 @@ frontier_coordinator: class
   _errors = .string[]
   _last_replies = .string[]
   _candidate_actions = .string
+  _candidate_applied = .int
   _packet_answers = .string[]
   _prior_system = .int[]
   _prior_damage = .int[]
@@ -734,7 +742,7 @@ frontier_coordinator: class
     if policy_version >= 2 then initial = initial || ',"policy_version":' || policy_version
     rc = _journal.append("init", initial || '}')
     _phase = 0; _league_opening = 0; _league_reports = 0; _league_correspondence = 0
-    _count = 0; _next_ticket = 0; _role_error = ""; _notice = ""; _replaying = 0
+    _count = 0; _candidate_applied = 0; _next_ticket = 0; _role_error = ""; _notice = ""; _replaying = 0
     _client_mode = ""; _client_running = 0; _client_steps = 0; _client_clock_revision = 0; _client_deadline_ms = 120000
     _client_book = .frontier_proposal_book()
     do side = 1 to 2
@@ -1055,7 +1063,7 @@ frontier_coordinator: class
 
   /* No publication occurs here: the candidate contains the complete set. */
   preflight_orders: method = .int
-    arg game = .frontier_campaign, orders = .string, view = .int, source_mapping = .string, packets = "[]", input = ""
+    arg expose game = .frontier_campaign, orders = .string, view = .int, source_mapping = .string, packets = "[]", input = ""
     item = .int
     count = jsoncount(orders, "")
     if jsontype(orders, "") \= "array" | count < 0 | count > game.squadron_count() | view < 1 | input = "" then return -1
@@ -1525,11 +1533,11 @@ frontier_coordinator: class
     return role - 194
 
   prepare_history: method = .void
-    arg game = .frontier_campaign, reports_staged = 0
+    arg expose game = .frontier_campaign, reports_staged = 0
     _history_candidate = _history
     _history_candidate_service_cursor = _history_service_cursor
     _history_candidate_transport_cursor = _history_transport_cursor
-    call ingest_campaign_history(_history_candidate, game, _history_candidate_service_cursor, _history_candidate_transport_cursor)
+    call ingest_campaign_history_into(_history_candidate, game, _history_candidate_service_cursor, _history_candidate_transport_cursor)
     call prepare_conversation(game)
     call prepare_reports(game, reports_staged)
     return
@@ -1579,7 +1587,7 @@ frontier_coordinator: class
     return severity
 
   prepare_reports: method = .void
-    arg game = .frontier_campaign, staged = .int
+    arg expose game = .frontier_campaign, staged = .int
     index = .int; role = .int
     if \staged then do
       source = reference _reports
@@ -1615,7 +1623,7 @@ frontier_coordinator: class
     return
 
   derive_expectation: method = .void
-    arg game = .frontier_campaign, role = .int, packet = .string, officer = .string
+    arg expose game = .frontier_campaign, role = .int, packet = .string, officer = .string
     index = .int; old_id = .int; old_revision = .int
     if role > 2 then return
     sender_role = jsonget(packet, "from") as .int
@@ -1654,7 +1662,7 @@ frontier_coordinator: class
     return
 
   report_docket: method = .string
-    arg book = .frontier_report_ledger, post = .string
+    arg expose book = .frontier_report_ledger, post = .string
     recent = book.reports(post, 0, 4)
     result = '{"pending":' || book.pending(post, _game.tick()) || ',"recent":['
     do index = 1 to jsoncount(recent, "reports")
@@ -1866,7 +1874,7 @@ frontier_coordinator: class
   /* Only delivered institutional HQ mail becomes shared news. Private/global
    * transport cursors and archive fact handles never enter a ledger payload. */
   prepare_conversation: method = .void
-    arg game = .frontier_campaign
+    arg expose game = .frontier_campaign
     index = .int; side = .int; fact = .int; entry = .int
     call copy_conversation()
     views = .int[]
@@ -2067,7 +2075,7 @@ frontier_coordinator: class
     if _phase \= 0 | _game.outcome() \= "" then return -1
     if _pause_latched & (_client_mode = "" | _client_mode = "single-player-turnbased") then return -1
     rc = _journal.append("begin", '{}')
-    _count = 0
+    _count = 0; _candidate_applied = 0
     call sync_history()
     source_reports = reference _reports
     _frozen_reports = snapshot source_reports
@@ -2096,23 +2104,18 @@ frontier_coordinator: class
     call publish_history()
     source_reports = reference _reports
     _frozen_reports = snapshot source_reports
-    _phase = 2; _count = 0
-    /* Freeze every projection before trigger detection or any proposed action. */
-    _frozen_inputs[1] = _game.staff_input(2)
-    do squad = 1 to _game.squadron_count()
-      _frozen_inputs[100 + squad] = _game.commander_input(squad)
-    end
-    do ship = 1 to _game.ship_count()
-      _frozen_inputs[200 + ship] = _game.captain_input(ship)
-    end
+    _phase = 2; _count = 0; _candidate_applied = 0
+    /* No officer action can mutate the prepared game while tickets are being
+     * selected. Keep only inputs for roles actually woken this turn. */
+    local = _game.staff_input(2)
     frozen_tick = _game.tick()
-    league_count = jsoncount(_frozen_inputs[1], "received_reports")
-    correspondence_count = hq_correspondence_count(_frozen_inputs[1])
-    if _client_mode = "" & (league_count > _league_reports | correspondence_count > _league_correspondence) then call add_role(1, _frozen_inputs[1])
+    league_count = jsoncount(local, "received_reports")
+    correspondence_count = hq_correspondence_count(local)
+    if _client_mode = "" & (league_count > _league_reports | correspondence_count > _league_correspondence) then call add_role(1, local)
     _league_reports = league_count; _league_correspondence = correspondence_count
     do squad = 1 to _game.squadron_count()
       role = 100 + squad
-      local = _frozen_inputs[role]
+      local = _game.commander_input(squad)
       system = jsonget(local, "system") as .int
       damage = jsonget(local, "damage") as .int
       messages = jsoncount(local, "messages")
@@ -2134,7 +2137,7 @@ frontier_coordinator: class
     end
     do ship = 1 to _game.ship_count()
       role = 200 + ship
-      local = _frozen_inputs[role]
+      local = _game.captain_input(ship)
       system = jsonget(local, "system") as .int
       damage = jsonget(local, "damage") as .int
       ammo = jsonget(local, "ammo") as .int
@@ -2285,17 +2288,34 @@ frontier_coordinator: class
 
   accept_response: method = .int
     arg ticket = .int, attempt = .int, reply = .string
+    decision = .int; other = .int; complete = .int
     index = ticket_slot(ticket)
     if index = 0 then return -1
     if _phase = 0 | _answers[index] \= "" | \_pending[index] | _attempts[index] \= attempt then return -1
     _pending[index] = 0
     rc = _journal.append("response", '{"ticket":' || ticket || ',"attempt":' || attempt || ',"text":' || jsonquote(reply) || '}')
     _answers[index] = reply
-    decision = build_candidate()
+    /* Model effects are admitted in fixed ticket order. The common sequential
+     * path extends the validated candidate; a gap or correction reconstructs
+     * from the immutable turn start before any effect is published. */
+    if index > 1 & _candidate_applied = index - 1 then do
+      _failed_slot = 0
+      decision = apply_reply(index, reply)
+      if decision = 1 then _candidate_applied = index
+    end
+    else decision = build_candidate(0)
+    if decision = 1 then do
+      complete = 1
+      do other = 1 to _count
+        if _answers[other] = "" then complete = 0
+      end
+      if complete then decision = finalize_candidate()
+    end
     rejection = 1
     if decision \= 1 then do
       failed = _failed_slot
       if failed = 0 then failed = index
+      _candidate_applied = 0
       rejection = reject_slot(failed, decision)
       if failed = index then return rejection
     end
@@ -2331,6 +2351,7 @@ frontier_coordinator: class
    * provider failure can still be held by an explicitly turn-based server. */
   fallback_decision: method = .int
     arg ticket = .int, attempt = .int, reason = .string
+    decision = .int; other = .int; complete = .int
     index = ticket_slot(ticket)
     if index = 0 | reason = "" | length(reason) > 240 then return -1
     if _phase = 0 | _answers[index] \= "" | _attempts[index] \= attempt then return -1
@@ -2359,11 +2380,19 @@ frontier_coordinator: class
     reply = left(reply, length(reply) - 1) || ',"report_handling":' || handling || ']}'
     rc = _journal.append("decision_fallback", '{"ticket":' || ticket || ',"attempt":' || attempt || ',"reason":' || jsonquote(reason) || '}')
     _fallbacks[index] = 1; _pending[index] = 0; _answers[index] = reply
-    decision = build_candidate()
+    decision = build_candidate(0)
+    if decision = 1 then do
+      complete = 1
+      do other = 1 to _count
+        if _answers[other] = "" then complete = 0
+      end
+      if complete then decision = finalize_candidate()
+    end
     if decision \= 1 then do
+      _candidate_applied = 0
       failed = _failed_slot
       if failed = index | failed = 0 then do
-        _answers[index] = ""; _fallbacks[index] = 0
+        _answers[index] = ""; _fallbacks[index] = 0; _candidate_applied = 0
         _notice = "Lawful officer fallback could not be staged; server review required."
         return -2
       end
@@ -2377,6 +2406,7 @@ frontier_coordinator: class
     return commit_turn(1)
 
   build_candidate: method = .int
+    arg finalize = 1
     item = .int
     source = reference _game
     _candidate = snapshot source
@@ -2398,6 +2428,20 @@ frontier_coordinator: class
         return decision
       end
     end
+    /* Reuse is safe only when all staged answers form a contiguous prefix. */
+    _candidate_applied = 0; gap = 0
+    do item = 1 to _count
+      if _answers[item] = "" then gap = 1
+      else if gap then do
+        _candidate_applied = 0
+        leave
+      end
+      else _candidate_applied = item
+    end
+    if \finalize then return 1
+    return finalize_candidate()
+
+  finalize_candidate: method = .int
     if apply_packets() \= 1 then return 0
     if _candidate.captain_actions(_candidate_actions || ']') \= 1 then do
       _role_error = "The simultaneous captain action set could not be admitted."
@@ -2429,7 +2473,47 @@ frontier_coordinator: class
     _pause_pending = 0
     _notice = "Tick " || _game.tick() || " closed. Headquarters awaits courier reports."
     if _pause_latched then _notice = "Headquarters attention requires a pause at the closed turn boundary."
+    call release_closed_turn()
     return 1
+
+  /* Only the published referee, history, report and conversation owners are
+   * authoritative after commit. Officer tickets and frozen inputs belong to
+   * the closed turn; a pending staff exchange retains its own frozen inputs. */
+  release_closed_turn: method = .void
+    empty_game = .frontier_campaign
+    empty_reports = .frontier_report_ledger
+    empty_history = .frontier_history
+    empty_conversation = .frontier_conversation
+    empty_int = .int[]
+    _candidate = empty_game
+    _report_candidate = empty_reports
+    _frozen_reports = empty_reports
+    _history_candidate = empty_history
+    _conversation_candidate = empty_conversation
+    _candidate_applied = 0
+    _count = 0; _current_role = 0; _failed_slot = 0
+    _candidate_actions = ""
+    _roles = empty_int
+    _tickets = empty_int
+    _attempts = empty_int
+    _pending = empty_int
+    _retries = empty_int
+    _helps = empty_int
+    _fallbacks = empty_int
+    _held_ticket = empty_int
+    _held_attempt = empty_int
+    _history_views = empty_int
+    call arraydrop _inputs
+    call arraydrop _frozen_inputs
+    call arraydrop _answers
+    call arraydrop _errors
+    call arraydrop _last_replies
+    call arraydrop _packet_answers
+    if \_staff_pending & \_staff_resumable then do
+      _staff_game = empty_game
+      _staff_reports = empty_reports
+    end
+    return
 
   history_page: method = .string
     arg slot = .int, kind = .string, before = .int
@@ -3789,12 +3873,6 @@ frontier_coordinator: class
     call state_load_int(document,node,_client_chat_side)
     node = document.member(root, "_client_chat_count")
     call state_load_int(document,node,_client_chat_count)
-    _candidate = _game
-    _report_candidate = _reports
-    _frozen_reports = _reports
-    _staff_reports = _reports
-    _staff_game = _game
-    _conversation_candidate = _conversation
-    _history_candidate = _history
     if \checkpoint_ready() then call raise "ERROR", "Checkpoint was not at a committed turn boundary", ""
+    call release_closed_turn()
     return 1

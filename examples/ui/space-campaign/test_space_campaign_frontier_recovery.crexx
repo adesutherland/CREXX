@@ -80,6 +80,7 @@ checkpoint_document = .jsondocument(readbinary(path || ".checkpoint") as .string
 call check(checkpoint_document.valid(), "completed-turn checkpoint is malformed")
 checkpoint_root = checkpoint_document.root()
 checkpoint_state = checkpoint_document.node_get(checkpoint_document.member(checkpoint_root, "state"))
+call check(jsonget(checkpoint_state, "_count") = "0" & jsoncount(checkpoint_state, "_inputs") = 0 & jsoncount(checkpoint_state, "_frozen_inputs") = 0 & jsoncount(checkpoint_state, "_history_views") = 0, "closed-turn checkpoint retained obsolete officer snapshots")
 checkpoint_owner = .frontier_coordinator
 checkpoint_owner = restore_checkpoint_coordinator(checkpoint_state, checkpoint_document.node_get(checkpoint_document.member(checkpoint_root, "init")), checkpoint_document.node_get(checkpoint_document.member(checkpoint_root, "count")) as .int, '{"schema":"SC-COORD-1","entries":[]}')
 call check(checkpoint_owner.referee_witness() = expected.referee_witness(), "checkpoint round-trip lost referee, custody or report state")

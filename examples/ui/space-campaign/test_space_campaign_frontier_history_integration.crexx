@@ -287,12 +287,15 @@ close_history_turn: procedure = .void
         reply = reply || '{"action":"note","reports":[' || jsonget(input, "report_docket.pending.reports[" || ref || "]") || '],"reason":"Retain dated evidence locally","text":"","revisit_tick":0,"attention":"routine"}'
       end
       reply = reply || ']}'
+      if (jsonget(input, "command.id") as .int) > 0 & jsonget(input, "command.mission") = "hold" & jsonget(input, "order_handling.status") = "provisional" then reply = left(reply, length(reply) - 1) || ',"order_handling":{"status":"adopted","reason":"Retain the existing hold dispositions under the delivered order","correspondence":"","text":""}}'
     end
     else do
       opening = opening + 1
       reply = '{"orders":[{"squadron":' || 2 + opening || ',"mission":"hold","destination":5,"reason":"Retain the opening position"}]}'
     end
-    call check(campaign.accept_response(ticket, jsonget(request, "attempt") as .int, reply) = 1, "history setup model response refused")
+    result = campaign.accept_response(ticket, jsonget(request, "attempt") as .int, reply)
+    if result \= 1 then say "History setup response at tick" campaign.tick() "ticket" ticket "returned" result "feedback" campaign.decision_feedback(ticket)
+    call check(result = 1, "history setup model response refused")
   end
   call check(0, "history setup exceeded bounded decision count")
   return
