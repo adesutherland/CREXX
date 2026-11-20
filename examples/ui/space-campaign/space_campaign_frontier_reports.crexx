@@ -3,6 +3,7 @@ options levelg
 namespace space_campaign_frontier_reports expose frontier_report_ledger
 import rxfnsb
 import rxjson
+import _rxsysb
 
 report_integer: procedure = .int
   arg document = .jsondocument, node = .int, minimum = .int, maximum = .int
@@ -98,6 +99,48 @@ report_page: procedure = .string
 /** The trusted coordinator fixes post/officer arguments and authorises evidence
  * before using this book. It snapshots the book with physical candidates. No
  * book query grants another role access or examines undelivered referee truth. */
+state_save_int: procedure = .void
+  arg expose out = .binary, expose values = .int[]
+  call binappend out, ('[' as .binary)
+  do index = 1 to values[0]
+    if index > 1 then call binappend out, (',' as .binary)
+    call binappend out, (values[index] as .string) as .binary
+  end
+  call binappend out, (']' as .binary)
+  return
+
+state_save_string: procedure = .void
+  arg expose out = .binary, expose values = .string[]
+  call binappend out, ('[' as .binary)
+  do index = 1 to values[0]
+    if index > 1 then call binappend out, (',' as .binary)
+    call binappend out, jsonquote(values[index]) as .binary
+  end
+  call binappend out, (']' as .binary)
+  return
+
+state_load_int: procedure = .void
+  arg expose document = .jsondocument, node = .int, expose values = .int[]
+  if document.node_type(node) \= "array" then call raise "ERROR", "Invalid frontier_report_ledger integer array", ""
+  values = .int[]
+  do index = 1 to document.node_count(node)
+    element = document.element(node, index)
+    if document.node_type(element) \= "number" then call raise "ERROR", "Invalid frontier_report_ledger integer item", ""
+    values[index] = document.node_get(element) as .int
+  end
+  return
+
+state_load_string: procedure = .void
+  arg expose document = .jsondocument, node = .int, expose values = .string[]
+  if document.node_type(node) \= "array" then call raise "ERROR", "Invalid frontier_report_ledger string array", ""
+  call arraydrop values
+  do index = 1 to document.node_count(node)
+    element = document.element(node, index)
+    if document.node_type(element) \= "string" then call raise "ERROR", "Invalid frontier_report_ledger string item", ""
+    values[index] = document.node_get(element)
+  end
+  return
+
 frontier_report_ledger: class
   _post_count = .int
   _post_names = .string[]
@@ -802,3 +845,223 @@ frontier_report_ledger: class
       result = result || ']}'
     end
     return result || '}'
+
+  /** Complete private SC-REPORT-STATE-1 checkpoint, not a role projection. */
+  checkpoint_state: method = .string
+    out = '{"schema":"SC-REPORT-STATE-1"' as .binary
+    call binappend out, (',"_post_count":' as .binary)
+    call binappend out, (_post_count as .string) as .binary
+    call binappend out, (',"_post_names":' as .binary)
+    call state_save_string(out,_post_names)
+    call binappend out, (',"_role_sides":' as .binary)
+    call state_save_int(out,_role_sides)
+    call binappend out, (',"_roster_configured":' as .binary)
+    call binappend out, (_roster_configured as .string) as .binary
+    call binappend out, (',"_count":' as .binary)
+    call binappend out, (_count as .string) as .binary
+    call binappend out, (',"_post":' as .binary)
+    call state_save_int(out,_post)
+    call binappend out, (',"_id":' as .binary)
+    call state_save_int(out,_id)
+    call binappend out, (',"_receipt":' as .binary)
+    call state_save_string(out,_receipt)
+    call binappend out, (',"_packet":' as .binary)
+    call state_save_string(out,_packet)
+    call binappend out, (',"_receiver":' as .binary)
+    call state_save_string(out,_receiver)
+    call binappend out, (',"_revision":' as .binary)
+    call state_save_int(out,_revision)
+    call binappend out, (',"_state":' as .binary)
+    call state_save_string(out,_state)
+    call binappend out, (',"_revisit":' as .binary)
+    call state_save_int(out,_revisit)
+    call binappend out, (',"_last":' as .binary)
+    call state_save_int(out,_last)
+    call binappend out, (',"_group":' as .binary)
+    call state_save_int(out,_group)
+    call binappend out, (',"_attention":' as .binary)
+    call state_save_string(out,_attention)
+    call binappend out, (',"_attention_revision":' as .binary)
+    call state_save_int(out,_attention_revision)
+    call binappend out, (',"_attention_reason":' as .binary)
+    call state_save_string(out,_attention_reason)
+    call binappend out, (',"_report_alert":' as .binary)
+    call state_save_int(out,_report_alert)
+    call binappend out, (',"_handling":' as .binary)
+    call state_save_string(out,_handling)
+    call binappend out, (',"_attention_events":' as .binary)
+    call state_save_string(out,_attention_events)
+    call binappend out, (',"_groups":' as .binary)
+    call state_save_string(out,_groups)
+    call binappend out, (',"_group_post":' as .binary)
+    call state_save_int(out,_group_post)
+    call binappend out, (',"_group_id":' as .binary)
+    call state_save_int(out,_group_id)
+    call binappend out, (',"_group_next":' as .binary)
+    call state_save_int(out,_group_next)
+    call binappend out, (',"_alert_count":' as .binary)
+    call binappend out, (_alert_count as .string) as .binary
+    call binappend out, (',"_alert_post":' as .binary)
+    call state_save_int(out,_alert_post)
+    call binappend out, (',"_alert_id":' as .binary)
+    call state_save_int(out,_alert_id)
+    call binappend out, (',"_alert_report":' as .binary)
+    call state_save_int(out,_alert_report)
+    call binappend out, (',"_alert_revision":' as .binary)
+    call state_save_int(out,_alert_revision)
+    call binappend out, (',"_alert_attention":' as .binary)
+    call state_save_string(out,_alert_attention)
+    call binappend out, (',"_alert_reason":' as .binary)
+    call state_save_string(out,_alert_reason)
+    call binappend out, (',"_alert_tick":' as .binary)
+    call state_save_int(out,_alert_tick)
+    call binappend out, (',"_alert_ack":' as .binary)
+    call state_save_int(out,_alert_ack)
+    call binappend out, (',"_alert_officer":' as .binary)
+    call state_save_string(out,_alert_officer)
+    call binappend out, (',"_alert_ack_tick":' as .binary)
+    call state_save_int(out,_alert_ack_tick)
+    call binappend out, (',"_alert_next":' as .binary)
+    call state_save_int(out,_alert_next)
+    call binappend out, (',"_acks":' as .binary)
+    call state_save_string(out,_acks)
+    call binappend out, (',"_expect_count":' as .binary)
+    call binappend out, (_expect_count as .string) as .binary
+    call binappend out, (',"_expect_post":' as .binary)
+    call state_save_int(out,_expect_post)
+    call binappend out, (',"_expect_id":' as .binary)
+    call state_save_int(out,_expect_id)
+    call binappend out, (',"_expect_revision":' as .binary)
+    call state_save_int(out,_expect_revision)
+    call binappend out, (',"_expect_record":' as .binary)
+    call state_save_string(out,_expect_record)
+    call binappend out, (',"_expect_state":' as .binary)
+    call state_save_string(out,_expect_state)
+    call binappend out, (',"_expect_tick":' as .binary)
+    call state_save_int(out,_expect_tick)
+    call binappend out, (',"_expect_report":' as .binary)
+    call state_save_int(out,_expect_report)
+    call binappend out, (',"_expect_next":' as .binary)
+    call state_save_int(out,_expect_next)
+    call binappend out, (',"_assessments":' as .binary)
+    call state_save_string(out,_assessments)
+    call binappend out, (',"_clock":' as .binary)
+    call state_save_int(out,_clock)
+    call binappend out, (',"_role_count":' as .binary)
+    call binappend out, (_role_count as .string) as .binary
+    call binappend out, ('}' as .binary)
+    return out as .string
+
+  checkpoint_restore: method = .int
+    arg state = .string
+    document = .jsondocument(state)
+    if \document.valid() then call raise "ERROR", "Invalid SC-REPORT-STATE-1 checkpoint", ""
+    root = document.root()
+    if document.node_type(root) \= "object" | document.node_get(document.member(root, "schema")) \= "SC-REPORT-STATE-1" then call raise "ERROR", "Unsupported SC-REPORT-STATE-1 checkpoint", ""
+    node = document.member(root, "_post_count")
+    if document.node_type(node) \= "number" then call raise "ERROR", "Invalid SC-REPORT-STATE-1 field _post_count", ""
+    _post_count = document.node_get(node) as .int
+    node = document.member(root, "_post_names")
+    call state_load_string(document,node,_post_names)
+    node = document.member(root, "_role_sides")
+    call state_load_int(document,node,_role_sides)
+    node = document.member(root, "_roster_configured")
+    if document.node_type(node) \= "number" then call raise "ERROR", "Invalid SC-REPORT-STATE-1 field _roster_configured", ""
+    _roster_configured = document.node_get(node) as .int
+    node = document.member(root, "_count")
+    if document.node_type(node) \= "number" then call raise "ERROR", "Invalid SC-REPORT-STATE-1 field _count", ""
+    _count = document.node_get(node) as .int
+    node = document.member(root, "_post")
+    call state_load_int(document,node,_post)
+    node = document.member(root, "_id")
+    call state_load_int(document,node,_id)
+    node = document.member(root, "_receipt")
+    call state_load_string(document,node,_receipt)
+    node = document.member(root, "_packet")
+    call state_load_string(document,node,_packet)
+    node = document.member(root, "_receiver")
+    call state_load_string(document,node,_receiver)
+    node = document.member(root, "_revision")
+    call state_load_int(document,node,_revision)
+    node = document.member(root, "_state")
+    call state_load_string(document,node,_state)
+    node = document.member(root, "_revisit")
+    call state_load_int(document,node,_revisit)
+    node = document.member(root, "_last")
+    call state_load_int(document,node,_last)
+    node = document.member(root, "_group")
+    call state_load_int(document,node,_group)
+    node = document.member(root, "_attention")
+    call state_load_string(document,node,_attention)
+    node = document.member(root, "_attention_revision")
+    call state_load_int(document,node,_attention_revision)
+    node = document.member(root, "_attention_reason")
+    call state_load_string(document,node,_attention_reason)
+    node = document.member(root, "_report_alert")
+    call state_load_int(document,node,_report_alert)
+    node = document.member(root, "_handling")
+    call state_load_string(document,node,_handling)
+    node = document.member(root, "_attention_events")
+    call state_load_string(document,node,_attention_events)
+    node = document.member(root, "_groups")
+    call state_load_string(document,node,_groups)
+    node = document.member(root, "_group_post")
+    call state_load_int(document,node,_group_post)
+    node = document.member(root, "_group_id")
+    call state_load_int(document,node,_group_id)
+    node = document.member(root, "_group_next")
+    call state_load_int(document,node,_group_next)
+    node = document.member(root, "_alert_count")
+    if document.node_type(node) \= "number" then call raise "ERROR", "Invalid SC-REPORT-STATE-1 field _alert_count", ""
+    _alert_count = document.node_get(node) as .int
+    node = document.member(root, "_alert_post")
+    call state_load_int(document,node,_alert_post)
+    node = document.member(root, "_alert_id")
+    call state_load_int(document,node,_alert_id)
+    node = document.member(root, "_alert_report")
+    call state_load_int(document,node,_alert_report)
+    node = document.member(root, "_alert_revision")
+    call state_load_int(document,node,_alert_revision)
+    node = document.member(root, "_alert_attention")
+    call state_load_string(document,node,_alert_attention)
+    node = document.member(root, "_alert_reason")
+    call state_load_string(document,node,_alert_reason)
+    node = document.member(root, "_alert_tick")
+    call state_load_int(document,node,_alert_tick)
+    node = document.member(root, "_alert_ack")
+    call state_load_int(document,node,_alert_ack)
+    node = document.member(root, "_alert_officer")
+    call state_load_string(document,node,_alert_officer)
+    node = document.member(root, "_alert_ack_tick")
+    call state_load_int(document,node,_alert_ack_tick)
+    node = document.member(root, "_alert_next")
+    call state_load_int(document,node,_alert_next)
+    node = document.member(root, "_acks")
+    call state_load_string(document,node,_acks)
+    node = document.member(root, "_expect_count")
+    if document.node_type(node) \= "number" then call raise "ERROR", "Invalid SC-REPORT-STATE-1 field _expect_count", ""
+    _expect_count = document.node_get(node) as .int
+    node = document.member(root, "_expect_post")
+    call state_load_int(document,node,_expect_post)
+    node = document.member(root, "_expect_id")
+    call state_load_int(document,node,_expect_id)
+    node = document.member(root, "_expect_revision")
+    call state_load_int(document,node,_expect_revision)
+    node = document.member(root, "_expect_record")
+    call state_load_string(document,node,_expect_record)
+    node = document.member(root, "_expect_state")
+    call state_load_string(document,node,_expect_state)
+    node = document.member(root, "_expect_tick")
+    call state_load_int(document,node,_expect_tick)
+    node = document.member(root, "_expect_report")
+    call state_load_int(document,node,_expect_report)
+    node = document.member(root, "_expect_next")
+    call state_load_int(document,node,_expect_next)
+    node = document.member(root, "_assessments")
+    call state_load_string(document,node,_assessments)
+    node = document.member(root, "_clock")
+    call state_load_int(document,node,_clock)
+    node = document.member(root, "_role_count")
+    if document.node_type(node) \= "number" then call raise "ERROR", "Invalid SC-REPORT-STATE-1 field _role_count", ""
+    _role_count = document.node_get(node) as .int
+    return 1

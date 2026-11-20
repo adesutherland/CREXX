@@ -120,12 +120,19 @@ frontier_journal_store: class
   _read_error = .int
   _entries = .string[]
   _appended = .int
+  _skip_count = .int
+  _init_entry = .string
+  _last_entry = .string
+  _anchor_entry = .string
+  _anchor_sequence = .int
+  _anchor_count = .int
 
   *: factory
     arg path = .string
     _path = ""; _loaded = 0; _closed = 0; _failed = 0; _exists = 0; _torn = 0; _error = ""
     _sequence = 0; _count = 0; _valid_bytes = 0; _tail_bytes = 0; _read_bytes = 0; _read_error = 0
     _appended = 0
+    _skip_count = 0; _init_entry = ""; _last_entry = ""; _anchor_entry = ""; _anchor_sequence = 0; _anchor_count = 0
     if path = "" | pos('00'x, path) > 0 | binlength(path as .binary) > 4000 then do
       _failed = 1; _error = "Invalid journal path."
       return
@@ -159,6 +166,92 @@ frontier_journal_store: class
     return _sequence
   count: method = .int
     return _count
+  init_entry: method = .string
+    return _init_entry
+  last_entry: method = .string
+    return _last_entry
+  anchor_entry: method = .string
+    return _anchor_entry
+  anchor_sequence: method = .int
+    return _anchor_sequence
+  entry: method = .string
+    arg index = .int
+    if index = 1 then return _init_entry
+    if index = _skip_count & index > 0 then return _anchor_entry
+    local = index - _skip_count
+    if local < 1 | local > _entries[0] then return ""
+    return _entries[local]
+
+  tail_record: method = .string
+    arg after_count = .int
+    if \_loaded | _failed | _closed | _appended | after_count < _skip_count | after_count > _count then return ""
+    out = '{"schema":"SC-COORD-1","entries":[' as .binary
+    do index = after_count + 1 to _count
+      if index > after_count + 1 then call binappend out, (',' as .binary)
+      call binappend out, entry(index) as .binary
+    end
+    call binappend out, (']}' as .binary)
+    return out as .string
+
+  /** A checkpoint is an optional same-directory optimization. Malformed or
+   * interrupted scratch is ignored; the complete journal remains authority. */
+  read_checkpoint: method = .string
+    if _closed | \held() then return ""
+    path_name = _path || ".checkpoint"
+    if rxfs..pathkind(path_name) \= 1 then return ""
+    file = 0; mode = "rb"
+    assembler fopen file,path_name,mode
+    if file = 0 then return ""
+    bytes = .binary; chunk = .binary; size = 0; failed = 0; eof = 0
+    do while eof = 0
+      wanted = 32768
+      assembler freadb chunk,file,wanted
+      length_now = binlength(chunk)
+      size = size + length_now
+      if size > 67108864 then do
+        failed = 1
+        leave
+      end
+      if length_now > 0 then assembler bappend bytes,chunk
+      read_status = 0
+      assembler ferror read_status,file
+      if read_status \= 0 then do
+        failed = 1
+        leave
+      end
+      assembler feof eof,file
+      if length_now = 0 & eof = 0 then do
+        failed = 1
+        leave
+      end
+    end
+    close_status = 0
+    assembler fclose close_status,file
+    if failed | close_status \= 0 then return ""
+    return store_text(bytes)
+
+  write_checkpoint: method = .int
+    arg checkpoint = .string
+    if _failed | _closed | \_loaded | \held() | _torn then return -1
+    bytes = checkpoint as .binary
+    if binlength(bytes) < 1 | binlength(bytes) > 67108864 | jsonvalid(checkpoint) \= 1 then return -1
+    temporary = _path || ".checkpoint.tmp"
+    target = _path || ".checkpoint"
+    kind = rxfs..pathkind(temporary)
+    if kind = 1 then do
+      if rxfs..delete(temporary) \= 0 then return -1
+    end
+    else if kind \= 0 then return -1
+    if rxfs..pathkind(target) \= 0 & rxfs..pathkind(target) \= 1 then return -1
+    written = -1
+    do
+      written = writebinary(temporary, bytes)
+    on signal as problem
+      return -1
+    end
+    if written \= binlength(bytes) then return -1
+    if rxfs..rename(temporary, target) \= 0 then return -1
+    return 1
 
   read_piece: method = .binary
     arg file = .int, wanted = .int
@@ -191,7 +284,7 @@ frontier_journal_store: class
       record_bytes = '{"schema":"SC-COORD-1","entries":[' as .binary
       separator = ',' as .binary
       closing = ']}' as .binary
-      do index = 1 to _count
+      do index = 1 to _entries[0]
         if index > 1 then assembler bappend record_bytes,separator
         entry_bytes = _entries[index] as .binary
         assembler bappend record_bytes,entry_bytes
@@ -205,8 +298,15 @@ frontier_journal_store: class
    * publish no replay record. An incomplete final frame returns the valid
    * prefix with status=torn and blocks append until repair succeeds. */
   load: method = .string
+    arg after_count = 0, anchor_count = after_count
     if _appended & \_failed then _error = "Load is startup-only; reopen the store to recover again."
     if _loaded | _failed | _closed then return loaded_result()
+    if after_count < 0 | after_count > 262144 | anchor_count < after_count | anchor_count > 262144 then do
+      call poison("Invalid checkpoint journal position.")
+      return loaded_result()
+    end
+    _skip_count = after_count
+    _anchor_count = anchor_count
     if \held() then do
       call poison("Journal writer ownership is unavailable.")
       return loaded_result()
@@ -289,14 +389,21 @@ frontier_journal_store: class
         leave
       end
       do entry = 1 to members
-        _count = _count + 1; _entries[_count] = document.node_get(document.element(document.root(), entry))
+        _count = _count + 1
+        item = document.node_get(document.element(document.root(), entry))
+        _last_entry = item
+        if _count = 1 then _init_entry = item
+        if _count = anchor_count then _anchor_entry = item
+        if _count > after_count then _entries[_entries[0] + 1] = item
       end
       _sequence = _sequence + 1; _valid_bytes = _read_bytes
+      if _count = anchor_count then _anchor_sequence = _sequence
     end
     close_status = 0
     assembler fclose close_status,file
     if close_status \= 0 then call poison("Journal recovery close failed.")
     _loaded = 1; _tail_bytes = _read_bytes - _valid_bytes
+    if _count < anchor_count then call poison("Checkpoint journal position exceeds the saved journal.")
     if _torn & \_failed then _error = "Incomplete final journal frame; repair required."
     return loaded_result()
 
@@ -346,6 +453,8 @@ frontier_journal_store: class
       return -1
     end
     _exists = 1; _sequence = sequence; _count = _count + members; _valid_bytes = _valid_bytes + binlength(wire); _error = ""; _appended = 1
+    if _count = members then _init_entry = document.node_get(document.element(document.root(), 1))
+    _last_entry = document.node_get(document.element(document.root(), members))
     call arraydrop _entries
     /* load() is a startup operation. Retain no growing replay copy on append. */
     return 1

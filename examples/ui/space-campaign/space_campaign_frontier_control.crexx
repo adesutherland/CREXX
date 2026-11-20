@@ -21,6 +21,30 @@ frontier_persist_delta: procedure = .int
   saved_count = count
   return 1
 
+frontier_maybe_checkpoint: procedure = .int
+  arg expose owner = .frontier_coordinator, expose store = .frontier_journal_store, expose saved_count = .int, expose checkpoint_tick = .int, expose checkpoint_attempt_tick = .int, expose storage_notice = .string
+  if \owner.checkpoint_ready() then return 0
+  current_tick = owner.tick()
+  if current_tick <= checkpoint_attempt_tick then return 0
+  if current_tick \= 1 & current_tick - checkpoint_tick < 2 then return 0
+  checkpoint_attempt_tick = current_tick
+  state = ""; successful = 0
+  do
+    state = owner.checkpoint_state()
+    if state \= "" then do
+      checkpoint = '{"schema":"SC-CHECKPOINT-1","count":' || saved_count || ',"sequence":' || store.sequence() || ',"tick":' || current_tick || ',"init":' || store.init_entry() || ',"anchor":' || store.last_entry() || ',"state":' || state || '}'
+      successful = store.write_checkpoint(checkpoint) = 1
+    end
+  on signal as problem
+    successful = 0
+  end
+  if successful then do
+    checkpoint_tick = current_tick
+    return 1
+  end
+  storage_notice = "Campaign journal saved; checkpoint update failed. Recovery will use its earlier checkpoint and later commands."
+  return -1
+
 frontier_control: class
   _owner = .frontier_coordinator
   _store = .frontier_journal_store
@@ -31,12 +55,18 @@ frontier_control: class
   _closed = .int
   _close_status = .int
   _storage_notice = .string
+  _checkpoint_tick = .int
+  _checkpoint_attempt_tick = .int
+  _checkpoint_recovered = .int
+  _checkpoint_deferred = .int
 
   /** The host supplies the path. Empty is reserved for in-memory fixtures. */
   *: factory
     arg path = "", variant = 0, contacts = "", scenario = ""
+    rc = .int; restored_ok = .int
     _durable = 0; _ready = 0; _restored = 0; _saved_count = 0
     _closed = 0; _close_status = 1; _storage_notice = "In-memory campaign fixture."
+    _checkpoint_tick = 0; _checkpoint_attempt_tick = 0; _checkpoint_recovered = 0; _checkpoint_deferred = 0
     if path = "" then do
       _owner = .frontier_coordinator(variant, contacts, scenario)
       _ready = 1
@@ -48,7 +78,47 @@ frontier_control: class
       _storage_notice = "Campaign storage could not be opened: " || left(_store.error(), 240)
       return
     end
-    loaded = _store.load()
+    /* A damaged optional checkpoint falls back to the complete journal. Its
+     * scratch file is never consulted. Parse the large private value once. */
+    checkpoint = _store.read_checkpoint()
+    checkpoint_count = 0; checkpoint_sequence = 0; checkpoint_tick = 0
+    checkpoint_init = ""; checkpoint_anchor = ""; checkpoint_state = ""
+    if checkpoint \= "" then do
+      document = .jsondocument(checkpoint)
+      if document.valid() then do
+        root = document.root()
+        count_node = document.member(root, "count")
+        sequence_node = document.member(root, "sequence")
+        tick_node = document.member(root, "tick")
+        init_node = document.member(root, "init")
+        anchor_node = document.member(root, "anchor")
+        state_node = document.member(root, "state")
+        if document.node_type(root) = "object" & document.node_get(document.member(root, "schema")) = "SC-CHECKPOINT-1" & document.node_type(count_node) = "number" & document.node_type(sequence_node) = "number" & document.node_type(tick_node) = "number" & document.node_type(init_node) = "object" & document.node_type(anchor_node) = "object" & document.node_type(state_node) = "object" then do
+          count_text = document.node_get(count_node); sequence_text = document.node_get(sequence_node); tick_text = document.node_get(tick_node)
+          if length(count_text) <= 6 & length(sequence_text) <= 6 & length(tick_text) <= 6 & datatype(count_text, "W") & datatype(sequence_text, "W") & datatype(tick_text, "W") then do
+            checkpoint_count = count_text as .int; checkpoint_sequence = sequence_text as .int; checkpoint_tick = tick_text as .int
+            if checkpoint_count < 1 | checkpoint_sequence < 1 | checkpoint_tick < 1 then checkpoint_count = 0
+            else do
+              checkpoint_init = document.node_get(init_node)
+              checkpoint_anchor = document.node_get(anchor_node)
+              checkpoint_state = document.node_get(state_node)
+            end
+          end
+        end
+      end
+    end
+    loaded_after_count = checkpoint_count
+    loaded = _store.load(loaded_after_count)
+    if jsonget(loaded, "status") = "error" & loaded_after_count > 0 then do
+      rc = _store.close()
+      _store = .frontier_journal_store(path)
+      if \_store.held() then do
+        _storage_notice = "Campaign recovery could not reopen the complete journal."
+        return
+      end
+      checkpoint_count = 0; loaded_after_count = 0
+      loaded = _store.load()
+    end
     if jsonget(loaded, "status") = "torn" then do
       if _store.repair() \= 1 then do
         _storage_notice = "Campaign recovery could not repair the incomplete final write: " || left(_store.error(), 240)
@@ -59,9 +129,34 @@ frontier_control: class
       _storage_notice = "Campaign recovery refused the save: " || left(jsonget(loaded, "message"), 240)
       return
     end
+    /* A checkpoint must name the exact journal boundary that follows it. */
+    if checkpoint_count > 0 & (_store.anchor_entry() \= checkpoint_anchor | _store.anchor_sequence() \= checkpoint_sequence | _store.init_entry() \= checkpoint_init) then checkpoint_count = 0
+    if checkpoint_count > 0 then do
+      restored_ok = 0
+      do
+        _owner = restore_checkpoint_coordinator(checkpoint_state, checkpoint_init, checkpoint_count, jsonget(loaded, "record"))
+        restored_ok = 1
+      on signal as problem
+        restored_ok = 0
+      end
+      if \restored_ok then checkpoint_count = 0
+    end
+    if checkpoint_count = 0 & loaded_after_count > 0 then do
+      rc = _store.close()
+      _store = .frontier_journal_store(path)
+      if \_store.held() then do
+        _storage_notice = "Campaign recovery could not reopen the complete journal."
+        return
+      end
+      loaded = _store.load()
+      if jsonget(loaded, "status") \= "ready" then do
+        _storage_notice = "Campaign recovery refused the complete journal: " || left(_store.error(), 240)
+        return
+      end
+    end
     _saved_count = _store.count()
     if jsontype(loaded, "record") = "null" then _owner = .frontier_coordinator(variant, contacts, scenario)
-    else do
+    else if checkpoint_count = 0 then do
       restored_ok = 0; recovery_problem = ""
       do
         _owner = restore_frontier_coordinator(jsonget(loaded, "record"))
@@ -86,19 +181,43 @@ frontier_control: class
       rc = _owner.activate_policy_v10()
       rc = _owner.activate_policy_v11()
     end
+    else do
+      _restored = 1
+      _checkpoint_recovered = 1
+      _checkpoint_tick = checkpoint_tick
+      _checkpoint_attempt_tick = checkpoint_tick
+      rc = _owner.retry_after_restart()
+      rc = _owner.activate_policy_v3()
+      rc = _owner.activate_policy_v4()
+      rc = _owner.activate_policy_v5()
+      rc = _owner.activate_policy_v6()
+      rc = _owner.activate_policy_v7()
+      rc = _owner.activate_policy_v8()
+      rc = _owner.activate_policy_v9()
+      rc = _owner.activate_policy_v10()
+      rc = _owner.activate_policy_v11()
+    end
     if frontier_persist_delta(_owner, _store, _saved_count) \= 1 then do
       _storage_notice = "Campaign save failed. Close and reopen before continuing: " || left(_store.error(), 240)
       return
     end
+    rc = frontier_maybe_checkpoint(_owner, _store, _saved_count, _checkpoint_tick, _checkpoint_attempt_tick, _storage_notice)
     _ready = 1
-    _storage_notice = "Campaign saved."
-    if _restored then _storage_notice = "Saved campaign restored; time is paused. Continue unfinished work explicitly."
+    if rc >= 0 then do
+      _storage_notice = "Campaign saved."
+      if _restored then _storage_notice = "Saved campaign restored; time is paused. Continue unfinished work explicitly."
+    end
     return
 
   ready: method = .int
     return _ready & \_closed
   restored: method = .int
     return _restored
+  checkpoint_recovered: method = .int
+    return _checkpoint_recovered
+  defer_checkpoints: method = .void
+    _checkpoint_deferred = 1
+    return
   storage_held: method = .int
     if \_durable | _closed then return 0
     return _store.held()
@@ -107,6 +226,12 @@ frontier_control: class
   recovery_status: method = .string
     if \_ready | _closed then return '{"staff":0,"officers":0}'
     return _owner.recovery_status()
+
+  /** Checkpoint failure affects startup speed, never the durable command or
+   * the player's clock. Try again after a later completed turn. */
+  maybe_checkpoint: method = .int
+    if \_durable then return 0
+    return frontier_maybe_checkpoint(_owner, _store, _saved_count, _checkpoint_tick, _checkpoint_attempt_tick, _storage_notice)
 
   /* A failed write poisons this control. No result, effect or subsequent
    * projection may expose the already-mutated but uncommitted owner. */
@@ -121,6 +246,7 @@ frontier_control: class
       return -1
     end
     _ready = 1
+    if \_checkpoint_deferred then checkpoint_rc = maybe_checkpoint()
     return 1
 
   close: method = .int

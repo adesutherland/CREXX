@@ -232,6 +232,7 @@ player_decision: procedure = .int
   end
   prompt = 'You are the Union player in The Three Claims. Use only your dated Union briefing and private chat. ' || new_reports || ' headquarters report(s) arrived since your last review. If this number is positive, WAIT is unavailable: ask Major Ward to assess the new reports, their dates and sources, enemy strength, reinforcement needs and possible orders. New report docket: ' || report_docket(briefing) || ' Decide a short natural-language question or instruction to give Major Ward now. At the opening consider both Vale and Arden squadrons; later react to reports and uncertainty. If an earlier staff review found no new traffic, do not ask for the same review again without fresh evidence. Otherwise consider a concrete follow-up order or inquiry, or return instruction exactly WAIT to advance one tick without consulting staff. Do not ask staff to remember a future condition or monitor for several ticks; you will review the next board. A long silence after expected arrival calls for orders that tell commodores when to forward captain reports, while preserving their local tactical discretion. An HQ issue receipt proves dispatch only, not commodore receipt or acknowledgment. A staff proposal is dispatchable immediately: approval sends it now. Do not ask staff to draft or hold a future conditional order; if the condition has not occurred, ask for advice or wait. State operational intent and local discretion. Do not claim old locations are current. Return one JSON object with keys instruction (1-512 characters) and reason. Union briefing: ' || left(briefing, 24000) || ' Recent private chat: ' || left(jsonget(chat_reply, "result"), 5000)
   prompt = prompt || ' Command charter: set campaign priorities across claims, allocate scarce ships and supplies, keep a reasoned reserve, and delegate local tactics to commodores. Dispose of material reports by acting, inquiring, supporting or explicitly withholding action for an operational reason. Carry forward your prior approved strategy and revise it when received evidence warrants. Record why you chose the instruction.'
+  if jsonget(view, "tick") = "0" & jsoncount(briefing, "sent_orders") = 0 then prompt = prompt || ' Opening duty for this witnessed test: issue an immediate expedition order through Ward before advancing time. Choose and name tasks for both Vale and Arden, including reporting and local discretion; you may ask one focused readiness question first, then follow it with a concrete order instruction in this same decision window.'
   if new_reports > 0 then prompt = prompt || ' Commander duty: a newly received hostile-contact report asking for reinforcement assessment requires a recorded HQ disposition. Ask Ward to propose immediate status inquiries and any feasible support orders for affected commodores, or give a specific operational reason to withhold them. A summary alone does not dispose of the request. Keep the instruction under 400 characters.'
   answer = player_json(player_model(provider, model, timeout_ms, prompt))
   if answer = "" then do
@@ -279,6 +280,7 @@ player_decision: procedure = .int
     proposal = jsonget(result, "proposal")
     if proposal \= "" & proposal \= "null" then return player_review_proposal(client, view, proposal, instruction, jsonget(result, "response"), provider, model, timeout_ms)
     review_prompt = 'You command the Union. Staff returned advice but proposed no outbound order or packet. Decide whether this satisfies your exact instruction. A question or request for staff advice can be accepted without a proposal. If a received hostile-contact report asked HQ for reinforcement assessment, the commander must make an operational disposition: issue an inquiry or support order, or explicitly decide to withhold action for a concrete reason. Advice saying merely to prepare or wait does not make that decision. If you directed a remote commodore or squadron to do something now, no direction was sent and you must choose followup. A future conditional idea is not an order now; accept and revisit it yourself after the next board. Return JSON {"decision":"accept|followup","reason":"..."}. Original instruction: ' || jsonquote(instruction) || ' Staff advice: ' || jsonget(result, "response")
+    if jsonget(view, "tick") = "0" & jsoncount(jsonget(view, "briefing"), "sent_orders") = 0 then review_prompt = review_prompt || ' The witnessed opening has no expedition orders yet. A readiness answer alone is insufficient to advance the test clock; choose followup and instruct Ward to propose the initial deployment now.'
     verdict = player_json(player_model(provider, model, timeout_ms, review_prompt))
     if verdict = "" then return -1
     decision = jsonget(verdict, "decision")
@@ -286,6 +288,7 @@ player_decision: procedure = .int
     if decision = "accept" then return 1
     if decision \= "followup" then return -1
     followup_prompt = 'Your staff answered but sent no outbound order or packet, and you chose followup. Give Major Ward one concrete instruction or question now, at most 512 characters; do not repeat the previous request for a summary. Keep remote commanders free to act on local threats. Return JSON {"instruction":"...","reason":"..."}. Previous instruction: ' || jsonquote(instruction) || ' Staff advice: ' || left(jsonget(result, "response"), 8000)
+    if jsonget(view, "tick") = "0" & jsoncount(jsonget(view, "briefing"), "sent_orders") = 0 then followup_prompt = followup_prompt || ' This is the opening deployment: name both Vale and Arden and tell Ward to propose orders that can be sent immediately.'
     followup = player_json(player_model(provider, model, timeout_ms, followup_prompt))
     instruction = short_instruction(provider, model, timeout_ms, jsonget(followup, "instruction"))
     if instruction = "" | length(instruction) > 512 | translate(strip(instruction)) = "WAIT" then return -1
@@ -313,7 +316,7 @@ player_review_proposal: procedure = .int
     do wait_count = 1 to 300
       delay = rxplatform..sleep(2000)
       receipt = client.request("proposal.approve", payload, rxid..uuid4())
-      if jsonget(receipt, "status") = "ok" & jsonget(receipt, "result.error") = "Order admission awaits the closed turn boundary." then iterate
+      if jsonget(receipt, "result.error") = "Order admission awaits the closed turn boundary." then iterate
       leave
     end
   end

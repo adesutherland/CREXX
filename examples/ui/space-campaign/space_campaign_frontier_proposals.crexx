@@ -3,6 +3,7 @@ options levelg
 namespace space_campaign_frontier_proposals expose frontier_proposal_book frontier_hq_packets_shape
 import rxfnsb
 import rxjson
+import _rxsysb
 
 /* Check bounded wire structure without interpreting missions, constraints or
  * disclosure authority. The coordinator validates those against its frozen input. */
@@ -174,6 +175,48 @@ frontier_hq_packets_shape: procedure = .int
 /** Host-owned exact records. A role facade fixes side before calling queries;
  * the complete record() is private recovery material, never a role projection.
  * Payload fields are write-once; status is the current lifecycle projection. */
+state_save_int: procedure = .void
+  arg expose out = .binary, expose values = .int[]
+  call binappend out, ('[' as .binary)
+  do index = 1 to values[0]
+    if index > 1 then call binappend out, (',' as .binary)
+    call binappend out, (values[index] as .string) as .binary
+  end
+  call binappend out, (']' as .binary)
+  return
+
+state_save_string: procedure = .void
+  arg expose out = .binary, expose values = .string[]
+  call binappend out, ('[' as .binary)
+  do index = 1 to values[0]
+    if index > 1 then call binappend out, (',' as .binary)
+    call binappend out, jsonquote(values[index]) as .binary
+  end
+  call binappend out, (']' as .binary)
+  return
+
+state_load_int: procedure = .void
+  arg expose document = .jsondocument, node = .int, expose values = .int[]
+  if document.node_type(node) \= "array" then call raise "ERROR", "Invalid frontier_proposal_book integer array", ""
+  values = .int[]
+  do index = 1 to document.node_count(node)
+    element = document.element(node, index)
+    if document.node_type(element) \= "number" then call raise "ERROR", "Invalid frontier_proposal_book integer item", ""
+    values[index] = document.node_get(element) as .int
+  end
+  return
+
+state_load_string: procedure = .void
+  arg expose document = .jsondocument, node = .int, expose values = .string[]
+  if document.node_type(node) \= "array" then call raise "ERROR", "Invalid frontier_proposal_book string array", ""
+  call arraydrop values
+  do index = 1 to document.node_count(node)
+    element = document.element(node, index)
+    if document.node_type(element) \= "string" then call raise "ERROR", "Invalid frontier_proposal_book string item", ""
+    values[index] = document.node_get(element)
+  end
+  return
+
 frontier_proposal_book: class
   _count = .int
   _next = .int[]
@@ -328,3 +371,66 @@ frontier_proposal_book: class
       result = result || entry(_side[index], _id[index], _revision[index])
     end
     return result || ']}'
+
+  /** Complete private SC-PROPOSAL-STATE-1 checkpoint, not a role projection. */
+  checkpoint_state: method = .string
+    out = '{"schema":"SC-PROPOSAL-STATE-1"' as .binary
+    call binappend out, (',"_count":' as .binary)
+    call binappend out, (_count as .string) as .binary
+    call binappend out, (',"_next":' as .binary)
+    call state_save_int(out,_next)
+    call binappend out, (',"_current":' as .binary)
+    call state_save_int(out,_current)
+    call binappend out, (',"_side":' as .binary)
+    call state_save_int(out,_side)
+    call binappend out, (',"_id":' as .binary)
+    call state_save_int(out,_id)
+    call binappend out, (',"_revision":' as .binary)
+    call state_save_int(out,_revision)
+    call binappend out, (',"_input":' as .binary)
+    call state_save_string(out,_input)
+    call binappend out, (',"_generation":' as .binary)
+    call state_save_int(out,_generation)
+    call binappend out, (',"_instruction":' as .binary)
+    call state_save_string(out,_instruction)
+    call binappend out, (',"_orders":' as .binary)
+    call state_save_string(out,_orders)
+    call binappend out, (',"_hq_packets":' as .binary)
+    call state_save_string(out,_hq_packets)
+    call binappend out, (',"_status":' as .binary)
+    call state_save_string(out,_status)
+    call binappend out, ('}' as .binary)
+    return out as .string
+
+  checkpoint_restore: method = .int
+    arg state = .string
+    document = .jsondocument(state)
+    if \document.valid() then call raise "ERROR", "Invalid SC-PROPOSAL-STATE-1 checkpoint", ""
+    root = document.root()
+    if document.node_type(root) \= "object" | document.node_get(document.member(root, "schema")) \= "SC-PROPOSAL-STATE-1" then call raise "ERROR", "Unsupported SC-PROPOSAL-STATE-1 checkpoint", ""
+    node = document.member(root, "_count")
+    if document.node_type(node) \= "number" then call raise "ERROR", "Invalid SC-PROPOSAL-STATE-1 field _count", ""
+    _count = document.node_get(node) as .int
+    node = document.member(root, "_next")
+    call state_load_int(document,node,_next)
+    node = document.member(root, "_current")
+    call state_load_int(document,node,_current)
+    node = document.member(root, "_side")
+    call state_load_int(document,node,_side)
+    node = document.member(root, "_id")
+    call state_load_int(document,node,_id)
+    node = document.member(root, "_revision")
+    call state_load_int(document,node,_revision)
+    node = document.member(root, "_input")
+    call state_load_string(document,node,_input)
+    node = document.member(root, "_generation")
+    call state_load_int(document,node,_generation)
+    node = document.member(root, "_instruction")
+    call state_load_string(document,node,_instruction)
+    node = document.member(root, "_orders")
+    call state_load_string(document,node,_orders)
+    node = document.member(root, "_hq_packets")
+    call state_load_string(document,node,_hq_packets)
+    node = document.member(root, "_status")
+    call state_load_string(document,node,_status)
+    return 1

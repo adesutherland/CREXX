@@ -87,14 +87,38 @@ league_problem: procedure = .int
     call lineout("stderr", "League decision deferred at " || stage || ".")
   return -1
 
+league_review_proposal: procedure = .int
+  arg client = .frontier_client, view = .string, proposal = .string, instruction = .string, advice = .string, provider = .string, model = .string, timeout_ms = .int
+  review_prompt = 'You command the League. Approval sends every order and packet in this exact proposal immediately; a condition inside an order governs the recipient later. Review its targets, mission, intent and constraints against your original instruction and dated side-only briefing. Return JSON {"decision":"approve|discard","reason":"..."}. Original instruction: ' || jsonquote(instruction) || ' Staff advice: ' || advice || ' Dated briefing: ' || left(jsonget(view, "briefing"), 12000) || ' Exact proposal: ' || proposal
+  verdict = league_json(league_model(provider, model, timeout_ms, review_prompt))
+  if verdict = "" then return league_problem("proposal review format or provider")
+  id = jsonget(proposal, "id"); revision = jsonget(proposal, "revision")
+  if id = "" | revision = "" then return league_problem("proposal identity")
+  payload = '{"id":' || id || ',"revision":' || revision || '}'
+  decision = jsonget(verdict, "decision")
+  if decision = "approve" then receipt = client.request("proposal.approve", payload, rxid..uuid4())
+  else if decision = "discard" then receipt = client.request("proposal.discard", payload, rxid..uuid4())
+  else return league_problem("proposal verdict")
+  if decision = "approve" & jsonget(receipt, "result.error") = "Order admission awaits the closed turn boundary." then do wait_count = 1 to 300
+    delay = rxplatform..sleep(2000)
+    receipt = client.request("proposal.approve", payload, rxid..uuid4())
+    if jsonget(receipt, "result.error") = "Order admission awaits the closed turn boundary." then iterate
+    leave
+  end
+  if jsonget(receipt, "status") \= "ok" | jsonget(receipt, "result.error") \= "" then return league_problem("proposal receipt: " || left(jsonget(receipt, "result.error"), 100))
+  return 1
+
 league_decision: procedure = .int
   arg client = .frontier_client, staff = .frontier_staff_client, view = .string, provider = .string, model = .string, timeout_ms = .int
   result = .string
   briefing = jsonget(view, "briefing")
+  proposal = jsonget(view, "proposal")
+  if jsonget(proposal, "status") = "ready" then return league_review_proposal(client, view, proposal, jsonget(proposal, "original_instruction"), "Prior staff draft awaiting decision", provider, model, timeout_ms)
   chat_reply = client.request("chat.page", '{"before":0,"limit":12}')
   if jsonget(chat_reply, "status") \= "ok" then return league_problem("private command history")
   instruction_prompt = "You command the League in The Three Claims. Use only this side briefing and its dated evidence. Command charter: set campaign priorities, allocate scarce ships and supplies, keep a reasoned reserve, and delegate local tactics to commodores. Dispose of material reports by acting, inquiring, supporting or explicitly withholding action for an operational reason. Continue the strategy visible in your private orders and staff conversation; change it when new evidence warrants. A sent order does not prove arrival. Decide what question or instruction to give your staff now. Return one JSON object with instruction (1-512 characters) and brief reason. Preserve your forces while contesting Union catalyst production and transport. Do not claim current remote positions from old reports. Side briefing: " || substr(briefing, 1, min(24000, length(briefing)))
   instruction_prompt = instruction_prompt || " Recent side-private command conversation: " || left(jsonget(chat_reply, "result"), 5000)
+  if jsonget(view, "tick") = "0" & jsoncount(briefing, "sent_orders") = 0 then instruction_prompt = instruction_prompt || " Opening duty: request immediate, dispatchable orders for both League squadrons before advancing time. Delegate local tactics and require arrival and enemy-contact reports."
   answer = league_json(league_model(provider, model, timeout_ms, instruction_prompt))
   if answer = "" then return league_problem("commander instruction format or provider")
   instruction = jsonget(answer, "instruction")
@@ -114,16 +138,8 @@ league_decision: procedure = .int
   end
   if jsonget(result, "status") \= "reply" then return league_problem("staff correction limit")
   proposal = jsonget(result, "proposal")
-  if proposal = "" | proposal = "null" then return 1
-  review_prompt = 'You command the League. Review this exact staff proposal against your side-only briefing and original instruction. Return JSON {"decision":"approve|discard","reason":"..."}. No order is issued until you decide. Original instruction: ' || jsonquote(instruction) || " Staff advice: " || jsonget(result, "response") || " Exact proposal: " || proposal
-  verdict = league_json(league_model(provider, model, timeout_ms, review_prompt))
-  if verdict = "" then return league_problem("proposal review format or provider")
-  id = jsonget(proposal, "id"); revision = jsonget(proposal, "revision")
-  if id = "" | revision = "" then return league_problem("proposal identity")
-  payload = '{"id":' || id || ',"revision":' || revision || '}'
-  decision = jsonget(verdict, "decision")
-  if decision = "approve" then receipt = client.request("proposal.approve", payload, rxid..uuid4())
-  else if decision = "discard" then receipt = client.request("proposal.discard", payload, rxid..uuid4())
-  else return league_problem("proposal verdict")
-  if jsonget(receipt, "status") \= "ok" then return league_problem("proposal receipt")
-  return 1
+  if proposal = "" | proposal = "null" then do
+    if jsonget(view, "tick") = "0" & jsoncount(briefing, "sent_orders") = 0 then return league_problem("opening staff returned no orders")
+    return 1
+  end
+  return league_review_proposal(client, view, proposal, instruction, jsonget(result, "response"), provider, model, timeout_ms)

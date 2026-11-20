@@ -75,6 +75,16 @@ attempt = jsonget(request, "attempt") as .int
 call check(control.accept_response(ticket, attempt, opening(4)) = 1 & expected.accept_response(ticket, attempt, opening(4)) = 1, "opening commit refused")
 call finish_turn(control, expected)
 call check(control.tick() = 1 & \control.resolving(), "opening turn did not close")
+call check(rxfs..isfile(path || ".checkpoint"), "completed turn did not publish a private checkpoint")
+checkpoint_document = .jsondocument(readbinary(path || ".checkpoint") as .string)
+call check(checkpoint_document.valid(), "completed-turn checkpoint is malformed")
+checkpoint_root = checkpoint_document.root()
+checkpoint_state = checkpoint_document.node_get(checkpoint_document.member(checkpoint_root, "state"))
+checkpoint_owner = .frontier_coordinator
+checkpoint_owner = restore_checkpoint_coordinator(checkpoint_state, checkpoint_document.node_get(checkpoint_document.member(checkpoint_root, "init")), checkpoint_document.node_get(checkpoint_document.member(checkpoint_root, "count")) as .int, '{"schema":"SC-COORD-1","entries":[]}')
+call check(checkpoint_owner.referee_witness() = expected.referee_witness(), "checkpoint round-trip lost referee, custody or report state")
+call check(checkpoint_owner.client_snapshot(1) = expected.client_snapshot(1) & checkpoint_owner.client_snapshot(2) = expected.client_snapshot(2), "checkpoint round-trip changed a side's authorised view")
+call check(checkpoint_owner.human_briefing() = expected.human_briefing() & checkpoint_owner.conversation_page(0, 8) = expected.conversation_page(0, 8), "checkpoint round-trip changed headquarters context")
 request = control.staff_request("Keep both Union formations at home")
 expected_request = expected.staff_request("Keep both Union formations at home")
 call check(request = expected_request, "stored staff request differs from replay")
@@ -90,6 +100,7 @@ call check(record = expected.journal_record(), "pre-approval journal changed")
 
 control = .frontier_control(path)
 expected = restore_frontier_coordinator(record)
+call check(control.checkpoint_recovered(), "completed-turn restart replayed the historical prefix")
 call check(expected.retry_after_restart() = 1 & control.proposal(proposal_id, 1) = exact, "restart retargeted the exact proposal")
 call check(control.approve_proposal(proposal_id, 1) = 1 & expected.approve_proposal(proposal_id, 1) = 1, "restored exact approval refused")
 call check(control.approve_proposal(proposal_id, 1) = -1 & expected.approve_proposal(proposal_id, 1) = -1, "duplicate approval admitted")
@@ -103,6 +114,7 @@ record = saved_record(path)
 call check(record = expected.journal_record(), "physical delivery/custody journal differs")
 
 control = .frontier_control(path)
+call check(control.checkpoint_recovered(), "checkpoint plus later custody commands did not recover")
 expected = restore_frontier_coordinator(record)
 call check(expected.retry_after_restart() = 1 & expected.referee_witness() = witness, "delivery recovery changed truth, custody or authorised knowledge")
 call finish_turn(control, expected)
@@ -118,6 +130,17 @@ control = .frontier_control(path)
 expected = restore_frontier_coordinator(record)
 call check(expected.retry_after_restart() = 1 & control.ready() & control.restored(), "torn final frame did not recover its valid prefix")
 call check(control.close() = 1 & saved_record(path) = expected.journal_record(), "tail repair lost or duplicated a complete command")
+
+/* Interrupted replacement leaves the prior complete checkpoint usable;
+ * damaged published checkpoint falls back to the authoritative journal. */
+call check(writebinary(path || ".checkpoint.tmp", '{"partial":' as .binary) > 0, "checkpoint scratch fixture failed")
+control = .frontier_control(path)
+call check(control.ready() & control.checkpoint_recovered(), "interrupted checkpoint scratch displaced the complete checkpoint")
+call check(control.close() = 1, "checkpoint scratch restart close failed")
+call check(writebinary(path || ".checkpoint", '{"partial":' as .binary) > 0, "checkpoint corruption fixture failed")
+control = .frontier_control(path)
+call check(control.ready() & control.restored() & \control.checkpoint_recovered(), "damaged checkpoint did not fall back to the journal")
+call check(control.close() = 1, "journal fallback restart close failed")
 
 /* Real append failure: preserve the committed file, replace its path by a
  * directory, then attempt a journal-changing call. No model effect escapes. */
@@ -138,7 +161,7 @@ failed_record = saved_record(failed_path)
 call check(pos("UNCOMMITTED-PRIVATE-INSTRUCTION", failed_record) = 0, "failed command entered durable history")
 call check(failed_record = before_failure, "idle restore or failed command appended to the committed journal")
 
-call check(rxfs..delete(path) = 0 & rxfs..delete(path || ".lock") = 0 & rxfs..delete(failed_path) = 0 & rxfs..delete(failed_path || ".lock") = 0, "recovery fixture files were not cleaned")
+call check(rxfs..delete(path) = 0 & rxfs..delete(path || ".lock") = 0 & rxfs..delete(path || ".checkpoint") = 0 & rxfs..delete(path || ".checkpoint.tmp") = 0 & rxfs..delete(failed_path) = 0 & rxfs..delete(failed_path || ".lock") = 0, "recovery fixture files were not cleaned")
 say "PASS: durable campaign command boundaries and frozen restart recovery"
 exit 0
 

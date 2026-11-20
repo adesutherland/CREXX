@@ -83,6 +83,7 @@ frontier_service: class
     if timeout_ms < 1000 | timeout_ms > 600000 then return
     _campaign = .frontier_control(path, 0, "", scenario)
     if \_campaign.ready() then return
+    call _campaign.defer_checkpoints()
     if _campaign.configure_client_mode(mode, timeout_ms) \= 1 then return
     _pool = .taskpool.local(2, 4)
     _scope = .taskscope.collectall(_pool, -1)
@@ -232,6 +233,7 @@ frontier_service: class
       end
     end
     call drain_diagnostics()
+    if \_campaign.resolving() then rc = _campaign.maybe_checkpoint()
     if _technical_hold then return
     if _mode \= "single-player-turnbased" & _campaign.resolving() & service_elapsed(now_us, _turn_started) >= _timeout_ms * 1000 then do
       rc = _campaign.server_expire_turn()

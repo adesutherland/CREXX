@@ -1,6 +1,6 @@
 /* UI-free campaign decisions. Referee and private journal remain host-owned. */
 options levelg
-namespace space_campaign_frontier_coordinator expose frontier_coordinator restore_frontier_coordinator build_campaign_history ingest_campaign_history frontier_urgent_report_feedback frontier_report_action_defaults
+namespace space_campaign_frontier_coordinator expose frontier_coordinator restore_frontier_coordinator restore_checkpoint_coordinator build_campaign_history ingest_campaign_history frontier_urgent_report_feedback frontier_report_action_defaults
 import rxfnsb
 import rxjson
 import rxid
@@ -328,6 +328,19 @@ restore_frontier_coordinator: procedure = .frontier_coordinator
   if rc \= 1 then call raise "ERROR", "Campaign journal does not match replay", ""
   return result
 
+/** Recover a complete private checkpoint and replay only subsequent commands. */
+restore_checkpoint_coordinator: procedure = .frontier_coordinator
+  arg checkpoint = .string, init_entry = .string, position = .int, tail = .string
+  if jsonget(init_entry, "kind") \= "init" | position < 1 then call raise "ERROR", "Invalid checkpoint journal anchor", ""
+  initial = jsonget(init_entry, "data")
+  result = .frontier_coordinator(jsonget(initial, "variant") as .int, jsonget(initial, "contacts"), jsonget(initial, "scenario"), packet_value(initial, "policy_version", 1))
+  rc = result.checkpoint_restore(checkpoint)
+  if result.checkpoint_seed_position(position) \= 1 then call raise "ERROR", "Cannot seed checkpoint journal position", ""
+  rc = result.replay_commands(tail, position)
+  if rc < 0 then call raise "ERROR", "Campaign checkpoint tail differs at entry " || -rc, ""
+  if rc \= 1 then call raise "ERROR", "Campaign checkpoint tail did not replay", ""
+  return result
+
 /* Physical role slots stay private; institutional names use stable scenario
  * identities. The report owner must not infer either side from hull counts. */
 campaign_report_roster: procedure = .string
@@ -496,6 +509,48 @@ ingest_campaign_history: procedure = .void
   end
   archive = candidate
   service_cursor = next_service; transport_cursor = next_transport
+  return
+
+state_save_int: procedure = .void
+  arg expose out = .binary, expose values = .int[]
+  call binappend out, ('[' as .binary)
+  do index = 1 to values[0]
+    if index > 1 then call binappend out, (',' as .binary)
+    call binappend out, (values[index] as .string) as .binary
+  end
+  call binappend out, (']' as .binary)
+  return
+
+state_save_string: procedure = .void
+  arg expose out = .binary, expose values = .string[]
+  call binappend out, ('[' as .binary)
+  do index = 1 to values[0]
+    if index > 1 then call binappend out, (',' as .binary)
+    call binappend out, jsonquote(values[index]) as .binary
+  end
+  call binappend out, (']' as .binary)
+  return
+
+state_load_int: procedure = .void
+  arg expose document = .jsondocument, node = .int, expose values = .int[]
+  if document.node_type(node) \= "array" then call raise "ERROR", "Invalid coordinator integer array", ""
+  values = .int[]
+  do index = 1 to document.node_count(node)
+    element = document.element(node, index)
+    if document.node_type(element) \= "number" then call raise "ERROR", "Invalid coordinator integer item", ""
+    values[index] = document.node_get(element) as .int
+  end
+  return
+
+state_load_string: procedure = .void
+  arg expose document = .jsondocument, node = .int, expose values = .string[]
+  if document.node_type(node) \= "array" then call raise "ERROR", "Invalid coordinator string array", ""
+  call arraydrop values
+  do index = 1 to document.node_count(node)
+    element = document.element(node, index)
+    if document.node_type(element) \= "string" then call raise "ERROR", "Invalid coordinator string item", ""
+    values[index] = document.node_get(element)
+  end
   return
 
 frontier_coordinator: class
@@ -728,6 +783,11 @@ frontier_coordinator: class
   journal_entry: method = .string
     arg index = .int
     return _journal.entry(index)
+
+  checkpoint_seed_position: method = .int
+    arg position = .int
+    _journal = .frontier_journal()
+    return _journal.seed_position(position)
 
   recovery_status: method = .string
     officers = 0
@@ -3072,7 +3132,7 @@ frontier_coordinator: class
     return 1
 
   replay_commands: method = .int
-    arg record = .string
+    arg record = .string, base_count = 0
     data = .string
     side = .int; entry = .int
     rc = .int
@@ -3084,10 +3144,14 @@ frontier_coordinator: class
     /* Version-one journals retain their acceptance rules and effects. The
      * current policy replays current journals exactly and applies after old
      * campaigns recover. */
-    first_entry = document.element(entries_node, 1)
-    first_data = document.member(first_entry, "data")
-    _replaying = document.member(first_data, "policy_version") = 0
-    do entry = 2 to document.node_count(entries_node)
+    if base_count = 0 then do
+      first_entry = document.element(entries_node, 1)
+      first_data = document.member(first_entry, "data")
+      _replaying = document.member(first_data, "policy_version") = 0
+    end
+    first_command = 1
+    if base_count = 0 then first_command = 2
+    do entry = first_command to document.node_count(entries_node)
       entry_node = document.element(entries_node, entry)
       kind = document.node_get(document.member(entry_node, "kind"))
       data = document.node_get(document.member(entry_node, "data"))
@@ -3155,9 +3219,582 @@ frontier_coordinator: class
       _client_public[side] = client_state(side)
     end
     _replaying = 0
-    expected_count = document.node_count(entries_node)
-    do entry = 1 to min(expected_count, _journal.count())
-      if _journal.entry(entry) \= document.node_get(document.element(entries_node, entry)) then return -entry
+    expected_count = base_count + document.node_count(entries_node)
+    do entry = 1 to document.node_count(entries_node)
+      if _journal.entry(base_count + entry) \= document.node_get(document.element(entries_node, entry)) then return -(base_count + entry)
     end
     if _journal.count() \= expected_count then return -(min(expected_count, _journal.count()) + 1)
-    return _journal.record() = record
+    if base_count = 0 then return _journal.record() = record
+    return 1
+
+  /** A checkpoint is safe only between physical turns and consultations. */
+  checkpoint_ready: method = .int
+    return _game.tick() > 0 & _phase = 0 & \_staff_pending & \_staff_resumable
+
+  checkpoint_state: method = .string
+    if \checkpoint_ready() then return ""
+    out = '{"schema":"SC-COORD-STATE-1","game":' as .binary
+    call binappend out, _game.checkpoint_state() as .binary
+    call binappend out, (',"history":' as .binary)
+    call binappend out, _history.checkpoint_state() as .binary
+    call binappend out, (',"reports":' as .binary)
+    call binappend out, _reports.checkpoint_state() as .binary
+    call binappend out, (',"conversation":' as .binary)
+    call binappend out, _conversation.checkpoint_state() as .binary
+    call binappend out, (',"staff_conversation":' as .binary)
+    call binappend out, _staff_conversation.checkpoint_state() as .binary
+    call binappend out, (',"proposals":' as .binary)
+    call binappend out, _proposals.checkpoint_state() as .binary
+    call binappend out, (',"client_book":' as .binary)
+    call binappend out, _client_book.checkpoint_state() as .binary
+    call binappend out, (',"_report_cursor":' as .binary)
+    call binappend out, (_report_cursor as .string) as .binary
+    call binappend out, (',"_report_candidate_cursor":' as .binary)
+    call binappend out, (_report_candidate_cursor as .string) as .binary
+    call binappend out, (',"_pause_latched":' as .binary)
+    call binappend out, (_pause_latched as .string) as .binary
+    call binappend out, (',"_pause_pending":' as .binary)
+    call binappend out, (_pause_pending as .string) as .binary
+    call binappend out, (',"_report_candidate_pause":' as .binary)
+    call binappend out, (_report_candidate_pause as .string) as .binary
+    call binappend out, (',"_report_policy":' as .binary)
+    call binappend out, (_report_policy as .string) as .binary
+    call binappend out, (',"_step_policy":' as .binary)
+    call binappend out, (_step_policy as .string) as .binary
+    call binappend out, (',"_window_policy":' as .binary)
+    call binappend out, (_window_policy as .string) as .binary
+    call binappend out, (',"_shape_policy":' as .binary)
+    call binappend out, (_shape_policy as .string) as .binary
+    call binappend out, (',"_courier_policy":' as .binary)
+    call binappend out, (_courier_policy as .string) as .binary
+    call binappend out, (',"_courier_duty_policy":' as .binary)
+    call binappend out, (_courier_duty_policy as .string) as .binary
+    call binappend out, (',"_model_defaults_policy":' as .binary)
+    call binappend out, (_model_defaults_policy as .string) as .binary
+    call binappend out, (',"_charter_policy":' as .binary)
+    call binappend out, (_charter_policy as .string) as .binary
+    call binappend out, (',"_directive_feedback_policy":' as .binary)
+    call binappend out, (_directive_feedback_policy as .string) as .binary
+    call binappend out, (',"_empty_report_policy":' as .binary)
+    call binappend out, (_empty_report_policy as .string) as .binary
+    call binappend out, (',"_home_port_policy":' as .binary)
+    call binappend out, (_home_port_policy as .string) as .binary
+    call binappend out, (',"_held_ticket":' as .binary)
+    call state_save_int(out,_held_ticket)
+    call binappend out, (',"_held_attempt":' as .binary)
+    call state_save_int(out,_held_attempt)
+    call binappend out, (',"_conversation_cursor":' as .binary)
+    call binappend out, (_conversation_cursor as .string) as .binary
+    call binappend out, (',"_conversation_candidate_cursor":' as .binary)
+    call binappend out, (_conversation_candidate_cursor as .string) as .binary
+    call binappend out, (',"_conversation_sources":' as .binary)
+    call binappend out, jsonquote(_conversation_sources) as .binary
+    call binappend out, (',"_conversation_candidate_sources":' as .binary)
+    call binappend out, jsonquote(_conversation_candidate_sources) as .binary
+    call binappend out, (',"_staff_conversation_context":' as .binary)
+    call binappend out, jsonquote(_staff_conversation_context) as .binary
+    call binappend out, (',"_staff_active_proposal":' as .binary)
+    call binappend out, jsonquote(_staff_active_proposal) as .binary
+    call binappend out, (',"_staff_instruction_entry":' as .binary)
+    call binappend out, (_staff_instruction_entry as .string) as .binary
+    call binappend out, (',"_staff_shared_sources":' as .binary)
+    call binappend out, jsonquote(_staff_shared_sources) as .binary
+    call binappend out, (',"_command_generation":' as .binary)
+    call binappend out, (_command_generation as .string) as .binary
+    call binappend out, (',"_proposal_views":' as .binary)
+    call state_save_int(out,_proposal_views)
+    call binappend out, (',"_proposal_ids":' as .binary)
+    call state_save_int(out,_proposal_ids)
+    call binappend out, (',"_proposal_revisions":' as .binary)
+    call state_save_int(out,_proposal_revisions)
+    call binappend out, (',"_proposal_conversation_entries":' as .binary)
+    call state_save_int(out,_proposal_conversation_entries)
+    call binappend out, (',"_proposal_source_maps":' as .binary)
+    call state_save_string(out,_proposal_source_maps)
+    call binappend out, (',"_proposal_inputs":' as .binary)
+    call state_save_string(out,_proposal_inputs)
+    call binappend out, (',"_staff_proposal_id":' as .binary)
+    call binappend out, (_staff_proposal_id as .string) as .binary
+    call binappend out, (',"_staff_proposal_revision":' as .binary)
+    call binappend out, (_staff_proposal_revision as .string) as .binary
+    call binappend out, (',"_staff_reply_to":' as .binary)
+    call binappend out, (_staff_reply_to as .string) as .binary
+    call binappend out, (',"_staff_retries":' as .binary)
+    call binappend out, (_staff_retries as .string) as .binary
+    call binappend out, (',"_legacy_proposal_id":' as .binary)
+    call binappend out, (_legacy_proposal_id as .string) as .binary
+    call binappend out, (',"_legacy_proposal_revision":' as .binary)
+    call binappend out, (_legacy_proposal_revision as .string) as .binary
+    call binappend out, (',"_legacy_orders":' as .binary)
+    call binappend out, jsonquote(_legacy_orders) as .binary
+    call binappend out, (',"_approval_receipts":' as .binary)
+    call binappend out, jsonquote(_approval_receipts) as .binary
+    call binappend out, (',"_approval_packet_receipts":' as .binary)
+    call binappend out, jsonquote(_approval_packet_receipts) as .binary
+    call binappend out, (',"_history_candidate_service_cursor":' as .binary)
+    call binappend out, (_history_candidate_service_cursor as .string) as .binary
+    call binappend out, (',"_history_candidate_transport_cursor":' as .binary)
+    call binappend out, (_history_candidate_transport_cursor as .string) as .binary
+    call binappend out, (',"_history_views":' as .binary)
+    call state_save_int(out,_history_views)
+    call binappend out, (',"_history_service_cursor":' as .binary)
+    call binappend out, (_history_service_cursor as .string) as .binary
+    call binappend out, (',"_history_transport_cursor":' as .binary)
+    call binappend out, (_history_transport_cursor as .string) as .binary
+    call binappend out, (',"_staff_next_ticket":' as .binary)
+    call binappend out, (_staff_next_ticket as .string) as .binary
+    call binappend out, (',"_staff_ticket":' as .binary)
+    call binappend out, (_staff_ticket as .string) as .binary
+    call binappend out, (',"_staff_attempt":' as .binary)
+    call binappend out, (_staff_attempt as .string) as .binary
+    call binappend out, (',"_staff_queries":' as .binary)
+    call binappend out, (_staff_queries as .string) as .binary
+    call binappend out, (',"_staff_retrieval_context":' as .binary)
+    call binappend out, jsonquote(_staff_retrieval_context) as .binary
+    call binappend out, (',"_staff_last_prompt":' as .binary)
+    call binappend out, jsonquote(_staff_last_prompt) as .binary
+    call binappend out, (',"_staff_resumable":' as .binary)
+    call binappend out, (_staff_resumable as .string) as .binary
+    call binappend out, (',"_staff_pending":' as .binary)
+    call binappend out, (_staff_pending as .string) as .binary
+    call binappend out, (',"_staff_history_view":' as .binary)
+    call binappend out, (_staff_history_view as .string) as .binary
+    call binappend out, (',"_human_history_view":' as .binary)
+    call binappend out, (_human_history_view as .string) as .binary
+    call binappend out, (',"_staff_instruction":' as .binary)
+    call binappend out, jsonquote(_staff_instruction) as .binary
+    call binappend out, (',"_staff_briefing":' as .binary)
+    call binappend out, jsonquote(_staff_briefing) as .binary
+    call binappend out, (',"_phase":' as .binary)
+    call binappend out, (_phase as .string) as .binary
+    call binappend out, (',"_league_opening":' as .binary)
+    call binappend out, (_league_opening as .string) as .binary
+    call binappend out, (',"_league_reports":' as .binary)
+    call binappend out, (_league_reports as .string) as .binary
+    call binappend out, (',"_league_correspondence":' as .binary)
+    call binappend out, (_league_correspondence as .string) as .binary
+    call binappend out, (',"_opening_first_squad":' as .binary)
+    call binappend out, (_opening_first_squad as .string) as .binary
+    call binappend out, (',"_opening_squads":' as .binary)
+    call state_save_int(out,_opening_squads)
+    call binappend out, (',"_current_role":' as .binary)
+    call binappend out, (_current_role as .string) as .binary
+    call binappend out, (',"_role_error":' as .binary)
+    call binappend out, jsonquote(_role_error) as .binary
+    call binappend out, (',"_replaying":' as .binary)
+    call binappend out, (_replaying as .string) as .binary
+    call binappend out, (',"_failed_slot":' as .binary)
+    call binappend out, (_failed_slot as .string) as .binary
+    call binappend out, (',"_notice":' as .binary)
+    call binappend out, jsonquote(_notice) as .binary
+    call binappend out, (',"_count":' as .binary)
+    call binappend out, (_count as .string) as .binary
+    call binappend out, (',"_next_ticket":' as .binary)
+    call binappend out, (_next_ticket as .string) as .binary
+    call binappend out, (',"_roles":' as .binary)
+    call state_save_int(out,_roles)
+    call binappend out, (',"_tickets":' as .binary)
+    call state_save_int(out,_tickets)
+    call binappend out, (',"_attempts":' as .binary)
+    call state_save_int(out,_attempts)
+    call binappend out, (',"_pending":' as .binary)
+    call state_save_int(out,_pending)
+    call binappend out, (',"_retries":' as .binary)
+    call state_save_int(out,_retries)
+    call binappend out, (',"_helps":' as .binary)
+    call state_save_int(out,_helps)
+    call binappend out, (',"_fallbacks":' as .binary)
+    call state_save_int(out,_fallbacks)
+    call binappend out, (',"_inputs":' as .binary)
+    call state_save_string(out,_inputs)
+    call binappend out, (',"_frozen_inputs":' as .binary)
+    call state_save_string(out,_frozen_inputs)
+    call binappend out, (',"_answers":' as .binary)
+    call state_save_string(out,_answers)
+    call binappend out, (',"_errors":' as .binary)
+    call state_save_string(out,_errors)
+    call binappend out, (',"_last_replies":' as .binary)
+    call state_save_string(out,_last_replies)
+    call binappend out, (',"_candidate_actions":' as .binary)
+    call binappend out, jsonquote(_candidate_actions) as .binary
+    call binappend out, (',"_packet_answers":' as .binary)
+    call state_save_string(out,_packet_answers)
+    call binappend out, (',"_prior_system":' as .binary)
+    call state_save_int(out,_prior_system)
+    call binappend out, (',"_prior_damage":' as .binary)
+    call state_save_int(out,_prior_damage)
+    call binappend out, (',"_prior_ammo":' as .binary)
+    call state_save_int(out,_prior_ammo)
+    call binappend out, (',"_prior_messages":' as .binary)
+    call state_save_int(out,_prior_messages)
+    call binappend out, (',"_prior_contacts":' as .binary)
+    call state_save_int(out,_prior_contacts)
+    call binappend out, (',"_prior_officer":' as .binary)
+    call state_save_string(out,_prior_officer)
+    call binappend out, (',"_prior_packets":' as .binary)
+    call state_save_string(out,_prior_packets)
+    call binappend out, (',"_prior_packet_event":' as .binary)
+    call state_save_int(out,_prior_packet_event)
+    call binappend out, (',"_prior_available":' as .binary)
+    call state_save_int(out,_prior_available)
+    call binappend out, (',"_client_mode":' as .binary)
+    call binappend out, jsonquote(_client_mode) as .binary
+    call binappend out, (',"_client_running":' as .binary)
+    call binappend out, (_client_running as .string) as .binary
+    call binappend out, (',"_client_steps":' as .binary)
+    call binappend out, (_client_steps as .string) as .binary
+    call binappend out, (',"_client_clock_revision":' as .binary)
+    call binappend out, (_client_clock_revision as .string) as .binary
+    call binappend out, (',"_client_deadline_ms":' as .binary)
+    call binappend out, (_client_deadline_ms as .string) as .binary
+    call binappend out, (',"_client_commands":' as .binary)
+    call state_save_string(out,_client_commands)
+    call binappend out, (',"_client_command_side":' as .binary)
+    call state_save_int(out,_client_command_side)
+    call binappend out, (',"_client_payloads":' as .binary)
+    call state_save_string(out,_client_payloads)
+    call binappend out, (',"_client_receipts":' as .binary)
+    call state_save_string(out,_client_receipts)
+    call binappend out, (',"_client_public":' as .binary)
+    call state_save_string(out,_client_public)
+    call binappend out, (',"_client_cursor":' as .binary)
+    call state_save_int(out,_client_cursor)
+    call binappend out, (',"_client_events":' as .binary)
+    call state_save_string(out,_client_events)
+    call binappend out, (',"_client_event_side":' as .binary)
+    call state_save_int(out,_client_event_side)
+    call binappend out, (',"_client_chat":' as .binary)
+    call state_save_string(out,_client_chat)
+    call binappend out, (',"_client_chat_side":' as .binary)
+    call state_save_int(out,_client_chat_side)
+    call binappend out, (',"_client_chat_count":' as .binary)
+    call state_save_int(out,_client_chat_count)
+    call binappend out, ('}' as .binary)
+    return out as .string
+
+  checkpoint_restore: method = .int
+    arg state = .string
+    document = .jsondocument(state)
+    if \document.valid() then call raise "ERROR", "Invalid coordinator checkpoint", ""
+    root = document.root()
+    if document.node_type(root) \= "object" | document.node_get(document.member(root, "schema")) \= "SC-COORD-STATE-1" then call raise "ERROR", "Unsupported coordinator checkpoint", ""
+    node = document.member(root, "game")
+    if document.node_type(node) \= "object" then call raise "ERROR", "Invalid checkpoint game", ""
+    rc = _game.checkpoint_restore(document.node_get(node))
+    node = document.member(root, "history")
+    if document.node_type(node) \= "object" then call raise "ERROR", "Invalid checkpoint history", ""
+    rc = _history.checkpoint_restore(document.node_get(node))
+    node = document.member(root, "reports")
+    if document.node_type(node) \= "object" then call raise "ERROR", "Invalid checkpoint reports", ""
+    rc = _reports.checkpoint_restore(document.node_get(node))
+    node = document.member(root, "conversation")
+    if document.node_type(node) \= "object" then call raise "ERROR", "Invalid checkpoint conversation", ""
+    rc = _conversation.checkpoint_restore(document.node_get(node))
+    node = document.member(root, "staff_conversation")
+    if document.node_type(node) \= "object" then call raise "ERROR", "Invalid checkpoint staff conversation", ""
+    rc = _staff_conversation.checkpoint_restore(document.node_get(node))
+    node = document.member(root, "proposals")
+    if document.node_type(node) \= "object" then call raise "ERROR", "Invalid checkpoint proposals", ""
+    rc = _proposals.checkpoint_restore(document.node_get(node))
+    node = document.member(root, "client_book")
+    if document.node_type(node) \= "object" then call raise "ERROR", "Invalid checkpoint client book", ""
+    rc = _client_book.checkpoint_restore(document.node_get(node))
+    node = document.member(root, "_report_cursor")
+    if document.node_type(node) \= "number" then call raise "ERROR", "Invalid coordinator field _report_cursor", ""
+    _report_cursor = document.node_get(node) as .int
+    node = document.member(root, "_report_candidate_cursor")
+    if document.node_type(node) \= "number" then call raise "ERROR", "Invalid coordinator field _report_candidate_cursor", ""
+    _report_candidate_cursor = document.node_get(node) as .int
+    node = document.member(root, "_pause_latched")
+    if document.node_type(node) \= "number" then call raise "ERROR", "Invalid coordinator field _pause_latched", ""
+    _pause_latched = document.node_get(node) as .int
+    node = document.member(root, "_pause_pending")
+    if document.node_type(node) \= "number" then call raise "ERROR", "Invalid coordinator field _pause_pending", ""
+    _pause_pending = document.node_get(node) as .int
+    node = document.member(root, "_report_candidate_pause")
+    if document.node_type(node) \= "number" then call raise "ERROR", "Invalid coordinator field _report_candidate_pause", ""
+    _report_candidate_pause = document.node_get(node) as .int
+    node = document.member(root, "_report_policy")
+    if document.node_type(node) \= "number" then call raise "ERROR", "Invalid coordinator field _report_policy", ""
+    _report_policy = document.node_get(node) as .int
+    node = document.member(root, "_step_policy")
+    if document.node_type(node) \= "number" then call raise "ERROR", "Invalid coordinator field _step_policy", ""
+    _step_policy = document.node_get(node) as .int
+    node = document.member(root, "_window_policy")
+    if document.node_type(node) \= "number" then call raise "ERROR", "Invalid coordinator field _window_policy", ""
+    _window_policy = document.node_get(node) as .int
+    node = document.member(root, "_shape_policy")
+    if document.node_type(node) \= "number" then call raise "ERROR", "Invalid coordinator field _shape_policy", ""
+    _shape_policy = document.node_get(node) as .int
+    node = document.member(root, "_courier_policy")
+    if document.node_type(node) \= "number" then call raise "ERROR", "Invalid coordinator field _courier_policy", ""
+    _courier_policy = document.node_get(node) as .int
+    node = document.member(root, "_courier_duty_policy")
+    if document.node_type(node) \= "number" then call raise "ERROR", "Invalid coordinator field _courier_duty_policy", ""
+    _courier_duty_policy = document.node_get(node) as .int
+    node = document.member(root, "_model_defaults_policy")
+    if document.node_type(node) \= "number" then call raise "ERROR", "Invalid coordinator field _model_defaults_policy", ""
+    _model_defaults_policy = document.node_get(node) as .int
+    node = document.member(root, "_charter_policy")
+    if document.node_type(node) \= "number" then call raise "ERROR", "Invalid coordinator field _charter_policy", ""
+    _charter_policy = document.node_get(node) as .int
+    node = document.member(root, "_directive_feedback_policy")
+    if document.node_type(node) \= "number" then call raise "ERROR", "Invalid coordinator field _directive_feedback_policy", ""
+    _directive_feedback_policy = document.node_get(node) as .int
+    node = document.member(root, "_empty_report_policy")
+    if document.node_type(node) \= "number" then call raise "ERROR", "Invalid coordinator field _empty_report_policy", ""
+    _empty_report_policy = document.node_get(node) as .int
+    node = document.member(root, "_home_port_policy")
+    if document.node_type(node) \= "number" then call raise "ERROR", "Invalid coordinator field _home_port_policy", ""
+    _home_port_policy = document.node_get(node) as .int
+    node = document.member(root, "_held_ticket")
+    call state_load_int(document,node,_held_ticket)
+    node = document.member(root, "_held_attempt")
+    call state_load_int(document,node,_held_attempt)
+    node = document.member(root, "_conversation_cursor")
+    if document.node_type(node) \= "number" then call raise "ERROR", "Invalid coordinator field _conversation_cursor", ""
+    _conversation_cursor = document.node_get(node) as .int
+    node = document.member(root, "_conversation_candidate_cursor")
+    if document.node_type(node) \= "number" then call raise "ERROR", "Invalid coordinator field _conversation_candidate_cursor", ""
+    _conversation_candidate_cursor = document.node_get(node) as .int
+    node = document.member(root, "_conversation_sources")
+    if document.node_type(node) \= "string" then call raise "ERROR", "Invalid coordinator field _conversation_sources", ""
+    _conversation_sources = document.node_get(node)
+    node = document.member(root, "_conversation_candidate_sources")
+    if document.node_type(node) \= "string" then call raise "ERROR", "Invalid coordinator field _conversation_candidate_sources", ""
+    _conversation_candidate_sources = document.node_get(node)
+    node = document.member(root, "_staff_conversation_context")
+    if document.node_type(node) \= "string" then call raise "ERROR", "Invalid coordinator field _staff_conversation_context", ""
+    _staff_conversation_context = document.node_get(node)
+    node = document.member(root, "_staff_active_proposal")
+    if document.node_type(node) \= "string" then call raise "ERROR", "Invalid coordinator field _staff_active_proposal", ""
+    _staff_active_proposal = document.node_get(node)
+    node = document.member(root, "_staff_instruction_entry")
+    if document.node_type(node) \= "number" then call raise "ERROR", "Invalid coordinator field _staff_instruction_entry", ""
+    _staff_instruction_entry = document.node_get(node) as .int
+    node = document.member(root, "_staff_shared_sources")
+    if document.node_type(node) \= "string" then call raise "ERROR", "Invalid coordinator field _staff_shared_sources", ""
+    _staff_shared_sources = document.node_get(node)
+    node = document.member(root, "_command_generation")
+    if document.node_type(node) \= "number" then call raise "ERROR", "Invalid coordinator field _command_generation", ""
+    _command_generation = document.node_get(node) as .int
+    node = document.member(root, "_proposal_views")
+    call state_load_int(document,node,_proposal_views)
+    node = document.member(root, "_proposal_ids")
+    call state_load_int(document,node,_proposal_ids)
+    node = document.member(root, "_proposal_revisions")
+    call state_load_int(document,node,_proposal_revisions)
+    node = document.member(root, "_proposal_conversation_entries")
+    call state_load_int(document,node,_proposal_conversation_entries)
+    node = document.member(root, "_proposal_source_maps")
+    call state_load_string(document,node,_proposal_source_maps)
+    node = document.member(root, "_proposal_inputs")
+    call state_load_string(document,node,_proposal_inputs)
+    node = document.member(root, "_staff_proposal_id")
+    if document.node_type(node) \= "number" then call raise "ERROR", "Invalid coordinator field _staff_proposal_id", ""
+    _staff_proposal_id = document.node_get(node) as .int
+    node = document.member(root, "_staff_proposal_revision")
+    if document.node_type(node) \= "number" then call raise "ERROR", "Invalid coordinator field _staff_proposal_revision", ""
+    _staff_proposal_revision = document.node_get(node) as .int
+    node = document.member(root, "_staff_reply_to")
+    if document.node_type(node) \= "number" then call raise "ERROR", "Invalid coordinator field _staff_reply_to", ""
+    _staff_reply_to = document.node_get(node) as .int
+    node = document.member(root, "_staff_retries")
+    if document.node_type(node) \= "number" then call raise "ERROR", "Invalid coordinator field _staff_retries", ""
+    _staff_retries = document.node_get(node) as .int
+    node = document.member(root, "_legacy_proposal_id")
+    if document.node_type(node) \= "number" then call raise "ERROR", "Invalid coordinator field _legacy_proposal_id", ""
+    _legacy_proposal_id = document.node_get(node) as .int
+    node = document.member(root, "_legacy_proposal_revision")
+    if document.node_type(node) \= "number" then call raise "ERROR", "Invalid coordinator field _legacy_proposal_revision", ""
+    _legacy_proposal_revision = document.node_get(node) as .int
+    node = document.member(root, "_legacy_orders")
+    if document.node_type(node) \= "string" then call raise "ERROR", "Invalid coordinator field _legacy_orders", ""
+    _legacy_orders = document.node_get(node)
+    node = document.member(root, "_approval_receipts")
+    if document.node_type(node) \= "string" then call raise "ERROR", "Invalid coordinator field _approval_receipts", ""
+    _approval_receipts = document.node_get(node)
+    node = document.member(root, "_approval_packet_receipts")
+    if document.node_type(node) \= "string" then call raise "ERROR", "Invalid coordinator field _approval_packet_receipts", ""
+    _approval_packet_receipts = document.node_get(node)
+    node = document.member(root, "_history_candidate_service_cursor")
+    if document.node_type(node) \= "number" then call raise "ERROR", "Invalid coordinator field _history_candidate_service_cursor", ""
+    _history_candidate_service_cursor = document.node_get(node) as .int
+    node = document.member(root, "_history_candidate_transport_cursor")
+    if document.node_type(node) \= "number" then call raise "ERROR", "Invalid coordinator field _history_candidate_transport_cursor", ""
+    _history_candidate_transport_cursor = document.node_get(node) as .int
+    node = document.member(root, "_history_views")
+    call state_load_int(document,node,_history_views)
+    node = document.member(root, "_history_service_cursor")
+    if document.node_type(node) \= "number" then call raise "ERROR", "Invalid coordinator field _history_service_cursor", ""
+    _history_service_cursor = document.node_get(node) as .int
+    node = document.member(root, "_history_transport_cursor")
+    if document.node_type(node) \= "number" then call raise "ERROR", "Invalid coordinator field _history_transport_cursor", ""
+    _history_transport_cursor = document.node_get(node) as .int
+    node = document.member(root, "_staff_next_ticket")
+    if document.node_type(node) \= "number" then call raise "ERROR", "Invalid coordinator field _staff_next_ticket", ""
+    _staff_next_ticket = document.node_get(node) as .int
+    node = document.member(root, "_staff_ticket")
+    if document.node_type(node) \= "number" then call raise "ERROR", "Invalid coordinator field _staff_ticket", ""
+    _staff_ticket = document.node_get(node) as .int
+    node = document.member(root, "_staff_attempt")
+    if document.node_type(node) \= "number" then call raise "ERROR", "Invalid coordinator field _staff_attempt", ""
+    _staff_attempt = document.node_get(node) as .int
+    node = document.member(root, "_staff_queries")
+    if document.node_type(node) \= "number" then call raise "ERROR", "Invalid coordinator field _staff_queries", ""
+    _staff_queries = document.node_get(node) as .int
+    node = document.member(root, "_staff_retrieval_context")
+    if document.node_type(node) \= "string" then call raise "ERROR", "Invalid coordinator field _staff_retrieval_context", ""
+    _staff_retrieval_context = document.node_get(node)
+    node = document.member(root, "_staff_last_prompt")
+    if document.node_type(node) \= "string" then call raise "ERROR", "Invalid coordinator field _staff_last_prompt", ""
+    _staff_last_prompt = document.node_get(node)
+    node = document.member(root, "_staff_resumable")
+    if document.node_type(node) \= "number" then call raise "ERROR", "Invalid coordinator field _staff_resumable", ""
+    _staff_resumable = document.node_get(node) as .int
+    node = document.member(root, "_staff_pending")
+    if document.node_type(node) \= "number" then call raise "ERROR", "Invalid coordinator field _staff_pending", ""
+    _staff_pending = document.node_get(node) as .int
+    node = document.member(root, "_staff_history_view")
+    if document.node_type(node) \= "number" then call raise "ERROR", "Invalid coordinator field _staff_history_view", ""
+    _staff_history_view = document.node_get(node) as .int
+    node = document.member(root, "_human_history_view")
+    if document.node_type(node) \= "number" then call raise "ERROR", "Invalid coordinator field _human_history_view", ""
+    _human_history_view = document.node_get(node) as .int
+    node = document.member(root, "_staff_instruction")
+    if document.node_type(node) \= "string" then call raise "ERROR", "Invalid coordinator field _staff_instruction", ""
+    _staff_instruction = document.node_get(node)
+    node = document.member(root, "_staff_briefing")
+    if document.node_type(node) \= "string" then call raise "ERROR", "Invalid coordinator field _staff_briefing", ""
+    _staff_briefing = document.node_get(node)
+    node = document.member(root, "_phase")
+    if document.node_type(node) \= "number" then call raise "ERROR", "Invalid coordinator field _phase", ""
+    _phase = document.node_get(node) as .int
+    node = document.member(root, "_league_opening")
+    if document.node_type(node) \= "number" then call raise "ERROR", "Invalid coordinator field _league_opening", ""
+    _league_opening = document.node_get(node) as .int
+    node = document.member(root, "_league_reports")
+    if document.node_type(node) \= "number" then call raise "ERROR", "Invalid coordinator field _league_reports", ""
+    _league_reports = document.node_get(node) as .int
+    node = document.member(root, "_league_correspondence")
+    if document.node_type(node) \= "number" then call raise "ERROR", "Invalid coordinator field _league_correspondence", ""
+    _league_correspondence = document.node_get(node) as .int
+    node = document.member(root, "_opening_first_squad")
+    if document.node_type(node) \= "number" then call raise "ERROR", "Invalid coordinator field _opening_first_squad", ""
+    _opening_first_squad = document.node_get(node) as .int
+    node = document.member(root, "_opening_squads")
+    call state_load_int(document,node,_opening_squads)
+    node = document.member(root, "_current_role")
+    if document.node_type(node) \= "number" then call raise "ERROR", "Invalid coordinator field _current_role", ""
+    _current_role = document.node_get(node) as .int
+    node = document.member(root, "_role_error")
+    if document.node_type(node) \= "string" then call raise "ERROR", "Invalid coordinator field _role_error", ""
+    _role_error = document.node_get(node)
+    node = document.member(root, "_replaying")
+    if document.node_type(node) \= "number" then call raise "ERROR", "Invalid coordinator field _replaying", ""
+    _replaying = document.node_get(node) as .int
+    node = document.member(root, "_failed_slot")
+    if document.node_type(node) \= "number" then call raise "ERROR", "Invalid coordinator field _failed_slot", ""
+    _failed_slot = document.node_get(node) as .int
+    node = document.member(root, "_notice")
+    if document.node_type(node) \= "string" then call raise "ERROR", "Invalid coordinator field _notice", ""
+    _notice = document.node_get(node)
+    node = document.member(root, "_count")
+    if document.node_type(node) \= "number" then call raise "ERROR", "Invalid coordinator field _count", ""
+    _count = document.node_get(node) as .int
+    node = document.member(root, "_next_ticket")
+    if document.node_type(node) \= "number" then call raise "ERROR", "Invalid coordinator field _next_ticket", ""
+    _next_ticket = document.node_get(node) as .int
+    node = document.member(root, "_roles")
+    call state_load_int(document,node,_roles)
+    node = document.member(root, "_tickets")
+    call state_load_int(document,node,_tickets)
+    node = document.member(root, "_attempts")
+    call state_load_int(document,node,_attempts)
+    node = document.member(root, "_pending")
+    call state_load_int(document,node,_pending)
+    node = document.member(root, "_retries")
+    call state_load_int(document,node,_retries)
+    node = document.member(root, "_helps")
+    call state_load_int(document,node,_helps)
+    node = document.member(root, "_fallbacks")
+    call state_load_int(document,node,_fallbacks)
+    node = document.member(root, "_inputs")
+    call state_load_string(document,node,_inputs)
+    node = document.member(root, "_frozen_inputs")
+    call state_load_string(document,node,_frozen_inputs)
+    node = document.member(root, "_answers")
+    call state_load_string(document,node,_answers)
+    node = document.member(root, "_errors")
+    call state_load_string(document,node,_errors)
+    node = document.member(root, "_last_replies")
+    call state_load_string(document,node,_last_replies)
+    node = document.member(root, "_candidate_actions")
+    if document.node_type(node) \= "string" then call raise "ERROR", "Invalid coordinator field _candidate_actions", ""
+    _candidate_actions = document.node_get(node)
+    node = document.member(root, "_packet_answers")
+    call state_load_string(document,node,_packet_answers)
+    node = document.member(root, "_prior_system")
+    call state_load_int(document,node,_prior_system)
+    node = document.member(root, "_prior_damage")
+    call state_load_int(document,node,_prior_damage)
+    node = document.member(root, "_prior_ammo")
+    call state_load_int(document,node,_prior_ammo)
+    node = document.member(root, "_prior_messages")
+    call state_load_int(document,node,_prior_messages)
+    node = document.member(root, "_prior_contacts")
+    call state_load_int(document,node,_prior_contacts)
+    node = document.member(root, "_prior_officer")
+    call state_load_string(document,node,_prior_officer)
+    node = document.member(root, "_prior_packets")
+    call state_load_string(document,node,_prior_packets)
+    node = document.member(root, "_prior_packet_event")
+    call state_load_int(document,node,_prior_packet_event)
+    node = document.member(root, "_prior_available")
+    call state_load_int(document,node,_prior_available)
+    node = document.member(root, "_client_mode")
+    if document.node_type(node) \= "string" then call raise "ERROR", "Invalid coordinator field _client_mode", ""
+    _client_mode = document.node_get(node)
+    node = document.member(root, "_client_running")
+    if document.node_type(node) \= "number" then call raise "ERROR", "Invalid coordinator field _client_running", ""
+    _client_running = document.node_get(node) as .int
+    node = document.member(root, "_client_steps")
+    if document.node_type(node) \= "number" then call raise "ERROR", "Invalid coordinator field _client_steps", ""
+    _client_steps = document.node_get(node) as .int
+    node = document.member(root, "_client_clock_revision")
+    if document.node_type(node) \= "number" then call raise "ERROR", "Invalid coordinator field _client_clock_revision", ""
+    _client_clock_revision = document.node_get(node) as .int
+    node = document.member(root, "_client_deadline_ms")
+    if document.node_type(node) \= "number" then call raise "ERROR", "Invalid coordinator field _client_deadline_ms", ""
+    _client_deadline_ms = document.node_get(node) as .int
+    node = document.member(root, "_client_commands")
+    call state_load_string(document,node,_client_commands)
+    node = document.member(root, "_client_command_side")
+    call state_load_int(document,node,_client_command_side)
+    node = document.member(root, "_client_payloads")
+    call state_load_string(document,node,_client_payloads)
+    node = document.member(root, "_client_receipts")
+    call state_load_string(document,node,_client_receipts)
+    node = document.member(root, "_client_public")
+    call state_load_string(document,node,_client_public)
+    node = document.member(root, "_client_cursor")
+    call state_load_int(document,node,_client_cursor)
+    node = document.member(root, "_client_events")
+    call state_load_string(document,node,_client_events)
+    node = document.member(root, "_client_event_side")
+    call state_load_int(document,node,_client_event_side)
+    node = document.member(root, "_client_chat")
+    call state_load_string(document,node,_client_chat)
+    node = document.member(root, "_client_chat_side")
+    call state_load_int(document,node,_client_chat_side)
+    node = document.member(root, "_client_chat_count")
+    call state_load_int(document,node,_client_chat_count)
+    _candidate = _game
+    _report_candidate = _reports
+    _frozen_reports = _reports
+    _staff_reports = _reports
+    _staff_game = _game
+    _conversation_candidate = _conversation
+    _history_candidate = _history
+    if \checkpoint_ready() then call raise "ERROR", "Checkpoint was not at a committed turn boundary", ""
+    return 1
