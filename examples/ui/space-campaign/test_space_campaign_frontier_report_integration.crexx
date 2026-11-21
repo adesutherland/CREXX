@@ -100,6 +100,7 @@ alert_revision = jsonget(alerts, "alerts[1].revision") as .int
 frozen_ticket = owner.decision_ticket(1)
 frozen_input = owner.decision_input(frozen_ticket)
 before = owner.referee_witness()
+closed_clock = restore_frontier_coordinator(owner.journal_record())
 call check(owner.acknowledge_alert(alert_id, alert_revision + 1) = -1 & owner.referee_witness() = before, "forged alert revision mutated state")
 call check(owner.acknowledge_alert(alert_id, alert_revision) = 1, "in-flight acknowledgement refused")
 call check(owner.decision_input(frozen_ticket) = frozen_input, "human acknowledgement changed frozen officer input")
@@ -114,6 +115,22 @@ call check(owner.pause_required() = 1 & jsonget(owner.alerts(0, 32), "alerts[1].
 before = owner.referee_witness()
 call check(owner.begin_turn() = -1 & owner.referee_witness() = before, "safe pause advanced the clock")
 call check(owner.resume_after_alerts() = 1 & owner.pause_required() = 0 & owner.tick() = 4, "explicit closed-boundary resume failed or advanced time")
+
+/* A clock-only client waits for closure, acknowledges the received alert, then
+ * requests its next step; the accepted step clears the existing pause latch. */
+call finish_turn(closed_clock, 2)
+call check(closed_clock.configure_client_mode("single-player-turnbased", 120000) = 1, "closed alert clock fixture mode refused")
+clock_state = closed_clock.client_read(1, "snapshot", '{}')
+call check(jsonget(clock_state, "tick") = "4" & jsonget(clock_state, "clock.resolving") = "false" & jsonget(clock_state, "clock.queued_steps") = "0" & closed_clock.pause_required() = 1, "closed alert clock boundary was not observable")
+clock_payload = '{"revision":' || jsonget(clock_state, "clock.revision") || '}'
+clock_receipt = closed_clock.client_command(1, "closed-unacked-step", "clock.step", clock_payload)
+call check(jsonget(clock_receipt, "error") \= "", "closed clock stepped before alert acknowledgement")
+ack_payload = '{"id":' || alert_id || ',"revision":' || alert_revision || '}'
+clock_receipt = closed_clock.client_command(1, "closed-alert-ack", "alerts.ack", ack_payload)
+call check(jsonget(clock_receipt, "status") = "acknowledged" & closed_clock.pause_required() = 1, "closed alert acknowledgement failed or silently cleared the latch")
+clock_receipt = closed_clock.client_command(1, "closed-next-step", "clock.step", clock_payload)
+call check(jsonget(clock_receipt, "error") = "" & jsonget(clock_receipt, "resolving") = "false" & jsonget(clock_receipt, "queued_steps") = "1" & closed_clock.pause_required() = 0, "acknowledged closed-boundary step did not clear the pause latch")
+call check(closed_clock.server_advance() = 1 & closed_clock.tick() = 5, "acknowledged closed-boundary step did not advance the next turn")
 
 /* A later dated delivered report satisfies the old condition and creates a
  * fresh immutable expectation revision; receipt alone is still unhandled. */

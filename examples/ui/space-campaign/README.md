@@ -533,6 +533,11 @@ The first playable should establish these observable behaviours:
     duplicate dispatch may survive recovery. A technical provider failure may
     hold an explicitly turn-based game; paced modes record a deadline and a
     lawful standing-plan or safety fallback, fence late responses and advance.
+    Every due captain/officer decision and legal admission of its issued orders
+    completes inside that one logical tick. Clarification, schema correction
+    and legal-order retry do not consume another simulation tick. Admission is
+    separate from delayed delivery and execution: a recipient may later report
+    inability through the normal dated command/message route.
 41. Authorship, approval/issue, physical dispatch/loading, delivery, confirmation,
     interpretation and execution are separate facts in each role's knowledge,
     with separate event times; order acceptance is not proof of movement or
@@ -575,7 +580,13 @@ The first playable should establish these observable behaviours:
     sides. At decision expiry the server records one lawful local standing or
     safety fallback and rejects a late model result. Staff chat failure remains
     client-local. Check pause permissions, alerts, expiry and restart in each
-    supported mode.
+    supported mode. A side snapshot also reports whether officer resolution is
+    still active; an incremented tick number alone is not a closed-turn
+    acknowledgement. The clock controller can see its queued step count,
+    without exposing another side's private control inputs. A clock-only test
+    drains saved work, clears queued future steps through ordinary pause,
+    acknowledges received alerts only at closed boundaries and waits for
+    resolution to finish before marking a turn complete or requesting another.
 45. Strategic headquarters orders validate syntax, authority, disclosure and
     capacity at admission, without consulting hidden remote feasibility. A
     valid order travels normally. On delivery its commodore or captain records
@@ -1645,6 +1656,12 @@ retention. Resource checks must sample allocator live capacity, peak capacity
 and oversized allocations inside the running loop alongside process RSS.
 Closed history chunks alone do not bound these cached copies. The retained
 capacity policy and the twenty-tick resource bound remain open.
+Extended resource screens wait for `clock.resolving=false` and no queued step:
+the displayed tick increments during preparation, before officer admission and
+commit finish. Bounded ownership walks distinguish cached frames, owned globals
+and unclassified capacity; OS reusable pages and VM slab slack are separate
+measurements. This shows that large RSS is not all useful game state, while
+this alone does not establish a long-campaign memory cap.
 
 The board shows a squadron's last confirmed location beside a count of ships
 seen at the home station or last seen departing it. Home traffic arrives one
@@ -1796,7 +1813,7 @@ playable's acceptance conditions. The development sequence is:
 | SC-STEP37 | Add an optional paced staff-delegation mode with explicit player mandate, a client-side headless staff worker, deadline arbitration and journalled authority/evidence. Keep the present turn-based mode unchanged; qualify missed, simultaneous, revoked, disconnected and replayed decisions before enabling delegation in multiplayer. Serves 47 and 52. | todo |
 | SC-STEP38 | Expand the validated scenario to twenty hulls and two new classes per side; generalise role, contact, report and monitor indexing while preserving twelve-hull replay; implement express physical courier priority and finite auxiliary loading and transfer. Give commodores exact same-tick correction for a refused complete directive batch and preserve older journal replay through a policy version. Run focused scenario, referee, transport, role-boundary and replay checks, then a bounded headless report-cadence comparison before the next human playtest. Serves 24, 31, 38, 43-46 and 53-54. | in progress: roster and local checks done; live model witness and human campaign acceptance remain open |
 | SC-STEP39 | Version the captain's physical courier and readiness charter; correct unsafe holding outside the home port within the same tick and make standing action dock a fuel-starved home ship for finite refit. Keep own-home port and remote auxiliary supply distinct, and preserve old-policy replay. Check local correction, home refit, delivered packet and recovered journal with focused game/coordinator tests before another live campaign. Serves 38, 40, 43, 53 and 55. | in progress: zero-fuel port movement and refit pass locally; versioned recovery and human play remain open |
-| SC-STEP40 | Add a versioned private state checkpoint after complete committed turns, covering referee, delayed transport, officer and hull histories, report ledger, conversations and pending client authority. Recover from the latest complete checkpoint plus journal tail; keep the full append-only event log for historian access without replaying its prefix at startup. Release transient candidate copies and obsolete officer tickets at quiet turn boundaries, retain only the inputs of officers actually woken, pass read-only campaign state by reference and reduce repeated full candidate construction while preserving same-tick correction, deterministic slot order, restart and exact side views. Prove interrupted checkpoint recovery, old-save fallback, exact referee and both-side views, and bounded long-save memory/time. Serves 31, 39, 44-46 and 56. | in progress: checkpoint, validated tail restore, old-save fallback, exact referee and both-side views, closed-turn snapshot cleanup, bounded correction pass and immutable chunks for closed officer, transport and event history locally. Continuous-loop allocator diagnostics identify oversized capacity retained by recycled frames. Its reclamation policy, remaining mutable state cost, the twenty-tick resource bound and campaign acceptance remain open. |
+| SC-STEP40 | Add a versioned private state checkpoint after complete committed turns, covering referee, delayed transport, officer and hull histories, report ledger, conversations and pending client authority. Recover from the latest complete checkpoint plus journal tail; keep the full append-only event log for historian access without replaying its prefix at startup. Release transient candidate copies and obsolete officer tickets at quiet turn boundaries, retain only the inputs of officers actually woken, pass read-only campaign state by reference and reduce repeated full candidate construction while preserving same-tick correction, deterministic slot order, restart and exact side views. Prove interrupted checkpoint recovery, old-save fallback, exact referee and both-side views, and bounded long-save memory/time. Serves 31, 39, 44-46 and 56. | in progress: checkpoint, validated tail restore, old-save fallback, exact referee and both-side views, closed-turn snapshot cleanup, bounded correction pass and immutable chunks for closed officer, transport and event history locally. Remaining mutable state cost, long-campaign memory bounds and full campaign acceptance remain open. |
 
 SC-STEP28 also owns the bounded linked-game resource screen at agreed acceptance.
 The maintained long frontier regression exceeded the development check's

@@ -2917,9 +2917,13 @@ frontier_coordinator: class
     end
     running = "false"
     if _client_running then running = "true"
+    resolving = "false"
+    if _phase \= 0 then resolving = "true"
+    queued_steps = 0
+    if side = 1 & (_client_mode = "single-player-turnbased" | _client_mode = "single-player-paced") then queued_steps = _client_steps
     failure_policy = "standing_plan"
     if _client_mode = "single-player-turnbased" then failure_policy = "hold"
-    return '{"schema":"SC-MODE-1","mode":' || jsonquote(_client_mode) || ',"revision":' || _client_clock_revision || ',"running":' || running || ',"can_step":' || can_step || ',"can_pause":' || can_pause || ',"can_resume":' || can_resume || ',"tick_interval_ms":1500,"decision_deadline_ms":' || _client_deadline_ms || ',"decision_failure":' || jsonquote(failure_policy) || '}'
+    return '{"schema":"SC-MODE-1","mode":' || jsonquote(_client_mode) || ',"revision":' || _client_clock_revision || ',"running":' || running || ',"resolving":' || resolving || ',"queued_steps":' || queued_steps || ',"can_step":' || can_step || ',"can_pause":' || can_pause || ',"can_resume":' || can_resume || ',"tick_interval_ms":1500,"decision_deadline_ms":' || _client_deadline_ms || ',"decision_failure":' || jsonquote(failure_policy) || '}'
 
   client_state: method = .string
     arg side = .int
