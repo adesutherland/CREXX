@@ -39,6 +39,16 @@ through physical messages. The commodore gives individual captains typed local
 directives and explicitly approved context, preserving the commander's purpose
 without disclosing unrelated headquarters or squadron deliberations.
 
+The current reporting increment makes communication a continuing command duty.
+Headquarters specifies the reporting purpose and resources through ordinary
+orders; commodores arrange local dispatches and known rendezvous, and assigned
+couriers collect, deliver, replenish and return under delivered instructions.
+Important intelligence leaves promptly; routine traffic is consolidated to a
+stated cadence. A written report, a dispatch awaiting transport and a delivered
+report remain distinct. The next witnessed campaign starts afresh under this
+doctrine and runs to at least one hundred completed ticks or an existing genuine
+terminal outcome, with commentary drawn from the player's received information.
+
 ## Information boundaries
 
 The game engine alone holds complete state. It constructs a bounded input for
@@ -574,6 +584,17 @@ The first playable should establish these observable behaviours:
     inference. Check two sides, forged references, hidden-state invariance of
     responses and errors, lost replies, duplicate commands, reconnect and
     replay after restart. Client disconnect never terminates the server.
+    The nonblocking listener must confirm successful accept status before
+    using a positive return value as a socket handle; the positive
+    would-block status is not a connection. Check an idle listener followed by
+    real peer exchanges, including that rejected accepts leave it usable.
+    Each JSON-line request and response occupies exactly one physical line.
+    Validate embedded JSON before removing structural CR/LF whitespace at the
+    transport boundary; retain escaped string newlines, quoted content,
+    command identities, schemas and byte limits. Valid pretty-printed arrays
+    and objects must not become partial frames or model syntax refusals.
+    Check both real-wire directions and reject malformed literal string
+    newlines without silently repairing their content.
 44. `SC-MODE-1` persists clock policy and capabilities. Turn-based single-player
     may step and hold for technical retry. Paced single-player and multiplayer
     advance at server deadlines; one client or provider cannot freeze both
@@ -741,6 +762,80 @@ The first playable should establish these observable behaviours:
     The full dated log remains available for paged historical review. Check
     corruption/interruption, old-save fallback, exact resumed state and a
     bounded twenty-tick recovery memory/time screen.
+57. The versioned communication doctrine is present in actual headquarters,
+    staff, commodore and captain prompts, delivered standing orders, agent
+    guidance and the player briefing. Material reports require prompt
+    source-preserving forwarding or the existing single operational deferral;
+    routine reports may be consolidated only until a bounded stated dispatch
+    deadline. This increment keeps the existing HQ and directive schemas:
+    orders/objectives and delivered courier duties state allocation, a known
+    collection rendezvous and the existing twelve-tick routine reporting cadence.
+    HQ may request earlier reports through its ordinary objectives and triggers.
+    A communications intention cannot create a physical handover. Validate and
+    stage the complete existing officer decision atomically. Courier assignments
+    still travel as ordinary typed directives and take effect only after
+    delivery. The service remembers
+    its locally communicated rendezvous, collects compatible authorised traffic,
+    delivers it through existing custody, replenishes from finite stocks and
+    returns with available replies/confirmations unless a delivered retask
+    changes the duty. It neither follows a hidden moving flagship nor waits
+    indefinitely at home for fresh employment. Missing transport or fuel leaves
+    a truthful local waiting reason and a next opportunity, while lawful ship
+    action continues; it never fabricates dispatch or remote knowledge.
+    Reporting classification is separate from alert severity, and no new
+    reporting-trigger vocabulary is introduced. New policy state, prompt
+    semantics and activation are versioned, preserving old-policy replay and
+    checkpoint recovery across outbound, refitting and return legs. Verify one
+    complete round trip and a second dispatch, urgent and routine handling,
+    readiness/retask/absence, atomic invalid-directive refusal and hidden-state
+    invariance. Repair the maintained witness's existing prepared-tick shortcut:
+    startup clears queued steps through ordinary pause, and only closed,
+    unqueued views may acknowledge alerts, request another step or satisfy the
+    stop target. Check prepared, closed, queued and terminal views. Keep the
+    normal pause revision-race retry reachable when the wire reports
+    `status:error`: refresh the side snapshot for at most three attempts on
+    that specific refusal, and fail other errors without requesting a step.
+    Keep the
+    witness able to inspect older received alerts through a bounded read-only
+    `alerts.page` operation (`before`, `limit`) scoped to its authenticated side;
+    a snapshot's latest eight entries cannot stand for the full unread docket.
+    The witness reviews the returned dated items before acknowledging them.
+    Paging cannot select another role/side, dispatch a command or advance time.
+    Check older pending entries behind an acknowledged latest page, bounds and
+    forged selectors. Keep the
+    append/recovery file capacity at a bounded 512 MiB for this hundred-tick run,
+    retaining the existing 8 MiB frame and frame-count limits and normal
+    checkpoint-tail recovery without loading the full prefix. This changes no
+    journal format, game authority, VM or UI-library interface. Then run
+    the real model-backed player/staff/opponent/officer path for at least one
+    hundred completed ticks or an existing win, retaining its playable save and
+    side-filtered conversation witness. Report material decisions and received
+    news during the run. A hundred-tick stop in the open default scenario is a
+    test cutoff, not a newly invented victory or full human-play acceptance.
+    The client staff's initial evidence window must contain complete current
+    role-visible status and the newest received report summaries, with exact
+    source and observation/dispatch/receipt dates. Older originals and private
+    conversation remain indexed and retrievable; a raw oldest-first JSON
+    prefix is not a valid evidence window. Preserve the current instruction
+    and exact proposal. Bound the client staff prompt at 131072 characters,
+    reserving 10240 for a bounded history result and its label, so the initial
+    window is at most 120832 characters. Do not discard
+    accepted tool results or invent evidence when a limit is reached. If the
+    mandatory initial context cannot fit, return a clear context-limit error.
+    Check a long briefing containing older and newer reports, current home
+    traffic, and a complete consult/history/accept exchange. A client-only
+    repair may resume this same campaign at a closed, unqueued boundary,
+    preserving private chat, proposals and all game history; label the resumed
+    review as a review of existing receipts, not a fresh delivery.
+    A long campaign must also retain complete current officer facts and private
+    correction feedback within an explicit bounded request budget. If those
+    facts exceed the older allowance, repair the versioned capacity and recovery
+    boundary rather than clipping evidence or restarting the campaign. Retain
+    completed responses and the same frozen unfinished turn when activating the
+    repair; old journals keep their original prompt policy. Check a request that
+    exceeds the old allowance, correction and authorised history retrieval,
+    held-turn recovery, and a clear refusal at the new finite limit before
+    resuming the same hundred-tick witness.
 
 ### The Three Claims: expanded campaign contract
 
@@ -1036,6 +1131,15 @@ silently drops an earlier result to fit another one: exceeding the prompt budget
 holds the consultation and asks for a narrower continuation. Model conversation/history requests share the consultation's
 twelve-query cap and cannot select a side, principal or private view. Later news
 does not rewrite this frozen consultation or any pending officer input.
+Client-owned staff inference uses a parsed initial evidence window rather than
+an oldest-first JSON prefix. Current institutional facts, dated home traffic,
+movement assessments and newest report summaries precede indexed older material.
+The initial prompt is limited to 120832 characters, leaving 10240 of the bounded
+131072-character total for one bounded history result and its label. The current
+instruction and exact proposal remain complete. Whole older conversation entries
+and full report originals remain retrievable, and accepted lookup results remain
+in the consultation. An initial context that cannot fit its mandatory evidence
+fails explicitly; it does not present clipped JSON as complete evidence.
 Public staff source citations must resolve in the frozen shared HQ-office view;
 personal staff records cannot become player sources. News notices derive only
 from actual operational receipt at the headquarters post, retain packet times
@@ -1059,6 +1163,56 @@ form one bounded workset; any remainder stays queued and triggers a later
 decision. Up to 32 distinct sources form one atomic envelope;
 stale revisions or an invalid final member publish neither handling nor orders.
 Handling reasons remain officer decisions, not proof of execution.
+
+SC-STEP41 activates policy twelve without changing the HQ order or subordinate
+directive schema. Captain packets carry `report_class` separately from alert
+severity. Material reports retain the immediate/one-tick forwarding rule;
+routine captain returns must be forwarded or explicitly deferred within twelve
+ticks of local receipt. Automatic ordinary quantity changes wait for the
+scheduled return unless a known material transition occurs. Aggregates retain
+the strongest validated source class without promoting routine alert severity.
+
+An assigned messenger retains a locally witnessed or delivered collection
+rendezvous and a captain-visible service phase. After delivery it collects
+ready replies, takes finite own-home refit and round-trip fuel as needed, and
+returns to that rendezvous. A delivered noncourier retask ends the continuing
+service after existing carried traffic is dealt with. Remote flagship movement
+does not change the remembered rendezvous. The new state and prompt semantics
+are versioned in the journal and checkpoint; old-policy replay is retained.
+
+Policy thirteen changes only the officer request capacity to 131072 characters.
+The request still contains complete current role-visible facts, private correction
+feedback and an indexed recent history window. The same finite limit applies
+after an authorised history or help request. A genuine overflow holds explicitly;
+it does not cut a packet list or discard pending report references. Activation
+releases unresolved holds made under the older 32768-character allowance while
+retaining the frozen turn, staged responses and normal attempt fencing. Repeated
+activation leaves a hold under the new limit intact. Older journals and
+checkpoints retain the old allowance until the recorded activation; the legacy
+in-process staff consultation keeps its separate existing limit.
+
+Useful command behaviour remains open under SC-STEP17/34/39. Captain inputs
+provide fuel and route duration, but do not yet present the computed hull jump
+charge as a separate current fact; tactical help supplies it only when asked.
+A lawful hold can therefore pass admission despite a false fuel explanation.
+The next role-input review must separate duration, fuel charge and locally
+available actions, with an auxiliary case that distinguishes a six-tick route
+from its one-unit jump charge. Complete commodore correction and fallback
+behaviour also needs a live decision-quality check, beyond syntax acceptance.
+
+Transport currently uses the common `available` gate before dispatch or relay;
+that gate excludes a disabled hull as well as a destroyed one. Ready dispatches
+can consequently remain aboard a disabled flagship. Separating communication
+and handover capability from mobility requires an explicit rules decision and
+versioned replay repair under SC-STEP39, with disabled-origin, messenger
+collection and remote-knowledge checks. A useful live report cadence and the
+consequential post-opening choices in criterion 26 remain acceptance work.
+
+`alerts.page` is a read-only `SC-CLIENT-1` operation with optional `before:0`
+and `limit:8` (limit 1–32). It returns the authenticated side's existing
+`SC-ALERT-PAGE-1` and decreasing `next_before` cursor. The request cannot name
+another side, role or post, and does not mutate the game or clock. This permits
+review of older pending alerts beyond the snapshot's latest eight entries.
 
 Group records a local assessment and sends nothing. A later explicit forward
 selects one to 32 originals, including grouped members at their current handling
@@ -1116,9 +1270,10 @@ writes all deltas before returning a result or dispatching an effect. It does
 not serialize the full retained journal or clone the entire campaign before
 each call. Any write/flush/close failure permanently blocks that control until
 restart, so uncommitted in-memory projections and effects cannot escape.
-Recovery reconstructs the complete journal only at startup and replays it
-without invoking a model. The initial store bounds each command delta to 8 MiB
-and 4096 entries, and the file to 128 MiB and 65536 frames; reaching a bound
+Recovery uses a valid checkpoint and journal tail without invoking a model;
+an older save without a valid checkpoint requires the full replay path. The
+store bounds each command delta to 8 MiB and 4096 entries, and the file to
+512 MiB and 65536 frames; reaching a bound
 refuses further publication and preserves the committed save. Interrupted commands before a complete frame leave
 the prior committed state; complete commands cannot dispatch twice.
 
@@ -1517,6 +1672,12 @@ cmake --build cmake-build-ui --target \
   example_ui_three_claims_server example_ui_three_claims_opponent example_ui_three_claims_game
 ```
 
+A prepared linked RXBIN can also run on a matching profiling-off Release VM.
+Build the dynamic `fs`, `id`, `cstream` and `_platform` providers in that native
+build and select its provider directory explicitly with `rxbvm --provider-path`.
+The server and headless side clients can reuse the ordinary linked images;
+this route does not require rebuilding the compiler or bytecode libraries.
+
 Run from the repository root. In three terminal windows, set the **same two
 private side tokens** (at least 16 characters and different from each other)
 and `SPACE_CAMPAIGN_PORT` in the environment. Start the server first, then the
@@ -1814,8 +1975,16 @@ playable's acceptance conditions. The development sequence is:
 | SC-STEP38 | Expand the validated scenario to twenty hulls and two new classes per side; generalise role, contact, report and monitor indexing while preserving twelve-hull replay; implement express physical courier priority and finite auxiliary loading and transfer. Give commodores exact same-tick correction for a refused complete directive batch and preserve older journal replay through a policy version. Run focused scenario, referee, transport, role-boundary and replay checks, then a bounded headless report-cadence comparison before the next human playtest. Serves 24, 31, 38, 43-46 and 53-54. | in progress: roster and local checks done; live model witness and human campaign acceptance remain open |
 | SC-STEP39 | Version the captain's physical courier and readiness charter; correct unsafe holding outside the home port within the same tick and make standing action dock a fuel-starved home ship for finite refit. Keep own-home port and remote auxiliary supply distinct, and preserve old-policy replay. Check local correction, home refit, delivered packet and recovered journal with focused game/coordinator tests before another live campaign. Serves 38, 40, 43, 53 and 55. | in progress: zero-fuel port movement and refit pass locally; versioned recovery and human play remain open |
 | SC-STEP40 | Add a versioned private state checkpoint after complete committed turns, covering referee, delayed transport, officer and hull histories, report ledger, conversations and pending client authority. Recover from the latest complete checkpoint plus journal tail; keep the full append-only event log for historian access without replaying its prefix at startup. Release transient candidate copies and obsolete officer tickets at quiet turn boundaries, retain only the inputs of officers actually woken, pass read-only campaign state by reference and reduce repeated full candidate construction while preserving same-tick correction, deterministic slot order, restart and exact side views. Prove interrupted checkpoint recovery, old-save fallback, exact referee and both-side views, and bounded long-save memory/time. Serves 31, 39, 44-46 and 56. | in progress: checkpoint, validated tail restore, old-save fallback, exact referee and both-side views, closed-turn snapshot cleanup, bounded correction pass and immutable chunks for closed officer, transport and event history locally. Remaining mutable state cost, long-campaign memory bounds and full campaign acceptance remain open. |
+| SC-STEP41 | Implement the approved reporting and continuing courier doctrine under policy twelve, using existing order/directive schemas, explicit routine dispatch deadlines, material forwarding, delivered courier service and finite readiness. Align actual model prompts, standing orders, the agent skill and current player guide. Repair the maintained witness's closed-turn boundary and raise only the journal file bound to 512 MiB for the requested run, preserving frame limits, authority, message physics, old replay and normal checkpoint-tail recovery. Select focused report/transport/order/coordinator/service/runner checks, then run a fresh real LLM campaign to at least one hundred completed ticks or an existing win, with side-filtered live commentary and retained game/conversation data. Repair long officer-request capacity under policy thirteen without changing frozen evidence or tactical rules. Serves 17, 24, 26, 38-47, 50-57. | done for this development increment: source, prompts, guidance, selected checks and the real model-backed witness through one hundred closed ticks. Useful report cadence and consequential post-opening choices still need gameplay work under SC-STEP17/34/39; broader human, platform and full campaign acceptance remain open. |
 
 SC-STEP28 also owns the bounded linked-game resource screen at agreed acceptance.
+Its coordinator audit work also retains a pre-existing fallback-label defect:
+`fallback_decision` reuses its cause argument for per-report handling reasons,
+so the fallback entry can lose the correction-exhaustion or deadline cause.
+The preceding rejected decisions retain their exact feedback. Repair ownership
+is the coordinator under SC-STEP28: separate these reasons under a replay-safe
+policy change and verify both fallback causes and legacy journal recovery before
+closing that audit criterion. This increment does not reinterpret old records.
 The maintained long frontier regression exceeded the development check's
 resource/time bound after the report-handling integration; its completion and
 resource trend remain open there. Focused report, coordinator and session checks

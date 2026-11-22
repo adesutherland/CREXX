@@ -15,6 +15,23 @@ call check(frontier_urgent_report_feedback(urgent, "defer", 5, 6) = "", "one-tic
 call check(frontier_urgent_report_feedback(urgent, "defer", 6, 7) \= "", "late second deferral was accepted")
 routine = '{"id":8,"attention":"routine","packet":{"text":"Routine fuel account"},"received_tick":5,"state":"pending"}'
 call check(frontier_urgent_report_feedback(routine, "note", 5, 0) = "", "routine report lost local discretion")
+/* Policy 12 separates materiality from alert severity, while explicit urgent
+ * attention still takes precedence over the routine bundling allowance. */
+material = '{"id":9,"attention":"routine","packet":{"kind":"captain_report","report_class":"material","text":"Arrival observed"},"received_tick":5,"state":"pending"}'
+call check(frontier_urgent_report_feedback(material, "note", 5, 0, 1) \= "", "routine attention excused material forwarding")
+call check(frontier_urgent_report_feedback(material, "group", 5, 0, 1) \= "", "grouping discharged material forwarding")
+call check(frontier_urgent_report_feedback(material, "defer", 5, 6, 1) = "", "material operational deferral was refused")
+call check(frontier_urgent_report_feedback(material, "defer", 6, 7, 1) \= "", "material deadline drifted with a later turn")
+call check(frontier_urgent_report_feedback(material, "forward", 6, 0, 1) = "", "material forward at its deadline was refused")
+routine_bundle = '{"id":10,"attention":"routine","packet":{"kind":"captain_report","report_class":"routine","text":"Routine stores account"},"received_tick":5,"state":"pending"}'
+call check(frontier_urgent_report_feedback(routine_bundle, "note", 5, 0, 1) \= "", "noting silently retained routine reports forever")
+call check(frontier_urgent_report_feedback(routine_bundle, "defer", 5, 17, 1) = "", "routine receipt plus twelve deadline was refused")
+call check(frontier_urgent_report_feedback(routine_bundle, "defer", 6, 18, 1) \= "", "routine deadline restarted at reconsideration")
+call check(frontier_urgent_report_feedback(routine_bundle, "defer", 17, 18, 1) \= "", "routine report was deferred past its deadline")
+call check(frontier_urgent_report_feedback(routine_bundle, "forward", 17, 0, 1) = "", "routine bundle at its deadline was refused")
+explicit_urgent = changestr('"attention":"routine"', routine_bundle, '"attention":"critical"')
+call check(frontier_urgent_report_feedback(explicit_urgent, "defer", 5, 17, 1) \= "", "explicit critical attention waited for a routine bundle")
+call check(frontier_urgent_report_feedback(explicit_urgent, "defer", 5, 6, 1) = "", "explicit urgent attention lost its single operational defer")
 legacy = .frontier_coordinator(0, "", "", 2)
 legacy = restore_frontier_coordinator(legacy.journal_record())
 call check(legacy.activate_policy_v3() = 1, "older journal could not adopt current policy")
@@ -80,6 +97,39 @@ do charter_index = 1 to charter_campaign.decision_count()
   end
 end
 call check(seen_commodore > 0 & seen_captain > 0, "first officer turn omitted command roles")
+
+/* An old journal is unchanged until the explicit marker, and the marker
+ * changes the actual role prompts rather than only a documentation string. */
+doctrine = .frontier_coordinator(0, "", "", 11)
+doctrine_record = doctrine.journal_record()
+doctrine = restore_frontier_coordinator(doctrine_record)
+call check(doctrine.journal_record() = doctrine_record, "version-eleven replay adopted communications policy implicitly")
+call check(doctrine.activate_policy_v12() = 1, "version-eleven journal could not adopt communications doctrine")
+call check(restore_frontier_coordinator(doctrine.journal_record()).journal_record() = doctrine.journal_record(), "communications marker did not replay exactly")
+call check(doctrine.begin_turn() = 1, "communications opening unavailable")
+doctrine_index = .int; doctrine_ticket = .int; doctrine_request = .string
+do doctrine_index = 1 to doctrine.decision_count()
+  doctrine_ticket = doctrine.decision_ticket(doctrine_index)
+  doctrine_request = doctrine.request(doctrine_ticket)
+  call check(pos("Communications plan: resource the forward and return message route", jsonget(doctrine_request, "prompt")) > 0, "actual HQ prompt omitted continuing communications")
+  doctrine_order = '{"orders":[{"squadron":3,"mission":"survey","destination":4,"reason":"Survey the near claim"}]}'
+  if doctrine_index = 2 then doctrine_order = '{"orders":[{"squadron":4,"mission":"survey","destination":3,"reason":"Survey the central claim"}]}'
+  call check(doctrine.accept_response(doctrine_ticket, jsonget(doctrine_request, "attempt") as .int, doctrine_order) = 1, "communications opening decision refused")
+end
+doctrine_commodores = 0; doctrine_captains = 0
+do doctrine_index = 1 to doctrine.decision_count()
+  doctrine_request = doctrine.request(doctrine.decision_ticket(doctrine_index))
+  doctrine_prompt = jsonget(doctrine_request, "prompt")
+  if pos("You are the travelling commodore", doctrine_prompt) > 0 then do
+    doctrine_commodores = doctrine_commodores + 1
+    call check(pos("Forward routine sources together by received_tick+12", doctrine_prompt) > 0 & pos("A forward prepares a sealed packet", doctrine_prompt) > 0, "actual commodore prompt conflated forwarding and dispatch")
+  end
+  if pos("You are this ship's captain", doctrine_prompt) > 0 then do
+    doctrine_captains = doctrine_captains + 1
+    call check(pos("Continuing messenger service:", doctrine_prompt) > 0 & pos("Do not follow a remote flagship", doctrine_prompt) > 0, "actual captain prompt omitted the local shuttle boundary")
+  end
+end
+call check(doctrine_commodores > 0 & doctrine_captains > 0, "communications policy did not reach all officer roles")
 
 report_book = .frontier_report_ledger()
 urgent_receipt = '{"post":"formation-1","officer_id":"commodore-old","packet":{"id":7,"id_scope":"post","receipt_post":3,"from":7,"kind":"captain_report","author_officer":"captain-7","observed_tick":1,"dispatched_tick":2,"received_tick":3,"text":"Hostile contact observed","report_sources":[]},"attention":"critical","attention_reason":"Enemy sighted"}'
@@ -272,11 +322,21 @@ call check(committed.referee_witness() = left.referee_witness(), "post-recovery 
 /* Returning to a transmitting posture permits a report in the same envelope. */
 radio = .frontier_campaign(0)
 call check(radio.configure_contacts(jsonget(record, "entries[1].data.contacts")) = 1, "radio fixture contacts refused")
+call check(radio.enable_communications_policy() = 1, "explicit-report classification policy unavailable")
 call check(radio.captain_action(7, "hold", "quiet", 0, 0, "Observe without transmitting") = 1, "quiet posture unavailable")
 cursor = radio.observer_event_count()
 call check(radio.captain_actions('[{"ship":7,"course":"hold","posture":"scan","destination":0,"target":0,"reason":"Resume transmission","report":"Material readiness update"}]') = 1, "quiet-to-scan decision could not report")
 events = radio.observer_events_since(cursor)
 call check(jsoncount(events, "") = 2 & jsonget(events, "2.kind") = "packet_issued", "transmitting decision omitted its report")
+call radio.advance()
+call radio.advance()
+radio_messages = jsonget(radio.commander_input(3), "messages")
+radio_material = 0
+do radio_index = 1 to jsoncount(radio_messages, "")
+  if jsonget(radio_messages, radio_index || ".text") = "Material readiness update" then
+    radio_material = jsonget(radio_messages, radio_index || ".report_class") = "material"
+end
+call check(radio_material, "explicit captain action report lacked material classification")
 
 /* A step during officer resolution must queue the next turn, rather than
  * returning an accepted receipt that leaves the server permanently idle. */
@@ -321,9 +381,77 @@ old_clock = restore_frontier_coordinator(old_record)
 call check(old_clock.journal_record() = old_record, "legacy accepted-step replay changed its journal")
 call check(old_clock.activate_policy_v3() = 1, "legacy clock policy upgrade failed")
 call check(restore_frontier_coordinator(old_clock.journal_record()).journal_record() = old_clock.journal_record(), "upgraded legacy clock replay changed its journal")
+call officer_budget_regression(committed)
 
 say "PASS: three claims frozen coordinator and journal"
 exit 0
+
+/* Host-supplied sealed-copy facts exercise request capacity independently of
+ * transport generation. Durable old-policy recovery is checked separately. */
+officer_budget_regression: procedure = .void
+  arg seed = .frontier_coordinator
+  legacy_budget = .frontier_coordinator(0, "", "", 12)
+  legacy_record = legacy_budget.journal_record()
+  call check(restore_frontier_coordinator(legacy_record).journal_record() = legacy_record, "v12 replay silently adopted the larger officer budget")
+  call check(legacy_budget.activate_policy_v13() = 1, "v12 officer capacity could not upgrade")
+  call check(restore_frontier_coordinator(legacy_budget.journal_record()).journal_record() = legacy_budget.journal_record(), "officer capacity marker changed raw replay")
+  state = seed.checkpoint_state()
+  call check(state \= "" & jsonget(state, "_officer_budget_policy") = "1", "officer capacity fixture lacks a current closed checkpoint")
+  state = changestr(',"_officer_budget_policy":1', state, "")
+  used = .frontier_coordinator(0, "")
+  call check(used.checkpoint_restore(state) = 1, "old closed checkpoint could not restore into a current owner")
+  before = used.journal_count()
+  call check(used.activate_policy_v13() = 1 & used.journal_count() = before + 1, "missing optional checkpoint flag inherited the used owner's capacity")
+  before = used.journal_count()
+  call check(used.activate_policy_v13() = 1 & used.journal_count() = before, "repeated officer capacity activation appended a second marker")
+
+  owner = .frontier_coordinator(0, "", "", 12)
+  call check(owner.begin_turn() = 1, "old officer capacity opening failed")
+  first = owner.next_request()
+  call check(owner.accept_response(jsonget(first, "ticket") as .int, 1, '{"orders":[{"squadron":3,"mission":"hold","destination":5,"reason":"Keep the staged opening force"}]}') = 1, "capacity fixture could not stage its first answer")
+  abandoned = owner.next_request()
+  call owner.add_role(201, officer_budget_input(220))
+  target = owner.decision_ticket(owner.decision_count())
+  fixed_input = owner.decision_input(target)
+  call check(length(jsonget(fixed_input, "held_packets")) > 32768, "owned-copy fixture did not exceed the old fixed-fact budget")
+  call check(owner.request(target) = "", "old officer capacity admitted oversized mandatory facts")
+  held_count = owner.journal_count()
+  call check(owner.request(target) = "" & owner.journal_count() = held_count, "old held request was repeatedly emitted")
+  call owner.add_role(202, '{"ship":2,"available":1,"messages":[],"diary":[]}')
+  later = owner.decision_ticket(owner.decision_count())
+  later_request = owner.request(later)
+  call check(later_request \= "" & owner.accept_response(later, 1, '{"course":"teleport"}') = 0, "capacity fixture local correction setup failed")
+  local_correction = owner.decision_feedback(later)
+  call check(local_correction \= "" & owner.next_request() = "", "held first slot did not retain local correction and block later work")
+  call check(owner.retry_after_restart() = 1 & owner.activate_policy_v13() = 1, "held request did not adopt capacity after restart fencing")
+  request = owner.request(target)
+  prompt = jsonget(request, "prompt")
+  call check(jsonget(request, "ticket") = (target || "") & jsonget(request, "attempt") = "1" & length(prompt) > 32768 & length(prompt) <= 131072, "expanded officer request lost its held ticket or bounded capacity")
+  call check(owner.decision_input(target) = fixed_input, "capacity upgrade changed frozen current evidence")
+  call check(pos(jsonget(fixed_input, "held_packets"), prompt) > 0 & pos(jsonget(fixed_input, "report_docket.pending.reports"), prompt) > 0 & pos(jsonget(fixed_input, "history"), prompt) > 0, "capacity upgrade clipped cargo, mandatory refs or frozen history cutoff")
+  call check(owner.request(jsonget(first, "ticket") as .int) = "" & owner.accept_response(jsonget(abandoned, "ticket") as .int, 1, '{}') = -1, "capacity upgrade repeated staged work or admitted an abandoned callback")
+  corrected_request = owner.request(later)
+  call check(jsonget(corrected_request, "attempt") = "2" & pos(local_correction, jsonget(corrected_request, "prompt")) > 0 & pos("teleport", jsonget(corrected_request, "prompt")) > 0, "capacity upgrade lost private correction or previous answer")
+
+  huge = .frontier_coordinator(0, "", "", 12)
+  call check(huge.begin_turn() = 1, "finite-overflow opening failed")
+  huge_input = officer_budget_input(900)
+  call check(length(jsonget(huge_input, "held_packets")) > 131072, "finite-overflow fixture did not exceed the new budget")
+  call huge.add_role(201, huge_input)
+  huge_ticket = huge.decision_ticket(huge.decision_count())
+  call check(huge.activate_policy_v13() = 1 & huge.request(huge_ticket) = "", "officer request exceeded the finite larger capacity")
+  held_count = huge.journal_count()
+  call check(huge.activate_policy_v13() = 1 & huge.request(huge_ticket) = "" & huge.journal_count() = held_count, "repeated capacity activation cleared a genuine new-budget hold")
+  return
+
+officer_budget_input: procedure = .string
+  arg count = .int
+  result = '{"tick":1,"ship":1,"available":1,"held_packets":['
+  do item = 1 to count
+    if item > 1 then result = result || ','
+    result = result || '{"handle":' || item || ',"from_officer":"commodore-1","to_role":1,"to_officer":"headquarters-1","destination":1,"kind":"aggregate","status":"waiting","authored_message_id":0,"sealed":true}'
+  end
+  return result || '],"report_docket":{"pending":{"total":3,"reports":[{"id":77,"revision":5},{"id":78,"revision":2},{"id":79,"revision":1}]}},"messages":[],"diary":[]}'
 
 answer_for: procedure = .string
   arg input = .string

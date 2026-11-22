@@ -1,5 +1,9 @@
 # Mobile squadron command packet contract, version 1
 
+**Scope: the older First Prospect prototype.** The current Three Claims command
+and report schemas are in the [campaign contract](../../../README.md); use
+[dispatch-service.md](dispatch-service.md) for its current courier practices.
+
 The commodore is aboard the named flagship. `commander_input(side)` contains
 that flagship's current status, the officer's own service history, delivered
 headquarters orders and captain reports in receipt order, and packets the

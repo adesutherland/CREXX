@@ -6,10 +6,13 @@ import rxjson
 import concurrency
 import space_campaign_frontier_control
 import space_campaign_frontier_model
+import space_campaign_frontier_wire
 
 frontier_wire_reply: procedure = .string
   arg result = .string, command_id = ""
   if result = "" then result = '{"error":"Record unavailable."}'
+  result = frontier_json_line(result)
+  if result = "" then result = '{"error":"Invalid service result."}'
   status = "ok"; code = ""
   if jsonget(result, "error") \= "" then do
     status = "error"; code = "request_refused"
@@ -143,6 +146,7 @@ frontier_service: class
       when kind = "connect" | kind = "snapshot" then allowed = ""
       when kind = "events" then allowed = "after limit"
       when kind = "chat.page" then allowed = "before limit"
+      when kind = "alerts.page" then allowed = "before limit"
       when kind = "history.page" then allowed = "stream subject before limit query id offset"
       when kind = "proposal.get" | kind = "proposal.approve" | kind = "proposal.discard" then do
         allowed = "id revision"; required = allowed
@@ -176,7 +180,12 @@ frontier_service: class
       text = jsonget(payload, field_name)
       if jsontype(payload, field_name) \= "number" | text = "" | length(text) > 9 | verify(text, "0123456789") \= 0 then return frontier_wire_reply('{"error":"Operation indices must be bounded nonnegative integers."}', command_id)
     end
-    if wordpos(kind, "connect snapshot events history.page proposal.get chat.page") > 0 then result = _campaign.client_read(side, kind, payload)
+    if kind = "alerts.page" then do
+      limit = 8
+      if jsontype(payload, "limit") \= "missing" then limit = jsonget(payload, "limit") as .int
+      if limit < 1 | limit > 32 then return frontier_wire_reply('{"error":"Alert page limit must be between 1 and 32."}', command_id)
+    end
+    if wordpos(kind, "connect snapshot events history.page proposal.get chat.page alerts.page") > 0 then result = _campaign.client_read(side, kind, payload)
     else do
       result = _campaign.client_command(side, command_id, kind, payload)
       if jsonget(result, "error") = "" & (kind = "clock.step" | kind = "clock.resume") then _technical_hold = 0

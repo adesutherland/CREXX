@@ -5,6 +5,7 @@ import rxfnsb
 import rxjson
 import rxsocket
 import rxid
+import space_campaign_frontier_wire
 
 frontier_client: class
   _host = .string
@@ -22,6 +23,8 @@ frontier_client: class
     arg kind = .string, payload = "{}", command_id = ""
     rc = .int
     if command_id = "" & wordpos(kind, "connect snapshot events history.page proposal.get chat.page") = 0 then command_id = rxid..uuid4()
+    payload = frontier_json_line(payload)
+    if payload = "" then return failure(command_id, "Invalid JSON request payload.")
     wire = '{"schema":"SC-CLIENT-1","token":' || jsonquote(_token) || ',"type":' || jsonquote(kind) || ',"command_id":' || jsonquote(command_id) || ',"payload":' || payload || '}' || '0A'x
     if binlength(wire as .binary) > 65536 then return failure(command_id, "Request exceeds limit.")
     socket = socketcreate()

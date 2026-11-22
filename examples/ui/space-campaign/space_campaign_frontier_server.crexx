@@ -9,6 +9,7 @@ import rxplatform
 import space_campaign_scenario
 import space_campaign_frontier_model
 import space_campaign_frontier_service
+import space_campaign_frontier_socket
 
 server_elapsed: procedure = .int
   arg started = .int
@@ -63,7 +64,7 @@ main: procedure = .int
     say "Three Claims server listening on 127.0.0.1:" || port || "; " || mode
     do while service.ready()
       call service.pulse()
-      accepted = socketaccept(listener)
+      accepted = space_campaign_frontier_socket..accept_ready(listener)
       if accepted > 0 then do
         free_slot = 0
         do slot = 1 to 8

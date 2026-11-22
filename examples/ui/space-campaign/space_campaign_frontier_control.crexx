@@ -181,6 +181,8 @@ frontier_control: class
       rc = _owner.activate_policy_v9()
       rc = _owner.activate_policy_v10()
       rc = _owner.activate_policy_v11()
+      rc = _owner.activate_policy_v12()
+      rc = _owner.activate_policy_v13()
     end
     else do
       _restored = 1
@@ -197,6 +199,8 @@ frontier_control: class
       rc = _owner.activate_policy_v9()
       rc = _owner.activate_policy_v10()
       rc = _owner.activate_policy_v11()
+      rc = _owner.activate_policy_v12()
+      rc = _owner.activate_policy_v13()
     end
     if frontier_persist_delta(_owner, _store, _saved_count) \= 1 then do
       _storage_notice = "Campaign save failed. Close and reopen before continuing: " || left(_store.error(), 240)

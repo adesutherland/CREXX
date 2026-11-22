@@ -5,6 +5,10 @@ import rxfnsb
 import rxjson
 import rxfs
 
+store_file_limit: procedure = .int
+  constant MAX_JOURNAL_BYTES = 536870912
+  return MAX_JOURNAL_BYTES
+
 store_text: procedure = .string
   arg bytes = .binary
   result = .string
@@ -258,7 +262,7 @@ frontier_journal_store: class
     result = .binary; part = .binary
     do while binlength(result) < wanted
       /* Inline assembler consumes the integer count; MIN returns decimal. */
-      allowance = min(32768, wanted - binlength(result), 134217729 - _read_bytes) as .int
+      allowance = min(32768, wanted - binlength(result), store_file_limit() + 1 - _read_bytes) as .int
       if allowance < 1 then do
         _read_error = 1
         return result
@@ -268,7 +272,7 @@ frontier_journal_store: class
       if size > 0 then assembler bappend result,part
       status = 0
       assembler ferror status,file
-      if status \= 0 | _read_bytes > 134217728 then do
+      if status \= 0 | _read_bytes > store_file_limit() then do
         _read_error = 1
         return result
       end
@@ -334,7 +338,7 @@ frontier_journal_store: class
       start = _read_bytes
       header_bytes = read_piece(file, 45)
       if _read_error then do
-        call poison("Journal read failed or exceeded 128 MiB.")
+        call poison("Journal read failed or exceeded 512 MiB.")
         leave
       end
       if binlength(header_bytes) = 0 then leave
@@ -353,7 +357,7 @@ frontier_journal_store: class
       end
       size = store_number(substr(header, 17, 10), 1, 8388608)
       members = store_number(substr(header, 39, 6), 1, 4096)
-      if start + 45 + size + 50 > 134217728 then do
+      if start + 45 + size + 50 > store_file_limit() then do
         call poison("Journal frame exceeds the file bound.")
         leave
       end
@@ -425,8 +429,8 @@ frontier_journal_store: class
       _error = "Journal command entries must have exact contiguous IDs."
       return -1
     end
-    if _valid_bytes + 45 + size + 50 > 134217728 then do
-      _error = "Journal exceeds the 128 MiB file bound."
+    if _valid_bytes + 45 + size + 50 > store_file_limit() then do
+      _error = "Journal exceeds the 512 MiB file bound."
       return -1
     end
     header = "SCJ1 " || right(sequence, 10, "0") || " " || right(size, 10, "0") || " " || right(_count + 1, 10, "0") || " " || right(members, 6, "0") || '0A'x

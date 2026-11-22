@@ -6,6 +6,7 @@ import rxjson
 import space_campaign_frontier
 
 turn = .int; index = .int
+expected = .int
 path = .string
 source = reference .frontier_campaign
 hidden = .frontier_campaign
@@ -117,6 +118,30 @@ do turn = 1 to 9
   if jsonget(urgent.captain_input(1), "system") = "2" & jsonget(urgent.captain_input(3), "system") = "2" then leave
 end
 call check(jsonget(urgent.captain_input(1), "system") = "2" & jsonget(urgent.captain_input(3), "system") = "2", "report source and scout did not reach the frontier")
+/* Material arrival news keeps routine alert severity but its immutable class
+ * must survive a mixed forward and claim the still-unsurveyed scout. */
+deployed = reference urgent
+material_news = snapshot deployed
+routine_news = snapshot deployed
+call check(material_news.enable_communications_policy() = 1 & routine_news.enable_communications_policy() = 1, "material courier policy unavailable")
+call check(material_news.new_packet(7, 3, "captain_report", "MATERIAL ARRIVAL SOURCE", "Own locally observed arrival", "", 0, 2, "{}", material_news.tick(), 0, 0, "", "", "{}", "[]", "routine", "No critical alert", 0, "material") > 0, "material source authoring refused")
+call check(material_news.new_packet(7, 3, "captain_report", "ROUTINE BUNDLE SOURCE", "Own routine account", "", 0, 2, "{}", material_news.tick(), 0, 0, "", "", "{}", "[]", "routine", "No critical alert", 0, "routine") > 0, "mixed routine source authoring refused")
+call check(routine_news.new_packet(7, 3, "captain_report", "ROUTINE BUNDLE SOURCE", "Own routine account", "", 0, 2, "{}", routine_news.tick(), 0, 0, "", "", "{}", "[]", "routine", "No critical alert", 0, "routine") > 0, "routine source authoring refused")
+call hold_tick(material_news)
+call hold_tick(material_news)
+call hold_tick(routine_news)
+call hold_tick(routine_news)
+material_id = post_report(material_news, "MATERIAL ARRIVAL SOURCE")
+mixed_routine_id = post_report(material_news, "ROUTINE BUNDLE SOURCE")
+routine_id = post_report(routine_news, "ROUTINE BUNDLE SOURCE")
+call check(material_id > 0 & mixed_routine_id > 0 & routine_id > 0, "courier priority sources did not physically reach their post")
+material_bundle = material_news.commander_aggregate(1, '[' || material_id || ',' || mixed_routine_id || ']', "Mixed dated arrival and routine evidence", "routine")
+routine_bundle = routine_news.commander_aggregate(1, '[' || routine_id || ']', "Routine-only dated evidence", "routine")
+call check(material_bundle > 0 & routine_bundle > 0, "source-preserving courier comparison refused")
+call check(material_news.prepare_tick() = 1 & routine_news.prepare_tick() = 1, "courier comparison did not prepare")
+call check(copy_status(material_news, material_bundle) = "relay", "material class was lost through a mixed routine-attention bundle")
+call check(copy_status(routine_news, routine_bundle) = "waiting", "routine-only bundle preempted unfinished scout survey")
+call check(jsoncount(material_news.staff_input(1), "received_reports") = 0, "local material forward disclosed remote receipt or alert")
 call check(urgent.captain_report(1, "Hostile force threatens the claim", "First contact", "critical", "Enemy at frontier") > 0, "frontier contact report refused")
 call hold_tick(urgent)
 aggregate_id = urgent.commander_aggregate(1, "[1]", "Enemy contact; request a monitor or mobile support", "action_required")
@@ -180,6 +205,22 @@ do index = 1 to jsoncount(transport, "messages")
   if jsonget(transport, path || ".kind") = "confirmation" then call check(jsonget(transport, path || ".confirmation_message") = "0", "confirmation generated recursive acknowledgement")
 end
 
+/* Unchanged status keeps the twelve-tick cadence under both policies. Policy
+ * 12 separately classifies new material transitions and routine traffic. */
+cadence = fixture()
+old_cadence = fixture()
+call check(cadence.enable_communications_policy() = 1, "report cadence policy unavailable")
+do turn = 1 to 24
+  call hold_tick(cadence)
+  call hold_tick(old_cadence)
+  if turn = 11 | turn = 12 | turn = 13 | turn = 24 then do
+    expected = 0
+    if turn = 12 | turn = 24 then expected = 1
+    call check(authored_reports(cadence, turn) = expected, "unchanged v12 report cadence is not exactly ticks12/24")
+    call check(authored_reports(old_cadence, turn) = expected, "legacy report cadence changed without policy activation")
+  end
+end
+
 say "PASS: three claims physical copies custody and confirmation"
 exit 0
 
@@ -235,6 +276,25 @@ copy_status: procedure = .string
     if (jsonget(transport, path || ".message") as .int) = record then return jsonget(transport, path || ".state")
   end
   return ""
+
+authored_reports: procedure = .int
+  arg game = .frontier_campaign, tick = .int
+  messages = jsonget(game.observer_transport(), "messages")
+  count = 0
+  do index = 1 to jsoncount(messages, "")
+    path = index || "."
+    if jsonget(messages, path || "author_officer") \= "captain-1" | jsonget(messages, path || "kind") \= "captain_report" then iterate
+    if (jsonget(messages, path || "authored_tick") as .int) = tick then count = count + 1
+  end
+  return count
+
+post_report: procedure = .int
+  arg game = .frontier_campaign, text = .string
+  messages = jsonget(game.commander_input(1), "messages")
+  do index = 1 to jsoncount(messages, "")
+    if jsonget(messages, index || ".text") = text then return jsonget(messages, index || ".id") as .int
+  end
+  return 0
 
 fixture: procedure = .frontier_campaign
   game = .frontier_campaign(0)

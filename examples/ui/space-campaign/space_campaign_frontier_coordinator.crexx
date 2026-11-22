@@ -246,16 +246,32 @@ packet_value: procedure = .int
   if value < 0 then return fallback
   return value
 
+/* Only local captain service transitions wake this role; remote readiness is
+ * never inferred from the referee's current other-ship state. */
+captain_dispatch_activity: procedure = .string
+  arg input = .string, doctrine = .int
+  result = jsonget(input, "held_packets")
+  if doctrine then result = result || "|" || jsonget(input, "courier_service")
+  return result
+
 /* Obligation to dispatch is local; the packet still follows the courier route. */
 frontier_urgent_report_feedback: procedure = .string
-  arg report = .string, action = .string, tick = .int, revisit = .int
+  arg report = .string, action = .string, tick = .int, revisit = .int, doctrine = 0
   if jsonget(report, "id") = "" then return "Report reference is unavailable."
   attention = jsonget(report, "attention")
   body = translate(jsonget(report, "packet.text"))
-  urgent = attention = "action_required" | attention = "critical" | pos("HOSTILE CONTACT OBSERVED", body) > 0
-  if \urgent | action = "forward" then return ""
+  urgent = attention = "action_required" | attention = "critical"
+  if \doctrine & pos("HOSTILE CONTACT OBSERVED", body) > 0 then urgent = 1
+  if doctrine & jsonget(report, "packet.report_class") = "material" then urgent = 1
+  if action = "forward" then return ""
   received = jsonget(report, "received_tick") as .int
+  if \urgent then do
+    if \doctrine | jsonget(report, "packet.kind") \= "captain_report" then return ""
+    if action = "defer" & revisit > tick & revisit <= received + 12 then return ""
+    return "Routine captain reports must enter a source-preserving bundle by receipt tick + 12. Forward now or defer to a stated tick within that deadline; note, act and group alone do not dispatch it."
+  end
   if action = "defer" & jsonget(report, "state") = "pending" & tick = received & revisit = received + 1 then return ""
+  if doctrine then return "Material captain news must be forwarded with its received source now, possibly bundled. One operational deferral to the next local tick is permitted; local note, act or group alone does not inform headquarters."
   return "Actionable contact or other urgent news must be forwarded with its source, possibly bundled. One operational deferral to the next local tick is permitted; note, act and group alone do not inform headquarters."
 
 /* Fill only neutral omissions in a model draft. Source identity, a forward
@@ -593,6 +609,8 @@ frontier_coordinator: class
   _directive_feedback_policy = .int
   _empty_report_policy = .int
   _home_port_policy = .int
+  _communications_policy = .int
+  _officer_budget_policy = .int
   _held_ticket = .int[]
   _held_attempt = .int[]
   _conversation = .frontier_conversation
@@ -699,7 +717,7 @@ frontier_coordinator: class
   _client_chat_count = .int[]
 
   *: factory
-    arg variant = .int, contacts = .string, scenario = "", policy_version = 11
+    arg variant = .int, contacts = .string, scenario = "", policy_version = 13
     local = .string
     _game = .frontier_campaign(variant)
     if scenario \= "" then do
@@ -728,8 +746,11 @@ frontier_coordinator: class
     _directive_feedback_policy = policy_version >= 9
     _empty_report_policy = policy_version >= 10
     _home_port_policy = policy_version >= 11
+    _communications_policy = policy_version >= 12
+    _officer_budget_policy = policy_version >= 13
     if _courier_policy then rc = _game.enable_urgent_courier()
     if _home_port_policy then rc = _game.enable_home_port_policy()
+    if _communications_policy then rc = _game.enable_communications_policy()
     _conversation = .frontier_conversation()
     _staff_conversation = .frontier_conversation()
     _conversation_cursor = 0; _conversation_candidate_cursor = 0
@@ -773,7 +794,7 @@ frontier_coordinator: class
       _prior_messages[200 + ship] = jsoncount(local, "messages")
       _prior_contacts[200 + ship] = hostile_contacts(local)
       _prior_officer[200 + ship] = _game.role_officer(ship + 6)
-      _prior_packets[200 + ship] = jsonget(local, "held_packets")
+      _prior_packets[200 + ship] = captain_dispatch_activity(local, _communications_policy)
       _prior_packet_event[200 + ship] = jsonget(local, "packet_activity.last_id") as .int
       _prior_available[200 + ship] = jsonget(local, "available") as .int
     end
@@ -867,6 +888,30 @@ frontier_coordinator: class
     rc = _game.enable_home_port_policy()
     if _phase \= 0 then rc = _candidate.enable_home_port_policy()
     rc = _journal.append("policy_v11", '{"version":11}')
+    return 1
+
+  activate_policy_v12: method = .int
+    if _communications_policy then return 1
+    _communications_policy = 1
+    rc = _game.enable_communications_policy()
+    if _phase \= 0 then rc = _candidate.enable_communications_policy()
+    rc = _journal.append("policy_v12", '{"version":12}')
+    return 1
+
+  /* Only the request capacity changes. Frozen evidence, staged decisions and
+   * attempt numbers survive; a reissued request advances its usual fence. */
+  activate_policy_v13: method = .int
+    if _officer_budget_policy then return 1
+    _officer_budget_policy = 1
+    released = 0
+    do index = 1 to _count
+      if _answers[index] \= "" then iterate
+      if _held_ticket[index] \= _tickets[index] | _held_attempt[index] \= _attempts[index] then iterate
+      _held_ticket[index] = 0; _held_attempt[index] = 0
+      released = 1
+    end
+    if released & _notice = "Officer briefing exceeds the model limit; tick held for review." then _notice = ""
+    rc = _journal.append("policy_v13", '{"version":13}')
     return 1
 
   /* Replayed as an ordinary command, before any new process emits an effect.
@@ -1166,6 +1211,7 @@ frontier_coordinator: class
     prompt = "You are Major Selene Ward, Union general staff. Use only the following headquarters briefing. "
     prompt = prompt || "The player instruction is free text. Return one JSON object without Markdown: "
     prompt = prompt || '{"advice":"brief operational advice","orders":[{"squadron":1,"mission":"survey","destination":2,"intent":"approved purpose","objectives":["dated objective"],"constraints":{"ammunition_reserve":0,"preservation_threshold":2,"reporting_triggers":["arrival","damage","contact","mission","scheduled"]},"disclosures":[]}]}. '
+    if _communications_policy then prompt = prompt || "Communications are a command responsibility. Allocate sufficient packet boats or courier scouts, state a locally known collection rendezvous in objectives, bundle routine traffic on the twelve-tick schedule, and request earlier arrival, contact, inability or mission reports through existing objectives and reporting triggers. Courier capacity, fuel, route delay and return confirmation matter as much as outward dispatch. "
     prompt = prompt || "Use only your own listed formations; mission hold, survey, mine, defend, haul, withdraw, reinforce or raid; "
     prompt = prompt || "Use a listed frontier system, or your own home for hold/withdraw. Propose the complete own-formation set. Preserve exact purpose in intent (at most 1024 characters), one to eight objectives (240 each), and typed constraints. Disclosure fragments are explicit objects id/text/source_refs/allowed_ship_ids; include only deliberately releasable context and authorised own-squadron ships. Raw player wording stays at HQ. "
     prompt = prompt || 'Optional hq_packets is a JSON array of up to4 exact {kind,recipient,route,text,reply_to,reply_scope,source_refs} members. Kind, recipient, text and reply_scope are strings; route is a listed integer system ID, reply_to is a nonnegative integer, and source_refs is an array of integer IDs. Kind inquiry/reply/report; text1–160 is the approved public disclosure; recipient uses addresses.officers id. Inquiry/report use reply_to:0 and reply_scope:""; reply binds the immutable author of a frozen messages source. Reports need1–8 shared HQ receipt source_refs; other kinds may use[]. A packet-only set uses orders:[]. Never put internal deliberation in public text. '
@@ -1589,6 +1635,7 @@ frontier_coordinator: class
     arg packet = .string
     severity = jsonget(packet, "attention")
     if severity \= "critical" & severity \= "action_required" then severity = "routine"
+    if _communications_policy & jsonget(packet, "report_class") = "routine" then return severity
     observation = jsonget(packet, "observation")
     damage = 0
     if jsontype(observation, "damage") = "number" then damage = jsonget(observation, "damage") as .int
@@ -1710,7 +1757,7 @@ frontier_coordinator: class
         do ref_index = 1 to jsoncount(actions, action_index || ".reports")
           ref = jsonget(actions, action_index || ".reports[" || ref_index || "]")
           frozen = _frozen_reports.report(post, packet_value(ref, "id", 0))
-          _role_error = frontier_urgent_report_feedback(frozen, action, _game.tick(), revisit)
+          _role_error = frontier_urgent_report_feedback(frozen, action, _game.tick(), revisit, _communications_policy)
           if _role_error \= "" then return 0
         end
       end
@@ -1731,6 +1778,7 @@ frontier_coordinator: class
       end
       if \found then do
         _role_error = "Consider every report in the frozen pending workset; use defer with a reason when it needs more time. Forwarding is optional."
+        if _communications_policy & _roles[slot] > 1 then _role_error = "Handle every received pending source. Forward material reports now or defer once to the next tick; bundle routine sources by their twelve-tick dispatch deadline."
         return 0
       end
     end
@@ -2163,13 +2211,13 @@ frontier_coordinator: class
       material = material | messages > _prior_messages[role] | contacts \= _prior_contacts[role]
       material = material | _game.role_officer(ship + 6) \= _prior_officer[role]
       material = material | (jsonget(local, "available") as .int) \= _prior_available[role]
-      material = material | jsonget(local, "held_packets") \= _prior_packets[role] | (jsonget(local, "packet_activity.last_id") as .int) > _prior_packet_event[role]
+      material = material | captain_dispatch_activity(local, _communications_policy) \= _prior_packets[role] | (jsonget(local, "packet_activity.last_id") as .int) > _prior_packet_event[role]
       if battle_contacts(local) > 0 then material = 1
       if material & damage < 2 & (jsonget(local, "jump_left") as .int) = 0 then call add_role(role, local)
       _prior_system[role] = system; _prior_damage[role] = damage; _prior_ammo[role] = ammo
       _prior_messages[role] = messages; _prior_contacts[role] = contacts
       _prior_officer[role] = _game.role_officer(ship + 6)
-      _prior_packets[role] = jsonget(local, "held_packets"); _prior_packet_event[role] = jsonget(local, "packet_activity.last_id") as .int
+      _prior_packets[role] = captain_dispatch_activity(local, _communications_policy); _prior_packet_event[role] = jsonget(local, "packet_activity.last_id") as .int
       _prior_available[role] = jsonget(local, "available") as .int
     end
     if _count = 0 then return commit_turn()
@@ -2226,6 +2274,7 @@ frontier_coordinator: class
       prompt = prompt || "Use your own formations in the briefing; at most one opening order in this decision; mission hold, survey, mine, defend, haul, withdraw, reinforce or raid; "
       prompt = prompt || "Use a listed frontier site, or your own home for withdrawal. At opening issue one order for the squadron not yet assigned. Later optional hq_packets (up to4) use exact kind/recipient/route/text/reply_to/reply_scope/source_refs; kind inquiry/reply/report, public text1–160, known addresses and received post IDs; reports require evidence refs. "
       prompt = prompt || "Ships should move to execute delivered orders. Treat last reported positions as dated evidence and assess plausible movement from orders, elapsed ticks, routes and home traffic; do not assume they remain there. "
+      if _communications_policy then prompt = prompt || "Communications plan: resource the forward and return message route, name a known rendezvous and the twelve-tick routine bundle cadence in order objectives. Require material arrival, contact, damage, inability and mission news promptly; request an earlier report through ordinary objectives/triggers when needed. Use only received evidence, and continue local operations while messages travel. "
       prompt = prompt || 'Also return report_handling for every ref in report_docket.pending.reports: exact actions {"action":"note","reports":[{"id":N,"revision":R}],"reason":"judgment","text":"","revisit_tick":0,"attention":"routine"}. Use act, note, group or defer; HQ sends context through typed command disclosures. Group requires2+ refs and text1–160; defer requires a future revisit_tick; other actions use0 and act/note/defer empty text. '
       if _empty_report_policy then prompt = prompt || 'When no reports are pending, return report_handling:[]; an action with reports:[] is invalid. '
       prompt = prompt || "Home traffic confirms only local presence or departure, not remote arrival; movement_assessments label observations, reports and projections by confidence. Choose from what headquarters has received; do not use unseen enemy positions. Briefing: "
@@ -2240,7 +2289,8 @@ frontier_coordinator: class
       prompt = prompt || 'When command.id is nonzero and order_handling.status is provisional, act on newly delivered HQ intent now: issue a directive to at least one listed member; for a hold mission you may explicitly adopt the existing dispositions with order_handling; or record inquiry, inability or suspension with an outward message explaining the delay. An unexplained empty directives list is rejected for correction in this same tick. Choose which ships to task and which to retain or protect; you command the formation locally. Each directive has ship,parent_order_id,parent_version,duty,mission,destination,ammunition_reserve,preservation_threshold,reporting_triggers,context_refs,reason. Match command.id/version exactly. Duties hold/escort/survey/transport/courier/defend/raid/haul/withdraw/reinforce; reserve 0-12; preservation threshold 1-3; unique nonempty reporting triggers arrival/damage/contact/mission/scheduled. Select context_refs only from command.disclosures allowed for that ship; never copy raw HQ intent or another ship directive into private context. '
       if _directive_feedback_policy then prompt = prompt || 'Each directive reason is 1-240 characters. Use duty transport for an auxiliary and courier for a packet boat; auxiliary is a hull role, not a duty. Every child ammunition_reserve must be at least command.constraints.ammunition_reserve, every preservation_threshold at most the parent threshold, and all parent reporting triggers must remain. A refused batch returns a specific local correction; revise the complete batch in this same tick. '
       prompt = prompt || "Mission hold, survey, mine, defend, haul, withdraw, reinforce or raid. Use a listed frontier site; withdraw names your own home system. "
-      if _report_policy then prompt = prompt || 'Handle every report_docket.pending.reports ref. For actionable or hostile contact, forward 1–32 source refs now with a 1–160 character synopsis, bundling sightings to conserve couriers, or defer once to exactly the next tick with a concrete reason. Note, act or group alone do not inform HQ. Include reinforcement need in the synopsis; request a monitor or ships if the claim is threatened. Review recent unforwarded contacts. Exact action fields: action,reports:[{"id":N,"revision":R}],reason,text,revisit_tick,attention. Forward uses nonempty text and revisit_tick 0; defer uses empty text and a future revisit_tick. Routine reports may be acted on, noted or grouped; group needs 2+ refs and text. Attention is routine/action_required/critical. Reasons stay local; only forwarded text and sources travel. '
+      if _communications_policy then prompt = prompt || 'Communications are your responsibility. Give available messengers explicit duty=courier directives through the normal delivered order path, with a known collection rendezvous as destination and the route/capacity/cadence in reason. A received material captain report (packet.report_class=material) requires one source-preserving forward now or one operational deferral to exactly the next tick. Forward routine sources together by received_tick+12; defer to a stated tick within that deadline, never note/act/group them indefinitely. A forward prepares a sealed packet; it does not prove loading, dispatch or HQ receipt. If no messenger or fuel is available, state that local limitation while the packet waits and arrange the next opportunity. Continue lawful local operations without waiting for HQ. Keep attention severity independent: arrival or routine progress does not become critical merely because it must be reported. Exact report action fields remain action,reports,reason,text,revisit_tick,attention. Forward needs source refs and text1-160; defer uses empty text and a future revisit_tick; bundle up to32 sources. '
+      else if _report_policy then prompt = prompt || 'Handle every report_docket.pending.reports ref. For actionable or hostile contact, forward 1–32 source refs now with a 1–160 character synopsis, bundling sightings to conserve couriers, or defer once to exactly the next tick with a concrete reason. Note, act or group alone do not inform HQ. Include reinforcement need in the synopsis; request a monitor or ships if the claim is threatened. Review recent unforwarded contacts. Exact action fields: action,reports:[{"id":N,"revision":R}],reason,text,revisit_tick,attention. Forward uses nonempty text and revisit_tick 0; defer uses empty text and a future revisit_tick. Routine reports may be acted on, noted or grouped; group needs 2+ refs and text. Attention is routine/action_required/critical. Reasons stay local; only forwarded text and sources travel. '
       else prompt = prompt || 'Consider every ref in report_docket.pending.reports with report_handling actions. Each exact action is {"action":"note","reports":[{"id":N,"revision":R}],"reason":"decision","text":"","revisit_tick":0,"attention":"routine"}. Actions act/forward/group/defer/note; up to32 refs overall, no repeats. Group is a local assessment only; forward explicitly sends 1–32 immutable originals and a synopsis (text1–160) to HQ. Group needs2+ refs and text. Defer needs a future revisit_tick; all other actions use0. Act/note/defer use empty text. Attention routine/action_required/critical is a judgment from received evidence. Handling reasons stay local; only forwarded text/originals travel. '
       if _empty_report_policy then prompt = prompt || 'When no reports are pending, return report_handling:[]; an action with reports:[] is invalid. '
       prompt = prompt || "Other captains should move to execute delivered orders. Receipt of HQ intent does not task any captain. Give different escort, transport, survey, packet courier and auxiliary support duties where needed; captains retain their last delivered standing plans during silence. Packet boats carry sealed messages quickly but use two fuel per jump. Auxiliaries replenish co-located friendly fuel and ammunition from finite stores; send them with ships that need support. Treat reports as dated; allow for movement since then, and seek confirmation when it matters. "
@@ -2258,6 +2308,7 @@ frontier_coordinator: class
       prompt = prompt || "Only jump names a destination. Engage only a same-zone observed hostile contact by its opaque ID; otherwise target 0. "
       prompt = prompt || "Conserve finite fuel and ammunition; follow delivered orders including their reasons. To reach another system, move outward to zone 3, then jump when the route and fuel permit; packet boats spend two fuel per jump and take half the route time rounded up. Auxiliaries serve one co-located friendly hull per tick from their carried supply_fuel and supply_ammo, and replenish those stores at home from finite reserves. Do not hold at home without a reason. If unable to execute the mission, choose a legal safe action and report why to your commodore. Reports travel by physical courier off-system. "
       if _courier_duty_policy then prompt = prompt || "If courier_destination is nonzero, you have an active packet-delivery duty that supersedes an older hold or survey plan. Move outward or jump toward that destination at the next legal opportunity; an evasive posture can protect the cargo under contact. If fuel, damage or route prevents movement, report the inability to your commodore. "
+      if _communications_policy then prompt = prompt || "Continuing messenger service: follow courier_service and the locally assigned rendezvous. Collect compatible ready traffic for the bounded service window, deliver by existing physical custody, refit at your own home port from finite stocks, collect ready replies and receipt confirmations, and return to that rendezvous unless a delivered retask changes the duty. At home take fuel for both legs before departure. Do not follow a remote flagship you cannot see, wait indefinitely at home for new employment, claim remote receipt, or read sealed cargo. During collection hold for the local handover; an inability still requires lawful action and a material report. "
       if _home_port_policy then prompt = prompt || "Ship readiness and dispatch: inward and outward movement cost no jump fuel; zero fuel prevents jumping, not travel within a system. Carry assigned sealed messages to their destination and pass them through the physical/in-system delivery route; do not claim receipt before delivery. At your own home system, if fuel is too low to jump or refit is needed, move inward to zone 1 and hold at the port. Home refit uses finite stocks and one step completes after two hold ticks; remain until sufficient fuel for the next jump. Away from home, rely on a co-located auxiliary for supply or return if possible; do not invent a port. Report material inability through your commodore and keep the ship ready for further orders. "
       prompt = prompt || 'Optional attention is routine/action_required/critical with attention_reason (at most240 characters), and only accompanies a nonempty report; classify structured material evidence, not rhetorical urgency. '
       if _report_policy then prompt = prompt || 'Mark a first hostile contact action_required or critical so the commodore knows it must be forwarded. '
@@ -2268,18 +2319,20 @@ frontier_coordinator: class
     prompt = prompt || 'All roles may request an authorised frozen history page instead of a decision: {"history":{"stream":"messages","subject":"","before":0,"limit":6,"query":""}}. Command roles may inspect their frozen report ledger with {"report_history":{"id":N}} or before/limit/offset. Its optional kind is report, handling (report id), expectations, expectation (id/revision), alerts or alert (id/revision); these are fixed to your authorised post. Streams all, officer, hull, office, messages, decisions, service; use an entry id for exact retrieval. Never supply a role, officer, post or view handle. History stays at this input cutoff. Large exact results return text pieces; repeat identical filters with next_offset as offset until it is zero. '
     correction = ""
     if _errors[slot] \= "" then correction = " Referee response to your previous answer: " || _errors[slot] || " Previous answer: " || jsonquote(_last_replies[slot]) || ". Give a corrected legal action or ask for help."
+    capacity = 32768
+    if _officer_budget_policy then capacity = 131072
     if _window_policy & _current_role \= 1 then do
       /* The fixed officer facts and correction must fit before recent traffic.
        * Exact older traffic remains available through indexed history pages. */
       window = 10
       if _current_role > 200 then window = 10
-      do while length(prompt) + length(role_input) + length(correction) > 32768 & window > 0
+      do while length(prompt) + length(role_input) + length(correction) > capacity & window > 0
         window = max(0, window - 2)
         role_input = model_input_window(_inputs[slot], window)
       end
     end
     prompt = prompt || role_input || correction
-    if length(prompt) > 32768 then do
+    if length(prompt) > capacity then do
       _notice = "Officer briefing exceeds the model limit; tick held for review."
       if _window_policy then do
         _held_ticket[slot] = ticket
@@ -2385,9 +2438,13 @@ frontier_coordinator: class
       synopsis = ""; revisit = _game.tick() + 1
       if _report_policy & role > 1 then do
         frozen = _frozen_reports.report(decision_post(role), packet_value(ref, "id", 0))
-        if frontier_urgent_report_feedback(frozen, "defer", _game.tick(), revisit) \= "" then do
+        if frontier_urgent_report_feedback(frozen, "defer", _game.tick(), revisit, _communications_policy) \= "" then do
           action = "forward"; reason = "Urgent report due under standing reporting policy"
           synopsis = "Urgent captain report forwarded; HQ reinforcement assessment requested"
+          if _communications_policy then do
+            reason = "Standing communications dispatch deadline reached"
+            synopsis = "Received captain report forwarded under the standing communications plan"
+          end
           revisit = 0
         end
       end
@@ -3005,6 +3062,11 @@ frontier_coordinator: class
       when kind = "connect" | kind = "snapshot" then return client_snapshot(side)
       when kind = "events" then return client_events(side, packet_value(payload, "after", 0), packet_value(payload, "limit", 8))
       when kind = "chat.page" then return client_chat_page(side, packet_value(payload, "before", 0), packet_value(payload, "limit", 8))
+      when kind = "alerts.page" then do
+        before = packet_value(payload, "before", 0); limit = packet_value(payload, "limit", 8)
+        if limit < 1 | limit > 32 then return '{"error":"Alert page limit must be between 1 and 32."}'
+        return _reports.alerts("hq-" || side, before, limit)
+      end
       when kind = "proposal.get" then return _client_book.entry(side, packet_value(payload, "id", 0), packet_value(payload, "revision", 0))
       when kind = "history.page" then return client_history(side, payload)
       otherwise return '{"error":"Unsupported client operation."}'
@@ -3294,6 +3356,8 @@ frontier_coordinator: class
         when kind = "policy_v9" then rc = activate_policy_v9()
         when kind = "policy_v10" then rc = activate_policy_v10()
         when kind = "policy_v11" then rc = activate_policy_v11()
+        when kind = "policy_v12" then rc = activate_policy_v12()
+        when kind = "policy_v13" then rc = activate_policy_v13()
         when kind = "retry_after_restart" then rc = retry_after_restart(1)
         when kind = "staff_restarted" then request_text = retry_staff_after_restart()
         when kind = "staff_request" then request_text = staff_request(jsonget(data, "text"), jsonget(data, "reply_to") as .int, jsonget(data, "revise_id") as .int, jsonget(data, "revise_revision") as .int)
@@ -3387,6 +3451,10 @@ frontier_coordinator: class
     call binappend out, (_directive_feedback_policy as .string) as .binary
     call binappend out, (',"_empty_report_policy":' as .binary)
     call binappend out, (_empty_report_policy as .string) as .binary
+    call binappend out, (',"_communications_policy":' as .binary)
+    call binappend out, (_communications_policy as .string) as .binary
+    call binappend out, (',"_officer_budget_policy":' as .binary)
+    call binappend out, (_officer_budget_policy as .string) as .binary
     call binappend out, (',"_home_port_policy":' as .binary)
     call binappend out, (_home_port_policy as .string) as .binary
     call binappend out, (',"_held_ticket":' as .binary)
@@ -3654,6 +3722,21 @@ frontier_coordinator: class
     node = document.member(root, "_empty_report_policy")
     if document.node_type(node) \= "number" then call raise "ERROR", "Invalid coordinator field _empty_report_policy", ""
     _empty_report_policy = document.node_get(node) as .int
+    node = document.member(root, "_communications_policy")
+    _communications_policy = 0
+    if node > 0 then do
+      if document.node_type(node) \= "number" then call raise "ERROR", "Invalid coordinator field _communications_policy", ""
+      _communications_policy = document.node_get(node) as .int
+      if _communications_policy < 0 | _communications_policy > 1 then call raise "ERROR", "Invalid coordinator field _communications_policy", ""
+    end
+    node = document.member(root, "_officer_budget_policy")
+    _officer_budget_policy = 0
+    if node > 0 then do
+      if document.node_type(node) \= "number" then call raise "ERROR", "Invalid coordinator field _officer_budget_policy", ""
+      budget_policy = document.node_get(node)
+      if budget_policy \= "0" & budget_policy \= "1" then call raise "ERROR", "Invalid coordinator field _officer_budget_policy", ""
+      _officer_budget_policy = budget_policy as .int
+    end
     node = document.member(root, "_home_port_policy")
     if document.node_type(node) \= "number" then call raise "ERROR", "Invalid coordinator field _home_port_policy", ""
     _home_port_policy = document.node_get(node) as .int

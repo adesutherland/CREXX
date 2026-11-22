@@ -14,6 +14,7 @@ second = .frontier_scenario(readbinary(paths[2]), "scenarios/courier-crossing.rx
 call check(first.ready() & second.ready(), "scenario bootstrap failed before engine witness")
 call exercise(first, 1)
 call exercise(second, 0)
+call communications_witness(first.manifest())
 say "PASS: one engine executes two explicit scenario shapes and replays"
 exit 0
 
@@ -127,9 +128,267 @@ handling: procedure = .string
   result = '['
   do index = 1 to jsoncount(refs, "")
     if index > 1 then result = result || ','
-    result = result || '{"action":"note","reports":[' || jsonget(refs, index || "") || '],"reason":"Received routine fixture status","text":"","revisit_tick":0,"attention":"routine"}'
+    result = result || '{"action":"forward","reports":[' || jsonget(refs, index || "") || '],"reason":"Forward the received fixture evidence","text":"Dated captain status for headquarters","revisit_tick":0,"attention":"routine"}'
   end
   return result || ']'
+
+/* A real packet boat starts beside its field author. No delivered/custody
+ * flags are fabricated: receipt, forwarding, loading, refit and the next
+ * dispatch must all happen through the ordinary transport owner. */
+communications_witness: procedure = .void
+  arg manifest = .string
+  hull = jsonget(manifest, "hulls[1]")
+  field_hull = changestr('"system":1,"zone":1', hull, '"system":2,"zone":3')
+  changed = changestr(hull, manifest, field_hull)
+  hull = jsonget(manifest, "hulls[13]")
+  field_packet = changestr('"system":1,"zone":1,"fuel":4', hull, '"system":2,"zone":3,"fuel":4')
+  changed = changestr(hull, changed, field_packet)
+  changed = changestr('{"hull":1,"duty":"hold","mission":"hold","destination":1,', changed, '{"hull":1,"duty":"hold","mission":"hold","destination":2,')
+  changed = changestr('{"hull":19,"duty":"courier","mission":"hold","destination":1,', changed, '{"hull":19,"duty":"courier","mission":"hold","destination":2,')
+  call check(changed \= manifest & field_hull \= jsonget(manifest, "hulls[1]") & field_packet \= hull, "courier witness did not configure its declared field pair")
+  game = create_frontier_campaign(changed)
+  call check(game.configure_contacts(mapping(game.contact_count())) = 1, "courier service contact setup failed")
+  call check(game.enable_urgent_courier() = 1 & game.enable_home_port_policy() = 1 & game.enable_communications_policy() = 1, "current courier policies unavailable")
+  packet = game.ship_slot(19)
+  call check(game.captain_report(1, "FIRST FIELD EVIDENCE", "A witnessed local material report", "routine") > 0, "first captain report could not be authored")
+  call check(pos("FIRST FIELD EVIDENCE", game.commander_input(1)) = 0, "authorship instantly reached the commodore")
+  call service_tick(game, packet)
+  call service_tick(game, packet)
+  receipt = report_id(game, "FIRST FIELD EVIDENCE")
+  call check(receipt > 0, "local captain evidence never reached its commodore")
+  first = game.commander_aggregate(1, '[' || receipt || ']', "FIRST DISPATCH TO HQ", "routine")
+  call check(first > 0, "source-preserving first forward was refused")
+  call check(pos("FIRST DISPATCH TO HQ", game.staff_input(1)) = 0, "forwarding instantly reached headquarters")
+  loaded = 0; departed = 0; delivered = 0; refitted = 0; returned = 0
+  home_departed = 0; collected_reply = 0
+  home_fuel = .int; local = .string; tick = .int; phase = .string; copy_index = .int
+  transport = .string; private_state = .string
+  home_cargo = "[]"; home_tick = 0
+  do tick = 3 to 60
+    call service_tick(game, packet)
+    local = game.captain_input(packet)
+    phase = jsonget(local, "courier_service.phase")
+    if jsonget(local, "courier_service.rendezvous") = "2" then loaded = 1
+    if loaded & jsonget(local, "jump_left") \= "0" then departed = 1
+    if pos("FIRST DISPATCH TO HQ", game.staff_input(1)) > 0 then delivered = 1
+    if phase = "refit" then do
+      refitted = 1
+      call check(jsonget(local, "courier_service.ready_tick") = "0", "finite refit claimed a known collection completion date")
+      if (jsonget(local, "fuel") as .int) < 4 then
+        call check(jsonget(game.courier_duty_feedback(packet, "outward", 0), "code") = "SC_COURIER_REFIT", "packet boat could leave home without round-trip refit")
+    end
+    if jsonget(local, "system") = "1" then do
+      home_cargo = jsonget(local, "held_packets"); home_tick = game.tick()
+      do copy_index = 1 to jsoncount(local, "held_packets")
+        if jsonget(local, "held_packets[" || copy_index || "].kind") = "confirmation" then collected_reply = 1
+      end
+      if jsonget(local, "jump_left") = "0" then home_fuel = jsonget(local, "fuel") as .int
+      else if \home_departed then do
+        home_departed = 1
+        call check(home_fuel = 4 & jsonget(local, "fuel") = "2", "packet boat departed without both two-fuel legs supplied")
+      end
+    end
+    if delivered & refitted & jsonget(local, "system") = "2" & jsonget(local, "jump_left") = "0" then do
+      returned = 1
+      leave
+    end
+  end
+  if \(loaded & departed & delivered & refitted & returned & home_departed & collected_reply) then do
+    say "SERVICE STAGES | loaded" loaded "departed" departed "delivered" delivered "refitted" refitted "returned" returned "home_departed" home_departed "collected_reply" collected_reply
+    say "SERVICE LAST | tick" game.tick() "system" jsonget(local, "system") "phase" phase "goal" jsonget(local, "courier_destination") "fuel" jsonget(local, "fuel") "damage" jsonget(local, "damage") "endurance" jsonget(local, "endurance")
+    say "SERVICE HOME HEADERS | tick" home_tick home_cargo
+    say "SERVICE LAST HEADERS |" jsonget(local, "held_packets")
+    transport = game.observer_transport()
+    primary_record = 0; confirmation_record = 0
+    do copy_index = 1 to jsoncount(transport, "messages")
+      if jsonget(transport, "messages[" || copy_index || "].kind") = "aggregate" & jsonget(transport, "messages[" || copy_index || "].author_officer") = "commodore-1" & (jsonget(transport, "messages[" || copy_index || "].author_id") as .int) = first then do
+        primary_record = copy_index
+        confirmation_record = jsonget(transport, "messages[" || copy_index || "].confirmation_message") as .int
+      end
+    end
+    say "SERVICE RECEIPT | source record" primary_record "confirmation record" confirmation_record
+    if confirmation_record > 0 then do
+      private_state = game.checkpoint_state()
+      say "SERVICE RECEIPT MESSAGE |" jsonget(transport, "messages[" || confirmation_record || "]") "route" jsonget(private_state, "_p_route[" || confirmation_record || "]")
+      do copy_index = 1 to jsoncount(transport, "copies")
+        if (jsonget(transport, "copies[" || copy_index || "].message") as .int) = confirmation_record then
+          say "SERVICE RECEIPT COPY |" jsonget(transport, "copies[" || copy_index || "]")
+      end
+    end
+  end
+  call scout_collection_witness(changed)
+  call check(loaded & departed & delivered & refitted & returned & home_departed & collected_reply, "courier did not complete custody, delivery, finite refit, ready-reply collection and return")
+  call check(jsonget(local, "courier_service.rendezvous") = "2", "home refit forgot the field rendezvous")
+  state = game.checkpoint_state()
+  replayed = create_frontier_campaign(changed)
+  call check(replayed.checkpoint_restore(state) = 1 & replayed.checkpoint_state() = state, "continuing courier checkpoint changed on restore")
+  call check(replayed.captain_input(packet) = local, "restored local service projection changed")
+  tracked_source = 0; tracked_confirmation = 0; tracked_matches = 0; tracked_copy = 0
+  transport = replayed.observer_transport()
+  do copy_index = 1 to jsoncount(transport, "messages")
+    if jsonget(transport, "messages[" || copy_index || "].kind") = "aggregate" & jsonget(transport, "messages[" || copy_index || "].author_officer") = "commodore-1" & (jsonget(transport, "messages[" || copy_index || "].author_id") as .int) = first then do
+      tracked_source = copy_index
+      tracked_confirmation = jsonget(transport, "messages[" || copy_index || "].confirmation_message") as .int
+      tracked_matches = tracked_matches + 1
+    end
+  end
+  call check(tracked_matches = 1 & tracked_source > 0 & tracked_confirmation > 0, "retask witness did not identify its exact authored source and confirmation")
+  do copy_index = 1 to jsoncount(transport, "copies")
+    if (jsonget(transport, "copies[" || copy_index || "].message") as .int) = tracked_confirmation & jsonget(transport, "copies[" || copy_index || "].holder") = "19" then tracked_copy = copy_index
+  end
+  call check(tracked_copy > 0, "retask witness receipt was not in the returning ship's custody")
+  /* The delivered retask cancels an empty return leg after existing cargo
+   * completes, rather than reviving the former automatic home return. */
+  call check(replayed.commander_order(1, 19, "hold", 1, "End continuing messenger duty and hold locally") > 0, "normal delivered courier retask was refused")
+  retask_trace = ""
+  do tick = 1 to 3
+    call service_tick(replayed, packet)
+    transport = replayed.observer_transport()
+    private_state = replayed.checkpoint_state()
+    do copy_index = 1 to jsoncount(transport, "copies")
+      if (jsonget(transport, "copies[" || copy_index || "].message") as .int) = tracked_confirmation then
+        retask_trace = retask_trace || " tick " || replayed.tick() || " due " || jsonget(private_state, "_c_due[" || copy_index || "]") || " " || jsonget(transport, "copies[" || copy_index || "]")
+    end
+  end
+  retasked = replayed.captain_input(packet)
+  call check(jsonget(retasked, "standing_plan.duty") = "hold" & jsonget(retasked, "courier_service.phase") = "" & jsonget(retasked, "courier_service.rendezvous") = "0", "delivered noncourier retask retained the continuing route")
+  call check(jsonget(replayed.captain_fallback(packet), "course") = "hold", "empty old service leg overrode the delivered hold retask")
+  confirmed = (jsonget(transport, "messages[" || tracked_source || "].sender_learned_tick") as .int) >= 0
+  if \confirmed then do
+    /* This exact receipt remains aboard after an unacknowledged local
+     * attempt. Its scheduled next-tick radio retry is a bounded obligation. */
+    receipt_copy = jsonget(transport, "copies[" || tracked_copy || "]")
+    receipt_due = jsonget(private_state, "_c_due[" || tracked_copy || "]") as .int
+    call check((jsonget(receipt_copy, "message") as .int) = tracked_confirmation & jsonget(receipt_copy, "holder") = "19" & jsonget(receipt_copy, "state") = "radio" & receipt_due = replayed.tick() + 1 & jsonget(private_state, "_p_route[" || tracked_confirmation || "]") = "2", "pending retask receipt was lost, rerouted or lacks its specific next-tick retry")
+    call check(jsonget(receipt_copy, "received_tick") = "-1" & jsonget(transport, "messages[" || tracked_confirmation || "].received_tick") = "-1" & jsonget(transport, "messages[" || tracked_source || "].sender_learned_tick") = "-1", "pending retask receipt forged delivery before its radio retry")
+    call service_tick(replayed, packet)
+    transport = replayed.observer_transport()
+    private_state = replayed.checkpoint_state()
+    retasked = replayed.captain_input(packet)
+    retask_trace = retask_trace || " tick " || replayed.tick() || " " || jsonget(transport, "copies[" || tracked_copy || "]")
+    confirmed = replayed.tick() = receipt_due & (jsonget(transport, "messages[" || tracked_source || "].sender_learned_tick") as .int) = receipt_due & (jsonget(transport, "messages[" || tracked_confirmation || "].received_tick") as .int) = receipt_due & jsonget(transport, "copies[" || tracked_copy || "].state") = "delivered"
+    call check(jsonget(retasked, "standing_plan.duty") = "hold" & jsonget(retasked, "courier_service.phase") = "" & jsonget(retasked, "courier_service.rendezvous") = "0" & jsonget(replayed.captain_fallback(packet), "course") = "hold", "receipt retry revived cancelled courier service or automatic return")
+  end
+  if \confirmed then do
+    say "RETASK SOURCE |" jsonget(transport, "messages[" || tracked_source || "]")
+    say "RETASK RECEIPT |" jsonget(transport, "messages[" || tracked_confirmation || "]") "route" jsonget(private_state, "_p_route[" || tracked_confirmation || "]")
+    say "RETASK TRACE |" retask_trace
+    say "RETASK LOCAL | tick" replayed.tick() "system" jsonget(retasked, "system") "zone" jsonget(retasked, "zone") "goal" jsonget(retasked, "courier_destination") "phase" jsonget(retasked, "courier_service.phase") "flagship" jsonget(replayed.commander_input(1), "system") "commander available" jsonget(replayed.commander_input(1), "available")
+  end
+  call check(confirmed, "retasking dropped the returning delivery confirmation")
+  /* An actual old-format image omits all five optional arrays. Loading it
+   * over a used owner must clear old local service state unconditionally. */
+  old_game = create_frontier_campaign(changed)
+  call check(old_game.configure_contacts(mapping(old_game.contact_count())) = 1, "old service checkpoint setup failed")
+  old_state = old_game.checkpoint_state()
+  old_state = changestr(',"_communications_policy":0', old_state, "")
+  fields = "_courier_rendezvous _courier_service _courier_service_tick _last_material_report _p_report_class"
+  field = .string
+  do copy_index = 1 to words(fields)
+    field = word(fields, copy_index)
+    old_state = changestr(',"' || field || '":' || jsonget(old_state, field), old_state, "")
+  end
+  call check(replayed.checkpoint_restore(old_state) = 1 & replayed.enable_communications_policy() = 1, "used owner refused an old-format service checkpoint")
+  cleared = replayed.captain_input(packet)
+  call check(jsonget(cleared, "courier_service.rendezvous") = "0" & jsonget(cleared, "courier_service.phase") = "" & jsoncount(replayed.checkpoint_state(), "_p_report_class") = 0, "old checkpoint retained local service or packet class state from its prior owner")
+  call check(game.captain_report(1, "SECOND FIELD EVIDENCE", "Next witnessed local report", "routine") > 0, "second captain report could not be authored")
+  call service_tick(game, packet)
+  call service_tick(game, packet)
+  receipt = report_id(game, "SECOND FIELD EVIDENCE")
+  call check(receipt > 0, "second captain report never reached its commodore")
+  call check(game.commander_aggregate(1, '[' || receipt || ']', "SECOND DISPATCH TO HQ", "routine") > 0, "second source-preserving forward was refused")
+  second_delivered = 0
+  do tick = 1 to 60
+    call service_tick(game, packet)
+    if pos("SECOND DISPATCH TO HQ", game.staff_input(1)) > 0 then do
+      second_delivered = 1
+      leave
+    end
+  end
+  call check(second_delivered, "returned courier never carried a second dispatch")
+  return
+
+/* This scout is already ready for both one-fuel legs at the home outer zone.
+ * Its first return cargo must not suppress the next-tick confirmation load. */
+scout_collection_witness: procedure = .void
+  arg manifest = .string
+  hull = jsonget(manifest, "hulls[13]")
+  scout = changestr('"role":"packet"', hull, '"role":"scout"')
+  game = create_frontier_campaign(changestr(hull, manifest, scout))
+  call check(game.configure_contacts(mapping(game.contact_count())) = 1, "ready scout contact setup failed")
+  call check(game.enable_urgent_courier() = 1 & game.enable_home_port_policy() = 1 & game.enable_communications_policy() = 1, "ready scout policies unavailable")
+  courier = game.ship_slot(19)
+  call check(game.captain_report(1, "READY SCOUT SOURCE", "Own dated field observation") > 0, "ready scout source authoring failed")
+  call service_tick(game, courier, 1)
+  call service_tick(game, courier, 1)
+  source = report_id(game, "READY SCOUT SOURCE")
+  call check(source > 0 & game.commander_aggregate(1, '[' || source || ']', "READY SCOUT DELIVERY") > 0, "ready scout source-preserving forward failed")
+  ready = 0; held_field = 0; blocked = 0; collected = 0; departed = 0
+  local = .string; tick = .int; index = .int
+  do tick = 1 to 24
+    call service_tick(game, courier, 1)
+    local = game.captain_input(courier)
+    if ready = 0 & jsonget(local, "system") = "1" & jsonget(local, "courier_service.phase") = "collect" then do
+      ready = jsonget(local, "courier_service.ready_tick") as .int
+      if \(ready = game.tick() + 2 & jsonget(local, "zone") = "3" & (jsonget(local, "fuel") as .int) >= 2) then do
+        say "SCOUT READY | tick" game.tick() "role" jsonget(local, "role") "system" jsonget(local, "system") "zone" jsonget(local, "zone") "fuel" jsonget(local, "fuel") "endurance" jsonget(local, "endurance") "damage" jsonget(local, "damage") "phase" jsonget(local, "courier_service.phase") "goal" jsonget(local, "courier_destination") "ready_tick" ready "reason" jsonget(local, "courier_service.waiting_reason")
+      end
+      call check(ready = game.tick() + 2 & jsonget(local, "zone") = "3" & (jsonget(local, "fuel") as .int) >= 2, "scout collection did not begin already ready for both legs")
+    end
+    if ready > 0 & game.tick() < ready then do
+      call check(jsonget(local, "courier_service.phase") = "collect" & (jsonget(local, "courier_service.ready_tick") as .int) = ready & jsonget(local, "jump_left") = "0", "route adoption or handover erased an unexpired collection deadline")
+      call check(jsonget(game.courier_duty_feedback(courier, "jump", 2), "code") = "SC_COURIER_COLLECT", "ready scout could bypass collection through a legal jump")
+      blocked = 1
+      if jsonget(local, "courier_destination") = "2" & jsoncount(local, "held_packets") > 0 then held_field = 1
+    end
+    if jsonget(local, "system") = "1" then do index = 1 to jsoncount(local, "held_packets")
+      if jsonget(local, "held_packets[" || index || "].kind") = "confirmation" & jsonget(local, "held_packets[" || index || "].from_officer") = "headquarters-1" then collected = 1
+    end
+    if ready > 0 & jsonget(local, "system") = "1" & jsonget(local, "jump_left") \= "0" then do
+      call check(game.tick() >= ready & collected, "ready scout departed before compatible confirmation custody")
+      departed = 1
+      leave
+    end
+  end
+  call check(ready > 0 & held_field & blocked & collected & departed, "ready scout did not hold through its finite collection window and then resume")
+  return
+
+service_tick: procedure = .void
+  arg expose game = .frontier_campaign, packet = .int, hold_outer_delivery = 0
+  call check(game.prepare_tick() = 1, "courier service tick did not prepare")
+  /* The ready scout's captain may wait at the outer zone while the already
+   * addressed local radio copy finishes; this establishes a real jump-ready
+   * collection opportunity without changing position or packet custody. */
+  if hold_outer_delivery then do
+    courier_local = game.captain_input(packet)
+    if jsonget(courier_local, "system") = "1" & jsonget(courier_local, "zone") = "3" & jsonget(courier_local, "jump_left") = "0" & jsonget(courier_local, "courier_destination") = "1" & jsonget(courier_local, "courier_service.phase") = "carrying" then
+      call check(game.captain_action(packet, "hold", "scan", 0, 0, "Wait at the outer rendezvous for local delivery to complete") = 1, "ready scout could not lawfully wait for its local delivery")
+  end
+  do ship = 1 to jsoncount(game.truth(), "ships")
+    if ship = packet then iterate
+    local = game.captain_input(ship)
+    if jsonget(local, "jump_left") \= "0" then iterate
+    posture = "quiet"
+    if ship = 1 then posture = "scan"
+    course = "hold"
+    if ship \= 1 & (jsonget(local, "zone") as .int) < 3 then course = "outward"
+    admitted = game.captain_action(ship, course, posture, 0, 0, "Keep idle ships clear of the service port")
+    if admitted \= 1 then do
+      say "SERVICE ACTION | tick" game.tick() "slot" ship "hull" jsonget(local, "id") "course" course "posture" posture
+      say "SERVICE FEEDBACK |" game.captain_action_feedback(ship, course, posture, 0, 0, "Keep idle ships clear of the service port")
+    end
+    call check(admitted = 1, "service witness action refused")
+  end
+  call check(game.resolve_tick() = 1, "courier service tick did not close")
+  return
+
+report_id: procedure = .int
+  arg game = .frontier_campaign, text = .string
+  inbox = jsonget(game.commander_input(1), "messages")
+  do index = 1 to jsoncount(inbox, "")
+    if jsonget(inbox, index || ".text") = text then return jsonget(inbox, index || ".id") as .int
+  end
+  return 0
 
 mapping: procedure = .string
   arg count = .int

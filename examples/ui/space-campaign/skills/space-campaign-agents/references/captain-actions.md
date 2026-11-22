@@ -1,5 +1,9 @@
 # Captain action contract, version 2
 
+**Scope: the older First Prospect prototype.** The current Three Claims action
+schemas are in the [campaign contract](../../../README.md); its continuing
+courier doctrine is in [dispatch-service.md](dispatch-service.md).
+
 The referee assigns the acting ship. A model never supplies a different ship
 identity. Choose one `course` and one `posture` per decision tick, with a short
 `reason` (1 to 240 characters):

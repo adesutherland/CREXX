@@ -1,5 +1,9 @@
 # Standing orders for The First Prospect (proposed SO1)
 
+This is a proposal for the older prototype, not the current Three Claims order
+syntax. Current orders use the [campaign contract](../../../README.md) and the
+[dispatch-service standing practices](dispatch-service.md).
+
 A standing order is a durable mission from a commodore to one ship. It reaches
 the captain through the ordinary order route and takes effect only when
 delivered. A later delivered order replaces it. A pending order does not change

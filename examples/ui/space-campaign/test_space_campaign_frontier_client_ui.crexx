@@ -1,6 +1,8 @@
 /* The semantic UI remains usable while its server request is outstanding. */
 options levelg
 namespace space_campaign_frontier_client_ui_test
+import rxfnsb
+import rxjson
 import ui_contract
 import space_campaign_frontier_client
 import space_campaign_frontier_staff_client
@@ -11,6 +13,19 @@ staff = .frontier_staff_client(client)
 staff_prompt = staff.make_prompt('[]')
 call check(pos("Staff charter: maintain the commander's", staff_prompt) > 0, "client staff prompt omitted the command charter")
 call check(pos("only the commander may approve dispatch", staff_prompt) > 0, "client staff charter granted current dispatch authority")
+call check(pos("routine bundles within 12 ticks of local receipt", staff_prompt) > 0 & pos("finite home refit and fuel for both legs", staff_prompt) > 0, "actual staff prompt omitted continuing communications doctrine")
+call check(pos("A queued report is not loaded cargo", staff_prompt) > 0 & pos("without inventing remote readiness", staff_prompt) > 0, "staff prompt conflated custody or disclosed remote readiness")
+exact_proposal = '{"id":7,"revision":2,"intent":"EXACT-REVISION-PROPOSAL-' || copies("P", 5900) || '"}'
+current_question = "CURRENT-COMMANDER-QUESTION: assess the received report and preserve the approved proposal."
+large_briefing = '{"tick":19,"diary":[' || jsonquote(copies("B", 30000)) || ']}'
+bounded_prompt = frontier_staff_initial_prompt(staff_prompt || " Exact current proposal: " || exact_proposal, large_briefing, '{"entries":[{"text":' || jsonquote(copies("C", 6000)) || '}]}', current_question)
+call check(length(bounded_prompt) > 0 & length(bounded_prompt) <= 120832, "initial context consumed its reserved history-result capacity")
+call check(pos(exact_proposal, bounded_prompt) > 0 & pos(current_question, bounded_prompt) > 0, "initial briefing budget dropped the exact proposal or current question")
+call check(pos('"history_index"', bounded_prompt) > 0 & pos('"history_page"', bounded_prompt) > 0 & pos(copies("B", 500), bounded_prompt) = 0, "historical bodies were not indexed separately from current evidence")
+expanded_fact = copies("X", 23000)
+expanded_prompt = frontier_staff_initial_prompt("Charter", '{"home_traffic":[{"ship":3,"status":' || jsonquote(expanded_fact) || '}]}', '{}', current_question)
+call check(length(expanded_prompt) > 22528 & length(expanded_prompt) <= 120832 & pos(expanded_fact, expanded_prompt) > 0 & pos(current_question, expanded_prompt) > 0, "expanded window refused or clipped mandatory current evidence above the former limit")
+call check(frontier_staff_initial_prompt("Charter", '{"home_traffic":[{"ship":3,"status":' || jsonquote(copies("X", 123000)) || '}]}', '{}', current_question) = "", "oversized mandatory current evidence was silently clipped")
 feature = .frontier_client_feature(client, staff)
 ready = feature.update(.uimessage("ui.ready", .uipayload()))
 seen_clock = 0; seen_request = 0

@@ -43,6 +43,12 @@ do forever
     iterate
   end
   view = jsonget(reply, "result")
+  /* Paid commander work waits for the authoritative closed boundary. The
+   * initial external-HQ opening is already closed and remains eligible. */
+  if jsontype(view, "clock.resolving") \= "boolean" | jsonget(view, "clock.resolving") \= "false" then do
+    delay = rxplatform..sleep(1000)
+    iterate
+  end
   tick = jsonget(view, "tick") as .int
   reports = jsoncount(view, "briefing.received_reports")
   if jsonget(view, "briefing.outcome") \= "" then leave
@@ -118,6 +124,7 @@ league_decision: procedure = .int
   if jsonget(chat_reply, "status") \= "ok" then return league_problem("private command history")
   instruction_prompt = "You command the League in The Three Claims. Use only this side briefing and its dated evidence. Command charter: set campaign priorities, allocate scarce ships and supplies, keep a reasoned reserve, and delegate local tactics to commodores. Dispose of material reports by acting, inquiring, supporting or explicitly withholding action for an operational reason. Continue the strategy visible in your private orders and staff conversation; change it when new evidence warrants. A sent order does not prove arrival. Decide what question or instruction to give your staff now. Return one JSON object with instruction (1-512 characters) and brief reason. Preserve your forces while contesting Union catalyst production and transport. Do not claim current remote positions from old reports. Side briefing: " || substr(briefing, 1, min(24000, length(briefing)))
   instruction_prompt = instruction_prompt || " Recent side-private command conversation: " || left(jsonget(chat_reply, "result"), 5000)
+  instruction_prompt = instruction_prompt || " Standing communications duty: use existing order objectives to allocate messenger capacity and a locally known collection rendezvous, require source-linked material news now or after one operational tick, and routine bundles within 12 ticks of local receipt. Couriers collect, carry, deliver, refit and fuel for both legs from finite home stocks, collect ready replies and confirmations, then return to that rendezvous unless a delivered retask changes it. Separate queued, loaded, departed, delivered and confirmed evidence. Silence is not proof of loss; explain messenger or fuel limitations and arrange the next opportunity without inventing remote readiness."
   if jsonget(view, "tick") = "0" & jsoncount(briefing, "sent_orders") = 0 then instruction_prompt = instruction_prompt || " Opening duty: request immediate, dispatchable orders for both League squadrons before advancing time. Delegate local tactics and require arrival and enemy-contact reports."
   answer = league_json(league_model(provider, model, timeout_ms, instruction_prompt))
   if answer = "" then return league_problem("commander instruction format or provider")

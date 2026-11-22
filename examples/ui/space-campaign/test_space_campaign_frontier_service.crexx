@@ -7,6 +7,20 @@ import rxid
 import rxfs
 import space_campaign_frontier_control
 import space_campaign_frontier_service
+import space_campaign_frontier_coordinator
+import space_campaign_frontier_reports
+import space_campaign_frontier_store
+
+/* The actual service reply constructor must retain nested values and escaped
+ * control characters while fitting its one-physical-line transport. */
+wire_text = "line" || '0A0D09'x || '"' || '5C'x
+pretty_result = '{' || '0D0A'x || '"entries": [' || '0A'x || '{"text":' || jsonquote(wire_text) || '}' || '0A'x || ']}'
+pretty_reply = frontier_wire_reply(pretty_result, "pretty-result")
+call check(jsonvalid(pretty_reply) = 1 & pos('0A'x, pretty_reply) = 0 & pos('0D'x, pretty_reply) = 0, "service reply retained physical JSON framing breaks")
+call check(jsonget(pretty_reply, "result.entries[1].text") = wire_text & jsonget(pretty_reply, "command_id") = "pretty-result", "service reply changed nested or escaped JSON content")
+invalid_result = '{"text":"before' || '0A'x || 'after"}'
+invalid_reply = frontier_wire_reply(invalid_result, "invalid-result")
+call check(jsonvalid(invalid_reply) = 1 & jsonget(invalid_reply, "status") = "error" & jsonget(invalid_reply, "result.error") = "Invalid service result.", "service silently repaired an invalid literal JSON newline")
 
 base = getenv("TMPDIR")
 if base = "" then base = "."
@@ -24,6 +38,13 @@ call check(jsontype(union, "result.clock.resolving") = "boolean" & jsontype(unio
 call check(jsonget(league, "result.clock.resolving") = "false" & jsonget(league, "result.clock.queued_steps") = "0", "other side clock progress was not masked")
 call check(jsonget(service.handle(packet("wrong-token", "snapshot", "", '{}')), "status") = "error", "invalid credentials reached a projection")
 call check(jsonget(service.handle(packet(union_token, "snapshot", "", '{"side":2}')), "status") = "error", "client selected its own side")
+call check(jsonget(service.handle(packet(union_token, "alerts.page", "", '{"limit":0}')), "status") = "error", "zero alert page limit was accepted")
+call check(jsonget(service.handle(packet(union_token, "alerts.page", "", '{"limit":33}')), "status") = "error", "oversized alert page limit was accepted")
+call check(jsonget(service.handle(packet(union_token, "alerts.page", "", '{"before":-1}')), "status") = "error", "negative alert cursor was accepted")
+call check(jsonget(service.handle(packet(union_token, "alerts.page", "", '{"before":1.5}')), "status") = "error", "fractional alert cursor was accepted")
+call check(jsonget(service.handle(packet(union_token, "alerts.page", "", '{"side":2}')), "status") = "error", "alert read accepted a forged side")
+call check(jsonget(service.handle(packet(union_token, "alerts.page", "", '{"post":"hq-2"}')), "status") = "error", "alert read accepted a forged post")
+call check(jsonget(service.handle(packet(union_token, "alerts.page", "", '{"role":2}')), "status") = "error", "alert read accepted a forged role")
 chat = '{"kind":"player","text":"PRIVATE-UNION-QUESTION","reply_to":0}'
 first = service.handle(packet(union_token, "chat.append", "chat-1", chat))
 call check(jsonget(first, "result.id") = "1" & jsonget(first, "result.tick") = "0", "chat did not receive a stable dated identity")
@@ -91,6 +112,7 @@ call check(jsonget(clock, "result.clock.queued_steps") = "0", "multiplayer expos
 refusal = paced.handle(packet(union_token, "clock.pause", "pause-1", '{"revision":1}'))
 call check(jsonget(refusal, "status") = "error", "multiplayer client paused authoritative clock")
 call check(paced.close() = 1, "paced fixture did not close")
+call older_alert_page(base, union_token, league_token)
 partial_path = base || "/crexx-client-partial-" || rxid..uuid4()
 partial = .frontier_service(partial_path, "invalid-mode", union_token, league_token)
 call check(\partial.ready(), "invalid mode unexpectedly opened a service")
@@ -101,6 +123,50 @@ call check(rxfs..delete(path) = 0, "service save cleanup failed")
 rc = rxfs..delete(path || ".lock")
 say "PASS: side-bound service, durable receipts, private chat and reconnect"
 exit 0
+
+/* Trusted checkpoint input isolates protocol paging from the separately
+ * tested physical delivery chain. Only alert1 remains unacknowledged behind
+ * the eight newer, acknowledged entries in the ordinary snapshot. */
+older_alert_page: procedure = .void
+  arg base = .string, union_token = .string, league_token = .string
+  seed = .frontier_coordinator(0, "")
+  call check(seed.configure_client_mode("single-player-turnbased") = 1 & seed.begin_turn() = 1, "alert seed could not begin its closed fixture turn")
+  do decision = 1 to 32
+    if \seed.resolving() then leave
+    request = seed.next_request()
+    call check(request \= "", "alert seed lost its due officer")
+    call check(seed.fallback_decision(jsonget(request, "ticket") as .int, jsonget(request, "attempt") as .int, "Close the alert paging fixture") = 1, "alert seed fallback refused")
+  end
+  call check(\seed.resolving() & seed.checkpoint_ready(), "alert seed did not reach a checkpoint boundary")
+  book = .frontier_report_ledger()
+  do index = 1 to 9
+    receipt = '{"post":"hq-1","officer_id":"headquarters-1","packet":{"id":' || index || ',"id_scope":"post","receipt_post":1,"from":3,"kind":"aggregate","author_officer":"commodore-1","observed_tick":0,"dispatched_tick":0,"received_tick":1,"text":"Dated alert source ' || index || '","report_sources":[]},"attention":"critical","attention_reason":"Explicit received evidence"}'
+    call check(book.ingest('[' || receipt || ']') = 1, "trusted alert receipt was refused")
+    if index > 1 then call check(book.acknowledge("hq-1", "headquarters-1", index, 1, 1) = 1, "newer alert setup acknowledgement refused")
+  end
+  state = seed.checkpoint_state()
+  state = changestr('"reports":' || jsonget(state, "reports"), state, '"reports":' || book.checkpoint_state())
+  path = base || "/crexx-client-alert-page-" || rxid..uuid4()
+  store = .frontier_journal_store(path)
+  loaded = store.load()
+  call check(jsonget(loaded, "status") = "ready" & store.append(1, jsonget(seed.journal_record(), "entries")) = 1, "alert checkpoint journal setup failed")
+  checkpoint = '{"schema":"SC-CHECKPOINT-1","count":' || seed.journal_count() || ',"sequence":1,"tick":' || seed.tick() || ',"init":' || seed.journal_entry(1) || ',"anchor":' || seed.journal_entry(seed.journal_count()) || ',"state":' || state || '}'
+  call check(store.write_checkpoint(checkpoint) = 1 & store.close() = 1, "alert checkpoint setup failed")
+  service = .frontier_service(path, "single-player-turnbased", union_token, league_token)
+  call check(service.ready(), "alert checkpoint service could not open")
+  alert_snapshot = service.handle(packet(union_token, "snapshot", "", '{}'))
+  call check(jsonget(alert_snapshot, "result.alerts.total") = "9" & jsoncount(alert_snapshot, "result.alerts.alerts") = 8 & jsonget(alert_snapshot, "result.alerts.first") = "2", "ordinary snapshot did not retain its bounded latest-eight contract")
+  page = service.handle(packet(union_token, "alerts.page", "", '{"before":2,"limit":8}'))
+  call check(jsonget(page, "result.post") = "hq-1" & jsoncount(page, "result.alerts") = 1 & jsonget(page, "result.alerts[1].id") = "1" & jsonget(page, "result.alerts[1].acknowledged") = "false" & jsonget(page, "result.next_before") = "0", "older pending alert remained hidden behind acknowledged recent alerts")
+  other = service.handle(packet(league_token, "alerts.page", "", '{"before":2,"limit":8}'))
+  call check(jsonget(other, "result.post") = "hq-2" & jsonget(other, "result.total") = "0" & pos("Dated alert source", other) = 0, "older alert page escaped its authenticated side")
+  call check(service.handle(packet(union_token, "snapshot", "", '{}')) = alert_snapshot, "read-only alert paging changed the clock or projection")
+  ack = service.handle(packet(union_token, "alerts.ack", "older-visible-alert", '{"id":1,"revision":1}'))
+  call check(jsonget(ack, "status") = "ok", "visible older alert could not be acknowledged")
+  call check(service.close() = 1, "alert paging service did not close")
+  call check(rxfs..delete(path) = 0 & rxfs..delete(path || ".checkpoint") = 0, "alert paging fixture cleanup failed")
+  rc = rxfs..delete(path || ".lock")
+  return
 
 packet: procedure = .string
   arg token = .string, kind = .string, id = .string, payload = .string

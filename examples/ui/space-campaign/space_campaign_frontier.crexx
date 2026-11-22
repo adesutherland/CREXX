@@ -247,6 +247,7 @@ frontier_campaign: class
   _directive_error = .string
   _urgent_courier_policy = .int
   _home_port_policy = .int
+  _communications_policy = .int
   _contacts_configured = .int
   _contact_handle = .int[]
   _known_enemy = .string[]
@@ -293,6 +294,9 @@ frontier_campaign: class
   _override = .int[]
   _courier_destination = .int[]
   _courier_pause = .int[]
+  _courier_rendezvous = .int[]
+  _courier_service = .string[]
+  _courier_service_tick = .int[]
   _squad_name = .string[]
   _commander = .string[]
   _squad_mission = .string[]
@@ -330,6 +334,7 @@ frontier_campaign: class
   _home_visible = .string[]
   _home_pending = .string[]
   _last_report = .string[]
+  _last_material_report = .string[]
   _packet_count = .int
   _author_officers = .string[]
   _author_count = .int[]
@@ -378,6 +383,7 @@ frontier_campaign: class
   _p_reports = .string[]
   _p_attention = .string[]
   _p_attention_reason = .string[]
+  _p_report_class = .string[]
   _p_observed = .int[]
   _p_sent = .int[]
   _p_received = .int[]
@@ -495,6 +501,7 @@ frontier_campaign: class
     end
     _prepared = 0
     _urgent_courier_policy = 0
+    _communications_policy = 0
     _contacts_configured = 0
     _packet_count = 0
     _copy_count = 0; _leg_count = 0; _knowledge_count = 0
@@ -553,7 +560,7 @@ frontier_campaign: class
         _standing_plan[ship] = '{}'
         _course[ship] = "hold"; _posture[ship] = "scan"
         _action_destination[ship] = 0; _target[ship] = 0; _override[ship] = 0
-        _courier_destination[ship] = 0; _courier_pause[ship] = 0; _survey_progress[ship] = 0; _raid_progress[ship] = 0
+        _courier_destination[ship] = 0; _courier_pause[ship] = 0; _courier_rendezvous[ship] = 0; _courier_service[ship] = ""; _courier_service_tick[ship] = 0; _last_material_report[ship] = ""; _survey_progress[ship] = 0; _raid_progress[ship] = 0
         _last_report[ship] = ""
         if offset = 1 then do
           _role[ship] = "flagship"; _ammo[ship] = 6
@@ -850,7 +857,7 @@ frontier_campaign: class
       _local_continuation[ship] = ""; _last_report[ship] = ""; _home_pending[ship] = ""
       _jump[ship] = 0; _jump_to[ship] = 0; _wait[ship] = 0; _refit[ship] = 0; _returning[ship] = 0
       _override[ship] = 0; _course[ship] = "hold"; _posture[ship] = "scan"; _target[ship] = 0; _action_destination[ship] = 0
-      _courier_destination[ship] = 0; _courier_pause[ship] = 0; _survey_progress[ship] = 0; _raid_progress[ship] = 0
+      _courier_destination[ship] = 0; _courier_pause[ship] = 0; _courier_rendezvous[ship] = 0; _courier_service[ship] = ""; _courier_service_tick[ship] = 0; _last_material_report[ship] = ""; _survey_progress[ship] = 0; _raid_progress[ship] = 0
       if ship > _ship_count then do
         _damage[ship] = 3; _side[ship] = 0; _squadron[ship] = 0; iterate
       end
@@ -1322,6 +1329,7 @@ frontier_campaign: class
     result = result || ',"source_report_id":' || _p_source[record] || ',"observation":' || _p_observation[record]
     result = result || ',"command":' || _p_command[record]
     result = result || ',"report_sources":' || _p_reports[record] || ',"attention":' || jsonquote(_p_attention[record]) || ',"attention_reason":' || jsonquote(_p_attention_reason[record])
+    if _p_report_class[record] \= "" then result = result || ',"report_class":' || jsonquote(_p_report_class[record])
     return result || '}'
 
   inbox: method = .string
@@ -1854,6 +1862,7 @@ frontier_campaign: class
     result = result || ',"contacts":' || contacts(ship) || ',"site":' || site_record(ship + 6, _system[ship]) || ',"local_site":' || local_site(ship)
     result = result || ',"systems":' || systems() || ',"routes":' || routes() || ',"courier_destination":' || system_id(_courier_destination[ship]) || ',"held_packets":' || held_copies(ship, ship + 6)
     result = result || ',"available":' || available(ship + 6) || ',"addresses":' || address_directory(ship + 6) || ',"packet_activity":' || packet_activity(ship + 6)
+    if _communications_policy then result = result || ',"courier_service":' || courier_service_view(ship)
     result = result || ',"standing_plan":' || _standing_plan[ship] || ',"order_handling":' || local_order_handling(ship + 6)
     return result || ',"messages":' || inbox(ship + 6, 0) || ',"outbox":' || outbox(ship + 6) || ',"diary":' || diary(ship + 6) || '}'
 
@@ -1866,11 +1875,15 @@ frontier_campaign: class
     return ""
 
   new_packet: method = .int
-    arg sender = .int, recipient = .int, kind = .string, body = .string, reason = .string, mission = .string, destination = .int, route = .int, observation_text = .string, observed = .int, source = .int, manual = 0, author_officer = "", recipient_officer = "", command = "{}", reports = "[]", attention = "routine", attention_reason = "", office_message = 0
+    arg sender = .int, recipient = .int, kind = .string, body = .string, reason = .string, mission = .string, destination = .int, route = .int, observation_text = .string, observed = .int, source = .int, manual = 0, author_officer = "", recipient_officer = "", command = "{}", reports = "[]", attention = "routine", attention_reason = "", office_message = 0, report_class = ""
     if \_contacts_configured | (_horizon > 0 & _tick >= _horizon & \_prepared) then return -1
     if body = "" | length(body) > 160 | reason = "" | length(reason) > 240 then return -1
     if sender < 1 | sender > role_limit() | recipient < 1 | recipient > role_limit() | route < 1 | route > _system_count then return -1
     if attention \= "routine" & attention \= "action_required" & attention \= "critical" then return -1
+    if _communications_policy & kind = "captain_report" then do
+      if report_class = "" then report_class = "material"
+    end
+    if _communications_policy & report_class \= "" & report_class \= "material" & report_class \= "routine" then return -1
     if length(attention_reason) > 240 | length(reports) > 32768 | jsontype(reports, "") \= "array" then return -1
     if attention_reason = "" then attention_reason = "Authored traffic classification"
     _packet_count = _packet_count + 1
@@ -1916,6 +1929,8 @@ frontier_campaign: class
     _p_observation[record] = observation_text; _p_observed[record] = observed
     _p_command[record] = command
     _p_reports[record] = reports; _p_attention[record] = attention; _p_attention_reason[record] = attention_reason
+    _p_report_class[record] = ""
+    if _communications_policy then _p_report_class[record] = report_class
     _p_sent[record] = -1; _p_received[record] = -1; _p_inbox[record] = 0
     _p_receipt_post[record] = 0; _p_post_inbox[record] = 0
     _p_source[record] = source
@@ -2049,12 +2064,13 @@ frontier_campaign: class
     return _directive_error
 
   captain_report: method = .int
-    arg ship = .int, body = .string, reason = .string, attention = "routine", attention_reason = ""
+    arg ship = .int, body = .string, reason = .string, attention = "routine", attention_reason = "", report_class = "material"
     if ship < 1 | ship > _ship_count then return -1
+    if _communications_policy & report_class \= "material" & report_class \= "routine" then return -1
     if \available(ship + 6) then return -1
     squad = _squadron[ship]
     route = _destination[ship]
-    record = new_packet(ship + 6, squad + 2, "captain_report", body, reason, "", 0, route, observation(ship), _tick, 0, 0, "", "", "{}", "[]", attention, attention_reason)
+    record = new_packet(ship + 6, squad + 2, "captain_report", body, reason, "", 0, route, observation(ship), _tick, 0, 0, "", "", "{}", "[]", attention, attention_reason, 0, report_class)
     if record < 0 then return -1
     return _p_id[record]
 
@@ -2077,6 +2093,8 @@ frontier_campaign: class
     count = jsoncount(source_ids, "")
     if count < 1 | count > 32 then return -1
     originals = '['; observed = 0; first_source = 0; seen = .int[]
+    report_class = ""
+    if _communications_policy then report_class = "routine"
     do index = 1 to count
       value = jsonget(source_ids, index || "")
       if jsontype(source_ids, index || "") \= "number" | length(value) > 10 | verify(value, "0123456789") \= 0 then return -1
@@ -2090,12 +2108,17 @@ frontier_campaign: class
         if _p_receipt_post[record] = squad + 2 & _p_post_inbox[record] = source_id & wordpos(_p_kind[record], "captain_report hq_report") > 0 & _p_status[record] = "delivered" then source = record
       end
       if source = 0 then return -1
+      if _communications_policy then do
+        if _p_report_class[source] = "material" then report_class = "material"
+        else if _p_report_class[source] \= "routine" & report_class \= "material" then report_class = ""
+      end
       if index > 1 then originals = originals || ','
       originals = originals || '{"source_post":"formation-' || squad || '","source_report_id":' || source_id || ',"report":' || packet_record(source, squad + 2) || '}'
       observed = max(observed, _p_observed[source])
       if first_source = 0 then first_source = source
       source_damage = 0
       if jsontype(_p_observation[source], "damage") = "number" then source_damage = jsonget(_p_observation[source], "damage") as .int
+      if _communications_policy & _p_report_class[source] = "routine" then source_damage = 0
       if _p_attention[source] = "critical" | source_damage >= 2 then attention = "critical"
       else if attention = "routine" & (_p_attention[source] = "action_required" | source_damage > 0) then attention = "action_required"
     end
@@ -2103,7 +2126,7 @@ frontier_campaign: class
     /* Reserve 2048 bytes for the bounded generated envelope and receipt fields. */
     if length(originals) > 30720 then return -1
     side = role_side(squad + 2)
-    record = new_packet(squad + 2, side, kind, body, "Explicitly forwarded received reports", "", 0, home_slot(side), '{}', observed, seen[1], 0, "", "", "{}", originals, attention, "Structured attention of enclosed delivered reports")
+    record = new_packet(squad + 2, side, kind, body, "Explicitly forwarded received reports", "", 0, home_slot(side), '{}', observed, seen[1], 0, "", "", "{}", originals, attention, "Structured attention of enclosed delivered reports", 0, report_class)
     if record < 0 then return -1
     _e_parent[_p_event[record] - _event_rows_base] = _p_receipt[first_source]
     return _p_id[record]
@@ -2114,6 +2137,10 @@ frontier_campaign: class
 
   enable_home_port_policy: method = .int
     _home_port_policy = 1
+    return 1
+
+  enable_communications_policy: method = .int
+    _communications_policy = 1
     return 1
 
   hq_inbox: method = .string
@@ -2412,6 +2439,18 @@ frontier_campaign: class
   courier_duty_feedback: method = .string
     arg ship = .int, course = .string, destination = .int
     if ship < 1 | ship > _ship_count then return '{}'
+    if _communications_policy & _courier_rendezvous[ship] > 0 then do
+      if _system[ship] = home_slot(_side[ship]) & (_fuel[ship] < 2 * jump_fuel_cost(ship) | _damage[ship] > 0 | _endurance[ship] <= 8) then do
+        expected = "hold"
+        if _zone[ship] > 1 then expected = "inward"
+        if course \= expected then return frontier_action_feedback("tactical", "SC_COURIER_REFIT", "Continuing courier service needs own-home refit and fuel for both legs. Move inward to the port, then hold while finite supplies are taken on; inward movement uses no jump fuel.")
+        return '{}'
+      end
+      if _courier_service[ship] = "collect" & (_courier_destination[ship] = 0 | _tick < _courier_service_tick[ship] + 2) then do
+        if course \= "hold" then return frontier_action_feedback("tactical", "SC_COURIER_COLLECT", "Collect compatible ready replies and confirmations through the next-tick handover before departing. The continuing route resumes at the next local service opportunity.")
+        return '{}'
+      end
+    end
     if wordpos(_role[ship], "scout packet") = 0 | _courier_destination[ship] = 0 then return '{}'
     if _system[ship] = _courier_destination[ship] | _jump[ship] > 0 | _damage[ship] >= 2 then return '{}'
     if _zone[ship] < 3 then do
@@ -2740,6 +2779,20 @@ frontier_campaign: class
       ship = recipient - 6
       _mission[ship] = _p_mission[record]; _destination[ship] = _p_destination[record]
       _standing_plan[ship] = _p_command[record]
+      if _communications_policy then do
+        if jsonget(_standing_plan[ship], "duty") = "courier" then do
+          rendezvous = _p_destination[record]
+          if rendezvous > 0 & rendezvous \= home_slot(_side[ship]) then _courier_rendezvous[ship] = rendezvous
+          if _courier_rendezvous[ship] > 0 & _courier_service[ship] = "" then do
+            _courier_service[ship] = "collect"; _courier_service_tick[ship] = _tick
+          end
+        end
+        else do
+          _courier_rendezvous[ship] = 0; _courier_service[ship] = ""
+          _courier_service_tick[ship] = 0; _courier_pause[ship] = 0
+          if carrier_count(ship) = 0 then _courier_destination[ship] = 0
+        end
+      end
       _returning[ship] = 0
       rc = handle_order(recipient, "provisional", "Received directive awaits local interpretation", "Continue lawful local movement and safety behavior")
     end
@@ -2794,7 +2847,86 @@ frontier_campaign: class
     call transport_knowledge(from_role, "copy_handed_over", from_data || '}', _tick, record, copy, leg)
     call transport_knowledge(courier + 6, "copy_loaded", header || ',"handle":' || _c_handle[copy] || ',"from_hull":' || ship_id(from_ship) || '}', _tick, record, copy, leg)
     _courier_destination[courier] = _p_route[record]
+    if _communications_policy & ((_role[courier] = "packet" & _effective_order[courier + 6] = 0) | jsonget(_standing_plan[courier], "duty") = "courier") then do
+      origin = role_system(from_role)
+      if origin \= home_slot(_side[courier]) then _courier_rendezvous[courier] = origin
+      else if _p_route[record] \= origin then _courier_rendezvous[courier] = _p_route[record]
+      if _courier_rendezvous[courier] > 0 then do
+        /* Loading ready cargo must not shorten collection or erase the local
+         * refit phase before service_step checks physical readiness. */
+        if _courier_service[courier] \= "refit" & (_courier_service[courier] \= "collect" | _tick >= _courier_service_tick[courier] + 2) then do
+          _courier_service[courier] = "carrying"; _courier_service_tick[courier] = _tick
+          _courier_pause[courier] = 0
+        end
+      end
+    end
     call event(courier + 6, courier, "packet_loaded", "Loaded sealed packet for system " || system_id(_p_route[record]), "Courier assignment", _p_event[record], _p_to[record])
+    return
+
+  /* Only the captain sees this live local service state. A remote headquarters
+   * learns movement or receipt through the existing dated transport record. */
+  courier_service_view: method = .string
+    arg ship = .int
+    ready = _courier_service_tick[ship] + 2
+    reason = "Continuing locally assigned message route"
+    if _courier_service[ship] = "refit" then do
+      ready = 0
+      reason = "Awaiting finite own-home refit and fuel for both legs"
+    end
+    if _courier_service[ship] = "collect" then reason = "Collecting compatible ready traffic through physical handover"
+    if _courier_rendezvous[ship] > 0 & _system[ship] = home_slot(_side[ship]) & _zone[ship] = 1 & _fuel[ship] < 2 * jump_fuel_cost(ship) & _reserve_fuel[_side[ship]] = 0 then reason = "Own port cannot currently supply round-trip fuel. Report inability and request retasking or local supply; review at the next service opportunity."
+    return '{"phase":' || jsonquote(_courier_service[ship]) || ',"rendezvous":' || system_id(_courier_rendezvous[ship]) || ',"ready_tick":' || ready || ',"routine_interval_ticks":12,"waiting_reason":' || jsonquote(reason) || '}'
+
+  /* A witnessed handover or delivered courier directive fixes the rendezvous.
+   * Never follow a remote flagship's current, unseen position. */
+  courier_service_step: method = .void
+    arg ship = .int, held_for_leg = .int
+    home = home_slot(_side[ship])
+    if _damage[ship] >= 2 | _jump[ship] > 0 then return
+    /* Other-leg cargo must not retain a destination already physically served.
+     * Pending delivery/radio copies for this leg still prevent its completion. */
+    if _courier_destination[ship] > 0 & _system[ship] = _courier_destination[ship] & held_for_leg = 0 then do
+      _courier_destination[ship] = 0
+      _courier_service[ship] = "collect"; _courier_service_tick[ship] = _tick
+      _courier_pause[ship] = 2; _returning[ship] = 0
+    end
+    if _system[ship] = home & (_fuel[ship] < 2 * jump_fuel_cost(ship) | _damage[ship] > 0 | _endurance[ship] <= 8) then do
+      _courier_service[ship] = "refit"; _courier_pause[ship] = 0; _returning[ship] = 1
+      return
+    end
+    if _courier_service[ship] = "refit" then do
+      _courier_service[ship] = "collect"; _courier_service_tick[ship] = _tick
+      _courier_pause[ship] = 2; _returning[ship] = 0
+    end
+    if _courier_service[ship] = "collect" & _tick < _courier_service_tick[ship] + 2 then do
+      _courier_pause[ship] = 1
+      return
+    end
+    if _courier_destination[ship] > 0 then do
+      phase = "return"
+      if carrier_count(ship) > 0 | held_for_leg > 0 then phase = "carrying"
+      if _courier_service[ship] \= phase then do
+        _courier_service[ship] = phase; _courier_service_tick[ship] = _tick
+      end
+      _courier_pause[ship] = 0
+      if _system[ship] = home then _returning[ship] = 0
+      return
+    end
+    if _courier_service[ship] \= "collect" then do
+      _courier_service[ship] = "collect"; _courier_service_tick[ship] = _tick
+      _courier_pause[ship] = 2; _returning[ship] = 0
+    end
+    if carrier_count(ship) > 0 then return
+    if _tick < _courier_service_tick[ship] + 2 then do
+      _courier_pause[ship] = 1
+      return
+    end
+    goal = home
+    if _system[ship] = home then goal = _courier_rendezvous[ship]
+    if goal = _system[ship] then return
+    _courier_destination[ship] = goal; _courier_pause[ship] = 0; _returning[ship] = 0
+    _courier_service[ship] = "return"; _courier_service_tick[ship] = _tick
+    call event(ship + 6, ship, "courier_service_return", "Continuing message service to system " || system_id(goal), "Return to the locally assigned rendezvous; ready traffic uses normal custody", 0, 0)
     return
 
   prepare_tick: method = .int
@@ -2887,9 +3019,11 @@ frontier_campaign: class
           if pass = 1 & _role[courier] \= "packet" then iterate
           if pass = 2 & _role[courier] \= "scout" then iterate
           if _side[courier] \= role_side(_p_from[record]) | \available(courier + 6) then iterate
+          if _communications_policy & _role[courier] = "packet" & _effective_order[courier + 6] > 0 & jsonget(_standing_plan[courier], "duty") \= "courier" then iterate
           if _system[courier] \= origin_system | _fuel[courier] < jump_fuel_cost(courier) | _returning[courier] then iterate
           if _role[courier] = "scout" & _site_flags[origin_system] & \_survey_known[(courier - 1) * 8 + origin_system] then do
-            if \_urgent_courier_policy | _p_attention[record] = "routine" then iterate
+            if _communications_policy & (_p_report_class[record] = "material" | jsonget(_standing_plan[courier], "duty") = "courier") then nop
+            else if \_urgent_courier_policy | _p_attention[record] = "routine" then iterate
           end
           if _courier_destination[courier] \= 0 & _courier_destination[courier] \= _p_route[record] then iterate
           if carrier_count(courier) >= courier_capacity(courier) then iterate
@@ -2905,8 +3039,18 @@ frontier_campaign: class
       do copy = 1 to _copy_count
         if _c_holder[copy] = courier & wordpos(_c_status[copy], "delivered lost") = 0 & _p_route[_c_message[copy]] = _courier_destination[courier] then held = held + 1
       end
+      if _communications_policy & _courier_rendezvous[courier] > 0 then do
+        call courier_service_step(courier, held)
+        iterate
+      end
       if held = 0 & _courier_destination[courier] > 0 then do
         _courier_destination[courier] = 0
+        /* A delivered retask ends the old empty service leg. Live copies
+         * retain their destination until physical delivery above completes. */
+        if _communications_policy & _effective_order[courier + 6] > 0 & jsonget(_standing_plan[courier], "duty") \= "courier" then do
+          _courier_pause[courier] = 0
+          iterate
+        end
         if _system[courier] = home_slot(_side[courier]) then do
           _courier_pause[courier] = 2; _returning[courier] = 1
         end
@@ -2971,6 +3115,7 @@ frontier_campaign: class
     end
     returning = _returning[ship] | _endurance[ship] <= 8 | _damage[ship] >= threshold | (_role[ship] = "transport" & _cargo[ship] > 0) | (_role[ship] = "auxiliary" & _supply_fuel[ship] = 0 & _supply_ammo[ship] = 0)
     needs_port = _home_port_policy & _system[ship] = home_slot(_side[ship]) & _fuel[ship] < jump_fuel_cost(ship)
+    if _communications_policy & _courier_rendezvous[ship] > 0 & _system[ship] = home_slot(_side[ship]) & (_fuel[ship] < 2 * jump_fuel_cost(ship) | _damage[ship] > 0 | _endurance[ship] <= 8) then needs_port = 1
     course = "hold"; posture = "scan"; destination = 0; target = 0
     if returning then goal = home_slot(_side[ship])
     if _courier_destination[ship] > 0 then goal = _courier_destination[ship]
@@ -3280,14 +3425,29 @@ frontier_campaign: class
     end
     return
 
+  /* Materiality uses only the reporting ship's own observed transition. Fuel
+   * quantities, cargo increments and ordinary work remain routine traffic. */
+  material_report_signature: method = .string
+    arg ship = .int
+    site = _system[ship]
+    unable = 0
+    if _courier_rendezvous[ship] > 0 & site = home_slot(_side[ship]) & _zone[ship] = 1 & _fuel[ship] < 2 * jump_fuel_cost(ship) & _reserve_fuel[_side[ship]] = 0 then unable = 1
+    return unable || "/" || site || "/" || _damage[ship] || "/" || hostile_signature(ship) || "/" || jsonget(site_record(ship + 6, site), "yield") || "/" || jsonget(local_site(ship), "mine") || "/" || jsonget(local_site(ship), "monitor_active") || "/" || _mission[ship] || "/" || _destination[ship] || "/" || (_fuel[ship] < jump_fuel_cost(ship)) || "/" || (_ammo[ship] = 0)
+
   routine_reports: method = .void
     ship = .int; site = .int; rc = .int
+    material_signature = .string
     do ship = 1 to _ship_count
       if \available(ship + 6) then iterate
       site = _system[ship]
       hostile = hostile_signature(ship)
       signature = site || "/" || _fuel[ship] || "/" || _ammo[ship] || "/" || _supply_fuel[ship] || "/" || _supply_ammo[ship] || "/" || _damage[ship] || "/" || _cargo[ship] || "/" || _rig[ship] || "/" || _kit[ship] || "/" || jsonget(site_record(ship + 6, site), "yield") || "/" || jsonget(local_site(ship), "mine") || "/" || jsonget(local_site(ship), "monitor_active") || "/" || hostile
-      if signature = _last_report[ship] & _tick % 12 \= 0 then iterate
+      if _communications_policy then do
+        material_signature = material_report_signature(ship)
+        scheduled = (_tick = ((_tick <idiv> 12) * 12))
+        if material_signature = _last_material_report[ship] & \scheduled then iterate
+      end
+      else if signature = _last_report[ship] & _tick % 12 \= 0 then iterate
       _last_report[ship] = signature
       body = _name[ship] || " status at " || system_name_at(site) || ", damage " || _damage[ship] || ", cargo " || _cargo[ship]
       if hostile \= "" then body = body || "; hostile contact observed"
@@ -3302,7 +3462,15 @@ frontier_campaign: class
       else if _damage[ship] > 0 | hostile \= "" then do
         attention = "action_required"; attention_reason = "Report observes own damage or an identified hostile contact"
       end
-      rc = captain_report(ship, body, "Material local change or periodic status", attention, attention_reason)
+      report_class = "routine"
+      if _communications_policy then do
+        if material_signature \= _last_material_report[ship] then report_class = "material"
+        _last_material_report[ship] = material_signature
+        if report_class = "routine" then do
+          attention = "routine"; attention_reason = "Scheduled routine state; no new material transition"
+        end
+      end
+      rc = captain_report(ship, body, "Material local change or periodic status", attention, attention_reason, report_class)
     end
     return
 
@@ -3471,6 +3639,18 @@ frontier_campaign: class
     call binappend out, jsonquote(_directive_error) as .binary
     call binappend out, (',"_urgent_courier_policy":' as .binary)
     call binappend out, (_urgent_courier_policy as .string) as .binary
+    call binappend out, (',"_communications_policy":' as .binary)
+    call binappend out, (_communications_policy as .string) as .binary
+    call binappend out, (',"_courier_rendezvous":' as .binary)
+    call state_save_int(out,_courier_rendezvous)
+    call binappend out, (',"_courier_service":' as .binary)
+    call state_save_string(out,_courier_service)
+    call binappend out, (',"_courier_service_tick":' as .binary)
+    call state_save_int(out,_courier_service_tick)
+    call binappend out, (',"_last_material_report":' as .binary)
+    call state_save_string(out,_last_material_report)
+    call binappend out, (',"_p_report_class":' as .binary)
+    call state_save_string(out,_p_report_class)
     call binappend out, (',"_home_port_policy":' as .binary)
     call binappend out, (_home_port_policy as .string) as .binary
     call binappend out, (',"_contacts_configured":' as .binary)
@@ -3898,6 +4078,13 @@ frontier_campaign: class
     if \document.valid() then call raise "ERROR", "Invalid SC-FRONTIER-STATE-1 checkpoint", ""
     root = document.root()
     if document.node_type(root) \= "object" | document.node_get(document.member(root, "schema")) \= "SC-FRONTIER-STATE-1" then call raise "ERROR", "Unsupported SC-FRONTIER-STATE-1 checkpoint", ""
+    /* Missing pre-v12 fields default even when restoring into a used object. */
+    empty_state = .jsondocument('[]')
+    call state_load_int(empty_state, empty_state.root(), _courier_rendezvous)
+    call state_load_int(empty_state, empty_state.root(), _courier_service_tick)
+    call arraydrop _courier_service
+    call arraydrop _last_material_report
+    call arraydrop _p_report_class
     node = document.member(root, "_system_count")
     if document.node_type(node) \= "number" then call raise "ERROR", "Invalid SC-FRONTIER-STATE-1 field _system_count", ""
     _system_count = document.node_get(node) as .int
@@ -3977,6 +4164,23 @@ frontier_campaign: class
     node = document.member(root, "_urgent_courier_policy")
     if document.node_type(node) \= "number" then call raise "ERROR", "Invalid SC-FRONTIER-STATE-1 field _urgent_courier_policy", ""
     _urgent_courier_policy = document.node_get(node) as .int
+    node = document.member(root, "_communications_policy")
+    _communications_policy = 0
+    if node > 0 then do
+      if document.node_type(node) \= "number" then call raise "ERROR", "Invalid communication policy state", ""
+      _communications_policy = document.node_get(node) as .int
+      if _communications_policy < 0 | _communications_policy > 1 then call raise "ERROR", "Invalid communication policy state", ""
+    end
+    node = document.member(root, "_courier_rendezvous")
+    if node > 0 then call state_load_int(document,node,_courier_rendezvous)
+    node = document.member(root, "_courier_service")
+    if node > 0 then call state_load_string(document,node,_courier_service)
+    node = document.member(root, "_courier_service_tick")
+    if node > 0 then call state_load_int(document,node,_courier_service_tick)
+    node = document.member(root, "_last_material_report")
+    if node > 0 then call state_load_string(document,node,_last_material_report)
+    node = document.member(root, "_p_report_class")
+    if node > 0 then call state_load_string(document,node,_p_report_class)
     node = document.member(root, "_home_port_policy")
     if document.node_type(node) \= "number" then call raise "ERROR", "Invalid SC-FRONTIER-STATE-1 field _home_port_policy", ""
     _home_port_policy = document.node_get(node) as .int
@@ -4396,5 +4600,20 @@ frontier_campaign: class
     call state_load_int(document,node,_e_system)
     node = document.member(root, "_e_zone")
     call state_load_int(document,node,_e_zone)
+    /* Only pre-doctrine checkpoints may omit the local service state. */
+    if _communications_policy then do
+      if document.member(root, "_courier_rendezvous") < 1 | document.member(root, "_courier_service") < 1 | document.member(root, "_courier_service_tick") < 1 | document.member(root, "_last_material_report") < 1 | document.member(root, "_p_report_class") < 1 then call raise "ERROR", "Incomplete communication policy checkpoint", ""
+      if _courier_rendezvous[0] < _ship_count | _courier_service[0] < _ship_count | _courier_service_tick[0] < _ship_count | _last_material_report[0] < _ship_count | _p_report_class[0] \= _packet_count then call raise "ERROR", "Incomplete communication policy checkpoint", ""
+    end
+    /* Pre-doctrine checkpoints have no local service/classification arrays. */
+    do ship = 1 to _ship_count
+      if ship > _courier_rendezvous[0] then _courier_rendezvous[ship] = 0
+      if ship > _courier_service[0] then _courier_service[ship] = ""
+      if ship > _courier_service_tick[0] then _courier_service_tick[ship] = 0
+      if ship > _last_material_report[0] then _last_material_report[ship] = ""
+    end
+    do record = _p_report_class[0] + 1 to _packet_count
+      _p_report_class[record] = ""
+    end
     call seal_histories()
     return 1

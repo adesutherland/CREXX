@@ -13,6 +13,7 @@ base = getenv("TMPDIR")
 if base = "" then base = "."
 path = base || "/crexx-campaign-recovery-" || rxid..uuid4()
 failed_path = path || ".failure"
+call legacy_budget_restart(path || ".policy12")
 control = .frontier_control(path, 0, mapping())
 call check(control.ready() & control.storage_held() & \control.restored(), "new durable control unavailable")
 contender = .frontier_control(path)
@@ -166,6 +167,31 @@ call check(rxfs..delete(path) = 0 & rxfs..delete(path || ".lock") = 0 & rxfs..de
 say "PASS: durable campaign command boundaries and frozen restart recovery"
 exit 0
 
+/* A real old-policy journal retains a staged answer and an abandoned request;
+ * actual control recovery fences the callback before activating policy 13. */
+legacy_budget_restart: procedure = .void
+  arg path = .string
+  legacy = .frontier_coordinator(0, mapping(), "", 12)
+  call check(legacy.begin_turn() = 1, "legacy capacity recovery opening failed")
+  first = legacy.next_request()
+  call check(legacy.accept_response(jsonget(first, "ticket") as .int, 1, opening(3)) = 1, "legacy capacity staged answer failed")
+  pending = legacy.next_request()
+  record = legacy.journal_record()
+  call check(restore_frontier_coordinator(record).journal_record() = record, "legacy capacity raw replay changed before activation")
+  store = .frontier_journal_store(path)
+  loaded = store.load()
+  call check(store.held() & jsonget(loaded, "status") = "ready" & store.append(1, jsonget(record, "entries")) = 1 & store.close() = 1, "legacy capacity journal fixture was not saved")
+  control = .frontier_control(path)
+  trusted = restore_frontier_coordinator(record)
+  call check(control.ready() & control.restored() & trusted.retry_after_restart() = 1 & trusted.activate_policy_v13() = 1, "legacy capacity actual recovery did not upgrade")
+  retry = control.next_request()
+  call check(retry = trusted.next_request() & jsonget(retry, "ticket") = jsonget(pending, "ticket") & jsonget(retry, "attempt") = "2", "legacy capacity recovery repeated staged work or lost the pending ticket")
+  call check(jsonget(retry, "prompt") = jsonget(pending, "prompt"), "capacity-only recovery changed frozen facts or history")
+  call check(control.accept_response(jsonget(pending, "ticket") as .int, 1, opening(4)) = -1, "legacy capacity recovery admitted the pre-restart callback")
+  call check(control.close() = 1 & saved_record(path) = trusted.journal_record(), "legacy capacity activation or retry was not durable")
+  call check(rxfs..delete(path) = 0 & rxfs..delete(path || ".lock") = 0, "legacy capacity recovery files were not cleaned")
+  return
+
 saved_record: procedure = .string
   arg path = .string
   store = .frontier_journal_store(path)
@@ -188,10 +214,16 @@ finish_turn: procedure = .void
     response = .string
     if jsonget(input, "ship") \= "" then response = '{"course":"hold","posture":"scan","destination":0,"target":0,"reason":"Preserve the recovery fixture position","report":""}'
     else do
+      report_action = "note"; report_text = ""; report_reason = "Retain received evidence locally"
+      if pos("Communications are your responsibility.", jsonget(request, "prompt")) > 0 then do
+        report_action = "forward"
+        report_text = "Dated captain evidence forwarded under the recovery fixture communications duty"
+        report_reason = "Preserve and forward the received source"
+      end
       actions = '['
       do index = 1 to jsoncount(input, "report_docket.pending.reports")
         if index > 1 then actions = actions || ','
-        actions = actions || '{"action":"note","reports":[' || jsonget(input, "report_docket.pending.reports[" || index || "]") || '],"reason":"Retain received evidence locally","text":"","revisit_tick":0,"attention":"routine"}'
+        actions = actions || '{"action":' || jsonquote(report_action) || ',"reports":[' || jsonget(input, "report_docket.pending.reports[" || index || "]") || '],"reason":' || jsonquote(report_reason) || ',"text":' || jsonquote(report_text) || ',"revisit_tick":0,"attention":"routine"}'
       end
       response = '{"directives":[],"report_handling":' || actions || ']}'
       if (jsonget(input, "command.id") as .int) > 0 & jsonget(input, "order_handling.status") = "provisional" & jsonget(input, "command.mission") = "hold" then

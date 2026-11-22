@@ -1,0 +1,215 @@
+/* Actual side-client consult/history path, without a provider or referee. */
+options levelg
+namespace space_campaign_frontier_staff_evidence_test
+import rxfnsb
+import rxjson
+import rxsocket
+import concurrency
+import rxfnsg
+import rxplatform
+import space_campaign_frontier_client
+import space_campaign_frontier_staff_client
+import space_campaign_frontier_test_player
+import space_campaign_frontier_wire
+
+scope_open = 0; pool_open = 0
+scope = .taskscope; pool = .taskpool
+do
+index = .int
+question = "Review reports 13-16 and Farwatch's home watch at tick18; retain the exact current proposal."
+proposal = '{"id":7,"revision":2,"intent":' || jsonquote("EXACT-PROPOSAL-" || copies("P", 5500)) || '}'
+briefing = '{"tick":19,"resources":{"fuel":7},"ships":[{"id":3,"name":"Farwatch","captain":{"id":"captain-3","name":"Anika Sol","rank":"Captain"},"fuel":4,"observed_tick":8,"received_tick":9,"contacts":[{"id":907,"kind":"mobile","signal":"EXACT-KNOWN-CONTACT"}],"site":{"yield":2},"local_site":{"mine":1}},{"id":1,"observed_tick":7,"received_tick":8,"contacts":[{"id":907,"kind":"mobile","signal":"EXACT-KNOWN-CONTACT"}]},{"id":907,"kind":"mobile","side":2,"enemy_extra":"EXACT-KNOWN-ENEMY-FIELD","observed_tick":6,"received_tick":9}],"home_traffic":[{"ship":3,"name":"Farwatch","system":1,"status":"in_system","observed_tick":18,"received_tick":19}],"movement_assessments":[{"ship":3,"confidence":"home_observation","as_of_tick":19,"home_traffic_tick":18}],"received_reports":['
+do index = 1 to 16
+  if index > 1 then briefing = briefing || ','
+  observation = max(0, index - 6) as .int
+  dispatch = max(0, index - 4) as .int
+  receipt = max(1, index - 3) as .int
+  if index >= 13 then receipt = 19
+  briefing = briefing || '{"id":' || index || ',"id_scope":"post","receipt_post":1,"kind":"aggregate","author_officer":"commodore-1","text":' || jsonquote("RECEIVED-SOURCE-" || index) || ',"observed_tick":' || observation || ',"dispatched_tick":' || dispatch || ',"received_tick":' || receipt || ',"report_sources":[{"source_post":"formation-1","source_report_id":' || index + 100 || ',"report":{"id":' || index + 100 || ',"author_officer":"captain-3","observed_tick":' || observation || ',"dispatched_tick":' || dispatch || ',"received_tick":' || dispatch || ',"observation":{"retained_original":' || jsonquote(copies("O", 2500)) || '}}}]}'
+end
+briefing = briefing || '],"sent_orders":[],"messages":[],"outbox":[],"diary":[]}'
+call check(pos('"id":13,', briefing) > 22000, "long evidence fixture did not put current news beyond the old raw-prefix window")
+chat = '{"entries":[{"id":1,"kind":"staff","text":' || jsonquote(copies("C", 6000)) || '}],"total":1}'
+view = '{"side":1,"tick":19,"briefing":' || briefing || ',"proposal":' || proposal || ',"clock":{"can_pause":true,"revision":1,"resolving":false,"queued_steps":0}}'
+history = '{"id":91,"text":"EXACT-RETRIEVED-HISTORY","padding":""}'
+history = changestr('"padding":""', history, '"padding":' || jsonquote(copies("H", 10000 - length(history))))
+call check(length(history) = 10000, "history fixture is not the existing maximum ordinary result size")
+
+ready = .byteendpoint.memory(3, 8)
+pool = .taskpool.local(1, 1)
+pool_open = 1
+scope = .taskscope.collectall(pool, 15000)
+scope_open = 1
+target = task .staff_wire_probe(ready.provider_reference(), view, chat, history)
+child = scope.submit(target, .channelvalue.null_value())
+port_reply = ready.start_read(8, 5000).wait(5000)
+call check(port_reply.succeeded(), "scripted client endpoint did not become ready")
+port_wire = port_reply.value().as_binary()
+call check(binlength(port_wire) = 8, "scripted client endpoint returned an invalid port")
+port = <at..int>(0) port_wire
+call ready.close()
+client = .frontier_client("127.0.0.1", port, "staff-evidence-unit-token", 3000)
+staff = .frontier_staff_client(client)
+request = staff.consult(question, 0, 7, 2)
+call check(jsonget(request, "status") = "request", "actual long-context consultation was refused")
+prompt = jsonget(request, "prompt")
+call check(length(prompt) <= 120832 & 131072 - length(prompt) >= 10240, "actual initial consultation consumed the history reserve")
+call check(pos(question, prompt) > 0 & pos(proposal, prompt) > 0, "actual consultation lost its current instruction or exact proposal")
+do index = 13 to 16
+  call check(pos("RECEIVED-SOURCE-" || index, prompt) > 0, "newly received canonical report was clipped behind old originals")
+end
+call check(pos('"observed_tick":18,"received_tick":19', prompt) > 0 & pos('"home_traffic_tick":18', prompt) > 0, "current Farwatch institutional observations were clipped")
+call check(pos('"fuel":4,"observed_tick":8,"received_tick":9', prompt) > 0, "dated per-hull fuel report lost its provenance")
+call check(pos('"captain":{"id":"captain-3","name":"Anika Sol","rank":"Captain"}', prompt) > 0 & pos('"site":{"yield":2}', prompt) > 0 & pos('"local_site":{"mine":1}', prompt) > 0, "essential officer or local observation fields were omitted")
+call check(pos('"contact_refs":[1]', prompt) > 0 & pos("EXACT-KNOWN-CONTACT", prompt) > 0 & pos("EXACT-KNOWN-ENEMY-FIELD", prompt) > 0, "canonical contacts or non-own-ship fields were silently dropped")
+call check(pos(copies("O", 500), prompt) = 0 & pos('"source_report_id":113', prompt) > 0, "verbose originals replaced the canonical source index")
+reply = staff.accept('{"history_page":{"stream":"messages","subject":"hq-1","before":0,"limit":1,"query":"RECEIVED-SOURCE-13"}}')
+call check(jsonget(reply, "status") = "request" & length(jsonget(reply, "prompt")) <= 131072 & pos(history, jsonget(reply, "prompt")) > 0, "actual history retrieval did not fit its reserved prompt capacity")
+reply = staff.accept('{"history_page":{"stream":"messages","subject":"hq-1","id":92,"offset":1}}')
+call check(jsonget(reply, "status") = "request" & pos(history, jsonget(reply, "prompt")) > 0 & pos("SECOND-RETRIEVED-HISTORY", jsonget(reply, "prompt")) > 0, "later retrieval discarded an already accepted history result")
+reply = staff.accept('{"history_page":{"stream":"messages","subject":"hq-1","id":93,"offset":1}}')
+call check(jsonget(reply, "status") = "request" & length(jsonget(reply, "prompt")) <= 131072 & pos("History result exceeds the consultation window", jsonget(reply, "prompt")) > 0 & pos("OVERSIZED-TOOL-RESULT", jsonget(reply, "prompt")) = 0, "history retrieval silently exceeded the bounded total consultation limit")
+call check(pos(history, jsonget(reply, "prompt")) > 0 & pos("SECOND-RETRIEVED-HISTORY", jsonget(reply, "prompt")) > 0, "refusing oversized new history discarded previously accepted evidence")
+pretty_reply = '{' || '0D0A'x || '"advice":"Exact source-grounded proposal","orders":[' || '0A'x || '{"squadron":1,"mission":"hold","destination":2,"intent":' || jsonquote(wire_test_text()) || ',"objectives":["Retain dated sources"],"constraints":{"ammunition_reserve":0,"preservation_threshold":2,"reporting_triggers":["scheduled"]},"disclosures":[]}' || '0A'x || '],"hq_packets":[' || '0D0A'x || ']}'
+call check(jsonvalid(pretty_reply) = 1 & pos('0A'x, jsonget(pretty_reply, "orders")) > 0, "pretty staff fixture lost its structural newlines")
+reply = staff.accept(pretty_reply)
+call check(jsonget(reply, "status") = "reply" & jsonget(reply, "response.proposed_orders") = "1" & jsonget(reply, "proposal.id") = "7" & jsonget(reply, "proposal.revision") = "3", "actual pretty staff proposal failed its request and response frames")
+call check(jsonget(reply, "proposal.command.echo") = wire_test_text(), "wire normalization changed escaped newline, carriage return, tab, quote or backslash text")
+call check(pause_clock(client, view) = 1, "status-error stale clock refusal did not refresh and retry")
+call check(pause_clock(client, view) = 0, "unrelated status-error clock refusal was retried or accepted")
+invalid = client.request("chat.append", '{"kind":"player","text":"invalid' || '0A'x || 'literal","reply_to":0}', "invalid-literal-fixture")
+call check(jsonget(invalid, "status") = "error" & jsonget(invalid, "command_id") = "invalid-literal-fixture" & jsonget(invalid, "result.error") = "Invalid JSON request payload.", "invalid literal newline was silently repaired or sent")
+oversized = client.request("chat.append", '{"text":' || jsonquote(copies("V", 65536)) || '}', "byte-limit-fixture")
+call check(jsonget(oversized, "status") = "error" & jsonget(oversized, "command_id") = "byte-limit-fixture" & jsonget(oversized, "result.error") = "Request exceeds limit.", "wire normalization changed the request byte ceiling")
+fence = client.request("snapshot", '{}', "staff-fixture-fence")
+call check(jsonget(fence, "status") = "ok" & jsonget(fence, "command_id") = "staff-fixture-fence", "wire fixture did not receive its explicit final fence")
+completion = child.wait(5000)
+if \completion.succeeded() then say "WIRE COMPLETION | terminal" child.terminal() "success" completion.succeeded()
+call check(completion.succeeded(), "wire fixture worker did not complete")
+call check(completion.value().as_integer() = 13, "wire fixture saw the wrong operation, nonce, revision or extra retry")
+call scope.finish()
+scope_open = 0
+call pool.close()
+pool_open = 0
+say "PASS: current staff evidence, real history reserve and bounded clock revision retry"
+on signal as problem
+  if scope_open then call scope.abort(.channelvalue.integer_value(-1))
+  if pool_open then call pool.close()
+  say "FAIL:" problem.message()
+  exit 1
+end
+exit 0
+
+staff_wire_probe: class implements .taskwork
+  _ready = .channelvalue
+  _view = .string
+  _chat = .string
+  _history = .string
+  *: factory
+    arg ready = .channelvalue, view = .string, chat = .string, history = .string
+    _ready = ready; _view = view; _chat = chat; _history = history
+    return
+  run: method = .channelvalue
+    arg ignored = .channelvalue, context = .taskcontext
+    server = socketcreate()
+    if server < 0 then return .channelvalue.integer_value(-1)
+    if socketbind(server, "127.0.0.1", 0) \= 0 | socketlisten(server, 4) \= 0 | socketblocking(server, 0) \= 0 then return wire_probe_failure(server, -1, -2, 0, "listener setup")
+    endpoint = socketlocal(server)
+    port = substr(endpoint, lastpos(":", endpoint) + 1) as .int
+    port_wire = '0000000000000000'x as .binary
+    <at..int>(0) port_wire = port
+    ready = .byteendpoint.from_reference(_ready)
+    sent = ready.start_write(port_wire, 5000).wait(5000)
+    if \sent.succeeded() then return wire_probe_failure(server, -1, -3, 0, "readiness channel")
+    call ready.half_close(2)
+    call ready.close()
+    result = .string; status = .string; pause_id = .string; rc = .int; listener_state = .int
+    do number = 1 to 13
+      client = -1
+      do poll = 1 to 600
+        if context.cancellation_requested() then leave
+        client = socketaccept(server)
+        listener_state = socketstatus(server)
+        if listener_state = 0 & client >= 0 then leave
+        client = -1
+        if listener_state \= 2 & listener_state \= 3 then return wire_probe_failure(server, -1, -20 - number, number, "accept status " || listener_state)
+        delay = rxplatform..sleep(5)
+      end
+      if client < 0 then return wire_probe_failure(server, -1, -10 - number, number, "bounded accept")
+      rc = socketblocking(client, 1)
+      if rc \= 0 then return wire_probe_failure(server, client, -24, number, "accepted blocking setup " || rc)
+      rc = sockettimeout(client, 3000)
+      if rc \= 0 then return wire_probe_failure(server, client, -25, number, "accepted deadline setup " || rc)
+      wire = ""
+      do while pos('0A'x, wire) = 0
+        chunk = socketrecv(client, 32768)
+        if chunk = "" | length(wire) > 131072 then return wire_probe_failure(server, client, -30 - number, number, "request framing status " || socketstatus(client))
+        wire = wire || chunk
+      end
+      if pos('0A'x, wire) \= length(wire) then return wire_probe_failure(server, client, -45, number, "extra physical newline")
+      wire = left(wire, pos('0A'x, wire) - 1)
+      if jsonvalid(wire) \= 1 then return wire_probe_failure(server, client, -46, number, "invalid frame JSON")
+      expected = word("snapshot chat.page chat.append history.page history.page history.page proposal.register chat.append clock.pause snapshot clock.pause clock.pause snapshot", number)
+      if jsonget(wire, "type") \= expected then return wire_probe_failure(server, client, -50 - number, number, "operation " || jsonget(wire, "type") || " expected " || expected)
+      status = "ok"; result = '{}'
+      select
+        when number = 1 then result = _view
+        when number = 2 then result = _chat
+        when number = 3 then result = '{"id":2}'
+        when number = 4 then result = _history
+        when number = 5 then result = '{"text":"SECOND-RETRIEVED-HISTORY"}'
+        when number = 6 then result = '{"text":' || jsonquote("OVERSIZED-TOOL-RESULT" || copies("L", 131072)) || '}'
+        when number = 7 then do
+          if jsonget(wire, "payload.orders[1].intent") \= wire_test_text() | jsonget(wire, "payload.revise_id") \= "7" | jsonget(wire, "payload.revise_revision") \= "2" | jsonget(wire, "command_id") = "" then return wire_probe_failure(server, client, -77, number, "pretty proposal payload changed")
+          result = '{' || '0D0A'x || '"id":7,' || '0A'x || '"revision":3,"command":{' || '0D0A'x || '"echo":' || jsonquote(wire_test_text()) || '}}'
+        end
+        when number = 8 then do
+          if jsonget(wire, "payload.kind") \= "staff" | jsonget(wire, "payload.reply_to") \= "2" | jsonget(jsonget(wire, "payload.text"), "proposal_id") \= "7" | jsonget(jsonget(wire, "payload.text"), "proposal_revision") \= "3" then return wire_probe_failure(server, client, -78, number, "staff proposal receipt changed")
+          result = '{"id":3}'
+        end
+        when number = 9 then do
+          if jsonget(wire, "payload.revision") \= "1" then return wire_probe_failure(server, client, -76, number, "initial revision " || jsonget(wire, "payload.revision"))
+          pause_id = jsonget(wire, "command_id")
+          status = "error"; result = '{"error":"Clock revision changed."}'
+        end
+        when number = 10 then result = changestr('"revision":1', _view, '"revision":2')
+        when number = 11 then do
+          if jsonget(wire, "payload.revision") \= "2" | jsonget(wire, "command_id") = "" | jsonget(wire, "command_id") = pause_id then return wire_probe_failure(server, client, -78, number, "retry revision " || jsonget(wire, "payload.revision") || " nonce reused " || (jsonget(wire, "command_id") = pause_id))
+        end
+        when number = 12 then do
+          status = "error"; result = '{"error":"Clock pause unavailable in this mode."}'
+        end
+        when number = 13 then do
+          if jsonget(wire, "command_id") \= "staff-fixture-fence" then return wire_probe_failure(server, client, -80, number, "unexpected retry before final fence")
+        end
+      end
+      answer = frontier_json_line('{"schema":"SC-CLIENT-1","status":' || jsonquote(status) || ',"command_id":' || jsonquote(jsonget(wire, "command_id")) || ',"result":' || result || '}')
+      if answer = "" then return wire_probe_failure(server, client, -88, number, "invalid scripted reply")
+      answer = answer || '0A'x
+      offset = 1
+      do while offset <= length(answer)
+        amount = socketsend(client, substr(answer, offset))
+        if amount < 1 then return wire_probe_failure(server, client, -90 - number, number, "reply send")
+        offset = offset + amount
+      end
+      rc = socketclose(client)
+    end
+    rc = socketclose(server)
+    return .channelvalue.integer_value(13)
+
+wire_test_text: procedure = .string
+  return 'QUOTED "standing" C:\fleet\route' || '0A0D09'x || 'END'
+
+wire_probe_failure: procedure = .channelvalue
+  arg server = .int, client = .int, code = .int, number = .int, stage = .string
+  rc = .int
+  say "WIRE PROTOCOL | exchange" number "code" code "stage" stage
+  if client >= 0 then rc = socketclose(client)
+  if server >= 0 then rc = socketclose(server)
+  return .channelvalue.integer_value(code)
+
+check: procedure = .void
+  arg valid = .int, text = .string
+  if valid then return
+  call raise "ERROR", text, ""
+  return
