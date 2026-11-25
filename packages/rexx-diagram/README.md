@@ -1,10 +1,10 @@
 # cREXX diagram generator
 
-**Status: design proposal; no implementation or dependency added.** This README
-is the single scope and plan for the subproject. Setup is complete; the source
-assessment and proposed design below do not close product acceptance or select
-a final API, dependency configuration or delivery platform. No runnable example
-exists yet. This increment changes documentation only.
+**Status: first RXPA slice implemented and locally qualified on macOS ARM64.**
+Rexx can construct a simple diagram, request native placement/port routing and
+write owned SVG/JSON results. This README remains the single scope and plan.
+Qualification is bounded to the STEP03 contract and focused normal Debug checks;
+broader diagram outcomes, platforms and delivery criteria remain open.
 
 ## Intended outcome
 
@@ -30,7 +30,8 @@ The first proof is a native RXPA component with class factories and methods
 called directly by a cREXX example. Native C++ classes and dependencies are
 allowed behind the existing C RXPA ABI. Recommend Graphviz for initial placement
 and libavoid for orthogonal, port-aware routing in this first integration;
-exact dependency versions/configurations remain proposed, not adopted.
+the selected local slice configuration is recorded below. Broader backend and
+delivery choices remain open.
 
 Start with external library reuse and focused modernization where needed,
 retaining provenance. A complete Graphviz fork or ELK port is not commissioned.
@@ -39,8 +40,8 @@ diagram formats extend that working foundation. There is no standalone C
 example milestone before RXPA exposure.
 
 The source assessment covers upstream tags 15.0.0 and
-[16.1.2](https://gitlab.com/graphviz/graphviz/-/releases/16.1.2). The latter is a
-candidate baseline, not a selected dependency version. Use the actual chosen
+[16.1.2](https://gitlab.com/graphviz/graphviz/-/releases/16.1.2). The latter remains
+an upgrade candidate; the initial local slice uses 15.0.0. Use the actual chosen
 headers and source rather than assuming the older library manuals describe the
 current API. Pin the evaluated source/build configuration when implementing.
 
@@ -106,7 +107,8 @@ obligations remain part of that selection; retain upstream provenance.
 
 ## Proposed native RXPA boundary
 
-This is a design recommendation, not a fixed class/API design. Publish native
+This describes the wider design; the STEP03 contract below fixes the initial
+surface, while later classes remain proposals. Publish native
 document/diagram, layout-settings, result and diagnostic classes directly through
 RXPA factories/methods. Nodes, children, edges and constraints may be copied
 records or owner-bound handles; settle their detailed representation later.
@@ -128,7 +130,8 @@ Result/diagnostic snapshots should own their data and remain readable after the
 document closes. Borrow VM value handles only for the active call; they are not
 transferable worker handles. Contain C++ exceptions at the C linkage boundary,
 clean partial native state and translate failures into the declared signals or
-diagnostics. Exact copy, error and finalization contracts need review.
+diagnostics. The initial copy/error/finalization rules are fixed below;
+additional owner kinds need their own reviewed contracts.
 
 The model needs node parent/size/obstacle geometry, port identity and connection
 geometry, edges and measured label extents. Diagnostics identify the relevant
@@ -262,61 +265,143 @@ Mermaid's [current layout documentation](https://mermaid.js.org/config/layouts.h
 describes ELK as bundled/default from v12. Pin the Mermaid version and layout
 configuration for comparison; selecting ELK cannot itself establish superiority.
 
-## Proposed first RXPA example
+## STEP03 development contract: simple end-to-end slice
 
-`examples/rexx/layout_lab.crexx` would import the RXPA provider and construct
-its native classes directly: six service-dependency objects (`client`, `api`,
-`worker`, `cache`, `db`, `audit`), stable IDs, measured boxes/labels, named ports
-and a few connectors. This is the first actual Rexx consumer, not a forwarding
-layer around a prior standalone C example.
+This completed local development increment serves AC03 and provides a direct
+Rexx-to-RXPA-to-layout/routing-to-SVG path.
+Use one fixed placement mode: Graphviz `dot`, left to right, supplied rectangular
+node sizes and no Graphviz edge routing. Libavoid produces orthogonal connectors
+through named boundary ports. General settings, pins/manual moves, soft/relative
+constraints, children, edge labels and native ELK phases remain open in STEP04
+and the wider plan; this slice does not establish AC04–AC08.
 
-1. Construct the document/settings through RXPA factories and methods. Produce
-   automatic Graphviz placement, libavoid orthogonal routes, a baseline SVG and
-   ID-addressable geometry with explicit settings/seed. A tiny `dot` comparison
-   is optional; it is not an engine matrix.
-2. Retain initial positions, set explicit absolute pins and run `neato` again
-   with controlled translation/aspect/overlap behavior. Verify final pins.
-   Preferred edge lengths may exercise available engine tuning; an unpinned
-   `pos` is an initial condition, not a solved soft desired-position contract.
-3. Manually nudge one unpinned resolved object before routing. Update libavoid's
-   shape/port geometry and process its routing transaction. This is an exact
-   geometry edit, not proof of a general soft-force solver. Graphviz `nop2` and
-   spline output may serve as diagnostic baselines.
-4. Reject contradictory absolute-pin requests with IDs, preserve the last valid
-   result, and demonstrate repeated use and independent sequential documents.
-   Exercise signals/errors, owner copies, cleanup/finalization and result access
-   after document close under the explicit ownership contract.
+### Concrete RXPA surface
 
-The first proof includes meaningful native placement/port-routing integration.
-Later extend the same example with a parent container, child offsets/alignment,
-general relative/soft constraints and label avoidance as those contracts are
-proved. Those full outcomes remain mandatory; the initial example alone cannot
-establish AC04–AC08.
+The provider identity is `rxdiagram`, imported as `diagram`. Declare concrete
+classes `diagram.document`, `diagram.result` and `diagram.diagnostic` before
+dependent signatures. Publish these factories/methods directly; no Rexx facade
+or numeric pointer API. The proposed initial signatures are:
 
-Proposed transient outputs are `baseline.svg`, `refined.svg` and matching JSON
-geometry; add a raster preview path for actual human/vision-LLM inspection.
-Retain maintained inputs/oracles in the project, not generated run reports.
-The exact library-owned geometry schema and artifact formats need decisions.
+| Receiver / factory | Arguments | Return and behavior |
+| --- | --- | --- |
+| `.diagram..document()` | none | New mutable document, initially empty. |
+| `document.add_node` | `id=.string,label=.string,width=.float,height=.float` | `.int` status; add a measured rectangular node with standard `west`/`east` ports. |
+| `document.add_edge` | `id=.string,source=.string,source_port=.string,target=.string,target_port=.string` | `.int` status; add an edge using existing node IDs and declared port names. |
+| `document.layout` | none | `.diagram..result`; success or an initialized failed result with diagnostics. |
+| `document.last_result` | none | `.diagram..result`; last successfully published snapshot, or `no_result`. |
+| `document.diagnostic` | none | `.diagram..diagnostic`; snapshot of the latest document operation. |
+| `document.close` | none | `.int`; idempotent close shared by all aliases. |
+| `result.status`, `result.svg`, `result.geometry` | none | `.int`, counted UTF-8 SVG `.string`, versioned JSON `.string`, respectively. |
+| `result.diagnostic` | none | `.diagram..diagnostic`; immutable operation diagnostic. |
+| `diagnostic.code`, `diagnostic.operation`, `diagnostic.object_id`, `diagnostic.message` | none | `.int` code and three counted UTF-8 `.string` fields. |
 
-First implementation checks would compile/assemble/link/run the RXPA consumer
-through `rxc`, `rxas`, `rxlink` and `rxvm`; check pins, finite geometry, port/route
-endpoints and clearance, invalid references/conflicts, signals, payload copies,
-reuse, finalization and failure cleanup. These are proposed checks, not results.
+Codes are `0` success, `-1` invalid input, `-2` closed document, `-3` backend or
+geometry failure, `-4` resource failure and `-5` no previous result. Expected
+validation/backend errors use statuses/diagnostic objects. Uninitialized method
+receivers retain RXPA's ordinary guard. Failure to construct/publish a valid
+return value raises `failure`; C++ exceptions never cross the C ABI. Failed
+result SVG/geometry are empty. No result/diagnostic factory or close is needed.
 
-## Decisions to record before implementation
+Document copies alias one VM-owned mutable resource. Mutations and diagnostics
+are shared; closing any alias closes that resource. Result and diagnostic copies
+share immutable owned snapshots, independent of later edits and document close.
+Finalizers release the payload's owner/session, never a TLS current-session
+pointer. Copy hooks retain once and release that reference if payload install
+fails. Keep the owning session alive until its last resource is finalized.
+Factory failure must clear reused return payload state safely. Require counted
+string-view/publication host services and checked object typing; raw VM handles
+remain borrowed call-local values and are not transferable between workers.
 
-- Select the Graphviz version/configuration, required plugins and dependency
-  closure, build integration and initial platform. External reuse is the
-  recommendation; any source adoption/change needs scope and provenance.
-- Select the Graphviz/libavoid configuration for the first proof and evaluate
-  libcola/VPSC for richer constraints. Settle source/license/delivery choices;
-  C++ permission is established. Identify concrete layered gaps before selecting
+Validate an edit completely before committing it. Failed edits leave model and
+last successful result intact. Compute layout, routing, serialization and RXPA
+publication into temporary owners; replace `last_result` only after successful
+publication. Layout/publication failure preserves that snapshot. Close releases
+mutable model data; existing snapshots and `last_result` remain readable.
+
+### Geometry, text and routing contract
+
+Use double logical points, x right/y down, fixed origin, rectangle top-left
+positions and supplied sizes. Convert Graphviz center/y-up output privately;
+the SVG viewBox may frame the output without rebasing exported geometry.
+JSON schema version 1 contains units/orientation, bounds, nodes with IDs, labels,
+rectangles and named port positions, and edges with endpoint IDs/ports and
+ordered point arrays. Do not expose Graphviz records or its JSON schema.
+
+IDs are nonempty case-sensitive UTF-8 strings, unique within their node/edge
+kind, at most 256 bytes. Labels are single-line UTF-8, at most 4096 bytes.
+Reject invalid UTF-8, embedded NUL and XML-forbidden controls explicitly; labels
+also reject LF/CR to enforce a single line. Do not truncate. The caller supplies
+measured label/box sizes; the example uses modest
+labels fitting its boxes. Use counted input/output services, XML escaping for
+SVG text/attributes and proper JSON string escaping. Generate backend/SVG IDs
+from internal indices, with escaped application IDs in data attributes/JSON.
+
+Limit this slice to 128 nodes and 256 edges. Require finite positive dimensions
+no greater than 100000 points, valid existing endpoint IDs and `west`/`east`
+ports; reject self-edges and unknown ports. `west` and `east` are the middle of
+the corresponding box sides. Route endpoints match those positions; the source's
+next-minus-first vector and target's penultimate-minus-last vector point outward
+from their selected sides. Routes must be finite,
+axis-aligned and avoid unrelated node rectangles with eight-point clearance.
+Terminal escape/entry segments may cross their own node's clearance region.
+Validate these postconditions independently with a 1e-6-point geometry tolerance;
+report the failing edge/node ID rather than publishing an invalid route.
+
+Graphviz entry/cleanup/error-handler operations stay globally serialized.
+Layout/routing objects are temporary per computation; all snapshot geometry,
+SVG and JSON are owned before backend cleanup. Render simple boxes, centered
+node labels and directed connectors; no external images or GUI are needed.
+
+### Example, build boundary and selected checks
+
+`examples/rexx/layout_lab.crexx` imports `diagram` and `rxfnsb`, constructs the
+native document, adds `client`, `api`, `worker`, `cache`, `db`, `audit` and their
+dependency edges through east/west ports, checks status, lays out and uses normal
+Rexx file I/O to write `diagram.svg` and `diagram.json`. It must also demonstrate
+that its result remains readable after document close. Outputs are transient;
+maintained source inputs and expected geometry checks are the retained assets.
+
+Add package-local CMake integration behind `BUILD_REXX_DIAGRAM=OFF`; enabling it
+requires external Graphviz and libavoid and does not fetch dependencies or alter
+core defaults. Reuse RXPA provider helpers for dynamic/static artifacts and
+metadata; the first consumer uses the dynamic provider. Initial development
+qualification targets the available macOS ARM64 host only. Record the evaluated
+configuration with Graphviz 15.0.0 (`libgvc` pkg-config) and libavoid/VPSC source
+commit `840ebcff20dbba36ad03a2160edf7cbaf9859984`. Accept explicit local include
+and library inputs for libavoid/VPSC; do not require a global install or libavoid
+pkg-config file. Installation, other platforms and release qualification remain
+open in AC09.
+
+The execution worker owns one normal component build and one VM's end-to-end
+`rxc`/`rxas`/`rxlink`/`rxvm` consumer. Maintained checks cover independent documents,
+repeated layout, copy/alias/close behavior, immutable snapshot lifetime, payload
+finalization, invalid dimensions/references/ports/text, long counted output,
+escaping, failure preservation, route endpoints/directions and clearance.
+Native ownership checks are focused on this provider; no whole-repository QA is
+commissioned. Review coherent provider source and first representative RXAS
+before broadening; the wider acceptance criteria stay open.
+
+Owned files: package `CMakeLists.txt`; `native/diagram_engine.hpp` and
+`.cpp` for model/layout/routing/rendering; `native/diagram_rxpa.cpp` for bindings
+and payload/session lifecycle; `examples/rexx/layout_lab.crexx`; maintained
+`tests/diagram_slice.crexx`, a geometry/output checker and package-local test
+driver; this README. One optional root CMake registration is the only edit
+outside the package. No SDK, compiler, VM or shared-runtime source was changed.
+
+## Decisions for later increments
+
+- Select any Graphviz upgrades/extra plugins and associated dependency closure;
+  the local slice configuration above is already selected. Further source
+  adoption/change needs scope and provenance.
+- Evaluate libcola/VPSC for richer constraints and settle any new
+  source/license/delivery choices. C++ permission is established. Identify concrete layered gaps before selecting
   any native ELK phase port or literature implementation. Confirm hard-pin and
   conflict semantics and supported engine combinations before claims.
 - Define the RXPA classes/records, payload copy/finalize and close contracts,
   host-service checks, signals/diagnostics, snapshot lifetime, exception boundary,
-  geometry extraction and serialized backend operation. Detailed class APIs and
-  cancellation/reentrancy guarantees remain undecided.
+  geometry extraction and serialized backend operation for additional owners.
+  The initial class surface is fixed above; cancellation/reentrancy guarantees
+  beyond that contract remain undecided.
 - Review the proposed points/origin convention; choose ranges, tolerances,
   transforms, limits, child/port/label contracts and repeatability assumptions.
   Define model persistence, artifact formats and Rexx extension grammar.
@@ -326,13 +411,13 @@ reuse, finalization and failure cleanup. These are proposed checks, not results.
 - Agree the same-content corpus, pinned Mermaid baseline/configuration,
   readability checks and Adrian's visual acceptance method.
 
-Record decisions here as the plan develops. The assessment informs AC02/STEP02;
-both remain open until the relevant choices and reviewed contracts are complete.
+Record further decisions here as STEP04–STEP06 develop. Initial slice contracts
+are complete, while AC02/STEP02 remain open for the wider unresolved choices.
 
 ## Proposed future layout
 
-Only this README is currently supplied. The following directories
-are proposed responsibilities, not files or dependencies already supplied:
+The native component, first example and tests are now present. `rexx/` remains
+the proposed home for later Rexx-authored shapes and format extensions:
 
 ```text
 packages/rexx-diagram/
@@ -343,16 +428,48 @@ packages/rexx-diagram/
   tests/             fixtures/oracles, lifecycle checks and optional native harness
 ```
 
+## Local component build and run
+
+Use prepared owning cREXX tools/libraries and the selected external dependencies.
+Set `CREXX_TOOLS` to their `bin` directory, `AVOID_COLA` to the pinned Adaptagrams
+`cola` include root, and `AVOID_LIBRARY`/`VPSC_LIBRARY` to prepared archives.
+Graphviz 15.0.0 must be discoverable through `libgvc` pkg-config. No dependencies
+are fetched or globally installed by this package.
+
+```sh
+cmake -S packages/rexx-diagram -B packages/rexx-diagram/cmake-build-debug \
+  -DCMAKE_BUILD_TYPE=Debug \
+  -DREXX_DIAGRAM_TOOLS_DIR="$CREXX_TOOLS" \
+  -DREXX_DIAGRAM_AVOID_INCLUDE_DIR="$AVOID_COLA" \
+  -DREXX_DIAGRAM_AVOID_LIBRARY="$AVOID_LIBRARY" \
+  -DREXX_DIAGRAM_VPSC_LIBRARY="$VPSC_LIBRARY"
+cmake --build packages/rexx-diagram/cmake-build-debug --target rexx_diagram_example
+cmake --build packages/rexx-diagram/cmake-build-debug --target rexx_diagram_check
+```
+
+The example target compiles, assembles, links and runs the Rexx consumer and
+writes `slice/example/diagram.svg` and `diagram.json` below that build directory.
+The check target also runs the maintained lifecycle/error fixture and independent
+SVG/JSON geometry oracle. `rexx_diagram_slice` registers the same bounded CTest.
+The default root build is unchanged; enable `BUILD_REXX_DIAGRAM` only when these
+dependencies are supplied. A package-private copy of `crexx_version.h` avoids
+putting broad repository/generated directories on C++ header search paths.
+
+This development slice has measured boxes and two standard named ports per box,
+one automatic placement mode and no general pin/relative/child solver. Rendering
+uses ordinary host fonts; no cross-platform font or identical-pixel guarantee
+has been qualified. Unverified acceptance criteria below remain open.
+
 ## Acceptance criteria
 
-IDs are stable. **Done** applies only to the setup; **Open** requires the stated
-verification before the corresponding outcome can be claimed.
+IDs are stable. **Done (local slice)** is limited to the reviewed STEP03 contract
+and macOS ARM64 normal Debug checks. **Open** requires the stated verification.
 
 | ID | Status | Outcome and verification |
 | --- | --- | --- |
 | AC01 | Done | Create the subproject directory and this single setup plan. Review the file and changed paths: README only, no implementation or dependency changes. |
-| AC02 | Open | Select and document the native baseline, components, provenance, build approach and contracts above. Verify against the chosen upstream source and a reviewed integration design. |
-| AC03 | Open | A minimal RXPA class provider and direct cREXX consumer produce placement, named-port routing, owned geometry and a renderable result. Compile/assemble/link/run with `rxc`/`rxas`/`rxlink`/`rxvm`; check independent documents, reuse, invalid input, signals/diagnostics, payload copies/finalization, failure cleanup and results surviving document close under the explicit contract. |
+| AC02 | Open | Select and document the native baseline, components, provenance, build approach and contracts above, verified against owning sources and a reviewed integration design. The initial STEP03 choices/contracts are complete; wider backend/constraint/platform choices remain unresolved. |
+| AC03 | Done (local slice) | A minimal RXPA class provider and direct cREXX consumer produce placement, named-port routing, owned geometry and SVG. Normal Debug `rxc`/`rxas`/`rxlink`/`rxvm` checks cover independent documents, reuse, invalid input, signals/diagnostics, payload copies/finalization, failure preservation and snapshots surviving document close; the independent oracle checks escaped output and geometric invariants. |
 | AC04 | Open | Automatic positioning and connector routing work with absolute anchors, relative anchors, nudges and adjustable forces. Maintained fixtures check these features, conflicts, explicit refusal of unsupported engine combinations and rerouting after edits against independent expected constraints. |
 | AC05 | Open | Child objects, container coordinates, bounds and ports remain coherent through layout and edits. Fixtures check nesting, parent movement, boundary connections and invalid containment. |
 | AC06 | Open | Render artifacts and geometry retain stable model identities through the inspect/edit/rerender loop. A human and a vision-capable LLM each inspect rendered output, make ID-based structured adjustments and rerender. Check deterministic edits and documented repeatability without an embedded LLM service or required GUI. |
@@ -364,12 +481,12 @@ verification before the corresponding outcome can be claimed.
 
 1. **STEP01 — Done: setup.** Establish this directory and plan (AC01).
    No prerequisite; no product implementation in this increment.
-2. **STEP02 — Open: assess and decide.** Depends on STEP01. Use the assessment
-   above to select and verify the baseline, algorithms and dependency/build
-   boundaries; complete reviewed contracts for the first RXPA increment (AC02).
-3. **STEP03 — Open: prove the RXPA boundary.** Depends on STEP02. Implement the
-   native class provider and direct cREXX example with Graphviz placement and
-   libavoid routing, owned results/diagnostics and lifecycle checks (AC03).
+2. **STEP02 — Open: assess and decide.** Depends on STEP01. The initial baseline,
+   algorithms/dependency/build boundary and bounded first RXPA contract are
+   reviewed; complete the wider unresolved choices as their increments arise (AC02).
+3. **STEP03 — Done for local slice: prove the RXPA boundary.** Depends on STEP02.
+   Native classes and direct cREXX example provide Graphviz placement, libavoid
+   routing, owned results/diagnostics and focused lifecycle checks (AC03).
 4. **STEP04 — Open: support controlled layout and iteration.** Depends on STEP03.
    Add the agreed constraints, child/port behavior, artifact/geometry mapping
    and structured adjustment loop in bounded increments (AC04–AC06).
