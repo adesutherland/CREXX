@@ -1,0 +1,78 @@
+/**
+ * Compare native and Rexx positioners, then move, pin, reroute and reflow.
+ * Every comparison uses one immutable graph/settings snapshot.
+ * @docType example
+ */
+options levelb
+namespace diagram_compare_example
+import diagram
+import diagram_positioners
+import rxfnsb
+
+/** @param okay checked condition @param message operation context */
+require: procedure = .void
+  arg okay = .boolean, message = .string
+  if okay then return
+  call raise "INVALID_ARGUMENTS", "FAIL: " || message, ""
+  return
+
+/** @param result immutable output @param prefix output path without extension */
+write_result: procedure = .void
+  arg result = .diagram..result, prefix = .string
+  if result.status() \= 0 then call require 0, result.diagnostic().message()
+  svg = result.svg() as .binary
+  geometry = result.geometry() as .binary
+  call require writebinary(prefix || ".svg", svg) = binlength(svg), "write comparison SVG"
+  call require writebinary(prefix || ".json", geometry) = binlength(geometry), "write comparison geometry/metrics"
+  return
+
+/** @param args optional existing output directory @return zero on success */
+main: procedure = .int
+  arg args = .string[]
+  if args[0] > 1 then return 2
+  output_dir = "."
+  if args[0] = 1 then output_dir = args[1]
+  document = .diagram..document()
+  if document.add_node("client", "Client", 112.0, 48.0) \= 0 then call require 0, document.diagnostic().message()
+  if document.add_node("api", "API", 112.0, 48.0) \= 0 then call require 0, document.diagnostic().message()
+  if document.add_node("worker", "Worker", 112.0, 48.0) \= 0 then call require 0, document.diagnostic().message()
+  if document.add_node("cache", "Cache", 112.0, 48.0) \= 0 then call require 0, document.diagnostic().message()
+  if document.add_node("db", "Database", 112.0, 48.0) \= 0 then call require 0, document.diagnostic().message()
+  if document.add_node("audit", "Audit", 112.0, 48.0) \= 0 then call require 0, document.diagnostic().message()
+  if document.add_edge("client-api", "client", "east", "api", "west") \= 0 then call require 0, document.diagnostic().message()
+  if document.add_edge("api-worker", "api", "east", "worker", "west") \= 0 then call require 0, document.diagnostic().message()
+  if document.add_edge("api-cache", "api", "east", "cache", "west") \= 0 then call require 0, document.diagnostic().message()
+  if document.add_edge("worker-db", "worker", "east", "db", "west") \= 0 then call require 0, document.diagnostic().message()
+  if document.add_edge("worker-audit", "worker", "east", "audit", "west") \= 0 then call require 0, document.diagnostic().message()
+  if document.add_edge("cache-db", "cache", "east", "db", "west") \= 0 then call require 0, document.diagnostic().message()
+
+  input = document.capture(.diagram..layout_settings(17, 0))
+  dot = .diagram..dot_positioner() as .diagram..positioner
+  neato = .diagram..neato_positioner() as .diagram..positioner
+  rexx = .diagram_positioners..layered_positioner() as .diagram..positioner
+  result = document.reflow(input, dot.position(input))
+  call write_result result, output_dir || "/compare-dot"
+  say "Positioner:" dot.name() "capabilities:" dot.capabilities()
+  result = document.reflow(input, neato.position(input))
+  call write_result result, output_dir || "/compare-neato"
+  say "Positioner:" neato.name() "capabilities:" neato.capabilities()
+  result = document.reflow(input, rexx.position(input))
+  call write_result result, output_dir || "/compare-rexx"
+  say "Positioner:" rexx.name() "capabilities:" rexx.capabilities()
+
+  before_edit = document.capture(.diagram..layout_settings(17, 0))
+  previous_x = before_edit.previous_x()
+  previous_y = before_edit.previous_y()
+  call require document.move("audit", 72.0, 72.0) = 0, "move audit exactly"
+  call require document.pin("audit", previous_x[6] + 72.0, previous_y[6] + 72.0) = 0, "freeze audit position"
+  result = document.reroute()
+  call write_result result, output_dir || "/edited-reroute"
+  input = document.capture(.diagram..layout_settings(17, 1))
+  result = document.reflow(input, neato.position(input))
+  call write_result result, output_dir || "/edited-reflow"
+  call require document.unpin("audit") = 0, "unpin audit"
+  call require document.close() = 0, "close comparison document"
+  call require length(result.geometry()) > 0, "edited snapshot survives close"
+  say "Geometry and descriptive metrics:" output_dir
+  say "RXDIAGRAM_COMPARE_OK"
+  return 0

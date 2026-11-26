@@ -1,10 +1,11 @@
 # cREXX diagram generator
 
-**Status: first RXPA slice implemented and locally qualified on macOS ARM64.**
-Rexx can construct a simple diagram, request native placement/port routing and
-write owned SVG/JSON results. This README remains the single scope and plan.
-Qualification is bounded to the STEP03 contract and focused normal Debug checks;
-broader diagram outcomes, platforms and delivery criteria remain open.
+**Status: STEP03 and STEP04.1 implemented and locally qualified on macOS ARM64.**
+Rexx can construct diagrams, choose dot/neato/a Rexx positioner through one typed
+interface, compare one captured input and perform exact move/pin/reroute/reflow.
+Owned SVG/JSON include geometry, provenance and metrics. This README remains the
+single scope and plan. Qualification is bounded to the contracts below and
+focused normal Debug checks; broader diagram/platform/delivery outcomes remain open.
 
 ## Intended outcome
 
@@ -267,13 +268,13 @@ configuration for comparison; selecting ELK cannot itself establish superiority.
 
 ## STEP03 development contract: simple end-to-end slice
 
-This completed local development increment serves AC03 and provides a direct
-Rexx-to-RXPA-to-layout/routing-to-SVG path.
-Use one fixed placement mode: Graphviz `dot`, left to right, supplied rectangular
-node sizes and no Graphviz edge routing. Libavoid produces orthogonal connectors
-through named boundary ports. General settings, pins/manual moves, soft/relative
-constraints, children, edge labels and native ELK phases remain open in STEP04
-and the wider plan; this slice does not establish AC04–AC08.
+This completed local foundation serves AC03 and provides a direct
+Rexx-to-RXPA-to-layout/routing-to-SVG path. Default no-argument `layout()` uses
+Graphviz `dot`, left to right, supplied rectangular node sizes and no Graphviz
+edge routing. Libavoid produces orthogonal connectors through named boundary
+ports. STEP04.1 adds the positioning/edit APIs below. General relative/soft
+constraints, children, edge labels and native ELK phases remain open; these
+increments do not establish the wider AC04–AC08 outcomes.
 
 ### Concrete RXPA surface
 
@@ -323,6 +324,11 @@ mutable model data; existing snapshots and `last_result` remain readable.
 Use double logical points, x right/y down, fixed origin, rectangle top-left
 positions and supplied sizes. Convert Graphviz center/y-up output privately;
 the SVG viewBox may frame the output without rebasing exported geometry.
+Each artifact auto-fits that geometry with a margin. Changing graph bounds can
+therefore change a pinned object's apparent pixel position or scale between
+previews even while its world coordinates remain exact. Pins and deltas apply
+to exported logical coordinates; a viewer needing stable screen placement keeps
+its viewport separately rather than treating auto-fit pixels as world geometry.
 JSON schema version 1 contains units/orientation, bounds, nodes with IDs, labels,
 rectangles and named port positions, and edges with endpoint IDs/ports and
 ordered point arrays. Do not expose Graphviz records or its JSON schema.
@@ -388,6 +394,120 @@ and payload/session lifecycle; `examples/rexx/layout_lab.crexx`; maintained
 driver; this README. One optional root CMake registration is the only edit
 outside the package. No SDK, compiler, VM or shared-runtime source was changed.
 
+## STEP04.1 contract: pluggable positioning and exact edits
+
+**Status: implemented and locally qualified under the selected normal Debug checks.**
+This development increment serves parts of AC04/AC06/AC07. It adds native
+`dot`/`neato` and a Rexx-authored DAG positioner behind one typed interface,
+same-input comparison, exact move/pin/reroute and seeded reflow. General relative
+constraints, per-axis pins, soft forces and child containment remain open.
+Reuse the existing local dependencies, Debug tools, one VM and shared router/
+renderer; no SDK, compiler, VM, Java/ELK or additional solver work is planned.
+
+### Positioner and snapshot API
+
+Declare native interface `diagram.positioner` with `name()=.string`,
+`capabilities()=.int` and
+`position(input=.diagram..layout_input)=.diagram..positions`.
+Native `.diagram..dot_positioner()` and `.diagram..neato_positioner()` implement
+it through RXPA `ADDINTERFACE`/`ADDIMPLEMENTS`. The Rexx class
+`.diagram_positioners..layered_positioner()` implements the identical contract;
+there is no JSON parsing or native forwarding implementation of its algorithm.
+
+| API addition | Contract |
+| --- | --- |
+| `.diagram..layout_settings(seed=.int,use_previous=.boolean)` | Immutable settings; seed in 1..2147483647. Deterministic algorithms record but do not use the seed. |
+| `document.capture(settings=.diagram..layout_settings)` | Immutable `.diagram..layout_input` containing document identity, model revision, measured graph, working previous positions, hard pins and settings. |
+| `input.node_ids`, `input.widths`, `input.heights` | Copied `.string[*]` / `.float[*]` arrays, one-based in Rexx, stable insertion order. |
+| `input.edge_sources`, `input.edge_targets` | Copied `.int[*]` arrays of one-based node indices; no backend objects. |
+| `input.previous_x`, `input.previous_y`, `input.pin_x`, `input.pin_y`, `input.pinned` | Copied `.float[*]` / `.int[*]` arrays aligned with node IDs; pin mask is 0/1. Missing previous geometry uses zero-filled arrays and `has_previous()=false`. |
+| `input.document_id`, `input.revision`, `input.seed`, `input.use_previous`, `input.has_previous`, `input.has_cycles` | Immutable scalar getters: string identity, integer revision/seed and booleans. |
+| `.diagram..positions(input=.diagram..layout_input,algorithm=.string,capabilities=.int)` | Mutable candidate bound to that exact input/settings snapshot; no pointer/identity lookup registry. |
+| `positions.set(id=.string,x=.float,y=.float)` | `.int`; one finite top-left position per known node ID. Unknown/duplicate IDs or invalid coordinates make the candidate fail explicitly. |
+| `positions.reject(object_id=.string,message=.string)` | `.int`; explicit unsupported diagnostic for an algorithm/combination it cannot handle. |
+| `positions.status`, `positions.diagnostic` | Integer status and immutable diagnostic; failed candidates cannot be published. |
+| `document.reflow(input=.diagram..layout_input,positions=.diagram..positions)` | Shared validate/route/render finish, returning `.diagram..result`. Existing `layout()` remains default fresh `dot` placement. |
+| `document.move(id=.string,dx=.float,dy=.float)` | `.int`; exact delta on complete working geometry, validating non-overlap before commit. Moving a pinned node also moves its anchor. |
+| `document.pin(id=.string,x=.float,y=.float)`, `document.unpin(id=.string)` | `.int`; set/remove two-axis anchor intent without moving working coordinates. Allowed before first layout; contradictory pinned rectangles fail. Reroute requires working coordinates to match anchors; reflow enforces them. |
+| `document.reroute()` | `.diagram..result`; route/render current complete working positions with no positioning step and no movement of other nodes. |
+
+The caller performs `capture -> positioner.position(input) -> reflow(input,
+candidate)`. Positioner calls are ordinary typed calls outside Graphviz/libavoid
+locks; no per-node callback enters a solver and no VM handle is retained.
+An algorithm may call native candidate setters while it runs in Rexx, bounded
+by the existing 128-node limit. This uses existing RXPA arrays/member bindings.
+Inputs/settings/results remain immutable owned values; candidate copies alias
+their builder, while finish copies accepted positions into an immutable result.
+
+Capture **one** input and use it for all three comparison candidates, regardless
+of which alternative result was published first. Finishing a layout changes the
+last result/working geometry but not topology/pin revision. Actual node/edge,
+move/pin/unpin edits advance revision; no-op edits do not. Reflow checks open
+state, source identity, revision and the candidate's exact input binding after
+the algorithm returns. A foreign document with identical IDs is still foreign.
+Reentrant edits/close, escaping signals and failed finish preserve the previous
+valid result. Getters preserve the underlying operation diagnostic as before.
+
+Candidate completeness, finite bounded coordinates, node non-overlap and every
+exact pin are checked before routing. Retain the eight-point routing contract.
+Positions are bounded to +/-100000000 points and checked at 1e-6-point tolerance.
+Never clamp an overlapping node or silently relax a pin. Unsupported profiles
+use code `-6`; stale/foreign/incompatible inputs use `-7`; malformed candidates
+use `-1`. All failures are transactional, including result publication failure.
+
+### Capabilities, algorithms and comparison
+
+Capability bits are cycles=1, requested previous-position seeding=2, hard pins=4,
+seed-sensitive layout=8. `use_previous=true` requires complete previous geometry
+and the corresponding capability. A supplied seed is recorded for every
+algorithm; `seed_used=false` is explicit for deterministic unseeded algorithms.
+Fixed-seed checks establish repeatability on the selected build. A seed option
+being applied/consulted does not promise a particular RNG-call count or that
+different seeds always produce different layouts.
+
+| Positioner | Capabilities and behavior |
+| --- | --- |
+| `dot` | 1: directed cycles supported; fresh layered placement. Refuse hard pins and requested previous-position seeding explicitly. |
+| `neato` | 15: cycles, previous-position seeds, exact pins and explicit random seed. Use `neato-major` without hard pins and `neato-KK` with any hard pin, bounded by `maxiter=1000`; independently validate final anchors and non-overlap. |
+| Rexx layered | 0: deterministic DAG Kahn order/longest-path ranks, insertion-order stacking, measured widths/heights; 72-point layer gap and 36-point vertical gap. Explicitly refuse cycles, pins or requested previous-position seeding. |
+
+The Rexx algorithm owns its actual placement loops. Shared finish owns all
+geometry validation, libavoid routing and rendering for every positioner.
+The neato profile is selected deterministically from hard-pin presence, not by a
+hidden retry. Graphviz's [KK and majorization paths](https://gitlab.com/graphviz/graphviz/-/blob/15.0.0/lib/neatogen/neatoinit.c)
+are separate; the pinned KK profile avoids majorization's centering/precision
+effects. Input points/inches and y orientation, `notranslate`, normalization,
+aspect and overlap behavior remain controlled by the adapter. It performs no
+translation fitting, rotation, scaling or individual-node clamping. The same
+1e-6 pin, bounds and non-overlap checks run before routing and metrics.
+Manual candidate flow uses the same builder/finish path, can preserve an exact
+pin, and is followed by a `neato` reflow proving that anchor persists. A manual
+move is exact geometry, not a soft preference or force-directed objective.
+
+Extend JSON with algorithm/profile/capabilities, seed and seed-used flag, previous-seed
+setting, document identity/revision and metrics: bounds area, route length,
+bend count and summed node movement from the captured previous geometry (or an
+explicit unavailable flag). Comparisons use identical content/settings/input;
+report feature fit and visible results without a blanket winner or performance
+claim. Existing geometry fields remain available to consumers.
+
+### Selected checks and source ownership
+
+Keep STEP03 consumer/lifecycle coverage valid. Add one comparison/edit fixture
+and independent checks for same-input provenance, all three real interface
+implementations, repeatability with fixed settings, exact move/no-other-movement,
+pin/unpin and pin-preserving neato reflow, route directions/clearance, stale/
+foreign/partial/duplicate/overlapping candidates, unsupported combinations and
+signal/reentrant-close preservation. Review coherent engine/interface source and
+first representative RXAS early; execution remains owned by the Sol 6 worker.
+This is component QA on the existing local configuration, not milestone QA.
+
+Native owner: this README, engine/provider, package CMake and driver. Rexx owner:
+`rexx/diagram_positioners.crexx`, comparison/edit examples, fixtures and independent
+Python oracle. The selected component checks cover this contract, including
+fractional two-anchor reflow. Stable AC01–AC09 and STEP01–STEP06 remain; completion
+of STEP04.1 does not close the wider STEP04/AC04/AC05 outcomes.
+
 ## Decisions for later increments
 
 - Select any Graphviz upgrades/extra plugins and associated dependency closure;
@@ -416,14 +536,14 @@ are complete, while AC02/STEP02 remain open for the wider unresolved choices.
 
 ## Proposed future layout
 
-The native component, first example and tests are now present. `rexx/` remains
-the proposed home for later Rexx-authored shapes and format extensions:
+The native component, Rexx positioner, examples and tests are present. Later
+Rexx-authored shapes and format extensions will extend these responsibilities:
 
 ```text
 packages/rexx-diagram/
   README.md          scope, contracts, decisions and current plan
   native/            C/C++ engine integration and RXPA class provider
-  rexx/              reusable authoring, shapes and format extensions
+  rexx/              Rexx positioners; later shape and format extensions
   examples/rexx/     first RXPA consumer and evolving iteration example
   tests/             fixtures/oracles, lifecycle checks and optional native harness
 ```
@@ -444,26 +564,32 @@ cmake -S packages/rexx-diagram -B packages/rexx-diagram/cmake-build-debug \
   -DREXX_DIAGRAM_AVOID_LIBRARY="$AVOID_LIBRARY" \
   -DREXX_DIAGRAM_VPSC_LIBRARY="$VPSC_LIBRARY"
 cmake --build packages/rexx-diagram/cmake-build-debug --target rexx_diagram_example
+cmake --build packages/rexx-diagram/cmake-build-debug --target rexx_diagram_compare
 cmake --build packages/rexx-diagram/cmake-build-debug --target rexx_diagram_check
 ```
 
 The example target compiles, assembles, links and runs the Rexx consumer and
 writes `slice/example/diagram.svg` and `diagram.json` below that build directory.
-The check target also runs the maintained lifecycle/error fixture and independent
-SVG/JSON geometry oracle. `rexx_diagram_slice` registers the same bounded CTest.
+The comparison target compiles/assembles the Rexx positioner module and writes
+three same-input diagrams plus move/reroute/reflow outputs in `slice/compare/`.
+The check target also runs the maintained lifecycle/error and positioning
+fixtures with independent SVG/JSON geometry/metrics oracles. `rexx_diagram_slice`
+registers that same bounded component check.
 The default root build is unchanged; enable `BUILD_REXX_DIAGRAM` only when these
 dependencies are supplied. A package-private copy of `crexx_version.h` avoids
 putting broad repository/generated directories on C++ header search paths.
 
-This development slice has measured boxes and two standard named ports per box,
-one automatic placement mode and no general pin/relative/child solver. Rendering
-uses ordinary host fonts; no cross-platform font or identical-pixel guarantee
-has been qualified. Unverified acceptance criteria below remain open.
+The local component has measured boxes, two standard named ports, two native
+positioners and one Rexx DAG positioner. Hard pins use the documented neato KK
+profile; dot/Rexx limitations are explicit. General relative constraints, soft
+forces and child containment remain future work. Rendering uses ordinary host
+fonts; no cross-platform font or identical-pixel guarantee has been qualified.
+Unverified acceptance criteria below remain open.
 
 ## Acceptance criteria
 
-IDs are stable. **Done (local slice)** is limited to the reviewed STEP03 contract
-and macOS ARM64 normal Debug checks. **Open** requires the stated verification.
+IDs are stable. **Done (local slice)** is limited to reviewed development
+contracts and macOS ARM64 normal Debug checks. **Open** requires stated verification.
 
 | ID | Status | Outcome and verification |
 | --- | --- | --- |
@@ -490,6 +616,9 @@ and macOS ARM64 normal Debug checks. **Open** requires the stated verification.
 4. **STEP04 — Open: support controlled layout and iteration.** Depends on STEP03.
    Add the agreed constraints, child/port behavior, artifact/geometry mapping
    and structured adjustment loop in bounded increments (AC04–AC06).
+   **STEP04.1 — Done (local slice):** pluggable dot/neato/Rexx positioning,
+   same-input comparison and exact move/pin/reroute/reflow under the contract
+   above, including fractional hard anchors; depends on STEP03.
 5. **STEP05 — Open: extend Rexx authoring.** Depends on the relevant STEP04
    contracts and STEP03 RXPA consumer. Add Rexx-authored shapes and graph/diagram
    formats on that existing library/example foundation (AC07).

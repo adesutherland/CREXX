@@ -2,6 +2,7 @@
 #pragma once
 
 #include <memory>
+#include <cstdint>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -21,20 +22,52 @@ struct Node {
     std::string id, label;
     double width = 0, height = 0;
     Point position;
+    bool pinned = false;
+    Point anchor;
 };
 struct Edge {
     std::string id, source_port, target_port;
     std::size_t source = 0, target = 0;
     std::vector<Point> points;
 };
+struct Settings { std::int64_t seed = 1; bool use_previous = false; };
+struct Identity { std::uint64_t number; };
+struct LayoutInput {
+    std::shared_ptr<const Identity> identity;
+    std::int64_t revision = 0;
+    Settings settings;
+    bool has_previous = false, has_cycles = false;
+    std::vector<Node> nodes;
+    std::vector<Edge> edges;
+};
+struct Positions {
+    std::shared_ptr<const LayoutInput> input;
+    std::string algorithm;
+    std::string profile;
+    int capabilities = 0;
+    Diagnostic diagnostic;
+    std::vector<Point> points;
+    std::vector<bool> assigned;
+    Positions(std::shared_ptr<const LayoutInput> source, std::string name, int flags);
+    void set(const std::string &id, Point point);
+    void reject(std::string id, std::string message);
+};
 struct Snapshot {
     Diagnostic diagnostic;
     std::vector<Node> nodes;
     std::vector<Edge> edges;
     std::string svg, geometry;
+    std::shared_ptr<const LayoutInput> input;
+    std::string algorithm;
+    std::string profile;
+    int capabilities = 0;
 };
 struct Document {
+    Document();
     bool closed = false;
+    bool has_positions = false;
+    std::shared_ptr<const Identity> identity;
+    std::int64_t revision = 0;
     std::vector<Node> nodes;
     std::vector<Edge> edges;
     Diagnostic diagnostic;
@@ -43,10 +76,21 @@ struct Document {
     void add_edge(std::string id, std::string source, std::string source_port,
                   std::string target, std::string target_port);
     void close();
+    void move(const std::string &id, Point delta);
+    void pin(const std::string &id, Point anchor);
+    void unpin(const std::string &id);
+    std::shared_ptr<const LayoutInput> capture(Settings settings) const;
+    void commit_edit(Document &candidate) noexcept;
+    void commit_result(std::shared_ptr<const Snapshot> result) noexcept;
 };
 
 /** Validate complete UTF-8/XML text; labels additionally reject CR/LF. */
 bool valid_text(const std::string &text, std::size_t limit, bool single_line);
 std::shared_ptr<const Snapshot> layout(const Document &document);
 std::shared_ptr<const Snapshot> failed_result(Diagnostic diagnostic);
+std::shared_ptr<Positions> position(std::shared_ptr<const LayoutInput> input, const std::string &algorithm);
+std::shared_ptr<const Snapshot> finish(const Document &document,
+    std::shared_ptr<const LayoutInput> input, const Positions &positions);
+std::shared_ptr<const Snapshot> reroute(const Document &document);
+std::string document_id(const LayoutInput &input);
 } // namespace diagram

@@ -81,6 +81,9 @@ if(EXISTS "${REXX_DIAGRAM_TOOLS_DIR}/rxc${CMAKE_EXECUTABLE_SUFFIX}")
     add_custom_target(rexx_diagram_example
         COMMAND ${CMAKE_COMMAND} ${_diagram_arguments} -DMODE=example -P "${_diagram_driver}"
         DEPENDS diagram_provider VERBATIM)
+    add_custom_target(rexx_diagram_compare
+        COMMAND ${CMAKE_COMMAND} ${_diagram_arguments} -DMODE=compare -P "${_diagram_driver}"
+        DEPENDS diagram_provider VERBATIM)
     add_custom_target(rexx_diagram_check
         COMMAND ${CMAKE_COMMAND} ${_diagram_arguments} -DMODE=all -P "${_diagram_driver}"
         DEPENDS diagram_provider VERBATIM)

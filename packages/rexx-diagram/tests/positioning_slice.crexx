@@ -1,0 +1,230 @@
+/* cREXX License (MIT). Positioner dispatch, edits and transactional finish. */
+options levelb
+namespace diagram_positioning_test
+import diagram
+import diagram_positioners
+import rxfnsb
+
+/** @param okay expected condition @param message failure context */
+require: procedure = .void
+  arg okay = .boolean, message = .string
+  if okay then return
+  call raise "INVALID_ARGUMENTS", "FAIL: " || message, ""
+  return
+
+/** @return four measured nodes in a diamond DAG, in stable insertion order */
+new_dag: procedure = .diagram..document
+  document = .diagram..document()
+  call require document.add_node("a", "A", 100.0, 40.0) = 0, "DAG node a"
+  call require document.add_node("b", "B", 80.0, 30.0) = 0, "DAG node b"
+  call require document.add_node("c", "C", 120.0, 50.0) = 0, "DAG node c"
+  call require document.add_node("d", "D", 90.0, 40.0) = 0, "DAG node d"
+  call require document.add_edge("a-b", "a", "east", "b", "west") = 0, "DAG edge a-b"
+  call require document.add_edge("a-c", "a", "east", "c", "west") = 0, "DAG edge a-c"
+  call require document.add_edge("b-d", "b", "east", "d", "west") = 0, "DAG edge b-d"
+  call require document.add_edge("c-d", "c", "east", "d", "west") = 0, "DAG edge c-d"
+  return document
+
+/** @param result immutable output @param prefix output path without extension */
+write_result: procedure = .void
+  arg result = .diagram..result, prefix = .string
+  if result.status() \= 0 then call require 0, result.diagnostic().message()
+  svg = result.svg() as .binary
+  geometry = result.geometry() as .binary
+  call require writebinary(prefix || ".svg", svg) = binlength(svg), "write positioning SVG"
+  call require writebinary(prefix || ".json", geometry) = binlength(geometry), "write positioning geometry"
+  return
+
+/**
+ * @param document owner whose previous result must survive
+ * @param result failed finish @param code expected status
+ * @param previous prior successful geometry
+ */
+check_failure: procedure = .void
+  arg document = .diagram..document, result = .diagram..result, code = .int, previous = .string
+  call require result.status() = code, "expected finish failure status"
+  call require result.svg() = "" & result.geometry() = "", "failure publishes no artifact"
+  call require document.last_result().geometry() = previous, "failure preserves previous result"
+  return
+
+/** @param args optional existing output directory @return zero on success */
+main: procedure = .int
+  arg args = .string[]
+  if args[0] > 1 then return 2
+  output_dir = "."
+  if args[0] = 1 then output_dir = args[1]
+  settings = .diagram..layout_settings(23, 0)
+  document = new_dag()
+  input = document.capture(settings)
+  dot = .diagram..dot_positioner() as .diagram..positioner
+  neato = .diagram..neato_positioner() as .diagram..positioner
+  rexx = .diagram_positioners..layered_positioner() as .diagram..positioner
+  third_party = .linear_positioner() as .diagram..positioner
+  call require dot.name() = "dot" & dot.capabilities() = 1, "native dot implements shared interface"
+  call require neato.name() = "neato" & neato.capabilities() = 15, "native neato implements shared interface"
+  call require rexx.name() = "rexx-layered" & rexx.capabilities() = 0, "Rexx implements shared interface"
+  ids = input.node_ids()
+  widths = input.widths()
+  call require ids[0] = 4 & ids[1] = "a" & widths[1] = 100.0, "typed bulk model data"
+  ids[1] = "changed local copy"
+  widths[1] = 999.0
+  unchanged_ids = input.node_ids()
+  unchanged_widths = input.widths()
+  call require unchanged_ids[1] = "a" & unchanged_widths[1] = 100.0, "input getters return independent arrays"
+
+  result = document.reflow(input, rexx.position(input))
+  call write_result result, output_dir || "/oracle-rexx"
+  original = result.geometry()
+  result = document.reflow(input, third_party.position(input))
+  call write_result result, output_dir || "/oracle-manual"
+  previous = result.geometry()
+  call require previous \= original, "third-party positioner supplies different real geometry"
+
+  partial = .diagram..positions(input, "partial", 0)
+  call require partial.set("a", 0.0, 0.0) = 0, "build partial candidate"
+  call check_failure document, document.reflow(input, partial), -1, previous
+  duplicate = .diagram..positions(input, "duplicate", 0)
+  call require duplicate.set("a", 0.0, 0.0) = 0, "first candidate position"
+  call require duplicate.set("a", 200.0, 0.0) = -1, "duplicate candidate position rejected"
+  call require duplicate.set("b", 200.0, 0.0) = -1, "malformed candidate status is sticky"
+  call check_failure document, document.reflow(input, duplicate), -1, previous
+  overlapping = .diagram..positions(input, "overlap", 0)
+  do node = 1 to unchanged_ids[0]
+    call require overlapping.set(unchanged_ids[node], 0.0, 0.0) = 0, "build overlapping candidate"
+  end
+  call check_failure document, document.reflow(input, overlapping), -1, previous
+
+  foreign_document = new_dag()
+  foreign_input = foreign_document.capture(settings)
+  foreign_candidate = third_party.position(foreign_input)
+  call check_failure document, document.reflow(input, foreign_candidate), -7, previous
+  call require foreign_document.close() = 0, "close foreign source document"
+  other_settings_input = document.capture(.diagram..layout_settings(24, 0))
+  call check_failure document, document.reflow(other_settings_input, third_party.position(input)), -7, previous
+
+  before_move = document.capture(settings)
+  before_x = before_move.previous_x()
+  before_y = before_move.previous_y()
+  call require document.move("a", before_x[2] - before_x[1], 0.0) = -1, "overlapping exact move rejected"
+  call require document.last_result().geometry() = previous, "failed move preserves last result"
+  call require document.move("d", 0.0, 160.0) = 0, "exact move"
+  call check_failure document, document.reflow(input, third_party.position(input)), -7, previous
+  moved = document.reroute()
+  call write_result moved, output_dir || "/oracle-moved"
+  /* These exact noninteger anchors intentionally differ from working geometry. */
+  call require document.pin("d", before_x[4] + 0.25, before_y[4] + 160.75) = 0, "record noninteger moved-node anchor"
+  call require document.pin("a", before_x[4] + 0.25, before_y[4] + 160.75) = -1, "contradictory pinned rectangles rejected"
+  call require document.pin("a", before_x[1] + 0.125, before_y[1] + 0.5) = 0, "record independent noninteger anchor"
+  pinned_input = document.capture(settings)
+  call require dot.position(pinned_input).status() = -6, "dot refuses pins"
+  call require rexx.position(pinned_input).status() = -6, "Rexx refuses pins"
+  seeded_input = document.capture(.diagram..layout_settings(23, 1))
+  candidate = neato.position(seeded_input)
+  if candidate.status() \= 0 then call require 0, candidate.diagnostic().message()
+  reflowed = document.reflow(seeded_input, candidate)
+  call write_result reflowed, output_dir || "/oracle-reflow"
+  repeated = document.reflow(seeded_input, neato.position(seeded_input))
+  if repeated.status() \= 0 then call require 0, repeated.diagnostic().message()
+  call require repeated.geometry() = reflowed.geometry(), "same-input fixed-seed neato repeatability"
+  call require result.geometry() = previous, "older result survives move and reflow"
+  call require document.unpin("d") = 0, "unpin node"
+  call require document.unpin("a") = 0, "unpin second anchor"
+  unpinned_input = document.capture(.diagram..layout_settings(23, 1))
+  call require dot.position(unpinned_input).status() = -6, "dot refuses requested previous seeding"
+  call require rexx.position(unpinned_input).status() = -6, "Rexx refuses requested previous seeding"
+
+  /* This pin is valid before any working geometry exists. */
+  initial_pin = .diagram..document()
+  call require initial_pin.add_node("p", "Pinned", 80.0, 40.0) = 0, "initial pin node"
+  call require initial_pin.pin("p", 320.0, 160.0) = 0, "pin before first layout"
+  initial_input = initial_pin.capture(settings)
+  initial_result = initial_pin.reflow(initial_input, neato.position(initial_input))
+  call write_result initial_result, output_dir || "/oracle-initial-pin"
+  call require initial_pin.close() = 0, "close initially pinned document"
+
+  cycle = .diagram..document()
+  call require cycle.add_node("x", "X", 80.0, 40.0) = 0, "cycle node x"
+  call require cycle.add_node("y", "Y", 80.0, 40.0) = 0, "cycle node y"
+  call require cycle.add_edge("x-y", "x", "east", "y", "west") = 0, "cycle forward edge"
+  call require cycle.add_edge("y-x", "y", "east", "x", "west") = 0, "cycle backward edge"
+  cycle_input = cycle.capture(settings)
+  call require cycle_input.has_cycles(), "immutable cycle observation"
+  rejected = rexx.position(cycle_input)
+  call require rejected.status() = -6, "Rexx DAG cycle refusal"
+  call require rejected.set(copies("x", 257), 0.0, 0.0) = -6, "unsupported status survives later invalid setter text"
+  call require cycle.reflow(cycle_input, rejected).status() = -6, "unsupported candidate cannot finish"
+  call require cycle.last_result().status() = -5, "unsupported first layout publishes no success"
+  call require cycle.close() = 0, "close cyclic document"
+
+  signal_input = document.capture(settings)
+  signaller = .signal_positioner() as .diagram..positioner
+  previous = document.last_result().geometry()
+  caught = 0
+  do
+    ignored = signaller.position(signal_input)
+  on signal division_by_zero
+    caught = 1
+  end
+  call require caught = 1 & document.last_result().geometry() = previous, "escaping positioner signal preserves last result"
+  closer = .closing_positioner(document) as .diagram..positioner
+  closed_candidate = closer.position(signal_input)
+  call check_failure document, document.reflow(signal_input, closed_candidate), -2, previous
+  call require length(reflowed.svg()) > 0, "owned result survives close from a positioner"
+  say "RXDIAGRAM_POSITIONING_OK"
+  return 0
+
+/** A consumer-defined positioner; its placement loop is entirely Rexx. */
+linear_positioner: class implements .diagram..positioner
+  *: factory
+    return
+  name: method = .string
+    return "fixture-linear"
+  capabilities: method = .int
+    return 0
+  position: method = .diagram..positions
+    arg input = .diagram..layout_input
+    result = .diagram..positions(input, "fixture-linear", 0)
+    ids = input.node_ids()
+    widths = input.widths()
+    x = 0.0
+    do node = 1 to ids[0]
+      if result.set(ids[node], x, 0.0) \= 0 then return result
+      x = x + widths[node] + 72.0
+    end
+    return result
+
+/** Exercise ordinary signal propagation before native finish is entered. */
+signal_positioner: class implements .diagram..positioner
+  *: factory
+    return
+  name: method = .string
+    return "fixture-signal"
+  capabilities: method = .int
+    return 0
+  position: method = .diagram..positions
+    arg input = .diagram..layout_input
+    call raise "DIVISION_BY_ZERO", "positioner signal fixture", ""
+    return .diagram..positions(input, "fixture-signal", 0)
+
+/** An ordinary positioner may call RXPA; closing its owner makes finish fail. */
+closing_positioner: class implements .diagram..positioner
+  _document = .diagram..document
+  *: factory
+    arg document = .diagram..document
+    _document = document
+    return
+  name: method = .string
+    return "fixture-close"
+  capabilities: method = .int
+    return 0
+  position: method = .diagram..positions
+    arg input = .diagram..layout_input
+    result = .diagram..positions(input, "fixture-close", 0)
+    ids = input.node_ids()
+    x = input.previous_x()
+    y = input.previous_y()
+    call _document.close()
+    do node = 1 to ids[0]
+      if result.set(ids[node], x[node], y[node]) \= 0 then return result
+    end
+    return result

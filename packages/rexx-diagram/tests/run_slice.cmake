@@ -36,7 +36,7 @@ function(consumer name source artifact_directory marker)
         -o "${program}" "${source}")
     run("${name} assemble" "${TOOLS}/rxas" -o "${program}" "${program}")
     run("${name} link" "${TOOLS}/rxlink" -o "${program}-linked" "${program}"
-        "${TOOLS}/library" "${TOOLS}/classlib" "${TOOLS}/rxfnsg")
+        "${TOOLS}/library" "${TOOLS}/classlib" "${TOOLS}/rxfnsg" ${ARGN})
     run("${name} execute" "${CMAKE_COMMAND}" -E env "CREXX_PROVIDER_PATH=${provider_directory}"
         "${TOOLS}/rxvm" "${program}-linked" -a "${artifact_directory}")
     if(NOT last_output MATCHES "${marker}")
@@ -44,8 +44,10 @@ function(consumer name source artifact_directory marker)
     endif()
 endfunction()
 
-consumer(layout_lab "${SOURCE_ROOT}/examples/rexx/layout_lab.crexx"
-    "${OUTPUT_ROOT}/example" RXDIAGRAM_EXAMPLE_OK)
+if(NOT MODE STREQUAL "compare")
+    consumer(layout_lab "${SOURCE_ROOT}/examples/rexx/layout_lab.crexx"
+        "${OUTPUT_ROOT}/example" RXDIAGRAM_EXAMPLE_OK)
+endif()
 if(MODE STREQUAL "all")
     consumer(diagram_slice "${SOURCE_ROOT}/tests/diagram_slice.crexx"
         "${OUTPUT_ROOT}/checks" RXDIAGRAM_SLICE_OK)
@@ -55,5 +57,22 @@ if(MODE STREQUAL "all")
     run("geometry/output checks" "${PYTHON}" "${SOURCE_ROOT}/tests/check_geometry.py" "${OUTPUT_ROOT}/checks")
     if(NOT last_output MATCHES "RXDIAGRAM_GEOMETRY_OK")
         message(FATAL_ERROR "Geometry checker did not report completion")
+    endif()
+endif()
+if(MODE STREQUAL "all" OR MODE STREQUAL "compare")
+    set(positioners "${OUTPUT_ROOT}/imports/diagram_positioners")
+    run("Rexx positioner compile" "${TOOLS}/rxc" --no-exe-import -i "${OUTPUT_ROOT}/imports"
+        -o "${positioners}" "${SOURCE_ROOT}/rexx/diagram_positioners.crexx")
+    run("Rexx positioner assemble" "${TOOLS}/rxas" -o "${positioners}" "${positioners}")
+    consumer(compare_positioners "${SOURCE_ROOT}/examples/rexx/compare_positioners.crexx"
+        "${OUTPUT_ROOT}/compare" RXDIAGRAM_COMPARE_OK "${positioners}")
+    if(MODE STREQUAL "all")
+        consumer(positioning_slice "${SOURCE_ROOT}/tests/positioning_slice.crexx"
+            "${OUTPUT_ROOT}/positioning" RXDIAGRAM_POSITIONING_OK "${positioners}")
+        run("positioning geometry/metrics checks" "${PYTHON}" "${SOURCE_ROOT}/tests/check_positioning.py"
+            "${OUTPUT_ROOT}/compare" "${OUTPUT_ROOT}/positioning")
+        if(NOT last_output MATCHES "RXDIAGRAM_POSITIONING_GEOMETRY_OK")
+            message(FATAL_ERROR "Positioning checker did not report completion")
+        endif()
     endif()
 endif()

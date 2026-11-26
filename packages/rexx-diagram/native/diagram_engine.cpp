@@ -5,6 +5,7 @@
 #include <libavoid/libavoid.h>
 
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <iomanip>
 #include <limits>
@@ -19,6 +20,7 @@ constexpr double tolerance = 1e-6;
 constexpr double clearance = 8;
 std::mutex graphviz_mutex;
 std::string *graphviz_message = nullptr; // Only accessed under graphviz_mutex.
+std::atomic_uint64_t next_identity{1};
 
 [[noreturn]] void fail(int code, const std::string &operation,
                        const std::string &id, const std::string &message) {
@@ -31,6 +33,53 @@ std::size_t node_index(const Document &document, const std::string &id) {
     for (std::size_t i = 0; i < document.nodes.size(); ++i)
         if (document.nodes[i].id == id) return i;
     fail(-1, "add_edge", id, "unknown node ID");
+}
+std::size_t find_node(const std::vector<Node> &nodes, const std::string &id, const char *operation) {
+    for (std::size_t i = 0; i < nodes.size(); ++i) if (nodes[i].id == id) return i;
+    fail(-1, operation, valid_text(id, 256, false) ? id : "", "unknown node ID");
+}
+void advance_revision(Document &document) {
+    if (document.revision == std::numeric_limits<std::int64_t>::max())
+        fail(-4, "edit", "", "document revision exhausted");
+    ++document.revision;
+}
+bool bounded(Point point) {
+    return std::isfinite(point.x) && std::isfinite(point.y) &&
+           std::abs(point.x) <= 100000000 && std::abs(point.y) <= 100000000;
+}
+bool overlaps(const Node &a, Point ap, const Node &b, Point bp) {
+    return ap.x + a.width > bp.x + tolerance && bp.x + b.width > ap.x + tolerance &&
+           ap.y + a.height > bp.y + tolerance && bp.y + b.height > ap.y + tolerance;
+}
+bool near(double a, double b);
+void validate_nodes(const std::vector<Node> &nodes, bool enforce_pins = true) {
+    for (std::size_t i = 0; i < nodes.size(); ++i) {
+        if (!bounded(nodes[i].position)) fail(-1, "reflow", nodes[i].id, "invalid or out-of-range position");
+        if (enforce_pins && nodes[i].pinned && (!near(nodes[i].position.x, nodes[i].anchor.x) ||
+                               !near(nodes[i].position.y, nodes[i].anchor.y)))
+            fail(-1, "reflow", nodes[i].id, "candidate violates an exact pin");
+        for (std::size_t j = 0; j < i; ++j)
+            if (overlaps(nodes[i], nodes[i].position, nodes[j], nodes[j].position))
+                fail(-1, "reflow", nodes[i].id, "node overlaps " + nodes[j].id);
+    }
+}
+bool cyclic(const std::vector<Node> &nodes, const std::vector<Edge> &edges) {
+    std::vector<std::size_t> degree(nodes.size(), 0), ready;
+    for (const auto &edge : edges) ++degree[edge.target];
+    for (std::size_t i = 0; i < nodes.size(); ++i) if (degree[i] == 0) ready.push_back(i);
+    for (std::size_t at = 0; at < ready.size(); ++at)
+        for (const auto &edge : edges)
+            if (edge.source == ready[at] && --degree[edge.target] == 0) ready.push_back(edge.target);
+    return ready.size() != nodes.size();
+}
+void check_capabilities(const LayoutInput &input, int flags) {
+    if (input.has_cycles && !(flags & 1)) fail(-6, "position", "", "positioner does not support cycles");
+    if (input.settings.use_previous && !input.has_previous)
+        fail(-5, "position", "", "previous positions are unavailable");
+    if (input.settings.use_previous && !(flags & 2))
+        fail(-6, "position", "", "positioner does not support requested previous-position seeding");
+    if (!(flags & 4)) for (const auto &node : input.nodes)
+        if (node.pinned) fail(-6, "position", node.id, "positioner does not support hard pins");
 }
 bool port_name(const std::string &port) { return port == "west" || port == "east"; }
 Point port_position(const Node &node, const std::string &port) {
@@ -77,7 +126,7 @@ void attribute(void *object, const char *name, const std::string &value) {
                  const_cast<char *>("")) != 0)
         fail(-3, "layout", "", "cannot set Graphviz attribute");
 }
-void place(Snapshot &snapshot) {
+void place(Snapshot &snapshot, const LayoutInput &input, const std::string &algorithm) {
     GraphvizCall call;
     call.context = gvContext();
     if (!call.context) fail(-4, "layout", "", "cannot create Graphviz context");
@@ -88,6 +137,21 @@ void place(Snapshot &snapshot) {
     attribute(call.graph, "nodesep", "0.5");
     attribute(call.graph, "ranksep", "0.75");
     attribute(call.graph, "splines", "none");
+    const bool neato = algorithm == "neato";
+    const bool pinned = std::any_of(input.nodes.begin(), input.nodes.end(), [](const Node &n) { return n.pinned; });
+    snapshot.profile = neato ? (pinned ? "neato-KK" : "neato-major") : "dot";
+    if (neato) {
+        attribute(call.graph, "start", std::to_string(input.settings.seed));
+        attribute(call.graph, "inputscale", "72");
+        attribute(call.graph, "notranslate", "true");
+        attribute(call.graph, "normalize", "false");
+        attribute(call.graph, "overlap", pinned ? "true" : "false");
+        // Graphviz 15 majorization centers/quantizes pinned coordinates. Select
+        // the verified double-coordinate KK path explicitly for hard anchors;
+        // no retry, coordinate fitting or individual-node clamp is performed.
+        attribute(call.graph, "mode", pinned ? "KK" : "major");
+        if (pinned) attribute(call.graph, "maxiter", "1000");
+    }
     std::vector<Agnode_t *> nodes;
     for (std::size_t i = 0; i < snapshot.nodes.size(); ++i) {
         std::string id = "n" + std::to_string(i);
@@ -99,14 +163,25 @@ void place(Snapshot &snapshot) {
         attribute(node, "fixedsize", "true");
         attribute(node, "width", number(snapshot.nodes[i].width / 72));
         attribute(node, "height", number(snapshot.nodes[i].height / 72));
+        if (neato && (input.nodes[i].pinned || input.settings.use_previous)) {
+            const auto point = input.nodes[i].pinned ? input.nodes[i].anchor : input.nodes[i].position;
+            attribute(node, "pos", number(point.x + input.nodes[i].width / 2) + "," +
+                      number(-point.y - input.nodes[i].height / 2) + (input.nodes[i].pinned ? "!" : ""));
+            if (input.nodes[i].pinned) attribute(node, "pin", "true");
+        }
     }
     for (std::size_t i = 0; i < snapshot.edges.size(); ++i) {
         const auto &edge = snapshot.edges[i];
         std::string id = "e" + std::to_string(i);
-        if (!agedge(call.graph, nodes[edge.source], nodes[edge.target], id.data(), 1))
+        auto *native_edge = agedge(call.graph, nodes[edge.source], nodes[edge.target], id.data(), 1);
+        if (!native_edge)
             fail(-4, "layout", edge.id, "cannot create layout edge");
+        if (neato) {
+            const auto &a = input.nodes[edge.source], &b = input.nodes[edge.target];
+            attribute(native_edge, "len", number((std::max(a.width, b.width) + std::max(a.height, b.height) + 96) / 72));
+        }
     }
-    if (gvLayout(call.context, call.graph, "dot") != 0)
+    if (gvLayout(call.context, call.graph, algorithm.c_str()) != 0)
         fail(-3, "layout", "", call.message.empty() ? "Graphviz layout failed" : call.message);
     if (!call.message.empty()) snapshot.diagnostic.message = call.message;
     for (std::size_t i = 0; i < nodes.size(); ++i) {
@@ -256,7 +331,9 @@ void serialize(Snapshot &snapshot) {
         if (i) geometry << ',';
         geometry << "{\"id\":" << json(node.id) << ",\"label\":" << json(node.label)
                  << ",\"x\":" << node.position.x << ",\"y\":" << node.position.y
-                 << ",\"width\":" << node.width << ",\"height\":" << node.height << ",\"ports\":{";
+                 << ",\"width\":" << node.width << ",\"height\":" << node.height
+                 << ",\"pinned\":" << (node.pinned ? "true" : "false") << ",\"pin\":["
+                 << (node.pinned ? node.anchor.x : 0) << ',' << (node.pinned ? node.anchor.y : 0) << "],\"ports\":{";
         for (int p = 0; p < 2; ++p) {
             const auto name = p == 0 ? "west" : "east";
             const auto point = port_position(node, name);
@@ -284,12 +361,40 @@ void serialize(Snapshot &snapshot) {
         }
         geometry << "]}";
     }
-    geometry << "]}"; svg << "</svg>\n";
+    double route_length = 0, movement = 0;
+    std::size_t bends = 0;
+    for (const auto &edge : snapshot.edges) {
+        bool previous_vertical = false;
+        for (std::size_t i = 1; i < edge.points.size(); ++i) {
+            const auto a = edge.points[i - 1], b = edge.points[i];
+            const bool vertical = near(a.x, b.x);
+            route_length += std::abs(a.x - b.x) + std::abs(a.y - b.y);
+            if (i > 1 && vertical != previous_vertical) ++bends;
+            previous_vertical = vertical;
+        }
+    }
+    const auto &input = *snapshot.input;
+    if (input.has_previous)
+        for (std::size_t i = 0; i < snapshot.nodes.size(); ++i)
+            movement += std::hypot(snapshot.nodes[i].position.x - input.nodes[i].position.x,
+                                   snapshot.nodes[i].position.y - input.nodes[i].position.y);
+    geometry << "],\"layout\":{\"algorithm\":" << json(snapshot.algorithm) << ",\"profile\":" << json(snapshot.profile)
+             << ",\"capabilities\":" << snapshot.capabilities << ",\"seed\":" << input.settings.seed
+             << ",\"seed_used\":" << ((snapshot.capabilities & 8) ? "true" : "false")
+             << ",\"use_previous\":" << (input.settings.use_previous ? "true" : "false")
+             << ",\"document_id\":" << json(document_id(input)) << ",\"revision\":" << input.revision
+             << ",\"metrics\":{\"bounds_area\":" << (right - left) * (bottom - top)
+             << ",\"route_length\":" << route_length << ",\"bend_count\":" << bends
+             << ",\"movement_available\":" << (input.has_previous ? "true" : "false")
+             << ",\"movement_sum\":" << movement << "}}}";
+    svg << "</svg>\n";
     snapshot.geometry = geometry.str(); snapshot.svg = svg.str();
 }
 } // namespace
 
 Error::Error(Diagnostic value) : std::runtime_error(value.message), diagnostic(std::move(value)) {}
+Document::Document() : identity(std::make_shared<Identity>(Identity{next_identity.fetch_add(1)})) {}
+std::string document_id(const LayoutInput &input) { return "diagram-" + std::to_string(input.identity->number); }
 
 bool valid_text(const std::string &text, std::size_t limit, bool single_line) {
     if (text.size() > limit) return false;
@@ -320,7 +425,9 @@ void Document::add_node(std::string id, std::string label, double width, double 
         fail(-1, "add_node", id, "dimensions must be finite and in (0,100000]");
     if (nodes.size() == 128) fail(-1, "add_node", id, "node limit is 128");
     for (const auto &node : nodes) if (node.id == id) fail(-1, "add_node", id, "duplicate node ID");
-    nodes.push_back({std::move(id), std::move(label), width, height, {}});
+    advance_revision(*this);
+    nodes.push_back({std::move(id), std::move(label), width, height, {}, false, {}});
+    has_positions = false;
 }
 void Document::add_edge(std::string id, std::string source, std::string source_port,
                         std::string target, std::string target_port) {
@@ -332,17 +439,136 @@ void Document::add_edge(std::string id, std::string source, std::string source_p
     if (!port_name(source_port) || !port_name(target_port)) fail(-1, "add_edge", id, "unknown port (use west or east)");
     const auto source_index = node_index(*this, source), target_index = node_index(*this, target);
     if (source_index == target_index) fail(-1, "add_edge", id, "self-edges are not supported in this slice");
+    advance_revision(*this);
     edges.push_back({std::move(id), std::move(source_port), std::move(target_port), source_index, target_index, {}});
 }
-void Document::close() { closed = true; nodes.clear(); edges.clear(); }
+void Document::close() { closed = true; has_positions = false; nodes.clear(); edges.clear(); }
+void Document::move(const std::string &id, Point delta) {
+    require_open(*this, "move");
+    if (!has_positions) fail(-5, "move", id, "complete working positions are unavailable");
+    if (!std::isfinite(delta.x) || !std::isfinite(delta.y)) fail(-1, "move", id, "non-finite delta");
+    const auto index = find_node(nodes, id, "move");
+    if (delta.x == 0 && delta.y == 0) return;
+    nodes[index].position.x += delta.x; nodes[index].position.y += delta.y;
+    if (nodes[index].pinned) {
+        nodes[index].anchor = nodes[index].position;
+        for (std::size_t i = 0; i < nodes.size(); ++i)
+            if (i != index && nodes[i].pinned && overlaps(nodes[index], nodes[index].anchor, nodes[i], nodes[i].anchor))
+                fail(-1, "move", id, "moved anchor overlaps pinned node " + nodes[i].id);
+    }
+    validate_nodes(nodes, false); // Other pending anchors are enforced by reflow, not this edit.
+    advance_revision(*this);
+}
+void Document::pin(const std::string &id, Point anchor) {
+    require_open(*this, "pin");
+    const auto index = find_node(nodes, id, "pin");
+    if (!bounded(anchor)) fail(-1, "pin", id, "invalid or out-of-range anchor");
+    if (nodes[index].pinned && nodes[index].anchor.x == anchor.x && nodes[index].anchor.y == anchor.y) return;
+    for (std::size_t i = 0; i < nodes.size(); ++i)
+        if (i != index && nodes[i].pinned && overlaps(nodes[index], anchor, nodes[i], nodes[i].anchor))
+            fail(-1, "pin", id, "pin rectangle overlaps pinned node " + nodes[i].id);
+    nodes[index].pinned = true; nodes[index].anchor = anchor;
+    advance_revision(*this);
+}
+void Document::unpin(const std::string &id) {
+    require_open(*this, "unpin");
+    auto &node = nodes[find_node(nodes, id, "unpin")];
+    if (node.pinned) { node.pinned = false; advance_revision(*this); }
+}
+std::shared_ptr<const LayoutInput> Document::capture(Settings settings) const {
+    require_open(*this, "capture");
+    if (settings.seed < 1 || settings.seed > 2147483647) fail(-1, "capture", "", "seed is outside 1..2147483647");
+    auto input = std::make_shared<LayoutInput>();
+    input->identity = identity; input->revision = revision; input->settings = settings;
+    input->has_previous = has_positions; input->nodes = nodes; input->edges = edges;
+    input->has_cycles = cyclic(nodes, edges);
+    return input;
+}
+void Document::commit_edit(Document &candidate) noexcept {
+    nodes.swap(candidate.nodes); edges.swap(candidate.edges);
+    revision = candidate.revision; has_positions = candidate.has_positions;
+}
+void Document::commit_result(std::shared_ptr<const Snapshot> result) noexcept {
+    for (std::size_t i = 0; i < nodes.size(); ++i) nodes[i].position = result->nodes[i].position;
+    has_positions = true; last_result = std::move(result);
+}
+Positions::Positions(std::shared_ptr<const LayoutInput> source, std::string name, int flags)
+    : input(std::move(source)), algorithm(std::move(name)), profile(algorithm), capabilities(flags),
+      points(input->nodes.size()), assigned(input->nodes.size(), false) {
+    if (algorithm.empty() || !valid_text(algorithm, 256, false) || flags < 0 || flags > 15)
+        diagnostic = {-1, "positions", "", "invalid algorithm name or capability mask"};
+}
+void Positions::set(const std::string &id, Point point) {
+    if (diagnostic.code) return;
+    try {
+        const auto index = find_node(input->nodes, id, "positions.set");
+        if (assigned[index]) fail(-1, "positions.set", id, "duplicate candidate node ID");
+        if (!bounded(point)) fail(-1, "positions.set", id, "invalid or out-of-range position");
+        points[index] = point; assigned[index] = true;
+    } catch (const Error &error) { diagnostic = error.diagnostic; }
+}
+void Positions::reject(std::string id, std::string message) {
+    if (diagnostic.code) return;
+    if (!valid_text(id, 256, false) || !valid_text(message, 4096, false))
+        diagnostic = {-1, "position", "", "invalid rejection diagnostic"};
+    else diagnostic = {-6, "position", std::move(id), std::move(message)};
+}
+std::shared_ptr<Positions> position(std::shared_ptr<const LayoutInput> input, const std::string &algorithm) {
+    const int flags = algorithm == "neato" ? 15 : 1;
+    auto candidate = std::make_shared<Positions>(input, algorithm, flags);
+    try {
+        if (input->nodes.empty()) fail(-1, "position", "", "document has no nodes");
+        check_capabilities(*input, flags);
+        Snapshot temporary; temporary.nodes = input->nodes; temporary.edges = input->edges;
+        place(temporary, *input, algorithm);
+        candidate->profile = std::move(temporary.profile);
+        for (std::size_t i = 0; i < temporary.nodes.size(); ++i) {
+            candidate->points[i] = temporary.nodes[i].position; candidate->assigned[i] = true;
+        }
+        candidate->diagnostic = std::move(temporary.diagnostic);
+    } catch (const Error &error) { candidate->diagnostic = error.diagnostic; }
+    return candidate;
+}
+std::shared_ptr<const Snapshot> finish(const Document &document,
+    std::shared_ptr<const LayoutInput> input, const Positions &positions) {
+    require_open(document, "reflow");
+    if (document.identity != input->identity || document.revision != input->revision || positions.input != input)
+        fail(-7, "reflow", "", "stale, foreign or incompatible positioning input");
+    if (positions.diagnostic.code) throw Error(positions.diagnostic);
+    if (input->nodes.empty()) fail(-1, "reflow", "", "document has no nodes");
+    if (positions.points.size() != input->nodes.size() || positions.assigned.size() != input->nodes.size())
+        fail(-1, "reflow", "", "candidate has incompatible position arrays");
+    check_capabilities(*input, positions.capabilities);
+    auto result = std::make_shared<Snapshot>();
+    result->nodes = input->nodes; result->edges = input->edges; result->input = input;
+    result->algorithm = positions.algorithm; result->profile = positions.profile;
+    result->capabilities = positions.capabilities;
+    for (std::size_t i = 0; i < result->nodes.size(); ++i) {
+        if (!positions.assigned[i]) fail(-1, "reflow", result->nodes[i].id, "candidate omits a node");
+        result->nodes[i].position = positions.points[i];
+    }
+    validate_nodes(result->nodes);
+    result->diagnostic = positions.diagnostic;
+    route(*result); serialize(*result);
+    result->diagnostic.operation = "reflow";
+    return result;
+}
 std::shared_ptr<const Snapshot> layout(const Document &document) {
     require_open(document, "layout");
     if (document.nodes.empty()) fail(-1, "layout", "", "document has no nodes");
-    auto result = std::make_shared<Snapshot>();
-    result->nodes = document.nodes; result->edges = document.edges;
-    place(*result); route(*result); serialize(*result);
-    result->diagnostic.operation = "layout";
-    return result;
+    auto fresh = std::make_shared<LayoutInput>(*document.capture(Settings{}));
+    fresh->has_previous = false; // Preserve the fresh/no-argument layout contract.
+    return finish(document, fresh, *position(fresh, "dot"));
+}
+std::shared_ptr<const Snapshot> reroute(const Document &document) {
+    require_open(document, "reroute");
+    if (!document.has_positions) fail(-5, "reroute", "", "complete working positions are unavailable");
+    auto input = document.capture({1, true});
+    Positions candidate(input, "reroute", 7);
+    for (std::size_t i = 0; i < input->nodes.size(); ++i) {
+        candidate.points[i] = input->nodes[i].position; candidate.assigned[i] = true;
+    }
+    return finish(document, input, candidate);
 }
 std::shared_ptr<const Snapshot> failed_result(Diagnostic diagnostic) {
     auto result = std::make_shared<Snapshot>();

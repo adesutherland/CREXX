@@ -34,7 +34,7 @@ uint32_t capabilities(const char *name) noexcept {
     return name ? RXPA_PROCEDURE_CAP_SESSION_AFFINE : 0;
 }
 
-enum class Kind { document, result, diagnostic };
+enum class Kind { document, result, diagnostic, settings, layout_input, positions, positioner };
 struct Value {
     Session *session;
     std::atomic_size_t refs{1};
@@ -42,13 +42,25 @@ struct Value {
     std::shared_ptr<diagram::Document> document;
     std::shared_ptr<const diagram::Snapshot> result;
     diagram::Diagnostic diagnostic;
+    diagram::Settings settings;
+    std::shared_ptr<const diagram::LayoutInput> layout_input;
+    std::shared_ptr<diagram::Positions> positions;
+    std::string algorithm;
     Value(Session *owner, std::shared_ptr<diagram::Document> data)
         : session(owner), kind(Kind::document), document(std::move(data)) { ++session->refs; }
     Value(Session *owner, std::shared_ptr<const diagram::Snapshot> data)
         : session(owner), kind(Kind::result), result(std::move(data)) { ++session->refs; }
     Value(Session *owner, diagram::Diagnostic data)
         : session(owner), kind(Kind::diagnostic), diagnostic(std::move(data)) { ++session->refs; }
-    ~Value() { document.reset(); result.reset(); release_session(session); }
+    Value(Session *owner, diagram::Settings data)
+        : session(owner), kind(Kind::settings), settings(data) { ++session->refs; }
+    Value(Session *owner, std::shared_ptr<const diagram::LayoutInput> data)
+        : session(owner), kind(Kind::layout_input), layout_input(std::move(data)) { ++session->refs; }
+    Value(Session *owner, std::shared_ptr<diagram::Positions> data)
+        : session(owner), kind(Kind::positions), positions(std::move(data)) { ++session->refs; }
+    Value(Session *owner, std::string name)
+        : session(owner), kind(Kind::positioner), algorithm(std::move(name)) { ++session->refs; }
+    ~Value() { document.reset(); result.reset(); layout_input.reset(); positions.reset(); release_session(session); }
 };
 void copy_value(void *, void *) noexcept;
 void finalize_value(void *) noexcept;
@@ -100,6 +112,9 @@ void publish_result(rxpa_attribute_value value, std::shared_ptr<const diagram::S
 void publish_diagnostic(rxpa_attribute_value value, diagram::Diagnostic diagnostic) {
     publish(value, std::make_unique<Value>(current, std::move(diagnostic)), "diagram.diagnostic");
 }
+void publish_positions(rxpa_attribute_value value, std::shared_ptr<diagram::Positions> positions) {
+    publish(value, std::make_unique<Value>(current, std::move(positions)), "diagram.positions");
+}
 void integer(rxpa_attribute_value value, rxinteger result) {
     clear_return(value); SETINT(value, result);
 }
@@ -115,9 +130,23 @@ std::string input(rxpa_attribute_value value, const char *operation, std::size_t
         throw diagram::Error({-1, operation, "", "text view unavailable or input byte limit exceeded"});
     return length ? std::string(bytes, length) : std::string();
 }
+template<class Fill> void array(rxpa_attribute_value result, std::size_t count, Fill fill) {
+    clear_return(result);
+    SETARRAYHI(result, static_cast<rxinteger>(count));
+    for (std::size_t i = 0; i < count; ++i) fill(GETATTR(result, static_cast<rxinteger>(i)), i);
+}
+void array_text(rxpa_attribute_value result, const std::string &value) {
+    if (SETSTRINGLENGTH(current->host, result, value.data(), value.size()))
+        throw std::runtime_error("cannot publish complete diagram array text");
+}
 
 enum class Operation { create, add_node, add_edge, layout, last_result, doc_diagnostic, close,
-                       status, svg, geometry, result_diagnostic, code, operation, object_id, message };
+                       status, svg, geometry, result_diagnostic, code, operation, object_id, message,
+                       create_settings, create_dot, create_neato, create_positions, capture, reflow, reroute,
+                       move, pin, unpin, positioner_name, positioner_capabilities, position,
+                       set_position, reject_positions, positions_status, positions_diagnostic,
+                       node_ids, widths, heights, edge_sources, edge_targets, previous_x, previous_y,
+                       pin_x, pin_y, pinned, document_id, revision, seed, use_previous, has_previous, has_cycles };
 void dispatch(Operation operation, rxpa_attribute_value *args,
               rxpa_attribute_value result, rxpa_attribute_value signal) noexcept {
     try {
@@ -127,36 +156,160 @@ void dispatch(Operation operation, rxpa_attribute_value *args,
             clear_return(result);
             publish(result, std::make_unique<Value>(current, std::make_shared<diagram::Document>()), "diagram.document");
             break;
+        case Operation::create_settings: {
+            clear_return(result);
+            diagram::Settings settings{GETINT(args[0]), GETINT(args[1]) != 0};
+            if (settings.seed < 1 || settings.seed > 2147483647)
+                throw diagram::Error({-1, "layout_settings", "", "seed is outside 1..2147483647"});
+            publish(result, std::make_unique<Value>(current, settings), "diagram.layout_settings");
+            break;
+        }
+        case Operation::create_dot:
+        case Operation::create_neato: {
+            const bool neato = operation == Operation::create_neato;
+            clear_return(result);
+            publish(result, std::make_unique<Value>(current, std::string(neato ? "neato" : "dot")),
+                    neato ? "diagram.neato_positioner" : "diagram.dot_positioner");
+            break;
+        }
+        case Operation::create_positions: {
+            clear_return(result);
+            auto model = resource(args[0], Kind::layout_input).layout_input;
+            const rxinteger flags = GETINT(args[2]);
+            auto candidate = std::make_shared<diagram::Positions>(model, input(args[1], "positions", 256),
+                flags >= 0 && flags <= 15 ? static_cast<int>(flags) : 16);
+            publish_positions(result, std::move(candidate));
+            break;
+        }
         case Operation::add_node:
-        case Operation::add_edge: {
+        case Operation::add_edge:
+        case Operation::move:
+        case Operation::pin:
+        case Operation::unpin: {
             auto &document = *resource(args[0], Kind::document).document;
-            const char *name = operation == Operation::add_node ? "add_node" : "add_edge";
+            const char *name = operation == Operation::add_node ? "add_node" :
+                operation == Operation::add_edge ? "add_edge" : operation == Operation::move ? "move" :
+                operation == Operation::pin ? "pin" : "unpin";
             diagram::Diagnostic diagnostic{0, name, "", ""};
             auto candidate = document;
             try {
                 if (operation == Operation::add_node)
                     candidate.add_node(input(args[1], name, 256), input(args[2], name, 4096), GETFLOAT(args[3]), GETFLOAT(args[4]));
-                else
+                else if (operation == Operation::add_edge)
                     candidate.add_edge(input(args[1], name, 256), input(args[2], name, 256), input(args[3], name, 256),
                                       input(args[4], name, 256), input(args[5], name, 256));
+                else if (operation == Operation::move)
+                    candidate.move(input(args[1], name, 256), {GETFLOAT(args[2]), GETFLOAT(args[3])});
+                else if (operation == Operation::pin)
+                    candidate.pin(input(args[1], name, 256), {GETFLOAT(args[2]), GETFLOAT(args[3])});
+                else candidate.unpin(input(args[1], name, 256));
             } catch (const diagram::Error &error) { diagnostic = error.diagnostic; }
             const int status = diagnostic.code;
             integer(result, status);
-            if (status == 0) { document.nodes.swap(candidate.nodes); document.edges.swap(candidate.edges); }
+            if (status == 0) document.commit_edit(candidate);
             document.diagnostic = std::move(diagnostic);
             break;
         }
-        case Operation::layout: {
+        case Operation::layout:
+        case Operation::reroute:
+        case Operation::reflow: {
             auto &document = *resource(args[0], Kind::document).document;
+            const char *name = operation == Operation::layout ? "layout" : operation == Operation::reroute ? "reroute" : "reflow";
             std::shared_ptr<const diagram::Snapshot> snapshot;
-            try { snapshot = diagram::layout(document); }
+            try {
+                if (operation == Operation::layout) snapshot = diagram::layout(document);
+                else if (operation == Operation::reroute) snapshot = diagram::reroute(document);
+                else {
+                    if (!ISINITIALIZED(args[1]) || !ISINITIALIZED(args[2]))
+                        throw diagram::Error({-1, name, "", "uninitialized input or candidate"});
+                    snapshot = diagram::finish(document, resource(args[1], Kind::layout_input).layout_input,
+                                                *resource(args[2], Kind::positions).positions);
+                }
+            }
             catch (const diagram::Error &error) { snapshot = diagram::failed_result(error.diagnostic); }
-            catch (const std::bad_alloc &) { snapshot = diagram::failed_result({-4, "layout", "", "allocation failure"}); }
-            catch (const std::exception &) { snapshot = diagram::failed_result({-3, "layout", "", "native backend exception"}); }
+            catch (const std::bad_alloc &) { snapshot = diagram::failed_result({-4, name, "", "allocation failure"}); }
+            catch (const std::exception &) { snapshot = diagram::failed_result({-3, name, "", "native backend exception"}); }
             auto diagnostic = snapshot->diagnostic;
             publish_result(result, snapshot);
             document.diagnostic = std::move(diagnostic);
-            if (snapshot->diagnostic.code == 0) document.last_result = std::move(snapshot);
+            if (snapshot->diagnostic.code == 0) document.commit_result(std::move(snapshot));
+            break;
+        }
+        case Operation::capture: {
+            const auto &document = *resource(args[0], Kind::document).document;
+            const auto settings = resource(args[1], Kind::settings).settings;
+            publish(result, std::make_unique<Value>(current, document.capture(settings)), "diagram.layout_input");
+            break;
+        }
+        case Operation::positioner_name:
+            text(result, resource(args[0], Kind::positioner).algorithm); break;
+        case Operation::positioner_capabilities:
+            integer(result, resource(args[0], Kind::positioner).algorithm == "neato" ? 15 : 1); break;
+        case Operation::position: {
+            const auto &algorithm = resource(args[0], Kind::positioner).algorithm;
+            auto model = resource(args[1], Kind::layout_input).layout_input;
+            publish_positions(result, diagram::position(model, algorithm));
+            break;
+        }
+        case Operation::set_position:
+        case Operation::reject_positions: {
+            auto &candidate = *resource(args[0], Kind::positions).positions;
+            if (candidate.diagnostic.code) { integer(result, candidate.diagnostic.code); break; }
+            auto staged = candidate;
+            try {
+                if (operation == Operation::set_position)
+                    staged.set(input(args[1], "positions.set", 256), {GETFLOAT(args[2]), GETFLOAT(args[3])});
+                else staged.reject(input(args[1], "position", 256), input(args[2], "position", 4096));
+            } catch (const diagram::Error &error) { staged.diagnostic = error.diagnostic; }
+            integer(result, staged.diagnostic.code);
+            candidate = std::move(staged);
+            break;
+        }
+        case Operation::positions_status:
+            integer(result, resource(args[0], Kind::positions).positions->diagnostic.code); break;
+        case Operation::positions_diagnostic:
+            publish_diagnostic(result, resource(args[0], Kind::positions).positions->diagnostic); break;
+        case Operation::node_ids:
+        case Operation::widths:
+        case Operation::heights:
+        case Operation::edge_sources:
+        case Operation::edge_targets:
+        case Operation::previous_x:
+        case Operation::previous_y:
+        case Operation::pin_x:
+        case Operation::pin_y:
+        case Operation::pinned: {
+            const auto &model = *resource(args[0], Kind::layout_input).layout_input;
+            if (operation == Operation::edge_sources || operation == Operation::edge_targets) {
+                array(result, model.edges.size(), [&](rxpa_attribute_value item, std::size_t i) {
+                    SETINT(item, static_cast<rxinteger>(1 + (operation == Operation::edge_sources ? model.edges[i].source : model.edges[i].target)));
+                });
+            } else {
+                array(result, model.nodes.size(), [&](rxpa_attribute_value item, std::size_t i) {
+                    const auto &node = model.nodes[i];
+                    if (operation == Operation::node_ids) array_text(item, node.id);
+                    else if (operation == Operation::pinned) SETINT(item, node.pinned ? 1 : 0);
+                    else {
+                        const double value = operation == Operation::widths ? node.width : operation == Operation::heights ? node.height :
+                            operation == Operation::previous_x ? (model.has_previous ? node.position.x : 0) :
+                            operation == Operation::previous_y ? (model.has_previous ? node.position.y : 0) :
+                            operation == Operation::pin_x ? (node.pinned ? node.anchor.x : 0) : (node.pinned ? node.anchor.y : 0);
+                        SETFLOAT(item, value);
+                    }
+                });
+            }
+            break;
+        }
+        case Operation::document_id:
+        case Operation::revision:
+        case Operation::seed:
+        case Operation::use_previous:
+        case Operation::has_previous:
+        case Operation::has_cycles: {
+            const auto &model = *resource(args[0], Kind::layout_input).layout_input;
+            if (operation == Operation::document_id) text(result, diagram::document_id(model));
+            else integer(result, operation == Operation::revision ? model.revision : operation == Operation::seed ? model.settings.seed :
+                operation == Operation::use_previous ? model.settings.use_previous : operation == Operation::has_previous ? model.has_previous : model.has_cycles);
             break;
         }
         case Operation::last_result: {
@@ -184,6 +337,9 @@ void dispatch(Operation operation, rxpa_attribute_value *args,
         case Operation::message: text(result, resource(args[0], Kind::diagnostic).diagnostic.message); break;
         }
         SETINT(signal, SIGNAL_NONE); SETSTRING(signal, "");
+    } catch (const diagram::Error &error) {
+        SETINT(signal, error.diagnostic.code == -1 ? SIGNAL_INVALID_ARGUMENTS : SIGNAL_FAILURE);
+        SETSTRING(signal, "invalid diagram factory or input capture");
     } catch (const std::bad_alloc &) {
         SETINT(signal, SIGNAL_FAILURE); SETSTRING(signal, "diagram allocation failure");
     } catch (...) {
@@ -195,6 +351,12 @@ void dispatch(Operation operation, rxpa_attribute_value *args,
 RXPA_PLUGIN_SESSION_WITH_HOST(legacy_session, destroy_session, enter_session,
                               leave_session, capabilities, create_session)
 PROCEDURE(make_document) { (void)_numargs; dispatch(Operation::create, _arg, _return, _signal); }
+#define DIAGRAM_FACTORY(name, op) \
+    PROCEDURE(name) { (void)_numargs; dispatch(Operation::op, _arg, _return, _signal); }
+DIAGRAM_FACTORY(make_settings, create_settings)
+DIAGRAM_FACTORY(make_dot, create_dot)
+DIAGRAM_FACTORY(make_neato, create_neato)
+DIAGRAM_FACTORY(make_positions, create_positions)
 #define DIAGRAM_METHOD(name, op) \
     METHODPROCEDURE(name) { (void)_numargs; dispatch(Operation::op, _arg, _return, _signal); }
 DIAGRAM_METHOD(add_node, add_node)
@@ -211,6 +373,35 @@ DIAGRAM_METHOD(diagnostic_code, code)
 DIAGRAM_METHOD(diagnostic_operation, operation)
 DIAGRAM_METHOD(diagnostic_object_id, object_id)
 DIAGRAM_METHOD(diagnostic_message, message)
+DIAGRAM_METHOD(capture_document, capture)
+DIAGRAM_METHOD(reflow_document, reflow)
+DIAGRAM_METHOD(reroute_document, reroute)
+DIAGRAM_METHOD(move_node, move)
+DIAGRAM_METHOD(pin_node, pin)
+DIAGRAM_METHOD(unpin_node, unpin)
+DIAGRAM_METHOD(positioner_name, positioner_name)
+DIAGRAM_METHOD(positioner_capabilities, positioner_capabilities)
+DIAGRAM_METHOD(native_position, position)
+DIAGRAM_METHOD(set_position, set_position)
+DIAGRAM_METHOD(reject_positions, reject_positions)
+DIAGRAM_METHOD(positions_status, positions_status)
+DIAGRAM_METHOD(positions_diagnostic, positions_diagnostic)
+DIAGRAM_METHOD(node_ids, node_ids)
+DIAGRAM_METHOD(widths, widths)
+DIAGRAM_METHOD(heights, heights)
+DIAGRAM_METHOD(edge_sources, edge_sources)
+DIAGRAM_METHOD(edge_targets, edge_targets)
+DIAGRAM_METHOD(previous_x, previous_x)
+DIAGRAM_METHOD(previous_y, previous_y)
+DIAGRAM_METHOD(pin_x, pin_x)
+DIAGRAM_METHOD(pin_y, pin_y)
+DIAGRAM_METHOD(pinned, pinned)
+DIAGRAM_METHOD(input_document_id, document_id)
+DIAGRAM_METHOD(input_revision, revision)
+DIAGRAM_METHOD(input_seed, seed)
+DIAGRAM_METHOD(input_use_previous, use_previous)
+DIAGRAM_METHOD(input_has_previous, has_previous)
+DIAGRAM_METHOD(input_has_cycles, has_cycles)
 #endif
 
 // RXPA's legacy registration callbacks borrow mutable-typed metadata strings.
@@ -218,14 +409,19 @@ DIAGRAM_METHOD(diagnostic_message, message)
 #define META(value) const_cast<char *>(value)
 #undef ADDCLASS
 #define ADDCLASS(name) ADDCLASSX(META(name), META("b"), META(".unknown"))
+#undef ADDINTERFACE
+#define ADDINTERFACE(name) ADDINTERFACEX(META(name), META("b"), META(".unknown"))
+#undef ADDIMPLEMENTS
 #undef ADDMEMBER
 #undef ADDPROC
 #ifdef BUILD_DLL
+#define ADDIMPLEMENTS(name, interface_name) _rxpa_context->addimplements(META(name), META(interface_name))
 #define ADDMEMBER(owner, kind, member, type, args) \
     _rxpa_context->addmember(META(owner), META(kind), META(member), META(type), META(args))
 #define ADDPROC(func, name, option, type, args) \
     _rxpa_context->addfunc(func, META(name), META(option), META(type), META(args))
 #else
+#define ADDIMPLEMENTS(name, interface_name) rxpa_addimplements(META(name), META(interface_name))
 #define ADDMEMBER(owner, kind, member, type, args) \
     rxpa_addmember(META(owner), META(kind), META(member), META(type), META(args))
 #ifndef DECL_ONLY
@@ -241,13 +437,58 @@ LOADFUNCS
 ADDCLASS("diagram.document");
 ADDCLASS("diagram.result");
 ADDCLASS("diagram.diagnostic");
+ADDCLASS("diagram.layout_settings");
+ADDCLASS("diagram.layout_input");
+ADDCLASS("diagram.positions");
+ADDINTERFACE("diagram.positioner");
+ADDMETHOD("diagram.positioner", "name", ".string", "");
+ADDMETHOD("diagram.positioner", "capabilities", ".int", "");
+ADDMETHOD("diagram.positioner", "position", ".diagram..positions", "input=.diagram..layout_input");
+ADDCLASS("diagram.dot_positioner"); ADDIMPLEMENTS("diagram.dot_positioner", "diagram.positioner");
+ADDCLASS("diagram.neato_positioner"); ADDIMPLEMENTS("diagram.neato_positioner", "diagram.positioner");
 ADDFACTORYPROC(make_document, "diagram.document", ".diagram..document", "");
+ADDFACTORYPROC(make_settings, "diagram.layout_settings", ".diagram..layout_settings", "seed=.int,use_previous=.boolean");
+ADDFACTORYPROC(make_positions, "diagram.positions", ".diagram..positions", "input=.diagram..layout_input,algorithm=.string,capabilities=.int");
+ADDFACTORYPROC(make_dot, "diagram.dot_positioner", ".diagram..dot_positioner", "");
+ADDFACTORYPROC(make_neato, "diagram.neato_positioner", ".diagram..neato_positioner", "");
+ADDMETHODPROC(positioner_name, "diagram.dot_positioner", "name", ".string", "");
+ADDMETHODPROC(positioner_capabilities, "diagram.dot_positioner", "capabilities", ".int", "");
+ADDMETHODPROC(native_position, "diagram.dot_positioner", "position", ".diagram..positions", "input=.diagram..layout_input");
+ADDMETHODPROC(positioner_name, "diagram.neato_positioner", "name", ".string", "");
+ADDMETHODPROC(positioner_capabilities, "diagram.neato_positioner", "capabilities", ".int", "");
+ADDMETHODPROC(native_position, "diagram.neato_positioner", "position", ".diagram..positions", "input=.diagram..layout_input");
 ADDMETHODPROC(add_node, "diagram.document", "add_node", ".int", "id=.string,label=.string,width=.float,height=.float");
 ADDMETHODPROC(add_edge, "diagram.document", "add_edge", ".int", "id=.string,source=.string,source_port=.string,target=.string,target_port=.string");
 ADDMETHODPROC(layout_document, "diagram.document", "layout", ".diagram..result", "");
 ADDMETHODPROC(last_result, "diagram.document", "last_result", ".diagram..result", "");
 ADDMETHODPROC(document_diagnostic, "diagram.document", "diagnostic", ".diagram..diagnostic", "");
 ADDMETHODPROC(close_document, "diagram.document", "close", ".int", "");
+ADDMETHODPROC(capture_document, "diagram.document", "capture", ".diagram..layout_input", "settings=.diagram..layout_settings");
+ADDMETHODPROC(reflow_document, "diagram.document", "reflow", ".diagram..result", "input=.diagram..layout_input,positions=.diagram..positions");
+ADDMETHODPROC(reroute_document, "diagram.document", "reroute", ".diagram..result", "");
+ADDMETHODPROC(move_node, "diagram.document", "move", ".int", "id=.string,dx=.float,dy=.float");
+ADDMETHODPROC(pin_node, "diagram.document", "pin", ".int", "id=.string,x=.float,y=.float");
+ADDMETHODPROC(unpin_node, "diagram.document", "unpin", ".int", "id=.string");
+ADDMETHODPROC(set_position, "diagram.positions", "set", ".int", "id=.string,x=.float,y=.float");
+ADDMETHODPROC(reject_positions, "diagram.positions", "reject", ".int", "object_id=.string,message=.string");
+ADDMETHODPROC(positions_status, "diagram.positions", "status", ".int", "");
+ADDMETHODPROC(positions_diagnostic, "diagram.positions", "diagnostic", ".diagram..diagnostic", "");
+ADDMETHODPROC(node_ids, "diagram.layout_input", "node_ids", ".string[*]", "");
+ADDMETHODPROC(widths, "diagram.layout_input", "widths", ".float[*]", "");
+ADDMETHODPROC(heights, "diagram.layout_input", "heights", ".float[*]", "");
+ADDMETHODPROC(edge_sources, "diagram.layout_input", "edge_sources", ".int[*]", "");
+ADDMETHODPROC(edge_targets, "diagram.layout_input", "edge_targets", ".int[*]", "");
+ADDMETHODPROC(previous_x, "diagram.layout_input", "previous_x", ".float[*]", "");
+ADDMETHODPROC(previous_y, "diagram.layout_input", "previous_y", ".float[*]", "");
+ADDMETHODPROC(pin_x, "diagram.layout_input", "pin_x", ".float[*]", "");
+ADDMETHODPROC(pin_y, "diagram.layout_input", "pin_y", ".float[*]", "");
+ADDMETHODPROC(pinned, "diagram.layout_input", "pinned", ".int[*]", "");
+ADDMETHODPROC(input_document_id, "diagram.layout_input", "document_id", ".string", "");
+ADDMETHODPROC(input_revision, "diagram.layout_input", "revision", ".int", "");
+ADDMETHODPROC(input_seed, "diagram.layout_input", "seed", ".int", "");
+ADDMETHODPROC(input_use_previous, "diagram.layout_input", "use_previous", ".boolean", "");
+ADDMETHODPROC(input_has_previous, "diagram.layout_input", "has_previous", ".boolean", "");
+ADDMETHODPROC(input_has_cycles, "diagram.layout_input", "has_cycles", ".boolean", "");
 ADDMETHODPROC(result_status, "diagram.result", "status", ".int", "");
 ADDMETHODPROC(result_svg, "diagram.result", "svg", ".string", "");
 ADDMETHODPROC(result_geometry, "diagram.result", "geometry", ".string", "");
