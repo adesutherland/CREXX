@@ -16,9 +16,8 @@ ledgers and superseded runs are available in Git history.
 
 ## Current Position
 
-**Level L optimisation authority.** The [native strategy](../research/level-l/toolchain/PLAN.md#active-strategy)
-owns LLVM/RXIR and the RXPA provider with its statically included native
-closure. The [stopped-approach record](../research/level-l/toolchain/PLAN.md#stopped-approach)
+**Level L optimisation authority.** The [comparative strategy](../research/level-l/toolchain/PLAN.md#active-strategy)
+owns focused Rexx/native/LLVM algorithm research and optional RXPA delivery. The [stopped-approach record](../research/level-l/toolchain/PLAN.md#stopped-approach)
 is the sole account of the former interpreted performance programme.
 Compiler language scope, implemented shared APIs and runtime contracts remain
 owned by their existing guides; this roadmap adds no Level L continuation queue.

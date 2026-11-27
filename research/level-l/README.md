@@ -5,11 +5,13 @@ SDK lives in [`lib/rxfnsl/`](../../langtools/doc/user-guide.md). This directory
 owns experimental algorithms and the [new compiler programme](compilers/README.md),
 not a second copy of the production libraries.
 
-The [toolchain plan](toolchain/PLAN.md#active-strategy) owns the active LLVM/RXIR
-strategy and optional RXPA provider with statically linked LLVM/MLIR. Basic
-Level B capabilities remain independent of LLVM; optional native capabilities
-need not have feature or performance parity with that baseline. The current
-[RXIR prototype](rxir/README.md) is a development executable, not that provider.
+The [toolchain plan](toolchain/PLAN.md#active-strategy) owns comparative
+Rexx-in-Rexx, native-kernel and optional LLVM/RXIR research. Its
+[proposed experiments](toolchain/PLAN.md#comparative-research-proposal) separate
+algorithmic work from representation and execution costs. The current
+[RXIR prototype](rxir/README.md) remains a bounded development executable;
+self-contained static LLVM/MLIR RXPA delivery is an open outcome. Capabilities
+may differ between providers without requiring full backend parity.
 
 [PLAN.md](PLAN.md) retains the language/parser research contracts and open criteria.
 The [compiler plan](compilers/PLAN.md) and [Classic conformance profile](compilers/doc/levelc-conformance.md#instruction-profile)

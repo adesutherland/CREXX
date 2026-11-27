@@ -99,8 +99,9 @@ policy and runtime algorithms stay in their existing owners; see the public
 optional refers to import/link/runtime selection. The individual `rxfnsl`
 target and grammar bootstrap retain their core/library closure.
 
-The selected Level L optimisation architecture is
-[native LLVM/RXIR with a statically bundled RXPA provider](../../research/level-l/toolchain/PLAN.md#active-strategy).
+Level L is comparing Rexx implementations, native kernels and optional LLVM/RXIR
+under the [comparative research plan](../../research/level-l/toolchain/PLAN.md#active-strategy).
+A statically bundled LLVM RXPA provider remains an approved delivery outcome.
 Keep C++/LLVM interfaces private behind versioned C/RXPA capabilities and opaque
 bulk owners. Provider packaging and adapter widening remain open; the existing
 native PoC is a separate opt-in executable. The retained B services and fixtures

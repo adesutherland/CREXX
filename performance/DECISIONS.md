@@ -13,8 +13,8 @@ baselines and evidence required by unresolved qualification in HEAD.
 
 ## Level L contract ownership
 
-The [selected native plan](../research/level-l/toolchain/PLAN.md#active-strategy)
-owns LLVM/RXIR and static RXPA delivery. Its
+The [selected research plan](../research/level-l/toolchain/PLAN.md#active-strategy)
+owns the reopened bounded Rexx/native/LLVM comparison and static RXPA delivery. Its
 [stopped-approach record](../research/level-l/toolchain/PLAN.md#stopped-approach)
 replaces the former interpreted performance programme.
 
@@ -23,8 +23,8 @@ private storage layout. The [IR guide](../langtools/doc/ir-design.md#saved-forms
 owns numeric storage and lossless forms; the
 [RXAS guide](../langtools/doc/rxas-design.md#compose-target-optimization) owns
 retained service selection, validation, resource and ownership contracts.
-Those implemented controls remain useful without commissioning another
-interpreted optimisation or representation campaign.
+Those implemented controls remain useful. The comparative experiments require
+their own matched duties and do not restart the stopped campaign.
 
 ## Consolidated Programme Decisions
 

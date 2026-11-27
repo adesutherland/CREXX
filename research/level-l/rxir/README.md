@@ -1,7 +1,9 @@
 # Native RXIR research boundary
 
 The [toolchain plan](../toolchain/PLAN.md#active-strategy) owns the active
-LLVM/RXIR strategy, acceptance and integration order. Its
+comparative Rexx/native/LLVM strategy, acceptance and integration order. Kernel
+comparisons now precede provider packaging; this directory retains the LLVM
+stream. Its
 [selected PoC](../toolchain/PLAN.md#selected-increment--native-rxir-end-to-end-poc)
 connects the existing research frontends to native MLIR passes and their existing
 RXAS selectors, followed by ordinary assembly, linking and execution.

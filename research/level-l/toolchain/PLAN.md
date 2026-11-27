@@ -1,12 +1,20 @@
-# Level L LLVM/RXIR strategy and delivery
+# Level L comparative performance research and delivery
 
 ## Active strategy
 
-The active work is LLVM/RXIR and an optional RXPA provider containing statically
-linked LLVM/MLIR libraries. The provider supplies native optimisation and may
-supply capabilities that require it. Users must not need an LLVM installation.
-Existing basic capabilities remain available without the provider; complete
-feature or performance parity between backends is not required.
+Adrian reopened Rexx-in-Rexx feasibility research on 27 November 2026. The
+current task is a comparative review and focused research plan: distinguish
+excess algorithmic work, representation/copy cost and execution cost per operation.
+Rexx remains an active implementation candidate. Optional native kernels and
+LLVM/MLIR are independently assessable capabilities, not a required replacement
+of the Level L frontend or a commitment to maintain complete backend parity.
+
+The review is complete; the experiments below are proposed implementation
+increments, not executed results. No broad build campaign or product rewrite is
+selected by this review. Retain the existing native PoC and qualified shared
+repairs as controls. Self-contained static LLVM/MLIR RXPA delivery remains an
+approved outcome, with its acceptance open; the recommendation is to establish
+a useful kernel boundary before undertaking its packaging.
 
 Use one semantic catalogue and shared RXIR contracts. Keep upstream C++ APIs
 private behind a versioned CREXX C/RXPA interface, opaque owners and bulk
@@ -31,7 +39,8 @@ LLIR export → existing RXAS selector → assembly/link → RXVM execution.
 
 The current native component is the C++ `rxir-opt` executable. Its development
 build links the Homebrew LLVM/MLIR shared libraries. It is the working prototype;
-the self-contained RXPA provider is the next delivery step.
+the self-contained RXPA provider remains an open delivery step after the
+comparative research selects its useful boundary.
 
 | Surface | Verified implementation and boundary |
 |---|---|
@@ -55,11 +64,135 @@ import/optimise/export, RXAS selection, assembly, linking and execution.
 The hand-written native C condition counterpart is a separate reference for
 this fixture's behaviour, not a complete Rexx runtime or an RXAS emitter.
 
+## Comparative research proposal
+
+The review found both excessive work and costly execution mechanisms. Whole-section
+VALUE snapshots, repeated root lookup, overbroad proof demand and repeated fact
+construction must be distinguished from dispatch, checked access, allocation and
+representation cost. A stopped implementation attempt does not establish a
+language-wide feasibility limit. Historical measurements belong in conversation;
+no fixed interpreter multiplier or complete native speedup has been established.
+
+### Common experiment contract
+
+- Reuse one checked semantic catalogue, canonical fixtures and independent
+  handwritten expectations. A native reference is evidence, not the oracle.
+- Freeze the same input graph, declared effects, candidate demands and required
+  answers. Same-algorithm ports preserve scheduling and lookup choices initially.
+  Identify any representation, validation or precision differences explicitly.
+- Measure preparation/import, first query, repeated query, transform/export,
+  publication and cleanup separately and inclusively. Use ordinary profiling-off
+  Release and one concrete VM; reuse valid preparation and run timed arms serially.
+- Count actual root probes, graph/edge visits, facet changes, queries, cache hits,
+  allocated/copied bytes and invalidations where relevant. Existing logical fees
+  are not interchangeable CPU units. Use the passive observer, RXVM counts,
+  sampling, source/RXAS inspection and warning tool for attribution; measure their
+  overhead separately and keep incomplete scans distinct from clean scans.
+- Vary one input dimension at a time: roots, edges, history depth, joins, queries
+  or payload bytes. Use a small size ladder and both favorable and adverse order.
+  State the algorithmic bound and inspect growth; timings alone do not prove it.
+- Compare cold and reused owners. Timer resolution must be adequate; a batched
+  kernel must retain observable results and independently reset intended cold
+  state. Time spent constructing compiler tools is preparation, not kernel work.
+- Require correct values/control/ownership/errors and required positive rewrites.
+  Same-algorithm cells compare exact normalized facts; different algorithms may
+  differ in precision, which must be disclosed with retained/missed opportunities.
+  No valid-output-only shortcut may disguise doing less required work.
+
+### Proposed bounded sequence
+
+| Step | Question, scope and completion |
+|---|---|
+| **RPERF-STEP01 — execution calibration** | Extend the existing matched native/Rexx SSA kernel with a small transfer-chain and join/backedge size ladder. Retain identical queries and independent value/identity/no-repeat-growth checks. Compare dynamic visits as well as retained rows; account for validation and recursive versus explicit-stack differences. Establish kernel-specific execution/representation costs, not a universal VM multiplier. |
+| **RPERF-STEP02 — algorithm crossover** | Isolate ownership root census, reference/action/edge construction, closure and output/snapshot. First run the current algorithm in Rexx and a close C control. Then compare full sweeps against a dependency worklist in both languages over identical prepared facts. Preserve the five finite 0/1/2 facets and existing transfer equations, including exposed-root and cross-facet dependencies. Root-index replacement is a separate measured change. If closure is negligible, prioritize construction instead of integrating a fast but irrelevant closure. |
+| **RPERF-STEP03 — optional bulk provider** | Select one material kernel from STEP01/02. Compare Rexx, direct native and native-through-RXPA on the same request, including import/export/lifetime costs. Use binary interchange plus a retained opaque session; keep algorithms behind batch operations rather than per-node native calls. Check provider absence, explicit capability selection, stale owners, refusal, cleanup and last-good-output preservation. A useful provider need not depend on LLVM. |
+| **RPERF-STEP04 — useful native/LLVM widening and decision** | After selecting the kernel boundary, exercise one COPY/forwarding duty through the existing checked target owner. Use removable-copy, alias-write, handler-read/resuming-write and unrelated-unknown controls. Add real MLIR interfaces/representation only for this selected scope; opaque C transport is not an equivalent optimisation arm. Measure a tiny executable witness, then one frozen medium function/procedure drawn from llirssa if it exercises the same duty. Report inclusive cost, peak memory, emitted quality and generated-program benefit before choosing the stream to invest in, retain or retire. |
+
+STEP04 uses a fixture-level projection and selected semantic slice, not the general
+RXAS-to-RXIR adapter. It does not close RXIR-AC04 or change the retained order of
+main-compiler integration before general RXAS import.
+
+STEP01 and the source/fixture preparation for STEP02 may proceed independently;
+run their timing cells serially. Complete the first decisive comparison before
+expanding the matrix. Native production changes, public ISA/ABI changes and
+platform expansion retain their existing decision gates. Opcode simplification
+may be proposed when an actual duty is disproportionate; tests must not silently
+change semantics. Threading is a later measured choice after serial attribution.
+
+Established worklists are algorithm references, not automatic CREXX semantic
+models. Start with the finite ownership lattice, whose equations are already
+explicit, rather than porting LLVM's entire optimiser. Reuse LLVM/MLIR sources
+at a pinned revision and account for their licenses when copying code. A frozen
+graph with finite-height monotone facets permits a bound in terms of state
+changes and dependency edges; include graph construction and dynamic dependency
+cost before making an overall linearity claim.
+
+### Modular boundary and retention
+
+Reuse existing checked IR/target owners. The experimental boundary carries a
+frozen numeric projection of only the selected CFG/effect/ownership facts,
+owner/revision/schema identity and a batch of candidate requests. Return facts
+or edits with explicit proved/unknown/refused status and provenance. Mandatory
+validation, condition continuations, failure phases and VALUE independence stay
+with their existing semantic owners. This is not a new general IR or catalogue.
+
+Binary values support deterministic interchange; they do not guarantee zero-copy
+access. Opaque native handles retain arenas and analyses across requests with
+checked lifetime and no escaped borrowed VM pointers. First test exact-owner reuse;
+then one explicitly declared preserved analysis after an edit, compared with full
+recomputation. Payload immutability does not imply unchanged uses, reachability,
+aliasing or handler observations. General cross-edit invalidation is unimplemented.
+
+The initial provider vocabulary is import/prepare, analyse batch, transform batch,
+export and release, plus capability/version discovery. These are proposed private
+research operations, not a frozen public API or new opcodes. Preserve the same
+last-good output on optional effort exhaustion. Effort controls cap optional work;
+report achieved opportunities and generated-program benefit, not an asserted
+percentage of all possible optimisation. This is distinct from required validation.
+
+### Research acceptance
+
+| Criterion | Observable condition / state |
+|---|---|
+| **RPERF-AC01 — matched duties** | Maintained common inputs, independent outputs/facts and explicit capability/precision differences. **Open.** |
+| **RPERF-AC02 — causal costs** | Account for major elapsed costs with operation/volume evidence; distinguish execution, representation, algorithm and boundary effects. **Open.** |
+| **RPERF-AC03 — scaling and algorithm choice** | Same-algorithm Rexx/native and same-language old/new comparisons, with size/order sensitivity and checked bounds. **Open.** |
+| **RPERF-AC04 — modular viability** | Useful optional bulk boundary, measured call/import/retention costs, provider-free baseline and lifecycle/refusal controls. **Open.** |
+| **RPERF-AC05 — practical benefit** | Tiny executable and one medium admitted consumer; inclusive compilation cost and generated-code quality/runtime justify the selected capability. **Open.** |
+| **RPERF-AC06 — stream decision** | Explicit invest/retain/retire disposition from evidence, one current plan, no abandoned default targets or duplicate semantic owners. **Open.** |
+
+### Research stream organization
+
+Use the existing branch and checkout. Proposed folders are created with their
+first implemented experiment; do not create empty scaffolding or move shared
+libraries merely to make streams symmetrical.
+
+| Location | Owner and disposition |
+|---|---|
+| `toolchain/experiments/common/` | Common experiment inputs, request schemas and independent expectations; reference existing canonical fixtures whenever possible. |
+| `toolchain/experiments/rexx/` | Rexx experiment drivers and alternate algorithms; existing production owners remain in `lib/rxfnsl/` and `langtools/`. |
+| `toolchain/experiments/native/` | Matched C controls and optional non-LLVM kernel experiments. A future RXPA adapter belongs here only if this kernel needs one. |
+| `rxir/` | Existing LLVM/MLIR prototype and subsequent LLVM provider; retain native/driver/tests subdivision. |
+| `compilers/` | Existing source frontends and independently owned language scope. |
+
+Use separate opt-in preparation targets/import closures, one common comparison
+runner and per-stream capability descriptions. Keep this as the only strategy
+plan. Do not copy the compiler/library trees, apply parked stashes, rewrite Git
+history or merge branches as part of an experiment. Review local divergence and
+parked patches before any later integration. Retire an unsuccessful stream by
+removing its experimental registrations/code after preserving useful shared
+contracts and fixtures; keep only its concise decision, not a run archive.
+
+Algorithm references: [MLIR dataflow](https://mlir.llvm.org/docs/Tutorials/DataFlowAnalysis/),
+[analysis preservation](https://mlir.llvm.org/docs/PassManagement/#analysis-management),
+[MemorySSA](https://llvm.org/docs/MemorySSA.html) and
+[bounded canonicalisation](https://mlir.llvm.org/docs/Canonicalization/).
+
 ## Provider delivery and widening
 
-The immediate implementation step is **RXIR-STEP06**: package the working native
-owner behind the versioned RXPA boundary with a pinned, minimal static LLVM/MLIR
-closure. Capability discovery, opaque-owner lifetime, independent owned outputs,
+**RXIR-STEP06** retains the approved self-contained delivery outcome. The proposed
+comparative sequence above selects a useful boundary before packaging the native
+owner behind RXPA with a pinned, minimal static LLVM/MLIR closure. Capability discovery, opaque-owner lifetime, independent owned outputs,
 refusal and cleanup are binding. Qualify execution without external LLVM/MLIR
 libraries and inspect the package for development-machine dependency paths.
 Keep provider imports out of baseline images and load the adapter when selected.
@@ -94,7 +227,7 @@ These IDs retain their meaning; local qualification is not broad delivery proof.
 | **RXIR-AC03 — cost and code evidence** | Inspect output against handwritten targets; separate all preparation/pipeline stages and instrumentation overhead. **First local PoC qualified; representative throughput and wider native optimisation remain open.** |
 | **RXIR-AC04 — successive adapters** | Main-compiler adapter precedes RXAS import; reuse the same native owner and semantic contracts. **Open.** |
 | **RXIR-AC05 — housekeeping** | Keep one current plan, owning contracts and independent controls; remove superseded proposals and diagnostic archives. **Current consolidation complete; update with later widening.** |
-| **RXIR-AC06 — self-contained provider** | Optional statically bundled RXPA provider, versioned capabilities, owned bulk services, cleanup/refusal, baseline operation without LLVM, execution without external toolchain installation and included-license proof. **Open; next delivery milestone.** |
+| **RXIR-AC06 — self-contained provider** | Optional statically bundled RXPA provider, versioned capabilities, owned bulk services, cleanup/refusal, baseline operation without LLVM, execution without external toolchain installation and included-license proof. **Open; after comparative boundary selection.** |
 | **RXIR-AC07 — diagnostic bridge** | Explain the selected C bridge's major source/metadata/selection costs with complete scoped evidence and honest native-work comparisons. **Completed for the bounded control; no general compiler-performance claim.** |
 | **RXIR-AC08 — VALUE-slice contract** | Preserve owned slices, validation and capture duties after removal of whole-section snapshots. **Existing bounded repair qualified; enduring contract remains in the owning guides.** |
 
@@ -106,7 +239,7 @@ These IDs retain their meaning; local qualification is not broad delivery proof.
 | **RXIR-STEP02 — early effects** | Independent overflow and condition controls; AC02/03 after STEP01. **Done for bounded controls; widening open.** |
 | **RXIR-STEP07 — diagnostic bridge** | Bounded C bridge explanation; AC07. **Done.** |
 | **RXIR-STEP08 — VALUE-slice repair** | Independent capture/validation controls; AC08 after STEP07. **Done.** |
-| **RXIR-STEP06 — native provider** | Versioned RXPA integration and static dependency/package qualification; AC06 after STEP01/02. **Open; immediate next step.** |
+| **RXIR-STEP06 — native provider** | Versioned RXPA integration and static dependency/package qualification; AC06 after STEP01/02. **Open; after comparative boundary selection.** |
 | **RXIR-STEP03 — main compiler** | Bounded adapter with optional compiler optimisation off; AC04 after provider delivery. **Open.** |
 | **RXIR-STEP04 — RXAS input** | Existing workloads enter the same native owner; AC04 after STEP03. **Open.** |
 | **RXIR-STEP05 — consolidation** | Current authority, contracts and controls; AC05. **Current cleanup done; maintain during widening.** |
@@ -141,4 +274,6 @@ controls/build inputs and delete temporary reports, traces and overlays.
 ## Stopped approach
 
 The interpreted-assembler performance programme was stopped because it was
-found to be infeasible.
+found to be infeasible in its then-current form. The bounded comparative research
+above is a new investigation of algorithms and execution costs; it does not restart
+that programme or treat its outcome as proof that Rexx-in-Rexx is impossible.

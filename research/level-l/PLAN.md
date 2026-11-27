@@ -2,8 +2,8 @@
 
 ## Cross-component baseline review
 
-The [toolchain plan](toolchain/PLAN.md#active-strategy) owns the active LLVM/RXIR
-strategy. This plan retains the language/parser research contracts, completed
+The [toolchain plan](toolchain/PLAN.md#active-strategy) owns comparative Rexx/native/LLVM
+performance research and optional provider delivery. This plan retains the language/parser research contracts, completed
 SDK capabilities and open acceptance criteria. Existing correctness, delivery
 and sanitizer obligations remain with their owning plans; changing the
 optimisation strategy does not establish their completion.
@@ -36,8 +36,8 @@ never a truncated successful result. Capture cannot be selected after lexing.
 
 ## Proposed target-toolchain research
 
-The [single target-toolchain plan](toolchain/PLAN.md#active-strategy) owns native
-RXIR/LLVM work and the optional RXPA provider delivery. Its
+The [single target-toolchain plan](toolchain/PLAN.md#active-strategy) owns comparative
+Rexx/native/LLVM performance research and optional RXPA provider delivery. Its
 [selected PoC](toolchain/PLAN.md#selected-increment--native-rxir-end-to-end-poc)
 connects existing research frontends, native MLIR transformation and existing
 RXAS selectors through execution. Basic Level B capabilities remain independent
@@ -1764,10 +1764,9 @@ processed need not resemble Rexx.
 
 Adrian clarified on 21 October that optional Level L packages may supply
 cREXX semantic IR and RXAS/instruction/register tooling alongside this neutral
-core. The [compiler Group 4 plan](compilers/PLAN.md#group4-infrastructure-plan)
-and its [architecture](compilers/doc/architecture.md#group4-infrastructure-proposal)
-own the enabling sequence and approved
-[STEP11 dynamic integration](compilers/PLAN.md#dynamic-execution-plan).
+core. The [compiler plan](compilers/PLAN.md)
+and its [runtime source architecture](compilers/doc/levelc-architecture.md#runtime-source-execution)
+own the implemented Classic integration and its remaining delivery criteria.
 The optional neutral executor now implements graph-bound protection/ports,
 conditional cells, checked leases, owned events/control carriers, mapped calls
 and frame cleanup/protected abort. Its independent non-cREXX fixture qualifies

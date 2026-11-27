@@ -69,8 +69,8 @@ use a matched direct-shell timing control with independent output correctness;
 the bounded RXAS diagnosis used zsh `TIMEFMT='%*E'` for that control. Do not
 interpret a ratio dominated by controller overhead as an assembler-kernel ratio.
 
-The [native Level L plan](../research/level-l/toolchain/PLAN.md#active-strategy)
-owns LLVM/RXIR and static RXPA delivery. Existing research source, handwritten
+The [Level L research plan](../research/level-l/toolchain/PLAN.md#active-strategy)
+owns focused Rexx/native/LLVM comparisons and optional static RXPA delivery. Existing research source, handwritten
 RXAS and public-service fixtures remain independent controls. Their API,
 resource and ownership duties live in the
 [IR](../langtools/doc/ir-design.md) and
