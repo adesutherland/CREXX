@@ -3,15 +3,18 @@
 ## Active strategy
 
 Adrian reopened Rexx-in-Rexx feasibility research on 27 November 2026. The
-current task is a comparative review and focused research plan: distinguish
-excess algorithmic work, representation/copy cost and execution cost per operation.
+current increment implements matched kernel experiments to distinguish excess
+algorithmic work, representation/copy cost and execution cost per operation.
 Rexx remains an active implementation candidate. Optional native kernels and
 LLVM/MLIR are independently assessable capabilities, not a required replacement
 of the Level L frontend or a commitment to maintain complete backend parity.
 
-The review is complete; the experiments below are proposed implementation
-increments, not executed results. No broad build campaign or product rewrite is
-selected by this review. Retain the existing native PoC and qualified shared
+The review is complete. Adrian approved implementation of RPERF-STEP01 and
+RPERF-STEP02, in separate research folders on this branch. Their first bounded
+SSA and ownership comparisons are implemented and locally checked; production
+construction attribution and provider/consumer integration remain open.
+RPERF-STEP03/04 remain proposed follow-ons. No broad build campaign or product
+rewrite is selected. Retain the existing native PoC and qualified shared
 repairs as controls. Self-contained static LLVM/MLIR RXPA delivery remains an
 approved outcome, with its acceptance open; the recommendation is to establish
 a useful kernel boundary before undertaking its packaging.
@@ -64,7 +67,7 @@ import/optimise/export, RXAS selection, assembly, linking and execution.
 The hand-written native C condition counterpart is a separate reference for
 this fixture's behaviour, not a complete Rexx runtime or an RXAS emitter.
 
-## Comparative research proposal
+## Comparative research
 
 The review found both excessive work and costly execution mechanisms. Whole-section
 VALUE snapshots, repeated root lookup, overbroad proof demand and repeated fact
@@ -99,18 +102,36 @@ no fixed interpreter multiplier or complete native speedup has been established.
   differ in precision, which must be disclosed with retained/missed opportunities.
   No valid-output-only shortcut may disguise doing less required work.
 
-### Proposed bounded sequence
+### Bounded sequence
 
 | Step | Question, scope and completion |
 |---|---|
-| **RPERF-STEP01 — execution calibration** | Extend the existing matched native/Rexx SSA kernel with a small transfer-chain and join/backedge size ladder. Retain identical queries and independent value/identity/no-repeat-growth checks. Compare dynamic visits as well as retained rows; account for validation and recursive versus explicit-stack differences. Establish kernel-specific execution/representation costs, not a universal VM multiplier. |
-| **RPERF-STEP02 — algorithm crossover** | Isolate ownership root census, reference/action/edge construction, closure and output/snapshot. First run the current algorithm in Rexx and a close C control. Then compare full sweeps against a dependency worklist in both languages over identical prepared facts. Preserve the five finite 0/1/2 facets and existing transfer equations, including exposed-root and cross-facet dependencies. Root-index replacement is a separate measured change. If closure is negligible, prioritize construction instead of integrating a fast but irrelevant closure. |
+| **RPERF-STEP01 — execution calibration** | **Done for the bounded kernel control.** Extend the existing matched native/Rexx SSA kernel with a small transfer-chain and join/backedge size ladder. Retain identical queries and independent value/identity/no-repeat-growth checks. Compare dynamic visits as well as retained rows; account for validation and recursive versus explicit-stack differences. Establish kernel-specific execution/representation costs, not a universal VM multiplier. |
+| **RPERF-STEP02 — algorithm crossover** | **Initial projected kernel comparison done; full production construction attribution open.** Isolate ownership root census, reference/action/edge construction, closure and output/snapshot. First run the current algorithm in Rexx and a close C control. Then compare full sweeps against a dependency worklist in both languages over identical prepared facts. Preserve the five finite 0/1/2 facets and existing transfer equations, including exposed-root and cross-facet dependencies. Root-index replacement is a separate measured change. If closure is negligible, prioritize construction instead of integrating a fast but irrelevant closure. |
 | **RPERF-STEP03 — optional bulk provider** | Select one material kernel from STEP01/02. Compare Rexx, direct native and native-through-RXPA on the same request, including import/export/lifetime costs. Use binary interchange plus a retained opaque session; keep algorithms behind batch operations rather than per-node native calls. Check provider absence, explicit capability selection, stale owners, refusal, cleanup and last-good-output preservation. A useful provider need not depend on LLVM. |
 | **RPERF-STEP04 — useful native/LLVM widening and decision** | After selecting the kernel boundary, exercise one COPY/forwarding duty through the existing checked target owner. Use removable-copy, alias-write, handler-read/resuming-write and unrelated-unknown controls. Add real MLIR interfaces/representation only for this selected scope; opaque C transport is not an equivalent optimisation arm. Measure a tiny executable witness, then one frozen medium function/procedure drawn from llirssa if it exercises the same duty. Report inclusive cost, peak memory, emitted quality and generated-program benefit before choosing the stream to invest in, retain or retire. |
 
 STEP04 uses a fixture-level projection and selected semantic slice, not the general
 RXAS-to-RXIR adapter. It does not close RXIR-AC04 or change the retained order of
 main-compiler integration before general RXAS import.
+
+The maintained controls and exact duties are in
+[experiments/common](experiments/common/README.md). SSA calls the existing
+owning solvers; the ownership experiment preserves the five-facet equations
+on a frozen numeric projection and excludes source/profile/action decoding.
+Independent per-cell/value oracles, query/cache expectations, snapshot
+independence and refusal checks are implemented. Counted and ordinary timing
+arms are distinct. The native and Rexx SSA solvers have different untouched-
+location shortcuts; the additional matched-chain case aligns their demanded
+requests without changing either solver.
+
+The comparisons establish two separate opportunities: reducing unchanged
+fixed-point transfers and root-key searches, and reducing the execution/
+representation cost of equivalent requests. A worklist is not automatically
+better when a few sweeps converge. Construction, exposed-root scans, dependency
+setup, validation and snapshots retain separate ownership. Before integrating
+a kernel, attribute those costs on the selected real consumer; do not infer a
+compiler-wide improvement from the synthetic closure.
 
 STEP01 and the source/fixture preparation for STEP02 may proceed independently;
 run their timing cells serially. Complete the first decisive comparison before
@@ -126,6 +147,40 @@ at a pinned revision and account for their licenses when copying code. A frozen
 graph with finite-height monotone facets permits a bound in terms of state
 changes and dependency edges; include graph construction and dynamic dependency
 cost before making an overall linearity claim.
+
+### Feasibility target and acceleration choices
+
+Adrian's current research target is approximately one order of magnitude slower
+than a comparable native implementation; two orders of magnitude is infeasible.
+Treat roughly 10x as the acceptable ceiling, not an expected interpreter penalty.
+An intermediate result is not automatically accepted. Compare equivalent required
+answers, precision and validation, including import/export, ownership and cleanup;
+separate experimental oracle work and timing overhead. Kernel results alone do
+not meet the consumer-level criterion.
+
+The next representation control should retain the Rexx algorithm while replacing
+ordinary numeric attribute arrays with packed binary storage. Existing
+`PGETI`/`PSETI` and `BRESIZE` already provide checked host-native integer storage;
+`BGETI64`/`BSETI64` provide a canonical little-endian alternative. Keep storage on
+one owner and avoid VALUE copies in inner loops. This is a proposed extension of
+STEP02, not an approved new ISA. Preserve the same work counters, complete fact
+oracle, snapshot independence and bounds failures when comparing representations.
+
+Assess three mechanisms independently: fewer semantic/administrative operations
+in Rexx, efficient general VM primitives, and optional bulk RXPA services. New
+instructions may be proposed for recurring measured sequences remaining after
+using the existing ISA; ordinary indexed access is not itself a missing opcode.
+Whole-graph algorithms and retained analysis sessions suit bulk calls. A useful
+initial RXPA object would prepare checked facts/indexes, analyse or query a batch,
+export facts/proposed edits and release retained state. Matching C kernels exist;
+that RXPA adapter and its inclusive cost are not yet implemented or qualified.
+
+Repeated public cached-query calls still perform owner/index/module/arena checks
+and scalar helper work. STEP03 should include a Rexx batch control as well as C
+and RXPA, so amortising validation is distinguished from native execution. One
+validated immutable-owner batch must preserve mandatory duties; it does not make
+cross-edit facts valid. The ABI/ISA and production integration decision gates
+remain unchanged.
 
 ### Modular boundary and retention
 
@@ -154,16 +209,16 @@ percentage of all possible optimisation. This is distinct from required validati
 
 | Criterion | Observable condition / state |
 |---|---|
-| **RPERF-AC01 — matched duties** | Maintained common inputs, independent outputs/facts and explicit capability/precision differences. **Open.** |
-| **RPERF-AC02 — causal costs** | Account for major elapsed costs with operation/volume evidence; distinguish execution, representation, algorithm and boundary effects. **Open.** |
-| **RPERF-AC03 — scaling and algorithm choice** | Same-algorithm Rexx/native and same-language old/new comparisons, with size/order sensitivity and checked bounds. **Open.** |
+| **RPERF-AC01 — matched duties** | Maintained common inputs, independent outputs/facts and explicit capability/precision differences. **Kernel controls checked; provider/consumer duties open.** |
+| **RPERF-AC02 — causal costs** | Account for major elapsed costs with operation/volume evidence; distinguish execution, representation, algorithm and boundary effects. **Kernel event counts and separated timings implemented; full production construction and boundary attribution open.** |
+| **RPERF-AC03 — scaling and algorithm choice** | Same-algorithm Rexx/native and same-language old/new comparisons, with size/order sensitivity and checked bounds. **Small SSA/ownership ladders checked; production crossover and retained opportunity coverage open.** |
 | **RPERF-AC04 — modular viability** | Useful optional bulk boundary, measured call/import/retention costs, provider-free baseline and lifecycle/refusal controls. **Open.** |
 | **RPERF-AC05 — practical benefit** | Tiny executable and one medium admitted consumer; inclusive compilation cost and generated-code quality/runtime justify the selected capability. **Open.** |
 | **RPERF-AC06 — stream decision** | Explicit invest/retain/retire disposition from evidence, one current plan, no abandoned default targets or duplicate semantic owners. **Open.** |
 
 ### Research stream organization
 
-Use the existing branch and checkout. Proposed folders are created with their
+Use the existing branch and checkout. Folders are created with their
 first implemented experiment; do not create empty scaffolding or move shared
 libraries merely to make streams symmetrical.
 

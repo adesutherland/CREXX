@@ -1,0 +1,122 @@
+# Matched Level L performance experiments
+
+The authoritative scope and open acceptance are in [the toolchain plan](../../PLAN.md).
+These opt-in experiments separate unnecessary work from execution and representation
+cost. They do not switch a compiler backend, change production semantics, or qualify
+an end-to-end compilation speedup. The existing LLVM/MLIR stream remains in
+`research/level-l/rxir/`; shared implementation owners remain in `lib/rxfnsl/`,
+`langtools/` and `assembler/`.
+
+| Stream | Implementation and independent contract |
+|---|---|
+| Rexx | `../rexx/ssa-kernel.crexx` calls the existing persistent SSA owner; `../rexx/ownership-kernel.crexx` isolates the five-facet ownership equations. |
+| Native C | `../native/ssa-kernel.c` includes the existing native SSA owner; `../native/ownership-kernel.c` preserves the projected ownership equations and scheduling. |
+| Common | [SSA graph/query oracle](ssa-contract.md) and [ownership equations, cases and oracle](ownership-contract.md). These are experiment contracts, not additional plans. |
+
+## Preparation and correctness
+
+Enable `CREXX_ENABLE_NATIVE_SSA_KERNEL_CONTROL` and/or
+`CREXX_ENABLE_OWNERSHIP_KERNEL_CONTROL` in a prepared Release build. They default
+to OFF. With `BUILD_TESTING` enabled, these root switches add only the
+experiment directory; they do not enable the older toolchain/IO registrations.
+Generated experiment images live under
+`BUILD/research/level-l/toolchain/experiments/`. Build only the selected driver
+and its prepared import closure:
+
+```sh
+cmake --build BUILD --target levell_native_ssa_kernel levell_native_ssa_kernel_counts levell_native_ssa_kernel_prep
+cmake --build BUILD --target levell_ownership_kernel levell_ownership_kernel_prep
+ctest --test-dir BUILD -R '^levell_(native_ssa|ownership)_kernel_' --output-on-failure
+```
+
+Do not launch these preparation targets blindly in an unprepared tree: their
+prerequisites include compiler tools and libraries. Reuse unchanged qualified
+Release tools and import images when available. Normal `rxc -x --no-exe-import`
+and `rxas` compilation keeps their default optimisations enabled. Native timed
+executables use ordinary Release optimisation. No timed native instrumented
+build or profiling VM substitutes for the ordinary executable.
+
+For an existing import directory containing `library.rxbin`, `rxfnsl.rxbin`
+and `rxfnsl-analysis.rxbin`, isolated SSA preparation can use:
+
+```sh
+BUILD/bin/rxc -x --no-exe-import -i IMPORTS -o SCRATCH/ssa research/level-l/toolchain/experiments/rexx/ssa-kernel.crexx
+BUILD/bin/rxas SCRATCH/ssa
+BUILD/bin/rxlink -s -o SCRATCH/ssa-linked SCRATCH/ssa.rxbin IMPORTS/library.rxbin IMPORTS/rxfnsl.rxbin IMPORTS/rxfnsl-analysis.rxbin
+BUILD/bin/rxtvm --no-autoload SCRATCH/ssa-linked.rxbin -a matched-chain 4 2 3
+```
+
+Ownership preparation substitutes `ownership-kernel.crexx` and requires only
+`library.rxbin` at link/run time. A prepared ownership pair can be invoked with:
+
+```sh
+BUILD/bin/levell_ownership_kernel --size 64 --case reverse --algorithm sweep --index linear --counts 1
+BUILD/bin/rxtvm --no-autoload SCRATCH/ownership-linked.rxbin -a --size 64 --case reverse --algorithm sweep --index linear --counts 1
+```
+
+Run `worklist` with the same input and index first; then change `linear` to
+`dense` separately. Include `feedback`: a worklist can cost more when a few
+full sweeps already converge quickly. Every driver checks all independently
+specified answers; matching digests alone are insufficient. Same-algorithm
+ownership controls must agree on every deterministic event counter. SSA arms
+explicitly differ on untouched-location history and validation, so use the
+matched-chain request/cache control and retain the other shapes as evidence.
+
+## Measurement and attribution
+
+Run timed arms serially. SSA uses fresh BATCHES and warm REPEATS; ownership uses
+fresh `--iterations` and disables event counters with `--counts 0`. For inclusive
+ownership timing also use `--timers 0` and divide `batch.wall.us` by iterations.
+That arm retains independent oracle checks and cleanup while suppressing inner
+clock reads; phase clocks are diagnostic attribution only. Normalize
+aggregate clocks by their declared work, and retain preparation, cold query,
+cache hit, closure, snapshot, oracle and cleanup boundaries. Increase only a
+sub-resolution arm's batch. Instrumented native SSA timings are diagnostic;
+its resolver-entry and cache-miss counts qualify the corresponding ordinary
+source. Timing values are observations, never correctness thresholds.
+
+Inspect ordinary native code to ensure query/closure loops and observable
+results survive optimisation. Inspect emitted Rexx RXAS for full-object
+copies, method/context traffic and checked array access. Use a separate prepared
+profiling VM for dynamic attribution, for example:
+
+```sh
+PROFILE_BUILD/bin/rxtvm --profile=counts --profile-output SCRATCH/ownership-counts.csv --no-autoload SCRATCH/ownership-linked.rxbin -a --size 64 --case reverse --algorithm worklist --index dense --counts 0
+```
+
+Profile the sweep counterpart when attributing a work reduction; distinguish
+harness/oracle costs from the measured kernel. RXVM dispatch counts, helper
+calls, allocation/copy volumes and native samples answer different questions.
+Do not use instrumented elapsed time as a speed result. Preserve no raw timing,
+profile or disassembly archive after diagnosis; report measurements in the
+conversation and retain only useful contracts, maintained controls and open work.
+
+`time('US')` and `time('E')` reach the local-time `MTIME` path, whose clock-read
+cost can dominate small intervals. Calibrate it before interpreting cold SSA
+query/phase times. Aggregation improves quantization but does not remove one
+clock-read cost charged to every separately timed cell. SSA repeated-query
+rounds amortise the two reads across REPEATS; its cold first-query figures remain
+diagnostic until that overhead is negligible or separately bounded. The
+ownership timers-off batch is the inclusive wall-time control. Do not subtract
+an assumed fixed clock cost from results or silently substitute CPU time.
+
+## Algorithm lessons and limits
+
+The transferable LLVM/MLIR principle is to register dependencies and propagate
+actual lattice changes. Keep CREXX's semantic equations and precision boundary;
+porting an entire optimiser is not necessary to test this principle. The
+ownership contract records the inspected upstream version and the deliberate
+pending-bit queue choice. Retaining exact-owner facts is separate from invalidating
+facts correctly after edits; these experiments do not implement cross-edit reuse.
+
+The ownership chain's node-before-edge phase barrier requires N+1 sweeps in both
+edge orders. A dependency worklist removes repeated unchanged transfers, but
+its dependency construction, queue operations and whole exposed-root scans are
+real costs. The dense root map is a separate change and relies on this bounded
+numeric key universe. Neither mechanism alone establishes a compiler-wide gain.
+
+Matching semantic requests do not make C and Rexx execution duties identical:
+checked arrays, method dispatch, validation, allocation, intrinsic accounting and
+explicit continuation stacks remain. A measured ratio is specific to these
+implementations. Prioritise a production boundary only after confirming that its
+construction or closure contributes materially to the real consumer's total.

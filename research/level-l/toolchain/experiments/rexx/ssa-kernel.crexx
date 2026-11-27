@@ -1,0 +1,160 @@
+/* cREXX License (MIT). RPERF-STEP01 persistent owner control.
+ * The owning llirssa resolver supplies all analysis. Independent graph/count
+ * expectations and native/Rexx differences live in ../common/ssa-contract.md.
+ */
+options levelb
+import rxfnsb
+import llir
+import llirgraph
+import llirssa
+
+/** One independently reset owner. Returning retires its arena; the caller's
+ * owner.total clock includes return/retirement, validation and driver work.
+ * Metrics are inspected outside query clocks and cannot resolve new facts. */
+runowner: procedure = .int expose carrier functionid entryid headid backids entryedge backedge bodyedges loadorigin linkorigins size cyclic matched repeats prepareelapsed firstelapsed repeatelapsed digest held firstmetrics finalmetrics names
+  accepted = .int; linked = .int; point = .int; previous = .int; next = .int; i = .int; j = .int
+  firststorage0 = .int; firststorage1 = .int; firstvalue0 = .int; firstvalue1 = .int
+  storage0 = .int; storage1 = .int; value0 = .int; value1 = .int; failures = 0
+  firstmetrics = .int[]; finalmetrics = .int[]; joins = .int[]
+  before = time('E')
+  kernel = .llirssa..persistent(reference carrier,'native.kernel',1000000,67108864)
+  r0 = kernel.location(functionid,0); r1 = kernel.location(functionid,0)
+  initial = kernel.entry(functionid)
+  literalversion = kernel.value('constant',1,3,0,0,0,loadorigin,1,1)
+  loaded = kernel.transfer(initial,entryid,loadorigin)
+  accepted = kernel.write(loaded,initial,r0,1,literalversion)
+  if matched then accepted = kernel.map(loaded,r0,'copy',initial,r0) & accepted
+  linked = loaded
+  do i = 1 to size
+    previous = linked; linked = kernel.transfer(previous,entryid,linkorigins[i])
+    accepted = kernel.map(linked,r1,'copy',previous,r0) & accepted
+  end
+  point = linked
+  if cyclic then do
+    point = kernel.join(headid,2)
+    do i = 1 to size; joins[i] = kernel.join(backids[i],1); end
+    accepted = kernel.incoming(point,1,linked,entryedge) & accepted
+    accepted = kernel.incoming(point,2,joins[size],backedge) & accepted
+    previous = point
+    do i = 1 to size
+      accepted = kernel.incoming(joins[i],1,previous,bodyedges[i]) & accepted
+      previous = joins[i]
+    end
+  end
+  accepted = kernel.freeze() & accepted
+  after = time('E'); prepareelapsed = prepareelapsed + (after as .float) - (before as .float)
+  if accepted = 0 then do
+    say 'SSA_KERNEL|engine=L|status=import-failed|message=' || kernel.message(); return 1
+  end
+  before = time('E')
+  firststorage0 = kernel.storage(point,r0); firststorage1 = kernel.storage(point,r1)
+  firstvalue0 = kernel.component(point,firststorage0,1); firstvalue1 = kernel.component(point,firststorage1,1)
+  digest = digest + (firststorage0 = r0) + (firststorage1 = r0) + (firstvalue0 = literalversion) + (firstvalue1 = literalversion)
+  after = time('E'); firstelapsed = firstelapsed + (after as .float) - (before as .float)
+  storages = kernel.metrics('storages'); values = kernel.metrics('values')
+  storagecache = kernel.metrics('storage.cache'); valuecache = kernel.metrics('value.cache')
+  do j = 1 to words(names); firstmetrics[j] = kernel.metrics(word(names,j)); end
+  before = time('E')
+  do i = 1 to repeats
+    storage0 = kernel.storage(point,r0); storage1 = kernel.storage(point,r1)
+    value0 = kernel.component(point,storage0,1); value1 = kernel.component(point,storage1,1)
+    digest = digest + (storage0 = firststorage0) + (storage1 = firststorage1) + (value0 = firstvalue0) + (value1 = firstvalue1)
+  end
+  after = time('E'); repeatelapsed = repeatelapsed + (after as .float) - (before as .float)
+  do j = 1 to words(names); finalmetrics[j] = kernel.metrics(word(names,j)); end
+  if firststorage0 <> r0 | firststorage1 <> r0 | firstvalue0 <> literalversion | firstvalue1 <> literalversion then failures = failures + 1
+  if kernel.valuekind(firstvalue0) <> 'constant' | kernel.constant(firstvalue0) <> 3 then failures = failures + 1
+  if storages <> kernel.metrics('storages') | values <> kernel.metrics('values') | storagecache <> kernel.metrics('storage.cache') | valuecache <> kernel.metrics('value.cache') then failures = failures + 1
+  expectedstates = size + 2; expectedstorages = 2; expectedvalues = 1
+  expectedstoragecache = 2; expectedvaluecache = size + 1; expectedstoragephis = 0; expectedvaluephis = 0
+  if matched then expectedstoragecache = size + 3
+  if cyclic then do
+    expectedstates = 2 * size + 3; expectedstorages = 4; expectedvalues = size + 2
+    expectedstoragecache = 2 * size + 4; expectedvaluecache = 2 * size + 2
+    expectedstoragephis = 2; expectedvaluephis = size + 1
+  end
+  if kernel.metrics('states') <> expectedstates | storages <> expectedstorages | values <> expectedvalues | storagecache <> expectedstoragecache | valuecache <> expectedvaluecache then failures = failures + 1
+  if kernel.metrics('storage.phis') <> expectedstoragephis | kernel.metrics('value.phis') <> expectedvaluephis | kernel.metrics('cache.buckets') <> 2048 | kernel.status() <> 'ok' then failures = failures + 1
+  /* Each first miss allocates one row; repeated queries must be all hits. */
+  if firstmetrics[3] <> storagecache | firstmetrics[4] <> valuecache then failures = failures + 1
+  if kernel.metrics('storage.cache.misses') <> firstmetrics[3] | kernel.metrics('value.cache.misses') <> firstmetrics[4] then failures = failures + 1
+  expectedstoragequeries = 4; expectedvaluequeries = size + 2
+  if matched then expectedstoragequeries = size + 5
+  if cyclic then do; expectedstoragequeries = 2 * size + 12; expectedvaluequeries = 2 * size + 4; end
+  if firstmetrics[1] <> expectedstoragequeries | firstmetrics[2] <> expectedvaluequeries then failures = failures + 1
+  if kernel.metrics('storage.requests') - firstmetrics[1] <> 2 * repeats | kernel.metrics('value.requests') - firstmetrics[2] <> 2 * repeats then failures = failures + 1
+  held[1] = expectedstates; held[2] = storages; held[3] = values
+  held[4] = storagecache; held[5] = valuecache
+  held[6] = expectedstoragephis; held[7] = expectedvaluephis
+  held[8] = kernel.metrics('depth.highwater'); held[9] = kernel.usedwork(); held[10] = kernel.usedbytes()
+  return failures
+
+main: procedure = .int expose carrier functionid entryid headid backids entryedge backedge bodyedges loadorigin linkorigins size cyclic matched repeats prepareelapsed firstelapsed repeatelapsed digest held firstmetrics finalmetrics names
+  arg argv = .string[]
+  shape = 'baseline5-state'; size = 1; batches = 1; repeats = 1
+  if argv[0] > 0 then shape = argv[1]
+  if argv[0] > 1 then size = argv[2] as .int
+  if argv[0] > 2 then batches = argv[3] as .int
+  if argv[0] > 3 then repeats = argv[4] as .int
+  cyclic = shape == 'baseline5-state' | shape == 'join-backedge'
+  matched = shape == 'matched-chain'
+  if argv[0] > 4 | size < 1 | size > 64 | batches < 1 | batches > 1000000 | repeats < 1 | repeats > 1000000 then do; call usage(); return 2; end
+  if shape \== 'baseline5-state' & shape \== 'transfer-chain' & shape \== 'join-backedge' & shape \== 'matched-chain' then do; call usage(); return 2; end
+  if shape == 'baseline5-state' & size <> 1 then do; call usage(); return 2; end
+  i = .int; spare = .llir..valuehandle; target = .llir..block; backblocks = .llir..block[]
+  backids = .int[]; bodyedges = .int[]; linkorigins = .int[]
+  ignored = time('R')
+  schema = .llir..schema(); family = schema.family('native.kernel',1)
+  integer = family.type('integer',.llir..intcodec() as .object); contract = schema.finish()
+  draft = .llir..builder(contract); at = draft.synthetic('persistent SSA calibration')
+  fn = draft.function('native.kernel',contract.voidtype()); functionid = fn.id()
+  entryblock = fn.block('entry'); entryid = entryblock.id()
+  seed = entryblock.constant(integer,'3',at)
+  do i = 1 to size - 1; spare = entryblock.constant(integer,'3',at); end
+  headid = 0; entryedge = 0; backedge = 0
+  if cyclic then do
+    headblock = fn.block('head'); headid = headblock.id()
+    do i = 1 to size; backblocks[i] = fn.block('back' || i); backids[i] = backblocks[i].id(); end
+    doneblock = fn.block('done')
+    call entryblock.jump(headblock,at)
+    condition = headblock.constant(contract.boolean(),'true',at)
+    call headblock.branch(condition,backblocks[1],doneblock,at)
+    do i = 1 to size
+      target = headblock
+      if i < size then target = backblocks[i + 1]
+      call backblocks[i].jump(target,at)
+    end
+    call doneblock.returnvoid(at)
+  end
+  else call entryblock.returnvoid(at)
+  source = draft.finish(); carrier = .llirgraph..index(reference source)
+  if source.error() <> '' | carrier.status() <> 'ok' then do; say 'SSA_KERNEL|engine=L|status=carrier-failed'; return 1; end
+  loadorigin = carrier.firstop(entryid); next = loadorigin
+  do i = 1 to size; next = carrier.nextop(next); linkorigins[i] = next; end
+  if cyclic then do
+    entryedge = carrier.edgeid(carrier.lastop(entryid),1)
+    backedge = carrier.edgeid(carrier.lastop(backids[size]),1)
+    bodyedges[1] = carrier.edgeid(carrier.lastop(headid),1)
+    do i = 2 to size; bodyedges[i] = carrier.edgeid(carrier.lastop(backids[i - 1]),1); end
+  end
+  carrierelapsed = time('E') as .float
+  prepareelapsed = .float; firstelapsed = .float; repeatelapsed = .float
+  prepareelapsed = 0; firstelapsed = 0; repeatelapsed = 0; digest = 0; held = .int[]
+  names = 'storage.requests value.requests storage.cache.misses value.cache.misses storage.cache.hits value.cache.hits storage.parents value.parents storage.join.inputs value.join.inputs storage.walk.visits cache.probes'
+  before = time('E'); failures = 0
+  do i = 1 to batches; failures = failures + runowner(); end
+  after = time('E'); elapsed = (after as .float) - (before as .float)
+  counters = ''; key = .string
+  do i = 1 to words(names)
+    key = word(names,i)
+    counters = counters || '|' || key || '.first=' || firstmetrics[i] || '|' || key || '.repeat=' || (finalmetrics[i] - firstmetrics[i])
+  end
+  record = '|states=' || held[1] || '|locations=2|map.updates=' || (size + matched) || '|value.updates=1|storages=' || held[2] || '|values=' || held[3] || '|storage.cache=' || held[4] || '|value.cache=' || held[5] || '|storage.phis=' || held[6] || '|value.phis=' || held[7] || '|cache.buckets=2048|depth.highwater=' || held[8] || '|work.logical=' || held[9] || '|bytes.logical=' || held[10] || '|counts.available=1' || counters
+  if digest <> 4 * batches * (repeats + 1) then failures = failures + 1
+  state = 'ok'; if failures > 0 then state = 'failed'
+  say 'SSA_KERNEL|engine=L|status=' || state || '|shape=' || shape || '|size=' || size || '|batches=' || batches || '|repeats=' || repeats || '|queries=' || (4 * batches * (repeats + 1)) || record || '|shared.base=1|constant=3|repeat.growth=0|digest=' || digest || '|carrier.elapsed=' || carrierelapsed || '|prepare.elapsed=' || prepareelapsed || '|query.first.elapsed=' || firstelapsed || '|query.repeat.elapsed=' || repeatelapsed || '|owner.total.elapsed=' || elapsed || '|owner.other.elapsed=' || (elapsed - prepareelapsed - firstelapsed - repeatelapsed) || '|query.first.resolved=' || (firstelapsed >= 0.0001) || '|query.repeat.resolved=' || (repeatelapsed >= 0.0001) || '|failures=' || failures
+  return failures
+
+usage: procedure
+  say 'usage: ssa-kernel [baseline5-state|transfer-chain|join-backedge|matched-chain [SIZE(1..64) [BATCHES [REPEATS]]]]'
+  return

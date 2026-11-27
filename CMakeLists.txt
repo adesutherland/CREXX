@@ -427,6 +427,13 @@ option(CREXX_BUILD_RXIR_POC "Build the experimental native RXIR pipeline" OFF)
 if(CREXX_BUILD_RXIR_POC)
   add_subdirectory(research/level-l/rxir)
 endif()
+option(CREXX_ENABLE_NATIVE_SSA_KERNEL_CONTROL
+  "Register opt-in prepared-state native/L SSA calibration controls" OFF)
+option(CREXX_ENABLE_OWNERSHIP_KERNEL_CONTROL
+  "Register opt-in native/L finite ownership crossover controls" OFF)
+if(BUILD_TESTING AND (CREXX_ENABLE_NATIVE_SSA_KERNEL_CONTROL OR CREXX_ENABLE_OWNERSHIP_KERNEL_CONTROL))
+  add_subdirectory(research/level-l/toolchain/experiments)
+endif()
 add_subdirectory(rexxscript)
 add_subdirectory(examples)
 add_subdirectory(tests)
